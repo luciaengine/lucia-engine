@@ -8,12 +8,14 @@
 #include "../MetalQueryPool.h"
 
 #include "Logger/Logger.h"
+#include "Mathematics/Vector4.h"
 #include "Platform/Environment.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstring>
+#include <iterator>
 
 namespace GameEngine
 {
@@ -75,11 +77,15 @@ void MetalCommandList::Begin()
     m_CommandBuffer->retain();
     m_IsRecording = true;
     m_CurrentPipelineHandle = PipelineHandle{};
+    m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    m_IsMeshPipeline = false;
     m_IndexBuffer = BufferHandle{};
+    m_IndexMtlBuffer = nullptr;
     m_PushConstantDirtyBytes = 0;
     m_Timestamps.Reset();
     // The GPU-driven fence orders encoders within this command buffer only.
     m_GpuDrivenFenceSignaled = false;
+    m_PassMayDrawIndirectCount = false;
     m_IndirectCount.BeginCommandBuffer();
 }
 
@@ -241,6 +247,7 @@ void MetalCommandList::EndActiveEncoders()
         }
         EndRenderEncoder();
         m_InRenderPass = false;
+        m_PassMayDrawIndirectCount = false;
     }
     if (m_BlitEncoder != nullptr)
     {
@@ -257,13 +264,15 @@ void MetalCommandList::EndActiveEncoders()
     }
     if (m_ComputeEncoder != nullptr)
     {
-        // Residency-set path: signal that this compute's writes (draw-stream /
-        // visibility via BDA) are done, so the next render/compute encoder can
-        // order against them with waitForFence.
-        if (m_Device.UsesResidencySet())
+        // Residency-set path: an encoder that can write a device-address buffer signals the end of its writes,
+        // so that a later encoder that reads the buffer through its address can wait for them.
+        if (m_Device.UsesResidencySet() && m_ComputeEncoderTouchesDeviceAddresses)
         {
             m_ComputeEncoder->updateFence(m_Device.GpuDrivenFence());
             m_GpuDrivenFenceSignaled = true;
+#if GE_DEBUG_INSTRUMENTATION
+            ++m_GpuDrivenFenceUpdateCount;
+#endif
         }
         m_ComputeEncoder->endEncoding();
         m_ComputeEncoder->release();
@@ -356,13 +365,16 @@ MTL::ComputeCommandEncoder* MetalCommandList::EnsureComputeEncoder()
             m_ComputeEncoder->setLabel(NS::String::string(m_CurrentDebugEventName.c_str(), NS::UTF8StringEncoding));
         }
         ResetEncoderBindingState();
+        m_ComputeEncoderTouchesDeviceAddresses = false;
         m_Device.DeclareDeviceAddressResidency(m_ComputeEncoder, m_EncoderResidents);
-        // Residency-set path: order this compute after any prior compute that
-        // wrote BDA buffers in this command buffer (the useResources tracking
-        // that did this implicitly is gone).
+        // Residency-set path: order this compute after the writes of every earlier compute encoder of this
+        // command buffer that signaled the fence. Metal does not track a read through an address.
         if (m_Device.UsesResidencySet() && m_GpuDrivenFenceSignaled)
         {
             m_ComputeEncoder->waitForFence(m_Device.GpuDrivenFence());
+#if GE_DEBUG_INSTRUMENTATION
+            ++m_ComputeGpuDrivenFenceWaitCount;
+#endif
         }
     }
     return m_ComputeEncoder;
@@ -409,6 +421,43 @@ MTL::AccelerationStructureCommandEncoder* MetalCommandList::EnsureAccelerationSt
 // Render passes
 // ---------------------------------------------------------------------------
 
+MTL::Texture* MetalCommandList::ResolveAttachmentTexture(TextureHandle handle, bool useView,
+                                                         const TextureViewDesc& viewDesc)
+{
+    MetalTexture* tex = m_Device.GetMetalTexture(handle);
+    if (tex == nullptr || tex->texture == nullptr)
+    {
+        return nullptr;
+    }
+    if (!useView)
+    {
+        return tex->texture;
+    }
+    const uint32_t levelCount = viewDesc.levelCount != 0 ? viewDesc.levelCount : 1;
+    const uint32_t layerCount = viewDesc.layerCount != 0 ? viewDesc.layerCount : 1;
+    MTL::PixelFormat format = viewDesc.formatOverride != 0
+                                  ? MetalMappings::ToMTLPixelFormat(static_cast<TextureFormat>(viewDesc.formatOverride))
+                                  : tex->texture->pixelFormat();
+    MTL::TextureType type = layerCount > 1 ? MTL::TextureType2DArray : MTL::TextureType2D;
+    if (tex->sampleCount > 1)
+    {
+        type = MTL::TextureType2DMultisample;
+    }
+    MTL::Texture* view = m_Device.GetOrCreateAttachmentView(handle, format, type, NS::Range(viewDesc.baseMip, levelCount),
+                                                            NS::Range(viewDesc.baseLayer, layerCount));
+    if (view == nullptr)
+    {
+        // A null view drops the attachment: its layer is not cleared or written, and reverse-Z reads it as
+        // 1.0 (fully occluding). The usual cause is a texture with no PixelFormatView usage; fix it at creation.
+        Logger::Log::Warning(
+            "MetalCommandList: newTextureView failed (mip {}+{}, layer {}+{}, fmt {}) — "
+            "attachment dropped; the texture likely lacks PixelFormatView usage",
+            viewDesc.baseMip, levelCount, viewDesc.baseLayer, layerCount,
+            static_cast<int>(format));
+    }
+    return view;
+}
+
 void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
 {
     if (m_CommandBuffer == nullptr || !m_IsRecording)
@@ -423,6 +472,7 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
     m_PassTargets = ConfigureRenderPassAttachments(m_Device, desc, rpd->colorAttachments(), rpd->depthAttachment(),
                                                    rpd->stencilAttachment());
 
+    // GE_METAL_DUMP_PASSES=1: log the color target count and the depth state (clear, load, store) of each render pass.
     static const bool kDumpPasses = Platform::EnvironmentSwitchEnabled("GE_METAL_DUMP_PASSES", false);
     if (kDumpPasses)
     {
@@ -433,10 +483,8 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
     }
 
     {
-        // All four stage boundaries: the vertex (tiling) and fragment stages of
-        // one encoder are scheduled independently on Apple GPUs, so charging a
-        // pass the whole vertex-start..fragment-end extent bills it for the wait
-        // between them. Sampling each stage separately keeps the wait out.
+        // Sample all four stage boundaries. Apple GPUs schedule the vertex (tiling) and fragment stages of one
+        // encoder apart, so one vertex-start..fragment-end span would bill the pass for the wait between them.
         MTL::CounterSampleBuffer* sampleBuffer = nullptr;
         MetalQueryPool::EncoderSampleSlots slots;
         if (TryBeginEncoderSamples(/*splitStages=*/true, sampleBuffer, slots))
@@ -463,10 +511,14 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
 
     // Encoded ahead of the render encoder: the pass's DrawIndexedIndirectCount
     // commands come from it. It reads the draw records, so it orders after
-    // device-address writers the way a render pass does (below).
-    MTL::Fence* producerFence =
-        m_Device.UsesResidencySet() && m_GpuDrivenFenceSignaled ? m_Device.GpuDrivenFence() : nullptr;
-    m_IndirectCount.PrepareRenderPass(m_CommandBuffer, producerFence);
+    // device-address writers the way a render pass does (below). Passes that
+    // read no indirect arguments skip it.
+    if (desc.mayDrawIndirectCount)
+    {
+        MTL::Fence* producerFence =
+            m_Device.UsesResidencySet() && m_GpuDrivenFenceSignaled ? m_Device.GpuDrivenFence() : nullptr;
+        m_IndirectCount.PrepareRenderPass(m_CommandBuffer, producerFence);
+    }
     m_Timestamps.MarkWork();
     m_RenderEncoder = m_CommandBuffer->renderCommandEncoder(rpd); // autoreleased
     rpd->release();
@@ -481,6 +533,7 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
         m_RenderEncoder->setLabel(NS::String::string(m_CurrentDebugEventName.c_str(), NS::UTF8StringEncoding));
     }
     m_InRenderPass = true;
+    m_PassMayDrawIndirectCount = desc.mayDrawIndirectCount;
 
     ResetEncoderBindingState();
     m_Device.DeclareDeviceAddressResidency(m_RenderEncoder, m_EncoderResidents);
@@ -517,6 +570,7 @@ void MetalCommandList::EndRenderPass()
         m_Timestamps.LatchEncoderEnd();
     }
     m_InRenderPass = false;
+    m_PassMayDrawIndirectCount = false;
 }
 
 void MetalCommandList::EndRenderEncoder()
@@ -632,10 +686,16 @@ void MetalCommandList::SetPipeline(PipelineHandle pipeline)
 {
     m_CurrentPipelineHandle = pipeline;
     const MetalPipeline* mp = m_Device.GetMetalPipeline(pipeline);
+    m_PrimitiveType = mp != nullptr ? mp->primitiveType : MTL::PrimitiveTypeTriangle;
+    m_IsMeshPipeline = mp != nullptr && mp->isMeshPipeline;
+    m_FragmentSamplesTextures = mp != nullptr && mp->FragmentSamplesTextures;
+    m_UsesPaddedCountedDraws = mp != nullptr && mp->UsesPaddedCountedDraws;
     if (mp == nullptr)
     {
         return;
     }
+    m_MeshThreads = MTL::Size::Make(std::max(1u, mp->localSizeX), std::max(1u, mp->localSizeY),
+                                    std::max(1u, mp->localSizeZ));
     if (mp->type == PipelineType::Compute)
     {
         MTL::ComputeCommandEncoder* enc = EnsureComputeEncoder();
@@ -672,6 +732,8 @@ void MetalCommandList::SetVertexBuffer(BufferHandle buffer, uint32_t slot)
 void MetalCommandList::SetIndexBuffer(BufferHandle buffer, IndexType indexType)
 {
     m_IndexBuffer = buffer;
+    const MetalBuffer* indexBuffer = m_Device.GetMetalBuffer(buffer);
+    m_IndexMtlBuffer = indexBuffer != nullptr ? indexBuffer->buffer : nullptr;
     m_IndexType = MetalMappings::ToMTLIndexType(indexType);
 }
 
@@ -762,7 +824,10 @@ void MetalCommandList::BindMeshDescriptorSet(uint32_t set, const MetalDescriptor
 
 void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline)
 {
-    MetalDescriptorSet* ds = m_Device.GetMetalDescriptorSet(descriptorSet);
+    // The stamp is read under the lookup's lock, before the rebuild: an update after the lookup leaves an older stamp in
+    // the record, so the next bind walks again.
+    uint64_t residentsVersion = 0;
+    MetalDescriptorSet* ds = m_Device.GetMetalDescriptorSetAndResidentsVersion(descriptorSet, residentsVersion);
     if (ds != nullptr && !m_Device.GetCapabilities().supportsBindlessResources)
     {
         if (const auto* nativePipeline = m_Device.GetMetalPipeline(pipeline))
@@ -808,10 +873,10 @@ void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descr
                 {
                     continue;
                 }
-                float vp[4] = {0, 0, 0, 0};
-                std::memcpy(vp, static_cast<const uint8_t*>(buffer->contents()) + offset + 128, sizeof(vp));
+                Mathematics::Vector4 column{};
+                std::memcpy(&column, static_cast<const uint8_t*>(buffer->contents()) + offset + 128, sizeof(column));
                 Logger::Log::Warning("MetalCameraProbe: readOnly={} binding={} addr={:#x} uVPcol0=({:.9f},{:.9f},{:.9f},{:.9f})",
-                                     m_PassTargets.DepthReadOnly, slot.Binding, address, vp[0], vp[1], vp[2], vp[3]);
+                                     m_PassTargets.DepthReadOnly, slot.Binding, address, column.x, column.y, column.z, column.w);
                 --s_Budget;
             }
         }
@@ -832,7 +897,17 @@ void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descr
     const BoundArgumentTable bound = set < kMaxDescriptorSets ? m_EncoderBoundSets[set] : BoundArgumentTable{};
     const bool sameBuffer = bound.Buffer == ds->argumentBuffer;
     const bool alreadyBound = sameBuffer && bound.Offset == ds->argumentOffset;
-    CollectDescriptorResidents(*ds, m_EncoderResidents);
+    // The encoder declared these residents at this slot already: a new walk finds nothing new.
+    const bool residentsDeclared = alreadyBound && bound.ResidentsVersion == residentsVersion;
+    m_ScratchReadResidents.clear();
+    m_ScratchWriteResidents.clear();
+    if (!residentsDeclared)
+    {
+#if GE_DEBUG_INSTRUMENTATION
+        m_ResidentLookupCount += ds->compactResidents.Size();
+#endif
+        CollectDescriptorResidents(*ds, m_EncoderResidents);
+    }
 
     if (m_RenderEncoder != nullptr)
     {
@@ -868,6 +943,10 @@ void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descr
     }
     else
     {
+        if (ds->bindsDeviceAddressStorage)
+        {
+            m_ComputeEncoderTouchesDeviceAddresses = true;
+        }
         if (sameBuffer && !alreadyBound)
         {
             m_ComputeEncoder->setBufferOffset(ds->argumentOffset, set);
@@ -889,7 +968,7 @@ void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descr
     }
     if (set < kMaxDescriptorSets)
     {
-        m_EncoderBoundSets[set] = {ds->argumentBuffer, ds->argumentOffset};
+        m_EncoderBoundSets[set] = {ds->argumentBuffer, ds->argumentOffset, residentsVersion};
     }
 }
 
@@ -925,9 +1004,7 @@ void MetalCommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32
         return;
     }
     m_Timestamps.MarkWork();
-    const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    const MTL::PrimitiveType prim = pipeline != nullptr ? pipeline->primitiveType : MTL::PrimitiveTypeTriangle;
-    m_RenderEncoder->drawPrimitives(prim, static_cast<NS::UInteger>(firstVertex),
+    m_RenderEncoder->drawPrimitives(m_PrimitiveType, static_cast<NS::UInteger>(firstVertex),
                                     static_cast<NS::UInteger>(vertexCount),
                                     static_cast<NS::UInteger>(instanceCount),
                                     static_cast<NS::UInteger>(firstInstance));
@@ -946,17 +1023,14 @@ void MetalCommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, 
         return;
     }
     m_Timestamps.MarkWork();
-    MetalBuffer* indexBuffer = m_Device.GetMetalBuffer(m_IndexBuffer);
-    if (indexBuffer == nullptr || indexBuffer->buffer == nullptr)
+    if (m_IndexMtlBuffer == nullptr)
     {
         Logger::Log::Error("MetalCommandList::DrawIndexed: no index buffer bound");
         return;
     }
-    const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    const MTL::PrimitiveType prim = pipeline != nullptr ? pipeline->primitiveType : MTL::PrimitiveTypeTriangle;
     const size_t indexSize = (m_IndexType == MTL::IndexTypeUInt16) ? 2 : 4;
-    m_RenderEncoder->drawIndexedPrimitives(prim, static_cast<NS::UInteger>(indexCount), m_IndexType,
-                                           indexBuffer->buffer,
+    m_RenderEncoder->drawIndexedPrimitives(m_PrimitiveType, static_cast<NS::UInteger>(indexCount), m_IndexType,
+                                           m_IndexMtlBuffer,
                                            static_cast<NS::UInteger>(firstIndex * indexSize),
                                            static_cast<NS::UInteger>(instanceCount),
                                            static_cast<NS::Integer>(vertexOffset),
@@ -970,8 +1044,7 @@ void MetalCommandList::DrawMeshTasks(uint32_t taskCount)
         return;
     }
     m_Timestamps.MarkWork();
-    const MetalPipeline* mp = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    if (mp == nullptr || !mp->isMeshPipeline)
+    if (!m_IsMeshPipeline)
     {
         static bool s_Logged = false;
         if (!s_Logged)
@@ -985,10 +1058,7 @@ void MetalCommandList::DrawMeshTasks(uint32_t taskCount)
     // stage, and threads-per-mesh is the mesh shader's workgroup size.
     const MTL::Size grid = MTL::Size::Make(taskCount, 1, 1);
     const MTL::Size objectThreads = MTL::Size::Make(1, 1, 1);
-    const MTL::Size meshThreads = MTL::Size::Make(std::max(1u, mp->localSizeX),
-                                                  std::max(1u, mp->localSizeY),
-                                                  std::max(1u, mp->localSizeZ));
-    m_RenderEncoder->drawMeshThreadgroups(grid, objectThreads, meshThreads);
+    m_RenderEncoder->drawMeshThreadgroups(grid, objectThreads, m_MeshThreads);
 }
 
 void MetalCommandList::DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes)
@@ -1027,11 +1097,9 @@ void MetalCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCou
     {
         return;
     }
-    const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    const MTL::PrimitiveType prim = pipeline != nullptr ? pipeline->primitiveType : MTL::PrimitiveTypeTriangle;
     for (uint32_t i = 0; i < drawCount; ++i)
     {
-        m_RenderEncoder->drawPrimitives(prim, buf->buffer, static_cast<NS::UInteger>(i) * stride);
+        m_RenderEncoder->drawPrimitives(m_PrimitiveType, buf->buffer, static_cast<NS::UInteger>(i) * stride);
     }
 }
 
@@ -1061,20 +1129,16 @@ void MetalCommandList::RecordIndexedIndirect(BufferHandle commandBuffer, uint32_
     }
     m_Timestamps.MarkWork();
     MetalBuffer* cmdBuf = m_Device.GetMetalBuffer(commandBuffer);
-    MetalBuffer* indexBuffer = m_Device.GetMetalBuffer(m_IndexBuffer);
-    if (cmdBuf == nullptr || cmdBuf->buffer == nullptr || indexBuffer == nullptr || indexBuffer->buffer == nullptr)
+    if (cmdBuf == nullptr || cmdBuf->buffer == nullptr || m_IndexMtlBuffer == nullptr)
     {
         return;
     }
-    const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    const MTL::PrimitiveType prim = pipeline != nullptr ? pipeline->primitiveType : MTL::PrimitiveTypeTriangle;
     for (uint32_t i = 0; i < drawCount; ++i)
     {
-        m_RenderEncoder->drawIndexedPrimitives(prim, m_IndexType, indexBuffer->buffer, 0, cmdBuf->buffer,
+        m_RenderEncoder->drawIndexedPrimitives(m_PrimitiveType, m_IndexType, m_IndexMtlBuffer, 0, cmdBuf->buffer,
                                                commandBufferOffset + static_cast<size_t>(i) * stride);
     }
 }
-
 
 void MetalCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer,
                                                 uint32_t maxDrawCount, uint32_t stride, size_t commandBufferOffset,
@@ -1084,6 +1148,16 @@ void MetalCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buff
     {
         return;
     }
+#ifndef NDEBUG
+    if (!m_PassMayDrawIndirectCount)
+    {
+        Logger::Log::Error(
+            "MetalCommandList::DrawIndexedIndirectCount: render pass begun with mayDrawIndirectCount == false "
+            "(declare RGBufferRead::Indirect in the render graph)");
+        assert(false && "DrawIndexedIndirectCount called in a render pass with mayDrawIndirectCount == false "
+                        "(missing RGBufferRead::Indirect read)");
+    }
+#endif
     m_Timestamps.MarkWork();
     if (maxDrawCount == 0)
     {
@@ -1091,8 +1165,7 @@ void MetalCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buff
     }
     const MetalBuffer* records = m_Device.GetMetalBuffer(commandBuffer);
     const MetalBuffer* count = m_Device.GetMetalBuffer(countBuffer);
-    const MetalBuffer* indices = m_Device.GetMetalBuffer(m_IndexBuffer);
-    if (const char* error = FindIndirectCountDrawError(records, count, indices, maxDrawCount, stride,
+    if (const char* error = FindIndirectCountDrawError(records, count, m_IndexMtlBuffer, maxDrawCount, stride,
                                                         commandBufferOffset, countBufferOffset))
     {
         Logger::Log::Error("MetalCommandList::DrawIndexedIndirectCount: {}; the draw is skipped", error);
@@ -1100,25 +1173,24 @@ void MetalCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buff
     }
     // The commands reach the index buffer through its GPU address, which
     // Metal does not see; declare it like an argument-buffer resource.
-    if (m_EncoderResidents.try_emplace(indices->buffer, MTL::ResourceUsageRead).second)
+    if (m_EncoderResidents.try_emplace(m_IndexMtlBuffer, MTL::ResourceUsageRead).second)
     {
-        m_RenderEncoder->useResource(indices->buffer, MTL::ResourceUsageRead, MTL::RenderStageVertex);
+        m_RenderEncoder->useResource(m_IndexMtlBuffer, MTL::ResourceUsageRead, MTL::RenderStageVertex);
     }
-    const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    const bool texturedForward = pipeline != nullptr && pipeline->FragmentSamplesTextures &&
+    const bool texturedForward = m_FragmentSamplesTextures &&
                                  m_CurrentDebugEventName.starts_with("RenderEntities[");
     MetalIndirectCountEncoder::Draw draw{};
-    draw.UseDirectDraws = pipeline != nullptr && pipeline->FragmentSamplesTextures &&
-                         (pipeline->UsesPaddedCountedDraws || !texturedForward);
+    draw.UseDirectDraws = m_FragmentSamplesTextures &&
+                          (m_UsesPaddedCountedDraws || !texturedForward);
     draw.Records = records;
     draw.RecordsOffset = commandBufferOffset;
     draw.RecordStride = stride;
     draw.Count = count;
     draw.CountOffset = countBufferOffset;
     draw.MaxDrawCount = maxDrawCount;
-    draw.Indices = indices;
+    draw.Indices = m_IndexMtlBuffer;
     draw.IndexType = m_IndexType;
-    draw.PrimitiveType = pipeline != nullptr ? pipeline->primitiveType : MTL::PrimitiveTypeTriangle;
+    draw.PrimitiveType = m_PrimitiveType;
     const bool encoded = m_IndirectCount.EncodeDraw(m_RenderEncoder, draw);
     static const bool s_LogTexturedCountedForward = Platform::EnvironmentSwitchEnabled(
         "GE_METAL_LOG_TEXTURED_COUNTED_FORWARD", false);
@@ -1148,6 +1220,7 @@ void MetalCommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
         Logger::Log::Error("MetalCommandList::Dispatch: no compute pipeline bound");
         return;
     }
+    m_ComputeEncoderTouchesDeviceAddresses |= pipeline->usesDeviceAddresses;
     enc->setComputePipelineState(pipeline->computePipeline);
     ApplyPushConstants();
     // Engine Dispatch() takes threadgroup counts (like vkCmdDispatch); the
@@ -1175,6 +1248,7 @@ void MetalCommandList::DispatchIndirect(BufferHandle argsBuffer, size_t argsOffs
     {
         return;
     }
+    m_ComputeEncoderTouchesDeviceAddresses |= pipeline->usesDeviceAddresses;
     enc->setComputePipelineState(pipeline->computePipeline);
     ApplyPushConstants();
     // The indirect buffer supplies groupCountX/Y/Z (VkDispatchIndirectCommand
@@ -1215,6 +1289,19 @@ void MetalCommandList::CopyTexture(TextureHandle src, TextureHandle dst)
     enc->copyFromTexture(srcTex->texture, dstTex->texture);
 }
 
+void MetalCommandList::CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer)
+{
+    MTL::BlitCommandEncoder* enc = EnsureBlitEncoder();
+    MetalTexture* srcTex = m_Device.GetMetalTexture(src);
+    MetalTexture* dstTex = m_Device.GetMetalTexture(dst);
+    if (enc == nullptr || srcTex == nullptr || dstTex == nullptr ||
+        srcTex->texture == nullptr || dstTex->texture == nullptr)
+    {
+        return;
+    }
+    enc->copyFromTexture(srcTex->texture, srcLayer, 0, dstTex->texture, dstLayer, 0, 1, 1);
+}
+
 void MetalCommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value)
 {
     MetalBuffer* dstBuf = m_Device.GetMetalBuffer(dst);
@@ -1237,6 +1324,10 @@ void MetalCommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, 
         uint32_t value;
         uint32_t count;
     } params{value, static_cast<uint32_t>(size / 4)};
+    if ((dstBuf->usage & BufferUsage::ShaderDeviceAddress) != BufferUsage::None)
+    {
+        m_ComputeEncoderTouchesDeviceAddresses = true;
+    }
     enc->setComputePipelineState(fill);
     enc->setBuffer(dstBuf->buffer, offset, 0);
     enc->setBytes(&params, sizeof(params), 1);
@@ -1298,7 +1389,7 @@ void MetalCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture, 
 }
 
 void MetalCommandList::ClearColorImageSubresource(TextureHandle texture, uint32_t mip, uint32_t layer,
-                                                  const float rgba[4])
+                                                  const ColorLinear& color)
 {
     if (m_CommandBuffer == nullptr || !m_IsRecording)
     {
@@ -1310,13 +1401,11 @@ void MetalCommandList::ClearColorImageSubresource(TextureHandle texture, uint32_
     {
         return;
     }
-    // The contract is a transfer clear (vkCmdClearColorImage on Vulkan), which
-    // needs only TransferDst usage. A render-pass clear needs
-    // MTLTextureUsageRenderTarget, so it serves only textures that declared
-    // one; everything else is cleared by a blit, which needs no usage at all.
+    // The contract is a transfer clear (vkCmdClearColorImage on Vulkan), which needs only TransferDst usage. A
+    // render-pass clear needs MTLTextureUsageRenderTarget; a texture without it is cleared by a blit.
     if ((tex->texture->usage() & MTL::TextureUsageRenderTarget) == 0)
     {
-        ClearColorImageSubresourceByBlit(*tex, mip, layer, rgba);
+        ClearColorImageSubresourceByBlit(*tex, mip, layer, color);
         return;
     }
     EndActiveEncoders();
@@ -1327,7 +1416,7 @@ void MetalCommandList::ClearColorImageSubresource(TextureHandle texture, uint32_
     att->setSlice(layer);
     att->setLoadAction(MTL::LoadActionClear);
     att->setStoreAction(MTL::StoreActionStore);
-    att->setClearColor(MTL::ClearColor(rgba[0], rgba[1], rgba[2], rgba[3]));
+    att->setClearColor(MetalMappings::ToMTLClearColor(color));
     MTL::RenderCommandEncoder* enc = m_CommandBuffer->renderCommandEncoder(rpd);
     rpd->release();
     if (enc != nullptr)
@@ -1337,10 +1426,10 @@ void MetalCommandList::ClearColorImageSubresource(TextureHandle texture, uint32_
 }
 
 void MetalCommandList::ClearColorImageSubresourceByBlit(const MetalTexture& tex, uint32_t mip, uint32_t layer,
-                                                        const float rgba[4])
+                                                        const ColorLinear& color)
 {
     ClearTexel texel{};
-    const uint32_t texelBytes = EncodeClearTexel(tex.format, rgba, texel);
+    const uint32_t texelBytes = EncodeClearTexel(tex.format, color, texel);
     if (texelBytes == 0)
     {
         Logger::Log::Error("MetalCommandList::ClearColorImageSubresource: '{}' has no render-target usage and its "
@@ -1563,14 +1652,24 @@ void MetalCommandList::BarrierBatch(const std::vector<ResourceBarrier>& /*barrie
 // Debug
 // ---------------------------------------------------------------------------
 
+void MetalCommandList::EndComputeEncoderAtEventBoundary()
+{
+    // Only one encoder is open at a time, so this ends the compute encoder alone.
+    if (m_ComputeEncoder != nullptr)
+    {
+        EndActiveEncoders();
+    }
+}
+
 void MetalCommandList::BeginEvent(const char* name)
 {
     if (m_CommandBuffer == nullptr || name == nullptr)
     {
         return;
     }
-    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
+    EndComputeEncoderAtEventBoundary();
     m_CurrentDebugEventName = name;
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     NS::String* label = NS::String::string(name, NS::UTF8StringEncoding);
     if (m_RenderEncoder != nullptr)
     {
@@ -1592,6 +1691,7 @@ void MetalCommandList::BeginEvent(const char* name)
 
 void MetalCommandList::EndEvent()
 {
+    EndComputeEncoderAtEventBoundary();
     if (m_RenderEncoder != nullptr)
     {
         m_RenderEncoder->popDebugGroup();
@@ -1627,12 +1727,6 @@ void MetalCommandList::SetMarker(const char* name)
     {
         m_BlitEncoder->insertDebugSignpost(label);
     }
-}
-
-void MetalCommandList::ClearRenderTarget(TextureHandle target, float r, float g, float b, float a)
-{
-    const float rgba[4] = {r, g, b, a};
-    ClearColorImageSubresource(target, 0, 0, rgba);
 }
 
 void MetalCommandList::GetTextureSize(TextureHandle texture, uint32_t& outWidth, uint32_t& outHeight)

@@ -31,6 +31,19 @@ ge_stage_runtime_dependencies(EditorDeviceLossTests)
 
 add_test(NAME EditorDeviceLossTests COMMAND EditorDeviceLossTests)
 
+# The startup shader preload's channel job, queued from its load's callback.
+add_executable(EditorChannelJobAfterLoadTests
+    ChannelJobAfterLoadTests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Startup/ChannelJobAfterLoad.cpp
+)
+target_include_directories(EditorChannelJobAfterLoadTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Source)
+target_link_libraries(EditorChannelJobAfterLoadTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+target_compile_features(EditorChannelJobAfterLoadTests PRIVATE cxx_std_20)
+ge_set_output_tests(EditorChannelJobAfterLoadTests)
+ge_stage_runtime_dependencies(EditorChannelJobAfterLoadTests)
+
+add_test(NAME EditorChannelJobAfterLoadTests COMMAND EditorChannelJobAfterLoadTests)
+
 add_executable(EditorCaptureOutputDirectoryTests
     CaptureOutputDirectoryTests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Editor/CaptureOutputDirectory.cpp
@@ -115,6 +128,7 @@ add_executable(EditorThumbnailTests
 target_include_directories(EditorThumbnailTests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../Include
+        ${CMAKE_SOURCE_DIR}/Engine/Tests
         ${CMAKE_SOURCE_DIR}/Tests # TestTempDir.h
 )
 
@@ -132,11 +146,41 @@ ge_stage_runtime_dependencies(EditorThumbnailTests)
 
 add_test(NAME EditorThumbnailTests COMMAND EditorThumbnailTests)
 
+# ShowThumbnail and ShowImage, the editor's thumbnail on an element, over a fake thumbnail provider.
+add_executable(EditorElementThumbnailsTests
+    ElementThumbnailsTests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Editor/Assets/ElementThumbnails.cpp
+)
+
+target_include_directories(EditorElementThumbnailsTests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../Include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../Source
+)
+
+target_link_libraries(EditorElementThumbnailsTests
+    PRIVATE
+        Engine
+        EditorSDK
+        GTest::gtest
+        GTest::gtest_main
+)
+
+target_compile_features(EditorElementThumbnailsTests PRIVATE cxx_std_20)
+
+ge_set_output_tests(EditorElementThumbnailsTests)
+ge_stage_runtime_dependencies(EditorElementThumbnailsTests)
+
+add_test(NAME EditorElementThumbnailsTests COMMAND EditorElementThumbnailsTests)
+
 # Global search palette: lexical searches and the code index run as JobSystem jobs.
 add_executable(EditorUniversalSearchTests
     UniversalSearchProviderTests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/UI/UniversalSearchProvider.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Assets/AssetSearchProvider.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Assets/AssetSearch/AssetSearchProvider.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Assets/AssetSearch/AssetSearchRows.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Assets/AssetSearch/AssetSearchCounts.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Assets/AssetSearch/AssetListingJob.cpp
 )
 
 target_include_directories(EditorUniversalSearchTests
@@ -164,6 +208,7 @@ add_test(NAME EditorUniversalSearchTests COMMAND EditorUniversalSearchTests)
 add_executable(EditorThumbnailRoutingTests
     ThumbnailServiceRoutingTests.cpp
     ThumbnailResultCacheTests.cpp
+    ModelThumbnailDrawnMaterialsTests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ThumbnailService.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Inspectors/CubeLut/CubeLutStripBands.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Inspectors/CubeLut/CubeLutStripRequest.cpp
@@ -173,6 +218,7 @@ add_executable(EditorThumbnailRoutingTests
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ThumbnailImageCache.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ThumbnailImageOps.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/TextureThumbnailHandler.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/VideoThumbnailHandler.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ModelThumbnail/ModelThumbnailHandler.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ModelThumbnail/ModelThumbnailBakeQueue.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ModelThumbnail/ModelThumbnailBakedImages.cpp
@@ -183,6 +229,7 @@ add_executable(EditorThumbnailRoutingTests
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ModelThumbnail/ModelThumbnailRenderLanes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Thumbnails/ShaderGraphThumbnailMaterial.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Prefabs/PrefabThumbnailHandler.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Editor/Assets/ElementThumbnails.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Editor/Assets/ShaderGlslOpen.cpp
 )
 
@@ -190,6 +237,7 @@ target_include_directories(EditorThumbnailRoutingTests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../Include
         ${CMAKE_CURRENT_SOURCE_DIR}/../Source
+        ${CMAKE_SOURCE_DIR}/Engine/Tests
         ${CMAKE_SOURCE_DIR}/Tests # TestTempDir.h
 )
 
@@ -229,9 +277,9 @@ foreach(entry IN ITEMS Schedule:ModelThumbnailPngPersistence.cpp Persist:ModelTh
             -DOUT=${header}
             "-DBEGIN_MARKER=// GE_THUMBNAIL_CACHE_${phase_upper}_BEGIN"
             "-DEND_MARKER=// GE_THUMBNAIL_CACHE_${phase_upper}_END"
-            -P ${CMAKE_SOURCE_DIR}/Engine/Modules/CBTTerrain/Tests/ExtractShaderBlock.cmake
+            -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
         DEPENDS ../Source/Thumbnails/ModelThumbnail/${phase_source}
-            ${CMAKE_SOURCE_DIR}/Engine/Modules/CBTTerrain/Tests/ExtractShaderBlock.cmake
+            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
         VERBATIM)
     list(APPEND THUMBNAIL_CACHE_TEST_HEADERS "${header}")
 endforeach()
@@ -279,11 +327,13 @@ add_executable(AgentProviderTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/CliSessionFilesTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/AssistantAttachmentTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/ReplyTextBlocksTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/ProgramCandidatesTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/SetupJobs.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AssistantAttachment.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AssistantMode.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AssistantTools.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentSessionState.cpp
-    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFiles.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AiAssistantSettings.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Setup/AiAssistantSetupPage.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Setup/AiAssistantProgramList.cpp
@@ -307,6 +357,7 @@ add_executable(AgentProviderTests
 target_include_directories(AgentProviderTests PRIVATE
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor
     ${CMAKE_SOURCE_DIR}/Engine/Tests
+    # TestTempDir.h: the unique temp folders of the preferences roots.
     ${CMAKE_SOURCE_DIR}/Tests)
 target_link_libraries(AgentProviderTests PRIVATE
     Engine EditorSDK PlatformTestSupport nlohmann_json::nlohmann_json GTest::gtest_main)
@@ -339,6 +390,13 @@ add_executable(AiAssistantPanelTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/AssistantGateTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/DictationTextTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/MarkupContextTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/PromptFilesTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/PromptFileStripTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFiles.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFileStrip.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFileItem.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFileDropZone.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptTextArea.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AssistantGate.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AssistantActionLedger.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AssistantTurnUndo.cpp
@@ -371,6 +429,9 @@ add_executable(AiAssistantPanelTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/MarkupSearchProvider.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Conversation.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentStatusMessages.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentSetupWatch.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentSetupNotice.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/SetupJobs.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/DictationText.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/TurnMailbox.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentSessionState.cpp
@@ -397,12 +458,21 @@ add_executable(AiAssistantPanelTests
 target_include_directories(AiAssistantPanelTests PRIVATE
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor
     # UIRgTestHarness.h: a headless device for a real UIManager.
-    ${CMAKE_SOURCE_DIR}/Engine/Modules/UI/Tests)
+    ${CMAKE_SOURCE_DIR}/Engine/Modules/UI/Tests
+    # Editor/Settings/SettingsCategoryOpener.h: the host side of ShowCategory, which the SDK does not export.
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+    # TestTempDir.h: the unique temp folders of the preferences roots.
+    ${CMAKE_SOURCE_DIR}/Tests)
 target_link_libraries(AiAssistantPanelTests PRIVATE
     Engine EditorSDK PlatformTestSupport SharedHeadlessDeviceTestSupport nlohmann_json::nlohmann_json GTest::gtest_main)
 target_compile_features(AiAssistantPanelTests PRIVATE cxx_std_20)
 ge_set_output_tests(AiAssistantPanelTests)
 ge_stage_runtime_dependencies(AiAssistantPanelTests)
+# The editor's theme tokens: the prompt file strip test lays the strip out with the spacing and
+# colors the editor gives it.
+ge_stage_test_asset(AiAssistantPanelTests
+    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/theme/tokens.css"
+    "Assets/UI/theme/tokens.css")
 # The setup page's tiles, step rows and fix notices build from these layouts, read from the
 # install-assets root.
 ge_stage_test_asset(AiAssistantPanelTests
@@ -437,6 +507,7 @@ add_custom_command(TARGET AiAssistantPanelTests POST_BUILD
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/panels
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/AiAssistantSetup
+        $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/PromptFiles
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/.assetmanifest
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/.assetmanifest
@@ -451,13 +522,19 @@ add_custom_command(TARGET AiAssistantPanelTests POST_BUILD
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/AiAssistantSetup
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/PromptPanel.css
-        $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/panels/PromptPanel.css
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/PromptPanel.uxml
+        $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/panels
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentConversationRow.uxml
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/AgentConversationRow.uxml
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentModelPopover.uxml
-        $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/AgentModelPopover.uxml)
+        $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/AgentModelPopover.uxml
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.uxml
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.css
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileTooltip.uxml
+        $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/PromptFiles)
 # The copies above run when the test links, so an edit of a staged file relinks it.
 set_property(TARGET AiAssistantPanelTests APPEND PROPERTY LINK_DEPENDS
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/Fixtures/claude-dead-session.stdout
@@ -471,7 +548,10 @@ set_property(TARGET AiAssistantPanelTests APPEND PROPERTY LINK_DEPENDS
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AiAssistantSetup/AiAssistantProgramRow.uxml
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/PromptPanel.css
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentConversationRow.uxml
-    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentModelPopover.uxml)
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentModelPopover.uxml
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.uxml
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.css
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileTooltip.uxml)
 add_test(NAME AiAssistantPanelTests COMMAND AiAssistantPanelTests)
 
 # The Tripo Studio package's connection, compiled from the package tree: OAuth sign-in with a

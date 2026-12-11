@@ -110,8 +110,8 @@ TEST(ModelBoneLOD, RankingUsesOriginalJointMappingRestSpaceAndMeshRoot)
     std::copy_n(secondRest.Data(), 16u, skeleton.RestLocalMatrix.data() + 32u);
     std::copy_n(firstInverse.Data(), 16u, skeleton.InverseBind.data() + 16u);
     std::copy_n(secondInverse.Data(), 16u, skeleton.InverseBind.data() + 32u);
-    skeleton.MeshRootWorld[0] = 2.0f;
-    skeleton.MeshRootWorld[5] = 0.5f;
+    skeleton.MeshRootWorld[0][0] = 2.0f;
+    skeleton.MeshRootWorld[1][1] = 0.5f;
     skeleton.ComputeTopologicalSort();
     BoneLODAssetSettings settings;
     settings.BoneBudget = 2u;
@@ -252,9 +252,8 @@ TEST(ModelBoneLOD, StagedAdoptionPreservesLiveSkeletonAndRebindsEditedMandatoryR
     ASSERT_TRUE(assets.Initialize(root, nullptr, temporary.Path() / "AssetDatabase.assetdb",
         temporary.Path() / ".Cache"));
     assets.WaitForStartupScan();
-    ModelAssetSettings rigSettings;
-    rigSettings.RigKind = ModelRigKind::NotHumanoid;
-    ASSERT_TRUE(rigSettings.Save(assets.GetRegistry(), path));
+    ASSERT_TRUE(assets.GetRegistry().SetMetaValue(path, ModelAssetSettings::kRigKindKey,
+        ModelAssetSettings::RigKindToMeta(ModelRigKind::NotHumanoid)));
     AssetManager::ScopedThreadAssetManager loading(&assets);
     auto original = MakeReductionSkeleton({-1, 0, 0, 0, 0});
     original.BoneNames = {"Root", "Bone1", "Bone2", "Bone3", "Bone4"};

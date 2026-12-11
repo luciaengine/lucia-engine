@@ -5,13 +5,16 @@
 #include "InspectorRegistry.h"
 #include "UndoRedo/History/HistoryReplayScope.h"
 #include "UndoRedo/History/HistoryValueFormatter.h"
+#include "UndoRedo/History/HistoryWorldRef.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include "Components/Name.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 
+#include <cstdint>
 #include <cstring>
+#include <string>
 #include <utility>
 
 namespace GameEngine
@@ -21,55 +24,84 @@ namespace
 constexpr std::size_t kMaxEntityNameBytes = sizeof(Components::Name::value) - 1;
 constexpr const char* kRenameEntityLabel = "Rename Entity";
 
-bool RestoreEntityName(ECS::World& world, ECS::EntityHandle entity,
-                       const Editor::HistorySnapshotTarget::Snapshot& bytes)
+// What a rename step keeps: the world by its id and handle epoch, so a step never writes into a
+// replaced world, and the entity.
+struct EntityNameTarget
 {
+    Editor::HistoryWorldRef World;
+    ECS::EntityHandle Entity{};
+    Editor::EditorChangeNotifications* Notifications = nullptr;
+};
+
+// The world while the target's entity lives in it; null after the world was replaced or the entity destroyed.
+ECS::World* ResolveEntityNameWorld(const EntityNameTarget& target)
+{
+    ECS::World* world = target.World.Resolve();
+    return world && world->IsValid(target.Entity) ? world : nullptr;
+}
+
+bool IsEntityNameTargetLive(const EntityNameTarget& target)
+{
+    return ResolveEntityNameWorld(target) != nullptr;
+}
+
+// An entity with no Name captures as an empty snapshot.
+bool CaptureEntityName(const EntityNameTarget& target, Editor::HistorySnapshotTarget::Snapshot& bytes)
+{
+    ECS::World* world = ResolveEntityNameWorld(target);
+    if (!world)
+        return false;
+    bytes.clear();
+    return !world->HasComponent<Components::Name>(target.Entity) ||
+           world->CaptureComponentBytes(target.Entity, ECS::GetComponentTypeId<Components::Name>(), bytes);
+}
+
+// An empty snapshot removes the Name.
+bool ApplyEntityName(const EntityNameTarget& target, const Editor::HistorySnapshotTarget::Snapshot& bytes)
+{
+    ECS::World* world = ResolveEntityNameWorld(target);
+    if (!world)
+        return false;
     if (bytes.empty())
     {
-        world.RemoveComponentImmediate<Components::Name>(entity);
+        world->RemoveComponentImmediate<Components::Name>(target.Entity);
         return true;
     }
-    return world.ApplyComponentBytesImmediate(entity, ECS::GetComponentTypeId<Components::Name>(), bytes);
+    return world->ApplyComponentBytesImmediate(target.Entity, ECS::GetComponentTypeId<Components::Name>(), bytes);
+}
+
+// An undo or redo outside a history replay is the field's own write; it announces a Commit.
+void NotifyEntityName(const EntityNameTarget& target, Editor::EditChangeKind kind)
+{
+    ECS::World* world = ResolveEntityNameWorld(target);
+    if (!target.Notifications || !world)
+        return;
+    const auto changeKind = kind == Editor::EditChangeKind::UndoRedo && !Editor::HistoryReplayScope::IsActive()
+        ? Editor::EditChangeKind::Commit : kind;
+    target.Notifications->NotifyComponentChanged(
+        {world, target.Entity, ECS::GetComponentTypeId<Components::Name>(), changeKind});
+}
+
+std::string DescribeEntityName(const EntityNameTarget&, const Editor::HistorySnapshotTarget::Snapshot& before,
+                               const Editor::HistorySnapshotTarget::Snapshot& after)
+{
+    return Editor::HistoryValueFormatter::DescribeComponent(ECS::GetComponentTypeId<Components::Name>(), before, after);
+}
+
+// "Renamed: Key Light": the entity as it is named after the step.
+std::string TitleEntityName(const EntityNameTarget& target, const Editor::HistorySnapshotTarget::Snapshot&,
+                            const Editor::HistorySnapshotTarget::Snapshot&)
+{
+    const ECS::World* world = ResolveEntityNameWorld(target);
+    return "Renamed: " +
+           (world ? Editor::EntityDisplayName(*world, target.Entity) : Editor::EntityIdLabel(target.Entity));
 }
 
 Editor::HistorySnapshotTarget MakeEntityNameTarget(const InspectorContext& context)
 {
-    ECS::World* world = context.World;
-    const ECS::EntityHandle entity = context.Entity;
-    const auto worldId = world->GetWorldId();
-    const auto typeId = ECS::GetComponentTypeId<Components::Name>();
-    Editor::HistorySnapshotTarget target;
-    target.debugLabel = kRenameEntityLabel;
-    target.Describe = [typeId](const auto& before, const auto& after)
-    {
-        return Editor::HistoryValueFormatter::DescribeComponent(typeId, before, after);
-    };
-    target.Validate = [world, entity, worldId]
-    {
-        return ECS::World::FindLiveWorld(worldId) == world && world->IsValid(entity);
-    };
-    target.Capture = [world, entity, typeId, validate = target.Validate](auto& bytes)
-    {
-        if (!validate())
-            return false;
-        bytes.clear();
-        return !world->HasComponent<Components::Name>(entity) || world->CaptureComponentBytes(entity, typeId, bytes);
-    };
-    target.Apply = [world, entity, validate = target.Validate](const auto& bytes)
-    {
-        return validate() && RestoreEntityName(*world, entity, bytes);
-    };
-    target.Notify = [world, entity, notifications = context.ChangeNotifications,
-                     validate = target.Validate](Editor::EditChangeKind kind)
-    {
-        if (!notifications || !validate())
-            return;
-        const auto changeKind = kind == Editor::EditChangeKind::UndoRedo && !Editor::HistoryReplayScope::IsActive()
-            ? Editor::EditChangeKind::Commit : kind;
-        notifications->NotifyComponentChanged(
-            {world, entity, ECS::GetComponentTypeId<Components::Name>(), changeKind});
-    };
-    return target;
+    EntityNameTarget state{Editor::HistoryWorldRef(context.World), context.Entity, context.ChangeNotifications};
+    return Editor::HistorySnapshotTarget(std::move(state), &CaptureEntityName, &ApplyEntityName, &NotifyEntityName,
+                                         &DescribeEntityName, &IsEntityNameTargetLive, &TitleEntityName);
 }
 }
 
@@ -93,6 +125,15 @@ InspectorEntityNameField::~InspectorEntityNameField()
 {
     if (m_Edit)
         m_Edit.Commit();
+}
+
+void InspectorEntityNameField::ShowCurrentName()
+{
+    if (IsInFocusChain())
+        return;
+    const std::string text = Editor::EntityDisplayName(*m_World, m_Entity) + m_SelectionSuffix;
+    if (GetValue() != text)
+        SetValueWithoutNotify(text);
 }
 
 void InspectorEntityNameField::PreviewName(const std::string& text)
@@ -144,8 +185,6 @@ void InspectorEntityNameField::CommitName()
     if (m_Edit)
         m_Edit.Commit();
     m_Edit = {};
-    if (m_Undo && !m_Undo->CommitPendingEdit())
-        return;
     if (m_Target.Capture(m_InitialName))
     {
         const auto* name = m_World->GetComponent<Components::Name>(m_Entity);

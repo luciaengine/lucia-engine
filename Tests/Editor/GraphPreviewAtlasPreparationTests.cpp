@@ -177,7 +177,8 @@ class GraphPreviewAtlasPreparationTest : public ::testing::TestWithParam<Graphic
         auto& variants = m_Services->Materials().Variants();
         const auto key = variants.EnqueueColorVariantCompileForTesting(
             material, flags, PrimitiveTopology::TriangleList, MaterialKeyword::IBL,
-            1u, winding.value_or(basePipeline.Rasterization.frontFace));
+            1u, winding.value_or(basePipeline.Rasterization.frontFace),
+            ColorDepthTest::Material);
         variants.SubmitPendingVariantCompiles();
         m_Services->Materials().FlushAsyncMaterialCompiles();
         published = variants.SnapshotColorVariantForTesting(key);

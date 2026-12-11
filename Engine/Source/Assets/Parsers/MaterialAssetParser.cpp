@@ -3,7 +3,7 @@
 #include "Assets/MaterialXImport.h"
 
 #include "AssetCore/DepEdge.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "FileSystem/FileSystem.h"
 #include "Types/PathUtils.h"
 #include "AssetCore/GUID.h"

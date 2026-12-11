@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-// The two-bone rig fixture and the named channel that the clip binding tests use.
+// The two-bone rig fixture and the named channel that the animation system tests and the clip binding tests share.
 namespace GameEngine
 {
 
@@ -47,7 +47,7 @@ inline AnimChannel MakeRotationChannelByName(uint32 boneIndex, const char* name)
     return ch;
 }
 
-// A two-bone rig (Hips over Spine) at the identity bind pose.
+// A two-bone rig (Hips over Spine) at the identity bind pose, and a clip played on it with no retarget map.
 // The engine runs for each test and shuts down also when an ASSERT ends the test early.
 class ClipBonesMissingFromTheRigTests : public ::testing::Test
 {
@@ -89,7 +89,51 @@ protected:
         return skeletonId;
     }
 
+    // Plays `channels`, keyed a quarter turn from the rest pose, for four frames; fills m_Warnings and m_Pose.
+    void Play(uint32 skeletonId, std::vector<AnimChannel> channels)
+    {
+        for (AnimChannel& channel : channels)
+        {
+            channel.keys[0].rotation[2] = 0.70710678f;
+            channel.keys[0].rotation[3] = 0.70710678f;
+        }
+        const GUID clipGuid = GUID::Generate();
+        auto clip = MakeShared<AnimationClip>(clipGuid, std::filesystem::path("Synthetic") / "OtherRigWalk.anim");
+        clip->SetChannelsAndDurationForTest(std::move(channels), 1.0f);
+        ASSERT_TRUE(Engine::Renderer::TestHooks::SetClipCacheForTest(clipGuid, clip));
+
+        auto& skeletons = Engine::Renderer::SkeletonStore::Instance();
+        Components::AnimatorRef animatorRef{};
+        animatorRef.ClipIndex = Engine::Renderer::ClipStore::Instance().GetIndexIfPresent(clipGuid);
+        ASSERT_NE(animatorRef.ClipIndex, 0u);
+        m_ClipIndex = animatorRef.ClipIndex;
+        Components::SkeletonRef skeletonRef{};
+        skeletonRef.skeletonId = skeletonId;
+        skeletonRef.runtimeId = skeletons.CreateRuntime(skeletonId);
+
+        // The system watches the AssetManager's events, so it ends before the engine shuts down.
+        Engine::Renderer::RenderServices renderServices;
+        Engine::Renderer::AnimationSystem system{&renderServices};
+        ECS::World world{nullptr};
+        Engine::Renderer::RegisterRenderWorldHooks(world);
+        const ECS::EntityHandle character = world.CreateEntity();
+        world.AddComponentImmediate(character, animatorRef);
+        world.AddComponentImmediate(character, skeletonRef);
+        TestLog::ScopedEngineLogCapture capture(&m_Warnings, Logger::LogLevel::Warning);
+        Logger::Log::Warning("ClipBonesMissing sink is live");
+        for (int frame = 0; frame < 4; ++frame)
+            system.Update(world, 1.0f / 30.0f);
+        Logger::Log::Flush();
+        if (const auto* runtime = skeletons.GetRuntime(skeletonRef.runtimeId))
+            m_Pose = runtime->CompactSkinMatrices;
+        ASSERT_FALSE(m_Warnings.empty()) << "the warning capture saw nothing";
+        ASSERT_EQ(m_Pose.size(), m_BindPalette.size());
+    }
+
+    std::vector<std::string> m_Warnings;
+    std::vector<float32> m_Pose;
     std::vector<float32> m_BindPalette;
+    uint32 m_ClipIndex = 0;
 };
 
 } // namespace GameEngine

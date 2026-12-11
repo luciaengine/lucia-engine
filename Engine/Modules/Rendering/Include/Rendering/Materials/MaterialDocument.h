@@ -22,6 +22,9 @@ using MaterialValue = std::variant<
     std::vector<float> // vec2/vec3/vec4 encoded as float array
     >;
 
+// A material's property values by key.
+using MaterialPropertyMap = std::unordered_map<std::string, MaterialValue>;
+
 // Cutoff the alpha test compares against when a Mask document authors no
 // `alphaCutoff` property. The fragment stage discards on
 // `opacity < clamp(alphaCutoff, 0, 1)` — strict `<`, and clamped, so an
@@ -45,7 +48,7 @@ enum class MaterialTextureFilter : uint8_t
     Bilinear  = 1, // linear min/mag + nearest mip (no mip interpolation)
     Point     = 2, // nearest min/mag (pixel-art / debug)
     // Linear min/mag + linear mip with no anisotropy: an atlas whose surface keeps each read inside one
-    // tile, where an anisotropic footprint would reach the next tile.
+    // tile, where an anisotropic footprint would reach the next tile (such as a baked impostor or far form's frames).
     TrilinearIsotropic = 3
 };
 
@@ -92,9 +95,11 @@ struct MaterialDocument
     // when baseColor is absent or carries no alpha channel.
     float DefaultOpacity() const;
 
-    // The cutoff of a Mask document's alpha test: the authored `alphaCutoff`, not clamped, or
-    // kDefaultAlphaCutoff when absent. Nullopt for any other alpha mode, or when the property is
-    // not a float.
+    // The authored `alphaCutoff`, not clamped; kDefaultAlphaCutoff when absent, nullopt when the
+    // property is not a float.
+    std::optional<float> AuthoredAlphaCutoff() const;
+
+    // The authored cutoff of a Mask document's alpha test; nullopt for any other alpha mode.
     std::optional<float> MaskCutoff() const;
 
     // Fill every StandardPBR property this document does not already author, so a
@@ -182,7 +187,7 @@ struct MaterialDocument
     // Keys owned by a material instance. Graph defaults must not replace these values.
     std::vector<std::string> graphPropertyOverrides;
 
-    std::unordered_map<std::string, MaterialValue> properties;
+    MaterialPropertyMap properties;
     std::unordered_map<std::string, std::string> textures; // name -> GUID string (v3) or path (v2)
 
     // Source-relative path companion to the GUID in `textures` (same name key).

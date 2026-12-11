@@ -2,7 +2,7 @@
 
 #include "CancelToken.h"
 #include "JsonFields.h"
-#include "PromptFiles.h"
+#include "PromptFiles/PromptFiles.h"
 
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Platform/Process.h"
@@ -178,7 +178,7 @@ EditorToolBridge::Answer EditorToolBridge::RunTool(const std::string& name, cons
     launch.Executable = m_Attachment.Node;
     launch.Arguments = {m_BridgeScript, "call", name};
     if (m_Images == ToolImages::Returned)
-        launch.Arguments.insert(launch.Arguments.end(), {"--image-dir", PathUtf8(m_ImageFolder)});
+        launch.Arguments.insert(launch.Arguments.end(), {"--image-dir", PathToUtf8(m_ImageFolder)});
     else
         launch.Arguments.push_back("--text-only");
     for (const auto& [variable, value] : m_Attachment.Environment)
@@ -213,7 +213,7 @@ void EditorToolBridge::TakeImages(const nlohmann::json& content, Answer& answer)
         // Only a file the bridge wrote in this process's folder is read and deleted.
         if (m_Images != ToolImages::Returned || path.parent_path() != m_ImageFolder)
             continue;
-        PromptFileLoad load = PromptFiles::Load(path);
+        PromptFileLoad load = PromptFiles::Load(path, {});
         std::error_code error;
         std::filesystem::remove(path, error);
         if (load.File && load.File->Kind == PromptFileKind::Image)

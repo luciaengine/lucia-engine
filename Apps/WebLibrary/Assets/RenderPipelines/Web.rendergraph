@@ -1752,13 +1752,8 @@
     {
       "enabled": true,
       "id": "Tonemap",
-      "inputUsages": {
-        "uDepth": "Sampled"
-      },
       "inputs": {
-        "uDepth": "View.DepthResolved",
-        "uHDRColor": "HDRPhysicalDoF",
-        "uStarLight": "SkyStarLight"
+        "uHDRColor": "HDRPhysicalDoF"
       },
       "buffers": {
         "uExposure": "ExposureHistory"
@@ -1776,9 +1771,7 @@
       "samplers": {
         "uLut1d": "LinearClamp",
         "uLut3d": "LinearClamp",
-        "uDepth": "PointClamp",
-        "uHDRColor": "LinearClamp",
-        "uStarLight": "LinearClamp"
+        "uHDRColor": "LinearClamp"
       },
       "serviceTextures": [
         "uLut3d",

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -24,12 +25,15 @@ struct MaterialBuildContext;
 /// without composing the variant's source and hashing its include closure to find the key.
 /// An input the index does not hold falls through to that path.
 ///
-/// An index is valid for matching compile inputs or when the runtime additionally supports optional
-/// fragment demotion. The compile inputs (CurrentCompileInputs) include
-/// the cache key's format and SPIR-V target and the shader profile. It records each shader source
-/// file (ShaderSourceIdentity) with a content hash. Load refuses an index when one of those sources
-/// is missing or has changed, when its compile inputs are incompatible, or when its format version
-/// differs. The runtime composes variants from the shipped sources when it cannot use the index.
+/// An index is valid for matching compile inputs (CurrentCompileInputs: the cache key's format and
+/// SPIR-V target and the shader profile, or compatible optional fragment demotion) and for the shader
+/// sources its programs were composed from: it records each source file (ShaderSourceIdentity) with a
+/// content hash, and Load refuses it when one is missing or changed under the runtime's roots, when it
+/// was written for incompatible inputs, or under another kShaderProgramIndexVersion. A stale index is
+/// never trusted: a variant it would have served composes from the shipped sources instead.
+/// A device shader input (kDeviceShaderInputs) reaches only the programs that read it, so an entry's
+/// key folds the device defines its program takes: a device that differs from the cook's device in
+/// an input is served every entry that does not read it.
 class ShaderProgramIndex
 {
 public:
@@ -37,8 +41,10 @@ public:
     {
         /// The build's input key (MaterialBuildResult::programIndexKey).
         uint64_t InputKey = 0;
-        /// The program's package, relative to the cache root that holds the index.
+        /// The program's package as UTF-8 text, relative to the cache root that holds the index.
         std::string PackagePath;
+        /// The device shader inputs its program reads (MaterialBuildResult::programIndexDeviceInputs).
+        uint8_t DeviceInputs = 0;
     };
 
     struct Counts
@@ -47,7 +53,8 @@ public:
         uint64_t Misses = 0;
     };
 
-    /// The compile inputs this process keys programs under.
+    /// The compile inputs every program this process composes folds: what an index must have
+    /// been written for (or be compatible with) to be used here.
     static std::string CurrentCompileInputs();
 
     /// Writes `entries` as the index at `path`, for the current compile inputs and for `sources`,
@@ -82,9 +89,33 @@ public:
     size_t Size() const { return m_Entries.size(); }
     const std::filesystem::path& CacheRoot() const { return m_CacheRoot; }
 
+    /// The entries this device is served: those whose programs read no device shader input that
+    /// this device and the cook's device differ in. Each other entry's variant composes at first
+    /// use and compiles once on this machine.
+    size_t ServedOnThisDevice() const;
+
+    /// The device shader inputs this device and the cook's device differ in, named with the side
+    /// that has each, for a log line; empty when they do not differ.
+    std::string DeviceInputsDifference() const;
+
+    ShaderProgramIndex() = default;
+    // Not copied or moved: the loaded entries view the index's own bytes.
+    ShaderProgramIndex(const ShaderProgramIndex&) = delete;
+    ShaderProgramIndex& operator=(const ShaderProgramIndex&) = delete;
+
 private:
-    std::vector<Entry> m_Entries; // sorted by InputKey, unique
+    // An entry as the loaded file holds it: its package path is a view into m_Bytes.
+    struct LoadedEntry
+    {
+        uint64_t InputKey = 0;
+        std::string_view PackagePath;
+        uint8_t DeviceInputs = 0;
+    };
+
+    std::vector<uint8_t> m_Bytes;       // the index file as read; m_Entries view it
+    std::vector<LoadedEntry> m_Entries; // sorted by InputKey, unique
     std::filesystem::path m_CacheRoot;
+    uint8_t m_CookedDeviceInputs = 0; // the device shader inputs the cook's device had
     mutable std::atomic<uint64_t> m_Hits{0};
     mutable std::atomic<uint64_t> m_Misses{0};
 };

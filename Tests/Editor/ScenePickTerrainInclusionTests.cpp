@@ -88,12 +88,9 @@ class ScenePickTerrainInclusionTests : public ::testing::Test
             TerrainService::Shutdown();
     }
 
-    static Ray3D DownAtCentre()
+    static GameEngine::Mathematics::WorldRay DownAtCentre()
     {
-        Ray3D ray;
-        ray.origin = Vector3(0.0f, 100.0f, 0.0f);
-        ray.direction = Vector3(0.0f, -1.0f, 0.0f);
-        return ray;
+        return GameEngine::Mathematics::WorldRay{GameEngine::Mathematics::WorldPosition{0.0, 100.0, 0.0}, Vector3(0.0f, -1.0f, 0.0f)};
     }
 
     World m_World;
@@ -109,8 +106,8 @@ TEST_F(ScenePickTerrainInclusionTests, RaycastSceneHitsTheTerrain)
     const auto result = RaycastScene(DownAtCentre(), m_World, PickOptions{});
     ASSERT_TRUE(result.Hit);
     EXPECT_EQ(result.Best.Kind, PickableKind::Terrain);
-    EXPECT_EQ(result.Best.Entity.Bits(), m_Terrain.Bits());
-    EXPECT_NEAR(result.Best.Point.y, 0.0f, 0.1f);
+    EXPECT_EQ(result.Best.Entity, m_Terrain);
+    EXPECT_NEAR(result.Best.Point.Y, 0.0, 0.1);
 }
 
 // The defect: the selection path's entry point returned no hits at all over a terrain.
@@ -121,8 +118,8 @@ TEST_F(ScenePickTerrainInclusionTests, RaycastSceneAllHitsTheTerrain)
 
     ASSERT_EQ(hits.size(), 1u);
     EXPECT_EQ(hits[0].Kind, PickableKind::Terrain);
-    EXPECT_EQ(hits[0].Entity.Bits(), m_Terrain.Bits());
-    EXPECT_NEAR(hits[0].Point.y, 0.0f, 0.1f);
+    EXPECT_EQ(hits[0].Entity, m_Terrain);
+    EXPECT_NEAR(hits[0].Point.Y, 0.0, 0.1);
     EXPECT_NEAR(hits[0].Distance, 100.0f, 0.2f);
 }
 
@@ -161,7 +158,7 @@ TEST_F(ScenePickTerrainInclusionTests, BothEntryPointsAgreeOnTheNearestHit)
 
     ASSERT_TRUE(best.Hit);
     ASSERT_FALSE(hits.empty());
-    EXPECT_EQ(hits.front().Entity.Bits(), best.Best.Entity.Bits());
+    EXPECT_EQ(hits.front().Entity, best.Best.Entity);
     EXPECT_EQ(hits.front().Kind, best.Best.Kind);
     EXPECT_NEAR(hits.front().Distance, best.Best.Distance, 1e-3f);
 }
@@ -170,9 +167,8 @@ TEST_F(ScenePickTerrainInclusionTests, BothEntryPointsAgreeOnTheNearestHit)
 // "always one hit".
 TEST_F(ScenePickTerrainInclusionTests, RaycastSceneAllMissesOutsideTheFootprint)
 {
-    Ray3D ray;
-    ray.origin = Vector3(kTerrainSize * 4.0f, 100.0f, 0.0f);
-    ray.direction = Vector3(0.0f, -1.0f, 0.0f);
+    const GameEngine::Mathematics::WorldRay ray{GameEngine::Mathematics::WorldPosition{kTerrainSize * 4.0, 100.0, 0.0},
+                                              Vector3(0.0f, -1.0f, 0.0f)};
 
     std::vector<PickHit> hits;
     RaycastSceneAll(ray, m_World, hits, PickOptions{});

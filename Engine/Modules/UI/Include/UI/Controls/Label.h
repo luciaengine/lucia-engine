@@ -9,7 +9,7 @@ namespace GameEngine {
 
 class Label : public UIElement, public ITextMeasurable {
 public:
-    Label() { m_TextMeasurable = this; }
+    Label() { SetTextMeasurable(this); }
 
     // Resolve a stable message key using the owning UIManager's catalog.
     // fallback is literal text shown without a catalog or when resolution fails.

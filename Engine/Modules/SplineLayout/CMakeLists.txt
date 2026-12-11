@@ -13,6 +13,7 @@ add_library(SplineLayout OBJECT
     Source/TileLayout.cpp
 )
 target_compile_features(SplineLayout PUBLIC cxx_std_20)
+target_compile_options(SplineLayout PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang>:-ffp-contract=off>)
 target_include_directories(SplineLayout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Include)
 target_link_libraries(SplineLayout PUBLIC Types Mathematics AssetCore ECSComponents SplineGeometry)
 set_target_properties(SplineLayout PROPERTIES FOLDER "Engine/Modules")
@@ -27,11 +28,10 @@ if(BUILD_TESTING)
         Tests/SplineStationJitterTests.cpp
         Tests/TileLayoutTests.cpp
     )
-    # OBJECT dependencies propagate headers, not object files: the recipe's
-    # asset references need AssetCore's GUID constructor, the span miter
-    # SplineGeometry's plane cut, and the allocation hook Memory's counter (ECS
-    # links Memory, so this executable's own copy compiles empty), in this standalone link.
-    target_link_libraries(SplineLayoutTests PRIVATE SplineLayout SplineGeometry AssetCore Memory GTest::gtest GTest::gtest_main)
+    # OBJECT dependencies pass headers, not objects: this standalone link names AssetCore (the GUID
+    # constructor), SplineGeometry (the plane cut), Memory (the allocation counter; ECS's copy compiles
+    # empty) and, for the SharedFileRead AssetCore calls, FileSystemCore's objects with Logger.
+    target_link_libraries(SplineLayoutTests PRIVATE SplineLayout SplineGeometry AssetCore FileSystemObjects Logger Memory GTest::gtest GTest::gtest_main)
     set_target_properties(SplineLayoutTests PROPERTIES FOLDER "Engine/Tests/SplineLayout")
     ge_set_output_tests(SplineLayoutTests)
     ge_stage_runtime_dependencies(SplineLayoutTests)

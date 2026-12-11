@@ -356,7 +356,8 @@ std::optional<ForestStandDrawHeads> PrepareStandMesh(RenderServices& services, R
     const bool masked = mat->GetAlphaMode() == MaterialAlphaMode::Mask;
     const auto head = ChooseDepthHeadPipeline(Rendering::MaterialKeyword::None, DepthPassType::Prepass,
                                               masked, /*vertexModified=*/false, /*sharedDepthOffered=*/false,
-                                              WritesReliefDepth(mat->GetVariantKey().materialKeywords));
+                                              WritesReliefDepth(mat->GetVariantKey().materialKeywords),
+                                              /*shadesAlongRay=*/false);
     auto& variants = services.Materials().Variants();
     const auto* variant = variants.FindOrRequestPrepassVariant(
         *mat, color.VertexFlags, geometry->topology, head.Keywords, services.GetFrontFace());

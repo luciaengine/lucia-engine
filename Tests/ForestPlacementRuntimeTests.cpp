@@ -1,6 +1,7 @@
 #include "PackedPlacementTestArchive.h"
 
 #include "Assets/AssetManager.h"
+#include "FileSystem/FileReadQueue.h"
 #include "ForestPlacementGpuUploads.h"
 #include "ForestPlacementRenderState.h"
 #include "ForestPlacementRuntime.h"
@@ -475,8 +476,9 @@ TEST_F(ForestPlacementRuntimeTest, StreamRejectsArrivedBytesWhenTheCameraRetires
     std::shared_ptr<ForestPlacementRuntime> runtime = ForestPlacementRuntime::Open(file, {.DetailSlots = 1, .ReadsPerFrame = 1}, error);
     ASSERT_TRUE(runtime) << error;
     JobSystem::WorkStealingThreadPool jobs(0);
+    FileSystem::FileReadQueue readQueue(jobs);
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(&jobs));
+    ASSERT_TRUE(assets.Initialize(&readQueue));
     ForestPlacementStream stream(runtime);
     ForestPlacementFrame plan;
     std::vector<ForestPlacementUpload> uploads;
@@ -523,8 +525,9 @@ TEST_F(ForestPlacementRuntimeTest, AdjacentPagesShareAReadWhileKeepingIndependen
     auto runtime = ForestPlacementRuntime::Open(file, {.DetailSlots = 2, .ReadsPerFrame = 2}, error);
     ASSERT_TRUE(runtime) << error;
     JobSystem::WorkStealingThreadPool jobs(0);
+    FileSystem::FileReadQueue readQueue(jobs);
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(&jobs));
+    ASSERT_TRUE(assets.Initialize(&readQueue));
     ForestPlacementStream stream(runtime);
     ForestPlacementFrame plan;
     std::vector<ForestPlacementUpload> uploads;
@@ -551,8 +554,9 @@ TEST_F(ForestPlacementRuntimeTest, ACoalescedReadKeepsTheOtherPageWhenOneTicketI
     auto runtime = ForestPlacementRuntime::Open(file, {.DetailSlots = 2, .ReadsPerFrame = 2}, error);
     ASSERT_TRUE(runtime) << error;
     JobSystem::WorkStealingThreadPool jobs(0);
+    FileSystem::FileReadQueue readQueue(jobs);
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(&jobs));
+    ASSERT_TRUE(assets.Initialize(&readQueue));
     ForestPlacementStream stream(runtime);
     ForestPlacementFrame plan;
     std::vector<ForestPlacementUpload> uploads;
@@ -587,8 +591,9 @@ TEST_F(ForestPlacementRuntimeTest, ACoalescedReadVerifiesEveryPageChecksumIndepe
     auto runtime = ForestPlacementRuntime::Open(file, {.DetailSlots = 2, .ReadsPerFrame = 2}, error);
     ASSERT_TRUE(runtime) << error;
     JobSystem::WorkStealingThreadPool jobs(0);
+    FileSystem::FileReadQueue readQueue(jobs);
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(&jobs));
+    ASSERT_TRUE(assets.Initialize(&readQueue));
     ForestPlacementStream stream(runtime);
     ForestPlacementFrame plan;
     std::vector<ForestPlacementUpload> uploads;

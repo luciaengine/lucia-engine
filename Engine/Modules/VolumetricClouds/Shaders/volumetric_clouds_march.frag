@@ -72,6 +72,14 @@ layout(set = 0, binding = 4, std140) uniform CloudParamsBlock
     float sunColorB;
     float sunIntensity;
     float historyWeight;
+    // The noise coordinates of this view's render origin, per noise volume, reduced to one tile in double on
+    // the CPU (FillVolumetricCloudsNoiseOrigin). Zero in sector (0,0,0).
+    float shapeOriginX;
+    float shapeOriginY;
+    float shapeOriginZ;
+    float detailOriginX;
+    float detailOriginY;
+    float detailOriginZ;
 } CloudParams;
 
 #if defined(GE_COMPAT_PROFILE)
@@ -196,6 +204,7 @@ float InterleavedGradientNoise(vec2 pixel)
 // rayPos is relative to the render origin.
 float SampleDensity(vec3 rayPos)
 {
+    // Mirror of kVolumetricCloudsNoiseFrequency (VolumetricCloudsParamsUBO.h): noise tiles per meter at CloudScale 1.
     const float kBaseScale = 1.0 / 1000.0;
     const float kOffsetSpeed = 1.0 / 100.0;
 
@@ -204,18 +213,18 @@ float SampleDensity(vec3 rayPos)
     vec2 centerXZ = ViewParams.ge_cameraPosRel.xz;
 
     float time = pc.shaderAnimationTime * kUnityTimeXScale * CloudParams.timeScale;
-    // Sampled in WORLD space, the relative position plus the render origin: the disc follows the viewer,
-    // the cloud shapes do not, so flying through the layer moves you past clouds instead of dragging them
-    // along. The noise coordinate has the precision of an fp32 world position.
-    vec3 worldPos = rayPos + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    // Anchored to the world: the relative position plus the noise coordinates of the render origin. The disc
+    // follows the viewer, the cloud shapes do not, so flying through the layer moves you past clouds instead of
+    // dragging them along.
     vec3 shapeOffset = vec3(CloudParams.shapeOffsetX, CloudParams.shapeOffsetY, CloudParams.shapeOffsetZ);
+    vec3 shapeOrigin = vec3(CloudParams.shapeOriginX, CloudParams.shapeOriginY, CloudParams.shapeOriginZ);
     // Wind is a WORLD-space drift (kWorldWind converts the animation clock to
     // world units) folded into the sample position at the same scale as the
     // position itself, so changing CloudScale resizes the clouds without also
     // changing how fast they travel.
     vec3 windShape = vec3(time, time * 0.1, time * 0.2) * CloudParams.baseSpeed * kWorldWind;
-    vec3 shapeSamplePos = (worldPos + windShape) * kBaseScale * CloudParams.cloudScale +
-                          shapeOffset * kOffsetSpeed;
+    vec3 shapeSamplePos = (rayPos + windShape) * kBaseScale * CloudParams.cloudScale +
+                          shapeOffset * kOffsetSpeed + shapeOrigin;
 
     // Radial falloff toward the rim of the disc, over its outer fifth — the
     // round counterpart of upstream's fixed 50-unit box-edge fade, and what
@@ -249,9 +258,10 @@ float SampleDensity(vec3 rayPos)
     {
         vec3 detailOffset = vec3(CloudParams.detailOffsetX, CloudParams.detailOffsetY, CloudParams.detailOffsetZ);
         vec3 windDetail = vec3(time * 0.4, -time, time * 0.1) * CloudParams.detailSpeed * kWorldWind;
-        vec3 detailSamplePos = (worldPos + windDetail) * kBaseScale * CloudParams.cloudScale *
+        vec3 detailOrigin = vec3(CloudParams.detailOriginX, CloudParams.detailOriginY, CloudParams.detailOriginZ);
+        vec3 detailSamplePos = (rayPos + windDetail) * kBaseScale * CloudParams.cloudScale *
                                    CloudParams.detailNoiseScale +
-                               detailOffset * kOffsetSpeed;
+                               detailOffset * kOffsetSpeed + detailOrigin;
         vec3 detailNoise = textureLod(uDetailNoise, detailSamplePos, 0.0).rgb;
 #if defined(GE_COMPAT_PROFILE)
         for (int channel = 0; channel < 3; ++channel)

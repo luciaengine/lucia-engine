@@ -40,7 +40,7 @@ bool TryPackMeshSortKeys(std::span<const RenderSortKey> keys, std::span<const EC
         // The wide comparator treats positive and negative zero as equal.
         const uint32 bits = std::bit_cast<uint32>(depth == 0.0f ? 0.0f : depth);
         const uint32 sortable = (bits & kFloatSignBit) ? ~bits : bits ^ kFloatSignBit;
-        packed.push_back({(uint64(~sortable) << 32) | entities[index].Bits(), index});
+        packed.push_back({(uint64(~sortable) << 32) | entities[index].Index, index});
     }
     return true;
 }
@@ -81,7 +81,7 @@ void BuildTransparentComposition(
             if (familyA != familyB) return familyA < familyB;
             const auto entityA = entityAt(a);
             const auto entityB = entityAt(b);
-            if (entityA.Bits() != entityB.Bits()) return entityA.Bits() < entityB.Bits();
+            if (entityA != entityB) return entityA < entityB;
             const uint32 subA = a < meshCount ? 0u : contributors[a - meshCount].SubOrder;
             const uint32 subB = b < meshCount ? 0u : contributors[b - meshCount].SubOrder;
             if (subA != subB) return subA < subB;

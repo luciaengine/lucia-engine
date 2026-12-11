@@ -49,7 +49,7 @@ class ShadowMapNode final : public IRenderPipelineNode
     static constexpr uint32_t kDefaultCascadeCount = 4u;
     static constexpr uint32_t kMaxCascadeCount = 4u;
     static constexpr uint32_t kDefaultCascadeResolution = 2048u;
-    static constexpr uint32_t kMinCascadeResolution = 256u;
+    static constexpr uint32_t kMinCascadeResolution = 64u;
     static constexpr uint32_t kMaxCascadeResolution = 8192u;
     static constexpr float kDefaultSplitLambda = 0.5f;
     static constexpr float kDefaultMaxShadowDistance = 100.0f;

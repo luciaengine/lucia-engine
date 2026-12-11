@@ -1,5 +1,6 @@
 #include "Animation/Skeleton/SkeletonData.h"
 
+#include "Animation/AnimationClip.h"
 #include "Types/StringId.h"
 
 #include <queue>
@@ -31,9 +32,10 @@ void SkeletonData::BuildBoneNameLookup()
     BoneNameLookup.reserve(BoneCount);
     for (uint32 i = 0; i < BoneCount && i < BoneNameIds.size(); ++i)
     {
+        // A name that two bones share keeps its first bone: try_emplace does not replace an entry.
         const StringId id = BoneNameIds[i];
         if (id != 0)
-            BoneNameLookup.emplace(id, i);
+            BoneNameLookup.try_emplace(id, i);
     }
 }
 
@@ -57,6 +59,11 @@ uint32 SkeletonData::BoneOfChannel(uint32 channelBone, StringId channelNameId) c
     if (storedIsBone && channelBone < BoneNameIds.size() && BoneNameIds[channelBone] == channelNameId)
         return channelBone;
     return ResolveBoneIndex(channelNameId, UINT32_MAX);
+}
+
+uint32 SkeletonData::BoneOfChannel(const AnimChannel& channel) const
+{
+    return BoneOfChannel(channel.boneIndex, channel.targetNameId);
 }
 
 uint32 SkeletonData::JointClosureLevelCount() const

@@ -1,11 +1,14 @@
-// ThumbnailService is the seam that decides which handler owns an asset, and
-// it is called once per visible cell on every panel rebuild. Two properties are
-// pinned here: a texture asset reaches the texture handler at all (before this
-// suite existed, textures fell through to the raw-source fallback), and the
-// request path does not emit a log line per call.
+// These tests pin the handler that each asset reaches, the fallbacks, the engine
+// thumbnail names, and one log line per path, not per call.
 
+#include "Prefabs/PrefabThumbnailHandler.h"
+#include "Inspectors/CubeLut/CubeLutStripBands.h"
+#include "Inspectors/CubeLut/CubeLutStripRequest.h"
+#include "Inspectors/CubeLut/CubeLutThumbnailHandler.h"
+#include "Thumbnails/AssetThumbnailHandler.h"
 #include "Thumbnails/FolderBakeReport.h"
 #include "Thumbnails/TextureThumbnailHandler.h"
+#include "Thumbnails/VideoThumbnailHandler.h"
 #include "Thumbnails/ThumbnailService.h"
 #include "Thumbnails/ModelThumbnail/ModelThumbnailHandler.h"
 #include "Thumbnails/ModelThumbnail/ModelThumbnailCachePolicy.h"
@@ -13,10 +16,17 @@
 #include "JobSystem/WorkStealingThreadPool.h"
 
 #include "Assets/AssetManager.h"
+#include "Editor/Assets/EditorAssetActions.h"
+#include "Editor/Assets/ElementThumbnails.h"
 #include "FileSystem/FileSystem.h"
+#include "LogCapture.h"
 #include "Logger/CallbackSink.h"
 #include "Logger/Logger.h"
 #include "TestTempDir.h"
+#include "Types/PathUtils.h"
+#include "UI/StyleProperties.h"
+#include "UI/UIElement.h"
+#include "UI/UIManager.h"
 
 #include <stb_image_write.h>
 
@@ -28,14 +38,17 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 using GameEngine::AssetManager;
 using GameEngine::TextureThumbnailHandler;
 using GameEngine::ThumbnailService;
+using GameEngine::VideoThumbnailHandler;
 
 TEST(ThumbnailServiceRouting, SpawnSettlePolicy)
 {
@@ -210,6 +223,34 @@ TEST(ThumbnailServiceRouting, ModelDiskCacheIsTileOnlyAndRejectsStaleSource)
     EXPECT_NE(fixture.Service.GetOrRequest(source, 128, nullptr), cached.generic_string());
 }
 
+namespace
+{
+// Answers a model request with the form that the request asks for: the list form or the plain form.
+class ListFormModelHandler final : public GameEngine::AssetThumbnailHandler
+{
+public:
+    std::string GetOrRequest(const std::filesystem::path&, int, std::function<void(const std::string&)> onReady,
+                             bool staticModelListThumbnail) override
+    {
+        const std::string result = staticModelListThumbnail ? "engine:model-list" : "engine:model-plain";
+        if (onReady)
+            onReady(result);
+        return result;
+    }
+};
+} // namespace
+
+// The result cache keys on the list flag: a list request after a plain request of the same model and
+// size reaches the handler again and gets the list form, not the cached plain form.
+TEST(ThumbnailServiceRouting, AModelListRequestIsNotAnsweredWithTheCachedPlainResult)
+{
+    ServiceFixture fixture("modellistflag");
+    fixture.Service.RegisterHandler(GameEngine::AssetType::Model, std::make_unique<ListFormModelHandler>());
+    const auto source = fixture.Root / "Assets" / "model.fbx";
+    EXPECT_EQ(fixture.Service.GetOrRequest(source, 256, nullptr, false), "engine:model-plain");
+    EXPECT_EQ(fixture.Service.GetOrRequest(source, 256, nullptr, true), "engine:model-list");
+}
+
 // A model PNG of another bake version is never served, and the sweep deletes
 // it without touching the current version's PNGs or any other cached file.
 TEST(ThumbnailServiceRouting, ModelDiskCacheOfAnotherBakeVersionIsRemoved)
@@ -300,6 +341,90 @@ TEST(ThumbnailServiceRouting, TextureAssetsReachTheTextureHandler)
     // Warm: the request path now resolves to the thumbnail, not the source.
     const std::string warm = fixture.Service.GetOrRequest(source, 128, nullptr);
     EXPECT_EQ(warm, expected.generic_string());
+}
+
+// An image no larger than the tile copy is its own thumbnail. A surface that builds its tile again asks
+// again, and the repeat is answered through the callback as the first request was, with the source.
+TEST(ThumbnailServiceRouting, ARepeatedRequestForASmallImageIsAnsweredThroughTheCallback)
+{
+    ServiceFixture fixture("smallrepeat");
+    const auto source = fixture.Root / "Assets" / "capture.png";
+    ASSERT_TRUE(WriteTestPng(source, 320, 180));
+
+    Recorder first;
+    fixture.Service.GetOrRequest(source, 64, first.Callback());
+    ASSERT_TRUE(first.WaitForCount(1));
+    EXPECT_EQ(first.Results[0], "capture.png");
+
+    Recorder repeat;
+    fixture.Service.GetOrRequest(source, 64, repeat.Callback());
+    ASSERT_TRUE(repeat.WaitForCount(1, std::chrono::seconds(2))) << "the repeated request was never answered";
+    EXPECT_EQ(repeat.Results[0], "capture.png");
+}
+
+// A request for a video repeated while the first request's frame is extracted waits for that extraction:
+// each of the two is answered exactly once, when it ends, and a request after the end starts its own. The
+// only worker of the pool is held until both requests are made, so the second one meets the extraction.
+TEST(VideoThumbnailHandler, ARequestRepeatedDuringAnExtractionIsAnsweredOnceWhenItEnds)
+{
+    const auto root = MakeTempRoot("videorepeat");
+    const auto source = root / "Assets" / "clip.mp4";
+    std::filesystem::create_directories(source.parent_path());
+    std::ofstream(source, std::ios::binary) << "not a video";
+
+    Recorder first;
+    Recorder repeat;
+    Recorder after;
+    std::mutex holdMutex;
+    std::condition_variable holdChanged;
+    bool workerHeld = false;
+    bool workerReleased = false;
+    {
+        // Declared after what its jobs use, so that its destructor ends them while those still exist.
+        JobSystem::WorkStealingThreadPool pool{1};
+        pool.EnqueueWork(
+            [&]()
+            {
+                std::unique_lock lock(holdMutex);
+                workerHeld = true;
+                holdChanged.notify_all();
+                holdChanged.wait_for(lock, std::chrono::seconds(10), [&]() { return workerReleased; });
+            });
+        {
+            std::unique_lock lock(holdMutex);
+            ASSERT_TRUE(holdChanged.wait_for(lock, std::chrono::seconds(10), [&]() { return workerHeld; }));
+        }
+        VideoThumbnailHandler handler(pool);
+        handler.SetCacheRoot(root / "Thumbnails");
+        EXPECT_TRUE(handler.GetOrRequest(source, 128, first.Callback()).empty());
+        EXPECT_TRUE(handler.GetOrRequest(source, 128, repeat.Callback()).empty());
+        {
+            const std::lock_guard lock(holdMutex);
+            workerReleased = true;
+        }
+        holdChanged.notify_all();
+        ASSERT_TRUE(first.WaitForCount(1));
+        ASSERT_TRUE(repeat.WaitForCount(1)) << "the repeated request was never answered";
+        EXPECT_TRUE(handler.GetOrRequest(source, 128, after.Callback()).empty());
+        ASSERT_TRUE(after.WaitForCount(1)) << "a request after the extraction ended was never answered";
+    }
+    EXPECT_EQ(first.Results.size(), 1u);
+    EXPECT_EQ(repeat.Results.size(), 1u);
+    EXPECT_EQ(after.Results.size(), 1u);
+    EXPECT_EQ(repeat.Results[0], first.Results[0]);
+}
+
+// A .prefab file has no tile until the prefab handler is registered; then the service serves its glyph.
+TEST(ThumbnailServiceRouting, PrefabFilesReachThePrefabHandler)
+{
+    ServiceFixture fixture("prefab");
+    const auto source = fixture.Root / "Assets" / "Crate.prefab";
+    EXPECT_TRUE(fixture.Service.GetOrRequest(source, 128, nullptr).empty());
+
+    fixture.Service.RegisterHandler(GameEngine::AssetType::Prefab,
+                                    std::make_unique<GameEngine::Editor::PrefabThumbnailHandler>());
+    EXPECT_EQ(fixture.Service.GetOrRequest(source, 128, nullptr),
+              GameEngine::Editor::PrefabThumbnailHandler::kGlyphPath);
 }
 
 // SetCacheRoot must reach a handler registered before it, and one registered
@@ -420,6 +545,104 @@ TEST(ThumbnailServiceRouting, PngServedTilesDoNotPileUpWithoutAThumbnailWindow)
     EXPECT_EQ(models->PendingGridSlotReleaseCount(), 0u);
 }
 
+// With no assets root, an image that no handler takes falls back to its absolute path: the empty
+// root is a prefix of every path.
+TEST(ThumbnailServiceRouting, WithNoAssetsRootAnImageFallsBackToItsAbsolutePath)
+{
+    AssetManager assets;
+    ThumbnailService service(&assets);
+    const auto image = MakeTempRoot("noroot") / "Assets" / "icon.png";
+    EXPECT_EQ(service.GetOrRequest(image, 64, nullptr), image.generic_string());
+}
+
+// An image under the assets root answers its path below the root without a leading separator, also
+// when relative() fails: a symbolic link loop in the path makes it fail on libc++ and on MSVC's
+// library, and then the answer comes from the root prefix of the two absolute paths.
+TEST(ThumbnailServiceRouting, AnImageUnderTheRootThatRelativeCannotResolveAnswersTheRestAfterTheRoot)
+{
+    const auto root = MakeTempRoot("rootprefix") / "Assets";
+    std::filesystem::create_directories(root);
+    std::error_code ec;
+    std::filesystem::create_directory_symlink("loop", root / "loop", ec);
+    if (ec)
+        GTEST_SKIP() << "symbolic links cannot be made here: " << ec.message();
+
+    AssetManager assets;
+    ThumbnailService service(&assets);
+    service.SetAssetsRoot(root);
+    EXPECT_EQ(service.GetOrRequest(root / "loop" / "icon.png", 64, nullptr), "loop/icon.png");
+}
+
+// An image in a sibling folder whose name starts with the root's name ("AssetsOld" beside "Assets") is
+// not under the root. With a symbolic link loop in its path relative() fails, and the root prefix arm
+// answers nothing instead of the text after the root's name ("Old/loop/icon.png").
+TEST(ThumbnailServiceRouting, AnImageInASiblingFolderThatStartsWithTheRootsNameIsNotUnderTheRoot)
+{
+    const auto parent = MakeTempRoot("rootsibling");
+    const auto root = parent / "Assets";
+    const auto sibling = parent / "AssetsOld";
+    std::filesystem::create_directories(root);
+    std::filesystem::create_directories(sibling);
+    std::error_code ec;
+    std::filesystem::create_directory_symlink("loop", sibling / "loop", ec);
+    if (ec)
+        GTEST_SKIP() << "symbolic links cannot be made here: " << ec.message();
+    const auto image = sibling / "loop" / "icon.png";
+    std::error_code relativeError;
+    (void)std::filesystem::relative(image, root, relativeError);
+    if (!relativeError)
+        GTEST_SKIP() << "relative() resolves the loop on this library, so the root prefix arm is not reached";
+
+    AssetManager assets;
+    ThumbnailService service(&assets);
+    service.SetAssetsRoot(root);
+    EXPECT_EQ(service.GetOrRequest(image, 64, nullptr), "");
+}
+
+// Each engine name of a model, list model, material, material without image light and lens flare
+// thumbnail names its asset: asking for the name starts that asset's load. A name whose prefix is
+// not at its start names no asset.
+TEST(ThumbnailServiceRouting, EngineThumbnailNamesStartTheLoadOfTheirAsset)
+{
+    using GameEngine::AssetRequestState;
+    using GameEngine::GUID;
+    ServiceFixture fixture("enginenames");
+    fixture.Service.RegisterHandler(GameEngine::AssetType::Model,
+                                    std::make_unique<GameEngine::ModelThumbnailHandler>(&fixture.Assets, nullptr));
+    const auto assetsRoot = fixture.Root / "Assets";
+    std::filesystem::create_directories(assetsRoot);
+    for (const char* file : {"model.fbx", "list.fbx", "surface.material", "unlit.material", "flare.lensflare",
+                             "other.material"})
+        std::ofstream(assetsRoot / file) << "fixture";
+    ASSERT_TRUE(fixture.Assets.Initialize(assetsRoot));
+
+    struct EngineName
+    {
+        const char* File;
+        std::string Prefix;
+        std::string Suffix;
+    };
+    const EngineName names[] = {
+        {"model.fbx", "editor_model_thumb_", ""},
+        {"list.fbx", "editor_model_thumb_list_", ""},
+        {"surface.material", "editor_material_thumb_", ""},
+        {"unlit.material", "editor_material_thumb_", "_noibl"},
+        {"flare.lensflare", "editor_lensflare_thumb_", ""},
+    };
+    constexpr uint64_t kWindow = 3;
+    for (const EngineName& name : names)
+    {
+        const GUID guid = fixture.Assets.ResolveAssetGuid(assetsRoot / name.File);
+        ASSERT_FALSE(guid.IsNull()) << name.File;
+        fixture.Service.EnsureEngineThumbnailRequested(kWindow, name.Prefix + guid.ToCompactString() + name.Suffix);
+        EXPECT_NE(fixture.Assets.GetAssetOrRequestLoad(guid).State, AssetRequestState::Loading) << name.File;
+    }
+
+    const GUID other = fixture.Assets.ResolveAssetGuid(assetsRoot / "other.material");
+    fixture.Service.EnsureEngineThumbnailRequested(kWindow, "x_editor_material_thumb_" + other.ToCompactString());
+    EXPECT_EQ(fixture.Assets.GetAssetOrRequestLoad(other).State, AssetRequestState::Loading);
+}
+
 // A file the asset database still lists after it left the disk is not queued
 // for a folder bake (there is nothing to render, and counting it as a failure
 // blamed the bake); the report names it instead.
@@ -443,4 +666,261 @@ TEST(ThumbnailServiceRouting, FolderBakeReportsFilesMissingFromDiskInsteadOfQueu
     ASSERT_EQ(last.MissingFromDisk.size(), 1u);
     EXPECT_EQ(last.MissingFromDisk[0].filename(), std::filesystem::path("deleted.fbx"));
     fixture.Service.SetFolderBakeListener({});
+}
+
+// A Cube LUT preview is named by everything it shows: the same request is the same texture, a
+// change of look, intensity, stage, source, size, content or owner is a different one, and the name
+// reads back as the request. The look-alone band does not depend on the LUT's intensity or stage,
+// so editing them leaves its name alone.
+TEST(ThumbnailServiceRouting, CubeLutStripBandsAreKeyedOnWhatTheyShow)
+{
+    using namespace GameEngine;
+    CubeLutStripRequest request{};
+    request.Lut = GUID("33333333-3333-3333-3333-333333333333");
+    request.Owner = 5;
+    request.Intensity = 0.8f;
+    request.Look = 2;
+    request.Stage = 1;
+    request.Source = Rendering::Passes::CubeLutPreviewSource::Probes;
+    request.Width = 256;
+    request.Height = 12;
+    const std::string key = MakeCubeLutStripKey(request);
+    ASSERT_FALSE(key.empty());
+    EXPECT_EQ(MakeCubeLutStripKey(request), key);
+
+    const auto parsed = ParseCubeLutStripKey("engine:" + key);
+    ASSERT_TRUE(parsed.has_value()) << key;
+    EXPECT_EQ(parsed->Lut, request.Lut);
+    EXPECT_EQ(parsed->Owner, request.Owner);
+    EXPECT_FLOAT_EQ(parsed->Intensity, request.Intensity);
+    EXPECT_EQ(parsed->Look, request.Look);
+    EXPECT_EQ(parsed->Stage, request.Stage);
+    EXPECT_EQ(parsed->Source, request.Source);
+    EXPECT_EQ(parsed->Width, request.Width);
+    EXPECT_EQ(parsed->Height, request.Height);
+    EXPECT_EQ(parsed->Content, request.Content);
+    EXPECT_EQ(MakeCubeLutStripKey(*parsed), key);
+
+    auto differs = [&](auto mutate) {
+        CubeLutStripRequest other = request;
+        mutate(other);
+        return MakeCubeLutStripKey(other) != key;
+    };
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Look = 1; }));
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Intensity = 0.5f; }));
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Stage = 0; }));
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Source = Rendering::Passes::CubeLutPreviewSource::Ramp; }));
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Width = 64; }));
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Owner = 6; }));
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Content = CubeLutStripContent::Sheet; }));
+    EXPECT_TRUE(differs([](CubeLutStripRequest& r) { r.Lut = GUID("44444444-4444-4444-4444-444444444444"); }));
+
+    CubeLutStripRequest lookAlone = request;
+    lookAlone.Content = CubeLutStripContent::LookAlone;
+    CubeLutStripRequest lookAloneEdited = lookAlone;
+    lookAloneEdited.Intensity = 0.25f;
+    lookAloneEdited.Stage = 0;
+    EXPECT_EQ(MakeCubeLutStripKey(lookAloneEdited), MakeCubeLutStripKey(lookAlone));
+
+    CubeLutStripRequest none = request;
+    none.Lut = GUID{};
+    EXPECT_TRUE(MakeCubeLutStripKey(none).empty()) << "no LUT, no strip";
+    EXPECT_FALSE(ParseCubeLutStripKey("engine:cubelut-strip-unknown").has_value());
+    EXPECT_FALSE(ParseCubeLutStripKey("engine:model-thumb-1").has_value());
+
+    // Nothing renders without a device.
+    ThumbnailService service(nullptr);
+    service.RegisterHandler(AssetType::CubeLut, std::make_unique<CubeLutThumbnailHandler>(nullptr, nullptr));
+    constexpr uint64_t kWindow = 7;
+    service.EnsureEngineThumbnailRequested(kWindow, "engine:" + key);
+    EXPECT_FALSE(service.IsEngineThumbnailReadyForWindow(kWindow, "engine:" + key));
+}
+
+// Tuning a LUT never grows a window's textures: each inspector field holds one live texture per
+// band (content, source and size), and a new value retires the one it replaced. Asset thumbnails,
+// keyed by asset and size, are never retired.
+TEST(ThumbnailServiceRouting, CubeLutStripEditsRetireTheTexturesTheyReplace)
+{
+    using namespace GameEngine;
+    CubeLutStripBands bands;
+    CubeLutStripRequest request{};
+    request.Lut = GUID("33333333-3333-3333-3333-333333333333");
+    request.Owner = 9;
+
+    request.Content = CubeLutStripContent::LookAlone;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(request)));
+    constexpr int kCommits = 40;
+    request.Content = CubeLutStripContent::WithLut;
+    for (int i = 0; i < kCommits; ++i)
+    {
+        request.Intensity = static_cast<float>(i) / static_cast<float>(kCommits);
+        ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(request)));
+        ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(request))) << "reopening a live texture";
+    }
+    EXPECT_EQ(bands.Live().size(), 2u) << "one look-alone and one with-LUT texture for the field";
+    EXPECT_EQ(bands.TakeRetired().size(), static_cast<size_t>(kCommits - 1));
+    EXPECT_TRUE(bands.TakeRetired().empty());
+
+    // Another inspector showing the same LUT at the same size is another owner: it retires nothing.
+    CubeLutStripRequest otherOwner = request;
+    otherOwner.Owner = 10;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(otherOwner)));
+    EXPECT_EQ(bands.Live().size(), 3u);
+    EXPECT_TRUE(bands.TakeRetired().empty()) << "two inspectors do not retire each other's textures";
+    EXPECT_EQ(bands.TakeAll().size(), 3u);
+    request.Content = CubeLutStripContent::LookAlone;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(request)));
+    request.Content = CubeLutStripContent::WithLut;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(request)));
+
+    // The field's probe band and its enlarged view's ramp band are other slots: neither retires
+    // the ramp band beside it.
+    CubeLutStripRequest probes = request;
+    probes.Source = Rendering::Passes::CubeLutPreviewSource::Probes;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(probes)));
+    CubeLutStripRequest enlarged = request;
+    enlarged.Width = 1024;
+    enlarged.Height = 28;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(enlarged)));
+    EXPECT_EQ(bands.Live().size(), 4u);
+    EXPECT_TRUE(bands.TakeRetired().empty());
+    EXPECT_EQ(bands.TakeAll().size(), 4u);
+    request.Content = CubeLutStripContent::LookAlone;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(request)));
+    request.Content = CubeLutStripContent::WithLut;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(request)));
+
+    // Two asset thumbnails at two sizes stay live beside the field's two.
+    CubeLutStripRequest thumbnail{};
+    thumbnail.Lut = request.Lut;
+    thumbnail.Content = CubeLutStripContent::Sheet;
+    thumbnail.Width = thumbnail.Height = 128;
+    ASSERT_TRUE(bands.Open("engine:" + MakeCubeLutStripKey(thumbnail)));
+    thumbnail.Width = 448;
+    thumbnail.Height = 112;
+    ASSERT_TRUE(bands.Open(MakeCubeLutStripKey(thumbnail)));
+    EXPECT_EQ(bands.Live().size(), 4u);
+    EXPECT_TRUE(bands.TakeRetired().empty());
+
+    EXPECT_FALSE(bands.Open("engine:cubelut-strip-unknown"));
+    EXPECT_EQ(bands.TakeAll().size(), 4u);
+    EXPECT_TRUE(bands.Live().empty());
+}
+
+// End-to-end: an undecodable image (both garbage bytes under a .png name and a small PNG
+// whose header is valid but whose pixels do not decode) answers empty through ThumbnailService
+// at both tile and larger sizes, emits one warning naming the file and reason, and drives
+// Editor::ShowThumbnail to mark its UI element unavailable instead of binding the broken file.
+TEST(ThumbnailServiceRouting, UndecodableImagesMarkElementUnavailableWithOneWarning)
+{
+    ServiceFixture fixture("undecodable-fallback");
+    const auto garbage = fixture.Root / "Assets" / "garbage.png";
+    const auto smallCorrupt = fixture.Root / "Assets" / "small-corrupt.png";
+    std::filesystem::create_directories(garbage.parent_path());
+    {
+        std::ofstream out(garbage, std::ios::binary | std::ios::trunc);
+        out << "not a real png";
+    }
+    ASSERT_TRUE(WriteTestPng(smallCorrupt, 64, 64));
+    {
+        std::vector<uint8_t> bytes;
+        {
+            std::ifstream in(smallCorrupt, std::ios::binary);
+            ASSERT_TRUE(in);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        ASSERT_GT(bytes.size(), 80u);
+        bytes.resize(bytes.size() / 2);
+        std::ofstream out(smallCorrupt, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        ASSERT_TRUE(out.good());
+    }
+
+    const std::string garbageUtf8 = GameEngine::PathToUtf8(garbage);
+    const std::string smallCorruptUtf8 = GameEngine::PathToUtf8(smallCorrupt);
+    std::vector<std::string> warnings;
+    const GameEngine::TestLog::ScopedLogCapture capture(&warnings, Logger::LogLevel::Warning);
+
+    auto ui = std::make_unique<GameEngine::UIManager>(nullptr);
+    auto root = std::make_unique<GameEngine::UIElement>();
+    auto garbageBox = std::make_unique<GameEngine::UIElement>();
+    auto corruptBox = std::make_unique<GameEngine::UIElement>();
+    GameEngine::UIElement* garbageEl = garbageBox.get();
+    GameEngine::UIElement* corruptEl = corruptBox.get();
+    root->AddChild(std::move(garbageBox));
+    root->AddChild(std::move(corruptBox));
+    ui->SetRoot(std::move(root));
+
+    GameEngine::Editor::ShowThumbnail(fixture.Service, 0, *garbageEl, garbage, 64);
+    GameEngine::Editor::ShowThumbnail(fixture.Service, 0, *corruptEl, smallCorrupt, 64);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while ((garbageEl->HasClass(GameEngine::Editor::kThumbnailPendingClass) ||
+            corruptEl->HasClass(GameEngine::Editor::kThumbnailPendingClass)) &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        ui->DrainDeferredActionsOnce();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ui->DrainDeferredActionsOnce();
+
+    EXPECT_FALSE(garbageEl->HasClass(GameEngine::Editor::kThumbnailPendingClass));
+    EXPECT_TRUE(garbageEl->HasClass(GameEngine::Editor::kThumbnailUnavailableClass));
+    EXPECT_FALSE(garbageEl->Style().Get(GameEngine::Style::BackgroundImage).has_value());
+
+    EXPECT_FALSE(corruptEl->HasClass(GameEngine::Editor::kThumbnailPendingClass));
+    EXPECT_TRUE(corruptEl->HasClass(GameEngine::Editor::kThumbnailUnavailableClass))
+        << "small valid-header PNG with corrupt pixels must fall back to unavailable";
+    EXPECT_FALSE(corruptEl->Style().Get(GameEngine::Style::BackgroundImage).has_value())
+        << "undecodable small PNG must not bind its raw source path";
+
+    // Larger requests (>128 px) for an undecodable image also answer empty instead of returning
+    // the raw broken path.
+    Recorder largerGarbage;
+    EXPECT_TRUE(fixture.Service.GetOrRequest(garbage, 256, largerGarbage.Callback()).empty());
+    ASSERT_TRUE(largerGarbage.WaitForCount(1));
+    EXPECT_TRUE(largerGarbage.Results[0].empty());
+
+    Recorder largerCorrupt;
+    EXPECT_TRUE(fixture.Service.GetOrRequest(smallCorrupt, 256, largerCorrupt.Callback()).empty());
+    ASSERT_TRUE(largerCorrupt.WaitForCount(1));
+    EXPECT_TRUE(largerCorrupt.Results[0].empty());
+
+    Logger::Log::Flush();
+    EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(warnings, garbageUtf8), 1u);
+    EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(warnings, smallCorruptUtf8), 1u);
+}
+
+TEST(ThumbnailServiceRouting, AacFilesDoNotReceiveTheAudioThumbnailIcon)
+{
+    ServiceFixture fixture("aac-icon");
+    const std::filesystem::path wavPath = fixture.Root / "Assets" / "track.wav";
+    const std::filesystem::path aacPath = fixture.Root / "Assets" / "track.aac";
+    const std::filesystem::path m4aPath = fixture.Root / "Assets" / "track.m4a";
+
+    EXPECT_EQ(fixture.Service.GetOrRequest(wavPath, 64, nullptr), "Icons/music-note-icon@64px.svg");
+    EXPECT_TRUE(fixture.Service.GetOrRequest(aacPath, 64, nullptr).empty());
+    EXPECT_TRUE(fixture.Service.GetOrRequest(m4aPath, 64, nullptr).empty());
+}
+
+TEST(ThumbnailServiceRouting, FallbackIconsFollowAssetTypeExtensionMap)
+{
+    ServiceFixture fixture("fallback-ext-map");
+    const std::filesystem::path assets = fixture.Root / "Assets";
+
+    // Models follow AssetType::Model (.fbx, .blend) and exclude unmapped extensions (.dae, .3ds).
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "prop.fbx", 64, nullptr), "Icons/3d.svg");
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "prop.blend", 64, nullptr), "Icons/3d.svg");
+    EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "prop.dae", 64, nullptr).empty());
+    EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "prop.3ds", 64, nullptr).empty());
+
+    // Video follows AssetType::Video.
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "clip.mp4", 64, nullptr), "Icons/videocam.svg");
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "clip.webm", 64, nullptr), "Icons/videocam.svg");
+
+    // Large image previews (>128 px) follow AssetType::Texture (.dds, .exr) and exclude unmapped formats (.gif, .webp).
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "albedo.dds", 512, nullptr), "albedo.dds");
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "sky.exr", 512, nullptr), "sky.exr");
+    EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "anim.gif", 512, nullptr).empty());
+    EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "photo.webp", 512, nullptr).empty());
 }

@@ -58,10 +58,8 @@ float MaterialDocument::DefaultOpacity() const
     return 1.0f;
 }
 
-std::optional<float> MaterialDocument::MaskCutoff() const
+std::optional<float> MaterialDocument::AuthoredAlphaCutoff() const
 {
-    if (alphaMode != MaterialAlphaMode::Mask)
-        return std::nullopt;
     const auto it = properties.find("alphaCutoff");
     if (it == properties.end())
         return kDefaultAlphaCutoff;
@@ -70,6 +68,14 @@ std::optional<float> MaterialDocument::MaskCutoff() const
         return std::nullopt;
     return *value;
 }
+
+std::optional<float> MaterialDocument::MaskCutoff() const
+{
+    if (alphaMode != MaterialAlphaMode::Mask)
+        return std::nullopt;
+    return AuthoredAlphaCutoff();
+}
+
 
 void MaterialDocument::FillMissingStandardPBRDefaults()
 {

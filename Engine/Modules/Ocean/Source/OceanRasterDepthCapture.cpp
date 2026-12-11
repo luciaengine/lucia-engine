@@ -45,11 +45,14 @@ bool NearlyEqual(float32 a, float32 b, float32 epsilon = 1e-4f)
     return std::fabs(a - b) <= epsilon;
 }
 
-float32 SnapToTexel(float32 value, float32 texelSize)
+// The texel center nearest `value` of the anchor frame whose origin on this axis is `anchorOrigin`, on the
+// world texel grid (OceanAnchorGridPhase). At origin 0 it is round(value / texel) * texel, bit for bit.
+float32 SnapToTexel(float64 anchorOrigin, float32 value, float32 texelSize)
 {
     if (texelSize <= 1e-6f)
         return value;
-    return std::round(value / texelSize) * texelSize;
+    const float32 phase = static_cast<float32>(OceanAnchorGridPhase(anchorOrigin, texelSize));
+    return std::round((value + phase) / texelSize) * texelSize - phase;
 }
 
 } // namespace
@@ -69,12 +72,17 @@ struct OceanRasterDepthCapture::Snapshot
     uint32 Resolution = 0;
     Rendering::RenderLayerMask Mask = Rendering::RenderLayerMask::None();
     float32 OriginX = 0, OriginZ = 0, SizeX = 1, SizeZ = 1, Deep = 60000, SeaLevel = 0, TopPadding = 0;
+    OceanAnchor Anchor{};
 
     TextureHandle Texture() const { return Generation ? Generation->Textures.Current(Serial) : TextureHandle{}; }
     bool Matches(const Snapshot& other) const
     {
-        return Generation && Resolution == other.Resolution && Mask == other.Mask && World == other.World &&
-               NearlyEqual(OriginX, other.OriginX) && NearlyEqual(OriginZ, other.OriginZ) &&
+        if (!Generation || Resolution != other.Resolution || Mask != other.Mask || World != other.World)
+            return false;
+        // The held footprint compares in the candidate's anchor: a sector crossing that moves no texel recaptures nothing.
+        const Mathematics::Vector3 heldOrigin =
+            OceanPointInAnchor(Mathematics::Vector3(OriginX, 0.0f, OriginZ), Anchor, other.Anchor);
+        return NearlyEqual(heldOrigin.x, other.OriginX) && NearlyEqual(heldOrigin.z, other.OriginZ) &&
                NearlyEqual(SizeX, other.SizeX) && NearlyEqual(SizeZ, other.SizeZ) &&
                NearlyEqual(Deep, other.Deep) && NearlyEqual(SeaLevel, other.SeaLevel) &&
                NearlyEqual(TopPadding, other.TopPadding);
@@ -98,6 +106,25 @@ struct OceanRasterDepthCapture::FramePlan
 };
 
 OceanRasterDepthCapture::OceanRasterDepthCapture() : m_Committed(std::make_unique<Snapshot>()) {}
+
+OceanRasterDepthCapture::Footprint OceanRasterDepthCapture::SnapFootprint(const OceanSnapEye& eye, float32 sizeX,
+                                                                          float32 sizeZ, uint32 resolution)
+{
+    const Mathematics::WorldPosition anchorOrigin = OceanAnchorOrigin(eye.Anchor);
+    const float32 texelX = sizeX / static_cast<float32>(resolution);
+    const float32 texelZ = sizeZ / static_cast<float32>(resolution);
+    Footprint footprint{};
+    footprint.CenterX = SnapToTexel(anchorOrigin.X, eye.X, texelX);
+    footprint.CenterZ = SnapToTexel(anchorOrigin.Z, eye.Z, texelZ);
+    footprint.OriginX = footprint.CenterX - sizeX * 0.5f;
+    footprint.OriginZ = footprint.CenterZ - sizeZ * 0.5f;
+    return footprint;
+}
+
+Mathematics::Vector3 OceanRasterDepthCapture::GetOrigin(const OceanAnchor& frame) const
+{
+    return OceanPointInAnchor(Mathematics::Vector3(m_OriginX, 0.0f, m_OriginZ), m_Anchor, frame);
+}
 
 OceanRasterDepthCapture::~OceanRasterDepthCapture()
 {
@@ -231,6 +258,9 @@ void OceanRasterDepthCapture::InvalidateReadback()
     // depth resurrects into SampleDepth on the re-enable frames.
     m_Readback.DropPendings();
     *m_Committed = {};
+    m_OriginX = 0.0f;
+    m_OriginZ = 0.0f;
+    m_Anchor = {};
     m_Plan = nullptr;
     m_PlannedFrame = {};
     m_ClaimedEpoch = ~0ull;
@@ -253,6 +283,7 @@ void OceanRasterDepthCapture::ResolveReadyReadback()
         m_CPUReadbackResolution = meta.Resolution;
         m_ReadOriginX = meta.OriginX;
         m_ReadOriginZ = meta.OriginZ;
+        m_ReadAnchor = meta.Anchor;
         m_ReadSizeX = meta.SizeX;
         m_ReadSizeZ = meta.SizeZ;
         m_ReadDeepWaterDepth = meta.Deep;
@@ -262,6 +293,12 @@ void OceanRasterDepthCapture::ResolveReadyReadback()
 }
 
 bool OceanRasterDepthCapture::GetSampling(RG::RGFrame& frame, OceanRasterDepthSampling& out) const
+{
+    return GetSampling(frame, OceanAnchor{}, out);
+}
+
+bool OceanRasterDepthCapture::GetSampling(RG::RGFrame& frame, const OceanAnchor& viewAnchor,
+                                          OceanRasterDepthSampling& out) const
 {
     out = {};
     const auto* snapshot = m_PlannedFrame.IsFor(frame) && m_Plan ? &m_Plan->Proposed : m_Committed.get();
@@ -273,8 +310,11 @@ bool OceanRasterDepthCapture::GetSampling(RG::RGFrame& frame, OceanRasterDepthSa
     out.Sampler = m_Sampler;
     out.Graph = frame.ImportExternalTexture("Ocean.RasterDepth.WaterDepth", out.Texture,
                                            ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
-    out.OriginX = snapshot->OriginX;
-    out.OriginZ = snapshot->OriginZ;
+    const Mathematics::Vector3 origin =
+        OceanPointInAnchor(Mathematics::Vector3(snapshot->OriginX, 0.0f, snapshot->OriginZ),
+                           snapshot->Anchor, viewAnchor);
+    out.OriginX = origin.x;
+    out.OriginZ = origin.z;
     out.SizeX = snapshot->SizeX;
     out.SizeZ = snapshot->SizeZ;
     out.Deep = snapshot->Deep;
@@ -335,7 +375,7 @@ bool OceanRasterDepthCapture::PrepareReadback(FramePlan& plan, RG::RGPrepareCont
     {
         const auto& s = plan.Proposed;
         plan.ReadbackOutput = m_Readback.ReserveWrite(*plan.Owner.Frame,
-            {s.OriginX, s.OriginZ, s.SizeX, s.SizeZ, s.Deep, s.Resolution}, plan.Reservation);
+            {s.OriginX, s.OriginZ, s.SizeX, s.SizeZ, s.Deep, s.Resolution, s.Anchor}, plan.Reservation);
     }
     return true; // A busy slot is an optional copy, not a failed capture.
 }
@@ -366,17 +406,18 @@ void OceanRasterDepthCapture::OnFrameStreamRetired(const RG::RGFrame& frame)
     }
 }
 
-bool OceanRasterDepthCapture::SampleDepth(float32 worldX, float32 worldZ,
+bool OceanRasterDepthCapture::SampleDepth(const OceanAnchor& frame, float32 x, float32 z,
                                           float32& outDepth) const
 {
     std::lock_guard<std::mutex> lock(m_ReadbackMutex);
     if (!m_HasReadbackData || m_CPUReadbackResolution < 2u || m_CPUWaterDepth.empty())
         return false;
 
+    const Mathematics::Vector3 point = OceanPointInAnchor(Mathematics::Vector3(x, 0.0f, z), frame, m_ReadAnchor);
     const float32 sizeX = std::max(m_ReadSizeX, 1e-3f);
     const float32 sizeZ = std::max(m_ReadSizeZ, 1e-3f);
-    const float32 u = (worldX - m_ReadOriginX) / sizeX;
-    const float32 v = (worldZ - m_ReadOriginZ) / sizeZ;
+    const float32 u = (point.x - m_ReadOriginX) / sizeX;
+    const float32 v = (point.z - m_ReadOriginZ) / sizeZ;
     if (u < 0.0f || v < 0.0f || u > 1.0f || v > 1.0f)
         return false;
 
@@ -416,13 +457,14 @@ void OceanRasterDepthCapture::EnsureView(Engine::Renderer::RenderServices& rs,
     m_ViewId = rs.Views().AllocateView("Ocean Raster Depth", m_CameraId, ViewPurpose::UtilityCapture,
                                Rendering::ViewParticipation::OnDemand);
     rs.Views().SetViewActiveRenderPipeline(m_ViewId, false);
+    rs.Views().SetViewSchedulesOwnScatter(m_ViewId);
     rs.Views().SetViewRenderLayerMask(m_ViewId, mainView.renderLayerMask);
     rs.Views().SetViewWorldId(m_ViewId, mainView.worldId);
     m_ViewAllocated = true;
 }
 
 CameraData OceanRasterDepthCapture::MakeTopDownCamera(
-    float32 centerX, float32 centerZ, float32 seaLevel,
+    const OceanAnchor& anchor, float32 centerX, float32 centerZ, float32 seaLevel,
     const OceanRasterDepthCaptureSettings& settings) const
 {
     using GameEngine::Mathematics::MakeLookAtLH;
@@ -435,8 +477,11 @@ CameraData OceanRasterDepthCapture::MakeTopDownCamera(
     const float32 topPadding = std::max(settings.TopPadding, 0.01f);
     const float32 deep = std::max(settings.DeepWaterDepth, 1.0f);
 
-    const Vector3 eye(centerX, seaLevel + topPadding, centerZ);
-    const Vector3 target(centerX, seaLevel + topPadding - 1.0f, centerZ);
+    // The center is in the anchor frame; the view is built from its world eye, the exact eye in double.
+    const Mathematics::WorldPosition worldEye =
+        OceanAnchorPointToWorld(anchor, Vector3(centerX, seaLevel + topPadding, centerZ));
+    const Vector3 eye = worldEye - Mathematics::WorldPosition{};
+    const Vector3 target(eye.x, seaLevel + topPadding - 1.0f, eye.z);
     const Vector3 up(0.0f, 0.0f, 1.0f);
     const Matrix4x4 view = MakeLookAtLH(eye, target, up);
     const Matrix4x4 proj = MakeOrthographicLH_ZO_ReverseZ(
@@ -448,13 +493,12 @@ CameraData OceanRasterDepthCapture::MakeTopDownCamera(
     out.view = view;
     out.proj = proj;
     out.viewProj = viewProj;
-    Engine::Renderer::SetCameraEye(out, Mathematics::WorldPosition::FromVector3(eye));
+    Engine::Renderer::SetCameraEye(out, worldEye);
     return out;
 }
 
 bool OceanRasterDepthCapture::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d,
-                                             float32 centerX, float32 centerZ,
-                                             float32 seaLevel,
+                                             const OceanSnapEye& eye, float32 seaLevel,
                                              const OceanRasterDepthCaptureSettings& settings)
 {
     if (!settings.Enabled)
@@ -478,10 +522,10 @@ bool OceanRasterDepthCapture::DeclareForView(Engine::Renderer::Pipeline::ViewDec
         return false;
     proposed.SizeX = std::max(settings.SizeX, 1.0f);
     proposed.SizeZ = std::max(settings.SizeZ, 1.0f);
-    const float32 snappedCenterX = SnapToTexel(centerX, proposed.SizeX / proposed.Resolution);
-    const float32 snappedCenterZ = SnapToTexel(centerZ, proposed.SizeZ / proposed.Resolution);
-    proposed.OriginX = snappedCenterX - proposed.SizeX * 0.5f;
-    proposed.OriginZ = snappedCenterZ - proposed.SizeZ * 0.5f;
+    const Footprint footprint = SnapFootprint(eye, proposed.SizeX, proposed.SizeZ, proposed.Resolution);
+    proposed.OriginX = footprint.OriginX;
+    proposed.OriginZ = footprint.OriginZ;
+    proposed.Anchor = eye.Anchor;
     proposed.Deep = std::max(settings.DeepWaterDepth, 1.0f);
     proposed.TopPadding = std::max(settings.TopPadding, 0.01f);
     proposed.SeaLevel = seaLevel;
@@ -498,7 +542,7 @@ bool OceanRasterDepthCapture::DeclareForView(Engine::Renderer::Pipeline::ViewDec
     if (m_ViewId == 0 || m_CameraId == 0)
         return false;
     d.Services.Views().SetCameraData(m_CameraId,
-        MakeTopDownCamera(snappedCenterX, snappedCenterZ, seaLevel, settings),
+        MakeTopDownCamera(eye.Anchor, footprint.CenterX, footprint.CenterZ, seaLevel, settings),
         {proposed.TopPadding, proposed.TopPadding + proposed.Deep});
     d.Services.Views().SetViewRenderLayerMask(m_ViewId, proposed.Mask);
     d.Services.Views().SetViewWorldId(m_ViewId, proposed.World);
@@ -638,6 +682,9 @@ void OceanRasterDepthCapture::RecordConverter(FramePlan& plan, RG::RGContext& ct
     if (!RecordOceanPreparedDispatch(ctx.Cmd, plan.Commands))
         return;
     *m_Committed = plan.Proposed;
+    m_OriginX = m_Committed->OriginX;
+    m_OriginZ = m_Committed->OriginZ;
+    m_Anchor = m_Committed->Anchor;
     ++m_CaptureSerial;
     plan.Recorded = true;
     m_ReadbackPending = true;

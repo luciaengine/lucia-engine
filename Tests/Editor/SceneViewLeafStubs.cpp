@@ -6,6 +6,7 @@
 // stubbed — ScenePickTerrainInclusionTests compiles the real MeshPickingService in and
 // exercises them.
 
+#include "EditorPanelManager.h"
 #include "SceneView/SceneViewGizmos.h"
 #include "SceneViewNoticeRecorder.h"
 #include "SceneView/SceneViewNoticeOverlay.h"
@@ -13,16 +14,20 @@
 #include "UI/Controls/ScenePostFxMenu.h"
 #include "Mathematics/Vector3.h"
 
+#include <cstddef>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace GameEngine
 {
     void SceneViewController::OnEntityPicked(ECS::EntityHandle, bool, bool, bool) {}
     void SceneViewController::FrameOrigin() {}
-    void SceneViewController::StartCameraTween(const SceneViewCameraPose&, float) {}
     void SceneViewController::SetHoverEntity(ECS::EntityHandle, bool, HoverEntitySource) {}
+
+    // EditorTopToolbar::WireControls binds the Help button to ShowOrActivateHelpPanel; EditorTests never invokes Help.
+    void EditorPanelManager::ShowOrActivateHelpPanel(std::string_view) {}
 }
 
 namespace GameEngine
@@ -85,10 +90,32 @@ namespace GameEngine::Editor
         return s_Action;
     }
 
+    std::size_t& TestStubs::SceneViewNoticeCount()
+    {
+        static std::size_t s_Count = 0;
+        return s_Count;
+    }
+
+    bool& TestStubs::SceneViewOnScreen()
+    {
+        static bool s_OnScreen = true;
+        return s_OnScreen;
+    }
+
+    namespace
+    {
+    std::function<void(const std::string& title, const std::string& text)>& NoticeDialogCallback()
+    {
+        static std::function<void(const std::string& title, const std::string& text)> s_Dialog;
+        return s_Dialog;
+    }
+    } // namespace
+
     void ShowSceneViewNotice(std::string text)
     {
         TestStubs::LastSceneViewNotice() = std::move(text);
         TestStubs::LastSceneViewNoticeAction() = {};
+        ++TestStubs::SceneViewNoticeCount();
     }
 
     void ShowSceneViewNoticeWithAction(std::string text, std::string actionLabel, std::string actionTooltip,
@@ -96,6 +123,22 @@ namespace GameEngine::Editor
     {
         TestStubs::LastSceneViewNotice() = std::move(text);
         TestStubs::LastSceneViewNoticeAction() = {std::move(actionLabel), std::move(actionTooltip), std::move(onAction)};
+        ++TestStubs::SceneViewNoticeCount();
+    }
+
+    void ShowSceneViewNoticeOrDialog(std::string title, std::string text)
+    {
+        if (!TestStubs::SceneViewOnScreen() && NoticeDialogCallback())
+        {
+            NoticeDialogCallback()(title, text);
+            return;
+        }
+        ShowSceneViewNotice(std::move(text));
+    }
+
+    void SetSceneViewNoticeDialog(std::function<void(const std::string& title, const std::string& text)> show)
+    {
+        NoticeDialogCallback() = std::move(show);
     }
 }
 

@@ -3,7 +3,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Image/Encode.h"
 #include "Types/Fnv1a.h"
 

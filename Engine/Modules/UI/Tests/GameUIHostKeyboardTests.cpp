@@ -38,6 +38,7 @@
 #include "AssetCore/GUID.h"
 #include "Assets/AssetManager.h"
 #include "Components/UI/UIDocument.h"
+#include "FileSystem/FileReadQueue.h"
 #include "UI/Registration/ElementRegistration.h"
 
 #include "TestTempDir.h"
@@ -345,9 +346,10 @@ TEST(GameUIHostKeyboardTests, FocusDoesNotSurviveTheDocumentThatHeldIt)
 
     const TestUtils::ScopedTempDir tempDir(TestUtils::MakeUniqueTempDirectory("gameui_host_focus_lifetime"));
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     const auto dir = tempDir.Path();
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(dir, &pool));
+    ASSERT_TRUE(assets.Initialize(dir, &readQueue));
     const GUID layout = RegisterHudLayout(assets, dir);
     ASSERT_FALSE(layout.IsNull());
 
@@ -390,9 +392,10 @@ TEST(GameUIHostKeyboardTests, FocusDoesNotSurviveTheEntityThatCarriedTheDocument
 
     const TestUtils::ScopedTempDir tempDir(TestUtils::MakeUniqueTempDirectory("gameui_host_focus_entity_destroyed"));
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     const auto dir = tempDir.Path();
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(dir, &pool));
+    ASSERT_TRUE(assets.Initialize(dir, &readQueue));
     const GUID layout = RegisterHudLayout(assets, dir);
     ASSERT_FALSE(layout.IsNull());
 

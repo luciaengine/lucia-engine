@@ -11,8 +11,8 @@
 #include "UI/UIElement.h"
 
 #include <algorithm>
-#include <limits>
 #include <memory>
+#include <optional>
 
 namespace GameEngine::Editor
 {
@@ -51,28 +51,21 @@ std::size_t UrlLength(std::string_view text, std::size_t at)
     return end - at > scheme ? end - at : 0;
 }
 
-// The length of the entity token starting at `at` and its id, 0 when none starts there.
-std::size_t EntityTokenLength(std::string_view text, std::size_t at, ECS::EntityId& outId)
+// The length of the entity token starting at `at` and the entity it names, 0 when none starts
+// there or its handle names no entity.
+std::size_t EntityTokenLength(std::string_view text, std::size_t at, ECS::EntityHandle& outEntity)
 {
     if (!StartsWith(text, at, kEntityOpen))
         return 0;
-    const std::size_t digits = at + kEntityOpen.size();
-    const std::size_t close = text.find(kEntityClose, digits);
-    if (close == std::string_view::npos || close == digits)
+    const std::size_t handleStart = at + kEntityOpen.size();
+    const std::size_t close = text.find(kEntityClose, handleStart);
+    if (close == std::string_view::npos)
         return 0;
-    // The id is a packed handle: decimal digits that fit ECS::EntityId.
-    constexpr ECS::EntityId kMaxId = std::numeric_limits<ECS::EntityId>::max();
-    ECS::EntityId id = 0;
-    for (std::size_t index = digits; index < close; ++index)
-    {
-        if (text[index] < '0' || text[index] > '9')
-            return 0;
-        const auto digit = static_cast<ECS::EntityId>(text[index] - '0');
-        if (id > (kMaxId - digit) / 10)
-            return 0;
-        id = id * 10 + digit;
-    }
-    outId = id;
+    // The text after the kind's colon is the handle's own text, second colon included.
+    const std::optional<ECS::EntityHandle> entity = ECS::EntityHandle::Parse(text.substr(handleStart, close - handleStart));
+    if (!entity || !entity->IsValid())
+        return 0;
+    outEntity = *entity;
     return close + kEntityClose.size() - at;
 }
 
@@ -124,15 +117,15 @@ std::unique_ptr<UIElement> MakeUrlLink(const std::string& url)
 
 // The shared entity link (EditorUI::MakeEntityLink): selected and framed through `select`,
 // highlighted in the Scene View through the bridge while hovered.
-std::unique_ptr<UIElement> MakeEntityLink(ECS::EntityId id, MarkupEditorBridge& bridge, const ECS::World& world,
-                                          const MarkupEntitySelect& select)
+std::unique_ptr<UIElement> MakeEntityLink(ECS::EntityHandle entity, MarkupEditorBridge& bridge,
+                                          const ECS::World& world, const MarkupEntitySelect& select)
 {
     EditorUI::EntityLinkActions actions;
     actions.Select = select;
-    actions.Hover = [&bridge](ECS::EntityHandle entity) { bridge.HoverMarkup(entity); };
+    actions.Hover = [&bridge](ECS::EntityHandle hovered) { bridge.HoverMarkup(hovered); };
     const EditorUI::EntityLinkMissing missing{
-        "deleted entity", "The entity this link named (id " + std::to_string(id) + ") is no longer in the scene"};
-    return EditorUI::MakeEntityLink(ECS::EntityHandle::FromBits(id), world, actions, missing);
+        "deleted entity", "The entity this link named (" + entity.ToString() + ") is no longer in the scene"};
+    return EditorUI::MakeEntityLink(entity, world, actions, missing);
 }
 
 } // namespace
@@ -143,15 +136,15 @@ std::vector<MarkupCommentPiece> ParseMarkupComment(std::string_view text)
     std::size_t plainStart = 0;
     const auto flushPlain = [&](std::size_t end) {
         if (end > plainStart)
-            pieces.push_back({MarkupCommentPiece::Kind::Text, std::string(text.substr(plainStart, end - plainStart)), 0});
+            pieces.push_back({MarkupCommentPiece::Kind::Text, std::string(text.substr(plainStart, end - plainStart)), {}});
     };
     for (std::size_t at = 0; at < text.size();)
     {
-        ECS::EntityId id = 0;
-        if (const std::size_t length = EntityTokenLength(text, at, id); length > 0)
+        ECS::EntityHandle entity;
+        if (const std::size_t length = EntityTokenLength(text, at, entity); length > 0)
         {
             flushPlain(at);
-            pieces.push_back({MarkupCommentPiece::Kind::Entity, std::string(text.substr(at, length)), id});
+            pieces.push_back({MarkupCommentPiece::Kind::Entity, std::string(text.substr(at, length)), entity});
             at += length;
             plainStart = at;
             continue;
@@ -160,7 +153,7 @@ std::vector<MarkupCommentPiece> ParseMarkupComment(std::string_view text)
         if (const std::size_t length = wordStart ? UrlLength(text, at) : 0; length > 0)
         {
             flushPlain(at);
-            pieces.push_back({MarkupCommentPiece::Kind::Url, std::string(text.substr(at, length)), 0});
+            pieces.push_back({MarkupCommentPiece::Kind::Url, std::string(text.substr(at, length)), {}});
             at += length;
             plainStart = at;
             continue;
@@ -204,7 +197,7 @@ std::unique_ptr<UIElement> BuildMarkupCommentText(const std::string& text, const
         {
         case MarkupCommentPiece::Kind::Text: AppendWords(*row, piece.Text); break;
         case MarkupCommentPiece::Kind::Url: row->AddChild(MakeUrlLink(piece.Text)); break;
-        case MarkupCommentPiece::Kind::Entity: row->AddChild(MakeEntityLink(piece.EntityId, bridge, world, select)); break;
+        case MarkupCommentPiece::Kind::Entity: row->AddChild(MakeEntityLink(piece.Entity, bridge, world, select)); break;
         }
     }
     return row;

@@ -12,6 +12,31 @@ namespace GameEngine::Ocean
 
 using namespace ::GameEngine::Rendering;
 
+namespace
+{
+
+// One axis of a layer snapped in an anchor frame: the origin relative to the anchor origin, and the
+// world texel index of that origin.
+struct SnappedAxis
+{
+    float Origin = 0.0f;
+    int64 TexelIndex = 0;
+};
+
+// The phase s is the anchor origin modulo texel in double, rounded once. At anchor origin 0, s is +0 and the
+// origin is floor((eye - extent * 0.5) / texel) * texel, bit for bit: adding and subtracting +0 changes no result.
+SnappedAxis SnapAxis(double anchorOrigin, float eye, float extent, float texel)
+{
+    const double texelMeters = static_cast<double>(texel);
+    const double phase = OceanAnchorGridPhase(anchorOrigin, texel);
+    const float s = static_cast<float>(phase);
+    const float index = std::floor((eye + s - extent * 0.5f) / texel);
+    const int64 anchorIndex = static_cast<int64>(std::llround((anchorOrigin - phase) / texelMeters));
+    return SnappedAxis{index * texel - s, anchorIndex + static_cast<int64>(index)};
+}
+
+} // namespace
+
 OceanCascadeArray::~OceanCascadeArray()
 {
     Destroy();
@@ -92,7 +117,8 @@ bool OceanCascadeArray::Initialize(IDevice* device, uint32 resolution, uint32 lo
         }
     }
 
-    // Default layout (origin 0) until the first SnapToCamera.
+    // Default layout (origin 0 in anchor (0,0)) until the first SnapToCamera.
+    m_Anchor = {};
     for (uint32 lod = 0; lod < m_LodCount; ++lod)
     {
         const float texel = (baseScale * static_cast<float>(1u << lod)) / static_cast<float>(resolution);
@@ -100,6 +126,8 @@ bool OceanCascadeArray::Initialize(IDevice* device, uint32 resolution, uint32 lo
         m_Layout.CascadeOriginScale[lod][1] = 0.0f;
         m_Layout.CascadeOriginScale[lod][2] = texel;
         m_Layout.CascadeOriginScale[lod][3] = static_cast<float>(1u << lod);
+        m_TexelIndex[lod][0] = 0;
+        m_TexelIndex[lod][1] = 0;
     }
     m_Layout.LodCount = m_LodCount;
 
@@ -125,17 +153,49 @@ RenderGraph::RGTexture OceanCascadeArray::ImportRG(RenderGraph::RGFrame& frame) 
                                        1, m_LodCount);
 }
 
-bool OceanCascadeArray::SnapToCamera(float cameraX, float cameraZ)
+bool OceanCascadeArray::SnapToCamera(const OceanSnapEye& eye)
 {
-    const auto projected = ProjectedLayout(cameraX, cameraZ);
-    const bool changed = std::memcmp(&m_Layout, &projected, sizeof(m_Layout)) != 0;
-    m_Layout = projected;
+    const Mathematics::WorldPosition anchorOrigin = OceanAnchorOrigin(eye.Anchor);
+    bool changed = m_Layout.LodCount != m_LodCount;
+    for (uint32 lod = 0; lod < m_LodCount; ++lod)
+    {
+        if (m_CoarsestAnchored && lod + 1u == m_LodCount)
+        {
+            const bool layerChanged =
+                std::memcmp(&m_Layout.CascadeOriginScale[lod], &m_CoarsestAnchor, sizeof(m_CoarsestAnchor)) != 0;
+            changed = changed || layerChanged;
+            m_Layout.CascadeOriginScale[lod] = m_CoarsestAnchor;
+            continue;
+        }
+        const float scale = static_cast<float>(1u << lod);
+        const float texel = (m_BaseScale * scale) / static_cast<float>(m_Resolution);
+        const float extent = m_BaseScale * scale;
+        const SnappedAxis x = SnapAxis(anchorOrigin.X, eye.X, extent, texel);
+        const SnappedAxis z = SnapAxis(anchorOrigin.Z, eye.Z, extent, texel);
+        changed = changed ||
+                  m_TexelIndex[lod][0] != x.TexelIndex ||
+                  m_TexelIndex[lod][1] != z.TexelIndex ||
+                  m_Layout.CascadeOriginScale[lod][2] != texel ||
+                  m_Layout.CascadeOriginScale[lod][3] != scale;
+        m_Layout.CascadeOriginScale[lod][0] = x.Origin;
+        m_Layout.CascadeOriginScale[lod][1] = z.Origin;
+        m_Layout.CascadeOriginScale[lod][2] = texel;
+        m_Layout.CascadeOriginScale[lod][3] = scale;
+        m_TexelIndex[lod][0] = x.TexelIndex;
+        m_TexelIndex[lod][1] = z.TexelIndex;
+    }
+    const uint32 coarsestAnchored = m_CoarsestAnchored ? 1u : 0u;
+    changed = changed || m_Layout.CoarsestAnchored != coarsestAnchored;
+    m_Layout.CoarsestAnchored = coarsestAnchored;
+    m_Layout.LodCount = m_LodCount;
+    m_Anchor = eye.Anchor;
     return changed;
 }
 
-OceanCascadeLayoutGPU OceanCascadeArray::ProjectedLayout(float cameraX, float cameraZ) const
+OceanCascadeLayoutGPU OceanCascadeArray::ProjectedLayout(const OceanSnapEye& eye) const
 {
     auto projected = m_Layout;
+    const Mathematics::WorldPosition anchorOrigin = OceanAnchorOrigin(eye.Anchor);
     for (uint32 lod = 0; lod < m_LodCount; ++lod)
     {
         Mathematics::Vector4& layer = projected.CascadeOriginScale[lod];
@@ -147,8 +207,10 @@ OceanCascadeLayoutGPU OceanCascadeArray::ProjectedLayout(float cameraX, float ca
         const float scale = static_cast<float>(1u << lod);
         const float texel = (m_BaseScale * scale) / static_cast<float>(m_Resolution);
         const float extent = m_BaseScale * scale;
-        layer[0] = std::floor((cameraX - extent * 0.5f) / texel) * texel;
-        layer[1] = std::floor((cameraZ - extent * 0.5f) / texel) * texel;
+        const SnappedAxis x = SnapAxis(anchorOrigin.X, eye.X, extent, texel);
+        const SnappedAxis z = SnapAxis(anchorOrigin.Z, eye.Z, extent, texel);
+        layer[0] = x.Origin;
+        layer[1] = z.Origin;
         layer[2] = texel;
         layer[3] = scale;
     }
@@ -159,21 +221,46 @@ OceanCascadeLayoutGPU OceanCascadeArray::ProjectedLayout(float cameraX, float ca
 
 const OceanCascadeFramePlan* PlanOceanCascadeSteps(
     RenderGraph::RGFrame& frame, const OceanCascadeArray (&arrays)[2],
-    uint32 committedIndex, uint32 stepCount, float cameraX, float cameraZ)
+    uint32 committedIndex, uint32 stepCount, const OceanSnapEye& eye)
 {
     auto* plan = frame.AllocatePassData<OceanCascadeFramePlan>();
     plan->Steps.reserve(stepCount);
     for (uint32 index = 0; index < 2u; ++index)
         plan->Textures[index] = arrays[index].GetTexture();
-    OceanCascadeLayoutGPU layouts[2] = {arrays[0].GetLayout(), arrays[1].GetLayout()};
+    OceanCascadeLayoutGPU layouts[2] = {
+        arrays[0].LayoutInAnchor(eye.Anchor),
+        arrays[1].LayoutInAnchor(eye.Anchor),
+    };
     uint32 index = committedIndex;
     for (uint32 step = 0; step < stepCount; ++step)
     {
         index ^= 1u;
-        layouts[index] = arrays[index].ProjectedLayout(cameraX, cameraZ);
-        plan->Steps.push_back({index, layouts[index], layouts[index ^ 1u]});
+        layouts[index] = arrays[index].ProjectedLayout(eye);
+        plan->Steps.push_back({index, layouts[index], layouts[index ^ 1u], eye.Anchor});
     }
     return plan;
+}
+
+OceanCascadeLayoutGPU OceanCascadeArray::LayoutInAnchor(const OceanCascadeLayoutGPU& layout,
+                                                        const OceanAnchor& from,
+                                                        const OceanAnchor& to)
+{
+    OceanCascadeLayoutGPU out = layout;
+    const uint32 lodCount = std::min(layout.LodCount, kMaxOceanLodCascades);
+    for (uint32 lod = 0; lod < lodCount; ++lod)
+    {
+        Mathematics::Vector4& layer = out.CascadeOriginScale[lod];
+        const Mathematics::Vector3 origin =
+            OceanPointInAnchor(Mathematics::Vector3(layer[0], 0.0f, layer[1]), from, to);
+        layer[0] = origin.x;
+        layer[1] = origin.z;
+    }
+    return out;
+}
+
+OceanCascadeLayoutGPU OceanCascadeArray::LayoutInAnchor(const OceanAnchor& anchor) const
+{
+    return LayoutInAnchor(m_Layout, m_Anchor, anchor);
 }
 
 void OceanCascadeArray::AnchorCoarsestLevel(float minX, float minZ, float maxX, float maxZ)

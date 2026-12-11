@@ -4,6 +4,8 @@ PlayerCrashHandlers.cpp
 PlayerCrashHandlers.h
 PlayerApplication.cpp
 PlayerApplication.h
+PlayerFileOpenList.cpp
+PlayerFileOpenList.h
 PlayerHdrOptions.cpp
 PlayerHdrOptions.h
 PlayerLog.cpp
@@ -14,6 +16,10 @@ PlayerStartupReadiness.h
 
 PlayerRunOptions.cpp
 PlayerRunOptions.h
+PlayerTextureList.cpp
+PlayerTextureList.h
+PlayerTextureListSettle.cpp
+PlayerTextureListSettle.h
 
 Benchmark/PlayerBenchmark.cpp
 Benchmark/PlayerBenchmark.h

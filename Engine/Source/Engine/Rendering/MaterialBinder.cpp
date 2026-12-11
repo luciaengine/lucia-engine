@@ -10,6 +10,7 @@
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +20,6 @@
 #include <cstdint>
 #include <optional>
 #include <shared_mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
@@ -27,12 +27,28 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 
-// Bindings this many and above get no warn-once diagnostic, because the
-// warn-once bookkeeping is a bitmask of this width. The SKIP itself is never
-// gated on it — a binding past the window still drops the draw, just quietly,
-// so keep this at or above the highest binding any set declares (the world
-// pass's DDGI keyword currently reaches b37, Includes/ddgi_probes.glsl).
-constexpr uint32_t kMaxWarnTrackedBinding = 64;
+// Width of the per-(owner, set) warn-once bitmask. A binding at or past it is
+// tracked in a set instead (ClaimFirstUnresolvedReport), so every binding warns once on each thread.
+constexpr uint32_t kWarnMaskBits = 64;
+
+// True the first time this thread reports `binding` of the owner's set unresolved. The owner is a
+// material, or a set meta on the materialless path. Bindings below kWarnMaskBits use the caller's
+// mask; higher bindings use a set, so no skipped draw is quiet.
+bool ClaimFirstUnresolvedReport(uint64_t& warnedMask, const void* owner, uint32_t set, uint32_t binding)
+{
+    if (binding < kWarnMaskBits)
+    {
+        const uint64_t bit = 1ull << binding;
+        const bool first = (warnedMask & bit) == 0;
+        warnedMask |= bit;
+        return first;
+    }
+    // Reached only on an unresolved binding: thread_local because record workers report at the same time.
+    // The key is the hash of (owner, set, binding); two keys that collide share one report.
+    thread_local FastHashSet<uint64_t> warnedHighBindings;
+    const uint64_t ownerSet = Hashing::HashCombine(reinterpret_cast<uintptr_t>(owner), set);
+    return warnedHighBindings.insert(Hashing::HashCombine(ownerSet, binding)).second;
+}
 
 // Fibonacci-hash a cache-key hash to a power-of-two L1 slot index (256 slots).
 // Mirrors PipelineVariantCache.cpp / the device PipelineCache's L1IndexFor.
@@ -147,14 +163,9 @@ ImageDefaultBinding ResolveImageDefault(RenderServices& services, DescriptorBind
 void WarnUnresolvedPipelineBinding(const DescriptorSetMeta& set, const DescriptorBindingMeta& binding,
                                   const char* kind)
 {
-    if (binding.Binding >= kMaxWarnTrackedBinding)
-        return;
     thread_local std::unordered_map<const DescriptorSetMeta*, uint64_t> warnedBindings;
-    auto& mask = warnedBindings[&set];
-    const uint64_t bit = 1ull << binding.Binding;
-    if ((mask & bit) != 0)
+    if (!ClaimFirstUnresolvedReport(warnedBindings[&set], &set, set.Set, binding.Binding))
         return;
-    mask |= bit;
     Logger::Log::Warning("MaterialBinder.PipelineSet: set={} binding={} ('{}') {} not resolvable",
                          set.Set, binding.Binding, binding.Name, kind);
 }
@@ -197,7 +208,8 @@ void MaterialBinder::OnBeginFrame()
     // before any parallel record window opens — A2.4-D6). Move to a fresh epoch
     // so per-thread L1 slots holding last frame's (now-stale) handles are
     // retired on their next probe.
-    m_PerPassCache.clear();
+    m_PerPassHeads.clear();
+    m_PerPassUsed = 0;
     m_PerPassEpoch.store(NextPerPassEpoch(), std::memory_order_release);
 }
 
@@ -413,9 +425,29 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     AssertPerPassLockHeld();
     // A competing worker may already have published the same contents while
     // the device looked up or built our set outside the lock.
-    const auto* found = FindCachedSet(key, *plan, writes);
+    const CachedSet* found = FindCachedSet(key, *plan, writes);
     if (!found)
-        found = &m_PerPassCache.emplace(key, CachedSet{plan, writes, handle})->second;
+    {
+        const uint32_t newIndex = static_cast<uint32_t>(m_PerPassUsed);
+        if (m_PerPassUsed >= m_PerPassPool.size())
+            m_PerPassPool.emplace_back();
+        ++m_PerPassUsed;
+        CachedSet& entry = m_PerPassPool[newIndex];
+        entry.Plan = plan;
+        entry.Writes.assign(writes.begin(), writes.end());
+        entry.Handle = handle;
+        auto [headIt, inserted] = m_PerPassHeads.emplace(key, newIndex);
+        if (inserted)
+        {
+            entry.NextIndex = UINT32_MAX;
+        }
+        else
+        {
+            entry.NextIndex = headIt->second;
+            headIt->second = newIndex;
+        }
+        found = &entry;
+    }
     slot = {key, found, epoch};
 #if GE_DEBUG_INSTRUMENTATION
     m_PerPassInsertLockHeldDebug = false;
@@ -433,11 +465,13 @@ const MaterialBinder::CachedSet* MaterialBinder::FindCachedSet(
     const PerPassCacheKey& key, const DescriptorBindingPlan& plan,
     const std::vector<ResolvedBinding>& writes) const
 {
-    const auto [first, last] = m_PerPassCache.equal_range(key);
-    for (auto entry = first; entry != last; ++entry)
+    const auto headIt = m_PerPassHeads.find(key);
+    if (headIt == m_PerPassHeads.end())
+        return nullptr;
+    for (uint32_t index = headIt->second; index != UINT32_MAX; index = m_PerPassPool[index].NextIndex)
     {
-        if (entry->second.Matches(plan, writes))
-            return &entry->second;
+        if (m_PerPassPool[index].Matches(plan, writes))
+            return &m_PerPassPool[index];
     }
     return nullptr;
 }
@@ -452,14 +486,8 @@ Rendering::SamplerHandle MaterialBinder::ResolveMaterialSampler(
 
 bool MaterialBinder::ShouldWarnBinding(const Material& material, uint32_t setIndex, uint32_t binding)
 {
-    if (binding >= kMaxWarnTrackedBinding)
-        return false;
     thread_local std::unordered_map<WarnKey, uint64_t, WarnKeyHash> warnedBindings;
-    auto& mask = warnedBindings[WarnKey{&material, setIndex}];
-    const uint64_t bit = 1ull << binding;
-    const bool first = (mask & bit) == 0;
-    mask |= bit;
-    return first;
+    return ClaimFirstUnresolvedReport(warnedBindings[WarnKey{&material, setIndex}], &material, setIndex, binding);
 }
 
 MaterialBinder::Resolution MaterialBinder::ResolveBindings(
@@ -572,17 +600,15 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
 
 namespace
 {
-// The layout of a material set; none for a layout with update-after-bind bindings, which the binder does not build.
-std::optional<::GameEngine::Rendering::DescriptorSetLayoutDesc> MaterialSetLayout(
-    const ::GameEngine::Rendering::DescriptorSetMeta& setMeta)
+// Fills `layout` for a material set; false for update-after-bind bindings, which the binder does not build.
+bool FillMaterialSetLayout(const ::GameEngine::Rendering::DescriptorSetMeta& setMeta,
+                           ::GameEngine::Rendering::DescriptorSetLayoutDesc& layout)
 {
     using namespace ::GameEngine::Rendering;
-    auto layout = MaterialBuilder::BuildSetLayout(setMeta);
-    if (std::any_of(layout.bindings.begin(), layout.bindings.end(), [](const DescriptorBinding& binding) {
-            return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
-        }))
-        return std::nullopt;
-    return layout;
+    MaterialBuilder::FillSetLayout(setMeta, layout);
+    return !std::any_of(layout.bindings.begin(), layout.bindings.end(), [](const DescriptorBinding& binding) {
+        return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
+    });
 }
 } // namespace
 
@@ -590,8 +616,9 @@ DescriptorSetHandle MaterialBinder::GetCachedSet(
     const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
 {
     using namespace ::GameEngine::Rendering;
-    const auto layout = MaterialSetLayout(setMeta);
-    if (!layout)
+    // Retained across calls per worker thread so steady-state cached lookups allocate nothing.
+    thread_local DescriptorSetLayoutDesc layout{};
+    if (!FillMaterialSetLayout(setMeta, layout))
         return {};
     // The writes BuildSetInternal makes, as plain values: a slot with no valid resource is not written, and a
     // sampler-only slot binds its sampler at element 0.
@@ -624,18 +651,16 @@ DescriptorSetHandle MaterialBinder::GetCachedSet(
             out.Sampler = write.Sampler;
         }
     }
-    return m_Device.GetOrCreateDescriptorSet(*layout, deviceWrites, "MaterialBinder.Set");
+    return m_Device.GetOrCreateDescriptorSet(layout, deviceWrites, "MaterialBinder.Set");
 }
 
 DescriptorSetHandle MaterialBinder::BuildSetInternal(
     const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
 {
     using namespace ::GameEngine::Rendering;
-    auto layout = MaterialSetLayout(setMeta);
-    if (!layout)
-        return {};
     DescriptorSetDesc desc{};
-    desc.layout = std::move(*layout);
+    if (!FillMaterialSetLayout(setMeta, desc.layout))
+        return {};
     desc.transient = true;
     desc.debugName = "MaterialBinder.Set";
     const auto handle = m_Device.CreateDescriptorSet(desc);
@@ -809,24 +834,25 @@ Rendering::PipelineHandle MaterialBinder::BindPreparedForDraw(
 {
     using namespace ::GameEngine::Rendering;
 
-    auto layout = ::GameEngine::Rendering::MaterialBuilder::BuildSetLayout(setMeta);
+    // Kept between calls, as in BuildSetInternal. thread_local because record workers call this at the same time.
+    thread_local DescriptorSetDesc dsDesc{};
+    MaterialBuilder::FillSetLayout(setMeta, dsDesc.layout);
 
     // UAB layouts can only come from the persistent pool. The bindless
     // short-circuit upstream catches the engine's canonical case; this is a
     // defensive guard mirroring BuildSetInternal.
     const bool needsUpdateAfterBind = std::any_of(
-        layout.bindings.begin(), layout.bindings.end(),
-        [](const DescriptorBinding& binding) {
-            return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
+        dsDesc.layout.bindings.begin(), dsDesc.layout.bindings.end(),
+        [](const DescriptorBinding& b) {
+            return (b.flags & kDescriptorBindingUpdateAfterBind) != 0;
         });
     if (needsUpdateAfterBind)
         return {};
 
-    DescriptorSetDesc descriptor{};
-    descriptor.layout    = std::move(layout);
-    descriptor.transient = true;
-    descriptor.debugName = "MaterialBinder.PipelineSet";
-    auto handle = m_Device.CreateDescriptorSet(descriptor);
+    dsDesc.transient = true;
+    dsDesc.debugName = "MaterialBinder.PipelineSet";
+    dsDesc.poolFlags = DescriptorPoolFlags::None;
+    auto handle = m_Device.CreateDescriptorSet(dsDesc);
     if (!handle.IsValid())
         return {};
 

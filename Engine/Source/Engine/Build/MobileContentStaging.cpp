@@ -146,7 +146,8 @@ bool BuildPipeline::PrepareMobileContent(const BuildSettings& settings, std::fil
     TexturePackageCookStats stats;
     if (!CookStagedContent(contentRoot, manifest, assets.GetRegistry(), assets.GetParserRegistry(),
         assets.GetTextureCookWorkers(), &EngineCore::GetInstance().GetJobSystem(), [this] { return IsCancelled(); }, stats, error)) return false;
-    CookMeshLODs(contentRoot, manifest);
+    std::vector<std::filesystem::path> lodCaches;
+    CookMeshLODs(contentRoot, manifest, lodCaches);
     const TerrainPageExportResult pages = ExportTerrainPages(
         settings.projectRoot, contentRoot, manifest, assets.GetRegistry(), &EngineCore::GetInstance().GetJobSystem(),
         &m_CancelRequested);

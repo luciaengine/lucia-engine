@@ -78,7 +78,7 @@ void PhysicsWorldBootstrapSystem::OnSceneReplaced(ECS::World& world)
     if (settings == PhysicsWorldService::GetSettings())
         return;
     PhysicsWorldService::Shutdown();
-    PhysicsWorldService::Initialize(settings);
+    PhysicsWorldService::Initialize(settings, world.GetJobSystem());
     ApplyClockSettings(world, settings);
     PhysicsEntityEventCallbacks::NotifyWorldStateChanged();
 }
@@ -88,7 +88,7 @@ void PhysicsWorldBootstrapSystem::Update(ECS::World& world, float32 /*deltaTime*
     if (PhysicsWorldService::IsInitialized())
         return;
     const auto settings = ReadWorldSettings(world);
-    PhysicsWorldService::Initialize(settings);
+    PhysicsWorldService::Initialize(settings, world.GetJobSystem());
     ApplyClockSettings(world, settings);
     // A new physics world starts a play session, and a play session starts at tick 0.
     world.GetSimulationClock().Reset();

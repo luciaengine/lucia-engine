@@ -9,6 +9,10 @@
 #include <string>
 #include <vector>
 
+#if !defined(GE_BUILD_CONFIG)
+#error "A target that compiles this file must define GE_BUILD_CONFIG=\"$<CONFIG>\" (EngineBuildConfiguration)"
+#endif
+
 #if defined(_WIN32)
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
@@ -325,6 +329,11 @@ const std::string& EngineBuildIdentity()
         return stamp.empty() ? std::string{} : ToHexDigest(Hashing::Fnv1a64(stamp));
     }();
     return identity;
+}
+
+std::string_view EngineBuildConfiguration()
+{
+    return GE_BUILD_CONFIG;
 }
 
 std::string ReadBinaryLinkStamp(const std::filesystem::path& binary)

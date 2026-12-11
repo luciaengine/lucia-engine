@@ -178,7 +178,7 @@ TEST_F(MarkupServiceTest, AWorldResetOrANewWorldStartsWithNoNotes)
 
     World.Clear();
     const ECS::EntityHandle next = CreateMarkup();
-    ASSERT_EQ(next.Bits(), lake.Bits());
+    ASSERT_EQ(next, lake);
     EXPECT_EQ(Service.FindNotes(World, next), nullptr);
     EXPECT_EQ(Service.GetRevision(World), 0u);
     EXPECT_TRUE(Service.GetMarkups(World).empty());

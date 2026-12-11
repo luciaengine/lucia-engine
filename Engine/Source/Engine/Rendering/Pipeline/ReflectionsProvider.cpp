@@ -221,10 +221,7 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     // .rg = oct(+Z view normal) = (0.5,0.5); .b = roughness 1 (SSR classify
     // skips it); .a = planar coverage 0. Sky/untouched pixels stay out of SSR by
     // roughness alone.
-    nr.Clear.Color[0] = 0.5f;
-    nr.Clear.Color[1] = 0.5f;
-    nr.Clear.Color[2] = 1.0f;
-    nr.Clear.Color[3] = 0.0f;
+    nr.Clear.Color = ColorLinear(0.5f, 0.5f, 1.0f, 0.0f);
     targets.AddExtraColor(kNormalRoughnessAttachment, normalRoughness, nr, normalResolve);
 
     // Specular MRTs ride the NormalRoughness gate. Their stores are needed
@@ -236,7 +233,7 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
         al.Store = (reflectionConsumer && !multisampled)
                        ? Rendering::RenderGraph::RGStoreOp::Store
                        : Rendering::RenderGraph::RGStoreOp::DontCare;
-        al.Clear.Color[3] = 0.0f;
+        al.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 0.0f);
         targets.AddExtraColor(kSpecularWeightAttachment, specularWeight, al, specularWeightResolve);
         targets.AddExtraColor(kSpecularRadianceAttachment, specularRadiance, al, specularRadianceResolve);
     }

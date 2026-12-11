@@ -16,6 +16,7 @@ constexpr uint32_t kClipDistanceBit = 1u << 4u;
 constexpr uint32_t kFragmentDemoteBit = 1u << 5u;
 constexpr uint32_t kOptimizeCompatibilityFragmentsBit = 1u << 6u;
 std::atomic<uint32_t> s_CompileTarget{ShaderCompileTarget{}.Hash()};
+std::atomic<bool> s_FragmentQuadOperationsAvailable{false};
 
 void ReplaceTargetBits(uint32_t mask, uint32_t value)
 {
@@ -76,6 +77,16 @@ void SetClipDistancesAvailable(bool available)
     ReplaceTargetBits(kClipDistanceBit, available ? kClipDistanceBit : 0u);
 }
 
+bool AreFragmentQuadOperationsAvailable()
+{
+    return s_FragmentQuadOperationsAvailable.load(std::memory_order_relaxed);
+}
+
+void SetFragmentQuadOperationsAvailable(bool available)
+{
+    s_FragmentQuadOperationsAvailable.store(available, std::memory_order_relaxed);
+}
+
 void ApplyShaderCompileProfile(const RendererProfile& profile)
 {
     const uint32_t value = (profile.IsCompat() ? kCompatibilityBit : 0u) |
@@ -85,6 +96,7 @@ void ApplyShaderCompileProfile(const RendererProfile& profile)
                            (profile.OptimizeCompatibilityFragments ? kOptimizeCompatibilityFragmentsBit : 0u);
     ReplaceTargetBits(kCompatibilityBit | kInterpolationBit | kClipDistanceBit | kFragmentDemoteBit |
                           kOptimizeCompatibilityFragmentsBit, value);
+    SetFragmentQuadOperationsAvailable(profile.UseFragmentQuadOperations);
 }
 
 void ApplyShaderCompileProfile(const ShaderCompileTarget& target)

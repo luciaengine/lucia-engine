@@ -14,15 +14,13 @@ SwitchConfig MakeSwitchConfig(float switchCoverage, float switchHysteresis) {
     return config;
 }
 
-float ClusterCoverage(const ViewLod& view, const float sphereCenter[3], float sphereRadius) {
-    if (view.ProjScaleY <= 0.0f)
-        return kAlwaysMembersCoverage; // LOD disabled (ortho/shadow) -> keep members
+float ClusterCoverage(const ViewLod& view, const Mathematics::WorldPosition& sphereCenter, float sphereRadius) {
+    if (view.Projection.ScaleY <= 0.0f)
+        return kAlwaysMembersCoverage; // LOD disabled (no camera, 2D view) -> keep members
 
-    const float dx = view.CameraPos[0] - sphereCenter[0];
-    const float dy = view.CameraPos[1] - sphereCenter[1];
-    const float dz = view.CameraPos[2] - sphereCenter[2];
-    return SphereCoverageAtDistance(std::sqrt(dx * dx + dy * dy + dz * dz), sphereRadius, view.ProjScaleY,
-                                    std::exp2(view.LodBiasGlobal));
+    const Mathematics::Vector3 offset = view.Eye - sphereCenter;
+    const float dist = std::sqrt(offset.x * offset.x + offset.y * offset.y + offset.z * offset.z);
+    return view.Projection.Coverage(sphereRadius, dist) * std::exp2(view.LodBiasGlobal);
 }
 
 float SphereCoverageAtDistance(double distance, float sphereRadius, float projectionScale, float biasScale)

@@ -7,6 +7,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
+#include "Core/Time.h"
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
 
@@ -61,11 +62,11 @@ class IdleOnEarlyReturn
 
 } // namespace
 
-void TerrainGrassRenderNode::RequestPausedViewPipelines(const Engine::Renderer::Pipeline::PausedViewPrewarm& prewarm)
+void TerrainGrassRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::ViewPipelinesAhead& ahead)
 {
     // The gates of DeclareForView: a device, an initialized terrain with active grass and an initialized
     // grass feature. The placement pass of the live frame uses the three placement pipelines.
-    auto& rs = prewarm.Services;
+    auto& rs = ahead.Services;
     auto* device = rs.GetDevice();
     if (!device)
         return;
@@ -79,7 +80,9 @@ void TerrainGrassRenderNode::RequestPausedViewPipelines(const Engine::Renderer::
     auto& grass = rs.EnsureFeature<TerrainGrassRenderFeature>();
     if (!grass.IsInitialized() && !grass.Initialize(device))
         return;
-    grass.RequestPlacementPipelines(rs);
+    grass.RequestComputePipelines(rs);
+    if (const std::optional<Rendering::PipelineFormatKey> formats = ahead.WorldColorTargetsKey())
+        grass.RequestBladePipelines(rs, *terrainFeature, *formats);
 }
 
 void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
@@ -149,7 +152,8 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     const auto instancesBuf = grass.GetInstanceBuffer(viewId, frameIndex);
     const auto argsBuf = grass.GetIndirectArgsBuffer(viewId, frameIndex);
     const auto countBuf = grass.GetIndirectCountBuffer(viewId, frameIndex);
-    if (!instancesBuf.IsValid() || !argsBuf.IsValid() || !countBuf.IsValid())
+    const auto bladeWindBuf = grass.GetBladeWindBuffer(viewId, frameIndex);
+    if (!instancesBuf.IsValid() || !argsBuf.IsValid() || !countBuf.IsValid() || !bladeWindBuf.IsValid())
         return;
 
     // Placement runs on the GRAPHICS queue this slice: the heightmap dependency
@@ -164,6 +168,14 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     const RenderGraph::RGBuffer instancesRG = d.Frame.ImportExternalBuffer(instancesName.c_str(), instancesBuf);
     const RenderGraph::RGBuffer argsRG = d.Frame.ImportExternalBuffer(argsName.c_str(), argsBuf);
     const RenderGraph::RGBuffer countRG = d.Frame.ImportExternalBuffer(countName.c_str(), countBuf);
+    const std::string bladeWindName = "TerrainGrass.BladeWind.View" + std::to_string(static_cast<uint32>(viewId));
+    const RenderGraph::RGBuffer bladeWindRG = d.Frame.ImportExternalBuffer(bladeWindName.c_str(), bladeWindBuf);
+
+    // Placement and the wind sample the terrain heightmap bindlessly, so the graph cannot see the
+    // dependency on this frame's upload flush from the declared accesses. Each pass orders after it
+    // explicitly: without the edge the scheduler can emit them and the draws before the flush.
+    const RenderGraph::RGPassId uploadPass =
+        terrainFeature->GetHeightmapUploadPassRG(d.Frame.FrameIndex(), &d.Frame);
 
     // Idle elision: when every input the placement kernels read is byte-identical to the last time
     // THIS (view, frame slot) was visited, the buffers imported above already hold exactly what a
@@ -186,16 +198,42 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
             {
                 grassPtr->DispatchPlacementForView(ctx, *rsPtr, *terrainFeature, viewId, frameIndex);
             });
-
-        // Placement samples the terrain heightmap/splat bindlessly, so the graph cannot see the
-        // dependency on this frame's upload flush from the declared accesses. Order it explicitly:
-        // without the edge the scheduler is free to emit this whole component — placement and the
-        // draws that read its output — before the flush, and it does.
-        const RenderGraph::RGPassId uploadPass =
-            terrainFeature->GetHeightmapUploadPassRG(d.Frame.FrameIndex(), &d.Frame);
         if (uploadPass != RenderGraph::kInvalidId)
             d.Frame.AddOrderingEdge(RenderGraph::RGPass{uploadPass}, placePass);
     }
+
+    // New wind records are filled with zero once, before the first Wind pass that writes them. The draws read
+    // the records also on a frame whose Wind pass stops before its dispatch.
+    if (grass.BladeWindNeedsZero(viewId, frameIndex))
+    {
+        d.Frame.AddPass(
+            d.PassName("WindZero").c_str(), Rendering::PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& p) { p.Write(bladeWindRG, RenderGraph::RGBufferWrite::CopyDst); },
+            [grassPtr = &grass, viewId, frameIndex](RenderGraph::RGContext& ctx)
+            { grassPtr->ZeroBladeWindForView(ctx, viewId, frameIndex); });
+    }
+
+    // The wind follows the animation clock, so it is resolved every frame, also when placement is elided.
+    // It reads the blades and the draw ranges placement left in this slot. The clock is the view's
+    // deformation clock, the same value every caller of this application frame gets.
+    const float32 windTimeSeconds =
+        rs.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
+    const RenderGraph::RGPass windPass = d.Frame.AddPass(
+        d.PassName("Wind").c_str(), Rendering::PassPhase::kEarlySetup,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.Read(instancesRG, RenderGraph::RGBufferRead::Storage);
+            p.Read(argsRG, RenderGraph::RGBufferRead::Storage);
+            p.Read(argsRG, RenderGraph::RGBufferRead::Indirect); // the dispatch command the plan kernel wrote
+            p.Write(bladeWindRG, RenderGraph::RGBufferWrite::Storage);
+        },
+        [grassPtr = &grass, rsPtr = &rs, terrainFeature, viewId, frameIndex,
+         windTimeSeconds](RenderGraph::RGContext& ctx)
+        {
+            grassPtr->DispatchBladeWindForView(ctx, *rsPtr, *terrainFeature, viewId, frameIndex, windTimeSeconds);
+        });
+    if (uploadPass != RenderGraph::kInvalidId)
+        d.Frame.AddOrderingEdge(RenderGraph::RGPass{uploadPass}, windPass);
 
     // The world arm declares a Read(Indirect) on the args (decision 2b): the
     // placement orders before the indirect draw, and this is the only shape
@@ -203,7 +241,7 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     // instances through the feature's descriptor set, so that read is declared
     // too: a graph barrier covers one resource, and the args read does not make
     // the compute writes to the instance buffer visible to vertex fetch.
-    // The draws' prepass heads read the same two buffers, from the non-occluding prepass after DepthResolve
+    // The draws' prepass heads read the same buffers, from the non-occluding prepass after DepthResolve
     // (or from the camera prepass when the pipeline has none). This node is declared ahead of both: it is
     // registered as feeding the prepass, and the pipeline compiler declares it first.
     const Engine::Renderer::ForwardBufferReaders readers = grass.DrawsPrepassHeads(viewId)
@@ -211,6 +249,7 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
                                                                : Engine::Renderer::ForwardBufferReaders::WorldPass;
     rs.EmitForwardSampledBufferRead(d.Frame, viewId, argsRG, RenderGraph::RGBufferRead::Indirect, readers);
     rs.EmitForwardSampledBufferRead(d.Frame, viewId, instancesRG, RenderGraph::RGBufferRead::Storage, readers);
+    rs.EmitForwardSampledBufferRead(d.Frame, viewId, bladeWindRG, RenderGraph::RGBufferRead::Storage, readers);
 
     // Placed-blade instrumentation: copy the placement compute's counters — the per-LOD
     // InstanceCounts the draws consume, plus the candidates/cells/refusals — into this view's
@@ -219,7 +258,7 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     // dispatch shape is stamped into the slot's payload for the same reason. Declared only on the
     // path that already dispatched, so a grassless scene pays nothing.
     {
-        const GrassPlacementPlan& plan = grass.GetPlan(viewId, frameIndex);
+        const GrassPlacementPlan plan = grass.GetPlan(viewId, frameIndex);
         TerrainGrassPlacementStats::Dispatch dispatched{};
         dispatched.Capacity = plan.Capacity;
         dispatched.CellCount = plan.CellCount;

@@ -3,6 +3,7 @@
 #include "Mathematics/Geometry.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <utility>
 
@@ -73,9 +74,11 @@ bool Contains(std::span<const uint32> values, uint32 value)
     return std::find(values.begin(), values.end(), value) != values.end();
 }
 
-bool ContainsRoad(std::span<const ECS::EntityId> roads, ECS::EntityId road)
+// Whether the road of arm `arm` of `source` is one the source does not pave.
+bool IsUnpavedArm(const PavingSource& source, size_t arm)
 {
-    return std::find(roads.begin(), roads.end(), road) != roads.end();
+    return std::find(source.UnpavedRoads.begin(), source.UnpavedRoads.end(), source.ArmRoads[arm]) !=
+           source.UnpavedRoads.end();
 }
 
 // Whether `point` lies inside any of `bounds`.
@@ -108,11 +111,11 @@ std::vector<SG::AreaRing> CutBounds(const PavingSource& source)
     if (!source.Outline.empty())
         return {source.Outline};
     std::vector<SG::PavedArm> paved;
-    for (const SG::PavedArm& arm : source.Arms)
+    for (size_t a = 0; a < source.Arms.size(); ++a)
     {
-        if (ContainsRoad(source.UnpavedRoads, arm.Road))
+        if (IsUnpavedArm(source, a))
             continue;
-        SG::PavedArm& wider = paved.emplace_back(arm);
+        SG::PavedArm& wider = paved.emplace_back(source.Arms[a]);
         for (SG::PavedArmStation& station : wider.Stations)
         {
             station.HalfWidthLeft += source.BorderWidth;
@@ -166,7 +169,8 @@ SG::PavedArm CutArm(const SG::PavedArm& arm, std::span<const SG::AreaRing> bound
 SG::PavedArm BuildPavedArm(const PavingRoadCurve& road, float32 nodeArcLength, int8 direction, const Vector2& node)
 {
     SG::PavedArm arm;
-    arm.Road = road.Road.Bits();
+    // The geometry module compares this number only for equality; no two live roads share it.
+    arm.Road = road.Road.Index;
     arm.Node = node;
     if (road.Points.size() < 2u || road.Length <= 0.0f)
         return arm;
@@ -231,6 +235,7 @@ PavingPlan PlanPavings(std::span<const PavingSource> sources)
     std::vector<float32> mouthRadii;
     std::vector<uint32> outlineSources;
     std::vector<SG::PavedArm> arms;
+    std::vector<ECS::EntityHandle> armRoads;
     // Every source that brought each arm: an arm two sources share is listed under both.
     std::vector<std::vector<uint32>> armSources;
     std::vector<SG::AreaRing> excludes;
@@ -242,6 +247,8 @@ PavingPlan PlanPavings(std::span<const PavingSource> sources)
     for (uint32 s = 0; s < sources.size(); ++s)
     {
         const PavingSource& source = sources[s];
+        assert(source.ArmRoads.size() == source.Arms.size() &&
+               "PavingSource::ArmRoads holds one road per arm; AddJunctionArms pushes both lists together");
         if (!source.Outline.empty())
         {
             outlines.push_back(source.Outline);
@@ -250,9 +257,10 @@ PavingPlan PlanPavings(std::span<const PavingSource> sources)
         }
         excludes.insert(excludes.end(), source.Excludes.begin(), source.Excludes.end());
         std::vector<SG::AreaRing> cutBounds;
-        for (const SG::PavedArm& arm : source.Arms)
+        for (size_t sourceArm = 0; sourceArm < source.Arms.size(); ++sourceArm)
         {
-            if (ContainsRoad(source.UnpavedRoads, arm.Road))
+            const SG::PavedArm& arm = source.Arms[sourceArm];
+            if (IsUnpavedArm(source, sourceArm))
             {
                 if (cutBounds.empty())
                     cutBounds = CutBounds(source);
@@ -273,6 +281,7 @@ PavingPlan PlanPavings(std::span<const PavingSource> sources)
             }
             plan.SourceArms[s].push_back(static_cast<uint32>(arms.size()));
             arms.push_back(arm);
+            armRoads.push_back(source.ArmRoads[sourceArm]);
             armSources.push_back({s});
         }
     }
@@ -292,8 +301,7 @@ PavingPlan PlanPavings(std::span<const PavingSource> sources)
     input.FlushCuts = flushCuts;
     input.MouthRadii = mouthRadii;
     plan.Footprint = SG::BuildPavedFootprint(input);
-    for (const SG::PavedArm& arm : arms)
-        plan.ArmRoads.push_back(arm.Road);
+    plan.ArmRoads = std::move(armRoads);
     plan.Arms = std::move(arms);
     plan.Outlines = std::move(outlines);
 

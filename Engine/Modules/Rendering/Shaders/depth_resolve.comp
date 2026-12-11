@@ -1,7 +1,15 @@
 #version 450
 
-// Resolves multisampled depth to R32F. Occlusion uses the farthest sample so a
-// pixel with uncovered samples cannot hide geometry behind the covered samples.
+// Resolves a multisampled depth texture to a single-sample R32F image at the pixel center
+// (Includes/depth_resolve_center.glsl): the depth a fragment of the color pass reads as its own.
+// When kFarthestTileSize > 1, resolves occlusion tiles using the farthest sample so a pixel with
+// uncovered samples cannot hide geometry behind the covered samples.
+//
+// DepthResolveNode runs this pass after DepthPrepass, and again after the colour pass when a draw there
+// writes depth. Without MSAA the node copies the depth with depth_copy.comp instead.
+
+#include "Includes/depth_resolve_center.glsl"
+
 layout(constant_id = 0) const int kFarthestTileSize = 1;
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -17,16 +25,22 @@ void main()
     const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(tile, imageSize(uDepthResolved))))
         return;
-    const ivec2 first = tile * tileSize;
-    float depth = texelFetch(uDepthMS, first, 0).r;
     if (tileSize > 1)
     {
+        const ivec2 first = tile * tileSize;
+        float depth = texelFetch(uDepthMS, first, 0).r;
         const ivec2 last = min(first + tileSize, sourceSize);
         const int samples = textureSamples(uDepthMS);
         for (int y = first.y; y < last.y && depth > 0.0; ++y)
             for (int x = first.x; x < last.x && depth > 0.0; ++x)
                 for (int sampleIndex = 0; sampleIndex < samples && depth > 0.0; ++sampleIndex)
                     depth = min(depth, texelFetch(uDepthMS, ivec2(x, y), sampleIndex).r);
+        imageStore(uDepthResolved, tile, vec4(depth, 0.0, 0.0, 0.0));
+        return;
     }
-    imageStore(uDepthResolved, tile, vec4(depth, 0.0, 0.0, 0.0));
+    int sampleCount = textureSamples(uDepthMS);
+    float depths[kDepthResolveMaxSamples];
+    for (int i = 0; i < kDepthResolveMaxSamples; ++i)
+        depths[i] = i < sampleCount ? texelFetch(uDepthMS, tile, i).r : 0.0;
+    imageStore(uDepthResolved, tile, vec4(GE_DepthAtPixelCenter(depths, sampleCount), 0.0, 0.0, 0.0));
 }

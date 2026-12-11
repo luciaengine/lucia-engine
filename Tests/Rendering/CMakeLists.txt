@@ -1,7 +1,6 @@
 # Rendering/Animation tests (modern)
 # This CMakeLists is consumed from the top-level Tests/CMakeLists, which already calls
 # enable_testing() and add_subdirectory(Tests/Rendering).
-# Do not call cmake_minimum_required() here; this is a subdirectory.
 
 
 cmake_minimum_required(VERSION 3.20)
@@ -17,6 +16,7 @@ add_executable(AnimationSystemTests AnimationSystemTests.cpp
     BoneLODPolicyTests.cpp
     AnimationEventDispatchTests.cpp
     AnimatorClipTimeTests.cpp
+    AnimationSystemFrameMemoryTests.cpp
     ${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp)
 add_executable(TimelinePlaybackTests TimelinePlaybackTests.cpp)
 add_executable(TransformMathTests TransformMathTests.cpp)
@@ -70,7 +70,6 @@ if(TARGET StageTestAssets)
     add_dependencies(MaterialLitCubeTests StageTestAssets)
 endif()
 set_target_properties(MaterialLitCubeTests PROPERTIES UNITY_BUILD OFF)
-include(GoogleTest)
 add_test(NAME TextCoreMetricsTests COMMAND TextCoreMetricsTests)
 add_test(NAME MaterialLitCubeTests COMMAND MaterialLitCubeTests)
 
@@ -95,6 +94,7 @@ if(TARGET StageTestAssets)
     add_dependencies(AnimationSystemTests StageTestAssets)
 endif()
 
+target_include_directories(TimelinePlaybackTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)  # TestTempDir.h
 target_link_libraries(TimelinePlaybackTests
     PRIVATE
     Engine
@@ -140,7 +140,11 @@ ge_stage_test_asset(AnimationSystemTests
     "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Graphs/LocomotionSample.animgraph"
     "Assets/Graphs/LocomotionSample.animgraph")
 
-include(GoogleTest)
+# The text core metrics tests read Roboto-Regular beside the executable on every platform.
+ge_stage_test_asset(TextCoreMetricsTests
+    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Fonts/Roboto-Regular.ttf"
+    "TestData/Text/Roboto-Regular.ttf")
+
 add_test(NAME AnimationSystemTests COMMAND AnimationSystemTests)
 add_test(NAME TimelinePlaybackTests COMMAND TimelinePlaybackTests)
 add_test(NAME TransformMathTests COMMAND TransformMathTests)

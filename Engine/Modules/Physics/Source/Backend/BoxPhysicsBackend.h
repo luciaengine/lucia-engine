@@ -58,7 +58,8 @@ class BoxPhysicsBackend final : public IPhysicsBackend
 
 public:
     ~BoxPhysicsBackend() override { Shutdown(); }
-    bool Initialize(const PhysicsWorldSettings& settings) override
+    bool Initialize(const PhysicsWorldSettings& settings,
+                    [[maybe_unused]] JobSystem::WorkStealingThreadPool* pool) override
     {
         m_Layers = settings.layerCollisionMatrix;
         auto def = Native::DefaultWorldDef();
@@ -258,6 +259,11 @@ public:
         if (auto* body = Find(handle))
             Native::SetLinearVelocity(body->id, Native::Vector(value));
     }
+    void GetLinearVelocities(std::span<const BodyHandle> bodies, std::span<Vector3> outVelocities) const override
+    {
+        for (size_t i = 0; i < bodies.size() && i < outVelocities.size(); ++i)
+            outVelocities[i] = GetLinearVelocity(bodies[i]);
+    }
 
     Vector3 GetAngularVelocity(BodyHandle handle) const override
     {
@@ -300,19 +306,18 @@ public:
         if (auto* body = Find(handle))
             Native::ImpulseAt(body->id, Native::Vector(value), Native::Position(point), true);
     }
-    void GetDynamicBodiesInAABB(const AABB& box, std::vector<BodyBounds>& out) const override
+    void GetDynamicBodiesInAABB(const WorldBox& box, std::vector<BodyBounds>& out) const override
     {
         out.clear();
         m_Bodies.ForEach([&box, &out](BodyHandle handle, const std::unique_ptr<Body>& body) {
             if (!body->dynamic)
                 return;
-            const auto native = Native::Bounds(body->id);
-            AABB bounds{Native::UnpackVector(native.lowerBound), Native::UnpackVector(native.upperBound)};
+            const WorldBox bounds = Native::UnpackWorldBox(Native::Bounds(body->id), body->depth);
             if (Native::Intersects(bounds, box))
                 out.push_back({handle, bounds});
         });
     }
-    void ActivateBodiesInAABB(const AABB& box) override
+    void ActivateBodiesInAABB(const WorldBox& box) override
     {
         std::vector<BodyBounds> bodies;
         GetDynamicBodiesInAABB(box, bodies);

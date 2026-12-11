@@ -2,10 +2,13 @@
 
 #include "UndoRedo/History/HistoryMutationScope.h"
 #include "UndoRedo/UndoRedoService.h"
+#include "Scene/WorldSnapshotCommand.h"
+#include "Scene/SceneWorldSnapshot.h"
 
 #include "Diagnostics/MainThreadHangWatchdog.h"
 #include "Scene/DefaultSceneEntities.h"
 
+#include "AssetCore/GUID.h"
 #include "Assets/AssetManager.h"
 #include "Assets/HlodBakeDriver.h"
 #include "Assets/ModelAsset.h"
@@ -17,6 +20,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 #include "Navigation/NavigationBakedDataSave.h"
+#include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 #include "Scene/AssetManagerSceneResolver.h"
 #include "Scene/SceneBackupRecovery.h"
@@ -66,7 +70,7 @@ struct SceneDocumentManager::StagedOpen
     bool OpenAsDirty = false;
 };
 
-SceneDocumentManager::SceneDocumentManager() = default;
+SceneDocumentManager::SceneDocumentManager() : m_BackupOwnerId(GUID::Generate().ToString()) {}
 
 SceneDocumentManager::~SceneDocumentManager()
 {
@@ -80,12 +84,25 @@ void SceneDocumentManager::SetWorld(ECS::World* world)
     m_World = world;
 }
 
+void SceneDocumentManager::SetUndoRedoService(UndoRedoService* history)
+{
+    if (m_History != history && m_DirtyRefreshPending)
+    {
+        m_UntrackedDirty = true;
+        m_DirtyRefreshPending = false;
+    }
+    m_HistoryChanged.Reset();
+    m_History = history;
+    if (m_History)
+        m_HistoryChanged = m_History->HistoryChanged().Subscribe([this] { OnHistoryChanged(); });
+}
+
 std::optional<std::string> SceneDocumentManager::GetDisplaySceneName() const
 {
     if (m_DisplaySceneName.has_value() && !m_DisplaySceneName->empty())
         return m_DisplaySceneName;
     if (m_ScenePath.has_value() && !m_ScenePath->empty())
-        return m_ScenePath->filename().string();
+        return PathToUtf8(m_ScenePath->filename());
     return std::nullopt;
 }
 
@@ -101,11 +118,8 @@ void SceneDocumentManager::SetChangeNotifications(EditorChangeNotifications* not
 void SceneDocumentManager::MarkDirty()
 {
     if (HistoryMutationScope::IsRestoringFor(m_History))
-    {
-        RefreshDirtyState();
-        return;
-    }
-    if (!HistoryMutationScope::IsActiveFor(m_History))
+        m_DirtyRefreshPending = true;
+    else if (!m_History || !m_History->MarkDocumentChanged(this))
         m_UntrackedDirty = true;
     if (!m_Dirty)
         Logger::Log::Debug("SceneDocumentManager: scene marked dirty");
@@ -118,8 +132,10 @@ void SceneDocumentManager::MarkClean()
         Logger::Log::Debug("SceneDocumentManager: scene marked clean");
     m_Dirty = false;
     m_UntrackedDirty = false;
+    m_DirtyRefreshPending = false;
+    m_BuildOpenAsDirty = false;
     if (m_History)
-        m_History->MarkSaved(this);
+        m_History->MarkSaved(this, UndoRedoService::RevisionScope::Document);
 }
 
 void SceneDocumentManager::RefreshDirtyState()
@@ -127,16 +143,43 @@ void SceneDocumentManager::RefreshDirtyState()
     m_Dirty = m_UntrackedDirty || !m_History || !m_History->IsAtSavedRevision(this);
 }
 
+void SceneDocumentManager::OnHistoryChanged()
+{
+    if (!m_History || m_History->HasOpenInteractiveEdit())
+        return;
+    m_DirtyRefreshPending = false;
+    RefreshDirtyState();
+}
+
 void SceneDocumentManager::SetHierarchyUiCaptureForSave(std::function<Scene::SceneHierarchyUi()> capture)
 {
     m_HierarchyUiCaptureForSave = std::move(capture);
 }
 
-// The one line that carries a failed save's reason: WriteSceneFile returns it and logs nothing.
+// The line that carries a failed save's reason. WriteSceneFile returns the reason and logs only one
+// line of its own, for a file it could not write to disk.
 static void LogSaveFailure(const std::filesystem::path& scenePath, const Scene::SceneIOError& error)
 {
-    Logger::Log::Error("SceneDocument: '{}' failed to save at {}:{}: {}", scenePath.string(), error.file.string(),
+    Logger::Log::Error("SceneDocument: '{}' failed to save at {}:{}: {}", PathToUtf8(scenePath), PathToUtf8(error.file),
                        error.line, error.message);
+}
+
+// After a good save the scene file holds the work that its autosave backup kept, so the backup goes.
+static void RemoveAutosaveBackupOf(const std::filesystem::path& scenePath)
+{
+    if (const std::filesystem::path backup = SceneBackupPathFor(scenePath); IsSceneBackupOf(backup, scenePath))
+    {
+        std::error_code ec;
+        std::filesystem::remove(backup, ec);
+    }
+}
+
+bool SceneDocumentManager::ClaimBackupFolder(const std::filesystem::path& scenePath) const
+{
+    // The backup folder keys the scene, so another spelling of the opened path is the same scene.
+    const bool openedFromDisk = m_PathOpenedFromDisk.has_value()
+                                && SceneBackupFolderFor(*m_PathOpenedFromDisk) == SceneBackupFolderFor(scenePath);
+    return ClaimSceneBackupFolder(scenePath, m_BackupOwnerId, openedFromDisk);
 }
 
 std::optional<SceneHierarchyUiFromFile> SceneDocumentManager::ConsumeHierarchyUiFromLastDocumentLoad()
@@ -175,10 +218,10 @@ void SceneDocumentManager::RecordLoadFailure(const std::filesystem::path& docume
     failure.WorldCleared = error.worldCleared;
     failure.EntitiesInWorld = m_World ? m_World->GetEntityCount() : 0;
 
-    const std::string where =
-        failure.ErrorFile.empty()
-            ? failure.DocumentPath.string()
-            : failure.ErrorFile.string() + ":" + std::to_string(failure.ErrorLine);
+    std::string where =
+        failure.ErrorFile.empty() ? PathToUtf8(failure.DocumentPath) : PathToUtf8(failure.ErrorFile);
+    if (!failure.ErrorFile.empty() && failure.ErrorLine > 0)
+        where += ":" + std::to_string(failure.ErrorLine);
     // The log lines below end the reason with their own period, so one the
     // loader's sentence already carries is dropped rather than doubled.
     std::string why = failure.Message.empty() ? "no error reported" : failure.Message;
@@ -191,7 +234,7 @@ void SceneDocumentManager::RecordLoadFailure(const std::filesystem::path& docume
         // the window title would keep showing it, and Save would write this
         // partial world straight over that file.
         m_ScenePath.reset();
-        m_DisplaySceneName = failure.DocumentPath.filename().string() + " (LOAD FAILED)";
+        m_DisplaySceneName = PathToUtf8(failure.DocumentPath.filename()) + " (LOAD FAILED)";
         m_PartialLoadDocument = failure.DocumentPath;
 
         // A degraded record describes the document the clear just destroyed. Left standing it
@@ -201,11 +244,20 @@ void SceneDocumentManager::RecordLoadFailure(const std::filesystem::path& docume
         // only goes with the world.
         m_LastLoadDegraded.reset();
 
-        Logger::Log::Error("SceneDocument: '{}' failed to load at {}: {}. The world was already cleared and "
-                           "now holds {} from that file, a partial load and not a scene. The document has no "
-                           "path, so Save asks for a new file name until a scene opens.",
-                           failure.DocumentPath.string(), where, why,
-                           FormatCount(failure.EntitiesInWorld, "entity", "entities"));
+        if (failure.EntitiesInWorld == 0)
+        {
+            Logger::Log::Error("SceneDocument: '{}' failed to load at {}: {}. The world was cleared and is empty. "
+                               "The document has no path, so Save asks for a new file name until a scene opens.",
+                               PathToUtf8(failure.DocumentPath), where, why);
+        }
+        else
+        {
+            Logger::Log::Error("SceneDocument: '{}' failed to load at {}: {}. The world was already cleared and "
+                               "now holds {} from that file, a partial load and not a scene. The document has no "
+                               "path, so Save asks for a new file name until a scene opens.",
+                               PathToUtf8(failure.DocumentPath), where, why,
+                               FormatCount(failure.EntitiesInWorld, "entity", "entities"));
+        }
     }
     else
     {
@@ -217,13 +269,13 @@ void SceneDocumentManager::RecordLoadFailure(const std::filesystem::path& docume
         const std::string entities = FormatCount(failure.EntitiesInWorld, "entity", "entities");
         std::string state;
         if (m_ScenePath)
-            state = "'" + m_ScenePath->filename().string() + "' stays open, and the world holds " + entities + ".";
+            state = "'" + PathToUtf8(m_ScenePath->filename()) + "' stays open, and the world holds " + entities + ".";
         else if (m_PartialLoadDocument)
             state = "The world still holds " + entities + " from the partial load of '" +
-                    m_PartialLoadDocument->filename().string() + "'.";
+                    PathToUtf8(m_PartialLoadDocument->filename()) + "'.";
         else
             state = "The untitled scene stays open, and the world holds " + entities + ".";
-        Logger::Log::Error("SceneDocument: '{}' failed to load at {}: {}. {}", failure.DocumentPath.string(),
+        Logger::Log::Error("SceneDocument: '{}' failed to load at {}: {}. {}", PathToUtf8(failure.DocumentPath),
                            where, why, state);
     }
 
@@ -243,7 +295,7 @@ void SceneDocumentManager::RecordLoadDegradation(const std::filesystem::path& do
     Logger::Log::Error("SceneDocument: '{}' loaded with {} line(s) that did not apply (a save writes {} "
                        "back as written and does not keep {}). The scene is open and usable; Save asks "
                        "before it writes over the file.",
-                       documentPath.string(), census.skips.size(), census.skips.size() - dropped,
+                       PathToUtf8(documentPath), census.skips.size(), census.skips.size() - dropped,
                        dropped);
 
     SceneLoadDegraded record{};
@@ -260,7 +312,7 @@ void SceneDocumentManager::RefreshDisplayNameForDegradation()
     // decoration is display-only and never reaches the file or the document path.
     if (!m_ScenePath.has_value())
         return;
-    const std::string base = m_ScenePath->filename().string();
+    const std::string base = PathToUtf8(m_ScenePath->filename());
     m_DisplaySceneName = m_LastLoadDegraded.has_value() ? base + " (PARTIAL LOAD)" : base;
 }
 
@@ -342,7 +394,7 @@ std::string SceneDocumentManager::DescribeDegradedRefusal(const std::filesystem:
     return std::format("refusing to save over '{}': {} line(s) in it did not apply, and saving "
                        "would not keep {} of them. Save As to another file, or confirm explicitly to "
                        "overwrite.",
-                       targetPath.string(),
+                       PathToUtf8(targetPath),
                        outstanding.has_value() ? outstanding->SkippedCount() : 0,
                        outstanding.has_value() ? outstanding->DroppedCount() : 0);
 }
@@ -358,12 +410,12 @@ bool SceneDocumentManager::OpenSceneRecovered(const std::filesystem::path& backu
                                               Scene::SceneReadPreparation* preparation)
 {
     // The recovered state exists only in the backup until the user saves it, so
-    // the document opens dirty. MarkDirty is deferred to FinishSceneBuild (the
-    // resolve pump runs across frames and MarkClean lands at its tail).
+    // the document opens dirty: IsDirty reads the build's flag while the resolve
+    // pump runs, and FinishSceneBuild marks it dirty after the MarkClean at its tail.
     if (!OpenSceneFromFile(backupScenePath, scenePath, /*openAsDirty*/ true, preparation))
         return false;
-    Logger::Log::Info("SceneDocument: recovering '{}' from '{}'", scenePath.string(),
-                      backupScenePath.filename().string());
+    Logger::Log::Info("SceneDocument: recovering '{}' from '{}'", PathToUtf8(scenePath),
+                      PathToUtf8(backupScenePath.filename()));
     return true;
 }
 
@@ -377,7 +429,7 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
 
     auto* rs = EngineCore::GetInstance().GetRenderServices();
 
-    Logger::Log::Info("SceneDocument: loading (replace) '{}'", contentPath.string());
+    Logger::Log::Info("SceneDocument: loading (replace) '{}'", PathToUtf8(contentPath));
 
     Scene::EnsureTerrainSceneSchemasRegistered();
     Scene::EnsureTerrainGrassSceneSchemasRegistered();
@@ -449,12 +501,9 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
                               .count();
     if (!instantiated)
     {
-        // The failures the placement cannot continue past (a parent that names no
-        // entity, entity creation) happen AFTER World::Clear, and leave a
-        // partially-applied incoming scene in the world.
-        // A component or field that will not apply is NOT one of these: it is
-        // collected into the degradation census and skipped, and the load
-        // succeeds.
+        // A failure that stops mid-placement leaves a partial scene in the cleared world.
+        // A scene that the room check refuses leaves the world empty.
+        // A component or field that does not apply is skipped, and the load succeeds.
         // The proxies were retired above, so rebuild them against whatever the
         // user is now looking at — while m_ScenePath still names the outgoing
         // scene, because that is the scene those proxies belong to.
@@ -488,7 +537,9 @@ void SceneDocumentManager::BeginSceneResolve(const std::filesystem::path& docume
     m_LastLoadFailure.reset();
     m_PartialLoadDocument.reset();
     m_ScenePath = documentPath;
-    m_DisplaySceneName = documentPath.filename().string();
+    m_BackupOwnerId = GUID::Generate().ToString();
+    m_PathOpenedFromDisk = documentPath;
+    m_DisplaySceneName = PathToUtf8(documentPath.filename());
     // After the display name, which this may decorate.
     RecordLoadDegradation(documentPath, std::move(degradation));
     m_ZoneStagingLedger = {};
@@ -645,11 +696,11 @@ void SceneDocumentManager::FinishSceneBuild(Engine::Renderer::RenderServices* re
         m_Notifications->NotifyWorldStructureChanged(e);
     }
 
-    // After UI refresh (same event currently calls MarkDirty via our subscription),
-    // reset to clean + baseline. A recovery open then re-dirties: its state exists
-    // only in the backup until the user saves.
-    MarkClean();
+    // The structure event above marks the document dirty, so reset it to the clean baseline.
+    // A recovery open is then dirty again, because its state exists only in the backup.
+    // A save during the build clears m_BuildOpenAsDirty, so the saved scene stays clean.
     const bool openedDirty = m_BuildOpenAsDirty;
+    MarkClean();
     if (openedDirty)
         MarkDirty();
 
@@ -661,7 +712,7 @@ void SceneDocumentManager::FinishSceneBuild(Engine::Renderer::RenderServices* re
     // second number, so quoting the first would overstate its prize.
     Logger::Log::Info("SceneDocument: loaded '{}' (dirty={}); resolve pump drained "
                       "{} items in {:.1f}s wall, {:.0f}ms main-thread CPU",
-                      documentPath.string(), openedDirty ? "true" : "false",
+                      PathToUtf8(documentPath), openedDirty ? "true" : "false",
                       m_BuildPump.ProcessedItems(), buildS, m_BuildPumpCpuMs);
 
     m_BuildPump.Reset();
@@ -786,7 +837,7 @@ void SceneDocumentManager::ReconcileHlodForScene(const std::filesystem::path& sc
             return dynamic_cast<const ModelAsset*>(assetManager.GetAsset(guid).get());
         };
         hlod.ReconcileScene(*m_World, renderServices.GetMeshGPURegistry(), hlodFile,
-                            scenePath.stem().string(), modelResolver);
+                            PathToUtf8(scenePath.stem()), modelResolver);
     }
     else
     {
@@ -824,7 +875,7 @@ void SceneDocumentManager::PollDeviceRebuildAndRecoverHlod()
 
     Logger::Log::Warning(
         "Q6 slice 3b: re-reconciling HLOD proxies after device rebuild (scene='{}')",
-        m_ScenePath->filename().string());
+        PathToUtf8(m_ScenePath->filename()));
     ReconcileHlodForScene(*m_ScenePath, *rs);
 }
 
@@ -832,6 +883,10 @@ bool SceneDocumentManager::LoadSceneAdditive(const std::filesystem::path& sceneP
 {
     if (!m_World)
         return false;
+
+    if (m_History)
+        m_History->CommitPendingEdit();
+    const auto before = m_History ? m_World->SerializeWorld() : std::vector<uint8_t>{};
 
     // Additive load resolves synchronously below (ResolveModelMeshRenderers picks
     // up everything still unresolved); drop any deferred replace-open build first
@@ -863,6 +918,7 @@ bool SceneDocumentManager::LoadSceneAdditive(const std::filesystem::path& sceneP
         // An additive load never clears, so the open document survives — but the
         // entities this file did create before aborting are still in the world.
         RecordLoadFailure(scenePath, scenePath, *instantiated.Error);
+        RecordAdditiveLoad(before);
         return false;
     }
     Scene::SceneDegradation& degradation = instantiated.Degradation;
@@ -880,7 +936,7 @@ bool SceneDocumentManager::LoadSceneAdditive(const std::filesystem::path& sceneP
                                    std::make_move_iterator(degradation.skips.end()));
         Logger::Log::Error("SceneDocument: additive load of '{}' has {} line(s) that did not apply; "
                            "the open document now carries {} in total and Save is guarded.",
-                           scenePath.string(), degradation.skips.size(), merged.SkippedCount());
+                           PathToUtf8(scenePath), degradation.skips.size(), merged.SkippedCount());
         m_LastLoadDegraded = std::move(merged);
         RefreshDisplayNameForDegradation();
     }
@@ -893,7 +949,7 @@ bool SceneDocumentManager::LoadSceneAdditive(const std::filesystem::path& sceneP
     if (!m_LastLoadFailure.has_value() || !m_LastLoadFailure->WorldCleared)
     {
         m_LastLoadFailure.reset();
-        m_DisplaySceneName = scenePath.filename().string();
+        m_DisplaySceneName = PathToUtf8(scenePath.filename());
     }
 
     // Resolve model asset GUIDs to GPU mesh handles for entities loaded from the scene file.
@@ -909,17 +965,27 @@ bool SceneDocumentManager::LoadSceneAdditive(const std::filesystem::path& sceneP
     m_PendingHierarchyUiFromLoad.reset();
     m_PendingEditorCameraFromLoad.reset();
 
-    MarkDirty();
-
-    if (m_Notifications)
-    {
-        EditorChangeNotifications::WorldStructureChangedEvent e{};
-        e.world = m_World;
-        e.kind = EditorChangeNotifications::ChangeKind::Commit;
-        m_Notifications->NotifyWorldStructureChanged(e);
-    }
-
+    RecordAdditiveLoad(before);
     return true;
+}
+
+void SceneDocumentManager::RecordAdditiveLoad(const std::vector<uint8_t>& before)
+{
+    if (!m_History)
+    {
+        MarkDirty();
+        NotifyWorldStructure(m_Notifications, m_World);
+        return;
+    }
+    auto after = m_World->SerializeWorld();
+    if (before == after)
+        return;
+    m_History->CommitAlreadyApplied(std::make_unique<WorldSnapshotCommand>(
+        "Open Scene Additive", m_World, m_Notifications, before, std::move(after)),
+        [this]() {
+            MarkDirty();
+            NotifyWorldStructure(m_Notifications, m_World);
+        });
 }
 
 void SceneDocumentManager::NewSceneUntitled(Engine::Renderer::RenderServices* renderServices)
@@ -933,6 +999,8 @@ void SceneDocumentManager::NewSceneUntitled(Engine::Renderer::RenderServices* re
         SeedDefaultSceneEntities(*m_World, renderServices);
     }
     m_ScenePath.reset();
+    m_BackupOwnerId = GUID::Generate().ToString();
+    m_PathOpenedFromDisk.reset();
     m_DisplaySceneName.reset();
     m_LastLoadFailure.reset(); // this world is now a new scene, not a failed one
     m_PartialLoadDocument.reset();
@@ -973,6 +1041,8 @@ std::string SceneDocumentManager::DescribeSaveRefusal(const std::filesystem::pat
         return kSaveBlockedDuringPlayMessage;
     if (m_StagedOpen)
         return "Wait for the scene to finish loading before saving.";
+    if (!IsSceneFilePath(targetPath))
+        return SceneFileNameRefusal(targetPath);
     if (WouldRefuseDegradedOverwrite(targetPath, policy))
         return DescribeDegradedRefusal(targetPath);
     return {};
@@ -989,19 +1059,107 @@ bool SceneDocumentManager::RefuseSaveWrite(const std::filesystem::path& targetPa
     return true;
 }
 
+// The user's words for a save that stopped before its file was written.
+static std::string DescribeStoppedSave(const std::filesystem::path& scenePath, std::string_view step,
+                                       std::string_view why)
+{
+    return std::format("'{}' was not saved: the step '{}' failed: {}. The file on disk is as it was, and the "
+                       "scene keeps its unsaved changes; fix the cause and save again.",
+                       PathToUtf8(scenePath), step, why);
+}
+
+// Called only from inside a catch block. A save step that throws ends the save here, not the
+// Editor: before the write the scene stays unsaved and its old file whole; after it the scene is saved.
+bool SceneDocumentManager::ReportThrownSaveStep(const std::filesystem::path& scenePath, const SaveProgress& progress)
+{
+    std::string why = "an exception that is not a std::exception";
+    try
+    {
+        throw;
+    }
+    catch (const std::exception& e)
+    {
+        why = e.what();
+    }
+    catch (...)
+    {
+    }
+    if (progress.SceneWritten)
+    {
+        Logger::Log::Error("SceneDocument: '{}' was saved, but the step '{}' after the write failed: {}",
+                           PathToUtf8(scenePath), progress.Step, why);
+        return true;
+    }
+    m_LastSaveFailure = DescribeStoppedSave(scenePath, progress.Step, why);
+    Logger::Log::Error("SceneDocument: {}", *m_LastSaveFailure);
+    return false;
+}
+
 bool SceneDocumentManager::Save(DegradedSavePolicy degradedPolicy)
 {
-    if (m_History && !m_History->CommitPendingEdit())
-        return false;
+    m_LastSaveFailure.reset();
+    m_LastSaveWarnings.clear();
+    m_LastSaveNotice.reset();
+    SaveProgress progress;
+    try
+    {
+        return SaveSteps(degradedPolicy, progress);
+    }
+    catch (...)
+    {
+        return ReportThrownSaveStep(m_ScenePath.value_or(std::filesystem::path{}), progress);
+    }
+}
+
+bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, DegradedSavePolicy degradedPolicy)
+{
+    m_LastSaveFailure.reset();
+    m_LastSaveWarnings.clear();
+    m_LastSaveNotice.reset();
+    SaveProgress progress;
+    try
+    {
+        return SaveAsSteps(scenePath, degradedPolicy, progress);
+    }
+    catch (...)
+    {
+        return ReportThrownSaveStep(scenePath, progress);
+    }
+}
+
+SceneBackupWrite SceneDocumentManager::SaveBackupCopy()
+{
+    m_LastSaveFailure.reset();
+    SaveProgress progress;
+    try
+    {
+        return SaveBackupCopySteps(progress);
+    }
+    catch (...)
+    {
+        // The backup is the last write of its function, so a throw always comes before it.
+        ReportThrownSaveStep(m_ScenePath.has_value() ? SceneBackupPathFor(*m_ScenePath) : std::filesystem::path{},
+                             progress);
+        return SceneBackupWrite::Failed;
+    }
+}
+
+bool SceneDocumentManager::SaveSteps(DegradedSavePolicy degradedPolicy, SaveProgress& progress)
+{
+    progress.Step = "commit pending edit";
+    if (m_History)
+        m_History->CommitPendingEdit();
     if (!m_World)
         return false;
     if (!m_ScenePath.has_value())
         return false;
     // Before ANY sidecar is flushed: the zone/sculpt/material-library writes below are themselves
     // destructive, so a refusal that happened after them would still have modified the project.
+    progress.Step = "save checks";
     if (RefuseSaveWrite(*m_ScenePath, degradedPolicy))
         return false;
 
+    progress.Step = "asset resolver";
     Scene::SceneWriteOptions opts{};
     auto& am = EngineCore::GetInstance().GetAssetManager();
     auto& reg = am.GetRegistry();
@@ -1013,6 +1171,7 @@ bool SceneDocumentManager::Save(DegradedSavePolicy degradedPolicy)
     const Scene::SceneHierarchyUi* hierarchyPtr = nullptr;
     if (m_HierarchyUiCaptureForSave)
     {
+        progress.Step = "hierarchy state capture";
         hierarchySnap = m_HierarchyUiCaptureForSave();
         hierarchyPtr = &hierarchySnap;
     }
@@ -1021,14 +1180,17 @@ bool SceneDocumentManager::Save(DegradedSavePolicy degradedPolicy)
     const Scene::SceneEditorCamera* cameraPtr = nullptr;
     if (m_EditorCameraCaptureForSave)
     {
+        progress.Step = "editor camera capture";
         cameraSnap = m_EditorCameraCaptureForSave();
         cameraPtr = &cameraSnap;
     }
     opts.editorCamera = cameraPtr;
+    const bool ownsBackupFolder = ClaimBackupFolder(*m_ScenePath);
     // Persist brush-authored terrain zone payloads (+ swap their refs to the file-backed GUIDs)
     // before the scene captures them.
     if (auto* terrain = TerrainECS::TerrainService::TryGet())
     {
+        progress.Step = "terrain zone payloads";
         Editor::FlushDirtyZonePayloads(*m_World, *m_ScenePath, reg, *terrain,
                                        Editor::ZonePayloadFlushMode::SaveMintAndSwap,
                                        &m_ZoneStagingLedger);
@@ -1039,20 +1201,34 @@ bool SceneDocumentManager::Save(DegradedSavePolicy degradedPolicy)
     // A terrain authored before material libraries existed gains one here, minted from the
     // per-layer fields it already shades with, so the scene captures the reference below. Same
     // mint-and-swap contract as the payloads above; a terrain that already binds one is untouched.
+    progress.Step = "terrain material library mint";
     Editor::MintMissingTerrainMaterialLibraries(*m_World, *m_ScenePath,
                                                 EngineCore::GetInstance().GetAssetManager());
     // Baked navigation tiles go beside the scene, and their reference into it.
-    Editor::WriteNavigationBakedDataForSave(*m_World, *m_ScenePath, EngineCore::GetInstance().GetAssetManager());
+    progress.Step = "navigation data";
+    const Editor::NavigationBakedDataSaveReport navigationSave =
+        Editor::WriteNavigationBakedDataForSave(*m_World, *m_ScenePath, EngineCore::GetInstance().GetAssetManager());
+    if (!navigationSave.FailureNoticeMarkdown.empty())
+        m_LastSaveWarnings.push_back(
+            {navigationSave.FailureNoticeMarkdown, navigationSave.FailureNoticeBeforeActionMarkdown});
+    if (!navigationSave.PassiveNotice.empty())
+        m_LastSaveNotice = navigationSave.PassiveNotice;
     // Announced before the file is touched: a file watcher can report the save landing
     // before this thread gets to, and the announcement is what marks that report as this
     // write arriving rather than as a second change.
+    progress.Step = "scene file write";
     auto sceneWrite = EngineCore::GetInstance().GetAssetManager().ExpectWrite(*m_ScenePath);
     const Scene::SceneIOResult written = Scene::WriteSceneFile(*m_World, *m_ScenePath, opts);
     if (!written)
     {
         LogSaveFailure(*m_ScenePath, *written.Error);
+        m_LastSaveFailure = DescribeStoppedSave(*m_ScenePath, progress.Step, written.Error->message);
         return false;
     }
+    progress.SceneWritten = true;
+    progress.Step = "bookkeeping after the write";
+    m_LastSaveLinesLeftOut = written.LinesLeftOut;
+    m_LinesLeftOutLog.OnDocumentSaved(*m_ScenePath, *m_World, written.LinesLeftOut);
 
     // The user accepted this overwrite, and the file on disk is now a faithful copy of the world.
     // Whatever could not be read is either back in the file verbatim or gone by consent — either
@@ -1061,6 +1237,8 @@ bool SceneDocumentManager::Save(DegradedSavePolicy degradedPolicy)
     RefreshDisplayNameForDegradation();
 
     MarkClean();
+    if (ownsBackupFolder)
+        RemoveAutosaveBackupOf(*m_ScenePath);
 
     // Report our own write: this is the change drive, so the asset's registry metadata
     // never lags the file just produced, on any host.
@@ -1075,10 +1253,12 @@ bool SceneDocumentManager::Save(DegradedSavePolicy degradedPolicy)
     return true;
 }
 
-bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, DegradedSavePolicy degradedPolicy)
+bool SceneDocumentManager::SaveAsSteps(const std::filesystem::path& scenePath, DegradedSavePolicy degradedPolicy,
+                                       SaveProgress& progress)
 {
-    if (m_History && !m_History->CommitPendingEdit())
-        return false;
+    progress.Step = "commit pending edit";
+    if (m_History)
+        m_History->CommitPendingEdit();
     if (!m_World)
         return false;
     // Save As to a DIFFERENT path is the sanctioned escape for a degraded document: the source file
@@ -1090,24 +1270,14 @@ bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, Degrad
     // would leave the document naming the snapshot once play restores the authored world, and the
     // terrain mint-and-swap below would rewrite zone payload refs that play mode holds a pre-play
     // snapshot of.
+    progress.Step = "save checks";
     if (RefuseSaveWrite(scenePath, degradedPolicy))
         return false;
 
-    // Announced above every touch of the target, not just the last one: Save As lands on
-    // the path twice — the preservation copy below, then the save itself — and a watcher
-    // reports the first one the moment it appears. Reporting once at the end is what makes
-    // the pair a single change.
+    // Announced before the target is touched: a file watcher can report the write landing
+    // before this thread gets to, and the announcement marks that report as this write.
+    progress.Step = "asset resolver";
     auto sceneWrite = EngineCore::GetInstance().GetAssetManager().ExpectWrite(scenePath);
-
-    // Best-effort: if we are saving-as from an existing scene file, copy it first so
-    // comment/include/resource/embed preservation can carry over into the new file.
-    if (m_ScenePath.has_value())
-    {
-        std::error_code ec;
-        std::filesystem::create_directories(scenePath.parent_path(), ec);
-        ec.clear();
-        std::filesystem::copy_file(*m_ScenePath, scenePath, std::filesystem::copy_options::overwrite_existing, ec);
-    }
 
     Scene::SceneWriteOptions opts{};
     auto& am = EngineCore::GetInstance().GetAssetManager();
@@ -1120,6 +1290,7 @@ bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, Degrad
     const Scene::SceneHierarchyUi* hierarchyPtr = nullptr;
     if (m_HierarchyUiCaptureForSave)
     {
+        progress.Step = "hierarchy state capture";
         hierarchySnap = m_HierarchyUiCaptureForSave();
         hierarchyPtr = &hierarchySnap;
     }
@@ -1128,12 +1299,16 @@ bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, Degrad
     const Scene::SceneEditorCamera* cameraPtr = nullptr;
     if (m_EditorCameraCaptureForSave)
     {
+        progress.Step = "editor camera capture";
         cameraSnap = m_EditorCameraCaptureForSave();
         cameraPtr = &cameraSnap;
     }
     opts.editorCamera = cameraPtr;
+    const bool ownsBackupFolder = ClaimBackupFolder(scenePath);
+    const bool ownsPreviousBackupFolder = !m_ScenePath.has_value() || ClaimBackupFolder(*m_ScenePath);
     if (auto* terrain = TerrainECS::TerrainService::TryGet())
     {
+        progress.Step = "terrain zone payloads";
         Editor::FlushDirtyZonePayloads(*m_World, scenePath, reg, *terrain,
                                        Editor::ZonePayloadFlushMode::SaveMintAndSwap,
                                        &m_ZoneStagingLedger);
@@ -1141,19 +1316,38 @@ bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, Degrad
                                        Editor::ZonePayloadFlushMode::SaveMintAndSwap, &m_ZoneStagingLedger,
                                        m_Notifications);
     }
+    progress.Step = "terrain material library mint";
     Editor::MintMissingTerrainMaterialLibraries(*m_World, scenePath,
                                                 EngineCore::GetInstance().GetAssetManager());
-    Editor::WriteNavigationBakedDataForSave(*m_World, scenePath, EngineCore::GetInstance().GetAssetManager());
+    progress.Step = "navigation data";
+    const Editor::NavigationBakedDataSaveReport navigationSave =
+        Editor::WriteNavigationBakedDataForSave(*m_World, scenePath, EngineCore::GetInstance().GetAssetManager());
+    if (!navigationSave.FailureNoticeMarkdown.empty())
+        m_LastSaveWarnings.push_back(
+            {navigationSave.FailureNoticeMarkdown, navigationSave.FailureNoticeBeforeActionMarkdown});
+    if (!navigationSave.PassiveNotice.empty())
+        m_LastSaveNotice = navigationSave.PassiveNotice;
+
+    // The new file keeps the comments, includes, resources and embeds of the scene it is saved from.
+    // They go through the one atomic write, so the target is its old file or the new one.
+    progress.Step = "scene file write";
+    if (m_ScenePath.has_value())
+        opts.preserveFrom = *m_ScenePath;
     const Scene::SceneIOResult written = Scene::WriteSceneFile(*m_World, scenePath, opts);
     if (!written)
     {
         LogSaveFailure(scenePath, *written.Error);
+        m_LastSaveFailure = DescribeStoppedSave(scenePath, progress.Step, written.Error->message);
         return false;
     }
+    progress.SceneWritten = true;
+    progress.Step = "bookkeeping after the write";
+    m_LastSaveLinesLeftOut = written.LinesLeftOut;
+    m_LinesLeftOutLog.OnDocumentSaved(scenePath, *m_World, written.LinesLeftOut);
 
     const std::optional<std::filesystem::path> previousScenePath = m_ScenePath;
     m_ScenePath = scenePath;
-    m_DisplaySceneName = scenePath.filename().string();
+    m_DisplaySceneName = PathToUtf8(scenePath.filename());
     // Save As is how a user adopts a half-loaded world deliberately, under a name
     // they chose. Once it is on disk it is a document again, not a failed load.
     m_LastLoadFailure.reset();
@@ -1162,6 +1356,13 @@ bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, Degrad
     // source agree again and there is nothing left for the guard to protect.
     m_LastLoadDegraded.reset();
     MarkClean();
+    // After a Save As to a new path the saved file also holds the work of the scene the document came
+    // from, so that scene's backups go too.
+    if (ownsBackupFolder)
+        RemoveAutosaveBackupOf(scenePath);
+    if (ownsPreviousBackupFolder && previousScenePath.has_value() && !previousScenePath->empty()
+        && SceneBackupFolderFor(*previousScenePath) != SceneBackupFolderFor(scenePath))
+        DiscardSceneBackups(ScanForSceneRecovery(*previousScenePath));
 
     // Report our own write: without it the scene just authored has no registry identity
     // until something else scans for it.
@@ -1176,10 +1377,11 @@ bool SceneDocumentManager::SaveAs(const std::filesystem::path& scenePath, Degrad
     return true;
 }
 
-bool SceneDocumentManager::SaveBackupCopy()
+SceneBackupWrite SceneDocumentManager::SaveBackupCopySteps(SaveProgress& progress)
 {
+    progress.Step = "backup checks";
     if (!m_World || !m_ScenePath.has_value())
-        return false;
+        return SceneBackupWrite::Skipped;
 
     // Autosave is unattended, so it can never ask. It still backs up a degraded scene whose text was
     // fully preserved — that backup round-trips and crash protection is worth keeping — but it will
@@ -1190,22 +1392,21 @@ bool SceneDocumentManager::SaveBackupCopy()
         for (const Scene::SceneDegradation::Skip& skip : m_LastLoadDegraded->Census.skips)
         {
             if (!skip.preserved && Scene::SkipIsOutstanding(*m_World, skip))
-                return false;
+                return SceneBackupWrite::Skipped;
         }
     }
 
     auto& am = EngineCore::GetInstance().GetAssetManager();
     auto& reg = am.GetRegistry();
 
-    // Stage dirty zone payloads BACKUP-SIDE (`<live>.tzone.backup` siblings).
-    // The live .tzone files are written only by explicit Save: close-without-
-    // saving must genuinely discard strokes, so the timer's bytes sit in
-    // staging until the crash-recovery prompt promotes them (accept) or
-    // deletes them (decline / clean close). Idempotent per stroke via the
-    // ledger — an idle interval re-stages nothing.
+    // Only an explicit Save writes the live payload files. The timer stages them in the scene's backup folder,
+    // once per stroke (the ledger), until the recovery prompt restores or discards them.
+    if (!ClaimBackupFolder(*m_ScenePath))
+        return SceneBackupWrite::Failed;
     uint32_t stagedPayloads = 0;
     if (auto* terrain = TerrainECS::TerrainService::TryGet())
     {
+        progress.Step = "terrain zone payload staging";
         stagedPayloads = Editor::FlushDirtyZonePayloads(
             *m_World, *m_ScenePath, reg, *terrain,
             Editor::ZonePayloadFlushMode::BackupExistingOnly, &m_ZoneStagingLedger);
@@ -1219,25 +1420,30 @@ bool SceneDocumentManager::SaveBackupCopy()
     // every idle interval, turning a crash in a clean session into a spurious
     // recovery prompt on the next open.
     if (!m_Dirty && stagedPayloads == 0)
-        return false;
+        return SceneBackupWrite::Skipped;
 
     const std::filesystem::path& src = *m_ScenePath;
     const std::filesystem::path backupPath = SceneBackupPathFor(src);
 
     std::error_code ec;
-    std::filesystem::create_directories(backupPath.parent_path(), ec);
-    ec.clear();
-    std::filesystem::copy_file(src, backupPath, std::filesystem::copy_options::overwrite_existing, ec);
+    // A file at the backup name that is not this scene's backup is kept: the caller tells the user.
+    if (std::filesystem::exists(backupPath, ec) && !IsSceneBackupOf(backupPath, src))
+        return SceneBackupWrite::RefusedNameTaken;
+    if (!RecordSceneInBackupManifest(src, m_BackupOwnerId))
+        return SceneBackupWrite::Failed;
 
+    progress.Step = "asset resolver";
     Scene::SceneWriteOptions opts{};
     Scene::AssetManagerSceneResolver resolver(am, EngineCore::GetInstance().GetResolvedAssetRoot(),
                                               Scene::AssetManagerSceneResolver::UnknownFile::Register);
     opts.assetResolver = &resolver;
     opts.assetRootOverride = resolver.GetAssetRoot();
+    opts.preserveFrom = src;
     Scene::SceneHierarchyUi hierarchySnap{};
     const Scene::SceneHierarchyUi* hierarchyPtr = nullptr;
     if (m_HierarchyUiCaptureForSave)
     {
+        progress.Step = "hierarchy state capture";
         hierarchySnap = m_HierarchyUiCaptureForSave();
         hierarchyPtr = &hierarchySnap;
     }
@@ -1246,30 +1452,38 @@ bool SceneDocumentManager::SaveBackupCopy()
     const Scene::SceneEditorCamera* cameraPtr = nullptr;
     if (m_EditorCameraCaptureForSave)
     {
+        progress.Step = "editor camera capture";
         cameraSnap = m_EditorCameraCaptureForSave();
         cameraPtr = &cameraSnap;
     }
+    progress.Step = "backup file write";
     opts.editorCamera = cameraPtr;
+    opts.backupOf = SceneBackupIdentityFor(src);
     const Scene::SceneIOResult written = Scene::WriteSceneFile(*m_World, backupPath, opts);
     if (!written)
+    {
         LogSaveFailure(backupPath, *written.Error);
-    return static_cast<bool>(written);
+        return SceneBackupWrite::Failed;
+    }
+    return SceneBackupWrite::Written;
 }
 
-std::vector<uint8_t> SceneDocumentManager::CaptureWorldSnapshot() const
+SceneWorldSnapshot SceneDocumentManager::CaptureWorldSnapshot() const
 {
     if (!m_World)
         return {};
-    return m_World->SerializeWorld();
+    return {.World = m_World->SerializeWorld(), .UntrackedDirty = m_UntrackedDirty};
 }
 
-bool SceneDocumentManager::ApplyWorldSnapshot(const std::vector<uint8_t>& snapshot) const
+bool SceneDocumentManager::ApplyWorldSnapshot(const SceneWorldSnapshot& snapshot)
 {
     if (!m_World)
         return false;
     const uint64 generation = m_World->GetLifecycleResetGeneration();
-    m_World->DeserializeWorld(snapshot);
+    m_World->DeserializeWorld(snapshot.World);
     m_World->ProcessCommands();
+    m_UntrackedDirty = snapshot.UntrackedDirty;
+    RefreshDirtyState();
 
     // A valid restore replaces the ECS world and omits generated proxies.
     if (m_ScenePath && m_World->GetLifecycleResetGeneration() != generation)
@@ -1303,29 +1517,26 @@ void SceneDocumentManager::Subscribe()
                 return;
             if (event.kind == EditorChangeNotifications::ChangeKind::InspectorRebuild)
                 return;
-            if (event.kind == EditorChangeNotifications::ChangeKind::UndoRedo &&
-                HistoryMutationScope::IsRestoringFor(m_History))
-                RefreshDirtyState();
-            else
-                MarkDirty();
+            if (event.Untracked)
+                m_UntrackedDirty = true;
+            MarkDirty();
         });
 
     m_SubStructure = m_Notifications->SubscribeWorldStructureChanged(
-        [this](const EditorChangeNotifications::WorldStructureChangedEvent& event)
-        {
-            if (!m_World || event.world != m_World)
-                return;
-            if (event.kind == EditorChangeNotifications::ChangeKind::InspectorRebuild)
-                return;
-            // Play and Stop are no edit of the scene: Stop restores the scene as it was before Play.
-            if (event.change == WorldStructureChange::PlayBegan || event.change == WorldStructureChange::PlayEnded)
-                return;
-            if (event.kind == EditorChangeNotifications::ChangeKind::UndoRedo &&
-                HistoryMutationScope::IsRestoringFor(m_History))
-                RefreshDirtyState();
-            else
-                MarkDirty();
-        });
+        [this](const EditorChangeNotifications::WorldStructureChangedEvent& event) { OnWorldStructureChanged(event); });
+}
+
+void SceneDocumentManager::OnWorldStructureChanged(const EditorChangeNotifications::WorldStructureChangedEvent& event)
+{
+    if (!m_World || event.world != m_World)
+        return;
+    if (event.kind == EditorChangeNotifications::ChangeKind::InspectorRebuild)
+        return;
+    // Play and Stop are no edit of the scene: Stop restores the scene as it was before Play.
+    if (event.change == EditorChangeNotifications::StructureChange::PlayBegan ||
+        event.change == EditorChangeNotifications::StructureChange::PlayEnded)
+        return;
+    MarkDirty();
 }
 
 } // namespace GameEngine::Editor

@@ -208,6 +208,33 @@ TEST(WorldSnapshotIdentity, ARevivedSlotLeavesTheFreeListWhicheverWayItGotThere)
     expectNoCreateTakes(freedInSnapshot, 2);
 }
 
+// A world whose slots span many blocks of the slot table restores every handle, a destroyed one and the last one.
+TEST(WorldSnapshotIdentity, PreservesHandlesOfAWorldThatSpansManyBlocksOfTheSlotTable)
+{
+    constexpr int kCount = 70'000;
+    WorldConfig config;
+    config.ExpectedEntityCount = 16;
+    World world(config);
+    std::vector<EntityHandle> handles;
+    handles.reserve(kCount);
+    for (int i = 0; i < kCount; ++i)
+        handles.push_back(world.CreateHandle(SnapshotValue{i}));
+    const EntityHandle destroyed = handles[kCount / 2];
+    world.DestroyEntityImmediate(destroyed);
+    const auto snapshot = world.SerializeWorld();
+
+    world.DestroyEntityImmediate(handles[kCount - 1]);
+    world.DeserializeWorld(snapshot);
+
+    EXPECT_EQ(world.GetEntityCount(), static_cast<std::size_t>(kCount - 1));
+    EXPECT_FALSE(world.IsValid(destroyed));
+    for (const int i : {0, kCount / 2 - 1, kCount - 1})
+    {
+        ASSERT_TRUE(world.IsValid(handles[i])) << "entity " << i;
+        EXPECT_EQ(world.GetComponent<SnapshotValue>(handles[i])->Value, i) << "entity " << i;
+    }
+}
+
 TEST(WorldSnapshotIdentity, PreservesEntityReferencesAndComponentlessEntities)
 {
     World world(nullptr);
@@ -304,6 +331,30 @@ TEST(WorldSnapshotIdentity, DeletionReplayAndUndoSurviveAnotherSnapshotCycle)
     EXPECT_EQ(world.GetComponent<SnapshotValue>(sibling)->Value, 12);
 }
 
+// Format 3: after the 24-byte header, each slot holds a 4-byte version and a 4-byte length, and a stored
+// handle takes its 8 bytes.
+TEST(WorldSnapshotIdentity, TheSnapshotIsFormat3WithAWholeWordVersionPerSlot)
+{
+    World world(nullptr);
+    world.CreateHandle(SnapshotReference{});
+    const auto snapshot = world.SerializeWorld();
+    const auto readWord = [&snapshot](std::size_t offset) {
+        uint32_t value = 0;
+        std::memcpy(&value, snapshot.data() + offset, sizeof(value));
+        return value;
+    };
+
+    constexpr std::size_t kFirstSlot = 24;
+    constexpr std::size_t kEntityHeaderBytes = 8;
+    constexpr std::size_t kComponentTypeIdBytes = 8;
+    ASSERT_GT(snapshot.size(), kFirstSlot + 8 + kEntityHeaderBytes + kComponentTypeIdBytes + 4);
+    EXPECT_EQ(readWord(4), 3u) << "the format number";
+    EXPECT_EQ(readWord(kFirstSlot), 1u) << "the first slot's version";
+    EXPECT_EQ(readWord(kFirstSlot + 4), snapshot.size() - kFirstSlot - 8) << "the first slot's length";
+    EXPECT_EQ(readWord(kFirstSlot + 8 + kEntityHeaderBytes + kComponentTypeIdBytes), 8u)
+        << "the bytes of the stored handle";
+}
+
 TEST(WorldSnapshotIdentity, RejectsTruncatedAndInvalidEnvelopesWithoutClearingTheWorld)
 {
     World world(nullptr);
@@ -332,125 +383,85 @@ TEST(WorldSnapshotIdentity, RejectsTruncatedAndInvalidEnvelopesWithoutClearingTh
         expectUnchanged();
     };
     corrupt(4, uint32_t{99}); // Unsupported format version.
-    corrupt(8, uint32_t{0xFFFFFFFF}); // Slot count past the limit or past the data.
-    corrupt(24, static_cast<EntityVersion>(kMaxEntityVersion + 1u)); // A version no slot issues.
-    corrupt(24 + sizeof(EntityVersion), uint32_t{0xFFFFFFFF}); // Invalid entity record length.
+    corrupt(8, uint32_t{0xFFFFFFFF}); // A slot count that the data cannot hold.
+    corrupt(24, EntityVersion{kMaxEntityVersion + 1}); // A version with the alive bit of the slot record.
+    corrupt(28, uint32_t{0xFFFFFFFF}); // Invalid entity record length.
     corrupt(snapshot.size() - 4, EntityIndex{firstFree.Index}); // Duplicate free index.
     corrupt(snapshot.size() - 4, EntityIndex{live.Index}); // Live/free overlap.
-    corrupt(snapshot.size() - 4, static_cast<EntityIndex>(kMaxEntities - 1u)); // Free index out of range.
+    corrupt(snapshot.size() - 4, EntityIndex{live.Index + 1}); // Free index out of range.
     auto trailing = snapshot;
     trailing.push_back(0);
     world.DeserializeWorld(trailing);
     expectUnchanged();
 }
 
-// The loop tests below issue every version of one slot or fill every index; only the 32-bit limits are short.
-constexpr uint32_t kLoopableVersions = 4'095;
-constexpr std::size_t kFillableEntities = std::size_t{1} << 20;
-
-// An EntityHandle holds kMaxEntityVersion versions of one slot. A slot that issued all of them
-// takes no more entities: the next create gets a valid handle in another slot, and no handle of
-// the run is issued twice.
-TEST(WorldSnapshotIdentity, ASlotThatIssuedEveryVersionTakesNoMoreEntities)
+TEST(WorldHandleRun, ClearStartsANewRunInTheSameWorld)
 {
-    if (kMaxEntityVersion > kLoopableVersions)
-        GTEST_SKIP() << "The slot issues " << kMaxEntityVersion << " versions; EntityHandleWidth.ASlotRetiresAfterItsLastVersion covers it";
     World world(nullptr);
-    EntityHandle last;
-    for (uint32_t i = 0; i < kMaxEntityVersion; ++i)
-    {
-        last = world.CreateHandle(SnapshotValue{static_cast<int>(i)});
-        ASSERT_TRUE(world.IsValid(last)) << "create " << i << " returned a handle the world refuses";
-        ASSERT_EQ(last.Index, 0u);
-        world.DestroyEntityImmediate(last);
-    }
-    ASSERT_EQ(last.Version, kMaxEntityVersion);
+    const EntityHandleRun initial = world.GetEntityHandleRun();
+    EXPECT_TRUE(initial.IsValid());
+    EXPECT_EQ(initial.WorldId, world.GetWorldId());
+    EXPECT_EQ(initial.Epoch, world.GetEntityHandleEpoch());
 
-    const auto single = world.CreateHandle(SnapshotValue{7});
-    const auto batch = world.CreateBatchHandle(2);
-
-    ASSERT_TRUE(world.IsValid(single));
-    EXPECT_NE(single.Index, last.Index) << "a slot with no version left took an entity";
-    ASSERT_NE(world.GetComponent<SnapshotValue>(single), nullptr);
-    EXPECT_EQ(world.GetComponent<SnapshotValue>(single)->Value, 7);
-    for (const auto handle : batch)
-    {
-        EXPECT_TRUE(world.IsValid(handle));
-        EXPECT_NE(handle.Index, last.Index);
-    }
-    EXPECT_FALSE(world.IsValid(last));
-    EXPECT_EQ(world.GetEntityCount(), 3u);
+    world.Clear();
+    const EntityHandleRun afterClear = world.GetEntityHandleRun();
+    EXPECT_TRUE(afterClear.IsValid());
+    EXPECT_EQ(afterClear.WorldId, initial.WorldId);
+    EXPECT_NE(afterClear, initial);
 }
 
-// A snapshot records a slot with no version left as dead and not free. A restore of that
-// snapshot keeps the slot out of use and keeps the entities around it.
-TEST(WorldSnapshotIdentity, ARestoreKeepsASlotWithNoVersionLeftOutOfUse)
+TEST(WorldHandleRun, DistinctWorldsWithTheSameEpochHaveDifferentRuns)
 {
-    if (kMaxEntityVersion > kLoopableVersions)
-        GTEST_SKIP() << "The slot issues " << kMaxEntityVersion << " versions; EntityHandleWidth.ASlotRetiresAfterItsLastVersion covers it";
+    World first(nullptr);
+    World second(nullptr);
+    ASSERT_EQ(first.GetEntityHandleEpoch(), second.GetEntityHandleEpoch());
+    EXPECT_NE(first.GetEntityHandleRun(), second.GetEntityHandleRun());
+}
+
+TEST(WorldHandleRun, InPlaceSnapshotRestoreKeepsTheRunAndRestoringAnEarlierRunStartsANewOne)
+{
     World world(nullptr);
-    EntityHandle worn;
-    for (uint32_t i = 0; i < kMaxEntityVersion; ++i)
-    {
-        worn = world.CreateEntity();
-        world.DestroyEntityImmediate(worn);
-    }
-    const auto kept = world.CreateHandle(SnapshotValue{5});
+    world.CreateHandle(SnapshotValue{1});
+    const EntityHandleRun initial = world.GetEntityHandleRun();
     const auto snapshot = world.SerializeWorld();
 
-    world.DestroyEntityImmediate(kept);
     world.DeserializeWorld(snapshot);
+    EXPECT_EQ(world.GetEntityHandleRun(), initial);
 
-    ASSERT_TRUE(world.IsValid(kept));
-    EXPECT_EQ(world.GetComponent<SnapshotValue>(kept)->Value, 5);
-    const auto next = world.CreateEntity();
-    EXPECT_TRUE(world.IsValid(next));
-    EXPECT_NE(next.Index, worn.Index) << "a restore put a slot with no version left back in use";
-    EXPECT_FALSE(world.IsValid(worn));
+    world.Clear();
+    const EntityHandleRun cleared = world.GetEntityHandleRun();
+    EXPECT_NE(cleared, initial);
+
+    world.DeserializeWorld(snapshot);
+    EXPECT_NE(world.GetEntityHandleRun(), initial);
+    EXPECT_NE(world.GetEntityHandleRun(), cleared);
 }
-TEST(WorldSnapshotIdentity, CapacityRefusesCreatesWithoutAliasingLiveEntities)
+
+TEST(WorldHandleRun, IsLiveTracksWorldLifetimeAndHandleRun)
 {
-    if (kMaxEntities > kFillableEntities)
-        GTEST_SKIP() << "The world holds " << kMaxEntities << " entities; filling it does not fit in a test";
-    World world(nullptr);
-    const auto first = world.CreateHandle(SnapshotValue{17});
-    const auto remaining = world.CreateBatchHandle(kMaxEntities - 2u);
-    ASSERT_EQ(remaining.size(), kMaxEntities - 2u);
+    const EntityHandleRun emptyRun{};
+    EXPECT_FALSE(emptyRun.IsValid());
+    EXPECT_FALSE(World::IsEntityHandleRunLive(emptyRun));
 
-    EXPECT_TRUE(world.CreateBatchHandle(2).empty());
-    EXPECT_TRUE(world.CreateBatchHandle(2, SnapshotValue{1}).empty());
-    EXPECT_TRUE(world.CreateBatchWithInit<SnapshotValue>(2, [](std::size_t, SnapshotValue&) {
-        ADD_FAILURE() << "A rejected batch must not call its initializer";
-    }).empty());
-    ASSERT_EQ(world.GetEntityCount(), kMaxEntities - 1u);
-
-    auto final = world.CreateEntity();
-    ASSERT_EQ(final.Index, kMaxEntities - 1u);
-    EXPECT_FALSE(world.CreateEntity().IsValid());
-    EXPECT_FALSE(world.CreateHandle(SnapshotValue{2}).IsValid());
-    EXPECT_FALSE(world.CloneEntity(first).IsValid());
-    ASSERT_EQ(world.GetEntityCount(), kMaxEntities);
-    ASSERT_NE(world.GetComponent<SnapshotValue>(first), nullptr);
-    EXPECT_EQ(world.GetComponent<SnapshotValue>(first)->Value, 17);
-
-    while (final.Version < kMaxEntityVersion - 1u)
+    EntityHandleRun destroyedRun{};
     {
-        const auto previous = final;
-        world.DestroyEntityImmediate(previous);
-        final = world.CreateEntity();
-        ASSERT_TRUE(final.IsValid());
-        ASSERT_EQ(final.Index, previous.Index);
-        ASSERT_GT(final.Version, previous.Version);
+        World world(nullptr);
+        world.CreateHandle(SnapshotValue{1});
+        const EntityHandleRun initial = world.GetEntityHandleRun();
+        const auto snapshot = world.SerializeWorld();
+        EXPECT_TRUE(World::IsEntityHandleRunLive(initial));
+
+        world.DeserializeWorld(snapshot);
+        EXPECT_TRUE(World::IsEntityHandleRunLive(initial));
+
+        world.Clear();
+        EXPECT_FALSE(World::IsEntityHandleRunLive(initial));
+        destroyedRun = world.GetEntityHandleRun();
+        EXPECT_TRUE(World::IsEntityHandleRunLive(destroyedRun));
     }
 
-    world.DestroyEntityImmediate(final);
-    EXPECT_TRUE(world.CreateBatchHandle(1).empty());
-    EXPECT_FALSE(world.CreateEntity().IsValid());
-    EXPECT_EQ(world.GetEntityCount(), kMaxEntities - 1u);
-    world.DestroyEntityImmediate(first);
-    const auto reused = world.CreateEntity();
-    EXPECT_TRUE(world.IsValid(reused));
-    EXPECT_EQ(reused.Index, first.Index);
-    EXPECT_NE(reused, first);
+    World otherWorld(nullptr);
+    EXPECT_FALSE(World::IsEntityHandleRunLive(destroyedRun));
+    EXPECT_TRUE(World::IsEntityHandleRunLive(otherWorld.GetEntityHandleRun()));
 }
 } // namespace

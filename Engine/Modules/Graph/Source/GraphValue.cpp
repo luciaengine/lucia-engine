@@ -1,44 +1,19 @@
 #include "Graph/GraphValue.h"
 
 #include <Types/ParseNumber.h>
-#include "Types/StringUtils.h"
+#include <Types/StringUtils.h>
 
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace GameEngine {
 namespace Graph {
 namespace {
-
-bool EqualsIgnoreCase(std::string_view a, std::string_view b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (std::size_t i = 0; i < a.size(); ++i)
-    {
-        const unsigned char ca = static_cast<unsigned char>(a[i]);
-        const unsigned char cb = static_cast<unsigned char>(b[i]);
-        if (std::tolower(ca) != std::tolower(cb))
-            return false;
-    }
-    return true;
-}
-
-std::string_view TrimAsciiSpace(std::string_view text)
-{
-    std::size_t begin = 0;
-    while (begin < text.size() && std::isspace(static_cast<unsigned char>(text[begin])))
-        ++begin;
-    std::size_t end = text.size();
-    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])))
-        --end;
-    return text.substr(begin, end - begin);
-}
 
 bool ParseBoolText(std::string_view text, bool& outValue)
 {
@@ -80,16 +55,12 @@ bool ParseIntText(std::string_view text, std::int64_t& outValue)
         number.remove_prefix(1);
     if (number.empty() || number[0] == '+')
         return false;
-    const char* begin = number.data();
-    const char* end = begin + number.size();
-    std::int64_t value = 0;
-    const auto result = std::from_chars(begin, end, value);
-    if (result.ec != std::errc{} || result.ptr != end)
+    const std::optional<std::int64_t> value = ParseInt(number);
+    if (!value)
         return false;
-    outValue = value;
+    outValue = *value;
     return true;
 }
-
 
 std::string FormatFloat(double value)
 {
@@ -102,9 +73,6 @@ std::string FormatFloat(double value)
 
 } // namespace
 
-// Intersection with Apple strtod_l: one optional leading '+', no 0x (including
-// after '-'), finite decimal. leftover '+' and 0x are rejected here because
-// strtod_l accepts them; MSVC from_chars already fails both.
 GraphValue::GraphValue() = default;
 
 GraphValue::GraphValue(const GraphValue& other)

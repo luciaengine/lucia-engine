@@ -98,6 +98,7 @@ TEST(InspectorEntityHeaderLayout, EmptyMessageCentersInTheRemainingSpaceBelowTag
     scroll->Style().Set(GameEngine::Style::Height, GameEngine::StyleLength::Px(260));
     auto* viewport = scroll->GetClipViewport();
     auto* content = scroll->GetViewport();
+    content->AddClass("inspector-scroll-content");
     content->Style().Set(GameEngine::Style::FlexGrow, 1.0f);
     auto tags = std::make_unique<GameEngine::Label>();
     tags->SetText("+ Tag");

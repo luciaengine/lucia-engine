@@ -8,7 +8,7 @@ public sealed partial class BrowserTick : GameSystem
     {
         if (++frames != 3)
             return;
-        var entity = Commands.CreateEntity();
+        uint entity = Commands.CreateEntity();
         if (entity != 0 && deltaTime > 0)
             System.Console.WriteLine($"WebPlayer C# tick 3 created entity {entity}");
     }

@@ -26,7 +26,7 @@ vec2 ModifiedVertexUv0() { return ge_ImpostorCardUv; }
 // toward the viewer (w = 0).
 vec4 GE_ImpostorViewer()
 {
-    if (Cam.uCameraPos.w < 0.0)
+    if (Cam.uShadowPass.w < 0.0)
     {
         // Dual-paraboloid face: the eye is the origin of the rebased view.
         mat3 rotation = mat3(Cam.uVRel);

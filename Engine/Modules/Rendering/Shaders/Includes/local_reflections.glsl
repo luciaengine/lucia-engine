@@ -8,6 +8,22 @@
 // Shared by forward IBL and the screen-space reflection replacement estimate.
 // Explicit samplers keep the two-probe tier independent of descriptor indexing.
 // Slots 62 to 65: the shadow map, the fogs and the virtual shadows use set 0 up to 61.
+struct GE_LocalProbeData
+{
+    vec4 positionIntensity;
+    vec4 centerBlend;
+    vec4 halfExtentsProjection;
+    vec4 axisX;
+    vec4 axisY;
+    vec4 axisZ;
+    vec4 params;
+    uvec4 control; // priority, ready, influence shape, reserved
+    vec4 projectionCenter;
+    vec4 projectionHalfExtents;
+};
+layout(std140, set = 0, binding = 69) uniform LocalProbesUBO {
+    GE_LocalProbeData localProbes[2];
+} LocalProbes;
 layout(set = 0, binding = 62) uniform textureCube ge_localIrradiance0Tex;
 #define ge_localIrradiance0 samplerCube(ge_localIrradiance0Tex, ge_linearClampSampler)
 layout(set = 0, binding = 63) uniform textureCube ge_localPrefilter0Tex;
@@ -54,10 +70,10 @@ vec3 GE_LocalProbeWeights(vec3 positionWS)
 {
     if (!GE_FORWARD_LOCAL_PROBES)
         return vec3(0.0, 0.0, 1.0);
-    float a = GE_ProbeInfluence(Env.localProbes[0], positionWS);
-    float b = GE_ProbeInfluence(Env.localProbes[1], positionWS);
-    if (Env.localProbes[0].control.x > Env.localProbes[1].control.x) b *= 1.0 - a;
-    else if (Env.localProbes[1].control.x > Env.localProbes[0].control.x) a *= 1.0 - b;
+    float a = GE_ProbeInfluence(LocalProbes.localProbes[0], positionWS);
+    float b = GE_ProbeInfluence(LocalProbes.localProbes[1], positionWS);
+    if (LocalProbes.localProbes[0].control.x > LocalProbes.localProbes[1].control.x) b *= 1.0 - a;
+    else if (LocalProbes.localProbes[1].control.x > LocalProbes.localProbes[0].control.x) a *= 1.0 - b;
     float total = a + b;
     return vec3(a, b, max(0.0, 1.0 - total)) / max(1.0, total);
 }
@@ -92,15 +108,15 @@ vec3 GE_BlendLocalPrefilter(vec3 positionWS, vec3 directionWS, float roughness, 
     vec3 radiance = sky * weights.z;
     if (weights.x > 0.0)
     {
-        vec3 dir = GE_ProbeReflectionDirection(Env.localProbes[0], positionWS, directionWS);
-        radiance += weights.x * textureLod(ge_localPrefilter0, dir, roughness * Env.localProbes[0].params.x).rgb
-                  * GE_ProbeRadianceScale(Env.localProbes[0], dir, groundParticipation);
+        vec3 dir = GE_ProbeReflectionDirection(LocalProbes.localProbes[0], positionWS, directionWS);
+        radiance += weights.x * textureLod(ge_localPrefilter0, dir, roughness * LocalProbes.localProbes[0].params.x).rgb
+                  * GE_ProbeRadianceScale(LocalProbes.localProbes[0], dir, groundParticipation);
     }
     if (weights.y > 0.0)
     {
-        vec3 dir = GE_ProbeReflectionDirection(Env.localProbes[1], positionWS, directionWS);
-        radiance += weights.y * textureLod(ge_localPrefilter1, dir, roughness * Env.localProbes[1].params.x).rgb
-                  * GE_ProbeRadianceScale(Env.localProbes[1], dir, groundParticipation);
+        vec3 dir = GE_ProbeReflectionDirection(LocalProbes.localProbes[1], positionWS, directionWS);
+        radiance += weights.y * textureLod(ge_localPrefilter1, dir, roughness * LocalProbes.localProbes[1].params.x).rgb
+                  * GE_ProbeRadianceScale(LocalProbes.localProbes[1], dir, groundParticipation);
     }
     return radiance;
 }
@@ -111,10 +127,10 @@ vec3 GE_BlendLocalIrradiance(vec3 positionWS, vec3 directionWS, float groundPart
     vec3 radiance = sky * weights.z;
     if (weights.x > 0.0)
         radiance += weights.x * textureLod(ge_localIrradiance0, normalize(directionWS), 0.0).rgb
-                  * GE_ProbeRadianceScale(Env.localProbes[0], directionWS, groundParticipation);
+                  * GE_ProbeRadianceScale(LocalProbes.localProbes[0], directionWS, groundParticipation);
     if (weights.y > 0.0)
         radiance += weights.y * textureLod(ge_localIrradiance1, normalize(directionWS), 0.0).rgb
-                  * GE_ProbeRadianceScale(Env.localProbes[1], directionWS, groundParticipation);
+                  * GE_ProbeRadianceScale(LocalProbes.localProbes[1], directionWS, groundParticipation);
     return radiance;
 }
 

@@ -155,7 +155,7 @@ void EntityField::OnResultSelected(const SearchResultItem& item)
 
 SearchItemId EntityField::CurrentResultId() const
 {
-    return static_cast<SearchItemId>(m_Value.Bits());
+    return m_Value.Bits();
 }
 
 void EntityField::PositionDialog(SearchDialog& dialog)

@@ -20,8 +20,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <span>
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <vector>
 
 #include "AssetCore/GUID.h"
@@ -43,10 +45,15 @@
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Rendering/ShaderCache/ShaderProgramIndex.h"
+#include "Source/Materials/Shader/SpirvInstructions.h"
+#include "Types/FlatMap.h"
+#include "Types/PathUtils.h"
 
 #include "ScopedShaderProfile.h"
 #include "StagedTestPaths.h"
 #include "TestTempDir.h"
+#include "TestEnvVar.h"
 #include "WebWgslCook.h"
 
 using namespace GameEngine;
@@ -167,7 +174,7 @@ class MaterialVariantCook : public ::testing::Test
         m_EngineShaderDir =
             GameEngine::TestPaths::StagedRoot() / "Engine" / "Modules" / "Rendering" / "Shaders";
         if (!fs::exists(m_EngineShaderDir))
-            GTEST_SKIP() << "Staged engine shader tree not found: " << m_EngineShaderDir.string();
+            GTEST_SKIP() << "Staged engine shader tree not found: " << PathToUtf8(m_EngineShaderDir);
 
         // The cook itself needs a compiler; without one there is nothing to
         // prove about serving its output.
@@ -258,6 +265,404 @@ TEST_F(MaterialVariantCook, UncookedVariantFailsWithAnActionableMessage)
         << "the miss must say how to produce it:\n" << joined;
 }
 
+// --- Program index ----------------------------------------------------------
+//
+// The cook records each variant's build inputs against the program it built; a
+// runtime that ships the cache loads a variant's program through that index
+// without composing its source or hashing its include closure.
+
+namespace
+{
+std::string FirstError(const MaterialBuildResult& build)
+{
+    return build.errors.empty() ? std::string{} : build.errors.front();
+}
+
+// The index entries of cooked variants: each build's input key and its package
+// under the cache root, as the cook records them.
+std::vector<ShaderProgramIndex::Entry> IndexEntries(const std::vector<MaterialBuildResult>& builds,
+                                                    const fs::path& cacheRoot)
+{
+    std::vector<ShaderProgramIndex::Entry> entries;
+    for (const MaterialBuildResult& build : builds)
+        entries.push_back({build.programIndexKey,
+                           fs::path(build.generatedShaderPkgPath).lexically_relative(cacheRoot).generic_string(),
+                           build.programIndexDeviceInputs});
+    return entries;
+}
+
+// The files the cooked builds read, which the index records as its sources.
+std::vector<fs::path> IndexSources(const std::vector<MaterialBuildResult>& builds)
+{
+    std::vector<fs::path> sources;
+    for (const MaterialBuildResult& build : builds)
+        sources.insert(sources.end(), build.includeClosurePaths.begin(), build.includeClosurePaths.end());
+    return sources;
+}
+
+// Writes the index of `builds` into `project`'s cache root, as the cook does.
+bool WriteProgramIndex(const CookedProject& project, const std::vector<MaterialBuildResult>& builds,
+                       std::string& error)
+{
+    return ShaderProgramIndex::Write(project.Context.CacheRoot / kShaderProgramIndexFileName,
+                                     IndexEntries(builds, project.Context.CacheRoot), IndexSources(builds),
+                                     project.Context, &error);
+}
+
+// `cooked`'s tree copied to `shipDir` as a shipped runtime sees it: its cache read-only with the
+// index beside the programs, and a writable cache of its own.
+CookedProject ShipCookedProject(const CookedProject& cooked, const fs::path& shipDir, const fs::path& engineShaderDir)
+{
+    std::error_code ec;
+    fs::copy(cooked.Root, shipDir, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    CookedProject shipped = MakeProject(shipDir, engineShaderDir);
+    shipped.Context.AssetSourceRoots = {{"project", shipped.Root}};
+    shipped.Context.ReadOnlyCacheRoots = {shipped.Root / ".Cache" / "Shaders"};
+    shipped.Context.CacheRoot = shipDir / "UserCache";
+    return shipped;
+}
+
+std::shared_ptr<const ShaderProgramIndex> LoadShippedIndex(const CookedProject& shipped, std::string& reason)
+{
+    return ShaderProgramIndex::Load(shipped.Root / ".Cache" / "Shaders" / kShaderProgramIndexFileName,
+                                    shipped.Context, &reason);
+}
+} // namespace
+
+TEST_F(MaterialVariantCook, ProgramIndexFindsEachCookedVariantAndRefusesAStaleIndex)
+{
+    TempTree cookDir("ge_program_index");
+    CookedProject project = MakeProject(cookDir.Root, m_EngineShaderDir);
+    project.Context.AssetSourceRoots = {{"project", project.Root}};
+    std::vector<MaterialBuildResult> builds;
+    for (const MaterialKeyword variant : {kColorVariant, kDepthVariant})
+    {
+        builds.push_back(Build(project, variant));
+        ASSERT_TRUE(builds.back().success) << FirstError(builds.back());
+    }
+    ASSERT_NE(builds[0].programIndexKey, builds[1].programIndexKey);
+
+    const fs::path indexPath = project.Context.CacheRoot / kShaderProgramIndexFileName;
+    std::string error;
+    ASSERT_TRUE(WriteProgramIndex(project, builds, error)) << error;
+    std::string reason;
+    const std::shared_ptr<const ShaderProgramIndex> index = ShaderProgramIndex::Load(indexPath, project.Context, &reason);
+    ASSERT_NE(index, nullptr) << reason;
+    for (const MaterialBuildResult& build : builds)
+        EXPECT_EQ(index->Find(build.programIndexKey).lexically_normal(),
+                  fs::path(build.generatedShaderPkgPath).lexically_normal());
+    EXPECT_TRUE(index->Find(builds[0].programIndexKey ^ 1u).empty());
+
+    // Keys made for another SPIR-V target name other programs: that index is not used.
+    {
+        using Target = ::GameEngine::Rendering::SpirvTarget;
+        const Target cooked = ShaderCompileService::MaxSupportedSpirv();
+        ShaderCompileService::SetMaxSupportedSpirv(cooked == Target::Spirv_1_6 ? Target::Spirv_1_5 : Target::Spirv_1_6);
+        const std::shared_ptr<const ShaderProgramIndex> otherTarget =
+            ShaderProgramIndex::Load(indexPath, project.Context, &reason);
+        ShaderCompileService::SetMaxSupportedSpirv(cooked);
+        EXPECT_EQ(otherTarget, nullptr);
+        EXPECT_NE(reason.find("cooked for"), std::string::npos) << reason;
+    }
+
+    // An index written under another version is not read.
+    {
+        std::fstream file(indexPath, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(8);
+        const uint32_t otherVersion = kShaderProgramIndexVersion + 1;
+        file.write(reinterpret_cast<const char*>(&otherVersion), sizeof(otherVersion));
+    }
+    EXPECT_EQ(ShaderProgramIndex::Load(indexPath, project.Context, &reason), nullptr);
+    EXPECT_NE(reason.find("version"), std::string::npos) << reason;
+}
+
+TEST_F(MaterialVariantCook, IndexedVariantResolvesWithoutComposing)
+{
+    TempTree cookDir("ge_program_index_cook");
+    TempTree shipDir("ge_program_index_ship");
+
+    CookedProject cooked = MakeProject(cookDir.Root, m_EngineShaderDir);
+    cooked.Context.AssetSourceRoots = {{"project", cooked.Root}};
+    std::vector<MaterialBuildResult> builds;
+    builds.push_back(Build(cooked, kColorVariant));
+    ASSERT_TRUE(builds[0].success) << FirstError(builds[0]);
+    std::string error;
+    ASSERT_TRUE(WriteProgramIndex(cooked, builds, error)) << error;
+
+    // The shipped runtime: its cache read-only with the index, no compiler.
+    std::string reason;
+    CookedProject shipped = ShipCookedProject(cooked, shipDir.Root, m_EngineShaderDir);
+    shipped.Context.ProgramIndex = LoadShippedIndex(shipped, reason);
+    ASSERT_NE(shipped.Context.ProgramIndex, nullptr) << reason;
+    // And no adapter templates once the index is loaded, so any composition fails.
+    shipped.Context.AdapterShaderDir = shipDir.Root / "NoAdapters";
+    fs::create_directories(shipped.Context.AdapterShaderDir);
+
+    ScopedCookOnlyRuntime cookOnly;
+    const MaterialBuildResult served = Build(shipped, kColorVariant);
+    ASSERT_TRUE(served.success) << FirstError(served);
+    ASSERT_NE(served.package, nullptr);
+    EXPECT_EQ(served.package->stageBytes, builds[0].package->stageBytes)
+        << "the index must serve the program the cook built for these inputs";
+    EXPECT_TRUE(served.composedVertexSource.empty() && served.composedFragmentSource.empty())
+        << "an indexed variant composes nothing";
+    EXPECT_EQ(shipped.Context.ProgramIndex->GetCounts().Hits, 1u);
+}
+
+namespace
+{
+// Every device shader input: the device a desktop cook serves.
+constexpr DeviceShaderInputMask kDesktopDeviceInputs =
+    kInterpolationFunctionsInput | kClipDistancesInput | kFragmentQuadOperationsInput;
+
+// A desktop device's compile inputs for the scope: the full profile, with the device shader inputs in `inputs` and
+// without the others. Restores the previous inputs on every exit, including a failed assertion.
+struct ScopedDesktopDevice
+{
+    explicit ScopedDesktopDevice(DeviceShaderInputMask inputs)
+    {
+        SetCompatShaderProfile(false);
+        SetInterpolationFunctionsAvailable((inputs & kInterpolationFunctionsInput) != 0);
+        SetClipDistancesAvailable((inputs & kClipDistancesInput) != 0);
+        SetFragmentQuadOperationsAvailable((inputs & kFragmentQuadOperationsInput) != 0);
+    }
+    ~ScopedDesktopDevice()
+    {
+        SetCompatShaderProfile(PreviousCompat);
+        SetInterpolationFunctionsAvailable(PreviousInterpolationFunctions);
+        SetClipDistancesAvailable(PreviousClipDistances);
+        SetFragmentQuadOperationsAvailable(PreviousFragmentQuadOperations);
+    }
+    ScopedDesktopDevice(const ScopedDesktopDevice&) = delete;
+    ScopedDesktopDevice& operator=(const ScopedDesktopDevice&) = delete;
+    const bool PreviousCompat = IsCompatShaderProfile();
+    const bool PreviousInterpolationFunctions = AreInterpolationFunctionsAvailable();
+    const bool PreviousClipDistances = AreClipDistancesAvailable();
+    const bool PreviousFragmentQuadOperations = AreFragmentQuadOperationsAvailable();
+};
+
+bool TakesFragmentQuadOperations(const MaterialBuildResult& build)
+{
+    for (const std::string& define : build.composedDefines)
+        if (define == kFragmentQuadOperationsDefine)
+            return true;
+    return false;
+}
+} // namespace
+
+// A desktop cook keys its programs on a device with fragment quad operations, and a desktop Vulkan device without
+// maximal reconvergence resolves them off. Only the programs that shade with shadows take
+// GE_FRAGMENT_QUAD_OPERATIONS: every other program is the same on that device, and the index serves it without composing.
+TEST_F(MaterialVariantCook, ADeviceWithoutFragmentQuadOperationsIsServedTheProgramsThatDoNotTakeTheDefine)
+{
+    TempTree cookDir("ge_program_index_quad_cook");
+    TempTree shipDir("ge_program_index_quad_ship");
+
+    CookedProject cooked = MakeProject(cookDir.Root, m_EngineShaderDir);
+    cooked.Context.AssetSourceRoots = {{"project", cooked.Root}};
+    std::vector<MaterialBuildResult> builds;
+    {
+        const ScopedDesktopDevice cookedDevice(kDesktopDeviceInputs);
+        for (const MaterialKeyword variant : {kColorVariant, kDepthVariant})
+        {
+            builds.push_back(Build(cooked, variant));
+            ASSERT_TRUE(builds.back().success) << FirstError(builds.back());
+        }
+        std::string error;
+        ASSERT_TRUE(WriteProgramIndex(cooked, builds, error)) << error;
+    }
+    ASSERT_TRUE(TakesFragmentQuadOperations(builds[0])) << "the colour pass shades with shadows";
+    ASSERT_FALSE(TakesFragmentQuadOperations(builds[1])) << "the depth pass shades nothing";
+
+    // The shipped runtime on a device without fragment quad operations: its cache read-only with the index, no
+    // compiler and no adapter templates, so a variant the index does not serve cannot compose.
+    const ScopedDesktopDevice runtimeDevice(
+        static_cast<DeviceShaderInputMask>(kDesktopDeviceInputs & ~kFragmentQuadOperationsInput));
+    std::string reason;
+    CookedProject shipped = ShipCookedProject(cooked, shipDir.Root, m_EngineShaderDir);
+    shipped.Context.ProgramIndex = LoadShippedIndex(shipped, reason);
+    ASSERT_NE(shipped.Context.ProgramIndex, nullptr) << reason;
+    shipped.Context.AdapterShaderDir = shipDir.Root / "NoAdapters";
+    fs::create_directories(shipped.Context.AdapterShaderDir);
+
+    ScopedCookOnlyRuntime cookOnly;
+    const MaterialBuildResult served = Build(shipped, kDepthVariant);
+    ASSERT_TRUE(served.success) << FirstError(served);
+    ASSERT_NE(served.package, nullptr);
+    EXPECT_EQ(served.package->stageBytes, builds[1].package->stageBytes)
+        << "the index must serve the program the cook built for the depth pass";
+    EXPECT_TRUE(served.composedVertexSource.empty() && served.composedFragmentSource.empty())
+        << "an indexed variant composes nothing";
+    EXPECT_EQ(shipped.Context.ProgramIndex->GetCounts().Hits, 1u);
+
+    // This device composes the colour pass without the define, so the program cooked with it must not serve it. With
+    // no compiler and no adapter templates, the variant cannot build here.
+    const MaterialBuildResult colour = Build(shipped, kColorVariant);
+    EXPECT_FALSE(colour.success) << "a device without fragment quad operations was served a program that uses them";
+    EXPECT_EQ(shipped.Context.ProgramIndex->GetCounts().Hits, 1u);
+    EXPECT_EQ(shipped.Context.ProgramIndex->GetCounts().Misses, 1u);
+    // The start-up line: one of the two cooked variants serves this device, and the line names the input.
+    EXPECT_EQ(shipped.Context.ProgramIndex->ServedOnThisDevice(), 1u);
+    EXPECT_EQ(shipped.Context.ProgramIndex->DeviceInputsDifference(),
+              "the cook's device had fragment quad operations and this one does not");
+}
+
+// Each device shader input reaches only the programs that read it. A device without one input that the cook's device
+// had keeps the index, and is served every entry that does not read that input.
+TEST_F(MaterialVariantCook, ADeviceWithoutOneDeviceShaderInputKeepsTheEntriesThatDoNotReadIt)
+{
+    TempTree cacheDir("ge_program_index_device_inputs");
+    MaterialBuildContext context;
+    context.CacheRoot = cacheDir.Root;
+    const fs::path indexPath = cacheDir.Root / kShaderProgramIndexFileName;
+    for (const DeviceShaderInput& input : kDeviceShaderInputs)
+    {
+        SCOPED_TRACE(std::string(input.Capability));
+        {
+            const ScopedDesktopDevice cookedDevice(kDesktopDeviceInputs);
+            std::string error;
+            ASSERT_TRUE(ShaderProgramIndex::Write(
+                indexPath, {{1, "reads/program.shaderpkg", input.Bit}, {2, "other/program.shaderpkg", 0}}, {}, context,
+                &error))
+                << error;
+        }
+        const ScopedDesktopDevice runtimeDevice(static_cast<DeviceShaderInputMask>(kDesktopDeviceInputs & ~input.Bit));
+        std::string reason;
+        const std::shared_ptr<const ShaderProgramIndex> index = ShaderProgramIndex::Load(indexPath, context, &reason);
+        ASSERT_NE(index, nullptr) << "a device without one device shader input refused the whole index: " << reason;
+        EXPECT_EQ(index->ServedOnThisDevice(), 1u);
+        EXPECT_EQ(index->DeviceInputsDifference(),
+                  "the cook's device had " + std::string(input.Capability) + " and this one does not");
+    }
+}
+
+// An entry that reads two inputs serves only a device that matches the cook's device in both, in either direction:
+// the terrain's program reads the clip distances, which match, and the fragment quad operations, which do not.
+TEST_F(MaterialVariantCook, AnEntryServesOnlyADeviceThatMatchesTheCookInEveryInputItReads)
+{
+    TempTree cacheDir("ge_program_index_every_input");
+    MaterialBuildContext context;
+    context.CacheRoot = cacheDir.Root;
+    const fs::path indexPath = cacheDir.Root / kShaderProgramIndexFileName;
+    constexpr auto kTerrain = static_cast<DeviceShaderInputMask>(kClipDistancesInput | kFragmentQuadOperationsInput);
+    constexpr auto kNoQuad = static_cast<DeviceShaderInputMask>(kDesktopDeviceInputs & ~kFragmentQuadOperationsInput);
+    for (const auto& [cooked, device] : {std::pair{kDesktopDeviceInputs, kNoQuad}, std::pair{kNoQuad, kDesktopDeviceInputs}})
+    {
+        {
+            const ScopedDesktopDevice cookedDevice(cooked);
+            std::string error;
+            ASSERT_TRUE(ShaderProgramIndex::Write(
+                indexPath, {{1, "both/program.shaderpkg", kTerrain}, {2, "other/program.shaderpkg", 0}}, {}, context,
+                &error))
+                << error;
+        }
+        const ScopedDesktopDevice runtimeDevice(device);
+        std::string reason;
+        const std::shared_ptr<const ShaderProgramIndex> index = ShaderProgramIndex::Load(indexPath, context, &reason);
+        ASSERT_NE(index, nullptr) << reason;
+        EXPECT_EQ(index->ServedOnThisDevice(), 1u) << index->DeviceInputsDifference();
+    }
+}
+
+// A bit that is no device shader input, in the cook's device inputs or in an entry's, makes the index corrupt.
+TEST_F(MaterialVariantCook, AProgramIndexThatRecordsAnUnknownDeviceShaderInputIsRefusedAsCorrupt)
+{
+    TempTree cacheDir("ge_program_index_unknown_input");
+    MaterialBuildContext context;
+    context.CacheRoot = cacheDir.Root;
+    const fs::path indexPath = cacheDir.Root / kShaderProgramIndexFileName;
+    const ScopedDesktopDevice device(kDesktopDeviceInputs);
+    constexpr DeviceShaderInputMask kUnknownInput = 1u << 3;
+    const std::vector<ShaderProgramIndex::Entry> entries = {{1, "reads/program.shaderpkg", kFragmentQuadOperationsInput}};
+    std::string error;
+    std::string reason;
+
+    // The cook's device inputs follow the magic (8 bytes), the version (4) and the compile inputs' length (4) and text.
+    ASSERT_TRUE(ShaderProgramIndex::Write(indexPath, entries, {}, context, &error)) << error;
+    {
+        std::fstream file(indexPath, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(static_cast<std::streamoff>(16 + ShaderProgramIndex::CurrentCompileInputs().size()));
+        file.put(static_cast<char>(kUnknownInput));
+    }
+    EXPECT_EQ(ShaderProgramIndex::Load(indexPath, context, &reason), nullptr);
+    EXPECT_EQ(reason, PathToUtf8(indexPath) +
+                          " is corrupt: it records the cook's device with an unknown device shader input"
+                          "; cook the materials again");
+
+    // The one entry's device inputs are the file's last byte.
+    ASSERT_TRUE(ShaderProgramIndex::Write(indexPath, entries, {}, context, &error)) << error;
+    {
+        std::fstream file(indexPath, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(-1, std::ios::end);
+        file.put(static_cast<char>(kFragmentQuadOperationsInput | kUnknownInput));
+    }
+    EXPECT_EQ(ShaderProgramIndex::Load(indexPath, context, &reason), nullptr);
+    EXPECT_EQ(reason, PathToUtf8(indexPath) +
+                          " is corrupt: an entry reads an unknown device shader input; cook the materials again");
+}
+
+// A shader source edited after the cook (a patch, a mod, a fix made in the shipped tree) changes
+// the program a variant composes to while leaving every input the index keys on alone. The index
+// records the sources its programs were composed from and is refused when one changed, so the
+// variant composes from the edited source instead of loading the program cooked from the old one.
+TEST_F(MaterialVariantCook, ProgramIndexIsRefusedWhenAShippedSourceChanged)
+{
+    TempTree cookDir("ge_program_index_stale_cook");
+    TempTree shipDir("ge_program_index_stale_ship");
+    CookedProject cooked = MakeProject(cookDir.Root, m_EngineShaderDir);
+    cooked.Context.AssetSourceRoots = {{"project", cooked.Root}};
+    std::vector<MaterialBuildResult> builds;
+    builds.push_back(Build(cooked, kColorVariant));
+    ASSERT_TRUE(builds[0].success) << FirstError(builds[0]);
+    std::string error;
+    ASSERT_TRUE(WriteProgramIndex(cooked, builds, error)) << error;
+
+    std::string reason;
+    CookedProject shipped = ShipCookedProject(cooked, shipDir.Root, m_EngineShaderDir);
+    ASSERT_NE(LoadShippedIndex(shipped, reason), nullptr) << "the unedited shipped tree must keep its index: " << reason;
+    std::string surface = kProbeSurface;
+    surface.replace(surface.find("vec3(0.25, 0.5, 0.75)"), 21, "vec3(0.75, 0.5, 0.25)");
+    WriteTextFile(shipped.Root / "Shaders" / "Surfaces" / "probe_surface.glsl", surface);
+
+    shipped.Context.ProgramIndex = LoadShippedIndex(shipped, reason);
+    EXPECT_EQ(shipped.Context.ProgramIndex, nullptr) << "an index whose sources changed was trusted";
+    EXPECT_NE(reason.find("Surfaces/probe_surface.glsl"), std::string::npos) << reason;
+    const MaterialBuildResult rebuilt = Build(shipped, kColorVariant);
+    ASSERT_TRUE(rebuilt.success) << FirstError(rebuilt);
+    EXPECT_NE(rebuilt.package->stageBytes, builds[0].package->stageBytes)
+        << "the variant must come from the edited source, not the program cooked from the old one";
+}
+
+// A variant the index names but whose package cannot be served composes and hashes like any other
+// miss, and counts as one: the served count is what loaded without composing.
+TEST_F(MaterialVariantCook, AnIndexedVariantWhosePackageIsGoneCountsAsAMiss)
+{
+    TempTree cookDir("ge_program_index_gone_cook");
+    TempTree shipDir("ge_program_index_gone_ship");
+    CookedProject cooked = MakeProject(cookDir.Root, m_EngineShaderDir);
+    cooked.Context.AssetSourceRoots = {{"project", cooked.Root}};
+    std::vector<MaterialBuildResult> builds;
+    builds.push_back(Build(cooked, kColorVariant));
+    ASSERT_TRUE(builds[0].success) << FirstError(builds[0]);
+    std::string error;
+    ASSERT_TRUE(WriteProgramIndex(cooked, builds, error)) << error;
+
+    std::string reason;
+    CookedProject shipped = ShipCookedProject(cooked, shipDir.Root, m_EngineShaderDir);
+    shipped.Context.ProgramIndex = LoadShippedIndex(shipped, reason);
+    ASSERT_NE(shipped.Context.ProgramIndex, nullptr) << reason;
+    const fs::path package = shipped.Context.ProgramIndex->Find(builds[0].programIndexKey);
+    ASSERT_FALSE(package.empty());
+    std::error_code ec;
+    fs::remove(package, ec);
+
+    const MaterialBuildResult served = Build(shipped, kColorVariant);
+    ASSERT_TRUE(served.success) << FirstError(served);
+    EXPECT_FALSE(served.composedVertexSource.empty()) << "a variant whose package is gone composes";
+    EXPECT_EQ(shipped.Context.ProgramIndex->GetCounts().Hits, 0u) << "a composed variant was counted as served";
+    EXPECT_EQ(shipped.Context.ProgramIndex->GetCounts().Misses, 1u);
+}
+
 // --- Web profile -----------------------------------------------------------
 //
 // A browser ingests no SPIR-V, so a cooked variant that only carries SPIR-V is
@@ -272,31 +677,116 @@ TEST_F(MaterialVariantCook, UncookedVariantFailsWithAnActionableMessage)
 namespace
 {
 
-// The chain's own instrument check. It cooks an embedded shader end to end, so
-// a pass means glslc, spirv-opt, naga AND tint are all present and working —
-// exactly the preconditions this test needs, verified rather than assumed.
-//
-// GE_PYTHON is the same override CookWebWgslIntoPackage reads, so the guard
-// cannot pass on one interpreter while the cook under test runs another.
-bool ShaderCookToolchainWorks(const fs::path& script, std::string& outWhy)
+constexpr std::string_view kShaderCookPrefix = "shadercook: ";
+constexpr std::string_view kAbsentProgram = " not found";
+
+// shadercook.py reports a toolchain program that is absent as "shadercook: <program> not found"
+// and names the fix. The interpreter's own text (the Windows Store alias says "Python was not
+// found") does not match.
+bool ReportsAnAbsentToolchainProgram(const std::string& output)
 {
-    const char* overridden = std::getenv("GE_PYTHON");
-#if defined(_WIN32)
-    const std::string interpreter = overridden ? overridden : "python";
-#else
-    const std::string interpreter = overridden ? overridden : "python3";
-#endif
-    const ShellProcessResult run =
-        RunProcessCaptured(interpreter, {script.string(), "--self-test"});
-    outWhy = run.output.empty() ? "cannot run '" + interpreter + "'" : run.output;
-    return run.exitCode == 0;
+    const size_t prefix = output.find(kShaderCookPrefix);
+    if (prefix == std::string::npos)
+        return false;
+    const size_t program = prefix + kShaderCookPrefix.size();
+    const size_t space = output.find(' ', program);
+    return space != std::string::npos && space > program
+           && output.compare(space, kAbsentProgram.size(), kAbsentProgram) == 0;
+}
+
+// A folder name with a character outside ASCII (a-umlaut). Unless the active code page is UTF-8,
+// path::string() gives bytes that are not its UTF-8 form, or throws.
+constexpr const char8_t* kFolderOutsideAscii = u8"Ordner-ä";
+
+// A cook request whose files all lie under `root`, for a cook that stops before it starts the interpreter.
+GameEngine::Tools::WebWgslCookRequest MakeCookRequestUnder(const fs::path& root)
+{
+    GameEngine::Tools::WebWgslCookRequest request{};
+    request.ShaderCookScript = fs::path("Tools") / "ShaderCook" / "shadercook.py";
+    request.ScratchDir = root / "Scratch";
+    request.PackagePath = root / "program.shaderpkg";
+    request.DebugName = "no_python";
+    return request;
 }
 
 } // namespace
 
+// The interpreter that the cook resolves is a file that exists and runs a script. The script's
+// folder name is outside ASCII, so the path reaches the interpreter only as UTF-8.
+TEST(WebWgslCookInterpreter, TheResolvedInterpreterExistsAndRuns)
+{
+    Testing::ScopedEnvVar noOverride("GE_PYTHON", "");
+    const PythonExecutableSearch search = FindPythonExecutable();
+    ASSERT_FALSE(search.Executable.empty()) << search.Error;
+    const fs::path& python = search.Executable;
+    EXPECT_TRUE(fs::is_regular_file(python)) << PathToUtf8(python);
+
+    TempTree dir("ge_python_runs");
+    const fs::path script = dir.Root / fs::path(kFolderOutsideAscii) / "exit_zero.py";
+    fs::create_directories(script.parent_path());
+    std::ofstream(script) << "raise SystemExit(0)\n";
+    const ShellProcessResult run = RunProcessCaptured(PathToUtf8(python), {PathToUtf8(script)});
+    EXPECT_EQ(run.exitCode, 0) << PathToUtf8(python) << " did not run " << PathToUtf8(script) << ":\n" << run.output;
+}
+
+// Without an interpreter the cook stops before it starts anything, and its error states the fix.
+TEST(WebWgslCookInterpreter, WithoutAnInterpreterTheCookErrorStatesTheFix)
+{
+#if defined(__APPLE__)
+    GTEST_SKIP() << "macOS also searches the package-manager prefixes, so an empty PATH finds Python there";
+#endif
+    TempTree dir("ge_python_absent");
+    Testing::ScopedEnvVar noOverride("GE_PYTHON", "");
+    Testing::ScopedEnvVar emptyPath("PATH", PathToUtf8(dir.Root));
+
+    const GameEngine::Tools::WebWgslCookRequest request = MakeCookRequestUnder(dir.Root);
+    std::string error;
+    EXPECT_FALSE(GameEngine::Tools::CookWebWgslIntoPackage(request, error));
+    EXPECT_NE(error.find("No Python 3 interpreter found"), std::string::npos) << error;
+    EXPECT_NE(error.find("set GE_PYTHON to its path"), std::string::npos) << error;
+    EXPECT_FALSE(fs::exists(request.ScratchDir)) << "the cook wrote scratch files without an interpreter";
+}
+
+// A GE_PYTHON that is not a file is the cook's error, with the fix; the cook does not fall back to PATH.
+TEST(WebWgslCookInterpreter, AGePythonThatIsNotAFileIsTheCookError)
+{
+    TempTree dir("ge_python_missing");
+    const fs::path missing = dir.Root / "NoPython" / "python.exe";
+    Testing::ScopedEnvVar configured("GE_PYTHON", PathToUtf8(missing));
+
+    const GameEngine::Tools::WebWgslCookRequest request = MakeCookRequestUnder(dir.Root);
+    std::string error;
+    EXPECT_FALSE(GameEngine::Tools::CookWebWgslIntoPackage(request, error));
+    EXPECT_NE(error.find("GE_PYTHON names " + PathToUtf8(missing) + ", which is not a file: correct it or unset it"),
+              std::string::npos)
+        << error;
+    EXPECT_FALSE(fs::exists(request.ScratchDir)) << "the cook wrote scratch files without an interpreter";
+}
+
+// A scratch file that the cook cannot write is its error, and the error names the path as UTF-8.
+TEST(WebWgslCookInterpreter, AnUnwritableScratchFileOutsideAsciiIsNamedInTheError)
+{
+    TempTree dir("ge_cook_unwritable");
+    const fs::path interpreter = dir.Root / "python.exe";
+    std::ofstream(interpreter).put('\n');
+    Testing::ScopedEnvVar configured("GE_PYTHON", PathToUtf8(interpreter));
+    // A file where the scratch folder's parent must be, with a name outside most code pages.
+    const fs::path blocker = dir.Root / fs::path(u8"阻");
+    std::ofstream(blocker).put('\n');
+
+    GameEngine::Tools::WebWgslCookRequest request = MakeCookRequestUnder(dir.Root);
+    request.ScratchDir = blocker / "Scratch";
+    std::string error;
+    EXPECT_FALSE(GameEngine::Tools::CookWebWgslIntoPackage(request, error));
+    EXPECT_NE(error.find("cannot write " + PathToUtf8(request.ScratchDir)), std::string::npos) << error;
+}
+
 class WebMaterialVariantCook : public MaterialVariantCook
 {
   protected:
+    // The chain's own instrument check: shadercook.py --self-test cooks an embedded shader end
+    // to end with the interpreter that the cook starts. Only an absent toolchain program skips;
+    // no interpreter, or one that does not run the script, fails.
     void SetUp() override
     {
         MaterialVariantCook::SetUp();
@@ -304,10 +794,18 @@ class WebMaterialVariantCook : public MaterialVariantCook
             return;
         m_ShaderCookScript = fs::path(GE_RENDERER_REPO_ROOT) / "Tools" / "ShaderCook" / "shadercook.py";
         if (!fs::exists(m_ShaderCookScript))
-            GTEST_SKIP() << "shadercook.py not found: " << m_ShaderCookScript.string();
-        std::string why;
-        if (!ShaderCookToolchainWorks(m_ShaderCookScript, why))
-            GTEST_SKIP() << "WGSL toolchain unavailable (glslc/naga/tint):\n" << why;
+            GTEST_SKIP() << "shadercook.py not found: " << PathToUtf8(m_ShaderCookScript);
+        const PythonExecutableSearch search = FindPythonExecutable();
+        ASSERT_FALSE(search.Executable.empty()) << search.Error;
+        const fs::path& python = search.Executable;
+        const ShellProcessResult selfTest =
+            RunProcessCaptured(PathToUtf8(python), {PathToUtf8(m_ShaderCookScript), "--self-test"});
+        if (selfTest.exitCode == 0)
+            return;
+        if (ReportsAnAbsentToolchainProgram(selfTest.output))
+            GTEST_SKIP() << "A WGSL toolchain program is absent:\n" << selfTest.output;
+        FAIL() << "The WGSL toolchain self-test failed with '" << PathToUtf8(python) << "' exit "
+               << selfTest.exitCode << ":\n" << selfTest.output;
     }
 
     fs::path m_ShaderCookScript;
@@ -381,6 +879,87 @@ TEST_F(WebMaterialVariantCook, CompatVariantsTranslateToWgslAndServeWithoutAComp
         << "the web variants must be SERVED from the cooked cache, not recompiled";
 }
 
+// The batch's failure contract (WebWgslCook.h): one error per request in request order,
+// a cooked request's scratch removed and its package carrying WGSL, a failed request's
+// scratch kept (its error names the file there) and its package left without WGSL.
+TEST_F(WebMaterialVariantCook, ABatchReportsEachFailureAtItsOwnIndexAndKeepsOnlyItsScratch)
+{
+    ScopedShaderProfile compat(ShaderProfile::Compat);
+    ScopedWebCacheSpirvTarget webSpirv;
+    TempTree cookDir("ge_web_variant_batch");
+    const CookedProject project = MakeProject(cookDir.Root, m_EngineShaderDir);
+
+    const MaterialBuildResult color = Build(project, kColorVariant);
+    const MaterialBuildResult depth = Build(project, kDepthVariant);
+    ASSERT_TRUE(color.success);
+    ASSERT_TRUE(depth.success);
+    // The failing request's own package: a SPIR-V-only copy nothing else writes.
+    const fs::path brokenPackage = cookDir.Root / "broken.shaderpkg";
+    fs::copy_file(depth.generatedShaderPkgPath, brokenPackage);
+
+    std::vector<GameEngine::Tools::WebWgslCookRequest> requests(3);
+    const MaterialBuildResult* sources[3] = {&color, &depth, &depth};
+    for (size_t i = 0; i < requests.size(); ++i)
+    {
+        GameEngine::Tools::WebWgslCookRequest& request = requests[i];
+        request.ShaderCookScript = m_ShaderCookScript;
+        request.ScratchDir = cookDir.Root / "Batch" / std::to_string(i);
+        request.VertexSource = sources[i]->composedVertexSource;
+        request.FragmentSource = sources[i]->composedFragmentSource;
+        request.Defines = sources[i]->composedDefines;
+        request.IncludeRoots = sources[i]->composedIncludeRoots;
+        request.DebugName = "batch_" + std::to_string(i);
+    }
+    requests[0].PackagePath = color.generatedShaderPkgPath;
+    requests[1].PackagePath = brokenPackage;
+    requests[1].VertexSource = "#version 450\nvoid main() { this does not compile; }\n";
+    requests[2].PackagePath = depth.generatedShaderPkgPath;
+
+    const std::vector<std::string> errors = GameEngine::Tools::CookWebWgslBatch(requests, 3);
+
+    ASSERT_EQ(errors.size(), 3u);
+    EXPECT_TRUE(errors[0].empty()) << errors[0];
+    EXPECT_TRUE(errors[2].empty()) << errors[2];
+    EXPECT_NE(errors[1].find("batch_1_vs.vert"), std::string::npos) << errors[1];
+    EXPECT_FALSE(fs::exists(requests[0].ScratchDir));
+    EXPECT_TRUE(fs::exists(requests[1].ScratchDir / "batch_1_vs.vert"));
+    EXPECT_FALSE(fs::exists(requests[2].ScratchDir));
+
+    const auto wgslStageCount = [](const fs::path& path) {
+        ShaderPackage pkg{};
+        std::string loadError;
+        EXPECT_TRUE(LoadShaderPkg(path.string(), ShaderSourceKind::SpirV, pkg, &loadError)) << loadError;
+        return pkg.wgslStages.count("vs") + pkg.wgslStages.count("fs");
+    };
+    EXPECT_EQ(wgslStageCount(requests[0].PackagePath), 2u);
+    EXPECT_EQ(wgslStageCount(requests[1].PackagePath), 0u);
+    EXPECT_EQ(wgslStageCount(requests[2].PackagePath), 2u);
+}
+
+// A scratch folder whose name is outside ASCII reaches shadercook.py as written: the cook passes its
+// paths to the interpreter as UTF-8.
+TEST_F(WebMaterialVariantCook, AScratchFolderOutsideAsciiCooks)
+{
+    ScopedShaderProfile compat(ShaderProfile::Compat);
+    ScopedWebCacheSpirvTarget webSpirv;
+    TempTree cookDir("ge_web_variant_utf8");
+    const CookedProject project = MakeProject(cookDir.Root, m_EngineShaderDir);
+    const MaterialBuildResult built = Build(project, kColorVariant);
+    ASSERT_TRUE(built.success) << (built.errors.empty() ? std::string{} : built.errors.front());
+
+    GameEngine::Tools::WebWgslCookRequest request{};
+    request.ShaderCookScript = m_ShaderCookScript;
+    request.ScratchDir = cookDir.Root / fs::path(kFolderOutsideAscii);
+    request.PackagePath = built.generatedShaderPkgPath;
+    request.VertexSource = built.composedVertexSource;
+    request.FragmentSource = built.composedFragmentSource;
+    request.Defines = built.composedDefines;
+    request.IncludeRoots = built.composedIncludeRoots;
+    request.DebugName = "outside_ascii";
+    std::string wgslError;
+    EXPECT_TRUE(GameEngine::Tools::CookWebWgslIntoPackage(request, wgslError)) << wgslError;
+}
+
 // The cook and the runtime never configure the same include roots: an editor or
 // Player mounts the asset ROOT above the engine shader tree
 // (MaterialBuildContext::IncludeDirs), an offline cook points straight at the
@@ -423,7 +1002,7 @@ TEST_F(MaterialVariantCook, FogMaterialCookHitsEditorStagedModuleRoot)
     const fs::path fogShaders =
         GameEngine::TestPaths::StagedRoot() / "Engine" / "Modules" / "GPUFogParticles" / "Shaders";
     if (!fs::exists(fogShaders / "Surfaces" / "gpu_fog_particles.glsl"))
-        GTEST_SKIP() << "staged GPUFogParticles shaders not found: " << fogShaders.string();
+        GTEST_SKIP() << "staged GPUFogParticles shaders not found: " << PathToUtf8(fogShaders);
 
     TempTree dir("ge_variant_cook_fog");
     const fs::path cacheRoot = dir.Root / ".Cache" / "Shaders";
@@ -536,15 +1115,8 @@ namespace
 constexpr uint32_t kVertexStageBit = 1u << 0;
 constexpr uint32_t kFragmentStageBit = 1u << 1;
 
-// SPIR-V's module header length in words and the opcodes a sampling count reads: the entry point, a
-// function's start, end and call, and OpImageSampleImplicitLod through OpImageSampleProjDrefExplicitLod
-// (the SPIR-V specification's Mode-Setting, Function and Image Instructions).
-constexpr size_t kSpirvHeaderWords = 5;
-constexpr uint32_t kOpEntryPoint = 15;
-constexpr uint32_t kOpFunction = 54;
-constexpr uint32_t kOpFunctionEnd = 56;
-constexpr uint32_t kOpFunctionCall = 57;
-constexpr uint32_t kOpImageSampleFirst = 87;
+// Upper bound of the SPIR-V image-sampling opcode range starting at
+// Spirv::kOpImageSampleImplicitLod (through OpImageSampleProjDrefExplicitLod).
 constexpr uint32_t kOpImageSampleLast = 94;
 
 // One function of a SPIR-V module: the sampling instructions in its body and the functions it calls,
@@ -555,13 +1127,35 @@ struct SpirvFunction
     std::vector<uint32_t> Calls;
 };
 
-size_t SampleSitesFrom(uint32_t function, const std::unordered_map<uint32_t, SpirvFunction>& functions)
+struct EntryPointSampleCollector
 {
-    const auto found = functions.find(function);
-    if (found == functions.end())
+    FlatMap<uint32_t, SpirvFunction> Functions;
+    uint32_t Entry = 0;
+    uint32_t Current = 0;
+
+    bool Visit(uint32_t opcode, std::span<const uint32_t> operands)
+    {
+        if (opcode == Spirv::kOpEntryPoint && operands.size() >= 2u)
+            Entry = operands[1];
+        else if (opcode == Spirv::kOpFunction && operands.size() >= 2u)
+            Current = operands[1];
+        else if (opcode == Spirv::kOpFunctionEnd)
+            Current = 0;
+        else if (opcode == Spirv::kOpFunctionCall && Current != 0 && operands.size() >= 3u)
+            Functions.GetOrInsert(Current).Calls.push_back(operands[2]);
+        else if (opcode >= Spirv::kOpImageSampleImplicitLod && opcode <= kOpImageSampleLast && Current != 0)
+            ++Functions.GetOrInsert(Current).Samples;
+        return true;
+    }
+};
+
+size_t SampleSitesFrom(uint32_t function, const FlatMap<uint32_t, SpirvFunction>& functions)
+{
+    const SpirvFunction* found = functions.Find(function);
+    if (!found)
         return 0;
-    size_t sites = found->second.Samples;
-    for (const uint32_t callee : found->second.Calls)
+    size_t sites = found->Samples;
+    for (const uint32_t callee : found->Calls)
         sites += SampleSitesFrom(callee, functions);
     return sites;
 }
@@ -581,30 +1175,23 @@ const DescriptorBindingMeta* FindSetZeroBinding(const ShaderMeta& meta, const st
 // path calls counts nothing. GLSL has no recursion, so the call graph is a tree walk.
 size_t CountEntryPointSampleSites(const std::vector<uint8_t>& module)
 {
-    std::vector<uint32_t> words(module.size() / sizeof(uint32_t));
-    std::memcpy(words.data(), module.data(), words.size() * sizeof(uint32_t));
-    std::unordered_map<uint32_t, SpirvFunction> functions;
-    uint32_t entry = 0;
-    uint32_t current = 0;
-    for (size_t at = kSpirvHeaderWords; at < words.size();)
+    const std::optional<std::vector<uint32_t>> words = ReadSpirvWords(module);
+    if (!words)
     {
-        const uint32_t opcode = words[at] & 0xFFFFu;
-        const uint32_t length = words[at] >> 16u;
-        if (length == 0u || at + length > words.size())
-            break;
-        if (opcode == kOpEntryPoint)
-            entry = words[at + 2];
-        else if (opcode == kOpFunction)
-            current = words[at + 2];
-        else if (opcode == kOpFunctionEnd)
-            current = 0;
-        else if (opcode == kOpFunctionCall && current != 0)
-            functions[current].Calls.push_back(words[at + 3]);
-        else if (opcode >= kOpImageSampleFirst && opcode <= kOpImageSampleLast && current != 0)
-            ++functions[current].Samples;
-        at += length;
+        ADD_FAILURE() << "invalid SPIR-V header (" << module.size() << " bytes)";
+        return 0;
     }
-    return SampleSitesFrom(entry, functions);
+    EntryPointSampleCollector collector;
+    const bool wellFormed =
+        ForEachSpirvInstruction(*words, [&collector](uint32_t opcode, std::span<const uint32_t> operands) {
+            return collector.Visit(opcode, operands);
+        });
+    if (!wellFormed)
+    {
+        ADD_FAILURE() << "malformed SPIR-V instruction stream";
+        return 0;
+    }
+    return SampleSitesFrom(collector.Entry, collector.Functions);
 }
 } // namespace
 
@@ -699,7 +1286,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedMod
     if (!fs::exists(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl")
         || !fs::exists(eztreeShaders / "VertexModifiers" / "ez_tree_wind.glsl"))
     {
-        GTEST_SKIP() << "eztree package shaders not found: " << eztreeShaders.string();
+        GTEST_SKIP() << "eztree package shaders not found: " << PathToUtf8(eztreeShaders);
     }
 
     ScopedShaderProfile compat(ShaderProfile::Compat);
@@ -803,7 +1390,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafGetOrCompileShapeInternsCookedRows)
     if (!fs::exists(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl")
         || !fs::exists(eztreeShaders / "VertexModifiers" / "ez_tree_wind.glsl"))
     {
-        GTEST_SKIP() << "eztree package shaders not found: " << eztreeShaders.string();
+        GTEST_SKIP() << "eztree package shaders not found: " << PathToUtf8(eztreeShaders);
     }
 
     ScopedShaderProfile compat(ShaderProfile::Compat);
@@ -897,7 +1484,7 @@ TEST_F(MaterialVariantCook, EZTreeLeafInternsShippedWebEditorCache)
     const fs::path eztreeShaders =
         fs::path(GE_RENDERER_REPO_ROOT) / "Packages" / "eztree" / "Assets" / "Shaders";
     if (!fs::is_directory(cacheRoot) || !fs::exists(eztreeShaders / "Surfaces" / "ez_tree_leaves.glsl"))
-        GTEST_SKIP() << "shipped web editor cache not present: " << cacheRoot.string();
+        GTEST_SKIP() << "shipped web editor cache not present: " << PathToUtf8(cacheRoot);
 
     ScopedShaderProfile compat(ShaderProfile::Compat);
     ScopedWebCacheSpirvTarget webSpirv;
@@ -1064,7 +1651,7 @@ TEST_F(MaterialVariantCook, TerrainGrassDitherInternsShippedWebEditorCache)
     const fs::path engineShadersSrc =
         fs::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "Rendering" / "Shaders";
     if (!fs::is_directory(cacheRoot) || !fs::is_directory(grassShaders))
-        GTEST_SKIP() << "shipped web editor cache not present: " << cacheRoot.string();
+        GTEST_SKIP() << "shipped web editor cache not present: " << PathToUtf8(cacheRoot);
 
     ScopedShaderProfile compat(ShaderProfile::Compat);
     ScopedWebCacheSpirvTarget webSpirv;

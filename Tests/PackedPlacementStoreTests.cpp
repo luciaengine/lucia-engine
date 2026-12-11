@@ -1,6 +1,6 @@
 #include "PackedPlacementTestArchive.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 
 #include <gtest/gtest.h>
 

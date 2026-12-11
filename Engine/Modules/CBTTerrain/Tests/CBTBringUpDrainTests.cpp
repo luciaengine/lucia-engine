@@ -332,7 +332,9 @@ TEST_F(CBTBringUpTest, RefreshTerrainSourcesPerformsNoDeviceDrain)
     ASSERT_TRUE(instance.Initialize(*m_Device, m_KernelSet));
     ASSERT_TRUE(instance.InitializeRoots());
 
-    const TextureHandle retired = MakeR32Texture(*m_Device, 4, 4, {}, "DrainOracleHeightmap");
+    // Uploaded, so the heightmap is in ShaderResource before the update samples it.
+    const TextureHandle retired =
+        MakeR32Texture(*m_Device, 4, 4, std::vector<float>(4u * 4u, 0.0f), "DrainOracleHeightmap");
     ASSERT_TRUE(retired.IsValid());
     for (uint32_t slot = 0; slot < kCBTFrameParamsRing; ++slot)
         instance.SetHeightSource(slot, retired);
@@ -585,7 +587,9 @@ TEST_F(CBTBringUpTest, SourceRebindRetiresPendingSetsWithoutADeviceDrain)
         case kCBTPageCacheBinding: applied = instance.SetPageCacheSource(1u, height); break;
         }
         EXPECT_TRUE(applied);
-        EXPECT_EQ(pending.Status(), IDevice::GpuSyncStatus::Complete) << "binding " << binding;
+        // When per-frame descriptor sets are active, frame slot 1 writes its own set copy without retiring slot 0's pending submit.
+        if (!m_Device->DescriptorWriteNeedsRetiredSet())
+            EXPECT_EQ(pending.Status(), IDevice::GpuSyncStatus::Complete) << "binding " << binding;
         EXPECT_EQ(m_Device->GetIdleDrainCount(), drains);
         RunUpdate(*m_Device, instance, 1u);
         EXPECT_EQ(instance.ReadValidationCounter(kValidationErrorCounter), 0u);

@@ -21,8 +21,7 @@ using ProbeSource = Engine::Renderer::SceneReflectionProbeEnvironmentSource;
 namespace
 {
 
-// The low 32 bits of a probe's source key are the low 32 bits of its entity handle: the entity id in a
-// 32-bit build, the entity index in a 64-bit build.
+// The low 32 bits of a probe's source key are its entity id.
 constexpr uint64 kEntityIdMask = 0xffffffffu;
 
 json Position(const Mathematics::WorldPosition& position)
@@ -87,7 +86,7 @@ json RebakeReflectionProbes(const EditorDebugServer::RequestContext& context)
     for (uint32_t slot = 0; slot < Ibl::kMaxLocalProbes; ++slot)
     {
         const auto* desc = ibl->GetLocalProbeDesc(world->GetWorldId(), slot);
-        if (!desc || (entityId != 0 && (desc->SourceKey & kEntityIdMask) != (entityId & kEntityIdMask)))
+        if (!desc || (entityId != 0 && (desc->SourceKey & kEntityIdMask) != entityId))
             continue;
         ibl->RequestLocalProbeRebake(world->GetWorldId(), desc->SourceKey);
         ++queued;

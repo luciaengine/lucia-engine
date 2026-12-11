@@ -1,5 +1,6 @@
 #include "Conversation.h"
 
+#include "PromptFiles/PromptFiles.h"
 #include "Providers/IAgentProvider.h"
 
 #include "UI/Utf8Helpers.h"
@@ -41,9 +42,9 @@ void AppendCapped(ConversationMessage& message, std::string_view text)
 }
 } // namespace
 
-Conversation::TurnId Conversation::AddTurn(std::string userText, SentMarkups markups, std::string providerId,
-                                           std::string model, std::string effort,
-                                           std::chrono::system_clock::time_point now, std::vector<PromptFile> files)
+Conversation::TurnId Conversation::AddTurn(std::string userText, SentMarkups markups, std::vector<PromptFile> files,
+                                           std::string providerId, std::string model, std::string effort,
+                                           std::chrono::system_clock::time_point now)
 {
     const TurnId turn = m_NextTurn++;
 
@@ -51,6 +52,7 @@ Conversation::TurnId Conversation::AddTurn(std::string userText, SentMarkups mar
     user.Role = MessageRole::User;
     AppendCapped(user, userText);
     user.Markups = std::move(markups);
+    user.FileBlocks = PromptFiles::Blocks(files);
     user.Files = std::move(files);
     user.Time = now;
     m_Messages.push_back(std::move(user));

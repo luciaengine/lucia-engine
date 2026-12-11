@@ -115,7 +115,7 @@ std::filesystem::path TestDirectory(const char* name)
 SpecializationConstants ValueConstant(uint32_t value)
 {
     SpecializationConstants constants;
-    constants.AddConstant(0u, value, "kValue");
+    constants.AddConstant(0u, value);
     return constants;
 }
 

@@ -2,7 +2,7 @@
 // as false and empty output, including a buffer it cannot allocate for the file and a file larger
 // than physical memory.
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Memory/Testing/ScopedAllocationFault.h"
 
 #include <gtest/gtest.h>

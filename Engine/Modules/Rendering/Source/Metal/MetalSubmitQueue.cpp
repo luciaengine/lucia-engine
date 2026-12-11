@@ -1,7 +1,15 @@
 #include "MetalSubmitQueue.h"
+#include "MetalCompletedHandler.h"
 #include "MetalDevice.h"
 
 #include "Logger/Logger.h"
+
+#include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <utility>
 
 namespace GameEngine
 {
@@ -10,209 +18,365 @@ namespace Rendering
 
 namespace
 {
-constexpr uint64_t kWaitSliceMs = 1000;
+constexpr std::chrono::seconds kWaitSlice{1};
 constexpr int kWaitWarnAfterSlices = 5;
+
+// The first wait whose event has not reached its value, or null when every wait is met.
+const MetalSubmitQueue::EventSignal* FirstUnmetWait(const MetalSubmitQueue::Submit& submit)
+{
+    for (const MetalSubmitQueue::EventSignal& wait : submit.Waits)
+    {
+        if (wait.Event->signaledValue() < wait.Value)
+        {
+            return &wait;
+        }
+    }
+    return nullptr;
+}
 } // namespace
+
+// The timeline bookkeeping that the queue and its completed handlers share. Each handler keeps it
+// alive, so a handler that runs after Stop touches only this state. It holds a reference to the event.
+struct MetalSubmitQueue::TimelineState
+{
+    explicit TimelineState(MTL::SharedEvent* event) : Event(event->retain()) {}
+    ~TimelineState() { Event->release(); }
+
+    void OnBufferCompleted();
+
+    std::mutex Mutex;
+    MTL::SharedEvent* Event = nullptr;
+    uint32_t BuffersInFlight = 0; // committed timeline buffers whose handler has not run
+    uint64_t CommittedValue = 0;
+    bool SkipNextSignal = false;
+};
+
+void MetalSubmitQueue::TimelineState::OnBufferCompleted()
+{
+    std::lock_guard<std::mutex> lock(Mutex);
+    if (--BuffersInFlight != 0u)
+    {
+        return;
+    }
+    // No committed timeline buffer is in flight, so no GPU signal can land between this read and this set,
+    // and the value only goes up. A value that its buffer did not signal is reached here.
+    if (Event->signaledValue() < CommittedValue)
+    {
+        Event->setSignaledValue(CommittedValue);
+    }
+}
+
+// The held submits and what commits them. At most one notification is armed: for the first unmet wait of the front
+// submit. Its block holds a reference, so a block that runs after Stop touches only this state.
+struct MetalSubmitQueue::State
+{
+    State(MTL::CommandQueue* queue, MTL4::CommandQueue* metal4Queue, MetalDevice* device, MTL::SharedEvent* timeline);
+    ~State() { Listener->release(); }
+
+    void Commit(Submit& submit);
+    // On the listener's queue: commits the front submits whose waits are met, then arms the next unmet wait. It holds
+    // the mutex only to take a submit, never across a commit, so an Enqueue never waits for a commit made here.
+    static void CommitReady(const std::shared_ptr<State>& state);
+    static void Arm(const std::shared_ptr<State>& state, const EventSignal& wait);
+
+    MTL::CommandQueue* Queue = nullptr;
+    MTL4::CommandQueue* Metal4Queue = nullptr;
+    MetalDevice* Device = nullptr;
+    // Shared with the completed handlers of the timeline buffers. Lock order: Mutex, then its mutex.
+    std::shared_ptr<TimelineState> Timeline;
+    MTL::SharedEventListener* Listener = nullptr; // runs the notification blocks on the dispatch queue that it owns
+    std::mutex Mutex;
+    std::condition_variable IdleCv;
+    std::deque<Submit> Held;
+    bool Committing = false; // a notification block commits a submit that it took from Held
+};
+
+MetalSubmitQueue::State::State(MTL::CommandQueue* queue, MTL4::CommandQueue* metal4Queue, MetalDevice* device,
+                               MTL::SharedEvent* timeline)
+    : Queue(queue),
+      Metal4Queue(metal4Queue),
+      Device(device),
+      Timeline(timeline != nullptr ? std::make_shared<TimelineState>(timeline) : nullptr),
+      Listener(MTL::SharedEventListener::alloc()->init())
+{
+}
 
 MetalSubmitQueue::~MetalSubmitQueue()
 {
     Stop();
 }
 
-void MetalSubmitQueue::Start(MTL::CommandQueue* queue, MetalDevice& device)
+void MetalSubmitQueue::Start(MTL::CommandQueue* queue, MetalDevice& device, MTL::SharedEvent* timeline)
 {
-    m_Queue = queue;
-    StartWorker(device);
+    m_State = std::make_shared<State>(queue, nullptr, &device, timeline);
 }
 
-void MetalSubmitQueue::Start(MTL4::CommandQueue* queue, MetalDevice& device)
+void MetalSubmitQueue::Start(MTL4::CommandQueue* queue, MetalDevice& device, MTL::SharedEvent* timeline)
 {
-    m_Metal4Queue = queue;
-    StartWorker(device);
-}
-
-void MetalSubmitQueue::StartWorker(MetalDevice& device)
-{
-    m_Device = &device;
-    m_ShutdownRequested = false;
-    m_Thread = std::thread([this]() { Run(); });
+    m_State = std::make_shared<State>(nullptr, queue, &device, timeline);
 }
 
 void MetalSubmitQueue::Stop()
 {
+    Flush();
+    m_State.reset();
+}
+
+void MetalSubmitQueue::SkipNextTimelineSignalForTesting()
+{
+    assert(m_State != nullptr && "MetalSubmitQueue::SkipNextTimelineSignalForTesting runs only between Start and Stop");
+    std::lock_guard<std::mutex> lock(m_State->Mutex);
+    if (m_State->Timeline == nullptr)
     {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        if (!m_Thread.joinable())
-        {
-            return;
-        }
-        m_ShutdownRequested = true;
+        return;
     }
-    m_WorkCv.notify_all();
-    m_Thread.join();
+    std::lock_guard<std::mutex> timelineLock(m_State->Timeline->Mutex);
+    m_State->Timeline->SkipNextSignal = true;
 }
 
 void MetalSubmitQueue::Enqueue(Submit&& submit)
 {
+    assert(m_State != nullptr && "MetalSubmitQueue::Enqueue runs only between Start and Stop");
+    if (m_State->Device->GetDeviceHealth() != DeviceHealth::Healthy)
     {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        // Inline fast path: nothing pending and nothing to wait on — commit
-        // synchronously (under the lock so a concurrent Enqueue can't reorder).
-        if (m_Pending.empty() && !m_Busy && submit.Waits.empty())
+        Cancel(*m_State->Device, submit);
+        return;
+    }
+    EventSignal unmet;
+    {
+        std::unique_lock<std::mutex> lock(m_State->Mutex);
+        // Values are taken under the lock, so value order is commit order and the GPU signals them in order.
+        if (m_State->Timeline != nullptr && submit.AdvancesTimeline && !submit.Buffers.empty())
         {
-            Execute(submit);
+            submit.TimelineValue = m_LastTimelineValue.load(std::memory_order_relaxed) + 1u;
+            m_LastTimelineValue.store(submit.TimelineValue, std::memory_order_release);
+        }
+        // Behind a held submit, or one that a notification block commits, a submit waits its turn in FIFO order.
+        if (!m_State->Held.empty() || m_State->Committing)
+        {
+            m_State->Held.push_back(std::move(submit));
             return;
         }
-        m_Pending.push_back(std::move(submit));
+        // Inline fast path: an idle FIFO and no unmet wait.
+        const EventSignal* wait = FirstUnmetWait(submit);
+        if (wait == nullptr)
+        {
+            m_State->Committing = true;
+            lock.unlock();
+            m_State->Commit(submit);
+            State::CommitReady(m_State);
+            return;
+        }
+        unmet = *wait;
+        m_State->Held.push_back(std::move(submit));
     }
-    m_WorkCv.notify_one();
+    State::Arm(m_State, unmet);
 }
 
 void MetalSubmitQueue::Flush()
 {
-    std::unique_lock<std::mutex> lock(m_Mutex);
-    m_IdleCv.wait(lock, [this]() { return m_Pending.empty() && !m_Busy; });
-}
-
-void MetalSubmitQueue::Run()
-{
-    for (;;)
+    if (m_State == nullptr)
     {
-        Submit submit;
-        {
-            std::unique_lock<std::mutex> lock(m_Mutex);
-            m_WorkCv.wait(lock, [this]() { return m_ShutdownRequested || !m_Pending.empty(); });
-            if (m_Pending.empty())
-            {
-                return;
-            }
-            submit = std::move(m_Pending.front());
-            m_Pending.pop_front();
-            m_Busy = true;
-        }
-        Execute(submit);
-        {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_Busy = false;
-        }
-        m_IdleCv.notify_all();
+        return;
     }
-}
-
-bool MetalSubmitQueue::WaitForEvents(Submit& submit)
-{
-    for (auto& [event, value] : submit.Waits)
+    State& state = *m_State;
+    std::deque<Submit> cancelled;
     {
+        std::unique_lock<std::mutex> lock(state.Mutex);
         int slices = 0;
-        for (;;)
+        while (!state.IdleCv.wait_for(lock, kWaitSlice, [&state]() {
+            return (state.Held.empty() && !state.Committing) ||
+                   state.Device->GetDeviceHealth() != DeviceHealth::Healthy;
+        }))
         {
-            if (m_ShutdownRequested || m_Device->GetDeviceHealth() != DeviceHealth::Healthy)
+            const EventSignal* wait = state.Held.empty() ? nullptr : FirstUnmetWait(state.Held.front());
+            if (++slices == kWaitWarnAfterSlices && wait != nullptr)
             {
-                return false;
-            }
-            if (event->waitUntilSignaledValue(value, kWaitSliceMs))
-                break;
-            if (++slices == kWaitWarnAfterSlices)
-            {
-                Logger::Log::Warning("MetalSubmitQueue: still waiting on event value {} after {}s",
-                                     value, slices);
+                Logger::Log::Warning("MetalSubmitQueue: still waiting on event value {} after {}s", wait->Value,
+                                     slices);
             }
         }
+        if (state.Device->GetDeviceHealth() != DeviceHealth::Healthy && !state.Held.empty())
+        {
+            cancelled.swap(state.Held);
+        }
     }
-    return !m_ShutdownRequested && m_Device->GetDeviceHealth() == DeviceHealth::Healthy;
+    for (Submit& submit : cancelled)
+    {
+        Cancel(*state.Device, submit);
+    }
 }
 
-void MetalSubmitQueue::Execute(Submit& submit)
+void MetalSubmitQueue::State::CommitReady(const std::shared_ptr<State>& state)
 {
-    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-    if (!WaitForEvents(submit))
+    std::unique_lock<std::mutex> lock(state->Mutex);
+    while (!state->Held.empty())
     {
-        Cancel(submit);
+        if (state->Device->GetDeviceHealth() != DeviceHealth::Healthy)
+        {
+            Submit submit = std::move(state->Held.front());
+            state->Held.pop_front();
+            state->Committing = true;
+            lock.unlock();
+            Cancel(*state->Device, submit);
+            lock.lock();
+            continue;
+        }
+        if (const EventSignal* wait = FirstUnmetWait(state->Held.front()))
+        {
+            const EventSignal unmet = *wait;
+            state->Committing = false;
+            lock.unlock();
+            Arm(state, unmet);
+            return;
+        }
+        Submit submit = std::move(state->Held.front());
+        state->Held.pop_front();
+        state->Committing = true;
+        lock.unlock();
+        state->Commit(submit);
+        lock.lock();
+    }
+    state->Committing = false;
+    state->IdleCv.notify_all();
+}
+
+void MetalSubmitQueue::State::Arm(const std::shared_ptr<State>& state, const EventSignal& wait)
+{
+    // Metal runs the block on the listener's queue once the event reaches the value, also when it already has.
+    std::shared_ptr<State> held = state;
+    wait.Event->notifyListener(state->Listener, wait.Value, ^(MTL::SharedEvent*, uint64_t) { CommitReady(held); });
+}
+
+void MetalSubmitQueue::State::Commit(Submit& submit)
+{
+    // Commit runs on the thread that calls Enqueue, or in a notification block on the listener's queue. Of the calling
+    // threads, only the one that began the frame has a pool, until it ends. This pool releases the signal buffer.
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    if (Device->GetDeviceHealth() != DeviceHealth::Healthy)
+    {
+        Cancel(*Device, submit);
         return;
     }
-    if (m_Metal4Queue != nullptr)
+    for (const EventSignal& wait : submit.Waits)
     {
-        ExecuteMetal4(submit);
+        wait.Event->release();
+    }
+    if (Metal4Queue != nullptr)
+    {
+        bool skipTimelineSignal = false;
+        if (submit.TimelineValue != 0u && Timeline != nullptr)
+        {
+            TimelineState& timeline = *Timeline;
+            {
+                std::lock_guard<std::mutex> lock(timeline.Mutex);
+                ++timeline.BuffersInFlight;
+                timeline.CommittedValue = submit.TimelineValue;
+                skipTimelineSignal = std::exchange(timeline.SkipNextSignal, false);
+            }
+            if (!submit.Buffers.empty() && submit.Buffers.back()->Recording != nullptr)
+            {
+                std::shared_ptr<TimelineState> shared = Timeline;
+                submit.Buffers.back()->Recording->CompletionHandlers.push_back(
+                    [shared]() { shared->OnBufferCompleted(); });
+            }
+            else
+            {
+                Timeline->OnBufferCompleted();
+            }
+        }
+        if (submit.DrawableWait != nullptr)
+        {
+            Metal4Queue->wait(submit.DrawableWait);
+            submit.DrawableWait->release();
+            submit.DrawableWait = nullptr;
+        }
+        for (auto& tracked : submit.Buffers)
+        {
+            Device->CommitTrackedRecording(Metal4Queue, tracked);
+        }
+        if (submit.TimelineValue != 0u && Timeline != nullptr && !skipTimelineSignal)
+        {
+            Metal4Queue->signalEvent(Timeline->Event, submit.TimelineValue);
+        }
+        for (const EventSignal& signal : submit.Signals)
+        {
+            Metal4Queue->signalEvent(signal.Event, signal.Value);
+            signal.Event->release();
+        }
+        if (submit.DrawablePresent != nullptr)
+        {
+            Metal4Queue->signalDrawable(submit.DrawablePresent);
+            submit.DrawablePresent->present();
+            submit.DrawablePresent->release();
+            submit.DrawablePresent = nullptr;
+        }
+        submit.Waits.Clear();
+        submit.Buffers.clear();
+        submit.Signals.Clear();
         return;
+    }
+    if (submit.TimelineValue != 0u)
+    {
+        // Commit runs one submit at a time in value order, so the committed value only goes up.
+        TimelineState& timeline = *Timeline;
+        bool skipSignal = false;
+        {
+            std::lock_guard<std::mutex> lock(timeline.Mutex);
+            ++timeline.BuffersInFlight;
+            timeline.CommittedValue = submit.TimelineValue;
+            skipSignal = std::exchange(timeline.SkipNextSignal, false);
+        }
+        MTL::CommandBuffer* last = submit.Buffers.back()->Buffer;
+        if (!skipSignal)
+        {
+            last->encodeSignalEvent(timeline.Event, submit.TimelineValue);
+        }
+        AddCompletedHandler(last, [shared = Timeline](MTL::CommandBuffer*) { shared->OnBufferCompleted(); });
     }
     for (auto& tracked : submit.Buffers)
     {
-        if (tracked->OnGraphicsQueue)
-            m_Device->EncodeGraphicsTimelineSignal(tracked->Buffer);
         tracked->Buffer->commit();
         tracked->Buffer->release();
     }
-    if (!submit.Signals.empty() && m_Queue != nullptr)
+    if (!submit.Signals.Empty() && Queue != nullptr)
     {
-        MTL::CommandBuffer* signalBuffer = m_Queue->commandBuffer();
+        MTL::CommandBuffer* signalBuffer = Queue->commandBuffer();
         if (signalBuffer != nullptr)
         {
-            m_Device->TrackFrameCommandBuffer(signalBuffer);
-            for (auto& [event, value] : submit.Signals)
+            Device->TrackFrameCommandBuffer(signalBuffer);
+            for (const EventSignal& signal : submit.Signals)
             {
-                signalBuffer->encodeSignalEvent(event, value);
+                signalBuffer->encodeSignalEvent(signal.Event, signal.Value);
             }
             signalBuffer->commit();
         }
         else
         {
-            m_Device->RecordSubmissionFailure();
+            Device->RecordSubmissionFailure();
         }
-        for (auto& [event, value] : submit.Signals)
+        for (const EventSignal& signal : submit.Signals)
         {
-            event->release();
+            signal.Event->release();
         }
     }
-    for (auto& [event, value] : submit.Waits)
-        event->release();
-    submit.Waits.clear();
+    submit.Waits.Clear();
     submit.Buffers.clear();
-    submit.Signals.clear();
+    submit.Signals.Clear();
 }
 
-void MetalSubmitQueue::ExecuteMetal4(Submit& submit)
-{
-    if (submit.DrawableWait != nullptr)
-    {
-        m_Metal4Queue->wait(submit.DrawableWait);
-        submit.DrawableWait->release();
-        submit.DrawableWait = nullptr;
-    }
-    for (auto& tracked : submit.Buffers)
-    {
-        m_Device->CommitTrackedRecording(m_Metal4Queue, tracked);
-    }
-    for (auto& [event, value] : submit.Signals)
-    {
-        m_Metal4Queue->signalEvent(event, value);
-        event->release();
-    }
-    if (submit.DrawablePresent != nullptr)
-    {
-        m_Metal4Queue->signalDrawable(submit.DrawablePresent);
-        submit.DrawablePresent->present();
-        submit.DrawablePresent->release();
-        submit.DrawablePresent = nullptr;
-    }
-    for (auto& [event, value] : submit.Waits)
-        event->release();
-    submit.Waits.clear();
-    submit.Buffers.clear();
-    submit.Signals.clear();
-}
-
-void MetalSubmitQueue::Cancel(Submit& submit)
+void MetalSubmitQueue::Cancel(MetalDevice& device, Submit& submit)
 {
     for (auto& tracked : submit.Buffers)
     {
         if (!tracked->RetirementClaimed.exchange(true, std::memory_order_acq_rel))
         {
-            m_Device->RetireTrackedCommandBuffer(*tracked, nullptr);
+            device.RetireTrackedCommandBuffer(*tracked, nullptr);
         }
         if (tracked->Buffer != nullptr)
             tracked->Buffer->release();
         if (tracked->Recording != nullptr)
-            m_Device->RecycleRecording(*tracked->Recording);
+            device.RecycleRecording(*tracked->Recording);
     }
     for (CA::MetalDrawable* drawable : {submit.DrawableWait, submit.DrawablePresent})
     {
@@ -221,13 +385,13 @@ void MetalSubmitQueue::Cancel(Submit& submit)
     }
     submit.DrawableWait = nullptr;
     submit.DrawablePresent = nullptr;
-    for (auto& [event, value] : submit.Waits)
-        event->release();
-    for (auto& [event, value] : submit.Signals)
-        event->release();
+    for (const EventSignal& wait : submit.Waits)
+        wait.Event->release();
+    for (const EventSignal& signal : submit.Signals)
+        signal.Event->release();
     submit.Buffers.clear();
-    submit.Waits.clear();
-    submit.Signals.clear();
+    submit.Waits.Clear();
+    submit.Signals.Clear();
 }
 
 } // namespace Rendering

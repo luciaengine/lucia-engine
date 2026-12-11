@@ -1,12 +1,11 @@
-// The registry entries of the navigation, lens flare, UI document, cube LUT, DDGI and ocean
-// components: every field's kind, layout, flags, range, label, tooltip and enum names and labels, and the
+// The registry entries of the navigation, lens flare, UI document, cube LUT, DDGI, ground streaming
+// source and ocean components: every field's kind, layout, flags, range, label, tooltip and enum names and labels, and the
 // component's Add Component and save state, against a committed golden. A registration or a
 // marker that goes missing or changes a value fails here with the line that moved.
 // Regenerate only for an intended metadata change (GE_REFLECTED_METADATA_GOLDEN_REGEN=1).
 
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentFieldRegistry.h"
-#include "ECS/Handle.h"
 #include "Types/FormatNumber.h"
 
 #include <algorithm>
@@ -28,6 +27,7 @@ namespace
 constexpr std::string_view kComponents[] = {
     "GameEngine::Components::CubeLutEffect",
     "GameEngine::Components::DDGIVolume",
+    "GameEngine::Components::GroundStreamingSource",
     "GameEngine::Components::LensFlareSource",
     "GameEngine::Components::NavigationAgent",
     "GameEngine::Components::NavigationSource",
@@ -114,10 +114,8 @@ TEST(ReflectedFieldMetadata, RegistryEntriesMatchTheGolden)
     for (std::string_view name : kComponents)
         actual += DescribeComponent(name);
 
-    // Offsets and sizes follow the entity handle width, so each width has its own golden.
-    const char* goldenName = sizeof(ECS::EntityHandle) == 4 ? "ReflectedFieldMetadataGoldens.txt"
-                                                            : "ReflectedFieldMetadataGoldens.Handle64.txt";
-    const std::filesystem::path golden = std::filesystem::path(GE_REPO_SOURCE_DIR) / "Engine/Tests/Fixtures" / goldenName;
+    const std::filesystem::path golden =
+        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Engine/Tests/Fixtures/ReflectedFieldMetadataGoldens.txt";
     if (std::getenv("GE_REFLECTED_METADATA_GOLDEN_REGEN") != nullptr)
     {
         // Binary, so a Windows regeneration keeps the fixture's LF line ends.

@@ -1,4 +1,4 @@
-// The light-grid geometry of cluster_projection.glsl and the depth linearization of reverse_z.glsl,
+// The light-grid geometry of cluster_projection.glsl and the depth linearization and caster slope bias of reverse_z.glsl,
 // run on the host through GlslShim.h with the camera's own projection builders: the tile side
 // planes of clustered_light_cull.comp and the view z that the cull reads.
 
@@ -8,6 +8,7 @@
 #include "GlslShim.h"
 #include "Mathematics/Angle.h"
 #include "Mathematics/MatrixOps.h"
+#include "Rendering/Core/ReverseZ.h"
 
 #include <algorithm>
 #include <cmath>
@@ -268,4 +269,12 @@ TEST(ClusterProjection, DistantFarCornersDoNotMoveTheNearTileBoundary)
         EXPECT_GT(GE_ClusterPlaneDistance(planes.Bottom, {0.0f, (kBottom + kEdgeOffset) * kTestZ, kTestZ}), 0.0f);
         EXPECT_LT(GE_ClusterPlaneDistance(planes.Bottom, {0.0f, (kBottom - kEdgeOffset) * kTestZ, kTestZ}), 0.0f);
     }
+}
+
+// The slope bias that a caster which writes its own depth applies in its shader (reverse_z.glsl) is the one that the
+// shadow pipelines give the rasterizer (ReverseZ.h): one rule for every caster.
+TEST(ClusterProjection, TheShadersCasterSlopeBiasIsThePipelines)
+{
+    EXPECT_EQ(GameEngine::GlslShim::ClusterProjection::kReverseZShadowDepthBiasSlope,
+              GameEngine::Rendering::ReverseZ::kShadowDepthBiasSlope);
 }

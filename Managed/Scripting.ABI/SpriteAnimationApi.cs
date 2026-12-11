@@ -12,7 +12,7 @@ namespace GameEngine.Scripting
         /// Large steps produce one summary, with the final frame and a signed loop count.
         /// The next playback update replaces any unconsumed notifications.
         /// </summary>
-        public static SpriteAnimationEvents PollEvents(WorldHandle world, EntityId entityId)
+        public static SpriteAnimationEvents PollEvents(WorldHandle world, uint entityId)
         {
             int result = Native.PollEvents(world.Handle, entityId, out SpriteAnimationEvents events);
             if (result != 0)

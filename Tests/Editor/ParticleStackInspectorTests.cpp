@@ -345,6 +345,7 @@ TEST(ParticleStackInspector, EachParameterGestureIsItsOwnUndoStep)
         FindProcessor(document, 3)->Params<ParticleStackInspectorTestTypes::WindParameters>().Strength = 6.0f;
     });
     editor.FinishPreview();
+    EXPECT_EQ(undo.GetHistoryNodes().size(), 2u);
     EXPECT_EQ(undo.GetUndoCount(), 2u);
     undo.Undo();
     EXPECT_FLOAT_EQ(StoredStrength(file), 4.0f);

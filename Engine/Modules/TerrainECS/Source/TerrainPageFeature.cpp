@@ -48,20 +48,23 @@ Rendering::TextureFormat PlaneTextureFormat(PageStreaming::PageFieldFormat forma
     }
 }
 
-// The cells of a grid of `cells` a side over terrain UV that rect [minU, maxU] x [minV, maxV] meets.
-struct GridCells
+bool TerrainBelow(const PageChangeRect& a, const PageChangeRect& b)
 {
-    uint32 X0 = 0;
-    uint32 X1 = 0;
-    uint32 Z0 = 0;
-    uint32 Z1 = 0;
-};
+    return a.Terrain < b.Terrain;
+}
 
-GridCells CellsOf(const Mathematics::Rect& uv, uint32 cells)
+bool SameTerrain(const PageChangeRect& a, const PageChangeRect& b)
 {
-    const float32 extent = static_cast<float32>(cells);
-    const auto cell = [extent](float32 t) { return static_cast<uint32>(std::clamp(t * extent, 0.0f, extent - 1.0f)); };
-    return GridCells{cell(uv.X), cell(uv.Right()), cell(uv.Y), cell(uv.Bottom())};
+    return a.Terrain == b.Terrain;
+}
+
+// Makes `changes` one rect over the whole terrain for each terrain they name.
+void WidenToWholeTerrains(std::vector<PageChangeRect>& changes)
+{
+    std::sort(changes.begin(), changes.end(), TerrainBelow);
+    changes.erase(std::unique(changes.begin(), changes.end(), SameTerrain), changes.end());
+    for (PageChangeRect& change : changes)
+        change.UV = PageChangeRect{}.UV;
 }
 
 } // namespace
@@ -117,19 +120,17 @@ void TerrainPageFeature::ReturnSnapshot(const std::shared_ptr<TablePool>& pool, 
 
 void TerrainPageFeature::ForgetUnpaged(TableMap& tables, std::span<const uint32> paged)
 {
-    tables.EraseIf([&paged](uint32 terrain, const Table&)
+    tables.EraseIf([paged](uint32 terrain, const Table&)
                    { return std::find(paged.begin(), paged.end(), terrain) == paged.end(); });
 }
 
 void TerrainPageFeature::Publish(TerrainPages& pages)
 {
-    std::vector<uint32> paged;
-    std::vector<uint32> surfacePaged;
-    pages.PagedTerrains(paged);
+    pages.PagedTerrains(m_HeightPagedTerrains);
     TerrainSurfacePages& surface = pages.Surface();
-    surface.PagedTerrains(surfacePaged);
+    surface.PagedTerrains(m_SurfacePagedTerrains);
     if (m_ReportRequested.exchange(false, std::memory_order_acq_rel))
-        PublishTableHashes(pages, paged);
+        PublishTableHashes(pages, m_HeightPagedTerrains);
     GE_CPU_PROFILE_SCOPE("Terrain.PageTable.Publish");
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_CacheDim = pages.Geometry().CacheDim;
@@ -160,15 +161,19 @@ void TerrainPageFeature::Publish(TerrainPages& pages)
         m_PublishedSurfaceUploads.InsertOrAssign(upload.Slot, std::move(upload));
     }
     surface.Uploads().clear();
+    // Rects that no latch took (no view rendered): the terrains they name change as a whole.
+    const bool unlatchedChanges = !m_PublishedChanges.empty();
     m_PublishedChanges.insert(m_PublishedChanges.end(), pages.ChangeRects().begin(), pages.ChangeRects().end());
     pages.ChangeRects().clear();
     m_PublishedChanges.insert(m_PublishedChanges.end(), surface.ChangeRects().begin(), surface.ChangeRects().end());
     surface.ChangeRects().clear();
-    ForgetUnpaged(m_PublishedTables.Height, paged);
-    ForgetUnpaged(m_PublishedTables.Surface, surfacePaged);
-    for (uint32 terrain : paged)
+    if (unlatchedChanges)
+        WidenToWholeTerrains(m_PublishedChanges);
+    ForgetUnpaged(m_PublishedTables.Height, m_HeightPagedTerrains);
+    ForgetUnpaged(m_PublishedTables.Surface, m_SurfacePagedTerrains);
+    for (uint32 terrain : m_HeightPagedTerrains)
         PublishTable(m_PublishedTables.Height.GetOrInsert(terrain), pages.PackedTable(terrain), 0u);
-    for (uint32 terrain : surfacePaged)
+    for (uint32 terrain : m_SurfacePagedTerrains)
     {
         uint32 planeMask = 0;
         const PackedPageTable* snapshot = surface.PackedTable(terrain, planeMask);
@@ -185,30 +190,22 @@ void TerrainPageFeature::Publish(TerrainPages& pages)
             table.DirtyFullRequired = false;
         }
         bool found = false;
-        for (const HeightPageDirtyRect& region : pages.DirtyRects())
+        for (const HeightPageChange& region : pages.HeightChanges())
         {
             if (region.Terrain != terrain)
                 continue;
-            if (!std::isfinite(region.MinU) || !std::isfinite(region.MinV) ||
-                !std::isfinite(region.MaxU) || !std::isfinite(region.MaxV) ||
-                region.MinU < 0.0f || region.MinV < 0.0f || region.MaxU > 1.0f || region.MaxV > 1.0f ||
-                region.MinU >= region.MaxU || region.MinV >= region.MaxV)
+            if (!region.Cells.HasArea())
             {
                 table.DirtyFullRequired = true;
                 continue;
             }
-            const bool hadBounds = table.Dirty.MaxU > table.Dirty.MinU && table.Dirty.MaxV > table.Dirty.MinV;
-            if (hadBounds && table.Dirty.TerrainGeneration != region.TerrainGeneration)
+            const bool hadCells = table.Dirty.Cells.AnyCellMarked();
+            if (hadCells && table.Dirty.TerrainGeneration != region.TerrainGeneration)
                 table.DirtyFullRequired = true;
-            if (!hadBounds || table.Dirty.TerrainGeneration != region.TerrainGeneration)
+            if (!hadCells || table.Dirty.TerrainGeneration != region.TerrainGeneration)
                 table.Dirty = region;
             else
-            {
-                table.Dirty.MinU = std::min(table.Dirty.MinU, region.MinU);
-                table.Dirty.MinV = std::min(table.Dirty.MinV, region.MinV);
-                table.Dirty.MaxU = std::max(table.Dirty.MaxU, region.MaxU);
-                table.Dirty.MaxV = std::max(table.Dirty.MaxV, region.MaxV);
-            }
+                table.Dirty.Cells.Unite(region.Cells);
             found = true;
         }
         table.DirtyFullRequired |= !found;
@@ -217,11 +214,14 @@ void TerrainPageFeature::Publish(TerrainPages& pages)
     }
 }
 
-void TerrainPageFeature::Latch(Rendering::IDevice& device, uint64 rgFrame)
+void TerrainPageFeature::Latch(Rendering::IDevice& device, uint64 rgFrame, std::optional<uint32> drawnTerrain)
 {
     if (rgFrame == m_LatchedFrame)
         return;
     m_LatchedFrame = rgFrame;
+    m_DrawnTerrain = drawnTerrain;
+    if (m_Device != &device)
+        m_TableRingCeilingBytes = device.GetCapabilities().maxStorageBufferBindingSize;
     m_Device = &device;
     m_UploadGraph = nullptr;
     m_UploadRecorded = false;
@@ -282,6 +282,7 @@ void TerrainPageFeature::Latch(Rendering::IDevice& device, uint64 rgFrame)
     if (m_LatchedUploads.Empty() && m_LatchedSurfaceUploads.Empty())
     {
         m_CommittedTables = m_LatchedTables;
+        ReserveTableRing(m_CommittedTables);
         CommitChanges();
         UpdateReadiness();
         return;
@@ -341,12 +342,8 @@ TerrainPageTableRing::Slot TerrainPageFeature::BindTableRing(uint32 terrain, uin
     if (m_Device == nullptr || height == nullptr)
         return {};
     const PackedPageTable* surface = FindTable(tables.Surface, terrain);
-    Rendering::BufferHandle retired;
-    const TerrainPageTableRing::Slot slot = m_TableRing.Bind(*m_Device, TerrainPageTableRing::Key{terrain, generation},
-                                                             *height, surface, m_Device->GetFrameIndex(), retired);
-    if (retired.IsValid())
-        m_Retiring.push_back({retired, m_LatchedFrame});
-    return slot;
+    return m_TableRing.Bind(*m_Device, TerrainPageTableRing::Key{terrain, generation}, *height, surface,
+                            m_Device->GetFrameIndex());
 }
 
 void TerrainPageFeature::RequestTableReport()
@@ -446,6 +443,7 @@ void TerrainPageFeature::DeclareUploads(Rendering::RenderGraph::RGFrame& frame,
     m_UploadFrame = frame.FrameIndex();
     m_UploadRecorded = false;
     m_RecordedPlanes = {};
+    ReserveTableRing(m_LatchedTables);
     if (!m_LatchedUploads.Empty())
     {
         const auto cache = frame.ImportExternalTexture("Terrain.HeightPageCache", m_Cache,
@@ -481,7 +479,13 @@ void TerrainPageFeature::SubmitUploads(Rendering::RenderGraph::RGFrame& frame)
 {
     if (!m_UploadRecorded || !m_Staging.IsValid())
         return;
+    CommitTables(frame);
+}
+
+void TerrainPageFeature::CommitTables(Rendering::RenderGraph::RGFrame& frame)
+{
     m_CommittedTables = m_LatchedTables;
+    ReserveTableRing(m_CommittedTables);
     CommitChanges();
     if (!m_LatchedUploads.Empty())
         m_CacheCleared = true;
@@ -503,6 +507,34 @@ void TerrainPageFeature::SubmitUploads(Rendering::RenderGraph::RGFrame& frame)
     UpdateReadiness();
 }
 
+uint32 TerrainPageFeature::RingWords(const TableSet& tables, uint32 terrain) const
+{
+    const PackedPageTable* height = FindTable(tables.Height, terrain);
+    if (height == nullptr)
+        return 0u;
+    const PackedPageTable* surface = FindTable(tables.Surface, terrain);
+    return static_cast<uint32>(height->Words().size() + (surface != nullptr ? surface->Words().size() : 0u));
+}
+
+void TerrainPageFeature::ReserveTableRing(const TableSet& tables)
+{
+    // Only the drawn terrain binds a slot, so no other terrain's tables size the ring.
+    const uint32 words = m_DrawnTerrain ? RingWords(tables, *m_DrawnTerrain) : 0u;
+    if (words == 0u || m_TableRing.Holds(words))
+    {
+        m_RingRefusal = {};
+        return;
+    }
+    const bool sameRefusal = m_RingRefusal.Words == words && m_RingRefusal.CeilingBytes == m_TableRingCeilingBytes;
+    if (sameRefusal && m_LatchedFrame - m_RingRefusal.Frame < kRingRetryFrames)
+        return;
+    Rendering::BufferHandle retired;
+    const bool reserved = m_TableRing.Reserve(*m_Device, words, m_TableRingCeilingBytes, retired);
+    if (retired.IsValid())
+        m_Retiring.push_back({retired, m_LatchedFrame});
+    m_RingRefusal = reserved ? RingRefusal{} : RingRefusal{words, m_TableRingCeilingBytes, m_LatchedFrame};
+}
+
 void TerrainPageFeature::CommitChanges()
 {
     if (m_LatchedChanges.empty())
@@ -512,9 +544,12 @@ void TerrainPageFeature::CommitChanges()
     {
         std::vector<uint64>& grid = m_ChangeGrids.GetOrInsert(rect.Terrain);
         grid.resize(static_cast<std::size_t>(kChangeGridCells) * kChangeGridCells, 0u);
-        const GridCells cells = CellsOf(rect.UV, kChangeGridCells);
-        for (uint32 z = cells.Z0; z <= cells.Z1; ++z)
-            std::fill_n(grid.begin() + z * kChangeGridCells + cells.X0, cells.X1 - cells.X0 + 1u, m_ChangeSerial);
+        const Mathematics::RectInt cells = rect.UV.UnitGridCells(kChangeGridCells);
+        for (int32_t z = cells.Y; z < cells.Bottom(); ++z)
+        {
+            const int32_t row = z * static_cast<int32_t>(kChangeGridCells);
+            std::fill_n(grid.begin() + row + cells.X, cells.Width, m_ChangeSerial);
+        }
     }
     m_LatchedChanges.clear();
 }
@@ -522,13 +557,16 @@ void TerrainPageFeature::CommitChanges()
 uint64 TerrainPageFeature::ChangeSerialOver(uint32 terrain, const Mathematics::Rect& uv) const
 {
     const std::vector<uint64>* grid = m_ChangeGrids.Find(terrain);
-    if (grid == nullptr || uv.Width < 0.0f || uv.Height < 0.0f)
+    if (grid == nullptr)
         return 0u;
-    const GridCells cells = CellsOf(uv, kChangeGridCells);
+    const Mathematics::RectInt cells = uv.UnitGridCells(kChangeGridCells);
     uint64 latest = 0;
-    for (uint32 z = cells.Z0; z <= cells.Z1; ++z)
-        for (uint32 x = cells.X0; x <= cells.X1; ++x)
-            latest = std::max(latest, (*grid)[z * kChangeGridCells + x]);
+    for (int32_t z = cells.Y; z < cells.Bottom(); ++z)
+    {
+        const int32_t row = z * static_cast<int32_t>(kChangeGridCells);
+        for (int32_t x = cells.X; x < cells.Right(); ++x)
+            latest = std::max(latest, (*grid)[static_cast<std::size_t>(row + x)]);
+    }
     return latest;
 }
 
@@ -619,8 +657,7 @@ void TerrainPageFeature::FlushUploads(Rendering::CommandList& cl,
         return;
     if (!m_CacheCleared)
     {
-        const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        cl.ClearColorImageSubresource(m_Cache, 0, 0, zero);
+        cl.ClearColorImageSubresource(m_Cache, 0, 0, ColorLinear{0.0f, 0.0f, 0.0f, 0.0f});
     }
 
     const uint32 slotsPerRow = m_LatchedCacheDim / PageStreaming::kPageStrideSamples;
@@ -660,8 +697,11 @@ bool TerrainPageFeature::LatchedTable(uint32 terrain, std::span<const uint32>& w
                                            uint64* contentGeneration,
                                            const Rendering::RenderGraph::RGFrame* frame, uint64* revision) const
 {
-    const Table* table = HasPlannedUploads(frame) ? m_LatchedTables.Height.Find(terrain) : m_CommittedTables.Height.Find(terrain);
+    const TableSet& tables = HasPlannedUploads(frame) ? m_LatchedTables : m_CommittedTables;
+    const Table* table = tables.Height.Find(terrain);
     if (table == nullptr || !table->Snapshot || table->Snapshot->Words().empty())
+        return false;
+    if (m_DrawnTerrain.has_value() && !m_TableRing.Holds(RingWords(tables, terrain)))
         return false;
     words = table->Snapshot->Words();
     version = table->Version;
@@ -676,7 +716,7 @@ bool TerrainPageFeature::LatchedTable(uint32 terrain, std::span<const uint32>& w
 bool TerrainPageFeature::DirtyRegionSince(uint32 terrain, uint32 terrainGeneration, uint64 consumedRevision,
                                                uint64 selectedRevision,
                                                const Rendering::RenderGraph::RGFrame* frame,
-                                               HeightPageDirtyRect& region) const
+                                               HeightPageChange& region) const
 {
     const Table* table = HasPlannedUploads(frame) ? m_LatchedTables.Height.Find(terrain) : m_CommittedTables.Height.Find(terrain);
     if (table == nullptr || !table->DirtyPending || table->DirtyFullRequired ||
@@ -719,6 +759,8 @@ bool TerrainPageFeature::LatchedSurfaceTable(uint32 terrain, std::span<const uin
     const TableSet& tables = HasPlannedUploads(frame) ? m_LatchedTables : m_CommittedTables;
     const PackedPageTable* table = FindTable(tables.Surface, terrain);
     if (table == nullptr)
+        return false;
+    if (m_DrawnTerrain.has_value() && !m_TableRing.Holds(RingWords(tables, terrain)))
         return false;
     words = table->Words();
     version = table->Version();
@@ -818,6 +860,8 @@ void TerrainPageFeature::OnDeviceRebuilt(Rendering::IDevice* device)
 {
     // Every handle died with the old device: forget them without destroying them.
     m_Device = device;
+    m_TableRingCeilingBytes = device != nullptr ? device->GetCapabilities().maxStorageBufferBindingSize : 0u;
+    m_RingRefusal = {};
     m_Cache = {};
     m_CacheCleared = false;
     m_CacheReadable = false;

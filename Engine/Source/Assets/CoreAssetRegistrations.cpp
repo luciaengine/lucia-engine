@@ -11,6 +11,7 @@
 #include "TileMap/TileMapAsset.h"
 #include "TileMap/TileSetAsset.h"
 #include "PhysicsECS/PhysicsMaterialAsset.h"
+#include "Animation/TimelineAsset.h"
 #include "Assets/AudioAsset.h"
 #include "Assets/AnimationClip.h"
 #include "Assets/BinaryAsset.h"
@@ -23,13 +24,16 @@
 #include "Assets/ShaderProgramAsset.h"
 #include "Assets/ShaderSourceAsset.h"
 #include "Assets/TextureAsset.h"
-#include "Assets/TimelineAsset.h"
 #include "Assets/AnimationGraphAsset.h"
 #include "Assets/NavGridAsset.h"
 #include "Assets/DayCycleProfile.h"
 #include "Assets/NavSurfaceAsset.h"
 #include "Assets/SceneAsset.h"
 #include "Graph/GraphAsset.h"
+#include "Ocean/OceanDepthCacheAsset.h"
+#include "Ocean/OceanFFTCollisionAsset.h"
+#include "Ocean/OceanPreset/OceanPresetAsset.h"
+#include "Ocean/OceanSettingsAsset.h"
 
 #include "AssetCore/AssetTypes.h"
 #include "Logger/Logger.h"
@@ -128,7 +132,7 @@ void RegisterCoreAssetTypes(AssetTypeRegistry& typeRegistry)
     RegisterCoreType(typeRegistry, AssetType::TileMap, &CreateAssetAtPath<TileMap::TileMapAsset>, "Tile Map");
     RegisterCoreType(typeRegistry, AssetType::PhysicsMaterial,
                      &CreateAssetAtPath<PhysicsECS::PhysicsMaterialAsset>, "Physics Material");
-    RegisterCoreType(typeRegistry, AssetType::Timeline, &CreateAssetAtPath<TimelineAsset>, "Timeline Asset");
+    RegisterCoreType(typeRegistry, AssetType::Timeline, &CreateAssetAtPath<Animation::TimelineAsset>, "Timeline Asset");
     RegisterCoreType(typeRegistry, AssetType::AnimationGraph,
                      &CreateAssetAtPath<AnimationGraphAsset>, "Animation Graph");
     RegisterCoreType(typeRegistry, AssetType::ClipSet, &CreateAssetAtPath<ClipSetAsset>, "Clip Set Asset");
@@ -160,12 +164,15 @@ void RegisterCoreAssetTypes(AssetTypeRegistry& typeRegistry)
     RegisterCoreType(typeRegistry, AssetType::AiStateTree, &CreateAssetAtPath<AIECS::AiStateTreeAsset>,
                      "AI Program");
 
-    // Ocean payloads are consumed by the ocean systems directly.
-    RegisterCoreType(typeRegistry, AssetType::OceanDepthCache, &CreateBinaryAsset, "Ocean Depth Cache");
+    // The ocean decodes its wave spectrum payload itself.
+    RegisterCoreType(typeRegistry, AssetType::OceanDepthCache, &CreateAssetAtPath<Ocean::OceanDepthCache>,
+                     "Ocean Depth Cache");
     RegisterCoreType(typeRegistry, AssetType::OceanWaveSpectrum, &CreateBinaryAsset, "Ocean Wave Spectrum");
-    RegisterCoreType(typeRegistry, AssetType::OceanFFTCollision, &CreateBinaryAsset, "Ocean FFT Collision");
-    RegisterCoreType(typeRegistry, AssetType::OceanSettings, &CreateBinaryAsset, "Ocean Settings");
-    RegisterCoreType(typeRegistry, AssetType::OceanPreset, &CreateBinaryAsset, "Ocean Preset");
+    RegisterCoreType(typeRegistry, AssetType::OceanFFTCollision, &CreateAssetAtPath<Ocean::OceanFFTCollision>,
+                     "Ocean FFT Collision");
+    RegisterCoreType(typeRegistry, AssetType::OceanSettings, &CreateAssetAtPath<Ocean::OceanSettings>,
+                     "Ocean Settings");
+    RegisterCoreType(typeRegistry, AssetType::OceanPreset, &CreateAssetAtPath<Ocean::OceanPreset>, "Ocean Preset");
 
     // The forest stand system streams the archive by page; nothing loads it whole.
     RegisterCoreType(typeRegistry, AssetType::ForestPlacementArchive, &CreateBinaryAsset, "Forest Placement Archive");

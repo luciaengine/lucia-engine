@@ -8,7 +8,11 @@
 // Compile-time upper bound on the runtime-variable tap count. Drivers need a
 // constant loop bound for clean SPIR-V codegen; the actual iteration count is
 // capped at runtime via `tapCount` (clamped to [8, 64] from ge_shadowPcss.y).
+#ifndef GE_PCSS_TAP_CONSTANTS_DEFINED
+#define GE_PCSS_TAP_CONSTANTS_DEFINED
 const int kPcssMaxTaps = 64;
+const float kPcssTapRefTexels = 16.0;
+#endif
 
 #include "vogel_disk.glsl"
 
@@ -53,7 +57,6 @@ int GE_PcssTapCount()
 }
 
 // Kernel width, in texels, from which the tap count grows past the authored one.
-const float kPcssTapRefTexels = 16.0;
 
 // Sample count scaled to how many texels the kernel actually spans.
 //

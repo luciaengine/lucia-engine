@@ -72,7 +72,7 @@ async function controlsAt(target, yaw, pitch, distance) {
     controls.target.set(...target);
     controls.enableDamping = false;
     controls.update();
-    const matrix = () => abi.transformMatrix(camera.id);
+    const matrix = () => abi.transformMatrix(camera.engineId);
     return { controls, element, matrix, camera };
 }
 

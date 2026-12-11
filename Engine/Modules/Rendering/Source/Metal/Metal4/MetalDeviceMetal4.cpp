@@ -46,7 +46,13 @@ bool MetalDevice::InitializeMetal4()
         return false;
     }
     m_Metal4 = std::move(context);
-    m_GraphicsSubmitQueue.Start(m_Metal4->GetQueue(QueueType::Graphics), *this);
+    MTL::SharedEvent* graphicsTimeline = nullptr;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        if (const MetalSemaphore* sem = m_Semaphores.Get(ToGeneric(m_GraphicsTimeline)))
+            graphicsTimeline = sem->event;
+    }
+    m_GraphicsSubmitQueue.Start(m_Metal4->GetQueue(QueueType::Graphics), *this, graphicsTimeline);
     m_ComputeSubmitQueue.Start(m_Metal4->GetQueue(QueueType::Compute), *this);
     m_TransferSubmitQueue.Start(m_Metal4->GetQueue(QueueType::Transfer), *this);
     Logger::Log::Info("MetalDevice: Metal 4 command path enabled (GE_METAL_DISABLE_METAL4=1 selects Metal 3)");
@@ -147,8 +153,6 @@ void MetalDevice::CommitTrackedRecording(MTL4::CommandQueue* queue,
             queue->signalEvent(event, value);
         }
     }
-    if (tracked->OnGraphicsQueue)
-        SignalGraphicsTimeline(queue);
 }
 
 void MetalDevice::SignalGraphicsTimeline(MTL4::CommandQueue* queue)
@@ -164,7 +168,8 @@ void MetalDevice::SignalGraphicsTimeline(MTL4::CommandQueue* queue)
 
 void MetalDevice::RecycleRecording(Metal4Recording& recording)
 {
-    recording.Recycle(*m_Metal4);
+    if (m_Metal4 != nullptr)
+        recording.Recycle(*m_Metal4);
 }
 
 std::unique_ptr<Metal4Recording> MetalDevice::CreateEmptyRecording(NS::String* label)

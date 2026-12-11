@@ -1,18 +1,23 @@
 #include "UndoRedo/EntityComponentsEdit.h"
 
-#include "ECS/ECSTemplates.h"
+#include "Components/Name.h"
+#include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
+#include "Editor/Entities/EntityDisplayName.h"
 #include "EditorChangeNotifications.h"
-#include "UndoRedo/IEditorCommand.h"
 #include "UndoRedo/History/HistoryValueFormatter.h"
+#include "UndoRedo/History/HistoryWorldRef.h"
+#include "UndoRedo/IEditorCommand.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -53,7 +58,7 @@ std::vector<ComponentChange> DiffEntityComponents(const EntityComponentBytes& be
         }
         else
         {
-            if (b->second != a->second)
+            if (!ECS::ComponentFieldBytesEqual(a->first, b->second, a->second))
                 changes.push_back({a->first, b->second, a->second});
             ++b;
             ++a;
@@ -122,47 +127,62 @@ public:
     EntityComponentsEditCommand(std::string label, ECS::World& world, ECS::EntityHandle entity,
                                 EditorChangeNotifications* notifications, std::vector<ComponentChange> changes)
         : m_Label(std::move(label)),
-          m_WorldId(world.GetWorldId()),
+          m_World(&world),
           m_Entity(entity),
           m_Notifications(notifications),
           m_Changes(std::move(changes))
     {
+        std::vector<std::string> fields;
         for (const auto& change : m_Changes)
         {
             const ComponentBytes empty;
-            const std::string description = HistoryValueFormatter::DescribeComponent(change.TypeId,
-                change.Before ? *change.Before : empty, change.After ? *change.After : empty);
+            const ComponentBytes& before = change.Before ? *change.Before : empty;
+            const ComponentBytes& after = change.After ? *change.After : empty;
+            for (std::string& field : HistoryValueFormatter::ChangedComponentFields(change.TypeId, before, after))
+                if (std::find(fields.begin(), fields.end(), field) == fields.end())
+                    fields.push_back(std::move(field));
+            const std::string description = HistoryValueFormatter::DescribeComponent(change.TypeId, before, after);
             if (description.empty())
                 continue;
             if (!m_Description.empty())
                 m_Description += '\n';
             m_Description += description;
         }
+        const bool renames = std::all_of(m_Changes.begin(), m_Changes.end(), [](const ComponentChange& change)
+                                         { return change.TypeId == ECS::GetComponentTypeId<Components::Name>(); });
+        m_Title = renames ? "Renamed: " + EntityDisplayName(world, entity)
+                          : HistoryValueFormatter::Title(EntityDisplayName(world, entity), fields);
     }
 
     const char* GetName() const override { return m_Label.c_str(); }
     std::string GetDescription() const override { return m_Description; }
+    std::string GetTitle() const override { return m_Title; }
     const char* GetTypeName() const override { return "EntityComponentsEditCommand"; }
-    void Do() override { if (TryRedo()) NotifyReplay(); }
-    void Undo() override { if (TryUndo()) NotifyReplay(); }
-    bool TryUndo() override { return Apply(&ComponentChange::Before); }
-    bool TryRedo() override { return Apply(&ComponentChange::After); }
+    void Do() override { if (TryRedo() == ReplayResult::Written) NotifyReplay(); }
+    void Undo() override { if (TryUndo() == ReplayResult::Written) NotifyReplay(); }
+    ReplayResult TryUndo() override { return Apply(&ComponentChange::Before); }
+    ReplayResult TryRedo() override { return Apply(&ComponentChange::After); }
     void NotifyReplay() override
     {
-        if (auto* world = ECS::World::FindLiveWorld(m_WorldId))
+        if (ECS::World* world = m_World.Resolve(); world && world->IsValid(m_Entity))
             NotifyComponentChanges(*world, m_Entity, m_Changes, m_Notifications);
     }
 
 private:
-    bool Apply(std::optional<ComponentBytes> ComponentChange::*side)
+    // An entity destroyed outside the history takes no write, and the step is passed over.
+    ReplayResult Apply(std::optional<ComponentBytes> ComponentChange::*side)
     {
-        auto* world = ECS::World::FindLiveWorld(m_WorldId);
-        return world && ApplyComponentChanges(*world, m_Entity, m_Changes, side, nullptr);
+        ECS::World* world = m_World.Resolve();
+        if (!world || !world->IsValid(m_Entity))
+            return ReplayResult::PassedOver;
+        return ApplyComponentChanges(*world, m_Entity, m_Changes, side, nullptr) ? ReplayResult::Written
+                                                                                   : ReplayResult::Refused;
     }
 
     std::string m_Label;
     std::string m_Description;
-    std::uint64_t m_WorldId;
+    std::string m_Title;
+    HistoryWorldRef m_World;
     ECS::EntityHandle m_Entity;
     EditorChangeNotifications* m_Notifications;
     std::vector<ComponentChange> m_Changes;
@@ -196,20 +216,34 @@ void RestoreEntityComponents(ECS::World& world, ECS::EntityHandle entity, const 
 
 bool CommitEntityComponentsEdit(ECS::World& world, ECS::EntityHandle entity, UndoRedoService* undo,
                                 EditorChangeNotifications* notifications, const std::string& label,
-                                const std::function<bool()>& edit)
+                                const std::function<bool()>& edit, const std::function<void()>& notify)
 {
-    if (!world.IsValid(entity) || (undo && !undo->CommitPendingEdit()))
+    if (!world.IsValid(entity))
         return false;
-    if (!undo)
-        return edit();
     const EntityComponentBytes before = CaptureEntityComponents(world, entity);
-    const bool applied = edit();
+    bool applied = false;
+    try
+    {
+        applied = edit();
+    }
+    catch (...)
+    {
+        RestoreEntityComponents(world, entity, before, notifications);
+        throw;
+    }
+    if (!applied)
+    {
+        RestoreEntityComponents(world, entity, before, notifications);
+        return false;
+    }
     std::vector<ComponentChange> changes = DiffEntityComponents(before, CaptureEntityComponents(world, entity));
-    if (!changes.empty())
+    if (undo && !changes.empty())
     {
         undo->CommitAlreadyApplied(
-            std::make_unique<EntityComponentsEditCommand>(label, world, entity, notifications, std::move(changes)));
+            std::make_unique<EntityComponentsEditCommand>(label, world, entity, notifications, std::move(changes)), notify);
     }
+    else if (!changes.empty() && notify)
+        notify();
     return applied;
 }
 

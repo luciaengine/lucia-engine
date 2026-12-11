@@ -165,7 +165,7 @@ void AddTintRow(const InspectorContext& ctx, ECS::World* w, ECS::EntityHandle e,
             auto edit = std::make_shared<Edit>();
             if (undo)
             {
-                auto target = MakeComponentSnapshotTarget<TileMapLayerRef>(w, e, n, "Layer Tint");
+                auto target = MakeComponentSnapshotTarget<TileMapLayerRef>(w, e, n);
                 *edit = undo->BeginInteractiveEdit("Change Tile Layer Tint", std::move(target));
             }
 

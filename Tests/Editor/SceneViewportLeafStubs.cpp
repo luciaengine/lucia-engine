@@ -46,6 +46,11 @@ std::string& Editor::TestStubs::OverlayHoverText()
     static std::string s_Text;
     return s_Text;
 }
+int& Editor::TestStubs::CameraHistorySteps()
+{
+    static int s_Steps = 0;
+    return s_Steps;
+}
 
 namespace
 {
@@ -96,18 +101,17 @@ bool SceneViewController::HasMeasureEndpointAtPointer(const Editor::SceneTools::
 {
     return false;
 }
-Editor::SceneTools::GizmoRay SceneViewController::MakeGizmoRay(float, float, float, float) const
-{
-    return {};
-}
+void SceneViewController::PopulatePointerEvent(Editor::SceneTools::ScenePointerEvent&) {}
 void SceneViewController::OnEntityPicked(ECS::EntityHandle, bool, bool, bool) {}
 void SceneViewController::PopulatePointerCameraState(Editor::SceneTools::ScenePointerEvent&) const {}
 bool SceneViewController::StepCameraHistoryBack()
 {
+    --Editor::TestStubs::CameraHistorySteps();
     return false;
 }
 bool SceneViewController::StepCameraHistoryForward()
 {
+    ++Editor::TestStubs::CameraHistorySteps();
     return false;
 }
 void SceneViewController::Update(float, bool, bool, bool, bool, bool, bool, float) {}
@@ -128,8 +132,8 @@ SceneViewportEdits::SceneViewportEdits(ECS::World& world, const SceneViewportBin
     : m_World(world), m_Binding(binding)
 {
 }
-ECS::EntityHandle SceneViewportEdits::CreateMeasure(const Mathematics::Vector3&, const Mathematics::Vector3&, bool,
-                                                    std::uint32_t)
+ECS::EntityHandle SceneViewportEdits::CreateMeasure(const Mathematics::WorldPosition&,
+                                                    const Mathematics::WorldPosition&, bool, std::uint32_t)
 {
     return {};
 }
@@ -157,8 +161,8 @@ void SceneViewMeasureOverlay::SetTwoDMode(TwoDMode mode)
 {
     Editor::TestStubs::RecordOf(*this).TwoDMode = mode;
 }
-void SceneViewMeasureOverlay::BeginMeasure(float, float, const Mathematics::Vector3&, bool, bool) {}
-void SceneViewMeasureOverlay::UpdateMeasure(float, float, const Mathematics::Vector3&, bool) {}
+void SceneViewMeasureOverlay::BeginMeasure(float, float, const Mathematics::WorldPosition&, bool, bool) {}
+void SceneViewMeasureOverlay::UpdateMeasure(float, float, const Mathematics::WorldPosition&, bool) {}
 void SceneViewMeasureOverlay::EndMeasure() {}
 void SceneViewMeasureOverlay::CancelMeasure() {}
 SceneViewRulerOverlay::SceneViewRulerOverlay() = default;
@@ -178,6 +182,7 @@ void SceneViewRulerOverlay::OnGeneratePrimitives(UI::PrimitiveEmitContext&, cons
                                                  float)
 {
 }
+void SceneViewRulerOverlay::UpdateReadout(float, float, float) {}
 
 ViewportRotationGizmo::ViewportRotationGizmo() = default;
 void ViewportRotationGizmo::Tick()

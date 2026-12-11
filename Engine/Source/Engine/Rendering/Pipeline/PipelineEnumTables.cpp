@@ -1,11 +1,11 @@
 #include "Engine/Rendering/Pipeline/PipelineEnumTables.h"
 
 #include "Logger/Logger.h"
+#include "Types/FlatSet.h"
 #include "Types/StringUtils.h"
 
 #include <mutex>
 #include <string>
-#include <unordered_set>
 
 namespace GameEngine::Engine::Renderer::Pipeline
 {
@@ -158,14 +158,14 @@ void WarnUnknownEnumOnce(std::string_view category, std::string_view value,
                          std::span<const std::string_view> validNames)
 {
     static std::mutex mutex;
-    static std::unordered_set<std::string> seen;
+    static FlatSet<std::string> seen;
 
     std::string key(category);
     key += '|';
     key.append(value);
     {
         std::lock_guard<std::mutex> lock(mutex);
-        if (!seen.insert(key).second)
+        if (!seen.Insert(key))
             return;
     }
 

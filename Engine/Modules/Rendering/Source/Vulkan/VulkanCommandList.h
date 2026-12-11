@@ -10,9 +10,13 @@
 #include "Types/FlatMap.h"
 #include <vulkan/vulkan.h>
 #include <array>
+#include <span>
 #include <string>
 
 namespace GameEngine {
+namespace Memory {
+    class ScratchScope;
+}
 namespace Rendering {
 
     // Thread-safe ring of the most recent GPU debug markers recorded across ALL
@@ -48,8 +52,9 @@ namespace Rendering {
         VulkanCommandList(VulkanDevice* device, IDevice::QueueType queue, VkCommandBuffer commandBuffer, VkCommandPool commandPool);
         ~VulkanCommandList() override;
 
-        // Queue type accessor
+        // Queue type and physical queue family index for this command list
         IDevice::QueueType GetQueueType() const { return m_QueueType; }
+        uint32_t GetQueueFamilyIndex() const;
 
         // Called by QueueSubmit after the VkCommandBuffer has been added to usedCmd.
         // Releases command-buffer-scoped helpers through the device's deferred
@@ -166,6 +171,7 @@ namespace Rendering {
         void CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset = 0, size_t dstOffset = 0) override;
         void CopyTexture(TextureHandle src, TextureHandle dst) override;
         bool CopyDepthArrayLayer(TextureHandle src, TextureHandle dst, uint32_t layer) override;
+        void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) override;
         void FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value) override;
 
 	        // Readback helper implementation
@@ -184,7 +190,7 @@ namespace Rendering {
 
 
                 // Utility: clear a color image subresource directly
-                void ClearColorImageSubresource(TextureHandle texture, uint32_t mip, uint32_t layer, const float rgba[4]) override;
+                void ClearColorImageSubresource(TextureHandle texture, uint32_t mip, uint32_t layer, const ColorLinear& color) override;
 
                 // Utility: upload from buffer into a mip/layer (or Z range for 3D) of a color image
                 void CopyBufferToTextureSubresource(BufferHandle srcBuffer, TextureHandle dstTexture,
@@ -219,7 +225,6 @@ namespace Rendering {
 
         // Query helpers
         void GetTextureSize(TextureHandle texture, uint32_t& outWidth, uint32_t& outHeight) override;
-        void ClearRenderTarget(TextureHandle target, float r, float g, float b, float a) override;
 
         // Resources named by BeginRenderPass attachments and by the copy/fill commands.
         // Dispatch, Draw and BindDescriptorSet record nothing here, so this is not a
@@ -243,7 +248,7 @@ namespace Rendering {
         const std::vector<UsedResource>& GetUsedResources() const { return m_UsedResources; }
 
     private:
-        bool RecordTextureCopy(TextureHandle src, TextureHandle dst, uint32_t layer);
+        bool RecordTextureCopy(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer);
         // Single source of truth for vkCmdPushConstants stage flags — every push
         // path (SetConstants x4, by-name, by-id) resolves through here so the
         // flags exactly match the bound pipeline layout's declared range
@@ -266,6 +271,13 @@ namespace Rendering {
         VkRect2D m_Scissor{};
         bool m_ViewportPending = false;
         bool m_ScissorPending = false;
+
+        // Records `barriers` while the list records and asks the heap for nothing of its own: a batch that the stack
+        // arrays do not fit takes the calling thread's scratch. Barrier and BarrierBatch both come here.
+        void RecordBarriers(std::span<const ResourceBarrier> barriers);
+        // Records one barrier command for `barriers`. With `scratch` null, the translated barriers go to stack arrays
+        // that the batch fits; else each kind takes room for the whole batch in `scratch`.
+        void RecordBarrierBatch(std::span<const ResourceBarrier> barriers, Memory::ScratchScope* scratch);
 
         VulkanDevice* m_Device;
         VkCommandBuffer m_CommandBuffer = VK_NULL_HANDLE;
@@ -293,15 +305,6 @@ namespace Rendering {
         // the texture's flat tracker when that subresource is the whole image (the BarrierBatch rule).
         // A later list resolves the old layout of a non-graph barrier from the flat tracker.
         void RecordTransferLayout(TextureHandle texture, uint32_t mip, uint32_t layer, VkImageLayout layout);
-
-        // Scratch barrier buffers for batched barriers (reused per call)
-        std::vector<VkMemoryBarrier> m_ScratchMemBarriers;
-        std::vector<VkBufferMemoryBarrier> m_ScratchBufBarriers;
-        std::vector<VkImageMemoryBarrier> m_ScratchImgBarriers;
-        std::vector<VkMemoryBarrier2> m_ScratchMemBarriers2;
-        std::vector<VkBufferMemoryBarrier2> m_ScratchBufBarriers2;
-        std::vector<VkImageMemoryBarrier2> m_ScratchImgBarriers2;
-        std::vector<VkImageMemoryBarrier2> m_ScratchMergedImgBarriers2;
 
         // State tracking
         bool m_IsRecording = false;

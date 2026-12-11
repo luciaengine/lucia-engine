@@ -3,21 +3,26 @@
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/Color.h"
 #include "Types/ColorUtils.h"
+#include "Types/FormatNumber.h"
 #include "UI/Controls/Label.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <string>
 
 namespace GameEngine::InspectorUI
 {
 
-/// Applies the shared inspector chip class and its sRGB-encoded ARGB color.
+/// The inspector's color chip: one size and border for every color row, whatever owns the
+/// value behind it. Callers hand it sRGB-encoded ARGB — the picker and the CSS palette both
+/// speak sRGB bytes, so a linear value is encoded on the way in.
 /// The inspector stylesheet owns the size, border, radius and cursor.
+inline constexpr float kColorSwatchSizePx = 20.0f;
+inline constexpr float kColorSwatchBorderRadiusPx = 3.0f;
+inline constexpr std::uint32_t kColorSwatchBorderArgb = 0xFF555555u;
 inline void StyleColorSwatch(UIElement* swatch, std::uint32_t argb)
 {
     if (!swatch)
@@ -55,9 +60,8 @@ inline ColorLinear PickerStateToHdrColor(std::uint32_t argb, float intensity, fl
 /// How every inspector prints a color beside its chip.
 inline std::string FormatColorRgb(float r, float g, float b)
 {
-    char buffer[48];
-    std::snprintf(buffer, sizeof(buffer), "(%.2f, %.2f, %.2f)", r, g, b);
-    return buffer;
+    return "(" + FormatFixedPlaces(r, 2) + ", " + FormatFixedPlaces(g, 2) + ", " +
+           FormatFixedPlaces(b, 2) + ")";
 }
 
 struct ColorSwatchRow

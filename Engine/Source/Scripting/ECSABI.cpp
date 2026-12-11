@@ -15,6 +15,7 @@
 #include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Component/ComponentMigration.h"
 #include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ModuleRegistration.h"
 
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
@@ -27,13 +28,18 @@
 #include "Engine/Rendering/RenderServices.h"
 
 #include "AssetCore/AssetTypes.h"
+#include "Mathematics/MatrixOps.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cmath>
+#include <cstddef>
 #include <cstring>
+#include <iterator>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 // The ABI must not let native exceptions cross into managed code, but a
@@ -59,6 +65,14 @@ using GameEngine::ScriptingAbi::WorldFromHandle;
 static GE_Result EnsureEngineInitializedForEcsAbi()
 {
     return GameEngine::DllBootstrap::EnsureEngineInitialized();
+}
+
+// True when every value of the pose `at` is finite: the three position doubles and the nine basis floats.
+static bool IsFinitePose(const GE_ECS_Transform& at)
+{
+    if (!std::isfinite(at.positionX) || !std::isfinite(at.positionY) || !std::isfinite(at.positionZ))
+        return false;
+    return std::all_of(std::begin(at.basis), std::end(at.basis), [](float value) { return std::isfinite(value); });
 }
 
 // WarnIfEcsStateNotRedirected used to fire when a DLL's type-id allocator
@@ -96,7 +110,7 @@ static GameEngine::Components::Name MakeNameFromUtf8(const char* utf8, uint32_t 
 static bool ResolveParent(GameEngine::ECS::World* w, GE_ECS_Entity parentEntity, const char* function,
                           GameEngine::ECS::EntityHandle& outParent)
 {
-    outParent = GameEngine::ECS::EntityHandle::Invalid();
+    outParent = GameEngine::ECS::EntityHandle{};
     if (parentEntity == 0)
     {
         return true; // no parent
@@ -128,6 +142,22 @@ static GameEngine::GUID ResolvePrimitiveMeshGuid(GE_ECS_PrimitiveType primitive)
     default:
         return GameEngine::GUID::Null();
     }
+}
+
+// Registers a C# component's blob under the managed side's module stamp, so the type counts as owned
+// by a module that reloads (ComponentRegistry::IsOwnedByReloadableModule). The stamp of an enclosing
+// registration bracket is put back after.
+static GameEngine::ECS::ComponentTypeId RegisterManagedBlobComponent(const std::string& name, std::size_t sizeBytes)
+{
+    using namespace GameEngine::ECS;
+    const ModuleRegistrationStamp enclosing = GetActiveRegistrationModule();
+    SetActiveRegistrationModule(kManagedModuleId, 0);
+    const ComponentTypeId id = ComponentRegistry::RegisterBlobComponent(name, sizeBytes);
+    if (enclosing.IsSet())
+        SetActiveRegistrationModule(enclosing.ModuleId, enclosing.Generation);
+    else
+        ClearActiveRegistrationModule();
+    return id;
 }
 
 } // namespace
@@ -431,67 +461,6 @@ GE_API GE_Result GE_CDECL GE_ECSABI_GetName(GE_Handle world, GE_ECS_Entity entit
     GE_ECSABI_CATCH_ALL_FAIL
 }
 
-GE_API GE_Result GE_CDECL GE_ECSABI_GetTransform(GE_Handle world, GE_ECS_Entity entity, GE_ECS_Transform* outTransform)
-{
-    try
-    {
-        if (!outTransform)
-            return GE_Result_InvalidArg;
-        if (world == 0)
-            return GE_Result_InvalidArg;
-        if (entity == 0)
-            return GE_Result_InvalidArg;
-
-        auto* w = WorldFromHandle(world);
-        if (!w)
-            return GE_Result_Fail;
-
-        const GameEngine::ECS::EntityHandle h = EntityFromId(entity);
-        if (!w->IsValid(h))
-            return GE_Result_InvalidArg;
-
-        auto* t = w->GetComponent<GameEngine::Components::Transform>(h);
-        if (!t)
-            return GE_Result_NotFound;
-
-        const GameEngine::Mathematics::Matrix4x4 matrix =
-            t->ToMatrix4x4(t->GetPosition() - GameEngine::Mathematics::WorldPosition{});
-        std::memcpy(outTransform->matrix, matrix.Data(), sizeof(outTransform->matrix));
-        return GE_Result_Ok;
-    }
-    GE_ECSABI_CATCH_ALL_FAIL
-}
-
-GE_API GE_Result GE_CDECL GE_ECSABI_SetTransform(GE_Handle world, GE_ECS_Entity entity, const GE_ECS_Transform* transform)
-{
-    try
-    {
-        if (!transform)
-            return GE_Result_InvalidArg;
-        if (world == 0)
-            return GE_Result_InvalidArg;
-        if (entity == 0)
-            return GE_Result_InvalidArg;
-
-        auto* w = WorldFromHandle(world);
-        if (!w)
-            return GE_Result_Fail;
-
-        const GameEngine::ECS::EntityHandle h = EntityFromId(entity);
-        if (!w->IsValid(h))
-            return GE_Result_InvalidArg;
-
-        const GameEngine::Components::Transform t = GameEngine::Components::Transform::FromMatrix4x4(
-            GameEngine::Mathematics::Matrix4x4::FromColumnMajor(transform->matrix));
-        if (auto* existing = w->GetComponentForWrite<GameEngine::Components::Transform>(h))
-            *existing = t;
-        else
-            w->AddComponentImmediate(h, t);
-        return GE_Result_Ok;
-    }
-    GE_ECSABI_CATCH_ALL_FAIL
-}
-
 GE_API GE_Result GE_CDECL GE_ECSABI_RegisterBlobComponent(const char* nameUtf8, uint32_t nameLen, uint32_t sizeBytes, GE_ECS_ComponentTypeId* outTypeId)
 {
     try
@@ -506,7 +475,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_RegisterBlobComponent(const char* nameUtf8, 
 
         std::string_view sv(nameUtf8, static_cast<size_t>(nameLen));
         std::string name(sv);
-        auto id = GameEngine::ECS::ComponentRegistry::RegisterBlobComponent(name, static_cast<std::size_t>(sizeBytes));
+        auto id = RegisterManagedBlobComponent(name, static_cast<std::size_t>(sizeBytes));
         if (id == 0)
             return GE_Result_Fail;
         *outTypeId = static_cast<GE_ECS_ComponentTypeId>(id);
@@ -595,7 +564,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_RegisterBlobComponentWithSchema(
         {
             const GE_ECS_FieldDesc& d = fields[i];
             const bool typeKnown =
-                d.fieldType != 0 && d.fieldType <= static_cast<uint16_t>(FieldTypeId::RenderLayerMask);
+                d.fieldType != 0 && d.fieldType <= static_cast<uint16_t>(FieldTypeId::WorldPosition);
             const uint32_t elem = typeKnown ? FieldElementSize(static_cast<FieldTypeId>(d.fieldType)) : 0;
             const bool spanValid = d.size != 0 &&
                                    static_cast<uint64_t>(d.offset) + d.size <= sizeBytes &&
@@ -644,7 +613,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_RegisterBlobComponentWithSchema(
         }
         else
         {
-            id = ComponentRegistry::RegisterBlobComponent(name, static_cast<std::size_t>(sizeBytes));
+            id = RegisterManagedBlobComponent(name, static_cast<std::size_t>(sizeBytes));
             if (id == 0)
                 return GE_Result_Fail;
         }
@@ -749,7 +718,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_SetComponentBytes(GE_Handle world, GE_ECS_En
     try
     {
         if (world == 0 || entity == 0)
-            return GameEngine::ScriptingAbi::RefuseScriptWrite(std::string(kFunction) + ": the world or the entity is 0");
+            return GameEngine::ScriptingAbi::RefuseZeroWorldOrEntity(kFunction);
         if ((data == nullptr) && dataLen != 0)
             return GameEngine::ScriptingAbi::RefuseNull(kFunction, "data");
 
@@ -766,8 +735,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_SetComponentBytes(GE_Handle world, GE_ECS_En
 
         const GameEngine::ECS::EntityHandle h = EntityFromId(entity);
         if (!w->IsValid(h))
-            return GameEngine::ScriptingAbi::RefuseScriptWrite(std::string(kFunction) +
-                                                               ": the entity is not alive. Check it with IsEntityValid first");
+            return GameEngine::ScriptingAbi::RefuseDeadEntity(kFunction);
 
         if (w->GetDeferStructuralChanges())
         {
@@ -797,7 +765,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_SetComponentBytesFromScript(GE_Handle world,
     try
     {
         if (world == 0 || entity == 0)
-            return GameEngine::ScriptingAbi::RefuseScriptWrite(std::string(kFunction) + ": the world or the entity is 0");
+            return GameEngine::ScriptingAbi::RefuseZeroWorldOrEntity(kFunction);
         if ((data == nullptr) && dataLen != 0)
             return GameEngine::ScriptingAbi::RefuseNull(kFunction, "data");
 
@@ -813,8 +781,7 @@ GE_API GE_Result GE_CDECL GE_ECSABI_SetComponentBytesFromScript(GE_Handle world,
 
         const GameEngine::ECS::EntityHandle h = EntityFromId(entity);
         if (!w->IsValid(h))
-            return GameEngine::ScriptingAbi::RefuseScriptWrite(std::string(kFunction) +
-                                                               ": the entity is not alive. Check it with IsEntityValid first");
+            return GameEngine::ScriptingAbi::RefuseDeadEntity(kFunction);
 
         if (w->GetDeferStructuralChanges())
         {
@@ -1370,10 +1337,18 @@ GE_API GE_Result GE_CDECL GE_ECSABI_CreateEntityRaw(GE_Handle world, GE_ECS_Enti
     GE_ECSABI_CATCH_ALL_FAIL
 }
 
-static_assert(sizeof(GE_ECS_Entity) == sizeof(GameEngine::ECS::EntityId),
-              "GE_ECS_Entity carries EntityHandle::Bits()");
 static_assert(GE_ECS_ASSET_CATEGORY_PREFAB == static_cast<uint16_t>(GameEngine::AssetType::Prefab),
               "GE_ECS_ASSET_CATEGORY_PREFAB and the generator's kAssetCategoryPrefab name AssetType::Prefab");
+static_assert(std::is_trivially_copyable_v<GameEngine::Components::Transform>,
+              "SpawnPrefab copies GE_ECS_Transform into Components::Transform byte for byte");
+static_assert(sizeof(GE_ECS_Transform) == sizeof(GameEngine::Components::Transform) &&
+                  offsetof(GE_ECS_Transform, positionY) == offsetof(GameEngine::Components::Transform, Position) +
+                                                               offsetof(GameEngine::Mathematics::WorldPosition, Y) &&
+                  offsetof(GE_ECS_Transform, positionZ) == offsetof(GameEngine::Components::Transform, Position) +
+                                                               offsetof(GameEngine::Mathematics::WorldPosition, Z) &&
+                  offsetof(GE_ECS_Transform, basis) == offsetof(GameEngine::Components::Transform, Basis) &&
+                  offsetof(GE_ECS_Transform, padding) == offsetof(GameEngine::Components::Transform, Padding),
+              "GE_ECS_Transform has the layout of Components::Transform");
 
 GE_API GE_Result GE_CDECL GE_ECSABI_SpawnPrefab(GE_Handle world, const uint8_t* prefabGuid, const GE_ECS_Transform* at,
                                                 GE_ECS_Entity parent, GE_ECS_Entity* outRoot)
@@ -1404,8 +1379,13 @@ GE_API GE_Result GE_CDECL GE_ECSABI_SpawnPrefab(GE_Handle world, const uint8_t* 
         if (parent != 0 && !w->IsValid(parentHandle))
             return GameEngine::ScriptingAbi::RefuseDeadParent(kFunction);
 
-        const GameEngine::Components::Transform transform = GameEngine::Components::Transform::FromMatrix4x4(
-            GameEngine::Mathematics::Matrix4x4::FromColumnMajor(at->matrix));
+        if (!IsFinitePose(*at))
+            return GameEngine::ScriptingAbi::RefuseScriptWrite(
+                std::string(kFunction) + ": `at` is not a pose: a value of its position or its basis is NaN or "
+                                         "infinite. Give it a position, a rotation and a scale within the float range");
+        GameEngine::Components::Transform transform;
+        std::memcpy(&transform, at, sizeof(transform));
+        transform.Padding = 0u;
         const GameEngine::ECS::EntityHandle root = GameEngine::Scene::SpawnPrefab(
             *w, GameEngine::ScriptingAbi::GuidFromAbiBytes(prefabGuid), transform, parentHandle);
         if (!root.IsValid())
@@ -1632,8 +1612,8 @@ GE_API GE_Result GE_CDECL GE_ECS_GetInterface(uint32_t abiVersion, const void** 
             return GE_Result_NotFound;
         }
 
-        static GE_ECS_Interface_v2 s_Iface;
-        s_Iface.sizeBytes = sizeof(GE_ECS_Interface_v2);
+        static GE_ECS_Interface_v4 s_Iface;
+        s_Iface.sizeBytes = sizeof(GE_ECS_Interface_v4);
         s_Iface.abiVersion = GE_ECS_ABI_VERSION_CURRENT;
         s_Iface.GetPrimaryWorld = reinterpret_cast<GE_ECSABI_GetPrimaryWorld_Fn>(&GE_ECSABI_GetPrimaryWorld);
         s_Iface.GetEntityCount = reinterpret_cast<GE_ECSABI_GetEntityCount_Fn>(&GE_ECSABI_GetEntityCount);
@@ -1643,8 +1623,6 @@ GE_API GE_Result GE_CDECL GE_ECS_GetInterface(uint32_t abiVersion, const void** 
         s_Iface.DestroyEntity = reinterpret_cast<GE_ECSABI_DestroyEntity_Fn>(&GE_ECSABI_DestroyEntity);
         s_Iface.SetName = reinterpret_cast<GE_ECSABI_SetName_Fn>(&GE_ECSABI_SetName);
         s_Iface.GetName = reinterpret_cast<GE_ECSABI_GetName_Fn>(&GE_ECSABI_GetName);
-        s_Iface.GetTransform = reinterpret_cast<GE_ECSABI_GetTransform_Fn>(&GE_ECSABI_GetTransform);
-        s_Iface.SetTransform = reinterpret_cast<GE_ECSABI_SetTransform_Fn>(&GE_ECSABI_SetTransform);
         s_Iface.RegisterBlobComponent = reinterpret_cast<GE_ECSABI_RegisterBlobComponent_Fn>(&GE_ECSABI_RegisterBlobComponent);
         s_Iface.GetComponentTypeIdByName = reinterpret_cast<GE_ECSABI_GetComponentTypeIdByName_Fn>(&GE_ECSABI_GetComponentTypeIdByName);
         s_Iface.SetComponentBytes = reinterpret_cast<GE_ECSABI_SetComponentBytes_Fn>(&GE_ECSABI_SetComponentBytes);
@@ -1689,10 +1667,9 @@ GE_API GE_Result GE_CDECL GE_ECS_GetInterface(uint32_t abiVersion, const void** 
         // v2.5: an instance of a resident prefab, and its removal
         s_Iface.SpawnPrefab = reinterpret_cast<GE_ECSABI_SpawnPrefab_Fn>(&GE_ECSABI_SpawnPrefab);
         s_Iface.DespawnPrefab = reinterpret_cast<GE_ECSABI_DespawnPrefab_Fn>(&GE_ECSABI_DespawnPrefab);
-        s_Iface.entityIdBytes = sizeof(GE_ECS_Entity);
 
         *outTable = &s_Iface;
-        *outSizeBytes = sizeof(GE_ECS_Interface_v2);
+        *outSizeBytes = sizeof(GE_ECS_Interface_v4);
         return GE_Result_Ok;
     }
     catch (...)

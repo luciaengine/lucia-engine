@@ -78,9 +78,8 @@ protected:
         Assets->WaitForStartupScan();
         ModelGuid = Assets->ResolveAssetGuid(ModelPath);
         ASSERT_FALSE(ModelGuid.IsNull());
-        ModelAssetSettings rigSettings;
-        rigSettings.RigKind = ModelRigKind::NotHumanoid;
-        ASSERT_TRUE(rigSettings.Save(Assets->GetRegistry(), ModelPath));
+        ASSERT_TRUE(Assets->GetRegistry().SetMetaValue(ModelPath, ModelAssetSettings::kRigKindKey,
+            ModelAssetSettings::RigKindToMeta(ModelRigKind::NotHumanoid)));
         BoneLODAssetSettings settings;
         settings.BoneBudget = 2u;
         ASSERT_TRUE(settings.Save(Assets->GetRegistry(), ModelPath));
@@ -406,6 +405,7 @@ TEST_F(BoneLODPolicyTest, StaleReferenceCannotAnimateARecycledRuntimeSlot)
     const uint64 oldGeneration = store.GetRuntimeGeneration(RuntimeId);
     while (store.GetRuntimeRefCount(RuntimeId) > 0u)
         store.ReleaseRuntime(RuntimeId);
+    store.ReclaimRetiredRuntimes();
     const auto replacementOwner = World.CreateEntity();
     const uint32 replacementId = CreateRuntime(World, replacementOwner);
     ASSERT_EQ(replacementId, RuntimeId);
@@ -560,9 +560,11 @@ TEST_F(BoneLODPolicyTest, KernelLimitCacheDoesNotPoisonFullToReducedRouting)
     ASSERT_TRUE(plan->Build(*skeleton, {}));
     Renderer::AnimationSystem probe(nullptr);
     auto& clips = Renderer::ClipStore::Instance();
-    EXPECT_FALSE(probe.IsClipSkeletonGPUSafe(id, ClipIndex, *skeleton, clips));
-    EXPECT_TRUE(probe.IsClipSkeletonGPUSafe(id, ClipIndex, *skeleton, clips, plan.get()));
-    EXPECT_FALSE(probe.IsClipSkeletonGPUSafe(id, ClipIndex, *skeleton, clips));
+    const auto clip = clips.Get(ClipIndex);
+    ASSERT_NE(clip, nullptr);
+    EXPECT_FALSE(probe.IsClipSkeletonGPUSafe(id, ClipIndex, *skeleton, clip.get()));
+    EXPECT_TRUE(probe.IsClipSkeletonGPUSafe(id, ClipIndex, *skeleton, clip.get(), plan.get()));
+    EXPECT_FALSE(probe.IsClipSkeletonGPUSafe(id, ClipIndex, *skeleton, clip.get()));
 }
 
 TEST_F(BoneLODPolicyTest, SceneRoundTripPreservesTheInstanceOptInAndFullDetailOverride)

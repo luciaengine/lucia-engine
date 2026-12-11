@@ -112,8 +112,7 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
     float lightsLogLuminance = 0.0f;
     if (lightsMeter)
     {
-        const std::optional<IncidentLight> light = MeasureIncidentLight(
-            d.Services.GetWorldLights(d.View.worldId), ReadIncidentEnvironment(d.Services));
+        const std::optional<IncidentLight> light = MeasureViewIncidentLight(d.Services, d.View);
         if (!light)
             return;
         lightsLogLuminance = Rendering::MeteredLogLuminance(IncidentLightEv100(*light));
@@ -122,14 +121,13 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
     // Per-view histogram (also persistent; zero-filled at the top of the histogram
     // pass each frame, so first-use garbage and pool-recycled contents never meter).
     // The resolve binds it under either meter; only the picture meter fills and reads it.
-    const std::string viewSuffix = std::to_string(static_cast<uint32_t>(d.View.id));
     Rendering::BufferDesc histDesc{};
     histDesc.size = kHistogramBytes;
     // TransferDst: zero-filled via FillBuffer at the top of the histogram pass.
     histDesc.usage = static_cast<uint32_t>(BufferUsage::Storage) |
                      static_cast<uint32_t>(BufferUsage::TransferDst);
     histDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
-    const std::string histName = m_HistogramPrefix + viewSuffix;
+    const std::string& histName = d.ViewName(m_HistogramPrefix);
     histDesc.debugName = histName.c_str();
     const RenderGraph::RGBuffer histogram = d.Frame.ImportPersistentBuffer(histName.c_str(), histDesc);
     if (!histogram.IsValid())
@@ -169,11 +167,7 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
             if (!histBuf.IsValid() || !expBuf.IsValid())
                 return;
 
-            DescriptorSetDesc dsDesc{};
-            dsDesc.layout = m_ResolveSet0Layout;
-            dsDesc.transient = true;
-            dsDesc.debugName = "AutoExposureResolve.Set0";
-            auto ds = dev->CreateDescriptorSet(dsDesc);
+            auto ds = dev->CreateDescriptorSet(m_ResolveSet0Desc);
             if (m_ResolveMeta)
             {
                 NamedDescriptorWriter wd(dev, ds, *m_ResolveMeta, 0);
@@ -245,6 +239,25 @@ void AutoExposureNode::DeclareReadbackCopy(ViewDeclare& d, RenderGraph::RGBuffer
                 });
         }
     }
+}
+
+void AutoExposureNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    // The gates of DeclareForView: the loaded shaders and auto exposure active. The lights meter
+    // declares no histogram pass.
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    LoadShaders(device);
+    if (!m_HistogramPipelineId.IsValid() || !m_ResolvePipelineId.IsValid())
+        return;
+    const PostProcessSettings settings =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsAutoExposureActive())
+        return;
+    device->RequestComputePipeline(m_ResolvePipelineId);
+    if (settings.AutoExposureMeter != static_cast<int32>(Components::ExposureMeter::Lights))
+        device->RequestComputePipeline(m_HistogramPipelineId);
 }
 
 bool AutoExposureNode::DeclareHistogramPass(ViewDeclare& d, RenderGraph::RGBuffer histogram,
@@ -330,11 +343,7 @@ bool AutoExposureNode::DeclareHistogramPass(ViewDeclare& d, RenderGraph::RGBuffe
                 histBuf, Rendering::ResourceState::CopyDest,
                 Rendering::ResourceState::UnorderedAccess));
 
-            DescriptorSetDesc dsDesc{};
-            dsDesc.layout = m_HistogramSet0Layout;
-            dsDesc.transient = true;
-            dsDesc.debugName = "AutoExposureHistogram.Set0";
-            auto ds = dev->CreateDescriptorSet(dsDesc);
+            auto ds = dev->CreateDescriptorSet(m_HistogramSet0Desc);
 
             if (m_HistogramMeta)
             {
@@ -374,8 +383,9 @@ void AutoExposureNode::LoadShaders(IDevice* device)
     auto loadCompute = [&](const char* path,
                            ComputePipelineId& outPipeline,
                            std::unique_ptr<ShaderMeta>& outMeta,
-                           DescriptorSetLayoutDesc& outLayout,
-                           const char* debugName) -> bool
+                           DescriptorSetDesc& outSet0Desc,
+                           const char* debugName,
+                           const char* set0DebugName) -> bool
     {
         ShaderPackage pkg{};
         std::string loadErr;
@@ -397,10 +407,12 @@ void AutoExposureNode::LoadShaders(IDevice* device)
         cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(itCs->second));
         cd.DebugName = debugName;
 
-        outLayout = DescriptorSetLayoutDesc{};
+        outSet0Desc = DescriptorSetDesc{};
+        outSet0Desc.transient = true;
+        outSet0Desc.debugName = set0DebugName;
         auto patchLayout = [&](uint32_t setIndex, DescriptorSetLayoutDesc& dsl) {
             if (setIndex == 0)
-                outLayout = dsl;
+                outSet0Desc.layout = dsl;
         };
         std::string err;
         MaterialHelper::ApplyShaderMetaToComputeDesc(
@@ -412,9 +424,9 @@ void AutoExposureNode::LoadShaders(IDevice* device)
     };
 
     loadCompute("Shaders/auto_exposure_histogram.shaderpkg", m_HistogramPipelineId, m_HistogramMeta,
-                m_HistogramSet0Layout, "AutoExposureHistogram");
+                m_HistogramSet0Desc, "AutoExposureHistogram", "AutoExposureHistogram.Set0");
     loadCompute("Shaders/auto_exposure_resolve.shaderpkg", m_ResolvePipelineId, m_ResolveMeta,
-                m_ResolveSet0Layout, "AutoExposureResolve");
+                m_ResolveSet0Desc, "AutoExposureResolve", "AutoExposureResolve.Set0");
 
     // Latch only on success: a shaderpkg that isn't staged yet on the first
     // frame (startup race) must retry next frame, not silently disable

@@ -36,7 +36,7 @@ struct TestSubject
 void SeeOwnId(ECS::World&, ECS::EntityHandle group, AI::RecordStore& records, uint32 tick)
 {
     AI::RecordStore::Sighting sighting;
-    sighting.Subject = static_cast<uint32>(group.Bits());
+    sighting.Subject = group.Bits();
     records.Observe(sighting, tick);
 }
 
@@ -106,8 +106,6 @@ void ApplySaw(ECS::World& world, ECS::EntityHandle, const AIECS::AiCommand& comm
 // The sensor gets each group's own records, so two groups do not share what they see.
 TEST(AiKnowledgeTests, SensorsWriteIntoTheRecordsOfEachGroup)
 {
-    if (sizeof(ECS::EntityHandle) != sizeof(uint32))
-        GTEST_SKIP() << "AI memory records hold 32-bit entity ids; a GE_ENTITY_HANDLE_64 build refuses entities in them";
     AIECS::AiRegistry registry;
     registry.RegisterSensor(&SeeOwnId);
     AIECS::AiTestWorld test(registry, kSeed);
@@ -186,8 +184,6 @@ TEST(AiKnowledgeTests, ClearedWorldFreesAllKnowledge)
 // A copied AiGroup gets knowledge of its own, and its removal leaves the original's knowledge.
 TEST(AiKnowledgeTests, CopiedGroupGetsItsOwnKnowledge)
 {
-    if (sizeof(ECS::EntityHandle) != sizeof(uint32))
-        GTEST_SKIP() << "AI memory records hold 32-bit entity ids; a GE_ENTITY_HANDLE_64 build refuses entities in them";
     AIECS::AiRegistry registry;
     registry.RegisterSensor(&SeeOwnId);
     AIECS::AiTestWorld test(registry, kSeed);
@@ -254,13 +250,11 @@ TEST(AiKnowledgeTests, TwoWorldsDoNotShareKnowledge)
 // sees its own group's subject on each AI tick.
 TEST(AiKnowledgeTests, TasksReadTheirGroupsRecordsOnJobThreads)
 {
-    if (sizeof(ECS::EntityHandle) != sizeof(uint32))
-        GTEST_SKIP() << "AI memory records hold 32-bit entity ids; a GE_ENTITY_HANDLE_64 build refuses entities in them";
     constexpr uint32 kAgentCount = 300;
     constexpr uint32 kTicks = 2;
     AIECS::AiRegistry registry;
     registry.RegisterSensor(&SeeOwnId);
-    g_SawCommand = registry.RegisterCommand(&ApplySaw);
+    g_SawCommand = registry.RegisterCommand(&ApplySaw, {});
     AIECS::AiProgram program;
     program.Options.Options.push_back({.Action = registry.RegisterTask({nullptr, &TickReadGroup, nullptr})});
     Components::AiAgent agent;

@@ -65,7 +65,7 @@ vec4 ReadAtlas(int atlas, vec2 uv)
 #include "Surfaces/impostor.glsl"
 void main()
 {
-    Cam.uCameraPos = vec4(0);
+    Cam.uShadowPass = vec4(0);
     Cam.uVPRel = mat4(1);
     Cam.uVPRel[2].z = -0.25;
     Cam.uVPRel[3].z = 0.5;
@@ -73,7 +73,7 @@ void main()
     Cam.uVPRel[2] = vec4(0,0,0,1);
     Cam.uVPRel[3] = vec4(0,0,2,4);
 #elif defined(PROBE_RADIAL)
-    Cam.uCameraPos.w = -8.0;
+    Cam.uShadowPass.w = -8.0;
     Cam.uVRel = mat4(1);
     Cam.uVRel[3].z = 4.0;
 #endif

@@ -36,10 +36,10 @@ function(ge_add_mcp_server_target)
     add_custom_target(McpServer DEPENDS "${server_entry}")
 endfunction()
 
-# The assistant resolves the server through the same content-root rule as other
-# staged data: Resources inside a macOS bundle, beside the executable elsewhere.
-# A stamp avoids reinstalling dependencies on every incremental Editor build.
-function(ge_stage_mcp_server_beside target)
+# Stages dist/ and its production dependencies in the staged content directory of the
+# AI Assistant's editor (ge_get_staged_content_dir). Call it from the directory that
+# created McpServer. A stamp avoids reinstalling dependencies on every incremental Editor build.
+function(ge_stage_mcp_server_for target)
     if(NOT TARGET McpServer)
         return()
     endif()

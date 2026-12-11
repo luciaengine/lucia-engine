@@ -128,9 +128,7 @@ function(ge_add_managed_assembly target_name)
   # the standalone CompileServerHost launches with. Depend on the root files explicitly.
   foreach(_shared
       "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.props"
-      "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.targets"
-      "${GE_ENTITY_HANDLE_PROPS_FILE}"
-      "${CMAKE_SOURCE_DIR}/Managed/Common/EntityId.cs")
+      "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.targets")
     if(EXISTS "${_shared}")
       list(APPEND _sources "${_shared}")
     endif()
@@ -163,7 +161,6 @@ function(ge_add_managed_assembly target_name)
             --configuration $<CONFIG>
             -nologo
             -v:minimal
-            ${GE_DOTNET_ENTITY_HANDLE_ARG}
             /p:UseSharedCompilation=true
     COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${_assembly}"
     COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
@@ -232,20 +229,11 @@ ge_add_managed_assembly(EntitySystemGeneratorAssembly ALL
 # The edges are load-bearing: each wrapper's `dotnet build` compiles its
 # whole ProjectReference closure, so two unserialized wrappers that share a
 # project race on its obj/ output under parallel MSBuild (CS2012).
-# A 64-bit build compiles the C# binding its engine API scan writes (Engine/CMakeLists.txt).
-set(_ge_scripting_bindings_inputs "")
-if(GE_ENTITY_HANDLE_64)
-  set(_ge_scripting_bindings_inputs "${CMAKE_BINARY_DIR}/generated/engine-api.stamp")
-endif()
 ge_add_managed_assembly(ScriptingBindingsAssembly ALL
   CSPROJ  ${CMAKE_SOURCE_DIR}/Managed/Scripting.Bindings/GameEngine.Scripting.Bindings.csproj
   OUTPUT  bin/$<CONFIG>/GameEngine.Scripting.Bindings.dll
   COMMENT "Building the generated script API bindings (GameEngine.Scripting.Bindings.dll)"
-  DEPENDS_ON EcsAbiAssembly
-  INPUTS ${_ge_scripting_bindings_inputs})
-if(GE_ENTITY_HANDLE_64)
-  add_dependencies(ScriptingBindingsAssembly EngineApiScan)
-endif()
+  DEPENDS_ON EcsAbiAssembly)
 
 ge_add_managed_assembly(ScriptingAbiAssembly ALL
   CSPROJ  ${CMAKE_SOURCE_DIR}/Managed/Scripting.ABI/GameEngine.Scripting.ABI.csproj

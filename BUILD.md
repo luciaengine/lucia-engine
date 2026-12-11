@@ -132,20 +132,20 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 | Requirement | Notes | Where |
 |---|---|---|
 | **Xcode**, full install | The presets use ad-hoc signing; no developer account needed. | Mac App Store |
-| **CMake 3.25 or newer** and **Ninja** | Used by the command-line presets. | `brew install cmake ninja` |
-| **MoltenVK** | Required by the default Editor/Player bundle staging for the Vulkan fallback, even though native Metal is selected by default. Install Homebrew MoltenVK or the Vulkan SDK. vcpkg supplies the Vulkan headers and loader. | `brew install molten-vk`, or [Vulkan SDK](https://vulkan.lunarg.com/) |
+| **CMake 3.25 or newer**, **Ninja** and **pkg-config** | Used by the command-line presets; vcpkg needs `pkg-config` to build ports such as `clipper2`. | `brew install cmake ninja pkg-config` |
+| **MoltenVK** | Required by the default Editor/Player bundle staging (`libMoltenVK.dylib`) for the Vulkan fallback, even though native Metal is selected by default. Homebrew's `molten-vk` is enough to build. The Vulkan SDK for macOS also includes MoltenVK and adds the validation layers; it is detected under `~/VulkanSDK/<version>/macOS`, or set `VULKAN_SDK` if it is elsewhere. | `brew install molten-vk`, or [Vulkan SDK](https://vulkan.lunarg.com/) |
 | **Dependency build tools** | Used by vcpkg ports on a fresh build. | `brew install pkg-config autoconf autoconf-archive automake libtool` |
-| **.NET 10 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. | [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/10.0) |
-| **Node.js 20 or newer** *(optional)* | Same use as on Windows. | `brew install node` |
+| **.NET 10 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. Not needed with `-DENABLE_SCRIPTING=OFF`. | `brew install --cask dotnet-sdk@10` (the unversioned `dotnet-sdk` cask is the newest major version), or [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/10.0) |
+| **Node.js 20 or newer** *(optional)* | Same use as on Windows. `GameEngineCli` needs the nodejs.org installer: Homebrew's `node` uses a shared libnode, which cannot build a single executable. With both installed, configure with `-DGE_NODE_EXECUTABLE=/usr/local/bin/node`. | [nodejs.org](https://nodejs.org/), or `brew install node` without `GameEngineCli` |
 | **sccache** *(optional)* | Compiler cache for the `macos-arm64-ninja-sccache` preset: a fresh worktree reuses objects other trees compiled. Run `./Tools/Scripts/sccache-worktrees.sh` after `git worktree add`. | `brew install sccache` |
-| **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also used by the macOS editor's Steam Deck export. Use Homebrew Python if Xcode's `python3` is older. | `brew install python` |
+| **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also used by the macOS editor's Steam Deck export. The `python3` that ships with Xcode is 3.9, which is too old; use Homebrew Python. | `brew install python` |
 
 Open Xcode once to finish installing its tools. `xcode-select -p` should point at the selected full Xcode installation. The Vulkan SDK is discovered under `~/VulkanSDK/<version>/macOS`; set `VULKAN_SDK` to that SDK directory if installed elsewhere.
 
 Homebrew installs into `/opt/homebrew` on Apple Silicon; add `eval "$(/opt/homebrew/bin/brew shellenv)"` to `~/.zprofile` so new shells find its tools. To check:
 
 ```bash
-xcode-select -p && cmake --version && ninja --version && dotnet --list-sdks
+xcode-select -p && cmake --version && ninja --version && pkg-config --version && dotnet --list-sdks
 python3 --version
 node --version    # optional
 ```
@@ -187,8 +187,9 @@ Windows requires the Microsoft Edge WebView2 Runtime. Linux requires WebKitGTK 4
 - To open a project directly: `build/macos-arm64-ninja/bin/DebugFast/Apps/Editor/Editor.app/Contents/MacOS/Editor --project ~/GameProjects/MyGame`.
 - IDE: `open build/macos-arm64-local/*.xcodeproj`, select the **Editor** scheme, press **⌘R**.
 - The Ninja presets (`macos-arm64-ninja`, `macos-x64-ninja`) are faster for command-line iteration and emit `compile_commands.json`. If you delete the `.app` in a Ninja tree, configure again to regenerate its `Info.plist`.
+- Every macOS build targets macOS 15.0, whichever SDK compiles it: the Editor and the Player run on macOS 15 or later. The engine sets it in the root `CMakeLists.txt` (`CMAKE_OSX_DEPLOYMENT_TARGET`; an existing build tree picks it up on its next configure) and the vcpkg ports in `cmake/triplets/arm64-osx.cmake` and `x64-osx.cmake`. A call to an API newer than macOS 15 needs an `@available` (Objective-C) or `__builtin_available` (C++) check and a fallback.
 - `macos-arm64-ninja-sccache` adds sccache (`brew install sccache`). Run `./Tools/Scripts/sccache-worktrees.sh` after `git worktree add`: it restarts the sccache server with every worktree as a base directory, so a fresh worktree reuses the objects another one compiled. It turns sccache's direct mode off, because with base directories direct mode can return another branch's object.
-- The Editor build stages the Vulkan SDK's MoltenVK into `Editor.app`. To stage your own build, configure with `-DGE_MOLTENVK_SOURCE_LIB=<path>/libMoltenVK.dylib -DGE_MOLTENVK_SOURCE_ICD=<path>/MoltenVK_icd.json`.
+- The Editor and Player builds stage MoltenVK by searching Homebrew first, then `VULKAN_SDK`, `~/VulkanSDK`, and vcpkg, and require the `MoltenVK_icd.json` manifest from the same install. To stage your own build, configure with `-DGE_MOLTENVK_SOURCE_LIB=<path>/libMoltenVK.dylib -DGE_MOLTENVK_SOURCE_ICD=<path>/MoltenVK_icd.json`.
 
 ### Linux
 
@@ -278,6 +279,10 @@ cmake --build --preset linux-x64-local --target ECSCoreTests
 ./build/linux-x64-local/bin/Debug/Tests/ECSCoreTests
 ```
 
+On a machine with OBS Studio installed, set `DISABLE_VULKAN_OBS_CAPTURE=1` before you run a GPU suite directly, so that OBS's Vulkan layer stays out of the test process; ctest sets it for every test it runs.
+
+On Windows, a test process that ends on a fault that no handler takes writes `[CRASH]` lines to stderr: the fault, the thread, and the frames as module and offset, then again with symbol names. It also writes a minidump, `<executable>-<process id>.dmp`, to the folder that `GE_TEST_CRASH_DUMP_DIR` names, or else to TEMP. A dump holds the thread stacks and the memory they point to, in every configuration; it is some tens of megabytes (about 10 to 60 MB), and nothing removes it. A thread whose stack is used up gets its frames and no dump. The test framework reports a fault inside a test body on the main thread as a failed test instead. Every test executable that links Logger, directly or through a module, gets the report; one that does not link the Logger library (some data and math suites, child programs of tests, and `LoggerModuleLifetimeTests`, which builds its own copy of Logger) does not.
+
 Through ctest: `ctest --test-dir build/<preset> -C <Config> -R "^ECSCoreTest\." --output-on-failure`. Some suites register under their executable's name and others register each test case (`ECSCoreTest.SomeCase`), so `ctest --test-dir build/<preset> -C <Config> -N -R <pattern>` first lists what a filter matches; a filter that lists nothing runs nothing.
 
 **Which suites to run.** The suites that compile or exercise the code you changed. The full suite set is not a per-pull-request gate: it runs as the pre-release validation and as one batched run on main each day. Test targets are declared in the `CMakeLists.txt` beside their sources (`Engine/Modules/<Module>/Tests/`, `Tests/`, `Engine/Tests/`, `Apps/Editor/Tests/`). `git grep -l <TypeOrFunction> -- Tests Engine/Tests "Engine/Modules/*/Tests" Apps/Editor/Tests` lists the test sources that use what you changed; the `CMakeLists.txt` in the same folder names their target. Name the suites you ran, and their results, in the pull request.
@@ -314,6 +319,8 @@ cmake --build --preset macos-arm64-local-asan --target <Target> -j 12
 
 The preset uses the `arm64-osx-asan` triplet (`cmake/triplets/arm64-osx-asan.cmake`), which compiles every vcpkg port with AddressSanitizer, so the first configure builds all ports. The ports must be instrumented: dyld binds a weak template instantiation such as `std::vector` code to the copy in the executable, and an uninstrumented copy from a static library gives false container-overflow reports in engine code.
 
+Run the test executables from `build/<preset>/bin/Debug/Tests/` as usual; a sanitizer report goes to stderr and fails the run. In a sanitizer tree, ctest lists the tests of each executable when ctest starts, not when the build links the executable. A Visual Studio sanitizer tree needs `ctest -C Debug` to read that list. In an AddressSanitizer tree built with clang or gcc, test executables start with `detect_container_overflow=0:allocator_may_return_null=1` (`Tests/AddressSanitizerOptions.cpp`). The MSVC build turns the container marks off at compile time instead. A test that asks for more memory than the process holds expects `std::bad_alloc`. A value in `ASAN_OPTIONS` overrides both options.
+
 ## ThreadSanitizer
 
 For data races on macOS, a separate Ninja tree with `-fsanitize=thread` on the **Debug** configuration; tests are on in this preset:
@@ -324,6 +331,8 @@ cmake --build --preset macos-arm64-local-tsan --target <Target> -j 12
 ```
 
 Run one suite from the build directory. The runtime options and the suppressions for the system libraries are compiled into each test executable (`Tests/ThreadSanitizerOptions.cpp`).
+
+On macOS a ThreadSanitizer tree builds without the WebGPU backend (`RENDERING_BUILD_WEBGPU` OFF). With ThreadSanitizer, wgpu-native adds a fourth personality routine to libEngine, and the Apple linker cannot encode more than three in the compact unwind table. So a macOS ThreadSanitizer tree does not check the WebGPU backend's code for races.
 
 ## Build options
 
@@ -337,8 +346,8 @@ Run one suite from the build directory. The runtime options and the suppressions
 | `ENABLE_SCRIPTING` | ON | CoreCLR hosting and C# integration |
 | `PLAYER_MOVIE_RECORDER` | OFF | `--write-movie` capture and encode in the Player |
 | `ENABLE_ASAN` | OFF | AddressSanitizer (Debug configuration) |
+| `ENABLE_TSAN` | OFF | ThreadSanitizer (Debug configuration; clang or gcc, not with `ENABLE_ASAN`; on macOS it sets `RENDERING_BUILD_WEBGPU` OFF) |
 | `RENDERING_ENABLE_GPU_CULLING` | OFF | GPU culling examples and tests |
-| `GE_ENTITY_HANDLE_64` | OFF | 64-bit entity handles: 4,294,967,295 live entities per world instead of 1,048,576 ([Entity handles](docs/scripting/entity-handle.mdx)). Use one checkout per width: the managed assemblies build inside the checkout. Not available in a web build |
 
 Example: `cmake --preset vs2026-x64-local -DBUILD_TESTING=ON -DBUILD_EXAMPLES=ON`. `cmake --fresh` resets cached variables, so pass your `-D` options again.
 

@@ -37,7 +37,7 @@ private:
     {
         uint64_t World = 0;
         uint32_t MainView = 0;
-        ECS::EntityId Entity = 0;
+        uint32_t Entity = 0;
         auto operator<=>(const CaptureKey&) const = default;
     };
     using CaptureView = MirrorCaptureView;

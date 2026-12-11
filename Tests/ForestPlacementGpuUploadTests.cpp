@@ -6,6 +6,7 @@
 #include "PackedPlacementTestArchive.h"
 
 #include "Assets/AssetManager.h"
+#include "FileSystem/FileReadQueue.h"
 #include "ForestPlacementGpuUploads.h"
 #include "ForestPlacementRenderState.h"
 #include "ForestPlacementRuntime.h"
@@ -207,8 +208,9 @@ TEST_F(ForestPlacementGpuUploadTest, AnUnknownReadFenceDropsShadowDemand)
     const BufferHandle slots = m_Device->CreateBuffer(desc);
     ASSERT_TRUE(slots.IsValid());
     JobSystem::WorkStealingThreadPool jobs(0);
+    FileSystem::FileReadQueue readQueue(jobs);
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(&jobs));
+    ASSERT_TRUE(assets.Initialize(&readQueue));
     FramePools pools(m_Device.get());
     RGFrame graph(m_Device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
     // This graph never submits, so its submission token is unknown.
@@ -252,8 +254,9 @@ TEST_F(ForestPlacementGpuUploadTest, AnUnknownReadFenceDropsShadowDemand)
 TEST_F(ForestPlacementGpuUploadTest, ACompletedOverviewSubmissionRetiresAnUnknownReadFence)
 {
     JobSystem::WorkStealingThreadPool jobs(0);
+    FileSystem::FileReadQueue readQueue(jobs);
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(&jobs));
+    ASSERT_TRUE(assets.Initialize(&readQueue));
     FramePools pools(m_Device.get());
     RGFrame graph(m_Device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
     ForestPlacementRenderState state(m_Runtime, m_Slots, 1);

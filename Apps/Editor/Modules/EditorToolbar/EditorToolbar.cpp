@@ -18,6 +18,7 @@
 #include "UI/EditorIcons.h"
 #include "UI/Controls/EditorTitleBar.h"
 #include "Scripting/EditorScriptMenuRegistry.h"
+#include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
 #include <memory>
@@ -55,11 +56,8 @@ static void BuildUndoRedoTitles(EditorApplication* app, std::string& undoTitle, 
     undoTitle = "Undo";
     if (app && app->CanUndo())
     {
-        if (const char* name = app->GetUndoActionName())
-        {
-            undoTitle += " ";
-            undoTitle += name;
-        }
+        if (const std::string title = app->GetUndoTitle(); !title.empty())
+            undoTitle += " " + title;
     }
     const bool commandModifier = Platform::PrimaryShortcutModifierIsCommand();
     undoTitle += commandModifier ? "\tCmd+Z" : "\tCtrl+Z";
@@ -67,11 +65,8 @@ static void BuildUndoRedoTitles(EditorApplication* app, std::string& undoTitle, 
     redoTitle = "Redo";
     if (app && app->CanRedo())
     {
-        if (const char* name = app->GetRedoActionName())
-        {
-            redoTitle += " ";
-            redoTitle += name;
-        }
+        if (const std::string title = app->GetRedoTitle(); !title.empty())
+            redoTitle += " " + title;
     }
     redoTitle += commandModifier ? "\tCmd+Shift+Z" : "\tCtrl+Y";
 }
@@ -82,7 +77,7 @@ EditorToolbar::~EditorToolbar()
     Uninstall();
 }
 
-bool EditorToolbar::Install(Platform::Window* window, EditorApplication* app)
+bool EditorToolbar::Install(Platform::Window* window, EditorApplication* app, Editor::UndoRedoService* history)
 {
     if (!window || !app)
         return false;
@@ -113,6 +108,8 @@ bool EditorToolbar::Install(Platform::Window* window, EditorApplication* app)
         .SeparatorBefore = true});
     m_ShortcutBindingsSaved = Editor::ShortcutBindingsSaved().Subscribe(
         [this](const Editor::ShortcutCatalogEntry&, const std::vector<Editor::ShortcutBinding>&) { m_RefreshPending = true; });
+    if (history)
+        m_HistoryChanged = history->HistoryChanged().Subscribe([this] { UpdateUndoRedoTitles(); });
     m_Toolbar->SetCommandHandler([this](uint32_t cmd)
                                  {
         if (!m_App)
@@ -175,6 +172,7 @@ void EditorToolbar::Uninstall()
     m_TitleBar = {};
     m_ExitItem.Reset();
     m_ShortcutBindingsSaved.Reset();
+    m_HistoryChanged.Reset();
     m_Window = nullptr;
     m_RefreshPending = false;
     m_MenuIconTint = 0;

@@ -3,8 +3,12 @@
 #include "Animation/Compression/AnimationClipData.h"
 
 #include "AnimationClipSchema.h"
-#include "AssetCore/SharedFileRead.h"
 #include "Assets/AssetDecodeInputFiles.h"
+#include "Assets/AssetRegistry.h"
+#include "Scene/SceneAssetResolver.h"
+#include "Scene/SceneIO.h"
+#include "Scene/SceneValue.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Angle.h"
 #include "Mathematics/Interpolation.h"
@@ -523,7 +527,7 @@ bool AnimationClip::LoadFromData(std::span<const uint8> data)
 void AnimationClip::PrepareLoad(AnimationClip& loaded) const
 {
     loaded.m_SelectedAnimation = m_SelectedAnimation;
-    loaded.SetSourceInfo(m_SourcePath, m_SourceAnimationIndex);
+    loaded.SetSource(m_SourceModel, m_SourceAnimationIndex);
 }
 
 bool AnimationClip::AdoptLoad(AnimationClip& loaded, bool success)
@@ -536,6 +540,7 @@ bool AnimationClip::AdoptLoad(AnimationClip& loaded, bool success)
         return false;
     }
     AdoptLoadedData(loaded, std::move(runtime));
+    ChannelsWritten();
     return true;
 }
 
@@ -561,7 +566,7 @@ bool AnimationClip::LoadSourceData(std::span<const uint8> input)
     else if (extension == ".gltf" || extension == ".glb")
     {
 #if defined(GE_HAVE_CGLTF)
-        const GltfDocument gltf = OpenGltfDocument(data, GetPath());
+        const GltfDocument gltf = OpenGltfDocument(data, GetPath(), nullptr);
         if (gltf)
         {
             if (gltf->animations_count > 0)
@@ -767,6 +772,7 @@ bool AnimationClip::LoadSourceData(std::span<const uint8> input)
         Logger::Log::Warning("AnimationClip: unsupported extension {}", extension);
     }
 
+    ChannelsWritten();
     SetState(success ? AssetState::Loaded : AssetState::Failed);
     return success;
 }
@@ -1009,47 +1015,39 @@ bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
         ufbx_free_baked_anim(baked);
     }
 
-    // Logs the largest rotation of each moving channel from its first key.
-    // Warns when two adjacent keys have opposite signs: slerp then takes the long arc.
+    // Counts the rotation channels that move and their largest angle from the first key;
+    // warns when two adjacent keys have opposite signs.
+    constexpr float kMovingRotationDegrees = 1.0f;
+    uint32 movingRotationChannels = 0;
+    float largestRotationDegrees = 0.0f;
     uint32 totalNegPairs = 0;
     uint32 channelsWithNegPairs = 0;
     for (const AnimChannel& channel : m_Channels)
     {
         if (channel.path != AnimPath::Rotation || channel.keys.size() < 2) continue;
         float maxAngle = 0.0f;
-        const auto& k0 = channel.keys.front();
-        const float w0_ = k0.rotation[3];
-        const float x0_ = k0.rotation[0];
-        const float y0_ = k0.rotation[1];
-        const float z0_ = k0.rotation[2];
-        float minConsecDot = 1.0f;
+        const AnimKeyframe& first = channel.keys.front();
         uint32 negPairs = 0;
         for (size_t keyIndex = 0; keyIndex < channel.keys.size(); ++keyIndex)
         {
-            const auto& keyframe = channel.keys[keyIndex];
-            // q = inv(k0) * k. Quaternion conjugate inv: (-x,-y,-z,w)
-            const float w_ = w0_*keyframe.rotation[3] + x0_*keyframe.rotation[0] + y0_*keyframe.rotation[1] + z0_*keyframe.rotation[2];
-            const float w_clamped = Math::Clamp01(std::abs(w_));
-            const float ang = Mathematics::ToDegrees(2.0f * std::acos(w_clamped));
-            if (ang > maxAngle) maxAngle = ang;
+            const AnimKeyframe& key = channel.keys[keyIndex];
+            // The w of inverse(first) * key is the dot product of the two unit quaternions.
+            const float relativeW = first.rotation[3] * key.rotation[3] + first.rotation[0] * key.rotation[0]
+                                  + first.rotation[1] * key.rotation[1] + first.rotation[2] * key.rotation[2];
+            const float angle = Mathematics::ToDegrees(2.0f * std::acos(Math::Clamp01(std::abs(relativeW))));
+            maxAngle = std::max(maxAngle, angle);
 
             if (keyIndex > 0)
             {
-                const auto& kp = channel.keys[keyIndex - 1];
-                const float d = kp.rotation[0]*keyframe.rotation[0] + kp.rotation[1]*keyframe.rotation[1]
-                              + kp.rotation[2]*keyframe.rotation[2] + kp.rotation[3]*keyframe.rotation[3];
-                if (d < minConsecDot) minConsecDot = d;
-                if (d < 0.0f) ++negPairs;
+                const AnimKeyframe& previous = channel.keys[keyIndex - 1];
+                const float dot = previous.rotation[0] * key.rotation[0] + previous.rotation[1] * key.rotation[1]
+                                + previous.rotation[2] * key.rotation[2] + previous.rotation[3] * key.rotation[3];
+                if (dot < 0.0f) ++negPairs;
             }
         }
-        if (maxAngle > 1.0f)
-        {
-            Logger::Log::Info("  ImportRange '{}' rot maxAngle={:.1f}deg over {} keys | "
-                              "minConsecDot={:.4f} negPairs={}{}",
-                              channel.targetName, maxAngle, channel.keys.size(),
-                              minConsecDot, negPairs,
-                              negPairs > 0 ? "  <<< SIGN DISCONTINUITY >>>" : "");
-        }
+        if (maxAngle > kMovingRotationDegrees)
+            ++movingRotationChannels;
+        largestRotationDegrees = std::max(largestRotationDegrees, maxAngle);
         if (negPairs > 0)
         {
             totalNegPairs += negPairs;
@@ -1064,13 +1062,16 @@ bool AnimationClip::LoadFbxStack(const ufbx_scene& scene)
                              GetName(), totalNegPairs, channelsWithNegPairs);
     }
     const bool success = !m_Channels.empty();
-    Logger::Log::Info("AnimationClip: FBX '{}' → {} stack(s), selected={}, duration={:.3f}s, animatedNodes={}, channels={}, success={}",
+    Logger::Log::Info("AnimationClip: FBX '{}' → {} stack(s), selected={}, duration={:.3f}s, animatedNodes={}, channels={}, "
+                      "movingRotations={}, largestRotation={:.1f}deg, success={}",
                       GetName(),
                       scene.anim_stacks.count,
                       animationIndex,
                       m_Duration,
                       bakedNodeCount,
                       m_Channels.size(),
+                      movingRotationChannels,
+                      largestRotationDegrees,
                       success);
     return success;
 }
@@ -1095,15 +1096,22 @@ bool AnimationClip::LoadEditableData(std::span<const uint8> data)
     m_SelectedAnimation = 0u;
     reader.Read(document, "selectedAnimationIndex", m_SelectedAnimation);
 
-    m_SourcePath.clear();
+    m_SourceModel = {};
     m_SourceAnimationIndex = 0u;
     if (document.contains("source") && document["source"].is_object())
     {
         const json& source = document["source"];
         reader.SetContext("source.");
-        std::string sourcePath;
-        reader.Read(source, "path", sourcePath);
-        m_SourcePath = sourcePath;
+        std::string model;
+        reader.Read(source, "model", model);
+        Scene::SceneValue reference;
+        if (Scene::ParseValue(model, reference) && reference.Kind == Scene::SceneValueKind::AssetRef)
+            m_SourceModel = AssetReference(GUID(std::string(Scene::AssetRefGuid(reference))), AssetType::Model,
+                                           std::string(Scene::AssetRefPath(reference)));
+        else if (!model.empty())
+            Logger::Log::Warning("AnimationClip '{}': source.model '{}' is not an asset reference "
+                                 "([path=\"<model>\" guid=\"<model guid>\"]); the clip names no model",
+                                 PathToUtf8(GetPath()), model);
         reader.Read(source, "animationIndex", m_SourceAnimationIndex);
     }
 
@@ -1200,10 +1208,10 @@ bool AnimationClip::IsEditable() const
     return extension == ".anim" || extension == ".animation" || GetPath().empty();
 }
 
-void AnimationClip::SetSourceInfo(const std::filesystem::path& sourcePath, uint32 sourceAnimationIndex)
+void AnimationClip::SetSource(const AssetReference& model, uint32 animationIndex)
 {
-    m_SourcePath = sourcePath;
-    m_SourceAnimationIndex = sourceAnimationIndex;
+    m_SourceModel = model;
+    m_SourceAnimationIndex = animationIndex;
 }
 
 void AnimationClip::CopyFrom(const AnimationClip& other)
@@ -1212,12 +1220,13 @@ void AnimationClip::CopyFrom(const AnimationClip& other)
         return;
     std::scoped_lock lock(m_AuthoringMutex, other.m_AuthoringMutex);
     m_SelectedAnimation = other.m_SelectedAnimation;
-    m_SourcePath = other.m_SourcePath;
+    m_SourceModel = other.m_SourceModel;
     m_SourceAnimationIndex = other.m_SourceAnimationIndex;
     m_Duration = other.m_Duration;
     std::vector<AnimChannel>().swap(m_Channels);
     std::atomic_store_explicit(&m_RuntimeData, other.GetRuntimeData(), std::memory_order_release);
     m_PublishedDuration = m_Duration;
+    ChannelsWritten();
     m_Settings = {};
     m_EventTrack = {};
     SetState(other.GetState());
@@ -1231,6 +1240,7 @@ void AnimationClip::SetChannelsAndDurationForTest(const std::vector<AnimChannel>
     std::lock_guard lock(m_AuthoringMutex);
     std::vector<AnimChannel>().swap(m_Channels);
     std::atomic_store_explicit(&m_RuntimeData, std::move(runtime), std::memory_order_release);
+    ChannelsWritten();
     m_Duration = duration;
     m_PublishedDuration = duration;
     SetState(AssetState::Loaded);
@@ -1602,6 +1612,7 @@ size_t AnimationClip::FindOrAddChannel(uint32 boneIndex, const String& targetNam
                 m_Channels[index].targetNameId = HashStringId(targetName);
                 if (!RebuildRuntimeData())
                     return std::numeric_limits<size_t>::max();
+                ChannelsWritten();
             }
             return index;
         }
@@ -1614,7 +1625,10 @@ size_t AnimationClip::FindOrAddChannel(uint32 boneIndex, const String& targetNam
     channel.path = path;
     channel.interp = AnimInterp::Linear;
     m_Channels.push_back(std::move(channel));
-    return RebuildRuntimeData() ? m_Channels.size() - 1u : std::numeric_limits<size_t>::max();
+    if (!RebuildRuntimeData())
+        return std::numeric_limits<size_t>::max();
+    ChannelsWritten();
+    return m_Channels.size() - 1u;
 }
 
 bool AnimationClip::SaveToPath(const std::filesystem::path& path) const
@@ -1647,10 +1661,11 @@ bool AnimationClip::SaveToData(Vector<uint8>& outData) const
         document["version"] = 1;
         document["duration"] = m_Duration;
         document["selectedAnimationIndex"] = m_SelectedAnimation;
-        if (!m_SourcePath.empty())
+        if (NamesSourceModel())
         {
+            const std::string guid = m_SourceModel.guid.IsNull() ? std::string() : m_SourceModel.guid.ToString();
             document["source"] = {
-                {"path", m_SourcePath.string()},
+                {"model", Scene::FormatAssetRef(m_SourceModel.path, guid)},
                 {"animationIndex", m_SourceAnimationIndex}
             };
         }
@@ -1697,6 +1712,7 @@ bool AnimationClip::RestoreFromData(const Vector<uint8>& data)
     if (!runtime)
         return false;
     AdoptLoadedData(loaded, std::move(runtime));
+    ChannelsWritten();
     return true;
 }
 
@@ -1713,11 +1729,23 @@ void AnimationClip::RecomputeDuration()
     m_Duration = maxTime;
 }
 
+namespace
+{
+// One counter for every clip: a stamp names one write of one clip.
+std::atomic<uint64> s_NextChannelsStamp{1};
+} // namespace
+
+void AnimationClip::ChannelsWritten()
+{
+    m_ChannelsStamp.store(s_NextChannelsStamp.fetch_add(1, std::memory_order_relaxed), std::memory_order_release);
+}
+
 void AnimationClip::Unload()
 {
     std::lock_guard lock(m_AuthoringMutex);
     std::vector<AnimChannel>().swap(m_Channels);
     std::atomic_store_explicit(&m_RuntimeData, SharedPtr<const AnimationClipData>{}, std::memory_order_release);
+    ChannelsWritten();
     m_Duration = 0.0f;
     m_PublishedDuration = 0.0f;
     m_Settings = {};
@@ -1762,6 +1790,43 @@ std::vector<std::string> AnimationClip::EnumerateAnimationNames() const
 #endif
 
     return {};
+}
+
+AssetReference ResolveClipSourceModel(const Scene::ISceneAssetResolver& assets, const AnimationClip& clip)
+{
+    // Only the resolver's const queries: a lookup that never assigns a GUID.
+    const auto findByPath = [&](const std::filesystem::path& path, GUID& guid, AssetType& type) -> std::filesystem::path
+    {
+        const std::filesystem::path file = path.empty() ? path : assets.ResolveAssetPath(path);
+        return !file.empty() && assets.TryGetGuidAndType(file, guid, type) ? file : std::filesystem::path();
+    };
+    GUID guid;
+    AssetType type = AssetType::Unknown;
+    if (!clip.NamesSourceModel())
+    {
+        const bool found = !findByPath(clip.GetPath(), guid, type).empty();
+        return AssetReference(found ? guid : GUID::Null(), type, PathToUtf8(clip.GetPath()));
+    }
+    const AssetReference& named = clip.GetSourceModel();
+    if (!named.guid.IsNull())
+    {
+        guid = assets.ResolveGuid(named.guid);
+        std::filesystem::path path;
+        if (assets.TryGetPathAndType(guid, path, type) && type == AssetType::Model)
+            return AssetReference(guid, AssetType::Model, PathToUtf8(path));
+    }
+    if (const auto file = findByPath(PathFromUtf8(named.path), guid, type);
+        !file.empty() && type == AssetType::Model)
+        return AssetReference(guid, AssetType::Model, PathToUtf8(file));
+    return AssetReference(GUID::Null(), AssetType::Model, named.path);
+}
+
+AssetReference ClipSourceOfModelFile(const AssetRegistry& registry, const std::filesystem::path& modelFile)
+{
+    AssetMetadata model;
+    if (registry.TryGetAssetMetadata(modelFile, model))
+        return AssetReference(model.Guid, AssetType::Model, PathToUtf8(model.Path));
+    return AssetReference(GUID::Null(), AssetType::Model, PathToUtf8(modelFile));
 }
 
 } // namespace GameEngine

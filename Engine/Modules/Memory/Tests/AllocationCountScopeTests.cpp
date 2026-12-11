@@ -27,22 +27,10 @@ void AllocateOnce()
     ::operator delete(::operator new(kProbeBytes));
 }
 
-/// Forks before the measurement so the pool's first-use costs (the counter's tagged queue, the
-/// workers' stubs, the worker's producer on the task freelist) are outside the window.
+/// Forks before the measurement so the pool's first-use costs are outside the window: the
+/// forking thread's tagged queue, and the worker's first release of a task slab, which builds
+/// that thread's freelist producer (two allocations).
 constexpr int kWarmupForks = 64;
-
-/// Runs one unit on the pool's only worker and waits for it. The forking thread spins until the
-/// unit ran before it calls Wait, because a waiting thread may run the unit itself and then the
-/// worker's first-use costs stay ahead.
-void ForkOntoTheWorker(JobSystem::WorkStealingThreadPool& pool)
-{
-    std::atomic<bool> ran{false};
-    JobSystem::JobCounter counter;
-    pool.Run([&ran] { ran.store(true, std::memory_order_release); }, counter);
-    while (!ran.load(std::memory_order_acquire))
-        std::this_thread::yield();
-    pool.Wait(counter);
-}
 } // namespace
 
 // Thread B allocates while thread A's ThisThread window is open: A's count moves only for A's
@@ -82,10 +70,29 @@ TEST(AllocationCountScopeTests, CountsOnThreadAAreUntouchedByThreadB)
 TEST(AllocationCountScopeTests, AnAllocationInAWorkerUnitIsCountedByTheProcessWindow)
 {
     JobSystem::WorkStealingThreadPool pool(1);
-    for (int i = 0; i < kWarmupForks; ++i)
-        ForkOntoTheWorker(pool);
-
     const std::thread::id forkingThread = std::this_thread::get_id();
+    // Wait runs a tagged unit on the waiting thread, so each warm-up unit must finish before
+    // Wait is called. Otherwise the worker can stay cold and its first-use costs land in the window.
+    int warmupsOnTheWorker = 0;
+    for (int i = 0; i < kWarmupForks; ++i)
+    {
+        std::atomic<bool> warmed{false};
+        bool onTheWorker = false;
+        JobSystem::JobCounter counter;
+        pool.Run(
+            [&warmed, &onTheWorker, forkingThread]
+            {
+                onTheWorker = std::this_thread::get_id() != forkingThread;
+                warmed.store(true, std::memory_order_release);
+            },
+            counter);
+        while (!warmed.load(std::memory_order_acquire))
+            std::this_thread::yield();
+        pool.Wait(counter);
+        warmupsOnTheWorker += onTheWorker ? 1 : 0;
+    }
+    ASSERT_EQ(warmupsOnTheWorker, kWarmupForks) << "a warm-up unit ran on the forking thread; the worker may be cold";
+
     std::atomic<bool> ran{false};
     std::thread::id unitThread;
     std::uint64_t forkingThreadCount = 0;

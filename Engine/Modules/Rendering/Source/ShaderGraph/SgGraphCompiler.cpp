@@ -1,17 +1,19 @@
 #include "Rendering/ShaderGraph/SgGraphCompiler.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
 
+#include "Rendering/ShaderGraph/SgPropertyBinding.h"
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
 #include "Rendering/Materials/UserKeyword.h"
 #include "SgSurfaceFields.h"
 #include "Rendering/ShaderGraph/SgMaterialFunction.h"
 #include "Rendering/Materials/MaterialParameterCollection.h"
+#include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <sstream>
-#include <unordered_map>
-#include <unordered_set>
 
 #include "Types/FlatSet.h"
 
@@ -19,6 +21,11 @@ namespace GameEngine::ShaderGraph
 {
 namespace
 {
+
+// The sink node whose wired Position Offset Compile turns into ModifyVertex, and the define it adds for it.
+constexpr const char* kVertexSinkType = "VertexOutput";
+constexpr const char* kVertexOffsetPort = "PositionOffset";
+constexpr const char* kVertexModifierDefine = "HAS_VERTEX_MODIFIER";
 
 std::string PortKey(const std::string& nodeId, const std::string& portId)
 {
@@ -45,6 +52,17 @@ const SgGraphEdge* FindEdgeTo(const SgGraphDocument& doc, const std::string& nod
     return nullptr;
 }
 
+// The VertexOutput node whose Position Offset has an edge, or null. A node with nothing wired moves no vertex.
+const SgGraphNode* FindWiredVertexSink(const SgGraphDocument& doc)
+{
+    for (const auto& node : doc.Nodes)
+    {
+        if (ResolveNodeTypeAlias(node.TypeId) == kVertexSinkType && FindEdgeTo(doc, node.Id, kVertexOffsetPort))
+            return &node;
+    }
+    return nullptr;
+}
+
 const SgGraphEdge* FindEdgeFrom(const SgGraphDocument& doc, const std::string& nodeId, const std::string& portId)
 {
     for (const auto& e : doc.Edges)
@@ -64,14 +82,19 @@ std::string ZeroExpressionForType(const std::string& glslType)
     return "0.0";
 }
 
-bool IsPropertyName(const SgGraphDocument& doc, const std::string& name)
+const SgGraphProperty* FindProperty(const SgGraphDocument& doc, const std::string& name)
 {
     for (const auto& p : doc.Properties)
     {
         if (p.Name == name)
-            return true;
+            return &p;
     }
-    return false;
+    return nullptr;
+}
+
+bool IsPropertyName(const SgGraphDocument& doc, const std::string& name)
+{
+    return FindProperty(doc, name) != nullptr;
 }
 
 bool IsTextureName(const SgGraphDocument& doc, const std::string& name)
@@ -123,6 +146,22 @@ std::string SanitizeTemp(const std::string& nodeId)
     return out;
 }
 
+// The material lane that a parameter slot names, spelled by its alias in Includes/material_param_lanes.glsl.
+std::string ParameterLaneExpression(int slot)
+{
+    switch (slot)
+    {
+    case 0:
+        return "Mat.uBaseColor";
+    case 2:
+        return "Mat.uParams2";
+    case 3:
+        return "Mat.uParams3";
+    default:
+        return "Mat.uParams0";
+    }
+}
+
 std::string ParameterSlotExpression(const SgGraphNode& node, std::string_view typeId)
 {
     int slot = 0;
@@ -138,15 +177,7 @@ std::string ParameterSlotExpression(const SgGraphNode& node, std::string_view ty
         }
     }
 
-    std::string slotExpr = "Mat.uParams0";
-    if (slot == 0)
-        slotExpr = "Mat.uBaseColor";
-    else if (slot == 1)
-        slotExpr = "Mat.uParams0";
-    else if (slot == 2)
-        slotExpr = "Mat.uParams2";
-    else if (slot == 3)
-        slotExpr = "Mat.uParams3";
+    const std::string slotExpr = ParameterLaneExpression(slot);
 
     auto swizzleIt = node.PortDefaults.find("swizzle");
     const std::string swizzle =
@@ -177,13 +208,16 @@ struct CompileContext
     const SgNodeLibraryIndex& library;
     SgCompileResult& result;
     std::string* nodeBody = nullptr;
-    std::unordered_map<std::string, std::string> portExprs;
-    std::unordered_set<std::string> visited;
+    FlatMap<std::string, std::string> portExprs;
+    FlatSet<std::string> visited;
     std::vector<std::string> variantDefines;
     const CompileContext* caller = nullptr;
     std::string prefix;
     FlatSet<std::string> tangentNormals;
     unsigned nextFunctionCall = 0;
+    bool wiringNormalTs = false;
+    // The property that an edge reads from each lane component (slot * 4 + component), shared by both stages.
+    FlatMap<uint32_t, std::string>* PropertyLaneOwners = nullptr;
 };
 
 /* The vertex stage reads attributes and UBOs; the interpolated surface inputs
@@ -209,8 +243,15 @@ std::optional<std::string> GetEngineInputExpr(const std::string& port, bool vert
         // per-view global, so the same ModifyVertex can run at a second endpoint.
         if (port == "Time")
             return "inst.deformationTimeSeconds";
+        // The world eye, the frame of the fragment's WorldPosition: the relative eye plus the render
+        // origin, added in fp32 as the adapter builds vPosWS (camera_relative.glsl).
         if (port == "CameraPosition")
-            return "Cam.uCameraPos.xyz";
+            return "(GE_CameraEyeRel() + GE_RenderOriginWorld())";
+        // From the vertex, before the graph's offset, to the eye, in the render origin's frame
+        // (camera_relative.glsl): exact at any distance.
+        if (port == "ViewVector")
+            return "(GE_CameraEyeRel() - GE_RelFromSectorLocal((inst.modelMatrix * vec4(position, 1.0)).xyz, "
+                   "inst.sector))";
         return std::nullopt;
     }
     if (port == "UV0")
@@ -225,6 +266,8 @@ std::optional<std::string> GetEngineInputExpr(const std::string& port, bool vert
         return "sIn.tangentWS.xyz";
     if (port == "ViewDirection")
         return "sIn.viewDirWS";
+    if (port == "ViewVector")
+        return "sIn.viewVectorWS";
     if (port == "VertexColor")
         return "sIn.vertexColor";
     if (port == "ScreenUV")
@@ -233,8 +276,10 @@ std::optional<std::string> GetEngineInputExpr(const std::string& port, bool vert
         return "sIn.linearDepth";
     if (port == "Time")
         return "Light.uTimeParams.x";
+    // The world eye of the camera that the adapter shades for, in every lighting arm: the forward
+    // adapter declares the camera block only outside the Forward+ lit arm.
     if (port == "CameraPosition")
-        return "Cam.uCameraPos.xyz";
+        return "(sIn.positionWS + sIn.viewVectorWS)";
     if (port == "Position")
         return "position";
     return "0.0";
@@ -254,6 +299,73 @@ std::string ResolveSourceExpr(CompileContext& ctx, const SgGraphEdge& edge, cons
 
 std::string ResolveNodeOutput(CompileContext& ctx, const std::string& nodeId, const std::string& portId,
                               const std::string& targetGlslType, bool vertexStage);
+
+// Records `propertyName` as the reader of each lane component that `selector` names. Returns the other
+// property that already reads one of them, or null.
+const std::string* ClaimPropertyLane(CompileContext& ctx, const SgPublicPropertyBinding& binding,
+                                     const std::string& selector, const std::string& propertyName)
+{
+    if (!ctx.PropertyLaneOwners)
+        return nullptr;
+    constexpr std::string_view kComponents = "xyzw";
+    for (const char component : selector)
+    {
+        const uint32_t key = static_cast<uint32_t>(binding.ParameterSlot) * 4u +
+                             static_cast<uint32_t>(kComponents.find(component));
+        std::string& owner = ctx.PropertyLaneOwners->GetOrInsert(key);
+        if (owner.empty())
+            owner = propertyName;
+        else if (owner != propertyName)
+            return &owner;
+    }
+    return nullptr;
+}
+
+/* An edge from a property reads the lane of the property's binding, the lane that a Parameter node of the
+   property reads. The read has the width of the binding's component or swizzle; a float broadcasts onto a vector
+   port, and every other width mismatch is a graph error. */
+std::string ResolvePropertyRead(CompileContext& ctx, const SgGraphEdge& edge, const SgGraphProperty& property,
+                                const std::string& targetGlslType)
+{
+    const std::string propertyType = GraphTypeToGlslType(property.Type);
+    const std::optional<SgPublicPropertyBinding> binding = ResolvePublicPropertyBinding(property.Name, propertyType);
+    const bool scalar = binding && !binding->FloatComponent.empty();
+    std::string selector;
+    if (binding)
+        selector = scalar ? binding->FloatComponent : binding->VectorSwizzle;
+    if (selector.empty())
+    {
+        ctx.result.Errors.push_back({"ShaderGraph: property '" + property.Name + "' (" + propertyType +
+                                         ") has no material lane to read. Name a color uBaseColor or uRimColor, "
+                                         "name a float uMetallic or uRoughness, or make the property a float or a vec2.",
+                                     edge.TargetNodeId});
+        return ZeroExpressionForType(targetGlslType);
+    }
+
+    const std::string read = ParameterLaneExpression(binding->ParameterSlot) + "." + selector;
+    if (const std::string* sharer = ClaimPropertyLane(ctx, *binding, selector, property.Name))
+    {
+        ctx.result.Errors.push_back({"ShaderGraph: properties '" + *sharer + "' and '" + property.Name +
+                                         "' both read material lane " + read +
+                                         ", so one would show the value of the other. Edges can read one float "
+                                         "property other than uMetallic and uRoughness, and no vec2 property beside "
+                                         "it. Give the other value as a pin default or a constant node.",
+                                     edge.TargetNodeId});
+        return ZeroExpressionForType(targetGlslType);
+    }
+    const std::string readType = scalar ? "float" : "vec" + std::to_string(selector.size());
+    if (readType == targetGlslType)
+        return read;
+    if (!ArePortTypesCompatible(GlslTypeToGraphType(readType), GlslTypeToGraphType(targetGlslType)))
+    {
+        ctx.result.Errors.push_back({"ShaderGraph: property '" + property.Name + "' reads a " + readType +
+                                         ", which port '" + edge.TargetPortId + "' (" + targetGlslType +
+                                         ") cannot take. Convert it with a node between them.",
+                                     edge.TargetNodeId});
+        return ZeroExpressionForType(targetGlslType);
+    }
+    return BroadcastScalarToVector(read, targetGlslType);
+}
 
 std::string ResolveSourceExpr(CompileContext& ctx, const SgGraphEdge& edge, const std::string& targetGlslType,
                               bool vertexStage)
@@ -288,8 +400,8 @@ std::string ResolveSourceExpr(CompileContext& ctx, const SgGraphEdge& edge, cons
             }
         }
     }
-    if (IsPropertyName(ctx.doc, edge.SourceNodeId))
-        return "Mat." + edge.SourceNodeId;
+    if (const SgGraphProperty* property = FindProperty(ctx.doc, edge.SourceNodeId))
+        return ResolvePropertyRead(ctx, edge, *property, targetGlslType);
     if (IsTextureName(ctx.doc, edge.SourceNodeId))
         return edge.SourceNodeId;
     return ResolveNodeOutput(ctx, edge.SourceNodeId, edge.SourcePortId, targetGlslType, vertexStage);
@@ -301,8 +413,8 @@ std::string ResolveNodeOutput(CompileContext& ctx, const std::string& nodeId, co
                               const std::string& targetGlslType, bool vertexStage)
 {
     const auto key = PortKey(nodeId, portId);
-    auto it = ctx.portExprs.find(key);
-    if (it == ctx.portExprs.end())
+    const std::string* cached = ctx.portExprs.Find(key);
+    if (!cached)
     {
         const SgGraphNode* graphNode = FindNode(ctx.doc, nodeId);
         if (!graphNode)
@@ -312,8 +424,8 @@ std::string ResolveNodeOutput(CompileContext& ctx, const std::string& nodeId, co
         }
 
         CompileNodeInstance(ctx, *graphNode, vertexStage);
-        it = ctx.portExprs.find(key);
-        if (it == ctx.portExprs.end())
+        cached = ctx.portExprs.Find(key);
+        if (!cached)
         {
             ctx.result.Errors.push_back(
                 {"ShaderGraph: missing output port '" + portId + "' on node '" + nodeId + "'.", nodeId});
@@ -324,7 +436,7 @@ std::string ResolveNodeOutput(CompileContext& ctx, const std::string& nodeId, co
     // Width adaptation runs on every resolution, cached or not: the topo pre-pass
     // in Compile warms the cache for every live node, and a fan-out port resolves
     // against a different target width per consumer.
-    std::string expr = it->second;
+    std::string expr = *cached;
     const std::string targetGraph = GlslTypeToGraphType(targetGlslType);
 
     if (targetGlslType == "vec3" && expr.rfind("vec4(", 0) == 0)
@@ -457,7 +569,7 @@ bool NormalInputUsesTangentSpace(const CompileContext& ctx, const SgGraphEdge& e
     if (typeId == "EngineInput")
         return edge.SourcePortId != "WorldNormal";
 
-    static const std::unordered_set<std::string> kTangentSpaceNormalNodes = {
+    constexpr std::array<std::string_view, 6> kTangentSpaceNormalNodes = {
         "SampleNormal",
         "NormalBlend",
         "NormalStrength",
@@ -465,7 +577,8 @@ bool NormalInputUsesTangentSpace(const CompileContext& ctx, const SgGraphEdge& e
         "NormalFromHeight",
         "BlendNormals",
     };
-    if (kTangentSpaceNormalNodes.count(typeId) > 0)
+    if (std::find(kTangentSpaceNormalNodes.begin(), kTangentSpaceNormalNodes.end(), typeId) !=
+        kTangentSpaceNormalNodes.end())
         return true;
 
     return false;
@@ -490,8 +603,6 @@ void EmitSurfaceFields(CompileContext& ctx, const SgGraphNode& node, const std::
     auto& body = *ctx.nodeBody;
     const auto input = SurfaceInputExpression(ctx, node, "Surface");
     body += "    SurfaceOutput " + target + " = " + (input.empty() ? "DefaultSurfaceOutput()" : input) + ";\n";
-    if (input.empty())
-        body += "    " + target + ".normalWS = normalize(sIn.normalWS);\n";
     for (const auto& field : kSurfaceFields)
     {
         const auto* edge = FindEdgeTo(ctx.doc, node.Id, field.Port);
@@ -525,7 +636,10 @@ void EmitSurfaceFields(CompileContext& ctx, const SgGraphNode& node, const std::
         }
         body += "    " + target + "." + field.Member + " = " + expr + ";\n";
     }
-    if (input.empty() && !FindEdgeTo(ctx.doc, node.Id, "CoatNormal") && !node.PortDefaults.count("CoatNormal"))
+    const bool hasNormal =
+        FindEdgeTo(ctx.doc, node.Id, "Normal") != nullptr || node.PortDefaults.count("Normal") != 0;
+    if (input.empty() && hasNormal && !FindEdgeTo(ctx.doc, node.Id, "CoatNormal") &&
+        !node.PortDefaults.count("CoatNormal"))
         body += "    " + target + ".coatNormalWS = " + target + ".normalWS;\n";
 }
 
@@ -574,7 +688,7 @@ void CompileSurfaceOperation(CompileContext& ctx, const SgGraphNode& node, const
         body += "#ifdef GE_ANISOTROPY_ENABLED\n    " + target + ".tangentWS = sIn.TBN[0];\n    " +
                 target + ".bitangentWS = sIn.TBN[1];\n#endif\n";
     }
-    ctx.portExprs[PortKey(node.Id, "Surface")] = target;
+    ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Surface"), target);
 }
 
 void CompileTriplanarTextureNode(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
@@ -612,8 +726,8 @@ void CompileTriplanarTextureNode(CompileContext& ctx, const SgGraphNode& node, b
     if (ctx.nodeBody)
         *ctx.nodeBody += decl.str();
 
-    ctx.portExprs[PortKey(node.Id, "rgb")] = rgbVar;
-    ctx.portExprs[PortKey(node.Id, "color")] = "vec4(" + rgbVar + ", 1.0)";
+    ctx.portExprs.InsertOrAssign(PortKey(node.Id, "rgb"), rgbVar);
+    ctx.portExprs.InsertOrAssign(PortKey(node.Id, "color"), "vec4(" + rgbVar + ", 1.0)");
 }
 
 void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgMaterialFunction& function,
@@ -634,7 +748,8 @@ void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgM
 
     // Allocate a fresh namespace for every invocation, including nested calls.
     CompileContext body{function.Graph, ctx.library, ctx.result, ctx.nodeBody, {}, {}, {}, &ctx,
-                        ctx.prefix + "_fn" + std::to_string(ctx.nextFunctionCall++), {}};
+                        ctx.prefix + "_fn" + std::to_string(ctx.nextFunctionCall++), {}, {}, false,
+                        ctx.PropertyLaneOwners};
     FlatSet<std::string> names;
     FlatSet<std::string> inputs;
     bool hasOutput = false;
@@ -655,7 +770,7 @@ void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgM
             inputs.Insert(port.Name);
             if (const auto* edge = FindEdgeTo(ctx.doc, call.Id, port.Name); edge && NormalInputUsesTangentSpace(ctx, *edge))
                 body.tangentNormals.Insert(PortKey(node.Id, "value"));
-            body.portExprs[PortKey(node.Id, "value")] = GetInputForPort(ctx, call, port, vertexStage);
+            body.portExprs.InsertOrAssign(PortKey(node.Id, "value"), GetInputForPort(ctx, call, port, vertexStage));
         }
     }
     if (!hasOutput)
@@ -684,14 +799,14 @@ void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgM
             ctx.tangentNormals.Insert(PortKey(call.Id, port.Name));
         const auto resultName = body.prefix + "_return" + std::to_string(&node - function.Graph.Nodes.data());
         *ctx.nodeBody += port.GlslType + " " + resultName + " = " + expression + ";\n";
-        ctx.portExprs[PortKey(call.Id, port.Name)] = resultName;
+        ctx.portExprs.InsertOrAssign(PortKey(call.Id, port.Name), resultName);
     }
     ctx.variantDefines.insert(ctx.variantDefines.end(), body.variantDefines.begin(), body.variantDefines.end());
 }
 
 void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
 {
-    if (!ctx.visited.insert(node.Id).second)
+    if (!ctx.visited.Insert(node.Id))
     {
         ctx.result.Errors.push_back({"ShaderGraph: cyclic dependency at node '" + node.Id + "'.", node.Id});
         return;
@@ -710,9 +825,10 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
             const auto key = Rendering::MaterialCollectionParameterId(node.TypeId, port.Name, vector);
             const auto low = static_cast<std::uint32_t>(key);
             const auto high = static_cast<std::uint32_t>(key >> 32);
-            ctx.portExprs[PortKey(node.Id, port.Name)] = "GE_MaterialCollectionValue(uvec2(" +
-                std::to_string(low) + "u, " + std::to_string(high) + "u), " + port.DefaultExpression +
-                (vector ? ")" : ").x");
+            ctx.portExprs.InsertOrAssign(
+                PortKey(node.Id, port.Name),
+                "GE_MaterialCollectionValue(uvec2(" + std::to_string(low) + "u, " + std::to_string(high) + "u), " +
+                    port.DefaultExpression + (vector ? ")" : ").x"));
         }
         return;
     }
@@ -746,14 +862,14 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         const auto value = SanitizeTemp(node.Id) + "_switch";
         *ctx.nodeBody += "#ifdef GE_USER_" + *keyword + "\nconst float " + value +
                          " = 1.0;\n#else\nconst float " + value + " = 0.0;\n#endif\n";
-        ctx.portExprs[PortKey(node.Id, "value")] = value;
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), value);
         return;
     }
 
     if (typeId == "FloatParameter" || typeId == "Vec2Parameter" || typeId == "Vec3Parameter" ||
         typeId == "Vec4Parameter" || typeId == "ColorParameter")
     {
-        ctx.portExprs[PortKey(node.Id, "value")] = ParameterSlotExpression(node, typeId);
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), ParameterSlotExpression(node, typeId));
         return;
     }
 
@@ -764,7 +880,7 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         positionPort.GlslType = "vec3";
         positionPort.DefaultExpression = "position";
         const std::string pos = GetInputForPort(ctx, node, positionPort, vertexStage);
-        ctx.portExprs[PortKey(node.Id, "out")] = "SG_Billboard(" + pos + ", inst)";
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "out"), "SG_Billboard(" + pos + ", inst)");
         return;
     }
 
@@ -795,7 +911,7 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         {
             if (const auto expr = GetEngineInputExpr(port.Name, vertexStage))
             {
-                ctx.portExprs[PortKey(node.Id, port.Name)] = *expr;
+                ctx.portExprs.InsertOrAssign(PortKey(node.Id, port.Name), *expr);
                 continue;
             }
             /* Only report a port the vertex path actually reads: EngineInput
@@ -806,7 +922,7 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
                                              "' is not available in the vertex stage (node '" +
                                              node.Id + "' feeds Vertex Pos).",
                                          node.Id});
-            ctx.portExprs[PortKey(node.Id, port.Name)] = ZeroExpressionForType(port.GlslType);
+            ctx.portExprs.InsertOrAssign(PortKey(node.Id, port.Name), ZeroExpressionForType(port.GlslType));
         }
         return;
     }
@@ -864,12 +980,12 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
         decl << ");\n";
         if (ctx.nodeBody)
             *ctx.nodeBody += decl.str();
-        ctx.portExprs[PortKey(node.Id, "result")] = temp;
-        ctx.portExprs[PortKey(node.Id, overload->Outputs[0].Name)] = temp;
-        ctx.portExprs[PortKey(node.Id, "value")] = temp;
-        ctx.portExprs[PortKey(node.Id, "out")] = temp;
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "result"), temp);
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, overload->Outputs[0].Name), temp);
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), temp);
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "out"), temp);
         if (overload->Outputs[0].GlslType == "vec4")
-            ctx.portExprs[PortKey(node.Id, "color")] = temp;
+            ctx.portExprs.InsertOrAssign(PortKey(node.Id, "color"), temp);
         return;
     }
 
@@ -901,13 +1017,13 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
     {
         if (output.Name.empty())
             continue;
-        ctx.portExprs[PortKey(node.Id, output.Name)] = prefix + "_" + output.Name;
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, output.Name), prefix + "_" + output.Name);
     }
 }
 
-void CollectUpstream(const SgGraphDocument& doc, const std::string& nodeId, std::unordered_set<std::string>& live)
+void CollectUpstream(const SgGraphDocument& doc, const std::string& nodeId, FlatSet<std::string>& live)
 {
-    if (!live.insert(nodeId).second)
+    if (!live.Insert(nodeId))
         return;
     for (const auto& edge : doc.Edges)
     {
@@ -919,43 +1035,74 @@ void CollectUpstream(const SgGraphDocument& doc, const std::string& nodeId, std:
     }
 }
 
-std::vector<std::string> TopoSort(const SgGraphDocument& doc, const std::unordered_set<std::string>& live)
+// The live nodes in dependency order. Of the nodes that are ready, the one whose id sorts first as text
+// comes first ("n10" before "n9"), so the emitted text depends on the graph only.
+std::vector<std::string> TopoSort(const SgGraphDocument& doc, const FlatSet<std::string>& live)
 {
-    std::unordered_map<std::string, int> indegree;
-    std::unordered_map<std::string, std::vector<std::string>> adj;
+    FlatMap<std::string, int> indegree;
+    FlatMap<std::string, std::vector<std::string>> adj;
     for (const auto& id : live)
-        indegree[id] = 0;
+        indegree.InsertOrAssign(id, 0);
 
     for (const auto& edge : doc.Edges)
     {
-        if (!live.count(edge.TargetNodeId) || !live.count(edge.SourceNodeId))
+        if (!live.Contains(edge.TargetNodeId) || !live.Contains(edge.SourceNodeId))
             continue;
         if (IsPropertyName(doc, edge.SourceNodeId) || IsTextureName(doc, edge.SourceNodeId))
             continue;
-        adj[edge.SourceNodeId].push_back(edge.TargetNodeId);
-        ++indegree[edge.TargetNodeId];
+        adj.GetOrInsert(edge.SourceNodeId).push_back(edge.TargetNodeId);
+        ++indegree.GetOrInsert(edge.TargetNodeId);
     }
 
-    std::vector<std::string> queue;
+    FlatSet<std::string> ready;
     for (const auto& [id, deg] : indegree)
     {
         if (deg == 0)
-            queue.push_back(id);
+            ready.Insert(id);
     }
 
     std::vector<std::string> order;
-    while (!queue.empty())
+    while (!ready.Empty())
     {
-        const std::string n = queue.back();
-        queue.pop_back();
-        order.push_back(n);
-        for (const auto& next : adj[n])
+        const std::string nodeId = *ready.begin();
+        ready.Erase(nodeId);
+        order.push_back(nodeId);
+        const std::vector<std::string>* targets = adj.Find(nodeId);
+        if (!targets)
+            continue;
+        for (const auto& next : *targets)
         {
-            if (--indegree[next] == 0)
-                queue.push_back(next);
+            if (--indegree.GetOrInsert(next) == 0)
+                ready.Insert(next);
         }
     }
     return order;
+}
+
+// Writes the surface field that an edge into the sink port feeds. A port with no edge keeps the
+// DefaultSurfaceOutput value: the interpolated normal for Normal.
+void EmitSinkInput(CompileContext& ctx, const SgGraphNode& sink, std::ostringstream& surfaceFn, const char* port,
+                   const char* field, const char* glslType)
+{
+    const SgGraphEdge* edge = FindEdgeTo(ctx.doc, sink.Id, port);
+    if (!edge)
+        return;
+
+    std::string expr = ResolveSourceExpr(ctx, *edge, glslType, false);
+    if (std::string_view(port) == "Normal")
+    {
+        if (NormalInputUsesTangentSpace(ctx, *edge))
+        {
+            ctx.wiringNormalTs = true;
+            ctx.variantDefines.push_back("HAS_TANGENT");
+            expr = "normalize(sIn.TBN * " + expr + ")";
+        }
+        else
+        {
+            expr = "normalize(" + expr + ")";
+        }
+    }
+    surfaceFn << "    o." << field << " = " << expr << ";\n";
 }
 
 } // namespace
@@ -965,7 +1112,7 @@ SgCompileResult SgGraphCompiler::ValidateFunction(const SgMaterialFunction& func
     SgCompileResult result;
     SgGraphDocument parent;
     std::string body;
-    CompileContext context{parent, library, result, &body, {}, {}, {}, nullptr, {}, {}};
+    CompileContext context{parent, library, result, &body, {}, {}, {}, nullptr, {}, {}, {}, false, nullptr};
     SgGraphNode call;
     call.TypeId = function.Path.stem().string();
     call.Id = "preview";
@@ -982,15 +1129,12 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
     result.VariantDefines = doc.VariantDefines;
 
     const SgGraphNode* surfaceSink = nullptr;
-    const SgGraphNode* vertexSink = nullptr;
     for (const auto& node : doc.Nodes)
     {
-        const std::string t = ResolveNodeTypeAlias(node.TypeId);
-        if (t == "SurfaceOutput")
+        if (ResolveNodeTypeAlias(node.TypeId) == "SurfaceOutput")
             surfaceSink = &node;
-        if (t == "VertexOutput")
-            vertexSink = &node;
     }
+    const SgGraphNode* vertexSink = FindWiredVertexSink(doc);
 
     if (!surfaceSink)
     {
@@ -999,15 +1143,17 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
         return result;
     }
 
-    std::unordered_set<std::string> surfaceLive;
+    FlatSet<std::string> surfaceLive;
     CollectUpstream(doc, surfaceSink->Id, surfaceLive);
 
-    std::unordered_set<std::string> vertexLive;
+    FlatSet<std::string> vertexLive;
     if (vertexSink)
         CollectUpstream(doc, vertexSink->Id, vertexLive);
 
+    FlatMap<uint32_t, std::string> propertyLaneOwners;
     std::string surfaceNodeBody;
-    CompileContext surfaceCtx{doc, library, result, &surfaceNodeBody, {}, {}, {}, nullptr, {}, {}};
+    CompileContext surfaceCtx{doc, library, result, &surfaceNodeBody, {}, {}, {}, nullptr, {}, {}, {}, false,
+                              &propertyLaneOwners};
     const auto surfaceOrder = TopoSort(doc, surfaceLive);
     for (const auto& nodeId : surfaceOrder)
     {
@@ -1025,8 +1171,9 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
     if (vertexSink)
     {
         std::string vertexNodeBody;
-        CompileContext vertexCtx{doc, library, result, &vertexNodeBody, {}, {}, {}, nullptr, {}, {}};
-        vertexCtx.visited.clear();
+        CompileContext vertexCtx{doc, library, result, &vertexNodeBody, {}, {}, {}, nullptr, {}, {}, {}, false,
+                                 &propertyLaneOwners};
+        vertexCtx.visited.Clear();
         const auto vertexOrder = TopoSort(doc, vertexLive);
         for (const auto& nodeId : vertexOrder)
         {
@@ -1039,22 +1186,23 @@ SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNod
         std::ostringstream vertexFn;
         vertexFn << "\n#ifdef GE_STAGE_VERTEX\nvec3 ModifyVertex(vec3 position, InstanceData inst)\n{\n";
         vertexFn << vertexNodeBody;
-        if (const SgGraphEdge* edge = FindEdgeTo(doc, vertexSink->Id, "PositionOffset"))
-        {
-            std::string expr = ResolveSourceExpr(vertexCtx, *edge, "vec3", true);
-            vertexFn << "    return position + " << expr << ";\n";
-        }
-        else
-            vertexFn << "    return position;\n";
+        const SgGraphEdge* offsetEdge = FindEdgeTo(doc, vertexSink->Id, kVertexOffsetPort);
+        vertexFn << "    return position + " << ResolveSourceExpr(vertexCtx, *offsetEdge, "vec3", true) << ";\n";
         vertexFn << "}\n#endif // GE_STAGE_VERTEX\n";
         result.Body += vertexFn.str();
-        result.VariantDefines.push_back("HAS_VERTEX_MODIFIER");
+        result.VariantDefines.push_back(kVertexModifierDefine);
     }
 
     result.VariantDefines.insert(result.VariantDefines.end(), surfaceCtx.variantDefines.begin(),
                                  surfaceCtx.variantDefines.end());
     result.Success = result.Errors.empty();
     return result;
+}
+
+bool SgGraphCompiler::EmitsVertexModifier(const SgGraphDocument& doc)
+{
+    return FindWiredVertexSink(doc) != nullptr ||
+           std::find(doc.VariantDefines.begin(), doc.VariantDefines.end(), kVertexModifierDefine) != doc.VariantDefines.end();
 }
 
 } // namespace GameEngine::ShaderGraph

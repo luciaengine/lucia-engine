@@ -3,7 +3,6 @@ cmake_minimum_required(VERSION 3.20)
 project(FileWatcher VERSION 1.0.0 LANGUAGES CXX)
 
 set(FILEWATCHER_SOURCES
-    Source/FileIdentity.cpp
     Source/FileWatcher.cpp
 )
 if(NOT WIN32)
@@ -15,6 +14,7 @@ add_library(FileWatcher OBJECT ${FILEWATCHER_SOURCES})
 
 target_compile_features(FileWatcher PUBLIC cxx_std_20)
 
+# Public header: FileWatcher/FileWatcher.h, which includes FileSystem/FileIdentity.h.
 # The watcher implementation uses the header-only Platform thread utilities.
 target_include_directories(FileWatcher
     PUBLIC
@@ -30,7 +30,7 @@ else()
 endif()
 
 target_link_libraries(FileWatcher
-    PUBLIC Logger Types
+    PUBLIC Logger Types FileSystemCore
 )
 
 if(APPLE AND NOT GE_MOBILE)

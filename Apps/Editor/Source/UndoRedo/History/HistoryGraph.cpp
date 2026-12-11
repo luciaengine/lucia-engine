@@ -1,8 +1,9 @@
 #include "UndoRedo/History/HistoryGraph.h"
 
+#include "UndoRedo/History/CompoundHistoryCommand.h"
+
 #include <algorithm>
 #include <cassert>
-#include <queue>
 #include <utility>
 
 namespace GameEngine::Editor
@@ -18,6 +19,11 @@ std::string HistoryGraph::Node::GetDescription() const
     return Command->GetDescription();
 }
 
+std::string HistoryGraph::Node::GetTitle() const
+{
+    return Command->GetTitle();
+}
+
 const char* HistoryGraph::Node::GetTypeName() const
 {
     return Command->GetTypeName();
@@ -28,6 +34,15 @@ const HistoryGraph::Node* HistoryGraph::Find(NodeId id) const
     const auto found = std::lower_bound(m_Nodes.begin(), m_Nodes.end(), id,
                                         [](const Node& node, NodeId value) { return node.Id < value; });
     return found != m_Nodes.end() && found->Id == id ? &*found : nullptr;
+}
+
+HistoryGraph::NodeId HistoryGraph::GetDocumentRevision(const void* document) const
+{
+    for (const Node* node = Find(m_Current); node; node = Find(node->Parent))
+        if (node->Documents.Contains(document))
+            return node->Id;
+    const NodeId* rootRevision = m_RootDocumentRevisions.Find(document);
+    return rootRevision ? *rootRevision : 0;
 }
 
 std::vector<HistoryGraph::NodeId> HistoryGraph::GetAncestors() const
@@ -58,19 +73,43 @@ std::vector<HistoryGraph::NodeId> HistoryGraph::GetFuture() const
 }
 
 void HistoryGraph::Append(NodeId id, std::unique_ptr<IEditorCommand> command, std::size_t maxCount,
-                          std::size_t maxBytes)
+                          std::size_t maxBytes, FlatSet<const void*> documents)
 {
     SetPreferredChild(m_Current, id);
     Node node;
     node.Id = id;
     node.Parent = m_Current;
+    node.Number = ++m_MadeCount;
     node.MemoryBytes = command ? command->EstimateMemoryBytes() : 0u;
     node.Timestamp = std::chrono::system_clock::now();
     node.Command = std::move(command);
+    node.Documents = std::move(documents);
     m_TotalMemoryBytes += node.MemoryBytes;
     m_Nodes.push_back(std::move(node));
     m_Current = id;
     Trim(maxCount, maxBytes);
+}
+
+void HistoryGraph::AddDocument(NodeId id, const void* document)
+{
+    if (Node* node = FindMutable(id))
+        node->Documents.Insert(document);
+}
+
+bool HistoryGraph::JoinCurrent(std::unique_ptr<IEditorCommand> command, std::size_t maxCount, std::size_t maxBytes)
+{
+    Node* node = FindMutable(m_Current);
+    if (!node || !command || node->PreferredChild != 0)
+        return false;
+    const std::size_t previousBytes = node->MemoryBytes;
+    auto joined = std::make_unique<CompoundHistoryCommand>(node->Command->GetName());
+    joined->Add(std::move(node->Command));
+    joined->Add(std::move(command));
+    node->MemoryBytes = joined->EstimateMemoryBytes();
+    node->Command = std::move(joined);
+    m_TotalMemoryBytes = m_TotalMemoryBytes - previousBytes + node->MemoryBytes;
+    Trim(maxCount, maxBytes);
+    return true;
 }
 
 bool HistoryGraph::Undo()
@@ -87,6 +126,7 @@ bool HistoryGraph::Redo()
 
 bool HistoryGraph::Checkout(NodeId destination)
 {
+    m_LastPassedOver.clear();
     if (destination == m_Current)
         return true;
     if (destination != m_Root && !Find(destination))
@@ -111,14 +151,18 @@ bool HistoryGraph::Checkout(NodeId destination)
         }
     }
 
+    std::vector<NodeId> passedOver;
     std::size_t undone = 0;
     for (NodeId id : backwards)
     {
-        if (!Find(id)->Command->TryUndo())
+        const ReplayResult result = Find(id)->Command->TryUndo();
+        if (result == ReplayResult::Refused)
         {
             RestoreUndone(backwards, undone);
             return false;
         }
+        if (result == ReplayResult::PassedOver)
+            passedOver.push_back(id);
         ++undone;
     }
 
@@ -126,13 +170,16 @@ bool HistoryGraph::Checkout(NodeId destination)
     std::size_t redone = 0;
     for (NodeId id : forwards)
     {
-        if (!Find(id)->Command->TryRedo())
+        const ReplayResult result = Find(id)->Command->TryRedo();
+        if (result == ReplayResult::Refused)
         {
             while (redone > 0)
                 Find(forwards[--redone])->Command->TryUndo();
             RestoreUndone(backwards, undone);
             return false;
         }
+        if (result == ReplayResult::PassedOver)
+            passedOver.push_back(id);
         ++redone;
     }
 
@@ -140,7 +187,12 @@ bool HistoryGraph::Checkout(NodeId destination)
         SetPreferredChild(Find(id)->Parent, id);
     for (NodeId id : forwards)
         SetPreferredChild(Find(id)->Parent, id);
+    for (NodeId id : backwards)
+        FindMutable(id)->PassedOver = std::find(passedOver.begin(), passedOver.end(), id) != passedOver.end();
+    for (NodeId id : forwards)
+        FindMutable(id)->PassedOver = std::find(passedOver.begin(), passedOver.end(), id) != passedOver.end();
     m_Current = destination;
+    m_LastPassedOver = std::move(passedOver);
     for (NodeId id : backwards)
         Find(id)->Command->NotifyReplay();
     for (NodeId id : forwards)
@@ -182,97 +234,54 @@ void HistoryGraph::RestoreUndone(const std::vector<NodeId>& backwards, std::size
         Find(backwards[--count])->Command->TryRedo();
 }
 
+bool HistoryGraph::ExceedsBudget(std::size_t maxCount, std::size_t maxBytes) const
+{
+    if (maxCount != 0 && m_Nodes.size() > maxCount)
+        return true;
+    return maxBytes != 0 && m_TotalMemoryBytes > maxBytes && m_Nodes.size() > 1;
+}
+
 void HistoryGraph::Trim(std::size_t maxCount, std::size_t maxBytes)
 {
-    size_t remaining = m_Nodes.size();
-    const auto overBudget = [&] {
-        return remaining > 1 && ((maxCount && remaining > maxCount) ||
-                                 (maxBytes && m_TotalMemoryBytes > maxBytes));
-    };
-    if (!overBudget())
-        return;
-
-    const size_t rootSlot = remaining;
-    struct Slot
+    while (ExceedsBudget(maxCount, maxBytes))
     {
-        size_t Parent = 0;
-        size_t Children = 0;
-        NodeId NewestChild = 0;
-        bool OnPath = false;
-        bool Removed = false;
-    };
-    std::vector<Slot> slots(remaining + 1);
-    for (size_t i = 0; i < remaining; ++i)
-    {
-        const Node& node = m_Nodes[i];
-        const size_t parent = node.Parent == m_Root ? rootSlot :
-            static_cast<size_t>(Find(node.Parent) - m_Nodes.data());
-        slots[i].Parent = parent;
-        ++slots[parent].Children;
-    }
-    const size_t current = static_cast<size_t>(Find(m_Current) - m_Nodes.data());
-    for (size_t i = current; i != rootSlot; i = slots[i].Parent)
-        slots[i].OnPath = true;
-
-    std::priority_queue<size_t, std::vector<size_t>, std::greater<>> leaves;
-    for (size_t i = 0; i < remaining; ++i)
-        if (!slots[i].OnPath && !slots[i].Children)
-            leaves.push(i);
-
-    size_t nextAncestor = 0;
-    size_t newRootSlot = rootSlot;
-    while (overBudget())
-    {
-        size_t index;
-        if (!leaves.empty())
+        const auto path = GetAncestors();
+        FlatSet<NodeId> onPath;
+        FlatSet<NodeId> parents;
+        for (NodeId id : path)
+            onPath.Insert(id);
+        for (const Node& node : m_Nodes)
+            parents.Insert(node.Parent);
+        const auto leaf = std::find_if(m_Nodes.begin(), m_Nodes.end(), [&onPath, &parents](const Node& node)
+                                       { return !onPath.Contains(node.Id) && !parents.Contains(node.Id); });
+        if (leaf != m_Nodes.end())
         {
-            index = leaves.top();
-            leaves.pop();
-            const size_t parent = slots[index].Parent;
-            if (--slots[parent].Children == 0 && parent != rootSlot && !slots[parent].OnPath)
-                leaves.push(parent);
-        }
-        else
-        {
-            while (!slots[nextAncestor].OnPath)
-                ++nextAncestor;
-            index = nextAncestor++;
-            newRootSlot = index;
-        }
-        slots[index].Removed = true;
-        m_TotalMemoryBytes -= m_Nodes[index].MemoryBytes;
-        --remaining;
-    }
-
-    for (size_t i = 0; i < m_Nodes.size(); ++i)
-        if (!slots[i].Removed)
-            slots[slots[i].Parent].NewestChild = m_Nodes[i].Id;
-
-    if (newRootSlot != rootSlot)
-    {
-        m_Root = m_Nodes[newRootSlot].Id;
-        m_RootPreferredChild = m_Nodes[newRootSlot].PreferredChild;
-    }
-    const auto repairPreferred = [&](NodeId& preferred, size_t index) {
-        const Node* child = Find(preferred);
-        if (child && slots[static_cast<size_t>(child - m_Nodes.data())].Removed)
-            preferred = slots[index].NewestChild;
-    };
-    repairPreferred(m_RootPreferredChild, newRootSlot);
-    for (size_t i = 0; i < m_Nodes.size(); ++i)
-        if (!slots[i].Removed)
-            repairPreferred(m_Nodes[i].PreferredChild, i);
-
-    size_t write = 0;
-    for (size_t read = 0; read < m_Nodes.size(); ++read)
-    {
-        if (slots[read].Removed)
+            const NodeId parent = leaf->Parent;
+            const bool preferred = PreferredChild(parent) == leaf->Id;
+            m_TotalMemoryBytes -= leaf->MemoryBytes;
+            m_Nodes.erase(leaf);
+            if (preferred)
+                SetPreferredChild(parent, NewestChild(parent));
             continue;
-        if (write != read)
-            m_Nodes[write] = std::move(m_Nodes[read]);
-        ++write;
+        }
+        assert(path.size() > 1 && "ExceedsBudget guarantees at least two revisions when no off-path leaf remains");
+        const NodeId newRoot = path.front();
+        const Node* rootNode = Find(newRoot);
+        for (const void* document : rootNode->Documents)
+            m_RootDocumentRevisions.InsertOrAssign(document, newRoot);
+        m_RootPreferredChild = PreferredChild(newRoot);
+        m_Root = newRoot;
+        m_TotalMemoryBytes -= rootNode->MemoryBytes;
+        std::erase_if(m_Nodes, [newRoot](const Node& node) { return node.Id == newRoot; });
     }
-    m_Nodes.resize(write);
+}
+
+HistoryGraph::NodeId HistoryGraph::NewestChild(NodeId parent) const
+{
+    for (auto node = m_Nodes.rbegin(); node != m_Nodes.rend(); ++node)
+        if (node->Parent == parent)
+            return node->Id;
+    return 0;
 }
 
 } // namespace GameEngine::Editor

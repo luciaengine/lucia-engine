@@ -38,11 +38,6 @@ namespace GameEngine::Ocean
 class OceanDynWaves
 {
 public:
-    void RebaseOrigin(float32 shiftX, float32 shiftZ)
-    {
-        m_State[0].RebaseOrigin(shiftX, shiftZ);
-        m_State[1].RebaseOrigin(shiftX, shiftZ);
-    }
     bool Initialize(::GameEngine::Rendering::IDevice* device);
     bool IsReady() const { return m_Ready; }
 
@@ -66,6 +61,10 @@ public:
     ::GameEngine::Rendering::SamplerHandle GetSampler() const { return m_Sampler; }
     const OceanCascadeLayoutGPU& GetLayout() const;
     const OceanCascadeLayoutGPU& GetLayout(const Rendering::RenderGraph::RGFrame& frame) const;
+    // The layout moved into the frame of `anchor` (OceanCascadeArray::LayoutInAnchor).
+    OceanCascadeLayoutGPU LayoutInAnchor(const OceanAnchor& anchor) const;
+    OceanCascadeLayoutGPU LayoutInAnchor(const Rendering::RenderGraph::RGFrame& frame,
+                                         const OceanAnchor& anchor) const;
 
     // Frame consumers import the planned final output; each step imports its own pair.
     ::GameEngine::Rendering::RenderGraph::RGTexture ImportWriteRG(
@@ -78,7 +77,16 @@ public:
     /// Render-thread declaration; the frame owns the plan until it resets or is destroyed.
     /// Call ForgetFrame before destroying the stream; planning does not commit history.
     const OceanCascadeFramePlan& PlanSubsteps(Rendering::RenderGraph::RGFrame& frame,
-                                             float cameraX, float cameraZ);
+                                              const OceanSnapEye& eye);
+    const OceanCascadeFramePlan& PlanSubsteps(Rendering::RenderGraph::RGFrame& frame,
+                                              float cameraX, float cameraZ)
+    {
+        return PlanSubsteps(frame, OceanSnapEye{OceanAnchor{}, cameraX, cameraZ});
+    }
+
+    // Direct snap helpers for standalone tests and non-planned callers.
+    void BeginFrame(const OceanSnapEye& eye);
+    uint32 BeginSubstep(const OceanSnapEye& eye);
 
     /// Render-thread retirement releases borrowed plan pointers and preserves recorded history.
     void ForgetFrame(const Rendering::RenderGraph::RGFrame& frame)
@@ -118,6 +126,8 @@ public:
     bool IsQuiescent() const { return m_SimulatedSecondsSinceImpulse >= kQuiescentSeconds; }
 
     // Upload one immutable step's parameters before preparing its descriptor bindings.
+    void FillParams(OceanDynWavesParamsGPU& out);
+    void FillParams(OceanDynWavesParamsGPU& out, uint32 writeIndex, uint32 substepIndex) const;
     void FillParams(OceanDynWavesParamsGPU& out, const OceanCascadeStep& step,
                     uint32 substepIndex) const;
 

@@ -47,7 +47,7 @@ struct ScopedPhysicsWorld
         settings.maxContactConstraints = 64;
         if (PhysicsECS::PhysicsWorldService::IsInitialized())
             PhysicsECS::PhysicsWorldService::Shutdown();
-        PhysicsECS::PhysicsWorldService::Initialize(settings);
+        PhysicsECS::PhysicsWorldService::Initialize(settings, nullptr);
     }
     ~ScopedPhysicsWorld() { PhysicsECS::PhysicsWorldService::Shutdown(); }
 };

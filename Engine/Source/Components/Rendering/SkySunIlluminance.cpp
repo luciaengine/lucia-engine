@@ -132,6 +132,15 @@ ECS::EntityHandle ResolvedSunLight(ECS::World& world, const SkyEnvironment& sky)
     return brightest;
 }
 
+uint32_t SunCandidateCount(ECS::World& world)
+{
+    uint32_t count = 0;
+    world.Query<ECS::Read<Light>>().Each([&count](const Light& light) {
+        if (SunCandidateUnitless(light) > 0.0f)
+            ++count;
+    });
+    return count;
+}
 ECS::EntityHandle FollowedSunLight(ECS::World& world, const SkyEnvironment& sky)
 {
     if (DirectionalLight(world, sky.SunLight))

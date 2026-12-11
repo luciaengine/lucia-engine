@@ -2,13 +2,17 @@
 
 #include "Animation/AnimationEvent.h"
 #include "AssetCore/Asset.h"
+#include "AssetCore/AssetRegistry.h"
 #include "Types/ByteBuffer.h"
 #include "Types/Types.h"
 #include "Types/StringId.h"
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -81,9 +85,9 @@ struct AnimKeyframe
 
 struct AnimChannel
 {
-    uint32 boneIndex;                       // legacy fallback (clip's source-skeleton index)
-    StringId targetNameId = 0;              // hashed at clip load; primary key for sample-time
-                                            // name resolution. 0 = "no name; use boneIndex".
+    uint32 boneIndex;                       // the bone of the source skeleton; SkeletonData::BoneOfChannel
+                                            // uses it when that bone has the channel's name
+    StringId targetNameId = 0;              // hashed name; 0 = no name
     String targetName;                     // editor display + JSON round-trip
     AnimPath path;                          // which TRS component this channel animates
     AnimInterp interp = AnimInterp::Linear; // glTF sampler interpolation
@@ -140,9 +144,9 @@ class AnimationClip : public ::GameEngine::Asset
     bool LoadFromData(std::span<const uint8> data) override;
     void Unload() override;
 
-    /// Loads every clip from one parse of the FBX bytes, on the caller's thread. Does not synchronize the list or the
-    /// clips: the caller owns the clips until the call returns. Each clip reads the stack at its selected index with
-    /// the import options of its own path; its state tells if it loaded. A null entry refuses the call, and no clip loads.
+    /// Clears and loads every clip from one parse of the FBX bytes, on the caller's thread, without a lock: the caller
+    /// owns the clips until the call returns. Each clip reads the stack at its selected index with the import options
+    /// of its own path; its state tells if it loaded. A null entry refuses the call with an error, and no clip loads.
     static void LoadFbxClipsFromData(std::span<const uint8> data, std::span<const SharedPtr<AnimationClip>> clips);
 
     float32 GetDuration() const
@@ -153,6 +157,12 @@ class AnimationClip : public ::GameEngine::Asset
     /// Authoring view, materialized from the lossless archive. Edits, loads and
     /// borrowed authoring views must be externally serialized. First reads are synchronized.
     const std::vector<AnimChannel>& GetChannels() const;
+    /// Differs after each write of the channel list: a load, an unload, a copy, a restore, a channel added or named.
+    /// Key edits do not set it. No two writes of any two clips get the same stamp, so a new clip in a slot never matches.
+    uint64 GetChannelsStamp() const
+    {
+        return m_ChannelsStamp.load(std::memory_order_acquire);
+    }
     /// Immutable playback snapshot. Retain it through sampling or GPU upload.
     SharedPtr<const AnimationClipData> GetRuntimeData() const;
     size_t GetMemoryUsage() const override;
@@ -163,9 +173,14 @@ class AnimationClip : public ::GameEngine::Asset
     {
         return m_SelectedAnimation;
     }
-    const std::filesystem::path& GetSourcePath() const
+    /// The model the clip was made for, as the clip file names it: a GUID and a path. Empty when it names none.
+    const ::GameEngine::AssetReference& GetSourceModel() const
     {
-        return m_SourcePath;
+        return m_SourceModel;
+    }
+    bool NamesSourceModel() const
+    {
+        return !m_SourceModel.guid.IsNull() || !m_SourceModel.path.empty();
     }
     uint32 GetSourceAnimationIndex() const
     {
@@ -188,7 +203,7 @@ class AnimationClip : public ::GameEngine::Asset
     {
         m_SelectedAnimation = idx;
     }
-    void SetSourceInfo(const std::filesystem::path& sourcePath, uint32 sourceAnimationIndex);
+    void SetSource(const ::GameEngine::AssetReference& model, uint32 animationIndex);
     // Copies the keys, duration and source of `other` into this editable clip. The settings and events are left
     // empty: the editable format (.anim) does not hold them.
     void CopyFrom(const AnimationClip& other);
@@ -238,9 +253,11 @@ class AnimationClip : public ::GameEngine::Asset
     bool RebuildRuntimeData();
     void AdoptLoadedData(AnimationClip& loaded, SharedPtr<const AnimationClipData> runtime);
     void RecomputeDuration();
+    // Sets a new channels stamp from the process counter. Call after the write of the channel list.
+    void ChannelsWritten();
 
     uint32 m_SelectedAnimation = 0u;
-    std::filesystem::path m_SourcePath;
+    ::GameEngine::AssetReference m_SourceModel;
     uint32 m_SourceAnimationIndex = 0u;
 
     float32 m_Duration = 0.0f;
@@ -248,6 +265,7 @@ class AnimationClip : public ::GameEngine::Asset
     mutable std::mutex m_AuthoringMutex;
     SharedPtr<const AnimationClipData> m_RuntimeData;
     float32 m_PublishedDuration = 0.0f;
+    std::atomic<uint64> m_ChannelsStamp{0}; // set with release order by ChannelsWritten
     AnimationClipSettings m_Settings;
     AnimationEventTrack m_EventTrack;
 

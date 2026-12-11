@@ -36,12 +36,12 @@ namespace
 struct alignas(16) SprayParamsGPU
 {
     Mathematics::Matrix4x4 ViewProjection, View;
-    Mathematics::Vector4 Camera, Right, Up, WindTime, Emission, Appearance, Controls, Shift, Light, Viewport;
+    Mathematics::Vector4 Camera, Right, Up, WindTime, Emission, Appearance, Controls, Light, Viewport;
     OceanCascadeLayoutGPU Layout{};
     Mathematics::Vector4 Interaction;
     uint32 ResourceFlags[4]{};
 };
-static_assert(sizeof(SprayParamsGPU) == 448);
+static_assert(sizeof(SprayParamsGPU) == 432);
 constexpr uint64 kParticleBytes = 64;
 // Image bindings 2..27 of the shape set, less the uniform blocks at 4 and 15.
 constexpr uint32 kShapeTextureCount = 24;
@@ -112,6 +112,7 @@ struct OceanSprayGPU::FramePlan
 OceanSprayGPU::OceanSprayGPU() = default;
 OceanSprayGPU::~OceanSprayGPU()
 {
+    m_ViewReleased.Reset();
     if (m_Device && m_Sampler.IsValid())
         m_Device->DestroySampler(m_Sampler);
 }
@@ -122,12 +123,6 @@ void OceanSprayGPU::SetSettings(const Components::OceanSurface &surface, float w
     m_WindDegrees = windDegrees;
     if (!Enabled())
         m_History.Clear();
-}
-void OceanSprayGPU::RebaseOrigin(float x, float y, float z)
-{
-    m_Origin[0] += x;
-    m_Origin[1] += y;
-    m_Origin[2] += z;
 }
 bool OceanSprayGPU::Initialize(IDevice *device)
 {
@@ -237,6 +232,19 @@ bool OceanSprayGPU::Initialize(IDevice *device)
     m_LoadFailed = !m_Draw.IsValid() || !m_Simulate.IsValid() || !m_Cull.IsValid() || !m_Sampler.IsValid();
     return !m_LoadFailed;
 }
+OceanSprayGPU::History &OceanSprayGPU::HistoryForView(Engine::Renderer::ViewRegistry &views, ViewId view)
+{
+    if (!m_ViewReleased)
+        m_ViewReleased = views.RegisterViewReleased([this](ViewId released) { ReleaseView(released); });
+    auto &slot = m_History.GetOrInsert(view);
+    if (!slot)
+        slot = std::make_shared<History>();
+    return *slot;
+}
+void OceanSprayGPU::ReleaseView(ViewId view)
+{
+    m_History.Erase(view);
+}
 bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, OceanRenderFeature &ocean)
 {
     auto *device = d.Services.GetDevice();
@@ -258,15 +266,8 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     if (!target.IsValid() || !depth.IsValid() || d.Frame.Graph().ResourceDesc(depth.Id).SampleCount > 1)
         return false;
     const uint32 capacity = std::clamp(m_Surface.SprayMaxParticles, 256u, 262144u);
-    const auto now = std::chrono::steady_clock::now();
-    m_History.EraseIf([&](ViewId view, const auto& entry) {
-        return view != d.View.id && entry && now - entry->LastUsed > kOceanViewHistoryIdleTimeout;
-    });
-    auto& history = m_History.GetOrInsert(d.View.id);
-    if (!history)
-        history = std::make_shared<History>();
-    auto& h = *history;
-    h.LastUsed = now;
+    auto &h = HistoryForView(d.Services.Views(), d.View.id);
+    std::shared_ptr<History> history = *m_History.Find(d.View.id);
     if (h.PlannedFrame.IsFor(d.Frame))
         return true;
     const uint64 epoch = d.Services.Spine().WorldFrameEpoch();
@@ -348,7 +349,7 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     u.Viewport[1] = static_cast<float>(d.RenderHeight);
     u.Viewport[2] = std::abs(camera->proj[3][2]);
     u.Viewport[3] = camera->proj[2][2];
-    u.Layout = ocean.GetFoamSim().GetFoamLayout(d.Frame);
+    u.Layout = ocean.GetFoamSim().FoamLayoutInAnchor(d.Frame, OceanAnchor{});
     u.Interaction[0] = m_Surface.SprayGeometryIntersections ? 1.0f : 0.0f;
     u.Interaction[1] = std::max(m_Surface.SprayIntersectionBand, 0.05f);
     // Droplets receive the light the water surface does: the sun through the
@@ -383,8 +384,10 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     const auto combineLayout = d.Frame.AllocUpload<OceanCascadeLayoutGPU>();
     if (!oceanParams.Valid() || !cascadeLayouts.Valid() || !combineLayout.Valid())
         return false;
-    ocean.FillViewParams(*oceanParams.Ptr, d.View.id, slot, false, seabedReady, false, flowReady, dynReady,
-                         maskReady, clipReady, false, false, false, false);
+    // The spray reads 32-bit world XZ: the frame of sector (0,0).
+    const OceanAnchor sprayFrame{};
+    ocean.FillViewParams(*oceanParams.Ptr, *camera, sprayFrame, d.View.id, slot, false, seabedReady, false,
+                         flowReady, dynReady, maskReady, clipReady, false, false, false, false);
     OceanRenderFeature::SampledCascadeAvailability available{};
     available[OceanSampledCascade::Foam] = true;
     available[OceanSampledCascade::SeabedDepth] = seabedReady;
@@ -392,8 +395,8 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     available[OceanSampledCascade::DynWaves] = dynReady;
     available[OceanSampledCascade::WaveMask] = maskReady;
     available[OceanSampledCascade::Clip] = clipReady;
-    *cascadeLayouts.Ptr = ocean.SampledCascadeLayouts(d.Frame, available);
-    *combineLayout.Ptr = ocean.GetCombineSim().GetLayout();
+    *cascadeLayouts.Ptr = ocean.SampledCascadeLayouts(d.Frame, available, sprayFrame);
+    *combineLayout.Ptr = ocean.GetCombineSim().LayoutInAnchor(sprayFrame);
     const auto foam = ocean.GetFoamSim().ImportWriteRG(d.Frame);
     std::array<ShapeTexture, kShapeTextureCount> shapeTextures{};
     uint32 shapeTextureCount = 0;
@@ -541,8 +544,6 @@ bool OceanSprayGPU::PrepareSimulation(ViewId view, FramePlan& plan, RenderGraph:
     auto params = plan.Inputs;
     params.WindTime[3] = reset ? 1.0f / 60.0f : std::clamp(elapsed, 0.0f, 1.0f / 15.0f);
     params.Controls[2] = reset ? 1.0f : 0.0f;
-    for (uint32 i = 0; i < 3; ++i)
-        params.Shift[i] = reset ? 0.0f : plan.Origin[i] - h.Origin[i];
     *plan.Params.Ptr = params;
     // Lazy environment setup can submit between allocation and Prepare. Re-arm
     // the mapped range after this final write, including on same-plan retries.

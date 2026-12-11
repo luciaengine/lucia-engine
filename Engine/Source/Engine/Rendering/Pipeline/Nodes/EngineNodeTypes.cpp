@@ -137,7 +137,9 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "FidelityFXDepthOfField",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<FidelityFXDofNode>(); },
-        /*perView*/ true);
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output", "exposureBuffer"},
+                                         .PublishKeys = {{"output", ""}}});
 
     (void)registry.Register(
         "AutoExposure",
@@ -270,8 +272,7 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"output"},
                                          .PublishKeys = {{"output", Names::View::Color}},
-                                         .StaticPublishNames = {Names::Res::SkyBackdrop,
-                                                                Names::Res::SkyStarLight}});
+                                         .StaticPublishNames = {Names::Res::SkyBackdrop}});
 
     (void)registry.Register(
         "ShadowMap",

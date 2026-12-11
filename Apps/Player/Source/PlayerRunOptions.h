@@ -16,36 +16,55 @@ struct PlayerRunOptions
     bool Headless = false;
     /// --fixed-fps under --headless: the fixed step, in frames per second.
     double HeadlessFps = 60.0;
+    /// --unpaced under --headless: the fixed steps run as fast as the machine allows, with no wait for
+    /// wall-clock time.
+    bool Unpaced = false;
     /// --quit-after: the run exits after this many frames; 0 runs until asked to quit.
     uint64_t QuitAfterFrames = 0;
-    /// --silent-audio, else GE_AUDIO_OUTPUT: where the game's audio goes.
+    /// --silent-audio selects Silent; otherwise Device. AudioSystem::Initialize applies GE_AUDIO_OUTPUT.
     Audio::AudioOutput AudioOutput = Audio::AudioOutput::Device;
+    /// --config: path to game.config; empty uses the staged configuration.
     std::filesystem::path ConfigPath;
+    /// --asset-root: override for the asset root; empty uses the staged assets.
     std::filesystem::path AssetRoot;
+    /// --screenshot: the PNG of the first ready frame; empty when not asked for.
     std::filesystem::path ScreenshotPath;
+    /// --write-movie: output video path; empty when not recording.
     std::filesystem::path MoviePath;
     /// --benchmark: the benchmark plan to run; empty for a normal run.
     std::filesystem::path BenchmarkPlanPath;
     /// --benchmark-output: where the benchmark run writes its result.
     std::filesystem::path BenchmarkOutputPath;
+    /// --texture-list: the resident texture report; empty when not asked for.
+    std::filesystem::path TextureListPath;
+    /// --file-open-list: the list of the files the run opens through the engine's shared file reader; empty when
+    /// not asked for.
+    std::filesystem::path FileOpenListPath;
+    /// --start-unfocused: the window shows without activation, so the program in use keeps the
+    /// keyboard focus.
+    bool StartUnfocused = false;
 };
 
-/// Relative file arguments resolve against the launch directory.
-/// Parses --headless, --fixed-fps, --quit-after, --silent-audio, --benchmark and --benchmark-output.
+/// Relative file arguments resolve against `launchFolder`, the folder the command ran in.
+/// Parses --headless, --fixed-fps, --unpaced, --quit-after, --silent-audio, --start-unfocused,
+/// --config, --asset-root, --screenshot, --write-movie, --texture-list, --file-open-list,
+/// --benchmark and --benchmark-output.
 /// Nullopt, with the reason and its fix logged, when the command line is refused: a --quit-after
-/// that is not a non-negative frame count; --benchmark without both paths, with --headless or with
-/// --quit-after (the plan sets the run's length); or under --headless a --fixed-fps that is not a positive
-/// rate or a flag whose output needs a render device (--write-movie, --screenshot and
-/// the HDR output flags). HDR that game.config or the environment enables is not
-/// refused: it describes the display a windowed run targets, and a headless run has
-/// none. A --fixed-fps outside --headless and movie capture is logged as ignored.
+/// that is not a non-negative frame count; an output/file flag with no path; --unpaced without
+/// --headless; --benchmark without both paths, with --headless or with --quit-after (the plan sets
+/// the run's length); or under --headless a --fixed-fps that is not a positive rate or a flag whose
+/// output needs a render device (--write-movie, --screenshot, --texture-list and the HDR output
+/// flags). HDR that game.config or the environment enables is not refused: it describes the display
+/// a windowed run targets, and a headless run has none. A --fixed-fps outside --headless and movie
+/// capture is logged as ignored.
 ///
-/// `audioOutputEnvironment` is the raw value of GE_AUDIO_OUTPUT (null or empty when
-/// unset); --silent-audio wins over it. A value that is neither "silent" nor "device"
-/// is logged and ignored, leaving the device output.
+/// --silent-audio sets AudioOutput to Silent; otherwise AudioOutput is Device.
+/// AudioSystem::Initialize applies GE_AUDIO_OUTPUT when the audio system starts.
+///
+/// A relative --screenshot, --texture-list or --file-open-list path is taken from `launchFolder`, the folder
+/// the command ran in, as --config is. An empty `launchFolder` (not known) leaves the path as given.
 std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* const* argv,
-                                                      const char* audioOutputEnvironment,
-                                                      const std::filesystem::path& launchDirectory);
+                                                      const std::filesystem::path& launchFolder = {});
 
 /// Positive GE_SCREENSHOT_WARMUP_FRAMES value, or the default capture warmup.
 uint32_t PlayerScreenshotWarmupFrames(const char* text);

@@ -336,6 +336,8 @@ Json WriteProcessor(const ParticleProcessorInstance& processor)
         out["end"] = *processor.End;
     const auto defaults = MakeProcessorInstance(descriptor);
     Json parameters = Json::object();
+    // A parameter is written when its text differs from the default's text. Bytes do not decide it:
+    // padding and unused value storage can differ while every value is the default.
     ForEachParticleParameter(descriptor, [&](const ParticleParameter& parameter)
                              {
         // The written forms are compared: a byte compare also reads a parameter's padding bytes.

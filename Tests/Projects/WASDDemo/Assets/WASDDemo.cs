@@ -1,5 +1,5 @@
 using System;
-using System.Runtime.CompilerServices;
+using System.Numerics;
 using GameEngine;
 using GameEngine.ECS;
 using GameEngine.Scripting;
@@ -42,9 +42,7 @@ namespace WASDDemo
     /// </summary>
     public static class WASDDemoSetup
     {
-        private static Entity s_PlayerEntity = Entity.None;
-        private static ulong s_PosTypeId;
-        private static ulong s_VelTypeId;
+        private static Entity s_PlayerEntity;
 
         [PlayModeEnter]
         public static int OnEnter()
@@ -52,22 +50,20 @@ namespace WASDDemo
             try
             {
                 var world = Ecs.PrimaryWorld;
-                s_PosTypeId = ComponentType<Position>.CachedId;
-                s_VelTypeId = ComponentType<Velocity>.CachedId;
 
                 // Create a cube as the player.
-                s_PlayerEntity = new Entity(world.CreatePrimitive(PrimitiveType.Cube, "Player"));
+                s_PlayerEntity = world.CreatePrimitive(PrimitiveType.Cube, "Player");
 
                 // Set initial Transform position.
-                var matrix = world.GetTransformMatrix(s_PlayerEntity.Id);
-                matrix[12] = 0f; matrix[13] = 1f; matrix[14] = 0f;
-                world.SetTransformMatrix(s_PlayerEntity.Id, matrix);
+                var transform = ComponentType<Transform>.Get(in world, s_PlayerEntity);
+                transform.Position = new WorldPosition { X = 0.0, Y = 1.0, Z = 0.0 };
+                ComponentType<Transform>.Set(in world, s_PlayerEntity, in transform);
 
                 // Add Position component (used by WASDMovementSystem for chunk iteration).
-                SetComponent(world, s_PlayerEntity, s_PosTypeId, new Position(0f, 1f, 0f));
+                ComponentType<Position>.Set(in world, s_PlayerEntity, new Position(0f, 1f, 0f));
 
                 // Add Velocity component (X = movement speed in units/sec).
-                SetComponent(world, s_PlayerEntity, s_VelTypeId, new Velocity(5f, 0f, 0f));
+                ComponentType<Velocity>.Set(in world, s_PlayerEntity, new Velocity(5f, 0f, 0f));
 
                 Console.WriteLine("[WASDDemo] Player spawned. WASD=move, Space=up, LCtrl=down");
             }
@@ -87,16 +83,10 @@ namespace WASDDemo
             {
                 // Sync Position → Transform so the renderer sees movement.
                 var world = Ecs.PrimaryWorld;
-                Span<byte> bytes = stackalloc byte[Unsafe.SizeOf<Position>()];
-                if (world.TryGetComponentBytesInto(s_PlayerEntity.Id, s_PosTypeId, bytes, out _))
-                {
-                    var position = Unsafe.ReadUnaligned<Position>(ref bytes[0]);
-                    var transform = world.GetTransformMatrix(s_PlayerEntity.Id);
-                    transform[12] = position.X;
-                    transform[13] = position.Y;
-                    transform[14] = position.Z;
-                    world.SetTransformMatrix(s_PlayerEntity.Id, transform);
-                }
+                Position position = ComponentType<Position>.Get(in world, s_PlayerEntity);
+                var transform = ComponentType<Transform>.Get(in world, s_PlayerEntity);
+                transform.Position = new WorldPosition { X = position.X, Y = position.Y, Z = position.Z };
+                ComponentType<Transform>.Set(in world, s_PlayerEntity, in transform);
             }
             catch { }
             return 0;
@@ -107,14 +97,6 @@ namespace WASDDemo
         {
             s_PlayerEntity = Entity.None;
             return 0;
-        }
-
-        private static void SetComponent<T>(WorldHandle world, Entity entity, ulong typeId, T value)
-            where T : unmanaged
-        {
-            var bytes = new byte[Unsafe.SizeOf<T>()];
-            Unsafe.As<byte, T>(ref bytes[0]) = value;
-            world.SetComponentBytes(entity.Id, typeId, bytes);
         }
     }
 }

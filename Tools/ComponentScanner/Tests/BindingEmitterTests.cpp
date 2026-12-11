@@ -1,6 +1,9 @@
 // The binding generators end to end (--emit-native, --emit-csharp): the native and the C# binding of
 // a fixture script API with every shape the generators emit, byte for byte against the committed
-// files of Fixtures/Bindings/Expected, and the refusal of each declaration they cannot emit.
+// files of Fixtures/Bindings/Expected, the refusal of each declaration they cannot emit, the
+// escape of a C# doc summary, and the throw of a read of an id that the index does not hold.
+#include "BindingRules.h"
+#include "CSharpBindingEmitter.h"
 #include "ComponentScanner.h"
 
 #include "TestTempDir.h"
@@ -10,7 +13,8 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <tuple>
+#include <stdexcept>
+#include <string>
 
 namespace fs = std::filesystem;
 
@@ -57,45 +61,6 @@ TEST(ScriptBindings, NativeAndCSharpBindingsOfTheProbeAreTheGoldens)
     EXPECT_FALSE(fs::exists(native / "Removed.script.gen.cpp")) << "a module that is gone leaves no binding behind";
 }
 
-// --entity-bytes sets the size of an entity handle in the record layouts: 4 is the committed layout,
-// 8 the layout of a build with GE_ENTITY_HANDLE_64. A handle stays 4-byte aligned in both.
-TEST(ScriptBindings, EntityBytesSetTheEntityFieldsOfTheRecordLayouts)
-{
-    for (const auto& [bytes, otherOffset, touchSize] :
-         {std::tuple{"4", "== 4", "== 16"}, std::tuple{"8", "== 8", "== 24"}})
-    {
-        GameEngine::TestUtils::ScopedTempDir scratch(GameEngine::TestUtils::MakeUniqueTempDirectory("ComponentScannerEntityBytes"));
-        const fs::path native = scratch.Path() / "native";
-        std::ostringstream out;
-        std::ostringstream err;
-        const int exitCode = GameEngine::ComponentScanner::Run(
-            {"--api-modules", Utf8Text(kFixture / "Good"), "--emit-api", Utf8Text(scratch.Path() / "api"), "--emit-native",
-             Utf8Text(native), "--entity-bytes", bytes},
-            out, err);
-
-        ASSERT_EQ(0, exitCode) << err.str();
-        const std::string binding = ReadFile(native / "Probe.script.gen.cpp");
-        EXPECT_NE(binding.find(std::string("offsetof(GameEngine::Probe::Touch, other) ") + otherOffset), std::string::npos)
-            << bytes;
-        EXPECT_NE(binding.find(std::string("sizeof(GameEngine::Probe::Touch) ") + touchSize), std::string::npos) << bytes;
-        EXPECT_NE(binding.find("alignof(GameEngine::Probe::Touch) == 4"), std::string::npos) << bytes;
-    }
-}
-
-TEST(ScriptBindings, EntityBytesRefusesAWidthNoBuildHas)
-{
-    GameEngine::TestUtils::ScopedTempDir scratch(GameEngine::TestUtils::MakeUniqueTempDirectory("ComponentScannerEntityBytes"));
-    std::ostringstream out;
-    std::ostringstream err;
-    const int exitCode = GameEngine::ComponentScanner::Run(
-        {"--api-modules", Utf8Text(kFixture / "Good"), "--emit-api", Utf8Text(scratch.Path() / "api"), "--entity-bytes", "6"},
-        out, err);
-
-    EXPECT_EQ(2, exitCode);
-    EXPECT_NE(err.str().find("--entity-bytes takes 4 or 8"), std::string::npos) << err.str();
-    EXPECT_FALSE(fs::exists(scratch.Path() / "api"));
-}
-
 // The slice-1 fixture holds every kind of the description; the generators refuse the ones they do
 // not emit, with the header's path as the scanner prints it, the line and the fix, and write nothing.
 TEST(ScriptBindings, RefusesWhatTheGeneratorsDoNotEmit)
@@ -132,4 +97,56 @@ TEST(ScriptBindings, RefusesWhatTheGeneratorsDoNotEmit)
     EXPECT_NE(text.find("the binding generators emit events with no @ge-context (`ContactBegin`)"), std::string::npos) << text;
     EXPECT_FALSE(fs::exists(scratch.Path() / "api")) << "a refused scan writes nothing";
     EXPECT_FALSE(fs::exists(scratch.Path() / "csharp"));
+}
+
+// A member of Entity hides an extension property of its name, so a module named like one has no view.
+TEST(ScriptBindings, RefusesAModuleWhoseViewAMemberOfEntityHides)
+{
+    GameEngine::TestUtils::ScopedTempDir scratch(GameEngine::TestUtils::MakeUniqueTempDirectory("ComponentScannerBindings"));
+    const fs::path modules = kFixture / "Refusals" / "HiddenView";
+    std::ostringstream out;
+    std::ostringstream err;
+
+    const int exitCode = GameEngine::ComponentScanner::Run(
+        {"--api-modules", Utf8Text(modules), "--emit-api", Utf8Text(scratch.Path() / "api"), "--emit-csharp",
+         Utf8Text(scratch.Path() / "csharp")},
+        out, err);
+
+    EXPECT_EQ(1, exitCode);
+    const std::string header = Utf8Text(modules / "Bad" / "Include" / "Bad" / "IsValidScriptApi.h");
+    EXPECT_NE(err.str().find("error: " + header + ":12: the view of an entity of the script module `IsValid`, `entity.IsValid`, "
+                             "is hidden by the member `Entity.IsValid`. Fix: rename the header: each <Name>ScriptApi.h is "
+                             "the <Name> script module, and its view of an entity is `entity.<Name>`"),
+              std::string::npos)
+        << err.str();
+    const std::string eventOnly = Utf8Text(modules / "Bad" / "Include" / "Bad" / "NoneScriptApi.h");
+    EXPECT_NE(err.str().find("error: " + eventOnly + ":26: the view of an entity of the script module `None`, `entity.None`, "
+                             "is hidden by the member `Entity.None`"),
+              std::string::npos)
+        << "a module whose view comes from its event alone is refused too\n"
+        << err.str();
+    EXPECT_FALSE(fs::exists(scratch.Path() / "csharp"));
+}
+
+TEST(ScriptBindings, SummaryEscapesWhatXmlTextReserves)
+{
+    std::string out;
+    GameEngine::ComponentScanner::CSharpBindingEmitter::EmitSummary(out, "a < b && c > d, \"quoted\", it's kept", "");
+    EXPECT_EQ(out, "/// <summary>\n/// a &lt; b &amp;&amp; c &gt; d, \"quoted\", it's kept\n/// </summary>\n");
+}
+
+// A type id that the index does not hold is a broken invariant: the read throws and names the id.
+TEST(ScriptBindings, ATypeTheIndexDoesNotHoldThrowsAndNamesTheId)
+{
+    using namespace GameEngine::ComponentScanner;
+    const ApiType record{ApiKind::Record, "Probe.Missing", {}};
+    try
+    {
+        BindingRules::CSharpPublicType(record, BindingRules::Index{});
+        FAIL() << "a read of a missing id returned";
+    }
+    catch (const std::out_of_range& error)
+    {
+        EXPECT_NE(std::string(error.what()).find("`Probe.Missing`"), std::string::npos) << error.what();
+    }
 }

@@ -84,9 +84,23 @@ struct Box3D
     static float SphereScale(const Vector3& scale) { return std::max({scale.x, scale.y, scale.z}); }
     static bool ValidBox(const Vector3& v) { return v.x > 0 && v.y > 0 && v.z > 0; }
     static float ProjectedLength(const Vector3& v) { return b3Length(Vector(v)); }
-    static bool Intersects(const AABB& a, const AABB& b)
+    static WorldBox UnpackWorldBox(b3AABB bounds, [[maybe_unused]] double depth)
     {
-        return !AABB::Intersection(a, b).IsEmpty();
+        const WorldPosition center{
+            (static_cast<double>(bounds.lowerBound.x) + static_cast<double>(bounds.upperBound.x)) * 0.5,
+            (static_cast<double>(bounds.lowerBound.y) + static_cast<double>(bounds.upperBound.y)) * 0.5,
+            (static_cast<double>(bounds.lowerBound.z) + static_cast<double>(bounds.upperBound.z)) * 0.5};
+        const Vector3 halfExtents{
+            (bounds.upperBound.x - bounds.lowerBound.x) * 0.5f,
+            (bounds.upperBound.y - bounds.lowerBound.y) * 0.5f,
+            (bounds.upperBound.z - bounds.lowerBound.z) * 0.5f};
+        return {center, halfExtents};
+    }
+    static bool Intersects(const WorldBox& a, const WorldBox& b)
+    {
+        return std::abs(a.Center.X - b.Center.X) <= static_cast<double>(a.HalfExtents.x) + b.HalfExtents.x &&
+               std::abs(a.Center.Y - b.Center.Y) <= static_cast<double>(a.HalfExtents.y) + b.HalfExtents.y &&
+               std::abs(a.Center.Z - b.Center.Z) <= static_cast<double>(a.HalfExtents.z) + b.HalfExtents.z;
     }
     static constexpr auto SetFrictionMix = b3World_SetFrictionCallback;
     static constexpr auto SetRestitutionMix = b3World_SetRestitutionCallback;

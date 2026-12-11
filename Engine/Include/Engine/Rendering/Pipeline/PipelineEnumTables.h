@@ -27,7 +27,7 @@ enum class BlendMode : uint8_t
     Additive
 };
 
-// One string->enum row. Names are stored lowercase; Lookup matches input in any case.
+// One string->enum row. Names are stored lowercase; Lookup ignores case.
 template <typename T>
 struct EnumTableEntry
 {
@@ -67,21 +67,6 @@ class EnumStringTable
     }
 
   private:
-    static bool CaseInsensitiveEquals(std::string_view lowerKey, std::string_view input)
-    {
-        if (lowerKey.size() != input.size())
-            return false;
-        for (size_t i = 0; i < lowerKey.size(); ++i)
-        {
-            char c = input[i];
-            if (c >= 'A' && c <= 'Z')
-                c = static_cast<char>(c - 'A' + 'a');
-            if (lowerKey[i] != c)
-                return false;
-        }
-        return true;
-    }
-
     std::span<const EnumTableEntry<T>> m_Entries;
 };
 

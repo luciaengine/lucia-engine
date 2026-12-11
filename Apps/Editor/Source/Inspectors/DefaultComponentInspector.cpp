@@ -7,48 +7,54 @@
 
 #include "InspectorRegistry.h"           // InspectorContext
 #include "EditorChangeNotifications.h"
+#include "Editor/Entities/EntityDisplayName.h"
 #include "Mathematics/Interpolation.h"
+#include "Mathematics/Vector3.h"
 #include "UndoRedo/UndoRedoService.h"
+#include "Inspectors/InspectorColorSwatchRow.h"  // InspectorUI::AddColorSwatchRow / StyleColorSwatch / FormatColorRgb
 #include "Inspectors/InspectorDragHelpers.h"  // AddFloatRowWithDrag / AddIntRowWithDrag / AddToggleRow
 #include "Inspectors/InspectorUIHelpers.h"    // InspectorUI::AddLine
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"  // MakeComponentSnapshotTargetById
 #include "Inspectors/InspectorOverrideRows.h"  // BindFieldRow: the override marks and menu of a field row
-#include "Inspectors/PreservedFieldNotice.h"          // AddPreservedFieldNotice
+#include "Inspectors/PreservedFieldNotice.h"          // AddPreservedFieldNotice, AddAwaitedFieldNotices
 #include "Inspectors/RenderLayers/RenderLayerField.h"              // the render layer rows on the project's names
+#include "UI/Controls/DoubleField.h"            // reflected float64 rows, exact to the double
 #include "UI/Controls/MaskField.h"
 #include "UI/Controls/TextField.h"            // editable String / uint rows
 #include "UI/Controls/Dropdown.h"             // enum name dropdown (scanner-detected enum fields)
 #include "UI/Controls/Label.h"                // the entity header's badge text
 #include "UI/Controls/Slider.h"               // compact ocean planar reflection strength slider
-#include "UI/StyleProperties.h"               // Style::* for the Color swatch drawer
+#include "UI/StyleProperties.h"               // Style::* for the planar reflection slider row
 #include "UI/UIManager.h"                      // GetFocusedElementId for the live-refresh focus skip
 
-#include "ECS/Component/ComponentFactory.h"            // GetDefaultBytes (the None value of a float row)
+#include "ECS/Component/ComponentFactory.h"            // GetDefaultBytes (field defaults and the None value)
 #include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/FieldAccess.h"             // ReadFieldInteger / WriteFieldInteger
 #include "ECS/Reflection.h"               // FieldInfo, FieldTypeId, FieldElementSize
 
-#include <limits>                          // quiet_NaN for the clamped-range float row
 #include "ECS/Entity.h"                   // World (CaptureComponentBytes / ApplyComponentBytesImmediate)
 #include "Components/Name.h"              // the entity name the header marks
 #include "Components/Transform.h"         // Euler <-> Quaternion helpers for the Quat drawer
 #include "Core/Engine.h"                  // EngineCore::GetInstance().GetAssetManager() for the asset picker
 #include "Assets/AssetRegistry.h"         // AssetRegistry for AssetGuid field pickers
 #include "AssetCore/GUID.h"               // GUID (AssetRef field storage)
+#include "Types/Color.h"                  // ColorLinear for the Color swatch drawer
+#include "Types/ColorUtils.h"             // PackArgbRounded / UnpackArgb for the Color swatch drawer
+#include "Types/FormatNumber.h"           // FormatFixed for ocean float presets
 #include "Types/ParseNumber.h"            // ParseUnsigned (enum option values)
 #include "Types/StringUtils.h"            // IdentifierToWords (row and option labels)
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -146,8 +152,8 @@ struct FieldEditContext
 inline Editor::UndoRedoService::SnapshotTarget MakeEditTarget(const FieldEditContext& fec)
 {
     return fec.Extras.empty()
-        ? InspectorDrag::MakeComponentSnapshotTargetById(fec.World, fec.Entity, fec.TypeId, fec.Notify, fec.Label)
-        : InspectorDrag::MakeMultiComponentSnapshotTargetById(fec.World, fec.Entity, fec.Extras, fec.TypeId, fec.Notify, fec.Label);
+        ? InspectorDrag::MakeComponentSnapshotTargetById(fec.World, fec.Entity, fec.TypeId, fec.Notify)
+        : InspectorDrag::MakeMultiComponentSnapshotTargetById(fec.World, fec.Entity, fec.Extras, fec.TypeId, fec.Notify);
 }
 
 // Wire a widget's live/commit callbacks to patch a single field. `patch` writes
@@ -266,8 +272,7 @@ void CommitFieldPatch(const FieldEditContext& fec, const std::function<void(Snap
             applyOne(e);
         return;
     }
-    if (!fec.Undo->CommitPendingEdit())
-        return;
+    fec.Undo->CommitPendingEdit();
     auto edit = fec.Undo->BeginInteractiveEdit(fec.Label, MakeEditTarget(fec));
     if (!edit)
         return;
@@ -321,7 +326,7 @@ bool ShouldSkipFieldRefresh(const UIElement* widget, const std::string& focusId)
     if (InspectorUI::ContainsFocusedElement(widget, focusId))
         return true;
     const InspectorDrag::DragState& drag = InspectorDrag::GetDragState();
-    return widget == drag.draggingFloatField || widget == drag.draggingIntField ||
+    return widget == drag.draggingRealField || widget == drag.draggingIntField ||
            widget == drag.draggingSlider || widget == drag.draggingToggle;
 }
 
@@ -378,7 +383,7 @@ void RecordSliderRefresh(RefreshPlan* plan, const InspectorDrag::SliderWithFloat
     }});
 }
 
-void RecordDoubleFieldRefresh(RefreshPlan* plan, FloatField* field, std::size_t offset)
+void RecordDoubleFieldRefresh(RefreshPlan* plan, DoubleField* field, std::size_t offset)
 {
     if (!plan || !field)
         return;
@@ -389,10 +394,9 @@ void RecordDoubleFieldRefresh(RefreshPlan* plan, FloatField* field, std::size_t 
         double cur = 0.0;
         if (!ReadPod(bytes, offset, cur))
             return;
-        const float display = static_cast<float>(cur);
-        if (field->GetValue() == display)
+        if (field->GetValue() == cur)
             return;
-        field->SetValueWithoutNotify(display);
+        field->SetValueWithoutNotify(cur);
     }});
 }
 
@@ -480,9 +484,10 @@ void RecordStringFieldRefresh(RefreshPlan* plan, TextField* field, std::size_t o
 }
 
 // One float drag row editing the float at `offset` (one undo entry per drag/commit).
-// Shared by the scalar Float case and the Vec/Color composite rows; multi-entity
-// fan-out is inherited from WireEdit. `mixed` renders the field indeterminate.
+// Multi-entity fan-out comes from WireEdit; `defaults` holds the component type's default for
+// a double-click reset; without it the row resets to the value it was built with.
 void EmitFloatRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes,
+                  const Snapshot& defaults,
                   const FieldEditContext& fecBase,
                   const std::string& label, std::size_t offset, bool mixed, bool& any,
                   bool hasRange = false, float minValue = 0.0f, float maxValue = 0.0f,
@@ -491,17 +496,19 @@ void EmitFloatRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes,
 {
     float cur = 0.0f;
     ReadPod(bytes, offset, cur);
+    float defaultValue = std::numeric_limits<float>::quiet_NaN();
+    ReadPod(defaults, offset, defaultValue);
 
     FieldEditContext fec = fecBase;
     fec.Label = label;
     auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
     std::function<void(float)> onChanging, onChanged;
     WireEdit<float>(editState, fec,
-        [offset, hasRange, minValue, maxValue](Snapshot& b, float v) {
-            if (offset + sizeof(float) > b.size())
+        [offset](Snapshot& componentBytes, float value) {
+            if (offset + sizeof(float) > componentBytes.size())
                 return;
-            const float stored = hasRange ? std::clamp(v, minValue, maxValue) : v;
-            std::memcpy(b.data() + offset, &stored, sizeof(float));
+            // The row clamps the value and keeps its None value (AddFloatRowWithDrag, AddFloatSliderRow).
+            std::memcpy(componentBytes.data() + offset, &value, sizeof(float));
         },
         onChanging, onChanged);
     // A ranged float that opts into a slider (useSlider — e.g. the per-octave FFT
@@ -513,23 +520,27 @@ void EmitFloatRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes,
     {
         const InspectorDrag::SliderWithFloatValueRow row = InspectorDrag::AddFloatSliderRow(
             parent, fec.Label, cur, minValue, maxValue, std::move(onChanging), std::move(onChanged), tooltip);
+        if (row.Slider && row.ValueField)
+            InspectorDrag::SetSliderRowCancel(row.Slider, row.ValueField,
+                                              InspectorDrag::MakeCancelEdit(editState, fec.Undo));
+        InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, defaultValue);
         RecordSliderRefresh(plan, row, offset);
     }
     else
     {
-        FloatField* f = hasRange
+        FloatField* field = hasRange
             ? InspectorDrag::AddFloatRowWithDrag(parent, fec.Label, cur, std::move(onChanging),
-                                                 std::move(onChanged),
-                                                 std::numeric_limits<float>::quiet_NaN(), tooltip,
+                                                 std::move(onChanged), defaultValue, tooltip,
                                                  minValue, maxValue)
             : InspectorDrag::AddFloatRowWithDrag(parent, fec.Label, cur, std::move(onChanging),
-                                                 std::move(onChanged),
-                                                 std::numeric_limits<float>::quiet_NaN(), tooltip);
-        if (f && noneValue)
-            f->SetNoneValue(*noneValue, FloatField::kNoneText);
-        if (mixed && f)
-            f->SetMixed();
-        RecordFloatFieldRefresh(plan, f, offset);
+                                                 std::move(onChanged), defaultValue, tooltip);
+        if (field && noneValue)
+            field->SetNoneValue(*noneValue, FloatField::kNoneText);
+        if (field)
+            field->SetOnCancel(InspectorDrag::MakeCancelEdit(editState, fec.Undo));
+        if (mixed && field)
+            field->SetMixed();
+        RecordFloatFieldRefresh(plan, field, offset);
     }
     any = true;
 }
@@ -538,7 +549,7 @@ void EmitFloatRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes,
 std::optional<float> NoneValueOf(const Snapshot& defaults, std::size_t offset)
 {
     float value = 0.0f;
-    if (!ReadPod(defaults, offset, value) || !FloatField::IsAtFloatLimit(value))
+    if (!ReadPod(defaults, offset, value) || !FloatField::IsAtLimit(value))
         return std::nullopt;
     return value;
 }
@@ -665,6 +676,7 @@ bool EmitPlanarReflectionControlsRow(UIElement* parent,
 // Each axis's mixed state is computed from its own 4-byte span across the selection.
 void EmitFloatAxisRows(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes,
                        const std::vector<Snapshot>& extraBytes,
+                       const Snapshot& defaults,
                        const FieldEditContext& fecBase, const std::string& baseLabel, std::size_t baseOffset,
                        std::uint32_t axisCount, bool isColor, bool& any, const char* tooltip = nullptr)
 {
@@ -672,18 +684,49 @@ void EmitFloatAxisRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
     static const char* const kColorAxes[] = {"R", "G", "B", "A"};
     const char* const* axes = isColor ? kColorAxes : kVecAxes;
 
-    for (std::uint32_t a = 0; a < axisCount; ++a)
+    for (std::uint32_t axis = 0; axis < axisCount; ++axis)
     {
-        const std::size_t axisOffset = baseOffset + static_cast<std::size_t>(a) * sizeof(float);
+        const std::size_t axisOffset = baseOffset + static_cast<std::size_t>(axis) * sizeof(float);
         const bool mixed = SpanDiffers(bytes, extraBytes, axisOffset, sizeof(float));
-        EmitFloatRow(parent, plan, bytes, fecBase, baseLabel + "." + axes[a], axisOffset, mixed, any,
+        EmitFloatRow(parent, plan, bytes, defaults, fecBase, baseLabel + "." + axes[axis], axisOffset, mixed, any,
                      false, 0.0f, 0.0f, false, tooltip);
     }
 }
 
-InspectorUI::ColorPickerState ReflectedColorPickerState(const Mathematics::Vector4& c)
+InspectorUI::ColorPickerState ReflectedColorPickerState(const ColorLinear& c)
 {
-    return InspectorUI::HdrColorToPickerState({c[0], c[1], c[2], c[3]}, kColorPickerMaxIntensity);
+    return InspectorUI::HdrColorToPickerState(c, kColorPickerMaxIntensity);
+}
+
+// Emit one double drag row for the 8 bytes at `offset`: the DoubleField shows, drags and commits the exact
+// double. The row is mixed when the selection's values differ there. `defaults` holds the component default
+// for a double-click reset; without it the row resets to the value it was built with.
+void EmitDoubleRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes, const std::vector<Snapshot>& extraBytes,
+                   const Snapshot& defaults, const FieldEditContext& fecBase, const std::string& label,
+                   std::size_t offset, const char* tooltip)
+{
+    double cur = 0.0;
+    ReadPod(bytes, offset, cur);
+    double defaultValue = std::numeric_limits<double>::quiet_NaN();
+    ReadPod(defaults, offset, defaultValue);
+
+    FieldEditContext fec = fecBase;
+    fec.Label = label;
+    auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
+    std::function<void(double)> onChanging, onChanged;
+    WireEdit<double>(editState, fec,
+        [offset](Snapshot& componentBytes, double value) {
+            if (offset + sizeof(double) <= componentBytes.size())
+                std::memcpy(componentBytes.data() + offset, &value, sizeof(double));
+        },
+        onChanging, onChanged);
+    DoubleField* doubleField = InspectorDrag::AddFloatRowWithDrag<DoubleField>(
+        parent, fec.Label, cur, std::move(onChanging), std::move(onChanged), defaultValue, tooltip);
+    if (doubleField)
+        doubleField->SetOnCancel(InspectorDrag::MakeCancelEdit(editState, fec.Undo));
+    if (doubleField && SpanDiffers(bytes, extraBytes, offset, sizeof(double)))
+        doubleField->SetMixed();
+    RecordDoubleFieldRefresh(plan, doubleField, offset);
 }
 
 // Emit a Color (RGBA float4 at baseOffset) as a swatch + RGB label. Clicking the
@@ -695,36 +738,24 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
                         const OpenColorPickerWindowFn& openPicker, bool& any,
                         const char* tooltip = nullptr)
 {
-    Mathematics::Vector4 rgba{0.0f, 0.0f, 0.0f, 1.0f};
-    for (int i = 0; i < 4; ++i)
-        ReadPod(bytes, baseOffset + static_cast<std::size_t>(i) * sizeof(float), rgba[i]);
+    static_assert(sizeof(ColorLinear) == 4 * sizeof(float));
+    static_assert(std::is_trivially_copyable_v<ColorLinear>);
+    ColorLinear color;
+    ReadPod(bytes, baseOffset, color);
 
-    UIElement* row = InspectorUI::AddRow(parent);
-    InspectorUI::AddLabel(row, label, tooltip ? tooltip : "Click the swatch to open the color picker");
-    UIElement* fc = InspectorUI::AddFieldContainer(row);
-    fc->Style()
-        .Set(Style::FlexDir, FlexDirection::Row)
-        .Set(Style::AlignItems, AlignItems::Center)
-        .Set(Style::Gap, StyleLength::Px(6.0f));
-
-    const std::uint32_t argb = ReflectedColorPickerState(rgba).Argb;
-    auto swatch = std::make_unique<UIElement>();
-    UIElement* swatchRaw = swatch.get();
-    InspectorUI::StyleColorSwatch(swatchRaw, argb);
+    const std::uint32_t argb = ReflectedColorPickerState(color).Argb;
+    const InspectorUI::ColorSwatchRow row = InspectorUI::AddColorSwatchRow(
+        parent, label, tooltip ? tooltip : "Click the swatch to open the color picker", argb,
+        InspectorUI::FormatColorRgb(color.r, color.g, color.b));
+    if (!row.Swatch || !row.Value)
+        return;
     if (tooltip)
-        swatchRaw->SetTooltip(tooltip);
-    fc->AddChild(std::move(swatch));
-
-    char buf[48];
-    std::snprintf(buf, sizeof(buf), "(%.2f, %.2f, %.2f)", rgba[0], rgba[1], rgba[2]);
-    auto rgbLabel = std::make_unique<Label>();
-    rgbLabel->AddClass("inspector-text");
-    rgbLabel->SetText(buf);
-    rgbLabel->Style().Set(Style::Cursor, CursorStyle::Pointer);
-    if (tooltip)
-        rgbLabel->SetTooltip(tooltip);
-    Label* rgbLabelRaw = rgbLabel.get();
-    fc->AddChild(std::move(rgbLabel));
+    {
+        row.Swatch->SetTooltip(tooltip);
+        row.Value->SetTooltip(tooltip);
+    }
+    UIElement* swatchRaw = row.Swatch;
+    Label* rgbLabelRaw = row.Value;
 
     FieldEditContext fec = fecBase;
     fec.Label = label;
@@ -738,82 +769,75 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
         if (!openPicker)
             return;
         Snapshot current;
-        Mathematics::Vector4 rgba{};
+        ColorLinear color{};
         if (!fec.World || !fec.World->CaptureComponentBytes(fec.Entity, fec.TypeId, current) ||
-            !ReadPod(current, baseOffset, rgba))
+            !ReadPod(current, baseOffset, color))
             return;
-        const auto picker = ReflectedColorPickerState(rgba);
+        const auto picker = ReflectedColorPickerState(color);
         const auto argb = picker.Argb;
         ColorPickerCallbacks cbs;
         auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
-        auto writeColor = [baseOffset](Snapshot& b, const Mathematics::Vector4& nc) {
-            for (int i = 0; i < 4; ++i)
-            {
-                const std::size_t o = baseOffset + static_cast<std::size_t>(i) * sizeof(float);
-                if (o + sizeof(float) <= b.size())
-                    std::memcpy(b.data() + o, &nc[i], sizeof(float));
-            }
+        auto writeColor = [baseOffset](Snapshot& b, const ColorLinear& nextColor) {
+            if (baseOffset + sizeof(ColorLinear) <= b.size())
+                std::memcpy(b.data() + baseOffset, &nextColor, sizeof(ColorLinear));
         };
-        auto applyLive = [fec, writeColor](const Mathematics::Vector4& nc) {
+        auto applyLive = [fec, writeColor](const ColorLinear& nextColor) {
             const auto applyOne = [&](ECS::EntityHandle e) {
-                Snapshot bytes;
-                if (!fec.World || !fec.World->CaptureComponentBytes(e, fec.TypeId, bytes))
+                Snapshot componentBytes;
+                if (!fec.World || !fec.World->CaptureComponentBytes(e, fec.TypeId, componentBytes))
                     return;
-                writeColor(bytes, nc);
-                fec.World->ApplyComponentBytesImmediate(e, fec.TypeId, bytes);
+                writeColor(componentBytes, nextColor);
+                fec.World->ApplyComponentBytesImmediate(e, fec.TypeId, componentBytes);
             };
             applyOne(fec.Entity);
             for (ECS::EntityHandle e : fec.Extras)
                 applyOne(e);
         };
-        auto updateUi = [swatchRef, rgbLabelRef](std::uint32_t newArgb, const Mathematics::Vector4& nc) {
+        auto updateUi = [swatchRef, rgbLabelRef](std::uint32_t newArgb, const ColorLinear& nextColor) {
             UIElement* swatch = swatchRef.Get();
             Label* rgbLabel = rgbLabelRef.Get();
             if (!swatch || !rgbLabel)
                 return;
             InspectorUI::StyleColorSwatch(swatch, newArgb | 0xFF000000u);
-            char b2[48];
-            std::snprintf(b2, sizeof(b2), "(%.2f, %.2f, %.2f)", nc[0], nc[1], nc[2]);
-            rgbLabel->SetText(b2);
+            rgbLabel->SetText(InspectorUI::FormatColorRgb(nextColor.r, nextColor.g, nextColor.b));
         };
         auto argbToColor = [](std::uint32_t newArgb, float intensity) {
-            const auto c = InspectorUI::PickerStateToHdrColor(newArgb, intensity, kColorPickerMaxIntensity);
-            return Mathematics::Vector4{c.r, c.g, c.b, c.a};
+            return InspectorUI::PickerStateToHdrColor(newArgb, intensity, kColorPickerMaxIntensity);
         };
         cbs.onValueChanging = [fec, editState, applyLive, updateUi, argbToColor](std::uint32_t newArgb, float intensity) {
-            const Mathematics::Vector4 nc = argbToColor(newArgb, intensity);
+            const ColorLinear nextColor = argbToColor(newArgb, intensity);
             if (!fec.Undo)
             {
-                applyLive(nc);
+                applyLive(nextColor);
             }
             else
             {
                 if (!editState->has_value() || !editState->value())
                     editState->emplace(fec.Undo->BeginInteractiveEdit(fec.Label, MakeEditTarget(fec)));
-                editState->value().Preview([&]() { applyLive(nc); });
+                editState->value().Preview([&]() { applyLive(nextColor); });
             }
-            updateUi(newArgb, nc);
+            updateUi(newArgb, nextColor);
         };
         cbs.onApply = [fec, editState, applyLive, updateUi, argbToColor, writeColor](std::uint32_t newArgb, float intensity) {
-            const Mathematics::Vector4 nc = argbToColor(newArgb, intensity);
+            const ColorLinear nextColor = argbToColor(newArgb, intensity);
             if (!fec.Undo)
             {
-                applyLive(nc);
+                applyLive(nextColor);
             }
             else if (editState->has_value())
             {
-                editState->value().Preview([&]() { applyLive(nc); });
+                editState->value().Preview([&]() { applyLive(nextColor); });
                 auto edit = std::move(editState->value());
                 editState->reset();
                 edit.Commit();
             }
             else
             {
-                CommitFieldPatch(fec, [&](Snapshot& b) { writeColor(b, nc); });
+                CommitFieldPatch(fec, [&](Snapshot& b) { writeColor(b, nextColor); });
             }
-            updateUi(newArgb, nc);
+            updateUi(newArgb, nextColor);
         };
-        cbs.onCancel = [fec, editState, applyLive, updateUi, argb, rgba]() {
+        cbs.onCancel = [fec, editState, applyLive, updateUi, argb, color]() {
             if (editState->has_value())
             {
                 auto edit = std::move(editState->value());
@@ -822,9 +846,9 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
             }
             else if (!fec.Undo)
             {
-                applyLive(rgba);
+                applyLive(color);
             }
-            updateUi(argb, rgba);
+            updateUi(argb, color);
         };
         openPicker(argb, picker.Intensity, std::move(cbs));
     };
@@ -834,7 +858,7 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
     // Live refresh: re-tint the swatch and re-label the RGB text from a fresh
     // capture. The swatch/label are not editable widgets (no focus/drag to skip).
     // The cache compares the DISPLAYED form — the quantized 0xAARRGGBB swatch tint
-    // plus the %.2f label string — not the raw floats, so a continuously-animated
+    // plus the two-place label text — not the raw floats, so a continuously-animated
     // HDR colour whose display is unchanged skips the StyleColorSwatch restyle
     // (which marks the swatch dirty unconditionally).
     if (plan)
@@ -847,22 +871,17 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
             auto* rgbLabelRaw = rgbLabelRawRef.Get();
             if (!swatchRaw || !rgbLabelRaw)
                 return;
-            Mathematics::Vector4 nc{0.0f, 0.0f, 0.0f, 1.0f};
-            for (int i = 0; i < 4; ++i)
-            {
-                if (!ReadPod(b, baseOffset + static_cast<std::size_t>(i) * sizeof(float), nc[i]))
-                    return;
-            }
-            const std::uint32_t argb = ReflectedColorPickerState(nc).Argb;
-            char buf[48];
-            std::snprintf(buf, sizeof(buf), "(%.2f, %.2f, %.2f)", nc[0], nc[1], nc[2]);
-            std::string label(buf);
-            if (lastShown->has_value() && lastShown->value().first == argb &&
-                lastShown->value().second == label)
+            ColorLinear nextColor;
+            if (!ReadPod(b, baseOffset, nextColor))
                 return;
-            InspectorUI::StyleColorSwatch(swatchRaw, argb);
-            rgbLabelRaw->SetText(label);
-            *lastShown = std::make_pair(argb, std::move(label));
+            const std::uint32_t nextArgb = ReflectedColorPickerState(nextColor).Argb;
+            std::string nextText = InspectorUI::FormatColorRgb(nextColor.r, nextColor.g, nextColor.b);
+            if (lastShown->has_value() && lastShown->value().first == nextArgb &&
+                lastShown->value().second == nextText)
+                return;
+            InspectorUI::StyleColorSwatch(swatchRaw, nextArgb);
+            rgbLabelRaw->SetText(nextText);
+            *lastShown = std::make_pair(nextArgb, std::move(nextText));
         }});
     }
     any = true;
@@ -881,48 +900,58 @@ void EmitColorSwatchRow(UIElement* parent, RefreshPlan* plan, const Snapshot& by
 // delta. Revisit both when a real quaternion field ships.
 void EmitQuatEulerRows(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes,
                        const std::vector<Snapshot>& extraBytes,
+                       const Snapshot& defaults,
                        const FieldEditContext& fecBase, const std::string& baseLabel,
                        std::size_t baseOffset, bool& any, const char* tooltip = nullptr)
 {
     using Mathematics::Quaternion;
+    using Mathematics::Vector3;
     static const char* const kEulerAxes[] = {"X", "Y", "Z"};
 
-    Quaternion q;
-    ReadPod(bytes, baseOffset, q);
-    Mathematics::Vector3 euler;
-    Components::EulerXYZDegreesFromQuaternion(q, euler[0], euler[1], euler[2]);
+    Quaternion rotation;
+    ReadPod(bytes, baseOffset, rotation);
+    Vector3 euler;
+    Components::EulerXYZDegreesFromQuaternion(rotation, euler.x, euler.y, euler.z);
+
+    constexpr float kNoDefault = std::numeric_limits<float>::quiet_NaN();
+    Vector3 defaultEuler(kNoDefault, kNoDefault, kNoDefault);
+    Quaternion defaultRotation;
+    if (ReadPod(defaults, baseOffset, defaultRotation))
+        Components::EulerXYZDegreesFromQuaternion(defaultRotation, defaultEuler.x, defaultEuler.y, defaultEuler.z);
 
     // The Euler axes are derived from the whole quaternion, so all three rows
     // share one mixed state keyed on the 16-byte quaternion span.
     const bool mixed = SpanDiffers(bytes, extraBytes, baseOffset, sizeof(Quaternion));
 
     FloatField* axisFields[3] = {nullptr, nullptr, nullptr};
-    for (std::uint32_t a = 0; a < 3; ++a)
+    for (std::uint32_t axis = 0; axis < 3; ++axis)
     {
         FieldEditContext fec = fecBase;
-        fec.Label = baseLabel + "." + kEulerAxes[a];
+        fec.Label = baseLabel + "." + kEulerAxes[axis];
         auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
         std::function<void(float)> onChanging, onChanged;
         WireEdit<float>(editState, fec,
-            [baseOffset, a](Snapshot& b, float deg) {
-                if (baseOffset + sizeof(Quaternion) > b.size())
+            [baseOffset, axis](Snapshot& componentBytes, float degrees) {
+                if (baseOffset + sizeof(Quaternion) > componentBytes.size())
                     return;
-                Quaternion cur;
-                std::memcpy(&cur, b.data() + baseOffset, sizeof(Quaternion));
-                Mathematics::Vector3 e;
-                Components::EulerXYZDegreesFromQuaternion(cur, e[0], e[1], e[2]);
-                e[a] = deg;
-                const Quaternion next = Components::QuaternionFromEulerXYZDegrees(e[0], e[1], e[2]);
-                std::memcpy(b.data() + baseOffset, &next, sizeof(Quaternion));
+                Quaternion current;
+                std::memcpy(&current, componentBytes.data() + baseOffset, sizeof(Quaternion));
+                Vector3 axes;
+                Components::EulerXYZDegreesFromQuaternion(current, axes.x, axes.y, axes.z);
+                axes[axis] = degrees;
+                const Quaternion next = Components::QuaternionFromEulerXYZDegrees(axes.x, axes.y, axes.z);
+                std::memcpy(componentBytes.data() + baseOffset, &next, sizeof(Quaternion));
             },
             onChanging, onChanged);
-        FloatField* f = InspectorDrag::AddFloatRowWithDrag(parent, fec.Label, euler[a],
-                                                           std::move(onChanging), std::move(onChanged),
-                                                           std::numeric_limits<float>::quiet_NaN(),
-                                                           tooltip);
-        if (mixed && f)
-            f->SetMixed();
-        axisFields[a] = f;
+        FloatField* field = InspectorDrag::AddFloatRowWithDrag(parent, fec.Label, euler[axis],
+                                                               std::move(onChanging), std::move(onChanged),
+                                                               defaultEuler[axis],
+                                                               tooltip);
+        if (field)
+            field->SetOnCancel(InspectorDrag::MakeCancelEdit(editState, fec.Undo));
+        if (mixed && field)
+            field->SetMixed();
+        axisFields[axis] = field;
         any = true;
     }
 
@@ -936,30 +965,31 @@ void EmitQuatEulerRows(UIElement* parent, RefreshPlan* plan, const Snapshot& byt
         FloatField* fz = axisFields[2];
         plan->push_back({[fxRef = UIElement::MakeWeakRef(fx),
                           fyRef = UIElement::MakeWeakRef(fy),
-                          fzRef = UIElement::MakeWeakRef(fz), baseOffset](const Snapshot& b, const std::string& focusId) {
-            auto* fx = fxRef.Get();
-            auto* fy = fyRef.Get();
-            auto* fz = fzRef.Get();
-            if (ShouldSkipFieldRefresh(fx, focusId) || ShouldSkipFieldRefresh(fy, focusId) ||
-                ShouldSkipFieldRefresh(fz, focusId))
+                          fzRef = UIElement::MakeWeakRef(fz), baseOffset](const Snapshot& componentBytes,
+                                                                        const std::string& focusId) {
+            auto* fieldX = fxRef.Get();
+            auto* fieldY = fyRef.Get();
+            auto* fieldZ = fzRef.Get();
+            if (ShouldSkipFieldRefresh(fieldX, focusId) || ShouldSkipFieldRefresh(fieldY, focusId) ||
+                ShouldSkipFieldRefresh(fieldZ, focusId))
                 return;
-            if (baseOffset + sizeof(Quaternion) > b.size())
+            if (baseOffset + sizeof(Quaternion) > componentBytes.size())
                 return;
-            Quaternion cur;
-            std::memcpy(&cur, b.data() + baseOffset, sizeof(Quaternion));
-            Mathematics::Vector3 e;
-            Components::EulerXYZDegreesFromQuaternion(cur, e[0], e[1], e[2]);
+            Quaternion current;
+            std::memcpy(&current, componentBytes.data() + baseOffset, sizeof(Quaternion));
+            Vector3 axes;
+            Components::EulerXYZDegreesFromQuaternion(current, axes.x, axes.y, axes.z);
             // The quat -> Euler round-trip is lossy (a committed 90 re-derives as
             // 89.999996), so exact equality would visibly rewrite the row one tick
             // after every commit. Same 1e-4 degree epsilon as TransformInspector's
             // rotation rows.
             constexpr float kEulerRefreshEpsilonDeg = 1.0e-4f;
-            if (std::fabs(fx->GetValue() - e[0]) > kEulerRefreshEpsilonDeg)
-                fx->SetValueWithoutNotify(e[0]);
-            if (std::fabs(fy->GetValue() - e[1]) > kEulerRefreshEpsilonDeg)
-                fy->SetValueWithoutNotify(e[1]);
-            if (std::fabs(fz->GetValue() - e[2]) > kEulerRefreshEpsilonDeg)
-                fz->SetValueWithoutNotify(e[2]);
+            if (std::fabs(fieldX->GetValue() - axes.x) > kEulerRefreshEpsilonDeg)
+                fieldX->SetValueWithoutNotify(axes.x);
+            if (std::fabs(fieldY->GetValue() - axes.y) > kEulerRefreshEpsilonDeg)
+                fieldY->SetValueWithoutNotify(axes.y);
+            if (std::fabs(fieldZ->GetValue() - axes.z) > kEulerRefreshEpsilonDeg)
+                fieldZ->SetValueWithoutNotify(axes.z);
         }});
     }
 }
@@ -1094,14 +1124,7 @@ std::span<const FloatPreset> OceanScalePresetsForField(ECS::ComponentTypeId comp
 
 std::string FormatPresetFloat(float value)
 {
-    char buffer[32]{};
-    std::snprintf(buffer, sizeof(buffer), "%.3f", value);
-    std::string text(buffer);
-    while (!text.empty() && text.back() == '0')
-        text.pop_back();
-    if (!text.empty() && text.back() == '.')
-        text.pop_back();
-    return text.empty() ? "0" : text;
+    return FormatFixed(value, 3);
 }
 
 // Render a scanner-detected enum field as a name Dropdown instead of a raw number.
@@ -1455,7 +1478,12 @@ std::string FormatReadOnlyValue(const Snapshot& bytes, const ECS::FieldInfo& fie
             while (len < maxLen && text[len] != '\0') ++len;
             return std::string(text, len);
         }
-        case FieldTypeId::EntityHandle: { ECS::EntityId id = 0; ReadPod(bytes, off, id); return "Entity #" + std::to_string(id); }
+        case FieldTypeId::EntityHandle:
+        {
+            ECS::EntityHandle entity;
+            ReadPod(bytes, off, entity);
+            return entity.IsValid() ? Editor::EntityIdLabel(entity) : std::string("(none)");
+        }
         default: return "(" + std::to_string(field.Size) + " bytes)";
     }
 }
@@ -1578,6 +1606,11 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
     // The first row of the last field; the rows up to the next field's are its rows.
     std::optional<std::size_t> fieldRowsBegin;
 
+    // A kept scene line of a field that the component does not have yet has no row of its own.
+    if (onlyFields.empty())
+        Editor::AddAwaitedFieldNotices(parent, *ctx.World, ctx.Entity, typeId, ctx.EditorCtx,
+                                       ctx.RequestInspectorRefresh);
+
     for (const ECS::FieldInfo& field : fields)
     {
         if (fieldRowsBegin)
@@ -1591,7 +1624,7 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
         // which is indistinguishable from a chosen value while a save writes the authored text
         // instead. Say so above the row, and offer the one action that resolves that disagreement
         // toward the live value.
-        Editor::AddPreservedFieldNotice(parent, *ctx.World, ctx.Entity, typeId, field.Name,
+        Editor::AddPreservedFieldNotice(parent, *ctx.World, ctx.Entity, typeId, field.Name, ctx.EditorCtx,
                                         ctx.RequestInspectorRefresh);
         if (marksOverrides)
         {
@@ -1632,14 +1665,14 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
         {
             case FieldTypeId::Bool:
             {
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t offset = field.Offset + static_cast<std::size_t>(i);
+                    const std::size_t offset = field.Offset + static_cast<std::size_t>(element);
                     std::uint8_t cur = 0;
                     ReadPod(bytes, offset, cur);
 
                     FieldEditContext fec = fecBase;
-                    fec.Label = ElementLabel(FieldDisplayName(field), i, count);
+                    fec.Label = ElementLabel(FieldDisplayName(field), element, count);
                     auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
                     std::function<void(bool)> onChanging, onChanged;
                     WireEdit<bool>(editState, fec,
@@ -1671,14 +1704,14 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                     break;
                 }
 
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t offset = field.Offset + static_cast<std::size_t>(i) * sizeof(float);
+                    const std::size_t offset = field.Offset + static_cast<std::size_t>(element) * sizeof(float);
                     // Only multi-element float arrays (e.g. the per-octave FFT
                     // spectrum) render as sliders; scalar ranged fields stay as
                     // clamped drag fields.
-                    EmitFloatRow(parent, planPtr, bytes, fecBase,
-                                 ElementLabel(FieldDisplayName(field), i, count), offset,
+                    EmitFloatRow(parent, planPtr, bytes, defaults, fecBase,
+                                 ElementLabel(FieldDisplayName(field), element, count), offset,
                                  SpanDiffers(bytes, extraBytes, offset, sizeof(float)), any,
                                  field.HasRange, field.MinValue, field.MaxValue,
                                  /*useSlider*/ count > 1, tooltipPtr, NoneValueOf(defaults, offset));
@@ -1687,26 +1720,26 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
             }
             case FieldTypeId::Double:
             {
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t offset = field.Offset + static_cast<std::size_t>(i) * sizeof(double);
-                    double cur = 0.0;
-                    ReadPod(bytes, offset, cur);
-
-                    FieldEditContext fec = fecBase;
-                    fec.Label = ElementLabel(FieldDisplayName(field), i, count);
-                    auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
-                    std::function<void(float)> onChanging, onChanged;
-                    WireEdit<float>(editState, fec,
-                        [offset](Snapshot& b, float v) { double dv = v; if (offset + sizeof(double) <= b.size()) std::memcpy(b.data() + offset, &dv, sizeof(double)); },
-                        onChanging, onChanged);
-                    FloatField* f = AddFloatRowWithDrag(parent, fec.Label, static_cast<float>(cur),
-                                                        std::move(onChanging), std::move(onChanged),
-                                                        std::numeric_limits<float>::quiet_NaN(),
-                                                        tooltipPtr);
-                    if (f && SpanDiffers(bytes, extraBytes, offset, sizeof(double)))
-                        f->SetMixed();
-                    RecordDoubleFieldRefresh(planPtr, f, offset);
+                    const std::size_t offset = field.Offset + static_cast<std::size_t>(element) * sizeof(double);
+                    EmitDoubleRow(parent, planPtr, bytes, extraBytes, defaults, fecBase,
+                                  ElementLabel(FieldDisplayName(field), element, count), offset, tooltipPtr);
+                    any = true;
+                }
+                break;
+            }
+            case FieldTypeId::WorldPosition:
+            {
+                // One double row per axis, as a Vec3 field draws one float row per axis.
+                static const char* const kAxes[] = {"X", "Y", "Z"};
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
+                {
+                    const std::string label = ElementLabel(FieldDisplayName(field), element, count);
+                    const std::size_t base = field.Offset + static_cast<std::size_t>(element) * elemSize;
+                    for (std::size_t axis = 0; axis < std::size(kAxes); ++axis)
+                        EmitDoubleRow(parent, planPtr, bytes, extraBytes, defaults, fecBase, label + "." + kAxes[axis],
+                                      base + axis * sizeof(double), tooltipPtr);
                     any = true;
                 }
                 break;
@@ -1744,9 +1777,9 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                     break;
                 }
 
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t offset = field.Offset + static_cast<std::size_t>(i) * elemSize;
+                    const std::size_t offset = field.Offset + static_cast<std::size_t>(element) * elemSize;
 
                     // Unsigned 32/64-bit values can exceed signed-int range (e.g. a
                     // 0xFFFFFFFF mask), which a signed IntField would show as -1.
@@ -1755,45 +1788,51 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                     if (field.Type == FieldTypeId::UInt32 || field.Type == FieldTypeId::UInt64)
                     {
                         std::int64_t stored = 0;
-                        ECS::ReadFieldInteger(field, ComponentBytes(bytes), i, stored);
+                        ECS::ReadFieldInteger(field, ComponentBytes(bytes), element, stored);
                         const auto uv = static_cast<std::uint64_t>(stored);
 
                         FieldEditContext fec = fecBase;
-                        fec.Label = ElementLabel(FieldDisplayName(field), i, count);
+                        fec.Label = ElementLabel(FieldDisplayName(field), element, count);
                         TextField* tf = AddTextFieldRow(parent, fec.Label, std::to_string(uv),
                                                         tooltipPtr);
-                        WireTextCommit(tf, fec, [field, i](Snapshot& b, const std::string& s) {
+                        WireTextCommit(tf, fec, [field, element](Snapshot& b, const std::string& s) {
                             std::uint64_t parsed = 0;
                             try { parsed = std::stoull(s, nullptr, 0); } catch (...) { return; }
-                            ECS::WriteFieldInteger(field, WritableComponentBytes(b), i,
+                            ECS::WriteFieldInteger(field, WritableComponentBytes(b), element,
                                                    static_cast<std::int64_t>(parsed));
                         });
                         if (tf && SpanDiffers(bytes, extraBytes, offset, elemSize))
                             tf->SetMixed();
-                        RecordUIntTextFieldRefresh(planPtr, tf, field, i);
+                        RecordUIntTextFieldRefresh(planPtr, tf, field, element);
                         any = true;
                         continue;
                     }
 
                     std::int64_t stored = 0;
-                    ECS::ReadFieldInteger(field, ComponentBytes(bytes), i, stored);
+                    ECS::ReadFieldInteger(field, ComponentBytes(bytes), element, stored);
                     const int cur = static_cast<int>(stored);
+                    std::int64_t defaultStored = 0;
+                    const int defaultValue = ECS::ReadFieldInteger(field, ComponentBytes(defaults), element, defaultStored)
+                                                 ? static_cast<int>(defaultStored)
+                                                 : std::numeric_limits<int>::min();
 
                     FieldEditContext fec = fecBase;
-                    fec.Label = ElementLabel(FieldDisplayName(field), i, count);
+                    fec.Label = ElementLabel(FieldDisplayName(field), element, count);
                     auto editState = std::make_shared<std::optional<Editor::UndoRedoService::InteractiveEdit>>();
                     std::function<void(int)> onChanging, onChanged;
                     WireEdit<int>(editState, fec,
-                        [field, i](Snapshot& b, int v) {
-                            ECS::WriteFieldInteger(field, WritableComponentBytes(b), i, v);
+                        [field, element](Snapshot& componentBytes, int value) {
+                            ECS::WriteFieldInteger(field, WritableComponentBytes(componentBytes), element, value);
                         },
                         onChanging, onChanged);
-                    IntField* intf = AddIntRowWithDrag(parent, fec.Label, cur,
-                                                       std::move(onChanging), std::move(onChanged),
-                                                       std::numeric_limits<int>::min(), tooltipPtr);
-                    if (intf && SpanDiffers(bytes, extraBytes, offset, elemSize))
-                        intf->SetMixed();
-                    RecordIntFieldRefresh(planPtr, intf, field, i);
+                    IntField* intField = AddIntRowWithDrag(parent, fec.Label, cur,
+                                                           std::move(onChanging), std::move(onChanged),
+                                                           defaultValue, tooltipPtr);
+                    if (intField)
+                        intField->SetOnCancel(InspectorDrag::MakeCancelEdit(editState, fec.Undo));
+                    if (intField && SpanDiffers(bytes, extraBytes, offset, elemSize))
+                        intField->SetMixed();
+                    RecordIntFieldRefresh(planPtr, intField, field, element);
                     any = true;
                 }
                 break;
@@ -1858,11 +1897,11 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
             {
                 const std::uint32_t axisCount = (field.Type == FieldTypeId::Vec2) ? 2u
                                               : (field.Type == FieldTypeId::Vec3) ? 3u : 4u;
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t base = field.Offset + static_cast<std::size_t>(i) * elemSize;
-                    EmitFloatAxisRows(parent, planPtr, bytes, extraBytes, fecBase,
-                                      ElementLabel(FieldDisplayName(field), i, count),
+                    const std::size_t base = field.Offset + static_cast<std::size_t>(element) * elemSize;
+                    EmitFloatAxisRows(parent, planPtr, bytes, extraBytes, defaults, fecBase,
+                                      ElementLabel(FieldDisplayName(field), element, count),
                                       base, axisCount, /*isColor*/ false, any, tooltipPtr);
                 }
                 break;
@@ -1870,21 +1909,21 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
             case FieldTypeId::Color:
             {
                 // Color (RGBA float4) renders as a swatch + picker, like Light's Color.
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t base = field.Offset + static_cast<std::size_t>(i) * elemSize;
-                    EmitColorSwatchRow(parent, planPtr, bytes, fecBase, ElementLabel(FieldDisplayName(field), i, count), base,
+                    const std::size_t base = field.Offset + static_cast<std::size_t>(element) * elemSize;
+                    EmitColorSwatchRow(parent, planPtr, bytes, fecBase, ElementLabel(FieldDisplayName(field), element, count), base,
                                        ctx.OpenColorPickerWindow, any, tooltipPtr);
                 }
                 break;
             }
             case FieldTypeId::Quat:
             {
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t base = field.Offset + static_cast<std::size_t>(i) * elemSize;
-                    EmitQuatEulerRows(parent, planPtr, bytes, extraBytes, fecBase,
-                                      ElementLabel(FieldDisplayName(field), i, count),
+                    const std::size_t base = field.Offset + static_cast<std::size_t>(element) * elemSize;
+                    EmitQuatEulerRows(parent, planPtr, bytes, extraBytes, defaults, fecBase,
+                                      ElementLabel(FieldDisplayName(field), element, count),
                                       base, any, tooltipPtr);
                 }
                 break;
@@ -1894,19 +1933,18 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                 // Not live-refreshed in v1: the picker resolves its label asynchronously,
                 // so in-place refresh would need to re-run that resolve. Stays stale until
                 // rebuild (today's behavior).
-                ECS::EntityId id = 0;
-                ReadPod(bytes, field.Offset, id);
+                ECS::EntityHandle entity;
+                ReadPod(bytes, field.Offset, entity);
 
                 FieldEditContext fec = fecBase;
                 fec.Label = std::string(FieldDisplayName(field));
                 const std::size_t offset = field.Offset;
                 EntityField* entityField = InspectorUI::AddEntityFieldRow(
-                    parent, fec.Label, ECS::EntityHandle::FromBits(id), ctx.World,
-                    [fec, offset](ECS::EntityHandle h) {
-                        const ECS::EntityId newId = h.Bits();
-                        CommitFieldPatch(fec, [offset, newId](Snapshot& b) {
-                            if (offset + sizeof(newId) <= b.size())
-                                std::memcpy(b.data() + offset, &newId, sizeof(newId));
+                    parent, fec.Label, entity, ctx.World,
+                    [fec, offset](ECS::EntityHandle picked) {
+                        CommitFieldPatch(fec, [offset, picked](Snapshot& b) {
+                            if (offset + sizeof(picked) <= b.size())
+                                std::memcpy(b.data() + offset, &picked, sizeof(picked));
                         });
                     },
                     {}, tooltipPtr);
@@ -1923,9 +1961,9 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                 // element of an array of them. Render a real asset picker (drag-drop + browse +
                 // thumbnail) instead of the raw-bytes fallback, filtered to the field's asset
                 // category (AcceptedAssetTypesForAssetField).
-                for (std::uint32_t i = 0; i < count && i < kMaxElementRows; ++i)
+                for (std::uint32_t element = 0; element < count && element < kMaxElementRows; ++element)
                 {
-                    const std::size_t offset = field.Offset + static_cast<std::size_t>(i) * GUID::kSize;
+                    const std::size_t offset = field.Offset + static_cast<std::size_t>(element) * GUID::kSize;
                     GUID current;
                     if (offset + GUID::kSize <= bytes.size())
                     {
@@ -1935,7 +1973,7 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                     }
 
                     FieldEditContext fec = fecBase;
-                    fec.Label = ElementLabel(FieldDisplayName(field), i, count);
+                    fec.Label = ElementLabel(FieldDisplayName(field), element, count);
                     AssetField* assetField = InspectorUI::AddAssetFieldRow(parent, fec.Label, current,
                         AcceptedAssetTypesForAssetField(field),
                         &EngineCore::GetInstance().GetAssetManager().GetRegistry(),

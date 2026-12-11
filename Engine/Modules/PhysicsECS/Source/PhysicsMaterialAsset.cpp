@@ -1,6 +1,6 @@
 #include "PhysicsECS/PhysicsMaterialAsset.h"
 
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>

@@ -6,6 +6,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Core/ApplicationPaths.h"
+#include "FileSystem/FileReadQueue.h"
 #include "Input/InputSystem.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "UI/Controls/Button.h"
@@ -68,7 +69,8 @@ public:
         const fs::path& scratch = m_ScratchDirectory.Path();
 
         m_Pool = std::make_unique<JobSystem::WorkStealingThreadPool>(2);
-        if (!m_Assets.Initialize(assetRoot, m_Pool.get(), scratch / "AssetDatabase.assetdb",
+        m_ReadQueue = std::make_unique<FileSystem::FileReadQueue>(*m_Pool);
+        if (!m_Assets.Initialize(assetRoot, m_ReadQueue.get(), scratch / "AssetDatabase.assetdb",
                                  scratch / ".Cache" / "AssetDatabase"))
         {
             *why = "AssetManager init failed";
@@ -141,6 +143,7 @@ private:
     // it outlives both.
     TestUtils::ScopedTempDir m_ScratchDirectory{TestUtils::MakeUniqueTempDirectory("ui_floating_panel_tests")};
     std::unique_ptr<JobSystem::WorkStealingThreadPool> m_Pool;
+    std::unique_ptr<FileSystem::FileReadQueue> m_ReadQueue;
     AssetManager m_Assets;
     std::unique_ptr<UiRgHarness> m_Rg;
     std::unique_ptr<UIManager> m_Ui;

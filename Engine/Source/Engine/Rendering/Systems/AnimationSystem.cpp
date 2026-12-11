@@ -17,6 +17,7 @@
 #include "Assets/ModelAsset.h"
 #include "Assets/BoneLOD/ModelBoneLOD.h"
 #include "Assets/RuntimeHumanoidProfile.h"
+#include "Scene/AssetManagerSceneResolver.h"
 #include "Engine/Rendering/AnimationSampling.h"
 #include "Engine/Rendering/AnimationEventDispatch.h"
 #include "Animation/PoseToSkinMatrices.h"
@@ -28,22 +29,25 @@
 #include "Engine/Rendering/SkinPaletteAtlas.h"
 #include "Logger/Logger.h"
 
-#include "Animation/Humanoid/HumanoidImport.h"
 #include "Animation/Humanoid/HumanoidRig.h"
 #include "Animation/RetargetMap.h"
 #include "Animation/Skeleton/SkeletonProfile.h"
 
+#include "AssetCore/PathNormalization.h"
 #include "Core/Engine.h"
+#include "Types/FlatSet.h"
+#include "Mathematics/Interpolation.h"
+#include "Platform/Environment.h"
+#include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
-#include <cstdlib>
-#include <cstring>
+#include <bit>
 #include <filesystem>
 #include <fstream>
 #include <cmath>
 #include <mutex>
 #include <system_error>
-#include <unordered_set>
 
 namespace GameEngine { namespace Engine::Renderer {
 
@@ -51,100 +55,30 @@ using namespace GameEngine::Components;
 
 namespace {
 
-// Sibling sidecar path conventions used by ModelAsset::PostLoad. Mirrored
-// here so the bootstrap path doesn't need a back-pointer to ModelAsset.
-std::filesystem::path RigSidecarPathFor(const std::filesystem::path& modelPath)
-{
-    std::filesystem::path p = modelPath;
-    p.replace_extension();
-    p += ".humanoidrig.json";
-    return p;
-}
-
 std::filesystem::path RetargetMapSidecarPath(const std::filesystem::path& tgtModelPath,
                                               const std::filesystem::path& srcModelPath)
 {
-    const std::string srcStem = srcModelPath.stem().string();
-    const std::string tgtStem = tgtModelPath.stem().string();
-    std::filesystem::path out = tgtModelPath.parent_path() /
-        (srcStem + "_to_" + tgtStem + ".retargetmap.json");
-    return out;
+    std::filesystem::path name = srcModelPath.stem();
+    name += "_to_";
+    name += tgtModelPath.stem();
+    name += ".retargetmap.json";
+    return tgtModelPath.parent_path() / name;
 }
 
-// Loads (or auto-imports + writes) the humanoid rig sidecar for `modelPath`.
-// Returns null on failure.
-//
-// Identity contract: the returned rig's GUID matches what
-// AssetManager.ResolveAssetGuid(sidecar) yields, AND the rig is registered
-// in AssetManager.m_LoadedAssets under that GUID. This is required so the
-// retarget map can persist a stable rig reference and downstream consumers
-// (HumanoidRetargetSystem::ResolveRig) can look the rig up via
-// AssetManager.GetAsset(guid). Without registration, those lookups silently
-// fail and the entity falls back to bind pose at runtime — see the post-
-// bootstrap T-pose bug.
-const Animation::HumanoidRig* ResolveOrAutoImportRig(
-    AssetManager& assetManager,
-    const Animation::SkeletonProfile& profile,
-    const std::filesystem::path& modelPath,
-    const Animation::SkeletonData& fallbackSkel,
-    std::shared_ptr<Animation::HumanoidRig>& outOwner)
+// Returns the humanoid rig that the model with `modelGuid` publishes under its derived rig GUID. Loads the
+// model if it is not resident. Null if the model has no humanoid rig.
+std::shared_ptr<const Animation::HumanoidRig> ResolveModelRig(AssetManager& assetManager,
+                                                              const GUID& modelGuid)
 {
-    if (modelPath.empty()) return nullptr;
-
-    const std::filesystem::path sidecar = RigSidecarPathFor(modelPath);
-    std::error_code ec;
-    if (std::filesystem::exists(sidecar, ec) && !ec)
-    {
-        const GUID rigGuid = assetManager.ResolveAssetGuid(sidecar);
-        if (!rigGuid.IsNull())
-        {
-            auto fut = assetManager.LoadAssetAsync(rigGuid, AssetLoadPriority::High);
-            auto asset = std::dynamic_pointer_cast<Animation::HumanoidRig>(fut.get());
-            if (asset && asset->GetState() == AssetState::Loaded)
-            {
-                outOwner = std::move(asset);
-                // LoadAssetAsync already populated AssetManager's loaded
-                // cache, so no extra registration needed.
-                return outOwner.get();
-            }
-        }
-    }
-
-    // Auto-import path: only viable when the skeleton in question is the
-    // entity's own (target). For source rigs whose model is a different
-    // FBX, the sidecar must already exist (PostLoad on the source FBX
-    // produces it). We log + bail in that case.
-    if (fallbackSkel.BoneCount == 0) return nullptr;
-
-    // Derive the canonical GUID from the sidecar path FIRST so the rig's
-    // identity is consistent with AssetManager's registry. Without this the
-    // rig was constructed with GUID() (null), the map referenced this null
-    // GUID, and ResolveRig later failed.
-    const GUID rigGuid = assetManager.ResolveAssetGuid(sidecar);
-
-    auto rig = std::make_shared<Animation::HumanoidRig>(rigGuid, sidecar);
-    if (!Animation::AutoImportHumanoidRig(fallbackSkel, profile, *rig))
+    if (modelGuid.IsNull())
         return nullptr;
-
-    rig->SetAutoGenerated(true);
-    rig->SetProfileRef(profile.GetGUID());
-
-    if (!rig->SaveToPath(sidecar))
-        Logger::Log::Warning(
-            "[AnimationSystem] failed to write humanoid sidecar '{}'", sidecar.string());
-    else
-        Logger::Log::Info(
-            "[AnimationSystem] HumanoidRig auto-imported via heuristic for '{}'",
-            modelPath.string());
-
-    // Publish the in-memory rig into AssetManager so GetAsset(rigGuid)
-    // resolves to this same instance. Without this the retarget pipeline
-    // can't recover the rig from the map's saved GUID at play time.
-    if (!rigGuid.IsNull())
-        assetManager.RegisterLoadedAsset(rigGuid, rig);
-
-    outOwner = std::move(rig);
-    return outOwner.get();
+    if (auto rig = ModelAsset::FindPublishedHumanoidRig(assetManager, modelGuid))
+        return rig;
+    auto model = std::dynamic_pointer_cast<ModelAsset>(
+        assetManager.LoadAssetAsync(modelGuid, AssetLoadPriority::High).get());
+    if (!model || model->GetState() != AssetState::Loaded)
+        return nullptr;
+    return model->GetHumanoidRig();
 }
 
 bool IsTransformAnimPath(AnimPath path)
@@ -188,6 +122,13 @@ void ApplyMorphAnimationChannels(ECS::World& world,
         world.AddComponentImmediate(entity, *morph);
 }
 
+// The file name of the model a skeleton came from, for a warning.
+std::string ModelNameOf(uint32 skeletonId, const SkeletonData& skeleton)
+{
+    return skeleton.SourceModelPath.empty() ? "skeleton " + std::to_string(skeletonId)
+                                            : PathToUtf8(skeleton.SourceModelPath.filename());
+}
+
 // One line per skeleton that the GPU animation path cannot hold, naming its model.
 // Once per process: the scene's animation system and the model thumbnail's each
 // route the skeleton, on their own threads.
@@ -195,21 +136,94 @@ void WarnSkeletonOverGPULimitsOnce(uint32 skeletonId, const SkeletonData& skelet
     const Animation::BoneEvaluationPlan* plan)
 {
     static std::mutex s_WarnedMutex;
-    static std::unordered_set<uint32> s_WarnedSkeletons;
+    static FlatSet<uint32> s_WarnedSkeletons;
     {
         std::lock_guard<std::mutex> lock(s_WarnedMutex);
-        if (!s_WarnedSkeletons.insert(skeletonId).second)
+        if (!s_WarnedSkeletons.Insert(skeletonId))
             return;
     }
-    const std::string model = skeleton.SourceModelPath.empty()
-        ? "skeleton " + std::to_string(skeletonId)
-        : skeleton.SourceModelPath.filename().string();
     Logger::Log::Warning(
-        "Current bone selection of '{}' needs {} GPU bones and {} levels; the GPU animation "
+        "Current bone selection of '{}' needs {} GPU bones (joints and their ancestors) and {} levels; the GPU animation "
         "path holds {} and {}, so this selection animates on the CPU. Reduce the bone budget or accept CPU sampling.",
-        model, plan ? plan->SkinNodes().size() : skeleton.JointClosure.size(),
+        ModelNameOf(skeletonId, skeleton),
+        plan ? plan->SkinNodes().size() : skeleton.JointClosure.size(),
         plan ? plan->SkinLevelOffsets().size() - 1u : skeleton.JointClosureLevelCount(),
         GPUAnimationDataStore::kMaxBones, GPUAnimationDataStore::kMaxHierarchyLevels);
+}
+
+constexpr size_t kMissingBoneNamesShown = 5;
+
+// One line for a clip with channels that find no bone in the rig it plays on (SkeletonData::BoneOfChannel).
+// The caller marks the pair as attempted, so the line comes once per clip and rig.
+void WarnClipChannelsMissFromRig(const std::filesystem::path& clipPath, uint32 skeletonId,
+                                 const SkeletonData& skeleton, const std::vector<const AnimChannel*>& missing,
+                                 uint32 channelsPlayed)
+{
+    const std::string clip = PathToUtf8(clipPath.filename());
+    const std::string model = ModelNameOf(skeletonId, skeleton);
+    std::vector<std::string_view> names;
+    for (const AnimChannel* channel : missing)
+        if (names.size() < kMissingBoneNamesShown && !channel->targetName.empty()
+            && std::ranges::find(names, channel->targetName) == names.end())
+            names.push_back(channel->targetName);
+    if (channelsPlayed == 0)
+    {
+        const std::string_view match = names.empty() ? "finds no bone in" : "shares no bone name with";
+        Logger::Log::Warning(
+            "Clip '{}' {} the rig of '{}', so the character stays in its bind pose. Give both models a humanoid rig, "
+            "or play a clip made for this rig.",
+            clip, match, model);
+        return;
+    }
+    const std::string firstNames = names.empty() ? std::string() : " (first: " + Join(names, ", ") + ")";
+    Logger::Log::Warning(
+        "Clip '{}': {} of its {} bone channels find no bone in the rig of '{}'{}, so they do not play and the rest "
+        "of the clip plays. Give both models a humanoid rig, or play a clip made for this rig.",
+        clip, missing.size(), missing.size() + channelsPlayed, model, firstNames);
+}
+
+// Logs one missing-channels warning when direct playback stays active and marks the pair attempted.
+void FallbackMissingChannels(FastHashSet<uint64>& bootstrapAttempted,
+                             uint64 key,
+                             bool structuralMismatchSeen,
+                             const std::filesystem::path& clipPath,
+                             uint32 skeletonId,
+                             const SkeletonData& skeleton,
+                             const std::vector<const AnimChannel*>& channelsMissing,
+                             uint32 channelsPlayed)
+{
+    if (!structuralMismatchSeen && !channelsMissing.empty())
+        WarnClipChannelsMissFromRig(clipPath, skeletonId, skeleton, channelsMissing, channelsPlayed);
+    bootstrapAttempted.insert(key);
+}
+
+// True when any missing channel targets a bone mapped to a humanoid role on `sourceRig`.
+bool AnyMissingChannelIsHumanoidRole(const Animation::HumanoidRig& sourceRig,
+                                     const std::vector<const AnimChannel*>& channelsMissing)
+{
+    for (const AnimChannel* channel : channelsMissing)
+    {
+        for (const auto& mapping : sourceRig.BoneMap())
+        {
+            if (mapping.Canonical == Animation::HumanBone::None)
+                continue;
+            if (!channel->targetName.empty() && !mapping.SourceBoneName.empty())
+            {
+                if (mapping.SourceBoneName == channel->targetName)
+                    return true;
+                continue;
+            }
+            if (channel->targetNameId != 0 && !mapping.SourceBoneName.empty())
+            {
+                if (HashStringId(mapping.SourceBoneName) == channel->targetNameId)
+                    return true;
+                continue;
+            }
+            if (channel->boneIndex != UINT32_MAX && mapping.CachedSourceIndex == channel->boneIndex)
+                return true;
+        }
+    }
+    return false;
 }
 
 } // anonymous namespace
@@ -273,7 +287,7 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     m_WorkItems.clear();
     m_BoneLODPolicy.Update(world, m_RenderServices ? &m_RenderServices->Views() : nullptr,
         m_RenderServices ? EngineCore::GetInstance().TryGetAssetManager() : nullptr,
-        m_RenderServices ? m_RenderServices->GetLODGlobalBias() : 0.0f);
+        m_RenderServices ? m_RenderServices->GetViewLodPolicy().GetGlobalBias() : 0.0f);
     auto q = world.Query<ECS::Write<AnimatorRef>,
                          ECS::Read<SkeletonRef>,
                          ECS::Optional<Components::MeshRenderer>,
@@ -287,75 +301,53 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     });
 
     // Deduplicate by runtimeId — multi-submesh models sharing a runtimeId
-    // collapse to one work item (last entity wins).
+    // collapse to one work item (last entity wins). Items leave in runtime id order.
     {
-        m_UniqueByRuntimeId.clear();
-        for (size_t workItemIndex = 0; workItemIndex < m_WorkItems.size(); ++workItemIndex)
-            m_UniqueByRuntimeId[m_WorkItems[workItemIndex].RuntimeId] = workItemIndex;
+        m_ItemsByRuntimeId.clear();
+        for (size_t i = 0; i < m_WorkItems.size(); ++i)
+            m_ItemsByRuntimeId.emplace_back(m_WorkItems[i].RuntimeId, i);
+        std::sort(m_ItemsByRuntimeId.begin(), m_ItemsByRuntimeId.end());
 
         m_CompactedWorkItems.clear();
-        m_CompactedWorkItems.reserve(m_UniqueByRuntimeId.size());
-        for (auto& [id, idx] : m_UniqueByRuntimeId)
-            m_CompactedWorkItems.push_back(m_WorkItems[idx]);
+        for (size_t i = 0; i < m_ItemsByRuntimeId.size(); ++i)
+        {
+            const bool lastOfRuntime = i + 1 == m_ItemsByRuntimeId.size() ||
+                                       m_ItemsByRuntimeId[i + 1].first != m_ItemsByRuntimeId[i].first;
+            if (lastOfRuntime)
+                m_CompactedWorkItems.push_back(m_WorkItems[m_ItemsByRuntimeId[i].second]);
+        }
         m_WorkItems.swap(m_CompactedWorkItems);
     }
 
-    // Idle-recompute-elision: compare this frame's palette input set against
-    // last frame's byte-exactly (m_LastPaletteInputs contract in the header).
-    // Runs BEFORE the empty-return so a runtime dropping out of the set (clip
-    // cleared, entity destroyed) is observed as a change. Keyed on work-set
-    // deltas, not IsPaused: a paused animator keeps its item but with frozen
-    // time, which compares equal and stays elidable.
+    // Compares this frame's palette inputs with last frame's list, entry by entry, and writes
+    // each entry that differs. It runs before the empty return, so a runtime that leaves the
+    // list counts as a change; a paused animator keeps its item and compares equal.
     {
-        const auto timeBits = [](float32 t)
-        {
-            uint32 bits = 0;
-            std::memcpy(&bits, &t, sizeof(bits));
-            return bits;
-        };
         bool paletteChanged = m_WorkItems.size() != m_LastPaletteInputs.size();
-        if (!paletteChanged)
+        m_LastPaletteInputs.resize(m_WorkItems.size());
+        for (size_t i = 0; i < m_WorkItems.size(); ++i)
         {
-            for (const WorkItem& item : m_WorkItems)
+            const WorkItem& item = m_WorkItems[i];
+            const PaletteInputs inputs{item.RuntimeId,
+                                       item.SkeletonId,
+                                       item.ClipIndex,
+                                       std::bit_cast<uint32>(item.Time),
+                                       item.PrevClipIndex,
+                                       std::bit_cast<uint32>(item.PrevTime),
+                                       std::bit_cast<uint32>(item.BlendAlpha),
+                                       item.RuntimeGeneration,
+                                       item.BoneSelection ? item.BoneSelection->Data : nullptr,
+                                       item.BoneSelection && item.BoneSelection->Reduced,
+                                       item.ClipRevision,
+                                       item.PreviousClipRevision};
+            if (inputs != m_LastPaletteInputs[i])
             {
-                const auto it = m_LastPaletteInputs.find(item.RuntimeId);
-                if (it == m_LastPaletteInputs.end() ||
-                    it->second.SkeletonId != item.SkeletonId ||
-                    it->second.ClipIndex != item.ClipIndex ||
-                    it->second.TimeBits != timeBits(item.Time) ||
-                    it->second.PrevClipIndex != item.PrevClipIndex ||
-                    it->second.PrevTimeBits != timeBits(item.PrevTime) ||
-                    it->second.BlendAlphaBits != timeBits(item.BlendAlpha) ||
-                    it->second.RuntimeGeneration != item.RuntimeGeneration ||
-                    it->second.BoneData != (item.BoneSelection ? item.BoneSelection->Data : nullptr) ||
-                    it->second.BoneReduced != (item.BoneSelection && item.BoneSelection->Reduced) ||
-                    it->second.ClipRevision != item.ClipRevision ||
-                    it->second.PreviousClipRevision != item.PreviousClipRevision)
-                {
-                    paletteChanged = true;
-                    break;
-                }
+                m_LastPaletteInputs[i] = inputs;
+                paletteChanged = true;
             }
         }
-        if (paletteChanged)
-        {
-            m_LastPaletteInputs.clear();
-            for (const WorkItem& item : m_WorkItems)
-                m_LastPaletteInputs[item.RuntimeId] = PaletteInputs{
-                    item.SkeletonId,
-                    item.ClipIndex,
-                    timeBits(item.Time),
-                    item.PrevClipIndex,
-                    timeBits(item.PrevTime),
-                    timeBits(item.BlendAlpha),
-                    item.RuntimeGeneration,
-                    item.BoneSelection ? item.BoneSelection->Data : nullptr,
-                    item.BoneSelection && item.BoneSelection->Reduced,
-                    item.ClipRevision,
-                    item.PreviousClipRevision};
-            if (m_RenderServices)
-                m_RenderServices->NotifySkinPaletteContentChanged(world.GetWorldId());
-        }
+        if (paletteChanged && m_RenderServices)
+            m_RenderServices->NotifySkinPaletteContentChanged(world.GetWorldId());
     }
 
     if (m_WorkItems.empty())
@@ -364,9 +356,8 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     // Phase 1.5: cross-rig auto-bootstrap. Detects work items where the
     // clip and skeleton don't share bone naming (the GPU path would write
     // the wrong bones; the CPU path would silently drop channels and
-    // produce a mostly-T-pose). For those pairs we look up (or auto-import)
-    // source + target HumanoidRigs from sidecar JSONs next to the source
-    // FBXs, synthesize a default RetargetMap, and AddComponent<
+    // produce a mostly-T-pose). For those pairs we ask the source and target
+    // models for their humanoid rigs, synthesize a default RetargetMap, and AddComponent<
     // HumanoidRetargeterComponent> on the entity. HumanoidRetargetSystem
     // (next system in the wave) then drives the entity properly.
     //
@@ -382,7 +373,7 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     // EngineCore::Initialize) has nothing to bootstrap from and skips the
     // phase instead of dereferencing a null manager. Phase 2 below still runs:
     // same-rig playback needs no assets.
-    // Phase 15.3: source the AssetManager from EngineCore, not the
+    // Source the AssetManager from EngineCore, not the
     // thread-local. AnimationSystem runs on the ECS schedule wave
     // which has no ScopedThreadAssetManager active, so
     // GetThreadCurrent() returns null here and the bootstrap path
@@ -418,7 +409,8 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             m_BootstrapWorldReset != reset)
         {
             m_BootstrapAttempted.clear();
-            m_GPUSafeCache.Clear();
+            m_GPUSafeCache.clear();
+            m_RefusedRetargetMaps.clear();
             m_BootstrapSourceVersion = sourceVersion;
             m_BootstrapWorldId = world.GetWorldId();
             m_BootstrapWorldReset = reset;
@@ -441,163 +433,79 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
                                   | static_cast<uint64_t>(item.ClipIndex);
             if (m_BootstrapAttempted.count(key)) continue;
 
-            // Phase 15.1: cross-rig detection. IsClipSkeletonGPUSafe says only
-            // whether the GPU kernel can drive the pair: the skeleton fits the
-            // kernel's limits and every channel's stored bone index names the
-            // same bone in this skeleton. A clip authored on another rig whose
-            // bone names sit at the same indices passes it and still needs
-            // retargeting, so use a structural test instead.
-            //
-            // Fast path: compare the clip's source model path to the
-            // skeleton's source model path. Different source models =
-            // different rigs = bootstrap.
+            // IsClipSkeletonGPUSafe says only whether the GPU kernel can drive the pair. A clip made on another
+            // rig whose bone names sit at the same indices passes it and still needs a retarget, so a structural
+            // test decides. A clip from the skeleton's own source model needs no test.
             auto clipForBootstrap = clipStore.Get(item.ClipIndex);
             if (!clipForBootstrap) continue;
             const std::filesystem::path tgtModelPath = item.CachedSkeleton->SourceModelPath;
-            // Phase 15.4: prefer the explicit Phase-15.2 SourcePath, fall
-            // back to the clip Asset's own path for clips registered with
-            // ClipStore via paths other than ModelAsset::LoadFBX (cached
-            // assets, scripting paths, hot-reload). For FBX-embedded clips
-            // both should resolve to the same .fbx model path; the source
-            // info is just the more authoritative form when present.
-            std::filesystem::path srcModelPath = clipForBootstrap->GetSourcePath();
-            if (srcModelPath.empty())
-                srcModelPath = clipForBootstrap->GetPath();
+            // The model the clip names, else the clip asset's own file: a cached, scripted or reloaded clip names
+            // none. For a clip in an FBX file both are that file.
+            // A lookup through the resolver's const queries: the unknown-file mode has no effect.
+            const Scene::AssetManagerSceneResolver lookup(*assetManager, assetManager->GetAssetRoot(),
+                                                          Scene::AssetManagerSceneResolver::UnknownFile::AssignGuid);
+            const AssetReference srcModel = ResolveClipSourceModel(lookup, *clipForBootstrap);
+            const std::filesystem::path srcModelPath = PathFromUtf8(srcModel.path);
+            // The registry gives its path in its key form (case folded where the file system ignores case), and the
+            // skeleton keeps the file's spelling. So the GUIDs decide when the registry lists both models, and the
+            // two paths compare in the registry's key form otherwise.
+            GUID tgtModelGuid;
+            AssetType tgtModelType = AssetType::Unknown;
+            const bool tgtListed = !tgtModelPath.empty() &&
+                                   lookup.TryGetGuidAndType(tgtModelPath, tgtModelGuid, tgtModelType);
+            const bool bothListed = !srcModel.guid.IsNull() && tgtListed;
             const bool sameSourceModel =
-                !tgtModelPath.empty() && !srcModelPath.empty() && tgtModelPath == srcModelPath;
+                bothListed ? tgtModelGuid == srcModel.guid
+                           : !tgtModelPath.empty() && !srcModelPath.empty() &&
+                                 AssetPaths::NormalizeForRegistryMap(tgtModelPath) ==
+                                     AssetPaths::NormalizeForRegistryMap(srcModelPath);
             if (sameSourceModel)
             {
                 m_BootstrapAttempted.insert(key);
                 continue;
             }
-            // Phase 15.4: structural sniff over EVERY clip channel, not
-            // just a body-bone subset. The Synty BusinessMale +
-            // A_Walk_F_Masc case has identical body-bone hierarchy (same
-            // family, same indices for Hips/Spine/UpperArm/UpperLeg) so a
-            // body-only sniff is false-negative; the divergence is in
-            // finger / face bones whose indices differ between the two
-            // FBX exports. The pre-15.4 sniff also gated on "both source
-            // paths empty" — Phase 15.2 populated those paths for clips
-            // imported via ModelAsset::LoadFBX, but clips reaching this
-            // path through other code (cached AnimationClip assets,
-            // scripting-built clips, or a different staged copy of the
-            // same FBX) can still have empty source paths.
-            //
-            // Signal: any channel whose stored source-skeleton boneIndex
-            // doesn't match ResolveBoneIndex on the target = cross-rig.
-            // Same-rig pairs always match because the clip's boneIndex
-            // and the target's ResolveBoneIndex(name) are looking up the
-            // same skeleton.
+            // Every channel is tested, not only the body bones: rigs of one family can differ only in finger or
+            // face bone indices. A clip with no source path (a cached or scripted clip) reaches this test also
+            // when it was made for this rig.
+            const SkeletonData& skeleton = *item.CachedSkeleton;
+            bool structuralMismatchSeen = false;
+            uint32 channelsPlayed = 0;
+            std::vector<const AnimChannel*> channelsMissing;
             {
-                // Phase 22: classify the mismatch.
-                //   - structuralMismatchSeen: at least one channel's stored
-                //     boneIndex differs from the target's name-resolved index
-                //     (rigs differ in bone ordering).
-                //   - hasUnresolvableChannel: at least one channel's name
-                //     does NOT exist on target at all (truly different rig
-                //     families with non-overlapping bone sets — Mixamo vs
-                //     MetaHuman, etc.).
-                //
-                // Same-family-different-ordering (Synty BusinessMale +
-                // A_Walk_F_Masc) has structuralMismatchSeen=true but
-                // hasUnresolvableChannel=false. AnimationSystem's CPU sample
-                // path resolves channels by name and writes correct local
-                // poses to the matching target bones — that's the right
-                // path for these rigs. The retarget pipeline is for cases
-                // where bone identities, scales, and bind orientations
-                // differ (true cross-rig).
-                // Self-consistency probe: a channel's stored boneIndex is
-                // structurally consistent when it points to a bone whose
-                // BoneNameIds entry matches the channel's targetNameId. This
-                // mirrors IsClipSkeletonGPUSafe's per-channel test exactly so
-                // the two paths can't disagree on routing — without this, an
-                // FBX with duplicate leaf names (e.g. "_End") would pass the
-                // GPU-safe gate but ALSO trip ResolveBoneIndex's first-name-hit
-                // semantics here, causing structural-mismatch=true and
-                // bootstrap-then-retarget. The sameSourceModel fast-path above
-                // shields most cases, but clips lacking SourcePath (cached
-                // .anim assets, scripting-built clips) reach this sniff.
-                const auto& boneNameIds = item.CachedSkeleton->BoneNameIds;
-                bool structuralMismatchSeen = false;
-                uint32 channelsResolved = 0;
-                uint32 channelsUnresolved = 0;
-                const auto bootstrapData = clipForBootstrap->GetRuntimeData();
-                const auto bootstrapTracks = bootstrapData ? bootstrapData->Tracks() :
-                    std::span<const Animation::AnimationClipData::Track>{};
-                for (const auto& channel : bootstrapTracks)
+                // A channel that the sampler drops (SkeletonData::BoneOfChannel) is missing. A shared bone at another
+                // index, or a missing channel mapped to a humanoid role on the source rig, starts the automatic
+                // retarget when both models have humanoid rigs; otherwise the pair plays directly with one warning.
+                for (const auto& channel : clipForBootstrap->GetChannels())
                 {
-                    if (!IsTransformAnimPath(channel.Path)) continue;
-                    if (channel.TargetNameId == 0) continue;
-                    if (channel.BoneIndex == UINT32_MAX) continue;
-                    const bool inRange = channel.BoneIndex < item.CachedSkeleton->BoneCount
-                                      && channel.BoneIndex < boneNameIds.size();
-                    if (inRange && boneNameIds[channel.BoneIndex] == channel.TargetNameId)
+                    if (!IsTransformAnimPath(channel.path)) continue;
+                    const uint32 bone = skeleton.BoneOfChannel(channel);
+                    if (bone == UINT32_MAX)
                     {
-                        // Self-consistent — same-rig (possibly with duplicate
-                        // names). Treat as resolved without consulting
-                        // ResolveBoneIndex's first-hit collapse.
-                        ++channelsResolved;
+                        channelsMissing.push_back(&channel);
                         continue;
                     }
-                    const uint32 resolved = item.CachedSkeleton->ResolveBoneIndex(
-                        channel.TargetNameId, UINT32_MAX);
-                    if (resolved == UINT32_MAX) {
-                        ++channelsUnresolved;
-                        continue;
-                    }
-                    ++channelsResolved;
-                    if (resolved != channel.BoneIndex) {
+                    ++channelsPlayed;
+                    if (channel.targetNameId == 0 || channel.boneIndex == UINT32_MAX) continue;
+                    // A named channel whose bone is not its stored bone: the clip was made on another bone order.
+                    if (bone != channel.boneIndex)
                         structuralMismatchSeen = true;
-                    }
                 }
-                if (!structuralMismatchSeen)
+                if (!structuralMismatchSeen && channelsMissing.empty())
                 {
                     m_BootstrapAttempted.insert(key);
                     continue;
                 }
-                // Phase 23 reverted: routing same-family pairs through CPU
-                // sample produced a distorted pose because the clip's per-bone
-                // local rotations are in the SOURCE skeleton's bind frame,
-                // not the target's. Direct application without rebasing
-                // bends bones at wrong angles (e.g., Synty BusinessMale ends
-                // up bent 90° forward at the hips).
-                //
-                // The proper fix is `tgt_bind * inverse(src_bind) * key`
-                // per matched bone, which requires the cross-rig retargeter
-                // (HumanoidRetargetSystem). Even that path has math that
-                // doesn't fully account for Synty's Character_BusinessMale_01
-                // wrapper-bone hierarchy differences. Phase 24+ will tackle
-                // a world-space-based retarget-pose bake that correctly
-                // composes through wrapper bones.
-                //
-                // For now: fall through to the HumanoidRetargetSystem
-                // bootstrap. The pose will be distorted but at least
-                // recognizable (not inverted faces / lying-down).
             }
 
-            // Successful bootstrap is entity-owned: snapshot restore can remove
-            // the component and must allow the same pair to bootstrap again.
-            // Failures are memoized until content, mounts or the world reset.
-            Logger::Log::Info(
-                "[AnimationSystem] auto-bootstrap: cross-rig detected "
-                "(skeletonId={}, clipIndex={}, src='{}', tgt='{}')",
-                item.SkeletonId, item.ClipIndex,
-                srcModelPath.string(), tgtModelPath.string());
-
-            if (!assetManager) {
-                Logger::Log::Warning(
-                    "[AnimationSystem] auto-bootstrap: AssetManager unavailable; skipping");
-                continue;
-            }
-            // Reuse clipForBootstrap from the structural test above; tgt/srcModelPath
-            // already resolved via item.CachedSkeleton->SourceModelPath / clipForBootstrap->GetSourcePath().
-            [[maybe_unused]] const auto& clip = clipForBootstrap;
-            if (tgtModelPath.empty() || srcModelPath.empty()) {
-                Logger::Log::Warning(
-                    "[AnimationSystem] auto-bootstrap: empty model path "
-                    "(tgt='{}', src='{}'); skipping",
-                    tgtModelPath.string(), srcModelPath.string());
-                m_BootstrapAttempted.insert(key);
+            if (tgtModelPath.empty() || srcModelPath.empty())
+            {
+                if (structuralMismatchSeen)
+                    Logger::Log::Warning(
+                        "[AnimationSystem] auto-bootstrap: empty model path "
+                        "(tgt='{}', src='{}'); skipping",
+                        PathToUtf8(tgtModelPath), PathToUtf8(srcModelPath));
+                FallbackMissingChannels(m_BootstrapAttempted, key, structuralMismatchSeen, srcModelPath,
+                                        item.SkeletonId, skeleton, channelsMissing, channelsPlayed);
                 continue;
             }
 
@@ -608,153 +516,133 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             }
             if (!profile)
             {
-                Logger::Log::Warning("[AnimationSystem] auto-bootstrap: profile unavailable ('{}')",
-                                     kRuntimeHumanoidProfilePath);
+                if (structuralMismatchSeen)
+                    Logger::Log::Warning("[AnimationSystem] auto-bootstrap: profile unavailable ('{}')",
+                                         kRuntimeHumanoidProfilePath);
+                FallbackMissingChannels(m_BootstrapAttempted, key, structuralMismatchSeen, srcModelPath,
+                                        item.SkeletonId, skeleton, channelsMissing, channelsPlayed);
+                continue;
+            }
+
+            // A clip that names a model this build does not hold cannot play on another rig. Said once per pair.
+            if (clipForBootstrap->NamesSourceModel() && srcModel.guid.IsNull())
+            {
+                Logger::Log::Error(
+                    "[AnimationSystem] clip '{}' plays on '{}' and needs the rig of '{}', which is not in this build. "
+                    "In a game, ship that model: use it in a shipped scene or set its Ship in builds to Always. In "
+                    "the Editor, the project does not hold it: restore the model.",
+                    PathToUtf8(clipForBootstrap->GetPath()), PathToUtf8(tgtModelPath),
+                    srcModel.path.empty() ? clipForBootstrap->GetSourceModel().guid.ToString() : srcModel.path);
                 m_BootstrapAttempted.insert(key);
                 continue;
             }
 
-            // Resolve target rig (we have its skeleton, so we can auto-
-            // import on demand if the sidecar is missing).
-            std::shared_ptr<Animation::HumanoidRig> tgtOwner;
-            const Animation::HumanoidRig* tgtRig = ResolveOrAutoImportRig(
-                *assetManager, *profile, tgtModelPath, *item.CachedSkeleton, tgtOwner);
+            // Use the read-only GUIDs from the manifest/registry when listed so packaged builds never mutate the
+            // registry; fall back to ResolveAssetGuid only for an unregistered file in an authoring mount.
+            if (tgtModelGuid.IsNull())
+                tgtModelGuid = assetManager->ResolveAssetGuid(tgtModelPath);
+            GUID srcModelGuid = srcModel.guid;
+            if (srcModelGuid.IsNull())
+                srcModelGuid = assetManager->ResolveAssetGuid(srcModelPath);
+
+            // Each model publishes its rig under its derived rig GUID; no rig file is read.
+            const std::shared_ptr<const Animation::HumanoidRig> tgtOwner = ResolveModelRig(*assetManager, tgtModelGuid);
+            const Animation::HumanoidRig* tgtRig = tgtOwner.get();
             if (!tgtRig)
             {
-                Logger::Log::Warning(
-                    "[AnimationSystem] auto-bootstrap: target rig unresolved for '{}'",
-                    tgtModelPath.string());
-                m_BootstrapAttempted.insert(key);
+                if (structuralMismatchSeen)
+                    Logger::Log::Warning(
+                        "[AnimationSystem] auto-bootstrap: target rig unresolved for '{}'",
+                        PathToUtf8(tgtModelPath));
+                FallbackMissingChannels(m_BootstrapAttempted, key, structuralMismatchSeen, srcModelPath,
+                                        item.SkeletonId, skeleton, channelsMissing, channelsPlayed);
                 continue;
             }
-
-            // Resolve source rig. We don't have the source skeleton in
-            // memory here; rely on the sidecar that ModelAsset::PostLoad
-            // produced when the source FBX was imported.
-            std::shared_ptr<Animation::HumanoidRig> srcOwner;
-            const Animation::HumanoidRig* srcRig = nullptr;
-            const std::filesystem::path srcSidecar = RigSidecarPathFor(srcModelPath);
-            std::error_code ec;
-            const bool srcSidecarExists = std::filesystem::exists(srcSidecar, ec) && !ec;
-            GUID srcRigGuid;
-            if (srcSidecarExists)
-            {
-                srcRigGuid = assetManager->ResolveAssetGuid(srcSidecar);
-                if (!srcRigGuid.IsNull())
-                {
-                    auto fut = assetManager->LoadAssetAsync(srcRigGuid, AssetLoadPriority::High);
-                    srcOwner = std::dynamic_pointer_cast<Animation::HumanoidRig>(fut.get());
-                    if (srcOwner && srcOwner->GetState() == AssetState::Loaded)
-                        srcRig = srcOwner.get();
-                }
-                // Direct-disk fallback (same rationale as profile above):
-                // stale registry / pre-Phase-16 cache may have rejected the
-                // sidecar at scan time. Load directly from the existing file.
-                //
-                // Identity contract: derive the GUID from the sidecar path
-                // and register the loaded rig with AssetManager so future
-                // GetAsset(srcRig->GetGUID()) calls (e.g. from
-                // HumanoidRetargetSystem::ResolveRig) succeed. Using
-                // GUID::Generate() here would create a rig under a random
-                // GUID that AssetManager has no record of, leading to silent
-                // resolution failures and bind-pose fallback at runtime.
-                if (!srcRig)
-                {
-                    GUID fallbackGuid = srcRigGuid;
-                    if (fallbackGuid.IsNull())
-                        fallbackGuid = assetManager->ResolveAssetGuid(srcSidecar);
-                    if (fallbackGuid.IsNull())
-                        fallbackGuid = GUID::Generate(); // last resort
-
-                    auto fallback = std::make_shared<Animation::HumanoidRig>(
-                        fallbackGuid, srcSidecar);
-                    if (fallback->Load() && fallback->GetState() == AssetState::Loaded)
-                    {
-                        srcOwner = fallback;
-                        srcRig = srcOwner.get();
-                        if (!fallbackGuid.IsNull())
-                            assetManager->RegisterLoadedAsset(fallbackGuid, srcOwner);
-                        Logger::Log::Info(
-                            "[AnimationSystem] auto-bootstrap: source rig loaded via "
-                            "direct-disk fallback ('{}', guid={})",
-                            srcSidecar.string(), fallbackGuid.ToString());
-                    }
-                }
-            }
+            const std::shared_ptr<const Animation::HumanoidRig> srcOwner = ResolveModelRig(*assetManager, srcModelGuid);
+            const Animation::HumanoidRig* srcRig = srcOwner.get();
             if (!srcRig)
             {
-                Logger::Log::Warning(
-                    "[AnimationSystem] auto-bootstrap: source rig unresolved "
-                    "(sidecar='{}', exists={}, resolvedGuid={}, ownerLoaded={})",
-                    srcSidecar.string(),
-                    srcSidecarExists ? "yes" : "no",
-                    srcRigGuid.IsNull() ? "null" : srcRigGuid.ToString(),
-                    srcOwner ? (srcOwner->GetState() == AssetState::Loaded ? "yes" : "no") : "null");
-                m_BootstrapAttempted.insert(key);
+                if (structuralMismatchSeen)
+                    Logger::Log::Warning(
+                        "[AnimationSystem] auto-bootstrap: source rig unresolved: the model '{}' has no humanoid rig",
+                        PathToUtf8(srcModelPath));
+                FallbackMissingChannels(m_BootstrapAttempted, key, structuralMismatchSeen, srcModelPath,
+                                        item.SkeletonId, skeleton, channelsMissing, channelsPlayed);
                 continue;
             }
 
-            // Auto-create the RetargetMap sidecar (or load it if the user
-            // already has one).
+            if (!structuralMismatchSeen && !AnyMissingChannelIsHumanoidRole(*srcRig, channelsMissing))
+            {
+                FallbackMissingChannels(m_BootstrapAttempted, key, structuralMismatchSeen, srcModelPath,
+                                        item.SkeletonId, skeleton, channelsMissing, channelsPlayed);
+                continue;
+            }
+
+            // Successful bootstrap is entity-owned: snapshot restore can remove
+            // the component and must allow the same pair to bootstrap again.
+            // Failures are memoized until content, mounts or the world reset.
+            Logger::Log::Info(
+                "[AnimationSystem] auto-bootstrap: cross-rig detected "
+                "(skeletonId={}, clipIndex={}, src='{}', tgt='{}')",
+                item.SkeletonId, item.ClipIndex,
+                PathToUtf8(srcModelPath), PathToUtf8(tgtModelPath));
+
+            std::error_code ec;
+
+            // A map file at the pair path is used when it loads and names its two models. Otherwise, or when no file
+            // exists, the map is built in memory and no file is written. A refused file logs one error.
             const std::filesystem::path mapSidecar =
                 RetargetMapSidecarPath(tgtModelPath, srcModelPath);
             GUID mapGuid;
             if (std::filesystem::exists(mapSidecar, ec) && !ec)
-                mapGuid = assetManager->ResolveAssetGuid(mapSidecar);
-
-            // Validate-and-rewrite: a stale retargetmap on disk may embed
-            // sourceRigRef/targetRigRef GUIDs that no longer match the live
-            // rig assets (project AssetStore was rebuilt, paths normalized
-            // differently, or the file was generated against a previous
-            // store). When refs are stale, rewrite the file in-place with
-            // the current rig GUIDs while preserving the user's bone map /
-            // op-stack edits.
+            {
+                AssetType mapType = AssetType::Unknown;
+                if (!lookup.TryGetGuidAndType(mapSidecar, mapGuid, mapType) || mapGuid.IsNull())
+                    mapGuid = assetManager->ResolveAssetGuid(mapSidecar);
+            }
+            if (!mapGuid.IsNull() && m_RefusedRetargetMaps.contains(mapGuid))
+                mapGuid = GUID();
             if (!mapGuid.IsNull())
             {
-                auto fut = assetManager->LoadAssetAsync(mapGuid, AssetLoadPriority::High);
-                auto loaded = std::dynamic_pointer_cast<Animation::RetargetMap>(fut.get());
-                if (loaded && loaded->GetState() == AssetState::Loaded)
+                auto loaded = std::dynamic_pointer_cast<Animation::RetargetMap>(
+                    assetManager->LoadAssetAsync(mapGuid, AssetLoadPriority::High).get());
+                if (!loaded || loaded->GetState() != AssetState::Loaded)
                 {
-                    const bool sourceStale = (loaded->SourceRigRef() != srcRig->GetGUID());
-                    const bool targetStale = (loaded->TargetRigRef() != tgtRig->GetGUID());
-                    if (sourceStale || targetStale)
-                    {
-                        Logger::Log::Info(
-                            "[AnimationSystem] auto-bootstrap: rewriting stale retargetmap '{}' "
-                            "(srcRef={} -> {}, tgtRef={} -> {})",
-                            mapSidecar.string(),
-                            loaded->SourceRigRef().ToString(), srcRig->GetGUID().ToString(),
-                            loaded->TargetRigRef().ToString(), tgtRig->GetGUID().ToString());
-                        loaded->SetSourceRigRef(srcRig->GetGUID());
-                        loaded->SetTargetRigRef(tgtRig->GetGUID());
-                        if (!loaded->SaveToPath(mapSidecar))
-                        {
-                            Logger::Log::Warning(
-                                "[AnimationSystem] auto-bootstrap: failed to rewrite '{}'",
-                                mapSidecar.string());
-                        }
-                    }
+                    Logger::Log::Error("[AnimationSystem] retarget map '{}' does not load, so the character uses a "
+                                       "map that the engine builds: correct the file (its load error gives the "
+                                       "reason), or delete the file and the engine builds the map itself",
+                                       PathToUtf8(mapSidecar));
+                    m_RefusedRetargetMaps.insert(mapGuid);
+                    mapGuid = GUID();
+                }
+                else if (loaded->IsBroken())
+                {
+                    Logger::Log::Error("[AnimationSystem] retarget map '{}' does not name its two models, so the "
+                                       "character uses a map that the engine builds: set sourceModelRef to {} ('{}') "
+                                       "and targetModelRef to {} ('{}'), or delete the file and the engine builds "
+                                       "the map itself",
+                                       PathToUtf8(mapSidecar), srcModelGuid.ToString(), PathToUtf8(srcModelPath),
+                                       tgtModelGuid.ToString(), PathToUtf8(tgtModelPath));
+                    m_RefusedRetargetMaps.insert(mapGuid);
+                    mapGuid = GUID();
                 }
             }
+            const bool usedSidecar = !mapGuid.IsNull();
 
             if (mapGuid.IsNull())
             {
-                auto map = std::make_shared<Animation::RetargetMap>(GUID(), mapSidecar);
-                Animation::AutoCreateRetargetMap(*srcRig, *tgtRig, *map);
-                map->SetSourceRigRef(srcRig->GetGUID());
-                map->SetTargetRigRef(tgtRig->GetGUID());
-                if (!map->SaveToPath(mapSidecar))
+                mapGuid = GUID::Derive(tgtModelGuid, "retarget-map:" + srcModelGuid.ToString());
+                auto existing = std::dynamic_pointer_cast<Animation::RetargetMap>(
+                    assetManager->GetAsset(mapGuid));
+                if (!existing || existing->GetState() != AssetState::Loaded)
                 {
-                    Logger::Log::Error(
-                        "[AnimationSystem] auto-bootstrap: failed to write '{}'",
-                        mapSidecar.string());
-                    m_BootstrapAttempted.insert(key);
-                    continue;
+                    auto map = Animation::RetargetMap::BuildDefault(
+                        mapGuid, *srcRig, srcModelGuid, *tgtRig, tgtModelGuid);
+                    assetManager->RegisterLoadedAsset(mapGuid, std::move(map));
+                    Logger::Log::Info(
+                        "[AnimationSystem] auto-bootstrap: built in-memory RetargetMap ({} -> {})",
+                        PathToUtf8(srcModelPath), PathToUtf8(tgtModelPath));
                 }
-                mapGuid = assetManager->ResolveAssetGuid(mapSidecar);
-                Logger::Log::Info(
-                    "[AnimationSystem] auto-bootstrap: created RetargetMap '{}'",
-                    mapSidecar.string());
             }
             if (mapGuid.IsNull())
             {
@@ -771,12 +659,12 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             // its only source.
             uint32 sourceSkeletonId = 0;
             {
-                const GUID srcModelGuid = assetManager->ResolveAssetGuid(srcModelPath);
                 if (!srcModelGuid.IsNull())
                 {
-                    auto srcModelFut = assetManager->LoadAssetAsync(
-                        srcModelGuid, AssetLoadPriority::High);
-                    auto srcModelAsset = srcModelFut.get();
+                    auto srcModelAsset = assetManager->GetAsset(srcModelGuid);
+                    if (!srcModelAsset)
+                        srcModelAsset = assetManager->LoadAssetAsync(
+                            srcModelGuid, AssetLoadPriority::High).get();
                     if (auto* sourceModel = dynamic_cast<ModelAsset*>(srcModelAsset.get());
                         sourceModel && sourceModel->IsLoaded())
                     {
@@ -789,7 +677,7 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
                         "[AnimationSystem] auto-bootstrap: no source skeleton in "
                         "animation model '{}' — the character holds its pose until "
                         "that model imports with one",
-                        srcModelPath.string());
+                        PathToUtf8(srcModelPath));
                 }
             }
 
@@ -809,7 +697,8 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             Logger::Log::Info(
                 "[AnimationSystem] auto-bootstrap: cross-rig clip routed via HumanoidRetargetSystem "
                 "(src='{}', tgt='{}', map='{}')",
-                srcModelPath.string(), tgtModelPath.string(), mapSidecar.string());
+                PathToUtf8(srcModelPath), PathToUtf8(tgtModelPath),
+                usedSidecar ? PathToUtf8(mapSidecar) : mapGuid.ToString());
         }
 
         // Drop the bootstrapped items so we don't double-write the pose
@@ -836,17 +725,12 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     // `BindClipChannels`) and skips the channels that find none, so it
     // works across rigs.
     //
-    // Per-work-item routing: pick CPU when the skeleton's joint closure is
-    // over the kernel's bone or level limit, or when the clip-skeleton pair
-    // would need name resolution (any channel where `ResolveBoneIndex` would
-    // remap, or where the name doesn't exist in the skeleton). Otherwise
-    // GPU. The decision is cached per (skeletonId, clipIndex) so the
-    // O(channels) check is paid once per pair. A skeleton the GPU store
-    // refuses to upload samples on the CPU as well.
+    // Routing per work item: CPU when the joint closure is over the kernel's limits, or when a channel's bone by
+    // SkeletonData::BoneOfChannel is not its stored bone; else GPU. The verdict is cached per pair and judged again
+    // after a write of the skeleton or of the clip's channels; a skeleton the GPU store refuses samples on the CPU.
     //
-    // GE_FORCE_CPU_ANIM=1 still forces the CPU path globally for debugging.
-    const char* forceCpuEnv = std::getenv("GE_FORCE_CPU_ANIM");
-    const bool forceCpu = forceCpuEnv && forceCpuEnv[0] && forceCpuEnv[0] != '0';
+    // GE_FORCE_CPU_ANIM=1 forces the CPU path globally for debugging.
+    const bool forceCpu = Platform::EnvironmentSwitchEnabled("GE_FORCE_CPU_ANIM", false);
     // Without render services (a headless host) every item samples on the CPU.
     const bool gpuReady = !forceCpu && m_RenderServices && m_RenderServices->IsComputeSkinningReady();
 
@@ -860,14 +744,13 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
         const auto& plan = item.BoneSelection && item.BoneSelection->Reduced
             ? item.BoneSelection->Data->ReducedPlan() : fullDetail;
 
-        // Cross-rig humanoid retargeting lives in HumanoidRetargetSystem
-        // (Phase 6). Entities with a HumanoidRetargeterComponent are
-        // routed there; this loop handles same-rig sampling only.
+        // HumanoidRetargetSystem animates the entities with a HumanoidRetargeterComponent; this loop samples
+        // each clip on its own rig only.
 
         const bool blending = item.PrevClipIndex != 0 && item.BlendAlpha < 1.0f;
         const bool itemGpuSafe = !blending && gpuReady
             && IsClipSkeletonGPUSafe(item.SkeletonId, item.ClipIndex,
-                                     *item.CachedSkeleton, clipStore, plan.get());
+                                     *item.CachedSkeleton, clipPtr.get(), plan.get());
 
         if (!s_LoggedFirst) {
             Logger::Log::Info("[AnimationSystem] First animated frame: gpuReady={}, gpuSafe={}, workItems={}",
@@ -952,9 +835,84 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
     }
 }
 
+namespace {
+
+// The first transform channel that is placed by its stored bone index (the channel has no name, or the
+// skeleton's name lookup is empty, as in the sampler) and whose index is past the skeleton's bones; null if none.
+const Animation::AnimationClipData::Track* FindChannelPastSkeletonBones(const Animation::AnimationClipData& data,
+                                                                        const SkeletonData& skeleton)
+{
+    const bool skeletonHasNames = !skeleton.BoneNameLookup.empty();
+    for (const auto& track : data.Tracks())
+    {
+        const bool placedByIndex = track.TargetNameId == 0 || !skeletonHasNames;
+        if (IsTransformAnimPath(track.Path) && placedByIndex && track.BoneIndex >= skeleton.BoneCount)
+            return &track;
+    }
+    return nullptr;
+}
+
+// One line per clip whose stored bone index the GPU path cannot hold, naming the clip.
+void WarnClipBoneIndexPastSkeletonOnce(const AnimationClip& clip, uint32 boneIndex, const SkeletonData& skeleton)
+{
+    static std::mutex s_WarnedMutex;
+    static FlatSet<GUID> s_WarnedClips;
+    {
+        std::lock_guard<std::mutex> lock(s_WarnedMutex);
+        if (!s_WarnedClips.Insert(clip.GetGUID()))
+            return;
+    }
+    Logger::Log::Warning(
+        "Animation clip '{}' stores bone index {} on a skeleton of {} bones, so the GPU animation path does not play "
+        "it: it animates on the CPU path, which skips that channel. Export the clip again from the model it animates, "
+        "or play it on that model.",
+        clip.GetName(), boneIndex, skeleton.BoneCount);
+}
+
+// The judgement of AnimationSystem::IsClipSkeletonGPUSafe, with no cache.
+bool JudgeClipSkeletonGPUSafe(uint32 skeletonId, uint32 clipIndex, const SkeletonData& skeleton,
+                              const AnimationClip& clip, const Animation::AnimationClipData& data)
+{
+    // The GPU clip upload sizes its per-bone tables by the largest stored bone index.
+    if (const auto* track = FindChannelPastSkeletonBones(data, skeleton))
+    {
+        WarnClipBoneIndexPastSkeletonOnce(clip, track->BoneIndex, skeleton);
+        return false;
+    }
+
+    bool safe = true;
+    for (const auto& channel : data.Tracks())
+    {
+        if (!IsTransformAnimPath(channel.Path)) continue;
+
+        // The GPU route writes each channel's stored bone, so the pair is safe only when the CPU route's bone
+        // (SkeletonData::BoneOfChannel) is that stored bone. A clip made on another rig fails and samples on the CPU.
+        const uint32 bone = skeleton.BoneOfChannel(channel.BoneIndex, channel.TargetNameId);
+        if (bone == UINT32_MAX || bone != channel.BoneIndex)
+        {
+            safe = false;
+            static const bool s_Diag = Platform::EnvironmentSwitchEnabled("GE_ANIM_GPUSAFE_DIAG", false);
+            if (s_Diag)
+            {
+                Logger::Log::Info(
+                    "[AnimGPUSafeDiag] skeletonId={} clipIndex={} channelName={} "
+                    "stored={} bone={} reason={} (boneCount={}, namedBones={})",
+                    skeletonId, clipIndex, channel.TargetNameId,
+                    channel.BoneIndex, bone,
+                    bone == UINT32_MAX ? "no-bone" : "other-bone",
+                    skeleton.BoneCount, skeleton.BoneNameIds.size());
+            }
+            break;
+        }
+    }
+    return safe;
+}
+
+} // anonymous namespace
+
 bool AnimationSystem::IsClipSkeletonGPUSafe(uint32 skeletonId, uint32 clipIndex,
                                              const SkeletonData& skeleton,
-                                             ClipStore& clipStore,
+                                             const AnimationClip* clip,
                                              const Animation::BoneEvaluationPlan* plan) {
     if (plan && !plan->IsForSkeleton(skeleton))
         return false;
@@ -963,58 +921,21 @@ bool AnimationSystem::IsClipSkeletonGPUSafe(uint32 skeletonId, uint32 clipIndex,
         WarnSkeletonOverGPULimitsOnce(skeletonId, skeleton, plan);
         return false;
     }
-    const uint64_t key = (static_cast<uint64_t>(skeletonId) << 32) | static_cast<uint64_t>(clipIndex);
-    const auto clip = clipStore.Get(clipIndex);
     const auto data = clip ? clip->GetRuntimeData() : nullptr;
     if (!data)
         return false;
-    if (const auto* found = m_GPUSafeCache.Find(key); found && found->Revision == data->Revision())
-        return found->Safe;
+    // Read the stamps before the judgement reads the skeleton and the clip: a write during it leaves a stale stamp.
+    const uint64 skeletonStamp = SkeletonStore::Instance().GetSkeletonWriteStamp(skeletonId);
+    const uint64 clipStamp = clip->GetChannelsStamp();
+    const uint64 revision = data->Revision();
+    const uint64_t key = (static_cast<uint64_t>(skeletonId) << 32) | static_cast<uint64_t>(clipIndex);
+    if (const auto found = m_GPUSafeCache.find(key);
+        found != m_GPUSafeCache.end() && found->second.SkeletonStamp == skeletonStamp &&
+        found->second.ClipStamp == clipStamp && found->second.Revision == revision)
+        return found->second.Safe;
 
-    bool safe = true;
-    if (!skeleton.BoneNameIds.empty())
-    {
-        for (const auto& channel : data->Tracks())
-        {
-            if (!IsTransformAnimPath(channel.Path)) continue;
-            if (channel.TargetNameId == 0) continue; // legacy clip; trust stored boneIndex
-
-            // Self-consistency: the clip's stored boneIndex must point to a
-            // bone whose name hashes to the channel's targetNameId. For
-            // same-FBX clips this holds by construction (both clip and
-            // skeleton are built by linear walks of scene->nodes), so
-            // duplicate bone names like leaf "_End" markers don't trip the
-            // gate — they would if we used ResolveBoneIndex, which returns
-            // only the first lookup match per name.
-            //
-            // For cross-rig (clip authored against a different skeleton),
-            // names don't align positionally → fails → CPU sample handles
-            // it via name resolution + drop policy.
-            const bool inRange = channel.BoneIndex < skeleton.BoneCount
-                              && channel.BoneIndex < skeleton.BoneNameIds.size();
-            const StringId boneName = inRange ? skeleton.BoneNameIds[channel.BoneIndex] : 0u;
-            if (!inRange || boneName != channel.TargetNameId)
-            {
-                safe = false;
-                static const bool s_Diag = []() {
-                    const char* v = std::getenv("GE_ANIM_GPUSAFE_DIAG");
-                    return v && v[0] && v[0] != '0';
-                }();
-                if (s_Diag)
-                {
-                    Logger::Log::Info(
-                        "[AnimGPUSafeDiag] skeletonId={} clipIndex={} channelBone={} "
-                        "stored={} storedName={} reason={} (boneCount={}, namedBones={})",
-                        skeletonId, clipIndex, channel.TargetNameId,
-                        channel.BoneIndex, boneName,
-                        !inRange ? "stored-out-of-range" : "name-mismatch",
-                        skeleton.BoneCount, skeleton.BoneNameIds.size());
-                }
-                break;
-            }
-        }
-    }
-    m_GPUSafeCache.InsertOrAssign(key, ClipSafety{data->Revision(), safe});
+    const bool safe = JudgeClipSkeletonGPUSafe(skeletonId, clipIndex, skeleton, *clip, *data);
+    m_GPUSafeCache.insert_or_assign(key, GPUSafeEntry{skeletonStamp, clipStamp, revision, safe});
     return safe;
 }
 
@@ -1040,7 +961,8 @@ bool IsClipSkeletonGPUSafeForTest(uint32 skeletonId, uint32 clipIndex)
     auto* skel = skStore.Get(skeletonId);
     if (!skel) return false;
     AnimationSystem probe(nullptr);
-    return probe.IsClipSkeletonGPUSafe(skeletonId, clipIndex, *skel, clipStore);
+    const auto clip = clipStore.Get(clipIndex);
+    return probe.IsClipSkeletonGPUSafe(skeletonId, clipIndex, *skel, clip.get());
 }
 
 namespace {

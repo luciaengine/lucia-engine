@@ -28,8 +28,6 @@ bool HierarchyTagDerivation<TSelf, TDerived>::BindIfNeeded(World& world)
     // Every pass has to see the rows the enable model hides: they are classified too.
     m_ParentQuery.emplace(&world);
     m_ParentQuery->IncludeDisabled();
-    m_ParentChangeQuery.emplace(&world);
-    m_ParentChangeQuery->IncludeDisabled();
     m_SelfQuery.emplace(&world);
     m_SelfQuery->IncludeDisabled();
     m_TaggedQuery.emplace(&world);
@@ -45,8 +43,7 @@ bool HierarchyTagDerivation<TSelf, TDerived>::HasParentColumnChange(uint64 entry
     {
         if (!m_ParentGateValid)
             m_ParentGate.LastRunVersion = 0; // see everything once
-        m_ParentChangeQuery->Changed<Parent>(m_ParentGate);
-        m_ParentChangeQuery->BatchEach([&](const Parent*, std::size_t) { changed = true; });
+        changed = m_ParentQuery->ColumnChangedSince<Parent>(m_ParentGate);
     }
     else
     {

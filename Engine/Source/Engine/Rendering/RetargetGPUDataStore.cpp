@@ -11,6 +11,7 @@
 #include "Logger/Logger.h"
 #include "Memory/TrackedBytes.h"
 #include "Rendering/Core/Device.h"
+#include "Types/FlatMap.h"
 
 #include <algorithm>
 #include <bit>
@@ -180,7 +181,7 @@ void RetargetGPUDataStore::Shutdown()
 void RetargetGPUDataStore::BeginFrame(uint32_t /*frameIndex*/)
 {
     m_DispatchScheduledThisFrame = false;
-    m_HandledRuntimes.clear();
+    m_HandledRuntimes.Clear();
 
     // Drain queued asset-unload releases (AttachAssetEvents callbacks).
     // Swap-and-process so the release calls run outside the queue lock — the
@@ -506,9 +507,7 @@ uint32_t RetargetGPUDataStore::EnsureRigPairUploaded(const GUID& mapGuid,
     // offset bugs.
     {
         const uint32_t mriOff = static_cast<uint32_t>(m_RigData.size() / 4);
-        glm::mat4 mrw{};
-        std::memcpy(&mrw, tgtSkel.MeshRootWorld, sizeof(glm::mat4));
-        const glm::mat4 mri = glm::inverse(mrw);
+        const glm::mat4 mri = glm::inverse(tgtSkel.MeshRootWorld.GetGLM());
         const float* p = reinterpret_cast<const float*>(&mri);
         for (int i = 0; i < 16; i += 4)
             PushVec4(m_RigData, p[i], p[i + 1], p[i + 2], p[i + 3]);

@@ -9,6 +9,7 @@ project(PageStreaming LANGUAGES CXX)
 # .geforest directory of packed vegetation placements.
 add_library(PageStreaming OBJECT
     Source/PageAddress.cpp
+    Source/PageArrivalTimes.cpp
     Source/PageStore/PageStoreFormat.cpp
     Source/PageStore/PageStoreSerialization.cpp
     Source/Height/HeightPageCodec.cpp
@@ -28,6 +29,7 @@ add_library(PageStreaming OBJECT
     Source/Height/HeightLayerStore.cpp
     Source/Height/HeightStoreKey.cpp
     Source/Height/HeightStoreCache.cpp
+    Source/Height/HeightmapMipChain.cpp
     Source/Height/HeightSourceRows.cpp
     Source/SourceRangeReader.cpp
     Source/PageFieldFilter.cpp
@@ -61,8 +63,6 @@ target_link_libraries(PageStreaming
         # Terrain::TerrainNoiseStack in GeneratedHeightPageProvider.h.
         Terrain
     PRIVATE
-        # The loader's reader threads (Assets/AssetIOService.h); objects link once into Engine.
-        AssetRuntime
         JobSystem
         # The page fetcher's pool of fetch states (Memory/ObjectPool.h).
         Memory
@@ -71,4 +71,6 @@ target_link_libraries(PageStreaming
         Logger
         # The 16-bit PNG heightmap decode.
         Image
+        # The exact-endpoint BC4 encode and decode of Bc5 pages.
+        BlockCompression
 )

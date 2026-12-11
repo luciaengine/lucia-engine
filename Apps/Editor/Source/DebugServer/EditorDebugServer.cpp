@@ -59,6 +59,13 @@ static constexpr int kMaxClients = 64;
 static_assert(kMaxClients + 2 <= FD_SETSIZE, "raise FD_SETSIZE alongside kMaxClients");
 static constexpr auto kStartupTimeout = std::chrono::seconds(2);
 
+// The refusal for a request whose handler threw. It is also logged: only the caller reads the reply.
+static nlohmann::json RefuseThrownRequest(const std::string& method, const std::string& refusal)
+{
+    LOG_ERROR("EditorDebugServer: {} failed: {}", method, refusal);
+    return Editor::RefuseRequest(refusal);
+}
+
 static inline int LastSocketError()
 {
 #ifdef _WIN32
@@ -216,7 +223,7 @@ static std::string JsonFieldToString(const nlohmann::json& msg, const char* key)
     return {};
 }
 
-EditorDebugServer::EditorDebugServer(const Editor::DebugRequestGateRegistry& gates) : m_Gates(gates)
+EditorDebugServer::EditorDebugServer(Editor::DebugRequestGateRegistry& gates) : m_Gates(gates)
 {
 }
 
@@ -227,7 +234,7 @@ EditorDebugServer::~EditorDebugServer()
 
 void EditorDebugServer::RegisterHandler(const std::string& method, Handler handler, HandlerThread thread)
 {
-    m_Handlers[method] = RegisteredHandler{std::move(handler), thread};
+    m_Handlers.InsertOrAssign(method, RegisteredHandler{std::move(handler), thread});
 }
 
 bool EditorDebugServer::Start(uint16_t port)
@@ -397,7 +404,7 @@ void EditorDebugServer::DropHeldRequests(const std::vector<uint32_t>& closedClie
 bool EditorDebugServer::Dispatch(PendingRequest& req)
 {
     // A method with no handler goes to the editor plugins (package debug methods) after the gates.
-    const auto handler = m_Handlers.find(req.method);
+    const auto* handler = m_Handlers.Find(req.method);
 
     const Editor::DebugRequestGateContext gateContext{req.method, req.clientId, &req.params, req.requestId, m_Undo};
     nlohmann::json result;
@@ -418,16 +425,16 @@ bool EditorDebugServer::Dispatch(PendingRequest& req)
         {
             // A copy: the gates' context still reads the held request's parameters.
             const RequestContext ctx{req.id, req.params, req.clientId};
-            result = handler != m_Handlers.end() ? handler->second.Run(ctx) : RunPluginMethod(ctx, req.method);
+            result = handler ? handler->Run(ctx) : RunPluginMethod(ctx, req.method);
         }
     }
     catch (const std::exception& e)
     {
-        result = Editor::RefuseRequest(std::string("Handler exception: ") + e.what());
+        result = RefuseThrownRequest(req.method, std::string("Handler exception: ") + e.what());
     }
     catch (...)
     {
-        result = Editor::RefuseRequest("Handler threw a non-standard exception");
+        result = RefuseThrownRequest(req.method, "Handler threw a non-standard exception");
     }
     // A deferred handler has called EnqueueDeferredResponse, whose poll answers later.
     if (!IsDeferred(result))
@@ -864,10 +871,9 @@ void EditorDebugServer::ProcessLine(uint32_t clientId, const std::string& line)
         return;
     }
 
-    if (const auto handler = m_Handlers.find(method);
-        handler != m_Handlers.end() && handler->second.Thread == HandlerThread::Network)
+    if (const auto* handler = m_Handlers.Find(method); handler && handler->Thread == HandlerThread::Network)
     {
-        RunOnNetworkThread(handler->second.Run, clientId, id, params);
+        RunOnNetworkThread(handler->Run, clientId, id, method, params);
         return;
     }
 
@@ -876,7 +882,7 @@ void EditorDebugServer::ProcessLine(uint32_t clientId, const std::string& line)
 }
 
 void EditorDebugServer::RunOnNetworkThread(const Handler& handler, uint32_t clientId, const std::string& id,
-                                           const nlohmann::json& params)
+                                           const std::string& method, const nlohmann::json& params)
 {
     nlohmann::json result;
     try
@@ -885,11 +891,11 @@ void EditorDebugServer::RunOnNetworkThread(const Handler& handler, uint32_t clie
     }
     catch (const std::exception& e)
     {
-        result = Editor::RefuseRequest(std::string("Handler exception: ") + e.what());
+        result = RefuseThrownRequest(method, std::string("Handler exception: ") + e.what());
     }
     catch (...)
     {
-        result = Editor::RefuseRequest("Handler threw a non-standard exception");
+        result = RefuseThrownRequest(method, "Handler threw a non-standard exception");
     }
     const nlohmann::json response = Editor::HandlerResponse(id, result);
     EnqueueResponse(clientId, response.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n");

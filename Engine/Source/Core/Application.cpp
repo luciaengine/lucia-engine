@@ -419,7 +419,8 @@ bool Application::Tick() {
         // VSync on, present paces the frame, and an application that turns VSync
         // off asked for uncapped frames. A fixed frame rate (SetFixedFrameRate)
         // ignores GE_FRAME_CAP. A headless application at a fixed frame rate
-        // holds each frame to that rate: nothing presents, so nothing else paces it.
+        // without HeadlessUnpaced holds each frame to that rate: nothing presents,
+        // so nothing else paces it.
         //
         // A plain sleep under a coarse timer (common on Windows) quantizes to
         // ~15.6 ms and turns a 60 fps cap into 30 to 40 fps, so the wait below
@@ -427,7 +428,7 @@ bool Application::Tick() {
         double targetFps = 0.0;
         if (IsFixedFrameRateEnabled())
         {
-            if (m_Config.Headless)
+            if (m_Config.Headless && !m_Config.HeadlessUnpaced)
                 targetFps = GetFixedFrameRate();
         }
         else if (m_FrameRateCapFps > 0.0)

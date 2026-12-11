@@ -13,6 +13,7 @@
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Source/Materials/Shader/SpirvInstructions.h"
 
 #include "TestDeviceHelper.h"
 
@@ -21,6 +22,7 @@
 #include <bit>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <vector>
 
 using namespace GameEngine;
@@ -88,16 +90,14 @@ std::vector<std::array<uint32_t, 2>> ReferenceTiles(const std::vector<float>& de
 // The LocalSize a SPIR-V compute module declares.
 std::optional<std::array<uint32_t, 3>> SpirvLocalSize(const std::vector<uint8_t>& bytes)
 {
-    std::vector<uint32_t> words(bytes.size() / sizeof(uint32_t));
-    std::memcpy(words.data(), bytes.data(), words.size() * sizeof(uint32_t));
-    for (size_t at = 5; at < words.size() && (words[at] >> 16) != 0;)
-    {
-        const uint32_t count = words[at] >> 16;
-        if ((words[at] & 0xFFFFu) == 16u && count == 6 && words[at + 2] == 17u)
-            return std::array<uint32_t, 3>{words[at + 3], words[at + 4], words[at + 5]};
-        at += count;
-    }
-    return std::nullopt;
+    const std::optional<std::vector<uint32_t>> words = ReadSpirvWords(bytes);
+    if (!words)
+        return std::nullopt;
+    const std::optional<std::span<const uint32_t>> localSize =
+        SpirvExecutionModeOperands(*words, Spirv::kExecutionModeLocalSize);
+    if (!localSize || localSize->size() != 3u)
+        return std::nullopt;
+    return std::array<uint32_t, 3>{(*localSize)[0], (*localSize)[1], (*localSize)[2]};
 }
 
 std::vector<uint8_t> LoadKernel(const char* package)

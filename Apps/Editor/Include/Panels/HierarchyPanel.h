@@ -13,6 +13,7 @@
 #include "EditorChangeNotifications.h"
 #include "Scene/SceneDocumentManager.h"
 #include "Scene/SceneIO.h"
+#include "Types/Types.h"
 #include "VersionControl/SceneDiff/SceneDiff.h"
 
 #include <filesystem>
@@ -73,8 +74,6 @@ public:
         std::string Label;
     };
     void SetGhostRows(std::vector<GhostRow> rows);
-    /// Row id for a live entity, so callers can parent a ghost under one.
-    static TreeId EntityTreeId(const ECS::EntityHandle& entity);
     void SetScenePathProvider(std::function<std::optional<std::filesystem::path>()> provider);
     // Lets Hierarchy Options offer the scene-diff indicator toggle. The action
     // is the host's because the preference also drives the Inspector.
@@ -142,6 +141,7 @@ public:
 
     std::vector<UI::Interaction::ItemId> GetSelectionItemIds() const;
     UI::Interaction::ItemId GetSelectionAnchor() const;
+    ECS::EntityHandle EntityShownBy(const UIElement& row) const;
 
     // When a bookmark is dropped on the hierarchy, call this to navigate (e.g. open scene, select entity).
     void SetOnNavigateToBookmark(std::function<void(const Bookmark&)> cb) { m_OnNavigateToBookmark = std::move(cb); }
@@ -320,10 +320,18 @@ public:
 
     bool IsEntityLocked(ECS::EntityHandle handle) const
     {
-        return handle.IsValid() && m_LockedEntityIds.count(handle.Bits()) != 0;
+        return handle.IsValid() && m_LockedEntities.count(handle) != 0;
     }
 
 private:
+
+    // A selection an undo step restores.
+    struct SelectionStep
+    {
+        std::vector<UI::Interaction::ItemId> Items;
+        UI::Interaction::ItemId Anchor = 0;
+    };
+    static void ApplySelectionStep(HierarchyPanel& panel, const SelectionStep& step);
 
     // Track selection state for undo/redo of hierarchy selection.
     std::vector<UI::Interaction::ItemId> m_LastSelectionIds;
@@ -367,8 +375,8 @@ private:
     // Inline rename of the single selected entity on its row; F2 and the context menu's Rename.
     void BeginRenameOfSelectedEntity();
 
-    /** Entity IDs currently locked in the hierarchy (editor-only, not serialized). */
-    std::unordered_set<ECS::EntityId> m_LockedEntityIds;
+    /** Entities currently locked in the hierarchy (editor-only, not serialized). */
+    FastHashSet<ECS::EntityHandle, ECS::EntityHandleHash> m_LockedEntities;
 
     std::function<std::optional<Editor::SceneHierarchyUiFromFile>()> m_PendingHierarchyUiProvider;
 

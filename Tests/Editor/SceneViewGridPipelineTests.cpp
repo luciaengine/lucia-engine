@@ -15,7 +15,7 @@ namespace
 
 // The grid fragment shaders read these blocks (infinite_grid.frag, infinite_grid_2d.frag).
 // The 2D block adds the authored cell grid vec4 to the 3D layout.
-constexpr uint32_t kGridConstantsBytes = 112u;
+constexpr uint32_t kGridConstantsBytes = 128u;
 constexpr uint32_t kGrid2DConstantsBytes = 128u;
 
 const std::vector<uint8_t> kVertexShader{1u, 2u, 3u, 4u};

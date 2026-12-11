@@ -29,6 +29,11 @@ paths:
 - **Cascaded shadow maps**: four directional cascades. `ShadowMapRenderFeature` owns every shadow family and computes per-cascade light view-projections; the depth pass renders to a 2D array texture; `shadow_sampling.glsl` selects the cascade by view-space depth and samples through the hardware PCF comparison sampler.
 - **Shaders**: GLSL in `Engine/Modules/Rendering/Shaders/`, composed through adapters in `Shaders/Adapters/`, compiled to SPIR-V with shaderc. One dynamic index into a local array makes glslang copy the whole array per invocation; large tables go in an SSBO.
 
+## Shared machinery
+
+- A feature module owns no private copy of what the renderer shares: view and occlusion tests, level of detail, density by projected size, indirect-draw building, per-view buffers, history. It uses the shared piece. When the shared piece lacks something, the shared piece gains it first, in a commit of its own (`CLAUDE.md`, Know what exists before you write). A private copy is a Should-fix in review. The design is the workbench's `designs/rendering/feature-geometry-cull-and-density.md`.
+- The exception is stated in the change, never assumed: where a feature's unit exists only inside its own kernel (grass cells, terrain triangles), the shared part is the inputs and the math, not a forced common stage.
+
 ## Vulkan conventions (they invert other engines' habits)
 
 - Left-handed coordinates, +Z forward, +Y up: `MakeLookAtLH`, `MakePerspectiveLH_ZO_ReverseZ`, `MakeOrthographicLH_ZO_ReverseZ`.

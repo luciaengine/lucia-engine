@@ -25,6 +25,7 @@
 @import "panels/MovieRecorderPanel.css";
 @import "theme/node-graph.css";
 @import "theme/graph-node-icons.css";
+@import "theme/asset-type-icons.css";
 @import "panels/ScriptErrorsPanel.css";
 @import "panels/MissingAssetsPanel.css";
 @import "theme/download-pill.css";

@@ -19,13 +19,13 @@ UIManager::TextWarmupStatus UIManager::PrepareTextSubtree(UIElement* root)
     struct WarmupNode
     {
         UIElement* Element;
-        std::vector<StylesheetHandle> Sheets;
+        std::pmr::vector<StylesheetHandle> Sheets;
         bool HiddenAncestor;
     };
     std::vector<UIElement*> ancestors;
     for (auto* parent = root->GetDfsParent(); parent; parent = parent->GetDfsParent())
         ancestors.push_back(parent);
-    auto inheritedSheets = m_GlobalStylesheets;
+    std::pmr::vector<StylesheetHandle> inheritedSheets(m_GlobalStylesheets.begin(), m_GlobalStylesheets.end());
     bool hiddenAncestor = false;
     for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it)
     {

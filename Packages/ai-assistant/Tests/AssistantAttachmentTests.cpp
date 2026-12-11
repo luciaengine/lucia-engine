@@ -10,6 +10,7 @@
 #include "Providers/CodexSessionProvider.h"
 #include "RecordingTurnEvents.h"
 #include "ScopedEnvironmentVariable.h"
+#include "ScopedPreferencesRoot.h"
 
 #include "Platform/Shell.h"
 
@@ -173,6 +174,7 @@ TEST(AssistantAttachmentTests, CodexActsOnlyWhenItsSandboxedShellCannotReachTheP
 // refusal stays until the setup generation moves.
 TEST(AssistantAttachmentTests, CheckAgainDropsTheCachedToolsRefusal)
 {
+    const ScopedPreferencesRoot preferences;
     CancelToken cancel;
     ClaudeSessionProvider provider(FakeCli(), {});
     const std::string tooOld = "Node.js 18.20.0 is too old for the editor's tools. Install Node.js 20 or later.";

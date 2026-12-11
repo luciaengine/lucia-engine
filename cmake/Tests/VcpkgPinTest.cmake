@@ -1,18 +1,6 @@
-# Contract test for cmake/VcpkgPin.cmake, run by ctest as
-#   cmake -DSCRIPT=<pin script> -DWORK=<scratch dir> -P <this file>
-# Each case drives the pin functions in a child process, because one of them
-# reports through message(FATAL_ERROR) and this driver has to outlive it to
-# check the text. The scratch checkouts are real local git repositories, so the
-# cases exercise git exactly as a configure does, offline.
-#
-# Covered: the recorded pin is a commit and not a branch name or a truncation; a
-# checkout on the pin is reported as such and nothing is warned about; a
-# checkout on another commit names both commits and the one line that moves it,
-# and is a report rather than a refusal; a tree that has not provisioned vcpkg
-# yet says nothing; a vcpkg directory that is not a git checkout says its commit
-# cannot be compared instead of passing silently; and the provisioning path puts
-# a fresh shallow checkout on the pin, or fails without leaving a checkout
-# when the pin cannot be reached.
+# Contract test for cmake/VcpkgPin.cmake: cmake -DSCRIPT=<pin script> -DWORK=<scratch> -P <this file>.
+# Each case calls a pin function in a child CMake, so this driver can read the text of a FATAL_ERROR.
+# The cases run real git on local repositories and file:// remotes, with no network.
 if(NOT DEFINED SCRIPT OR NOT DEFINED WORK)
     message(FATAL_ERROR "VcpkgPinTest.cmake: SCRIPT and WORK are required")
 endif()
@@ -95,6 +83,15 @@ function(expect_silent_about case text)
     endforeach()
 endfunction()
 
+# expect_no_staging(<case> <dir>) — provisioning fetches into <dir>.fetch-<hex>
+# and removes that folder on every path, the failures included.
+function(expect_no_staging case dir)
+    file(GLOB staging LIST_DIRECTORIES true "${dir}.fetch-*")
+    if(staging)
+        message(FATAL_ERROR "${case}: a staging folder is left behind: ${staging}")
+    endif()
+endfunction()
+
 # --- a tree that has not provisioned vcpkg -----------------------------------
 
 run_pin(rc text "0123456789012345678901234567890123456789"
@@ -149,9 +146,9 @@ expect_states("a checkout on another commit" "${text}"
 
 # --- provisioning fetches only the pin, even when it is not the remote tip --
 
-# A commit after the pin makes the pin differ from the remote tip. The pin has
-# a parent, so a fetch with history fails the count below. A file:// remote
-# runs Git's shallow fetch transport with no network.
+# The remote tip is a child of the pin, so a fetch of the pin's history or of
+# the default branch adds a second commit. A file:// URL reaches the scratch
+# repository through git's fetch protocol, with no network.
 execute_process(COMMAND ${GIT_EXECUTABLE} -C "${WORK}/clone"
     -c user.name=test -c user.email=test@example.invalid
     commit --quiet --allow-empty -m tip COMMAND_ERROR_IS_FATAL ANY)
@@ -172,23 +169,96 @@ execute_process(COMMAND ${GIT_EXECUTABLE} -C "${fresh}" rev-parse --is-shallow-r
 execute_process(COMMAND ${GIT_EXECUTABLE} -C "${fresh}" rev-list --all --count
     OUTPUT_VARIABLE count OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 file(READ "${fresh}/revision" revision)
-if(NOT head STREQUAL secondSha OR NOT shallow STREQUAL "true"
+if(NOT head STREQUAL "${secondSha}" OR NOT shallow STREQUAL "true"
    OR NOT count STREQUAL "1" OR NOT revision STREQUAL "second")
     message(FATAL_ERROR
         "expected only the pinned revision ${secondSha}, got ${head} (shallow=${shallow}, commits=${count}, revision=${revision})")
 endif()
+expect_no_staging("provisioning onto the pin" "${fresh}")
 
 # --- provisioning when the pin cannot be reached -----------------------------
 
 set(missingSha "ffffffffffffffffffffffffffffffffffffffff")
 set(retry "${WORK}/retry")
 run_pin(rc text "${missingSha}" "ge_vcpkg_clone_pin(\"${retry}\" \"${remote}\")")
-file(GLOB staging "${retry}.fetch-*")
-if(rc EQUAL 0 OR EXISTS "${retry}" OR staging)
+if(rc EQUAL 0 OR EXISTS "${retry}")
     message(FATAL_ERROR
         "provisioning at an unreachable pin: expected failure without a partial checkout: ${text}")
 endif()
-expect_states("provisioning at an unreachable pin" "${text}" "${missingSha}" "fetch --depth=1 --no-tags")
+expect_states("provisioning at an unreachable pin" "${text}"
+    "has commit ${missingSha}" "fetch --depth=1 --no-tags")
+expect_no_staging("provisioning at an unreachable pin" "${retry}")
+
+# --- provisioning when the pin is not a commit -------------------------------
+# The fetch gets the tree and the checkout refuses it, so this case fails after
+# the fetch, where a folder renamed before the checkout would stay.
+
+execute_process(COMMAND ${GIT_EXECUTABLE} -C "${WORK}/clone" rev-parse "${secondSha}^{tree}"
+    OUTPUT_VARIABLE treeSha OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+set(notCommit "${WORK}/not a commit")
+run_pin(rc text "${treeSha}" "ge_vcpkg_clone_pin(\"${notCommit}\" \"${remote}\")")
+if(rc EQUAL 0 OR EXISTS "${notCommit}")
+    message(FATAL_ERROR
+        "provisioning at a pin that is not a commit: expected failure without a checkout: ${text}")
+endif()
+expect_no_staging("provisioning at a pin that is not a commit" "${notCommit}")
+
+# --- provisioning when the folder appears during the fetch -------------------
+# Another configure of the same tree can make the folder first. Provisioning
+# keeps that folder as it is and tells the user to run CMake again.
+
+set(taken "${WORK}/taken")
+file(WRITE "${taken}/kept" "")
+run_pin(rc text "${secondSha}" "ge_vcpkg_clone_pin(\"${taken}\" \"${remote}\")")
+if(rc EQUAL 0 OR NOT EXISTS "${taken}/kept" OR EXISTS "${taken}/.git")
+    message(FATAL_ERROR
+        "provisioning into a folder that appeared during the fetch: expected failure that keeps the folder: ${text}")
+endif()
+expect_states("provisioning into a folder that appeared during the fetch" "${text}"
+    "appeared while this configure fetched vcpkg" "Run CMake again")
+expect_no_staging("provisioning into a folder that appeared during the fetch" "${taken}")
+
+# --- provisioning into a link to a folder that does not exist ----------------
+# EXISTS is false for such a link, so the configure provisions. Provisioning
+# refuses the link before git runs and does not change it. GIT_TRACE shows
+# whether git ran. A host that cannot make the link skips this case.
+
+set(link "${WORK}/link")
+file(CREATE_LINK "${WORK}/gone" "${link}" SYMBOLIC RESULT linkRc)
+if(NOT linkRc STREQUAL "0")
+    message(STATUS
+        "provisioning into a link to a folder that does not exist: skipped, this host cannot make a symbolic link: ${linkRc}")
+else()
+    set(trace "${WORK}/link-git-trace.log")
+    run_pin(rc text "${secondSha}"
+        "set(ENV{GIT_TRACE} \"${trace}\")\nge_vcpkg_clone_pin(\"${link}\" \"${remote}\")")
+    if(rc EQUAL 0 OR NOT IS_SYMLINK "${link}" OR EXISTS "${link}")
+        message(FATAL_ERROR
+            "provisioning into a link to a folder that does not exist: expected failure that keeps the link: ${text}")
+    endif()
+    if(EXISTS "${trace}")
+        file(STRINGS "${trace}" firstTraced LIMIT_COUNT 1)
+        message(FATAL_ERROR
+            "provisioning into a link to a folder that does not exist: git ran, so provisioning did "
+            "not refuse the link before the fetch. First traced command: ${firstTraced}")
+    endif()
+    expect_states("provisioning into a link to a folder that does not exist" "${text}"
+        "${link} is a link to " "gone, a folder that does not exist"
+        "Remove the link and run CMake again")
+    expect_no_staging("provisioning into a link to a folder that does not exist" "${link}")
+endif()
+
+# --- provisioning without git ------------------------------------------------
+
+set(noGit "${WORK}/no git")
+file(MAKE_DIRECTORY "${WORK}/empty path")
+run_pin(rc text "${secondSha}"
+    "set(ENV{PATH} \"${WORK}/empty path\")\nge_vcpkg_clone_pin(\"${noGit}\" \"${remote}\")")
+if(rc EQUAL 0 OR EXISTS "${noGit}")
+    message(FATAL_ERROR "provisioning without git: expected failure without a checkout: ${text}")
+endif()
+expect_states("provisioning without git" "${text}" "git did not start" "put it on PATH")
+expect_no_staging("provisioning without git" "${noGit}")
 
 # --- a python3 too old for Meson gives way to a newer one ---------------------
 

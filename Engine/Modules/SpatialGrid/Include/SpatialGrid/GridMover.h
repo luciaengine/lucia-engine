@@ -18,5 +18,7 @@ struct GridMover
     /// The caller's identity of the mover. List queries return hits in ascending id.
     uint64 Id = 0u;
 };
+// The build copies every mover; its size is part of the build's cost.
+static_assert(sizeof(GridMover) == 40, "GridMover is a world position, the radius, the mask and the id");
 
 } // namespace GameEngine::SpatialGrid

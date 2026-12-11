@@ -375,8 +375,8 @@ class RGGraph
     int32_t PassPhase(RGPassId p) const { return m_Passes[p].Desc.Phase; }
 
     Memory::Arena& Arena() { return m_Arena; }
-    // Copy a caller string into the frame arena. The copy lives until BeginFrame,
-    // so a declaration does not dangle when the caller builds its names on the stack.
+    // Copy a caller string into the frame arena. The copy lives until the next BeginFrame,
+    // so a name that the caller builds on the stack can be read later in the frame.
     const char* CopyName(const char* name);
 
   private:

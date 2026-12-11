@@ -101,7 +101,12 @@
 	--asset-field-preview-size: 16px;
 }
 
-/* ---- Selected asset preview ---- */
+.asset-field-icon.icon-audio {
+	background-image: url("editor:Icons/music-note-icon@32px.svg");
+	background-image-tint: var(--ui_icon_tint_standard);
+}
+
+/* ---- Selected asset / model preview ---- */
 .asset-field-preview {
 	width: var(--asset-field-preview-size, 40px);
 	height: var(--asset-field-preview-size, 40px);

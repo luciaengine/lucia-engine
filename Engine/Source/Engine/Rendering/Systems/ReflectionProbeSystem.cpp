@@ -89,14 +89,16 @@ ProbeVolume ExtractProbeVolume(const Components::WorldTransform& xf)
     return volume;
 }
 
-// The selection weights and the capture radius use fp32 world positions.
-Vector3 ProjectToVolumeLocal(const ProbeVolume& volume, const Vector3& worldPos)
+// A world position in the frame of the probe volume. The offset from the center subtracts in double and
+// rounds to fp32 once, so the selection weights and the capture radius do not depend on the distance from
+// the world origin.
+Vector3 ProjectToVolumeLocal(const ProbeVolume& volume, const Mathematics::WorldPosition& worldPos)
 {
-    const Vector3 d = worldPos - (volume.Center - Mathematics::WorldPosition{});
+    const Vector3 d = worldPos - volume.Center;
     return Vector3(Vector3::Dot(d, volume.AxisX), Vector3::Dot(d, volume.AxisY), Vector3::Dot(d, volume.AxisZ));
 }
 
-float ComputeBoxCaptureRadius(const ProbeVolume& volume, const Vector3& capturePosition)
+float ComputeBoxCaptureRadius(const ProbeVolume& volume, const Mathematics::WorldPosition& capturePosition)
 {
     const Vector3 captureLocal = ProjectToVolumeLocal(volume, capturePosition);
     const Vector3 reach(volume.HalfExtents.x + std::fabs(captureLocal.x), volume.HalfExtents.y + std::fabs(captureLocal.y),
@@ -124,14 +126,13 @@ SceneReflectionProbeEnvironmentDesc BuildProbeDesc(ECS::World& world, ECS::Entit
 
     const bool isBox = probe.InfluenceShape == Components::ReflectionProbeInfluenceShape::Box;
     desc.InfluenceShape = static_cast<uint32_t>(probe.InfluenceShape);
-    const Vector3 capturePosition = desc.Position - Mathematics::WorldPosition{};
-    desc.InfluenceRadius = ComputeBoxCaptureRadius(volume, capturePosition);
+    desc.InfluenceRadius = ComputeBoxCaptureRadius(volume, desc.Position);
     if (isBox)
     {
         ProbeVolume projection = volume;
         projection.Center = desc.ProjectionCenter;
         projection.HalfExtents = desc.ProjectionHalfExtents;
-        desc.InfluenceRadius = std::max(desc.InfluenceRadius, ComputeBoxCaptureRadius(projection, capturePosition));
+        desc.InfluenceRadius = std::max(desc.InfluenceRadius, ComputeBoxCaptureRadius(projection, desc.Position));
     }
     desc.BoxProjection = isBox;
     desc.BlendDistance = std::max(0.0f, probe.BlendDistance);
@@ -139,9 +140,7 @@ SceneReflectionProbeEnvironmentDesc BuildProbeDesc(ECS::World& world, ECS::Entit
     desc.MaxDistance = std::max(0.0f, probe.MaxDistance);
     desc.CapturedLayers = probe.CapturedLayers;
     desc.WorldId = world.GetWorldId();
-    // The low word is the low 32 bits of the handle: the packed id in a 32-bit build, the index in a
-    // 64-bit build. The debug server reads the entity back from it.
-    desc.SourceKey = (static_cast<uint64_t>(world.GetWorldId()) << 32u) ^ static_cast<uint32_t>(entity.Bits());
+    desc.SourceKey = (static_cast<uint64_t>(world.GetWorldId()) << 32u) ^ entity.Bits();
     if (desc.SourceKey == 0)
         desc.SourceKey = 1;
     desc.Intensity = std::max(0.0f, probe.Intensity);

@@ -1,5 +1,6 @@
 #include "Setup/AiAssistantProgramList.h"
 
+#include "FileSystem/FileSystem.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Logger/Logger.h"
 #include "Types/PathUtils.h"
@@ -13,7 +14,6 @@
 #include <cstddef>
 #include <memory>
 #include <string_view>
-#include <system_error>
 #include <utility>
 
 namespace GameEngine
@@ -69,11 +69,12 @@ std::size_t FolderLength(std::string_view path)
     return separator == std::string_view::npos ? 0 : separator;
 }
 
-// `a` and `b` name the same file on disk, whatever their letter case, links or separators.
+// `a` and `b` name the same file: their places on disk, which have the letter case on disk, compare by the rule of
+// a resolved path (kResolvedPathLetterCase).
 bool SamePath(const std::string& a, const std::string& b)
 {
-    std::error_code error;
-    return std::filesystem::equivalent(PathFromUtf8(a), PathFromUtf8(b), error);
+    return FoldPathCase(FileSystem::PathAsOnDisk(PathFromUtf8(a)).lexically_normal(), kResolvedPathLetterCase) ==
+           FoldPathCase(FileSystem::PathAsOnDisk(PathFromUtf8(b)).lexically_normal(), kResolvedPathLetterCase);
 }
 } // namespace
 
@@ -93,21 +94,17 @@ bool AiAssistantProgramList::Build(UIManager& ui)
         return false;
     }
     m_Line = dynamic_cast<Label*>(FindById("AiSetupProgramsLine"_sid));
-    m_NoneFoundHost = FindById("AiSetupProgramsNoneHost"_sid);
+    m_NoneFound = dynamic_cast<EditorUI::InspectorNotice*>(FindById("AiSetupProgramsNone"_sid));
     m_Rows = FindById("AiSetupProgramsRows"_sid);
-    if (!m_Line || !m_NoneFoundHost || !m_Rows)
+    if (!m_Line || !m_NoneFound || !m_Rows)
     {
         Logger::Log::Error("AI Assistant: {} is missing one of its controls.", kLayoutAssetPath);
         RemoveAllChildren();
         m_Line = nullptr;
-        m_NoneFoundHost = nullptr;
+        m_NoneFound = nullptr;
         m_Rows = nullptr;
         return false;
     }
-    // The notice control is built in code: layouts do not name it.
-    auto noneFound = std::make_unique<EditorUI::InspectorNotice>("", EditorUI::InspectorNotice::Kind::Error);
-    m_NoneFound = noneFound.get();
-    m_NoneFoundHost->AddChild(std::move(noneFound));
     return true;
 }
 
@@ -126,7 +123,7 @@ void AiAssistantProgramList::ShowCandidates(std::span<const ProgramCandidate> ca
     m_RowParts.clear();
     m_Install = install;
     SetHidden(*m_Rows, candidates.empty());
-    SetHidden(*m_NoneFoundHost, true);
+    SetHidden(*m_NoneFound, true);
     for (const ProgramCandidate& candidate : candidates)
         AddRow(*ui, candidate);
     ShowInUse(inUse);
@@ -164,7 +161,7 @@ void AiAssistantProgramList::ShowNoneFound(const std::string& text)
     SetHidden(*m_Rows, true);
     SetHidden(*m_Line, true);
     m_NoneFound->SetText(text);
-    SetHidden(*m_NoneFoundHost, false);
+    SetHidden(*m_NoneFound, false);
     m_HasUsable = false;
 }
 
@@ -175,7 +172,7 @@ void AiAssistantProgramList::ShowNote(const std::string& text)
     m_Rows->RemoveAllChildren();
     m_RowParts.clear();
     SetHidden(*m_Rows, true);
-    SetHidden(*m_NoneFoundHost, true);
+    SetHidden(*m_NoneFound, true);
     ShowLine(*m_Line, text);
     m_HasUsable = false;
 }

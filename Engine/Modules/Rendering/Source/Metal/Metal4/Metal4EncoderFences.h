@@ -20,8 +20,9 @@ struct ResourceBarrier;
 /// this list that wrote it, and also on those that read it when the later work writes, so independent
 /// passes still overlap. A queue barrier waits for all earlier work of the queue instead.
 ///
-/// The users of a resource are the encoders of the pass after a barrier that run a stage of the
-/// barrier's destination; a pass ends at the first barrier after a command. Copies, fills, clears and
+/// The users of a resource are the encoders after a barrier that run a stage of the
+/// barrier's destination; a resource stays in its active phase until a later barrier transitions that
+/// resource. Copies, fills, clears and
 /// attachments record their writes. Work of earlier lists is ordered by the barrier that ends every
 /// list (EndList). The indirect-count translation encoder takes part like any other encoder. A queue
 /// barrier is used in one case only: a write with no recorded writer once the list has run commands (a
@@ -57,7 +58,7 @@ class Metal4EncoderFences
   private:
     static constexpr uint32_t kNoEncoder = UINT32_MAX;
 
-    // A resource in the pass after its barrier: every encoder of the pass that runs one of `Stages`
+    // A resource in its active phase after a barrier: every encoder that runs one of `Stages`
     // reads the resource, or writes it when `Writes` is true, after the encoders `WaitOn` finish.
     struct ActiveUse
     {
@@ -89,7 +90,6 @@ class Metal4EncoderFences
     FlatMap<uint64_t, Users> m_Users;
     std::vector<ActiveUse> m_ActiveUses;
     std::vector<WaitedFence> m_WaitedFences; // scratch of Flush
-    bool m_CommandsSinceBarrier = false;
     bool m_CommandsInList = false;
 };
 

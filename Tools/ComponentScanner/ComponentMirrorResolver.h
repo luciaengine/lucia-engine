@@ -4,8 +4,9 @@
 #include "ComponentMirror.h"
 #include "ReflectedModel.h"
 
+#include "Types/FlatMap.h"
+
 #include <filesystem>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -21,13 +22,11 @@ namespace ComponentMirrorResolver
 
 // `headers` and `reflected` are the component scan's (ReflectedStruct::Source indexes `headers`),
 // `aliases` its `using` aliases by simple name. `modulesDir` holds the modules whose Include trees
-// the component headers' includes are looked up in for the enum table (IncludeGraph),
-// `description` the script API whose type names a mirror must not take, and `entityBytes` the size
-// of an entity handle in the layouts.
+// the component headers' includes are looked up in for the enum table (IncludeGraph), and
+// `description` the script API whose type names a mirror must not take.
 ComponentMirrors Resolve(const std::vector<ComponentHeader>& headers, const std::vector<ReflectedStruct>& reflected,
-                         const std::map<std::string, std::string>& aliases, const std::filesystem::path& modulesDir,
-                         const ApiDescription& description, std::uint32_t entityBytes,
-                         std::vector<ApiRefusal>& outRefusals);
+                         const FlatMap<std::string, std::string>& aliases, const std::filesystem::path& modulesDir,
+                         const ApiDescription& description, std::vector<ApiRefusal>& outRefusals);
 
 } // namespace ComponentMirrorResolver
 

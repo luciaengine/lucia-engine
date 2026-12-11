@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include "AssetCore/SharedFileRead.h"
 #include "AssetDatabase/AssetStore_TextJsonl.h"
 #include "Assets/AssetManager.h"
 #include "Assets/PackagedTexturePayload.h"
@@ -10,12 +9,16 @@
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/TextureService.h"
 #include "EngineLogCapture.h"
+#include "FileSystem/FileReadQueue.h"
+#include "FileSystem/SharedFileRead.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 #include "TestTempDir.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <chrono>
@@ -215,7 +218,8 @@ protected:
                   {kTextureUsageMetaKey, "color"}, {kTextureFilterMetaKey, "point"}};
     fs::path MountRoot;
     bool Cutout = false;
-    bool InfersImportSettings = false; // the mount's InfersTextureImportSettings
+    // A project source infers import settings as the editor does; a package source does not.
+    bool InfersImportSettings = false;
     uint16 SourceExtent = 0; // SmallTga: 0 is the small default image
     JobSystem::WorkStealingThreadPool* ManifestParsePool = nullptr;
 
@@ -484,9 +488,9 @@ constexpr const char* kBlend = R"("alphaMode":"Blend",)";
 class TexturePackageMaskOrderTest : public TexturePackageCookTest,
                                     public testing::WithParamInterface<std::vector<std::string>> {};
 
-// A texture with no stored choice ships with the coverage default of the Mask materials that read
-// it as opacity, at the lowest of their cutoffs in either manifest order; a Blend material beside
-// them changes nothing.
+// A texture that no editor session tagged ships with the coverage default of the Mask materials
+// that read it as opacity, at the lowest of their cutoffs in either manifest order; a Blend
+// material beside them changes nothing.
 TEST_P(TexturePackageMaskOrderTest, AnExportStoresTheCoverageDefaultAtTheLowestCutoff)
 {
     Cutout = true;
@@ -505,9 +509,28 @@ INSTANTIATE_TEST_SUITE_P(Orders, TexturePackageMaskOrderTest,
                          testing::Values(std::vector<std::string>{kMaskAt06, kBlend, kMaskAt04},
                                          std::vector<std::string>{kMaskAt04, kBlend, kMaskAt06}));
 
+// The export stages what the file holds and the exported materials need. The values that the
+// editor session's binds recorded do not reach it, so an export does not depend on what was opened.
+TEST_F(TexturePackageCookTest, AnExportStagesTheSameSettingsWhateverTheSessionBound)
+{
+    Cutout = true;
+    InfersImportSettings = true;
+    Meta.clear(); StageSource();
+    auto& registry = Manager.GetRegistry();
+    registry.SetSessionMetaValue(Id, kTextureUsageMetaKey, "packed");
+    registry.SetSessionMetaValue(Id, kTextureColorSpaceMetaKey, "linear");
+    registry.SetSessionMetaValue(Id, kTextureAlphaCoverageMetaKey, kTextureAlphaCoverageDefault);
+    registry.SetSessionMetaValue(Id, kTextureAlphaCutoffMetaKey, TextureAlphaCutoffMetaValue(0.2f));
+    StageMaterialBindings({{"albedoMap", Id.ToString()}}, {kMaskAt04});
+    EXPECT_EQ(Meta.at(kTextureUsageMetaKey), "color");
+    EXPECT_FALSE(Meta.contains(kTextureColorSpaceMetaKey));
+    EXPECT_EQ(Meta.at(kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Meta.at(kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(0.4f));
+}
+
 // A stored default keeps the lower of its cutoff and the exported Mask materials'; with no
 // exported Mask material left, the default goes.
-TEST_F(TexturePackageCookTest, AnExportKeepsAStoredDefaultAtTheLowestCutoff)
+TEST_F(TexturePackageCookTest, AnExportKeepsAStoredDefaultAtTheLowestCutoffAndDropsItWithoutAMaskUser)
 {
     Cutout = true;
     InfersImportSettings = true;
@@ -570,7 +593,7 @@ class TexturePackageUncoveredTest : public TexturePackageCookTest,
 // The export leaves the coverage policy alone where the default does not apply: an authored
 // choice, a texture no Mask material reads as opacity, and a requested compression that drops
 // alpha (enabling coverage there would refuse the texture).
-TEST_P(TexturePackageUncoveredTest, AnExportLeavesTheTexturesTheMaskDefaultDoesNotCover)
+TEST_P(TexturePackageUncoveredTest, AnExportKeepsTheMipsOfTexturesTheMaskDefaultDoesNotCover)
 {
     const UncoveredExportCase& test = GetParam();
     Cutout = true;
@@ -637,9 +660,10 @@ TEST_F(TexturePackageCookTest, APackagedNormalMapsDecodeJobTakesTheCompanionItsR
     ASSERT_TRUE(fs::exists(TextureCookVarianceCompanionPath(Artifact(TextureCookOutput::BC5))));
 
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     AssetManager player;
     const fs::path userData = Temp.Path() / "UserData";
-    ASSERT_TRUE(player.Initialize(MountRoot / "Assets", &pool, userData / "AssetDatabase.assetdb",
+    ASSERT_TRUE(player.Initialize(MountRoot / "Assets", &readQueue, userData / "AssetDatabase.assetdb",
                                   userData / ".Cache" / "AssetDatabase"));
     player.WaitForStartupScan();
     TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::BC7);
@@ -818,7 +842,7 @@ TEST_F(TexturePackageCookTest, WholeDirectoryFallbackReportsUnregisteredTexture)
 
 TEST_F(TexturePackageCookTest, PreservesAuthoredLeavesAndPortableSamplerMetadata)
 {
-    // Real Farmlands regression: explicit none/color was lost and became BC7.
+    // An authored none/color texture keeps its settings: it cooks to RGBA8 sRGB, not BC7.
     ASSERT_TRUE(Bake()) << Error;
     EXPECT_EQ(Stats.Textures, 1u); EXPECT_EQ(Stats.Artifacts, 1u);
     EXPECT_GT(Stats.Bytes, 0u);
@@ -849,6 +873,99 @@ TEST_F(TexturePackageCookTest, PackedOrmKeepsAllChannelsInOneBc7Payload)
     auto bc = LoadInWorkerContext();
     EXPECT_EQ(bc->GetFormat(), TextureFormat::BC7); // Never inferred single-channel BC4.
     EXPECT_EQ(bc->GetColorSpace(), TextureColorSpace::Linear);
+}
+
+// An FBX material reads three files beside the model: a base color, a normal map and a specular
+// map, which the model's material binds as metallicRoughnessMap (the packed slot).
+TEST_F(TexturePackageCookTest, AnFbxModelsTexturesCookForTheSlotsTheyFillAndTheirSourcesDoNotShip)
+{
+    if (!IsTextureCookEncoderAvailable()) GTEST_SKIP() << "BC encoder unavailable";
+    static constexpr std::string_view kCrateFbx = R"(; FBX 7.5.0 project file
+FBXHeaderExtension:  {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7500
+}
+Objects:  {
+    Material: 100, "Material::Crate", "" {
+        Version: 102
+        ShadingModel: "phong"
+    }
+    Texture: 300, "Texture::Base", "" {
+        Type: "TextureVideoClip"
+        FileName: "CrateBase.tga"
+        RelativeFilename: "CrateBase.tga"
+    }
+    Texture: 301, "Texture::Normal", "" {
+        Type: "TextureVideoClip"
+        FileName: "CrateNormal.tga"
+        RelativeFilename: "CrateNormal.tga"
+    }
+    Texture: 302, "Texture::Specular", "" {
+        Type: "TextureVideoClip"
+        FileName: "CrateSpecular.tga"
+        RelativeFilename: "CrateSpecular.tga"
+    }
+}
+Connections:  {
+    C: "OP",300,100, "DiffuseColor"
+    C: "OP",301,100, "NormalMap"
+    C: "OP",302,100, "SpecularColor"
+}
+)";
+    const fs::path assets = MountRoot / "Assets";
+    const std::array<std::string, 3> names{"CrateBase.tga", "CrateNormal.tga", "CrateSpecular.tga"};
+    const std::array<TextureCookUsage, 3> usages{TextureCookUsage::Color, TextureCookUsage::Normal, TextureCookUsage::Packed};
+    const std::array<TextureCookOutput, 3> outputs{TextureCookOutput::BC7, TextureCookOutput::BC5, TextureCookOutput::BC7};
+    const std::array<const char*, 3> colorSpaces{"", "linear", "linear"};
+    const GUID model = GUID::Derive(Id, "Crate.fbx");
+    WriteBytes(assets / "Crate.fbx", Vector<uint8>(kCrateFbx.begin(), kCrateFbx.end()));
+    AssetDatabase::AssetRecord modelRecord;
+    modelRecord.guid = model; modelRecord.type = AssetType::Model; modelRecord.path = "Crate.fbx";
+    std::array<AssetDatabase::AssetRecord, 3> records;
+    AssetDatabase::AssetStore_TextJsonl store(nullptr);
+    ASSERT_TRUE(store.UpsertAsset(modelRecord, &Error)) << Error;
+    Manifest.entries = {{model, AssetType::Model, assets / "Crate.fbx", fs::path("Assets") / "Crate.fbx", 0, "project"}};
+    for (size_t index = 0; index < names.size(); ++index)
+    {
+        WriteBytes(assets / names[index], SmallTga());
+        records[index].guid = GUID::Derive(Id, names[index]);
+        records[index].type = AssetType::Texture;
+        records[index].path = names[index];
+        ASSERT_TRUE(store.UpsertAsset(records[index], &Error)) << Error;
+        Manifest.entries.push_back({records[index].guid, AssetType::Texture, assets / names[index],
+                                    fs::path("Assets") / names[index], 0, "project"});
+    }
+    ASSERT_TRUE(store.SaveToFile(assets / ".assetmanifest", &Error)) << Error;
+    ASSERT_TRUE(Manager.RegisterSource(MakePackageMount("project", assets)));
+    const auto dependencies = Manager.GetRegistry().RefreshDependencies(model);
+    EXPECT_EQ(dependencies.size(), records.size());
+    for (const auto& record : records)
+        EXPECT_NE(std::find(dependencies.begin(), dependencies.end(), record.guid), dependencies.end()) << record.path;
+
+    const auto bindings = CollectPackagedTextureBindings(Temp.Path(), Manifest, Manager);
+    for (size_t index = 0; index < names.size(); ++index)
+    {
+        const PackagedTextureBinding* binding = bindings.Find(records[index].guid);
+        ASSERT_NE(binding, nullptr) << names[index];
+        EXPECT_EQ(binding->Usage, usages[index]) << names[index];
+        StageTextureImportMetadata(Manager.GetRegistry(), Manifest.entries[index + 1], *binding, records[index]);
+        ASSERT_TRUE(store.UpsertAsset(records[index], &Error)) << Error;
+    }
+    ASSERT_TRUE(store.SaveToFile(assets / ".assetmanifest", &Error)) << Error;
+
+    ASSERT_TRUE(Bake()) << Error;
+    EXPECT_EQ(Stats.UnclassifiedTextures, 0u);
+    const auto source = SmallTga();
+    const auto sourceHash = ComputeTextureCookSourceHash(source.data(), source.size());
+    for (size_t index = 0; index < names.size(); ++index)
+    {
+        const auto colorSpace = records[index].kv.find(kTextureColorSpaceMetaKey);
+        EXPECT_EQ(colorSpace == records[index].kv.end() ? "" : colorSpace->second, colorSpaces[index]) << names[index];
+        EXPECT_TRUE(fs::exists(MountRoot / "Tex" / TextureCookArtifactName(records[index].guid, sourceHash,
+            Inputs(records[index].kv), outputs[index]))) << names[index];
+        // The FBX importer loads the payload by the texture's GUID, so the source does not ship.
+        EXPECT_FALSE(fs::exists(assets / names[index])) << names[index];
+    }
 }
 
 TEST_F(TexturePackageCookTest, ReusesOnlyValidExactSourceAndSettingsKey)

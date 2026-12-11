@@ -2,9 +2,12 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 
+using GameEngine::Mathematics::LerpAngle;
 using GameEngine::Mathematics::SignedAngleDifference;
 using GameEngine::Mathematics::ToDegrees;
 using GameEngine::Mathematics::ToRadians;
@@ -21,6 +24,15 @@ TEST(Angle, ToRadiansConvertsDegrees)
     EXPECT_FLOAT_EQ(ToRadians(180.0f), std::numbers::pi_v<float>);
     EXPECT_FLOAT_EQ(ToRadians(-90.0f), -0.5f * std::numbers::pi_v<float>);
     EXPECT_EQ(ToRadians(0.0f), 0.0f);
+}
+
+// The sky node's default half field of view (30 degrees) gives the same float through ToRadians as
+// through the product-then-quotient form `degrees * pi / 180`.
+TEST(Angle, ToRadiansOf30DegreesHasTheBitsOfTheProductThenQuotientForm)
+{
+    constexpr float kHalfFovDegrees = 30.0f;
+    const float handWritten = kHalfFovDegrees * std::numbers::pi_v<float> / 180.0f;
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(ToRadians(kHalfFovDegrees)), std::bit_cast<std::uint32_t>(handWritten));
 }
 
 TEST(Angle, ToDegreesConvertsRadians)
@@ -70,4 +82,13 @@ TEST(Angle, SignedAngleDifferenceKeepsTheDirectionOnEitherSideOfAHalfTurn)
     EXPECT_EQ(SignedAngleDifference(kPi, -small), positiveLimit);
     EXPECT_EQ(SignedAngleDifference(0.0f, kPi), -kPi);
     EXPECT_EQ(SignedAngleDifference(kPi, 0.0f), -kPi);
+}
+
+TEST(Angle, LerpAngleTurnsTheShortWayAcrossSeam)
+{
+    EXPECT_NEAR(LerpAngle(ToRadians(170.0f), ToRadians(-170.0f), 0.25f), ToRadians(175.0f), kAngleTolerance);
+    EXPECT_NEAR(LerpAngle(ToRadians(170.0f), ToRadians(-170.0f), 0.75f), ToRadians(-175.0f), kAngleTolerance);
+    EXPECT_NEAR(LerpAngle(ToRadians(10.0f), ToRadians(50.0f), 0.25f), ToRadians(20.0f), kAngleTolerance);
+    EXPECT_EQ(LerpAngle(ToRadians(40.0f), ToRadians(-60.0f), 0.0f), ToRadians(40.0f));
+    EXPECT_EQ(LerpAngle(ToRadians(40.0f), ToRadians(40.0f), 0.6f), ToRadians(40.0f));
 }

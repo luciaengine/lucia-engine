@@ -87,10 +87,16 @@
 	background-image: url("editor:Icons/TileSet.svg");
 }
 
-
-
 .dock-tile-rules-icon {
 	background-image: url("editor:Icons/TileRules.svg");
+}
+
+.dock-terrain-icon {
+	background-image: url("editor:Icons/terrain.svg");
+}
+
+.dock-scribe-icon {
+	background-image: url("editor:Icons/person.svg");
 }
 
 /* Primary workspace tabs read clearly from their labels alone. Keep these

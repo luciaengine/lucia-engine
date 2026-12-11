@@ -4,6 +4,7 @@
 
 #include "EngineLogCapture.h"
 #include "HeldAssetImportFixture.h"
+#include "MaterialCompileTestInputs.h"
 
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialSystem.h"
@@ -34,6 +35,8 @@
 using namespace GameEngine;
 using namespace GameEngine::Engine::Renderer;
 using namespace GameEngine::Rendering;
+using GameEngine::Testing::HdrTargetFormats;
+using GameEngine::Testing::StandardDocument;
 
 namespace
 {
@@ -97,25 +100,6 @@ void ReleaseAfterTheFirstCancel(const MaterialSystem& materials, WorkerHold& hol
     while (materials.GetPrewarmProgress().completed == completedBefore && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     hold.Release();
-}
-
-MaterialDocument StandardDocument(const char* name)
-{
-    MaterialDocument doc{};
-    doc.materialName = name;
-    doc.lightingModel = "StandardPBR";
-    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
-    return doc;
-}
-
-// One HDR color target over a D32 depth.
-PipelineFormatKey HdrTargetFormats()
-{
-    PipelineFormatKey formats{};
-    formats.ColorCount = 1;
-    formats.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
-    formats.DepthFormat = TextureFormat::D32_FLOAT;
-    return formats;
 }
 
 class CompileLoadReportTest : public Testing::HeldAssetImportFixture
@@ -471,6 +455,21 @@ TEST_F(CompileLoadReportTest, ABlockingDevicePipelineBuildQueuesOnTheAwaitedLane
     EXPECT_EQ(queued.Awaited, before.Awaited + 1) << "the waited build is not queued on the Awaited lane";
     EXPECT_EQ(queued.Background, before.Background) << "the waited build is queued on the Background lane";
     EXPECT_TRUE(built.IsValid());
+}
+
+// Render services released without Shutdown leave no dispatcher on the device: the device builds the
+// next pipeline miss on the calling thread and never calls into the released material system.
+TEST_F(CompileLoadReportTest, ReleasedRenderServicesLeaveNoPipelineBuildDispatcherOnTheDevice)
+{
+    Material* material = Materials().RegisterMaterialFromDocument(GUID::Generate(), StandardDocument("ReleasedPipeline"));
+    ASSERT_NE(material, nullptr);
+    Materials().FlushAsyncMaterialCompiles();
+    const GraphicsPipelineId pipeline = material->GetGraphicsPipelineId();
+    ASSERT_TRUE(pipeline.IsValid());
+
+    m_Renderer.reset();
+
+    EXPECT_EQ(m_Device->RequestGraphicsPipeline(pipeline, HdrTargetFormats()), Rendering::PipelineBuildState::Warm);
 }
 
 // A quit during a cold start cancels the queued compiles on purpose: no compile is logged as

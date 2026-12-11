@@ -13,11 +13,15 @@
   <Label id="AiSetupMethodNeeds" class="ai-setup-block ai-setup-method-needs" />
 
   <Label id="AiSetupHeader" class="settings-subsection-header ai-setup-step-title" />
-  <UIElement id="AiSetupExecutableRow" class="settings-row">
+  <UIElement id="AiSetupExecutableRow" class="settings-row ai-setup-executable-row">
     <Label id="AiSetupExecutableLabel" class="settings-row-label" />
-    <TextField id="AiSetupExecutableField" class="settings-row-field" />
-    <Button id="AiSetupExecutableFindIt" class="small secondary" text="Find it" />
-    <Button id="AiSetupExecutableBrowse" class="small secondary" text="Browse..." />
+    <UIElement class="ai-setup-executable-value">
+      <TextField id="AiSetupExecutableField" class="settings-row-field ai-setup-executable-field" />
+      <UIElement class="ai-setup-executable-actions">
+        <Button id="AiSetupExecutableFindIt" class="small secondary" text="Find it" />
+        <Button id="AiSetupExecutableBrowse" class="small secondary" text="Browse..." />
+      </UIElement>
+    </UIElement>
   </UIElement>
   <UIElement id="AiSetupProgramsHost" class="ai-setup-block hidden" />
   <UIElement id="AiSetupEndpointServerRow" class="settings-row">

@@ -18,6 +18,8 @@ set(ANIMATION_SOURCES
     Source/AnimationPose.cpp
     Source/AnimationTimeline.cpp
     Source/BoneEvaluationPlan.cpp
+    Source/TimelineAsset.cpp
+    Source/TimelineSerializer.cpp
     Source/BoneMask.cpp
     Source/Compression/AnimationClipArchive.cpp
     Source/Compression/AnimationClipData.cpp

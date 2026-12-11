@@ -51,6 +51,7 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "encode_srgb": {"vs": "fullscreen_noinput.vert", "fs": "encode_srgb.frag"},
     "tonemap": {"vs": "fullscreen_noinput.vert", "fs": "tonemap.frag"},
     "copy": {"vs": "fullscreen_noinput.vert", "fs": "copy.frag"},
+    "scene_grab_resolve": {"vs": "fullscreen_noinput.vert", "fs": "scene_grab_resolve.frag"},
     "msaa_color_resolve": {"vs": "fullscreen_noinput.vert", "fs": "msaa_color_resolve.frag"},
     "msaa_color_resolve_bloom_delta": {"vs": "fullscreen_noinput.vert", "fs": "msaa_color_resolve_bloom_delta.frag"},
     "clear_color_backdrop": {"vs": "fullscreen_noinput.vert", "fs": "clear_color_backdrop.frag"},
@@ -69,6 +70,9 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "sky_transmittance_lut": {"cs": "sky_transmittance_lut.comp"},
     "sky_multiscatter_lut": {"cs": "sky_multiscatter_lut.comp"},
     "sky_view_lut": {"cs": "sky_view_lut.comp"},
+    "sky_horizon_mean": {"cs": "sky_horizon_mean.comp"},
+    # SkyRenderer::CreatePipelines refuses the whole sky when this package does not load.
+    "sky_irradiance_table": {"cs": "sky_irradiance_table.comp"},
     "depth_resolve": {"cs": "depth_resolve.comp"},
     "depth_copy": {"cs": "depth_copy.comp"},
     # The late transparents' single-sample depth under MSAA (WebGPU runs 4x): sample 0 of the view depth.
@@ -77,10 +81,10 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "taau_depth_upsample": {"vs": "fullscreen_noinput.vert", "fs": "taau_depth_upsample.frag"},
     "depth_reduce": {"cs": "depth_reduce.comp"},
     "depth_reduce_ms": {"cs": "depth_reduce_ms.comp"},
-    # Web.rendergraph's SSSR path (HZBBuild + ScreenSpaceReflections). These
-    # used to live only in the Editor cook set, so a player dist that ran that
-    # graph loaded no packages, left HDRSSSR unwritten, and tonemapped black.
+    # ScreenSpaceReflectionsNode builds its nearest-depth trace pyramid with HZBBuildNode
+    # (hzb_build, mip 0 from hzb_build_from_depth), so Web.rendergraph's SSSR path needs all nine packages.
     "hzb_build": {"cs": "hzb_build.comp"},
+    "hzb_build_from_depth": {"cs": ("hzb_build.comp", ["HZB_BUILD_FROM_DEPTH"])},
     "sssr_classify": {"cs": "ScreenSpaceReflections/sssr_classify.comp"},
     "sssr_composite": {"cs": "ScreenSpaceReflections/sssr_composite.comp"},
     "sssr_intersect": {"cs": "ScreenSpaceReflections/sssr_intersect.comp"},
@@ -164,6 +168,8 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "volumetric_fog_composite": {"vs": "fullscreen_noinput.vert", "fs": "volumetric_fog_composite.frag"},
     "taa_motion_vectors": {"vs": "taa_motion_vectors.vert", "fs": "taa_motion_vectors.frag"},
     "taa_motion_vectors_skinned": {"vs": "taa_motion_vectors_skinned.vert", "fs": "taa_motion_vectors.frag"},
+    "taa_motion_vectors_skinned8": {"vs": ("taa_motion_vectors_skinned.vert", ["SKINNED_8"]),
+                                    "fs": "taa_motion_vectors.frag"},
     "taa_resolve": {"cs": "taa_resolve.comp"},
     # Render scale != 1.0 resolves through the upscale variant; without it web
     # degrades to the warned bilinear passthrough.
@@ -278,7 +284,7 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "editor_lines": {"vs": "lines.vert", "fs": "lines.frag"},
 }
 
-# The web library also ships software DDGI.
+# The web library also ships software DDGI (its post-FX packages are already in kPackages).
 kLibraryPackages = {name: stages for name, stages in kEditorPackages.items() if name.startswith("ddgi_")}
 
 # Stage shaders with no package: name as the runtime asks for it (minus the
@@ -351,9 +357,13 @@ kPlayerStageShaders = {
     for i in range(CBTKernelValue("Count"))
 }
 kPlayerStageShaders.update({
+    # The grass compute programs (kGrassComputePrograms): a browser ships no compiler, so they are cooked
+    # here and loaded by name. WebGPU has no bindless array: the placement reads named set-0 maps (see
+    # grassMapTap), and the wind keeps the placed root height.
     "TerrainGrass/terrain_grass_classify.comp": ("TerrainGrass/terrain_grass_classify.comp", []),
     "TerrainGrass/terrain_grass_plan.comp": ("TerrainGrass/terrain_grass_plan.comp", []),
     "TerrainGrass/terrain_grass_place.comp": ("TerrainGrass/terrain_grass_place.comp", []),
+    "TerrainGrass/terrain_grass_wind.comp": ("TerrainGrass/terrain_grass_wind.comp", []),
 })
 kEditorStageShaders.update(kPlayerStageShaders)
 

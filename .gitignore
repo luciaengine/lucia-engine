@@ -226,6 +226,7 @@ Crashes/
 PlayerRuntime/
 PlayerData/
 PlayerSettings.json
+!Engine/Scripting/engine-api/PlayerSettings.json
 Player.log
 Player_*.log
 Apps/Player/Runtime/
@@ -466,6 +467,8 @@ cmake-build-debug/*
 !.claude/skills/root-cause-debugging/
 !.claude/skills/empirical-validation/
 !.claude/skills/html-doc-format/
+!.claude/skills/writing-simplified-technical-english/
+!.claude/skills/coordinator/
 
 # Temporary screenshots
 ss*.png
@@ -492,12 +495,11 @@ integration_test_assets/.Cache/
 # (also hosts the FetchBlendTestSamples fixture download, blend-samples/)
 Tools/ai/retarget-redesign/
 
-# On-demand FBX fixtures (FetchFbxTestFixtures) + sidecars the editor
-# may regenerate next to them — store-licensed payload, never committed.
+# Optional FBX creatures placed by hand + the rig files that Edit rig
+# writes next to them — store-licensed payload, never committed.
 Engine/Assets/Models/FBXTest/*.fbx
 Engine/Assets/Models/FBXTest/*.humanoidrig.json
 Engine/Assets/Models/FBXTest/*.retargetmap.json
-Engine/Assets/Models/FBXTest/*.anim.json
 
 # Renderer perf-bench hermetic project, and every benchmark results/ directory
 # under Tools (ECSBenchCompare writes results/ecs_bench_results.json).
@@ -522,6 +524,7 @@ Tests/UIReplay/out_*/
 # NativeScripting UserProjectGenerator output in the default player project —
 # machine-specific baked SDK path, regenerated on project open (same class as
 # the GameEngine.Scripts.csproj rule above)
+/Apps/Editor/Player/CMakeLists.txt
 /Apps/Editor/Player/assets/CMakeLists.txt
 
 # Local desktop build inputs for isolated wasm builds (GE_WEB_SHADERPKG_DIR/GE_WEB_MATERIAL_COOK point here)
@@ -542,4 +545,3 @@ _reports/
 # The unity-import package vendors the converter assembly built by its own
 # repository (Packages/unity-import/Tools/UnityConverter.dll.source).
 !/Packages/unity-import/Tools/UnityConverter.dll
-

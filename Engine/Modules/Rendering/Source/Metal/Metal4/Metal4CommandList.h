@@ -85,6 +85,7 @@ class Metal4CommandList : public CommandList
     void CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset = 0,
                     size_t dstOffset = 0) override;
     void CopyTexture(TextureHandle src, TextureHandle dst) override;
+    void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) override;
     void FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value) override;
     void CopyTextureToBuffer(TextureHandle srcTexture, BufferHandle dstBuffer, uint32_t width, uint32_t height,
                              uint32_t srcX = 0, uint32_t srcY = 0, size_t dstOffsetBytes = 0,
@@ -93,7 +94,7 @@ class Metal4CommandList : public CommandList
                                         uint32_t width, uint32_t height, uint32_t srcX = 0, uint32_t srcY = 0,
                                         size_t dstOffsetBytes = 0, size_t dstRowPitchBytes = 0, uint32_t depth = 1,
                                         size_t dstSlicePitchBytes = 0) override;
-    void ClearColorImageSubresource(TextureHandle texture, uint32_t mip, uint32_t layer, const float rgba[4]) override;
+    void ClearColorImageSubresource(TextureHandle texture, uint32_t mip, uint32_t layer, const ColorLinear& color) override;
     void CopyBufferToTextureSubresource(BufferHandle srcBuffer, TextureHandle dstTexture, uint32_t mip, uint32_t layer,
                                         uint32_t width, uint32_t height, size_t srcOffsetBytes = 0,
                                         size_t srcRowPitchBytes = 0, uint32_t depth = 1,
@@ -115,7 +116,7 @@ class Metal4CommandList : public CommandList
     void EndEvent() override;
     void SetMarker(const char* name) override;
 
-    void ClearRenderTarget(TextureHandle target, float r, float g, float b, float a) override;
+    void ClearRenderTarget(TextureHandle target, float r, float g, float b, float a);
     void GetTextureSize(TextureHandle texture, uint32_t& outWidth, uint32_t& outHeight) override;
 
     /// The compute encoder, opened when none is open. Acceleration-structure builds record into it.
@@ -136,6 +137,9 @@ class Metal4CommandList : public CommandList
     void RecordTimestampQuery(MetalQueryPool& pool, uint32_t queryIndex, TimestampPoint point);
     /// See MetalCommandList::SetVisibilityResultMode.
     void SetVisibilityResultMode(uint32_t mode, uint64_t offsetBytes);
+#if GE_DEBUG_INSTRUMENTATION
+    uint64_t DebugGetIndirectCountTranslationCount() const { return m_IndirectCount.DebugGetTranslationCount(); }
+#endif
 
   private:
     friend struct MetalCommandListTestAccess;
@@ -165,7 +169,7 @@ class Metal4CommandList : public CommandList
     // encoder after it.
     void EndEncoderTimestamps();
     void LabelEncoder(MTL4::CommandEncoder* encoder) const;
-    void ClearColorImageSubresourceByCopy(const MetalTexture& texture, uint32_t mip, uint32_t layer, std::span<const float, 4> rgba);
+    void ClearColorImageSubresourceByCopy(const MetalTexture& texture, uint32_t mip, uint32_t layer, const ColorLinear& color);
     // Keeps `allocation` resident and alive until the recording completes.
     void KeepUntilComplete(MTL::Buffer* allocation);
 
@@ -189,7 +193,12 @@ class Metal4CommandList : public CommandList
     PipelineHandle m_CurrentPipelineHandle{};
     // The render pipeline whose state the open render encoder has; reset per encoder.
     PipelineHandle m_AppliedRenderPipeline{};
+    MTL::PrimitiveType m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    bool m_FragmentSamplesTextures = false;
+    bool m_UsesPaddedCountedDraws = false;
+    bool m_PassMayDrawIndirectCount = false;
     BufferHandle m_IndexBuffer{};
+    MTL::Buffer* m_IndexMtlBuffer = nullptr;
     MTL::IndexType m_IndexType = MTL::IndexTypeUInt16;
     std::array<BufferHandle, VertexBinding::Count> m_VertexBuffers{};
 

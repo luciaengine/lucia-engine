@@ -1,14 +1,19 @@
+#include "AssetDatabase/AssetStore_TextJsonl.h"
 #include "Assets/AssetManager.h"
 #include "Assets/TextureCook.h"
+#include "Components/Rendering/Skybox.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/MaterialMipDemandSystem.h"
+#include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"
 #include "EngineLogCapture.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialMipStreaming/MaterialMipBudget.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ResidentTextureReport.h"
+#include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Mathematics/MatrixOps.h"
 #include "Memory/StatsSnapshot.h"
@@ -17,10 +22,12 @@
 #include "StagedTestPaths.h"
 #include "TestCameraEye.h"
 #include "TestDeviceHelper.h"
+#include "TestEnvVar.h"
+#include "TestTempDir.h"
 #include "TextureCookTestFixtures.h"
+#include "Types/PathUtils.h"
 #include "UI/UIElement.h"
 #include "UI/UIManager.h"
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -29,12 +36,22 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#if defined(_WIN32)
+// The SDK headers declare ::GUID, which collides with GameEngine::GUID under this file's using-directive:
+// declare the one kernel32 function as fileapi.h does (DWORD is unsigned long, LPCWSTR is const wchar_t*).
+extern "C" __declspec(dllimport) unsigned long __stdcall GetShortPathNameW(const wchar_t* longPath, wchar_t* shortPath,
+                                                                          unsigned long shortPathLength);
+#endif
 
 using namespace GameEngine;
 using namespace GameEngine::Rendering;
@@ -112,6 +129,16 @@ struct TextureCoverageUploadTestAccess
         const auto* stream = service.m_MaterialMipStreams.Find(guid);
         return !stream ? TextureHandle{} : stream->Resident.NormalVarianceCompanion;
     }
+    static TextureHandle Cached(TextureService& service, const GUID& guid)
+    {
+        TextureGPUCache::Entry entry{};
+        return service.m_TextureGPUCache.TryGet(guid, entry) ? entry.Texture : TextureHandle{};
+    }
+    static TextureHandle CachedCompanion(TextureService& service, const GUID& guid)
+    {
+        TextureGPUCache::Entry entry{};
+        return service.m_TextureGPUCache.TryGet(guid, entry) ? entry.NormalVarianceCompanion : TextureHandle{};
+    }
     static bool Uploaded(TextureService& service, const GUID& texture)
     {
         return service.m_TextureGPUCache.Contains(texture);
@@ -150,10 +177,31 @@ void ExpectMipStreamReport(const Engine::Renderer::TextureService& service, std:
         EXPECT_FALSE(stream->StepTargetMip.has_value());
     }
 }
+
+#if defined(_WIN32)
+// The 8.3 short spelling of an existing path. Empty when the volume keeps no short name for it,
+// or when GetShortPathNameW fails.
+fs::path ShortSpelling(const fs::path& path)
+{
+    const unsigned long size = ::GetShortPathNameW(path.c_str(), nullptr, 0);
+    if (size == 0)
+        return {};
+    std::wstring buffer(size, L'\0');
+    const unsigned long length = ::GetShortPathNameW(path.c_str(), buffer.data(), size);
+    if (length == 0 || length >= size)
+        return {};
+    buffer.resize(length);
+    return buffer == path.native() ? fs::path{} : fs::path(buffer);
+}
+#endif
+
 class TextureCoverageGPU : public testing::Test
 {
   protected:
     inline static fs::path s_Workspace, s_PreviousDirectory;
+    // Windows: the long-named temp root, its 8.3 spelling (empty where the volume keeps none) and
+    // what temp_directory_path() reported while TMP held that spelling.
+    inline static fs::path s_LongTempRoot, s_ShortTempRoot, s_ReportedTempRoot;
     std::unique_ptr<IDevice> m_Device;
     Engine::Renderer::MaterialRegistry m_Materials;
     Engine::Renderer::TextureService m_Textures;
@@ -164,7 +212,7 @@ class TextureCoverageGPU : public testing::Test
     static void SetUpTestSuite()
     {
         s_PreviousDirectory = fs::current_path();
-        s_Workspace = fs::temp_directory_path() / ("ge-coverage-gpu-" + GUID::Generate().ToString());
+        s_Workspace = MakeWorkspace();
         fs::create_directories(s_Workspace / "Assets");
         // EngineCore canonicalizes its workspace. Match it on hosts where /var
         // is a symlink to /private/var, or metadata writes target an apparent
@@ -188,6 +236,25 @@ class TextureCoverageGPU : public testing::Test
         fs::current_path(s_PreviousDirectory);
         std::error_code error;
         fs::remove_all(s_Workspace, error);
+        if (!s_LongTempRoot.empty())
+            fs::remove_all(s_LongTempRoot, error);
+    }
+    // On Windows the workspace is made while TMP holds an 8.3 spelling: the engine resolves its
+    // workspace root to the long form, so the fixture's paths match it only through the helper.
+    static fs::path MakeWorkspace()
+    {
+#if defined(_WIN32)
+        s_LongTempRoot = TestUtils::MakeUniqueTempDirectory("ge-coverage-gpu-long-root");
+        s_ShortTempRoot = ShortSpelling(s_LongTempRoot);
+        if (!s_ShortTempRoot.empty())
+        {
+            const Testing::ScopedEnvVar shortTmp("TMP", PathToUtf8(s_ShortTempRoot));
+            std::error_code error;
+            s_ReportedTempRoot = fs::temp_directory_path(error);
+            return TestUtils::MakeUniqueTempDirectory("ge-coverage-gpu");
+        }
+#endif
+        return TestUtils::MakeUniqueTempDirectory("ge-coverage-gpu");
     }
     void SetUp() override
     {
@@ -238,15 +305,17 @@ class TextureCoverageGPU : public testing::Test
         m_Materials.Shutdown();
         m_Device.reset();
     }
+    void BindCookedNormalMap(const GUID& material, GUID& outTexture);
+    // Feeds the asset manager and the upload drain until the material's textures are bound, at most 20 s.
+    void WaitForMaterialBinding(const GUID& material);
     static std::vector<uint8> Read(const fs::path& path)
     {
         std::ifstream stream(path, std::ios::binary);
         return std::vector<uint8>(std::istreambuf_iterator<char>(stream), {});
     }
-    // A square TGA of `size` texels a side (64 unless a test needs a slow decode), with one leaf
-    // island every `leafPeriod` texels along each axis.
-    fs::path Image(bool grayAlpha = false, int size = 64, int leafPeriod = 16,
-                   std::optional<uint8> uniformAlpha = std::nullopt)
+    // Writes a square TGA of `size` texels a side from `texels`, already in file order (B, G, R, A,
+    // or gray and alpha), into the workspace and returns its path.
+    static fs::path WriteTga(int size, bool grayAlpha, const std::vector<uint8>& texels)
     {
         const auto path = s_Workspace / "Assets" / (GUID::Generate().ToString() + ".tga");
         std::vector<uint8> bytes(18, 0);
@@ -257,6 +326,18 @@ class TextureCoverageGPU : public testing::Test
         bytes[15] = uint8(size >> 8);
         bytes[16] = grayAlpha ? 16 : 32;
         bytes[17] = 0x28;
+        bytes.insert(bytes.end(), texels.begin(), texels.end());
+        std::ofstream stream(path, std::ios::binary);
+        stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        stream.close();
+        return path;
+    }
+    // A square TGA of `size` texels a side (64 unless a test needs a slow decode), with one leaf
+    // island every `leafPeriod` texels along each axis.
+    fs::path Image(bool grayAlpha = false, int size = 64, int leafPeriod = 16,
+                   std::optional<uint8> uniformAlpha = std::nullopt)
+    {
+        std::vector<uint8> texels;
         for (int y = 0; y < size; ++y)
             for (int x = 0; x < size; ++x)
             {
@@ -267,13 +348,87 @@ class TextureCoverageGPU : public testing::Test
                 const uint8 leafAlpha = dx * dx + 2 * dy * dy < 37 * leafScale * leafScale ? 255 : 0;
                 const uint8 alpha = uniformAlpha.value_or(leafAlpha);
                 if (grayAlpha)
-                    bytes.insert(bytes.end(), {uint8(91 + x + y), alpha});
+                    texels.insert(texels.end(), {uint8(91 + x + y), alpha});
                 else
-                    bytes.insert(bytes.end(), {uint8(51 + x), uint8(77 + y), uint8(91 + x + y), alpha});
+                    texels.insert(texels.end(), {uint8(51 + x), uint8(77 + y), uint8(91 + x + y), alpha});
             }
-        std::ofstream stream(path, std::ios::binary);
-        stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        stream.close();
+        return WriteTga(size, grayAlpha, texels);
+    }
+    // A 256 x 256 leaf atlas with sparse cut-out alpha: in each 32 x 32 cell one leaf, 18 by 9
+    // texels at alpha 255, on alpha 0. About 12% of the texels pass, as in a sparse foliage card.
+    fs::path SparseLeaves()
+    {
+        constexpr int kSize = 256, kCell = 32;
+        std::vector<uint8> texels;
+        for (int y = 0; y < kSize; ++y)
+            for (int x = 0; x < kSize; ++x)
+            {
+                const float dx = float(x % kCell - kCell / 2) / 9.0f, dy = float(y % kCell - kCell / 2) / 4.5f;
+                const uint8 alpha = dx * dx + dy * dy <= 1.0f ? 255 : 0;
+                texels.insert(texels.end(), {uint8(40), uint8(120), uint8(60), alpha});
+            }
+        return WriteTga(kSize, false, texels);
+    }
+    // A sparse leaf atlas registered in the workspace, with no coverage choice.
+    std::pair<fs::path, GUID> RegisteredSparseLeaves()
+    {
+        const fs::path path = SparseLeaves();
+        const auto id = EngineCore::GetInstance().GetAssetManager().GetRegistry().RegisterAssetByPath(path);
+        EXPECT_TRUE(id.IsOk());
+        return {path, id.IsOk() ? id.Value() : GUID::Null()};
+    }
+    static std::string Stored(const fs::path& path, const char* key)
+    {
+        std::string value;
+        EngineCore::GetInstance().GetAssetManager().GetRegistry().TryGetMetaValue(path, key, value);
+        return value;
+    }
+    // The value of `key` that the cook and the upload apply: recorded for the session or stored.
+    static std::string Applied(const fs::path& path, const char* key)
+    {
+        std::string value;
+        EngineCore::GetInstance().GetAssetManager().GetRegistry().TryGetSessionOrStoredMetaValue(path, key, value);
+        return value;
+    }
+    // The bytes the project's asset database saves now.
+    static std::string SavedDatabase()
+    {
+        const fs::path file = s_Workspace / "saved.assetdb";
+        EXPECT_TRUE(EngineCore::GetInstance().GetAssetManager().GetRegistry().SaveToFile(file));
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    // Binds `texture` to the albedo slot of a new material with `alphaMode` and `cutoff`, as the
+    // editor binds a material document, and returns the material.
+    GUID AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
+    {
+        MaterialDocument doc{};
+        doc.schemaVersion = 3;
+        doc.materialName = "Leaves";
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        doc.alphaMode = alphaMode;
+        doc.properties["alphaCutoff"] = cutoff;
+        const GUID material = GUID::Generate();
+        EXPECT_NE(m_Materials.Register(material, doc), nullptr);
+        doc.textures["albedoMap"] = texture.ToString();
+        m_Textures.UpdateMaterialTextures(material, doc);
+        return material;
+    }
+    // AssignAlbedo at the probe's cutoff, then the texture's upload once the bind has loaded it.
+    TextureHandle BindAlbedo(const GUID& texture, MaterialAlphaMode alphaMode)
+    {
+        AssignAlbedo(texture, alphaMode, .538f);
+        return WaitForUpload(texture);
+    }
+    // A square SVG of `size` px a side. The import cook does not read SVG, so its assign runs an
+    // upload job that rasterizes it on a worker; at 2048 px that is still running when a test
+    // evicts it or shuts the service down.
+    fs::path Svg(int size)
+    {
+        const auto path = s_Workspace / "Assets" / (GUID::Generate().ToString() + ".svg");
+        std::ofstream(path) << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" << size << "\" height=\"" << size
+                            << "\"><circle cx=\"50%\" cy=\"50%\" r=\"40%\" fill=\"#4a7\"/></svg>";
         return path;
     }
     void Set(const fs::path& path, const char* key, const char* value)
@@ -383,57 +538,6 @@ class TextureCoverageGPU : public testing::Test
             count += entry.path().filename().string().rfind(texture.ToString(), 0) == 0 ? 1 : 0;
         return count;
     }
-    // A 256 x 256 leaf atlas with sparse cut-out alpha, registered in the workspace with no coverage
-    // choice: in each 32 x 32 cell one leaf, 18 by 9 texels at alpha 255, on alpha 0.
-    std::pair<fs::path, GUID> RegisteredSparseLeaves()
-    {
-        constexpr int kSize = 256, kCell = 32;
-        const auto path = s_Workspace / "Assets" / (GUID::Generate().ToString() + ".tga");
-        std::vector<uint8> bytes(18, 0);
-        bytes[2] = 2;
-        bytes[12] = uint8(kSize & 0xff);
-        bytes[13] = uint8(kSize >> 8);
-        bytes[14] = uint8(kSize & 0xff);
-        bytes[15] = uint8(kSize >> 8);
-        bytes[16] = 32;
-        bytes[17] = 0x28;
-        for (int y = 0; y < kSize; ++y)
-            for (int x = 0; x < kSize; ++x)
-            {
-                const float dx = float(x % kCell - kCell / 2) / 9.0f, dy = float(y % kCell - kCell / 2) / 4.5f;
-                bytes.insert(bytes.end(), {uint8(40), uint8(120), uint8(60), uint8(dx * dx + dy * dy <= 1.0f ? 255 : 0)});
-            }
-        {
-            std::ofstream stream(path, std::ios::binary);
-            stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        }
-        const auto id = EngineCore::GetInstance().GetAssetManager().GetRegistry().RegisterAssetByPath(path);
-        EXPECT_TRUE(id.IsOk());
-        return {path, id.IsOk() ? id.Value() : GUID::Null()};
-    }
-    static std::string Stored(const fs::path& path, const char* key)
-    {
-        std::string value;
-        EngineCore::GetInstance().GetAssetManager().GetRegistry().TryGetMetaValue(path, key, value);
-        return value;
-    }
-    // Binds `texture` to the albedo slot of a new material with `alphaMode` and `cutoff`, as the
-    // editor binds a material document, and returns the material.
-    GUID AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
-    {
-        MaterialDocument doc{};
-        doc.schemaVersion = 3;
-        doc.materialName = "Leaves";
-        doc.lightingModel = "StandardPBR";
-        doc.surfaceShader = "Surfaces/standard_pbr.glsl";
-        doc.alphaMode = alphaMode;
-        doc.properties["alphaCutoff"] = cutoff;
-        const GUID material = GUID::Generate();
-        EXPECT_NE(m_Materials.Register(material, doc), nullptr);
-        doc.textures["albedoMap"] = texture.ToString();
-        m_Textures.UpdateMaterialTextures(material, doc);
-        return material;
-    }
     // Pumps the asset manager and the upload drain until GetOrUpload's load of the texture has
     // an outcome (an upload, or a refusal cached as no texture), and returns it.
     TextureHandle WaitForUpload(const GUID& texture)
@@ -505,7 +609,7 @@ class TextureCoverageGPU : public testing::Test
         pass.colorTargets[0] = target;
         pass.clearColor[0] = true;
         pass.colorStoreOp[0] = RenderPassDesc::StoreOp::Store;
-        std::fill_n(pass.clearColorValue[0], 4, 0.0f);
+        pass.clearColorValue[0] = ColorLinear(0.0f, 0.0f, 0.0f, 0.0f);
         commands->BeginRenderPass(pass);
         commands->SetViewport(0, 0, static_cast<float>(width), static_cast<float>(height));
         commands->SetScissor(0, 0, width, height);
@@ -610,11 +714,31 @@ class TextureCoverageGPU : public testing::Test
 };
 } // namespace
 
+// The workspace must have the spelling that the engine resolves. The other cases stay green when
+// it keeps the 8.3 spelling, so this case is the only check of it.
+TEST_F(TextureCoverageGPU, TheWorkspaceIsMadeUnderAnEightDotThreeTempRootOnWindows)
+{
+#if defined(_WIN32)
+    if (s_ShortTempRoot.empty())
+        GTEST_SKIP() << "no 8.3 spelling of " << s_LongTempRoot.string()
+                     << ": the volume keeps no short names, or GetShortPathNameW failed";
+    // A leaf on both sides makes a trailing separator on the reported root compare equal.
+    EXPECT_EQ((s_ReportedTempRoot / "leaf").parent_path(), (s_ShortTempRoot / "leaf").parent_path())
+        << "TMP did not reach temp_directory_path(), so the short spelling was not exercised";
+    EXPECT_EQ(s_Workspace.parent_path(), fs::canonical(s_LongTempRoot))
+        << "the workspace keeps the 8.3 spelling: " << s_Workspace.string();
+#else
+    GTEST_SKIP() << "8.3 short names exist only on Windows";
+#endif
+}
+
 #if defined(GE_HAVE_KTX)
+// The raw upload and the worker cook of a 64 x 64 texture that keeps its coverage hold the same
+// five levels, 64 x 64 to 4 x 4, and match at every texel. Past 4 x 4 the sampler holds that level.
 TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughTheirLastLevel)
 {
-    // A 64 x 64 texture that keeps its coverage ends at 4 x 4, its last level of 16 texels or more.
     constexpr uint32 kKeptLevels = 5;
+    constexpr uint32 kWholeChainLevels = 7;
     for (bool grayAlpha : {false, true})
     {
         SCOPED_TRACE(grayAlpha);
@@ -631,6 +755,11 @@ TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughTheirLast
         std::vector<std::vector<float>> rawLevels;
         for (uint32 level = 0, extent = 64; level < kKeptLevels; ++level, extent = std::max(extent / 2, 1u))
             rawLevels.push_back(Render(raw, extent, extent, float(level)));
+        // The alpha-tested probe (mode 1) samples past the last level as it samples the last level.
+        constexpr uint32 kProbeExtent = 64;
+        const auto atLastLevel = Render(raw, kProbeExtent, kProbeExtent, float(kKeptLevels - 1), 1);
+        for (uint32 level = kKeptLevels; level < kWholeChainLevels; ++level)
+            EXPECT_EQ(Render(raw, kProbeExtent, kProbeExtent, float(level), 1), atLastLevel) << "lod " << level;
         auto& assets = EngineCore::GetInstance().GetAssetManager();
         {
             AssetManager::ScopedThreadAssetManager context(&assets);
@@ -668,79 +797,6 @@ TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughTheirLast
 }
 
 #endif
-
-// A Mask material's albedo texture keeps its cut-out coverage at coarse mips without a setting; a
-// Blend material's keeps the ordinary mips. Sample set and bound as in
-// MaskedCardsMeasureIntegerFractionalAndPhaseCoverage.
-TEST_F(TextureCoverageGPU, AMaskMaterialsAlbedoTextureKeepsItsCoverageAtCoarseMipsByDefault)
-{
-    constexpr float kProbeCutoff = .538f;
-    const auto [maskedPath, maskedGuid] = RegisteredSparseLeaves();
-    const auto [blendedPath, blendedGuid] = RegisteredSparseLeaves();
-    ASSERT_FALSE(maskedGuid.IsNull());
-    ASSERT_FALSE(blendedGuid.IsNull());
-    const GUID maskedMaterial = AssignAlbedo(maskedGuid, MaterialAlphaMode::Mask, kProbeCutoff);
-    const GUID blendedMaterial = AssignAlbedo(blendedGuid, MaterialAlphaMode::Blend, kProbeCutoff);
-    const auto masked = WaitForUpload(maskedGuid);
-    const auto blended = WaitForUpload(blendedGuid);
-    ASSERT_TRUE(masked.IsValid());
-    ASSERT_TRUE(blended.IsValid());
-    // The bind tells the surface that the mips keep the coverage, so its far-mask term stays off.
-    const auto* maskedBind = m_Materials.Find(maskedMaterial);
-    const auto* blendedBind = m_Materials.Find(blendedMaterial);
-    ASSERT_NE(maskedBind, nullptr);
-    ASSERT_NE(blendedBind, nullptr);
-    ASSERT_EQ(WaitForBoundTexture(*maskedBind, HashStringId("albedoMap")), masked);
-    ASSERT_EQ(WaitForBoundTexture(*blendedBind, HashStringId("albedoMap")), blended);
-    EXPECT_TRUE(maskedBind->IsAlbedoCoverageKept());
-    EXPECT_FALSE(blendedBind->IsAlbedoCoverageKept());
-    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
-    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(kProbeCutoff));
-    EXPECT_EQ(Stored(blendedPath, kTextureAlphaCoverageMetaKey), "");
-
-    const double reference = Coverage(Render(blended, 256, 256, 0, 1));
-    ASSERT_GT(reference, 0.1);
-    double ordinaryError = 0, maskedError = 0;
-    for (float lod = 0; lod <= 6; lod += .5f)
-        for (float phase : {0.0f, .31f / 64.0f, .73f / 64.0f})
-        {
-            const double before = Coverage(Render(blended, 256, 256, lod, 1, phase));
-            const double after = Coverage(Render(masked, 256, 256, lod, 1, phase));
-            ordinaryError += std::abs(before - reference);
-            maskedError += std::abs(after - reference);
-            std::cout << "mask-default-sample lod=" << lod << " phase=" << phase << " base=" << reference
-                      << " blend=" << before << " mask=" << after << '\n';
-        }
-    EXPECT_LT(maskedError, ordinaryError);
-}
-
-// A Mask bind never changes a person's "1" or "0"; it records the default once and afterwards only
-// lowers its cutoff, so the order in which materials bind cannot change the result.
-TEST_F(TextureCoverageGPU, AMaskBindKeepsAPersonsChoiceAndOnlyLowersItsDefault)
-{
-    const auto [offPath, offGuid] = RegisteredSparseLeaves();
-    Set(offPath, kTextureAlphaCoverageMetaKey, "0");
-    AssignAlbedo(offGuid, MaterialAlphaMode::Mask, .4f);
-    EXPECT_EQ(Stored(offPath, kTextureAlphaCoverageMetaKey), "0");
-    EXPECT_EQ(Stored(offPath, kTextureAlphaCutoffMetaKey), "");
-
-    const auto [onPath, onGuid] = RegisteredSparseLeaves();
-    Set(onPath, kTextureAlphaCoverageMetaKey, "1");
-    Set(onPath, kTextureAlphaCutoffMetaKey, "0.7");
-    AssignAlbedo(onGuid, MaterialAlphaMode::Mask, .4f);
-    EXPECT_EQ(Stored(onPath, kTextureAlphaCoverageMetaKey), "1");
-    EXPECT_EQ(Stored(onPath, kTextureAlphaCutoffMetaKey), "0.7");
-
-    const auto [defaultPath, defaultGuid] = RegisteredSparseLeaves();
-    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .6f);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
-    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .7f);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
-    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .4f);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.4f));
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
-}
 
 TEST_F(TextureCoverageGPU, ANewTextureServiceStreamsMaterialMipsUnderThePlatformBudget)
 {
@@ -1676,6 +1732,127 @@ TEST_F(TextureCoverageGPU, AssigningATextureThatIsAlreadyLoadedBindsIt)
     EXPECT_EQ(WidthOf(albedo), 64u);
 }
 
+// A normal map's cook writes a BC4 variance companion beside it. Binding the map to the normal
+// slot puts the companion's bindless index in the material's row lane, and an eviction returns
+// the lane to the black default and frees the companion with its parent.
+TEST_F(TextureCoverageGPU, ANormalMapsVarianceCompanionBindsWithTheNormalSlotAndLeavesWithIt)
+{
+    const GUID material = GUID::Generate();
+    GUID texture;
+    BindCookedNormalMap(material, texture);
+    if (IsSkipped() || HasFatalFailure())
+        return;
+    const uint32_t black = m_Textures.DefaultBlackBindlessIndex();
+    const Engine::Renderer::Material* bound = m_Materials.Find(material);
+    const uint32_t normalIndex = bound->GetBindlessTextureIndex(Engine::Renderer::TextureSlot::kNormal);
+    EXPECT_NE(bound->GetNormalVarianceIndex(), black) << "the cooked normal map's companion did not bind";
+    EXPECT_NE(bound->GetNormalVarianceIndex(), 0u);
+    EXPECT_NE(bound->GetNormalVarianceIndex(), normalIndex);
+    const TextureHandle parent = Engine::Renderer::TextureCoverageUploadTestAccess::Cached(m_Textures, texture);
+    const TextureHandle companion = Engine::Renderer::TextureCoverageUploadTestAccess::CachedCompanion(m_Textures, texture);
+    ASSERT_TRUE(companion.IsValid()) << "the cache entry does not own the companion";
+    ASSERT_TRUE(m_Device->IsTextureAlive(companion));
+
+    m_Textures.Evict(texture);
+    EXPECT_EQ(bound->GetNormalVarianceIndex(), black) << "the evicted normal map left its companion's index bound";
+    EXPECT_FALSE(m_Device->IsTextureAlive(parent)) << "the evicted normal map is still alive";
+    EXPECT_FALSE(m_Device->IsTextureAlive(companion)) << "the eviction freed the parent but not its companion";
+}
+
+// A hot swap re-uploads the normal map with a new companion: the lane moves to the new
+// companion's index, and the old companion is freed with the old texture.
+TEST_F(TextureCoverageGPU, AHotSwapRetiresTheOldVarianceCompanionWithTheOldTexture)
+{
+    const GUID material = GUID::Generate();
+    GUID texture;
+    BindCookedNormalMap(material, texture);
+    if (IsSkipped() || HasFatalFailure())
+        return;
+    const Engine::Renderer::Material* bound = m_Materials.Find(material);
+    const uint32_t oldLane = bound->GetNormalVarianceIndex();
+    const TextureHandle oldParent = Engine::Renderer::TextureCoverageUploadTestAccess::Cached(m_Textures, texture);
+    const TextureHandle oldCompanion = Engine::Renderer::TextureCoverageUploadTestAccess::CachedCompanion(m_Textures, texture);
+    ASSERT_TRUE(oldCompanion.IsValid()) << "the cache entry does not own the companion";
+
+    m_Textures.RequestReupload(texture);
+    m_Textures.FlushPendingUploads();
+    const TextureHandle newParent = Engine::Renderer::TextureCoverageUploadTestAccess::Cached(m_Textures, texture);
+    const TextureHandle newCompanion = Engine::Renderer::TextureCoverageUploadTestAccess::CachedCompanion(m_Textures, texture);
+    ASSERT_TRUE(newParent.IsValid()) << "the swap left no texture";
+    ASSERT_NE(newParent, oldParent) << "the swap kept the old texture";
+    ASSERT_TRUE(newCompanion.IsValid()) << "the swapped normal map has no companion";
+    EXPECT_NE(newCompanion, oldCompanion);
+    EXPECT_EQ(bound->GetNormalVarianceIndex(), m_Textures.GetBindlessIndex(newCompanion))
+        << "the lane does not point at the new companion";
+    EXPECT_NE(bound->GetNormalVarianceIndex(), oldLane);
+    EXPECT_FALSE(m_Device->IsTextureAlive(oldParent)) << "the swap kept the old texture alive";
+    EXPECT_FALSE(m_Device->IsTextureAlive(oldCompanion)) << "the swap retired the old texture but not its companion";
+}
+
+// Cooks a 64x64 normal map, binds it to a new material's normal slot and waits for the bind.
+// Writes the texture to outTexture; the caller returns on a skip or a fatal failure.
+void TextureCoverageGPU::BindCookedNormalMap(const GUID& material, GUID& outTexture)
+{
+    if (!IsTextureCookEncoderAvailable() || !m_Device->GetCapabilities().supportsTextureCompressionBC)
+        GTEST_SKIP() << "BC encode or BC sampling unavailable";
+    TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::BC7);
+    constexpr int kSize = 64;
+    std::vector<uint8> texels;
+    for (int y = 0; y < kSize; ++y)
+        for (int x = 0; x < kSize; ++x)
+            texels.insert(texels.end(), {uint8(238), uint8(((x + y) & 1) ? 64 : 191), uint8(128), uint8(255)});
+    const fs::path path = WriteTga(kSize, false, texels);
+    Set(path, kTextureUsageMetaKey, "normal");
+    const GUID texture = EngineCore::GetInstance().GetAssetManager().GetRegistry().GetAssetGUID(path);
+    MaterialDocument doc{};
+    doc.schemaVersion = 3;
+    doc.materialName = "NormalVarianceCompanion";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    ASSERT_NE(m_Materials.Register(material, doc), nullptr);
+    const uint32_t black = m_Textures.DefaultBlackBindlessIndex();
+    ASSERT_NE(black, 0u);
+    EXPECT_EQ(m_Materials.Find(material)->GetNormalVarianceIndex(), black) << "an unbound normal slot has no variance";
+
+    doc.textures["normalMap"] = texture.ToString();
+    m_Textures.UpdateMaterialTextures(material, doc);
+    WaitForMaterialBinding(material);
+    ASSERT_TRUE(m_Textures.IsMaterialTextureBindingComplete(material)) << "the normal map never bound";
+    ASSERT_NE(m_Materials.Find(material), nullptr);
+    outTexture = texture;
+}
+
+void TextureCoverageGPU::WaitForMaterialBinding(const GUID& material)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!m_Textures.IsMaterialTextureBindingComplete(material) && std::chrono::steady_clock::now() < deadline)
+    {
+        EngineCore::GetInstance().GetAssetManager().Update();
+        m_Textures.FlushPendingUploads();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
+// A terrain material library's texture (a GUID consumer with no Material: TerrainExtractionSystem,
+// the grass and the ocean resolve theirs through GetOrUpload) cooks on a cold cache like a
+// material's: classified as the terrain classifies an albedo, it lands as a BC7 artifact (#3014).
+TEST_F(TextureCoverageGPU, GetOrUploadCooksATerrainLibraryTextureOnAColdCache)
+{
+    if (!IsTextureCookEncoderAvailable())
+        GTEST_SKIP() << "BC encoder unavailable";
+    const fs::path path = Image();
+    Set(path, kTextureColorSpaceMetaKey, "srgb");
+    const GUID texture = EngineCore::GetInstance().GetAssetManager().GetRegistry().GetAssetGUID(path);
+    ASSERT_FALSE(texture.IsNull());
+    m_Textures.DeclareTextureClassification(texture, TextureColorSpace::SRGB, TextureCookUsage::Color);
+    ASSERT_TRUE(WaitForUpload(texture).IsValid()) << "the texture never uploaded";
+    EXPECT_EQ(CookedArtifacts(texture), 1u) << "the texture uploaded from a raw decode";
+    const auto resident =
+        std::dynamic_pointer_cast<TextureAsset>(EngineCore::GetInstance().GetAssetManager().GetAsset(texture));
+    ASSERT_NE(resident, nullptr);
+    EXPECT_EQ(resident->GetFormat(), GameEngine::TextureFormat::BC7);
+}
+
 // GetOrUpload runs on the render thread and on extraction workers: a cook source it has not
 // uploaded yet comes back as no texture at once, and lands through the drain. Nothing about it
 // is decoded or mipped on the calling thread (an upload log line names that thread).
@@ -2141,4 +2318,527 @@ TEST_F(TextureCoverageGPU, MaskedCardsMeasureIntegerFractionalAndPhaseCoverage)
             }
         }
     }
+}
+
+// A Mask material's albedo texture keeps its cut-out coverage at coarse mips without a setting
+// (#7783); a Blend material's keeps the ordinary mips. Sample set and bound as in
+// MaskedCardsMeasureIntegerFractionalAndPhaseCoverage.
+TEST_F(TextureCoverageGPU, AMaskMaterialsAlbedoTextureKeepsItsCoverageAtCoarseMipsByDefault)
+{
+    const auto [maskedPath, maskedGuid] = RegisteredSparseLeaves();
+    const auto [blendedPath, blendedGuid] = RegisteredSparseLeaves();
+    ASSERT_FALSE(maskedGuid.IsNull());
+    ASSERT_FALSE(blendedGuid.IsNull());
+    const auto masked = BindAlbedo(maskedGuid, MaterialAlphaMode::Mask);
+    const auto blended = BindAlbedo(blendedGuid, MaterialAlphaMode::Blend);
+    ASSERT_TRUE(masked.IsValid());
+    ASSERT_TRUE(blended.IsValid());
+    EXPECT_EQ(Applied(maskedPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Applied(maskedPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.538f));
+    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCoverageMetaKey), "");
+    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCutoffMetaKey), "");
+    EXPECT_EQ(Applied(blendedPath, kTextureAlphaCoverageMetaKey), "");
+
+    const double reference = Coverage(Render(blended, 256, 256, 0, 1));
+    ASSERT_GT(reference, 0.1);
+    double ordinaryError = 0, maskedError = 0;
+    for (float lod = 0; lod <= 6; lod += .5f)
+        for (float phase : {0.0f, .31f / 64.0f, .73f / 64.0f})
+        {
+            const double before = Coverage(Render(blended, 256, 256, lod, 1, phase));
+            const double after = Coverage(Render(masked, 256, 256, lod, 1, phase));
+            ordinaryError += std::abs(before - reference);
+            maskedError += std::abs(after - reference);
+            std::cout << "mask-default-sample lod=" << lod << " phase=" << phase << " base=" << reference
+                      << " blend=" << before << " mask=" << after << '\n';
+        }
+    EXPECT_LT(maskedError, ordinaryError);
+}
+
+// A Mask bind never changes a person's "1" or "0"; it records the default once and afterwards only
+// lowers its cutoff, so the order in which materials bind cannot change the result. A stored
+// default is the highest cutoff a bind can apply, and the bind does not change it.
+TEST_F(TextureCoverageGPU, AMaskBindKeepsAPersonsChoiceAndOnlyLowersItsDefault)
+{
+    const auto [offPath, offGuid] = RegisteredSparseLeaves();
+    Set(offPath, kTextureAlphaCoverageMetaKey, "0");
+    AssignAlbedo(offGuid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Stored(offPath, kTextureAlphaCoverageMetaKey), "0");
+    EXPECT_EQ(Stored(offPath, kTextureAlphaCutoffMetaKey), "");
+
+    const auto [onPath, onGuid] = RegisteredSparseLeaves();
+    Set(onPath, kTextureAlphaCoverageMetaKey, "1");
+    Set(onPath, kTextureAlphaCutoffMetaKey, "0.7");
+    AssignAlbedo(onGuid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Stored(onPath, kTextureAlphaCoverageMetaKey), "1");
+    EXPECT_EQ(Stored(onPath, kTextureAlphaCutoffMetaKey), "0.7");
+
+    const auto [defaultPath, defaultGuid] = RegisteredSparseLeaves();
+    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .6f);
+    EXPECT_EQ(Applied(defaultPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Applied(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
+    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .7f);
+    EXPECT_EQ(Applied(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
+    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Applied(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.4f));
+    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCoverageMetaKey), "");
+
+    const auto [storedPath, storedGuid] = RegisteredSparseLeaves();
+    Set(storedPath, kTextureAlphaCoverageMetaKey, kTextureAlphaCoverageDefault);
+    Set(storedPath, kTextureAlphaCutoffMetaKey, "0.5");
+    AssignAlbedo(storedGuid, MaterialAlphaMode::Mask, .6f);
+    EXPECT_EQ(Applied(storedPath, kTextureAlphaCutoffMetaKey), "0.5");
+    AssignAlbedo(storedGuid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Applied(storedPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.4f));
+    EXPECT_EQ(Stored(storedPath, kTextureAlphaCutoffMetaKey), "0.5");
+}
+
+// A material bind works its tags out again in each session: a data slot's color space and usage
+// and a Mask albedo's coverage reach the cook and the upload through the session lookup, and the
+// project's asset database saves the same bytes as before the binds.
+TEST_F(TextureCoverageGPU, AMaterialBindRecordsItsTagsForTheSessionAndStoresNothing)
+{
+    const auto [leavesPath, leaves] = RegisteredSparseLeaves();
+    ASSERT_FALSE(leaves.IsNull());
+    const fs::path path = WriteTga(8, false, std::vector<uint8>(8 * 8 * 4, 128));
+    const auto registered = EngineCore::GetInstance().GetAssetManager().GetRegistry().RegisterAssetByPath(path);
+    ASSERT_TRUE(registered.IsOk());
+    const GUID texture = registered.Value();
+    ASSERT_FALSE(texture.IsNull());
+    MaterialDocument doc{};
+    doc.schemaVersion = 3;
+    doc.materialName = "DataSlot";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    const GUID material = GUID::Generate();
+    ASSERT_NE(m_Materials.Register(material, doc), nullptr);
+    doc.textures["normalMap"] = texture.ToString();
+    const std::string before = SavedDatabase();
+    m_Textures.UpdateMaterialTextures(material, doc);
+    AssignAlbedo(leaves, MaterialAlphaMode::Mask, .5f);
+    EXPECT_EQ(Applied(path, kTextureUsageMetaKey), "normal");
+    EXPECT_EQ(Applied(path, kTextureColorSpaceMetaKey), "linear");
+    EXPECT_EQ(Applied(leavesPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Applied(leavesPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.5f));
+    EXPECT_EQ(Stored(path, kTextureUsageMetaKey), "");
+    EXPECT_EQ(Stored(path, kTextureColorSpaceMetaKey), "");
+    EXPECT_EQ(Stored(leavesPath, kTextureAlphaCoverageMetaKey), "");
+    EXPECT_EQ(SavedDatabase(), before);
+    WaitForMaterialBinding(material);
+}
+
+// A material document that names its texture by a GUID that redirects to it binds the texture's
+// own GUID, so a second bind finds the first one's value: one coverage record. A session value
+// recorded through the redirected GUID is found by the texture's path.
+TEST_F(TextureCoverageGPU, ABindThroughARedirectedGuidFindsTheValueItRecorded)
+{
+    const auto [path, texture] = RegisteredSparseLeaves();
+    ASSERT_FALSE(texture.IsNull());
+    auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const GUID redirected = GUID::Generate();
+    ASSERT_TRUE(registry.AddRedirect(redirected, texture));
+    ASSERT_EQ(registry.ResolveGuid(redirected), texture);
+
+    std::vector<std::string> lines;
+    {
+        TestLog::ScopedEngineLogCapture capture(&lines);
+        AssignAlbedo(redirected, MaterialAlphaMode::Mask, .5f);
+        AssignAlbedo(redirected, MaterialAlphaMode::Mask, .5f);
+        Logger::Log::Flush();
+    }
+    const auto records = std::count_if(lines.begin(), lines.end(), [](const std::string& line)
+                                       { return line.find("keeps its alpha coverage") != std::string::npos; });
+    EXPECT_EQ(records, 1);
+    EXPECT_EQ(Applied(path, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
+    EXPECT_EQ(Applied(path, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.5f));
+
+    registry.SetSessionMetaValue(redirected, kTextureAlphaCutoffMetaKey, TextureAlphaCutoffMetaValue(.25f));
+    EXPECT_EQ(Applied(path, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.25f));
+}
+
+// A package mount never infers import settings: a Mask bind writes nothing onto its texture.
+TEST_F(TextureCoverageGPU, AMaskBindWritesNothingOnAPackageTexture)
+{
+    const fs::path assets = s_Workspace / "PackageCoverage" / "Assets";
+    fs::create_directories(assets);
+    fs::rename(SparseLeaves(), assets / "leaf.tga");
+    AssetDatabase::AssetRecord record;
+    record.guid = GUID::Generate();
+    record.type = AssetType::Texture;
+    record.path = "leaf.tga";
+    AssetDatabase::AssetStore_TextJsonl store(nullptr);
+    std::string error;
+    ASSERT_TRUE(store.UpsertAsset(record, &error)) << error;
+    ASSERT_TRUE(store.SaveToFile(assets / ".assetmanifest", &error)) << error;
+    auto& manager = EngineCore::GetInstance().GetAssetManager();
+    ASSERT_TRUE(manager.RegisterSource(MakePackageMount("coverage-package", assets)));
+    ASSERT_FALSE(manager.GetRegistry().GetDerivedArtifactPolicy(record.guid).InfersTextureImportSettings);
+    AssignAlbedo(record.guid, MaterialAlphaMode::Mask, .4f);
+    EXPECT_EQ(Stored(assets / "leaf.tga", kTextureAlphaCoverageMetaKey), "");
+}
+
+// The raw upload of a source the policy cannot correct (SVG here; KTX and DDS take the same
+// branch) loads under the default, which turns itself off.
+TEST_F(TextureCoverageGPU, ARawUploadThatCannotCarryCoverageLoadsUnderTheDefault)
+{
+    auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const fs::path path = Svg(64);
+    const auto id = registry.RegisterAssetByPath(path);
+    ASSERT_TRUE(id.IsOk());
+    Set(path, kTextureAlphaCoverageMetaKey, kTextureAlphaCoverageDefault);
+    EXPECT_TRUE(WaitForUpload(id.Value()).IsValid()) << "the default refused a texture it cannot correct";
+}
+
+// A hot swap (an inspector setting edit, a reclassification) re-uploads a cook source from the
+// AssetManager's resident cooked instance: a new texture, under the new color space, with no
+// decode on the render thread.
+TEST_F(TextureCoverageGPU, AHotSwapReuploadsACookSourceFromItsResidentInstance)
+{
+    std::vector<std::string> lines;
+    TestLog::ScopedEngineLogCapture capture(&lines);
+    const fs::path path = Image();
+    const GUID texture = Register(path, false);
+    const TextureHandle before = WaitForUpload(texture);
+    ASSERT_TRUE(before.IsValid());
+    Set(path, kTextureColorSpaceMetaKey, "linear");
+    m_Textures.RequestReupload(texture);
+    m_Textures.FlushPendingUploads();
+    const TextureHandle after = m_Textures.GetOrUpload(texture);
+    ASSERT_TRUE(after.IsValid()) << "the swap left no texture";
+    EXPECT_NE(after, before) << "the swap kept the old texture";
+    Logger::Log::Flush();
+    const std::string name = path.filename().string();
+    EXPECT_EQ(std::count_if(lines.begin(), lines.end(), [&](const std::string& line)
+                            { return line.find(name) != std::string::npos && line.find("raw") != std::string::npos; }),
+              0) << "the swap decoded the texture";
+}
+
+// Switching a skybox's HDRI: the new one loads and cooks on a worker, and until it lands the sky
+// keeps sampling the previous one, which stays on the GPU; it is evicted once the new one is bound.
+// The sky never samples an evicted texture.
+TEST_F(TextureCoverageGPU, SwitchingASkyboxHdriKeepsTheSkyOnALiveTextureUntilTheNewOneLands)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    const auto writeHdr = [](const char* name)
+    {
+        const auto path = s_Workspace / "Assets" / (GUID::Generate().ToString() + name);
+        std::string bytes = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 8\n";
+        for (int i = 0; i < 32; ++i)
+            bytes.append("\x80\x40\x20\x83", 4);
+        std::ofstream(path, std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
+        return path;
+    };
+    const auto firstPath = writeHdr("-a.hdr"), secondPath = writeHdr("-b.hdr");
+    Set(firstPath, kTextureColorSpaceMetaKey, "linear");
+    Set(secondPath, kTextureColorSpaceMetaKey, "linear");
+    auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const GUID first = registry.GetAssetGUID(firstPath), second = registry.GetAssetGUID(secondPath);
+    ASSERT_FALSE(first.IsNull());
+    ASSERT_FALSE(second.IsNull());
+
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(m_Device.get()));
+    // Shut down on every exit, a failed ASSERT included: the services hold device resources.
+    struct ServicesShutdown
+    {
+        Engine::Renderer::RenderServices& Services;
+        ~ServicesShutdown() { Services.Shutdown(); }
+    } shutdown{services};
+    auto& sky = services.EnsureFeature<Engine::Renderer::SkyRenderFeature>();
+    Engine::Renderer::SkyEnvironmentSystem system(&services);
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    const auto setHdri = [&](const GUID& hdri)
+    {
+        Components::Skybox box{};
+        const std::string text = hdri.ToString();
+        std::memcpy(box.HDRIAssetGuid, text.c_str(), std::min(text.size(), sizeof(box.HDRIAssetGuid) - 1));
+        world.AddComponentImmediate(entity, box);
+    };
+    const auto skyTexture = [&]() { return sky.HasActiveSettings() ? sky.GetSettings().environmentTexture : TextureHandle{}; };
+    const auto pump = [&]()
+    {
+        EngineCore::GetInstance().GetAssetManager().Update();
+        services.Textures().FlushPendingUploads();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+
+    setHdri(first);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        system.Update(world, 0.016f);
+        if (skyTexture().IsValid())
+            break;
+        pump();
+    }
+    ASSERT_TRUE(skyTexture().IsValid()) << "the first HDRI never reached the sky";
+    ASSERT_EQ(skyTexture(), Access::Cached(services.Textures(), first));
+
+    setHdri(second);
+    bool landed = false;
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!landed && std::chrono::steady_clock::now() < deadline)
+    {
+        system.Update(world, 0.016f);
+        const TextureHandle bound = skyTexture();
+        const TextureHandle firstHandle = Access::Cached(services.Textures(), first);
+        const TextureHandle secondHandle = Access::Cached(services.Textures(), second);
+        ASSERT_TRUE(bound.IsValid() && (bound == firstHandle || bound == secondHandle))
+            << "the sky sampled a texture the cache no longer holds (an evicted HDRI)";
+        landed = bound == secondHandle;
+        pump();
+    }
+    EXPECT_TRUE(landed) << "the second HDRI never reached the sky";
+    EXPECT_FALSE(Access::Uploaded(services.Textures(), first)) << "the replaced HDRI stayed on the GPU";
+}
+
+// The texture service and the debug texture lists on a headless Metal device, the device whose
+// texture total (DebugGetTextureBytes) the lists must add up to.
+class ResidentTextureListOnMetal : public TextureCoverageGPU
+{
+  protected:
+    struct DeviceTextureBytes
+    {
+        uint64_t All = 0;
+        std::map<std::string, uint64_t> ByName;
+    };
+
+    void SetUp() override
+    {
+#if defined(__APPLE__)
+        DeviceDesc desc{};
+        desc.preferredAPI = GraphicsAPI::Metal;
+        desc.enableSwapchain = false;
+        m_Device = DeviceFactory::CreateDevice(desc);
+        if (!m_Device || !m_Device->Initialize(desc))
+        {
+            m_Device.reset();
+            GTEST_SKIP() << "No Metal device available";
+        }
+        if (m_Device->GetAPI() != GraphicsAPI::Metal)
+        {
+            m_Device->Shutdown();
+            m_Device.reset();
+            GTEST_SKIP() << "No Metal device available";
+        }
+        m_Materials.Initialize(m_Device.get());
+        ASSERT_TRUE(m_Textures.Initialize(m_Device.get(), m_Materials,
+                                          RendererProfile::FromCapabilities(m_Device->GetCapabilities())));
+#else
+        GTEST_SKIP() << "Metal runs only on Apple platforms";
+#endif
+    }
+
+    DeviceTextureBytes SumDeviceTextures() const
+    {
+        DeviceTextureBytes sums;
+        m_Device->DebugEnumerateResources([&sums](const DebugResourceInfo& row) {
+            if (row.Type != DebugResourceInfo::Kind::Texture)
+                return;
+            sums.All += row.Bytes;
+            sums.ByName[row.Name] += row.Bytes;
+        });
+        return sums;
+    }
+
+    std::vector<Engine::Renderer::ResidentTextureInfo> ResidentTextures() const
+    {
+        std::vector<Engine::Renderer::ResidentTextureInfo> rows;
+        m_Textures.DebugEnumerateResidentTextures(
+            [&rows](const Engine::Renderer::ResidentTextureInfo& row) { rows.push_back(row); });
+        return rows;
+    }
+};
+
+// Known answer K1: a 2048 px full chain (12 levels) moves the device's texture total by exactly its
+// own bytes, up at create and down at destroy. The bytes lie between the chain's logical size
+// (BC7: 16 bytes a 4x4 block, at least one block a level) and that size plus 16 KiB a level.
+TEST_F(ResidentTextureListOnMetal, AFullChainMovesTheTextureTotalByItsOwnBytes)
+{
+    struct Chain
+    {
+        Rendering::TextureFormat Format;
+        uint64_t LogicalBytes;
+    };
+    using Rendering::TextureFormat;
+    constexpr uint32_t kLevels = 12;
+    constexpr uint64_t kPagePerLevel = 16 * 1024;
+    for (const Chain chain :
+         {Chain{TextureFormat::BC7_UNORM, 5'592'432}, Chain{TextureFormat::RGBA8_UNORM, 22'369'620}})
+    {
+        SCOPED_TRACE(static_cast<uint32_t>(chain.Format));
+        if (chain.Format == TextureFormat::BC7_UNORM && !m_Device->GetCapabilities().supportsTextureCompressionBC)
+            continue;
+        TextureDesc desc{};
+        desc.width = 2048;
+        desc.height = 2048;
+        desc.mipLevels = kLevels;
+        desc.format = static_cast<uint32_t>(chain.Format);
+        desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        desc.debugName = "K1.FullChain";
+        const size_t before = m_Device->DebugGetTextureBytes();
+        const TextureHandle texture = m_Device->CreateTexture(desc);
+        ASSERT_TRUE(texture.IsValid());
+        DebugResourceInfo row;
+        ASSERT_TRUE(m_Device->DebugDescribeTexture(texture, row));
+        EXPECT_EQ(row.Name, "K1.FullChain");
+        EXPECT_EQ(row.MipLevels, kLevels);
+        EXPECT_EQ(row.ArrayLayers, 1u);
+        EXPECT_EQ(row.SampleCount, 1u);
+        EXPECT_EQ(m_Device->DebugGetTextureBytes() - before, row.Bytes);
+        EXPECT_GE(row.Bytes, chain.LogicalBytes);
+        EXPECT_LE(row.Bytes, chain.LogicalBytes + kLevels * kPagePerLevel);
+        std::cout << "[ K1 ] format " << static_cast<uint32_t>(chain.Format) << ": logical " << chain.LogicalBytes
+                  << " B, allocated " << row.Bytes << " B\n";
+        m_Device->DestroyTexture(texture);
+        EXPECT_EQ(m_Device->DebugGetTextureBytes(), before);
+        EXPECT_FALSE(m_Device->DebugDescribeTexture(texture, row));
+    }
+}
+
+// Known answer K2, the device half: with a cooked normal map bound, the device's texture rows sum
+// to its total, the service's list (texture and companion) equals the rows the service labels,
+// and an eviction takes the listed bytes off the total.
+TEST_F(ResidentTextureListOnMetal, TheServiceListEqualsTheDeviceRowsItLabels)
+{
+    const GUID material = GUID::Generate();
+    GUID texture;
+    BindCookedNormalMap(material, texture);
+    if (IsSkipped() || HasFatalFailure())
+        return;
+
+    const auto rows = ResidentTextures();
+    ASSERT_EQ(rows.size(), 1u);
+    const Engine::Renderer::ResidentTextureInfo& row = rows.front();
+    EXPECT_EQ(row.Guid, texture);
+    EXPECT_EQ(row.Texture.Name, "MaterialTexture");
+    EXPECT_EQ(row.Texture.Width, 64u);
+    EXPECT_EQ(row.Texture.MipLevels, 7u);
+    EXPECT_EQ(row.Companion.Name, "NormalVarianceCompanion");
+    EXPECT_GT(row.Companion.Bytes, 0u);
+
+    DeviceTextureBytes device = SumDeviceTextures();
+    EXPECT_EQ(device.All, m_Device->DebugGetTextureBytes());
+    const uint64_t listed = row.Texture.Bytes + row.Companion.Bytes;
+    EXPECT_EQ(listed, device.ByName["MaterialTexture"] + device.ByName["NormalVarianceCompanion"]);
+    for (const auto& [name, bytes] : device.ByName)
+        std::cout << "[ K2 ] device row '" << name << "': " << bytes << " B\n";
+
+    // An eviction takes the listed bytes off the list and off the device total.
+    m_Textures.Evict(texture);
+    EXPECT_TRUE(ResidentTextures().empty());
+    EXPECT_EQ(device.All - m_Device->DebugGetTextureBytes(), listed);
+
+    // The bound material may load the texture again at the drain: the list then equals the
+    // labeled rows again.
+    m_Textures.FlushPendingUploads();
+    DeviceTextureBytes drained = SumDeviceTextures();
+    EXPECT_EQ(drained.All, m_Device->DebugGetTextureBytes());
+    uint64_t relisted = 0;
+    for (const Engine::Renderer::ResidentTextureInfo& again : ResidentTextures())
+        relisted += again.Texture.Bytes + again.Companion.Bytes;
+    EXPECT_EQ(relisted, drained.ByName["MaterialTexture"] + drained.ByName["NormalVarianceCompanion"]);
+}
+
+// A texture that two materials share is one device texture and one listed row: the cache is keyed
+// by the texture's GUID, so the second material binds the cached texture and uploads no copy.
+TEST_F(ResidentTextureListOnMetal, ATextureThatTwoMaterialsShareIsListedOnce)
+{
+    const GUID first = GUID::Generate();
+    GUID texture;
+    BindCookedNormalMap(first, texture);
+    if (IsSkipped() || HasFatalFailure())
+        return;
+    const uint64_t bytesForOne = m_Device->DebugGetTextureBytes();
+
+    const GUID second = GUID::Generate();
+    MaterialDocument doc{};
+    doc.schemaVersion = 3;
+    doc.materialName = "SharedNormalMap";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    ASSERT_NE(m_Materials.Register(second, doc), nullptr);
+    doc.textures["normalMap"] = texture.ToString();
+    m_Textures.UpdateMaterialTextures(second, doc);
+    WaitForMaterialBinding(second);
+    ASSERT_TRUE(m_Textures.IsMaterialTextureBindingComplete(second)) << "the shared normal map never bound";
+
+    const auto report = Engine::Renderer::BuildResidentTextureReport(*m_Device, m_Textures);
+    ASSERT_EQ(report.Listed.size(), 1u);
+    EXPECT_EQ(report.Listed.front().Guid, texture);
+    EXPECT_TRUE(report.Steady);
+    EXPECT_TRUE(report.Balanced());
+    EXPECT_EQ(report.TotalBytes, bytesForOne) << "the second material uploads no second copy";
+    for (const Engine::Renderer::ResidentTextureRemainder& bucket : report.Remainder)
+    {
+        EXPECT_NE(bucket.Name, "MaterialTexture") << "a second copy of the shared texture is outside the list";
+        EXPECT_NE(bucket.Name, "NormalVarianceCompanion");
+    }
+}
+
+// The report names its backend, so an empty list on a backend without the per-handle read cannot
+// pass for an empty cache.
+TEST_F(ResidentTextureListOnMetal, TheReportNamesItsBackend)
+{
+    const auto report = Engine::Renderer::BuildResidentTextureReport(*m_Device, m_Textures);
+    EXPECT_EQ(report.Backend, "Metal");
+    EXPECT_NE(Engine::Renderer::ResidentTextureReportToJson(report).find("\"backend\": \"Metal\""), std::string::npos);
+}
+
+// Every device texture is counted once: in the service's list, or in the remainder under its label.
+// A parked texture that keeps the "MaterialTexture" label outside the cache, and a companion whose
+// texture is gone, land in the remainder, and list + remainder equals the device total.
+TEST_F(ResidentTextureListOnMetal, TheListAndTheRemainderSumToTheDeviceTotal)
+{
+    const GUID material = GUID::Generate();
+    GUID texture;
+    BindCookedNormalMap(material, texture);
+    if (IsSkipped() || HasFatalFailure())
+        return;
+
+    TextureDesc desc{};
+    desc.width = 32;
+    desc.height = 32;
+    desc.mipLevels = 1;
+    desc.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource);
+    desc.debugName = "MaterialTexture";
+    const TextureHandle parked = m_Device->CreateTexture(desc);
+    ASSERT_TRUE(parked.IsValid());
+    DebugResourceInfo parkedRow;
+    ASSERT_TRUE(m_Device->DebugDescribeTexture(parked, parkedRow));
+
+    using Engine::Renderer::ResidentTextureRemainder;
+    const auto bucket = [](const Engine::Renderer::ResidentTextureReport& report, const std::string& name) {
+        const auto it = std::find_if(report.Remainder.begin(), report.Remainder.end(),
+                                     [&name](const ResidentTextureRemainder& entry) { return entry.Name == name; });
+        return it == report.Remainder.end() ? ResidentTextureRemainder{} : *it;
+    };
+
+    const auto withParked = Engine::Renderer::BuildResidentTextureReport(*m_Device, m_Textures);
+    ASSERT_EQ(withParked.Listed.size(), 1u);
+    EXPECT_TRUE(withParked.Steady);
+    EXPECT_EQ(withParked.TotalBytes, m_Device->DebugGetTextureBytes());
+    EXPECT_EQ(bucket(withParked, "MaterialTexture").Count, 1u);
+    EXPECT_EQ(bucket(withParked, "MaterialTexture").Bytes, parkedRow.Bytes);
+    EXPECT_EQ(bucket(withParked, "NormalVarianceCompanion").Count, 0u);
+    EXPECT_EQ(withParked.ListedBytes + withParked.RemainderBytes, withParked.TotalBytes);
+    EXPECT_TRUE(withParked.Balanced());
+    // The checks a reader reads first come before the rows in the JSON.
+    const std::string json = Engine::Renderer::ResidentTextureReportToJson(withParked);
+    EXPECT_NE(json.find("\"balanced\": true"), std::string::npos);
+    EXPECT_LT(json.find("\"steady\": true"), json.find("\"listed\": [")) << json.substr(0, 400);
+
+    // The cached texture goes from the device while its companion stays: the service skips the row.
+    const Engine::Renderer::ResidentTextureInfo listed = withParked.Listed.front();
+    m_Device->DestroyTexture(listed.Texture.Texture);
+    const auto orphan = Engine::Renderer::BuildResidentTextureReport(*m_Device, m_Textures);
+    EXPECT_TRUE(orphan.Listed.empty());
+    EXPECT_EQ(bucket(orphan, "NormalVarianceCompanion").Count, 1u);
+    EXPECT_EQ(bucket(orphan, "NormalVarianceCompanion").Bytes, listed.Companion.Bytes);
+    EXPECT_EQ(orphan.ListedBytes + orphan.RemainderBytes, orphan.TotalBytes);
+    EXPECT_TRUE(orphan.Balanced());
+
+    m_Device->DestroyTexture(parked);
 }

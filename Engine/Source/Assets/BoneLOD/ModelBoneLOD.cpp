@@ -136,7 +136,7 @@ bool ComputeSignificance(const ModelAsset& model, const Animation::SkeletonData&
     workspace.ChangedScale.assign(skeleton.BoneCount, 0u);
     std::vector<float> nodeWorlds;
     Animation::BuildPoseToSkinMatrices(skeleton, &nodeWorlds, nullptr, workspace, &required);
-    const auto meshRootInverse = Mathematics::Inverse(Mathematics::Matrix4x4::FromColumnMajor(skeleton.MeshRootWorld));
+    const auto meshRootInverse = Mathematics::Inverse(skeleton.MeshRootWorld);
     if (!std::all_of(meshRootInverse.Data(), meshRootInverse.Data() + 16u,
         [](float value) { return std::isfinite(value); }))
         return false;

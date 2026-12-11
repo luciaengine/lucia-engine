@@ -37,15 +37,16 @@
 #include "Rendering/Core/HashUtils.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Types/StringId.h"
+#include "Types/Types.h"
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <shared_mutex>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -85,6 +86,9 @@ class MaterialBinder
     /// Start a binding session on the thread that owns the command list.
     /// Resources are resolved device handles; each pass instance has an independent cache scope.
     /// The returned sticky state belongs to this encoder and device frame.
+    /// `passInstanceIndex` is part of the per-pass set's cache key: passes that share (view, keywords, layout) but
+    /// bind their own per-pass resources need different values. Depth passes pass DepthPassInstanceIndex, world
+    /// passes WorldPassInstanceIndex, and a pass that runs once a view passes 0.
     PassBindingContext BeginPass(
         ::GameEngine::Rendering::CommandList& cmd,
         ::GameEngine::Rendering::ViewId view,
@@ -218,7 +222,9 @@ class MaterialBinder
         const Rendering::DescriptorBindingPlan& plan, const DrawBindings& draw);
 
     // A digest selects a bucket. Exact plan and write equality below decide
-    // whether the cached descriptor may be reused.
+    // whether the cached descriptor may be reused. PassInstanceIndex separates
+    // passes that share view, keywords and layout but bind their own per-pass
+    // resources (DepthPassInstanceIndex, WorldPassInstanceIndex).
     struct PerPassCacheKey
     {
         uint64_t ViewBits;
@@ -267,19 +273,22 @@ class MaterialBinder
     ::GameEngine::Rendering::IDevice& m_Device;
 
     // Workers share immutable entries. Insertion holds the exclusive lock.
-    // OnBeginFrame clears the map before any recording workers start.
+    // OnBeginFrame clears the head index map while retaining pool storage across frames.
     struct CachedSet
     {
         std::shared_ptr<const Rendering::DescriptorBindingPlan> Plan;
         std::vector<ResolvedBinding> Writes;
         Rendering::DescriptorSetHandle Handle;
+        uint32_t NextIndex = UINT32_MAX;
         bool Matches(const Rendering::DescriptorBindingPlan& plan,
                      const std::vector<ResolvedBinding>& writes) const;
     };
     // The caller holds m_PerPassCacheMutex while searching immutable entries.
     const CachedSet* FindCachedSet(const PerPassCacheKey& key, const Rendering::DescriptorBindingPlan& plan,
                                   const std::vector<ResolvedBinding>& writes) const;
-    std::unordered_multimap<PerPassCacheKey, CachedSet, PerPassCacheKeyHash> m_PerPassCache;
+    FastHashMap<PerPassCacheKey, uint32_t, PerPassCacheKeyHash> m_PerPassHeads;
+    std::deque<CachedSet> m_PerPassPool;
+    size_t m_PerPassUsed = 0;
     mutable std::shared_mutex m_PerPassCacheMutex;
 
     // Hands out the epoch values that stamp L1 slots. Strictly increasing and

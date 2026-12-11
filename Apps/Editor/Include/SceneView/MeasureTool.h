@@ -36,7 +36,7 @@ class MeasureTool final : public ISceneTool
     // Expects view coordinates clamped to the viewport, with the ray built from
     // them: a drag keeps measuring while the pointer is outside the view.
     void OnPointerEvent(const ScenePointerEvent& event) override;
-    void OnKeyEvent(const SceneKeyEvent& /*event*/) override {}
+    bool OnKeyEvent(const SceneKeyEvent& /*event*/) override { return false; }
     void GatherGizmos(GizmoCollector& /*collector*/) override {}
 
     // The overlay of the viewport this tool's controller renders; null

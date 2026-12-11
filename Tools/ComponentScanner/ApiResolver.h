@@ -3,9 +3,10 @@
 #include "ApiDraft.h"
 #include "ApiKindResolver.h"
 
-#include <map>
+#include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
+
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -18,8 +19,7 @@ namespace GameEngine::ComponentScanner
 class ApiResolver
 {
   public:
-    // `entityBytes` is the size of an entity handle in the record layouts (--entity-bytes).
-    ApiResolver(const std::vector<std::unique_ptr<ModuleDraft>>& modules, std::uint32_t entityBytes);
+    explicit ApiResolver(const std::vector<std::unique_ptr<ModuleDraft>>& modules);
 
     // The description of every module that marks a declaration, in module order.
     ApiDescription Resolve();
@@ -28,15 +28,14 @@ class ApiResolver
 
   private:
     const std::vector<std::unique_ptr<ModuleDraft>>& m_Modules;
-    std::uint32_t m_EntityBytes;
     std::vector<ApiNamedType> m_Named;
     std::vector<ApiRefusal> m_Refusals;
 
     // Resolved records and enums by id, and the ids being resolved (a record that holds itself).
-    std::map<std::string, std::optional<ApiRecord>> m_Records;
-    std::map<std::string, std::optional<ApiEnum>> m_Enums;
-    std::set<std::string> m_Resolving;
-    std::map<std::string, std::map<std::string, ApiConstant>> m_ReferencedConstants;
+    FlatMap<std::string, std::optional<ApiRecord>> m_Records;
+    FlatMap<std::string, std::optional<ApiEnum>> m_Enums;
+    FlatSet<std::string> m_Resolving;
+    FlatMap<std::string, FlatMap<std::string, ApiConstant>> m_ReferencedConstants;
 
     void Refuse(const std::string& file, int line, std::string problem, std::string fix);
     void CollectNamedTypes();

@@ -17,6 +17,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -130,9 +131,7 @@ void InitPoseToRest(const SkeletonData& skeleton, PoseSampleWorkspace& ws)
     ws.ChangedScale.assign(bones, 0u);
 }
 
-// BuildPoseToSkinMatrices was moved to GameEngine::Animation in Phase 0c.
-
-} // namespace {
+} // namespace
 
 // The bones that no channel writes keep their rest transform. A channel past the end of `channelBones`, or bound to
 // UINT32_MAX or to a bone past the skeleton, writes nothing.

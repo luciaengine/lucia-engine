@@ -35,11 +35,4 @@
   <ItemGroup>
     <Compile Include="..\Common\StringIds.cs" Link="StringIds.cs" />
   </ItemGroup>
-
-  <!-- A 64-bit engine build (GE_ENTITY_HANDLE_64) compiles the binding its own scan writes at that
-       entity handle width; Generated/ is the committed 32-bit layout. -->
-  <ItemGroup Condition="'$(GeGeneratedBindingsDir)' != ''">
-    <Compile Remove="Generated/**" />
-    <Compile Include="$(GeGeneratedBindingsDir)/**/*.cs" />
-  </ItemGroup>
 </Project>

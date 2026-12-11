@@ -22,12 +22,16 @@ namespace GameEngine::Editor
 // The name of the records command. The step it joins keeps the name of the edit.
 static constexpr const char* kKeepOverridesLabel = "Keep prefab overrides";
 
+static uint64 NewestUndoStep(const UndoRedoService* undo)
+{
+    const std::size_t count = undo ? undo->GetUndoCount() : 0;
+    return count > 0 ? undo->GetUndoEntryIdAt(count - 1) : 0;
+}
+
 const Scene::PrefabInstanceEntity* DescribedPrefabInstance::Find(ECS::EntityHandle entity) const
 {
-    const uint32* index = m_IndexOf.Find(entity.Bits());
-    if (!index || Entities[*index].Entity != entity)
-        return nullptr;
-    return &Entities[*index];
+    const auto found = m_IndexOf.find(entity);
+    return found == m_IndexOf.end() ? nullptr : &Entities[found->second];
 }
 
 PrefabInstanceDescriptions& PrefabInstanceDescriptions::Get()
@@ -58,23 +62,23 @@ const DescribedPrefabInstance* PrefabInstanceDescriptions::FindInstance(ECS::Wor
     const ECS::EntityHandle root = FindOutermostInstanceRoot(world, entity);
     if (!root.IsValid())
         return nullptr;
-    Entry* entry = m_Instances.Find(root.Bits());
-    if (!entry || entry->Root != root)
+    if (const auto found = m_Instances.find(root); found != m_Instances.end())
+        return found->second.get();
+
+    std::unique_ptr<DescribedPrefabInstance> description;
+    if (Scene::DescribePrefabInstance(world, root, m_ParentIndex, m_Scratch))
     {
-        entry = &m_Instances.InsertOrAssign(root.Bits(), Entry{root, nullptr});
-        if (Scene::DescribePrefabInstance(world, root, m_Scratch))
-        {
-            auto description = std::make_unique<DescribedPrefabInstance>();
-            description->Root = root;
-            description->Entities = std::move(m_Scratch);
-            description->m_IndexOf.Reserve(description->Entities.size());
-            for (uint32 index = 0; index < description->Entities.size(); ++index)
-                description->m_IndexOf.InsertOrAssign(description->Entities[index].Entity.Bits(), index);
-            entry->Description = std::move(description);
-        }
-        m_Scratch.clear();
+        description = std::make_unique<DescribedPrefabInstance>();
+        description->Root = root;
+        description->Entities = std::move(m_Scratch);
+        description->m_IndexOf.reserve(description->Entities.size());
+        for (uint32 index = 0; index < description->Entities.size(); ++index)
+            description->m_IndexOf.emplace(description->Entities[index].Entity, index);
     }
-    return entry->Description.get();
+    m_Scratch.clear();
+    const DescribedPrefabInstance* result = description.get();
+    m_Instances.insert_or_assign(root, std::move(description));
+    return result;
 }
 
 const Scene::PrefabInstanceEntity* PrefabInstanceDescriptions::FindEntity(ECS::World& world, ECS::EntityHandle entity)
@@ -88,16 +92,16 @@ void PrefabInstanceDescriptions::Forget(ECS::World& world, ECS::EntityHandle ent
     ResetForWorld(world);
     const ECS::EntityHandle root = FindOutermostInstanceRoot(world, entity);
     if (root.IsValid())
-        m_Instances.Erase(root.Bits());
+        m_Instances.erase(root);
 }
 
 void PrefabInstanceDescriptions::ResetForWorld(const ECS::World& world)
 {
-    if (m_WorldId == world.GetWorldId() && m_Epoch == world.GetEntityHandleEpoch())
+    const ECS::EntityHandleRun run = world.GetEntityHandleRun();
+    if (m_WorldRun == run)
         return;
-    m_WorldId = world.GetWorldId();
-    m_Epoch = world.GetEntityHandleEpoch();
-    m_Instances.Clear();
+    m_WorldRun = run;
+    m_Instances.clear();
 }
 
 void PrefabInstanceDescriptions::OnComponentChanged(EditorChangeNotifications& notifications,
@@ -105,7 +109,7 @@ void PrefabInstanceDescriptions::OnComponentChanged(EditorChangeNotifications& n
 {
     // A drag reports each step; the description changes with the commit.
     if (change.kind == EditorChangeNotifications::ChangeKind::Preview || !change.world ||
-        change.world->GetWorldId() != m_WorldId)
+        change.world->GetEntityHandleRun() != m_WorldRun)
         return;
     const ECS::EntityHandle root = FindOutermostInstanceRoot(*change.world, change.entity);
     if (!root.IsValid())
@@ -114,28 +118,27 @@ void PrefabInstanceDescriptions::OnComponentChanged(EditorChangeNotifications& n
     const bool inPlay = m_IsInPlayMode && m_IsInPlayMode();
     if (change.kind == EditorChangeNotifications::ChangeKind::Commit && !inPlay)
         RecordOverridesBeforeEdit(notifications, change, root);
-    m_Instances.Erase(root.Bits());
+    m_Instances.erase(root);
 }
 
 void PrefabInstanceDescriptions::RecordOverridesBeforeEdit(EditorChangeNotifications& notifications,
                                                            const EditorChangeNotifications::ComponentChangedEvent& change,
                                                            ECS::EntityHandle root)
 {
-    // The records join the action that owns the commit, else an open compound. A commit outside both keeps its
-    // records with no step.
-    const bool ownsMutation = HistoryMutationScope::IsActiveFor(m_Undo);
+    // The records join an open compound, or the newest undo entry when the interactive edit that announces this
+    // commit is in it. An edit in no entry gives no record. A commit outside the undo history keeps its records
+    // with no step.
     if (HistoryMutationScope::IsRestoringFor(m_Undo))
         return;
-    const uint64 action = ownsMutation ? m_Undo->GetPendingActionId() : 0;
-    if (ownsMutation && action == 0)
+    const bool inCompound = m_Undo && m_Undo->HasOpenCompound();
+    const std::optional<uint64> editEntry = m_Undo ? m_Undo->GetAnnouncedEditEntryId() : std::nullopt;
+    if (editEntry && !inCompound &&
+        (*editEntry == 0 || *editEntry != NewestUndoStep(m_Undo) || !m_Undo->CanJoinTop()))
         return;
-    const bool inCompound = !ownsMutation && m_Undo && m_Undo->HasOpenCompound();
-    if (m_Epoch != change.world->GetEntityHandleEpoch())
+    const auto found = m_Instances.find(root);
+    if (found == m_Instances.end() || !found->second)
         return;
-    const Entry* entry = m_Instances.Find(root.Bits());
-    if (!entry || entry->Root != root || !entry->Description)
-        return;
-    const Scene::PrefabInstanceEntity* described = entry->Description->Find(change.entity);
+    const Scene::PrefabInstanceEntity* described = found->second->Find(change.entity);
     const std::string_view token = Scene::SceneSchemaRegistry::SchemaTokenForComponentType(change.componentType);
     if (!described || token.empty())
         return;
@@ -148,18 +151,18 @@ void PrefabInstanceDescriptions::RecordOverridesBeforeEdit(EditorChangeNotificat
         return;
     auto command = std::make_unique<PrefabOverrideRecordsCommand>(
         *change.world, &notifications, added, std::span<const Scene::PrefabOverrideTarget>(), kKeepOverridesLabel);
-    if (action != 0)
-        m_Undo->AppendConsequence(action, std::move(command));
-    else if (inCompound)
+    if (inCompound)
         m_Undo->CommitAlreadyApplied(std::move(command));
+    else if (editEntry)
+        m_Undo->CommitJoiningTop(std::move(command));
 }
 
 void PrefabInstanceDescriptions::OnWorldStructureChanged(
     const EditorChangeNotifications::WorldStructureChangedEvent& change)
 {
     // An entity moved into, out of or between instances.
-    if (change.world && change.world->GetWorldId() == m_WorldId)
-        m_Instances.Clear();
+    if (change.world && change.world->GetWorldId() == m_WorldRun.WorldId)
+        m_Instances.clear();
 }
 
 std::string_view InspectorFieldForSceneKey(ECS::ComponentTypeId typeId, std::string_view key)

@@ -35,6 +35,14 @@ float32 DecayedDepositScale(float32 fadeRate, float32 seconds)
         return 1.0f;
     return (1.0f - std::exp(-decayExponent)) / decayExponent;
 }
+
+// The FFT pattern offset of the write cascade's anchor, which the shader adds to its anchor-frame coordinate.
+void FillPatternOffset(OceanFoamParamsGPU& params, const OceanAnchor& anchor)
+{
+    const Mathematics::WorldPosition anchorOrigin = OceanAnchorOrigin(anchor);
+    params.PatternOffsetX = OceanFFTPatternOffset(anchorOrigin.X);
+    params.PatternOffsetZ = OceanFFTPatternOffset(anchorOrigin.Z);
+}
 } // anonymous namespace
 
 bool OceanFoamSim::Initialize(IDevice* device)
@@ -151,6 +159,22 @@ const OceanCascadeLayoutGPU& OceanFoamSim::GetFoamLayout(const RenderGraph::RGFr
         ? m_Plan->Steps.back().Cascade : GetFoamLayout();
 }
 
+OceanCascadeLayoutGPU OceanFoamSim::FoamLayoutInAnchor(const OceanAnchor& anchor) const
+{
+    return m_Foam[m_WriteIndex].LayoutInAnchor(anchor);
+}
+
+OceanCascadeLayoutGPU OceanFoamSim::FoamLayoutInAnchor(const RenderGraph::RGFrame& frame,
+                                                       const OceanAnchor& anchor) const
+{
+    if (m_PlannedFrame.IsFor(frame) && !m_Plan->Steps.empty())
+    {
+        const auto& last = m_Plan->Steps.back();
+        return OceanCascadeArray::LayoutInAnchor(last.Cascade, last.Anchor, anchor);
+    }
+    return FoamLayoutInAnchor(anchor);
+}
+
 RenderGraph::RGTexture OceanFoamSim::ImportWriteRG(RenderGraph::RGFrame& frame) const
 {
     const uint32 index = m_PlannedFrame.IsFor(frame) && !m_Plan->Steps.empty()
@@ -171,15 +195,29 @@ RenderGraph::RGTexture OceanFoamSim::ImportPrevRG(RenderGraph::RGFrame& frame,
 }
 
 const OceanCascadeFramePlan& OceanFoamSim::PlanSubsteps(
-    RenderGraph::RGFrame& frame, float cameraX, float cameraZ)
+    RenderGraph::RGFrame& frame, const OceanSnapEye& eye)
 {
     if (!m_PlannedFrame.IsFor(frame))
     {
-        m_Plan = PlanOceanCascadeSteps(frame, m_Foam, m_WriteIndex, m_PendingSubsteps, cameraX, cameraZ);
+        m_Plan = PlanOceanCascadeSteps(frame, m_Foam, m_WriteIndex, m_PendingSubsteps, eye);
         m_PlannedFrame.Stamp(frame);
         m_NextSubstep = 0;
     }
     return *m_Plan;
+}
+
+void OceanFoamSim::BeginFrame(const OceanSnapEye& eye)
+{
+    // Flip first so the write target is fixed for the whole frame (binding +
+    // dispatch agree); the previous write becomes this frame's advection read.
+    m_WriteIndex ^= 1u;
+    m_Foam[m_WriteIndex].SnapToCamera(eye);
+}
+
+uint32 OceanFoamSim::BeginSubstep(const OceanSnapEye& eye)
+{
+    BeginFrame(eye);
+    return m_WriteIndex;
 }
 
 void OceanFoamSim::ConfigureSimulation(float32 frequency, uint32 maximumSubsteps)
@@ -202,8 +240,7 @@ void OceanFoamSim::SetFrameInputs(TextureHandle fftDisplacement, SamplerHandle f
                                   float shapeMaxVerticalDisplacement,
                                   float shapeRespectShallowAttenuation,
                                   float shapeSubSurfaceDepthMax, float windVelocityX,
-                                  float windVelocityZ, float waveOriginOffsetX,
-                                  float waveOriginOffsetZ)
+                                  float windVelocityZ)
 {
     m_FFTDisplacement = fftDisplacement;
     m_FFTSampler = fftSampler;
@@ -247,8 +284,6 @@ void OceanFoamSim::SetFrameInputs(TextureHandle fftDisplacement, SamplerHandle f
     m_Params.ShapeSubSurfaceDepthMax = shapeSubSurfaceDepthMax;
     m_Params.WindVelocityX = windVelocityX;
     m_Params.WindVelocityZ = windVelocityZ;
-    m_Params.WaveOriginOffsetX = waveOriginOffsetX;
-    m_Params.WaveOriginOffsetZ = waveOriginOffsetZ;
 }
 
 void OceanFoamSim::SetCombinedInputs(TextureHandle combinedDisplacement,
@@ -290,6 +325,49 @@ void OceanFoamSim::SetFlowInputs(TextureHandle flow, SamplerHandle flowSampler, 
     m_Params.FlowAvailable = available ? 1u : 0u;
 }
 
+void OceanFoamSim::FillParams(OceanFoamParamsGPU& out)
+{
+    m_Params.Resolution = m_Resolution;
+    m_Params.LodCount = m_LodCount;
+    // The write target's layout drives the dispatch. The previous target keeps the
+    // layout it was written with, moved into the write target's anchor, so the shader
+    // can reproject history by world XZ instead of by same-UV.
+    m_Params.Cascade = m_Foam[m_WriteIndex].GetLayout();
+    m_Params.PrevCascade = m_Foam[m_WriteIndex ^ 1u].LayoutInAnchor(m_Foam[m_WriteIndex].GetAnchor());
+    FillPatternOffset(m_Params, m_Foam[m_WriteIndex].GetAnchor());
+    out = m_Params;
+}
+
+void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, uint32 writeIndex,
+                              uint32 substepIndex) const
+{
+    out = m_Params;
+    out.Resolution = m_Resolution;
+    out.LodCount = m_LodCount;
+    out.DeltaTime = m_SubstepDelta;
+    out.ResetHistory = m_ResetHistory && substepIndex == 0u ? 1u : 0u;
+    // Catch-up: the first step after skipped frames covers them too. The shader
+    // decays by exp(-k dt), exact over any dt; its deposits are linear in dt, so
+    // they are scaled to the exponential integral over the whole step.
+    if (substepIndex == 0u && m_SkippedTime > 0.0f && !m_ResetHistory)
+    {
+        out.DeltaTime += m_SkippedTime;
+        const float32 waveScale = DecayedDepositScale(m_Params.FadeRate, out.DeltaTime);
+        out.Strength *= waveScale;
+        out.ShorelineStrength *=
+            DecayedDepositScale(m_Params.FadeRate * m_Params.ShorelineFadeRateScale, out.DeltaTime);
+        for (uint32 i = 0u; i < out.AuthoredFoamSourceCount; ++i)
+        {
+            Mathematics::Vector4& amountFeatherBlend = out.AuthoredFoamSources[i].AmountFeatherBlend;
+            if (std::lround(amountFeatherBlend[2]) == static_cast<long>(OceanInputBlendMode::Additive))
+                amountFeatherBlend[0] *= waveScale;
+        }
+    }
+    out.Cascade = m_Foam[writeIndex & 1u].GetLayout();
+    out.PrevCascade = m_Foam[(writeIndex & 1u) ^ 1u].LayoutInAnchor(m_Foam[writeIndex & 1u].GetAnchor());
+    FillPatternOffset(out, m_Foam[writeIndex & 1u].GetAnchor());
+}
+
 void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, const OceanCascadeStep& step,
                               uint32 substepIndex) const
 {
@@ -317,6 +395,7 @@ void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, const OceanCascadeStep& s
     }
     out.Cascade = step.Cascade;
     out.PrevCascade = step.PrevCascade;
+    FillPatternOffset(out, step.Anchor);
 }
 
 OceanPreparedSimulationDispatch OceanFoamSim::PrepareDispatch(
@@ -402,7 +481,7 @@ void OceanFoamSim::RecordDispatch(CommandList* commands, const OceanPreparedSimu
     if (!IsCurrentPlan(dispatch) || !RecordOceanPreparedDispatch(commands, dispatch.Commands))
         return;
     m_WriteIndex = dispatch.Step.WriteIndex;
-    m_Foam[m_WriteIndex].CommitLayout(dispatch.Step.Cascade);
+    m_Foam[m_WriteIndex].CommitLayout(dispatch.Step.Cascade, dispatch.Step.Anchor);
     ++m_NextSubstep;
     if (m_NextSubstep == m_Plan->Steps.size())
         FinishSubsteps();

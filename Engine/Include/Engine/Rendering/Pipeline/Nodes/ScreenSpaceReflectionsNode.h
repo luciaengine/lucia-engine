@@ -7,6 +7,7 @@
 #include "Engine/Rendering/Pipeline/ViewMotionVectors.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 
+#include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Rect.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -16,11 +17,6 @@
 #include <array>
 #include <memory>
 #include <string>
-
-namespace GameEngine::Mathematics
-{
-struct Matrix4x4;
-}
 
 namespace GameEngine::Rendering
 {

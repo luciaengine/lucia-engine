@@ -2,6 +2,7 @@
 
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
+#include "ECS/StructuralChangeRefusal.h"
 #include "ECS/World.h"
 
 #include <array>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <future>
 #include <stdexcept>
+#include <string>
 
 namespace
 {
@@ -124,7 +126,7 @@ TEST_F(EntityDestroyNotifications, BatchPreservesOrderSkipsDuplicatesAndLeavesRe
     const auto first = Create();
     const auto second = world.CreateHandle(FirstResource{3});
     const auto empty = world.CreateEntity();
-    const std::array requested{EntityHandle::Invalid(), stale, first, second, first, empty, stale, second};
+    const std::array requested{EntityHandle{}, stale, first, second, first, empty, stale, second};
     std::vector<EntityHandle> observed;
     removalAction = [&](EntityHandle entity)
     { observed.push_back(entity); };
@@ -340,6 +342,51 @@ TEST_F(EntityDestroyNotifications, OtherSameWorldStructuralRequestsAreRejectedBe
     removalAction = {};
     world.ProcessCommands();
     EXPECT_TRUE(world.IsValid(second));
+}
+
+TEST_F(EntityDestroyNotifications, StructuralChangeRefusalRefusesWithItsReasonAndPutsTheOuterScopeBack)
+{
+    throwNotifications = false;
+    const auto first = Create();
+    const auto second = Create();
+    constexpr const char* kReason = "the caller only reads";
+    std::string refused;
+    removalAction = [&](EntityHandle)
+    {
+        {
+            const StructuralChangeRefusal refusal(world, kReason);
+            try
+            {
+                world.CreateEntity();
+            }
+            catch (const std::logic_error& error)
+            {
+                refused = error.what();
+            }
+        }
+        // The removal scope around the refusal is back: its own text, and the current entity's destroy is a no-op.
+        try
+        {
+            world.CreateEntity();
+        }
+        catch (const std::logic_error& error)
+        {
+            refused += std::string(" | ") + error.what();
+        }
+    };
+    EXPECT_NO_THROW(world.DestroyEntityImmediate(first));
+    removalAction = {};
+    EXPECT_EQ(refused, std::string(kReason) + " | Same-world structural mutation is forbidden during entity removal "
+                                              "notifications");
+    {
+        const StructuralChangeRefusal refusal(world, kReason);
+        EXPECT_EQ(world.GetComponent<FirstResource>(second)->Value, 1);
+        EXPECT_THROW(world.DestroyEntity(second), std::logic_error);
+        EXPECT_THROW(world.AddComponentImmediate<NeedsFirstResource>(second, NeedsFirstResource{}), std::logic_error);
+        EXPECT_THROW(world.RemoveComponentImmediate<SecondResource>(second), std::logic_error);
+    }
+    EXPECT_NO_THROW(world.AddComponentImmediate<NeedsFirstResource>(second, NeedsFirstResource{}));
+    EXPECT_TRUE(world.HasComponent<NeedsFirstResource>(second));
 }
 
 TEST_F(EntityDestroyNotifications, UncaughtForbiddenRequestDoesNotVetoItsOwner)

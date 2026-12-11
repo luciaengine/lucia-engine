@@ -1,3 +1,11 @@
+// ReflectionProbeSystem's no-probe-selected warning. Rejecting one probe is a routine
+// outcome in a multi-probe scene (each probe covers its own room), so the diagnostic
+// hangs off the selection OUTCOME: warn once when a frame ends with every enabled probe
+// rejecting the active camera, latched until a probe is accepted again — never per probe,
+// where any accepted probe clearing the latch spams a two-room scene every frame.
+// The warning paths do not touch the device, so a bare RenderServices instance suffices
+// (same seam as RenderServicesDrsModeTests). Only the installed probe source needs a device.
+
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/ReflectionProbe.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -7,23 +15,81 @@
 #include "ECS/ECSTemplates.h"
 #include "ECSModules/Rendering/Systems/ReflectionProbeSystem.h"
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SceneReflectionProbeEnvironmentSource.h"
+#include "Engine/Rendering/SkyEnvironmentSource.h"
+#include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
+#include "Rendering/Core/Device.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "TestDeviceHelper.h"
+
+#include "Logger/CallbackSink.h"
+#include "Logger/Logger.h"
 
 #include <gtest/gtest.h>
 #include <map>
 
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 using namespace GameEngine;
 using namespace GameEngine::Engine::Renderer;
+using GameEngine::Mathematics::Vector3;
+using GameEngine::Mathematics::WorldPosition;
 
 namespace
 {
+class ProbeWarningCapture
+{
+  public:
+    ProbeWarningCapture()
+    {
+        Logger::Log::Initialize({});
+        auto sink = std::make_unique<Logger::CallbackSink>();
+        m_Sink = sink.get();
+        m_CallbackId = m_Sink->RegisterCallback(
+            [this](const Logger::LogMessage& msg)
+            {
+                if (msg.Level != Logger::LogLevel::Warning)
+                    return;
+                if (msg.Message.find("ReflectionProbe") == std::string::npos)
+                    return;
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                m_Messages.emplace_back(msg.Message.begin(), msg.Message.end());
+            });
+        Logger::Log::AddSink(std::move(sink));
+    }
+
+    ~ProbeWarningCapture() { m_Sink->UnregisterCallback(m_CallbackId); }
+
+    int Count()
+    {
+        Logger::Log::Flush();
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        return static_cast<int>(m_Messages.size());
+    }
+
+    std::string Last()
+    {
+        Logger::Log::Flush();
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        return m_Messages.empty() ? std::string() : m_Messages.back();
+    }
+
+  private:
+    Logger::CallbackSink* m_Sink = nullptr;
+    std::uint64_t m_CallbackId = 0;
+    std::mutex m_Mutex;
+    std::vector<std::string> m_Messages;
+};
+
 // One coordinate of a world position, in meters from the world origin.
 float Coordinate(const Mathematics::WorldPosition& position, int axis)
 {
@@ -65,7 +131,7 @@ TEST(ReflectionProbeSchema, InfluenceShapeRoundTripsThroughTheReflectedSchema)
         EXPECT_EQ(world.GetComponent<Components::ReflectionProbe>(entity)->InfluenceShape, expected);
 
         std::vector<std::string> lines;
-        schema->Serialize(world, entity, {}, lines);
+        schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
         const auto restored = world.CreateEntity();
         bool wroteShape = false;
         for (const auto& line : lines)
@@ -105,16 +171,33 @@ ECS::EntityHandle AddProbe(ECS::World& world, float x, uint32 priority = 0)
     return e;
 }
 
-Components::WorldTransform MakeTransform(const Mathematics::Vector3& position, const Mathematics::Vector3& scale)
+Components::WorldTransform MakeWorldTransform(const WorldPosition& position, const Vector3& scale)
 {
     Components::WorldTransform xf{};
     xf.Basis[0].x = scale.x;
     xf.Basis[1].y = scale.y;
     xf.Basis[2].z = scale.z;
-    xf.Position = Mathematics::WorldPosition::FromVector3(position);
+    xf.Position = position;
     return xf;
 }
 
+Components::WorldTransform MakeTransform(const Vector3& position, const Vector3& scale)
+{
+    return MakeWorldTransform(WorldPosition::FromVector3(position), scale);
+}
+
+// A probe volume centered at x, half-extent = scale / 2 on every axis.
+ECS::EntityHandle AddProbe(ECS::World& world, float x, float scale, bool boxProjection)
+{
+    ECS::EntityHandle e = world.CreateEntity();
+    Components::ReflectionProbe probe{};
+    probe.InfluenceShape = boxProjection ? Components::ReflectionProbeInfluenceShape::Box
+                                           : Components::ReflectionProbeInfluenceShape::Ellipsoid;
+    probe.BlendDistance = 0.0f; // hard edge: accept/reject only, no blend-zone weighting
+    world.AddComponentImmediate(e, probe);
+    world.AddComponentImmediate(e, MakeTransform(Vector3(x, 0.0f, 0.0f), Vector3(scale, scale, scale)));
+    return e;
+}
 ECS::EntityHandle AddCamera(ECS::World& world, float x)
 {
     ECS::EntityHandle e = world.CreateEntity();
@@ -150,6 +233,138 @@ void AddBoxProbeAndCamera(ECS::World& world, const Vector3& scale, const Vector3
     ECS::EntityHandle cameraEntity = world.CreateEntity();
     world.AddComponentImmediate(cameraEntity, Components::Camera{});
     world.AddComponentImmediate(cameraEntity, MakeTransform(cameraPosition, Vector3(1.0f, 1.0f, 1.0f)));
+}
+
+// An entity placed by a Transform, as a scene load places it. Its WorldTransform is the identity with
+// Version 0 until the hierarchy resolves it; `resolved` writes the Transform's pose with Version 1.
+ECS::EntityHandle AddPlacedEntity(ECS::World& world, const Vector3& position, float scale, bool resolved)
+{
+    ECS::EntityHandle e = world.CreateEntity();
+    Components::Transform local{};
+    local.Basis[0].x = scale;
+    local.Basis[1].y = scale;
+    local.Basis[2].z = scale;
+    local.Position = Mathematics::WorldPosition::FromVector3(position);
+    world.AddComponentImmediate(e, local);
+    if (!world.HasComponent<Components::WorldTransform>(e))
+        world.AddComponentImmediate(e, Components::WorldTransform{});
+    if (resolved)
+    {
+        Components::WorldTransform* xf = world.GetComponentForWrite<Components::WorldTransform>(e);
+        xf->Position = local.Position;
+        xf->Basis = local.Basis;
+        xf->Version = 1u;
+    }
+    return e;
+}
+
+ECS::EntityHandle AddPlacedBoxProbe(ECS::World& world, float scale, bool resolved)
+{
+    ECS::EntityHandle e = AddPlacedEntity(world, Vector3(), scale, resolved);
+    Components::ReflectionProbe probe{};
+    probe.InfluenceShape = Components::ReflectionProbeInfluenceShape::Box;
+    probe.BlendDistance = 0.0f;
+    world.AddComponentImmediate(e, probe);
+    return e;
+}
+
+// Installs a probe source owned by `world`, as a probe selected on an earlier frame leaves it.
+ImageBasedLightingFeature& InstallProbeSource(RenderServices& rs, const ECS::World& world)
+{
+    auto& feature = rs.EnsureFeature<ImageBasedLightingFeature>();
+    auto source = std::make_unique<SceneReflectionProbeEnvironmentSource>(rs);
+    SceneReflectionProbeEnvironmentDesc desc{};
+    desc.WorldId = world.GetWorldId();
+    source->SetProbe(desc);
+    feature.SetEnvironmentSource(std::move(source));
+    return feature;
+}
+
+// The far arm of the large-world tests: 300 km out on X and Z, where adjacent fp32 values are 31.25 mm apart.
+constexpr double kFarFromOrigin = 300000.0;
+
+WorldPosition Offset(double base, double x, double y, double z)
+{
+    return WorldPosition{base + x, y, base + z};
+}
+
+// A box probe with half-extents scale / 2, the given blend distance and the capture position moved by originOffset.
+ECS::EntityHandle AddBoxProbeAt(ECS::World& world, const WorldPosition& center, float scale, float blendDistance,
+                                const Vector3& originOffset)
+{
+    ECS::EntityHandle e = world.CreateEntity();
+    Components::ReflectionProbe probe{};
+    probe.InfluenceShape = Components::ReflectionProbeInfluenceShape::Box;
+    probe.BlendDistance = blendDistance;
+    probe.OriginOffsetX = originOffset.x;
+    probe.OriginOffsetY = originOffset.y;
+    probe.OriginOffsetZ = originOffset.z;
+    world.AddComponentImmediate(e, probe);
+    world.AddComponentImmediate(e, MakeWorldTransform(center, Vector3(scale, scale, scale)));
+    return e;
+}
+
+void AddCameraAt(ECS::World& world, const WorldPosition& eye)
+{
+    ECS::EntityHandle e = world.CreateEntity();
+    world.AddComponentImmediate(e, Components::Camera{});
+    world.AddComponentImmediate(e, MakeWorldTransform(eye, Vector3(1.0f, 1.0f, 1.0f)));
+}
+
+// One selection pass on `device`. Returns the description of the probe that the IBL feature captures, or nullopt.
+std::optional<SceneReflectionProbeEnvironmentDesc> SelectOnce(Rendering::IDevice& device, ECS::World& world)
+{
+    RenderServices rs;
+    if (!rs.Initialize(&device))
+    {
+        ADD_FAILURE() << "RenderServices did not initialize";
+        return std::nullopt;
+    }
+    ReflectionProbeSystem system(&rs);
+    system.Update(world, 0.016f);
+    std::optional<SceneReflectionProbeEnvironmentDesc> selected;
+    if (const ImageBasedLightingFeature* feature = rs.GetFeature<ImageBasedLightingFeature>())
+        if (const auto* source = dynamic_cast<const SceneReflectionProbeEnvironmentSource*>(feature->GetEnvironmentSource()))
+            selected = source->GetProbe();
+    rs.Shutdown();
+    return selected;
+}
+
+struct TwoProbeSelection
+{
+    ECS::EntityHandle ProbeA;
+    std::optional<SceneReflectionProbeEnvironmentDesc> Selected;
+};
+
+// Two box probes of equal priority with half-extents 4, around `base` on X and Z. The camera is 1.975 m from probe A
+// along X and 1.98 m from probe B along Z, so A is nearer. 300 km out, the fp32 positions put A 2.0 m away and
+// B 1.96875 m away.
+TwoProbeSelection SelectBetweenTwoProbes(Rendering::IDevice& device, double base)
+{
+    ECS::World world;
+    TwoProbeSelection result;
+    result.ProbeA = AddBoxProbeAt(world, Offset(base, 0.0125, 2.0, 0.02), 8.0f, 0.0f, Vector3());
+    AddBoxProbeAt(world, Offset(base, 1.9875, 2.0, 2.0), 8.0f, 0.0f, Vector3());
+    AddCameraAt(world, Offset(base, 1.9875, 2.0, 0.02));
+    result.Selected = SelectOnce(device, world);
+    return result;
+}
+
+void ExpectSameVector(const Vector3& actual, const Vector3& expected)
+{
+    EXPECT_EQ(actual.x, expected.x);
+    EXPECT_EQ(actual.y, expected.y);
+    EXPECT_EQ(actual.z, expected.z);
+}
+
+// One box probe with half-extents 4, a blend distance of 1 m and a moved capture position. The camera is 3.49 m
+// along X from the center, 0.51 m inside the blend zone.
+std::optional<SceneReflectionProbeEnvironmentDesc> SelectInsideTheBlendZone(Rendering::IDevice& device, double base)
+{
+    ECS::World world;
+    AddBoxProbeAt(world, Offset(base, 0.0125, 2.0, 0.02), 8.0f, 1.0f, Vector3(0.7f, -0.4f, 1.3f));
+    AddCameraAt(world, Offset(base, 3.5025, 2.0, 0.02));
+    return SelectOnce(device, world);
 }
 
 } // namespace
@@ -344,7 +559,7 @@ TEST(ReflectionProbeSystem, GpuWeightsBlendRoomsSkyPriorityAndCaptureReadiness)
     stage.stage = "cs";
     stage.sourcePath = shaderDir / "local_probe_test.comp";
     stage.inlineSource = R"GLSL(#version 450
-#include "Includes/environment_data.glsl"
+#include "Includes/env_data_ubo.glsl"
 #include "Includes/local_reflections.glsl"
 layout(local_size_x=1) in;
 layout(std430,set=0,binding=0) buffer Results { vec4 values[]; } result;
@@ -354,8 +569,8 @@ void main() {
     result.values[2] = vec4(GE_LocalProbeWeights(vec3(4,0,0)), 0);
     result.values[3] = vec4(GE_LocalProbeWeights(vec3(5,0,0)), 0);
     result.values[4] = vec4(GE_LocalProbeWeights(vec3(7,0,0)), 0);
-    result.values[5] = vec4(GE_ProbeReflectionDirection(Env.localProbes[0], vec3(-3,0,0), vec3(1,0,0)), 0);
-    GE_LocalProbeData p = Env.localProbes[0];
+    result.values[5] = vec4(GE_ProbeReflectionDirection(LocalProbes.localProbes[0], vec3(-3,0,0), vec3(1,0,0)), 0);
+    GE_LocalProbeData p = LocalProbes.localProbes[0];
     p.halfExtentsProjection = vec4(4,2,1,0);
     p.control.z = 2u;
     p.axisX = vec4(0,0,1,0); p.axisZ = vec4(-1,0,0,0);
@@ -378,7 +593,8 @@ void main() {
     };
     binding(0, DescriptorType::StorageBuffer);
     binding(21, DescriptorType::UniformBuffer);
-    for (uint32_t i = 44; i <= 47; ++i) binding(i, DescriptorType::CombinedImageSampler);
+    binding(69, DescriptorType::UniformBuffer);
+    for (uint32_t i = 62; i <= 65; ++i) binding(i, DescriptorType::CombinedImageSampler);
     pipelineDesc.descriptorSetLayouts.push_back(layout);
     const auto pipeline = device->CreatePipeline(pipelineDesc);
     ASSERT_TRUE(pipeline.IsValid());
@@ -399,7 +615,7 @@ void main() {
     outputBinding.type = DescriptorType::StorageBuffer;
     outputBinding.buffers = {output}; outputBinding.bufferOffsets = {0}; outputBinding.bufferRanges = {bytes};
     device->UpdateDescriptorSet(set, outputBinding);
-    for (uint32_t i = 44; i <= 47; ++i)
+    for (uint32_t i = 62; i <= 65; ++i)
         device->UpdateCombinedImageSamplerBinding(set, i, feature.GetSet().diffuseEnvView, feature.GetCubeSampler());
 
     auto run = [&]() {
@@ -408,6 +624,12 @@ void main() {
         envBinding.buffers = {feature.UploadEnvData(device.get(), 1)};
         envBinding.bufferOffsets = {0}; envBinding.bufferRanges = {ImageBasedLightingFeature::kEnvDataBytes};
         device->UpdateDescriptorSet(set, envBinding);
+        DescriptorSetUpdate localProbesBinding{};
+        localProbesBinding.binding = 69; localProbesBinding.type = DescriptorType::UniformBuffer;
+        localProbesBinding.buffers = {feature.UploadLocalProbesData(device.get(), 1)};
+        localProbesBinding.bufferOffsets = {0};
+        localProbesBinding.bufferRanges = {ImageBasedLightingFeature::kLocalProbesBytes};
+        device->UpdateDescriptorSet(set, localProbesBinding);
         auto commands = device->CreateCommandList(IDevice::QueueType::Compute);
         commands->Begin(); commands->SetPipeline(pipeline); commands->BindDescriptorSet(0, set, pipeline);
         commands->Dispatch(1,1,1); commands->End();
@@ -754,4 +976,45 @@ TEST(ReflectionProbeSystem, FeatureContentChangesRefreshOnceCapturesInTheirWorld
     system.Update(world, 0.016f);
     EXPECT_EQ(digest(0), west) << "Content that goes away returns the probe to its empty-scene digest";
     EXPECT_EQ(digest(1), east);
+}
+
+// The load frame: the hierarchy has not resolved the probe's or the camera's WorldTransform.
+// The camera takes its Transform's pose, inside the probe's box; the probe holds no pose.
+// The system keeps the current source and logs nothing; after the probe resolves, it logs nothing.
+TEST(ReflectionProbeSystem, UnresolvedProbePose_KeepsTheSourceAndDoesNotWarn)
+{
+    ProbeWarningCapture capture;
+    ECS::World world;
+    const ECS::EntityHandle probe = AddPlacedBoxProbe(world, 10.0f, false); // half-extents 5
+    ECS::EntityHandle camera = AddPlacedEntity(world, Vector3(0.0f, 0.0f, 3.0f), 1.0f, false);
+    world.AddComponentImmediate(camera, Components::Camera{});
+
+    RenderServices rs;
+    ImageBasedLightingFeature& feature = InstallProbeSource(rs, world);
+    ReflectionProbeSystem system(&rs);
+    Drive(system, world, 1);
+
+    EXPECT_EQ(capture.Count(), 0) << "an unresolved probe pose is not a camera outside the probe: "
+                                  << capture.Last();
+    EXPECT_NE(feature.GetEnvironmentSource(), nullptr) << "the load frame cleared the probe source";
+
+    Components::WorldTransform* xf = world.GetComponentForWrite<Components::WorldTransform>(probe);
+    xf->Basis = world.GetComponent<Components::Transform>(probe)->Basis;
+    xf->Version = 1u;
+    Drive(system, world, 1);
+    EXPECT_EQ(capture.Count(), 0) << capture.Last();
+}
+
+// The sky source names the sky. The feature reports None for a sky source with no active sky
+// and for no source.
+TEST(ReflectionProbeSystem, SourceIdentity_SkyAndNone)
+{
+    RenderServices rs;
+    EXPECT_EQ(SkyEnvironmentSource(rs).Identity().Kind, EnvironmentSourceKind::Sky);
+
+    ImageBasedLightingFeature feature;
+    EXPECT_EQ(feature.GetEnvironmentSourceIdentity().Kind, EnvironmentSourceKind::None);
+    feature.SetEnvironmentSource(std::make_unique<SkyEnvironmentSource>(rs));
+    EXPECT_EQ(feature.GetEnvironmentSourceIdentity().Kind, EnvironmentSourceKind::None)
+        << "a sky source with no active sky has no content";
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ECS/Handle.h"
+#include "ECS/ECS.h"
 #include "Mathematics/Vector4.h"
 #include "Types/Types.h"
 #include <array>
@@ -29,10 +29,10 @@ struct RainShelterField
     RainShelterGPU Map;
     // Tracking the runner-up lets a surface reject its own geometry without
     // discarding a roof sharing the same map cell.
-    std::array<ECS::EntityId, kRainMapCells> Owners{};
+    std::array<uint64, kRainMapCells> Owners{};
     std::array<float32, kRainMapCells> Below{};
     bool IntersectDrop(const Mathematics::Vector3& from, const Mathematics::Vector3& to, float radius, Mathematics::Vector3& hit) const;
-    bool Covers(const Mathematics::Vector3& point, ECS::EntityId ignoreEntity = 0) const;
+    bool Covers(const Mathematics::Vector3& point, uint64 ignoreEntity = 0) const;
 };
 
 const RainShelterField& CollectRainShelters(ECS::World& world);

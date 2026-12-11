@@ -206,6 +206,26 @@ TEST(SceneSwapOrdering, EditorApplicationWiresTheSplineGeneratorRelease)
     EXPECT_NE(body.find("m_Wall->Shutdown("), std::string::npos);
 }
 
+// EditorApplication::OnShutdown tears down the scene controller while the engine is alive so
+// backups resolve before the build cancels, and the controller resets before EngineCore::Shutdown.
+TEST(SceneSwapOrdering, EditorApplicationShutdownReleasesSceneBuildAndController)
+{
+    const std::string src = ReadFile(EditorSourceRoot() / "Source" / "EditorApplication" / "EditorApplication.cpp");
+    ASSERT_FALSE(src.empty());
+
+    const std::string body = FunctionBody(src, "EditorApplication::", "void EditorApplication::OnShutdown(");
+    ASSERT_FALSE(body.empty()) << "EditorApplication::OnShutdown not found";
+
+    const size_t quitCall = body.find("m_SceneEditor->ShutdownForQuit(");
+    const size_t detachPlayMode = body.find("m_PlayMode->SetSceneEditor(nullptr)");
+    const size_t resetController = body.find("m_SceneEditor.reset()");
+    ASSERT_NE(quitCall, std::string::npos) << "OnShutdown must call m_SceneEditor->ShutdownForQuit";
+    ASSERT_NE(detachPlayMode, std::string::npos) << "OnShutdown must detach m_SceneEditor from m_PlayMode";
+    ASSERT_NE(resetController, std::string::npos) << "OnShutdown must reset m_SceneEditor before returning";
+    EXPECT_LT(quitCall, detachPlayMode);
+    EXPECT_LT(detachPlayMode, resetController);
+}
+
 // The owner wires the release at service-construction time, which runs before
 // AttachToRoot builds the document manager. A setter that forwards only when
 // m_Doc already exists — the shape every sibling setter in that class uses —

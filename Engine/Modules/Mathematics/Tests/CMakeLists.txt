@@ -6,16 +6,20 @@ endif()
 
 add_executable(MathematicsTests
     AngleTests.cpp
+    BezierCurveTests.cpp
+    CubeFacesTests.cpp
     CurveEvaluationTests.cpp
     Float8Tests.cpp
     GeometryTests.cpp
     MathInterpolationTests.cpp
     Matrix3x3AffineTests.cpp
     QuaternionTests.cpp
+    RayTests.cpp
     RectTests.cpp
     RectIntTests.cpp
     TriangulationTests.cpp
     Matrix3x3AffineTests.cpp
+    Matrix3x3LinearTests.cpp
     Matrix4x4Tests.cpp
     MulAddTests.cpp
     OctahedralTests.cpp
@@ -28,7 +32,9 @@ add_executable(MathematicsTests
     Vector3Tests.cpp
     Vector3F64Tests.cpp
     VectorComponentTests.cpp
+    WorldBoundsTests.cpp
     WorldPositionTests.cpp
+    YawRotationTests.cpp
 )
 
 target_link_libraries(MathematicsTests

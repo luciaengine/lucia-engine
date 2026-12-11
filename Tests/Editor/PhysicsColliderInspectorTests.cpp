@@ -152,7 +152,7 @@ TEST_F(PhysicsColliderInspectorTest, ClearingTheMaterialIsUndoable)
     EXPECT_FALSE(NoticeShown());
     EXPECT_TRUE(FrictionRowEnabled());
     ASSERT_EQ(undo.GetUndoCount(), 1u);
-    EXPECT_STREQ(undo.PeekUndoName(), "Physics Collider Material");
+    EXPECT_STREQ(undo.GetUndoNameAt(0u), "Physics Collider Material");
 
     undo.Undo();
     EXPECT_EQ(world.GetComponent<PhysicsCollider>(entity)->materialAsset.ToGuid(), material);

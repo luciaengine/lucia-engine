@@ -1,6 +1,6 @@
 // The Transform inspector changes only the part of the transform that the user edits: a typed position keeps a sheared
-// or mirrored basis, and each scale preview starts from the transform at the start of the edit. Built in process over a
-// live World, as in UndoRedoServiceTests.
+// or mirrored basis, and each scale or rotation preview starts from the transform at the start of the edit. Built in
+// process over a live World, as in TransformInspectorPositionRowTests.
 
 #include <gtest/gtest.h>
 
@@ -8,6 +8,7 @@
 #include "Inspectors/TransformInspector.h"
 
 #include "Components/Hierarchy.h"
+#include "Components/HierarchyQueries.h"
 #include "Components/Transform.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
@@ -20,13 +21,19 @@
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
+#include "UI/Controls/Label.h"
 #include "UI/Controls/TextField.h"
+#include "UI/Controls/Vector3Field.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
+#include "UIElementSearch.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <cmath>
+#include <cstring>
+#include <span>
 #include <string>
+#include <vector>
 
 using namespace GameEngine;
 
@@ -38,9 +45,16 @@ constexpr int kAxisCount = 3;
 constexpr Mathematics::WorldPosition kParentPosition{10.0, 0.0, 0.0};
 constexpr Mathematics::WorldPosition kStartPosition{1.0, 2.0, 3.0};
 constexpr float kTurnDegrees = 30.0f;
+// The tolerance of a stored scale in TransformInspectorPositionRowTests.
 constexpr float kTolerance = 1.0e-6f;
 // The change threshold of the inspector's rotation row, in degrees.
 constexpr float kDegreesTolerance = 1.0e-4f;
+constexpr int kDragSteps = 1000;
+constexpr float kDragMinimumOffsetPixels = 10.0f;
+// The long drag visits 100 places 0.37 px apart in a mixed order: 37 and 100 have no common factor.
+constexpr int kDragPlaceCount = 100;
+constexpr int kDragPlaceStride = 37;
+constexpr float kDragPlacePixels = 0.37f;
 
 Quaternion TurnAboutY(float degrees)
 {
@@ -57,8 +71,8 @@ Mathematics::Matrix3x3 TurnedBasis(const Vector3& scale = Vector3(1.0f, 1.0f, 1.
 // (-1.41421, 0.70711, 0) and (0, 0, 1), which are not orthogonal.
 Mathematics::Matrix3x3 ShearedBasis()
 {
-    const Mathematics::Matrix3x3 parentScale(
-        glm::mat3(glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+    const Mathematics::Matrix3x3 parentScale =
+        Mathematics::Matrix3x3::FromRows(Vector3(2.0f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f), Vector3(0.0f, 0.0f, 1.0f));
     const Mathematics::Matrix3x3 turn =
         Components::Transform::FromTRS(Mathematics::WorldPosition{},
                                        Quaternion::FromAxisAngle(Vector3(0.0f, 0.0f, 1.0f), Mathematics::ToRadians(45.0f)),
@@ -91,13 +105,21 @@ UIElement* FindById(UIElement& element, const std::string& id)
     return nullptr;
 }
 
-TextInput* FindTextInput(UIElement& element)
+using EditorTesting::FindFirst;
+
+// The label just before `element` among its siblings: the axis label of a component field.
+Label* LabelBefore(UIElement& element)
 {
-    if (auto* input = dynamic_cast<TextInput*>(&element))
-        return input;
-    for (const auto& child : element.GetChildren())
-        if (TextInput* found = FindTextInput(*child))
-            return found;
+    UIElement* parent = element.GetParent();
+    if (!parent)
+        return nullptr;
+    Label* label = nullptr;
+    for (const auto& child : parent->GetChildren())
+    {
+        if (child.get() == &element)
+            return label;
+        label = dynamic_cast<Label*>(child.get());
+    }
     return nullptr;
 }
 
@@ -109,6 +131,14 @@ void SetFocus(UIElement& field, bool focused)
     field.DispatchEvent(event);
 }
 
+void Dispatch(UIElement& element, EventId id, float x)
+{
+    UIEvent event{};
+    event.Id = id;
+    event.Button = 0;
+    event.X = x;
+    element.DispatchEvent(event);
+}
 // The rotation that the Local Rotation row shows, in degrees.
 Vector3 ShownRotation(const Components::Transform& transform)
 {
@@ -117,6 +147,15 @@ Vector3 ShownRotation(const Components::Transform& transform)
     return degrees;
 }
 
+// The pointer offsets in pixels of a drag of 1,000 steps that stays 10 px or more right of the press.
+std::vector<float> LongDragOffsets()
+{
+    std::vector<float> offsets;
+    for (int step = 0; step < kDragSteps; ++step)
+        offsets.push_back(kDragMinimumOffsetPixels +
+                          static_cast<float>((step * kDragPlaceStride) % kDragPlaceCount) * kDragPlacePixels);
+    return offsets;
+}
 class TransformInspectorBasisTest : public ::testing::Test
 {
   protected:
@@ -166,7 +205,7 @@ class TransformInspectorBasisTest : public ::testing::Test
     {
         field = FindById(parent, axisId);
         ASSERT_NE(field, nullptr) << axisId;
-        editor = FindTextInput(*field);
+        editor = FindFirst<TextInput>(*field);
         ASSERT_NE(editor, nullptr) << axisId;
     }
 
@@ -198,6 +237,19 @@ class TransformInspectorBasisTest : public ::testing::Test
         SetFocus(*field, false);
     }
 
+    // Presses the axis label of the field, moves the pointer to each offset in pixels and releases it. The label
+    // drag writes the start value plus 0.1 per pixel.
+    void DragAxisLabel(const char* axisId, std::span<const float> offsets)
+    {
+        UIElement* field = FindById(parent, axisId);
+        ASSERT_NE(field, nullptr) << axisId;
+        Label* label = LabelBefore(*field);
+        ASSERT_NE(label, nullptr) << axisId;
+        Dispatch(*label, kEventMouseDown, 0.0f);
+        for (const float x : offsets)
+            Dispatch(*label, kEventMouseMove, x);
+        Dispatch(*label, kEventMouseUp, offsets.back());
+    }
     const Components::Transform& Stored(ECS::EntityHandle handle) { return *world.GetComponent<Components::Transform>(handle); }
 
     static void ExpectBasisEq(const Mathematics::Matrix3x3& actual, const Mathematics::Matrix3x3& expected)
@@ -261,6 +313,7 @@ TEST_F(TransformInspectorBasisTest, ATypedWorldPositionKeepsAShearedBasis)
     const Mathematics::Matrix3x3 sheared = ShearedBasis();
     ASSERT_NO_FATAL_FAILURE(Inspect(sheared));
     ASSERT_NO_FATAL_FAILURE(TypeIntoField("Transform.WorldPosition.X", "20"));
+    EXPECT_EQ(Components::ComputeWorldPose(world, entity).GetPosition().X, 20.0);
     EXPECT_EQ(Stored(entity).GetPosition(), (Mathematics::WorldPosition{10.0, 2.0, 3.0}));
     ExpectBasisEq(Stored(entity).Basis, sheared);
 }
@@ -306,15 +359,35 @@ TEST_F(TransformInspectorBasisTest, ATypedScaleThatStartsWithZeroKeepsTheRotatio
     EXPECT_NEAR(Stored(entity).GetScale().x, 0.5f, kTolerance);
 }
 
-TEST_F(TransformInspectorBasisTest, EditingAFlattenedTransformKeepsItsSurvivingColumns)
+// An empty field previews 0. Backspace, and Delete over the selected text, both empty it.
+TEST_F(TransformInspectorBasisTest, AScaleTypedIntoAClearedFieldKeepsTheRotation)
 {
-    auto flattened = TurnedBasis();
-    flattened[1] = glm::vec3(0.0f);
-    ASSERT_NO_FATAL_FAILURE(Inspect(flattened));
-    ASSERT_NO_FATAL_FAILURE(TypeOverSelection("Transform.LocalScale.X", "3"));
-    ExpectDirectionKept(Stored(entity).Basis, 0);
-    ExpectColumnEq(Stored(entity).Basis, flattened, 2);
-    EXPECT_NEAR(Stored(entity).GetScale().x, 3.0f, kTolerance);
+    ASSERT_NO_FATAL_FAILURE(Inspect(TurnedBasis()));
+    ASSERT_NO_FATAL_FAILURE(TypeIntoField("Transform.LocalScale.X", "2"));
+    ExpectRotationNear(Stored(entity), Vector3(0.0f, kTurnDegrees, 0.0f));
+
+    UIElement* field = nullptr;
+    TextInput* editor = nullptr;
+    ASSERT_NO_FATAL_FAILURE(FindField("Transform.LocalScale.Y", field, editor));
+    SetFocus(*field, true);
+    editor->SelectAll();
+    editor->OnKey(Input::kKeyCode_Delete, 0, nullptr);
+    editor->OnChar(static_cast<unsigned int>('3'));
+    SetFocus(*field, false);
+    ExpectRotationNear(Stored(entity), Vector3(0.0f, kTurnDegrees, 0.0f));
+    EXPECT_NEAR(Stored(entity).GetScale().x, 2.0f, kTolerance);
+    EXPECT_NEAR(Stored(entity).GetScale().y, 3.0f, kTolerance);
+}
+
+// The X label drag writes 0.5, 0, -0.5, 0.5, then 1.5 at the release.
+TEST_F(TransformInspectorBasisTest, ADragOfTheScaleThroughZeroAndBackKeepsTheRotation)
+{
+    ASSERT_NO_FATAL_FAILURE(Inspect(TurnedBasis()));
+    const float offsets[] = {-5.0f, -10.0f, -15.0f, -5.0f, 5.0f};
+    ASSERT_NO_FATAL_FAILURE(DragAxisLabel("Transform.LocalScale.X", offsets));
+    ExpectRotationNear(Stored(entity), Vector3(0.0f, kTurnDegrees, 0.0f));
+    EXPECT_NEAR(Stored(entity).GetScale().x, 1.5f, kTolerance);
+    EXPECT_GT(glm::determinant(Stored(entity).Basis.GetGLM()), 0.0f);
 }
 
 // A start basis that is a rotation times a scale.
@@ -378,15 +451,15 @@ TEST_F(TransformInspectorBasisTest, AScaleTypedForTwoSelectedEntitiesKeepsEachTu
     ExpectColumnEq(peerBasis, sheared, 2);
 }
 
-// A collapsed column regains length along its local axis while the surviving columns keep their directions.
-TEST_F(TransformInspectorBasisTest, ATypedScaleRestoresOnlyTheCollapsedColumnAlongItsLocalAxis)
+// A start column of length 0 has no direction, and GetRotation shows the identity. A typed scale composes with that
+// shown rotation.
+TEST_F(TransformInspectorBasisTest, ATypedScaleOverAZeroStartScaleComposesWithTheShownRotation)
 {
     ASSERT_NO_FATAL_FAILURE(Inspect(TurnedBasis(Vector3(0.0f, 1.0f, 1.0f))));
     ExpectRotationNear(start, Vector3(0.0f, 0.0f, 0.0f));
     ASSERT_NO_FATAL_FAILURE(TypeOverSelection("Transform.LocalScale.X", "2"));
-    auto expected = start.Basis;
-    expected[0] = glm::vec3(2.0f, 0.0f, 0.0f);
-    ExpectBasisNear(Stored(entity).Basis, expected);
+    ExpectBasisNear(Stored(entity).Basis,
+                    Components::Transform::FromTRS(kStartPosition, Quaternion(), Vector3(2.0f, 1.0f, 1.0f)).Basis);
 }
 
 // A negative scale over the start scale turns the start column over: the basis is the turn times the typed scale,
@@ -396,5 +469,71 @@ TEST_F(TransformInspectorBasisTest, ATypedNegativeScaleMirrorsTheStartBasis)
     ASSERT_NO_FATAL_FAILURE(Inspect(TurnedBasis()));
     ASSERT_NO_FATAL_FAILURE(TypeOverSelection("Transform.LocalScale.X", "-2"));
     ExpectBasisNear(Stored(entity).Basis, TurnedBasis(Vector3(-2.0f, 1.0f, 1.0f)));
+    EXPECT_NEAR(Stored(entity).GetScale().x, 2.0f, kTolerance);
+}
+TEST_F(TransformInspectorBasisTest, EscapeAfterATypedScaleGivesBackTheStartTransform)
+{
+    ASSERT_NO_FATAL_FAILURE(Inspect(ShearedBasis()));
+    UIElement* field = nullptr;
+    TextInput* editor = nullptr;
+    ASSERT_NO_FATAL_FAILURE(FindField("Transform.LocalScale.X", field, editor));
+    SetFocus(*field, true);
+    editor->SelectAll();
+    for (const char c : std::string("0.3"))
+        editor->OnChar(static_cast<unsigned int>(c));
+    ASSERT_NE(std::memcmp(&Stored(entity).Basis, &start.Basis, sizeof(start.Basis)), 0) << "the preview changed the basis";
+    editor->OnKey(Input::kKeyCode_Escape, 0, nullptr);
+    SetFocus(*field, false);
+    EXPECT_EQ(Stored(entity).GetPosition(), kStartPosition);
+    EXPECT_EQ(std::memcmp(&Stored(entity).Basis, &start.Basis, sizeof(start.Basis)), 0);
+    EXPECT_EQ(undo.GetUndoCount(), 0u);
+}
+
+// A drag of 1,000 steps between scale X 2.58 and 6.24 of the sheared basis: the columns keep their directions.
+TEST_F(TransformInspectorBasisTest, ADragOfTheScaleOverAThousandStepsDoesNotDrift)
+{
+    ASSERT_NO_FATAL_FAILURE(Inspect(ShearedBasis()));
+    const std::vector<float> offsets = LongDragOffsets();
+    ASSERT_NO_FATAL_FAILURE(DragAxisLabel("Transform.LocalScale.X", offsets));
+    const Mathematics::Matrix3x3& basis = Stored(entity).Basis;
+    ExpectDirectionKept(basis, 0);
+    ExpectColumnEq(basis, start.Basis, 1);
+    ExpectColumnEq(basis, start.Basis, 2);
+}
+
+// A drag of 1,000 steps on Rotation Z: the stored basis is the last rotation composed with the start scale. The start
+// scale is not exact in a float, as an import leaves it, so the scale read back from a composed basis can differ from it.
+TEST_F(TransformInspectorBasisTest, ARotationEditDoesNotDependOnThePreviewBeforeIt)
+{
+    ASSERT_NO_FATAL_FAILURE(Inspect(Components::Transform::FromTRS(Mathematics::WorldPosition{},
+                                                                   Components::QuaternionFromEulerXYZDegrees(-45.0f, 120.0f, 5.0f),
+                                                                   Vector3(0.3333333f, 7.123457f, 0.0123457f))
+                                        .Basis));
+    const std::vector<float> offsets = LongDragOffsets();
+    ASSERT_NO_FATAL_FAILURE(DragAxisLabel("Transform.LocalRotation.Z", offsets));
+    auto* rotationRow = dynamic_cast<Vector3Field*>(FindById(parent, "Transform.LocalRotation"));
+    ASSERT_NE(rotationRow, nullptr);
+    const Rendering::Vector3 typed = rotationRow->GetValue();
+    const Components::Transform expected = Components::Transform::FromTRS(
+        kStartPosition, Components::QuaternionFromEulerXYZDegrees(typed.x, typed.y, typed.z), start.GetScale());
+    ExpectBasisEq(Stored(entity).Basis, expected.Basis);
+}
+
+// A press on another row's label keeps the focus in the typed field: the UI manager moves the focus of a captured press
+// at its release. The drag of that row starts a new edit, which starts from the typed scale.
+TEST_F(TransformInspectorBasisTest, AScaleTypedBeforeADragOfTheRotationRowIsKept)
+{
+    ASSERT_NO_FATAL_FAILURE(Inspect(TurnedBasis()));
+    UIElement* field = nullptr;
+    TextInput* editor = nullptr;
+    ASSERT_NO_FATAL_FAILURE(FindField("Transform.LocalScale.X", field, editor));
+    SetFocus(*field, true);
+    editor->SelectAll();
+    editor->OnChar(static_cast<unsigned int>('2'));
+    const float offsets[] = {50.0f};
+    ASSERT_NO_FATAL_FAILURE(DragAxisLabel("Transform.LocalRotation.Y", offsets));
+    EXPECT_NEAR(Stored(entity).GetScale().x, 2.0f, kTolerance);
+    ExpectRotationNear(Stored(entity), Vector3(0.0f, kTurnDegrees + 5.0f, 0.0f));
+    SetFocus(*field, false);
     EXPECT_NEAR(Stored(entity).GetScale().x, 2.0f, kTolerance);
 }

@@ -807,7 +807,10 @@ void TileMapPaintTool::OnPointerEvent(const ScenePointerEvent& event)
 
     int32 cellX = 0;
     int32 cellY = 0;
-    if (!RayToCell(target, event.ray, cellX, cellY))
+    const GizmoRay worldRay{
+        Mathematics::Vector3(event.Ray.Origin - Mathematics::WorldPosition{}),
+        Mathematics::Vector3(event.Ray.Direction)};
+    if (!RayToCell(target, worldRay, cellX, cellY))
     {
         m_Overlay.HideCursor();
     ClearPreview();
@@ -1000,10 +1003,10 @@ void TileMapPaintTool::OnPointerEvent(const ScenePointerEvent& event)
     m_Overlay.UpdateSelection(target, m_Selection, m_PendingRect);
 }
 
-void TileMapPaintTool::OnKeyEvent(const SceneKeyEvent& event)
+bool TileMapPaintTool::OnKeyEvent(const SceneKeyEvent& event)
 {
     if (!event.pressed || !m_EditContext)
-        return;
+        return false;
 
     const int key = static_cast<int>(event.keyCode);
     const int mods = static_cast<int>(event.mods);
@@ -1015,20 +1018,20 @@ void TileMapPaintTool::OnKeyEvent(const SceneKeyEvent& event)
         if (matches(TileMapToolShortcutName(tool)))
         {
             m_EditContext->SetTool(tool);
-            return;
+            return true;
         }
     }
 
     if (matches("Copy Tiles"))
     {
         (void)CopySelection();
-        return;
+        return true;
     }
     if (matches("Cut Tiles"))
     {
         if (CopySelection())
             EraseSelection("Cut Tiles");
-        return;
+        return true;
     }
     if (matches("Paste Tiles"))
     {
@@ -1038,7 +1041,7 @@ void TileMapPaintTool::OnKeyEvent(const SceneKeyEvent& event)
             (void)PasteAt(m_HoverCellX, m_HoverCellY);
         else if (m_Selection.Valid)
             (void)PasteAt(m_Selection.MinX, m_Selection.MinY);
-        return;
+        return true;
     }
 
     // Orientation hotkeys mirror the palette's flip/rotate buttons so a stamp
@@ -1061,6 +1064,9 @@ void TileMapPaintTool::OnKeyEvent(const SceneKeyEvent& event)
         (void)MoveSelectionBy(0, 1);
     else if (matches("Nudge Down"))
         (void)MoveSelectionBy(0, -1);
+    else
+        return false;
+    return true;
 }
 
 void TileMapPaintTool::EraseSelection(const char* strokeName)

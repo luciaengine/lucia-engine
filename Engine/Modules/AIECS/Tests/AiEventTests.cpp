@@ -31,8 +31,8 @@ constexpr const char* kGuard = R"({ "root": { "id": 1, "name": "Guard", "childre
 // One state that runs Shout.
 constexpr const char* kShouter = R"({ "root": { "id": 1, "name": "Shout", "tasks": ["Shout"] } })";
 
-// The agent id and the first payload word of each event a Listen task got at its enter or its tick, in call order.
-std::vector<std::pair<ECS::EntityId, uint32>> g_Heard;
+// The agent and the first payload word of each event a Listen task got at its enter or its tick, in call order.
+std::vector<std::pair<ECS::EntityHandle, uint32>> g_Heard;
 // The target of each Shout.
 ECS::EntityHandle g_ShoutTarget;
 uint16 g_AlarmType = 0;
@@ -40,7 +40,7 @@ uint16 g_AlarmType = 0;
 void EnterListen(AIECS::AiTaskContext& context)
 {
     for (const AIECS::AiEvent& event : context.GetEvents())
-        g_Heard.emplace_back(context.GetAgent().Bits(), event.Payload[0]);
+        g_Heard.emplace_back(context.GetAgent(), event.Payload[0]);
 }
 
 AIECS::AiTaskStatus TickListen(AIECS::AiTaskContext& context)
@@ -83,9 +83,8 @@ ECS::EntityHandle AddAgent(ECS::World& world, uint16 program, ECS::EntityHandle 
 {
     Components::AiAgent agent;
     agent.Program = program;
-    Components::AiStateTree tree;
-    tree.Group = group;
-    return world.Create(agent, tree, Components::AiCellsSmall{}).GetHandle();
+    agent.Group = group;
+    return world.Create(agent, Components::AiCellsSmall{}).GetHandle();
 }
 
 uint16 LeafOf(const ECS::World& world, ECS::EntityHandle entity)
@@ -135,7 +134,7 @@ TEST(AiEvents, AnEventFiresOnTheAgentsNextStepWhateverItsCadence)
     }
     EXPECT_EQ(LeafOf(world, slow), kAlert);
     test.Step(2 * kSlowCadence);
-    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<ECS::EntityId, uint32>(slow.Bits(), 9)), 1);
+    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<ECS::EntityHandle, uint32>(slow, 9)), 1);
 }
 
 TEST(AiEvents, AnEventToAGroupReachesEveryMemberInEntityOrder)
@@ -154,7 +153,7 @@ TEST(AiEvents, AnEventToAGroupReachesEveryMemberInEntityOrder)
     EXPECT_EQ(LeafOf(world, first), kAlert);
     EXPECT_EQ(LeafOf(world, second), kAlert);
     EXPECT_EQ(LeafOf(world, outsider), kIdle);
-    EXPECT_EQ(g_Heard, (std::vector<std::pair<ECS::EntityId, uint32>>{{first.Bits(), 7}, {second.Bits(), 7}}));
+    EXPECT_EQ(g_Heard, (std::vector<std::pair<ECS::EntityHandle, uint32>>{{first, 7}, {second, 7}}));
 }
 
 TEST(AiEvents, EventsOfOneTickArriveInSourceOrderWhateverThePostOrder)
@@ -170,7 +169,7 @@ TEST(AiEvents, EventsOfOneTickArriveInSourceOrderWhateverThePostOrder)
     AIECS::PostAiEvent(world, {.Type = g_AlarmType, .Source = low, .Target = listener, .Payload = {1, 0}});
     g_Heard.clear();
     test.Step();
-    EXPECT_EQ(g_Heard, (std::vector<std::pair<ECS::EntityId, uint32>>{{listener.Bits(), 1}, {listener.Bits(), 2}}));
+    EXPECT_EQ(g_Heard, (std::vector<std::pair<ECS::EntityHandle, uint32>>{{listener, 1}, {listener, 2}}));
 }
 
 TEST(AiEvents, TaskPostsOnJobsArriveInEntityOrderAtTheNextTick)
@@ -266,7 +265,7 @@ TEST(AiEvents, TwoSchedulesOnOneWorldDeliverAnEventOnceAndTheQueueOutlivesEither
         tick = AiTestWorld::StepSchedule(*extra, world, tick);
     }
     EXPECT_EQ(LeafOf(world, agent), kAlert);
-    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<ECS::EntityId, uint32>(agent.Bits(), 7)), 1);
+    EXPECT_EQ(std::count(g_Heard.begin(), g_Heard.end(), std::pair<ECS::EntityHandle, uint32>(agent, 7)), 1);
 
     extra.reset();
     AiTestWorld::StepSchedule(systems, world, tick);

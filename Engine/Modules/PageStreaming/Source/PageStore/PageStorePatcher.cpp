@@ -7,6 +7,7 @@
 
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Types/ByteBuffer.h"
+#include "Types/FlatMap.h"
 
 #include <algorithm>
 #include <cstring>
@@ -56,7 +57,7 @@ Span OwningPages(Span samples)
     return {samples.First / kPageOwnedSamples, samples.Last / kPageOwnedSamples};
 }
 
-// The finer level's samples over a window, gathered from the owned samples of its stored pages.
+// The finer level's samples that one coarser page reads, copied from the owned samples of its stored pages.
 struct FinerWindow
 {
     Span X;
@@ -126,32 +127,81 @@ enum class PageRemake : uint8
     Changed,
 };
 
-// Copies the owned samples of page (px, pz) of `level` that lie in `window`, decoded from `source`, a
-// store whose pages have `sourceApron` samples of apron. False when the store does not hold the page.
-bool GatherFinerPage(PageStoreWriter& source, const PageCodec& codec, uint32 level, uint32 px, uint32 pz,
-                     uint32 sourceApron, FinerWindow& window)
+// The finer pages that the remade pages of one level read, each decoded once: the owned samples of each
+// page (kPageOwnedSamples rows of kPageOwnedSamples texels), empty when the store does not hold the page.
+using GatheredFinerPages = FlatMap<PageAddress, std::vector<uint8>>;
+
+// Decodes the owned samples of `address` from `source`, a store whose pages have `sourceApron` samples
+// of apron. False when the store does not hold the page.
+bool GatherFinerPage(PageStoreWriter& source, const PageCodec& codec, const PageAddress& address, uint32 sourceApron,
+                     uint32 texelBytes, std::vector<uint8>& outOwned)
 {
-    const PageAddress address{0, static_cast<uint8>(level), px, pz};
     PageIndexEntry entry;
     ByteBuffer stored;
     if (!source.ReadPage(address, stored, entry))
         return false;
     const uint32 sourceStride = kPageOwnedSamples + 2u * sourceApron;
-    std::vector<uint8> samples(static_cast<std::size_t>(sourceStride) * sourceStride * window.TexelBytes);
-    codec.Decode(level, entry, stored, samples);
-    const uint32 x0 = std::max(px * kPageOwnedSamples, window.X.First);
-    const uint32 x1 = std::min(px * kPageOwnedSamples + kPageOwnedSamples - 1u, window.X.Last);
-    const uint32 z0 = std::max(pz * kPageOwnedSamples, window.Z.First);
-    const uint32 z1 = std::min(pz * kPageOwnedSamples + kPageOwnedSamples - 1u, window.Z.Last);
-    for (uint32 z = z0; z <= z1; ++z)
-    {
-        const std::size_t from = (static_cast<std::size_t>(z - pz * kPageOwnedSamples + sourceApron) * sourceStride +
-                                  (x0 - px * kPageOwnedSamples + sourceApron)) *
-                                 window.TexelBytes;
-        std::memcpy(window.Texel(x0, z), samples.data() + from,
-                    static_cast<std::size_t>(x1 - x0 + 1u) * window.TexelBytes);
-    }
+    std::vector<uint8> samples(static_cast<std::size_t>(sourceStride) * sourceStride * texelBytes);
+    codec.Decode(address.Level, entry, stored, samples);
+    const std::size_t rowBytes = static_cast<std::size_t>(kPageOwnedSamples) * texelBytes;
+    outOwned.resize(rowBytes * kPageOwnedSamples);
+    for (uint32 row = 0; row < kPageOwnedSamples; ++row)
+        std::memcpy(outOwned.data() + row * rowBytes,
+                    samples.data() + (static_cast<std::size_t>(row + sourceApron) * sourceStride + sourceApron) * texelBytes,
+                    rowBytes);
     return true;
+}
+
+// Fills `window` with the finer samples that coarser page `address` reads, from the gathered pages.
+void FillFinerWindow(const GatheredFinerPages& gathered, const PageAddress& address, uint32 apron,
+                     const PageStoreLevel& finer, uint32 texelBytes, FinerWindow& window)
+{
+    window.TexelBytes = texelBytes;
+    window.X = FinerSamplesRead(address.X, apron, finer.SamplesX);
+    window.Z = FinerSamplesRead(address.Z, apron, finer.SamplesZ);
+    window.PagesX = OwningPages(window.X);
+    window.PagesZ = OwningPages(window.Z);
+    window.Texels.resize(static_cast<std::size_t>(window.X.Count()) * window.Z.Count() * texelBytes);
+    window.PageReady.assign(static_cast<std::size_t>(window.PagesX.Count()) * window.PagesZ.Count(), 0u);
+    const uint8 finerLevel = static_cast<uint8>(address.Level - 1u);
+    for (uint32 pz = window.PagesZ.First; pz <= window.PagesZ.Last; ++pz)
+        for (uint32 px = window.PagesX.First; px <= window.PagesX.Last; ++px)
+        {
+            const std::vector<uint8>* gatheredPage = gathered.Find(PageAddress{0, finerLevel, px, pz});
+            if (!gatheredPage || gatheredPage->empty())
+                continue;
+            const uint8* owned = gatheredPage->data();
+            window.PageReady[static_cast<std::size_t>(pz - window.PagesZ.First) * window.PagesX.Count() +
+                             (px - window.PagesX.First)] = 1u;
+            const uint32 x0 = std::max(px * kPageOwnedSamples, window.X.First);
+            const uint32 x1 = std::min(px * kPageOwnedSamples + kPageOwnedSamples - 1u, window.X.Last);
+            const uint32 z0 = std::max(pz * kPageOwnedSamples, window.Z.First);
+            const uint32 z1 = std::min(pz * kPageOwnedSamples + kPageOwnedSamples - 1u, window.Z.Last);
+            for (uint32 z = z0; z <= z1; ++z)
+            {
+                const std::size_t from = (static_cast<std::size_t>(z - pz * kPageOwnedSamples) * kPageOwnedSamples +
+                                          (x0 - px * kPageOwnedSamples)) *
+                                         texelBytes;
+                std::memcpy(window.Texel(x0, z), owned + from, static_cast<std::size_t>(x1 - x0 + 1u) * texelBytes);
+            }
+        }
+}
+
+// The finer pages that the pages of `remade` read: sorted, each once.
+std::vector<PageAddress> FinerPagesOf(std::span<const PageAddress> remade, uint32 apron, const PageStoreLevel& finer)
+{
+    std::vector<PageAddress> pages;
+    for (const PageAddress& address : remade)
+    {
+        const Span x = OwningPages(FinerSamplesRead(address.X, apron, finer.SamplesX));
+        const Span z = OwningPages(FinerSamplesRead(address.Z, apron, finer.SamplesZ));
+        for (uint32 pz = z.First; pz <= z.Last; ++pz)
+            for (uint32 px = x.First; px <= x.Last; ++px)
+                pages.push_back(PageAddress{0, static_cast<uint8>(address.Level - 1u), px, pz});
+    }
+    std::ranges::sort(pages);
+    pages.erase(std::ranges::unique(pages).begin(), pages.end());
+    return pages;
 }
 
 // The finer pages that the 3 x 3 taps of coarser sample `sample` read.
@@ -424,61 +474,59 @@ bool PageStorePatcher::RefilterSpan(uint32 level, uint32 firstX, uint32 lastX, u
     const PageStoreLevel& finer = layout.Levels[level - 1u];
     const Span pagesX{firstX, lastX};
     const Span pagesZ{firstZ, lastZ};
+    std::vector<PageAddress> remade;
+    remade.reserve(static_cast<std::size_t>(pagesX.Count()) * pagesZ.Count());
+    for (uint32 pz = pagesZ.First; pz <= pagesZ.Last; ++pz)
+        for (uint32 px = pagesX.First; px <= pagesX.Last; ++px)
+        {
+            const std::size_t index = static_cast<std::size_t>(pz - pagesZ.First) * pagesX.Count() + (px - pagesX.First);
+            if (remake[index] != 0u)
+                remade.push_back(PageAddress{0, static_cast<uint8>(level), px, pz});
+        }
 
-    // The finer samples every remade page reads, from the pages that own them: a Bc5 store's from
-    // its unencoded store.
+    // The finer samples the remade pages read, each finer page decoded once: a Bc5 store's from its
+    // unencoded store.
     PageStoreWriter& source = m_Unencoded ? *m_Unencoded : m_Writer;
     const PageCodec& sourceCodec = m_Unencoded ? *m_UnencodedCodec : *m_Codec;
     const uint32 sourceStride = PageStrideTexels(source.Layout().Header.Format);
     const uint32 sourceApron = (sourceStride - kPageOwnedSamples) / 2u;
-    FinerWindow window;
-    window.TexelBytes = texelBytes;
-    window.X = {FinerSamplesRead(pagesX.First, apron, finer.SamplesX).First,
-                FinerSamplesRead(pagesX.Last, apron, finer.SamplesX).Last};
-    window.Z = {FinerSamplesRead(pagesZ.First, apron, finer.SamplesZ).First,
-                FinerSamplesRead(pagesZ.Last, apron, finer.SamplesZ).Last};
-    window.PagesX = OwningPages(window.X);
-    window.PagesZ = OwningPages(window.Z);
-    window.Texels.resize(static_cast<std::size_t>(window.X.Count()) * window.Z.Count() * texelBytes);
-    window.PageReady.assign(static_cast<std::size_t>(window.PagesX.Count()) * window.PagesZ.Count(), 0u);
-    JobSystem::ParallelFor(m_Pool, window.PageReady.size(), [&](std::size_t i) {
-        const uint32 px = window.PagesX.First + static_cast<uint32>(i % window.PagesX.Count());
-        const uint32 pz = window.PagesZ.First + static_cast<uint32>(i / window.PagesX.Count());
-        window.PageReady[i] = GatherFinerPage(source, sourceCodec, level - 1u, px, pz, sourceApron, window) ? 1u : 0u;
+    // The addresses arrive sorted, so each insert lands at the end of the map.
+    GatheredFinerPages gathered;
+    for (const PageAddress& address : FinerPagesOf(remade, apron, finer))
+        gathered.InsertOrAssign(address, {});
+    JobSystem::ParallelFor(m_Pool, gathered.Size(), [&](std::size_t i) {
+        auto& [address, owned] = *(gathered.begin() + static_cast<std::ptrdiff_t>(i));
+        if (!GatherFinerPage(source, sourceCodec, address, sourceApron, texelBytes, owned))
+            owned.clear();
     });
 
-    const std::size_t remakeCount = static_cast<std::size_t>(pagesX.Count()) * pagesZ.Count();
-    std::vector<EncodedPage> encoded(remakeCount);
-    std::vector<EncodedPage> unencoded(remakeCount);
-    std::vector<PageRemake> outcome(remakeCount, PageRemake::Waiting);
-    JobSystem::ParallelFor(m_Pool, remakeCount, [&](std::size_t i) {
-        if (remake[i] == 0u)
-            return;
-        const uint32 px = pagesX.First + static_cast<uint32>(i % pagesX.Count());
-        const uint32 pz = pagesZ.First + static_cast<uint32>(i / pagesX.Count());
-        const PageAddress address{0, static_cast<uint8>(level), px, pz};
+    std::vector<EncodedPage> encoded(remade.size());
+    std::vector<EncodedPage> unencoded(remade.size());
+    std::vector<PageRemake> outcome(remade.size(), PageRemake::Waiting);
+    JobSystem::ParallelFor(m_Pool, remade.size(), [&](std::size_t i) {
+        const PageAddress& address = remade[i];
+        FinerWindow window;
+        FillFinerWindow(gathered, address, apron, finer, texelBytes, window);
         const FinerCoverage coverage = CoverageOf(layout, address, window);
         std::vector<uint8> samples;
         if (coverage == FinerCoverage::None || (coverage == FinerCoverage::Some && !ReadStoredSamples(address, samples)))
             return;
-        FilterCoarserPage(layout, level, px, pz, window, coverage == FinerCoverage::All, samples);
+        FilterCoarserPage(layout, level, address.X, address.Z, window, coverage == FinerCoverage::All, samples);
         EncodePage(level, samples, encoded[i], unencoded[i]);
         outcome[i] = HoldsPage(address, encoded[i], unencoded[i]) ? PageRemake::Unchanged : PageRemake::Changed;
     });
 
     // Written in address order, so the store's bytes do not depend on the workers.
-    for (std::size_t i = 0; i < remakeCount; ++i)
+    for (std::size_t i = 0; i < remade.size(); ++i)
     {
         if (outcome[i] == PageRemake::Unchanged)
             m_PagesUnchanged.fetch_add(1);
         if (outcome[i] != PageRemake::Changed)
             continue;
-        const PageAddress address{0, static_cast<uint8>(level), pagesX.First + static_cast<uint32>(i % pagesX.Count()),
-                                  pagesZ.First + static_cast<uint32>(i / pagesX.Count())};
-        if (!StorePage(address, encoded[i], unencoded[i]))
+        if (!StorePage(remade[i], encoded[i], unencoded[i]))
             return false;
         m_PagesWritten.fetch_add(1);
-        outChanged.push_back(address);
+        outChanged.push_back(remade[i]);
     }
     return true;
 }

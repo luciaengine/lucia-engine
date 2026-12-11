@@ -1,7 +1,7 @@
 #pragma once
 
+#include "Ocean/OceanAnchor.h"
 #include "Ocean/OceanPreparedDispatch.h"
-
 #include "Ocean/OceanTypes.h"
 
 #include "Rendering/Core/Device.h" // DescriptorSetLayoutDesc
@@ -56,7 +56,9 @@ public:
     bool Initialize(::GameEngine::Rendering::IDevice* device);
     bool IsReady() const { return m_Ready; }
 
-    void BeginFrame(float cameraX, float cameraZ);
+    // Snaps the tile to the eye on the world texel grid, in the eye's anchor frame.
+    void BeginFrame(const OceanSnapEye& eye);
+    // `layout` is in the frame of the eye that BeginFrame took.
     void SetFrameInputs(::GameEngine::Rendering::TextureHandle dynWaves,
                         ::GameEngine::Rendering::SamplerHandle dynSampler,
                         const OceanCascadeLayoutGPU& layout);
@@ -94,10 +96,12 @@ public:
         m_Ring.OnFrameStreamRetired(frame);
     }
 
-    bool Sample(float worldX, float worldZ, float& outHeight) const;
-    void OnOriginShift(float32 shiftX, float32 shiftZ, bool invalidate);
+    // The height at (x, z) of the anchor frame `frame`, read in the anchor the slot was queried in.
+    bool Sample(const OceanAnchor& frame, float x, float z, float& outHeight) const;
 
 private:
+    friend struct OceanReadbackTestAccess;
+
     static constexpr uint32 kResolution = 256;
     static constexpr float kTileMeters = 512.0f;
 
@@ -107,12 +111,13 @@ private:
     ::GameEngine::Rendering::ComputePipelineId m_Pipe{};
     ::GameEngine::Rendering::DescriptorSetLayoutDesc m_Layout;
 
-    // Tile origin stamped when the dispatch writes a slot; the CPU sample
+    // Tile origin and its anchor stamped when the dispatch writes a slot; the CPU sample
     // window must match the tile the data was QUERIED for, not the current one.
     struct ReadbackMeta
     {
         float OriginX = 0.0f;
         float OriginZ = 0.0f;
+        OceanAnchor Anchor;
     };
     ::GameEngine::Rendering::RenderGraph::RGReadbackRing<ReadbackMeta> m_Ring;
 
@@ -121,6 +126,7 @@ private:
     OceanCascadeLayoutGPU m_CascadeLayout{};
     float m_OriginX = 0.0f;
     float m_OriginZ = 0.0f;
+    OceanAnchor m_Anchor;
     const float m_TexelSize = kTileMeters / float(kResolution);
 
     mutable std::mutex m_Mutex;
@@ -128,6 +134,7 @@ private:
     bool m_HasData = false;
     float m_ReadOriginX = 0.0f;
     float m_ReadOriginZ = 0.0f;
+    OceanAnchor m_ReadAnchor;
 };
 
 } // namespace GameEngine::Ocean

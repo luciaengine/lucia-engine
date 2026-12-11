@@ -43,8 +43,7 @@ struct ApiScanResult
 // refused with the file, the line and the fix.
 namespace ApiScanner
 {
-ApiScanResult Scan(const std::filesystem::path& modulesDir, const std::vector<std::filesystem::path>& searchDirs,
-                   std::uint32_t entityBytes);
+ApiScanResult Scan(const std::filesystem::path& modulesDir, const std::vector<std::filesystem::path>& searchDirs);
 }
 
 } // namespace GameEngine::ComponentScanner

@@ -11,11 +11,13 @@
 #include "UI/UIElement.h"
 #include "UI/UIManager.h"
 #include "UI/UIPrimitive.h"
+#include "UIManager/UIRenderCacheAccess.h"
 
 #include "TestTempDir.h"
 
 using namespace GameEngine;
 using namespace GameEngine::Rendering;
+using RenderCache = UIRenderCacheAccess::RenderCache;
 
 // A position element with overflow:hidden owns a clip slot that masks its
 // children. Scrolling a ScrollView moves that owner without re-solving Yoga:
@@ -129,9 +131,10 @@ TEST(DrainClipCoherenceTests, OverflowClipTracksScrollTranslationOnDrainFrame)
     if (!fx.Init())
         GTEST_SKIP() << "no headless GPU device";
 
+    const RenderCache& clipCache = UIRenderCacheAccess::Cache(*fx.Clip);
     // Settled baseline: the owner owns a clip slot at its resting rect.
-    ASSERT_NE(fx.Clip->m_ClipSlotIdx, UI::kNoClip) << "overflow:hidden owner must own a clip slot";
-    const uint16_t slot = fx.Clip->m_ClipSlotIdx;
+    ASSERT_NE(clipCache.ClipSlotIndex, UI::kNoClip) << "overflow:hidden owner must own a clip slot";
+    const uint16_t slot = clipCache.ClipSlotIndex;
     const UI::UIClipRect* baseClip = fx.Ui->PeekClipRectForTesting(slot);
     ASSERT_NE(baseClip, nullptr);
     const float baseClipY = baseClip->Rect[1];
@@ -151,7 +154,7 @@ TEST(DrainClipCoherenceTests, OverflowClipTracksScrollTranslationOnDrainFrame)
     // ...and the drain must have moved its clip slot with it. A stale clip
     // (drain skipped the slot rewrite) would still read baseClipY here and shave
     // the top kScrollPx of the owner's children.
-    ASSERT_EQ(fx.Clip->m_ClipSlotIdx, slot) << "clip slot is persistent across the drain";
+    ASSERT_EQ(clipCache.ClipSlotIndex, slot) << "clip slot is persistent across the drain";
     const UI::UIClipRect* scrolledClip = fx.Ui->PeekClipRectForTesting(slot);
     ASSERT_NE(scrolledClip, nullptr);
     EXPECT_NEAR(scrolledClip->Rect[1], baseClipY - kScrollPx, 0.5f)

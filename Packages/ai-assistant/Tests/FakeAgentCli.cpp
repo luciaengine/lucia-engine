@@ -7,7 +7,9 @@
 //
 //   any command        in mode silent: prints nothing and exits 0
 //   `--version`        "2.1.290 (Claude Code)", or "<x> (Claude Code)" in mode `version <x>`;
-//                      in mode slow-version a 60 s sleep first
+//                      in mode slow-version a 60 s sleep first; in mode endless-version the
+//                      version line again and again until the program is stopped; in mode
+//                      endless-line one line with no end
 //   `auth status`      Claude's login JSON (with an email and organization the row must not
 //                      show); authMethod "api_key" when ANTHROPIC_API_KEY is set; in mode
 //                      logged-out {"loggedIn":false}, exit 1
@@ -30,6 +32,8 @@
 //     exit-early       a Claude stream's init and first delta, "fixture failure" on stderr,
 //                      then exit code 3 without a result
 //     overlong         a Claude init, a stdout line of 1 MiB + 1 bytes, then a successful result
+//     overlong-unfinished
+//                      the same without the result
 //     unknown-thread   what codex 0.162.0-alpha.2 does for `exec resume <unknown id>`: nothing on
 //                      stdout, "no rollout found" on stderr, exit code 1
 
@@ -193,11 +197,12 @@ int Turn(const std::string& stdinText, const std::string& arguments)
                    stderr);
         return 1;
     }
-    if (mode == "overlong")
+    if (mode == "overlong" || mode == "overlong-unfinished")
     {
         PrintLine(kInit);
         PrintLine(std::string(kOverlongLineBytes, 'x'));
-        PrintLine(ResultLine());
+        if (mode == "overlong")
+            PrintLine(ResultLine());
         return 0;
     }
     std::fputs("fake: unknown mode\n", stderr);
@@ -225,6 +230,12 @@ int main(int argc, char** argv)
     {
         if (Mode() == "slow-version")
             std::this_thread::sleep_for(std::chrono::seconds(60));
+        if (Mode() == "endless-version")
+            for (;;)
+                PrintLine("2.1.290 (Claude Code)");
+        if (Mode() == "endless-line")
+            for (const std::string chunk(4096, 'x');;)
+                std::fwrite(chunk.data(), 1, chunk.size(), stdout);
         constexpr std::string_view kVersionMode = "version ";
         const std::string mode = Mode();
         const std::string version = mode.starts_with(kVersionMode) ? mode.substr(kVersionMode.size()) : "2.1.290";

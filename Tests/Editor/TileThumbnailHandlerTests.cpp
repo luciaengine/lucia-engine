@@ -59,7 +59,7 @@ protected:
 
         m_JobSystem = std::make_unique<JobSystem::WorkStealingThreadPool>(2);
         m_AssetManager = std::make_unique<AssetManager>();
-        ASSERT_TRUE(m_AssetManager->Initialize(m_ProjectDir, m_JobSystem.get()));
+        ASSERT_TRUE(m_AssetManager->Initialize(m_ProjectDir));
 
         m_AtlasGuid = Register(m_AssetsDir / "atlas.png");
         ASSERT_FALSE(m_AtlasGuid.IsNull());

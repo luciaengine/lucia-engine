@@ -9,7 +9,7 @@
 #include "Rendering/Materials/MaterialBuildContext.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
 #include "Rendering/ShaderGraph/SgTagParser.h"
-#include "AssetCore/SharedFileRead.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Rendering/Materials/MaterialShaderIncludeRoots.h"
 #include "Types/PathUtils.h"
 

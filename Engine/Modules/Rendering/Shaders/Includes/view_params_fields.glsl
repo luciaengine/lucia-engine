@@ -1,5 +1,5 @@
 // Shared per-view ViewParams std140 field list — the single source for the
-// canonical block (view_params.glsl, set 0 binding 7, 464 B), its truncated
+// canonical block (view_params.glsl, set 0 binding 7, 480 B), its truncated
 // prefixes declared inline by the packaged Forward+ / post-FX shaders, and the
 // C++ mirror (Rendering/Core/ViewParamsLayout.h). Field order and std140
 // offsets are a GPU ABI; every declaration derives from this list via #include,
@@ -11,15 +11,16 @@
 //   C++:   #define GE_VP_MAT4(n) float n[16]; #define GE_VP_VEC4(n) float n[4];
 //
 // Prefix rule: a shorter consumer declares an exact leading prefix by #defining
-// a level guard BEFORE the include. The full 464 B block is the default.
+// a level guard BEFORE the include. The full 480 B block is the default.
 //   GE_VIEWPARAMS_CORE_ONLY -> 176 B (invProj, viewRel, depthTerms, viewRanges, cameraPosRel)
 //   GE_VIEWPARAMS_OMIT_PROJ -> 192 B (adds screenSize; omits proj)
-//   (neither)               -> 464 B (adds proj, mipBiasParams, invViewRel, prevViewProjRel,
-//                                 taaJitter, exposureParams, renderOrigin and pixelationBand)
+//   (neither)               -> 480 B (adds proj, mipBiasParams, invViewRel, prevViewProjRel,
+//                                 taaJitter, exposureParams, renderOrigin, pixelationBand, and skyLight)
 //                                 — canonical block + C++ mirror
 //
-// Every position field is relative to the render origin (RenderOrigin.h); in sector (0,0,0) it holds
-// the full-world bits. For a world position, add GE_ViewOrigin() (view_origin.glsl).
+// The block holds no full-world field. The view, its inverse, the eye and the previous view-projection
+// are relative to the origin of the render origin sector (RenderOrigin.h). In sector (0,0,0) they hold
+// the bits of their full-world partners. For a world position, add GE_ViewOrigin() (view_origin.glsl).
 //
 // Order and offsets are shared with every consumer: change them only together with
 // ViewParamsLayout.h and the packaged copies of the block.
@@ -35,7 +36,10 @@ GE_VP_VEC4(ge_screenSize)  // 176  xy=resolution px, zw=1/resolution
 GE_VP_MAT4(ge_proj)        // 192  view->clip (== inverse(ge_invProj))
 GE_VP_VEC4(ge_mipBiasParams) // 256 x=material mip bias: log2(renderW/outputW), [-2,0] — TAAU
                              //     texture-sharpness compensation, exactly 0.0 when the view
-                             //     is not upscaling. yzw reserved.
+                             //     is not upscaling. y=the view's jitter phase (0 to the sequence
+                             //     length - 1) when TAA or temporal FXAA drives the view, else 0.
+                             //     A shadow view binds a copy whose y is 0 (ShadowViewParams).
+                             //     zw reserved.
 GE_VP_MAT4(ge_invViewRel)      // 272 view->origin-relative (inverse of ge_viewRel): rebuild a
                                //     position without a per-pixel matrix inverse.
 GE_VP_MAT4(ge_prevViewProjRel) // 336 previous rendered frame's UNJITTERED origin-relative->clip,
@@ -53,5 +57,7 @@ GE_VP_VEC4(ge_exposureParams) // 416 the exposure the tonemap applies to this vi
 GE_VP_VEC4(ge_renderOrigin)    // 432 xyz = the render origin sector (integers stored as float),
                                //     w = the sector size in meters. Origin = xyz * w.
 GE_VP_VEC4(ge_pixelationBand)  // 448 x=start, y=end, z=enabled, w=distance mode.
+GE_VP_VEC4(ge_skyLight)        // 464 x = the planet light's share of this view's sky light on a sphere, 0 to 1
+                               //     (ImageBasedLightingFeature::DecideSkyLightViewShare). yzw reserved.
 #endif
 #endif

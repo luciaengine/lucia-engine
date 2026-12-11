@@ -117,7 +117,6 @@ float SameSurfaceWeight(vec3 centreNormal, vec2 uv)
     vec3 normalWS;
     return SurfaceNormalAt(uv, normalWS) && dot(centreNormal, normalWS) >= kSameSurfaceCos ? 1.0 : 0.0;
 }
-
 void BlurTaps(sampler2D rough, sampler2D glossy, sampler2D irradiance, vec2 uv, vec2 texel,
               float centreDepth, bool lobes, out vec4 roughOut, out vec4 glossyOut,
               out vec4 irradianceOut)

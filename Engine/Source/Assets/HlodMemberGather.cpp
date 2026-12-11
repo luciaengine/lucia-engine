@@ -10,9 +10,11 @@
 #include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
 #include "Components/Weather/SurfaceWeathering.h"
+#include "Engine/Rendering/ModelMaterialState/ModelMaterialStateSetup.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Mathematics/Geometry.h"
 #include "Types/Fnv1a.h"
+#include "Types/FlatMap.h"
 
 #include "ECS/Components.h"
 #include "ECS/Entity.h"
@@ -20,6 +22,7 @@
 #include "ECS/World.h"
 
 #include <string>
+#include <vector>
 
 namespace GameEngine {
 namespace Hlod {
@@ -50,6 +53,20 @@ GUID MemberStableId(const Components::SceneEntityTag* tag, GameEngine::ECS::Enti
     return GUID::Derive(GUID::Null(), "hlod-member-runtime:" + std::to_string(e.Bits()));
 }
 
+// The follow material of `submeshIndex`, built once per model of a gather; offline bakes have no
+// MeshGPURegistry.
+GUID ModelFollowMaterial(FlatMap<GUID, std::vector<GUID>>& followMaterialsByModel, const GUID& modelGuid,
+                         const ModelAsset& model, uint32 submeshIndex) {
+    const std::vector<GUID>* followMaterials = followMaterialsByModel.Find(modelGuid);
+    if (followMaterials == nullptr) {
+        const std::vector<GUID> slotMaterials =
+            Engine::Renderer::ResolveModelSlotMaterials(modelGuid, model);
+        followMaterials = &followMaterialsByModel.InsertOrAssign(
+            modelGuid, Engine::Renderer::BuildModelFollowMaterials(model, slotMaterials));
+    }
+    return submeshIndex < followMaterials->size() ? (*followMaterials)[submeshIndex] : GUID::Null();
+}
+
 } // namespace
 
 GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelResolver& resolveModel) {
@@ -67,6 +84,8 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
                                         .Count();
         out.SkippedDisabled = static_cast<uint32>(everyRenderer.Count() - visited);
     }
+
+    FlatMap<GUID, std::vector<GUID>> followMaterialsByModel;
 
     world.Query<
              GameEngine::ECS::Read<GameEngine::Components::WorldTransform>,
@@ -113,12 +132,6 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
                 return;
             }
 
-            const GUID materialGuid = mr.materialAssetGuid.ToGuid();
-            if (materialGuid.IsNull()) {
-                ++out.SkippedNoMaterial;
-                return;
-            }
-
             const GUID modelGuid = mr.modelAssetGuid.ToGuid();
             const ModelAsset* model = modelGuid.IsNull() ? nullptr : resolveModel(modelGuid);
             if (model == nullptr || model->GetMeshCount() == 0) {
@@ -140,6 +153,16 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
                 return;
             }
 
+            const GUID followMaterial =
+                mr.materialAssetGuid.IsNull()
+                    ? ModelFollowMaterial(followMaterialsByModel, modelGuid, *model, submeshIndex)
+                    : GUID::Null();
+            const GUID materialGuid = Engine::Renderer::DrawnMaterialGuid(mr, followMaterial);
+            if (materialGuid.IsNull()) {
+                ++out.SkippedNoMaterial;
+                return;
+            }
+
             MemberInput member;
             member.StableId = MemberStableId(tag, e);
             member.MaterialGuid = materialGuid;
@@ -150,25 +173,15 @@ GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelReso
                 Fold(Fold(Hashing::kFnv1a64OffsetBasis, model->GetSourceContentHash()), submeshIndex);
             member.MeshHandleKey = Fold(GuidFold(Hashing::kFnv1a64OffsetBasis, modelGuid), submeshIndex);
 
-            const Mathematics::Matrix4x4 world = xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{});
-            for (int i = 0; i < 16; ++i)
-                member.WorldMatrix[i] = world.Data()[i];
-
-            Mathematics::AABB worldAabb;
-            if (localBounds != nullptr) {
-                worldAabb = localBounds->Box.TransformToAABB(world.Data());
-            } else {
-                const Mathematics::BoundingBox box = Mathematics::BoundingBox::FromMinMax(
-                    Mathematics::Vector3{mesh.MinBounds[0], mesh.MinBounds[1], mesh.MinBounds[2]},
-                    Mathematics::Vector3{mesh.MaxBounds[0], mesh.MaxBounds[1], mesh.MaxBounds[2]});
-                worldAabb = box.TransformToAABB(world.Data());
-            }
-            member.WorldAabbMin[0] = worldAabb.min.x;
-            member.WorldAabbMin[1] = worldAabb.min.y;
-            member.WorldAabbMin[2] = worldAabb.min.z;
-            member.WorldAabbMax[0] = worldAabb.max.x;
-            member.WorldAabbMax[1] = worldAabb.max.y;
-            member.WorldAabbMax[2] = worldAabb.max.z;
+            // The exact pose: the bake builds each member in its cluster's frame from it.
+            member.Position = xf.Position;
+            member.Basis = xf.Basis;
+            member.LocalBounds =
+                localBounds != nullptr
+                    ? localBounds->Box
+                    : Mathematics::BoundingBox::FromMinMax(
+                          Mathematics::Vector3{mesh.MinBounds[0], mesh.MinBounds[1], mesh.MinBounds[2]},
+                          Mathematics::Vector3{mesh.MaxBounds[0], mesh.MaxBounds[1], mesh.MaxBounds[2]});
 
             member.ChosenLod = mesh.LODCount() - 1u; // coarsest authored/generated LOD
             // VB-budget estimate = what the bake actually copies: the chosen

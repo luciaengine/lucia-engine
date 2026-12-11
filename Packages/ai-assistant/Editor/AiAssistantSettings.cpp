@@ -9,9 +9,11 @@
 #include "Providers/TensorFoldConnection.h"
 #include "Setup/AiAssistantSetupPage.h"
 
+#include "Core/Engine.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Logger/Logger.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <atomic>
@@ -159,8 +161,11 @@ std::string ReadExecutable(const char* key, std::string_view programName)
 }
 
 // Stores an executable and moves s_SetupGeneration when it changed, so the setup is checked again.
-void WriteExecutable(const char* key, const std::string& current, const std::string& value)
+// A file manager's "Copy as path" and a shell quote a path with a space; the quotes are not part
+// of the name, so `typed` is stored without them and the whitespace around them.
+void WriteExecutable(const char* key, const std::string& current, const std::string& typed)
 {
+    const std::string value(UnquotedTextView(typed));
     if (value == current)
         return;
     WritePreference(key, value);
@@ -870,7 +875,10 @@ Editor::SettingsCategoryDescriptor AiAssistantSettings::BuildCategory()
         "codex model mode for new conversations claude code executable codex executable node executable "
         "hold the microphone to speak send when the microphone stops custom endpoint url openai compatible "
         "local model server ollama lm studio vllm llama.cpp tensorfold deepseek harness dsh monospaced prompt font tool requests per turn limit";
-    category.CreateContent = [] { return std::unique_ptr<UIElement>(std::make_unique<AiAssistantSetupPage>()); };
+    category.CreateContent = [] {
+        return std::unique_ptr<UIElement>(std::make_unique<AiAssistantSetupPage>(
+            EngineCore::GetInstance().GetJobSystem(), CliSessionProvider::SearchRoots::FromProcess()));
+    };
     return category;
 }
 

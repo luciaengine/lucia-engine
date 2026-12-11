@@ -1,7 +1,6 @@
 // An attach of an image without the attachment's usage refuses its pass: one error names the pass, the
 // image and the fix, and the graph declares nothing for the pass, so the pass is culled.
 
-#include "FramePools.h"
 #include "LogCapture.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Tests/RenderGraph/RGTestDevice.h"
@@ -57,6 +56,7 @@ void ExpectRefused(IDevice& device, const char* image, const char* usage, SetupF
     FramePools pools(&device);
     RGFrame frame(&device, &pools.Persistent, &pools.Transient, &pools.Ring);
     frame.BeginFrame(0);
+    GameEngine::TestLog::ScopedUninitializedLoggerRestore loggerRestore;
     std::vector<std::string> log;
     RGPass pass{};
     {
@@ -90,6 +90,7 @@ TEST(RGAttachUsage, ARefusedColorTargetRefusesThePassAndTheFrameExecutes)
     const RGTexture second = frame.CreateTexture("AU.SecondTarget", TargetDesc(TextureUsage::RenderTarget));
     const RGTexture live = frame.CreateTexture("AU.LiveTarget", TargetDesc(TextureUsage::RenderTarget));
 
+    GameEngine::TestLog::ScopedUninitializedLoggerRestore loggerRestore;
     std::vector<std::string> log;
     bool refusedRan = false;
     bool liveRan = false;
@@ -142,6 +143,7 @@ TEST(RGAttachUsage, AnImageThatStatesNoUsageIsRefusedAndAnOutsideImportAttaches)
     ASSERT_TRUE(outsideImage.IsValid());
     const RGTexture outside = frame.ImportExternalTexture("AU.Outside", outsideImage, ResourceState::Common);
 
+    GameEngine::TestLog::ScopedUninitializedLoggerRestore loggerRestore;
     std::vector<std::string> log;
     RGPass refused{};
     RGPass pooledRefused{};

@@ -84,10 +84,22 @@ struct Box2D
     static float SphereScale(const Vector3& scale) { return std::max({scale.x, scale.y}); }
     static bool ValidBox(const Vector3& v) { return v.x > 0 && v.y > 0; }
     static float ProjectedLength(const Vector3& v) { return b2Length(Vector(v)); }
-    static bool Intersects(const AABB& a, const AABB& b)
+    static WorldBox UnpackWorldBox(b2AABB bounds, double depth)
     {
-        return a.min.x <= b.max.x && a.max.x >= b.min.x &&
-               a.min.y <= b.max.y && a.max.y >= b.min.y;
+        const WorldPosition center{
+            (static_cast<double>(bounds.lowerBound.x) + static_cast<double>(bounds.upperBound.x)) * 0.5,
+            (static_cast<double>(bounds.lowerBound.y) + static_cast<double>(bounds.upperBound.y)) * 0.5,
+            depth};
+        const Vector3 halfExtents{
+            (bounds.upperBound.x - bounds.lowerBound.x) * 0.5f,
+            (bounds.upperBound.y - bounds.lowerBound.y) * 0.5f,
+            0.0f};
+        return {center, halfExtents};
+    }
+    static bool Intersects(const WorldBox& a, const WorldBox& b)
+    {
+        return std::abs(a.Center.X - b.Center.X) <= static_cast<double>(a.HalfExtents.x) + b.HalfExtents.x &&
+               std::abs(a.Center.Y - b.Center.Y) <= static_cast<double>(a.HalfExtents.y) + b.HalfExtents.y;
     }
     static constexpr auto SetFrictionMix = b2World_SetFrictionCallback;
     static constexpr auto SetRestitutionMix = b2World_SetRestitutionCallback;

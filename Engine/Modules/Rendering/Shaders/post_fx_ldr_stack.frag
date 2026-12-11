@@ -19,49 +19,58 @@ layout(push_constant) uniform LdrFxPC {
     float pad0;
 } pc;
 
+// Vignette: natural vignetting of a lens, light at field angle theta falls as cos^n(theta),
+// the cosine-fourth law for n = 4. tan(theta) at the frame corner at Intensity 1, Rounded off (56.3 degrees).
+const float kVignetteCornerTangent = 1.5;
+// The cosine power per unit Smoothness: the default Smoothness 0.2 gives the cos^4 law.
+const float kVignettePowerPerSmoothness = 20.0;
+
 float Luma(vec3 c)
 {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-// URP-exact procedural vignette (UberPost.hlsl), applied on display-referred LDR color.
-vec3 ApplyVignette(vec3 c, vec2 uv)
+// Rounded off: r is 1 at the frame corner (an ellipse). Rounded on: r is measured in pixels (a circle).
+// cos^n(theta) = (1 + tan^2(theta))^(-n/2). vignetteColor is the edge's transmission per channel, so
+// black gives the plain law and no pixel gets lighter.
+vec3 ApplyVignette(vec3 c, vec2 uv, float intensity, vec2 size)
 {
-    float w = clamp(pc.vignetteIntensity, 0.0, 1.0);
-    if (w <= 1e-5)
+    if (intensity <= 1e-5)
         return c;
-
-    vec2 sz = vec2(textureSize(uSceneColor, 0));
-    float aspect = sz.x / max(sz.y, 1.0);
-    vec2 d = abs(uv - vec2(0.5)) * (w * 3.0);
-    d.x *= (pc.vignetteRounded != 0) ? aspect : 1.0;
-    float vf = pow(clamp(1.0 - dot(d, d), 0.0, 1.0), clamp(pc.vignetteSmoothness, 0.0, 1.0) * 5.0);
-    vec3 vigColor = vec3(pc.vignetteColorR, pc.vignetteColorG, pc.vignetteColorB);
-    return c * mix(vigColor, vec3(1.0), vf);
+    vec2 p = uv * 2.0 - 1.0;
+    if (pc.vignetteRounded != 0)
+        p.x *= size.x / size.y;
+    float radiusSquared = 0.5 * dot(p, p);
+    float cornerTangent = intensity * kVignetteCornerTangent;
+    float tangentSquared = cornerTangent * cornerTangent * radiusSquared;
+    float power = max(pc.vignetteSmoothness, 0.0) * kVignettePowerPerSmoothness;
+    float falloff = pow(1.0 + tangentSquared, -0.5 * power);
+    vec3 transmission = vec3(pc.vignetteColorR, pc.vignetteColorG, pc.vignetteColorB);
+    return c * (falloff + (1.0 - falloff) * transmission);
 }
 
 // CAS must see the same stage of the stack at the center and at every tap.
-vec3 CasTap(vec2 offset, vec2 texel, bool vignetteFirst)
+vec3 CasTap(vec2 offset, vec2 texel, bool vignetteFirst, float vigW, vec2 size)
 {
     vec2 uv = clamp(vUV + offset * texel, 0.5 * texel, 1.0 - 0.5 * texel);
     vec3 color = texture(uSceneColor, uv).rgb;
-    return vignetteFirst ? ApplyVignette(color, uv) : color;
+    return vignetteFirst ? ApplyVignette(color, uv, vigW, size) : color;
 }
 
-vec3 ApplyCas(vec3 c, vec2 texel, bool vignetteFirst)
+vec3 ApplyCas(vec3 c, vec2 texel, bool vignetteFirst, float vigW, vec2 size)
 {
     float w = clamp(pc.casStrength, 0.0, 1.0);
     if (w <= 1e-5)
         return c;
 
-    vec3 n = CasTap(vec2(0.0, -1.0), texel, vignetteFirst);
-    vec3 s = CasTap(vec2(0.0, 1.0), texel, vignetteFirst);
-    vec3 e = CasTap(vec2(1.0, 0.0), texel, vignetteFirst);
-    vec3 wv = CasTap(vec2(-1.0, 0.0), texel, vignetteFirst);
-    vec3 ne = CasTap(vec2(1.0, -1.0), texel, vignetteFirst);
-    vec3 nw = CasTap(vec2(-1.0, -1.0), texel, vignetteFirst);
-    vec3 se = CasTap(vec2(1.0, 1.0), texel, vignetteFirst);
-    vec3 sw = CasTap(vec2(-1.0, 1.0), texel, vignetteFirst);
+    vec3 n = CasTap(vec2(0.0, -1.0), texel, vignetteFirst, vigW, size);
+    vec3 s = CasTap(vec2(0.0, 1.0), texel, vignetteFirst, vigW, size);
+    vec3 e = CasTap(vec2(1.0, 0.0), texel, vignetteFirst, vigW, size);
+    vec3 wv = CasTap(vec2(-1.0, 0.0), texel, vignetteFirst, vigW, size);
+    vec3 ne = CasTap(vec2(1.0, -1.0), texel, vignetteFirst, vigW, size);
+    vec3 nw = CasTap(vec2(-1.0, -1.0), texel, vignetteFirst, vigW, size);
+    vec3 se = CasTap(vec2(1.0, 1.0), texel, vignetteFirst, vigW, size);
+    vec3 sw = CasTap(vec2(-1.0, 1.0), texel, vignetteFirst, vigW, size);
 
     vec3 avgCardinal = (n + s + e + wv) * 0.25;
     vec3 avgDiagonal = (ne + nw + se + sw) * 0.25;
@@ -91,7 +100,8 @@ vec3 ApplyCas(vec3 c, vec2 texel, bool vignetteFirst)
 void main()
 {
     vec4 src = texture(uSceneColor, vUV);
-    vec2 texel = 1.0 / vec2(textureSize(uSceneColor, 0));
+    vec2 size = vec2(textureSize(uSceneColor, 0));
+    vec2 texel = 1.0 / size;
 
     float casW = clamp(pc.casStrength, 0.0, 1.0);
     float vigW = clamp(pc.vignetteIntensity, 0.0, 1.0);
@@ -102,11 +112,11 @@ void main()
     bool vignetteFirst = pc.vignetteStackOrder < pc.casStackOrder;
     vec3 rgb = src.rgb;
     if (vignetteFirst && vigW > 1e-5)
-        rgb = ApplyVignette(rgb, vUV);
+        rgb = ApplyVignette(rgb, vUV, vigW, size);
     if (casW > 1e-5)
-        rgb = ApplyCas(rgb, texel, vignetteFirst && vigW > 1e-5);
+        rgb = ApplyCas(rgb, texel, vignetteFirst && vigW > 1e-5, vigW, size);
     if (!vignetteFirst && vigW > 1e-5)
-        rgb = ApplyVignette(rgb, vUV);
+        rgb = ApplyVignette(rgb, vUV, vigW, size);
 
     oColor = vec4(rgb, src.a);
 }

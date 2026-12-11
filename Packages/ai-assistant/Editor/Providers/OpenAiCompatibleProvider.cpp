@@ -321,6 +321,19 @@ std::vector<SetupStep> OpenAiCompatibleProvider::SetupPlan() const
     return plan;
 }
 
+std::optional<SetupStep> OpenAiCompatibleProvider::FindSetupProblemWithoutRunning(
+    std::span<const std::filesystem::path>) const
+{
+    if (SetupStep endpoint = EndpointStep(m_BaseUrl, SetupSurface::Panel); endpoint.State == SetupStepState::Failed)
+        return endpoint;
+    if (m_ModelSource == ModelSource::Given)
+    {
+        if (SetupStep model = ModelStep(m_Model, SetupSurface::Panel); model.State == SetupStepState::Failed)
+            return model;
+    }
+    return std::nullopt;
+}
+
 void OpenAiCompatibleProvider::RunTurn(const AgentTurnRequest& request, AgentTurnEvents& events,
                                        const CancelToken& cancel)
 {

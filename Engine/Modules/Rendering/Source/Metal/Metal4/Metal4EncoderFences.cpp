@@ -45,7 +45,6 @@ void Metal4EncoderFences::Begin(Metal4Recording& recording)
     m_OpenEncoder = kNoEncoder;
     m_Users.Clear();
     m_ActiveUses.clear();
-    m_CommandsSinceBarrier = false;
     m_CommandsInList = false;
 }
 
@@ -91,12 +90,9 @@ bool Metal4EncoderFences::Order(const ResourceBarrier& barrier, MTL::Stages dest
 {
     if (m_Recording == nullptr || barrier.type == ResourceBarrier::Memory)
         return false;
-    // The first barrier after commands begins the next pass: the phases of the earlier pass end.
-    if (m_CommandsSinceBarrier)
-    {
-        m_ActiveUses.clear();
-        m_CommandsSinceBarrier = false;
-    }
+    // Both write and read phases stay active in m_ActiveUses until a later barrier replaces the same
+    // resource key, so hoisted Common -> UnorderedAccess barriers still attribute later compute
+    // writers to m_Users[key].Writers.
     const uint64_t key = KeyOf(barrier);
     std::erase_if(m_ActiveUses, [key](const ActiveUse& use) { return use.Key == key; });
 
@@ -150,7 +146,6 @@ void Metal4EncoderFences::Flush(MTL4::CommandEncoder* encoder, MTL::Stages encod
 {
     if (m_Recording == nullptr || m_OpenEncoder == kNoEncoder)
         return;
-    m_CommandsSinceBarrier = true;
     m_CommandsInList = true;
     MTL::Stages sameEncoderStages = 0;
     m_WaitedFences.clear();
@@ -181,7 +176,7 @@ void Metal4EncoderFences::Flush(MTL4::CommandEncoder* encoder, MTL::Stages encod
         encoder->waitForFence(waited.Fence, waited.Stages);
     // An earlier command of this encoder used the resource: its own fence does not cover it.
     if (sameEncoderStages != 0)
-        encoder->barrierAfterEncoderStages(encoderStages, sameEncoderStages, MTL4::VisibilityOptionNone);
+        encoder->barrierAfterEncoderStages(encoderStages, sameEncoderStages, MTL4::VisibilityOptionDevice);
 }
 
 } // namespace GameEngine::Rendering

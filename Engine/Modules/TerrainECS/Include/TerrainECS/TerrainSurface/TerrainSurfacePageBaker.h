@@ -62,8 +62,9 @@ public:
     std::string CreateStore(const std::filesystem::path& file, uint64 key, uint32 firstCoarseLevel);
 
     /// Bakes `pages` of any level, and the ancestors the store lacks, into the store at `file`, each at its own
-    /// spacing. The store stays open until Finish; its access reads each page on return. A coarser page that
-    /// reads a baked page keeps its stored texels until Finish. Returns "", else the reason.
+    /// spacing. The store stays open until Finish, which refilters its coarser ancestors and commits any
+    /// remaining changed pages. A coarser page that reads a baked page keeps its stored texels until
+    /// Finish. Returns "", else the reason.
     std::string BakePages(const std::filesystem::path& file, std::span<const PageStreaming::PageAddress> pages);
 
     /// Refilters, once, each coarser page that reads a page BakePages baked since the store opened: a coarse

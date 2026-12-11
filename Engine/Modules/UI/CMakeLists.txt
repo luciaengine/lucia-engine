@@ -59,7 +59,8 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Label.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/BaseField.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/TextField.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/FloatField.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/RealNumberField.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/NumberDisplayFit.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/TextArea.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/ScrollView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Scrollbar.cpp
@@ -84,7 +85,6 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/TableView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/EnableDot.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/MarkdownText.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/MarkdownTextSelection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Toggle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Checkbox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Controls/Dropdown.cpp
@@ -113,6 +113,7 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/DragDrop/DragDropOverlay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/DragDrop/DragDropGhostRendererRegistry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/TooltipOverlay.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Interaction/TextRunSelection.cpp
 
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UICompatDrawRuns.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/HudRaster/HudRasterCache.cpp
@@ -405,10 +406,9 @@ if(BUILD_TESTING)
     # imports the same Engine.dll, so linking it adds an import, not a second
     # copy of any engine module.
     #
-    # Include roots: UI/Source for UIManager/UIManager_Internal.h (surgical-op tests inspect
-    # NodeRec scratch vectors), Engine/Source for GameUI/SessionEvent.h (the
-    # session-gated event registration, deliberately not public C++ API), and
-    # Rendering/Tests for ScopedEnvVar, the RAII guard the device-loss pins use.
+    # Include roots: UI/Source for UIManager/UIManager_Internal.h, Engine/Source for
+    # GameUI/SessionEvent.h (not public C++ API), Rendering/Tests for ScopedEnvVar, and the
+    # root Tests folder for TestTempDir.h.
     #
     # Unity build stays off: the tests carry per-file helpers with duplicate names
     # (MakeHeadlessDevice, SendMouse) that only compile one translation unit at a
@@ -444,7 +444,8 @@ if(BUILD_TESTING)
             ${CMAKE_SOURCE_DIR}/Tests # TestTempDir.h
             ${CMAKE_CURRENT_SOURCE_DIR}/Source
             ${CMAKE_SOURCE_DIR}/Engine/Source
-            ${CMAKE_CURRENT_SOURCE_DIR}/../Rendering/Tests)
+            ${CMAKE_CURRENT_SOURCE_DIR}/../Rendering/Tests
+            ${CMAKE_SOURCE_DIR}/Tests)
         add_dependencies(${target_name} CompileShaders)
         set_target_properties(${target_name} PROPERTIES
             CXX_STANDARD 20
@@ -549,8 +550,10 @@ if(BUILD_TESTING)
     # stylesheets or layouts.
     ge_add_ui_test(UIStyleTests
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ElementBuilderStyleTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/StyleResolveScopeTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UITransitionCostTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CSSParserTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CSSValueWhitespaceTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CssImportsTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CSSMathFunctionTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CSSViewportUnitTests.cpp
@@ -570,6 +573,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CascadeShareParityTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/LevelWaveCascadeProbeTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIManagerRetainedModeRegressionTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/RestyleRepaintTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FocusRingTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedFocusRingTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedFocusRingCompositeTests.cpp
@@ -583,11 +587,13 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedMarkupsTabTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/LogToolbarLayoutTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedBadgeButtonStateTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedSegmentedButtonStateTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedButtonOriginTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedSearchPlaceholderTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedHeadingWeightTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedDropdownPictureRowTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedDropdownOutlineSettingTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedDragFeedbackTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FontWeightMatchTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShippedFontFaceTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/StyleApplierTests.cpp
@@ -659,14 +665,17 @@ if(BUILD_TESTING)
         COMMENT "Staging FloatingPanel.uxml for UIStyleTests"
         VERBATIM)
 
-    # Dropdown instantiates each picture row from this layout through the asset
-    # manager; ShippedDropdownPictureRowTests mount the staged Assets/ tree as the
-    # editor source, so the file sits next to the control's stylesheet.
+    # Dropdown instantiates its picture rows and its text rows with a description from
+    # these layouts; ShippedDropdownPictureRowTests mount the staged Assets/ tree, so the
+    # files sit next to the control's stylesheet.
     add_custom_command(TARGET UIStyleTests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/UI/controls/DropdownPictureRow.uxml"
             "$<TARGET_FILE_DIR:UIStyleTests>/Assets/UI/controls/DropdownPictureRow.uxml"
-        COMMENT "Staging DropdownPictureRow.uxml for UIStyleTests"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/UI/controls/DropdownDescriptionRow.uxml"
+            "$<TARGET_FILE_DIR:UIStyleTests>/Assets/UI/controls/DropdownDescriptionRow.uxml"
+        COMMENT "Staging the Dropdown row layouts for UIStyleTests"
         VERBATIM)
 
     # Controls: buttons, toggles, dropdowns, fields and text inputs, sliders,
@@ -683,6 +692,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/DropdownTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/MaskFieldTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/DisabledControlInputTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CancelledPointerGestureTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/DismissablePopupTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/PopupPlacementTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TooltipPlacementTests.cpp
@@ -693,15 +703,20 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextFieldPointerTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/MaskedTextInputTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextFieldPlaceholderTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextFieldCommitCallbackTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FieldCancelCallbackTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FieldCaptionTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/IntFieldParseTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FloatFieldDragToChangeTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/DoubleFieldTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FloatFieldDisplayTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/PointerLockTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/EscapeCancelsCaptureTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextInputSelectionTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ReleaseFocusHandoffTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextInputCursorTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextAreaTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TextSelectionTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TreeViewTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TableViewTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/SliderTests.cpp
@@ -754,6 +769,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FocusIsInTextInputTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ControlValueEventTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIManagerOrderTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIHitTestPaintOrderTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIMouseButtonDispatchTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/PressOwnerRemovedTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIManagerRenderRGTests.cpp
@@ -772,6 +788,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/GameUIHostKeyboardTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/GameUIElementHandleTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UIIdleGateTests.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/UILayoutSolveReasonTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ManagedElementOrphanTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ManagedTypeLifecycleTests.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Tests/TagIdentityTests.cpp

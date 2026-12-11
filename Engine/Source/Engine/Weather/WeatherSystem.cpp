@@ -135,7 +135,7 @@ ECS::EntityHandle WeatherSystem::FindManager(ECS::World& world)
     ECS::EntityHandle active{};
     world.Query<ECS::Read<Components::WeatherManager>>().Each(
         [&active](ECS::EntityHandle entity, const Components::WeatherManager&) {
-            if (!active.IsValid() || entity.Bits() < active.Bits())
+            if (!active.IsValid() || entity < active)
                 active = entity;
         });
     return active;

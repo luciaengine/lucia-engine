@@ -1,10 +1,16 @@
 # Audio ECS tests — AudioEmitterSystem lifecycle-consumer coverage
-# (P3 #389 lifecycle events + S1 #406 SwapGenerationGuard gap recovery)
-# plus AudioListener +Z-forward convention pins.
+# (P3 #389 lifecycle events + S1 #406 SwapGenerationGuard gap recovery),
+# AudioListener +Z-forward convention pins, the Silent output's parity with the
+# Device output, Ogg Vorbis decode and playback against the staged
+# Engine/Tests/Fixtures/Audio clips, AudioSystem live voice control
+# (volume, pitch, pan, pause and resume), the AudioSystem master mute, and the
+# distance a sound is heard at far from the world origin.
 
 find_package(GTest REQUIRED)
 
 add_executable(AudioECSTests
+    AudioAacRefusalTests.cpp
+    AudioDecodeBoundTests.cpp
     AudioEmitterSystemTests.cpp
     AudioListenerSystemTests.cpp
     DeviceOutputTests.cpp
@@ -12,6 +18,7 @@ add_executable(AudioECSTests
     AudioOggVorbisTests.cpp
     AudioOutputTests.cpp
     AudioVoiceControlTests.cpp
+    AudioWorldPositionTests.cpp
 )
 
 # Modules are OBJECT libs aggregated into Engine.dll; link Engine alone and
@@ -26,6 +33,11 @@ target_link_libraries(AudioECSTests
     GTest::gtest_main
 )
 
+# StagedTestPaths.h: exe-anchored fixture resolution.
+target_include_directories(AudioECSTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Tests)
+# Assets/AudioAssetTesting.h: decoded PCM cap test seam, private to Assets.
+target_include_directories(AudioECSTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Source)
+# AudioSlotVersion.h: the voice slot's version rule, private to the Audio module.
 target_include_directories(AudioECSTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Audio/Source)
 
 target_include_directories(AudioECSTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests ${CMAKE_SOURCE_DIR}/Engine/Tests)

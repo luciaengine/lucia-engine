@@ -47,7 +47,8 @@ void TileMapCursorGizmo::Render(GizmoRenderContext& context)
         {
             const float32* from = corners + edge * 3;
             const float32* to = corners + ((edge + 1) % 4) * 3;
-            context.DrawColoredLine({from[0], from[1], from[2]}, {to[0], to[1], to[2]},
+            context.DrawColoredLine(context.ToDrawFrame({from[0], from[1], from[2]}),
+                                    context.ToDrawFrame({to[0], to[1], to[2]}),
                                     {color[0], color[1], color[2], color[3]}, kCursorLineThickness);
         }
     }
@@ -63,7 +64,8 @@ void TileMapSelectionGizmo::Render(GizmoRenderContext& context)
         {
             const float32* from = quad.data() + edge * 3;
             const float32* to = quad.data() + ((edge + 1) % 4) * 3;
-            context.DrawColoredLine({from[0], from[1], from[2]}, {to[0], to[1], to[2]},
+            context.DrawColoredLine(context.ToDrawFrame({from[0], from[1], from[2]}),
+                                    context.ToDrawFrame({to[0], to[1], to[2]}),
                                     {color[0], color[1], color[2], color[3]}, kSelectionLineThickness);
         }
     };
@@ -83,7 +85,7 @@ void TileMapIntGridGizmo::Render(GizmoRenderContext& context)
             {cell.Corners[0], cell.Corners[1], cell.Corners[2]},
             {cell.Corners[6], cell.Corners[7], cell.Corners[8]},
             {cell.Corners[9], cell.Corners[10], cell.Corners[11]}};
-        context.DrawTriangles(triangles, 6,
+        context.DrawTriangles(context.ToDrawFrame(Mathematics::WorldPosition{}), triangles, 6,
                               {cell.Color[0], cell.Color[1], cell.Color[2], cell.Color[3]});
     }
 }

@@ -83,7 +83,7 @@ inline bool BindIndexedOwnerMaterialRow(Rendering::GraphicsPipelineDesc& pipelin
             return constant.Id == kForwardMaterialRowConstant;
         }))
         return true;
-    if (pipeline.Specialization && pipeline.Specialization->GetEntries().contains(kForwardMaterialRowConstant))
+    if (pipeline.Specialization && pipeline.Specialization->GetEntries().Contains(kForwardMaterialRowConstant))
         return false;
     if (certifiedRow)
     {
@@ -101,10 +101,10 @@ inline std::optional<bool> IndexedDepthHexSpecialization(const Rendering::Graphi
         return true;
     const auto& specialization = *pipeline.Specialization;
     const auto& entries = specialization.GetEntries();
-    const auto entry = entries.find(kForwardHexTilingConstant);
-    if (entry == entries.end())
+    const auto* entry = entries.Find(kForwardHexTilingConstant);
+    if (entry == nullptr)
         return true;
-    const auto& value = entry->second;
+    const auto& value = *entry;
     if (value.Size != sizeof(uint32_t) || value.Offset > specialization.GetDataSize() ||
         value.Size > specialization.GetDataSize() - value.Offset)
         return std::nullopt;
@@ -319,13 +319,13 @@ inline bool AcceptsOrdinaryWhiteMapOverride(const Rendering::ShaderMeta& shader,
         return true;
     const auto& constants = *pipeline.Specialization;
     const auto& entries = constants.GetEntries();
-    if (entries.contains(kStandardWhiteMapsConstant))
+    if (entries.Contains(kStandardWhiteMapsConstant))
         return false;
-    const auto row = entries.find(kForwardMaterialRowConstant);
-    return row == entries.end() ||
-        (row->second.Size == sizeof(materialRow) && row->second.Offset <= constants.GetDataSize() &&
-         row->second.Size <= constants.GetDataSize() - row->second.Offset &&
-         std::memcmp(constants.GetDataPtr() + row->second.Offset, &materialRow, sizeof(materialRow)) == 0);
+    const auto* row = entries.Find(kForwardMaterialRowConstant);
+    return row == nullptr ||
+        (row->Size == sizeof(materialRow) && row->Offset <= constants.GetDataSize() &&
+         row->Size <= constants.GetDataSize() - row->Offset &&
+         std::memcmp(constants.GetDataPtr() + row->Offset, &materialRow, sizeof(materialRow)) == 0);
 }
 
 inline bool CanSpecializeWhiteMetalRough(const Material& material, uint32_t whiteIndex,
@@ -333,7 +333,7 @@ inline bool CanSpecializeWhiteMetalRough(const Material& material, uint32_t whit
                                          const Rendering::GraphicsPipelineDesc& pipeline)
 {
     return HasDefaultWhiteMetalRough(material, whiteIndex) &&
-        (!pipeline.Specialization || !pipeline.Specialization->GetEntries().contains(kStandardWhiteMetalRoughConstant)) &&
+        (!pipeline.Specialization || !pipeline.Specialization->GetEntries().Contains(kStandardWhiteMetalRoughConstant)) &&
         std::any_of(shader.SpecConstants.begin(), shader.SpecConstants.end(), [](const auto& constant) {
             return constant.Id == kStandardWhiteMetalRoughConstant;
         });

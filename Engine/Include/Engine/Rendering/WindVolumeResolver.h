@@ -10,6 +10,11 @@ namespace GameEngine::ECS
 class World;
 }
 
+namespace GameEngine::Mathematics
+{
+struct WorldPosition;
+}
+
 namespace GameEngine::Engine::Renderer
 {
 
@@ -65,6 +70,19 @@ public:
     // order. Callers own `out` so a per-frame extraction reuses its capacity.
     static void ExtractGPU(ECS::World& world, std::vector<Rendering::WindVolumeGPU>& out,
                            uint32 layerMask = 0xFFFFFFFFu);
+
+    /// The wind at `point`: `baseWind` blended with every enabled wind volume in priority order.
+    /// A volume's weight reads its offset from the volume center in the frame of
+    /// `point.FrameAnchor()`, so the weight keeps its precision at any distance from the origin.
+    static ResolvedWind ResolveAt(ECS::World& world,
+                                  const Mathematics::WorldPosition& point,
+                                  const ResolvedWind& baseWind = {});
+
+    /// Write the enabled volumes into `out` (cleared first) in the CPU resolver's priority order, each center
+    /// as its offset from `frameOrigin`, the origin of the consumer's position frame. `out` keeps its capacity.
+    static void ExtractGPU(ECS::World& world,
+                           const Mathematics::WorldPosition& frameOrigin,
+                           std::vector<Rendering::WindVolumeGPU>& out);
 
     static uint64 QuantizedHash(const ResolvedWind& wind);
 };

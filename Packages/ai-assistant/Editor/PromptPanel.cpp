@@ -8,7 +8,8 @@
 #include "AgentSessionPicker.h"
 #include "AgentSessionSearchProvider.h"
 #include "AgentSessionState.h"
-#include "Editor/EditorPaths.h"
+#include "AgentSetupNotice.h"
+#include "AgentSetupWatch.h"
 #include "AgentStatusMessages.h"
 #include "AiAssistantSettings.h"
 #include "AssistantMode.h"
@@ -18,25 +19,30 @@
 #include "MarkupChips.h"
 #include "MarkupContext.h"
 #include "MarkupTokenPicker.h"
+#include "PromptFiles/PromptFileDropZone.h"
+#include "PromptFiles/PromptFileStrip.h"
 #include "PromptTextArea.h"
 #include "UI/Controls/Toggle.h"
-#include "PromptFileDropZone.h"
-#include "PromptFileTray.h"
 #include "ServedModelProbe.h"
 #include "Core/Engine.h"
 #include "ModeControlFit.h"
 #include "Providers/CliSessionProvider.h"
 #include "Providers/IAgentProvider.h"
 
+#include "Core/Engine.h"
 #include "Editor/CaptureOutputDirectory.h"
+#include "Editor/EditorPaths.h"
 #include "Editor/Registries/EditorMarkupRequests.h"
+#include "Editor/Settings/EditorSettingsRegistry.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
 #include "Platform/Clipboard.h"
+#include "Platform/Shell.h"
 #include "Types/StringUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
+#include "UI/Controls/InspectorNotice.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
 #include "UI/Registration/ElementRegistration.h"
@@ -54,6 +60,7 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -85,8 +92,6 @@ constexpr int kPromptInputMaxAutoGrowLines = 8;
 constexpr float kMinPromptFieldPx = 288.0f;
 // The input row's 1 px border on each side (.prompt-panel-input-row).
 constexpr float kInputRowBorderPx = 2.0f;
-// The attach button's left margin (.prompt-panel-attach-button).
-constexpr float kAttachButtonMarginPx = 6.0f;
 // The controls' own line when they sit under the field. Keep in sync with
 // .prompt-panel-input-controls-stacked in PromptPanel.css.
 constexpr float kStackedControlsRowPx = 36.0f;
@@ -114,6 +119,13 @@ std::string ModeTooltip(AssistantMode mode)
 std::shared_ptr<IAgentProvider> LookUpProvider(std::string_view providerId)
 {
     return AgentSessionState::Get().Provider(providerId);
+}
+
+// What the connection `providerId` can do; nothing for a connection the editor does not have.
+ProviderCapabilities CapabilitiesOf(std::string_view providerId)
+{
+    const std::shared_ptr<IAgentProvider> provider = LookUpProvider(providerId);
+    return provider ? provider->Capabilities() : ProviderCapabilities{};
 }
 
 bool IsFinished(const ConversationMessage& message)
@@ -164,6 +176,15 @@ void ConfigurePromptScrollView(ScrollView& scroll, bool input)
     }
 }
 
+// Moves `child`, which the layout puts in `scroll` itself, into the part of `scroll` that scrolls.
+void MoveIntoScrollContent(ScrollView& scroll, UIElement* child)
+{
+    if (!child || child->GetParent() != &scroll)
+        return;
+    std::unique_ptr<UIElement> owned = scroll.TakeChild(child);
+    if (owned)
+        scroll.AddContent(std::move(owned));
+}
 auto s_PromptTextAreaRegistration =
     UIRegistration::RegisterWithFactory<PromptTextArea>(
         "PromptTextArea", []() { return std::make_unique<PromptTextArea>(); });
@@ -171,10 +192,15 @@ auto s_PromptMicButtonRegistration =
     UIRegistration::RegisterWithFactory<PromptMicButton>(
         "PromptMicButton", []() { return std::make_unique<PromptMicButton>(); });
 
-// The folder, in the editor's folder for this process, that takes the PNG file of each image pasted into
-// the prompt: the thumbnail and Codex read the image from it.
+// The folder, in the editor's folder for this process, that takes the PNG file of each image pasted into the
+// prompt, which the strip's item shows as its thumbnail.
 constexpr const char* kPastedImageFolder = "PastedImages";
 
+// The files the user picks for the prompt in the system dialog, which opens in the project folder.
+std::vector<std::filesystem::path> PickPromptFiles()
+{
+    return Platform::SelectFiles(Editor::GetCurrentEditorProjectPaths().projectRoot, "All Files", "*.*");
+}
 // The ids of the registered reply actions a reply to `prompt` offers, in registration order.
 std::vector<std::string> ReplyActionsFor(const ConversationMessage& prompt)
 {
@@ -192,6 +218,11 @@ PromptPanel::PromptPanel()
     : AssetBoundDockPanel("AI Assistant", "ai-assistant", "Editor/UI/panels/PromptPanel.uxml",
                           "Editor/UI/panels/PromptPanel.css")
     , m_Controller(std::make_unique<AgentConversationController>(LookUpProvider))
+    , m_SetupWatch(std::make_unique<AgentSetupWatch>(EngineCore::GetInstance().GetJobSystem(),
+                                                     CliSessionProvider::SearchRoots::FromProcess()))
+    , m_SetupNotice(std::make_unique<AgentSetupNotice>(
+          [] { Editor::EditorSettingsRegistry::Get().ShowCategory(AiAssistantSettings::kCategoryId); },
+          [this] { m_SetupWatch->CheckNow(); }))
 {
     AddClass("prompt-panel-root");
 }
@@ -232,28 +263,24 @@ void PromptPanel::OnLayoutBound()
     m_SessionButton = findButton("PromptSessionButton"_sid);
     m_ModelButton = findButton("PromptModelButton"_sid);
     m_ContinuedRow = dynamic_cast<Label*>(findElement("PromptContinuedSession"_sid));
+    UIElement* setupNoticeHost = findElement("PromptSetupNoticeHost"_sid);
+    auto* setupNotice = dynamic_cast<EditorUI::InspectorNotice*>(findElement("PromptSetupNotice"_sid));
 
     const bool hasRequiredControls = providerSettings && m_ProviderDropdown && m_HistoryScroll &&
         m_HistoryList && m_HistoryEmpty && m_InputPane && m_InputRow && m_InputControls && m_PromptInputScroll &&
         m_PromptText &&
         m_ClearPromptButton && m_SendButton && m_StatusLabel && m_SessionButton && m_ContinuedRow &&
-        m_ModeDropdown && m_ModelButton && m_Goal && m_AutoSuggest && m_AutoContinue;
+        m_ModeDropdown && m_ModelButton && m_Goal && m_AutoSuggest && m_AutoContinue && setupNoticeHost &&
+        setupNotice;
     if (!hasRequiredControls)
     {
         Logger::Log::Error("AI Assistant panel layout is missing one or more required controls");
+        m_SetupNotice->Unbind();
         return;
     }
 
-    auto moveIntoScrollContent = [](ScrollView& scroll, UIElement* child)
-    {
-        if (!child || child->GetParent() != &scroll)
-            return;
-        std::unique_ptr<UIElement> owned = scroll.TakeChild(child);
-        if (owned)
-            scroll.AddContent(std::move(owned));
-    };
-    moveIntoScrollContent(*m_HistoryScroll, m_HistoryList);
-    moveIntoScrollContent(*m_PromptInputScroll, m_PromptText);
+    MoveIntoScrollContent(*m_HistoryScroll, m_HistoryList);
+    MoveIntoScrollContent(*m_PromptInputScroll, m_PromptText);
     ConfigurePromptScrollView(*m_HistoryScroll, false);
     ConfigurePromptScrollView(*m_PromptInputScroll, true);
 
@@ -262,6 +289,7 @@ void PromptPanel::OnLayoutBound()
     m_AutoContinue->SetOnValueChanged([this](bool on) { m_Controller->SetAutoContinue(on); });
     m_AutoSuggest->SetTooltip("Suggest a follow-up in the empty prompt field. Press Tab to use it.");
     m_AutoContinue->SetTooltip("Resume an interrupted reply or goal when this project's chat reopens.");
+    m_SetupNotice->Bind(*setupNoticeHost, *setupNotice);
     m_Connections = std::make_unique<AgentConnectionDropdown>(*m_ProviderDropdown);
 #if !defined(__EMSCRIPTEN__)
     const std::string connection = AiAssistantSettings::SessionProviderOnOpen(
@@ -302,7 +330,6 @@ void PromptPanel::OnLayoutBound()
     if (UIElement* header = m_ProviderDropdown->GetHeaderContainer())
         header->AddClass("prompt-panel-input-task-header");
     AddSemanticClassToDescendants(*m_ProviderDropdown, "dropdown-chevron", "prompt-panel-input-task-chevron");
-    AddSemanticClassToDescendants(*m_ProviderDropdown, "dropdown-header-label", "prompt-panel-input-task-label");
 
     if (Button* settings = findButton("PromptSettingsToggle"_sid))
     {
@@ -466,30 +493,12 @@ void PromptPanel::OnLayoutBound()
         if (UIManager* ui = GetOwnerManager())
             ui->FocusElement(m_PromptText);
     });
-    auto* fileStrip = dynamic_cast<PromptFileDropZone*>(findElement("PromptFileStrip"_sid));
-    UIElement* fileItems = findElement("PromptFileItems"_sid);
-    auto* inputDrop = dynamic_cast<PromptFileDropZone*>(m_InputRow);
-    Button* attachButton = findButton("PromptAttachButton"_sid);
-    if (!fileStrip || !fileItems || !inputDrop || !attachButton)
-    {
-        Logger::Log::Error("AI Assistant panel layout is missing its file attachment controls");
-        return;
-    }
-    m_AttachButton = attachButton;
-    m_FileTray = std::make_unique<PromptFileTray>(*fileStrip, *fileItems, EngineCore::GetInstance().GetJobSystem(),
-        Editor::CaptureOutputDirectory() / kPastedImageFolder, Platform::ReadClipboardImage,
-        [this](const std::string& text) { SetStatus(text); });
-    m_PromptText->SetOnPasteWithoutText([this]() { return m_FileTray->PasteImage(); });
-    const auto addFiles = [this](std::span<const std::filesystem::path> paths) { m_FileTray->Add(paths); };
-    fileStrip->SetOnFilesDropped(addFiles);
-    inputDrop->SetOnFilesDropped(addFiles);
-    inputDrop->SetFeedbackElement(attachButton);
-    attachButton->SetTooltip("Add image or text files to the prompt");
-    attachButton->SetOnClick([this](UIEvent&) { PostAction([this]() { m_FileTray->Pick(); }); });
     m_SendButton->SetTooltip("Send prompt (Enter); a prompt sent while a reply runs waits its turn");
     m_SendButton->SetOnClick([this](UIEvent&) { SubmitPrompt(); });
     BindMicButton(dynamic_cast<PromptMicButton*>(findElement("PromptMicButton"_sid)));
     BindSpeechLevels(findElement("PromptSpeechLevelsLeft"_sid), findElement("PromptSpeechLevelsRight"_sid));
+    BindFiles(findElement("PromptFileStrip"_sid), findElement("PromptFileScroll"_sid),
+              findElement("PromptFileDropArea"_sid), m_InputRow, findButton("PromptAttachButton"_sid));
 
     ApplyPromptInputPaneHeight(PromptInputPaneHeightForLines(1));
     updatePromptInputScroll();
@@ -564,9 +573,7 @@ void PromptPanel::UpdateInputStacking()
     const float rowWidth = m_InputRow->GetLayoutWidth();
     if (rowWidth <= 0.0f)
         return;
-    // The attach button sits beside the field; on a stacked row it sits on the controls' line.
-    const float attachWidth = m_AttachButton ? m_AttachButton->GetLayoutWidth() + kAttachButtonMarginPx : 0.0f;
-    const float fieldWidth = rowWidth - kInputRowBorderPx - ControlsContentWidth(*m_InputControls) - attachWidth;
+    const float fieldWidth = rowWidth - kInputRowBorderPx - ControlsContentWidth(*m_InputControls);
     const bool stacked = fieldWidth < kMinPromptFieldPx;
     if (stacked == m_InputStacked)
         return;
@@ -649,6 +656,9 @@ void PromptPanel::UpdateConversation()
     }
 
     TakePrefill();
+    // The watch's result can arrive before the layout binds; OnLayoutBound's UpdateStatus shows it then.
+    if (m_SetupWatch->Update(AiAssistantSettings::Provider()))
+        UpdateStatus();
     m_Controller->Update();
     SyncChatControls();
     SyncModeControl();
@@ -694,8 +704,14 @@ void PromptPanel::SyncChatControls()
 void PromptPanel::FollowProvider(const std::string& providerId)
 {
     m_Controller->SetProvider(providerId);
-    const std::shared_ptr<IAgentProvider> provider = AgentSessionState::Get().Provider(providerId);
-    m_ProviderActs = provider && provider->Capabilities().CanActWithTools;
+    // The watch looks again for the new connection at once: the notice and the status line leave the old state.
+    if (m_SetupWatch->Update(providerId))
+        UpdateStatus();
+    const ProviderCapabilities capabilities = CapabilitiesOf(providerId);
+    m_ProviderActs = capabilities.CanActWithTools;
+    // A folder item shows at once whether this connection can look in it.
+    if (m_FileStrip)
+        m_FileStrip->FollowConnection(capabilities);
     SyncModeControl();
     // Only a local session keeps sessions to pick from.
     if (m_SessionPicker)
@@ -897,24 +913,30 @@ void PromptPanel::SubmitPrompt()
         return;
     }
 
+    // A prompt over the cap is refused whole and stays in the field to be shortened.
     if (prompt.size() > Conversation::kMaxMessageBytes)
     {
         SetStatus(PromptTooLongStatus(prompt.size()));
         return;
     }
-    if (m_FileTray->IsLoading())
+    const std::string providerId = AiAssistantSettings::Provider();
+    FollowProvider(providerId);
+    // A prompt that must wait for its files, or whose files the connection cannot send, stays
+    // with its files.
+    if (const std::string refusal = m_FileStrip ? m_FileStrip->SendRefusal() : ""; !refusal.empty())
     {
-        SetStatus("Wait for the files to finish loading, then send again");
+        SetStatus(refusal);
         return;
     }
 
-    auto files = m_FileTray->Files();
+    std::vector<PromptFile> files = m_FileStrip ? m_FileStrip->Files() : std::vector<PromptFile>();
     if (m_PromptRecall.empty() || m_PromptRecall.back() != prompt)
         m_PromptRecall.push_back(prompt);
     m_PromptRecallCursor = -1;
     m_PromptRecallDraft.clear();
     m_PromptText->SetValue("");
-    m_FileTray->Clear();
+    if (m_FileStrip)
+        m_FileStrip->Clear();
 #if defined(__EMSCRIPTEN__)
     AiAssistantPanelService::QueueBrowserFrameAction([panel = MakeWeakRef(this), prompt, files = std::move(files)]() mutable {
         if (auto* live = panel.Get())
@@ -932,8 +954,8 @@ void PromptPanel::SendPrompt(std::string prompt, std::vector<PromptFile> files)
     // The mark-ups the prompt names are read as it is sent.
     MarkupTurnContext markups = MarkupContext::ForPrompt(prompt, Editor::EditorMarkupRequests::Get());
     m_Controller->Send(std::move(prompt), SentMarkups{std::move(markups.Text), std::move(markups.Mentions)},
-                       AiAssistantSettings::Model(providerId), AiAssistantSettings::Effort(providerId),
-                       std::move(files));
+                       std::move(files), AiAssistantSettings::Model(providerId),
+                       AiAssistantSettings::Effort(providerId));
     if (!markups.Notice.empty())
         SetStatus(markups.Notice);
     UpdateConversation();
@@ -1129,6 +1151,7 @@ void PromptPanel::SyncRows()
 
 void PromptPanel::UpdateStatus()
 {
+    m_SetupNotice->Show(m_SetupWatch->GetState(), m_SetupWatch->Problem(), m_SetupWatch->LoginProblem());
     const auto messages = m_Controller->GetConversation().Messages();
     // Only a local session runs a check before its first turn; a message API answers at once.
     const std::shared_ptr<CliSessionProvider> session =
@@ -1136,7 +1159,26 @@ void PromptPanel::UpdateStatus()
     const bool setupChecked = !session || session->SetupChecked();
     if (messages.empty())
     {
-        SetStatus(setupChecked ? kReadyStatus : kNotCheckedStatus);
+        switch (m_SetupWatch->GetState())
+        {
+        case AgentSetupWatch::State::Checking:
+            SetStatus(kCheckingSetupStatus);
+            break;
+        case AgentSetupWatch::State::NotChecked:
+            SetStatus(kConnectionNotCheckedStatus);
+            if (m_StatusLabel)
+                m_StatusLabel->SetTooltip(kConnectionNotCheckedTooltip);
+            break;
+        case AgentSetupWatch::State::Ready:
+            SetStatus(kReadyStatus);
+            break;
+        case AgentSetupWatch::State::ReadyLimited:
+            SetStatus(kReadyLimitedStatus);
+            break;
+        case AgentSetupWatch::State::NotReady:
+            SetStatus(kNotReadyStatus);
+            break;
+        }
         return;
     }
     const auto actions = m_Controller->Actions();
@@ -1368,6 +1410,36 @@ void PromptPanel::ShowDictationState(bool listening, const std::string& message)
     SubmitPrompt();
 }
 
+void PromptPanel::BindFiles(UIElement* strip, UIElement* stripScroll, UIElement* stripDropArea, UIElement* inputRow,
+                            Button* attach)
+{
+    m_FileStrip = dynamic_cast<PromptFileStrip*>(strip);
+    auto* scroll = dynamic_cast<ScrollView*>(stripScroll);
+    auto* stripZone = dynamic_cast<PromptFileDropZone*>(stripDropArea);
+    auto* inputZone = dynamic_cast<PromptFileDropZone*>(inputRow);
+    if (!m_FileStrip || !scroll || !stripZone || !inputZone || !attach)
+    {
+        m_FileStrip = nullptr;
+        Logger::Log::Error("AI Assistant panel layout is missing its file strip, its scroller, one of its two drop "
+                           "zones or its + button");
+        return;
+    }
+    // A strip taller than its scroller's maximum height scrolls.
+    MoveIntoScrollContent(*scroll, m_FileStrip);
+    ConfigurePromptScrollView(*scroll, false);
+    m_FileStrip->Bind(*scroll, EngineCore::GetInstance().GetJobSystem(),
+                      Editor::GetCurrentEditorProjectPaths().projectRoot,
+                      Editor::CaptureOutputDirectory() / kPastedImageFolder, PickPromptFiles,
+                      Platform::ReadClipboardImage, [this](const std::string& text) { SetStatus(text); });
+    m_FileStrip->FollowConnection(CapabilitiesOf(AiAssistantSettings::Provider()));
+    PromptFileDropZone::JoinDropArea(*inputZone, *stripZone, *m_FileStrip);
+    if (m_PromptText)
+        m_PromptText->SetOnPasteWithoutText([this]() { return m_FileStrip->PasteImage(); });
+    attach->SetTooltip("Add files to the prompt: images the model sees, and text files it reads");
+    // The system dialog opens once the click is handled, not inside it.
+    attach->SetOnClick([this](UIEvent&) { PostSafeAction([this]() { m_FileStrip->Pick(); }); });
+}
+
 // The level meter's two halves sit beside the microphone and exist only where it does: idle
 // (space kept, nothing drawn) until a dictation session reports that it listens.
 void PromptPanel::BindSpeechLevels(UIElement* left, UIElement* right)
@@ -1554,10 +1626,13 @@ void PromptPanel::UpdatePromptPlaceholderVisibility(const std::string& value)
     }
 }
 
+// A status that explains itself has no tooltip; the one state that needs it sets it after this.
 void PromptPanel::SetStatus(const std::string& text)
 {
-    if (m_StatusLabel)
-        m_StatusLabel->SetText(text);
+    if (!m_StatusLabel)
+        return;
+    m_StatusLabel->SetText(text);
+    m_StatusLabel->SetTooltip({});
 }
 
 } // namespace GameEngine

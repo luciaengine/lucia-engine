@@ -212,7 +212,7 @@ TEST_F(PrefabSpawnTests, ASubsceneUnloadDestroysItsInstancesAndNothingElse)
     world.ProcessCommands();
 
     for (const ECS::EntityHandle member : members)
-        EXPECT_FALSE(world.IsValid(member)) << "entity " << member.Bits() << " outlived its subscene";
+        EXPECT_FALSE(world.IsValid(member)) << "entity " << member.ToString() << " outlived its subscene";
     EXPECT_EQ(NamesInCreationOrder(world), (std::vector<std::string>{"Sun"}));
     EXPECT_EQ(world.GetEntityCount(), 1u);
 }

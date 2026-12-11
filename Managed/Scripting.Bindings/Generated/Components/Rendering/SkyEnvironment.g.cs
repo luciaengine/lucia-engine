@@ -62,83 +62,6 @@ namespace GameEngine.Scripting
         Sparkle = 1,
     }
 
-    /// <summary>
-    /// Three linear RGB values at midnight (0h), dawn (6h), midday (12h), and sunset (18h).
-    /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 48)]
-    [BuiltInComponent("GameEngine::Components::SkyVec3DayKeys")]
-    public partial struct SkyVec3DayKeys
-    {
-        /// <summary>
-        /// Creates the value with the engine's defaults.
-        /// </summary>
-        public SkyVec3DayKeys()
-        {
-            this = global::GameEngine.ECS.ComponentType<SkyVec3DayKeys>.Default;
-        }
-
-        [InlineArray(3)]
-        public struct MidnightArray
-        {
-            private float m_Element;
-        }
-
-        [FieldOffset(0)]
-        public MidnightArray Midnight;
-
-        [InlineArray(3)]
-        public struct DawnArray
-        {
-            private float m_Element;
-        }
-
-        [FieldOffset(12)]
-        public DawnArray Dawn;
-
-        [InlineArray(3)]
-        public struct MiddayArray
-        {
-            private float m_Element;
-        }
-
-        [FieldOffset(24)]
-        public MiddayArray Midday;
-
-        [InlineArray(3)]
-        public struct SunsetArray
-        {
-            private float m_Element;
-        }
-
-        [FieldOffset(36)]
-        public SunsetArray Sunset;
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 16)]
-    [BuiltInComponent("GameEngine::Components::SkyScalarDayKeys")]
-    public partial struct SkyScalarDayKeys
-    {
-        /// <summary>
-        /// Creates the value with the engine's defaults.
-        /// </summary>
-        public SkyScalarDayKeys()
-        {
-            this = global::GameEngine.ECS.ComponentType<SkyScalarDayKeys>.Default;
-        }
-
-        [FieldOffset(0)]
-        public float Midnight;
-
-        [FieldOffset(4)]
-        public float Dawn;
-
-        [FieldOffset(8)]
-        public float Midday;
-
-        [FieldOffset(12)]
-        public float Sunset;
-    }
-
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     [BuiltInComponent("GameEngine::Components::SkyScalarCubicBezier")]
     public partial struct SkyScalarCubicBezier
@@ -170,7 +93,7 @@ namespace GameEngine.Scripting
         public float AnchorEndY;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 4648)]
+    [StructLayout(LayoutKind.Explicit, Size = 4656)]
     [BuiltInComponent("GameEngine::Components::SkyEnvironment")]
     public partial struct SkyEnvironment : IComponent
     {
@@ -254,30 +177,33 @@ namespace GameEngine.Scripting
         public float IblLowerHemisphereDarkness;
 
         [FieldOffset(124)]
+        public bool IblHeightCorrection;
+
+        [FieldOffset(128)]
         public ColorLinear AmbientTintSky;
 
-        [FieldOffset(140)]
+        [FieldOffset(144)]
         public ColorLinear AmbientTintEquator;
 
-        [FieldOffset(156)]
+        [FieldOffset(160)]
         public ColorLinear AmbientTintGround;
 
-        [FieldOffset(172)]
+        [FieldOffset(176)]
         public SkyScalarDayKeys DayKeyTimesHours;
 
-        [FieldOffset(188)]
+        [FieldOffset(192)]
         public SkyVec3DayKeys SunTintKeys;
 
-        [FieldOffset(236)]
+        [FieldOffset(240)]
         public SkyVec3DayKeys GroundAlbedoKeys;
 
-        [FieldOffset(284)]
+        [FieldOffset(288)]
         public SkyVec3DayKeys GroundNightColorKeys;
 
-        [FieldOffset(332)]
+        [FieldOffset(336)]
         public Curve GroundBrightnessKeys;
 
-        [FieldOffset(976)]
+        [FieldOffset(980)]
         private SkyScalarCurveShapeMode m_GroundBrightnessShapeMode;
         public SkyScalarCurveShapeMode GroundBrightnessShapeMode
         {
@@ -287,10 +213,10 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.GroundBrightnessShapeMode is KeyCurve or CubicBezier.");
         }
 
-        [FieldOffset(980)]
+        [FieldOffset(984)]
         public SkyScalarCubicBezier GroundBrightnessBezier;
 
-        [FieldOffset(1004)]
+        [FieldOffset(1008)]
         private SkyBelowHorizonMode m_BelowHorizonMode;
         public SkyBelowHorizonMode BelowHorizonMode
         {
@@ -300,10 +226,10 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.BelowHorizonMode is ContinueHorizon, PlanetGround or StylizedGround.");
         }
 
-        [FieldOffset(1008)]
+        [FieldOffset(1012)]
         public Curve BelowHorizonBlendSharpnessKeys;
 
-        [FieldOffset(1652)]
+        [FieldOffset(1656)]
         private SkyScalarCurveShapeMode m_BelowHorizonBlendSharpnessShapeMode;
         public SkyScalarCurveShapeMode BelowHorizonBlendSharpnessShapeMode
         {
@@ -313,13 +239,13 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.BelowHorizonBlendSharpnessShapeMode is KeyCurve or CubicBezier.");
         }
 
-        [FieldOffset(1656)]
+        [FieldOffset(1660)]
         public SkyScalarCubicBezier BelowHorizonBlendSharpnessBezier;
 
-        [FieldOffset(1680)]
+        [FieldOffset(1684)]
         public Curve BelowHorizonDarknessKeys;
 
-        [FieldOffset(2324)]
+        [FieldOffset(2328)]
         private SkyScalarCurveShapeMode m_BelowHorizonDarknessShapeMode;
         public SkyScalarCurveShapeMode BelowHorizonDarknessShapeMode
         {
@@ -329,28 +255,28 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.BelowHorizonDarknessShapeMode is KeyCurve or CubicBezier.");
         }
 
-        [FieldOffset(2328)]
+        [FieldOffset(2332)]
         public SkyScalarCubicBezier BelowHorizonDarknessBezier;
 
-        [FieldOffset(2352)]
+        [FieldOffset(2356)]
         public SkyVec3DayKeys BelowHorizonDarkColorKeys;
 
-        [FieldOffset(2400)]
+        [FieldOffset(2404)]
         public float GroundHazeStrength;
 
-        [FieldOffset(2404)]
+        [FieldOffset(2408)]
         public SkyVec3DayKeys GroundHorizonColorKeys;
 
-        [FieldOffset(2452)]
+        [FieldOffset(2456)]
         public SkyVec3DayKeys GroundHorizonNightColorKeys;
 
-        [FieldOffset(2500)]
+        [FieldOffset(2504)]
         public SkyVec3DayKeys NightSkyHorizonColorKeys;
 
-        [FieldOffset(2548)]
+        [FieldOffset(2552)]
         public Curve GroundHorizonCosWidthKeys;
 
-        [FieldOffset(3192)]
+        [FieldOffset(3196)]
         private SkyScalarCurveShapeMode m_GroundHorizonCosWidthShapeMode;
         public SkyScalarCurveShapeMode GroundHorizonCosWidthShapeMode
         {
@@ -360,13 +286,13 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.GroundHorizonCosWidthShapeMode is KeyCurve or CubicBezier.");
         }
 
-        [FieldOffset(3196)]
+        [FieldOffset(3200)]
         public SkyScalarCubicBezier GroundHorizonCosWidthBezier;
 
-        [FieldOffset(3220)]
+        [FieldOffset(3224)]
         public Curve GroundHorizonNightCosWidthKeys;
 
-        [FieldOffset(3864)]
+        [FieldOffset(3868)]
         private SkyScalarCurveShapeMode m_GroundHorizonNightCosWidthShapeMode;
         public SkyScalarCurveShapeMode GroundHorizonNightCosWidthShapeMode
         {
@@ -376,7 +302,7 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.GroundHorizonNightCosWidthShapeMode is KeyCurve or CubicBezier.");
         }
 
-        [FieldOffset(3868)]
+        [FieldOffset(3872)]
         public SkyScalarCubicBezier GroundHorizonNightCosWidthBezier;
 
         [InlineArray(3)]
@@ -385,22 +311,22 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(3892)]
+        [FieldOffset(3896)]
         public SunDirOverrideArray SunDirOverride;
 
-        [FieldOffset(3904)]
+        [FieldOffset(3908)]
         public bool AutoSunMoon;
 
-        [FieldOffset(3908)]
+        [FieldOffset(3912)]
         public Entity SunLight;
 
-        [FieldOffset(3912)]
+        [FieldOffset(3920)]
         public bool TimeOfDayDrivesSunLight;
 
-        [FieldOffset(3913)]
+        [FieldOffset(3921)]
         public bool DriveSunColor;
 
-        [FieldOffset(3914)]
+        [FieldOffset(3922)]
         private SkySunIlluminanceSource m_SunIlluminanceSource;
         public SkySunIlluminanceSource SunIlluminanceSource
         {
@@ -410,67 +336,67 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.SunIlluminanceSource is Light or Curve.");
         }
 
-        [FieldOffset(3916)]
+        [FieldOffset(3924)]
         public Curve SunIlluminanceCurve;
 
-        [FieldOffset(4560)]
+        [FieldOffset(4568)]
         public float MoonlightIlluminance;
 
-        [FieldOffset(4564)]
+        [FieldOffset(4572)]
         public bool ShowSun;
 
-        [FieldOffset(4565)]
+        [FieldOffset(4573)]
         public bool ShowMoon;
 
-        [FieldOffset(4568)]
+        [FieldOffset(4576)]
         public float SunSize;
 
-        [FieldOffset(4572)]
+        [FieldOffset(4580)]
         public float SunSize2D;
 
-        [FieldOffset(4576)]
+        [FieldOffset(4584)]
         public float SkyPan2D;
 
-        [FieldOffset(4580)]
+        [FieldOffset(4588)]
         public float MoonArcPosition;
 
-        [FieldOffset(4584)]
+        [FieldOffset(4592)]
         public bool AutoMoonArc;
 
-        [FieldOffset(4588)]
+        [FieldOffset(4596)]
         public float MoonCycleDays;
 
-        [FieldOffset(4592)]
+        [FieldOffset(4600)]
         public float MoonSize;
 
-        [FieldOffset(4596)]
+        [FieldOffset(4604)]
         public float MoonSize2D;
 
-        [FieldOffset(4600)]
+        [FieldOffset(4608)]
         public float MoonExposureEV;
 
-        [FieldOffset(4604)]
+        [FieldOffset(4612)]
         public bool FallingStarsEnabled;
 
-        [FieldOffset(4608)]
+        [FieldOffset(4616)]
         public float FallingStarIntervalSeconds;
 
-        [FieldOffset(4612)]
+        [FieldOffset(4620)]
         public float StarLimitingMagnitude;
 
-        [FieldOffset(4616)]
+        [FieldOffset(4624)]
         public float StarTwinkleAmount;
 
-        [FieldOffset(4620)]
+        [FieldOffset(4628)]
         public float StarHighlightCompression;
 
-        [FieldOffset(4624)]
+        [FieldOffset(4632)]
         public float StarGlow;
 
-        [FieldOffset(4628)]
+        [FieldOffset(4636)]
         public float StarTwinkleRate;
 
-        [FieldOffset(4632)]
+        [FieldOffset(4640)]
         private StarObserverKind m_StarObserver;
         public StarObserverKind StarObserver
         {
@@ -480,7 +406,7 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.StarObserver is Eye or Camera.");
         }
 
-        [FieldOffset(4633)]
+        [FieldOffset(4641)]
         private StarShapeKind m_StarShape;
         public StarShapeKind StarShape
         {
@@ -490,13 +416,13 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "SkyEnvironment.StarShape is Point or Sparkle.");
         }
 
-        [FieldOffset(4636)]
+        [FieldOffset(4644)]
         public float StarCoreScale;
 
-        [FieldOffset(4640)]
+        [FieldOffset(4648)]
         public float StarSpikes;
 
-        [FieldOffset(4644)]
+        [FieldOffset(4652)]
         public float StarSpikeLength;
     }
 }

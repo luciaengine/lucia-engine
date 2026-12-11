@@ -15,9 +15,10 @@
 #include "UI/Parsers/CSSParser.h"
 #include "UI/UIPrimitive.h"
 #include "UI/GlyphRunEmitter.h"
-#include "UI/TextSelectionFill.h"
+#include "UI/TextSelection.h"
 #include "UI/UITextureRegistry.h"
 #include "Types/ColorUtils.h"
+#include "Types/Fnv1a.h"
 
 #include "Rendering/Text/TextLayout.h"
 #include "Rendering/Text/FontAtlas.h"
@@ -127,8 +128,6 @@ static const ScrollView* FindScrollingAncestor(const UIElement* element)
 // Line break + per-line shaping cache
 // =============================================================================
 
-static constexpr uint64_t kFnv1aPrime = 0x100000001B3ull;
-
 // Length of the common prefix of `a` and `b`. Equal blocks compare with memcmp, which is
 // vectorized; a byte loop over a whole document costs more than the edit it serves.
 static size_t CommonPrefixLength(std::string_view a, std::string_view b)
@@ -143,13 +142,7 @@ static size_t CommonPrefixLength(std::string_view a, std::string_view b)
     return offset;
 }
 
-static uint64_t HashMix(uint64_t h, uint64_t v)
-{
-    h ^= v;
-    h *= kFnv1aPrime;
-    return h;
-}
-
+// A key that lives in this process only: FNV-1a over the field bytes, seeded with the atlas id and layout revision.
 static uint64_t LineBreakStyleKey(FontAtlas* font,
                                   float pixelSize, float wrapWidth,
                                   float lineBoxPx, float letterSpacingPx,
@@ -157,17 +150,12 @@ static uint64_t LineBreakStyleKey(FontAtlas* font,
 {
     uint64_t h = font ? font->GetAtlasId() : 0;
     // A font fallback or language change moves the layout revision and reshapes the text.
-    h = HashMix(h, font ? font->GetLayoutRevision() : 0);
-    uint32_t bits;
-    std::memcpy(&bits, &pixelSize, sizeof(float));
-    h = HashMix(h, static_cast<uint64_t>(bits));
-    std::memcpy(&bits, &wrapWidth, sizeof(float));
-    h = HashMix(h, static_cast<uint64_t>(bits));
-    std::memcpy(&bits, &lineBoxPx, sizeof(float));
-    h = HashMix(h, static_cast<uint64_t>(bits));
-    std::memcpy(&bits, &letterSpacingPx, sizeof(float));
-    h = HashMix(h, static_cast<uint64_t>(bits));
-    h = HashMix(h, static_cast<uint64_t>(wb));
+    h = Hashing::Fnv1a64Value(h, font ? font->GetLayoutRevision() : 0);
+    h = Hashing::Fnv1a64Value(h, pixelSize);
+    h = Hashing::Fnv1a64Value(h, wrapWidth);
+    h = Hashing::Fnv1a64Value(h, lineBoxPx);
+    h = Hashing::Fnv1a64Value(h, letterSpacingPx);
+    h = Hashing::Fnv1a64Value(h, wb);
     return h;
 }
 
@@ -256,10 +244,38 @@ TextArea::TextRenderCache& TextArea::EnsureTextRenderCache() const
 TextArea::TextArea()
 {
     SetFocusable(true);
-    m_TextMeasurable = this;
+    SetTextMeasurable(this);
 }
 
 TextArea::~TextArea() = default;
+
+void TextArea::SetValue(const std::string& value)
+{
+    ApplyHostWrite(value, true);
+}
+
+void TextArea::SetValueWithoutNotify(const std::string& value)
+{
+    ApplyHostWrite(value, false);
+}
+
+void TextArea::ApplyHostWrite(const std::string& value, bool notify)
+{
+    if (!UI::Detail::ApplyHostTextWrite(*this, value, notify, m_CaretIndex, m_SelectionStart, m_SelectionEnd))
+        return;
+    m_ExtraCursors.clear();
+    m_DragCursorIndex = -1;
+    m_NavPreferredX = -1.0f;
+    OnTextValueChanged();
+}
+
+void TextArea::WriteEditedValue(const std::string& value)
+{
+    if (m_Value == value)
+        return;
+    BaseField::SetValue(value);
+    OnTextValueChanged();
+}
 
 // =============================================================================
 // Multi-cursor helpers
@@ -273,12 +289,12 @@ void TextArea::AddExtraCursor(int caret, int anchor) const
         return;
     }
     for (const auto& c : m_ExtraCursors) {
-        if (c.caret == caret && c.anchor == anchor)
+        if (c.Caret == caret && c.Anchor == anchor)
             return;
     }
-    Cursor c;
-    c.caret = caret;
-    c.anchor = anchor;
+    UI::TextCursor c;
+    c.Caret = caret;
+    c.Anchor = anchor;
     m_ExtraCursors.push_back(c);
 }
 
@@ -288,36 +304,36 @@ void TextArea::MergeOverlappingCursors() const
         return;
 
     // Collect all cursors as a single vector (primary first), sorted by caret.
-    std::vector<Cursor> all;
+    std::vector<UI::TextCursor> all;
     all.reserve(m_ExtraCursors.size() + 1);
     all.push_back(PrimaryAsCursor());
     for (const auto& c : m_ExtraCursors) all.push_back(c);
 
-    std::sort(all.begin(), all.end(), [](const Cursor& a, const Cursor& b) {
-        return a.caret < b.caret;
+    std::sort(all.begin(), all.end(), [](const UI::TextCursor& a, const UI::TextCursor& b) {
+        return a.Caret < b.Caret;
     });
 
     // Merge cursors whose selection ranges overlap (or that share a caret).
-    std::vector<Cursor> merged;
+    std::vector<UI::TextCursor> merged;
     merged.reserve(all.size());
     for (const auto& c : all) {
         if (!merged.empty()) {
-            Cursor& last = merged.back();
-            int lastStart = last.SelStart();
-            int lastEnd   = last.SelEnd();
-            int curStart  = c.SelStart();
-            int curEnd    = c.SelEnd();
+            UI::TextCursor& last = merged.back();
+            int lastStart = last.SelectionStart();
+            int lastEnd   = last.SelectionEnd();
+            int curStart  = c.SelectionStart();
+            int curEnd    = c.SelectionEnd();
             if (curStart <= lastEnd) {
                 // Overlap: extend last's selection.
                 int newStart = std::min(lastStart, curStart);
                 int newEnd   = std::max(lastEnd,   curEnd);
                 // Preserve direction from whichever cursor's caret is at the trailing edge.
-                int newCaret  = (c.caret == curEnd || last.caret == lastEnd) ? newEnd : newStart;
+                int newCaret  = (c.Caret == curEnd || last.Caret == lastEnd) ? newEnd : newStart;
                 int newAnchor = (newCaret == newEnd) ? newStart : newEnd;
                 if (newCaret == newAnchor) newAnchor = -1;
-                last.caret    = newCaret;
-                last.anchor   = newAnchor;
-                last.preferredX = -1.0f;
+                last.Caret    = newCaret;
+                last.Anchor   = newAnchor;
+                last.PreferredX = -1.0f;
                 continue;
             }
         }
@@ -332,11 +348,11 @@ void TextArea::MergeOverlappingCursors() const
 std::vector<std::pair<int,int>> TextArea::CollectAllSelectionRanges(bool includeEmpty) const
 {
     std::vector<std::pair<int,int>> ranges;
-    auto push = [&](const Cursor& c) {
+    auto push = [&](const UI::TextCursor& c) {
         if (c.HasSelection()) {
-            ranges.emplace_back(c.SelStart(), c.SelEnd());
+            ranges.emplace_back(c.SelectionStart(), c.SelectionEnd());
         } else if (includeEmpty) {
-            ranges.emplace_back(c.caret, c.caret);
+            ranges.emplace_back(c.Caret, c.Caret);
         }
     };
     push(PrimaryAsCursor());
@@ -351,10 +367,10 @@ std::vector<std::pair<int,int>> TextArea::CollectAllSelectionRanges(bool include
 
 void TextArea::ApplyMultiCursorEdit(
     std::string& s,
-    const std::function<std::string(const Cursor&)>& insertFn,
-    const std::function<void(const std::string&, Cursor&)>& expandEmpty) const
+    const std::function<std::string(const UI::TextCursor&)>& insertFn,
+    const std::function<void(const std::string&, UI::TextCursor&)>& expandEmpty) const
 {
-    std::vector<Cursor> all;
+    std::vector<UI::TextCursor> all;
     all.reserve(m_ExtraCursors.size() + 1);
     all.push_back(PrimaryAsCursor());
     for (const auto& c : m_ExtraCursors) all.push_back(c);
@@ -366,13 +382,13 @@ void TextArea::ApplyMultiCursorEdit(
         }
     }
 
-    std::sort(all.begin(), all.end(), [](const Cursor& a, const Cursor& b) {
-        return a.SelStart() > b.SelStart();
+    std::sort(all.begin(), all.end(), [](const UI::TextCursor& a, const UI::TextCursor& b) {
+        return a.SelectionStart() > b.SelectionStart();
     });
 
     for (auto& c : all) {
-        int start = c.SelStart();
-        int end   = c.SelEnd();
+        int start = c.SelectionStart();
+        int end   = c.SelectionEnd();
         start = std::clamp(start, 0, (int)s.size());
         end   = std::clamp(end,   0, (int)s.size());
         if (end > start) s.erase((size_t)start, (size_t)(end - start));
@@ -380,16 +396,16 @@ void TextArea::ApplyMultiCursorEdit(
         std::string ins = insertFn(c);
         if (!ins.empty()) s.insert((size_t)start, ins);
 
-        c.caret = start + (int)ins.size();
-        c.anchor = -1;
-        c.preferredX = -1.0f;
+        c.Caret = start + (int)ins.size();
+        c.Anchor = -1;
+        c.PreferredX = -1.0f;
     }
 
-    std::sort(all.begin(), all.end(), [](const Cursor& a, const Cursor& b) {
-        return a.caret < b.caret;
+    std::sort(all.begin(), all.end(), [](const UI::TextCursor& a, const UI::TextCursor& b) {
+        return a.Caret < b.Caret;
     });
-    all.erase(std::unique(all.begin(), all.end(), [](const Cursor& a, const Cursor& b) {
-        return a.caret == b.caret && a.anchor == b.anchor;
+    all.erase(std::unique(all.begin(), all.end(), [](const UI::TextCursor& a, const UI::TextCursor& b) {
+        return a.Caret == b.Caret && a.Anchor == b.Anchor;
     }), all.end());
 
     WritePrimaryFromCursor(all.front());
@@ -496,25 +512,7 @@ int TextArea::HitTestCaret(float mouseX, float mouseY, float x, float y, float w
     std::vector<float> xPositions;
     m.Font->BuildCaretMapUtf8(lineText, m.Px, xPositions, m.LetterSpacing);
 
-    // Snap to the nearest caret position, so clicking the left half of a glyph
-    // puts the caret before it and the right half after it. Taking the first
-    // position at or past the click instead biased every click one character
-    // to the right. TextInput::OnPointerDown resolves single-line clicks the
-    // same way.
-    if (xPositions.empty())
-        return (int)vl.ByteStart;
-
-    int best = (int)vl.ByteStart;
-    float bestDistance = std::fabs(localX - xPositions[0]);
-    for (size_t i = 1; i < xPositions.size(); ++i) {
-        const float distance = std::fabs(localX - xPositions[i]);
-        if (distance < bestDistance) {
-            bestDistance = distance;
-            best = (int)(vl.ByteStart + i);
-        }
-    }
-
-    return best;
+    return static_cast<int>(vl.ByteStart + UI::NearestCaretByte(xPositions, localX));
 }
 
 void TextArea::ApplyShiftClickExtend(int oldCaret, int click)
@@ -586,8 +584,8 @@ void TextArea::OnPointerDown(float mouseX, float mouseY,
         AddExtraCursor(click, -1);
         // If we actually added one, track it as the drag target.
         if (!m_ExtraCursors.empty() &&
-            m_ExtraCursors.back().caret == click &&
-            m_ExtraCursors.back().anchor < 0) {
+            m_ExtraCursors.back().Caret == click &&
+            m_ExtraCursors.back().Anchor < 0) {
             m_DragCursorIndex = (int)m_ExtraCursors.size() - 1;
         }
     } else {
@@ -613,9 +611,7 @@ void TextArea::OnPointerDrag(float mouseX, float mouseY,
 
     if (m_DragCursorIndex >= 0 && m_DragCursorIndex < (int)m_ExtraCursors.size()) {
         // Extending an extra cursor's selection.
-        Cursor& c = m_ExtraCursors[m_DragCursorIndex];
-        if (c.anchor < 0) c.anchor = c.caret;
-        c.caret = click;
+        m_ExtraCursors[m_DragCursorIndex].MoveTo(click, true);
     } else {
         m_CaretIndex = click;
         m_SelectionEnd = m_CaretIndex;
@@ -701,9 +697,9 @@ bool TextArea::OnChar(unsigned int codepoint) {
     }
 
     std::string s = GetValue();
-    ApplyMultiCursorEdit(s, [&](const Cursor&) { return ch; });
+    ApplyMultiCursorEdit(s, [&](const UI::TextCursor&) { return ch; });
     m_NavPreferredX = -1.0f;
-    SetValue(s);
+    WriteEditedValue(s);
     NotifyValueChanging();
     NotifyValueChanged();
     EnsureCaretVisibleInScroll();
@@ -714,27 +710,55 @@ bool TextArea::OnChar(unsigned int codepoint) {
 // Key input
 // =============================================================================
 
-// Per-cursor movement helpers. These mutate the passed Cursor in place and
+// Per-cursor movement helpers. These mutate the passed cursor in place and
 // preserve / drop selection anchor as needed based on `shift`.
 namespace {
 
-void MoveHorizontal(TextArea::Cursor& c, const std::string& s,
+void MoveHorizontal(UI::TextCursor& c, const std::string& s,
                     bool goingRight, bool wordStep, bool shift)
 {
-    size_t pos = (size_t)std::clamp(c.caret, 0, (int)s.size());
+    size_t pos = (size_t)std::clamp(c.Caret, 0, (int)s.size());
     int newCaret = goingRight
         ? (int)(wordStep ? TextSegmentation::NextBoundary(s, pos) : TextSegmentation::NextGrapheme(s, pos))
         : (int)(wordStep ? TextSegmentation::PrevBoundary(s, pos) : TextSegmentation::PrevGrapheme(s, pos));
 
-    if (shift) {
-        if (c.anchor < 0) c.anchor = c.caret;
-        c.caret = newCaret;
-    } else {
-        c.caret = newCaret;
-        c.anchor = -1;
-    }
-    c.preferredX = -1.0f;
+    c.MoveTo(newCaret, shift);
+    c.PreferredX = -1.0f;
 }
+
+// The caret map of each visual line, built on first use and kept for the rest of one emission,
+// so every cursor on a line reads one map.
+class LineCaretMaps
+{
+public:
+    LineCaretMaps(const std::string& text, const std::vector<LineBreakInfo>& lines,
+                  Rendering::Text::FontAtlas& font, float px, float letterSpacingPx)
+        : m_Text(text), m_Lines(lines), m_Font(font), m_Px(px), m_LetterSpacingPx(letterSpacingPx),
+          m_Maps(lines.size()), m_Built(lines.size(), false)
+    {
+    }
+
+    const std::vector<float>& Get(int line)
+    {
+        if (!m_Built[line])
+        {
+            const LineBreakInfo& bounds = m_Lines[line];
+            const std::string_view lineText(m_Text.data() + bounds.ByteStart, bounds.ByteEnd - bounds.ByteStart);
+            m_Font.BuildCaretMapUtf8(lineText, m_Px, m_Maps[line], m_LetterSpacingPx);
+            m_Built[line] = true;
+        }
+        return m_Maps[line];
+    }
+
+private:
+    const std::string& m_Text;
+    const std::vector<LineBreakInfo>& m_Lines;
+    Rendering::Text::FontAtlas& m_Font;
+    float m_Px;
+    float m_LetterSpacingPx;
+    std::vector<std::vector<float>> m_Maps;
+    std::vector<bool> m_Built;
+};
 
 int FindLineContaining(const std::vector<LineBreakInfo>& lines, size_t byteIdx)
 {
@@ -829,8 +853,8 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
     bool primaryMod = Input::IsPrimaryShortcutModifier(mods);
 
     // Helper: apply a per-cursor movement function to primary + extras.
-    auto moveAllCursors = [&](const std::function<void(Cursor&)>& move) {
-        Cursor p = PrimaryAsCursor();
+    auto moveAllCursors = [&](const std::function<void(UI::TextCursor&)>& move) {
+        UI::TextCursor p = PrimaryAsCursor();
         move(p);
         WritePrimaryFromCursor(p);
         for (auto& c : m_ExtraCursors) move(c);
@@ -853,20 +877,20 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
         if (key == Input::kKeyCode_C || key == Input::kKeyCode_X) {
             if (platform) {
                 // Concatenate each cursor's selection (top-to-bottom) joined by \n.
-                std::vector<Cursor> all;
+                std::vector<UI::TextCursor> all;
                 all.reserve(m_ExtraCursors.size() + 1);
                 all.push_back(PrimaryAsCursor());
                 for (const auto& c : m_ExtraCursors) all.push_back(c);
-                std::sort(all.begin(), all.end(), [](const Cursor& a, const Cursor& b) {
-                    return a.SelStart() < b.SelStart();
+                std::sort(all.begin(), all.end(), [](const UI::TextCursor& a, const UI::TextCursor& b) {
+                    return a.SelectionStart() < b.SelectionStart();
                 });
 
                 std::string clipText;
                 bool any = false;
                 for (size_t i = 0; i < all.size(); ++i) {
                     if (!all[i].HasSelection()) continue;
-                    int a = std::clamp(all[i].SelStart(), 0, (int)s.size());
-                    int b = std::clamp(all[i].SelEnd(),   0, (int)s.size());
+                    int a = std::clamp(all[i].SelectionStart(), 0, (int)s.size());
+                    int b = std::clamp(all[i].SelectionEnd(),   0, (int)s.size());
                     if (any) clipText.append("\n");
                     clipText.append(s.substr((size_t)a, (size_t)(b - a)));
                     any = true;
@@ -874,8 +898,8 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                 if (any) {
                     platform->SetClipboardText(clipText.c_str());
                     if (key == Input::kKeyCode_X && !m_ReadOnly) {
-                        ApplyMultiCursorEdit(s, [&](const Cursor&) { return std::string{}; });
-                        SetValue(s);
+                        ApplyMultiCursorEdit(s, [&](const UI::TextCursor&) { return std::string{}; });
+                        WriteEditedValue(s);
                         NotifyValueChanging();
                         NotifyValueChanged();
                     }
@@ -906,19 +930,19 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                     const bool perCursorLines = (int)clipLines.size() == cursorCount && cursorCount > 1;
 
                     // Build ordered cursor list so we can match clipboard lines by visual order.
-                    std::vector<Cursor> ordered;
+                    std::vector<UI::TextCursor> ordered;
                     ordered.reserve(cursorCount);
                     ordered.push_back(PrimaryAsCursor());
                     for (const auto& c : m_ExtraCursors) ordered.push_back(c);
-                    std::sort(ordered.begin(), ordered.end(), [](const Cursor& a, const Cursor& b) {
-                        return a.caret < b.caret;
+                    std::sort(ordered.begin(), ordered.end(), [](const UI::TextCursor& a, const UI::TextCursor& b) {
+                        return a.Caret < b.Caret;
                     });
 
-                    ApplyMultiCursorEdit(s, [&](const Cursor& c) -> std::string {
+                    ApplyMultiCursorEdit(s, [&](const UI::TextCursor& c) -> std::string {
                         if (!perCursorLines) return clip;
                         int idx = 0;
                         for (size_t i = 0; i < ordered.size(); ++i) {
-                            if (ordered[i].caret == c.caret && ordered[i].anchor == c.anchor) {
+                            if (ordered[i].Caret == c.Caret && ordered[i].Anchor == c.Anchor) {
                                 idx = (int)i;
                                 break;
                             }
@@ -926,7 +950,7 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                         return clipLines[std::clamp(idx, 0, (int)clipLines.size() - 1)];
                     });
                     m_NavPreferredX = -1.0f;
-                    SetValue(s);
+                    WriteEditedValue(s);
                     NotifyValueChanging();
                     NotifyValueChanged();
                 }
@@ -970,10 +994,10 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
             submit();
             return true;
         }
-        ApplyMultiCursorEdit(s, [](const Cursor&) { return std::string("\n"); });
+        ApplyMultiCursorEdit(s, [](const UI::TextCursor&) { return std::string("\n"); });
         m_NavPreferredX = -1.0f;
         m_SwallowNextNewlineChar = true;
-        SetValue(s);
+        WriteEditedValue(s);
         NotifyValueChanging();
         NotifyValueChanged();
         break;
@@ -984,16 +1008,16 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
         if (m_ReadOnly) return false;
         ApplyMultiCursorEdit(
             s,
-            [](const Cursor&) { return std::string{}; },
-            [](const std::string& buf, Cursor& c) {
-                size_t pos = (size_t)std::clamp(c.caret, 0, (int)buf.size());
+            [](const UI::TextCursor&) { return std::string{}; },
+            [](const std::string& buf, UI::TextCursor& c) {
+                size_t pos = (size_t)std::clamp(c.Caret, 0, (int)buf.size());
                 if (pos > 0) {
                     size_t prev = TextSegmentation::PrevGrapheme(buf, pos);
-                    c.anchor = (int)prev;
+                    c.Anchor = (int)prev;
                 }
             });
         m_NavPreferredX = -1.0f;
-        SetValue(s); NotifyValueChanging(); NotifyValueChanged();
+        WriteEditedValue(s); NotifyValueChanging(); NotifyValueChanged();
         break;
     }
 
@@ -1002,16 +1026,16 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
         if (m_ReadOnly) return false;
         ApplyMultiCursorEdit(
             s,
-            [](const Cursor&) { return std::string{}; },
-            [](const std::string& buf, Cursor& c) {
-                size_t pos = (size_t)std::clamp(c.caret, 0, (int)buf.size());
+            [](const UI::TextCursor&) { return std::string{}; },
+            [](const std::string& buf, UI::TextCursor& c) {
+                size_t pos = (size_t)std::clamp(c.Caret, 0, (int)buf.size());
                 if (pos < buf.size()) {
                     size_t next = TextSegmentation::NextGrapheme(buf, pos);
-                    c.anchor = (int)next;
+                    c.Anchor = (int)next;
                 }
             });
         m_NavPreferredX = -1.0f;
-        SetValue(s); NotifyValueChanging(); NotifyValueChanged();
+        WriteEditedValue(s); NotifyValueChanging(); NotifyValueChanged();
         break;
     }
 
@@ -1024,22 +1048,22 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
         if (visual)
             EnsureTextRenderCache().EnsureLineBreaks(s, met.Font, met.Px, met.WrapWidth,
                 met.LineBox, met.LetterSpacing, MapWordBreak(GetResolvedStyle()));
-        moveAllCursors([&](Cursor& c) {
+        moveAllCursors([&](UI::TextCursor& c) {
             if (!visual || EnsureTextRenderCache().Breaks.empty())
             {
                 MoveHorizontal(c, s, right, primaryMod, shift);
                 return;
             }
             const auto& lines = EnsureTextRenderCache().Breaks;
-            const size_t caret = static_cast<size_t>(std::clamp(c.caret, 0, static_cast<int>(s.size())));
+            const size_t caret = static_cast<size_t>(std::clamp(c.Caret, 0, static_cast<int>(s.size())));
             const int lineIndex = FindLineContaining(lines, caret);
             const auto& line = lines[lineIndex];
             const auto measured = met.Font->MeasureText(
-                std::string_view(s).substr(line.ByteStart, line.ByteEnd-line.ByteStart), met.Px, met.LetterSpacing);
-            const size_t relative = caret-line.ByteStart;
+                std::string_view(s).substr(line.ByteStart, line.ByteEnd - line.ByteStart), met.Px, met.LetterSpacing);
+            const size_t relative = caret - line.ByteStart;
             size_t destination = line.ByteStart + (primaryMod
                 ? TextSegmentation::Detail::VisualWordBoundary(
-                    std::string_view(s).substr(line.ByteStart, line.ByteEnd-line.ByteStart),
+                    std::string_view(s).substr(line.ByteStart, line.ByteEnd - line.ByteStart),
                     relative, right, measured.caretXByByte)
                 : measured.NextVisualCaret(relative, right));
             if (destination == caret && !measured.caretXByByte.empty())
@@ -1050,14 +1074,12 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                 {
                     const auto& next = lines[adjacent];
                     const auto target = met.Font->MeasureText(
-                        std::string_view(s).substr(next.ByteStart, next.ByteEnd-next.ByteStart), met.Px, met.LetterSpacing);
-                    destination = next.ByteStart+target.CaretAtX(right ? 0.0f : target.metrics.width);
+                        std::string_view(s).substr(next.ByteStart, next.ByteEnd - next.ByteStart), met.Px, met.LetterSpacing);
+                    destination = next.ByteStart + target.CaretAtX(right ? 0.0f : target.metrics.width);
                 }
             }
-            if (shift && c.anchor < 0) c.anchor = c.caret;
-            if (!shift) c.anchor = -1;
-            c.caret = static_cast<int>(destination);
-            c.preferredX = -1.0f;
+            c.MoveTo(static_cast<int>(destination), shift);
+            c.PreferredX = -1.0f;
         });
         m_NavPreferredX = -1.0f;
         break;
@@ -1077,26 +1099,20 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
         const auto& navLines = tc.Breaks;
         const bool goingDown = (key == Input::kKeyCode_Down);
 
-        moveAllCursors([&](Cursor& c) {
-            size_t caret = (size_t)std::clamp(c.caret, 0, (int)s.size());
+        moveAllCursors([&](UI::TextCursor& c) {
+            size_t caret = (size_t)std::clamp(c.Caret, 0, (int)s.size());
             int curLine = FindLineContaining(navLines, caret);
 
-            if (c.preferredX < 0.0f)
-                c.preferredX = PreferredXForCaret(navLines, curLine, caret, s, met.Font, met.Px, met.LetterSpacing);
+            if (c.PreferredX < 0.0f)
+                c.PreferredX = PreferredXForCaret(navLines, curLine, caret, s, met.Font, met.Px, met.LetterSpacing);
 
             int targetLine = std::clamp(curLine + (goingDown ? 1 : -1),
                                         0, std::max(0, (int)navLines.size() - 1));
             int newCaret = (targetLine != curLine)
-                ? CaretFromPreferredX(navLines, targetLine, c.preferredX, s, met.Font, met.Px, met.LetterSpacing)
-                : c.caret;
+                ? CaretFromPreferredX(navLines, targetLine, c.PreferredX, s, met.Font, met.Px, met.LetterSpacing)
+                : c.Caret;
 
-            if (shift) {
-                if (c.anchor < 0) c.anchor = c.caret;
-                c.caret = newCaret;
-            } else {
-                c.caret = newCaret;
-                c.anchor = -1;
-            }
+            c.MoveTo(newCaret, shift);
         });
         break;
     }
@@ -1104,15 +1120,9 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
     case Input::kKeyCode_Home:
     {
         if (primaryMod) {
-            moveAllCursors([&](Cursor& c) {
-                if (shift) {
-                    if (c.anchor < 0) c.anchor = c.caret;
-                    c.caret = 0;
-                } else {
-                    c.caret = 0;
-                    c.anchor = -1;
-                }
-                c.preferredX = -1.0f;
+            moveAllCursors([&](UI::TextCursor& c) {
+                c.MoveTo(0, shift);
+                c.PreferredX = -1.0f;
             });
         } else {
             TextAreaMetrics met{};
@@ -1124,18 +1134,12 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                 tc.EnsureLineBreaks(s, met.Font, met.Px, met.WrapWidth, met.LineBox,
                                     met.LetterSpacing, MapWordBreak(GetResolvedStyle()));
                 const auto& navLines = tc.Breaks;
-                moveAllCursors([&](Cursor& c) {
-                    size_t caret = (size_t)std::clamp(c.caret, 0, (int)s.size());
+                moveAllCursors([&](UI::TextCursor& c) {
+                    size_t caret = (size_t)std::clamp(c.Caret, 0, (int)s.size());
                     int curLine = FindLineContaining(navLines, caret);
                     int next = (int)navLines[curLine].ByteStart;
-                    if (shift) {
-                        if (c.anchor < 0) c.anchor = c.caret;
-                        c.caret = next;
-                    } else {
-                        c.caret = next;
-                        c.anchor = -1;
-                    }
-                    c.preferredX = -1.0f;
+                    c.MoveTo(next, shift);
+                    c.PreferredX = -1.0f;
                 });
             }
         }
@@ -1146,15 +1150,9 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
     case Input::kKeyCode_End:
     {
         if (primaryMod) {
-            moveAllCursors([&](Cursor& c) {
-                if (shift) {
-                    if (c.anchor < 0) c.anchor = c.caret;
-                    c.caret = (int)s.size();
-                } else {
-                    c.caret = (int)s.size();
-                    c.anchor = -1;
-                }
-                c.preferredX = -1.0f;
+            moveAllCursors([&](UI::TextCursor& c) {
+                c.MoveTo((int)s.size(), shift);
+                c.PreferredX = -1.0f;
             });
         } else {
             TextAreaMetrics met{};
@@ -1166,18 +1164,12 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                 tc.EnsureLineBreaks(s, met.Font, met.Px, met.WrapWidth, met.LineBox,
                                     met.LetterSpacing, MapWordBreak(GetResolvedStyle()));
                 const auto& navLines = tc.Breaks;
-                moveAllCursors([&](Cursor& c) {
-                    size_t caret = (size_t)std::clamp(c.caret, 0, (int)s.size());
+                moveAllCursors([&](UI::TextCursor& c) {
+                    size_t caret = (size_t)std::clamp(c.Caret, 0, (int)s.size());
                     int curLine = FindLineContaining(navLines, caret);
                     int next = (int)navLines[curLine].ByteEnd;
-                    if (shift) {
-                        if (c.anchor < 0) c.anchor = c.caret;
-                        c.caret = next;
-                    } else {
-                        c.caret = next;
-                        c.anchor = -1;
-                    }
-                    c.preferredX = -1.0f;
+                    c.MoveTo(next, shift);
+                    c.PreferredX = -1.0f;
                 });
             }
         }
@@ -1210,23 +1202,17 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                             met.LetterSpacing, MapWordBreak(GetResolvedStyle()));
         const auto& navLines = tc.Breaks;
 
-        moveAllCursors([&](Cursor& c) {
-            size_t caret = (size_t)std::clamp(c.caret, 0, (int)s.size());
+        moveAllCursors([&](UI::TextCursor& c) {
+            size_t caret = (size_t)std::clamp(c.Caret, 0, (int)s.size());
             int curLine = FindLineContaining(navLines, caret);
-            if (c.preferredX < 0.0f)
-                c.preferredX = PreferredXForCaret(navLines, curLine, caret, s, met.Font, met.Px, met.LetterSpacing);
+            if (c.PreferredX < 0.0f)
+                c.PreferredX = PreferredXForCaret(navLines, curLine, caret, s, met.Font, met.Px, met.LetterSpacing);
 
             int targetLine = std::clamp(curLine + (goingDown ? pageLines : -pageLines),
                                         0, std::max(0, (int)navLines.size() - 1));
-            int nextCaret = CaretFromPreferredX(navLines, targetLine, c.preferredX, s, met.Font, met.Px, met.LetterSpacing);
+            int nextCaret = CaretFromPreferredX(navLines, targetLine, c.PreferredX, s, met.Font, met.Px, met.LetterSpacing);
 
-            if (shift) {
-                if (c.anchor < 0) c.anchor = c.caret;
-                c.caret = nextCaret;
-            } else {
-                c.caret = nextCaret;
-                c.anchor = -1;
-            }
+            c.MoveTo(nextCaret, shift);
         });
 
         if (sv && viewportH > 1.0f) {
@@ -1268,9 +1254,6 @@ void TextArea::OnFocusChanged(bool focused) {
         if (keyboardFocus) {
             m_CaretIndex = (int)GetValue().size();
             m_SelectionStart = m_SelectionEnd = -1;
-            m_LastAutoScrollCaret = -1;
-            m_LastAutoScrollSelectionStart = -1;
-            m_LastAutoScrollSelectionEnd = -1;
         }
     }
     // Intentionally keep selection when unfocused so it survives scrolling (e.g. scrollbar) and
@@ -1296,12 +1279,9 @@ void TextArea::EmitTextGlyphs(UI::PrimitiveEmitContext& ctx, const ResolvedStyle
     const auto& vLines = tc.Breaks;
     const int totalLines = static_cast<int>(vLines.size());
 
-    // Only the lines inside the scrolling ancestor's clip viewport are drawn.
-    // The band is measured from where this area's text actually sits against
-    // that viewport, never from the scroll offset alone: the area can be one of
-    // several stacked in the scroll content, and the scroll translation is
-    // already in both layout rects. All four terms are logical px, the space
-    // LineAdvance is in.
+    // Only the lines inside the scrolling ancestor's clip viewport are drawn. The band is measured from where the
+    // text sits against that viewport, not from the scroll offset: other areas can stack in the same scroll
+    // content. All terms are logical px, the unit of LineAdvance.
     int firstLine = 0;
     int lastLine = totalLines - 1;
     const ScrollView* sv = FindScrollingAncestor(this);
@@ -1344,7 +1324,7 @@ void TextArea::EmitTextGlyphs(UI::PrimitiveEmitContext& ctx, const ResolvedStyle
         size_t lineLen = lb.ByteEnd - lb.ByteStart;
 
         std::string_view lineView{text.data() + lb.ByteStart, lineLen};
-        uint64_t lineTextHash = std::hash<std::string_view>{}(lineView);
+        uint64_t lineTextHash = Hashing::Fnv1a64(lineView);
 
         auto& ls = tc.Shapes[lineIdx];
 
@@ -1416,7 +1396,7 @@ void TextArea::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     const int textLen = static_cast<int>(text.size());
 
     // Collect all cursors (primary + extras) for unified rendering.
-    std::vector<Cursor> allCursors;
+    std::vector<UI::TextCursor> allCursors;
     allCursors.reserve(m_ExtraCursors.size() + 1);
     allCursors.push_back(PrimaryAsCursor());
     for (const auto& c : m_ExtraCursors) allCursors.push_back(c);
@@ -1466,20 +1446,12 @@ void TextArea::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
         return std::max(0, totalLines - 1);
     };
 
-    // Cache caret maps per visual line to avoid recomputing for every cursor.
-    std::vector<std::vector<float>> caretMapCache(totalLines);
-    std::vector<bool> caretMapValid(totalLines, false);
+    LineCaretMaps caretMaps(text, vLines, *m.Font, m.Px, m.LetterSpacing);
 
     auto xForByte = [&](size_t byteIdx, int vLine) -> float {
         if (vLine < 0 || vLine >= totalLines)
             return 0.0f;
-        if (!caretMapValid[vLine]) {
-            const auto& vl = vLines[vLine];
-            std::string lineText(text.data() + vl.ByteStart, vl.ByteEnd - vl.ByteStart);
-            m.Font->BuildCaretMapUtf8(lineText, m.Px, caretMapCache[vLine], m.LetterSpacing);
-            caretMapValid[vLine] = true;
-        }
-        const auto& caretMap = caretMapCache[vLine];
+        const auto& caretMap = caretMaps.Get(vLine);
         size_t localByte = byteIdx - vLines[vLine].ByteStart;
         if (localByte < caretMap.size())
             return caretMap[localByte];
@@ -1492,25 +1464,18 @@ void TextArea::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     // Emit selection rects for every cursor with a selection.
     for (const auto& c : allCursors) {
         if (!c.HasSelection()) continue;
-        int a = std::clamp(c.SelStart(), 0, textLen);
-        int b = std::clamp(c.SelEnd(),   0, textLen);
+        int a = std::clamp(c.SelectionStart(), 0, textLen);
+        int b = std::clamp(c.SelectionEnd(),   0, textLen);
 
         int lineA = visualLineOfByte((size_t)a);
         int lineB = visualLineOfByte((size_t)b);
 
         for (int line = lineA; line <= lineB; ++line) {
-            const auto& visualLine = vLines[line];
-            const auto lineText = std::string_view(text).substr(visualLine.ByteStart, visualLine.ByteEnd - visualLine.ByteStart);
-            const auto measured = m.Font->MeasureText(lineText, m.Px, m.LetterSpacing);
-            const size_t localStart = line == lineA ? static_cast<size_t>(a) - visualLine.ByteStart : 0;
-            const size_t localEnd = line == lineB ? static_cast<size_t>(b) - visualLine.ByteStart : lineText.size();
-            auto ranges = measured.SelectionRanges(localStart, localEnd);
-            if (ranges.empty() && line != lineB)
-                ranges.push_back({0.0f, fontSize * 0.5f});
-            for (const auto& [left, right] : ranges)
-            {
-                const float top = originY + static_cast<float>(line) * m.LineAdvance;
-                ctx.Emit(MakeRect(originX + left, top, right - left, m.LineAdvance, packedSelColor));
+            const auto span = UI::SelectedSpanOnLine(caretMaps.Get(line), vLines[line].ByteStart, vLines[line].ByteEnd,
+                                                     (size_t)a, (size_t)b, fontSize * 0.5f);
+            if (span) {
+                float ry = originY + (float)line * m.LineAdvance;
+                ctx.Emit(MakeRect(originX + span->Left, ry, span->Width, m.LineAdvance, packedSelColor));
             }
         }
     }
@@ -1524,7 +1489,7 @@ void TextArea::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
         uint32_t caretColor = PackFromARGB(style.Visual.Color);
 
         for (const auto& c : allCursors) {
-            int clamped = std::clamp(c.caret, 0, textLen);
+            int clamped = std::clamp(c.Caret, 0, textLen);
             int caretLine = visualLineOfByte((size_t)clamped);
             float caretX = originX + xForByte((size_t)clamped, caretLine);
             float caretY = originY + (float)caretLine * m.LineAdvance;

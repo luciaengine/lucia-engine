@@ -3,7 +3,7 @@
 #include "Editor/RenderGraphTickRegistry.h"
 #include "Engine/Rendering/ForestStageVisualization.h"
 #include "UI/UIElement.h"
-#include "UI/ViewOverlay.h"
+#include "UI/ViewOverlay/ViewOverlay.h"
 
 #include <optional>
 #include <vector>

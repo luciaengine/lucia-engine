@@ -59,7 +59,7 @@ RenderGraph::RGAttachmentOps TransparentClearOps()
     RenderGraph::RGAttachmentOps ops{};
     ops.Load = RenderGraph::RGLoadOp::Clear;
     ops.Store = RenderGraph::RGStoreOp::Store;
-    std::ranges::fill(ops.Clear.Color, 0.0f);
+    ops.Clear.Color = ColorLinear{0.0f, 0.0f, 0.0f, 0.0f};
     return ops;
 }
 

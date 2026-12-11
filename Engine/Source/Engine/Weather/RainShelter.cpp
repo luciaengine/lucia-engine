@@ -26,7 +26,7 @@ using Renderer::PrimitiveGenerator;
 
 struct RainMesh
 {
-    ECS::EntityId Owner;
+    uint64 Owner;
     SharedPtr<const Mesh> Geometry;
     Matrix4x4 Transform;
 
@@ -102,7 +102,7 @@ struct HeightRaster
     std::array<float, kRainMapCells> Top;
     RainAxis X, Z; // world coordinates at the centers of the map cells
 
-    void Sample(uint32 cell, ECS::EntityId owner, float height)
+    void Sample(uint32 cell, uint64 owner, float height)
     {
         float& top = Top[cell];
         float& below = Field.Below[cell];
@@ -117,7 +117,7 @@ struct HeightRaster
             below = std::max(below, height);
     }
 
-    void Triangle(ECS::EntityId owner, Vector3 a, Vector3 b, Vector3 c)
+    void Triangle(uint64 owner, Vector3 a, Vector3 b, Vector3 c)
     {
         const float bx = b.x - a.x, bz = b.z - a.z;
         const float cx = c.x - a.x, cz = c.z - a.z;
@@ -198,7 +198,7 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
 }
 }
 
-bool RainShelterField::Covers(const Mathematics::Vector3& point, ECS::EntityId ignoreEntity) const
+bool RainShelterField::Covers(const Mathematics::Vector3& point, uint64 ignoreEntity) const
 {
     if (point.x < Map.Footprint.x || point.z < Map.Footprint.y || point.x >= Map.Footprint.z || point.z >= Map.Footprint.w)
         return false;

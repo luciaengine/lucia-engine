@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -71,9 +72,6 @@ protected:
         m_Budget = GameEngine::Tests::ReadLatencyBudget();
     }
 
-    // True when the machine load skips the budgets. A test checks it after its correctness checks.
-    bool IsTooLoadedForBudgets() const { return m_Budget.Verdict == GameEngine::Tests::LatencyBudgetVerdict::Skip; }
-
     // Read in SetUp, before the test starts its pool.
     GameEngine::Tests::LatencyBudget m_Budget;
 
@@ -125,7 +123,8 @@ TEST_F(WorkStealingTest, MixedWeightBurstDrainsPromptly) {
     // Basis: measured ~130-180ms (280-380k tasks/sec). A stranded backlog
     // (lost wakeup, dead propagation chain) runs into 1ms-per-task backstop
     // territory and misses this floor by orders of magnitude.
-    EXPECT_LT(durationMs, 600) << "burst did not drain promptly - wake/propagation regression";
+    GameEngine::Tests::ExpectWithinBudget(static_cast<double>(durationMs), 600.0, m_Budget,
+                                          "mixed-weight burst drain ms (a wake or propagation regression)");
 }
 
 // Bounded-wake propagation: one external producer, a wide uniform burst.
@@ -169,6 +168,8 @@ TEST_F(WorkStealingTest, BoundedWakePropagationCompletesPromptly) {
 
     // The queues must be fully drained once every handle returned.
     EXPECT_EQ(pool.GetApproximateQueueSize(), 0u);
+    GameEngine::Tests::ExpectWithinBudget(static_cast<double>(durationMs), 300.0, m_Budget,
+                                          "bounded wake propagation ms (the backlog waited on the backstop)");
 }
 
 // Per-width promptness: the pool completes a fixed storm within budget at
@@ -213,8 +214,9 @@ TEST_F(WorkStealingTest, StormCompletesWithinBudgetAtEveryWidth) {
         EXPECT_EQ(completedTasks.load(), numTasks)
             << "width " << numThreads << ": every published task must execute";
         // Basis: measured 10-30ms per width. Budget x3+ (see file header).
-        EXPECT_LT(durationMs, 150)
-            << "width " << numThreads << ": storm exceeded budget - scheduling regression";
+        const std::string what =
+            "uniform storm ms at width " + std::to_string(numThreads) + " (a scheduling regression)";
+        GameEngine::Tests::ExpectWithinBudget(static_cast<double>(durationMs), 150.0, m_Budget, what.c_str());
     }
 }
 

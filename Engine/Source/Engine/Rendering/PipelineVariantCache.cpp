@@ -14,6 +14,7 @@
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialBinder.h"
 #include "Engine/Rendering/MaterialCompiler.h"
+#include "Engine/Rendering/MaterialShaderPackageBuilder.h"
 #include "Engine/Rendering/ShaderGraphMaterial.h"
 #include "Engine/Rendering/ParallaxReliefDepth.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
@@ -22,6 +23,7 @@
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Materials/MaterialParamsLayout.h"
 #include "Rendering/Materials/MaterialBuilder.h"
+#include "Rendering/Materials/UserKeyword.h"
 #include "Assets/AssetManager.h"
 #include "Assets/BinaryAsset.h"
 #include "Assets/MaterialAsset.h"
@@ -36,6 +38,7 @@
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/RetargetRenderFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/ShadowMapNode.h"
+#include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
 #include "Engine/Rendering/Pipeline/Nodes/IBLGenNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthPrepassNode.h"
@@ -78,6 +81,7 @@
 #include "Rendering/Utils/CubeLut/CubeLutFileParser.h"
 #include "Rendering/Utils/CubeLut/CubeLutGpuUpload.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
+#include "Types/FlatSet.h"
 #include "Types/StringId.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/MatrixOps.h"
@@ -100,7 +104,6 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 #include "RenderServicesDetail.h"
 
@@ -153,27 +156,36 @@ inline size_t VariantL1Index(size_t keyHash) noexcept
 
 } // namespace
 
-// Hardware depth bias for shadow map rendering. The constant factor offsets all
-// fragments by a fixed amount in depth-buffer units, while the slope factor
-// scales with the surface's depth gradient so steep triangles get more bias.
-// Reverse-Z + D32_FLOAT: signs are negative so the bias pushes fragments toward
-// 0.0 (away from light); the magnitudes are unchanged from the forward-Z
-// values that were tuned for this engine's CSM scale.
-static constexpr float kShadowDepthBiasConstant = -1.25f;
-
-static constexpr float kShadowDepthBiasSlope = -1.75f;
-
 PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeColorVariantKey(
     const Material& material, Rendering::VertexAttributeFlags vertexFlags, uint32_t sampleCount,
     Rendering::MaterialKeyword passKeywords, Rendering::PrimitiveTopology topology,
-    Rendering::FrontFace frontFace) const
+    Rendering::FrontFace frontFace, ColorDepthTest depthTest) const
 {
     const auto target = Rendering::CurrentShaderCompileTarget();
-    return {&material, vertexFlags, sampleCount,
+    return {&material,
+            vertexFlags,
+            sampleCount,
             Rendering::NarrowColorPassKeywords(material.GetVariantKey().materialKeywords, passKeywords, target),
-            topology, material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
-                                               : m_Materials->DebugCullMode(),
-            frontFace, false, false, target};
+            topology,
+            material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+                                     : m_Materials->DebugCullMode(),
+            frontFace,
+            false,
+            false,
+            depthTest,
+            target};
+}
+
+PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeDepthVariantKey(
+    const Material& material, Rendering::VertexAttributeFlags vertexFlags, uint32_t sampleCount,
+    Rendering::MaterialKeyword passKeywords, Rendering::PrimitiveTopology topology, Rendering::FrontFace frontFace,
+    bool depthBiasEnable, bool depthClampEnable) const
+{
+    const Rendering::CullModeFlags depthCullMode = material.IsDoubleSided()
+        ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+        : m_Materials->DebugCullMode();
+    return {&material,     vertexFlags, sampleCount,     passKeywords,    topology,
+            depthCullMode, frontFace,   depthBiasEnable, depthClampEnable};
 }
 
 bool PipelineVariantCache::WarmColorVariant(const Material& material, Rendering::VertexAttributeFlags vertexFlags,
@@ -183,15 +195,7 @@ bool PipelineVariantCache::WarmColorVariant(const Material& material, Rendering:
 {
     const InstancedVariantKey key =
         MakeColorVariantKey(material, vertexFlags, fk.RasterizationSamples, passKeywords, topology, frontFace);
-    // Serial frame-begin thread, the only writer of live cache nodes, so the node read here is stable.
-    Rendering::GraphicsPipelineId published{};
-    {
-        std::shared_lock lock(m_CacheMutex);
-        const VariantCacheMap& cache = m_InstancedVariantCache;
-        if (auto it = cache.find(key); it != cache.end() && it->second.Current.PipelineId.IsValid() &&
-                                       it->second.Current.MaterialVersion == key.material->GetVersion())
-            published = it->second.Current.PipelineId;
-    }
+    const Rendering::GraphicsPipelineId published = FindPublishedPipeline(m_InstancedVariantCache, key);
     if (published.IsValid())
     {
         const auto* device = m_Materials->GetDevice();
@@ -212,24 +216,155 @@ bool PipelineVariantCache::WarmColorVariant(const Material& material, Rendering:
     return false;
 }
 
+void PipelineVariantCache::WarmColorVariant(const Material& material, Rendering::VertexAttributeFlags vertexFlags,
+                                            Rendering::PrimitiveTopology topology,
+                                            Rendering::MaterialKeyword passKeywords, Rendering::FrontFace frontFace,
+                                            ColorDepthTest depthTest, const Rendering::PipelineFormatKey& fk)
+{
+    const InstancedVariantKey key =
+        MakeColorVariantKey(material, vertexFlags, fk.RasterizationSamples, passKeywords, topology, frontFace, depthTest);
+    WarmColorVariantKey(key, fk);
+    if (const std::optional<InstancedVariantKey> twin = MakeTwinKey(key))
+        WarmColorVariantKey(*twin, fk);
+}
+
+void PipelineVariantCache::WarmPrepassVariant(const Material& material, Rendering::VertexAttributeFlags vertexFlags,
+                                              Rendering::PrimitiveTopology topology,
+                                              Rendering::MaterialKeyword passKeywords, Rendering::FrontFace frontFace,
+                                              const Rendering::PipelineFormatKey& formatKey)
+{
+    if (formatKey.DepthFormat == Rendering::TextureFormat{})
+        return;
+    const InstancedVariantKey key =
+        MakeDepthVariantKey(material, vertexFlags, 0u, passKeywords, topology, frontFace, false, false);
+    const Rendering::GraphicsPipelineId published = FindPublishedPipeline(m_DepthInstancedVariantCache, key);
+    if (published.IsValid())
+    {
+        RequestConcreteWarm(material, published, formatKey, nullptr);
+        return;
+    }
+    {
+        std::lock_guard lock(m_PendingVariantMutex);
+        std::vector<Rendering::PipelineFormatKey>& formats = m_WarmDepthFormats[key];
+        if (std::find(formats.begin(), formats.end(), formatKey) == formats.end())
+            formats.push_back(formatKey);
+    }
+    EnqueueVariantCompile(key, /*isDepth=*/true);
+}
+
+std::optional<PipelineVariantCache::InstancedVariantKey>
+PipelineVariantCache::MakeTwinKey(const InstancedVariantKey& key) const
+{
+    using Rendering::MaterialKeyword;
+    const TwinRule& rule = m_AppliedTwinRule;
+    if (rule.Toggled == MaterialKeyword::None || (key.PassKeywords & rule.Required) != rule.Required ||
+        (key.PassKeywords & rule.Excluded) != MaterialKeyword::None)
+        return std::nullopt;
+    const MaterialKeyword toggled = (key.PassKeywords & rule.Toggled) != MaterialKeyword::None
+                                        ? key.PassKeywords & ~rule.Toggled
+                                        : key.PassKeywords | rule.Toggled;
+    InstancedVariantKey twin = key;
+    twin.PassKeywords = Rendering::NarrowColorPassKeywords(key.material->GetVariantKey().materialKeywords, toggled,
+                                                           key.Target);
+    if (twin.PassKeywords == key.PassKeywords)
+        return std::nullopt;
+    return twin;
+}
+
+void PipelineVariantCache::WarmTwinsOfLiveVariants()
+{
+    std::vector<InstancedVariantKey> live;
+    {
+        std::shared_lock lock(m_CacheMutex);
+        live.reserve(m_InstancedVariantCache.size());
+        for (const auto& [key, entry] : m_InstancedVariantCache)
+            if (entry.Current.PipelineId.IsValid())
+                live.push_back(key);
+    }
+    for (const InstancedVariantKey& key : live)
+    {
+        const std::optional<InstancedVariantKey> twin = MakeTwinKey(key);
+        if (!twin)
+            continue;
+        if (!FindPublishedPipeline(m_InstancedVariantCache, *twin).IsValid())
+            EnqueueVariantCompile(*twin, /*isDepth=*/false);
+        if (const std::vector<Rendering::PipelineFormatKey>* formats = m_ColorKeyFormats.Find(key))
+        {
+            // A copy: WarmColorVariantKey records the twin's formats in the same map.
+            const std::vector<Rendering::PipelineFormatKey> builtFor = *formats;
+            for (const Rendering::PipelineFormatKey& fk : builtFor)
+                WarmColorVariantKey(*twin, fk);
+        }
+    }
+}
+
+Rendering::GraphicsPipelineId PipelineVariantCache::FindPublishedPipeline(const VariantCacheMap& cache,
+                                                                          const InstancedVariantKey& key) const
+{
+    // Serial frame-begin thread, the only writer of live cache nodes, so the node read here is stable.
+    std::shared_lock lock(m_CacheMutex);
+    if (auto it = cache.find(key); it != cache.end() &&
+                                   it->second.Current.PipelineId.IsValid() &&
+                                   it->second.Current.MaterialVersion == key.material->GetVersion())
+        return it->second.Current.PipelineId;
+    return {};
+}
+
+void PipelineVariantCache::WarmColorVariantKey(const InstancedVariantKey& key, const Rendering::PipelineFormatKey& fk)
+{
+    std::vector<Rendering::PipelineFormatKey>& builtFor = m_ColorKeyFormats.GetOrInsert(key);
+    if (std::find(builtFor.begin(), builtFor.end(), fk) == builtFor.end())
+        builtFor.push_back(fk);
+    const Rendering::GraphicsPipelineId published = FindPublishedPipeline(m_InstancedVariantCache, key);
+    if (published.IsValid())
+    {
+        RequestConcreteWarm(*key.material, published, fk, nullptr);
+        return;
+    }
+    {
+        std::lock_guard lock(m_PendingVariantMutex);
+        std::vector<Rendering::PipelineFormatKey>& formats = m_WarmColorFormats[key];
+        if (std::find(formats.begin(), formats.end(), fk) == formats.end())
+            formats.push_back(fk);
+    }
+    EnqueueVariantCompile(key, /*isDepth=*/false);
+}
+
 void PipelineVariantCache::RequestConcreteWarm(const Material& material,
                                                Rendering::GraphicsPipelineId id,
-                                               const Rendering::PipelineFormatKey& formatKey)
+                                               const Rendering::PipelineFormatKey& fk,
+                                               const InstancedVariantKey* colorKey)
 {
     if (!id.IsValid())
         return;
+    const uint64_t warmKey = Rendering::PipelineCache::CombineGraphicsKey(id, fk);
     // Outside m_ConcreteWarmMutex: with no job system the device builds inline.
-    const Rendering::PipelineBuildState state = m_Materials->GetDevice()->RequestGraphicsPipeline(id, formatKey);
-    if (state == Rendering::PipelineBuildState::Pending)
-    {
-        QueueConcreteWarm(material, id, formatKey);
-        return;
-    }
-    const uint64_t warmKey = Rendering::PipelineCache::CombineGraphicsKey(id, formatKey);
+    const Rendering::PipelineBuildState state = m_Materials->GetDevice()->RequestGraphicsPipeline(id, fk);
     bool waited = false;
     {
         std::lock_guard lock(m_ConcreteWarmMutex);
-        waited = m_ConcreteWarmWaits.erase(warmKey) != 0;
+        if (state != Rendering::PipelineBuildState::Pending)
+        {
+            waited = m_ConcreteWarmWaits.erase(warmKey) != 0;
+            if (colorKey && state == Rendering::PipelineBuildState::Warm)
+                m_ColorBuildsAsked.emplace_back(*colorKey, fk);
+        }
+        else
+        {
+            ConcreteWarmWait& wait = m_ConcreteWarmWaits[warmKey];
+            wait.Id = id;
+            wait.FormatKey = fk;
+            ++wait.Generation;
+            if (std::find(wait.Materials.begin(), wait.Materials.end(), &material) == wait.Materials.end())
+                wait.Materials.push_back(&material);
+            // A draw asks again each frame while the build runs: hand each colour key to the prune once per wait.
+            if (colorKey && std::find(wait.ColorKeys.begin(), wait.ColorKeys.end(), *colorKey) == wait.ColorKeys.end())
+            {
+                wait.ColorKeys.push_back(*colorKey);
+                m_ColorBuildsAsked.emplace_back(*colorKey, fk);
+            }
+            return;
+        }
     }
     // A draw that waited on this build was skipped; it can draw now.
     if (waited && state == Rendering::PipelineBuildState::Warm)
@@ -254,6 +389,21 @@ void PipelineVariantCache::QueueConcreteWarm(const Material& material,
 
 void PipelineVariantCache::PruneSettledConcreteWarmWaits()
 {
+    // The colour keys draws asked builds for: their formats join m_ColorKeyFormats and their twins warm for them.
+    std::vector<std::pair<InstancedVariantKey, Rendering::PipelineFormatKey>> colorBuilds;
+    {
+        std::lock_guard lock(m_ConcreteWarmMutex);
+        colorBuilds.swap(m_ColorBuildsAsked);
+    }
+    for (const auto& [key, fk] : colorBuilds)
+    {
+        std::vector<Rendering::PipelineFormatKey>& builtFor = m_ColorKeyFormats.GetOrInsert(key);
+        if (std::find(builtFor.begin(), builtFor.end(), fk) == builtFor.end())
+            builtFor.push_back(fk);
+        if (const std::optional<InstancedVariantKey> twin = MakeTwinKey(key))
+            WarmColorVariantKey(*twin, fk);
+    }
+
     struct AskedWait
     {
         uint64_t WarmKey = 0;
@@ -313,6 +463,30 @@ void PipelineVariantCache::LogColdServe(std::string_view materialName, Rendering
                           materialName, id.Value, FormatPipelineKey(formatKey), occurrence);
 }
 
+void PipelineVariantCache::LogColdServe(const Material& material,
+                                        Rendering::GraphicsPipelineId pipelineId,
+                                        const Rendering::PipelineFormatKey& fk)
+{
+    const uint64_t occurrence = m_ColdServeLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((occurrence & (occurrence - 1)) != 0)
+        return;
+    switch (m_Materials->GetDevice()->RequestGraphicsPipeline(pipelineId, fk))
+    {
+    case Rendering::PipelineBuildState::Pending:
+        Logger::Log::Info("GetOrCompileColorVariant '{}': graphics pipeline id={} is still building for the "
+                          "current pass ({}); its draws are skipped until it is ready [{}x]",
+                          material.GetName(), pipelineId.Value, FormatPipelineKey(fk), occurrence);
+        return;
+    case Rendering::PipelineBuildState::Failed:
+        Logger::Log::Info("GetOrCompileColorVariant '{}': graphics pipeline id={} did not build for the current "
+                          "pass ({}); its draws are skipped; the device logged why [{}x]",
+                          material.GetName(), pipelineId.Value, FormatPipelineKey(fk), occurrence);
+        return;
+    case Rendering::PipelineBuildState::Warm:
+        return;
+    }
+}
+
 PipelineVariantCache::PreparedVariant
 PipelineVariantCache::ResolveWarmPipeline(const Material& material,
                                           const InstancedVariantEntry& entry,
@@ -339,6 +513,37 @@ PipelineVariantCache::ResolveWarmPipeline(const Material& material,
         return {pipeline, &entry.Previous, pipeline.IsValid() ? previousId : GraphicsPipelineId{}};
     }
     return {};
+}
+
+template <class Ctx>
+std::pair<Rendering::PipelineHandle, const PipelineVariantCache::VariantServeUnit*>
+PipelineVariantCache::ResolveWarmPipeline(const Material& material, const InstancedVariantKey& key,
+                                          const InstancedVariantEntry& entry,
+                                          uint32_t materialIndex, ServedPassClass passClass,
+                                          const Ctx& ctx)
+{
+    const Rendering::PipelineFormatKey fk = ctx.BuildCurrentFormatKey();
+    Rendering::IDevice* device = m_Materials->GetDevice();
+    if (auto h = device->TryGetWarmGraphicsPipeline(entry.Current.PipelineId, fk); h.IsValid())
+    {
+        m_ServedGenerations.Record(materialIndex, passClass, entry.Current.MaterialVersion);
+        return {h, &entry.Current};
+    }
+
+    // Cold for this pass. Building here would run the backend's shader
+    // compilation on the record thread — hundreds of ms, the whole frame — so
+    // hand it to a worker and serve the entry's previous unit meanwhile:
+    // pipeline, meta and set layouts as one snapshot, so the descriptor set the
+    // binder builds matches the pipeline layout it binds.
+    RequestConcreteWarm(material, entry.Current.PipelineId, fk, passClass == ServedPassClass::Color ? &key : nullptr);
+    if (entry.Previous.PipelineId.IsValid())
+    {
+        auto h = device->TryGetWarmGraphicsPipeline(entry.Previous.PipelineId, fk);
+        if (h.IsValid())
+            m_ServedGenerations.Record(materialIndex, passClass, entry.Previous.MaterialVersion);
+        return {h, &entry.Previous};
+    }
+    return {{}, nullptr};
 }
 
 PipelineVariantCache::PreparedVariant
@@ -418,6 +623,91 @@ PipelineVariantCache::PrepareColorVariant(
     return ResolveColorVariant(material, vertexFlags, topology, passKeywords, frontFace, context);
 }
 
+template <class Ctx>
+std::pair<Rendering::PipelineHandle, const PipelineVariantCache::VariantServeUnit*>
+PipelineVariantCache::GetOrCompileColorVariantImpl(
+    const Material& material,
+    Rendering::VertexAttributeFlags vertexFlags,
+    Rendering::PrimitiveTopology topology,
+    Rendering::MaterialKeyword passKeywords,
+    Rendering::FrontFace frontFace,
+    ColorDepthTest depthTest,
+    const Ctx& ctx,
+    VariantCacheMap& cache)
+{
+    const InstancedVariantKey key =
+        MakeColorVariantKey(material, vertexFlags, ctx.GetCurrentSampleCount(), passKeywords, topology, frontFace,
+                            depthTest);
+
+    const uint32_t materialVersion = material.GetVersion();
+    const uint32_t materialIndex = material.GetGpuSceneMaterialIndex();
+    const uint64_t epoch = m_CacheEpoch.load(std::memory_order_acquire);
+
+    thread_local std::array<InstancedL1Slot, kVariantL1Slots> l1{};
+    auto& slot = l1[VariantL1Index(InstancedVariantKeyHash{}(key))];
+    if (slot.Epoch == epoch && slot.Entry != nullptr
+        && slot.Key == key
+        && slot.Entry->Current.PipelineId.IsValid()
+        && slot.Entry->Current.MaterialVersion == materialVersion)
+    {
+        const auto serve =
+            ResolveWarmPipeline(material, key, *slot.Entry, materialIndex, ServedPassClass::Color, ctx);
+        // A cold Equal pipeline is not skipped: the world pass draws nearer-or-equal, whose lookup logs.
+        if (!serve.first.IsValid() && depthTest == ColorDepthTest::Material)
+            LogColdServe(material, slot.Entry->Current.PipelineId, ctx.BuildCurrentFormatKey());
+        return serve;
+    }
+    const InstancedVariantEntry* staleEntry = nullptr;
+    {
+        std::shared_lock lock(m_CacheMutex);
+        if (auto it = cache.find(key);
+            it != cache.end() && it->second.Current.PipelineId.IsValid())
+        {
+            if (it->second.Current.MaterialVersion == materialVersion)
+            {
+                slot = {key, &it->second, epoch};
+                const auto serve =
+                    ResolveWarmPipeline(material, key, it->second, materialIndex, ServedPassClass::Color, ctx);
+                if (!serve.first.IsValid() && depthTest == ColorDepthTest::Material)
+                    LogColdServe(material, it->second.Current.PipelineId,
+                                  ctx.BuildCurrentFormatKey());
+                return serve;
+            }
+            staleEntry = &it->second;
+        }
+    }
+
+    if (!m_Materials->IsMaterialBuildContextReady())
+    {
+        if (staleEntry == nullptr)
+            Logger::Log::Warning(
+                "GetOrCompileColorVariant '{}': material build context unavailable ({})",
+                material.GetName(),
+                FormatPipelineKey(ctx.BuildCurrentFormatKey()));
+        return staleEntry != nullptr
+            ? ResolveWarmPipeline(material, key, *staleEntry, materialIndex, ServedPassClass::Color, ctx)
+            : std::pair<PipelineHandle, const VariantServeUnit*>{{}, nullptr};
+    }
+    EnqueueVariantCompile(key, /*isDepth=*/false);
+    if (staleEntry != nullptr)
+        return ResolveWarmPipeline(material, key, *staleEntry, materialIndex, ServedPassClass::Color, ctx);
+    return {{}, nullptr};
+}
+
+std::pair<Rendering::PipelineHandle, const PipelineVariantCache::VariantServeUnit*>
+PipelineVariantCache::GetOrCompileColorVariant(
+    const Material& material,
+    Rendering::VertexAttributeFlags vertexFlags,
+    Rendering::PrimitiveTopology topology,
+    Rendering::MaterialKeyword passKeywords,
+    Rendering::FrontFace frontFace,
+    ColorDepthTest depthTest,
+    const Rendering::RenderGraph::RGContext& ctx)
+{
+    return GetOrCompileColorVariantImpl(material, vertexFlags, topology, passKeywords, frontFace, depthTest,
+                                        ctx, m_InstancedVariantCache);
+}
+
 Rendering::PipelineHandle PipelineVariantCache::PrepareWhiteMapVariant(
     const Material& material, Rendering::GraphicsPipelineId base, const Rendering::PipelineFormatKey& formatKey,
     bool useWhiteMetalRough)
@@ -459,10 +749,10 @@ PipelineVariantCache::PreparedVariant PipelineVariantCache::PrepareIndexedDepthE
     if (desc.Specialization)
     {
         const auto& entries = desc.Specialization->GetEntries();
-        if (const auto entry = entries.find(kForwardMaterialRowConstant); entry != entries.end())
+        if (const auto* entry = entries.Find(kForwardMaterialRowConstant))
         {
-            agreesWithOverride = entry->second.Size == sizeof(materialRow) &&
-                std::memcmp(desc.Specialization->GetDataPtr() + entry->second.Offset,
+            agreesWithOverride = entry->Size == sizeof(materialRow) &&
+                std::memcmp(desc.Specialization->GetDataPtr() + entry->Offset,
                             &materialRow, sizeof(materialRow)) == 0;
         }
     }
@@ -618,6 +908,80 @@ PipelineVariantCache::PrepareDepthInstancedVariant(
     return resolved;
 }
 
+template <class Ctx>
+std::pair<Rendering::PipelineHandle, const PipelineVariantCache::VariantServeUnit*>
+PipelineVariantCache::GetOrCompileDepthInstancedVariantImpl(
+    const Material& material,
+    Rendering::VertexAttributeFlags vertexFlags,
+    Rendering::PrimitiveTopology topology,
+    Rendering::MaterialKeyword passKeywords,
+    uint32_t samples,
+    bool depthBiasEnable,
+    bool depthClampEnable,
+    Rendering::FrontFace frontFace,
+    const Ctx& ctx,
+    VariantCacheMap& cache)
+{
+    const InstancedVariantKey key = MakeDepthVariantKey(material, vertexFlags, samples, passKeywords, topology,
+                                                        frontFace, depthBiasEnable, depthClampEnable);
+
+    const uint32_t materialVersion = material.GetVersion();
+    const uint32_t materialIndex = material.GetGpuSceneMaterialIndex();
+    const uint64_t epoch = m_CacheEpoch.load(std::memory_order_acquire);
+
+    thread_local std::array<InstancedL1Slot, kVariantL1Slots> l1{};
+    auto& slot = l1[VariantL1Index(InstancedVariantKeyHash{}(key))];
+    if (slot.Epoch == epoch && slot.Entry != nullptr
+        && slot.Key == key
+        && slot.Entry->Current.PipelineId.IsValid()
+        && slot.Entry->Current.MaterialVersion == materialVersion)
+    {
+        return ResolveWarmPipeline(material, key, *slot.Entry, materialIndex, ServedPassClass::Depth, ctx);
+    }
+    const InstancedVariantEntry* staleEntry = nullptr;
+    {
+        std::shared_lock lock(m_CacheMutex);
+        if (auto it = cache.find(key);
+            it != cache.end() && it->second.Current.PipelineId.IsValid())
+        {
+            if (it->second.Current.MaterialVersion == materialVersion)
+            {
+                slot = {key, &it->second, epoch};
+                return ResolveWarmPipeline(material, key, it->second, materialIndex, ServedPassClass::Depth, ctx);
+            }
+            staleEntry = &it->second;
+        }
+    }
+
+    if (!m_Materials->IsMaterialBuildContextReady())
+        return staleEntry != nullptr
+            ? ResolveWarmPipeline(material, key, *staleEntry, materialIndex, ServedPassClass::Depth, ctx)
+            : std::pair<PipelineHandle, const VariantServeUnit*>{{}, nullptr};
+    EnqueueVariantCompile(key, /*isDepth=*/true);
+    if (staleEntry != nullptr)
+        return ResolveWarmPipeline(material, key, *staleEntry, materialIndex, ServedPassClass::Depth, ctx);
+    return {{}, nullptr};
+}
+
+std::pair<Rendering::PipelineHandle, const PipelineVariantCache::VariantServeUnit*>
+PipelineVariantCache::GetOrCompileDepthInstancedVariant(
+    const Material& material,
+    Rendering::VertexAttributeFlags vertexFlags,
+    Rendering::PrimitiveTopology topology,
+    Rendering::MaterialKeyword passKeywords,
+    uint32_t samples,
+    bool depthBiasEnable,
+    bool depthClampEnable,
+    Rendering::FrontFace frontFace,
+    const Rendering::RenderGraph::RGContext& ctx)
+{
+    assert(Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::Instanced) &&
+           "an entity depth head without Instanced reads the instanced push constants as a model matrix");
+    return GetOrCompileDepthInstancedVariantImpl(material, vertexFlags, topology, passKeywords,
+                                                 samples, depthBiasEnable, depthClampEnable,
+                                                 frontFace, ctx, m_DepthInstancedVariantCache);
+}
+
 const PipelineVariantCache::VariantServeUnit* PipelineVariantCache::FindOrRequestPrepassVariant(
     const Material& material,
     Rendering::VertexAttributeFlags vertexFlags,
@@ -626,14 +990,8 @@ const PipelineVariantCache::VariantServeUnit* PipelineVariantCache::FindOrReques
     Rendering::FrontFace frontFace)
 {
     // The key the camera prepass's own heads use: samples 0 (inherit the pass), no bias, no clamp.
-    const InstancedVariantKey key{&material,
-                                  vertexFlags,
-                                  0u,
-                                  passKeywords,
-                                  topology,
-                                  material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
-                                                           : m_Materials->DebugCullMode(),
-                                  frontFace};
+    const InstancedVariantKey key =
+        MakeDepthVariantKey(material, vertexFlags, 0u, passKeywords, topology, frontFace, false, false);
     {
         std::shared_lock lock(m_CacheMutex);
         if (auto it = m_DepthInstancedVariantCache.find(key);
@@ -667,6 +1025,67 @@ bool PipelineVariantCache::WarmCascadeVariant(const Material& material, Renderin
     return false;
 }
 
+ShaderCacheKey PipelineVariantCache::MakeShaderCacheKey(const Material& material,
+                                                       const InstancedVariantKey& key) const
+{
+    // The SPIR-V cache key: the pass keywords (color: entity keywords; depth: GE_INSTANCED) ORed into the
+    // material keywords, the mesh's vertex flags, and the custom-vertex-shader clamp, so every request for
+    // one variant resolves to one global-cache entry.
+    ShaderCacheKey cacheKey;
+    cacheKey.VariantKey = material.GetVariantKey();
+    cacheKey.VariantKey.materialKeywords |= key.PassKeywords;
+    if (key.VertexFlags != Rendering::VertexAttributeFlags::None)
+        cacheKey.VariantKey.vertexFlags = key.VertexFlags;
+    const MaterialCompileSpec& spec = material.GetCompileSpec();
+    if (spec.customVertexShader)
+        Rendering::ApplyCustomVertexShaderClamp(cacheKey.VariantKey);
+    cacheKey.Source = MakeShaderSourceKey(spec.surfaceShaderPath, spec.vertexModifierPath,
+                                          material.GetMaterialAssetPath());
+    cacheKey.Target = key.Target;
+    return cacheKey;
+}
+
+bool PipelineVariantCache::ComputeCaptureProgramKey(const Material& material,
+                                                    Rendering::VertexAttributeFlags vertexFlags,
+                                                    std::string& outKey, std::vector<std::string>& errors) const
+{
+    // The device defines are process-wide compile-profile flags, not inputs of what the surface writes: left
+    // out, so the editor and the build compute one key for one capture program.
+    const InstancedVariantKey key =
+        MakeColorVariantKey(material, vertexFlags, 1u, Rendering::MaterialKeyword::SurfaceCapture,
+                            Rendering::PrimitiveTopology::TriangleList, Rendering::FrontFace::CounterClockwise,
+                            ColorDepthTest::Material);
+    const ShaderCacheKey cacheKey = MakeShaderCacheKey(material, key);
+    Rendering::MaterialBuildContext context = m_Materials->m_MaterialBuildContext;
+    MaterialShaderPackageBuilder builder(CompileSpecDocument(material.GetCompileSpec()),
+                                         CompileBuildMaterialPath(context, cacheKey, material.GetMaterialAssetPath()),
+                                         material.GetName(), context);
+    return builder.ComputeProgramKey(cacheKey.VariantKey.materialKeywords, cacheKey.VariantKey.vertexFlags,
+                                     Rendering::kDeviceDefines, outKey, errors);
+}
+
+const PipelineVariantCache::VariantServeUnit* PipelineVariantCache::FindOrRequestCaptureVariant(
+    const Material& material,
+    Rendering::VertexAttributeFlags vertexFlags,
+    Rendering::PrimitiveTopology topology,
+    Rendering::FrontFace frontFace)
+{
+    // GetOrCompileColorVariant's key for the bake's single-sample pass, so the record finds this entry.
+    const InstancedVariantKey key =
+        MakeColorVariantKey(material, vertexFlags, 1u, Rendering::MaterialKeyword::SurfaceCapture, topology,
+                            frontFace, ColorDepthTest::Material);
+    {
+        std::shared_lock lock(m_CacheMutex);
+        if (auto it = m_InstancedVariantCache.find(key);
+            it != m_InstancedVariantCache.end() && it->second.Current.PipelineId.IsValid() &&
+            it->second.Current.MaterialVersion == material.GetVersion())
+            return &it->second.Current;
+    }
+    if (m_Materials->IsMaterialBuildContextReady())
+        EnqueueVariantCompile(key, /*isDepth=*/false);
+    return nullptr;
+}
+
 bool PipelineVariantCache::EnsureConcreteWarm(const Material& material,
                                               Rendering::GraphicsPipelineId id,
                                               const Rendering::PipelineFormatKey& fk)
@@ -679,7 +1098,7 @@ bool PipelineVariantCache::EnsureConcreteWarm(const Material& material,
         return true;
     // Builds on a prewarm worker (inline with no job system), once: a build that produced nothing is
     // not requested again, so a pipeline the device cannot build stays cold.
-    RequestConcreteWarm(material, id, fk);
+    RequestConcreteWarm(material, id, fk, nullptr);
     return device->TryGetWarmGraphicsPipeline(id, fk).IsValid();
 }
 
@@ -729,6 +1148,8 @@ void PipelineVariantCache::DrainPendingEvictions()
         eraseInstancedKey(m_DepthInstancedVariantCache);
         m_CacheEpoch.store(NextCacheEpoch(), std::memory_order_release);
     }
+    m_ColorKeyFormats.EraseIf([&evictions](const InstancedVariantKey& key, const auto&)
+                              { return std::find(evictions.begin(), evictions.end(), key.material) != evictions.end(); });
 }
 
 void PipelineVariantCache::EnqueueVariantCompile(const InstancedVariantKey& key, bool isDepth, VariantRequestKind request)
@@ -862,15 +1283,30 @@ void PipelineVariantCache::PurgePendingVariantCompiles(const Material* mat)
     std::erase_if(m_DepthCompilesInFlight,
                   [mat](const InstancedVariantKey& k) { return k.material == mat; });
     std::erase_if(m_WarmColorFormats, [mat](const auto& entry) { return entry.first.material == mat; });
+    std::erase_if(m_WarmDepthFormats, [mat](const auto& entry) { return entry.first.material == mat; });
     // The backend build itself continues: it is keyed by pipeline, and other
     // materials may wait on it.
     std::lock_guard warmLock(m_ConcreteWarmMutex);
     for (auto& [warmKey, wait] : m_ConcreteWarmWaits)
+    {
         std::erase(wait.Materials, mat);
+        std::erase_if(wait.ColorKeys, [mat](const InstancedVariantKey& key) { return key.material == mat; });
+    }
+    std::erase_if(m_ColorBuildsAsked, [mat](const auto& entry) { return entry.first.material == mat; });
 }
 
 void PipelineVariantCache::SubmitPendingVariantCompiles()
 {
+    // A new twin rule warms the twins of the variants built before it: a key that became warm while no rule held.
+    if (m_TwinRule != m_AppliedTwinRule)
+    {
+        m_AppliedTwinRule = m_TwinRule;
+        WarmTwinsOfLiveVariants();
+    }
+    // The twin of each colour compile a draw queued joins the compiles submitted below.
+    if (m_AppliedTwinRule.Toggled != Rendering::MaterialKeyword::None)
+        EnqueueTwinsOfQueuedCompiles();
+
     std::vector<PendingVariantCompile> pending;
     {
         std::lock_guard lock(m_PendingVariantMutex);
@@ -891,37 +1327,27 @@ void PipelineVariantCache::SubmitPendingVariantCompiles()
         return;
     }
 
-    // Snapshot the build context ONCE on this serial thread. Passing the live
-    // m_MaterialBuildContext into an off-thread GetOrCompile would race
-    // EnsureMaterialBuildContextReady, which reassigns its vectors every BeginFrame
-    // during source-set churn (a torn read / UAF exactly during cold load).
-    const Rendering::MaterialBuildContext buildContext = m_Materials->m_MaterialBuildContext;
+    // The published build context, shared by the requests of this drain. It is immutable:
+    // a later change of the live context does not reach a compile of this drain.
+    const std::shared_ptr<const Rendering::MaterialBuildContext> buildContext =
+        m_Materials->m_PublishedMaterialBuildContext;
 
     // Color-before-depth: the visible color variant warms first; the depth (shadow/
     // prepass) variant can trail a frame. stable_partition keeps intra-class order.
     std::stable_partition(pending.begin(), pending.end(),
-                          [](const PendingVariantCompile& p) { return !p.IsDepth; });
+                          [](const PendingVariantCompile& compile) { return !compile.IsDepth; });
 
     // With the job system up, this drain submits every request to the compile gate, and the
     // gate bounds how many run. Without it (headless, tests), each compile runs inline.
     const bool async = m_Materials->CanSubmitAsyncBaseCompile();
 
-    const auto requeueRemainder = [&](size_t from) {
-        if (from >= pending.size())
-            return;
-        std::lock_guard lock(m_PendingVariantMutex);
-        m_PendingVariantCompiles.insert(m_PendingVariantCompiles.end(),
-                                        pending.begin() + static_cast<std::ptrdiff_t>(from),
-                                        pending.end());
-    };
-
-    size_t i = 0;
+    size_t index = 0;
     try
     {
-        for (; i < pending.size(); ++i)
+        for (; index < pending.size(); ++index)
         {
-            const auto& req = pending[i];
-            const Material* material = req.Key.material;
+            const auto& request = pending[index];
+            const Material* material = request.Key.material;
             // Process-lifetime dependency: production never frees a material mid-
             // session (Unregister is test-only + main-thread; the PreUnregisterCallback
             // purges this queue before any free via PurgePendingVariantCompiles). A
@@ -931,15 +1357,15 @@ void PipelineVariantCache::SubmitPendingVariantCompiles()
             // Color variants copy the base template; without a valid base (evicted /
             // recompiled since the miss) drop + clear the marker so a later miss
             // re-requests. Depth variants don't reference the base template.
-            if (!req.IsDepth && !baseId.IsValid())
+            if (!request.IsDepth && !baseId.IsValid())
             {
                 std::lock_guard lock(m_PendingVariantMutex);
-                m_ColorCompilesInFlight.erase(req.Key);
+                m_ColorCompilesInFlight.erase(request.Key);
                 continue;
             }
             VariantCompileRequest job{};
-            job.Key = req.Key;
-            job.IsDepth = req.IsDepth;
+            job.Key = request.Key;
+            job.IsDepth = request.IsDepth;
             job.MaterialVersion = material->GetVersion();
             job.MaterialGuid = material->GetGuid();
             job.RegistrationGeneration =
@@ -949,19 +1375,7 @@ void PipelineVariantCache::SubmitPendingVariantCompiles()
             job.Spec = material->GetCompileSpec();
             job.BaseGraphicsPipelineId = baseId;
             job.BuildContext = buildContext;
-            // The SPIR-V cache key: the pass keywords (color: entity keywords;
-            // depth: GE_INSTANCED) ORed into the material keywords, the mesh's
-            // vertex flags, and the custom-vertex-shader clamp, so every request
-            // for one variant resolves to one global-cache entry.
-            Rendering::ShaderVariantKey mergedKey = material->GetVariantKey();
-            mergedKey.materialKeywords |= req.Key.PassKeywords;
-            if (req.Key.VertexFlags != Rendering::VertexAttributeFlags::None)
-                mergedKey.vertexFlags = req.Key.VertexFlags;
-            if (job.Spec.customVertexShader)
-                Rendering::ApplyCustomVertexShaderClamp(mergedKey);
-            job.CacheKey.VariantKey = mergedKey;
-            job.CacheKey.Source = MakeShaderSourceKey(job.Spec.surfaceShaderPath, job.Spec.vertexModifierPath,
-                                                     job.MaterialAssetPath);
+            job.CacheKey = MakeShaderCacheKey(*material, request.Key);
 
             if (async)
             {
@@ -982,7 +1396,7 @@ void PipelineVariantCache::SubmitPendingVariantCompiles()
                 catch (...)
                 {
                     // Submit failed: the worker never runs, so release here.
-                    ReleaseVariantCompile(req.Key, req.IsDepth);
+                    ReleaseVariantCompile(request.Key, request.IsDepth);
                     throw;
                 }
             }
@@ -1000,9 +1414,33 @@ void PipelineVariantCache::SubmitPendingVariantCompiles()
     {
         // An inline Run* (headless) threw: its own guard cleared its marker.
         // Requeue the UNPROCESSED remainder so their markers aren't wedged.
-        requeueRemainder(i + 1);
+        RequeueRemainder(pending, index + 1);
         throw;
     }
+}
+
+void PipelineVariantCache::RequeueRemainder(const std::vector<PendingVariantCompile>& pending, size_t first)
+{
+    if (first >= pending.size())
+        return;
+    std::lock_guard lock(m_PendingVariantMutex);
+    m_PendingVariantCompiles.insert(m_PendingVariantCompiles.end(),
+                                    pending.begin() + static_cast<std::ptrdiff_t>(first), pending.end());
+}
+
+void PipelineVariantCache::EnqueueTwinsOfQueuedCompiles()
+{
+    std::vector<InstancedVariantKey> queued;
+    {
+        std::lock_guard lock(m_PendingVariantMutex);
+        for (const PendingVariantCompile& compile : m_PendingVariantCompiles)
+            if (!compile.IsDepth)
+                queued.push_back(compile.Key);
+    }
+    for (const InstancedVariantKey& key : queued)
+        if (const std::optional<InstancedVariantKey> twin = MakeTwinKey(key);
+            twin && !FindPublishedPipeline(m_InstancedVariantCache, *twin).IsValid())
+            EnqueueVariantCompile(*twin, /*isDepth=*/false);
 }
 
 void PipelineVariantCache::InsertVariantEntry(
@@ -1104,14 +1542,16 @@ void PipelineVariantCache::ApplyPendingVariantPublishes()
         {
             std::lock_guard lock(m_PendingVariantMutex);
             (rec.IsDepth ? m_DepthCompilesInFlight : m_ColorCompilesInFlight).erase(rec.Key);
-            if (auto found = m_WarmColorFormats.find(rec.Key); !rec.IsDepth && found != m_WarmColorFormats.end())
+            auto& pendingWarmFormats = rec.IsDepth ? m_WarmDepthFormats : m_WarmColorFormats;
+            if (auto it = pendingWarmFormats.find(rec.Key); it != pendingWarmFormats.end())
             {
-                warmFormats = std::move(found->second);
-                m_WarmColorFormats.erase(found);
+                warmFormats = std::move(it->second);
+                pendingWarmFormats.erase(it);
             }
         }
-        for (const auto& format : warmFormats)
-            RequestConcreteWarm(*rec.Key.material, rec.PipelineId, format);
+        // A scene-warmed variant's pipeline builds for the passes it was warmed for.
+        for (const Rendering::PipelineFormatKey& fk : warmFormats)
+            RequestConcreteWarm(*rec.Key.material, rec.PipelineId, fk, nullptr);
         m_Materials->NotePipelineReady();
         FireVariantPublished(rec.MaterialGuid);
     }
@@ -1136,7 +1576,7 @@ void PipelineVariantCache::RunColorVariantCompile(const VariantCompileRequest& r
 
     const auto tCompile0 = std::chrono::high_resolution_clock::now();
     auto variant = m_Materials->m_ShaderCompilationCache.GetOrCompile(
-        req.CacheKey, req.Spec, req.BuildContext, req.Name, req.MaterialAssetPath,
+        req.CacheKey, req.Spec, *req.BuildContext, req.Name, req.MaterialAssetPath,
         m_Materials->GetDevice()->PreferredShaderSource());
     if (!variant || variant->vertexBytes.empty())
         return; // transient (context cold) or genuine failure — the scope re-opens the key
@@ -1163,6 +1603,13 @@ void PipelineVariantCache::RunColorVariantCompile(const VariantCompileRequest& r
     }
     gd.DepthStencil.depthWriteEnable =
         ColorVariantWritesDepth(gd.DepthStencil.depthWriteEnable, req.Key.PassKeywords);
+    // A Mask head whose coverage the prepass wrote keeps only the samples the prepass wrote at its
+    // own depth: the cut-away texels fail here, before the fragment shader runs.
+    if (req.Key.DepthTest == ColorDepthTest::EqualToPrepass)
+    {
+        gd.DepthStencil.depthCompareOp = Rendering::CompareOp::Equal;
+        gd.DepthStencil.depthWriteEnable = false;
+    }
     // Front face is keyed per variant (mirrored instances draw flipped).
     gd.Rasterization.frontFace = req.Key.Winding;
     gd.Topology = req.Key.Topology;
@@ -1198,10 +1645,20 @@ void PipelineVariantCache::RunColorVariantCompile(const VariantCompileRequest& r
         && gd.ColorBlend.attachments.size() < kSssrColorAttachmentCount)
     {
         Logger::Log::Warning(
-            "RunColorVariantCompile '{}': SSSR variant interned with {} colour attachments "
+            "RunColorVariantCompile '{}': SSSR variant interned with {} color attachments "
             "(kw={:#x}); expected {} (color + oNormalRoughness + oAlbedo)",
             req.Name, static_cast<uint32_t>(gd.ColorBlend.attachments.size()),
             static_cast<uint64_t>(req.Key.PassKeywords), kSssrColorAttachmentCount);
+    }
+    Pipeline::ReflectionsProvider::ApplyTransmissivePassWriteMasks(req.Key.PassKeywords, gd.ColorBlend);
+    // The far representation's bake keeps the nearest surface's channels, whatever the material blends.
+    if (Rendering::HasKeyword(req.Key.PassKeywords, Rendering::MaterialKeyword::SurfaceCapture))
+    {
+        gd.DepthStencil.depthTestEnable = true;
+        gd.DepthStencil.depthWriteEnable = true;
+        gd.DepthStencil.depthCompareOp = Rendering::ReverseZ::kNearerOrEqual;
+        for (Rendering::ColorBlendAttachmentState& attachment : gd.ColorBlend.attachments)
+            attachment = Rendering::ColorBlendAttachmentState{};
     }
 
     std::vector<Rendering::DescriptorSetLayoutId> setLayouts = gd.DescriptorSetLayouts;
@@ -1249,7 +1706,7 @@ void PipelineVariantCache::RunDepthVariantCompile(const VariantCompileRequest& r
 
     const auto tCompile0 = std::chrono::high_resolution_clock::now();
     auto variant = m_Materials->m_ShaderCompilationCache.GetOrCompile(
-        req.CacheKey, req.Spec, req.BuildContext, req.Name, req.MaterialAssetPath,
+        req.CacheKey, req.Spec, *req.BuildContext, req.Name, req.MaterialAssetPath,
         m_Materials->GetDevice()->PreferredShaderSource());
     if (!variant || variant->vertexBytes.empty())
         return; // transient or genuine failure — the scope re-opens the key
@@ -1301,12 +1758,13 @@ PipelineVariantCache::InstancedVariantKey
 PipelineVariantCache::EnqueueColorVariantCompileForTesting(
     const Material& material, Rendering::VertexAttributeFlags vertexFlags,
     Rendering::PrimitiveTopology topology, Rendering::MaterialKeyword passKeywords,
-    uint32_t sampleCount, Rendering::FrontFace frontFace)
+    uint32_t sampleCount, Rendering::FrontFace frontFace, ColorDepthTest depthTest)
 {
     InstancedVariantKey key{
         &material, vertexFlags, sampleCount, passKeywords, topology,
         material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None} : m_Materials->DebugCullMode(),
         frontFace};
+    key.DepthTest = depthTest;
     EnqueueVariantCompile(key, /*isDepth=*/false);
     return key;
 }
@@ -1316,6 +1774,12 @@ bool PipelineVariantCache::HasColorVariantForTesting(const InstancedVariantKey& 
     std::shared_lock lock(m_CacheMutex);
     auto it = m_InstancedVariantCache.find(key);
     return it != m_InstancedVariantCache.end() && it->second.Current.PipelineId.IsValid();
+}
+
+void PipelineVariantCache::RequestColorBuildForTesting(const InstancedVariantKey& key,
+                                                       const Rendering::PipelineFormatKey& fk)
+{
+    RequestConcreteWarm(*key.material, FindPublishedPipeline(m_InstancedVariantCache, key), fk, &key);
 }
 
 void PipelineVariantCache::EnqueueColorVariantPublishForTesting(
@@ -1369,6 +1833,7 @@ void PipelineVariantCache::OnDeviceRebuilt()
 {
     std::lock_guard lock(m_ConcreteWarmMutex);
     m_ConcreteWarmWaits.clear();
+    m_ColorBuildsAsked.clear();
 }
 
 void PipelineVariantCache::AssertInsertLockHeld() const noexcept
@@ -1419,15 +1884,15 @@ Rendering::GraphicsPipelineId PipelineVariantCache::InternDepthPipelineId(
     {
         if (auto vsIt = variant->meta->Stages.find("vs"); vsIt != variant->meta->Stages.end())
         {
-            std::unordered_set<uint32_t> consumed;
+            FlatSet<uint32_t> consumed;
             for (const auto& in : vsIt->second.Inputs)
-                consumed.insert(in.Location);
-            if (!consumed.empty())
+                consumed.Insert(in.Location);
+            if (!consumed.Empty())
             {
                 auto& attrs = gd.VertexAttributes;
                 attrs.erase(std::remove_if(attrs.begin(), attrs.end(),
                                 [&consumed](const Rendering::VertexInputAttribute& a)
-                                { return consumed.find(a.location) == consumed.end(); }),
+                                { return !consumed.Contains(a.location); }),
                             attrs.end());
             }
         }
@@ -1493,8 +1958,8 @@ Rendering::GraphicsPipelineId PipelineVariantCache::InternDepthPipelineId(
     gd.Rasterization.depthBiasEnable = depthBiasEnable;
     if (depthBiasEnable)
     {
-        gd.Rasterization.depthBiasConstantFactor = kShadowDepthBiasConstant;
-        gd.Rasterization.depthBiasSlopeFactor    = kShadowDepthBiasSlope;
+        gd.Rasterization.depthBiasConstantFactor = Rendering::ReverseZ::kShadowDepthBiasConstant;
+        gd.Rasterization.depthBiasSlopeFactor    = Rendering::ReverseZ::kShadowDepthBiasSlope;
     }
     // Pancaking (directional cascades only). Casters nearer the light than the
     // shadow camera's near plane rasterize clamped to the near depth instead of

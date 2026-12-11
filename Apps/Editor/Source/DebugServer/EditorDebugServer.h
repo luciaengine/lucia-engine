@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Types/FlatMap.h"
 #include "WindowRenderCallbackQueue.h"
 
 #include <atomic>
@@ -10,7 +11,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unordered_map>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -72,7 +72,7 @@ class EditorDebugServer
 
     // `gates` is consulted for every request and must outlive the server; the editor's
     // server is built over Editor::DebugRequestGateRegistry::Get().
-    explicit EditorDebugServer(const Editor::DebugRequestGateRegistry& gates);
+    explicit EditorDebugServer(Editor::DebugRequestGateRegistry& gates);
     ~EditorDebugServer();
 
     // Register a named handler. Must be called before Start().
@@ -183,11 +183,11 @@ class EditorDebugServer
 
     // Runs a HandlerThread::Network handler on the network thread and queues its answer.
     void RunOnNetworkThread(const Handler& handler, uint32_t clientId, const std::string& id,
-                            const nlohmann::json& params);
+                            const std::string& method, const nlohmann::json& params);
 
     // Written only before Start(), so the network thread reads it without a lock.
-    std::unordered_map<std::string, RegisteredHandler> m_Handlers;
-    const Editor::DebugRequestGateRegistry& m_Gates;
+    FlatMap<std::string, RegisteredHandler> m_Handlers;
+    Editor::DebugRequestGateRegistry& m_Gates;
 
     std::thread m_NetworkThread;
     std::atomic<bool> m_Running{false};

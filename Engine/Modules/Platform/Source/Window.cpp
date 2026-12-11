@@ -1,6 +1,7 @@
 #include "Platform/Window.h"
 #include "Platform/Capabilities.h"
 #include "Platform/Display.h"
+#include "Platform/FileDragEvent.h"
 #include "Platform/SystemTheme.h"
 #include "Logger/Logger.h"
 
@@ -28,6 +29,8 @@
 #define OEMRESOURCE
 #endif
 #include <windows.h>
+#include "FileDrag/FileDropTarget_Win32.h"
+#include <shellapi.h>
 #elif defined(__APPLE__)
 // Forward declarations for macOS Objective-C++ implementations
 extern "C" {
@@ -59,6 +62,7 @@ extern "C" {
     void GE_MacOS_WaitForEventsAndUpdateWindows(double timeoutSeconds);
     void* GE_MacOS_InstallTitleBarRightClickMonitor(void* nsWindow, void (*callback)(int, int, void*), void* userData);
     void GE_MacOS_RemoveTitleBarRightClickMonitor(void* monitor);
+    void GE_MacOS_DisableWindowStateRestoration();
 }
 #elif defined(__linux__)
 #include "WebView/WebViewHost_Linux.h"
@@ -379,22 +383,22 @@ bool s_TakesFocus = true;
 
 bool Window::Initialize()
 {
-#if defined(__APPLE__)
-    // Keep app-bundle launches from changing cwd into Contents/Resources, and
-    // skip GLFW's auto-created Cocoa menubar so the host app owns its menu.
-    // Both must be set before the GLFW instance in this module is initialized.
-    if (!s_GlfwInitialized)
-    {
-        glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
-        glfwInitHint(GLFW_COCOA_MENUBAR, GLFW_FALSE);
-    }
-#endif
     if (s_GlfwInitialized)
         return true;
 
 #if defined(__EMSCRIPTEN__)
     // Register the capture listener before GLFW registers its keydown handler.
     GeWebInstallPasteHandler(PrimaryShortcutModifierIsCommand() ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL);
+#endif
+#if defined(__APPLE__)
+    // Disable AppKit window state restoration before GLFW starts AppKit, so an
+    // unexpected quit cannot block the next start behind macOS's reopen-windows alert.
+    GE_MacOS_DisableWindowStateRestoration();
+
+    // Keep app-bundle launches from changing cwd into Contents/Resources, and
+    // skip GLFW's auto-created Cocoa menubar so the host app owns its menu.
+    glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
+    glfwInitHint(GLFW_COCOA_MENUBAR, GLFW_FALSE);
 #endif
 
     if (!glfwInit())
@@ -434,17 +438,21 @@ bool Window::Create(const WindowDesc& desc)
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_MAXIMIZED, desc.StartMaximized ? GLFW_TRUE : GLFW_FALSE);
     // GLFW activates the application when it focuses a window: at creation and at show.
-    glfwWindowHint(GLFW_FOCUSED, s_TakesFocus ? GLFW_TRUE : GLFW_FALSE);
-    glfwWindowHint(GLFW_FOCUS_ON_SHOW, s_TakesFocus ? GLFW_TRUE : GLFW_FALSE);
+    const bool focus = s_TakesFocus && desc.FocusOnShow;
+    glfwWindowHint(GLFW_FOCUSED, focus ? GLFW_TRUE : GLFW_FALSE);
+    glfwWindowHint(GLFW_FOCUS_ON_SHOW, focus ? GLFW_TRUE : GLFW_FALSE);
 
-    // Create window hidden when StartHidden is requested (so the caller can
-    // render a frame before showing) or on Windows for ToolWindow style fixup.
 #if defined(__linux__)
-    // Wayland needs a configured window before swapchain presentation.
+    // Wayland gives a window its role only when it is shown, and a buffer that arrives before
+    // the first configure event closes the connection. Wayland shows no window before its
+    // first buffer, so a window shown at creation does not show an empty frame.
     const bool startHidden = desc.StartHidden && glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
 #else
     const bool startHidden = desc.StartHidden;
 #endif
+
+    // Create window hidden when StartHidden is requested (so the caller can
+    // render a frame before showing) or on Windows for ToolWindow style fixup.
     const bool createHidden = startHidden
 #if defined(_WIN32)
         || desc.ToolWindow
@@ -556,7 +564,14 @@ bool Window::Create(const WindowDesc& desc)
     glfwSetFramebufferSizeCallback(m_Handle, &Window::FramebufferSizeThunk);
     glfwSetWindowRefreshCallback(m_Handle, &Window::RefreshThunk);
     glfwSetWindowCloseCallback(m_Handle, &Window::CloseThunk);
+#if defined(_WIN32)
+    // GLFW takes WM_DROPFILES, which the shell sends only at the release; the system drop target replaces it.
+    DragAcceptFiles(glfwGetWin32Window(m_Handle), FALSE);
+    if (m_FileDrag)
+        RegisterFileDropTarget();
+#else
     glfwSetDropCallback(m_Handle, &Window::DropThunk);
+#endif
     CheckMonitorChanged();
 
 #if defined(__EMSCRIPTEN__)
@@ -788,7 +803,11 @@ void Window::Destroy()
     glfwSetFramebufferSizeCallback(m_Handle, nullptr);
     glfwSetWindowRefreshCallback(m_Handle, nullptr);
     glfwSetWindowCloseCallback(m_Handle, nullptr);
+#if defined(_WIN32)
+    RevokeFileDropTarget();
+#else
     glfwSetDropCallback(m_Handle, nullptr);
+#endif
     glfwSetWindowUserPointer(m_Handle, nullptr);
     UnlockCursor();
     m_CursorHidden = false;
@@ -1380,6 +1399,20 @@ int Window::GetModifierKeyMask()
 #endif
 }
 
+void Window::SetFileDragHandler(FileDragHandler h)
+{
+    m_FileDrag = std::move(h);
+#if defined(_WIN32)
+    // Before Create, Create registers the target for a handler that is set by then.
+    if (!m_Handle)
+        return;
+    if (m_FileDrag)
+        RegisterFileDropTarget();
+    else
+        RevokeFileDropTarget();
+#endif
+}
+
 void Window::FireTitleBarRightClick(int screenX, int screenY)
 {
     if (m_TitleBarRightClick)
@@ -1701,12 +1734,61 @@ void Window::CloseThunk(GLFWwindow* win)
         glfwSetWindowShouldClose(win, GLFW_TRUE);
 }
 
+#if defined(_WIN32)
+void Window::RegisterFileDropTarget()
+{
+    HWND hwnd = glfwGetWin32Window(m_Handle);
+    if (!hwnd || m_FileDropTarget)
+        return;
+    const HRESULT ole = OleInitialize(nullptr);
+    if (FAILED(ole))
+    {
+        Logger::Log::Error("Window: the window takes no files dragged from other programs: OLE did not start on "
+                           "this thread (hr=0x{:08x}). Create windows on the main thread before any code puts that "
+                           "thread in a multi-threaded COM apartment.",
+                           static_cast<unsigned>(ole));
+        return;
+    }
+    m_OleEntered = true;
+    // The window keeps the one reference that Make returns; RevokeFileDropTarget releases it.
+    m_FileDropTarget = Microsoft::WRL::Make<FileDropTarget_Win32>(
+                           hwnd, [this](const FileDragEvent& event) { return m_FileDrag && m_FileDrag(event); })
+                           .Detach();
+    const HRESULT registered = RegisterDragDrop(hwnd, m_FileDropTarget);
+    if (FAILED(registered))
+    {
+        Logger::Log::Error("Window: the window takes no files dragged from other programs: RegisterDragDrop "
+                           "failed (hr=0x{:08x}).",
+                           static_cast<unsigned>(registered));
+        RevokeFileDropTarget();
+    }
+}
+
+void Window::RevokeFileDropTarget()
+{
+    if (m_FileDropTarget)
+    {
+        // A drag that holds a reference past the revoke reaches a disconnected target, which refuses it.
+        RevokeDragDrop(glfwGetWin32Window(m_Handle));
+        m_FileDropTarget->Disconnect();
+        m_FileDropTarget->Release();
+        m_FileDropTarget = nullptr;
+    }
+    if (m_OleEntered)
+    {
+        OleUninitialize();
+        m_OleEntered = false;
+    }
+}
+#else
 void Window::DropThunk(GLFWwindow* win, int count, const char** paths)
 {
     auto* self = FromGLFW(win);
-    if (!self || !self->m_FileDrop || count <= 0 || !paths)
+    if (!self || !self->m_FileDrag || count <= 0 || !paths)
         return;
 
+    FileDragEvent event;
+    event.Phase = FileDragPhase::Drop;
 #if defined(__EMSCRIPTEN__)
     // Finder/OS drags emit dragover/drop, not mousemove. Apply the last HTML5
     // pointer so the Assets panel hit-test matches where the files were released.
@@ -1721,9 +1803,9 @@ void Window::DropThunk(GLFWwindow* win, int count, const char** paths)
             self->m_MouseMove(x, y);
     }
 #endif
+    self->GetCursorClientPosition(event.Position.x, event.Position.y);
 
-    std::vector<std::filesystem::path> dropped;
-    dropped.reserve(static_cast<size_t>(count));
+    event.Paths.reserve(static_cast<size_t>(count));
     for (int i = 0; i < count; ++i)
     {
         if (!paths[i] || paths[i][0] == '\0')
@@ -1734,11 +1816,12 @@ void Window::DropThunk(GLFWwindow* win, int count, const char** paths)
         if (path.empty())
             continue;
 #endif
-        dropped.push_back(std::move(path));
+        event.Paths.push_back(std::move(path));
     }
-    if (!dropped.empty())
-        self->m_FileDrop(dropped);
+    if (!event.Paths.empty())
+        self->m_FileDrag(event);
 }
+#endif
 
 #if defined(__EMSCRIPTEN__)
 void Window::ApplyWebDragCursor()

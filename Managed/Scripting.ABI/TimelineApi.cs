@@ -5,6 +5,7 @@ using System.Runtime.Loader;
 using System.Threading;
 using System.Text;
 using GameEngine.ECS;
+using GameEngine.ECS.Internal;
 
 namespace GameEngine.Scripting
 {
@@ -131,31 +132,31 @@ namespace GameEngine.Scripting
             throw new InvalidOperationException("Timeline evaluation result buffer overflow");
         }
 
-        public static void Play(WorldHandle world, EntityId entityId, Guid timelineAssetGuid, bool loop = true, bool autoPlay = true)
+        public static void Play(WorldHandle world, Entity entity, Guid timelineAssetGuid, bool loop = true, bool autoPlay = true)
         {
             byte[] guidBytes = timelineAssetGuid.ToByteArray(bigEndian: true);
-            int rc = Native.PlayOnEntity(world.Handle, entityId, guidBytes, loop ? 1 : 0, autoPlay ? 1 : 0);
+            int rc = Native.PlayOnEntity(world.Handle, entity.Bits, guidBytes, loop ? 1 : 0, autoPlay ? 1 : 0);
             if (rc != 0)
                 throw new InvalidOperationException($"Timeline Play failed: {(NativeResult)rc}");
         }
 
-        public static void Pause(WorldHandle world, EntityId entityId)
+        public static void Pause(WorldHandle world, Entity entity)
         {
-            int rc = Native.PauseOnEntity(world.Handle, entityId);
+            int rc = Native.PauseOnEntity(world.Handle, entity.Bits);
             if (rc != 0)
                 throw new InvalidOperationException($"Timeline Pause failed: {(NativeResult)rc}");
         }
 
-        public static void Stop(WorldHandle world, EntityId entityId)
+        public static void Stop(WorldHandle world, Entity entity)
         {
-            int rc = Native.StopOnEntity(world.Handle, entityId);
+            int rc = Native.StopOnEntity(world.Handle, entity.Bits);
             if (rc != 0)
                 throw new InvalidOperationException($"Timeline Stop failed: {(NativeResult)rc}");
         }
 
-        public static void Seek(WorldHandle world, EntityId entityId, float timeSeconds)
+        public static void Seek(WorldHandle world, Entity entity, float timeSeconds)
         {
-            int rc = Native.SeekOnEntity(world.Handle, entityId, timeSeconds);
+            int rc = Native.SeekOnEntity(world.Handle, entity.Bits, timeSeconds);
             if (rc != 0)
                 throw new InvalidOperationException($"Timeline Seek failed: {(NativeResult)rc}");
         }
@@ -163,19 +164,19 @@ namespace GameEngine.Scripting
         private static readonly object s_MethodListenerLock = new();
         private static HashSet<AssemblyLoadContext> s_MethodListenerOwners = new();
         private static readonly Native.ManagedMethodListenerDelegate s_MethodListenerThunk = OnManagedMethodEvent;
-        private static Action<ulong, string, string>? s_MethodListener;
+        private static Action<Entity, string, string>? s_MethodListener;
 
         /// <summary>
         /// Registers the timeline method listener. Each invocation is logged if it throws.
         /// Unloading a script removes the invocations that belong to its context.
         /// </summary>
-        public static void SetMethodListener(Action<ulong, string, string>? listener)
+        public static void SetMethodListener(Action<Entity, string, string>? listener)
         {
             lock (s_MethodListenerLock)
                 UpdateMethodListener(listener);
         }
 
-        private static void UpdateMethodListener(Action<ulong, string, string>? listener)
+        private static void UpdateMethodListener(Action<Entity, string, string>? listener)
         {
             var nextOwners = new HashSet<AssemblyLoadContext>();
             if (listener != null)
@@ -212,8 +213,8 @@ namespace GameEngine.Scripting
                     if (!s_MethodListenerOwners.Contains(context) || s_MethodListener == null)
                         return;
 
-                    Action<ulong, string, string>? remaining = null;
-                    foreach (Action<ulong, string, string> invocation in s_MethodListener.GetInvocationList())
+                    Action<Entity, string, string>? remaining = null;
+                    foreach (Action<Entity, string, string> invocation in s_MethodListener.GetInvocationList())
                     {
                         if (!ReferenceEquals(CollectibleDelegate.GetOwner(invocation), context))
                             remaining += invocation;
@@ -239,11 +240,12 @@ namespace GameEngine.Scripting
                 if (listener == null)
                     return;
 
+                Entity entity = Entity.FromBits(entityId);
                 string method = ReadUtf8(methodNameUtf8, methodNameLength);
                 string args = ReadUtf8(argumentsUtf8, argumentsLength);
-                foreach (Action<ulong, string, string> invocation in listener.GetInvocationList())
+                foreach (Action<Entity, string, string> invocation in listener.GetInvocationList())
                 {
-                    try { invocation(entityId, method, args); }
+                    try { invocation(entity, method, args); }
                     catch (Exception exception) { ReportMethodListenerException(exception); }
                 }
             }
@@ -266,16 +268,6 @@ namespace GameEngine.Scripting
             byte[] bytes = new byte[length];
             Marshal.Copy(ptr, bytes, 0, (int)length);
             return Encoding.UTF8.GetString(bytes);
-        }
-
-        private enum NativeResult
-        {
-            Ok = 0,
-            Fail = -1,
-            InvalidArg = -2,
-            NotFound = -3,
-            NotInitialized = -4,
-            BufferFull = -6
         }
 
         private static unsafe class Native

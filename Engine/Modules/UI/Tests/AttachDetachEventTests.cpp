@@ -28,6 +28,7 @@
 
 #include "AssetCore/AssetEvents.h"
 #include "Assets/AssetManager.h"
+#include "FileSystem/FileReadQueue.h"
 #include "Rendering/Core/Device.h"
 
 #include "TestTempDir.h"
@@ -738,8 +739,9 @@ TEST(AttachDetachEventTests, ReconcilePreservedElementsGetNoPairAndNewOnesAttach
     const TestUtils::ScopedTempDir assetDirectory(TestUtils::MakeUniqueTempDirectory("ui_attach_detach_assets"));
     auto assetRoot = assetDirectory.Path();
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(assetRoot, &pool));
+    ASSERT_TRUE(assets.Initialize(assetRoot, &readQueue));
 
     auto path = MakeAttachTestUxml("attach_reconcile.uxml",
                                    "<UIElement id=\"root\">\n"
@@ -815,8 +817,9 @@ TEST(AttachDetachEventTests, ReconcileAnnouncesTheElementItReplaces)
     const TestUtils::ScopedTempDir assetDirectory(TestUtils::MakeUniqueTempDirectory("ui_attach_detach_replace_assets"));
     auto assetRoot = assetDirectory.Path();
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(assetRoot, &pool));
+    ASSERT_TRUE(assets.Initialize(assetRoot, &readQueue));
 
     auto path = MakeAttachTestUxml("attach_reconcile_replace.uxml",
                                    "<UIElement id=\"root\">\n"
@@ -1433,8 +1436,9 @@ TEST(AttachDetachEventTests, LoadingASecondLayoutAnnouncesTheTreeItDestroys)
     const TestUtils::ScopedTempDir assetDirectory(TestUtils::MakeUniqueTempDirectory("ui_r4_loadlayout_assets"));
     auto assetRoot = assetDirectory.Path();
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(assetRoot, &pool));
+    ASSERT_TRUE(assets.Initialize(assetRoot, &readQueue));
 
     auto pathA = MakeAttachTestUxml("ui_r4_loadlayout_a.uxml",
                           "<UIElement id=\"root\">\n  <UIElement id=\"first\"/>\n</UIElement>\n");
@@ -1498,8 +1502,9 @@ TEST(AttachDetachEventTests, ReconcileTypeChangeAnnouncesTheElementItReplaces)
     const TestUtils::ScopedTempDir assetDirectory(TestUtils::MakeUniqueTempDirectory("ui_r4_typechange_assets"));
     auto assetRoot = assetDirectory.Path();
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(assetRoot, &pool));
+    ASSERT_TRUE(assets.Initialize(assetRoot, &readQueue));
 
     auto path = MakeAttachTestUxml("ui_r4_typechange_tc.uxml",
                          "<UIElement id=\"root\">\n  <UIElement id=\"slot\"/>\n</UIElement>\n");

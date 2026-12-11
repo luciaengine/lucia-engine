@@ -2,6 +2,7 @@
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Core/CpuProfiler.h"
 #include "Components/SceneEntityTag.h"
 #include "Core/DeferredActionQueue.h"
 #include "ECS/Component/ComponentFieldRegistry.h"
@@ -10,8 +11,10 @@
 #include "ECS/World.h"
 #include "EditorChangeNotifications.h"
 #include "EditorContext.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Logger/Logger.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "Types/FlatMap.h"
 
 #include <algorithm>
 #include <cstring>
@@ -19,7 +22,7 @@
 #include <span>
 #include <string_view>
 #include <system_error>
-#include <unordered_map>
+#include <utility>
 
 namespace GameEngine
 {
@@ -80,74 +83,90 @@ void CollectEntitySchemas(const std::vector<SchemaPresence>& presence,
     out.insert(out.end(), reflected.begin(), reflected.end());
 }
 
-struct MissingAssetScan
+// What one rescan reads for every reference. All are borrowed for the time of the walk.
+struct RescanSources
 {
-    ECS::World& World;
-    AssetRegistry& Registry;
-    const ECS::UnresolvedComponentStore* Unresolved;
-    std::unordered_map<GUID, std::string> LastKnownPaths;
-    std::vector<MissingAssetEntry> Entries;
-    std::unordered_set<GUID> MissingGuids;
-    std::unordered_set<GUID> AuthoredGuids;
-    FlatSet<GUID> ReferencedGuids;
-    ECS::EntityHandle Entity;
-    const Scene::ISceneComponentSchema* Schema = nullptr;
-
-    void RecordReference(const GUID& guid, AssetType type,
-                         std::string_view authoredPath, std::string_view propertyName)
-    {
-        if (guid.IsNull() || !AuthoredGuids.insert(guid).second)
-            return;
-        const GUID canonical = Registry.ResolveGuid(guid);
-        if (!ReferencedGuids.Insert(canonical))
-            return;
-        AssetMetadata metadata;
-        if (Registry.TryGetAssetMetadata(canonical, metadata))
-            return;
-        MissingGuids.insert(canonical);
-
-        MissingAssetEntry entry{};
-        entry.Guid = canonical;
-        entry.Type = type;
-        entry.AuthoredPath.assign(authoredPath);
-        if (const std::string* recorded = Unresolved ? Unresolved->FindUnresolvedReference(canonical.ToString()) : nullptr;
-            recorded && !recorded->empty())
-            entry.LastKnownPath = *recorded;
-        else if (const auto tombstone = LastKnownPaths.find(canonical); tombstone != LastKnownPaths.end())
-            entry.LastKnownPath = tombstone->second;
-        if (const auto* tag = World.GetComponent<Components::SceneEntityTag>(Entity))
-            entry.EntityTag.assign(tag->View());
-        entry.ComponentName.assign(Schema->GetComponentName());
-        entry.PropertyName.assign(propertyName);
-        Entries.push_back(std::move(entry));
-    }
+    const AssetRegistry& Registry;
+    const ECS::UnresolvedComponentStore* Unresolved = nullptr; // null when the world recorded no unresolved data
+    const FlatMap<GUID, std::string>& LastKnownPaths;          // tombstone path by GUID, relative to the asset root
 };
+
+// What one rescan collects from the world.
+struct RescanResult
+{
+    std::vector<MissingAssetEntry> Entries; // one for each missing GUID, from its first reference
+    FlatSet<GUID> MissingGuids;
+    FlatSet<GUID> ReferencedGuids; // every GUID that a component references, missing or not
+    size_t EntityCount = 0;
+    size_t ReferenceCount = 0; // references with a GUID that is not null
+};
+
+// Records one asset reference of `componentName` on the entity `entityTag`. A missing GUID gets one entry.
+void RecordReference(RescanResult& result, const RescanSources& sources, std::string_view entityTag,
+                     std::string_view componentName, const GUID& guid, AssetType type, std::string_view authoredPath,
+                     std::string_view propertyName)
+{
+    if (guid.IsNull())
+        return;
+    ++result.ReferenceCount;
+    const GUID canonical = sources.Registry.ResolveGuid(guid);
+    result.ReferencedGuids.Insert(canonical);
+    if (!Engine::Renderer::PrimitiveGenerator::BuiltInAssetName(canonical).empty())
+        return; // An engine built-in has no file and no registry row, and is never missing.
+    AssetMetadata metaUnused;
+    if (sources.Registry.TryGetAssetMetadata(canonical, metaUnused))
+        return; // Known to the registry — not missing.
+
+    if (!result.MissingGuids.Insert(canonical))
+        return; // Already seen this missing guid; skip duplicate.
+
+    MissingAssetEntry e{};
+    e.Guid = canonical;
+    e.Type = type;
+    e.AuthoredPath = std::string(authoredPath);
+    if (const std::string* recorded =
+            sources.Unresolved ? sources.Unresolved->FindUnresolvedReference(canonical.ToString()) : nullptr;
+        recorded && !recorded->empty())
+        e.LastKnownPath = *recorded;
+    else if (const std::string* tomb = sources.LastKnownPaths.Find(canonical))
+        e.LastKnownPath = *tomb;
+    e.EntityTag = std::string(entityTag);
+    e.ComponentName = std::string(componentName);
+    e.PropertyName = std::string(propertyName);
+    result.Entries.push_back(std::move(e));
+}
 } // namespace
 
 bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
 {
+    GE_CPU_PROFILE_SCOPE("MissingAssetTracker.Rescan");
     Scene::EnsureBuiltInSchemasRegistered();
     const std::vector<SchemaPresence> presence =
         BuildPresenceTable(Scene::SceneSchemaRegistry::GetAllSorted());
 
-    MissingAssetScan scan{world, registry, world.TryGetUnresolvedComponents()};
-    // Load tombstones once. A path preserved by the scene takes precedence over a tombstone.
+    RescanResult result;
+
+    // Two path sources, weakest last. The scene's authored path (recorded on the
+    // world at load, since components keep only the GUID) names what the
+    // reference asked for; the registry's tombstone names what this project last
+    // had on disk for that GUID. The tombstones are built once per rescan —
+    // GetMissingAssets enumerates the whole store, so it must not run per
+    // reference.
     const std::filesystem::path assetRoot = registry.GetAssetRoot();
+    FlatMap<GUID, std::string> lastKnownPaths;
     for (const auto& missing : registry.GetMissingAssets())
     {
+        if (lastKnownPaths.Contains(missing.guid))
+            continue;
         std::error_code error;
-        const auto relativePath = std::filesystem::relative(missing.lastKnownPath, assetRoot, error);
-        scan.LastKnownPaths.emplace(missing.guid,
-            (error || relativePath.empty()) ? missing.lastKnownPath.string() : relativePath.string());
+        const std::filesystem::path relativePath = std::filesystem::relative(missing.lastKnownPath, assetRoot, error);
+        lastKnownPaths.InsertOrAssign(missing.guid,
+                                      (error || relativePath.empty()) ? missing.lastKnownPath.string() : relativePath.string());
     }
+    const RescanSources sources{registry, world.TryGetUnresolvedComponents(), lastKnownPaths};
 
-    const Scene::ISceneComponentSchema::AssetRefVisitor visitor =
-        [&scan](const GUID& guid, AssetType type, std::string_view authoredPath, std::string_view propertyName)
-        {
-            scan.RecordReference(guid, type, authoredPath, propertyName);
-        };
-
-    std::vector<const Scene::ISceneComponentSchema*> candidates;
+    std::vector<const Scene::ISceneComponentSchema*> reflected;
+    std::vector<const Scene::ISceneComponentSchema*> schemas;
     for (auto* archetype : world.GetAllArchetypes())
     {
         if (!archetype)
@@ -156,39 +175,46 @@ bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
         const auto& signature = archetype->GetSignature();
         if (signature.Contains(ECS::GetComponentTypeId<ECS::PendingActivation>()))
             continue;
-        candidates.clear();
-        // Mapped schemas are present on every entity in this archetype.
-        for (const auto& presenceEntry : presence)
-            if (presenceEntry.TypeId == 0 || signature.Contains(presenceEntry.TypeId))
-                candidates.push_back(presenceEntry.Schema);
-        AppendReflectionSchemas(*archetype, candidates);
-        if (candidates.empty())
-            continue;
+        reflected.clear();
+        AppendReflectionSchemas(*archetype, reflected);
 
         for (const auto handle : archetype->CollectEntities())
         {
             if (!handle.IsValid() || !world.IsValid(handle))
                 continue;
-            scan.Entity = handle;
-            for (const auto* candidate : candidates)
+            ++result.EntityCount;
+
+            std::string entityTag;
+            if (const auto* tag = world.GetComponent<Components::SceneEntityTag>(handle))
+                entityTag.assign(tag->View());
+
+            CollectEntitySchemas(presence, reflected, world, handle, schemas);
+            for (const auto* schema : schemas)
             {
-                scan.Schema = candidate;
-                candidate->EnumerateAssetReferences(world, handle, visitor);
+                schema->EnumerateAssetReferences(world, handle,
+                    [&result, &sources, &entityTag, schema](const GUID& guid, AssetType type, std::string_view authoredPath,
+                                                            std::string_view propertyName)
+                    {
+                        RecordReference(result, sources, entityTag, schema->GetComponentName(), guid, type, authoredPath,
+                                        propertyName);
+                    });
             }
         }
     }
 
+    const size_t missingCount = result.Entries.size();
     bool missingSetChanged = false;
     {
         std::scoped_lock lock(m_Mutex);
-        missingSetChanged = scan.MissingGuids != m_MissingGuids;
-        m_Entries = std::move(scan.Entries);
-        m_MissingGuids = std::move(scan.MissingGuids);
-        m_ReferencedGuids = std::move(scan.ReferencedGuids);
+        missingSetChanged = !std::ranges::equal(result.MissingGuids, m_MissingGuids);
+        m_Entries = std::move(result.Entries);
+        m_MissingGuids = std::move(result.MissingGuids);
+        m_ReferencedGuids = std::move(result.ReferencedGuids);
         ++m_Version;
     }
-    Logger::Log::Info("MissingAssetTracker: rescan complete — {} missing asset reference(s).",
-                      m_Entries.size());
+    m_ResultIsFromPlayStart = false;
+    Logger::Log::Info("MissingAssetTracker: rescan complete — {} missing asset reference(s). Walked {} reference(s) of {} entity(ies).",
+                      missingCount, result.ReferenceCount, result.EntityCount);
     return missingSetChanged;
 }
 
@@ -205,7 +231,7 @@ void MissingAssetTracker::OnFilesChanged(std::span<const GUID> changed)
         std::scoped_lock lock(m_Mutex);
         canChange = std::any_of(changed.begin(), changed.end(), [this, registry](const GUID& guid) {
             AssetMetadata metaUnused;
-            return m_ReferencedGuids.Contains(guid) || m_MissingGuids.contains(guid) ||
+            return m_ReferencedGuids.Contains(guid) || m_MissingGuids.Contains(guid) ||
                    !registry->TryGetAssetMetadata(guid, metaUnused);
         });
     }
@@ -271,7 +297,7 @@ size_t MissingAssetTracker::ClearAllReferencesTo(ECS::World& world,
                     else
                         Logger::Log::Warning("MissingAssetTracker: failed to clear "
                                              "{}.{} on entity {}: {}",
-                                             schema->GetComponentName(), prop, handle.Bits(), err);
+                                             schema->GetComponentName(), prop, handle.ToString(), err);
                 }
             }
         }
@@ -287,13 +313,55 @@ size_t MissingAssetTracker::ClearAllReferencesTo(ECS::World& world,
     return cleared;
 }
 
-void MissingAssetTracker::Bind(EditorContext* ctx, DeferredActionQueue* preUiActions)
+MissingAssetTracker::~MissingAssetTracker()
 {
-    m_BoundContext = ctx;
+    if (m_Notifications)
+        m_Notifications->Unsubscribe(m_StructureSubscription);
+}
+
+void MissingAssetTracker::Bind(EditorContext* context, DeferredActionQueue* preUiActions)
+{
+    m_BoundContext = context;
     m_PreUiActions = preUiActions;
     m_FilesChanged.Reset();
-    if (ctx && ctx->Assets)
-        m_FilesChanged = ctx->Assets->FilesChanged.Subscribe([this](std::span<const GUID> changed) { OnFilesChanged(changed); });
+    if (m_Notifications)
+        m_Notifications->Unsubscribe(m_StructureSubscription);
+    m_Notifications = nullptr;
+    m_StructureSubscription = {};
+    if (context && context->Assets)
+        m_FilesChanged = context->Assets->FilesChanged.Subscribe([this](std::span<const GUID> changed) { OnFilesChanged(changed); });
+    if (context && context->ChangeNotifications)
+    {
+        m_Notifications = context->ChangeNotifications;
+        m_StructureSubscription = m_Notifications->SubscribeWorldStructureChanged(
+            [this](const Editor::EditorChangeNotifications::WorldStructureChangedEvent& change) { OnWorldStructureChanged(change); });
+    }
+}
+
+void MissingAssetTracker::OnWorldStructureChanged(const Editor::EditorChangeNotifications::WorldStructureChangedEvent& change)
+{
+    using StructureChange = Editor::EditorChangeNotifications::StructureChange;
+    if (!change.world)
+        return;
+    switch (change.change)
+    {
+    case StructureChange::EnableState:
+        // An entity switched on or off keeps its components, so it keeps its asset references.
+        return;
+    case StructureChange::PlayBegan:
+        // The list is the list of the scene that is edited: the entities that the game makes are not scanned.
+        m_ResultIsFromPlayStart = true;
+        return;
+    case StructureChange::PlayEnded:
+        // Stop restores the scene of before Play, and the last scan before Play is correct for it.
+        // A scan during Play read the Play world: only then is the restored scene scanned.
+        if (std::exchange(m_ResultIsFromPlayStart, false))
+            return;
+        break;
+    case StructureChange::Composition:
+        break;
+    }
+    RescanActive();
 }
 
 bool MissingAssetTracker::ResolveActiveTargets(ECS::World*& outWorld,
@@ -352,10 +420,11 @@ void MissingAssetTracker::Clear()
     {
         std::scoped_lock lock(m_Mutex);
         m_Entries.clear();
-        m_MissingGuids.clear();
+        m_MissingGuids.Clear();
         m_ReferencedGuids.Clear();
         ++m_Version;
     }
+    m_ResultIsFromPlayStart = false;
     m_Changed.Invoke();
 }
 
@@ -368,7 +437,7 @@ std::vector<MissingAssetEntry> MissingAssetTracker::GetMissing() const
 bool MissingAssetTracker::IsAssetMissing(const GUID& guid) const
 {
     std::scoped_lock lock(m_Mutex);
-    return m_MissingGuids.count(guid) > 0;
+    return m_MissingGuids.Contains(guid);
 }
 
 size_t MissingAssetTracker::GetMissingCount() const

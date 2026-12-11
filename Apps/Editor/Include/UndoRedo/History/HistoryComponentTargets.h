@@ -2,131 +2,49 @@
 
 #include "EditorChangeNotifications.h"
 #include "UndoRedo/History/HistorySnapshotTarget.h"
+#include "UndoRedo/History/HistoryWorldRef.h"
 
 #include "ECS/Entity.h"
 
-#include <algorithm>
-#include <cstdint>
-#include <cstring>
-#include <functional>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace GameEngine::Editor
 {
-/// Main-thread component targets. Every destination is validated before restoration writes any bytes.
+/// One component on a fixed set of entities, on the main thread. A copy is the state of a snapshot
+/// target: it keeps the world by its id and handle epoch, so a step never writes into a replaced world.
+/// A restore checks every destination before it writes any bytes.
 class HistoryComponentTargets
 {
 public:
     using Snapshot = HistorySnapshotTarget::Snapshot;
-    HistoryComponentTargets(std::function<ECS::World*()> resolveWorld, std::vector<ECS::EntityHandle> entities,
-                             ECS::ComponentTypeId typeId, EditorChangeNotifications* notifications)
-        : m_ResolveWorld(std::move(resolveWorld)), m_Entities(std::move(entities)),
-          m_TypeId(typeId), m_Notifications(notifications)
-    {
-        ECS::World* world = m_ResolveWorld ? m_ResolveWorld() : nullptr;
-        if (!world)
-        {
-            m_Entities.clear();
-            return;
-        }
-        std::sort(m_Entities.begin(), m_Entities.end());
-        m_Entities.erase(std::unique(m_Entities.begin(), m_Entities.end()), m_Entities.end());
-        std::erase_if(m_Entities, [world, typeId](auto entity) { return !world->HasComponent(entity, typeId); });
-        m_WorldId = world->GetWorldId();
-    }
-    std::string Describe(const Snapshot& before, const Snapshot& after) const;
-    bool IsValid() const
-    {
-        ECS::World* world = ResolveWorld();
-        return world && !m_Entities.empty() && std::all_of(m_Entities.begin(), m_Entities.end(), [this, world](auto entity)
-        {
-            return world->IsValid(entity) && world->HasComponent(entity, m_TypeId);
-        });
-    }
-    bool Capture(Snapshot& output) const
-    {
-        ECS::World* world = ResolveWorld();
-        if (!IsValid())
-            return false;
-        output.clear();
-        const auto count = static_cast<std::uint32_t>(m_Entities.size());
-        output.resize(sizeof(count));
-        std::memcpy(output.data(), &count, sizeof(count));
-        for (const auto entity : m_Entities)
-        {
-            Snapshot bytes;
-            if (!world->CaptureComponentBytes(entity, m_TypeId, bytes))
-                return false;
-            const auto size = static_cast<std::uint32_t>(bytes.size());
-            const std::size_t offset = output.size();
-            output.resize(offset + sizeof(size) + bytes.size());
-            std::memcpy(output.data() + offset, &size, sizeof(size));
-            std::memcpy(output.data() + offset + sizeof(size), bytes.data(), bytes.size());
-        }
-        return true;
-    }
-    bool Restore(const Snapshot& input) const
-    {
-        ECS::World* world = ResolveWorld();
-        if (!world || input.size() < sizeof(std::uint32_t))
-            return false;
-        std::uint32_t count = 0;
-        std::memcpy(&count, input.data(), sizeof(count));
-        if (count != m_Entities.size())
-            return false;
-        std::size_t offset = sizeof(count);
-        std::vector<Snapshot> before(count);
-        std::vector<Snapshot> after(count);
-        for (std::size_t index = 0; index < count; ++index)
-        {
-            if (input.size() - offset < sizeof(std::uint32_t))
-                return false;
-            std::uint32_t size = 0;
-            std::memcpy(&size, input.data() + offset, sizeof(size));
-            offset += sizeof(size);
-            if (size > input.size() - offset ||
-                !world->CaptureComponentBytes(m_Entities[index], m_TypeId, before[index]) ||
-                before[index].size() != size)
-                return false;
-            after[index].assign(input.begin() + static_cast<std::ptrdiff_t>(offset),
-                input.begin() + static_cast<std::ptrdiff_t>(offset + size));
-            offset += size;
-        }
-        if (offset != input.size())
-            return false;
-        for (std::size_t index = 0; index < count; ++index)
-        {
-            if (world->ApplyComponentBytesImmediate(m_Entities[index], m_TypeId, after[index]))
-                continue;
-            while (index > 0)
-            {
-                --index;
-                world->ApplyComponentBytesImmediate(m_Entities[index], m_TypeId, before[index]);
-            }
-            return false;
-        }
-        return true;
-    }
-    void Notify(EditChangeKind kind) const
-    {
-        ECS::World* world = ResolveWorld();
-        if (world && m_Notifications)
-            for (const auto entity : m_Entities)
-                m_Notifications->NotifyComponentChanged({world, entity, m_TypeId, kind});
-    }
+
+    HistoryComponentTargets(ECS::World* world, std::vector<ECS::EntityHandle> entities, ECS::ComponentTypeId typeId,
+                            EditorChangeNotifications* notifications);
+
+    static std::string Describe(const HistoryComponentTargets& targets, const Snapshot& before, const Snapshot& after);
+    /// "Sun: Position": the entity's name, or the first name and how many more, and the changed fields.
+    static std::string Title(const HistoryComponentTargets& targets, const Snapshot& before, const Snapshot& after);
+    static bool IsValid(const HistoryComponentTargets& targets);
+    static bool Capture(const HistoryComponentTargets& targets, Snapshot& output);
+    static bool Restore(const HistoryComponentTargets& targets, const Snapshot& input);
+    static bool Equal(const HistoryComponentTargets& targets, const Snapshot& before, const Snapshot& after);
+    static void Notify(const HistoryComponentTargets& targets, EditChangeKind kind);
 
 private:
-    ECS::World* ResolveWorld() const
-    {
-        ECS::World* world = ECS::World::FindLiveWorld(m_WorldId);
-        return world && m_ResolveWorld && m_ResolveWorld() == world ? world : nullptr;
-    }
-    std::uint64_t m_WorldId = 0;
-    std::function<ECS::World*()> m_ResolveWorld;
+    HistoryWorldRef m_World;
     std::vector<ECS::EntityHandle> m_Entities;
-    ECS::ComponentTypeId m_TypeId;
-    EditorChangeNotifications* m_Notifications;
+    ECS::ComponentTypeId m_TypeId{};
+    EditorChangeNotifications* m_Notifications = nullptr;
 };
+
+namespace MultiEntityUndo
+{
+/// Snapshot target covering the same component on several entities, so one interactive edit over a
+/// multi-entity selection undoes as one step. Wire format: uint32 entity count, then per entity
+/// uint32 byte count followed by that entity's component bytes.
+HistorySnapshotTarget MakeComponentSnapshotTarget(ECS::World* world, std::vector<ECS::EntityHandle> entities,
+                                                  ECS::ComponentTypeId typeId,
+                                                  EditorChangeNotifications* notifications);
+} // namespace MultiEntityUndo
 } // namespace GameEngine::Editor

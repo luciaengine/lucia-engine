@@ -2,6 +2,7 @@
 
 #include "ECS/ModuleRegistration.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -17,6 +18,7 @@ class UIElement;
 
 namespace Editor
 {
+class EditorModuleRegistries;
 
 // Which settings-tree root a registered category hangs under. Only the roots
 // the current registrants need; extend on contact.
@@ -204,10 +206,6 @@ struct SettingsFieldDescriptor
     {
         std::string ButtonText;
         std::function<void()> OnClick;
-        // Optional. The row is hidden while it returns false. Polled after
-        // layout, so a condition that changes without the page being rebuilt
-        // (a panel becoming the active tab) still takes effect.
-        std::function<bool()> IsVisible;
     };
     // Escape hatch for a row the declarative controls cannot express: drop
     // targets, editable lists, anything owning its own layout and persistence.
@@ -239,7 +237,8 @@ struct SettingsCategoryDescriptor
     std::string ParentCategoryId;
     std::string Description; // optional info card at the end of the page
     // Keeps that card on screen when explanatory cards are globally
-    // hidden. For the page that owns the switch; leave false everywhere else.
+    // hidden. For the page that owns the switch, or a page whose note is its
+    // only content; leave false everywhere else.
     bool DescriptionAlwaysVisible = false;
     std::string TreeRowClass; // optional Settings tree icon/style class
     std::string SearchKeywords; // extra lowercase keywords for category-level search
@@ -275,13 +274,23 @@ class EditorSettingsRegistry
     using RegistrationObserver = std::function<void(const SettingsCategoryDescriptor&)>;
     void SetRegistrationObserver(RegistrationObserver observer);
 
+    // Opens the Settings panel at the registered category `categoryId`, as a notice's
+    // "Set up..." action does. Does nothing until the editor sets its opener.
+    void ShowCategory(std::string_view categoryId) const;
+
     // C12 editor-kind unload-refusal diagnostics: append a description of every
     // category attributed to `moduleId` (field closures are module code and pin
     // its images mapped).
     void AppendModulePins(std::string_view moduleId, std::vector<std::string>& outPins) const;
 
   private:
+    friend class EditorModuleRegistries;
+
     EditorSettingsRegistry() = default;
+
+    /// Drops every settings category stamped with `{moduleId, generation}` before an aborted
+    /// module image is unmapped.
+    std::size_t PurgeModuleRegistrations(std::string_view moduleId, std::uint64_t generation);
 
     struct Entry
     {

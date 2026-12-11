@@ -109,6 +109,8 @@ TEST(BackendDetectionTests, AFileThatIsNotExecutableIsNotAProgram)
 TEST(BackendDetectionTests, AnEmptyExecutableIsTheDetectedPathOffPath)
 {
     const ScopedPreferencesRoot preferences;
+    AiAssistantSettings::SetClaudeExecutable({});
+    AiAssistantSettings::SetCodexExecutable({});
     const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("BackendDetectionSetting")};
     const std::filesystem::path installed = MakeProgram(temp.Path() / "home" / ".local" / "bin", "claude");
     const ScopedDetection detection({.Path = "", .Home = temp.Path() / "home", .SystemFolders = false});

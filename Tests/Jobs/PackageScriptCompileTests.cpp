@@ -21,6 +21,7 @@
 #include "Scripting/PackageScriptCompile.h"
 #include "Scripting/PathResolver.h"
 #include "Scripting/ScriptManager.h"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -39,15 +40,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-
-fs::path MakeTempDir(const char* tag)
-{
-    const fs::path dir = fs::temp_directory_path() / (std::string("ge_pkgcs_") + tag);
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir, ec);
-    return dir;
-}
 
 void WriteFileAt(const fs::path& p, const std::string& text)
 {
@@ -82,7 +74,8 @@ PackageCodeModule MakeCsModule(const fs::path& pkgRoot, bool editorKind = false)
 
 TEST(PackageCompileRequest, JsonCarriesAssemblyNameReferencesAndDefines)
 {
-    const fs::path root = MakeTempDir("req");
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_req"));
+    const fs::path& root = workspace.Path();
     WriteFileAt(root / "src" / "Ocean.cs", "public class Ocean {}\n");
     // Filtered: generated trees + MSBuild-generated files never reach the server.
     WriteFileAt(root / "src" / "obj" / "Gen.cs", "class Gen {}\n");
@@ -153,14 +146,15 @@ TEST(PackageCompileRequest, JsonCarriesTheScriptSurfaceList)
 // file an earlier build staged beside the engine is never referenced.
 TEST(PackageModuleCsproj, ReferencesOnlyTheScriptSurfaceList)
 {
-    const fs::path pkgRoot = MakeTempDir("csproj_surface");
-    const PackageCodeModule module = MakeCsModule(pkgRoot);
-    const fs::path engineBin = pkgRoot / "engine";
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_csproj_surface"));
+    const fs::path& packageRoot = workspace.Path();
+    const PackageCodeModule module = MakeCsModule(packageRoot);
+    const fs::path engineBin = packageRoot / "engine";
     WriteFileAt(engineBin / "GameEngine.Scripting.Bindings.dll", "");
     WriteFileAt(engineBin / "GameEngine.Stale.ABI.dll", "");
 
     const std::string xml =
-        GeneratePackageModuleCsprojXml(module, pkgRoot / ".Cache" / "ScriptProjects", fs::path("X:/ws/out"), engineBin, {});
+        GeneratePackageModuleCsprojXml(module, packageRoot / ".Cache" / "ScriptProjects", fs::path("X:/ws/out"), engineBin, {});
 
     EXPECT_NE(xml.find("<Reference Include=\"GameEngine.Scripting.Bindings\">"), std::string::npos) << xml;
     EXPECT_EQ(xml.find("GameEngine.Stale.ABI"), std::string::npos) << xml;
@@ -168,11 +162,12 @@ TEST(PackageModuleCsproj, ReferencesOnlyTheScriptSurfaceList)
 
 TEST(PackageModuleCsproj, RuntimeModuleShape)
 {
-    const fs::path pkgRoot = MakeTempDir("csproj");
-    const PackageCodeModule module = MakeCsModule(pkgRoot);
-    const fs::path projectDir = pkgRoot / ".Cache" / "ScriptProjects";
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_csproj"));
+    const fs::path& packageRoot = workspace.Path();
+    const PackageCodeModule module = MakeCsModule(packageRoot);
+    const fs::path projectDir = packageRoot / ".Cache" / "ScriptProjects";
     const fs::path outDir = fs::path("X:/ws/ScriptAssemblies/Packages");
-    const fs::path engineBin = pkgRoot / "engine"; // empty — no ABI dlls, warning only
+    const fs::path engineBin = packageRoot / "engine"; // empty — no ABI dlls, warning only
     const std::vector<fs::path> deps = {outDir / "WaterCore.dll"};
 
     const std::string xml = GeneratePackageModuleCsprojXml(module, projectDir, outDir, engineBin, deps);
@@ -200,11 +195,12 @@ TEST(PackageModuleCsproj, RuntimeModuleShape)
 
 TEST(PackageModuleCsproj, EditorKindReferencesEditorAssembly)
 {
-    const fs::path pkgRoot = MakeTempDir("csproj_ed");
-    const PackageCodeModule module = MakeCsModule(pkgRoot, /*editorKind=*/true);
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_csproj_ed"));
+    const fs::path& packageRoot = workspace.Path();
+    const PackageCodeModule module = MakeCsModule(packageRoot, /*editorKind=*/true);
     const std::string xml = GeneratePackageModuleCsprojXml(
-        module, pkgRoot / ".Cache" / "ScriptProjects", fs::path("X:/out/Packages/Editor"),
-        pkgRoot / "engine", {});
+        module, packageRoot / ".Cache" / "ScriptProjects", fs::path("X:/out/Packages/Editor"),
+        packageRoot / "engine", {});
     EXPECT_NE(xml.find("<AssemblyName>OceanPack.Editor</AssemblyName>"), std::string::npos) << xml;
     EXPECT_NE(xml.find("GameEngine.Editor.dll"), std::string::npos) << xml;
 }
@@ -221,7 +217,8 @@ TEST(PackageCompileE2E, ReferencesAndDefinesFlowThroughCompileServer)
     const std::string pipeName = CompileServerTestHost::UniquePipeName("pkgp1");
     ASSERT_TRUE(CompileServerTestHost::StartTestCompileServer(pipeName));
 
-    const fs::path root = MakeTempDir("e2e");
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_e2e"));
+    const fs::path& root = workspace.Path();
     WriteFileAt(root / "water" / "Waves.cs",
                 "namespace WaterCore { public static class Waves { public static int Depth() => 42; } }\n");
     WriteFileAt(root / "ocean" / "Ocean.cs",
@@ -359,8 +356,9 @@ TEST(PackageCompileE2E, UnsafeBlockCompiles)
 {
     const std::string pipeName = CompileServerTestHost::UniquePipeName("pkgunsafe");
     ASSERT_TRUE(CompileServerTestHost::StartTestCompileServer(pipeName));
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_unsafe"));
     const CompileServerResponse resp =
-        CompileOneSource(pipeName, MakeTempDir("unsafe"), "UnsafeProbe", kUnsafeSource, true);
+        CompileOneSource(pipeName, workspace.Path(), "UnsafeProbe", kUnsafeSource, true);
     EXPECT_TRUE(resp.Success) << DescribeDiagnostics(resp);
     EXPECT_FALSE(resp.AssemblyBytes.empty());
     CompileServerTestHost::ReapHostsOnPipe(pipeName);
@@ -370,8 +368,9 @@ TEST(PackageCompileE2E, ImplicitUsingsCompile)
 {
     const std::string pipeName = CompileServerTestHost::UniquePipeName("pkgusings");
     ASSERT_TRUE(CompileServerTestHost::StartTestCompileServer(pipeName));
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_usings"));
     const CompileServerResponse resp =
-        CompileOneSource(pipeName, MakeTempDir("usings"), "ImplicitProbe", kImplicitUsingsSource, true);
+        CompileOneSource(pipeName, workspace.Path(), "ImplicitProbe", kImplicitUsingsSource, true);
     EXPECT_TRUE(resp.Success) << DescribeDiagnostics(resp);
     EXPECT_FALSE(resp.AssemblyBytes.empty());
     CompileServerTestHost::ReapHostsOnPipe(pipeName);
@@ -381,8 +380,9 @@ TEST(PackageCompileE2E, NullableContextReportsDereferenceWarning)
 {
     const std::string pipeName = CompileServerTestHost::UniquePipeName("pkgnullable");
     ASSERT_TRUE(CompileServerTestHost::StartTestCompileServer(pipeName));
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_nullable"));
     const CompileServerResponse resp =
-        CompileOneSource(pipeName, MakeTempDir("nullable"), "NullableProbe", kNullableSource, true);
+        CompileOneSource(pipeName, workspace.Path(), "NullableProbe", kNullableSource, true);
     EXPECT_TRUE(resp.Success) << DescribeDiagnostics(resp);
     EXPECT_TRUE(HasDiagnostic(resp.Warnings, "CS8602")) << DescribeDiagnostics(resp);
     CompileServerTestHost::ReapHostsOnPipe(pipeName);
@@ -394,7 +394,8 @@ TEST(PackageCompileE2E, OldShapeRequestKeepsItsMeaning)
 {
     const std::string pipeName = CompileServerTestHost::UniquePipeName("pkgoldshape");
     ASSERT_TRUE(CompileServerTestHost::StartTestCompileServer(pipeName));
-    const fs::path root = MakeTempDir("oldshape");
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_oldshape"));
+    const fs::path& root = workspace.Path();
     const CompileServerResponse plain = CompileOneSource(
         pipeName, root, "PlainProbe", "namespace Parity { public class Plain { public int V() => 1; } }\n", false);
     EXPECT_TRUE(plain.Success) << DescribeDiagnostics(plain);
@@ -461,8 +462,9 @@ TEST(PackageCompileE2E, GeneratedCsprojAndServerCompileTheSameModule)
         GTEST_SKIP() << "no .NET SDK: `dotnet build` of the generated csproj cannot run";
 
     const fs::path exeDir = ApplicationPaths::GetExecutableDirectory();
-    const fs::path pkgRoot = MakeTempDir("parity");
-    PackageCodeModule module = MakeCsModule(pkgRoot);
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("ge_pkgcs_parity"));
+    const fs::path& packageRoot = workspace.Path();
+    PackageCodeModule module = MakeCsModule(packageRoot);
     module.AssemblyName = "ParityPack";
     module.Defines.clear();
     module.DependencyAssemblies.clear();
@@ -472,11 +474,11 @@ TEST(PackageCompileE2E, GeneratedCsprojAndServerCompileTheSameModule)
     WriteFileAt(module.RootDir / "NullableProbe.cs", kNullableSource);
 
     // 1) dotnet build of the generated csproj.
-    const fs::path projectDir = pkgRoot / ".Cache" / "ScriptProjects";
-    const fs::path msbuildOut = pkgRoot / "msbuild_out";
+    const fs::path projectDir = packageRoot / ".Cache" / "ScriptProjects";
+    const fs::path msbuildOut = packageRoot / "msbuild_out";
     const fs::path csproj = projectDir / "ParityPack.csproj";
     WriteFileAt(csproj, GeneratePackageModuleCsprojXml(module, projectDir, msbuildOut, exeDir, {}));
-    const fs::path buildLog = pkgRoot / "build.log";
+    const fs::path buildLog = packageRoot / "build.log";
     const std::string command = "\"\"" + DotnetHostCommand() + "\" build \"" + csproj.string() +
                                 "\" -c Debug -nologo -v q > \"" + buildLog.string() + "\" 2>&1\"";
     const int exitCode = std::system(command.c_str());
@@ -531,7 +533,8 @@ namespace
 // A workspace with no CLR and no hot reload: only the compile orchestration runs.
 struct PrebuiltWorkspace
 {
-    explicit PrebuiltWorkspace(const char* tag) : Root(MakeTempDir(tag)), Pool(2)
+    explicit PrebuiltWorkspace(const char* tag)
+        : Directory(TestUtils::MakeUniqueTempDirectory(std::string("ge_pkgcs_") + tag)), Root(Directory.Path()), Pool(2)
     {
         ScriptsConfig config{};
         config.workspaceRoot = Root;
@@ -552,7 +555,8 @@ struct PrebuiltWorkspace
     fs::path PackageAssembly(const std::string& fileName) const { return Root / "ScriptAssemblies" / "Packages" / fileName; }
 
     Tests::ScopedHotReloadTestHooks Hooks;
-    fs::path Root;
+    TestUtils::ScopedTempDir Directory;
+    const fs::path& Root;
     JobSystem::WorkStealingThreadPool Pool;
     ScriptManager Manager;
     bool Initialized = false;

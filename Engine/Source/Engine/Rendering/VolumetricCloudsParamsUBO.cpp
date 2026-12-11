@@ -1,6 +1,8 @@
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
 
 #include "Engine/Rendering/PostProcessSettings.h"
+#include "Mathematics/Vector3Int.h"
+#include "Mathematics/WorldPosition.h"
 
 namespace GameEngine::Engine::Renderer {
 
@@ -42,6 +44,20 @@ void FillVolumetricCloudsParamsUBO(const PostProcessSettings& settings,
     out.baseSpeed = settings.CloudsBaseSpeed;
     out.detailSpeed = settings.CloudsDetailSpeed;
     out.historyWeight = settings.CloudsHistoryWeight;
+}
+
+void FillVolumetricCloudsNoiseOrigin(const Mathematics::Vector3Int& renderOriginSector,
+                                     VolumetricCloudsParamsUBO& out)
+{
+    const float64 shapeFrequency = kVolumetricCloudsNoiseFrequency * static_cast<float64>(out.cloudScale);
+    const float64 detailFrequency = shapeFrequency * static_cast<float64>(out.detailNoiseScale);
+    using Mathematics::SectorOriginPatternCoordinate;
+    out.shapeOriginX = SectorOriginPatternCoordinate(renderOriginSector.X, shapeFrequency);
+    out.shapeOriginY = SectorOriginPatternCoordinate(renderOriginSector.Y, shapeFrequency);
+    out.shapeOriginZ = SectorOriginPatternCoordinate(renderOriginSector.Z, shapeFrequency);
+    out.detailOriginX = SectorOriginPatternCoordinate(renderOriginSector.X, detailFrequency);
+    out.detailOriginY = SectorOriginPatternCoordinate(renderOriginSector.Y, detailFrequency);
+    out.detailOriginZ = SectorOriginPatternCoordinate(renderOriginSector.Z, detailFrequency);
 }
 
 } // namespace GameEngine::Engine::Renderer

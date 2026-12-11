@@ -7,10 +7,12 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include "AssetCore/AssetEvents.h"
-#include "AssetCore/SharedFileRead.h"
 #include "Assets/AssetManager.h"
 #include "Assets/TerrainMaterialLibraryAsset.h"
 #include "Core/Engine.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Platform/SystemMetrics.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Foldout.h"
@@ -18,6 +20,7 @@
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <memory>
@@ -47,6 +50,15 @@ std::string MaterialDisplayName(const TerrainMaterialEntry& entry)
     return entry.Name.empty() ? std::string("Material") : entry.Name;
 }
 
+// The channel an unpainted texel shows: the splat starts empty and an empty texel resolves to it.
+constexpr std::uint32_t kBaseRole = 0;
+
+bool RolesShowOneMaterial(const Components::Terrain& terrain, std::uint32_t a, std::uint32_t b)
+{
+    if (terrain.MaterialLibraryGuid.IsNull())
+        return a == b;
+    return terrain.LayerRoleSlot[a] == terrain.LayerRoleSlot[b];
+}
 Label* AddCardName(UIElement& card, const std::string& text, const std::string& id)
 {
     auto name = std::make_unique<Label>();
@@ -167,41 +179,37 @@ void NotifyLibraryReload(const TerrainMaterialLibraryAsset& library)
 }
 
 // The whole document, captured before an edit and rewritten on undo.
-UndoRedoService::SnapshotTarget MakeLibrarySnapshotTarget(TerrainMaterialLibraryAsset* library,
-                                                          const std::string& label)
+bool CaptureLibraryFile(TerrainMaterialLibraryAsset* const& library, UndoRedoService::SnapshotTarget::Snapshot& out)
 {
-    UndoRedoService::SnapshotTarget target;
-    target.debugLabel = label;
+    if (!library)
+        return false;
+    String text;
+    if (!ReadFileTextShared(library->GetPath(), text))
+        return false;
+    out.assign(text.begin(), text.end());
+    return true;
+}
 
-    target.Capture = [library](UndoRedoService::SnapshotTarget::Snapshot& out) -> bool
-    {
-        if (!library)
-            return false;
-        String text;
-        if (!ReadFileTextShared(library->GetPath(), text))
-            return false;
-        out.assign(text.begin(), text.end());
-        return true;
-    };
+bool ApplyLibraryFile(TerrainMaterialLibraryAsset* const& library, const UndoRedoService::SnapshotTarget::Snapshot& snapshot)
+{
+    if (!library)
+        return false;
+    std::ofstream out(library->GetPath(), std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+        return false;
+    if (!snapshot.empty())
+        out.write(reinterpret_cast<const char*>(snapshot.data()),
+                  static_cast<std::streamsize>(snapshot.size()));
+    out.close();
+    if (!out || !library->Load())
+        return false;
+    NotifyLibraryReload(*library);
+    return true;
+}
 
-    target.Apply = [library](const UndoRedoService::SnapshotTarget::Snapshot& snapshot) -> bool
-    {
-        if (!library)
-            return false;
-        std::ofstream out(library->GetPath(), std::ios::binary | std::ios::trunc);
-        if (!out.is_open())
-            return false;
-        if (!snapshot.empty())
-            out.write(reinterpret_cast<const char*>(snapshot.data()),
-                      static_cast<std::streamsize>(snapshot.size()));
-        out.close();
-        if (!out || !library->Load())
-            return false;
-        NotifyLibraryReload(*library);
-        return true;
-    };
-
-    return target;
+UndoRedoService::SnapshotTarget MakeLibrarySnapshotTarget(TerrainMaterialLibraryAsset* library)
+{
+    return UndoRedoService::SnapshotTarget(library, &CaptureLibraryFile, &ApplyLibraryFile);
 }
 
 } // namespace
@@ -231,7 +239,7 @@ void EditLibraryUndoable(TerrainMaterialLibraryAsset* library, UndoRedoService* 
 
     UndoRedoService::InteractiveEdit edit;
     if (undo)
-        edit = undo->BeginInteractiveEdit(label, MakeLibrarySnapshotTarget(library, label));
+        edit = undo->BeginInteractiveEdit(label, MakeLibrarySnapshotTarget(library));
 
     mutate(library->EditMaterials());
     if (library->Save())
@@ -269,6 +277,39 @@ GUID RoleAlbedoTexture(const Components::Terrain& terrain,
         return entry ? entry->AlbedoTexture : GUID{};
     }
     return terrain.LayerAlbedoTexture[role].ToGuid();
+}
+
+ECS::EntityHandle FindChannelTerrain(ECS::World& world)
+{
+    ECS::EntityHandle first{};
+    ECS::EntityHandle firstFlat{};
+    world.Query<ECS::Read<Components::Terrain>>().Each(
+        [&first, &firstFlat](ECS::EntityHandle entity, const Components::Terrain& terrain) {
+            if (!first.IsValid())
+                first = entity;
+            if (!firstFlat.IsValid() && terrain.Domain != Components::TerrainDomain::Spherical)
+                firstFlat = entity;
+        });
+    return firstFlat.IsValid() ? firstFlat : first;
+}
+
+std::uint32_t PaintRoleOverBase(const Components::Terrain& terrain, std::uint32_t preferred)
+{
+    preferred = std::min(preferred, TerrainLayers::kCount - 1);
+    if (!RolesShowOneMaterial(terrain, preferred, kBaseRole))
+        return preferred;
+    for (std::uint32_t role = 0; role < TerrainLayers::kCount; ++role)
+        if (!RolesShowOneMaterial(terrain, role, kBaseRole))
+            return role;
+    return preferred;
+}
+
+bool AllRolesShowBaseMaterial(const Components::Terrain& terrain)
+{
+    for (std::uint32_t role = 0; role < TerrainLayers::kCount; ++role)
+        if (!RolesShowOneMaterial(terrain, role, kBaseRole))
+            return false;
+    return true;
 }
 
 std::vector<Dropdown::Option> BuildRoleOptions(const Components::Terrain& terrain,

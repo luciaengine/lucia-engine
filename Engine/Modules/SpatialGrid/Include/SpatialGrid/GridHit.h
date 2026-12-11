@@ -15,5 +15,7 @@ struct GridHit
     /// squared distance along the segment to the point nearest the mover.
     float64 DistanceSquared = 0.0;
 };
+// A query copies and merges every hit; its size is part of the query's cost.
+static_assert(sizeof(GridHit) == 16, "GridHit is the id and the squared distance");
 
 } // namespace GameEngine::SpatialGrid

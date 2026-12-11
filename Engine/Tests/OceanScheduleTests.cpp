@@ -92,7 +92,7 @@ struct ScopedPhysicsWorld
         settings.maxBodyPairs = 64;
         settings.maxContactConstraints = 64;
         settings.tempAllocatorBytes = 4u * 1024u * 1024u;
-        PhysicsECS::PhysicsWorldService::Initialize(settings);
+        PhysicsECS::PhysicsWorldService::Initialize(settings, nullptr);
         PhysicsECS::PhysicsEntityEventCallbacks::NotifyWorldStateChanged();
     }
 
@@ -166,8 +166,8 @@ public:
         return feature ? &feature->GetCollisionProvider() : nullptr;
     }
 
-    // The owner id under which the buoyancy system keeps the query of the body: the handle's id plus 1.
-    OceanCollisionOwnerId QueryOwner() const { return static_cast<OceanCollisionOwnerId>(m_Body.Bits()) + 1u; }
+    // The owner id under which the buoyancy system keeps the query of the body: the handle's Bits() plus 1.
+    OceanCollisionOwnerId QueryOwner() const { return m_Body.Bits() + 1u; }
 
     void RemoveBuoyancy() { m_World.RemoveComponentImmediate<Components::OceanBuoyancy>(m_Body); }
 
@@ -252,7 +252,7 @@ TEST(OceanBuoyancySchedule, ABodyAtRestStaysAtRestOnTheFirstStepAfterAPause)
 // only replaces the points, and the buoyancy system replaces them again on its next step.
 OceanCollisionQueryHandle HandleOfOwner(IOceanCollisionProvider& provider, OceanCollisionOwnerId owner)
 {
-    const OceanSurfaceQueryPoint point{};
+    const Mathematics::WorldPosition point{};
     OceanCollisionQueryDesc query{};
     query.Owner = owner;
     query.Points = &point;

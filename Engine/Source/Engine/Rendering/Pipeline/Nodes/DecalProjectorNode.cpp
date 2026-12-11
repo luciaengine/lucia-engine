@@ -51,7 +51,7 @@ struct Draw
     bool Repeat;
     TextureHandle Texture;
     int32 Order;
-    ECS::EntityId Entity;
+    uint64 Entity;
     Mathematics::Rect Bounds;
 };
 

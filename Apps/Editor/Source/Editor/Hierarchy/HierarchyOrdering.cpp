@@ -43,7 +43,7 @@ bool PrecedesAmongSiblings(ECS::World& world, ECS::EntityHandle a, ECS::EntityHa
     const std::int32_t ob = OrderOrDefault(world, b);
     if (oa != ob)
         return oa < ob;
-    return a.Bits() < b.Bits();
+    return a < b;
 }
 
 // The entity and its ancestors, the topmost first.
@@ -96,7 +96,7 @@ bool PrecedesInHierarchyTree(ECS::World& world, ECS::EntityHandle a, ECS::Entity
     const std::size_t shared = std::min(pathA.size(), pathB.size());
     for (std::size_t i = 0; i < shared; ++i)
     {
-        if (pathA[i].Bits() != pathB[i].Bits())
+        if (pathA[i] != pathB[i])
             return PrecedesAmongSiblings(world, pathA[i], pathB[i]);
     }
     return pathA.size() < pathB.size();
@@ -113,7 +113,7 @@ std::vector<ECS::EntityHandle> ChildrenInHierarchyOrder(ECS::World& world, ECS::
         {
             if (!e.IsValid() || !world.IsValid(e))
                 continue;
-            if (GetEffectiveParent(world, e).Bits() == parent.Bits())
+            if (GetEffectiveParent(world, e) == parent)
                 children.push_back(e);
         }
     }

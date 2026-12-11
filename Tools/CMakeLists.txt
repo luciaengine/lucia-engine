@@ -1,4 +1,5 @@
 # Meta CMake for developer tools
+add_subdirectory(ContentArchiveTool)
 add_subdirectory(MaterialVariantCook)
 add_subdirectory(MeshClusterCook)
 add_subdirectory(MeshDistanceFieldCook)

@@ -11,6 +11,7 @@
 #include "ECS/Systems.h"
 #include "ECS/ECSTemplates.h"  // Enable auto-registration for components
 #include "Logger/Logger.h"
+#include "Jobs/LatencyBudget.h"
 #include "TestComponents.h"
 
 using namespace GameEngine;
@@ -42,7 +43,7 @@ TEST_F(StandaloneECSTest, EntityCreationAndDestruction) {
     
     EXPECT_TRUE(entity1.IsValid());
     EXPECT_TRUE(entity2.IsValid());
-    EXPECT_NE(entity1.GetHandle().Bits(), entity2.GetHandle().Bits());
+    EXPECT_NE(entity1.GetHandle(), entity2.GetHandle());
 
     // Test entity count
     EXPECT_EQ(world->GetEntityCount(), 2);
@@ -259,6 +260,8 @@ TEST_F(StandaloneECSTest, WorldClear) {
 // Performance test with many entities
 TEST_F(StandaloneECSTest, PerformanceTest) {
     const int NUM_ENTITIES = 1000; // Reduced for faster testing
+    // Read before the timed work: the machine's load decides the iteration bound.
+    const GameEngine::Tests::LatencyBudget budget = GameEngine::Tests::ReadLatencyBudget();
 
     // Create many entities
     auto start = std::chrono::high_resolution_clock::now();
@@ -299,7 +302,9 @@ TEST_F(StandaloneECSTest, PerformanceTest) {
     Logger::Log::Info("[ECS Test] Processed {} entities in {} μs", count, microDuration.count());
 
     EXPECT_EQ(count, NUM_ENTITIES);
-    EXPECT_LT(microDuration.count(), 50000); // Should be under 50ms for 1k entities
+    // 50 ms for 1k entities on a quiet machine; widened or not asserted on a loaded one.
+    GameEngine::Tests::ExpectWithinBudget(static_cast<double>(microDuration.count()), 50000.0, budget,
+                                          "ECS iteration of 1000 entities, us");
 }
 
 // Component Registry Tests

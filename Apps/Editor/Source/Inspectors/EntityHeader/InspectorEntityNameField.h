@@ -19,6 +19,10 @@ public:
     InspectorEntityNameField(const InspectorContext& context, std::function<void()> componentSetChanged);
     ~InspectorEntityNameField() override;
 
+    /// Shows the entity's current name after a rename from outside the field, such as an undo or the
+    /// Hierarchy. A field in the focus chain keeps the text the user types. Sends no change notification.
+    void ShowCurrentName();
+
 private:
     void PreviewName(const std::string& text);
     void CommitName();
