@@ -37,6 +37,7 @@
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
 #include "Rendering/Materials/MaterialDocument.h"
+#include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
 
 #include "HeldPipelineBuilds.h"
@@ -326,6 +327,8 @@ struct PairCounts
     bool PrepassHeadBuiltFor1x = false; // 4x frames: something asked for the head at one sample
     bool PrepassHeadBuilt = false;      // the prepass head's pipeline is built for one sample
     bool AskedHeadWithoutInstanced = false; // a prepass head without Instanced was asked for and published
+    bool WorldEqualBuiltWithoutSeed = false; // the world pass requested and built EqualToPrepass on its own
+    bool WorldEqualDisablesDepthWrite = false; // the world pass EqualToPrepass PSO leaves depthWriteEnable false
     Rendering::IndirectSlotStats::Frame ColorOnlySlots; // the counted color-only frame's tally
 };
 
@@ -337,6 +340,8 @@ enum class PairMode : uint8_t
     HoldPrepassHead,
     Multisampled,
     WorldPassWithoutInstanced,
+    WorldPassEqualWithPrepass,
+    WorldPassEqualWithColourPassDepthWriter,
 };
 
 // Whether `pipeline` tests depth Equal and is built for `formats`, so a draw that asks for it draws with it.
@@ -472,6 +477,10 @@ class ZeroEnvelopeDepth : public ::testing::TestWithParam<GraphicsAPI>
             {
                 ASSERT_TRUE(rs.AddWorldDepthPrepassForView(frame, viewId, depth, 0.0f).IsValid());
             }
+            if (mode == PairMode::WorldPassEqualWithColourPassDepthWriter)
+            {
+                rs.EmitForwardCommand(viewId, DrawCommand{}, Engine::Renderer::ForwardDrawDepth::ColourPass);
+            }
             RenderServices::WorldPassTargetsRG targets{};
             targets.Color = colour;
             targets.Depth = depth;
@@ -524,6 +533,16 @@ class ZeroEnvelopeDepth : public ::testing::TestWithParam<GraphicsAPI>
         if (mode == PairMode::WorldPassWithoutInstanced)
         {
             ASSERT_NO_FATAL_FAILURE(DrawUnderAWorldPassWithoutInstanced(*device, rs, *card, *entry, drawFrame, counts));
+            rs.Shutdown();
+            std::error_code ec;
+            std::filesystem::remove_all(root, ec);
+            return;
+        }
+        if (mode == PairMode::WorldPassEqualWithPrepass ||
+            mode == PairMode::WorldPassEqualWithColourPassDepthWriter)
+        {
+            ASSERT_NO_FATAL_FAILURE(
+                DrawWorldPassRequestsEqual(*device, rs, *card, *entry, viewId, drawFrame, counts));
             rs.Shutdown();
             std::error_code ec;
             std::filesystem::remove_all(root, ec);
@@ -702,6 +721,75 @@ class ZeroEnvelopeDepth : public ::testing::TestWithParam<GraphicsAPI>
                                                  withoutInstanced.Choice.Keywords, rs.GetFrontFace()) != nullptr;
     }
 
+    // Draws frames with the prepass WITHOUT calling BuildTheEqualPipeline so the test verifies that the
+    // world pass itself requests, publishes, and builds the ColorDepthTest::EqualToPrepass color pipeline.
+    template <class DrawFrame>
+    static void DrawWorldPassRequestsEqual(IDevice& device, RenderServices& rs, const Material& card,
+                                           const MeshGPUEntry& entry, ViewId viewId, DrawFrame& drawFrame,
+                                           PairCounts& counts)
+    {
+        PipelineVariantCache& variants = rs.Materials().Variants();
+        MeshGPUEntryBindings bindings{};
+        ASSERT_TRUE(rs.GetMeshGPURegistry().TryGetDrawableBindings(entry, bindings));
+        const MaterialKeyword passKeywords = WorldEntityColorKeywords(
+            MaterialKeyword::Instanced, card.GetVariantKey().materialKeywords, card.GetAlphaMode(),
+            ReliefDepthSource::NoPrepass);
+        const PipelineVariantCache::InstancedVariantKey equalKey{
+            &card,
+            BoundStreamVertexFlags(entry, bindings, card.IgnoresVertexColor()),
+            1u,
+            NarrowColorPassKeywords(card.GetVariantKey().materialKeywords, passKeywords,
+                                    CurrentShaderCompileTarget()),
+            entry.topology,
+            card.IsDoubleSided() ? CullModeFlags{CullModeFlagBits::None}
+                                 : CullModeFlags{CullModeFlagBits::Back},
+            rs.GetFrontFace(),
+            false,
+            false,
+            ColorDepthTest::EqualToPrepass,
+            CurrentShaderCompileTarget()};
+
+        std::optional<FrameReadback> settled;
+        std::optional<FrameReadback> previous;
+        for (int attempt = 0; attempt < 24; ++attempt)
+        {
+            FrameReadback current{};
+            ASSERT_NO_FATAL_FAILURE(drawFrame(true, current));
+            const PipelineFormatKey fk = rs.Views().GetViewWorldColorFormatKey(viewId);
+            if (variants.HasColorVariantForTesting(equalKey))
+            {
+                const GraphicsPipelineId equalId =
+                    variants.SnapshotColorVariantForTesting(equalKey).CurrentPipelineId;
+                const GraphicsPipelineDesc* desc = device.LookupGraphicsPipeline(equalId);
+                if (TestsEqualAndIsBuilt(device, equalId, fk))
+                {
+                    counts.WorldEqualBuiltWithoutSeed = true;
+                    counts.WorldEqualDisablesDepthWrite = desc && !desc->DepthStencil.depthWriteEnable;
+                    const float centre = DepthAt(current, kCentre, kCentre);
+                    const bool drewCentre =
+                        centre > 0.0f && centre < 1.0f &&
+                        current.ColourAlpha[static_cast<size_t>(kCentre) * kTargetSize + kCentre] != 0u;
+                    if (drewCentre && previous && previous->DepthBits == current.DepthBits &&
+                        previous->ColourAlpha == current.ColourAlpha)
+                    {
+                        settled = std::move(current);
+                        break;
+                    }
+                    previous = std::move(current);
+                }
+            }
+        }
+        if (settled)
+        {
+            for (size_t i = 0; i < settled->DepthBits.size(); ++i)
+            {
+                const uint32_t d = settled->DepthBits[i];
+                counts.Covered += d != 0u ? 1u : 0u;
+                counts.Dropped += (d != 0u && settled->ColourAlpha[i] == 0u) ? 1u : 0u;
+            }
+        }
+    }
+
     // Compiles and builds the color pipeline the card's head tests the prepass's coverage with, for the
     // formats of the view's last world pass.
     static void BuildTheEqualPipeline(RenderServices& rs, const Material& card, const MeshGPUEntry& entry,
@@ -866,6 +954,50 @@ TEST_P(ZeroEnvelopeDepth, AMaskedTrunkUnderAWorldPassWithoutInstancedAsksForTheH
     EXPECT_TRUE(counts.PrepassHeadBuilt) << "the prepass head was not built";
     EXPECT_FALSE(counts.AskedHeadWithoutInstanced)
         << "the Equal decision asked for a prepass head without Instanced, which the prepass never draws";
+    device->Shutdown();
+}
+
+// The world pass itself must request, publish, and draw with ColorDepthTest::EqualToPrepass for a
+// prepassed Mask head (without a test pre-building the Equal pipeline).
+TEST_P(ZeroEnvelopeDepth, AMaskedTrunkWorldPassRequestsAndDrawsEqualToPrepassAfterPrepass)
+{
+    const RestoredShaderCompileProfile restoredProfile;
+    std::string skipReason;
+    std::unique_ptr<IDevice> device = CreateDevice(GetParam(), skipReason);
+    if (!device)
+        GTEST_SKIP() << skipReason;
+    PairCounts counts{};
+    ASSERT_NO_FATAL_FAILURE(DrawThePair(device.get(), MaskDocument("MaskedTrunkWorldEqual"), TrunkMaterial::Plain,
+                                        PairMode::WorldPassEqualWithPrepass, counts));
+    EXPECT_TRUE(counts.WorldEqualBuiltWithoutSeed)
+        << "the world pass did not request and build the EqualToPrepass pipeline on its own";
+    EXPECT_TRUE(counts.WorldEqualDisablesDepthWrite)
+        << "the EqualToPrepass pipeline must leave depthWriteEnable false";
+    EXPECT_GE(counts.Covered, kMinMaskedTrunkPixels) << "the trunk did not cover the target";
+    EXPECT_EQ(counts.Dropped, 0u) << "pixels covered by the prepass were dropped by the Equal color pass";
+    device->Shutdown();
+}
+
+// When a late ForwardDrawDepth::ColourPass contributor keeps the depth attachment writable
+// (PrepassUnreadable), all prepassed entity batches still run in DrainForwardOpaqueFirst before any
+// ColourPass contributor, so Mask heads must still request and draw with ColorDepthTest::EqualToPrepass.
+TEST_P(ZeroEnvelopeDepth, AMaskedTrunkWorldPassUsesEqualToPrepassEvenWithColourPassDepthWriter)
+{
+    const RestoredShaderCompileProfile restoredProfile;
+    std::string skipReason;
+    std::unique_ptr<IDevice> device = CreateDevice(GetParam(), skipReason);
+    if (!device)
+        GTEST_SKIP() << skipReason;
+    PairCounts counts{};
+    ASSERT_NO_FATAL_FAILURE(DrawThePair(device.get(), MaskDocument("MaskedTrunkWorldEqualWritable"),
+                                        TrunkMaterial::Plain, PairMode::WorldPassEqualWithColourPassDepthWriter,
+                                        counts));
+    EXPECT_TRUE(counts.WorldEqualBuiltWithoutSeed)
+        << "the world pass did not request EqualToPrepass when a ColourPass depth writer kept depth writable";
+    EXPECT_TRUE(counts.WorldEqualDisablesDepthWrite)
+        << "the EqualToPrepass pipeline must leave depthWriteEnable false";
+    EXPECT_GE(counts.Covered, kMinMaskedTrunkPixels) << "the trunk did not cover the target";
+    EXPECT_EQ(counts.Dropped, 0u) << "pixels covered by the prepass were dropped by the Equal color pass";
     device->Shutdown();
 }
 

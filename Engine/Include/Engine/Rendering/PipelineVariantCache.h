@@ -204,6 +204,14 @@ class PipelineVariantCache
         MaterialKeyword passKeywords,
         FrontFace frontFace,
         const RenderGraph::RGPrepareContext& context);
+    PreparedVariant PrepareColorVariant(
+        const Material& material,
+        VertexAttributeFlags vertexFlags,
+        PrimitiveTopology topology,
+        MaterialKeyword passKeywords,
+        FrontFace frontFace,
+        ColorDepthTest depthTest,
+        const RenderGraph::RGPrepareContext& context);
 
     // Compile (or fetch) a color-pass variant for material x vertex flags x
     // pass keywords against the active pass formats. The returned unit is the
@@ -573,6 +581,7 @@ class PipelineVariantCache
         PrimitiveTopology topology,
         MaterialKeyword passKeywords,
         FrontFace frontFace,
+        ColorDepthTest depthTest,
         const RenderGraph::RGPrepareContext& context);
     PreparedVariant ResolveDepthVariant(
         const Material& material,

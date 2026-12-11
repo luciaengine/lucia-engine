@@ -788,6 +788,7 @@ struct WorldPassData
     size_t EntityBatchCount = 0;
     bool Consolidated = false;
     uint32_t LiveGroupCount = 0;
+    FlatSet<uint64_t> PrepassTestedHeads;
 };
 struct WorldBatchPreparation
 {
@@ -1922,8 +1923,15 @@ class RenderServices::WorldPassPreparation
         const Rendering::MaterialKeyword segmentKeywords =
             crossfading ? (batch.Keywords | Rendering::MaterialKeyword::LodCrossfade)
                         : batch.Keywords;
+        const bool testsEqualCoverage =
+            !crossfading && winding == m_Services.m_FrontFace &&
+            m_Data->PrepassTestedHeads.Contains(
+                MaskHeadId(batch.Key.materialIndex, batch.Key.meshIndex));
+        const ColorDepthTest requestedDepthTest =
+            testsEqualCoverage ? ColorDepthTest::EqualToPrepass : ColorDepthTest::Material;
         auto variant = m_Services.m_MaterialSystem.Variants().PrepareColorVariant(
-            *batch.Material, batch.VertexFlags, batch.Mesh->topology, segmentKeywords, winding, m_Context);
+            *batch.Material, batch.VertexFlags, batch.Mesh->topology, segmentKeywords, winding,
+            requestedDepthTest, m_Context);
         const bool exactTail = crossfading && variant.Pipeline.IsValid() && variant.Unit &&
                                variant.Unit->MaterialVersion == batch.Material->GetVersion();
         // A cold fade variant uses the head variant to preserve mesh coverage.
@@ -1931,7 +1939,14 @@ class RenderServices::WorldPassPreparation
         {
             variant = m_Services.m_MaterialSystem.Variants().PrepareColorVariant(
                 *batch.Material, batch.VertexFlags, batch.Mesh->topology, batch.Keywords, winding,
-                m_Context);
+                ColorDepthTest::Material, m_Context);
+        }
+        else if (!variant.Pipeline.IsValid() && testsEqualCoverage)
+        {
+            // Keep drawing with the nearer-or-equal variant while EqualToPrepass compiles.
+            variant = m_Services.m_MaterialSystem.Variants().PrepareColorVariant(
+                *batch.Material, batch.VertexFlags, batch.Mesh->topology, segmentKeywords, winding,
+                ColorDepthTest::Material, m_Context);
         }
         const auto [pipeline, variantEntry, concreteId] = variant;
         if (!pipeline.IsValid())
@@ -2645,7 +2660,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     // Asked here, before either pass records. This depth is the prepass's own (hasDepthPrepass), and the
     // prepass records with its formats and the entity depth keywords.
     FlatSet<uint64_t> prepassTestedHeads;
-    if (hasDepthPrepass)
+    if (hasDepthPrepass && !isRecover && scope != WorldPassDrawScope::TransmissiveOnly)
     {
         const RenderGraph::RGResourceDesc& depthDesc = frame.Graph().ResourceDesc(targets.Depth.Id);
         if (const std::optional<Rendering::PipelineFormatKey> prepassFormats = CameraPrepassFormatKey(
@@ -2696,6 +2711,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     }
 
     auto* data = frame.AllocatePassData<WorldPassData>();
+    data->PrepassTestedHeads = std::move(prepassTestedHeads);
     if (m_Device && m_Device->GetCapabilities().supportsTemporalMeshlets && hasDepthPrepass &&
         !flipViewportY && !letterbox.active && GetGPUScene() && scope != WorldPassDrawScope::TransmissiveOnly &&
         sliceCascadeIndex == GPUDrawStreamBuilder::kCascadeIndexNone)

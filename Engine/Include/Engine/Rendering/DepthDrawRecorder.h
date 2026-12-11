@@ -502,16 +502,19 @@ inline uint32_t DepthPassInstanceIndex(const DepthOnlyPassParamsRG& params)
     return (static_cast<uint32_t>(params.PassType) << 16) | params.SliceIndex;
 }
 
-// Whether a Mask head's color draw may test Equal against the prepass's depth: the pass attaches it read-only,
-// the material tests depth and the prepass writes the material's coverage at the polygon's depth.
+// Whether a Mask head's color draw may test Equal against the prepass's depth: a prepass ran for
+// this target (the world pass either attaches it read-only or keeps it writable for later forward
+// contributors via DrainForwardOpaqueFirst, which draws all prepassed entities before any
+// ForwardDrawDepth::ColourPass contributor or z-writing Blend entity), the material tests depth, and
+// the prepass writes the material's coverage at the polygon's depth. EqualToPrepass disables depth
+// writes and hardware Equal testing uses only the depth attachment (never samples ge_prepassDepthTex).
 // The draw also needs PrepassDrawsMaskHead this frame; every other draw tests nearer-or-equal.
 inline bool ColorTestsPrepassCoverage(Rendering::MaterialKeyword materialKeywords, MaterialAlphaMode alphaMode,
                                       ReliefDepthSource source, bool depthTested)
 {
     using Rendering::MaterialKeyword;
-    const bool readsPrepassDepth =
-        source == ReliefDepthSource::PrepassReadable || source == ReliefDepthSource::PrepassReadableMultisample;
-    if (!readsPrepassDepth || !depthTested || alphaMode != MaterialAlphaMode::Mask ||
+    const bool hasPrepassDepth = source != ReliefDepthSource::NoPrepass;
+    if (!hasPrepassDepth || !depthTested || alphaMode != MaterialAlphaMode::Mask ||
         !Rendering::HasKeyword(materialKeywords, MaterialKeyword::AlphaTest) || Rendering::IsCompatShaderProfile())
         return false;
     const bool transmissive = Rendering::HasKeyword(materialKeywords, MaterialKeyword::Transmission);

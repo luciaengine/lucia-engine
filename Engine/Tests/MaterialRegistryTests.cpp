@@ -719,19 +719,20 @@ TEST(MaterialPrewarmVariantsTest, ASurfaceShadedAlongTheRayTestsAtItsOwnDepthAft
     EXPECT_TRUE(SupportsDeformationMotion(quad)) << "the same material without the keyword draws its motion";
 }
 
-// A Mask head's colour draw after a prepass whose depth it attaches read-only, single-sampled or
-// multisampled, may test Equal against the coverage the prepass wrote.
+// A Mask head's colour draw after a prepass — whether the world pass attaches depth read-only or keeps it
+// writable for later forward contributors — may test Equal against the coverage the prepass wrote.
 TEST(MaterialPrewarmVariantsTest, AMaskHeadAfterAReadablePrepassMayTestThePrepassCoverage)
 {
     const MaterialKeyword mask = MaterialKeyword::AlphaTest;
     EXPECT_TRUE(ColorTestsPrepassCoverage(mask, MaterialAlphaMode::Mask, ReliefDepthSource::PrepassReadable, true));
     EXPECT_TRUE(
         ColorTestsPrepassCoverage(mask, MaterialAlphaMode::Mask, ReliefDepthSource::PrepassReadableMultisample, true));
+    EXPECT_TRUE(ColorTestsPrepassCoverage(mask, MaterialAlphaMode::Mask, ReliefDepthSource::PrepassUnreadable, true));
 }
 
-// Every other draw tests nearer-or-equal: an opaque or a blended material, a view without a prepass, a pass
-// that writes depth (a forward draw writes its own), an authored depth test off, glass (the prepass does not
-// draw it), a parallax head (the prepass writes the relief's depth), and the compatibility profile.
+// Every other draw tests nearer-or-equal: an opaque or a blended material, a view without a prepass, an
+// authored depth test off, glass (the prepass does not draw it), a parallax head (the prepass writes the
+// relief's depth), and the compatibility profile.
 TEST(MaterialPrewarmVariantsTest, OnlyAMaskHeadAfterAReadablePrepassTestsThePrepassCoverage)
 {
     const MaterialKeyword mask = MaterialKeyword::AlphaTest;
@@ -739,7 +740,6 @@ TEST(MaterialPrewarmVariantsTest, OnlyAMaskHeadAfterAReadablePrepassTestsThePrep
     EXPECT_FALSE(ColorTestsPrepassCoverage(MaterialKeyword::None, MaterialAlphaMode::Opaque, readable, true));
     EXPECT_FALSE(ColorTestsPrepassCoverage(MaterialKeyword::AlphaBlend, MaterialAlphaMode::Blend, readable, true));
     EXPECT_FALSE(ColorTestsPrepassCoverage(mask, MaterialAlphaMode::Mask, ReliefDepthSource::NoPrepass, true));
-    EXPECT_FALSE(ColorTestsPrepassCoverage(mask, MaterialAlphaMode::Mask, ReliefDepthSource::PrepassUnreadable, true));
     EXPECT_FALSE(ColorTestsPrepassCoverage(mask, MaterialAlphaMode::Mask, readable, false));
     EXPECT_FALSE(
         ColorTestsPrepassCoverage(mask | MaterialKeyword::Transmission, MaterialAlphaMode::Mask, readable, true));

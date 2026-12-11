@@ -553,12 +553,13 @@ PipelineVariantCache::ResolveColorVariant(
     Rendering::PrimitiveTopology topology,
     Rendering::MaterialKeyword passKeywords,
     Rendering::FrontFace frontFace,
+    ColorDepthTest depthTest,
     const Rendering::RenderGraph::RGPrepareContext& context)
 {
     const auto formatKey = context.BuildCurrentFormatKey();
     auto& cache = m_InstancedVariantCache;
     const auto key = MakeColorVariantKey(material, vertexFlags, formatKey.RasterizationSamples,
-                                         passKeywords, topology, frontFace);
+                                         passKeywords, topology, frontFace, depthTest);
 
     const uint32_t materialVersion = material.GetVersion();
     const uint64_t epoch = m_CacheEpoch.load(std::memory_order_acquire);
@@ -620,7 +621,22 @@ PipelineVariantCache::PrepareColorVariant(
     Rendering::FrontFace frontFace,
     const Rendering::RenderGraph::RGPrepareContext& context)
 {
-    return ResolveColorVariant(material, vertexFlags, topology, passKeywords, frontFace, context);
+    return ResolveColorVariant(material, vertexFlags, topology, passKeywords, frontFace,
+                               ColorDepthTest::Material, context);
+}
+
+PipelineVariantCache::PreparedVariant
+PipelineVariantCache::PrepareColorVariant(
+    const Material& material,
+    Rendering::VertexAttributeFlags vertexFlags,
+    Rendering::PrimitiveTopology topology,
+    Rendering::MaterialKeyword passKeywords,
+    Rendering::FrontFace frontFace,
+    ColorDepthTest depthTest,
+    const Rendering::RenderGraph::RGPrepareContext& context)
+{
+    return ResolveColorVariant(material, vertexFlags, topology, passKeywords, frontFace, depthTest,
+                               context);
 }
 
 template <class Ctx>
