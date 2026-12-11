@@ -368,6 +368,9 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL::RenderCommandEncoder* encoder, c
         {
             ++m_TranslationWholeDraws;
         }
+#if GE_DEBUG_INSTRUMENTATION
+        m_DirectDrawCallCount += draw.MaxDrawCount;
+#endif
         return true;
     }
     return AppendCommandSegments(draw, [encoder](const MetalIndirectCommandArena::CommandRange& commands,
@@ -406,6 +409,9 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL4::RenderCommandEncoder* encoder, 
         {
             ++m_TranslationWholeDraws;
         }
+#if GE_DEBUG_INSTRUMENTATION
+        m_DirectDrawCallCount += draw.MaxDrawCount;
+#endif
         return true;
     }
     return AppendCommandSegments(draw, [encoder](const MetalIndirectCommandArena::CommandRange& commands,

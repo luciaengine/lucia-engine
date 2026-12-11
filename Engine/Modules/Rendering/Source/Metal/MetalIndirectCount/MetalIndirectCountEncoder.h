@@ -110,6 +110,7 @@ class MetalIndirectCountEncoder
 
 #if GE_DEBUG_INSTRUMENTATION
     uint64_t DebugGetTranslationCount() const { return m_TranslationCount; }
+    uint64_t DebugGetDirectDrawCallCount() const { return m_DirectDrawCallCount; }
 #endif
 
   private:
@@ -162,6 +163,7 @@ class MetalIndirectCountEncoder
     bool m_CommandsAwaitConsumption = false;
 #if GE_DEBUG_INSTRUMENTATION
     uint64_t m_TranslationCount = 0;
+    uint64_t m_DirectDrawCallCount = 0;
 #endif
 };
 

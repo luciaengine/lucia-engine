@@ -108,6 +108,22 @@ struct MetalCommandListTestAccess
     {
         return list.m_EncoderFences.TotalFenceWaits();
     }
+
+#if GE_DEBUG_INSTRUMENTATION
+    static uint64_t IndirectCountDirectDrawCallCount(const CommandList& list)
+    {
+        const auto* metal4 = dynamic_cast<const Metal4CommandList*>(&list);
+        return metal4 != nullptr ? metal4->DebugGetIndirectCountDirectDrawCallCount()
+                                 : static_cast<const MetalCommandList&>(list).DebugGetIndirectCountDirectDrawCallCount();
+    }
+
+    static uint64_t IndirectCountTranslationCount(const CommandList& list)
+    {
+        const auto* metal4 = dynamic_cast<const Metal4CommandList*>(&list);
+        return metal4 != nullptr ? metal4->DebugGetIndirectCountTranslationCount()
+                                 : static_cast<const MetalCommandList&>(list).DebugGetIndirectCountTranslationCount();
+    }
+#endif
 };
 
 struct MetalDeviceTestAccess
@@ -2397,7 +2413,9 @@ TEST(MetalDirectBindings, ReservesTheVertexSizeTableBelowEveryMeshStream)
 }
 
 static void ExpectTexturedQuadWithDescriptorSet(bool indirect = false, uint32_t indirectCount = 1,
-                                               bool sampleTexture = true, bool useJointStream = false)
+                                               bool sampleTexture = true, bool useJointStream = false,
+                                               const char* eventName = "RenderEntities[Metal texture readback]",
+                                               bool requireIndirectCommandBuffer = false)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
@@ -2644,7 +2662,7 @@ void main()
     if (indirect)
     {
         cl->SetIndexBuffer(indices, IndexType::Uint32);
-        cl->BeginEvent("RenderEntities[Metal texture readback]");
+        cl->BeginEvent(eventName);
         cl->DrawIndexedIndirectCount(records, count, 2, 20, 0, 0);
         cl->EndEvent();
     }
@@ -2668,6 +2686,18 @@ void main()
         << "G (counted quad tint)";
     EXPECT_EQ(center[2], 0u) << "R";
     EXPECT_EQ(center[3], 255u) << "A";
+#if GE_DEBUG_INSTRUMENTATION
+    if (requireIndirectCommandBuffer)
+    {
+        const auto* metal = static_cast<MetalDevice&>(*device).GetMetalPipeline(pipeline);
+        if (metal != nullptr && !metal->UsesPaddedCountedDraws)
+        {
+            EXPECT_EQ(MetalCommandListTestAccess::IndirectCountDirectDrawCallCount(*cl), 0u)
+                << "textured pass '" << eventName << "' should use an indirect command buffer, not direct draws";
+            EXPECT_GT(MetalCommandListTestAccess::IndirectCountTranslationCount(*cl), 0u);
+        }
+    }
+#endif
 
     if (indirect)
     {
@@ -2710,6 +2740,13 @@ TEST(MetalSpirvPipeline, IndirectCountRendersWithAnUnusedFragmentTextureSlot)
 {
     ExpectTexturedQuadWithDescriptorSet(true, 0, false);
     ExpectTexturedQuadWithDescriptorSet(true, 1, false);
+}
+
+// Textured pipelines that compiled with indirect-command-buffer support must use the ICB
+// translation path even outside RenderEntities[...] passes (e.g. DepthPrepass / Shadow Cascades).
+TEST(MetalSpirvPipeline, IndirectCountTexturedDepthPassUsesIndirectCommandBuffer)
+{
+    ExpectTexturedQuadWithDescriptorSet(true, 2, true, false, "DepthPrepass[Test]", true);
 }
 
 namespace

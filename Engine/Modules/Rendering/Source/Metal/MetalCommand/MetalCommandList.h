@@ -142,6 +142,7 @@ class MetalCommandList : public CommandList
     uint64_t DebugGetGpuDrivenFenceUpdateCount() const { return m_GpuDrivenFenceUpdateCount; }
     uint64_t DebugGetComputeGpuDrivenFenceWaitCount() const { return m_ComputeGpuDrivenFenceWaitCount; }
     uint64_t DebugGetIndirectCountTranslationCount() const { return m_IndirectCount.DebugGetTranslationCount(); }
+    uint64_t DebugGetIndirectCountDirectDrawCallCount() const { return m_IndirectCount.DebugGetDirectDrawCallCount(); }
 #endif
 
   private:

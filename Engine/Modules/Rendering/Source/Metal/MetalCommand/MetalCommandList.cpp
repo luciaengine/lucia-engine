@@ -1180,8 +1180,7 @@ void MetalCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buff
     const bool texturedForward = m_FragmentSamplesTextures &&
                                  m_CurrentDebugEventName.starts_with("RenderEntities[");
     MetalIndirectCountEncoder::Draw draw{};
-    draw.UseDirectDraws = m_FragmentSamplesTextures &&
-                          (m_UsesPaddedCountedDraws || !texturedForward);
+    draw.UseDirectDraws = m_UsesPaddedCountedDraws;
     draw.Records = records;
     draw.RecordsOffset = commandBufferOffset;
     draw.RecordStride = stride;

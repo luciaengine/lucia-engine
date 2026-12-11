@@ -132,7 +132,6 @@ void Metal4CommandList::Begin()
     m_IsRecording = true;
     m_CurrentPipelineHandle = PipelineHandle{};
     m_PrimitiveType = MTL::PrimitiveTypeTriangle;
-    m_FragmentSamplesTextures = false;
     m_UsesPaddedCountedDraws = false;
     m_PassMayDrawIndirectCount = false;
     m_IndexBuffer = BufferHandle{};
@@ -550,7 +549,6 @@ void Metal4CommandList::SetPipeline(PipelineHandle pipeline)
     m_CurrentPipelineHandle = pipeline;
     const MetalPipeline* mp = m_Device.GetMetalPipeline(pipeline);
     m_PrimitiveType = PrimitiveTypeOf(mp);
-    m_FragmentSamplesTextures = mp != nullptr && mp->FragmentSamplesTextures;
     m_UsesPaddedCountedDraws = mp != nullptr && mp->UsesPaddedCountedDraws;
     if (mp == nullptr)
         return;
@@ -772,11 +770,8 @@ void Metal4CommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buf
         Logger::Log::Error("Metal4CommandList::DrawIndexedIndirectCount: {}; the draw is skipped", error);
         return;
     }
-    const bool texturedForward = m_FragmentSamplesTextures &&
-                                 m_CurrentDebugEventName.starts_with("RenderEntities[");
     MetalIndirectCountEncoder::Draw draw{};
-    draw.UseDirectDraws = m_FragmentSamplesTextures &&
-                          (m_UsesPaddedCountedDraws || !texturedForward);
+    draw.UseDirectDraws = m_UsesPaddedCountedDraws;
     draw.Records = records;
     draw.RecordsOffset = commandBufferOffset;
     draw.RecordStride = stride;

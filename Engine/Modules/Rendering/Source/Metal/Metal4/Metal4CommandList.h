@@ -145,6 +145,7 @@ class Metal4CommandList : public CommandList
     void SetVisibilityResultMode(uint32_t mode, uint64_t offsetBytes);
 #if GE_DEBUG_INSTRUMENTATION
     uint64_t DebugGetIndirectCountTranslationCount() const { return m_IndirectCount.DebugGetTranslationCount(); }
+    uint64_t DebugGetIndirectCountDirectDrawCallCount() const { return m_IndirectCount.DebugGetDirectDrawCallCount(); }
 #endif
 
   private:
@@ -200,7 +201,6 @@ class Metal4CommandList : public CommandList
     // The render pipeline whose state the open render encoder has; reset per encoder.
     PipelineHandle m_AppliedRenderPipeline{};
     MTL::PrimitiveType m_PrimitiveType = MTL::PrimitiveTypeTriangle;
-    bool m_FragmentSamplesTextures = false;
     bool m_UsesPaddedCountedDraws = false;
     bool m_PassMayDrawIndirectCount = false;
     BufferHandle m_IndexBuffer{};
