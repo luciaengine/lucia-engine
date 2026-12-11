@@ -632,13 +632,13 @@ void main()
 #else
     vec3 gePrevLocalPos = ModifyVertex(localPos, gePrevInst);
 #endif
+#endif
 #ifdef GE_VERTEX_MODIFIER_FRAME
     mat3 modifierRotation;
     localPos = ModifyVertexFrame(localPos, inst, modifierRotation);
     localNormal = modifierRotation * localNormal;
 #else
     localPos = ModifyVertex(localPos, inst);
-#endif
 #endif
 #endif
 

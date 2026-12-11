@@ -29,6 +29,8 @@ using GameEngine::Engine::Renderer::VolumetricFogLocalVolume;
 
 namespace
 {
+// The bloom assertions do not depend on the display.
+constexpr bool kSdrOutput = false;
 // Any tonemap value the switches can assign; the bloom assertions do not read it.
 constexpr int32_t kOffTonemapMode = 0;
 

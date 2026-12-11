@@ -611,13 +611,20 @@ class FarTreeTrackerTest : public FarPlacementTrackerTest
         m_Bake.reset();
     }
 
+    static std::filesystem::path NormalizeTempPath(const std::filesystem::path& path)
+    {
+        std::error_code error;
+        const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, error);
+        return (error ? path : canonical).lexically_normal();
+    }
+
     // True for a folder under the suite's source root or the process's temporary folder, where the test source's
     // cache lives; never a user's data folder.
     static bool IsTemporary(const std::filesystem::path& folder)
     {
-        const std::string path = folder.lexically_normal().generic_string();
-        return path.starts_with(s_Root.lexically_normal().generic_string()) ||
-               path.starts_with(std::filesystem::temp_directory_path().lexically_normal().generic_string());
+        const std::string path = NormalizeTempPath(folder).generic_string();
+        return path.starts_with(NormalizeTempPath(s_Root).generic_string()) ||
+               path.starts_with(NormalizeTempPath(std::filesystem::temp_directory_path()).generic_string());
     }
 
     static std::string Names(const Vector<std::filesystem::path>& files)

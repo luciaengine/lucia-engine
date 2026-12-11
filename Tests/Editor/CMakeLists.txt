@@ -71,6 +71,7 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Tests/ScopedFileRangeHold.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/LiveMaterialInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/MaterialInspector.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp
 	EntityMaterialTextureAssignTests.cpp
 	PlayModeChangeReviewTests.cpp
 	PlayModeMarkupNotesTests.cpp
@@ -507,6 +508,7 @@ set(EDITOR_TEST_SOURCES
 	# The top toolbar Play button's tooltip tracks the audio mute state on startup and toggle.
 	EditorTopToolbarTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/Controls/EditorTopToolbar.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/InterfaceSettingsPage.cpp
 	# set_component's key-consumption contract: a values key that names no field must be
 	# reported, never answered `ok`. The reader is a leaf TU (nlohmann only), so it
 	# compiles in directly rather than dragging DebugHandlers.cpp.

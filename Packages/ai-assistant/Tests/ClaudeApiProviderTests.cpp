@@ -313,7 +313,7 @@ TEST(ClaudeApiProviderTests, RequestBodyStreamsTheSystemPromptHistoryAndUserTurn
 TEST(ClaudeApiProviderTests, RequestBodySendsTheNewMessagesImagesAndEarlierFilesAsText)
 {
     PromptFile notes;
-    notes.Path = "/project/notes.txt";
+    notes.BlockPath = "/project/notes.txt";
     notes.Name = "notes.txt";
     notes.Bytes = "remember";
     PromptFile oldShot;
@@ -324,6 +324,7 @@ TEST(ClaudeApiProviderTests, RequestBodySendsTheNewMessagesImagesAndEarlierFiles
     history[0].Role = MessageRole::User;
     history[0].Text = "first";
     history[0].Files = {notes, oldShot};
+    history[0].FileBlocks = PromptFiles::Blocks(history[0].Files);
     history[1].Role = MessageRole::Assistant;
     history[1].Text = "reply";
 
@@ -342,6 +343,7 @@ TEST(ClaudeApiProviderTests, RequestBodySendsTheNewMessagesImagesAndEarlierFiles
         {"role":"user","content":"first\n\n<file name=\"notes.txt\" path=\"/project/notes.txt\">\nremember\n</file>"},
         {"role":"assistant","content":"reply"},
         {"role":"user","content":[
+            {"type":"text","text":"<image name=\"\" source=\"clipboard\" />"},
             {"type":"image","source":{"type":"base64","media_type":"image/png","data":"Zm9v"}},
             {"type":"text","text":"what is this?"}]}])");
     EXPECT_EQ(body["messages"], expectedMessages);

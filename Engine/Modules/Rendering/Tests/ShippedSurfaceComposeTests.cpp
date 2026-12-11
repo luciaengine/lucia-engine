@@ -840,15 +840,13 @@ MaterialBuildResult ComposeStylizedWaterExample()
     doc.properties["metallic"] = 0.1f;
     doc.properties["roughness"] = 0.3f;
 
+    const TestUtils::ScopedTempDir cacheRoot = MakeTempCacheRoot();
     MaterialBuildContext ctx{};
     ctx.AdapterShaderDir = GameEngine::Rendering::Tests::GetAdapterShaderDir();
-    ctx.CacheRoot = MakeTempCacheRoot();
-    auto result = BuildMaterialToShaderPackage(
+    ctx.CacheRoot = cacheRoot.Path();
+    return BuildMaterialToShaderPackage(
         doc, waterDir / "WaterFlow_Stylized.material", "WaterFlow_Stylized", ctx, ShaderSourceKind::SpirV,
         MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows | MaterialKeyword::IBL | MaterialKeyword::Instanced);
-    std::error_code ec;
-    fs::remove_all(ctx.CacheRoot, ec);
-    return result;
 }
 } // namespace
 

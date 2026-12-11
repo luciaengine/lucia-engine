@@ -27,6 +27,8 @@ class ScopedTestPhysics
         if (PhysicsWorldService::IsInitialized())
             PhysicsWorldService::Shutdown();
         GameEngine::Physics::PhysicsWorldSettings settings{};
+        // 300 km teleport tests require 64-bit world coordinates in Jolt.
+        settings.backend = GameEngine::Physics::PhysicsBackend::Jolt;
         settings.numThreads = 1;
         settings.maxBodies = 64;
         settings.maxBodyPairs = 64;

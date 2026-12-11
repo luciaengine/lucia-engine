@@ -2610,10 +2610,10 @@ TEST(ParticleRuntime, BirthOffsetsRetainEmitterShearAtRestAndDuringMotion)
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 16);
     auto input = Input();
-    float transform[16] = {1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    input.Transform = transform;
+    Mathematics::Matrix4x4 transform(glm::mat4(1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
+    input.Transform = &transform;
     runtime.Advance(input, kFrame);
-    transform[4] = 4;
+    transform = Mathematics::Matrix4x4(glm::mat4(1, 0, 0, 0, 4, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
     runtime.Advance(input, 2 * kFrame);
     ASSERT_EQ(runtime.Count(), 3u);
     EXPECT_FLOAT_EQ(runtime.Channels().Positions()[0].x, 2);
@@ -2630,11 +2630,10 @@ TEST(ParticleRuntime, ManualStepsMeasureEmitterVelocityForTheirOwnTick)
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 16);
     auto input = Input();
-    float transform[16];
-    RotationAboutY(0, 0, transform);
-    input.Transform = transform;
+    Mathematics::Matrix4x4 transform = RotationAboutY(0.0f, 0.0f);
+    input.Transform = &transform;
     runtime.Step(input);
-    transform[12] = 1;
+    transform = RotationAboutY(0.0f, 1.0f);
     runtime.Step(input);
     runtime.Step(input);
     ASSERT_EQ(runtime.Count(), 3u);
@@ -2708,11 +2707,10 @@ TEST(ParticleRuntime, EmitterDrivenSizeCurveUpdatesWhenTheEmitterStops)
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 4);
     auto input = Input();
-    float transform[16];
-    RotationAboutY(0, 0, transform);
-    input.Transform = transform;
+    Mathematics::Matrix4x4 transform = RotationAboutY(0.0f, 0.0f);
+    input.Transform = &transform;
     runtime.Step(input);
-    transform[12] = 1;
+    transform = RotationAboutY(0.0f, 1.0f);
     runtime.Step(input);
     ASSERT_EQ(runtime.Count(), 4u);
     for (uint32 i = 0; i < runtime.Count(); ++i)

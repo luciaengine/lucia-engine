@@ -17,7 +17,7 @@ TEST_P(BoxPhysicsBackendTests, UnitBoxAutomaticMassAndCenterOffsetUseAuthoredUni
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
     settings.gravity = {};
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     BodySettings box;
     box.shape = world.CreateShape(BoxShapeDef{{0.5f, 0.5f, 0.5f}});
     box.mass = 0;
@@ -33,7 +33,7 @@ TEST_P(BoxPhysicsBackendTests, AuthoredMinimumRestitutionStopsTheBallOnAnElastic
 {
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     PhysicsECS::ContactSurfaceTable::Install(world);
     PhysicsMaterial material;
     material.restitution = 0;
@@ -70,7 +70,7 @@ TEST_P(BoxPhysicsBackendTests, GravityScaleMassAndImpulseUseWorldUnits)
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
     settings.gravity = {0, -4, 0};
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     BodySettings sphere;
     sphere.mass = 2;
     sphere.gravityScale = 0.5f;
@@ -91,7 +91,7 @@ TEST_P(BoxPhysicsBackendTests, DefaultStepKeepsAFallingSphereWithinFiveMillimete
 {
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     BodySettings floor;
     floor.motionType = MotionType::Static;
     floor.layer = Layers::Static;
@@ -114,7 +114,7 @@ TEST_P(BoxPhysicsBackendTests, SphereStartsAndStaysOnDefaultGroundPlane)
 {
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     BodySettings floor;
     floor.motionType = MotionType::Static;
     floor.layer = Layers::Static;
@@ -137,7 +137,7 @@ TEST_P(BoxPhysicsBackendTests, DynamicSphereLandsOnStaticBoxAndCanBeQueried)
 {
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     const auto floor = world.CreateShape(BoxShapeDef{{8, 0.5f, 8}});
     BodySettings body;
     body.shape = floor;
@@ -190,7 +190,7 @@ TEST_P(BoxPhysicsBackendTests, SensorReportsEntryAndExitWithoutBlockingTheBody)
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
     settings.gravity = {};
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     BodySettings sensor;
     sensor.shape = world.CreateShape(BoxShapeDef{{1, 1, 1}});
     sensor.motionType = MotionType::Static;
@@ -220,7 +220,7 @@ TEST_P(BoxPhysicsBackendTests, FastBodyStopsAtAWallWithoutAContactModifier)
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
     settings.gravity = {};
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     BodySettings wall;
     wall.motionType = MotionType::Static;
     wall.layer = Layers::Static;
@@ -243,7 +243,7 @@ TEST_P(BoxPhysicsBackendTests, OutOfPlaneImpulseFollowsSelectedDimension)
     PhysicsWorldSettings settings;
     settings.backend = GetParam();
     settings.gravity = {};
-    PhysicsWorld world(settings);
+    PhysicsWorld world(settings, nullptr);
     BodySettings body;
     body.position = {0, 0, 7};
     body.shape = world.CreateShape(BoxShapeDef{});
@@ -283,7 +283,7 @@ TEST(BoxPhysicsScene, ChangingSolverKeepsProjectGravityAndSceneStepOverride)
     EXPECT_EQ(settings.collisionSteps, 3);
     EXPECT_EQ(settings.backend, PhysicsBackend::Box2D);
     std::vector<std::string> lines;
-    schema->Serialize(scene, entity, {}, lines);
+    schema->Serialize(scene, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
     EXPECT_EQ(lines.size(), 2u);
 }
 
@@ -299,7 +299,7 @@ TEST(BoxPhysicsScene, AuthoredBackendSurvivesProjectDefaultsAndBootstraps)
     EXPECT_FALSE(schema->ApplyProperty(scene, entity, {}, "backend", "unknown", &error));
     PhysicsECS::UpsertPhysicsWorldSettingsComponent(scene, {});
     std::vector<std::string> lines;
-    schema->Serialize(scene, entity, {}, lines);
+    schema->Serialize(scene, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
     EXPECT_NE(std::find(lines.begin(), lines.end(), "PhysicsWorldSettingsComponent.backend = Box2D"), lines.end());
     PhysicsECS::PhysicsWorldBootstrapSystem bootstrap;
     PhysicsECS::PhysicsWorldService::Initialize({});

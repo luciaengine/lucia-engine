@@ -143,7 +143,7 @@ TEST_F(SceneViewTransformToolTests, UniversalModeSeparatesMoveRotateAndScaleTarg
 
     TransformTool tool(world);
     tool.SetTargetEntity(entity.GetHandle());
-    tool.SetPivot(Vector3{});
+    tool.SetPivot(WorldPosition{});
     tool.SetConstantScreenSize(false);
     tool.SetMode(TransformMode::Universal);
     GizmoCollector collector;
@@ -156,21 +156,19 @@ TEST_F(SceneViewTransformToolTests, UniversalModeSeparatesMoveRotateAndScaleTarg
         Vector3{1.90f, 0, -10}, Vector3{0.707f, 0.707f, -10}, Vector3{-1.95f, 0, -10}};
     for (size_t target = 0; target < origins.size(); ++target)
     {
-        GameEngine::Editor::SceneTools::GizmoRay ray{};
-        ray.origin = origins[target];
-        ray.direction = {0, 0, 1};
+        ScenePointerEvent hitEvent{};
+        GameEngine::Editor::TestStubs::SetTestPointerRay(hitEvent, origins[target], {0, 0, 1});
         for (size_t index = 0; index < gizmos.size(); ++index)
-            EXPECT_EQ(gizmos[index]->HitTest(ray).hit, target == index) << target << ", " << index;
+            EXPECT_EQ(gizmos[index]->HitTest(hitEvent).hit, target == index) << target << ", " << index;
     }
     // A ring/shaft crossing on either side belongs to rotation.
     for (float x : {-1.0f, 1.0f})
     {
-        GameEngine::Editor::SceneTools::GizmoRay ray{};
-        ray.origin = {x, 0, -10};
-        ray.direction = {0, 0, 1};
-        EXPECT_FALSE(gizmos[0]->HitTest(ray).hit);
-        EXPECT_TRUE(gizmos[1]->HitTest(ray).hit);
-        EXPECT_FALSE(gizmos[2]->HitTest(ray).hit);
+        ScenePointerEvent hitEvent{};
+        GameEngine::Editor::TestStubs::SetTestPointerRay(hitEvent, {x, 0, -10}, {0, 0, 1});
+        EXPECT_FALSE(gizmos[0]->HitTest(hitEvent).hit);
+        EXPECT_TRUE(gizmos[1]->HitTest(hitEvent).hit);
+        EXPECT_FALSE(gizmos[2]->HitTest(hitEvent).hit);
     }
 }
 
@@ -196,7 +194,7 @@ TEST_F(SceneViewTransformToolTests, UniversalPlaneDragKeepsItsNormalPositionWhen
 
         TransformTool tool(world);
         tool.SetTargetEntity(entity.GetHandle());
-        tool.SetPivot(pivot);
+        tool.SetPivot(WorldPosition::FromVector3(pivot));
         tool.SetAxisSpace(TransformAxisSpace::World);
         tool.SetConstantScreenSize(false);
         tool.SetMode(TransformMode::Universal);
@@ -206,12 +204,13 @@ TEST_F(SceneViewTransformToolTests, UniversalPlaneDragKeepsItsNormalPositionWhen
         context.SetActiveTool(&tool);
         ScenePointerEvent event{};
         event.button = PointerButton::Left;
-        event.ray.direction = (axisA * 0.35f + axisB * 0.30f + normal).Normalize();
-        event.ray.origin = pivot + (axisA + axisB) * 0.18f - event.ray.direction * 10.0f;
+        const Vector3 dir = (axisA * 0.35f + axisB * 0.30f + normal).Normalize();
+        const Vector3 origin = pivot + (axisA + axisB) * 0.18f - dir * 10.0f;
+        GameEngine::Editor::TestStubs::SetTestPointerRay(event, origin, dir);
         event.phase = PointerPhase::Down;
         context.HandlePointerEvent(event);
         event.phase = PointerPhase::Move;
-        event.ray.origin = event.ray.origin + axisA * 0.23f + axisB * 0.12f;
+        GameEngine::Editor::TestStubs::SetTestPointerRay(event, origin + axisA * 0.23f + axisB * 0.12f, dir);
         event.viewX += 50.0f;
         context.HandlePointerEvent(event);
         event.phase = PointerPhase::Up;
@@ -239,7 +238,7 @@ TEST_F(SceneViewTransformToolTests, DraggingDecalFaceResizesTheFootprintAroundIt
 
     TransformTool tool(world);
     tool.SetTargetEntity(entity.GetHandle());
-    tool.SetPivot(Vector3{});
+    tool.SetPivot(WorldPosition{});
     tool.SetMode(TransformMode::Scale);
     GizmoCollector collector;
     tool.GatherGizmos(collector);
@@ -247,16 +246,15 @@ TEST_F(SceneViewTransformToolTests, DraggingDecalFaceResizesTheFootprintAroundIt
     auto* gizmo = collector.GetGizmos().front();
     ScenePointerEvent event{};
     event.button = PointerButton::Left;
-    event.ray.origin = {4, 0, -10};
-    event.ray.direction = {0, 0, 1};
-    const auto hit = gizmo->HitTest(event.ray);
+    GameEngine::Editor::TestStubs::SetTestPointerRay(event, {4, 0, -10}, {0, 0, 1});
+    const auto hit = gizmo->HitTest(event);
     ASSERT_TRUE(hit.hit);
     ASSERT_EQ(hit.info.kind, GizmoHitKind::Axis);
     ASSERT_EQ(hit.info.handleId, 0u);
     event.phase = PointerPhase::Down;
     ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
     event.phase = PointerPhase::Move;
-    event.ray.origin.x = 6;
+    GameEngine::Editor::TestStubs::SetTestPointerRay(event, {6, 0, -10}, {0, 0, 1});
     ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
     event.phase = PointerPhase::Up;
     ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
@@ -284,7 +282,7 @@ TEST_F(SceneViewTransformToolTests, DecalGizmoShowsTintAndFeatherAtTheAuthoredIn
 
     TransformTool tool(world);
     tool.SetTargetEntity(entity.GetHandle());
-    tool.SetPivot(Vector3{});
+    tool.SetPivot(WorldPosition{});
     tool.SetMode(TransformMode::Scale);
     GizmoCollector collector;
     tool.GatherGizmos(collector);
@@ -292,7 +290,8 @@ TEST_F(SceneViewTransformToolTests, DecalGizmoShowsTintAndFeatherAtTheAuthoredIn
     const ViewId view = 10;
     ResetGizmoLineGroups(view);
     ResetGizmoTriangleGroups(view);
-    GizmoRenderContext context(view, CameraId{1});
+    const GameEngine::Rendering::CameraData camera = GameEngine::Editor::TestStubs::MakeGizmoTestCamera();
+    GizmoRenderContext context(view, CameraId{1}, camera);
     collector.GetGizmos().front()->Render(context);
     const auto* groups = GetGizmoLineGroups(view);
     ASSERT_NE(groups, nullptr);
@@ -334,7 +333,7 @@ TEST_F(SceneViewTransformToolTests, DecalGuideDragsEditOneFadePropertyAndUndoInO
     TransformTool tool(world);
     tool.SetUndoRedoService(&undo);
     tool.SetTargetEntity(entity.GetHandle());
-    tool.SetPivot(Vector3{});
+    tool.SetPivot(WorldPosition{});
     tool.SetMode(TransformMode::Scale);
     GizmoCollector collector;
     tool.GatherGizmos(collector);
@@ -349,17 +348,16 @@ TEST_F(SceneViewTransformToolTests, DecalGuideDragsEditOneFadePropertyAndUndoInO
         EXPECT_NEAR((label.Anchor - from).Length(), 0, 0.001f);
         ScenePointerEvent event{};
         event.button = PointerButton::Left;
-        event.ray.direction = direction;
-        event.ray.origin = from - direction * 10;
-        const auto hit = gizmo->HitTest(event.ray);
+        GameEngine::Editor::TestStubs::SetTestPointerRay(event, from - direction * 10, direction);
+        const auto hit = gizmo->HitTest(event);
         ASSERT_TRUE(hit.hit);
         ASSERT_EQ(hit.info.kind, GizmoHitKind::Custom);
         event.phase = PointerPhase::Down;
         ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
         event.phase = PointerPhase::Move;
-        event.ray.origin = (from + to) * 0.5f - direction * 10;
+        GameEngine::Editor::TestStubs::SetTestPointerRay(event, (from + to) * 0.5f - direction * 10, direction);
         ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
-        event.ray.origin = to - direction * 10;
+        GameEngine::Editor::TestStubs::SetTestPointerRay(event, to - direction * 10, direction);
         ASSERT_TRUE(gizmo->HandlePointerEvent(event, hit.info));
         EXPECT_NEAR(world.GetComponent<DecalProjector>(entity.GetHandle())->*field, expected, 0.001f);
         EXPECT_EQ(tool.GetDecalGuideLabels()[labelIndex].Value, std::lround(expected * (labelIndex == 0 ? 100 : 1)));

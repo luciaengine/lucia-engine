@@ -78,7 +78,7 @@ TEST(SceneViewCameraRig, DollyCrossesTheOldPivotWithoutLosingMovement)
     constexpr float kNearDistance = 0.125f;
     constexpr float kInitialDistance = 0.25f;
     constexpr double kStep = 0.1;
-    constexpr Vec3d kOldPivot{0.0, 0.0, 50000.0};
+    constexpr GameEngine::Mathematics::WorldPosition kOldPivot{0.0, 0.0, 50000.0};
 
     const auto approach = DollyPerspective(kOldPivot, 90.0, 0.0, kInitialDistance, -kStep, kNearDistance, 1000.0f);
     EXPECT_DOUBLE_EQ(approach.Pivot.Z, kOldPivot.Z);
@@ -101,7 +101,7 @@ TEST(SceneViewCameraRig, DollyCrossesTheOldPivotWithoutLosingMovement)
 
 TEST(SceneViewCameraRig, DollyOutHoldsWhenFramedBeyondMaximumDistance)
 {
-    constexpr Vec3d kPivot{0.0, 0.0, 10.0};
+    constexpr GameEngine::Mathematics::WorldPosition kPivot{0.0, 0.0, 10.0};
     const auto farther = DollyPerspective(kPivot, 90.0, 0.0, 8.0f, 1.0, 0.125f, 6.0f);
     EXPECT_FLOAT_EQ(farther.Distance, 8.0f);
     EXPECT_DOUBLE_EQ(farther.Pivot.Z, kPivot.Z);

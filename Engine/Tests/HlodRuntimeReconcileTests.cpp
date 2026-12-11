@@ -334,7 +334,7 @@ TEST(HlodRuntimeReconcile, LateRetirePreservesIncomingEntityWithRecycledProxyHan
     auto& runtime = services.GetHlodRuntime();
     const auto material = GUID::Derive(GUID::Null(), "reconcile/late-retire");
     const auto cache = BakeAndReconcile(
-        services, *world, bank, runtime, material, 0.0f, "hlod_reconcile_late_retire.gehlod");
+        services, *world, bank, runtime, material, Mathematics::WorldPosition{}, "hlod_reconcile_late_retire.gehlod");
 
     ASSERT_EQ(runtime.GetClusters().size(), 1u);
     const auto& cluster = runtime.GetClusters().front();
@@ -385,7 +385,7 @@ TEST(HlodRuntimeReconcile, RetireRestoresMembersOfAnActiveProxy)
     auto& runtime = services.GetHlodRuntime();
     const auto material = GUID::Derive(GUID::Null(), "reconcile/active-retire");
     const auto cache = BakeAndReconcile(
-        services, *world, bank, runtime, material, 0.0f, "hlod_reconcile_active_retire.gehlod");
+        services, *world, bank, runtime, material, Mathematics::WorldPosition{}, "hlod_reconcile_active_retire.gehlod");
 
     ASSERT_EQ(runtime.GetClusters().size(), 1u);
     const auto camera = services.Views().AllocateCamera("HlodActiveRetire");
@@ -446,7 +446,7 @@ TEST(HlodRuntimeReconcile, SnapshotLeavesGeneratedProxiesForTheNewRuntime)
     auto& runtime = services.GetHlodRuntime();
     const auto material = GUID::Derive(GUID::Null(), "reconcile/snapshot");
     const auto cache = BakeAndReconcile(
-        services, *world, bank, runtime, material, 0.0f, "hlod_reconcile_snapshot.gehlod");
+        services, *world, bank, runtime, material, Mathematics::WorldPosition{}, "hlod_reconcile_snapshot.gehlod");
 
     ASSERT_EQ(runtime.GetClusters().size(), 1u);
     const auto members = runtime.GetClusters().front().Members;

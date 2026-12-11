@@ -9,6 +9,7 @@
 // the builder the surface stores are made with, and the byte layout a refusal test patches.
 
 #include "PageStreaming/CpuPage/CpuPageDirectory.h"
+#include "Assets/AssetIOService.h"
 #include "PageStreaming/GeneratedHeightPageProvider.h"
 #include "TerrainECS/TerrainHeightFunction/ITerrainHeightFunction.h"
 #include "TerrainECS/TerrainHeightFunction/RevocableTerrainHeightFunction.h"
@@ -1698,13 +1699,13 @@ void ExpectThreeDistantRectsRefilterToTheFullBuild(const std::filesystem::path& 
         for (uint32 px = 0; px < level0.PagesX; ++px)
             ASSERT_TRUE(patcher->WritePage(PageAddress{0, 0, px, pz},
                                            GridPageSamples(before, kSide, kSide, format, PageAddress{0, 0, px, pz})));
-    ASSERT_TRUE(patcher->RefilterAncestors(std::array{PageSampleRect{0u, 0u, kSide - 1u, kSide - 1u}}));
+    ASSERT_TRUE(patcher->RefilterAncestors());
     const uint64 settled = patcher->PagesWritten();
 
     for (const PageSampleRect& rect : changedRects)
         for (const PageAddress& address : Level0PagesHolding(layout, rect))
             ASSERT_TRUE(patcher->WritePage(address, GridPageSamples(after, kSide, kSide, format, address)));
-    ASSERT_TRUE(patcher->RefilterAncestors(changedRects));
+    ASSERT_TRUE(patcher->RefilterAncestors());
     EXPECT_EQ(patcher->PagesWritten() - settled, changedCount);
     ASSERT_EQ(writer.Finish(), "");
     if (bc5)
@@ -7551,16 +7552,12 @@ TEST_F(PageStoreTest, ACommitAfterRefilterReloadsOnlyResidentAncestorsWhoseBytes
     ASSERT_EQ(access->AddPresentPages(Level0Rows(levels, 0u, 1u)), "");
     {
         PageStorePatcher patcher(access->Writer(), nullptr);
-        std::vector<PageSampleRect> writtenRects;
         for (uint32 px = 0; px < levels[0].PagesX; ++px)
         {
             const PageAddress page{0, 0, px, 0};
             ASSERT_TRUE(patcher.WritePage(page, SurfacePage(expected, page)));
-            writtenRects.push_back(PageSampleRect{px * kPageOwnedSamples, 0u,
-                                                  std::min((px + 1u) * kPageOwnedSamples, levels[0].SamplesX) - 1u,
-                                                  std::min(kPageOwnedSamples, levels[0].SamplesZ) - 1u});
         }
-        ASSERT_TRUE(patcher.RefilterAncestors(writtenRects));
+        ASSERT_TRUE(patcher.RefilterAncestors());
     }
     access->Commit();
     uint32 reloads = 0;
@@ -7579,7 +7576,7 @@ TEST_F(PageStoreTest, ACommitAfterRefilterReloadsOnlyResidentAncestorsWhoseBytes
         for (uint8& texel : texels)
             texel = static_cast<uint8>(255u - texel);
         ASSERT_TRUE(patcher.WritePage(edited, texels));
-        ASSERT_TRUE(patcher.RefilterAncestors(std::array{PageSampleRect{0u, 0u, kPageOwnedSamples - 1u, kPageOwnedSamples - 1u}}));
+        ASSERT_TRUE(patcher.RefilterAncestors());
     }
     access->Commit();
     std::vector<PageAddress> reloadedAncestors;

@@ -2430,7 +2430,8 @@ void CommitIntensity(ECS::World& world, ECS::EntityHandle entity, Editor::UndoRe
         Editor::MultiEntityUndo::MakeComponentSnapshotTarget(&world, {entity}, probeType, &Notifications()));
     world.GetComponentForWrite<Components::ReflectionProbe>(entity)->Intensity = intensity;
     edit.Commit();
-    ASSERT_TRUE(undo.CommitPendingEdit());
+    undo.CommitPendingEdit();
+    EXPECT_TRUE(undo.GetLastError().empty());
 }
 
 // Sets the probe's Intensity on `entity` as a custom inspector's toggle does: a commit that pushes no undo step.
@@ -2808,12 +2809,13 @@ TEST_F(PrefabPlaceTests, AnEditOfOneFieldThatEndsAtItsStartGivesNoRecordAndNoSte
     const ECS::ComponentTypeId probeType = ECS::GetComponentTypeId<Components::ReflectionProbe>();
     auto edit = undo.BeginInteractiveEdit(
         "Set Intensity",
-        Editor::MultiEntityUndo::MakeComponentSnapshotTarget(&world, {lid}, probeType, &Notifications(), "Intensity"));
+        Editor::MultiEntityUndo::MakeComponentSnapshotTarget(&world, {lid}, probeType, &Notifications()));
     for (const float intensity : {2.0f, 1.0f})
         edit.Preview([&world, lid, intensity]
                      { world.GetComponentForWrite<Components::ReflectionProbe>(lid)->Intensity = intensity; });
     edit.Commit();
-    ASSERT_TRUE(undo.CommitPendingEdit());
+    undo.CommitPendingEdit();
+    EXPECT_TRUE(undo.GetLastError().empty());
 
     EXPECT_FALSE(IsIntensityOverridden(world, lid)) << "the action changed nothing, so it gave no record";
     EXPECT_EQ(undo.GetUndoCount(), 0u);
@@ -2832,13 +2834,14 @@ TEST_F(PrefabPlaceTests, AnApplyWritesNothingWhenTheOpenEditCannotCommit)
     ASSERT_TRUE(applier.IsValid());
     ASSERT_TRUE(other.IsValid());
     CommitIntensity(world, applier, undo, 3.0f);
-    ASSERT_TRUE(undo.CommitPendingEdit());
+    undo.CommitPendingEdit();
+    EXPECT_TRUE(undo.GetLastError().empty());
     const std::string before = ReadFileText(file);
     const std::size_t steps = undo.GetUndoCount();
     auto edit = undo.BeginInteractiveEdit(
         "Set Intensity", Editor::MultiEntityUndo::MakeComponentSnapshotTarget(
                              &world, {other}, ECS::GetComponentTypeId<Components::ReflectionProbe>(),
-                             &Notifications(), "Intensity"));
+                             &Notifications()));
     ASSERT_TRUE(undo.HasOpenInteractiveEdit());
     world.DestroyEntityImmediate(other);
 
@@ -2875,7 +2878,8 @@ TEST_F(PrefabPlaceTests, AMultiEntityCommitGivesARecordToEachEntity)
         world.GetComponentForWrite<Components::ReflectionProbe>(firstLid)->Intensity = intensity;
         world.GetComponentForWrite<Components::ReflectionProbe>(secondLid)->Intensity = intensity;
         edit.Commit();
-        ASSERT_TRUE(undo.CommitPendingEdit());
+        undo.CommitPendingEdit();
+        EXPECT_TRUE(undo.GetLastError().empty());
     }
     EXPECT_TRUE(IsIntensityOverridden(world, firstLid));
     EXPECT_TRUE(IsIntensityOverridden(world, secondLid)) << "the second entity of the commit keeps its record";

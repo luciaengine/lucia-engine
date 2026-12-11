@@ -213,6 +213,8 @@ class MetalCommandList : public CommandList
     // look the pipeline up again.
     MTL::PrimitiveType m_PrimitiveType = MTL::PrimitiveTypeTriangle;
     bool m_IsMeshPipeline = false;
+    bool m_FragmentSamplesTextures = false;
+    bool m_UsesPaddedCountedDraws = false;
     MTL::Size m_MeshThreads = MTL::Size::Make(1, 1, 1);
     BufferHandle m_IndexBuffer{};
     // Taken at SetIndexBuffer. A destroyed buffer releases its Metal object only when its frame

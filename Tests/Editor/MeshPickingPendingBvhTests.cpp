@@ -103,12 +103,9 @@ double MillisecondsSince(std::chrono::steady_clock::time_point start)
 }
 
 // Straight down onto the grid.
-Ray3D DownAt(float x, float z)
+GameEngine::Mathematics::WorldRay DownAt(float x, float z)
 {
-    Ray3D ray;
-    ray.origin = Vector3(x, 50.0f, z);
-    ray.direction = Vector3(0.0f, -1.0f, 0.0f);
-    return ray;
+    return GameEngine::Mathematics::WorldRay{GameEngine::Mathematics::WorldPosition{x, 50.0, z}, Vector3(0.0f, -1.0f, 0.0f)};
 }
 
 // One grid model registered with the engine's asset manager and one entity rendering it. The
@@ -198,19 +195,19 @@ TEST_F(MeshPickingPendingBvhTests, TheFirstLookupIsPendingAtOnceAndPublishesTheS
 
 TEST_F(MeshPickingPendingBvhTests, APickAnswersWithTheBoundsUntilTheBvhIsPublishedThenHitsTheSurface)
 {
-    const Ray3D ray = DownAt(3.1f, -2.7f);
+    const GameEngine::Mathematics::WorldRay ray = DownAt(3.1f, -2.7f);
     auto preview = RestrictedToGrid();
     preview.IncludeBoundsFallback = true;
     const auto whilePending = RaycastScene(ray, m_World, preview);
     ASSERT_TRUE(whilePending.Hit);
     EXPECT_EQ(whilePending.Best.Kind, PickableKind::Bounds);
-    EXPECT_NEAR(whilePending.Best.Point.y, 0.5f, 1e-4f) << "not on the top of the bounds";
+    EXPECT_NEAR(whilePending.Best.Point.Y, 0.5, 1e-4) << "not on the top of the bounds";
 
     ASSERT_NE(MeshBvhCache::Instance().GetOrBuild(m_Guid, 0, Grid()), nullptr);
     const auto published = RaycastScene(ray, m_World, RestrictedToGrid());
     ASSERT_TRUE(published.Hit);
     EXPECT_EQ(published.Best.Kind, PickableKind::Mesh);
-    EXPECT_NEAR(published.Best.Point.y, SurfaceHeight(3.1f, -2.7f), 0.01f);
+    EXPECT_NEAR(published.Best.Point.Y, SurfaceHeight(3.1f, -2.7f), 0.01);
 }
 
 TEST_F(MeshPickingPendingBvhTests, APickAfterBvhPreparationHitsTheExactSurface)
@@ -220,20 +217,20 @@ TEST_F(MeshPickingPendingBvhTests, APickAfterBvhPreparationHitsTheExactSurface)
     const auto pick = RaycastScene(DownAt(-4.3f, 6.2f), m_World, options);
     ASSERT_TRUE(pick.Hit);
     EXPECT_EQ(pick.Best.Kind, PickableKind::Mesh);
-    EXPECT_NEAR(pick.Best.Point.y, SurfaceHeight(-4.3f, 6.2f), 0.01f);
+    EXPECT_NEAR(pick.Best.Point.Y, SurfaceHeight(-4.3f, 6.2f), 0.01);
 }
 
 TEST_F(MeshPickingPendingBvhTests, ADropPointOnAPendingMeshIsMarkedSoPlacementRefusesIt)
 {
-    const Ray3D ray = DownAt(3.1f, -2.7f);
+    const GameEngine::Mathematics::WorldRay ray = DownAt(3.1f, -2.7f);
     const auto whilePending = GameEngine::Editor::ResolveSceneViewDropPoint(ray, m_World);
     EXPECT_TRUE(whilePending.OnPendingMesh) << "a model would be placed on the bounds";
-    EXPECT_NEAR(whilePending.Position.y, 0.5f, 1e-4f);
+    EXPECT_NEAR(whilePending.Position.Y, 0.5, 1e-4);
 
     ASSERT_NE(MeshBvhCache::Instance().GetOrBuild(m_Guid, 0, Grid()), nullptr);
     const auto published = GameEngine::Editor::ResolveSceneViewDropPoint(ray, m_World);
     EXPECT_FALSE(published.OnPendingMesh);
-    EXPECT_NEAR(published.Position.y, SurfaceHeight(3.1f, -2.7f), 0.01f);
+    EXPECT_NEAR(published.Position.Y, SurfaceHeight(3.1f, -2.7f), 0.01);
 }
 
 // A region's knot is ground, never refused for a mesh whose picking is still being prepared: the
@@ -241,9 +238,10 @@ TEST_F(MeshPickingPendingBvhTests, ADropPointOnAPendingMeshIsMarkedSoPlacementRe
 // terrain, so the ground plane), where a drop would refuse it.
 TEST_F(MeshPickingPendingBvhTests, ARegionClickOverAPendingMeshLandsOnTheGround)
 {
-    const Ray3D ray = DownAt(3.1f, -2.7f);
+    const GameEngine::Mathematics::WorldRay ray = DownAt(3.1f, -2.7f);
     ASSERT_TRUE(GameEngine::Editor::ResolveSceneViewDropPoint(ray, m_World).OnPendingMesh);
-    const std::optional<Vector3> ground = GameEngine::Editor::ResolveMarkupRegionGround(ray, m_World);
+    const std::optional<Vector3> ground =
+        GameEngine::Editor::ResolveMarkupRegionGround(ray, GameEngine::Mathematics::WorldPosition{}, m_World);
     ASSERT_TRUE(ground.has_value()) << "the click was dropped";
     EXPECT_NEAR(ground->x, 3.1f, 1e-4f);
     EXPECT_NEAR(ground->y, 0.0f, 1e-4f);
@@ -253,7 +251,7 @@ TEST_F(MeshPickingPendingBvhTests, ARegionClickOverAPendingMeshLandsOnTheGround)
 // Texture and material drops both assign to this query's mesh.
 TEST_F(MeshPickingPendingBvhTests, ADropMeshStillPendingIsMarkedSoAssignmentRefusesIt)
 {
-    const Ray3D ray = DownAt(-4.3f, 6.2f);
+    const GameEngine::Mathematics::WorldRay ray = DownAt(-4.3f, 6.2f);
     const auto whilePending = GameEngine::Editor::PickSceneViewDropMesh(ray, m_World);
     EXPECT_EQ(whilePending.Entity, m_Entity);
     EXPECT_TRUE(whilePending.Pending) << "a texture or material would be assigned through the bounds";

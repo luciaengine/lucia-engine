@@ -405,7 +405,7 @@ TEST(CascadeFitStability, FreezeOriginSectorStepRefits)
 
     const CascadeFrameData a =
         feature.ComputeCascades(camA, kNearPlane, kFarPlane, lightDir, nullptr, 21);
-    ASSERT_EQ(a.RenderOriginSector.x, 32);
+    ASSERT_EQ(a.RenderOriginSector.X, 32);
     AssertSliceCovered(camA, a);
     const CascadeFrameData a2 =
         feature.ComputeCascades(camA, kNearPlane, kFarPlane, lightDir, nullptr, 21);
@@ -414,7 +414,7 @@ TEST(CascadeFitStability, FreezeOriginSectorStepRefits)
 
     const CascadeFrameData b =
         feature.ComputeCascades(camB, kNearPlane, kFarPlane, lightDir, nullptr, 21);
-    EXPECT_EQ(b.RenderOriginSector.x, 33);
+    EXPECT_EQ(b.RenderOriginSector.X, 33);
     AssertSliceCovered(camB, b);
     for (uint32_t c = 0; c < b.NumCascades; ++c)
     {
@@ -2052,7 +2052,7 @@ TEST(CascadeFitStability, AFrozenCascadeLodEyeFarFromTheOriginIsRelativeToItsSec
 
     const Vector3 eyeRel = Renderer::CameraEyeRelativeToOrigin(captured);
     const Vector3Int sector = Renderer::CameraRenderOriginSector(captured);
-    ASSERT_NE(sector.x, 0);
+    ASSERT_NE(sector.X, 0);
     for (uint32_t c = 0; c < fd.NumCascades; ++c)
     {
         EXPECT_EQ(fd.LodCameraPos[c].x, eyeRel.x) << "cascade " << c;
@@ -2241,7 +2241,7 @@ TEST(CascadeFitBytes, AFixedFarInputGivesTheSameBytes)
     const CascadeFrameData live = liveFeature.ComputeCascades(reuseCamera, kNearPlane, kFarPlane, lightDir, nullptr, 1);
 
     ASSERT_EQ(refit.NumCascades, 4u);
-    ASSERT_NE(refit.RenderOriginSector.x, 0) <<"the pin needs a camera away from sector (0, 0, 0)";
+    ASSERT_NE(refit.RenderOriginSector.X, 0) <<"the pin needs a camera away from sector (0, 0, 0)";
     // The frozen fit and its cull inputs come back byte for byte on the moved camera.
     EXPECT_EQ(HashCascadeFrame(reuse), HashCascadeFrame(refit));
     // The bytes of this input. A change that moves one changes what the cascades draw and cull.

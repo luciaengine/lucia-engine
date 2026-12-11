@@ -67,7 +67,7 @@ class MetalIndirectCountEncoder
         const MetalBuffer* Count = nullptr;
         size_t CountOffset = 0;
         uint32_t MaxDrawCount = 0;
-        const MetalBuffer* Indices = nullptr;
+        MTL::Buffer* Indices = nullptr;
         MTL::IndexType IndexType = MTL::IndexTypeUInt16;
         MTL::PrimitiveType PrimitiveType = MTL::PrimitiveTypeTriangle;
     };

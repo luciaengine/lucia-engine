@@ -56,7 +56,7 @@ namespace
 bool SampleGround(const SurfaceHeightQuery& query, float32 worldX, float32 worldZ, float32& outY)
 {
     TerrainECS::SurfaceHeightSample sample;
-    if (!query.SampleHeight(Vector3{worldX, 0.0f, worldZ}, TerrainECS::SurfaceHeightPolicy::RequireFinest, sample))
+    if (!query.SampleHeight(Mathematics::WorldPosition{worldX, 0.0, worldZ}, TerrainECS::SurfaceHeightPolicy::RequireFinest, sample))
         return false;
     outY = sample.Height;
     return true;
@@ -274,7 +274,7 @@ PieceGroundGap Measure(const TerrainECS::SurfaceHeightQuery& query, const Vector
                        const Components::WorldTransform& xf)
 {
     PieceGroundGap gap{};
-    MeasurePieceGroundGap(query, BoundsOf(half).Box, xf.ToMatrix4x4(xf.GetPosition() - Mathematics::WorldPosition{}), gap);
+    MeasurePieceGroundGap(query, BoundsOf(half).Box, xf, gap);
     return gap;
 }
 
@@ -288,7 +288,7 @@ TEST(ComposedGroundQuery, ReadsTheModifierAndNotTheBaseHeightmap)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     float32 inside = 0.0f;
@@ -313,11 +313,11 @@ TEST(ComposedGroundQuery, OutsideTheFootprintRefusesRatherThanReportingZero)
     CreateFlatTerrain(world);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     constexpr float32 kBeyondEdge = kWorldSize;
-    EXPECT_FALSE(query.ContainsXZ(kBeyondEdge, kBeyondEdge));
+    EXPECT_FALSE(query.ContainsXZ(Mathematics::WorldPosition{kBeyondEdge, 0.0, kBeyondEdge}));
     float32 y = -1.0f;
     EXPECT_FALSE(SampleGround(query, kBeyondEdge, kBeyondEdge, y))
         << "a point off the terrain must be refused, never answered as ground level";
@@ -331,7 +331,7 @@ TEST(PlacementGroundGap, SignsFloatingPositiveAndBuriedNegative)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     // Ground here is the flattened kFlattenTargetY, so the arithmetic is
@@ -372,7 +372,7 @@ TEST(PlacementGroundGap, MeasuresAgainstComposedGroundNotTheBase)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     // A piece bedded on the FLATTENED ground. Measured against the base it would
@@ -399,7 +399,7 @@ TEST(PlacementGroundGap, ReportsEveryPieceParentedToTheRoute)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     auto route = world.CreateEntity();
@@ -446,7 +446,7 @@ TEST(PlacementGroundGap, PitchedPieceMeasuresItsOwnUndersideNotTheBoxUnderIt)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     // Control: the ground under this piece is the flatten, everywhere it probes.
@@ -493,7 +493,7 @@ TEST(PlacementGroundGap, NonUniformScaleScalesTheUndersideWithThePiece)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     const Vector3 scale{3.0f, 2.0f, 1.5f};
@@ -540,7 +540,7 @@ TEST(PlacementGroundGap, YawedPieceProbesOnlyGroundItActuallyCovers)
     AddFlattenVolume(world, spikeX, spikeZ, kSpikeRadius, kSpikeTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     // Controls, both directions: the spike really is there (a fixture whose
@@ -593,7 +593,7 @@ TEST(PlacementGroundGap, LiftingAPieceLiftsEveryGapByTheSameAmount)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     constexpr float32 kLift = 0.37f;
@@ -631,7 +631,7 @@ TEST(PlacementGroundGap, MirroredTransformMeasuresThePhysicallyLowerFace)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     const float32 pivotY =
@@ -669,7 +669,7 @@ TEST(PlacementGroundGap, WallLikePieceRefusesAndASteepRampStillMeasures)
     AddFlattenVolume(world, 0.0f, 0.0f, kFlattenRadius, kFlattenTargetY);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     const float32 pivotY = kFlattenTargetY + 1.0f;
@@ -701,7 +701,7 @@ TEST(PlacementGroundGap, PieceOffTheTerrainReportsNoGroundRatherThanZero)
     CreateFlatTerrain(world);
     BakeModifiers(world);
 
-    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::Vector3{});
+    const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(world, Mathematics::WorldPosition{});
     ASSERT_TRUE(query.IsValid());
 
     const PieceGroundGap gap =
@@ -770,8 +770,6 @@ ResidentTiledTerrain CreateTiledTerrainWithOneResidentTile(ECS::World& world)
     if (!data)
         return resident;
     resident.TileWorldSize = data->Config.TileWorldSize;
-    resident.WorldOriginX = data->WorldOriginX;
-    resident.WorldOriginZ = data->WorldOriginZ;
     EXPECT_EQ(data->Config.TileConfig.HeightmapWidth, 1025u)
         << "this fixture is meant to sit on the per-tile sample maximum";
 
@@ -779,11 +777,12 @@ ResidentTiledTerrain CreateTiledTerrainWithOneResidentTile(ECS::World& world)
     EXPECT_NE(tile, nullptr);
     if (tile)
     {
-        const uint32 width = tile->Heightfield.GetWidth();
-        const uint32 height = tile->Heightfield.GetHeight();
+        auto& heightfield = tile->WritableHeightfield();
+        const uint32 width = heightfield.GetWidth();
+        const uint32 height = heightfield.GetHeight();
         for (uint32 z = 0u; z < height; ++z)
             for (uint32 x = 0u; x < width; ++x)
-                tile->Heightfield.SetSample(x, z, kTiledNormalizedHeight);
+                heightfield.SetSample(x, z, kTiledNormalizedHeight);
         tile->LodState = TerrainECS::TileLodState::Full;
     }
 
@@ -799,9 +798,12 @@ ResidentTiledTerrain CreateTiledTerrainWithOneResidentTile(ECS::World& world)
     terrain.TerrainDataHandle = 0xFFFFFFFFu;
     terrain.TerrainDataGeneration = 0xFFFFFFFFu;
     terrain.BaseSource = Components::TerrainBaseSource::Flat;
+    const auto transform = IdentityAt(0.0f, kTerrainOriginY, 0.0f);
+    data->SetCorner(terrain, transform);
+    resident.WorldOriginX = data->Corner().Float32X();
+    resident.WorldOriginZ = data->Corner().Float32Z();
     world.AddComponentImmediate<Components::Terrain>(entity, terrain);
-    world.AddComponentImmediate<Components::WorldTransform>(
-        entity, IdentityAt(0.0f, kTerrainOriginY, 0.0f));
+    world.AddComponentImmediate<Components::WorldTransform>(entity, transform);
     return resident;
 }
 
@@ -833,17 +835,16 @@ TEST(PlacementGroundGap, MeasuresAPitchedPieceOnATiledResidency)
     request.SourceIdentity = 1;
     request.GpuPages = false;
     request.Source.Generated = std::make_shared<const PageStreaming::GeneratedHeightPageProvider>(lattice);
-    request.Shape.OriginX = resident.WorldOriginX;
-    request.Shape.OriginZ = resident.WorldOriginZ;
-    request.Shape.Level0TexelX = resident.TileWorldSize / 1024.0f;
-    request.Shape.Level0TexelZ = resident.TileWorldSize / 1024.0f;
+    request.Shape.Corner = tiled->Corner();
+    request.Shape.LatticeSizeX = resident.TileWorldSize * static_cast<float32>(extent.TilesPerAxisX);
+    request.Shape.LatticeSizeZ = resident.TileWorldSize * static_cast<float32>(extent.TilesPerAxisZ);
     request.Shape.SamplesX = extent.UnifiedWidth;
     request.Shape.SamplesZ = extent.UnifiedHeight;
     request.Shape.MinHeight = kTiledGroundY;
     request.Shape.MaxHeight = kTiledGroundY;
     request.OriginY = kTerrainOriginY;
     request.HeightScale = kTiledHeightScale;
-    TerrainECS::TerrainPages pages(nullptr, nullptr,
+    TerrainECS::TerrainPages pages(nullptr,
         TerrainECS::HeightPageProfile{64u, TerrainECS::kDesktopHeightPages.DenseTableWords},
         TerrainECS::DesktopSurfacePageProfile());
     pages.Update(1, 1.0f / 60.0f, false, 2);
@@ -865,14 +866,14 @@ TEST(PlacementGroundGap, MeasuresAPitchedPieceOnATiledResidency)
 
     const float32 insideTileX = resident.WorldOriginX + resident.TileWorldSize * 0.5f;
     const float32 insideTileZ = resident.WorldOriginZ + resident.TileWorldSize * 0.5f;
-    EXPECT_TRUE(query.ContainsXZ(insideTileX, insideTileZ));
+    EXPECT_TRUE(query.ContainsXZ(Mathematics::WorldPosition{insideTileX, 0.0, insideTileZ}));
 
     const float32 pivotY = PitchedPivotForUndersideCenter(kTiledGroundY, kPitchDeg, kSlabHalf);
     const auto pose = PoseAt(Vector3{insideTileX, pivotY, insideTileZ}, kPitchDeg, 0.0f, kUnitScale);
     const auto waiting = Measure(query, kSlabHalf, pose);
     ASSERT_EQ(waiting.ProbesRequested, kGroundGapProbeCount);
     for (const auto& probe : waiting.Probes)
-        ASSERT_TRUE(pages.FetchFinestPage(pageTerrain, Vector3{probe.X, 0.0f, probe.Z}));
+        ASSERT_TRUE(pages.FetchFinestPage(pageTerrain, Mathematics::WorldPosition{probe.X, 0.0, probe.Z}));
     query = pages.SurfaceQuery(pageTerrain);
 
     // Control: the page source reads its constant through the terrain's altitude and height scale.
@@ -897,7 +898,7 @@ TEST(PlacementGroundGap, MeasuresAPitchedPieceOnATiledResidency)
         query, kSlabHalf,
         PoseAt(Vector3{insideTileX + resident.TileWorldSize, pivotY, insideTileZ}, kPitchDeg,
                0.0f, kUnitScale));
-    EXPECT_TRUE(query.ContainsXZ(insideTileX + resident.TileWorldSize, insideTileZ));
+    EXPECT_TRUE(query.ContainsXZ(Mathematics::WorldPosition{insideTileX + resident.TileWorldSize, 0.0, insideTileZ}));
     EXPECT_EQ(unstreamed.Status, GroundGapStatus::NoGroundSampled);
 
     TerrainService::Get().DestroyTiledTerrain(resident.Handle);
@@ -913,7 +914,7 @@ TEST(PlacementGroundGap, RefusesAPieceOnATiledTerrainWhoseHeightsHaveNoSourceYet
     // No height-page Update has run, so the terrain's pages have no source: the state of a height
     // store still cooking. Its resident tile holds a height, and the query must not answer with it.
     const TerrainECS::SurfaceHeightQuery query = TerrainECS::ResolveSurfaceHeightQuery(
-        world, Mathematics::Vector3(resident.WorldOriginX, 0.0f, resident.WorldOriginZ));
+        world, Mathematics::WorldPosition{resident.WorldOriginX, 0.0, resident.WorldOriginZ});
     ASSERT_TRUE(query.IsValid());
     ASSERT_EQ(query.WholeMap(), nullptr) << "a single heightfield would answer instead of the pages";
     EXPECT_EQ(query.Edits().Source, 0u);
@@ -926,16 +927,16 @@ TEST(PlacementGroundGap, RefusesAPieceOnATiledTerrainWhoseHeightsHaveNoSourceYet
 
     const float32 insideTileX = resident.WorldOriginX + resident.TileWorldSize * 0.5f;
     const float32 insideTileZ = resident.WorldOriginZ + resident.TileWorldSize * 0.5f;
-    EXPECT_TRUE(query.ContainsXZ(insideTileX, insideTileZ));
+    EXPECT_TRUE(query.ContainsXZ(Mathematics::WorldPosition{insideTileX, 0.0, insideTileZ}));
 
     // Unsampled under both policies, never the resident tile's stale height.
     TerrainECS::SurfaceHeightSample sample;
-    const Vector3 inside{insideTileX, 0.0f, insideTileZ};
+    const Mathematics::WorldPosition inside{insideTileX, 0.0, insideTileZ};
     EXPECT_FALSE(query.SampleHeight(inside, TerrainECS::SurfaceHeightPolicy::RequireFinest, sample));
     EXPECT_FALSE(query.SampleHeight(inside, TerrainECS::SurfaceHeightPolicy::AcceptCoarse, sample));
     uint32 pageX = 0u;
     uint32 pageZ = 0u;
-    EXPECT_FALSE(query.FinestPageAt(insideTileX, insideTileZ, pageX, pageZ)) << "no source names no page to wait on";
+    EXPECT_FALSE(query.FinestPageAt(inside, pageX, pageZ)) << "no source names no page to wait on";
 
     // The piece is refused, not measured: the user sees the store's cook state, not a gap.
     const float32 pivotY = PitchedPivotForUndersideCenter(kTiledGroundY, kPitchDeg, kSlabHalf);

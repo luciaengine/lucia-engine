@@ -40,6 +40,7 @@
 
 using GameEngine::Button;
 using GameEngine::DisplayMode;
+using GameEngine::operator""_sid;
 using GameEngine::UIElement;
 using GameEngine::UIEvent;
 using GameEngine::UILayoutAccess;

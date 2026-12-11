@@ -264,6 +264,27 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
     }
     if (Metal4Queue != nullptr)
     {
+        bool skipTimelineSignal = false;
+        if (submit.TimelineValue != 0u && Timeline != nullptr)
+        {
+            TimelineState& timeline = *Timeline;
+            {
+                std::lock_guard<std::mutex> lock(timeline.Mutex);
+                ++timeline.BuffersInFlight;
+                timeline.CommittedValue = submit.TimelineValue;
+                skipTimelineSignal = std::exchange(timeline.SkipNextSignal, false);
+            }
+            if (!submit.Buffers.empty() && submit.Buffers.back()->Recording != nullptr)
+            {
+                std::shared_ptr<TimelineState> shared = Timeline;
+                submit.Buffers.back()->Recording->CompletionHandlers.push_back(
+                    [shared]() { shared->OnBufferCompleted(); });
+            }
+            else
+            {
+                Timeline->OnBufferCompleted();
+            }
+        }
         if (submit.DrawableWait != nullptr)
         {
             Metal4Queue->wait(submit.DrawableWait);
@@ -273,6 +294,10 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
         for (auto& tracked : submit.Buffers)
         {
             Device->CommitTrackedRecording(Metal4Queue, tracked);
+        }
+        if (submit.TimelineValue != 0u && Timeline != nullptr && !skipTimelineSignal)
+        {
+            Metal4Queue->signalEvent(Timeline->Event, submit.TimelineValue);
         }
         for (const EventSignal& signal : submit.Signals)
         {

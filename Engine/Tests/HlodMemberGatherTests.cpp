@@ -269,6 +269,29 @@ TEST(HlodMemberGather, ExcludesInstanceColorCarriers) {
     EXPECT_EQ(gathered.SkippedInstanceColor, 1u);
 }
 
+// A member with no material of its own bakes with what it draws: its model's slot material, here the
+// material made from the file.
+TEST(HlodMemberGather, AFollowingMemberGathersItsModelsSlotMaterial) {
+    ECS::World world(nullptr);
+    ModelBank bank;
+    const GUID modelGuid = GUID::Derive(GUID::Null(), "model/Following");
+    auto model = std::make_unique<ModelAsset>(modelGuid, std::filesystem::path{});
+    ImportedMaterialData bark{};
+    bark.Name = "Bark";
+    ModelAssetFbxTestAccess::DemoteMasks(*model, {MakeTriangle()}, {bark}, {});
+    model->SetMeshesForTest({MakeTriangle()});
+    bank.Models[modelGuid] = std::move(model);
+
+    ECS::Entity e = world.Create();
+    e.Set(WorldAt(0.0f, 0.0f, 0.0f));
+    e.Set(UnitBounds());
+    MeshRenderer mr{};
+    mr.modelAssetGuid.Set(modelGuid);
+    e.Set(mr);
+    world.ProcessCommands();
+
+    const GatheredMembers gathered = GatherHlodMembers(world, bank.Resolver());
+
     ASSERT_EQ(gathered.Members.size(), 1u);
     EXPECT_EQ(gathered.Members[0].MaterialGuid,
               Engine::Renderer::ModelMaterialBridge::DeriveMaterialGuid(modelGuid, 0));

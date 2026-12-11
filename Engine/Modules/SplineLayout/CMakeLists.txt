@@ -13,6 +13,7 @@ add_library(SplineLayout OBJECT
     Source/TileLayout.cpp
 )
 target_compile_features(SplineLayout PUBLIC cxx_std_20)
+target_compile_options(SplineLayout PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang>:-ffp-contract=off>)
 target_include_directories(SplineLayout PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Include)
 target_link_libraries(SplineLayout PUBLIC Types Mathematics AssetCore ECSComponents SplineGeometry)
 set_target_properties(SplineLayout PROPERTIES FOLDER "Engine/Modules")

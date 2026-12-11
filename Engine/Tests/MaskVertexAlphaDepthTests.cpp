@@ -1124,7 +1124,7 @@ void DrawTwoFloorHalvesUnderOneMaterial(IDevice* device, size_t& issuedDepthDraw
 
         const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(
             "MaskVertexAlpha.HalvesDepth",
-            TargetDesc(TextureFormat::D32_FLOAT,
+            TargetDesc(Rendering::TextureFormat::D32_FLOAT,
                        static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
         rs.ScheduleGpuSkinningAndRetarget(frame);
         rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);

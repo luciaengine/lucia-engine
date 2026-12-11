@@ -113,8 +113,6 @@ double CharacterMotor(const ECS::World& world, ECS::EntityHandle entity)
 
 const SectionNumberRow kRows[] = {
     {"BodyMass", "Mass", "5", 5.0, ECS::GetComponentTypeId<Components::PhysicsBody>(), &CreateBodies, &BodyMass},
-    {"BodyMotionType", "Motion Type", "2", 2.0, ECS::GetComponentTypeId<Components::PhysicsBody>(), &CreateBodies,
-     &BodyMotionType},
     {"ColliderFriction", "Friction", "5", 5.0, ECS::GetComponentTypeId<Components::PhysicsCollider>(),
      &CreateColliders, &ColliderFriction},
     {"ColliderLayer", "Layer", "5", 5.0, ECS::GetComponentTypeId<Components::PhysicsCollider>(), &CreateColliders,

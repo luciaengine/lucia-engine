@@ -1195,9 +1195,10 @@ static void AddDispatchRow(UIElement& passSection,
     std::string value = dispatch.contains(axis) ? dispatch[axis].dump() : std::string("1");
     if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
         value = value.substr(1, value.size() - 2);
-    const std::string label = std::string("dispatch.") + axis;
+    const std::string axisName = ToUpperAscii(axis);
+    const std::string label = "Dispatch " + axisName;
     AddInspectorTextRow(&passSection, label, value, "rp-pass-" + std::to_string(passIndex) + "-dispatch-" + axis,
-        [fields, passIndex, axis](const std::string& newValue)
+        [fields, passIndex, axis, axisName](const std::string& newValue)
         {
             nlohmann::json& doc = *fields->Doc;
             if (passIndex >= doc["passes"].size() || !doc["passes"][passIndex].is_object())
@@ -1205,8 +1206,9 @@ static void AddDispatchRow(UIElement& passSection,
             if (!doc["passes"][passIndex].contains("dispatch") || !doc["passes"][passIndex]["dispatch"].is_object())
                 doc["passes"][passIndex]["dispatch"] = nlohmann::json::object();
             doc["passes"][passIndex]["dispatch"][axis] = newValue;
-            SavePassEditUndoable(fields, passIndex, std::string("Dispatch ") + axis);
-        });
+            SavePassEditUndoable(fields, passIndex, "Dispatch " + axisName);
+        },
+        "Work groups along " + axisName + ". " + FileKeyTooltip(std::string("dispatch.") + axis));
 }
 
 // Builds the fields of pass `passIndex` into `passSection`. An edit of a field saves the document and
@@ -1294,7 +1296,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
         const std::string typeLower = ToLowerAscii(doc["passes"][passIndex].value("type", ""));
         if (typeLower == "fullscreenshader" || typeLower == "computeshader")
         {
-            AddInspectorTextRow(passUI, "shaderPkg", doc["passes"][passIndex].value("shaderPkg", ""),
+            AddInspectorTextRow(passUI, "Shader Package", doc["passes"][passIndex].value("shaderPkg", ""),
                 "rp-pass-" + std::to_string(passIndex) + "-shaderPkg",
                 [fields, passIndex](const std::string& v) mutable
                 {
@@ -1302,7 +1304,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                     if (passIndex < doc["passes"].size() && doc["passes"][passIndex].is_object())
                         doc["passes"][passIndex]["shaderPkg"] = v;
                     SavePassEditUndoable(fields, passIndex, "Shader Package");
-                });
+                }, FileKeyTooltip("shaderPkg"));
         }
     }
 
@@ -1313,7 +1315,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
         {
             // alphaBlend
             {
-                AddInspectorToggleRow(passUI, "alphaBlend", doc["passes"][passIndex].value("alphaBlend", false),
+                AddInspectorToggleRow(passUI, "Alpha Blend", doc["passes"][passIndex].value("alphaBlend", false),
                     "rp-pass-" + std::to_string(passIndex) + "-alphaBlend",
                     [fields, passIndex](bool v) mutable
                     {
@@ -1321,15 +1323,15 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                         if (passIndex < doc["passes"].size() && doc["passes"][passIndex].is_object())
                             doc["passes"][passIndex]["alphaBlend"] = v;
                         SavePassEditUndoable(fields, passIndex, "Alpha Blend");
-                    });
+                    }, FileKeyTooltip("alphaBlend"));
             }
 
-            BuildStringMapEditor(passUI, fields, "inputs:", passIndex, "inputs", "rp-pass-" + std::to_string(passIndex) + "-inputs", /*allowDropRefs=*/true);
-            BuildStringMapEditor(passUI, fields, "samplers:", passIndex, "samplers", "rp-pass-" + std::to_string(passIndex) + "-samplers", /*allowDropRefs=*/false);
-            BuildStringMapEditor(passUI, fields, "buffers:", passIndex, "buffers", "rp-pass-" + std::to_string(passIndex) + "-buffers", /*allowDropRefs=*/true);
+            BuildStringMapEditor(passUI, fields, "Inputs", passIndex, "inputs", "rp-pass-" + std::to_string(passIndex) + "-inputs", /*allowDropRefs=*/true);
+            BuildStringMapEditor(passUI, fields, "Samplers", passIndex, "samplers", "rp-pass-" + std::to_string(passIndex) + "-samplers", /*allowDropRefs=*/false);
+            BuildStringMapEditor(passUI, fields, "Buffers", passIndex, "buffers", "rp-pass-" + std::to_string(passIndex) + "-buffers", /*allowDropRefs=*/true);
             BuildUsageMapEditor(passUI,
                                 fields,
-                                "bufferUsages:",
+                                "Buffer Usages",
                                 passIndex,
                                 "bufferUsages",
                                 "rp-pass-" + std::to_string(passIndex) + "-bufferUsages",
@@ -1339,7 +1341,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
             // Push constants: editable float/int fields for each entry.
             if (doc["passes"][passIndex].contains("pushConstants") && doc["passes"][passIndex]["pushConstants"].is_object())
             {
-                AddTextBlock(passUI, "pushConstants:", "inspector-section-subheader");
+                AddFileKeyText(passUI, "Push Constants", "pushConstants", "inspector-section-subheader");
                 const auto& pcObj = doc["passes"][passIndex]["pushConstants"];
                 for (auto it = pcObj.begin(); it != pcObj.end(); ++it)
                 {
@@ -1402,7 +1404,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
         {
             // targetBuffer/targetTexture
             {
-                AddInspectorTextRow(passUI, "targetBuffer", doc["passes"][passIndex].value("targetBuffer", ""),
+                AddInspectorTextRow(passUI, "Target Buffer", doc["passes"][passIndex].value("targetBuffer", ""),
                     "rp-pass-" + std::to_string(passIndex) + "-targetBuffer",
                     [fields, passIndex](const std::string& v) mutable
                     {
@@ -1410,10 +1412,10 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                         if (passIndex < doc["passes"].size() && doc["passes"][passIndex].is_object())
                             doc["passes"][passIndex]["targetBuffer"] = v;
                         SavePassEditUndoable(fields, passIndex, "Target Buffer");
-                    });
+                    }, "The buffer that the pass writes, bound to the shader's TargetBuffer. " + FileKeyTooltip("targetBuffer"));
             }
             {
-                AddInspectorTextRow(passUI, "targetTexture", doc["passes"][passIndex].value("targetTexture", ""),
+                AddInspectorTextRow(passUI, "Target Texture", doc["passes"][passIndex].value("targetTexture", ""),
                     "rp-pass-" + std::to_string(passIndex) + "-targetTexture",
                     [fields, passIndex](const std::string& v) mutable
                     {
@@ -1421,7 +1423,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                         if (passIndex < doc["passes"].size() && doc["passes"][passIndex].is_object())
                             doc["passes"][passIndex]["targetTexture"] = v;
                         SavePassEditUndoable(fields, passIndex, "Target Texture");
-                    });
+                    }, "The texture that the pass writes, bound to the shader's TargetTexture. " + FileKeyTooltip("targetTexture"));
             }
 
             // dispatch expressions
@@ -1431,20 +1433,20 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                     AddDispatchRow(*passUI, fields, passIndex, dispatch, axis);
             }
 
-            BuildStringMapEditor(passUI, fields, "inputs:", passIndex, "inputs", "rp-pass-" + std::to_string(passIndex) + "-inputs", /*allowDropRefs=*/true);
+            BuildStringMapEditor(passUI, fields, "Inputs", passIndex, "inputs", "rp-pass-" + std::to_string(passIndex) + "-inputs", /*allowDropRefs=*/true);
             BuildUsageMapEditor(passUI,
                                 fields,
-                                "inputUsages:",
+                                "Input Usages",
                                 passIndex,
                                 "inputUsages",
                                 "rp-pass-" + std::to_string(passIndex) + "-inputUsages",
                                 rgUsages,
                                 "Sampled");
-            BuildStringMapEditor(passUI, fields, "samplers:", passIndex, "samplers", "rp-pass-" + std::to_string(passIndex) + "-samplers", /*allowDropRefs=*/false);
-            BuildStringMapEditor(passUI, fields, "buffers:", passIndex, "buffers", "rp-pass-" + std::to_string(passIndex) + "-buffers", /*allowDropRefs=*/true);
+            BuildStringMapEditor(passUI, fields, "Samplers", passIndex, "samplers", "rp-pass-" + std::to_string(passIndex) + "-samplers", /*allowDropRefs=*/false);
+            BuildStringMapEditor(passUI, fields, "Buffers", passIndex, "buffers", "rp-pass-" + std::to_string(passIndex) + "-buffers", /*allowDropRefs=*/true);
             BuildUsageMapEditor(passUI,
                                 fields,
-                                "bufferUsages:",
+                                "Buffer Usages",
                                 passIndex,
                                 "bufferUsages",
                                 "rp-pass-" + std::to_string(passIndex) + "-bufferUsages",
@@ -1452,7 +1454,9 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                                 "StorageRead");
 
             // uniformWrites (u32x4) editor
-            AddTextBlock(passUI, "uniformWrites (u32x4):");
+            if (Label* heading = AddTextBlock(passUI, "Uniform Writes"))
+                heading->SetTooltip("Four unsigned integers per binding, which the pass writes each frame into the "
+                                    "buffer of the same binding under Buffers. " + FileKeyTooltip("uniformWrites"));
             {
                 size_t uwIdx = 0;
                 const nlohmann::json& uw = ObjectAt(doc["passes"][passIndex], "uniformWrites");
@@ -1475,7 +1479,8 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                     // 4 int fields
                     for (int component = 0; component < 4; ++component)
                     {
-                        AddInspectorIntRow(passUI, std::string("u32x4[") + std::to_string(component) + "]",
+                        AddInspectorIntRow(passUI,
+                            std::string("Uniform Component ") + kUniformWriteComponentNames[component],
                             v[component], v[component],
                             "rp-pass-" + std::to_string(passIndex) + "-uw-" + std::to_string(uwIdx) + "-" + std::to_string(component),
                             [fields, passIndex, binding, component](int newV) mutable
@@ -1493,7 +1498,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                                     e["u32x4"] = nlohmann::json::array({0, 0, 0, 0});
                                 e["u32x4"][component] = newV;
                                 SavePassEditUndoable(fields, passIndex, "Uniform Write");
-                            });
+                            }, FileKeyTooltip("uniformWrites." + binding + ".u32x4[" + std::to_string(component) + "]"));
                     }
 
                     // Remove binding
@@ -1538,7 +1543,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
         const std::string typeLower = ToLowerAscii(doc["passes"][passIndex].value("type", ""));
         if (typeLower == "fullscreenshader")
         {
-            AddInspectorTextRow(passUI, "output", doc["passes"][passIndex].value("output", "View.Resolve"),
+            AddInspectorTextRow(passUI, "Output", doc["passes"][passIndex].value("output", "View.Resolve"),
                 "rp-pass-" + std::to_string(passIndex) + "-output",
                 [fields, passIndex](const std::string& v) mutable
                 {
@@ -1546,7 +1551,7 @@ static void BuildPassFields(const SharedPassFieldsContext& fields, size_t passIn
                     if (passIndex < doc["passes"].size() && doc["passes"][passIndex].is_object())
                         doc["passes"][passIndex]["output"] = v;
                     SavePassEditUndoable(fields, passIndex, "Pass Output");
-                });
+                }, FileKeyTooltip("output"));
         }
     }
 

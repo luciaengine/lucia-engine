@@ -768,7 +768,8 @@ IDevice::GpuSyncToken MetalDevice::LastSubmissionToken(QueueType queue) const
     // signal it. Zero (no graphics commit yet) gives an invalid token.
     (void)queue;
     const uint64_t value = UsesMetal4()
-        ? m_GraphicsTimelineLastSignalled.load(std::memory_order_acquire)
+        ? std::max(m_GraphicsTimelineLastSignalled.load(std::memory_order_acquire),
+                   m_GraphicsSubmitQueue.LastTimelineValue())
         : m_GraphicsSubmitQueue.LastTimelineValue();
     if (value == 0 || !m_GraphicsTimeline.IsValid())
         return {};

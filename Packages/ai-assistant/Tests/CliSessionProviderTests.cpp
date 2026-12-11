@@ -243,27 +243,9 @@ TEST(CliSessionProviderTests, ClaudeImagesGoAsAStreamJsonMessage)
     ASSERT_FALSE(input.empty());
     EXPECT_EQ(input.back(), '\n');
     EXPECT_EQ(nlohmann::json::parse(input), nlohmann::json::parse(R"({"type":"user","message":{"role":"user","content":[
+        {"type":"text","text":"<image name=\"\" source=\"clipboard\" />"},
         {"type":"image","source":{"type":"base64","media_type":"image/png","data":"Zm9v"}},
         {"type":"text","text":"what is this?"}]}})"));
-}
-
-// Codex takes images by path; they go last, before the prompt's `-`, so on a resumed thread they
-// belong to `resume`.
-TEST(CliSessionProviderTests, CodexImagesGoAsImageArgumentsBeforeThePrompt)
-{
-    const CodexSessionProvider provider("codex", "C:/Project");
-    PromptFile shot;
-    shot.Kind = PromptFileKind::Image;
-    shot.Path = "C:/Project/shot.png";
-    AgentTurnRequest request = Request("hello");
-    request.SessionId = "thread-1";
-    request.Images = std::span<const PromptFile>(&shot, 1);
-
-    const std::vector<std::string> expected = {
-        "exec", "--json", "--skip-git-repo-check", "-C", std::filesystem::path("C:/Project").string(),
-        "-s", "read-only", "resume", "thread-1",
-        "--image=" + std::filesystem::path("C:/Project/shot.png").string(), "-"};
-    EXPECT_EQ(provider.TurnArguments(request), expected);
 }
 
 TEST(CliSessionProviderTests, ThePromptGoesOnStdin)

@@ -211,7 +211,7 @@ TEST(MissingAssetTrackerTests, EntityEnableChangesDoNotRescanReferences)
     const auto subscription = notifications.SubscribeWorldStructureChanged(
         [&tracker = scene.Tracker](const Editor::EditorChangeNotifications::WorldStructureChangedEvent& event)
         {
-            tracker.OnWorldStructureChanged(event.world, event.change);
+            tracker.OnWorldStructureChanged(event);
         });
     Editor::UndoRedoService undo;
     const ECS::Entity entity(&scene.World, scene.ReferencingEntity);

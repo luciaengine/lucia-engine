@@ -33,6 +33,7 @@
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
 #include "SceneView/SceneViewEvents.h"
 #include "SceneView/SceneViewFraming.h"
+#include "TestDeviceHelper.h"
 #include "SceneView/SceneViewGizmos.h"
 #include "GizmoTestCamera.h"
 #include "SceneView/SceneViewController.h"
@@ -395,8 +396,10 @@ TEST(MarkupLabelLayout, OverlayUsesTheViewportOrigin)
     ui.Update(1.0f / 60.0f, true);
 
     ASSERT_FLOAT_EQ(viewportElement->GetLayoutWidth(), 600.0f);
-    EXPECT_FLOAT_EQ(container->GetLayoutX(), viewportElement->GetLayoutX());
-    EXPECT_FLOAT_EQ(container->GetLayoutY(), viewportElement->GetLayoutY());
+    // ViewOverlayLayer.css insets .view-overlay-layer within the viewport; MarkupLabelOverlay.css anchors
+    // .markup-labels at the layer's (0, 0) until UpdateLayer shifts it back to the viewport origin.
+    EXPECT_FLOAT_EQ(container->GetLayoutX(), layerElement->GetLayoutX());
+    EXPECT_FLOAT_EQ(container->GetLayoutY(), layerElement->GetLayoutY());
 }
 
 // A label shows while the volume's bounding sphere spans kMinAngularRadius from the camera.

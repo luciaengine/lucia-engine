@@ -6,7 +6,10 @@
 
 #include "Input/KeyCodes.h"
 #include "InspectorLayoutFixture.h"
+#include "ScopedEditorUserDataRoot.h"
+#include "TestTempDir.h"
 #include "UI/Controls/TextField.h"
+#include "UI/EditorSearchBars.h"
 #include "UI/PanelSearchBar.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
@@ -44,12 +47,26 @@ std::unique_ptr<UIElement> MakePane(GameEngine::PanelSearchBarBuilt built)
 // Two panes side by side: one search with a filter, as the Hierarchy builds it, and one without.
 struct TwoSearches
 {
+    GameEngine::TestUtils::ScopedTempDir UserDataDir{
+        GameEngine::TestUtils::MakeUniqueTempDirectory("PanelSearchBarLayoutTests_user_data")};
+    ScopedEditorUserDataRoot UserData{UserDataDir.Path()};
+    bool PreviousShowIconAndHint = false;
+    bool RestoreShowIconAndHint = false;
     InspectorLayoutFixture Fixture;
     GameEngine::TextField* FilterField = nullptr;
     GameEngine::TextField* PlainField = nullptr;
 
+    ~TwoSearches()
+    {
+        if (RestoreShowIconAndHint)
+            GameEngine::EditorSearchBars::SetShowIconAndHint(PreviousShowIconAndHint);
+    }
+
     bool Build()
     {
+        PreviousShowIconAndHint = GameEngine::EditorSearchBars::GetShowIconAndHint();
+        RestoreShowIconAndHint = true;
+        GameEngine::EditorSearchBars::SetShowIconAndHint(true);
         GameEngine::PanelSearchBarBuilt withFilter =
             GameEngine::BuildPanelSearchBar(kFilterFieldId, {}, {}, {{"all", "All fields"}, {"name", "Name"}});
         GameEngine::PanelSearchBarBuilt withoutFilter = GameEngine::BuildPanelSearchBar(kPlainFieldId);

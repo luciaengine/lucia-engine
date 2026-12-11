@@ -1337,7 +1337,7 @@ GameEngine::Rendering::GPUInstance CasterRowAt(const WorldPosition& center, floa
     row.boundingCenter = local;
     row.boundingRadius = radius;
     row.flags = GameEngine::Rendering::kInstanceFlagCastsShadows;
-    GameEngine::Rendering::PackSector(sector.x, sector.y, sector.z, row.sectorPacked[0], row.sectorPacked[1]);
+    GameEngine::Rendering::PackSector(sector.X, sector.Y, sector.Z, row.sectorPacked[0], row.sectorPacked[1]);
     return row;
 }
 

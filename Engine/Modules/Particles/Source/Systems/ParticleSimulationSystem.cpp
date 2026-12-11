@@ -210,7 +210,7 @@ bool SweepRain(const void* context, const Mathematics::Vector3& from, const Math
     const Mathematics::Vector3 worldOffset = collision.SimulationOrigin - Mathematics::WorldPosition{};
     if (!collision.Rain->IntersectDrop(from + worldOffset, to + worldOffset, radius, hit.Position))
         return false;
-    hit.Position -= worldOffset;
+    hit.Position = hit.Position - worldOffset;
     return true;
 }
 

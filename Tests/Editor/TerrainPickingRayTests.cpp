@@ -60,6 +60,24 @@ Ray3D MakeRay(const Vector3& origin, Vector3 dir)
     r.direction = dir;
     return r;
 }
+
+GameEngine::Mathematics::WorldRay MakeWorldRay(const Vector3& origin, Vector3 dir)
+{
+    const Ray3D r = MakeRay(origin, dir);
+    return GameEngine::Mathematics::WorldRay{GameEngine::Mathematics::WorldPosition::FromVector3(r.origin), r.direction};
+}
+
+template <typename HeightFn>
+bool SolvePlanetSurfaceHit(const Ray3D& ray, float radius, float tMax, HeightFn&& heightAboveRadius,
+                           float& outT, Vector3& outPos, Vector3& outNormal)
+{
+    GameEngine::Mathematics::Vector3F64 offset{};
+    if (!GameEngine::Scene::SolvePlanetSurfaceHit(GameEngine::Mathematics::Vector3F64(ray.origin), ray.direction,
+                                                  radius, tMax, heightAboveRadius, outT, offset, outNormal))
+        return false;
+    outPos = Vector3(offset);
+    return true;
+}
 } // namespace
 
 // The far-side hit: a shallow descending ray reaches the flat surface ~2 km out — beyond the
@@ -182,11 +200,11 @@ TEST(TerrainPickingRay, PlanarTerrainWithHeightfieldIsPickable)
     const auto entity = MakeHeightfieldTerrainEntity(world, TerrainService::Get(),
                                                      Components::TerrainDomain::Planar);
 
-    const Ray3D ray = MakeRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
+    const auto ray = MakeWorldRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit));
-    EXPECT_EQ(hit.Entity.id, entity.id);
-    EXPECT_NEAR(hit.Point.y, 0.0f, 0.1f); // flat zero-filled heightfield
+    EXPECT_EQ(hit.Entity, entity);
+    EXPECT_NEAR(hit.Point.Y, 0.0, 0.1); // flat zero-filled heightfield
 }
 
 // The runtime and editor must pick streamed height pages before any full tile is resident.
@@ -210,17 +228,17 @@ TEST(TerrainPickingRay, RuntimeAndEditorPickTheSamePagedTerrain)
 
     GameEngine::TerrainECS::SurfaceHeightSample expected;
     ASSERT_TRUE(service.SurfaceQuery(paged.Component, Components::WorldTransform{})
-                    .SampleHeight(camera, GameEngine::TerrainECS::SurfaceHeightPolicy::RequireFinest,
-                                  expected));
-    const Ray3D ray = MakeRay(camera, Vector3(0.0f, -1.0f, 0.0f));
+                    .SampleHeight(GameEngine::Mathematics::WorldPosition::FromVector3(camera),
+                                  GameEngine::TerrainECS::SurfaceHeightPolicy::RequireFinest, expected));
+    const auto ray = MakeWorldRay(camera, Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit editorHit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, kMaxDistanceMeters, editorHit));
-    EXPECT_NEAR(editorHit.Point.y, expected.Height, kHeightToleranceMeters);
+    EXPECT_NEAR(editorHit.Point.Y, expected.Height, kHeightToleranceMeters);
 
     GameEngine::Scene::TerrainPickHit runtimeHit{};
     ASSERT_TRUE(GameEngine::Scene::RaycastTerrain(ray, world, kMaxDistanceMeters, runtimeHit));
-    EXPECT_EQ(runtimeHit.Entity.id, entity.id);
-    EXPECT_NEAR(runtimeHit.Point.y, expected.Height, kHeightToleranceMeters);
+    EXPECT_EQ(runtimeHit.Entity, entity);
+    EXPECT_NEAR(runtimeHit.Point.Y, expected.Height, kHeightToleranceMeters);
     EXPECT_NEAR(runtimeHit.Distance, editorHit.Distance, kHeightToleranceMeters);
 }
 
@@ -271,12 +289,12 @@ TEST(TerrainPickingRay, PlanarPickFindsGroundLoweredBelowTheEntityOrigin)
     const float surfaceY = FillTerrainHeight(world, svc, entity, -0.25f);
     ASSERT_LT(surfaceY, -1.0f) << "fixture must place the surface below the legacy slab floor";
 
-    const Ray3D ray = MakeRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
+    const auto ray = MakeWorldRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit))
         << "ground lowered below the entity origin reported a silent miss";
-    EXPECT_EQ(hit.Entity.id, entity.id);
-    EXPECT_NEAR(hit.Point.y, surfaceY, 0.1f);
+    EXPECT_EQ(hit.Entity, entity);
+    EXPECT_NEAR(hit.Point.Y, surfaceY, 0.1);
 }
 
 // The mirror: a raise past HeightScale (1.5 * 16 = 24 m, lid was 17 m). This one never missed
@@ -292,11 +310,11 @@ TEST(TerrainPickingRay, PlanarPickFindsGroundRaisedAboveTheHeightScaleCeiling)
     ASSERT_GT(surfaceY, kTestHeightScale + 1.0f)
         << "fixture must place the surface above the legacy slab lid";
 
-    const Ray3D ray = MakeRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
+    const auto ray = MakeWorldRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit));
-    EXPECT_EQ(hit.Entity.id, entity.id);
-    EXPECT_NEAR(hit.Point.y, surfaceY, 0.1f)
+    EXPECT_EQ(hit.Entity, entity);
+    EXPECT_NEAR(hit.Point.Y, surfaceY, 0.1)
         << "the cast answered with the slab lid, not the ground the renderer draws";
 }
 
@@ -340,12 +358,12 @@ TEST(TerrainPickingRay, PlanarPickFindsGroundUnderAHeightOffsetVolumeAtSceneScal
 
     // The conform ray's own geometry: it starts 100 m above an authored sample at y = 6 and
     // probes 1000 m down (SplineSurfaceConform's kConformRayLift / kConformRayMaxDistance).
-    const Ray3D ray = MakeRay(Vector3(10.0f, 6.0f + 100.0f, -20.0f), Vector3(0.0f, -1.0f, 0.0f));
+    const auto ray = MakeWorldRay(Vector3(10.0f, 6.0f + 100.0f, -20.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     ASSERT_TRUE(RaycastTerrain(ray, world, 1000.0f, hit))
         << "the conform ray found no ground under a lowered volume — the reported miss";
-    EXPECT_EQ(hit.Entity.id, entity.id);
-    EXPECT_NEAR(hit.Point.y, surfaceY, 0.1f);
+    EXPECT_EQ(hit.Entity, entity);
+    EXPECT_NEAR(hit.Point.Y, surfaceY, 0.1);
 }
 
 // The discriminating case: identical state except Domain == Spherical must NOT return a
@@ -357,7 +375,7 @@ TEST(TerrainPickingRay, SphericalTerrainWithResidualHeightfieldIsNotPlanarPicked
     MakeHeightfieldTerrainEntity(world, TerrainService::Get(),
                                  Components::TerrainDomain::Spherical);
 
-    const Ray3D ray = MakeRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
+    const auto ray = MakeWorldRay(Vector3(0.0f, 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     EXPECT_FALSE(RaycastTerrain(ray, world, 1000.0f, hit))
         << "spherical terrain's residual heightfield must not be planar-pickable";
@@ -392,10 +410,10 @@ TEST(TerrainPickingRay, SphericalTerrainNeverReportsItsResidualFootprintPosition
     world.AddComponentImmediate(e, terrain);
     world.AddComponentImmediate(e, xf);
 
-    const Ray3D ray = MakeRay(Vector3(0.0f, kFootprintY + 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
+    const auto ray = MakeWorldRay(Vector3(0.0f, kFootprintY + 100.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f));
     TerrainPickHit hit{};
     const bool anyHit = RaycastTerrain(ray, world, 100000.0f, hit);
-    EXPECT_FALSE(anyHit && std::abs(hit.Point.y - kFootprintY) < 1.0f)
+    EXPECT_FALSE(anyHit && std::abs(hit.Point.Y - kFootprintY) < 1.0)
         << "the flat footprint of a spherical terrain is not drawn, so it is not a pick target";
 }
 

@@ -136,7 +136,7 @@ class FinePoolRecoveryTest : public MeshPoolGroupPlanTest
             GTEST_SKIP() << "fine domain requires reported coherent host-visible device-local upload memory";
         if (m_Device->GetAPI() != GraphicsAPI::Vulkan)
             GTEST_SKIP() << "the forced device loss (GE_VK_FORCE_DEVICE_LOST) exists only on Vulkan";
-        m_Device->RegisterDeviceRebuiltCallback("FinePoolRecoveryTest", [this](IDevice* device)
+        m_RebuiltSubscription = m_Device->RegisterDeviceRebuiltCallback([this](IDevice* device)
         {
             m_Scene->ReprovisionAfterDeviceRebuild();
             m_Registry.ReprovisionAfterDeviceRebuild([this](const MeshGPUKey& key)
@@ -166,6 +166,7 @@ class FinePoolRecoveryTest : public MeshPoolGroupPlanTest
     }
 
     GameEngine::Rendering::Tests::ScopedEnvVar m_ForceLoss{"GE_VK_FORCE_DEVICE_LOST", "1,3"};
+    ScopedSubscription m_RebuiltSubscription;
     MeshGPUKey m_RebuildKey{m_Guid, 0};
     Mesh m_RebuildSource;
 };

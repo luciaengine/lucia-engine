@@ -222,8 +222,9 @@ TEST(EditorToolBridgeTests, ReturnedImagesAreReadFromTheBridgesFolderAndDeleted)
     ASSERT_EQ(shot.Images.size(), 1u) << shot.Text;
     EXPECT_EQ(shot.Images[0].MediaType, "image/png");
     EXPECT_TRUE(shot.Images[0].Bytes.starts_with("\x89PNG"));
-    const std::filesystem::path folder = std::filesystem::path(shot.Images[0].Path).parent_path();
-    EXPECT_FALSE(std::filesystem::exists(shot.Images[0].Path)) << "the image file is deleted once read";
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "gameengine_mcp" /
+                                         ("pid-" + std::to_string(Platform::GetCurrentProcessId())) / "tool-images";
+    EXPECT_FALSE(std::filesystem::exists(folder / "shot.png")) << "the image file is deleted once read";
     const std::filesystem::path outside = folder.parent_path() / "outside.png";
     EXPECT_TRUE(std::filesystem::exists(outside)) << "a file outside the bridge's folder is left alone";
     std::filesystem::remove(outside);

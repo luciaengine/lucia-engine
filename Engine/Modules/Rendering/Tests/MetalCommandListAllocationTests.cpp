@@ -150,6 +150,11 @@ TEST(MetalCommandListAllocations, HandingOverAWarmIndirectCountListAllocatesNoth
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (static_cast<MetalDevice&>(*device).UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "MetalCommandList::Detach is a Metal 3 path";
+    }
     const IndirectCountScene scene = CreateIndirectCountScene(*device);
     ASSERT_TRUE(scene.IsValid());
 
@@ -195,6 +200,11 @@ TEST(MetalCommandListAllocations, TheIndirectCountArenaReturnsToItsPoolWhenItsCo
     if (!device)
     {
         GTEST_SKIP() << "Metal backend unavailable";
+    }
+    if (static_cast<MetalDevice&>(*device).UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "MetalCommandList::Detach is a Metal 3 path";
     }
     const IndirectCountScene scene = CreateIndirectCountScene(*device);
     ASSERT_TRUE(scene.IsValid());

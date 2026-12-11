@@ -374,6 +374,7 @@ void RegisterLodSettingsCategory()
     globalBiasSlider.Step = kGlobalBiasStep;
     globalBiasSlider.Get = []()
     { return Rendering::LodProjectSettings::Load(WorkspaceRoot()).EffectiveGlobalBias(); };
+    globalBiasSlider.Preview = MakePreview(&LodSettings::GlobalBias);
     globalBiasSlider.Set = [](float value)
     { SetKnob(&LodSettings::GlobalBias, &LodSettings::EffectiveGlobalBias, 1.0f, "global LOD bias", value); };
     globalBias.Control = globalBiasSlider;
@@ -394,6 +395,12 @@ void RegisterLodSettingsCategory()
     {
         return Rendering::LodProjectSettings::Load(WorkspaceRoot()).EffectiveShadowCasterDetail() *
                kPercentPerUnit;
+    };
+    casterDetailSlider.Preview = [](float percent)
+    {
+        Rendering::LodProjectSettings settings = Rendering::LodProjectSettings::Load(WorkspaceRoot());
+        settings.ShadowCasterDetail = percent / kPercentPerUnit;
+        Apply(settings);
     };
     casterDetailSlider.Set = [](float percent)
     {
@@ -417,6 +424,7 @@ void RegisterLodSettingsCategory()
     densityBudgetSlider.Step = kDensityBudgetStep;
     densityBudgetSlider.Get = []()
     { return Rendering::LodProjectSettings::Load(WorkspaceRoot()).EffectiveDensityBudget(); };
+    densityBudgetSlider.Preview = MakePreview(&LodSettings::DensityBudget);
     densityBudgetSlider.Set = [](float value)
     {
         SetKnob(&LodSettings::DensityBudget, &LodSettings::EffectiveDensityBudget, 1.0f, "triangle density limit",
@@ -457,6 +465,7 @@ void RegisterLodSettingsCategory()
     sizeCullSlider.Step = kSizeCullStepPx;
     sizeCullSlider.Get = []()
     { return Rendering::LodProjectSettings::Load(WorkspaceRoot()).EffectiveSizeCullPx(); };
+    sizeCullSlider.Preview = MakePreview(&LodSettings::SizeCullPx);
     sizeCullSlider.Set = [](float value)
     { SetKnob(&LodSettings::SizeCullPx, &LodSettings::EffectiveSizeCullPx, 1.0f, "small object cull", value); };
     sizeCull.Control = sizeCullSlider;

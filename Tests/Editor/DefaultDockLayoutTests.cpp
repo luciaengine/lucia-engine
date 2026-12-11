@@ -105,7 +105,8 @@ TEST(DefaultDockLayout, HoldsTheScribePanelAsATabBehindTheInspector)
     const DockNode* leaf = FindLeafWithTab(config.defaultLayout.root.get(), EditorPanelIds::Inspector);
     ASSERT_NE(leaf, nullptr) << "the default layout has no Inspector tab";
 
-    EXPECT_EQ(leaf->GetTabs(), (std::vector<std::string>{EditorPanelIds::Inspector, kScribePanelId}));
+    EXPECT_EQ(leaf->GetTabs(),
+              (std::vector<std::string>{EditorPanelIds::Inspector, EditorPanelIds::Build, kScribePanelId}));
     EXPECT_EQ(leaf->GetActivePanelId(), EditorPanelIds::Inspector);
 }
 

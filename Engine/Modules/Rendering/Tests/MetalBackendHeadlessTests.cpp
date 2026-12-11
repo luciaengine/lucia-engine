@@ -3937,6 +3937,7 @@ TEST(MetalCommandList, ADrawAfterItsPipelineAndIndexBufferAreDestroyedDrawsWithW
     scene.Indices = {};
     cl->DrawIndexed(4, 1);
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(scene.Target, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(scene.Target, scene.Readback, StripQuadScene::kDim, StripQuadScene::kDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -4369,6 +4370,7 @@ TEST(MetalCommandList, AnIndirectCountDrawAfterItsPipelineAndIndexBufferAreDestr
     scene.Indices = {};
     cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, 1, sizeof(DrawRecord));
     cl->EndRenderPass();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(scene.Target, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(scene.Target, scene.Readback, StripQuadScene::kDim, StripQuadScene::kDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});
@@ -4780,6 +4782,7 @@ LimitedPagesFrame DrawFrameWithPageLimits(IDevice& device, const MetalIndirectCo
             cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, maxDrawCount, sizeof(DrawRecord), 0, 0);
         }
         cl->EndRenderPass();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
         cl->CopyTextureToBuffer(target, readback, kCellTargetDim, kCellTargetDim);
         cl->End();
         device.ExecuteCommandLists({cl.get()});
@@ -6400,6 +6403,11 @@ TEST(MetalDescriptorSets, RebindingAnUnchangedSetOnOneEncoderWalksItsResidentsOn
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (static_cast<MetalDevice&>(*device).UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Counts per-encoder useResources declarations; Metal 4 uses a device residency set";
+    }
     const DescriptorSetLayoutDesc layout = MakeUniformStorageLayout();
     PipelineHandle pipeline = CreateUniformStoragePipeline(*device, layout);
     ASSERT_TRUE(pipeline.IsValid());
@@ -6612,6 +6620,11 @@ TEST(MetalGpuDrivenFence, AReadThroughAnAddressSeesAWriteThroughABindingTwoPasse
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (!static_cast<MetalDevice&>(*device).UsesResidencySet())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "the device does not use the Metal 3 GPU-driven fence";
+    }
     const DescriptorSetLayoutDesc layout = MakeUniformStorageLayout();
     PipelineHandle plainPipeline = CreateUniformStoragePipeline(*device, layout);
     ASSERT_TRUE(plainPipeline.IsValid());
@@ -6712,6 +6725,11 @@ TEST(MetalDescriptorSets, ASetUpdatedBetweenTwoBindsOnOneEncoderDeclaresItsNewRe
         GTEST_SKIP() << "Metal backend unavailable";
     }
     auto& metalDevice = static_cast<MetalDevice&>(*device);
+    if (metalDevice.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Counts per-encoder useResources declarations; Metal 4 uses a device residency set";
+    }
     const DescriptorSetLayoutDesc layout = MakeUniformStorageLayout();
     PipelineHandle pipeline = CreateUniformStoragePipeline(*device, layout);
     ASSERT_TRUE(pipeline.IsValid());
@@ -6762,6 +6780,11 @@ TEST(MetalDescriptorSets, ATransientSetAtARecycledTableDeclaresItsOwnResources)
         GTEST_SKIP() << "Metal backend unavailable";
     }
     auto& metalDevice = static_cast<MetalDevice&>(*device);
+    if (metalDevice.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Counts per-encoder useResources declarations; Metal 4 uses a device residency set";
+    }
     const DescriptorSetLayoutDesc layout = MakeUniformStorageLayout();
     PipelineHandle pipeline = CreateUniformStoragePipeline(*device, layout);
     ASSERT_TRUE(pipeline.IsValid());
@@ -7894,6 +7917,11 @@ TEST_F(MetalTimestampSpans, RenderGraphFoldsOneEncoderSharedByTwoPassesIntoOneMe
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
+    if (static_cast<MetalDevice&>(*device).UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Copies run on named compute encoders per pass on Metal 4; GE_METAL_DISABLE_METAL4=1 tests shared blit spans";
+    }
     IQueryPool* pool = device->GetQueryPool();
     if (pool == nullptr || !pool->IsValid())
     {
@@ -7972,16 +8000,32 @@ namespace
 class ComputeEncoderRecorder
 {
   public:
-    explicit ComputeEncoderRecorder(MTL::Device* device)
+    explicit ComputeEncoderRecorder(MTL::Device* device, bool metal4 = false)
     {
         NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
-        MTL::CommandQueue* queue = device->newCommandQueue();
-        MTL::ComputeCommandEncoder* encoder = queue->commandBuffer()->computeCommandEncoder();
-        Class encoderClass = object_getClass(reinterpret_cast<id>(encoder));
+        Class encoderClass = nullptr;
+        if (metal4)
+        {
+            MTL4::CommandAllocator* allocator = device->newCommandAllocator();
+            MTL4::CommandBuffer* cmdBuf = device->newCommandBuffer();
+            cmdBuf->beginCommandBuffer(allocator);
+            MTL4::ComputeCommandEncoder* encoder = cmdBuf->computeCommandEncoder();
+            encoderClass = object_getClass(reinterpret_cast<id>(encoder));
+            encoder->endEncoding();
+            cmdBuf->endCommandBuffer();
+            cmdBuf->release();
+            allocator->release();
+        }
+        else
+        {
+            MTL::CommandQueue* queue = device->newCommandQueue();
+            MTL::ComputeCommandEncoder* encoder = queue->commandBuffer()->computeCommandEncoder();
+            encoderClass = object_getClass(reinterpret_cast<id>(encoder));
+            encoder->endEncoding();
+            queue->release();
+        }
         m_LabelMethod = class_getInstanceMethod(encoderClass, sel_registerName("setLabel:"));
         m_PopMethod = class_getInstanceMethod(encoderClass, sel_registerName("popDebugGroup"));
-        encoder->endEncoding();
-        queue->release();
         pool->release();
         if (m_LabelMethod != nullptr && m_PopMethod != nullptr)
         {
@@ -8027,7 +8071,9 @@ class ComputeEncoderRecorder
     {
         if (label != nullptr && label->length() > 0 && IsComputeEncoder(self))
         {
-            s_Active->m_Labels.emplace_back(label->utf8String());
+            const std::string_view text(label->utf8String());
+            if (!text.starts_with("DriverCmdBufLevel"))
+                s_Active->m_Labels.emplace_back(text);
         }
         reinterpret_cast<void (*)(id, SEL, NS::String*)>(s_Active->m_OriginalLabel)(self, selector, label);
     }
@@ -8053,7 +8099,7 @@ class ComputeEncoderRecorder
 
 // Each render-graph pass that dispatches gets its own compute encoder, named after the pass. Then a GPU trace row and
 // the pass's own timing read that pass alone, as on Vulkan. Two compute passes in a row must not share one encoder.
-TEST(MetalTimestampSpans, EachComputePassRecordsIntoItsOwnNamedEncoder)
+TEST_F(MetalTimestampSpans, EachComputePassRecordsIntoItsOwnNamedEncoder)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
@@ -8075,7 +8121,8 @@ TEST(MetalTimestampSpans, EachComputePassRecordsIntoItsOwnNamedEncoder)
     DescriptorSetHandle set = CreateUniformStorageSet(*device, layout, uniform, storage);
     ASSERT_TRUE(set.IsValid());
 
-    ComputeEncoderRecorder recorder(static_cast<MetalDevice&>(*device).GetMTLDevice());
+    auto& metalDevice = static_cast<MetalDevice&>(*device);
+    ComputeEncoderRecorder recorder(metalDevice.GetMTLDevice(), metalDevice.UsesMetal4());
     ASSERT_TRUE(recorder.IsArmed());
 
     BufferDesc written{};
@@ -8130,7 +8177,7 @@ TEST(MetalTimestampSpans, EachComputePassRecordsIntoItsOwnNamedEncoder)
 
 // A pass that begins while a compute encoder from outside any event is open gets its own encoder, named after the
 // pass. The open encoder has no name, so a pass that joined it would get no row of its own.
-TEST(MetalTimestampSpans, PassAfterADispatchOutsideAnyEventGetsItsOwnNamedEncoder)
+TEST_F(MetalTimestampSpans, PassAfterADispatchOutsideAnyEventGetsItsOwnNamedEncoder)
 {
     auto device = CreateHeadlessMetalDevice();
     if (!device)
@@ -8147,7 +8194,8 @@ TEST(MetalTimestampSpans, PassAfterADispatchOutsideAnyEventGetsItsOwnNamedEncode
     DescriptorSetHandle set = CreateUniformStorageSet(*device, layout, uniform, storage);
     ASSERT_TRUE(set.IsValid());
 
-    ComputeEncoderRecorder recorder(static_cast<MetalDevice&>(*device).GetMTLDevice());
+    auto& metalDevice = static_cast<MetalDevice&>(*device);
+    ComputeEncoderRecorder recorder(metalDevice.GetMTLDevice(), metalDevice.UsesMetal4());
     ASSERT_TRUE(recorder.IsArmed());
 
     // A new encoder starts with no binds, so the pass sets its pipeline and set again, as a render-graph pass does.
@@ -8862,7 +8910,6 @@ TEST(MetalCommandList, NonIndirectRenderPassSkipsIndirectCountTranslation)
     ASSERT_TRUE(target.IsValid());
 
     auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
-    auto* metalCl = static_cast<MetalCommandList*>(cl.get());
     RenderPassDesc rp{};
     rp.colorTargets[0] = target;
     rp.colorTargetCount = 1;
@@ -8874,7 +8921,13 @@ TEST(MetalCommandList, NonIndirectRenderPassSkipsIndirectCountTranslation)
     cl->End();
 
 #if GE_DEBUG_INSTRUMENTATION
-    EXPECT_EQ(metalCl->DebugGetIndirectCountTranslationCount(), 0u);
+    auto& metalDevice = static_cast<MetalDevice&>(*device);
+    const auto getTranslationCount = [&]() -> uint64_t {
+        return metalDevice.UsesMetal4()
+                   ? static_cast<Metal4CommandList*>(cl.get())->DebugGetIndirectCountTranslationCount()
+                   : static_cast<MetalCommandList*>(cl.get())->DebugGetIndirectCountTranslationCount();
+    };
+    EXPECT_EQ(getTranslationCount(), 0u);
 #endif
 
     rp.mayDrawIndirectCount = true;
@@ -8884,7 +8937,7 @@ TEST(MetalCommandList, NonIndirectRenderPassSkipsIndirectCountTranslation)
     cl->End();
 
 #if GE_DEBUG_INSTRUMENTATION
-    EXPECT_EQ(metalCl->DebugGetIndirectCountTranslationCount(), 1u);
+    EXPECT_EQ(getTranslationCount(), 1u);
 #endif
 
     device->DestroyTexture(target);

@@ -832,7 +832,7 @@ class DepthPassPreparation
         }
 
         const EntityDepthHead depthHead = ChooseEntityDepthHead(*material, *entry, entryBindings,
-                                                                m_Data.Params.PassType, m_PassKeywords,
+                                                                m_Data.Params.PassType, kEntityDepthPassKeywords,
                                                                 m_Services.CpuDrawStream != nullptr);
         const Rendering::VertexAttributeFlags depthVertexFlags = depthHead.DepthVertexFlags;
         const DepthSegmentPipelineChoice& head = depthHead.Choice;

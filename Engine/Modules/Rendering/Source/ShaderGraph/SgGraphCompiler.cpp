@@ -603,8 +603,6 @@ void EmitSurfaceFields(CompileContext& ctx, const SgGraphNode& node, const std::
     auto& body = *ctx.nodeBody;
     const auto input = SurfaceInputExpression(ctx, node, "Surface");
     body += "    SurfaceOutput " + target + " = " + (input.empty() ? "DefaultSurfaceOutput()" : input) + ";\n";
-    if (input.empty())
-        body += "    " + target + ".normalWS = normalize(sIn.normalWS);\n";
     for (const auto& field : kSurfaceFields)
     {
         const auto* edge = FindEdgeTo(ctx.doc, node.Id, field.Port);
@@ -638,7 +636,10 @@ void EmitSurfaceFields(CompileContext& ctx, const SgGraphNode& node, const std::
         }
         body += "    " + target + "." + field.Member + " = " + expr + ";\n";
     }
-    if (input.empty() && !FindEdgeTo(ctx.doc, node.Id, "CoatNormal") && !node.PortDefaults.count("CoatNormal"))
+    const bool hasNormal =
+        FindEdgeTo(ctx.doc, node.Id, "Normal") != nullptr || node.PortDefaults.count("Normal") != 0;
+    if (input.empty() && hasNormal && !FindEdgeTo(ctx.doc, node.Id, "CoatNormal") &&
+        !node.PortDefaults.count("CoatNormal"))
         body += "    " + target + ".coatNormalWS = " + target + ".normalWS;\n";
 }
 

@@ -7,7 +7,7 @@
 #include "Inspectors/PostProcessEffects/ColorFilterEffectInspector.h"
 #include "Inspectors/PostProcessEffects/CrtEffectInspector.h"
 #include "Inspectors/PostProcessVolumeInspector.h"
-#include "Inspectors/RenderPipelineInspector.h"
+#include "Inspectors/RenderPipeline/RenderPipelineInspector.h"
 #include "Inspectors/VolumetricCloudsInspector.h"
 
 #include "Assets/RenderPipelineAsset.h"

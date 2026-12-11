@@ -527,7 +527,7 @@ TEST(SceneViewGizmoHelpersTests, AReleasedViewDropsItsGizmoStreamsAndAnOpenViewK
         ResetGizmoTriangleGroups(viewId);
     }
 
-    ReleaseGizmoGroups(closedView);
+    GameEngine::Editor::SceneTools::ReleaseGizmoGroups(closedView);
 
     for (const ViewId viewId : {closedView, openView})
     {

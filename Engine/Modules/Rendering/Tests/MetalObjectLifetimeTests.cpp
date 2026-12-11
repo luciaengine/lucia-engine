@@ -176,7 +176,9 @@ class CommandBufferRecorder : public ResultRecorder<0>
 
 // Each records the encoders of one kind that a command buffer of the given class makes.
 using BlitEncoderRecorder = ResultRecorder<1>;
+using BlitEncoderWithDescRecorder = ResultRecorder<5, id>;
 using ComputeEncoderRecorder = ResultRecorder<2>;
+using ComputeEncoderWithDescRecorder = ResultRecorder<6, id>;
 using RenderEncoderRecorder = ResultRecorder<3, id>;
 using AccelerationStructureEncoderRecorder = ResultRecorder<4>;
 
@@ -264,6 +266,11 @@ TEST(MetalCommandBufferLifetime, UploadsOutsideAFrameFreeTheirCommandBuffers)
         GTEST_SKIP() << "Metal backend unavailable";
     }
     auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal 3 MTLCommandQueue swizzle test is skipped on Metal 4";
+    }
     const TextureHandle texture = CreateUploadTarget(*device);
     ASSERT_TRUE(texture.IsValid());
     const std::vector<uint8_t> pixels(kTextureDim * kTextureDim * kTexelBytes, 0x7F);
@@ -297,9 +304,14 @@ TEST(MetalCommandBufferLifetime, AListWithEachEncoderKindOutsideAFrameFreesItsBu
         GTEST_SKIP() << "Metal backend unavailable";
     }
     auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal 3 MTLCommandQueue swizzle test is skipped on Metal 4";
+    }
     BufferDesc bufferDesc{};
     bufferDesc.size = kFillBytes;
-    bufferDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    bufferDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
     const BufferHandle buffer = device->CreateBuffer(bufferDesc);
     const TextureHandle target = CreateRenderTarget(*device, kTextureDim, 1);
     const TextureHandle mipChain = CreateRenderTarget(*device, kTextureDim * 2, 2);
@@ -312,12 +324,14 @@ TEST(MetalCommandBufferLifetime, AListWithEachEncoderKindOutsideAFrameFreesItsBu
     const Class commandBufferClass = CommandBufferClass(queue);
     CommandBufferRecorder buffers(queue);
     BlitEncoderRecorder blitEncoders(commandBufferClass, "blitCommandEncoder");
+    BlitEncoderWithDescRecorder blitEncodersWithDesc(commandBufferClass, "blitCommandEncoderWithDescriptor:");
     ComputeEncoderRecorder computeEncoders(commandBufferClass, "computeCommandEncoder");
+    ComputeEncoderWithDescRecorder computeEncodersWithDesc(commandBufferClass, "computeCommandEncoderWithDescriptor:");
     RenderEncoderRecorder renderEncoders(commandBufferClass, "renderCommandEncoderWithDescriptor:");
     LabelRecorder labels;
     ASSERT_TRUE(buffers.IsInstalled());
-    ASSERT_TRUE(blitEncoders.IsInstalled());
-    ASSERT_TRUE(computeEncoders.IsInstalled());
+    ASSERT_TRUE(blitEncoders.IsInstalled() || blitEncodersWithDesc.IsInstalled());
+    ASSERT_TRUE(computeEncoders.IsInstalled() || computeEncodersWithDesc.IsInstalled());
     ASSERT_TRUE(renderEncoders.IsInstalled());
     ASSERT_TRUE(labels.IsInstalled());
     const std::unique_ptr<CommandList> list = device->CreateCommandList(IDevice::QueueType::Graphics);
@@ -332,27 +346,32 @@ TEST(MetalCommandBufferLifetime, AListWithEachEncoderKindOutsideAFrameFreesItsBu
     list->EndEvent();
     list->ClearColorImageSubresource(target, 0, 0, GameEngine::ColorLinear(1.0f, 0.0f, 0.0f, 1.0f));
     list->BlitImageMip(mipChain, 0, 1);
+    list->CopyBuffer(buffer, buffer, 4, 0, 4);
     list->FillBuffer(buffer, 0, kFillBytes, 0u);
     list->End();
     device->ExecuteCommandLists({list.get()});
     buffers.Stop();
     blitEncoders.Stop();
+    blitEncodersWithDesc.Stop();
     computeEncoders.Stop();
+    computeEncodersWithDesc.Stop();
     renderEncoders.Stop();
     labels.Stop();
     device->WaitForIdle();
 
     EXPECT_EQ(buffers.RecordedCount(), 1u);
-    EXPECT_EQ(blitEncoders.RecordedCount(), 1u);
+    EXPECT_EQ(blitEncoders.RecordedCount() + blitEncodersWithDesc.RecordedCount(), 1u);
     // The word fill, and the indirect-count translation that a render pass encodes ahead of its draws.
-    EXPECT_GE(computeEncoders.RecordedCount(), 1u);
+    EXPECT_GE(computeEncoders.RecordedCount() + computeEncodersWithDesc.RecordedCount(), 1u);
     // The render pass, the clear and the mip blit.
     EXPECT_EQ(renderEncoders.RecordedCount(), 3u);
     // The two event names and the marker, and the label of each encoder that an event names.
     EXPECT_GE(labels.RecordedCount(), 3u);
     EXPECT_EQ(buffers.LiveCountAfter(kReleaseTimeout), 0u) << "the completed command buffer is still alive";
     EXPECT_EQ(blitEncoders.LiveCountAfter(kReleaseTimeout), 0u) << "blit encoders are still alive";
+    EXPECT_EQ(blitEncodersWithDesc.LiveCountAfter(kReleaseTimeout), 0u) << "blit encoders are still alive";
     EXPECT_EQ(computeEncoders.LiveCountAfter(kReleaseTimeout), 0u) << "compute encoders are still alive";
+    EXPECT_EQ(computeEncodersWithDesc.LiveCountAfter(kReleaseTimeout), 0u) << "compute encoders are still alive";
     EXPECT_EQ(renderEncoders.LiveCountAfter(kReleaseTimeout), 0u) << "render encoders are still alive";
     EXPECT_EQ(labels.LiveCountAfter(kReleaseTimeout), 0u) << "labels of the completed command buffer are still alive";
     device->DestroyBuffer(buffer);
@@ -374,6 +393,11 @@ TEST(MetalCommandBufferLifetime, AnAccelerationStructureEncoderOpenedOutsideAFra
         GTEST_SKIP() << "the device has no ray query support";
     }
     auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal 3 MTLCommandQueue swizzle test is skipped on Metal 4";
+    }
     AccelerationStructureEncoderRecorder encoders(CommandBufferClass(metal.GetQueue(IDevice::QueueType::Graphics)),
                                                   "accelerationStructureCommandEncoder");
     ASSERT_TRUE(encoders.IsInstalled());
@@ -390,7 +414,7 @@ TEST(MetalCommandBufferLifetime, AnAccelerationStructureEncoderOpenedOutsideAFra
     device->Shutdown();
 }
 
-// An idle wait commits one marker command buffer to each queue.
+// An idle wait drains queues and waits for in-flight work without committing extra marker command buffers.
 TEST(MetalCommandBufferLifetime, AnIdleWaitOutsideAFrameFreesItsCommandBuffers)
 {
     auto device = CreateHeadlessMetalDevice();
@@ -399,14 +423,19 @@ TEST(MetalCommandBufferLifetime, AnIdleWaitOutsideAFrameFreesItsCommandBuffers)
         GTEST_SKIP() << "Metal backend unavailable";
     }
     auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal 3 MTLCommandQueue swizzle test is skipped on Metal 4";
+    }
 
     CommandBufferRecorder recorder(metal.GetQueue(IDevice::QueueType::Graphics));
     ASSERT_TRUE(recorder.IsInstalled());
     device->WaitForIdle();
     recorder.Stop();
 
-    EXPECT_GT(recorder.RecordedCount(), 0u);
-    EXPECT_EQ(recorder.LiveCountAfter(kReleaseTimeout), 0u) << "completed idle-wait command buffers are still alive";
+    EXPECT_EQ(recorder.RecordedCount(), 0u);
+    EXPECT_EQ(recorder.LiveCountAfter(kReleaseTimeout), 0u) << "idle-wait command buffers are still alive";
     device->Shutdown();
 }
 
@@ -418,6 +447,11 @@ TEST(MetalCommandBufferLifetime, ATextureUploadSubmittedOutsideAFrameFreesItsCom
         GTEST_SKIP() << "Metal backend unavailable";
     }
     auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal 3 MTLCommandQueue swizzle test is skipped on Metal 4";
+    }
     const TextureHandle texture = CreateUploadTarget(*device);
     ASSERT_TRUE(texture.IsValid());
     const std::vector<uint8_t> pixels(kTextureDim * kTextureDim * kTexelBytes, 0x7F);
@@ -451,6 +485,11 @@ TEST(MetalCommandBufferLifetime, SubmitSignalsOutsideAFrameFreeTheirCommandBuffe
         GTEST_SKIP() << "Metal backend unavailable";
     }
     auto& metal = static_cast<MetalDevice&>(*device);
+    if (metal.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal 3 MTLCommandQueue swizzle test is skipped on Metal 4";
+    }
     const SemaphoreHandle first = device->CreateTimelineSemaphore(0);
     const SemaphoreHandle second = device->CreateTimelineSemaphore(0);
     ASSERT_TRUE(first.IsValid());

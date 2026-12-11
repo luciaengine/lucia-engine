@@ -680,20 +680,11 @@
 }
 
 .agent-row-status-part {
-	width: 100%;
 	min-width: 0;
-	min-height: 0;
 	flex-shrink: 1;
-	padding: 0;
-	border-width: 0;
-	background-color: transparent;
-	box-shadow: none;
-	outline: none;
-	font-family: var(--ui_font_family);
 	font-size: calc(12px * var(--prompt_text_scale, 1));
 	color: var(--ui_color_text_secondary);
 	white-space: normal;
-	overflow-wrap: break-word;
 }
 
 /* A narrow panel (AgentConversationRow::SetCallsStacked): the footer stacks, the status on

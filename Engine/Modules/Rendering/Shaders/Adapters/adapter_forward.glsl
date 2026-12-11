@@ -1191,7 +1191,7 @@ void main()
     ge_SurfaceReceivesShadows = (vInstanceFlags & 2u) != 0u;
 #endif
 
-#if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_USER_CUSTOM_LIGHTING)
+#if defined(ALPHA_TEST) && defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_USER_CUSTOM_LIGHTING)
     // Shadow debug can return an opaque diagnostic before the regular cutoff.
     #ifdef HAS_SHADOWS
     const bool deferAlphaCutoff = GE_ShadowDebugMode() != 0;

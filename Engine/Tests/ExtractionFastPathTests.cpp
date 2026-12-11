@@ -38,6 +38,7 @@
 #include "Engine/Rendering/SortingLayers.h"
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/Rendering/GIEmitter.h"
 #include "Components/Rendering/InstanceColor.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/LODGroup.h"
@@ -1261,6 +1262,15 @@ TEST_F(ExtractionFastPathTest, AMaterialThatRecordsWaitForPreparesOnlyThoseRecor
                   1);
     }
 }
+
+namespace
+{
+uint32 InstanceFlagsOf(ExtractionHarness& h, const ECS::Entity& e)
+{
+    const auto* mg = h.world->GetComponent<MeshGPUData>(e.GetHandle());
+    return mg ? h.rs.GetGPUScene()->GetInstances()[mg->instanceIndex].flags : 0u;
+}
+} // namespace
 
 // A material that records draw, registered again with a new depth class, re-flags those records through a full pass.
 TEST_F(ExtractionFastPathTest, AnInUseMaterialRegisteredWithANewDepthClassReflagsItsRecords)

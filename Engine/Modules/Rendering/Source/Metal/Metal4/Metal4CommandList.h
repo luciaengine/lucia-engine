@@ -137,6 +137,9 @@ class Metal4CommandList : public CommandList
     void RecordTimestampQuery(MetalQueryPool& pool, uint32_t queryIndex, TimestampPoint point);
     /// See MetalCommandList::SetVisibilityResultMode.
     void SetVisibilityResultMode(uint32_t mode, uint64_t offsetBytes);
+#if GE_DEBUG_INSTRUMENTATION
+    uint64_t DebugGetIndirectCountTranslationCount() const { return m_IndirectCount.DebugGetTranslationCount(); }
+#endif
 
   private:
     friend struct MetalCommandListTestAccess;
@@ -190,7 +193,12 @@ class Metal4CommandList : public CommandList
     PipelineHandle m_CurrentPipelineHandle{};
     // The render pipeline whose state the open render encoder has; reset per encoder.
     PipelineHandle m_AppliedRenderPipeline{};
+    MTL::PrimitiveType m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    bool m_FragmentSamplesTextures = false;
+    bool m_UsesPaddedCountedDraws = false;
+    bool m_PassMayDrawIndirectCount = false;
     BufferHandle m_IndexBuffer{};
+    MTL::Buffer* m_IndexMtlBuffer = nullptr;
     MTL::IndexType m_IndexType = MTL::IndexTypeUInt16;
     std::array<BufferHandle, VertexBinding::Count> m_VertexBuffers{};
 

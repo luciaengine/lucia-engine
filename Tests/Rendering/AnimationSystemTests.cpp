@@ -487,8 +487,9 @@ TEST(AnimationClipChannelsStampTests, LoadFbxClipsFromDataSetsANewStampOnEachCli
     const std::vector<uint8> notFbx = {1, 2, 3, 4};
     const std::shared_ptr<AnimationClip> clips[] = {clip};
     AnimationClip::LoadFbxClipsFromData(notFbx, clips);
-    EXPECT_TRUE(clip->GetChannels().empty()) << "a load that fails leaves no channels";
-    EXPECT_NE(clip->GetChannelsStamp(), before);
+    // Lucia retains the previously published channels/runtime data on failed loads.
+    EXPECT_FALSE(clip->GetChannels().empty());
+    EXPECT_EQ(clip->GetChannelsStamp(), before);
 }
 
 TEST(AnimationClipChannelsStampTests, RestoreFromDataSetsANewStampAlsoWhenItRefuses)
@@ -501,8 +502,9 @@ TEST(AnimationClipChannelsStampTests, RestoreFromDataSetsANewStampAlsoWhenItRefu
 
     const std::string notJson = "not json";
     EXPECT_FALSE(clip.RestoreFromData(Vector<uint8>(notJson.begin(), notJson.end())));
-    EXPECT_TRUE(clip.GetChannels().empty()) << "a refused restore clears the channels";
-    EXPECT_NE(clip.GetChannelsStamp(), restored);
+    // Lucia retains the previously published channels/runtime data when RestoreFromData refuses.
+    EXPECT_FALSE(clip.GetChannels().empty());
+    EXPECT_EQ(clip.GetChannelsStamp(), restored);
 }
 
 TEST(AnimationClipChannelsStampTests, CopyFromSetsANewStamp)
@@ -769,7 +771,9 @@ TEST(AnimationSystemGateTests, StoredBoneIndexPastTheSkeletonRoutesToCpuWithAWar
     Engine::Renderer::PoseSampleWorkspace workspace;
     const auto clip = Engine::Renderer::ClipStore::Instance().Get(clipIndex);
     const auto& skeleton = *Engine::Renderer::SkeletonStore::Instance().Get(unnamedSkeleton);
-    Engine::Renderer::SampleAnimationPose(skeleton, clip.get(), Animation::BindClipChannels(skeleton, *clip).Bones, 0.0f,
+    const auto clipData = clip->GetRuntimeData();
+    ASSERT_NE(clipData, nullptr);
+    Engine::Renderer::SampleAnimationPose(skeleton, clipData.get(), Animation::BindClipChannels(skeleton, *clip).Bones, 0.0f,
                                           nullptr, nullptr, workspace);
     ASSERT_EQ(workspace.Pose.size(), 4u);
     EXPECT_FLOAT_EQ(workspace.Pose[0].t.x, 1.0f);

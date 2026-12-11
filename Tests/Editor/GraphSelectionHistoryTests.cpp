@@ -31,20 +31,20 @@ protected:
 
     UndoRedoService::SnapshotTarget Target()
     {
-        UndoRedoService::SnapshotTarget target;
-        target.Capture = [this](auto& bytes)
-        {
-            if (!m_CaptureAllowed)
-                return false;
-            const std::string json = Graph::ToJson(m_Model);
-            bytes.assign(json.begin(), json.end());
-            return true;
-        };
-        target.Apply = [this](const auto& bytes)
-        {
-            return Graph::FromJson(std::string(bytes.begin(), bytes.end()), m_Model);
-        };
-        return target;
+        return UndoRedoService::SnapshotTarget(
+            this,
+            [](GraphSelectionHistoryTest* const& self, UndoRedoService::SnapshotTarget::Snapshot& bytes)
+            {
+                if (!self->m_CaptureAllowed)
+                    return false;
+                const std::string json = Graph::ToJson(self->m_Model);
+                bytes.assign(json.begin(), json.end());
+                return true;
+            },
+            [](GraphSelectionHistoryTest* const& self, const UndoRedoService::SnapshotTarget::Snapshot& bytes)
+            {
+                return Graph::FromJson(std::string(bytes.begin(), bytes.end()), self->m_Model);
+            });
     }
 
     void Move(const std::unordered_set<std::string>& nodes, float delta)
@@ -103,9 +103,12 @@ TEST_F(GraphSelectionHistoryTest, ChangingMembershipOfAMultiSelectionEndsTheMove
 TEST_F(GraphSelectionHistoryTest, RefreshingTheSameSelectionDoesNotRecordThePendingMove)
 {
     ASSERT_TRUE(Select({"a"}));
-    Move({"a"}, 10.0f);
+    auto edit = m_History.BeginInteractiveEdit("Move Nodes", Target());
+    ASSERT_TRUE(static_cast<bool>(edit));
+    edit.Preview([this] { m_Model.FindNode("a")->PositionX += 10.0f; });
     ASSERT_TRUE(Select({"a"}));
     EXPECT_TRUE(m_History.GetHistoryNodes().empty());
+    edit.Commit();
     Move({"a"}, 20.0f);
     m_History.Undo();
     EXPECT_FLOAT_EQ(m_Model.FindNode("a")->PositionX, 10.0f);
@@ -116,9 +119,16 @@ TEST_F(GraphSelectionHistoryTest, RefreshingTheSameSelectionDoesNotRecordThePend
 TEST_F(GraphSelectionHistoryTest, SelectionIterationOrderDoesNotRecordThePendingMove)
 {
     ASSERT_TRUE(Select({"a", "b"}));
-    Move({"a", "b"}, 10.0f);
+    auto edit = m_History.BeginInteractiveEdit("Move Nodes", Target());
+    ASSERT_TRUE(static_cast<bool>(edit));
+    edit.Preview([this]
+    {
+        m_Model.FindNode("a")->PositionX += 10.0f;
+        m_Model.FindNode("b")->PositionX += 10.0f;
+    });
     ASSERT_TRUE(Select({"b", "a"}));
     EXPECT_TRUE(m_History.GetHistoryNodes().empty());
+    edit.Commit();
     Move({"a", "b"}, 20.0f);
     m_History.Undo();
     EXPECT_FLOAT_EQ(m_Model.FindNode("a")->PositionX, 10.0f);

@@ -172,7 +172,7 @@ TEST(RenderOrigin, CameraEyeIsTheEyeItWasSetWithInEverySector)
     cam.proj = MakePerspectiveLH_ZO_ReverseZ(ToRadians(60.0f), 16.0f / 9.0f, 0.1f, 1.0e7f);
     cam.viewProj = cam.proj * cam.view;
     Origin::SetCameraEye(cam, eyes[1]);
-    ASSERT_EQ(Origin::CameraRenderOriginSector(cam).y, 1);
+    ASSERT_EQ(Origin::CameraRenderOriginSector(cam).Y, 1);
     const Vector3 relative = Origin::CameraEyeRelativeToOrigin(cam);
     EXPECT_EQ(relative.x, cam.cameraPos.x);
     EXPECT_EQ(relative.z, cam.cameraPos.z);
@@ -762,12 +762,12 @@ TEST(RenderOrigin, PostmultiplyTranslationBySectorDeltaProjectsFromTheOriginOfTh
     cam.viewProj = cam.proj * cam.view;
     Origin::SetCameraEye(cam, eye);
     const Vector3Int own = Origin::CameraRenderOriginSector(cam);
-    ASSERT_NE(own.x, 0) << "the eye is far from the origin";
+    ASSERT_NE(own.X, 0) << "the eye is far from the origin";
 
     EXPECT_EQ(0, std::memcmp(Origin::PostmultiplyTranslationBySectorDelta(cam.viewProjRel, own, own).Data(),
                              cam.viewProjRel.Data(), sizeof(cam.viewProjRel)));
 
-    const Vector3Int next{own.x + 1, own.y, own.z - 1};
+    const Vector3Int next{own.X + 1, own.Y, own.Z - 1};
     const WorldPosition point{eye.X + 2.0, eye.Y - 1.0, eye.Z + 30.0};
     const Vector3 fromOwn = point - WorldPosition::FromSector(own, Vector3{});
     const Vector3 fromNext = point - WorldPosition::FromSector(next, Vector3{});

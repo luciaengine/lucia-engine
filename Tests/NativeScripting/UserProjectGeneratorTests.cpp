@@ -6,6 +6,7 @@
 // a diagnostic) on the next engine touch; out-of-SDK layouts keep absolute paths.
 
 #include "NativeScripting/NativeBuildConfig.h"
+#include "NativeScripting/SdkManifest.h"
 #include "NativeScripting/UserProjectGenerator.h"
 #include "EngineLogCapture.h"
 #include "../TestTempDir.h"

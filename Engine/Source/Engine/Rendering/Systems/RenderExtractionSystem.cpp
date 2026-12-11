@@ -1697,10 +1697,7 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
         // carries exposure. Camera-driven views override this per-view from their own sensor below.
         PostProcessSettings worldSettings = worldStack.Any ? worldStack.Settings : PostProcessSettings{};
         if (worldCamData &&
-            shelters.Covers(Mathematics::WorldPosition::FromSector(
-                                worldCamData->originSector,
-                                {worldCamData->cameraPos.x, worldCamData->cameraPos.y, worldCamData->cameraPos.z}) -
-                            Mathematics::WorldPosition{}))
+            shelters.Covers({worldCamData->cameraPos.x, worldCamData->cameraPos.y, worldCamData->cameraPos.z}))
             worldSettings.LensRainIntensity = 0.0f;
         ApplyCameraExposure(worldSettings, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
         rs->SetWorldPostProcessSettings(worldId, worldSettings);
@@ -1758,10 +1755,7 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
                 ApplyCameraExposure(perView, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
             }
 
-            if (cam &&
-                shelters.Covers(Mathematics::WorldPosition::FromSector(
-                                    cam->originSector, {cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}) -
-                                Mathematics::WorldPosition{}))
+            if (cam && shelters.Covers({cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}))
                 perView.LensRainIntensity = 0.0f;
             if (any)
             {

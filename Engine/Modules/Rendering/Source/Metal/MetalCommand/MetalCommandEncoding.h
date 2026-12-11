@@ -62,7 +62,7 @@ void AssertSetDeclaresShaderWrites(uint32_t setIndex, const MetalDescriptorSet& 
 /// The Vulkan valid-usage rules of vkCmdDrawIndexedIndirectCount that keep the translate kernel's
 /// reads inside the caller's buffers. Returns why the draw is invalid, or null.
 const char* FindIndirectCountDrawError(const MetalBuffer* records, const MetalBuffer* count,
-                                       const MetalBuffer* indices, uint32_t maxDrawCount, uint32_t stride,
+                                       const MTL::Buffer* indices, uint32_t maxDrawCount, uint32_t stride,
                                        size_t recordsOffset, size_t countOffset);
 
 /// Metal returns command buffers, encoders, pass descriptors and strings autoreleased, and an

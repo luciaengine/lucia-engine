@@ -77,10 +77,13 @@ Mesh CrownMesh(float scale)
     const float half = 0.5f * kCrownLeafSide;
     while (crown.Vertices.size() < 4u * kCrownLeaves)
     {
-        const Mathematics::Vector3 center((2.0f * NextDustUnit(state) - 1.0f) * kCrownRadius,
-                                          (2.0f * NextDustUnit(state) - 1.0f) * kCrownRadius,
-                                          (2.0f * NextDustUnit(state) - 1.0f) * kCrownRadius);
-        const Mathematics::Vector3 normal = UniformDirection(NextDustUnit(state), NextDustUnit(state));
+        const float centerZ = (2.0f * NextDustUnit(state) - 1.0f) * kCrownRadius;
+        const float centerY = (2.0f * NextDustUnit(state) - 1.0f) * kCrownRadius;
+        const float centerX = (2.0f * NextDustUnit(state) - 1.0f) * kCrownRadius;
+        const Mathematics::Vector3 center(centerX, centerY, centerZ);
+        const float normalV = NextDustUnit(state);
+        const float normalU = NextDustUnit(state);
+        const Mathematics::Vector3 normal = UniformDirection(normalU, normalV);
         if (center.Length() > kCrownRadius)
             continue;
         const Mathematics::Vector3 helper =

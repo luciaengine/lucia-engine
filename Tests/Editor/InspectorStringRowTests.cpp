@@ -101,7 +101,7 @@ class InspectorStringRowTest : public ::testing::Test
 
     std::string StoredName(size_t index)
     {
-        return std::string(world.GetComponent<Components::AnimatedSprite2D>(entities[index])->AnimationName());
+        return std::string(world.GetComponent<Components::AnimatedSprite2D>(entities[index])->GetAnimationName());
     }
 
     ECS::World world{nullptr};

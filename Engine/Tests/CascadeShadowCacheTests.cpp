@@ -148,7 +148,7 @@ TEST(CascadeShadowCache, VerifiedCurrentCullSettlesWithoutAnExtraRaster)
     cache.OnRendered(kView, kSlot, changed, true);
     EXPECT_TRUE(cache.Evaluate(kView, kSlot, 4, changed, true, true).Skip);
 
-    cache.MarkUnderDrew(kView, kSlot);
+    cache.MarkUnderDrew(kView, kSlot, DepthUnderDrawKind::MissedDraws);
     const auto retry = cache.Evaluate(kView, kSlot, 5, changed, true, true);
     EXPECT_FALSE(retry.Skip);
     EXPECT_EQ(retry.Cause, CascadeCacheDirtyCause::ExecUnderDraw);
@@ -177,7 +177,7 @@ TEST(CascadeShadowCache, EachInputChangeMissesWithItsCause)
          CascadeCacheDirtyCause::CascadeFitChanged},
         {"casterFootprint", [](CascadeRenderInputs& in) { in.CasterFootprint.z += 0.05f; },
          CascadeCacheDirtyCause::CascadeFitChanged},
-        {"originSector", [](CascadeRenderInputs& in) { in.RenderOriginSector.y += 1; },
+        {"originSector", [](CascadeRenderInputs& in) { in.RenderOriginSector.Y += 1; },
          CascadeCacheDirtyCause::CascadeFitChanged},
         {"resolution", [](CascadeRenderInputs& in) { in.Resolution = 1024; },
          CascadeCacheDirtyCause::ConfigChanged},
@@ -1475,7 +1475,7 @@ TEST(CascadeStaticLayer, EachStaticKeyInputDropsTheLayerAndLiveOnlyInputsDoNot)
         {"lod bias", [](CascadeRenderInputs& in) { in.ShadowLODBias += 1.0f; }},
         {"world", [](CascadeRenderInputs& in) { ++in.WorldId; }},
         {"static layer", [](CascadeRenderInputs& in) { ++in.StaticLayerId; }},
-        {"sector", [](CascadeRenderInputs& in) { ++in.RenderOriginSector.x; }},
+        {"sector", [](CascadeRenderInputs& in) { ++in.RenderOriginSector.X; }},
     }};
     for (const auto& [name, mutate] : dropping)
     {

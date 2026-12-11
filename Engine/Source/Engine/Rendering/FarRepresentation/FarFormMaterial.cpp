@@ -25,7 +25,7 @@ namespace
 using ::GameEngine::Rendering::TextureFormat;
 using ::GameEngine::Rendering::TextureHandle;
 
-constexpr const char* kImpostorSurface = "Surfaces/impostor.glsl";
+constexpr const char* kImpostorSurface = "Surfaces/far_impostor.glsl";
 constexpr const char* kStaleMapFix = "bake the impostor again";
 // The quad is shaded, and writes its depth, where its view ray meets the stored depth (impostor.glsl).
 constexpr Rendering::MaterialKeyword kFarMaterialKeywords = Rendering::MaterialKeyword::SurfaceShadesAlongRay;

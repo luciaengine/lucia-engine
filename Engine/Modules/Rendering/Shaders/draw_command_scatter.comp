@@ -411,6 +411,16 @@ vec3 ge_InstanceCenterRelativeToOrigin(uint instanceIndex)
                                   ivec3(pc.originSectorX, pc.originSectorY, pc.originSectorZ));
 }
 
+// The center of an instance's far sphere in the frame of cameraPos: stored local to the instance's sector.
+vec3 ge_FarSphereCenterRelativeToOrigin(uint instanceIndex)
+{
+    return ge_SectorRelativePoint(vec3(farSpheres[instanceIndex].centerX, farSpheres[instanceIndex].centerY,
+                                       farSpheres[instanceIndex].centerZ),
+                                  ge_UnpackInstanceSector(instances[instanceIndex].sectorPacked0,
+                                                          instances[instanceIndex].sectorPacked1),
+                                  ivec3(pc.originSectorX, pc.originSectorY, pc.originSectorZ));
+}
+
 // The distance that impostor coverage measures, in meters.
 // `center` is relative to the slice's origin sector. No instance measures nearer
 // than pc.lodMinDistance: a shadow cascade has no receiver nearer than that.
@@ -513,6 +523,40 @@ uint ge_SelectLOD(uint instanceIndex, uint meshIndex, float sliceCoverage, float
 // False for kLodHistoryNear and kLodHistoryFar: the selection draws nothing.
 bool ge_LevelDraws(uint level) {
     return level < kMaxMeshLODs;
+}
+
+// A row with far terms: far gives a part kLodHistoryFar and the far quad level 0; near gives the part its mesh level
+// and the far quad kLodHistoryNear. The far decision reads binding 15. A forced level keeps the model near; a forced
+// far form needs a match unit, so a spot, area or point slice stays near. Binding 10 is read only under the dwell band.
+uint ge_SelectFarFormLevel(uint instanceIndex, uint meshIndex, uint farTerms, float sliceCoverage, float instLodBias) {
+    bool farQuad = (meshes[meshIndex].lodFlags & kLodFarQuadBit) != 0u;
+    bool far = false;
+    if (sliceLevel.forceLod == GE_LOD_FORCE_FAR) {
+        far = sliceLevel.projScaleY > 0.0 && (sliceLevel.pixelsToCoverage > 0.0 || sliceLevel.farTexelWorldSize > 0.0);
+    } else if (sliceLevel.forceLod == GE_LOD_AUTO_SELECT) {
+        bool prevFar = false;
+        if (sliceLevel.lodHysteresisBand > 0.0) {
+            uint prev = prevLod[instanceIndex];
+            prevFar = farQuad ? prev == 0u : prev == kLodHistoryFar;
+        }
+        vec2 terms = unpackHalf2x16(farTerms);
+        float farRadius = farSpheres[instanceIndex].radius;
+        float farCoverage = 0.0;
+        if (sliceLevel.projScaleY > 0.0)
+            farCoverage = ge_SliceCoverage(vec3(pc.cameraPosX, pc.cameraPosY, pc.cameraPosZ),
+                                           ge_FarSphereCenterRelativeToOrigin(instanceIndex), farRadius,
+                                           sliceLevel.projScaleY, sliceLevel.clipWPerDistance,
+                                           sliceLevel.clipWConstant);
+        float density = ge_DensityToCoverage(farCoverage, farRadius, sliceLevel.densityToCoverage,
+                                             sliceLevel.densityToRadius);
+        float matchUnit = ge_FarMatchUnitToCoverage(farCoverage, farRadius, sliceLevel.pixelsToCoverage,
+                                                    sliceLevel.farTexelWorldSize);
+        far = ge_FarDecision(sliceLevel.projScaleY, farCoverage,
+                             farSpheres[instanceIndex].lodBias + sliceLevel.lodBiasGlobal, density,
+                             terms.x, matchUnit, terms.y, prevFar, sliceLevel.lodHysteresisBand);
+    }
+    if (farQuad) return far ? 0u : kLodHistoryNear;
+    return far ? kLodHistoryFar : ge_SelectLOD(instanceIndex, meshIndex, sliceCoverage, instLodBias);
 }
 
 // Per-(instance, view) crossfade state machine. Returns true when this instance
@@ -836,13 +880,20 @@ void main() {
     // The instance's projected size in this slice, computed once and only when a rule reads it:
     // the size cull when it is on, and, with no forced level, the level scan of a mesh with several
     // levels. A slice whose projScaleY is 0 reads neither.
+    uint farTerms = ((meshes[meshIndex].lodFlags & kGPUMeshLodImpostorBit) == 0u) ? meshes[meshIndex].impostorCard : 0u;
     bool scansLevels = (!drawCard || impostorWeight != 0u) && meshes[meshIndex].lodCount > 1u && !ge_SliceForcesLevel();
     float sliceCoverage = 0.0;
     if (sliceLevel.projScaleY > 0.0 && (sliceLevel.smallCullCoverage > 0.0 || scansLevels)) {
-        sliceCoverage = ge_SliceCoverage(vec3(pc.cameraPosX, pc.cameraPosY, pc.cameraPosZ),
-                                         ge_InstanceCenterRelativeToOrigin(instanceIndex),
-                                         instances[instanceIndex].boundingRadius, sliceLevel.projScaleY,
-                                         sliceLevel.clipWPerDistance, sliceLevel.clipWConstant);
+        vec3 eye = vec3(pc.cameraPosX, pc.cameraPosY, pc.cameraPosZ);
+        vec3 center = ge_InstanceCenterRelativeToOrigin(instanceIndex);
+        if (pc.lodMinDistance > 0.0) {
+            float clipW = max(max(distance(eye, center), pc.lodMinDistance) * sliceLevel.clipWPerDistance + sliceLevel.clipWConstant, kLodMinClipW);
+            sliceCoverage = instances[instanceIndex].boundingRadius * sliceLevel.projScaleY / clipW;
+        } else {
+            sliceCoverage = ge_SliceCoverage(eye, center, instances[instanceIndex].boundingRadius,
+                                             sliceLevel.projScaleY, sliceLevel.clipWPerDistance,
+                                             sliceLevel.clipWConstant);
+        }
     }
 
     // Size cull (0 = off, camera slices only). Must run BEFORE the cursor
@@ -868,8 +919,12 @@ void main() {
         ? ge_FindRepresentationBatch(meshIndex, materialIndex, flags) : kBatchNotFound;
     uint cardBatch = (drawCard || impostorWeight != 0u) && isPrimary
         ? ge_FindRepresentationBatch(pc.impostorCardMesh, cardMaterial, cardFlags) : kBatchNotFound;
-    uint meshLod = (!drawCard || impostorWeight != 0u)
-        ? ge_SelectLOD(instanceIndex, meshIndex, sliceCoverage, instances[instanceIndex].lodBias) : 0u;
+    uint meshLod = 0u;
+    if (!drawCard || impostorWeight != 0u) {
+        meshLod = farTerms != 0u
+            ? ge_SelectFarFormLevel(instanceIndex, meshIndex, farTerms, sliceCoverage, instances[instanceIndex].lodBias)
+            : ge_SelectLOD(instanceIndex, meshIndex, sliceCoverage, instances[instanceIndex].lodBias);
+    }
     uint batchId = drawCard ? cardBatch : meshBatch;
     uint drawMesh = drawCard ? pc.impostorCardMesh : meshIndex;
     uint lod = drawCard ? 0u : meshLod;
@@ -952,7 +1007,7 @@ void main() {
         // the pair is never half written.
     }
 
-    if (!wroteTail) {
+    if (!wroteTail && ge_LevelDraws(lod)) {
         if (drawCard && !isPrimary)
             return;
         BatchTableEntry entry = batchTable[batchId];

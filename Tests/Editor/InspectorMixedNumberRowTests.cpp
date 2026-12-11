@@ -5,6 +5,7 @@
 
 #include "InspectorRegistry.h"
 #include "Inspectors/DefaultComponentInspector.h"
+#include "Inspectors/InspectorColorSwatchRow.h"
 #include "Inspectors/InspectorDragHelpers.h"
 
 #include "Components/ComponentRegistration.h"
@@ -977,10 +978,10 @@ TEST(InspectorDefaultColorRowTest, SwatchReadoutAndPickerApplyWriteAllFourChanne
     InspectorDrag::ClearLabelDragState();
 
     constexpr ColorLinear kInitial{0.2f, 0.5f, 0.8f, 0.75f};
-    constexpr std::uint32_t kInitialSwatchArgb = 0xFF3380CCu;
+    const std::uint32_t kInitialSwatchArgb = InspectorUI::HdrColorToPickerState(kInitial, 1.0f).Argb;
     constexpr std::uint32_t kPreviewArgb = 0x40112233u;
     constexpr std::uint32_t kPickedArgb = 0x80CC6633u;
-    constexpr std::uint32_t kPickedSwatchArgb = 0xFFCC6633u;
+    constexpr std::uint32_t kPickedSwatchArgb = kPickedArgb | 0xFF000000u;
 
     ECS::World world{nullptr};
     Editor::UndoRedoService undo;
@@ -1043,14 +1044,14 @@ TEST(InspectorDefaultColorRowTest, SwatchReadoutAndPickerApplyWriteAllFourChanne
     pickerCallbacks->onValueChanging(kPreviewArgb, 1.0f);
     pickerCallbacks->onApply(kPickedArgb, 1.0f);
 
-    const ColorLinear expected = ColorUtils::UnpackArgb(kPickedArgb);
+    const ColorLinear expected = ColorUtils::ArgbToLinear(kPickedArgb);
     const ColorLinear& applied = world.GetComponent<ReflectedColor>(entity)->Tint;
     EXPECT_FLOAT_EQ(applied.r, expected.r);
     EXPECT_FLOAT_EQ(applied.g, expected.g);
     EXPECT_FLOAT_EQ(applied.b, expected.b);
     EXPECT_FLOAT_EQ(applied.a, expected.a);
     EXPECT_EQ(swatch->Style().Get(Style::BackgroundColor), kPickedSwatchArgb);
-    EXPECT_EQ(readout->GetText(), "(0.80, 0.40, 0.20)");
+    EXPECT_EQ(readout->GetText(), InspectorUI::FormatColorRgb(expected.r, expected.g, expected.b));
     EXPECT_EQ(undo.GetUndoCount(), 1u);
 
     undo.Undo();

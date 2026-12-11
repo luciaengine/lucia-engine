@@ -14,6 +14,8 @@
 // instances alike — so these pin the term there rather than per producer:
 // submit, derive with BuildWorldBatchKeys, then read the versions.
 
+#include "Engine/Rendering/CascadeMotionScheduler.h"
+#include "Engine/Rendering/CascadeShadowCache.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/WorldDrawBuilder.h"
@@ -24,6 +26,11 @@
 
 #include <span>
 
+using GameEngine::Engine::Renderer::CascadeCacheDirtyCause;
+using GameEngine::Engine::Renderer::CascadeRenderInputs;
+using GameEngine::Engine::Renderer::CascadeShadowCache;
+using GameEngine::Engine::Renderer::CascadeUpdateClass;
+using GameEngine::Engine::Renderer::ClassifyCascadeDirtyCause;
 using GameEngine::Engine::Renderer::Material;
 using GameEngine::Engine::Renderer::RenderServices;
 using GameEngine::Engine::Renderer::WorldDrawBuilder;

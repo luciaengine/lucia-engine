@@ -573,7 +573,7 @@ TEST(PcssLitExitContract, ProbeMakesTheSameExitCallsAsTheBranch)
     const std::string probe = ShadowPcssProbeSource();
     ASSERT_FALSE(src.empty());
     ASSERT_FALSE(probe.empty());
-    const auto pcss = src.find("if (quality == 3 && int(ge_shadowDebug.y) != 0)");
+    const auto pcss = src.find("if ((pcssWithFallback || quality == 3) && int(ge_shadowDebug.y) != 0)");
     ASSERT_NE(pcss, std::string::npos);
     const auto search = src.find("GE_BlockerSearch(", pcss);
     ASSERT_NE(search, std::string::npos);

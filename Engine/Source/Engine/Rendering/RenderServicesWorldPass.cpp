@@ -242,6 +242,7 @@ struct PreparedForwardDraw
     PreparedDrawBindings Bindings;
     Rendering::MeshGPUEntryBindings Geometry;
     DrawSubCommand Direct;
+    Rendering::VertexAttributeFlags DrawVertexFlags = Rendering::VertexAttributeFlags::None;
     std::optional<uint32_t> ServedVersion;
     uint32_t MaterialIndex = 0;
     bool IndexedDepthEqual = false;
@@ -278,8 +279,10 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
             return std::nullopt;
         if (!meshRegistry.TryGetDrawableBindings(*meshEntry, meshBindings))
             return std::nullopt;
-        effectiveFlags = BoundStreamVertexFlags(
-            *meshEntry, meshBindings, material && material->IgnoresVertexColor());
+        effectiveFlags =
+            (command.InternedPipeline.IsValid() && command.VertexFlags != Rendering::VertexAttributeFlags::None)
+                ? command.VertexFlags
+                : BoundStreamVertexFlags(*meshEntry, meshBindings, material && material->IgnoresVertexColor());
     }
 
     Rendering::PipelineHandle pipeline{};
@@ -335,9 +338,11 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
         meshBindings.coreVB = command.Geometry.AltGeom.VB;
         meshBindings.indexBuffer = command.Geometry.AltGeom.IB;
         meshBindings.indexType = static_cast<uint32_t>(command.Geometry.AltGeom.IndexType);
+        if (meshBindings.coreVB.IsValid())
+            effectiveFlags |= Rendering::VertexAttributeFlags::HasPosition;
     }
 
-    PreparedForwardDraw result{&command, bindings, meshBindings, direct, {}, 0};
+    PreparedForwardDraw result{&command, bindings, meshBindings, direct, effectiveFlags, {}, 0};
     if (served)
     {
         result.MaterialIndex = material->GetGpuSceneMaterialIndex();
@@ -561,16 +566,20 @@ void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderService
 {
     const auto& command = *prepared.Source;
     const auto& mesh = prepared.Geometry;
-    geometryBindings.BindVertexBuffer(mesh.coreVB, 0);
-    geometryBindings.BindVertexBuffer(mesh.tangentVB, 1);
-    geometryBindings.BindVertexBuffer(mesh.colorVB, 2);
-    geometryBindings.BindVertexBuffer(mesh.uv1VB, 3);
-    geometryBindings.BindVertexBuffer(mesh.jointsVB, 4);
-    geometryBindings.BindVertexBuffer(mesh.weightsVB, 5);
-    geometryBindings.BindVertexBuffer(mesh.joints1VB, 6);
-    geometryBindings.BindVertexBuffer(mesh.weights1VB, 7);
-    for (uint32_t streamIndex = 0; streamIndex < mesh.extraUvVB.size(); ++streamIndex)
-        geometryBindings.BindVertexBuffer(mesh.extraUvVB[streamIndex], 8u + streamIndex);
+    if (Rendering::HasFlag(prepared.DrawVertexFlags, Rendering::VertexAttributeFlags::HasPosition))
+        geometryBindings.BindVertexBuffer(mesh.coreVB, Rendering::VertexBinding::Core);
+    const Rendering::OptionalStreamBinds optionalStreams =
+        Rendering::CollectOptionalStreamBinds(prepared.DrawVertexFlags, mesh);
+    for (const Rendering::OptionalStreamBind& stream : optionalStreams.View())
+        geometryBindings.BindVertexBuffer(stream.Buffer, stream.Slot);
+    if (Rendering::HasFlag(prepared.DrawVertexFlags, Rendering::VertexAttributeFlags::HasJoints))
+        geometryBindings.BindVertexBuffer(mesh.jointsVB, Rendering::VertexBinding::Joints);
+    if (Rendering::HasFlag(prepared.DrawVertexFlags, Rendering::VertexAttributeFlags::HasWeights))
+        geometryBindings.BindVertexBuffer(mesh.weightsVB, Rendering::VertexBinding::Weights);
+    if (Rendering::HasFlag(prepared.DrawVertexFlags, Rendering::VertexAttributeFlags::HasJoints1))
+        geometryBindings.BindVertexBuffer(mesh.joints1VB, Rendering::VertexBinding::Joints1);
+    if (Rendering::HasFlag(prepared.DrawVertexFlags, Rendering::VertexAttributeFlags::HasWeights1))
+        geometryBindings.BindVertexBuffer(mesh.weights1VB, Rendering::VertexBinding::Weights1);
     geometryBindings.BindIndexBuffer(mesh.indexBuffer, static_cast<Rendering::IndexType>(mesh.indexType));
     auto& binder = services.Materials().Binder();
     if (prepared.StaticMeshletBindings.Pipeline.IsValid())
@@ -1825,7 +1834,7 @@ class RenderServices::WorldPassPreparation
 
             DrawCommand command{};
             command.Bindings = compatBindings;
-            PreparedForwardDraw prepared{nullptr, preparedBindings, entryBindings, {entry->indexCount, instances.Count, entry->firstIndex, 0u, static_cast<int32_t>(entry->vertexOffset)}, {}, material->GetGpuSceneMaterialIndex()};
+            PreparedForwardDraw prepared{nullptr, preparedBindings, entryBindings, {entry->indexCount, instances.Count, entry->firstIndex, 0u, static_cast<int32_t>(entry->vertexOffset)}, effectiveFlags, {}, material->GetGpuSceneMaterialIndex()};
             prepared.Geometry.indexType = entry->indexType;
             if (variantEntry)
                 prepared.ServedVersion = variantEntry->MaterialVersion;
@@ -1961,7 +1970,7 @@ class RenderServices::WorldPassPreparation
         command.IndirectCountOffset = countOffset;
         if (exactTail)
             m_Services.m_DrawStreamBuilder->ReportImpostorTail(countOffset, Rendering::GPUDrawStreamBuilder::FadePass::Color, true);
-        PreparedForwardDraw prepared{nullptr, preparedBindings, batch.Geometry, {}, {}, batch.Material->GetGpuSceneMaterialIndex()};
+        PreparedForwardDraw prepared{nullptr, preparedBindings, batch.Geometry, {}, batch.VertexFlags, {}, batch.Material->GetGpuSceneMaterialIndex()};
         prepared.Geometry.indexType = batch.Mesh->indexType;
         if (variantEntry)
             prepared.ServedVersion = variantEntry->MaterialVersion;
@@ -3048,7 +3057,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                     scope, phase, sliceCascadeIndex, prepassDepth, prepassDepthSampler).Prepare();
             });
         },
-        [this, data, viewId, viewportW, viewportH, letterbox, flipViewportY](RenderGraph::RGContext& ctx)
+        [this, data, viewId, viewportW, viewportH, letterbox, flipViewportY, scope, sliceCascadeIndex,
+         phase](RenderGraph::RGContext& ctx)
         {
             auto* cl = ctx.Cmd;
             if (!cl)
@@ -3094,6 +3104,10 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 return;
             auto& binder = Materials().Binder();
             uint32_t attribDrawsIssued = 0;
+            Rendering::IndirectSlotStats::Tally slotTally(
+                m_DrawStreamBuilder ? &m_DrawStreamBuilder->IndirectSlots() : nullptr,
+                scope == WorldPassDrawScope::TransmissiveOnly ? "color-transmissive" : "color",
+                static_cast<uint32_t>(viewId), sliceCascadeIndex, static_cast<uint8_t>(phase));
             DrawGeometryBindings geometryBindings(*cl);
 
             const auto& producerNames = Rendering::DrawProducerRegistry::ScopeNames();
@@ -3105,6 +3119,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 if (draw.Entity)
                 {
                     ++attribDrawsIssued;
+                    if (draw.Command.UseIndirect && draw.Command.IndirectCommandBuffer.IsValid())
+                        slotTally.Add(draw.MaxDrawCount);
                     PushMeshDrawIssuedDiagnostic("color", viewId, draw.MaterialIndex,
                                                  draw.MeshIndex, draw.MaxDrawCount, draw.RangeCount);
                 }
@@ -3427,8 +3443,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
             PassBindingContext pass{};
             pass.Cmd = cl;
 
-            constexpr uint32_t kForwardTrackedVertexSlots = 6;
-            DrawGeometryBindings geometryBindings(*cl, kForwardTrackedVertexSlots);
+            DrawGeometryBindings geometryBindings(*cl);
 
             for (const auto& prepared : data->Prepared)
                 RecordForwardDrawCommand(prepared, *this, pass, geometryBindings);

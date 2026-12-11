@@ -954,7 +954,7 @@ TEST(SceneIO, Save_FallbackIdCollision_ReloadLeavesNameEmpty)
 // from the index, in the writer's branch that keeps instances and in the branch that flattens them.
 TEST(SceneIO, Save_WithoutTagAssignment_UntaggedSectionsTakeSceneIdFromIndex)
 {
-    const auto dir = std::filesystem::temp_directory_path() / "GameEngine_SceneIOTests";
+    const auto dir = SceneTestDirectory();
     const auto prefabPath = MakeTempPath("fallback_id_crate.prefab");
     const auto scenePath = MakeTempPath("fallback_id_sections.scene");
     ASSERT_TRUE(WriteFile(prefabPath, "[prefab version=1]\n"
@@ -10925,9 +10925,8 @@ TEST(SceneIO, Save_PreservesEmbedBlocksOnOverwrite)
 // A save over a file with an [include] section keeps the include line and the comment above it.
 TEST(SceneIO, Save_PreservesIncludeAndItsCommentOnOverwrite)
 {
-    const auto dir = std::filesystem::temp_directory_path() / "GameEngine_SceneIOTests";
-    const auto includePath = (dir / "include_preserve_common.scene").lexically_normal();
-    const auto scenePath = (dir / "include_preserve.scene").lexically_normal();
+    const auto includePath = MakeTempPath("include_preserve_common.scene");
+    const auto scenePath = MakeTempPath("include_preserve.scene");
     ASSERT_TRUE(WriteFile(includePath, "[scene name=\"Common\" version=1]\n"));
 
     const std::string scene =
@@ -13329,17 +13328,6 @@ TEST(SceneIO, CommittedScenesLoadWithNoSkippedFieldAndNoUnknownComponent)
             if (relative.starts_with("Tests/Projects/PerformanceBenchmark/"))
                 continue;
             ++scenes;
-            std::filesystem::path assetRoot = entry.path().parent_path();
-            while (!IsAssetFolderName(assetRoot.filename()) && assetRoot != repo)
-                assetRoot = assetRoot.parent_path();
-            if (assetRoot == repo)
-                assetRoot = entry.path().parent_path();
-
-            FakeAssetResolver resolver;
-            resolver.SetRoot(assetRoot);
-            resolver.SetMintRequiresFileOnDisk(true);
-            if (assetRoot != editorAssets)
-                resolver.AddMountRoot(editorAssets);
             ECS::World world;
             const Scene::SceneInstantiateResult readResult = ReadCommittedScene(world, entry.path(), repo);
             const Scene::SceneDegradation& degradation = readResult.Degradation;
@@ -13478,7 +13466,7 @@ bool ProbeVolumeHolds(const Components::ReflectionProbe& probe, const Components
     const float32 nx = local.x / (scale.x * 0.5f);
     const float32 ny = local.y / (scale.y * 0.5f);
     const float32 nz = local.z / (scale.z * 0.5f);
-    if (probe.BoxProjection)
+    if (probe.InfluenceShape == Components::ReflectionProbeInfluenceShape::Box)
         return std::abs(nx) <= 1.0f && std::abs(ny) <= 1.0f && std::abs(nz) <= 1.0f;
     return nx * nx + ny * ny + nz * nz <= 1.0f;
 }
@@ -15938,7 +15926,7 @@ TEST(SceneIO, ValueCurveTargetNamesRoundTrip)
         w.AddComponentImmediate(saved, curve);
 
         std::vector<std::string> lines;
-        schema->Serialize(w, saved, Scene::SceneWriteContext{}, lines);
+        schema->Serialize(w, saved, Scene::SceneWriteContext::WithoutWorld(), lines);
         const auto line = std::find_if(lines.begin(), lines.end(), [&](const std::string& l)
                                        { return l.starts_with(kTargetPrefix); });
         ASSERT_NE(line, lines.end()) << entry.Name;

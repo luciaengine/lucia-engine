@@ -252,15 +252,15 @@ public:
     std::optional<NodeId> GetAnnouncedEditEntryId() const { return m_AnnouncedEntryId; }
 
     /// Records the pending command or the open drag as a revision. Call before a save, a document
-    /// switch or a discrete operation. A drag whose target cannot be read records nothing; the reason
-    /// is in GetLastError.
-    void CommitPendingEdit()
+    /// switch or a discrete operation. A drag whose target cannot be read records nothing and stays
+    /// open; the reason is in GetLastError.
+    bool CommitPendingEdit()
     {
         m_LastError.clear();
-        if (m_Pending)
-            FinishEdit(m_Pending);
+        if (m_Pending && !FinishEdit(m_Pending, /*keepOpenOnCaptureFailure=*/true))
+            return false;
         if (!m_PendingCommand)
-            return;
+            return true;
         auto command = std::move(m_PendingCommand);
         auto documents = std::move(m_PendingCommandDocuments);
         m_PendingCommandDocuments.Clear();
@@ -269,6 +269,7 @@ public:
             CommitInternal(std::move(command), id, std::move(documents));
         else
             NotifyHistoryChanged();
+        return true;
     }
     /// Takes the revisions and the save marks out. A document saved at the current revision stays
     /// saved at the start of the empty history left behind, as Clear keeps it.
@@ -597,20 +598,26 @@ private:
     }
     // Ends `edit`: records it when its target changed, then announces the commit.
     // Takes `edit` by value: the caller may pass m_Pending, which this resets.
-    void FinishEdit(std::shared_ptr<PendingEdit> edit)
+    bool FinishEdit(std::shared_ptr<PendingEdit> edit, bool keepOpenOnCaptureFailure = false)
     {
         if (!edit->Active)
-            return;
-        edit->Active = false;
-        if (m_Pending == edit)
-            m_Pending.reset();
+            return true;
         SnapshotTarget::Snapshot after;
         if (!edit->Target.Capture(after))
         {
             m_LastError = "Could not record \"" + edit->Name + "\": an entity or asset it changes no longer exists.";
+            if (!keepOpenOnCaptureFailure)
+            {
+                edit->Active = false;
+                if (m_Pending == edit)
+                    m_Pending.reset();
+            }
             NotifyHistoryChanged();
-            return;
+            return false;
         }
+        edit->Active = false;
+        if (m_Pending == edit)
+            m_Pending.reset();
         const bool changed = !edit->Target.Equal(edit->Before, after);
         NodeId entry = 0;
         if (changed)
@@ -623,6 +630,7 @@ private:
             AnnounceWithEntry(entry, [&edit]() { edit->Target.Notify(EditChangeKind::Commit); });
         }
         NotifyHistoryChanged();
+        return true;
     }
     void NotifyAlreadyApplied(const std::function<void()>& notify)
     {

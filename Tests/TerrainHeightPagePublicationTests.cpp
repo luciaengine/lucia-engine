@@ -39,8 +39,8 @@ PagedTerrainRequest PublicationRequest(uint64 identity)
     request.TerrainGeneration = 7;
     request.SourceIdentity = identity;
     request.Source.Generated = std::make_shared<const PageStreaming::GeneratedHeightPageProvider>(lattice);
-    request.Shape.Level0TexelX = 1.0f;
-    request.Shape.Level0TexelZ = 1.0f;
+    request.Shape.LatticeSizeX = 256.0f;
+    request.Shape.LatticeSizeZ = 256.0f;
     request.Shape.SamplesX = 257;
     request.Shape.SamplesZ = 257;
     request.Shape.MaxHeight = 1.0f;
@@ -56,7 +56,7 @@ void FillHeightUpload(HeightPageUpload& upload, float32 height)
 
 void LoadPublication(TerrainPages& pages, const PagedTerrainRequest& request, uint64 firstFrame)
 {
-    const Mathematics::Vector3 camera{128.0f, 10.0f, 128.0f};
+    const Mathematics::WorldPosition camera{128.0, 10.0, 128.0};
     const PageLevelView view = MakePageLevelView(kPageLevelReferenceRows, 1.0f, 11.0f);
     for (uint64 frame = firstFrame; frame < firstFrame + 20 && pages.Uploads().empty(); ++frame)
     {
@@ -68,7 +68,7 @@ void LoadPublication(TerrainPages& pages, const PagedTerrainRequest& request, ui
 void LoadSettledPublication(TerrainPages& pages, const PagedTerrainRequest& request)
 {
     FlatMap<uint32, HeightPageUpload> payloads;
-    const Mathematics::Vector3 camera{128.0f, 10.0f, 128.0f};
+    const Mathematics::WorldPosition camera{128.0, 10.0, 128.0};
     const PageLevelView view = MakePageLevelView(kPageLevelReferenceRows, 1.0f, 11.0f);
     for (uint64 frame = 2; frame < 90; ++frame)
     {
@@ -102,7 +102,7 @@ protected:
         m_Services = std::make_unique<Engine::Renderer::RenderServices>();
         ASSERT_TRUE(m_Services->Initialize(m_Device.get()));
         m_Publication = &m_Services->EnsureFeature<TerrainPageFeature>();
-        m_Pages = std::make_unique<TerrainPages>(nullptr, nullptr, HeightPageProfile{64, kDesktopHeightPages.DenseTableWords}, DesktopSurfacePageProfile());
+        m_Pages = std::make_unique<TerrainPages>(nullptr, HeightPageProfile{64, kDesktopHeightPages.DenseTableWords}, DesktopSurfacePageProfile());
         m_Pages->Update(1, 1.0f / 60.0f, false, 2);
         ASSERT_TRUE(m_Upload.Initialize("Upload", "{}", nullptr));
         m_Persistent = std::make_unique<Rendering::RenderGraph::RGResourcePool>(m_Device.get());
@@ -146,8 +146,10 @@ protected:
     void RewritePublication(const HeightPageUpload& payload, float minimum, float maximum)
     {
         m_Pages->Uploads().push_back(payload);
-        m_Pages->DirtyRects().clear();
-        m_Pages->DirtyRects().push_back({3, 7, minimum, minimum, maximum, maximum});
+        m_Pages->HeightChanges().clear();
+        HeightPageChange change{3, 7, {}};
+        change.Cells.Mark(Mathematics::Rect::FromEdges(minimum, minimum, maximum, maximum));
+        m_Pages->HeightChanges().push_back(change);
         m_Publication->Publish(*m_Pages);
     }
 
@@ -166,7 +168,7 @@ protected:
 
 TEST(TerrainPageFeature, DelayedPublicationsKeepOnePayloadPerSlotInEachField)
 {
-    TerrainPages pages(nullptr, nullptr, HeightPageProfile{64, kDesktopHeightPages.DenseTableWords},
+    TerrainPages pages(nullptr, HeightPageProfile{64, kDesktopHeightPages.DenseTableWords},
                        SurfacePageProfile{4u});
     pages.Update(1, 1.0f / 60.0f, false, 2);
     TerrainPageFeature feature;
@@ -218,15 +220,15 @@ TEST_F(TerrainHeightPagePublication, AbandonedAndOlderSnapshotsKeepNewerDirtyCov
     DeclareUpload();
     uint64 firstRevision = 0;
     ASSERT_TRUE(m_Publication->LatchedTable(3, words, version, &content, m_Frame.get(), &firstRevision));
-    HeightPageDirtyRect region;
+    HeightPageChange region;
     ASSERT_TRUE(m_Publication->DirtyRegionSince(3, 7, originalRevision, firstRevision, m_Frame.get(), region));
-    EXPECT_FLOAT_EQ(region.MinU, 0.1f);
-    EXPECT_FLOAT_EQ(region.MaxU, 0.2f);
+    EXPECT_FLOAT_EQ(region.Cells.Bounds().X, 0.1f);
+    EXPECT_FLOAT_EQ(region.Cells.Bounds().Right(), 0.2f);
 
     RewritePublication(payloads.front(), 0.8f, 0.9f);
     // P2 cannot mutate the table/bounds already selected for P1.
     ASSERT_TRUE(m_Publication->DirtyRegionSince(3, 7, originalRevision, firstRevision, m_Frame.get(), region));
-    EXPECT_FLOAT_EQ(region.MaxU, 0.2f);
+    EXPECT_FLOAT_EQ(region.Cells.Bounds().Right(), 0.2f);
     m_Publication->AcknowledgePublication(3, firstRevision);
     m_Frame->BeginFrame(4); // P1 abandoned; its payload and P2 coalesce at the same slot.
     DeclareUpload();
@@ -234,8 +236,8 @@ TEST_F(TerrainHeightPagePublication, AbandonedAndOlderSnapshotsKeepNewerDirtyCov
     ASSERT_TRUE(m_Publication->LatchedTable(3, words, version, &content, m_Frame.get(), &secondRevision));
     ASSERT_GT(secondRevision, firstRevision);
     ASSERT_TRUE(m_Publication->DirtyRegionSince(3, 7, originalRevision, secondRevision, m_Frame.get(), region));
-    EXPECT_FLOAT_EQ(region.MinU, 0.1f);
-    EXPECT_FLOAT_EQ(region.MaxU, 0.9f);
+    EXPECT_FLOAT_EQ(region.Cells.Bounds().X, 0.1f);
+    EXPECT_FLOAT_EQ(region.Cells.Bounds().Right(), 0.9f);
     EXPECT_FALSE(m_Publication->DirtyRegionSince(3, 8, originalRevision, secondRevision, m_Frame.get(), region));
     EXPECT_FALSE(m_Publication->DirtyRegionSince(3, 7, 0, secondRevision, m_Frame.get(), region));
     EXPECT_FALSE(m_Publication->DirtyRegionSince(3, 7, originalRevision, firstRevision, m_Frame.get(), region));
@@ -249,8 +251,8 @@ TEST_F(TerrainHeightPagePublication, AbandonedAndOlderSnapshotsKeepNewerDirtyCov
     EXPECT_FALSE(m_Publication->DirtyRegionSince(3, 7, firstRevision, thirdRevision, m_Frame.get(), region))
         << "a lagging consumer has no retained coverage before the latest caught-up acknowledgement";
     ASSERT_TRUE(m_Publication->DirtyRegionSince(3, 7, secondRevision, thirdRevision, m_Frame.get(), region));
-    EXPECT_FLOAT_EQ(region.MinU, 0.4f);
-    EXPECT_FLOAT_EQ(region.MaxU, 0.5f);
+    EXPECT_FLOAT_EQ(region.Cells.Bounds().X, 0.4f);
+    EXPECT_FLOAT_EQ(region.Cells.Bounds().Right(), 0.5f);
     Execute();
 }
 
@@ -269,25 +271,31 @@ TEST_F(TerrainHeightPagePublication, MissingBoundsAndStaleDeviceAcknowledgementR
     ASSERT_TRUE(m_Publication->LatchedTable(3, words, version, &content, nullptr, &originalRevision));
     m_Publication->AcknowledgePublication(3, originalRevision);
     m_Pages->Uploads().push_back(payloads.front());
-    m_Pages->DirtyRects().clear();
+    m_Pages->HeightChanges().clear();
     m_Publication->Publish(*m_Pages);
     m_Frame->BeginFrame(2);
     DeclareUpload();
     uint64 missingRevision = 0;
     ASSERT_TRUE(m_Publication->LatchedTable(3, words, version, &content, m_Frame.get(), &missingRevision));
-    HeightPageDirtyRect region;
+    HeightPageChange region;
     EXPECT_FALSE(m_Publication->DirtyRegionSince(3, 7, originalRevision, missingRevision, m_Frame.get(), region));
     Execute();
     m_Publication->AcknowledgePublication(3, missingRevision);
 
     uint64 frameKey = 4;
-    for (const HeightPageDirtyRect invalid : {
-             HeightPageDirtyRect{3, 7, 0.1f, 0.1f, std::numeric_limits<float32>::quiet_NaN(), 0.2f},
-             HeightPageDirtyRect{3, 7, -0.1f, 0.1f, 0.2f, 0.2f},
-             HeightPageDirtyRect{3, 8, 0.1f, 0.1f, 0.2f, 0.2f}})
+    const auto makeChange = [](uint32 generation, const Mathematics::Rect& rect)
+    {
+        HeightPageChange change{3, generation, {}};
+        change.Cells.Mark(rect);
+        return change;
+    };
+    for (const HeightPageChange invalid : {
+             makeChange(7u, Mathematics::Rect::FromEdges(0.1f, 0.1f, std::numeric_limits<float32>::quiet_NaN(), 0.2f)),
+             HeightPageChange{3u, 7u, {}},
+             makeChange(8u, Mathematics::Rect::FromEdges(0.1f, 0.1f, 0.2f, 0.2f))})
     {
         m_Pages->Uploads().push_back(payloads.front());
-        m_Pages->DirtyRects() = {invalid};
+        m_Pages->HeightChanges() = {invalid};
         m_Publication->Publish(*m_Pages);
         m_Frame->BeginFrame(frameKey);
         frameKey += 2;
@@ -302,7 +310,7 @@ TEST_F(TerrainHeightPagePublication, MissingBoundsAndStaleDeviceAcknowledgementR
     m_Publication->OnDeviceRebuilt(m_Device.get());
     m_Publication->AcknowledgePublication(3, missingRevision); // stale pre-rebuild callback
     m_Pages->Uploads().push_back(payloads.front());
-    m_Pages->DirtyRects() = {{3, 7, 0.1f, 0.1f, 0.2f, 0.2f}};
+    m_Pages->HeightChanges() = {makeChange(7u, Mathematics::Rect::FromEdges(0.1f, 0.1f, 0.2f, 0.2f))};
     m_Publication->Publish(*m_Pages);
     m_Frame->BeginFrame(frameKey);
     DeclareUpload();

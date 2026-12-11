@@ -33,11 +33,10 @@ MTL::Texture* ResolveAttachmentTexture(MetalDevice& device, TextureHandle handle
     MTL::TextureType type = layerCount > 1 ? MTL::TextureType2DArray : MTL::TextureType2D;
     if (tex->sampleCount > 1)
         type = MTL::TextureType2DMultisample;
-    MTL::Texture* view = tex->texture->newTextureView(format, type, NS::Range(viewDesc.baseMip, levelCount),
-                                                      NS::Range(viewDesc.baseLayer, layerCount));
+    MTL::Texture* view = device.GetOrCreateAttachmentView(handle, format, type, NS::Range(viewDesc.baseMip, levelCount),
+                                                          NS::Range(viewDesc.baseLayer, layerCount));
     if (view != nullptr)
     {
-        device.DeferRelease(view);
         return view;
     }
     // A dropped attachment leaves its layer neither cleared nor written; reverse-Z reads that as
@@ -272,12 +271,12 @@ void AssertSetDeclaresShaderWrites(uint32_t setIndex, const MetalDescriptorSet& 
 }
 
 const char* FindIndirectCountDrawError(const MetalBuffer* records, const MetalBuffer* count,
-                                       const MetalBuffer* indices, uint32_t maxDrawCount, uint32_t stride,
+                                       const MTL::Buffer* indices, uint32_t maxDrawCount, uint32_t stride,
                                        size_t recordsOffset, size_t countOffset)
 {
     if (records == nullptr || records->buffer == nullptr || count == nullptr || count->buffer == nullptr)
         return "record or count buffer is not a live buffer";
-    if (indices == nullptr || indices->buffer == nullptr)
+    if (indices == nullptr)
         return "no index buffer bound";
     if ((records->usage & BufferUsage::Indirect) == BufferUsage::None ||
         (count->usage & BufferUsage::Indirect) == BufferUsage::None)

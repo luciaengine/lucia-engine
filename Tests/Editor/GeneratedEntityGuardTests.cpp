@@ -161,16 +161,16 @@ TEST(GeneratedEntityGuard, HierarchyListsStagedEntitiesAfterPublication)
 
     const auto root = provider.GetRootId(0);
     ASSERT_EQ(provider.GetChildCount(root), 2);
-    EXPECT_EQ(provider.GetChildId(root, 1), provider.Encode(bare));
-    EXPECT_STREQ(provider.GetLabel(provider.Encode(visible)), "Visible");
-    EXPECT_STREQ(provider.GetLabel(provider.Encode(staged)), "");
+    EXPECT_EQ(provider.GetChildId(root, 1), GameEngine::Editor::EncodeHierarchyTreeId(bare));
+    EXPECT_STREQ(provider.GetLabel(GameEngine::Editor::EncodeHierarchyTreeId(visible)), "Visible");
+    EXPECT_STREQ(provider.GetLabel(GameEngine::Editor::EncodeHierarchyTreeId(staged)), "");
 
     world.RemoveComponentImmediate<GameEngine::ECS::PendingActivation>(staged);
     provider.Rebuild();
     EXPECT_EQ(provider.GetChildCount(root), 2);
-    ASSERT_EQ(provider.GetChildCount(provider.Encode(staged)), 1);
-    EXPECT_EQ(provider.GetChildId(provider.Encode(staged), 0), provider.Encode(visible));
-    EXPECT_STREQ(provider.GetLabel(provider.Encode(staged)), "Staged");
+    ASSERT_EQ(provider.GetChildCount(GameEngine::Editor::EncodeHierarchyTreeId(staged)), 1);
+    EXPECT_EQ(provider.GetChildId(GameEngine::Editor::EncodeHierarchyTreeId(staged), 0), GameEngine::Editor::EncodeHierarchyTreeId(visible));
+    EXPECT_STREQ(provider.GetLabel(GameEngine::Editor::EncodeHierarchyTreeId(staged)), "Staged");
 }
 
 // The drop rule that stops the blocker at its source. A generated entity is not

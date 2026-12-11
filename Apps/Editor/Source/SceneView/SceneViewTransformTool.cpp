@@ -3232,15 +3232,17 @@ void TransformTool::ApplyTranslationDeltaWithSnapPlane(const Vector3& deltaWorld
 
     if (m_ActiveEdit)
     {
-        m_ActiveEdit.Preview([this, world, &deltaWorld]() { ApplyTranslationStep(world, deltaWorld); });
+        m_ActiveEdit.Preview([this, world, deltaWorld, snapPlaneNormal]()
+                             { ApplyTranslationStep(world, deltaWorld, snapPlaneNormal); });
     }
     else
     {
-        ApplyTranslationStep(world, deltaWorld);
+        ApplyTranslationStep(world, deltaWorld, snapPlaneNormal);
     }
 }
 
-void TransformTool::ApplyTranslationStep(GameEngine::ECS::World* world, const Vector3& deltaWorld)
+void TransformTool::ApplyTranslationStep(GameEngine::ECS::World* world, const Vector3& deltaWorld,
+                                         const Vector3& snapPlaneNormal)
 {
     EnsureTransformDragBaselines(world);
     if (m_TransformDragBaselines.empty())
@@ -3277,6 +3279,14 @@ void TransformTool::ApplyTranslationStep(GameEngine::ECS::World* world, const Ve
         newWorldPos.X = std::round(newWorldPos.X / snap) * snap;
         newWorldPos.Y = std::round(newWorldPos.Y / snap) * snap;
         newWorldPos.Z = std::round(newWorldPos.Z / snap) * snap;
+
+        if (snapPlaneNormal.LengthSquared() > 0.0f)
+        {
+            // Keep the snapped displacement in the plane through the drag start (#860).
+            const Vector3 snappedDelta = newWorldPos - primaryStart;
+            const Vector3 normalDelta = snapPlaneNormal * Vector3::Dot(snappedDelta, snapPlaneNormal);
+            newWorldPos = primaryStart + (snappedDelta - normalDelta);
+        }
     }
 
     const bool trace = IsFrameTraceEnabled();

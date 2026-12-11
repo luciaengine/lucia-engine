@@ -840,14 +840,35 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
             m_Services->AddFrameSamplers(resources);
             auto* ibl = m_Services->GetFeature<Engine::Renderer::ImageBasedLightingFeature>();
             const Rendering::BufferHandle envData = ibl->UploadEnvData(m_Services->GetDevice());
+            const Rendering::BufferHandle localProbesData = ibl->UploadLocalProbesData(m_Services->GetDevice(), 0);
             resources.Textures.PushBack({HashStringId("ge_irradianceCubeTex"),
                                           ibl->GetIrradianceCube(), ibl->GetCubeSampler()});
             resources.Textures.PushBack({HashStringId("ge_prefilterCubeTex"),
                                           ibl->GetPrefilterCube(), ibl->GetCubeSampler()});
             resources.Textures.PushBack(
                 {HashStringId("ge_brdfLUTTex"), ibl->GetBrdfLut(), ibl->GetLutSampler()});
+            resources.Textures.PushBack({HashStringId("ge_irradianceCube"),
+                                          ibl->GetIrradianceCube(), ibl->GetCubeSampler()});
+            resources.Textures.PushBack({HashStringId("ge_prefilterCube"),
+                                          ibl->GetPrefilterCube(), ibl->GetCubeSampler()});
+            resources.Textures.PushBack(
+                {HashStringId("ge_brdfLUT"), ibl->GetBrdfLut(), ibl->GetLutSampler()});
+            resources.Textures.PushBack(
+                {HashStringId("ge_iblSampler"), ibl->GetBrdfLut(), ibl->GetCubeSampler()});
+            for (uint32_t i = 0; i < Engine::Renderer::ImageBasedLightingFeature::kMaxLocalProbes; ++i)
+            {
+                resources.Textures.PushBack({HashStringId(Engine::Renderer::ImageBasedLightingFeature::kLocalIrradianceNames[i]),
+                                              ibl->GetLocalIrradiance(0, i), ibl->GetCubeSampler()});
+                resources.Textures.PushBack({HashStringId(Engine::Renderer::ImageBasedLightingFeature::kLocalPrefilterNames[i]),
+                                              ibl->GetLocalPrefilter(0, i), ibl->GetCubeSampler()});
+            }
             if (envData.IsValid())
                 resources.Buffers.PushBack({HashStringId("Env"), envData, 0, 0});
+            if (localProbesData.IsValid())
+            {
+                resources.Buffers.PushBack({HashStringId("LocalProbes"), localProbesData, 0, 0});
+                resources.Buffers.PushBack({HashStringId("LocalProbesUBO"), localProbesData, 0, 0});
+            }
         }
     }
 

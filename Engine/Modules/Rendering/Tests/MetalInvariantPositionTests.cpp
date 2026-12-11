@@ -291,8 +291,8 @@ TEST(MetalInvariantPosition, TwoProgramsWithOnePositionChainWriteTheSameDepth)
     setDesc.debugName = "InvariantPositionSet";
     const DescriptorSetHandle set = device->CreateDescriptorSet(setDesc);
     ASSERT_TRUE(set.IsValid());
-    device->UpdateBufferBinding(set, 0, positions, 0, trunk.size() * sizeof(Mathematics::Vector3));
-    device->UpdateBufferBinding(set, 1, instances, 0, sizeof(instance));
+    device->UpdateStorageBufferBinding(set, 0, positions, 0, trunk.size() * sizeof(Mathematics::Vector3));
+    device->UpdateStorageBufferBinding(set, 1, instances, 0, sizeof(instance));
     device->UpdateBufferBinding(set, 2, cameraBuffer, 0, sizeof(camera));
 
     const PipelineHandle depthPipeline =
@@ -318,10 +318,13 @@ TEST(MetalInvariantPosition, TwoProgramsWithOnePositionChainWriteTheSameDepth)
     cl->Begin();
     // Each program alone, then the prepass with the color pass tested against it.
     RecordPass(*cl, color, depths[0], set, vertexCount, {depthPipeline});
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(depths[0], ResourceState::DepthWrite, ResourceState::CopySource));
     cl->CopyTextureToBuffer(depths[0], readbacks[0], kTargetDim, kTargetDim);
     RecordPass(*cl, color, depths[1], set, vertexCount, {materialDepthPipeline});
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(depths[1], ResourceState::DepthWrite, ResourceState::CopySource));
     cl->CopyTextureToBuffer(depths[1], readbacks[1], kTargetDim, kTargetDim);
     RecordPass(*cl, color, depths[2], set, vertexCount, {depthPipeline, materialColorPipeline});
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(color, ResourceState::RenderTarget, ResourceState::CopySource));
     cl->CopyTextureToBuffer(color, readbacks[2], kTargetDim, kTargetDim);
     cl->End();
     device->ExecuteCommandLists({cl.get()});

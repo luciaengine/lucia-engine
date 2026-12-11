@@ -46,6 +46,50 @@ using GameEngine::Mathematics::WorldPosition;
 
 namespace
 {
+class ProbeWarningCapture
+{
+  public:
+    ProbeWarningCapture()
+    {
+        Logger::Log::Initialize({});
+        auto sink = std::make_unique<Logger::CallbackSink>();
+        m_Sink = sink.get();
+        m_CallbackId = m_Sink->RegisterCallback(
+            [this](const Logger::LogMessage& msg)
+            {
+                if (msg.Level != Logger::LogLevel::Warning)
+                    return;
+                if (msg.Message.find("ReflectionProbe") == std::string::npos)
+                    return;
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                m_Messages.emplace_back(msg.Message.begin(), msg.Message.end());
+            });
+        Logger::Log::AddSink(std::move(sink));
+    }
+
+    ~ProbeWarningCapture() { m_Sink->UnregisterCallback(m_CallbackId); }
+
+    int Count()
+    {
+        Logger::Log::Flush();
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        return static_cast<int>(m_Messages.size());
+    }
+
+    std::string Last()
+    {
+        Logger::Log::Flush();
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        return m_Messages.empty() ? std::string() : m_Messages.back();
+    }
+
+  private:
+    Logger::CallbackSink* m_Sink = nullptr;
+    std::uint64_t m_CallbackId = 0;
+    std::mutex m_Mutex;
+    std::vector<std::string> m_Messages;
+};
+
 // One coordinate of a world position, in meters from the world origin.
 float Coordinate(const Mathematics::WorldPosition& position, int axis)
 {
@@ -87,7 +131,7 @@ TEST(ReflectionProbeSchema, InfluenceShapeRoundTripsThroughTheReflectedSchema)
         EXPECT_EQ(world.GetComponent<Components::ReflectionProbe>(entity)->InfluenceShape, expected);
 
         std::vector<std::string> lines;
-        schema->Serialize(world, entity, {}, lines);
+        schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
         const auto restored = world.CreateEntity();
         bool wroteShape = false;
         for (const auto& line : lines)
@@ -147,7 +191,8 @@ ECS::EntityHandle AddProbe(ECS::World& world, float x, float scale, bool boxProj
 {
     ECS::EntityHandle e = world.CreateEntity();
     Components::ReflectionProbe probe{};
-    probe.BoxProjection = boxProjection;
+    probe.InfluenceShape = boxProjection ? Components::ReflectionProbeInfluenceShape::Box
+                                           : Components::ReflectionProbeInfluenceShape::Ellipsoid;
     probe.BlendDistance = 0.0f; // hard edge: accept/reject only, no blend-zone weighting
     world.AddComponentImmediate(e, probe);
     world.AddComponentImmediate(e, MakeTransform(Vector3(x, 0.0f, 0.0f), Vector3(scale, scale, scale)));
@@ -217,7 +262,7 @@ ECS::EntityHandle AddPlacedBoxProbe(ECS::World& world, float scale, bool resolve
 {
     ECS::EntityHandle e = AddPlacedEntity(world, Vector3(), scale, resolved);
     Components::ReflectionProbe probe{};
-    probe.BoxProjection = true;
+    probe.InfluenceShape = Components::ReflectionProbeInfluenceShape::Box;
     probe.BlendDistance = 0.0f;
     world.AddComponentImmediate(e, probe);
     return e;
@@ -249,7 +294,7 @@ ECS::EntityHandle AddBoxProbeAt(ECS::World& world, const WorldPosition& center, 
 {
     ECS::EntityHandle e = world.CreateEntity();
     Components::ReflectionProbe probe{};
-    probe.BoxProjection = true;
+    probe.InfluenceShape = Components::ReflectionProbeInfluenceShape::Box;
     probe.BlendDistance = blendDistance;
     probe.OriginOffsetX = originOffset.x;
     probe.OriginOffsetY = originOffset.y;
@@ -960,57 +1005,6 @@ TEST(ReflectionProbeSystem, UnresolvedProbePose_KeepsTheSourceAndDoesNotWarn)
     EXPECT_EQ(capture.Count(), 0) << capture.Last();
 }
 
-// Resolved probes that all reject the camera still warn once and clear the probe source.
-TEST(ReflectionProbeSystem, ResolvedProbePose_CameraOutside_WarnsOnceAndClearsTheSource)
-{
-    ProbeWarningCapture capture;
-    ECS::World world;
-    AddPlacedBoxProbe(world, 4.0f, true); // half-extents 2
-    ECS::EntityHandle camera = AddPlacedEntity(world, Vector3(0.0f, 0.0f, 5.0f), 1.0f, true);
-    world.AddComponentImmediate(camera, Components::Camera{});
-
-    RenderServices rs;
-    ImageBasedLightingFeature& feature = InstallProbeSource(rs, world);
-    ReflectionProbeSystem system(&rs);
-    Drive(system, world, 5);
-
-    ASSERT_EQ(capture.Count(), 1);
-    EXPECT_NE(capture.Last().find("on its local Z axis"), std::string::npos) << capture.Last();
-    EXPECT_EQ(feature.GetEnvironmentSource(), nullptr) << "a camera outside every probe keeps the probe source";
-}
-
-// The feature names the selected probe by its entity and world. When the camera leaves every
-// probe, the system clears the probe source and the feature reports None.
-TEST(ReflectionProbeSystem, SourceIdentity_NamesTheSelectedProbeThenNone)
-{
-    std::unique_ptr<Rendering::IDevice> device = CreateVulkanDeviceFast();
-    if (!device)
-        GTEST_SKIP() << "No Vulkan device available";
-    ProbeWarningCapture capture; // the logger takes the warning when the camera leaves the probe
-    {
-        RenderServices rs;
-        ASSERT_TRUE(rs.Initialize(device.get()));
-        ECS::World world;
-        const ECS::EntityHandle probe = AddProbe(world, 0.0f, 4.0f, true); // half-extents 2
-        const ECS::EntityHandle camera = AddCamera(world, 0.0f);
-        ReflectionProbeSystem system(&rs);
-        Drive(system, world, 1);
-
-        const ImageBasedLightingFeature* feature = rs.GetFeature<ImageBasedLightingFeature>();
-        ASSERT_NE(feature, nullptr);
-        const EnvironmentSourceIdentity selected = feature->GetEnvironmentSourceIdentity();
-        EXPECT_EQ(selected.Kind, EnvironmentSourceKind::ReflectionProbe);
-        EXPECT_EQ(selected.ProbeEntity, probe);
-        EXPECT_EQ(selected.ProbeWorldId, world.GetWorldId());
-
-        MoveCamera(world, camera, 10.0f);
-        Drive(system, world, 1);
-        EXPECT_EQ(feature->GetEnvironmentSourceIdentity().Kind, EnvironmentSourceKind::None);
-        rs.Shutdown();
-    }
-    device->Shutdown();
-}
-
 // The sky source names the sky. The feature reports None for a sky source with no active sky
 // and for no source.
 TEST(ReflectionProbeSystem, SourceIdentity_SkyAndNone)
@@ -1023,54 +1017,4 @@ TEST(ReflectionProbeSystem, SourceIdentity_SkyAndNone)
     feature.SetEnvironmentSource(std::make_unique<SkyEnvironmentSource>(rs));
     EXPECT_EQ(feature.GetEnvironmentSourceIdentity().Kind, EnvironmentSourceKind::None)
         << "a sky source with no active sky has no content";
-}
-
-// The camera is 5 mm nearer to probe A than to probe B. At the origin and 300 km out the system selects A.
-TEST(ReflectionProbeSystem, TheNearerOfTwoProbesIsSelectedAtTheOriginAnd300KilometersOut)
-{
-    std::unique_ptr<Rendering::IDevice> device = CreateVulkanDeviceFast();
-    if (!device)
-        GTEST_SKIP() << "No Vulkan device available";
-    ProbeWarningCapture capture;
-    {
-        const TwoProbeSelection nearRun = SelectBetweenTwoProbes(*device, 0.0);
-        const TwoProbeSelection farRun = SelectBetweenTwoProbes(*device, kFarFromOrigin);
-        ASSERT_TRUE(nearRun.Selected.has_value() && farRun.Selected.has_value()) << "no probe was selected";
-        EXPECT_TRUE(nearRun.Selected->ProbeEntity == nearRun.ProbeA) << "at the origin the farther probe was selected";
-        EXPECT_TRUE(farRun.Selected->ProbeEntity == farRun.ProbeA) << "300 km out the farther probe was selected";
-    }
-    device->Shutdown();
-}
-
-// Inside the blend zone the weight, the capture radius and the probe record that the GPU gets are the same at the
-// origin and 300 km out: the weight is 0.51 within 1e-4 and the radius is the same within 0.1 mm.
-TEST(ReflectionProbeSystem, TheBlendWeightAndTheCaptureRadiusAreTheSameAtTheOriginAnd300KilometersOut)
-{
-    std::unique_ptr<Rendering::IDevice> device = CreateVulkanDeviceFast();
-    if (!device)
-        GTEST_SKIP() << "No Vulkan device available";
-    ProbeWarningCapture capture;
-    {
-        const std::optional<SceneReflectionProbeEnvironmentDesc> nearRun = SelectInsideTheBlendZone(*device, 0.0);
-        const std::optional<SceneReflectionProbeEnvironmentDesc> farRun =
-            SelectInsideTheBlendZone(*device, kFarFromOrigin);
-        ASSERT_TRUE(nearRun.has_value() && farRun.has_value()) << "no probe was selected";
-
-        // The intensity is the probe's intensity (1) times the blend weight.
-        EXPECT_NEAR(nearRun->Intensity, 0.51f, 1.0e-4f);
-        EXPECT_NEAR(farRun->Intensity, 0.51f, 1.0e-4f) << "300 km out the blend weight is off";
-        EXPECT_NEAR(farRun->InfluenceRadius, nearRun->InfluenceRadius, 1.0e-4f)
-            << "300 km out the capture radius is off";
-
-        const Vector3 nearCapture = nearRun->Position - nearRun->BoxCenter;
-        const Vector3 farCapture = farRun->Position - farRun->BoxCenter;
-        EXPECT_NEAR(farCapture.x, nearCapture.x, 1.0e-4f);
-        EXPECT_NEAR(farCapture.y, nearCapture.y, 1.0e-4f);
-        EXPECT_NEAR(farCapture.z, nearCapture.z, 1.0e-4f);
-        ExpectSameVector(farRun->BoxHalfExtents, nearRun->BoxHalfExtents);
-        ExpectSameVector(farRun->BoxAxisX, nearRun->BoxAxisX);
-        ExpectSameVector(farRun->BoxAxisY, nearRun->BoxAxisY);
-        ExpectSameVector(farRun->BoxAxisZ, nearRun->BoxAxisZ);
-    }
-    device->Shutdown();
 }

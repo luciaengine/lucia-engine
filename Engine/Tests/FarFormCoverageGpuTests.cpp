@@ -723,7 +723,7 @@ TEST_F(FarRepresentationGpu, ABlockOfFarTreesFromAboveIsAsClosedAsItsMeshes)
     constexpr int kInnerLow = -2;
     constexpr int kInnerHigh = 3;
     const Vector<FarFrameRoot> roots =
-        PlantedBlock(kBlockLow, kBlockHigh, [](int) { return std::pair{kBlockLow, kBlockHigh}; });
+        PlantedBlock(kBlockLow, kBlockHigh, [kBlockLow, kBlockHigh](int) { return std::pair{kBlockLow, kBlockHigh}; });
     const Mathematics::Vector3 direction = Mathematics::Vector3(0.0f, 1.0f, -1.0f).Normalize();
     for (const float factor : {1.15f, 2.0f})
         for (const bool taa : {false, true})

@@ -135,6 +135,9 @@ float ParticleFieldTime(bool gradient, const FieldClock& clock, float scroll)
     if (gradient)
         return static_cast<float>(clock.Elapsed * static_cast<double>(scroll));
     const float turns = clock.Periods * scroll;
+    const double remainderScaled = static_cast<double>(clock.Remainder) * static_cast<double>(scroll);
+    if (std::abs(turns) >= 16777216.0f || std::abs(remainderScaled) > kAnalyticPeriod * 16.0)
+        return FieldTime(false, clock.Elapsed, scroll);
     return static_cast<float>(kAnalyticPeriod) * (turns - std::floor(turns)) + clock.Remainder * scroll;
 }
 

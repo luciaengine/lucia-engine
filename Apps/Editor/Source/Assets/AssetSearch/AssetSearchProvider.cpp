@@ -7,9 +7,11 @@
 #include "Assets/AssetRegistry.h"
 #include "AssetCore/Asset.h"
 #include "AssetCore/GUID.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -18,6 +20,8 @@ namespace GameEngine
 
 namespace
 {
+constexpr SearchItemId kNoneResultId = std::numeric_limits<SearchItemId>::max();
+
 // The absolute interface folders of every registered source (AssetSourceDesc::InterfaceFolders).
 std::vector<std::filesystem::path> InterfaceFolderRoots(const AssetRegistry& registry)
 {
@@ -130,6 +134,14 @@ void AssetSearchProvider::BeginSearch(const std::string& query, ResultSink sink)
 
     m_Counts->Add(generation, counts);
     std::vector<SearchResultItem> items = knownRows.TakeSorted();
+    if (m_IncludeNone && ContainsIgnoreCase("None", query))
+    {
+        SearchResultItem none;
+        none.Id = kNoneResultId;
+        none.Label = "None";
+        none.UserData = GUID::Null();
+        items.insert(items.begin(), std::move(none));
+    }
     if (fileRows.IsEmpty() && pending.empty())
     {
         knownRows.AppendActionRow(items, counts.HiddenMatches);

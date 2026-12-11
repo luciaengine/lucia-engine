@@ -3543,9 +3543,10 @@ TEST_F(UndoRedoServiceTests, ComponentSnapshotEditIgnoringPaddingRecordsNoUndoSt
 
     constexpr std::size_t kInteriorGapStart = offsetof(SkyEnvironment, Mode) + sizeof(SkyEnvironment::Mode);
     constexpr std::size_t kInteriorGapEnd = offsetof(SkyEnvironment, GradientSkyTopColor);
-    constexpr std::size_t kTailStart = offsetof(SkyEnvironment, StarShape) + sizeof(SkyEnvironment::StarShape);
+    constexpr std::size_t kStarShapeGapStart = offsetof(SkyEnvironment, StarShape) + sizeof(SkyEnvironment::StarShape);
+    constexpr std::size_t kStarShapeGapEnd = offsetof(SkyEnvironment, StarCoreScale);
     ASSERT_LT(kInteriorGapStart, kInteriorGapEnd);
-    ASSERT_LT(kTailStart, sizeof(SkyEnvironment));
+    ASSERT_LT(kStarShapeGapStart, kStarShapeGapEnd);
 
     World* world = GetWorld();
     const EntityHandle primary = world->CreateEntity();
@@ -3559,7 +3560,7 @@ TEST_F(UndoRedoServiceTests, ComponentSnapshotEditIgnoringPaddingRecordsNoUndoSt
         world, {primary, peer}, kSkyType, nullptr);
 
     constexpr std::uint8_t kInteriorFlipMask = 0x5Au;
-    constexpr std::uint8_t kTailFlipMask = 0xA5u;
+    constexpr std::uint8_t kStarShapeFlipMask = 0xA5u;
     auto paddingEdit = undo.BeginInteractiveEdit("Edit Sky Padding", target);
     ASSERT_TRUE(static_cast<bool>(paddingEdit));
     paddingEdit.Preview([world, primary, peer]() {
@@ -3569,8 +3570,8 @@ TEST_F(UndoRedoServiceTests, ComponentSnapshotEditIgnoringPaddingRecordsNoUndoSt
             ASSERT_TRUE(world->CaptureComponentBytes(entity, kSkyType, bytes));
             for (std::size_t offset = kInteriorGapStart; offset < kInteriorGapEnd; ++offset)
                 bytes[offset] ^= kInteriorFlipMask;
-            for (std::size_t offset = kTailStart; offset < bytes.size(); ++offset)
-                bytes[offset] ^= kTailFlipMask;
+            for (std::size_t offset = kStarShapeGapStart; offset < kStarShapeGapEnd; ++offset)
+                bytes[offset] ^= kStarShapeFlipMask;
             ASSERT_TRUE(world->SetComponentBytesImmediate(entity, kSkyType, bytes.data(), bytes.size()));
         }
     });

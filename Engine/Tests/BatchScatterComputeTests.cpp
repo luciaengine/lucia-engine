@@ -2065,7 +2065,6 @@ constexpr uint32_t kViewLodIndexCount[3] = {30u, 12u, 3u};
 GPUMesh MakeViewLodMesh()
 {
     GPUMesh mesh{};
-    mesh.vertexCount    = 8u;
     mesh.lodCount       = 3u;
     mesh.boundingRadius = 1.0f;
     uint32_t offset = 0u;
@@ -2214,7 +2213,6 @@ constexpr uint32_t kDensityTriangles[4] = {1200u, 300u, 75u, 12u};
 GPUMesh MakeDensityMesh()
 {
     GPUMesh mesh{};
-    mesh.vertexCount    = 8u;
     mesh.lodCount       = 4u;
     mesh.boundingRadius = 1.0f;
     uint32_t offset = 0u;
@@ -2328,7 +2326,6 @@ TEST_P(BatchScatterComputeTest, DensityBudgetNeverPicksFinerThanEitherRuleWithEq
 {
     constexpr uint32_t kIndices[4] = {3600u, 3600u, 225u, 36u};
     GPUMesh mesh{};
-    mesh.vertexCount    = 8u;
     mesh.lodCount       = 4u;
     mesh.boundingRadius = 1.0f;
     const float switchPoints[4] = {0.2f, 0.15f, 0.05f, 0.0f};
@@ -2359,7 +2356,6 @@ TEST_P(BatchScatterComputeTest, DensityBudgetNeverPicksFinerThanEitherRuleWithEq
         ASSERT_EQ(r.stats.tableMisses, 0u);
         EXPECT_EQ(r.records[0], kIndices[2]) << "density factor " << factor;
     }
-}
 }
 
 // LodSelectionMode::Off, end to end on the GPU: the all-zero threshold table
@@ -2604,7 +2600,6 @@ namespace
 GPUMesh MakePolicyMesh(uint32_t firstIndexCount, uint32_t lodCount, float boundingRadius)
 {
     GPUMesh mesh{};
-    mesh.vertexCount    = 64u;
     mesh.lodCount       = lodCount;
     mesh.boundingRadius = boundingRadius;
     uint32_t offset = 0u;
@@ -5795,7 +5790,6 @@ uint32_t SliceLevelDigitWeight(uint32_t instance)
 GPUMesh MakeSliceLevelMesh(uint32_t instance)
 {
     GPUMesh mesh{};
-    mesh.vertexCount    = 64u;
     mesh.lodCount       = GE_LOD_MAX_LEVELS;
     mesh.boundingRadius = 1.0f;
     const uint32_t weight = SliceLevelDigitWeight(instance);
@@ -6185,7 +6179,6 @@ class BatchScatterFarFormTest : public BatchScatterComputeTest
         GPUMesh card{};
         card.indexCount        = kFarCardIndices;
         card.indexOffset       = kFadeLod0Indices + kFadeLod1Indices;
-        card.vertexCount       = 4u;
         card.lodCount          = 1u;
         card.lodIndexCount[0]  = kFarCardIndices;
         card.lodIndexOffset[0] = card.indexOffset;

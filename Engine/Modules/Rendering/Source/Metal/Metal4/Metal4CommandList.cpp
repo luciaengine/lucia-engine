@@ -94,6 +94,23 @@ void Metal4CommandList::Begin()
 {
     if (m_IsRecording)
         return;
+    if (m_Recording != nullptr)
+    {
+        EndActiveEncoders();
+        if (m_CommandBuffer != nullptr)
+        {
+            m_CommandBuffer->endCommandBuffer();
+            m_CommandBuffer = nullptr;
+        }
+        m_IndirectCount.FinishCommandBuffer(m_Recording->CompletionHandlers);
+        if (m_UploadArena != nullptr)
+        {
+            m_UploadPool->ReleaseArena(m_UploadArena);
+            m_UploadArena = nullptr;
+        }
+        m_Device.RecycleRecording(*m_Recording);
+        m_Recording.reset();
+    }
     if (m_RenderTable == nullptr || m_ComputeTable == nullptr || m_UtilityTable == nullptr || m_UploadPool == nullptr)
     {
         Logger::Log::Error("Metal4CommandList: the argument tables or the upload pool are missing; nothing records");
@@ -114,7 +131,12 @@ void Metal4CommandList::Begin()
     StartSegment();
     m_IsRecording = true;
     m_CurrentPipelineHandle = PipelineHandle{};
+    m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    m_FragmentSamplesTextures = false;
+    m_UsesPaddedCountedDraws = false;
+    m_PassMayDrawIndirectCount = false;
     m_IndexBuffer = BufferHandle{};
+    m_IndexMtlBuffer = nullptr;
     m_PushConstantBytes = 0;
     m_PushConstantsDirty = false;
     m_PendingBarrierAfter = 0;
@@ -377,18 +399,18 @@ void Metal4CommandList::FlushBarriers(MTL4::CommandEncoder* encoder, MTL::Stages
         const MTL::Stages after = m_PendingEncoderBarrierAfter & encoderStages;
         const MTL::Stages beforeInEncoder = m_PendingEncoderBarrierBefore & encoderStages;
         if (after != 0 && beforeInEncoder != 0)
-            encoder->barrierAfterEncoderStages(after, beforeInEncoder, MTL4::VisibilityOptionNone);
+            encoder->barrierAfterEncoderStages(after, beforeInEncoder, MTL4::VisibilityOptionDevice);
         m_PendingEncoderBarrierAfter = 0;
         m_PendingEncoderBarrierBefore = 0;
     }
     const MTL::Stages before = m_PendingBarrierBefore & encoderStages;
     if (m_PendingBarrierAfter == 0 || before == 0)
         return;
-    encoder->barrierAfterQueueStages(m_PendingBarrierAfter, before, MTL4::VisibilityOptionNone);
+    encoder->barrierAfterQueueStages(m_PendingBarrierAfter, before, MTL4::VisibilityOptionDevice);
     // Earlier commands of the same encoder are not part of the queue's earlier work.
     const MTL::Stages afterInEncoder = m_PendingBarrierAfter & encoderStages;
     if (afterInEncoder != 0 && encoder == m_ComputeEncoder)
-        encoder->barrierAfterEncoderStages(afterInEncoder, before, MTL4::VisibilityOptionNone);
+        encoder->barrierAfterEncoderStages(afterInEncoder, before, MTL4::VisibilityOptionDevice);
     m_PendingBarrierBefore &= ~encoderStages;
     if (m_PendingBarrierBefore == 0)
         m_PendingBarrierAfter = 0;
@@ -435,7 +457,9 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
     }
 
     // Encoded ahead of the render encoder: the pass's counted draws execute what it encodes.
-    m_IndirectCount.PrepareRenderPass(m_CommandBuffer, m_EncoderFences, m_PendingBarrierAfter);
+    m_PassMayDrawIndirectCount = desc.mayDrawIndirectCount;
+    if (desc.mayDrawIndirectCount)
+        m_IndirectCount.PrepareRenderPass(m_CommandBuffer, m_EncoderFences, m_PendingBarrierAfter);
     m_Timestamps.MarkWork();
     m_RenderEncoder = m_CommandBuffer->renderCommandEncoder(rpd); // autoreleased
     rpd->release();
@@ -464,6 +488,7 @@ void Metal4CommandList::EndRenderPass()
     if (m_RenderEncoder != nullptr)
         EndRenderEncoder();
     m_InRenderPass = false;
+    m_PassMayDrawIndirectCount = false;
 }
 
 void Metal4CommandList::ApplyRenderState()
@@ -524,6 +549,9 @@ void Metal4CommandList::SetPipeline(PipelineHandle pipeline)
 {
     m_CurrentPipelineHandle = pipeline;
     const MetalPipeline* mp = m_Device.GetMetalPipeline(pipeline);
+    m_PrimitiveType = PrimitiveTypeOf(mp);
+    m_FragmentSamplesTextures = mp != nullptr && mp->FragmentSamplesTextures;
+    m_UsesPaddedCountedDraws = mp != nullptr && mp->UsesPaddedCountedDraws;
     if (mp == nullptr)
         return;
     if (mp->type == PipelineType::Compute)
@@ -550,6 +578,8 @@ void Metal4CommandList::SetVertexBuffer(BufferHandle buffer, uint32_t slot)
 void Metal4CommandList::SetIndexBuffer(BufferHandle buffer, IndexType indexType)
 {
     m_IndexBuffer = buffer;
+    const MetalBuffer* indexBuffer = m_Device.GetMetalBuffer(buffer);
+    m_IndexMtlBuffer = indexBuffer != nullptr ? indexBuffer->buffer : nullptr;
     m_IndexType = MetalMappings::ToMTLIndexType(indexType);
 }
 
@@ -631,7 +661,7 @@ void Metal4CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint3
 {
     if (!PrepareDraw())
         return;
-    m_RenderEncoder->drawPrimitives(PrimitiveTypeOf(m_Device.GetMetalPipeline(m_CurrentPipelineHandle)), firstVertex,
+    m_RenderEncoder->drawPrimitives(m_PrimitiveType, firstVertex,
                                     vertexCount, instanceCount, firstInstance);
 }
 
@@ -645,19 +675,18 @@ void Metal4CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount,
 {
     if (!PrepareDraw())
         return;
-    const MetalBuffer* indexBuffer = m_Device.GetMetalBuffer(m_IndexBuffer);
-    if (indexBuffer == nullptr || indexBuffer->buffer == nullptr)
+    if (m_IndexMtlBuffer == nullptr)
     {
         Logger::Log::Error("Metal4CommandList::DrawIndexed: no index buffer bound");
         return;
     }
     const size_t indexSize = m_IndexType == MTL::IndexTypeUInt16 ? 2 : 4;
     const size_t offset = static_cast<size_t>(firstIndex) * indexSize;
-    const size_t length = indexBuffer->buffer->length();
+    const size_t length = m_IndexMtlBuffer->length();
     if (offset >= length)
         return;
-    m_RenderEncoder->drawIndexedPrimitives(PrimitiveTypeOf(m_Device.GetMetalPipeline(m_CurrentPipelineHandle)),
-                                           indexCount, m_IndexType, indexBuffer->buffer->gpuAddress() + offset,
+    m_RenderEncoder->drawIndexedPrimitives(m_PrimitiveType,
+                                           indexCount, m_IndexType, m_IndexMtlBuffer->gpuAddress() + offset,
                                            length - offset, instanceCount, vertexOffset, firstInstance);
 }
 
@@ -701,25 +730,21 @@ void Metal4CommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCo
     const MetalBuffer* metalBuffer = m_Device.GetMetalBuffer(commandBuffer);
     if (metalBuffer == nullptr || metalBuffer->buffer == nullptr || !PrepareDraw())
         return;
-    const MTL::PrimitiveType prim = PrimitiveTypeOf(m_Device.GetMetalPipeline(m_CurrentPipelineHandle));
     const MTL::GPUAddress base = metalBuffer->buffer->gpuAddress();
     for (uint32_t i = 0; i < drawCount; ++i)
-        m_RenderEncoder->drawPrimitives(prim, base + static_cast<uint64_t>(i) * stride);
+        m_RenderEncoder->drawPrimitives(m_PrimitiveType, base + static_cast<uint64_t>(i) * stride);
 }
 
 void Metal4CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
     const MetalBuffer* cmdBuf = m_Device.GetMetalBuffer(commandBuffer);
-    const MetalBuffer* indexBuffer = m_Device.GetMetalBuffer(m_IndexBuffer);
-    if (cmdBuf == nullptr || cmdBuf->buffer == nullptr || indexBuffer == nullptr || indexBuffer->buffer == nullptr ||
-        !PrepareDraw())
+    if (cmdBuf == nullptr || cmdBuf->buffer == nullptr || m_IndexMtlBuffer == nullptr || !PrepareDraw())
         return;
-    const MTL::PrimitiveType prim = PrimitiveTypeOf(m_Device.GetMetalPipeline(m_CurrentPipelineHandle));
     const MTL::GPUAddress base = cmdBuf->buffer->gpuAddress();
     for (uint32_t i = 0; i < drawCount; ++i)
     {
-        m_RenderEncoder->drawIndexedPrimitives(prim, m_IndexType, indexBuffer->buffer->gpuAddress(),
-                                               indexBuffer->buffer->length(), base + static_cast<uint64_t>(i) * stride);
+        m_RenderEncoder->drawIndexedPrimitives(m_PrimitiveType, m_IndexType, m_IndexMtlBuffer->gpuAddress(),
+                                               m_IndexMtlBuffer->length(), base + static_cast<uint64_t>(i) * stride);
     }
 }
 
@@ -729,30 +754,38 @@ void Metal4CommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buf
 {
     if (maxDrawCount == 0 || !PrepareDraw())
         return;
+#ifndef NDEBUG
+    if (!m_PassMayDrawIndirectCount)
+    {
+        Logger::Log::Error(
+            "Metal4CommandList::DrawIndexedIndirectCount: render pass begun with mayDrawIndirectCount == false "
+            "(declare RGBufferRead::Indirect in the render graph)");
+        assert(false && "DrawIndexedIndirectCount called in a render pass with mayDrawIndirectCount == false "
+                        "(missing RGBufferRead::Indirect read)");
+    }
+#endif
     const MetalBuffer* records = m_Device.GetMetalBuffer(commandBuffer);
     const MetalBuffer* count = m_Device.GetMetalBuffer(countBuffer);
-    const MetalBuffer* indices = m_Device.GetMetalBuffer(m_IndexBuffer);
-    if (const char* error = FindIndirectCountDrawError(records, count, indices, maxDrawCount, stride,
+    if (const char* error = FindIndirectCountDrawError(records, count, m_IndexMtlBuffer, maxDrawCount, stride,
                                                         commandBufferOffset, countBufferOffset))
     {
         Logger::Log::Error("Metal4CommandList::DrawIndexedIndirectCount: {}; the draw is skipped", error);
         return;
     }
-    const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    const bool texturedForward = pipeline != nullptr && pipeline->FragmentSamplesTextures &&
+    const bool texturedForward = m_FragmentSamplesTextures &&
                                  m_CurrentDebugEventName.starts_with("RenderEntities[");
     MetalIndirectCountEncoder::Draw draw{};
-    draw.UseDirectDraws = pipeline != nullptr && pipeline->FragmentSamplesTextures &&
-                          (pipeline->UsesPaddedCountedDraws || !texturedForward);
+    draw.UseDirectDraws = m_FragmentSamplesTextures &&
+                          (m_UsesPaddedCountedDraws || !texturedForward);
     draw.Records = records;
     draw.RecordsOffset = commandBufferOffset;
     draw.RecordStride = stride;
     draw.Count = count;
     draw.CountOffset = countBufferOffset;
     draw.MaxDrawCount = maxDrawCount;
-    draw.Indices = indices;
+    draw.Indices = m_IndexMtlBuffer;
     draw.IndexType = m_IndexType;
-    draw.PrimitiveType = PrimitiveTypeOf(pipeline);
+    draw.PrimitiveType = m_PrimitiveType;
     m_IndirectCount.EncodeDraw(m_RenderEncoder, draw);
 }
 
@@ -1124,7 +1157,7 @@ void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
         Metal4BarrierSourceWrites(barrier) && (Metal4BarrierSourceStages(barrier) & MTL::StageDispatch) != 0 &&
         (destination & MTL::StageFragment) != 0)
     {
-        m_ComputeEncoder->barrierAfterStages(MTL::StageDispatch, MTL::StageFragment, MTL4::VisibilityOptionNone);
+        m_ComputeEncoder->barrierAfterStages(MTL::StageDispatch, MTL::StageFragment, MTL4::VisibilityOptionDevice);
     }
     // An open translation waited only for the writers known when it was encoded.
     if (Metal4BarrierFeedsArguments(barrier))
@@ -1165,6 +1198,8 @@ void Metal4CommandList::BeginEvent(const char* name)
 {
     if (m_CommandBuffer == nullptr || name == nullptr)
         return;
+    if (m_ComputeEncoder != nullptr)
+        EndComputeEncoder();
     const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = MakeCallAutoreleasePool();
     m_CurrentDebugEventName = name;
     NS::String* label = NS::String::string(name, NS::UTF8StringEncoding);
@@ -1178,6 +1213,8 @@ void Metal4CommandList::BeginEvent(const char* name)
 
 void Metal4CommandList::EndEvent()
 {
+    if (m_ComputeEncoder != nullptr)
+        EndComputeEncoder();
     if (m_RenderEncoder != nullptr)
         m_RenderEncoder->popDebugGroup();
     else if (m_ComputeEncoder != nullptr)

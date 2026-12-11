@@ -443,6 +443,20 @@ bool ComputeMaterialProgramKey(const GameEngine::MaterialDocument& doc, const st
     ComposedShaderSource composed;
     if (!ComposeProgramRequest(doc, materialPath, context, variantKey, creq, composed, errors))
         return false;
+    for (const std::string_view define : droppedDefines)
+    {
+        if (define == "GE_COMPAT_PROFILE")
+        {
+            creq.Target.Compatibility = false;
+            creq.Target.OptimizeCompatibilityFragments = false;
+        }
+        else if (define == "GE_INTERPOLATION_FUNCTIONS")
+            creq.Target.InterpolationFunctions = false;
+        else if (define == "GE_CLIP_DISTANCE")
+            creq.Target.ClipDistances = false;
+        else if (define == "GE_FRAGMENT_DEMOTE")
+            creq.Target.FragmentDemote = false;
+    }
     // A define reaches a stage twice: in its define list and as a "#define <name>" line of the composed
     // preamble (ShaderComposer::GenerateDefinePreamble). Both leave.
     for (ShaderStageCompileSpec& stage : creq.stages)

@@ -545,7 +545,7 @@ TEST(ForwardAdapterVariantCompile, TheReliefDepthReadCompilesOnMetal)
         const MetalShaderTranslation translation =
             TranslateSpirvToMsl(fsSpv, MetalShaderStage::Fragment, layoutPointers, nullptr);
         ASSERT_TRUE(translation.Success) << "translation error: " << translation.Error;
-        MTL::CompileOptions* options = MakeMetalCompileOptions();
+        MTL::CompileOptions* options = MakeMetalCompileOptions(MetalShaderStage::Fragment);
         NS::Error* error = nullptr;
         MTL::Library* library = metal.Device->newLibrary(
             NS::String::string(translation.Msl.c_str(), NS::UTF8StringEncoding), options, &error);
@@ -2365,8 +2365,8 @@ TEST(ForwardAdapterVariantCompile, TheImpostorSurfaceCompilesInEachVariantTheFar
 {
     MaterialDocument doc{};
     doc.lightingModel = "StandardPBR";
-    doc.surfaceShader = "Surfaces/impostor.glsl";
-    doc.vertexModifier = "Surfaces/impostor.glsl";
+    doc.surfaceShader = "Surfaces/far_impostor.glsl";
+    doc.vertexModifier = "Surfaces/far_impostor.glsl";
     doc.alphaMode = MaterialAlphaMode::Mask;
     const struct
     {

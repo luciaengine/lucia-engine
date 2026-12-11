@@ -1,3 +1,5 @@
+#pragma STDC FP_CONTRACT OFF
+
 #include "Components/Transform.h"
 #include "Mathematics/Geometry.h"
 #include "Mathematics/Interpolation.h"
@@ -536,9 +538,9 @@ CenterSample SampleBetween(const std::vector<CenterSample>& center, float32 inde
     const size_t lo = std::min(static_cast<size_t>(index), center.size() - 2u);
     const float32 t = index - static_cast<float32>(lo);
     CenterSample out;
-    out.Pos = center[lo].Pos + (center[lo + 1u].Pos - center[lo].Pos) * t;
+    out.Pos = Mathematics::Lerp(center[lo].Pos, center[lo + 1u].Pos, t);
     out.Normal = SplineLayout::NormalizedOrFallback(
-        center[lo].Normal + (center[lo + 1u].Normal - center[lo].Normal) * t, V3(0.0f, 1.0f, 0.0f));
+        Mathematics::Lerp(center[lo].Normal, center[lo + 1u].Normal, t), V3(0.0f, 1.0f, 0.0f));
     out.SurfaceValid = true;
     return out;
 }
@@ -561,7 +563,7 @@ TEST(FenceLayout, SpanBaseIsTheMidpointOfItsStationsBitForBit)
         {
             const V3& a = result.Stations[span].Pose.Base;
             const V3& b = result.Stations[span + 1u].Pose.Base;
-            const V3 midpoint = a + (b - a) * 0.5f;
+            const V3 midpoint = Mathematics::Lerp(a, b, 0.5f);
             EXPECT_EQ(result.Spans[span].Pose.Base.x, midpoint.x) << fixture << ", span " << span;
             EXPECT_EQ(result.Spans[span].Pose.Base.y, midpoint.y) << fixture << ", span " << span;
             EXPECT_EQ(result.Spans[span].Pose.Base.z, midpoint.z) << fixture << ", span " << span;
@@ -3487,7 +3489,7 @@ TEST(FenceLayout, PitchGridCrestBaseIsItsSpanLineAtItsCentreBitForBit)
             reachesAStation = reachesAStation || u == 0.0f;
             const V3& from = result.Stations[span].Pose.Base;
             const V3& to = result.Stations[span + 1u].Pose.Base;
-            const V3 expected = from + (to - from) * u + result.Spans[span].Pose.Up * top;
+            const V3 expected = Mathematics::Lerp(from, to, u) + result.Spans[span].Pose.Up * top;
             EXPECT_EQ(crest.Pose.Base.x, expected.x) << fixture << ", crest " << cell;
             EXPECT_EQ(crest.Pose.Base.y, expected.y) << fixture << ", crest " << cell;
             EXPECT_EQ(crest.Pose.Base.z, expected.z) << fixture << ", crest " << cell;

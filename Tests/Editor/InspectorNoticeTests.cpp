@@ -27,6 +27,7 @@
 #include <vector>
 
 using GameEngine::Button;
+using GameEngine::HashStringId;
 using GameEngine::kEventButtonClick;
 using GameEngine::Label;
 using GameEngine::UIElement;

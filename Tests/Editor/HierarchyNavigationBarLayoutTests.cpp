@@ -291,13 +291,28 @@ TEST(SearchBarRegistry, APlacementChangeAfterTheSearchIsDestroyedReadsNoDestroye
     EditorSearchBars::SetAtTop(atTop);
 }
 
-// At rest, with no focus and no query, the search reads as a field: a fill and a border that
-// differs from it.
+// At rest, with no focus and no query, a bordered search reads as a field: a fill and a border
+// that differs from it.
 TEST(HierarchyNavigationBarLayout, TheSearchReadsAsAFieldAtRest)
 {
+    const ScopedUserDataRoot userData;
+
     NavigationBarFixture fixture;
     if (!fixture.Build())
         GTEST_SKIP() << fixture.Diagnostic;
+    struct RestoreLookOnExit
+    {
+        UIElement* Search;
+        EditorSearchBars::Look PreviousLook;
+        ~RestoreLookOnExit()
+        {
+            EditorSearchBars::SetLook(PreviousLook);
+            EditorSearchBars::Unregister(Search);
+        }
+    } restore{fixture.Parts.Search, EditorSearchBars::GetLook()};
+    EditorSearchBars::Register(fixture.Parts.Search);
+    EditorSearchBars::SetLook(EditorSearchBars::Look::Bordered);
+    fixture.Settle();
     const auto& visual = fixture.Parts.Search->GetResolvedStyle().Visual;
 
     EXPECT_NE(visual.BackgroundColor, 0u) << "the search has no fill at rest";

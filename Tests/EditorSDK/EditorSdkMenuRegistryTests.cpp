@@ -318,7 +318,7 @@ TEST(EditorMenuRegistry, FileMenuItemsShowOnTheirFilesAndDispatchTheFile)
     EXPECT_TRUE(registry.TryInvokeAssetFileItem(id, "Assets/map.sdktest"));
     EXPECT_EQ(*received, std::filesystem::path("Assets/map.sdktest"));
     EXPECT_FALSE(registry.TryInvokeAssetFileItem(id + 0x100u, "Assets/map.sdktest"));
-    EXPECT_FALSE(registry.TryInvokeDirectoryItem(id, "Assets"));
+    EXPECT_FALSE(registry.TryInvokeDirectoryItem(id, "Assets", {}, {}));
     EXPECT_FALSE(registry.TryInvokeAssetFileItem(id, "Assets/map.png"));
     EXPECT_EQ(*received, std::filesystem::path("Assets/map.sdktest"));
 

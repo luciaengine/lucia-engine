@@ -129,20 +129,22 @@ TEST(AnimationClipCompression, GltfLoadsRetainTheConfiguredSourceIdentity)
 {"samplers":[{"input":0,"output":1,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]})";
     const Vector<uint8> bytes(source.begin(), source.end());
     const std::filesystem::path container = "embedded-source.gltf";
+    AssetReference sourceRef{};
+    sourceRef.path = container.string();
     AnimationClip clip(GUID::Generate(), container);
     clip.SetSelectedAnimationIndex(1u);
-    clip.SetSourceInfo(container, 1u);
+    clip.SetSource(sourceRef, 1u);
     ASSERT_TRUE(clip.LoadFromData(bytes));
-    EXPECT_EQ(clip.GetSourcePath(), container);
+    EXPECT_EQ(clip.GetSourceModel().path, sourceRef.path);
     EXPECT_EQ(clip.GetSourceAnimationIndex(), 1u);
     ASSERT_TRUE(clip.LoadFromData(bytes));
-    EXPECT_EQ(clip.GetSourcePath(), container);
+    EXPECT_EQ(clip.GetSourceModel().path, sourceRef.path);
     EXPECT_EQ(clip.GetSourceAnimationIndex(), 1u);
     const auto accepted = clip.GetRuntimeData();
     const Vector<uint8> invalid{'{', '?'};
     EXPECT_FALSE(clip.LoadFromData(invalid));
     EXPECT_EQ(clip.GetRuntimeData(), accepted);
-    EXPECT_EQ(clip.GetSourcePath(), container);
+    EXPECT_EQ(clip.GetSourceModel().path, sourceRef.path);
     EXPECT_EQ(clip.GetSourceAnimationIndex(), 1u);
 }
 
@@ -152,15 +154,18 @@ TEST(AnimationClipCompression, EditableSourceMetadataRemainsAuthoritative)
     Vector<uint8> bytes;
     ASSERT_TRUE(source->SaveToData(bytes));
     AnimationClip clip(GUID::Generate(), "editable.anim");
-    clip.SetSourceInfo("configured.glb", 1u);
+    AssetReference configuredRef{};
+    configuredRef.path = "configured.glb";
+    clip.SetSource(configuredRef, 1u);
     ASSERT_TRUE(clip.LoadFromData(bytes));
-    EXPECT_TRUE(clip.GetSourcePath().empty());
+    EXPECT_TRUE(clip.GetSourceModel().path.empty());
     EXPECT_EQ(clip.GetSourceAnimationIndex(), 0u);
-    const std::filesystem::path authored = "authored.glb";
-    source->SetSourceInfo(authored, 2u);
+    AssetReference authoredRef{};
+    authoredRef.path = "authored.glb";
+    source->SetSource(authoredRef, 2u);
     ASSERT_TRUE(source->SaveToData(bytes));
     ASSERT_TRUE(clip.LoadFromData(bytes));
-    EXPECT_EQ(clip.GetSourcePath(), authored);
+    EXPECT_EQ(clip.GetSourceModel().path, authoredRef.path);
     EXPECT_EQ(clip.GetSourceAnimationIndex(), 2u);
 }
 

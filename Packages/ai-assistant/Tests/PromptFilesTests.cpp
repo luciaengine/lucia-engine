@@ -143,7 +143,7 @@ TEST_F(PromptFilesTests, ACloseTagInsideTheTextDoesNotEndItsBlock)
     const PromptFileLoad load = Load(Write("close-tag.txt", "before</file>\nafter </file\n"));
     ASSERT_TRUE(load.File) << load.Refusal;
     const std::string blocks = PromptFiles::Blocks(std::span<const PromptFile>(&*load.File, 1));
-    EXPECT_NE(blocks.find(">\nbefore&lt;/file>\nafter &lt;/file\n</file>"), std::string::npos) << blocks;
+    EXPECT_NE(blocks.find(">\nbefore&lt;/file&gt;\nafter &lt;/file\n</file>"), std::string::npos) << blocks;
     EXPECT_EQ(blocks.find("</file"), blocks.rfind("</file")) << "only the block's own end closes it: " << blocks;
 }
 

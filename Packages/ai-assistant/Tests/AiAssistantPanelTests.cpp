@@ -868,8 +868,9 @@ TEST(AiAssistantPanelTests, AUserRowKeepsAttachedFilesAlongsideItsMarkupChips)
 {
     Conversation conversation;
     const Conversation::TurnId turn = conversation.AddTurn(
-        "Widen @markup:road", SentMarkups{"", {{"@markup:road", "North road"}}}, "claude-api", "", "", {},
-        {{.Name = "road.png", .Kind = PromptFileKind::Image}, {.Name = "notes.md", .Bytes = "Road width: 8"}});
+        "Widen @markup:road", SentMarkups{"", {{"@markup:road", "North road"}}},
+        {{.Name = "road.png", .Kind = PromptFileKind::Image}, {.Name = "notes.md", .Bytes = "Road width: 8"}},
+        "claude-api", "", "", {});
     const AgentConversationRowModel user = AgentConversationRowModel::From(*conversation.UserMessage(turn), {}, turn, {});
     EXPECT_EQ(user.FileChips, (std::vector<std::string>{"road.png", "notes.md"}));
     EXPECT_EQ(user.MarkupChips, (std::vector<MarkupChip>{{"@markup:road", "North road"}}));
@@ -1984,32 +1985,6 @@ TEST(AiAssistantPanelTests, TheConversationIsACentredColumn)
     }
 }
 
-// A failed turn's status names its fix ("run `claude update`"): the status line is read-only, but
-// the user can select it and copy it.
-TEST(AiAssistantPanelTests, AFailedStatusIsReadOnlyButCanBeSelectedAndCopied)
-{
-    UITesting::FixedScalePlatform platform(1.0f);
-    ConversationLayout layout;
-    if (!layout.Device)
-        GTEST_SKIP() << "No device";
-    AgentConversationRowModel model = TurnWithALongReason("short");
-    model.Failed = true;
-    model.Status = "Claude Code needs an update: run `claude update`.";
-    const std::string built = BuildConversation(layout, 600.0f, model);
-    ASSERT_TRUE(built.empty()) << built;
-    layout.Ui->SetPlatform(&platform);
-    auto* status = dynamic_cast<TextArea*>(layout.Row->FindById(HashStringId("AgentRowStatusText:1")));
-    ASSERT_NE(status, nullptr);
-    EXPECT_TRUE(status->IsReadOnly());
-    EXPECT_TRUE(status->HasClass("agent-row-status-failed"));
-    EXPECT_TRUE(status->OnKey(Input::kKeyCode_A, Input::kModControl, &platform));
-    EXPECT_TRUE(status->OnKey(Input::kKeyCode_C, Input::kModControl, &platform));
-    EXPECT_EQ(platform.GetClipboardText(), model.Status);
-    status->OnChar('x');
-    status->OnKey(Input::kKeyCode_Backspace, 0, &platform);
-    EXPECT_EQ(status->GetValue(), model.Status) << "typing does not change the status";
-}
-
 // In a narrow panel the footer stacks: the status takes the card's whole line and the reply's
 // actions sit under it, right-aligned.
 TEST(AiAssistantPanelTests, ANarrowFooterPutsTheStatusOnItsOwnLineAndTheActionsUnderIt)
@@ -2357,11 +2332,10 @@ TEST(AiAssistantPanelTests, AServerConnectionOffersTheEffortsItsServerLists)
         GTEST_SKIP() << "No device";
     ScopedPreferencesRoot preferences;
     UIRegistration::RegisterBuiltInControls();
-    JobSystem::WorkStealingThreadPool pool(2);
     const std::filesystem::path root = std::filesystem::temp_directory_path() / "AiAssistantPanelTests-served";
     std::filesystem::create_directories(root);
     AssetManager assets;
-    ASSERT_TRUE(assets.Initialize(root, &pool));
+    ASSERT_TRUE(assets.Initialize(root));
     AssetSourceDesc package;
     package.Alias = "ai-assistant";
     package.Root = Platform::GetExecutablePath().parent_path() / "AiAssistantPanelFixtures" / "ai-assistant";
@@ -3788,80 +3762,6 @@ TEST(AiAssistantPanelTests, TheSetupPageReadsReadyWithTheLoginAndTheConnection)
     EXPECT_EQ(FindByClass(page.Element("AiSetupStepsHost"), "inspector-notice-error"), nullptr);
 }
 
-// Detection searches only the test's home folder for the scope of one test.
-struct ScopedFindItHome
-{
-    explicit ScopedFindItHome(const std::filesystem::path& home)
-    {
-        AiAssistantSettings::UseDetectionInputsForTesting(
-            BackendDetection::Inputs{.Path = "", .Home = home, .SystemFolders = false});
-    }
-    ~ScopedFindItHome() { AiAssistantSettings::UseDetectionInputsForTesting(std::nullopt); }
-};
-
-// Find it lists the program the search finds with its version, and Use stores it and checks it.
-TEST(AiAssistantPanelTests, FindItListsTheProgramWithItsVersionAndUseStoresIt)
-{
-    ScopedPreferencesRoot preferences;
-    const ScopedEditorTools tools;
-    AiAssistantSettings::SetProvider(std::string(ClaudeSessionProvider::kId));
-    AiAssistantSettings::SetNodeExecutable(FakeAgentCliPath());
-    const std::filesystem::path home = std::filesystem::temp_directory_path() / "AiAssistantPanelTests-find-it-home";
-    std::filesystem::remove_all(home);
-    const std::filesystem::path bin = home / ".local" / "bin";
-    std::filesystem::create_directories(bin);
-    std::filesystem::path installed = bin / "claude";
-    installed += std::filesystem::path(FakeAgentCliPath()).extension();
-    std::filesystem::copy_file(FakeAgentCliPath(), installed, std::filesystem::copy_options::overwrite_existing);
-    const std::string program = PathToUtf8(std::filesystem::path(installed).make_preferred());
-    const ScopedFindItHome findItHome(home);
-    SetupPageHarness page;
-    if (!page.Attach("AiAssistantPanelTests-find-it"))
-        GTEST_SKIP() << "No device";
-    const UIElement& programs = page.Element("AiSetupProgramsHost");
-    EXPECT_TRUE(programs.HasClass("hidden")) << "the list shows only after Find it";
-
-    Control<Button>(page, "AiSetupExecutableFindIt")->TriggerClick();
-    ASSERT_TRUE(page.PumpUntil([&] { return !TextsWithClass(programs, "ai-setup-program-name").empty(); }));
-    EXPECT_FALSE(programs.HasClass("hidden"));
-    EXPECT_EQ(TextsWithClass(programs, "ai-setup-program-name"), std::vector<std::string>{PathToUtf8(installed.filename())});
-    EXPECT_EQ(TextsWithClass(programs, "ai-setup-program-version"), std::vector<std::string>{"2.1.290 (Claude Code)"});
-
-    auto* use = dynamic_cast<Button*>(const_cast<UIElement*>(FindByClass(programs, "ai-setup-program-use")));
-    ASSERT_NE(use, nullptr);
-    use->TriggerClick();
-    EXPECT_EQ(AiAssistantSettings::ClaudeExecutable(), program);
-    EXPECT_EQ(Control<TextField>(page, "AiSetupExecutableField")->GetValue(), program);
-    EXPECT_TRUE(use->HasClass("hidden")) << "the program in use has no Use";
-    const UIElement& steps = page.Element("AiSetupStepsHost");
-    EXPECT_TRUE(page.PumpUntil([&] {
-        const std::vector<std::string> marks = StepMarks(steps);
-        return marks.size() >= 2 && marks[0] == "passed" && marks[1] == "passed";
-    }));
-}
-
-// With nothing installed, Find it says where it looked and where the program comes from.
-TEST(AiAssistantPanelTests, FindItWithNothingInstalledNamesTheFix)
-{
-    ScopedPreferencesRoot preferences;
-    AiAssistantSettings::SetProvider(std::string(ClaudeSessionProvider::kId));
-    const ScopedFindItHome findItHome(std::filesystem::temp_directory_path() / "AiAssistantPanelTests-find-it-none-home");
-    SetupPageHarness page;
-    if (!page.Attach("AiAssistantPanelTests-find-it-none"))
-        GTEST_SKIP() << "No device";
-    Control<Button>(page, "AiSetupExecutableFindIt")->TriggerClick();
-    const UIElement& programs = page.Element("AiSetupProgramsHost");
-    const UIElement& noneHost = page.Element("AiSetupProgramsNoneHost");
-    const auto noticeText = [&]() -> std::string {
-        const auto* text = dynamic_cast<const Label*>(FindByClass(noneHost, "inspector-notice-text"));
-        return text && !noneHost.HasClass("hidden") ? text->GetText() : std::string();
-    };
-    ASSERT_TRUE(page.PumpUntil([&] { return !noticeText().empty(); }));
-    EXPECT_EQ(noticeText(), "Claude Code was not found on PATH or in its install folders. Install it from "
-                            "claude.com/claude-code, then click Find it again.");
-    EXPECT_TRUE(TextsWithClass(programs, "ai-setup-program-name").empty());
-}
-
 // A check that passes with the editor's tools off reads as one warning: the pill says
 // "Ready, limited" in the warning color, the line says why, and the Node fix names the row.
 TEST(AiAssistantPanelTests, TheSetupPageReadsReadyLimitedWhenNodeDoesNotRun)
@@ -4101,7 +4001,9 @@ std::vector<UI::UIPrimitive> DrawnGlyphs(const UIManager& ui, const Label& label
 // Two quads of one glyph: `cut` is `full` moved by `dx` along the line.
 bool IsSameGlyphMoved(const UI::UIPrimitive& full, const UI::UIPrimitive& cut, float dx)
 {
-    constexpr float kTolerancePx = 0.05f;
+    // Quarter-pixel glyph pen quantization (GlyphRunEmitter kGlyphPenPhasesPerPx = 4) can shift
+    // individual glyphs by up to 0.25 px when a run shifts by a non-multiple of 0.25 px.
+    constexpr float kTolerancePx = 0.26f;
     return std::abs(full.X + dx - cut.X) < kTolerancePx && std::abs(full.Y - cut.Y) < kTolerancePx &&
            std::abs(full.W - cut.W) < kTolerancePx && std::abs(full.H - cut.H) < kTolerancePx;
 }

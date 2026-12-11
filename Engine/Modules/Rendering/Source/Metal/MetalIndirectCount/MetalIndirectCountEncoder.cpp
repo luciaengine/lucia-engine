@@ -208,7 +208,7 @@ void MetalIndirectCountEncoder::EncodeTranslation(MTL4::CommandBuffer* commandBu
     // The pass's barriers name the draw records and counts: the fences wait for their writers.
     fences.Flush(encoder, MTL::StageDispatch);
     if (queueStages != 0)
-        encoder->barrierAfterQueueStages(queueStages, MTL::StageDispatch, MTL4::VisibilityOptionNone);
+        encoder->barrierAfterQueueStages(queueStages, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
     if (m_CommandsAwaitConsumption)
     {
         encoder->waitForFence(m_ConsumedFence, MTL::StageDispatch);
@@ -222,6 +222,9 @@ void MetalIndirectCountEncoder::EncodeTranslation(MTL4::CommandBuffer* commandBu
     encoder->updateFence(m_TranslatedFence, MTL::StageDispatch);
     fences.EndEncoder(encoder, MTL::StageDispatch);
     encoder->endEncoding();
+#if GE_DEBUG_INSTRUMENTATION
+    ++m_TranslationCount;
+#endif
     m_State = TranslationState::Open;
 }
 
@@ -311,7 +314,7 @@ bool MetalIndirectCountEncoder::AppendCommandSegments(
         segment.RecordsAddress = draw.Records->buffer->gpuAddress() + draw.RecordsOffset +
                                  static_cast<uint64_t>(firstRecord) * draw.RecordStride;
         segment.CountAddress = draw.Count->buffer->gpuAddress() + draw.CountOffset;
-        segment.IndexBufferAddress = draw.Indices->buffer->gpuAddress();
+        segment.IndexBufferAddress = draw.Indices->gpuAddress();
         segment.RangeAddress = range.GpuAddress;
         segment.FirstCommand = commands.FirstCommand;
         segment.MaxDrawCount = draw.MaxDrawCount;
@@ -357,7 +360,7 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL::RenderCommandEncoder* encoder, c
         }
         for (uint32_t i = 0; i < draw.MaxDrawCount; ++i)
         {
-            encoder->drawIndexedPrimitives(draw.PrimitiveType, draw.IndexType, draw.Indices->buffer, 0,
+            encoder->drawIndexedPrimitives(draw.PrimitiveType, draw.IndexType, draw.Indices, 0,
                                            arguments.Buffer,
                                            arguments.Offset + static_cast<size_t>(i) * kMetalDrawRecordBytes);
         }
@@ -393,10 +396,10 @@ bool MetalIndirectCountEncoder::EncodeDraw(MTL4::RenderCommandEncoder* encoder, 
             CountSkippedDraw(draw.MaxDrawCount);
             return false;
         }
-        const MTL::GPUAddress indices = draw.Indices->buffer->gpuAddress();
+        const MTL::GPUAddress indices = draw.Indices->gpuAddress();
         for (uint32_t i = 0; i < draw.MaxDrawCount; ++i)
         {
-            encoder->drawIndexedPrimitives(draw.PrimitiveType, draw.IndexType, indices, draw.Indices->buffer->length(),
+            encoder->drawIndexedPrimitives(draw.PrimitiveType, draw.IndexType, indices, draw.Indices->length(),
                                            arguments.GpuAddress + static_cast<uint64_t>(i) * kMetalDrawRecordBytes);
         }
         if (draw.MaxDrawCount > 0)
@@ -436,11 +439,11 @@ void MetalIndirectCountEncoder::FinishCommandBuffer(MTL::CommandBuffer* commandB
     if (m_Arena != nullptr)
     {
         m_Resources->CommitResidency();
-        // The handler keeps the pool alive past a device shutdown that races
-        // the command buffer's completion.
+        // The handler keeps the pool alive past a device shutdown that races the command buffer's completion.
+        // Goes to Metal as a block: AddCompletedHandler/std::function would heap-allocate its captures at each submit.
         std::shared_ptr<MetalIndirectCountResources> resources = m_Resources;
         MetalIndirectCommandArena* arena = m_Arena;
-        AddCompletedHandler(commandBuffer, [resources, arena](MTL::CommandBuffer*) { resources->ReleaseArena(arena); });
+        commandBuffer->addCompletedHandler(^(MTL::CommandBuffer*) { resources->ReleaseArena(arena); });
         m_Arena = nullptr;
     }
     m_EncoderExecutedCommands = false;

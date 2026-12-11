@@ -67,8 +67,8 @@ TEST(ReflectionProbeDebugHandlers, TheStateListsEveryRetainedProbeWithItsDigests
         EXPECT_NE(probe["inputDigest"].get<std::string>(), "0");
         EXPECT_FALSE(probe["ready"].get<bool>()) << "No device: the capture has not baked";
     }
-    EXPECT_NE(std::find(entities.begin(), entities.end(), west.id & 0xffffffffu), entities.end());
-    EXPECT_NE(std::find(entities.begin(), entities.end(), east.id & 0xffffffffu), entities.end());
+    EXPECT_NE(std::find(entities.begin(), entities.end(), west.Bits() & 0xffffffffu), entities.end());
+    EXPECT_NE(std::find(entities.begin(), entities.end(), east.Bits() & 0xffffffffu), entities.end());
 }
 
 TEST(ReflectionProbeDebugHandlers, AWorldWithoutTheFeatureListsNoProbe)

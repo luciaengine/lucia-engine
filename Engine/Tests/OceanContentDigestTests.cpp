@@ -27,12 +27,14 @@ TEST(OceanContentDigest, TheExtractionPublishesASurfaceThatAppearsAndGoesAway)
     OceanExtractionSystem system(&rs);
     system.Update(world, kFrameSeconds);
     const auto* feature = rs.GetFeature<OceanRenderFeature>();
-    ASSERT_NE(feature, nullptr);
-    EXPECT_EQ(feature->ContentDigest(world.GetWorldId()), 0u) << "A world without a surface has no ocean content";
+    EXPECT_EQ(feature ? feature->ContentDigest(world.GetWorldId()) : 0u, 0u)
+        << "A world without a surface has no ocean content";
 
     const ECS::EntityHandle entity = world.CreateEntity();
     world.AddComponentImmediate(entity, Components::OceanSurface{});
     system.Update(world, kFrameSeconds);
+    feature = rs.GetFeature<OceanRenderFeature>();
+    ASSERT_NE(feature, nullptr);
     const uint64 withSurface = feature->ContentDigest(world.GetWorldId());
     EXPECT_NE(withSurface, 0u) << "A surface that appears is new content";
 

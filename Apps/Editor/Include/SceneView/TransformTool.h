@@ -477,7 +477,8 @@ class TransformTool : public ISceneTool
     // One step of a move, rotate or scale drag: each writes every target from its drag baseline. The public Apply
     // function runs the step in the Preview of the active edit, or directly when no edit is active. `axis` is a unit
     // world axis.
-    void ApplyTranslationStep(GameEngine::ECS::World* world, const Mathematics::Vector3& deltaWorld);
+    void ApplyTranslationStep(GameEngine::ECS::World* world, const Mathematics::Vector3& deltaWorld,
+                              const Mathematics::Vector3& snapPlaneNormal = Mathematics::Vector3{});
     void ApplyRotationStep(GameEngine::ECS::World* world, const Mathematics::Vector3& axis, float deltaRadians);
     void ApplyScaleStep(GameEngine::ECS::World* world, const Mathematics::Vector3& deltaScale);
 

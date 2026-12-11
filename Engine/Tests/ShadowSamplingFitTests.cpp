@@ -164,7 +164,7 @@ TEST(ShadowSamplingFit, DeferredCascadeReanchorsAcrossSectorStep)
 
     // Content committed one sector step ago.
     const Vector3Int oldSector{sx - 1, sy, sz + 2};
-    const Vector3 oldOrigin = OriginWorld(oldSector.x, oldSector.y, oldSector.z);
+    const Vector3 oldOrigin = OriginWorld(oldSector.X, oldSector.Y, oldSector.Z);
     const ShadowMapRenderFeature::CascadeContentFit fit = MakeDivergentFit(oldOrigin, oldSector);
 
     const uint32_t c = 1;
@@ -192,7 +192,7 @@ TEST(ShadowSamplingFit, CurrentContentReproducesFrameLightVPRelBitForBit)
     const Vector3Int sectors[2] = {{0, 0, 0}, {5, 0, -2}};
     for (const auto& s : sectors)
     {
-        const CascadeFrameData frame = MakeFrame(s.x, s.y, s.z);
+        const CascadeFrameData frame = MakeFrame(s.X, s.Y, s.Z);
         const float resolution = 2048.0f;
         for (uint32_t c = 0; c < frame.NumCascades; ++c)
         {
@@ -209,7 +209,7 @@ TEST(ShadowSamplingFit, CurrentContentReproducesFrameLightVPRelBitForBit)
             ShadowMapRenderFeature::SelectCascadeSamplingFit(&fit, frame, c, resolution, outVP,
                                                              worldPerTexel, depthSpan);
             EXPECT_EQ(0, std::memcmp(outVP.Data(), frame.LightVPRel[c].Data(), 16 * sizeof(float)))
-                << "sector (" << s.x << "," << s.y << "," << s.z << ") cascade " << c;
+                << "sector (" << s.X << "," << s.Y << "," << s.Z << ") cascade " << c;
             EXPECT_EQ(worldPerTexel, (2.0f * frame.OrthoHalfExtent[c]) / resolution);
             EXPECT_EQ(depthSpan, frame.DepthSpan[c]);
         }
@@ -259,19 +259,19 @@ TEST(ShadowSamplingFit, NoSnapshotFallsBackToCurrentFrame)
 // field and the supported range.
 TEST(ShadowSamplingFit, ShadowMapNodeRefusesAnUnsupportedCascadeResolution)
 {
-    for (const char* json : {R"({"resolution":4096})", R"({"resolution":256})", R"({"resolution":8192})"})
+    for (const char* json : {R"({"resolution":4096})", R"({"resolution":64})", R"({"resolution":256})", R"({"resolution":8192})"})
     {
         Renderer::Pipeline::Nodes::ShadowMapNode node;
         std::string error;
         EXPECT_TRUE(node.Initialize("CSM", json, &error)) << json << ": " << error;
     }
-    for (const char* json : {R"({"resolution":5000})", R"({"resolution":128})", R"({"resolution":16384})",
+    for (const char* json : {R"({"resolution":5000})", R"({"resolution":32})", R"({"resolution":16384})",
                              R"({"resolution":"4096"})", R"({"resolution":4096.5})"})
     {
         Renderer::Pipeline::Nodes::ShadowMapNode node;
         std::string error;
         EXPECT_FALSE(node.Initialize("CSM", json, &error)) << json;
-        EXPECT_NE(error.find("resolution must be a power of two from 256 to 8192"), std::string::npos)
+        EXPECT_NE(error.find("resolution must be a power of two from 64 to 8192"), std::string::npos)
             << json << ": " << error;
     }
 }

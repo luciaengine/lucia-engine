@@ -688,6 +688,8 @@ void MetalCommandList::SetPipeline(PipelineHandle pipeline)
     const MetalPipeline* mp = m_Device.GetMetalPipeline(pipeline);
     m_PrimitiveType = mp != nullptr ? mp->primitiveType : MTL::PrimitiveTypeTriangle;
     m_IsMeshPipeline = mp != nullptr && mp->isMeshPipeline;
+    m_FragmentSamplesTextures = mp != nullptr && mp->FragmentSamplesTextures;
+    m_UsesPaddedCountedDraws = mp != nullptr && mp->UsesPaddedCountedDraws;
     if (mp == nullptr)
     {
         return;
@@ -1163,8 +1165,7 @@ void MetalCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buff
     }
     const MetalBuffer* records = m_Device.GetMetalBuffer(commandBuffer);
     const MetalBuffer* count = m_Device.GetMetalBuffer(countBuffer);
-    const MetalBuffer* indices = m_Device.GetMetalBuffer(m_IndexBuffer);
-    if (const char* error = FindIndirectCountDrawError(records, count, indices, maxDrawCount, stride,
+    if (const char* error = FindIndirectCountDrawError(records, count, m_IndexMtlBuffer, maxDrawCount, stride,
                                                         commandBufferOffset, countBufferOffset))
     {
         Logger::Log::Error("MetalCommandList::DrawIndexedIndirectCount: {}; the draw is skipped", error);
@@ -1172,23 +1173,22 @@ void MetalCommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buff
     }
     // The commands reach the index buffer through its GPU address, which
     // Metal does not see; declare it like an argument-buffer resource.
-    if (m_EncoderResidents.try_emplace(indices->buffer, MTL::ResourceUsageRead).second)
+    if (m_EncoderResidents.try_emplace(m_IndexMtlBuffer, MTL::ResourceUsageRead).second)
     {
-        m_RenderEncoder->useResource(indices->buffer, MTL::ResourceUsageRead, MTL::RenderStageVertex);
+        m_RenderEncoder->useResource(m_IndexMtlBuffer, MTL::ResourceUsageRead, MTL::RenderStageVertex);
     }
-    const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
-    const bool texturedForward = pipeline != nullptr && pipeline->FragmentSamplesTextures &&
+    const bool texturedForward = m_FragmentSamplesTextures &&
                                  m_CurrentDebugEventName.starts_with("RenderEntities[");
     MetalIndirectCountEncoder::Draw draw{};
-    draw.UseDirectDraws = pipeline != nullptr && pipeline->FragmentSamplesTextures &&
-                          (pipeline->UsesPaddedCountedDraws || !texturedForward);
+    draw.UseDirectDraws = m_FragmentSamplesTextures &&
+                          (m_UsesPaddedCountedDraws || !texturedForward);
     draw.Records = records;
     draw.RecordsOffset = commandBufferOffset;
     draw.RecordStride = stride;
     draw.Count = count;
     draw.CountOffset = countBufferOffset;
     draw.MaxDrawCount = maxDrawCount;
-    draw.Indices = indices;
+    draw.Indices = m_IndexMtlBuffer;
     draw.IndexType = m_IndexType;
     draw.PrimitiveType = m_PrimitiveType;
     const bool encoded = m_IndirectCount.EncodeDraw(m_RenderEncoder, draw);
