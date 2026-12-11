@@ -89,6 +89,13 @@ struct PassBindingContext
     // sources it consults.
     ResolvedPassResources PassResources{};
 
+    // Non-zero token minted by SealPassResources() once PassResources is
+    // complete for a pass preparation. Lets MaterialBinder skip per-draw
+    // PassResources resolution for pass-only sets. Zero means unsealed.
+    uint64_t PassResourcesStamp = 0;
+
+    void SealPassResources() noexcept;
+
     // Dirty state mutated by PrepareMaterialForDraw. Used to skip redundant
     // pipeline + descriptor-set binds when consecutive draws share state.
     ::GameEngine::Rendering::PipelineHandle      CurrentPipeline{};

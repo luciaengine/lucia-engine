@@ -1655,6 +1655,8 @@ class RenderServices::WorldPassPreparation
             return true;
         }
 
+        m_Data->Draws.reserve(m_EntityKeys.size() + m_Data->Commands.size());
+
         m_Scene = m_Services.GetGPUScene();
 
         m_InstanceAddress = 0;
@@ -1668,6 +1670,7 @@ class RenderServices::WorldPassPreparation
                 m_Data->Inputs.PassResources.Textures.PushBack(
                     {HashStringId("ge_prepassDepthTex"), depth, m_PrepassDepthSampler});
         }
+        m_Data->Inputs.SealPassResources();
         m_UploadedCompatListBytes =
             UploadedCompatInstanceListBytes(m_Data->Inputs.PassResources);
         m_Data->EntityBatchCount = m_EntityKeys.size();
@@ -3416,6 +3419,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
                 data->Prepared.clear();
                 data->Inputs.PassResources.Textures.Resize(data->BaseTextureCount, {});
                 BindVolumetricFogVolume(ctx, data->VolumetricFog, data->FogSampler, data->Inputs.PassResources);
+                data->Inputs.SealPassResources();
                 data->Prepared.reserve(data->Commands.size());
                 for (const auto& command : data->Commands)
                 {

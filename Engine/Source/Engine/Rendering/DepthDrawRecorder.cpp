@@ -568,6 +568,8 @@ class DepthPassPreparation
             return true;
         }
 
+        m_Data.Draws.reserve(entityKeys.size() + contributorCount + fallbackHeads.size());
+
         m_TrackUnderDraw =
             m_Services.UnderDraw != nullptr && !virtualPage &&
             (m_Data.Params.PassType == DepthPassType::ShadowCascade ||
@@ -608,6 +610,7 @@ class DepthPassPreparation
         m_Data.Inputs.View = m_Data.Params.ViewId;
         m_Data.Inputs.PassKeywords = m_PassKeywords;
         m_Data.Inputs.PassInstanceIndex = passInstanceIndex;
+        m_Data.Inputs.SealPassResources();
         m_Data.Walked = true;
         m_Data.CascadeIndex = m_CascadeIndex;
         m_Data.EntityBatchCount = entityKeys.size();

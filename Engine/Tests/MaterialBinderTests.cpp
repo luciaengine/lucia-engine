@@ -1475,6 +1475,194 @@ TEST_F(MaterialBindingPlanTests, CombinedImageFollowsAnEditedMaterialSampler)
     EXPECT_NE(point, binder.BuildSetForBindingFromMeta(pass, *edited, set, {}));
 }
 
+TEST_F(MaterialBindingPlanTests, SealedPassL0_HitsForPassOnlySetAndIgnoresUnrelatedDrawBindings)
+{
+    const auto metaA = MakeSet("Cam", ShaderMetaBindingType::kUniformBuffer);
+    const auto metaB = MakeSet("Cam", ShaderMetaBindingType::kUniformBuffer);
+    ASSERT_TRUE(metaA.BindingPlan && metaB.BindingPlan);
+    ASSERT_NE(metaA.BindingPlan.get(), metaB.BindingPlan.get());
+    ASSERT_NE(metaA.BindingPlan->PlanId, metaB.BindingPlan->PlanId);
+
+    const auto camBuf = MakeTestBuffer(*m_Device, 256, BufferUsage::Uniform);
+    const auto unrelatedBuf = MakeTestBuffer(*m_Device, 256, BufferUsage::Storage);
+    ASSERT_TRUE(camBuf.IsValid() && unrelatedBuf.IsValid());
+
+    auto& binder = m_Services.Materials().Binder();
+    (void)binder.GetSetCounters();
+
+    // Unsealed pass: never uses SealedL0, uses normal L1.
+    auto unsealed = MakeEmptyPassContext();
+    unsealed.PassResources.Buffers.PushBack({HashStringId("Cam"), camBuf, 0, 256});
+    const auto u1 = binder.BuildSetForBindingFromMeta(unsealed, m_Material, metaA, {});
+    const auto u2 = binder.BuildSetForBindingFromMeta(unsealed, m_Material, metaA, {});
+    ASSERT_TRUE(u1.IsValid());
+    EXPECT_EQ(u1, u2);
+    const auto afterUnsealed = binder.GetSetCounters();
+    EXPECT_EQ(afterUnsealed.SealedL0Hits, 0u);
+    EXPECT_GE(afterUnsealed.L1Hits, 1u);
+
+    // Sealed pass: 1st call misses L0 and populates it, 2nd call hits L0,
+    // 3rd call with unrelated DrawBindings still hits L0, and a distinct
+    // equivalent plan (metaB) warms its own L0 slot and serves the same set.
+    auto sealed = MakeEmptyPassContext();
+    sealed.PassResources.Buffers.PushBack({HashStringId("Cam"), camBuf, 0, 256});
+    sealed.SealPassResources();
+
+    const uint64_t l0Base = binder.GetSetCounters().SealedL0Hits;
+    const auto s1 = binder.BuildSetForBindingFromMeta(sealed, m_Material, metaA, {});
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0Base);
+    const auto s2 = binder.BuildSetForBindingFromMeta(sealed, m_Material, metaA, {});
+    EXPECT_EQ(s2, s1);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0Base + 1u);
+
+    DrawBindings::BufferEntry unrelatedEntry{HashStringId("ForestMeshTransforms"), unrelatedBuf, 0, 256};
+    DrawBindings unrelatedDraw{};
+    unrelatedDraw.Buffers = {&unrelatedEntry, 1};
+    const auto s3 = binder.BuildSetForBindingFromMeta(sealed, m_Material, metaA, unrelatedDraw);
+    EXPECT_EQ(s3, s1);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0Base + 2u);
+
+    const auto b1 = binder.BuildSetForBindingFromMeta(sealed, m_Material, metaB, {});
+    EXPECT_EQ(b1, s1);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0Base + 2u);
+    const auto b2 = binder.BuildSetForBindingFromMeta(sealed, m_Material, metaB, unrelatedDraw);
+    EXPECT_EQ(b2, s1);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0Base + 3u);
+
+    m_Device->DestroyBuffer(camBuf);
+    m_Device->DestroyBuffer(unrelatedBuf);
+}
+
+TEST_F(MaterialBindingPlanTests, SealedPassL0_BypassesWhenDrawBindingsShadowPlanSlot)
+{
+    DescriptorSetMeta set{};
+    set.Set = 0;
+    DescriptorBindingMeta camSlot{};
+    camSlot.Binding = 0;
+    camSlot.Name = "Cam";
+    camSlot.Type = ShaderMetaBindingType::kUniformBuffer;
+    camSlot.StagesMask = ShaderMetaStage::kFragment;
+    DescriptorBindingMeta texSlot{};
+    texSlot.Binding = 1;
+    texSlot.Name = "Albedo";
+    texSlot.Type = ShaderMetaBindingType::kCombinedImageSampler;
+    texSlot.StagesMask = ShaderMetaStage::kFragment;
+    set.Bindings.push_back(camSlot);
+    set.Bindings.push_back(texSlot);
+    FinalizeSetLayout(set);
+
+    const auto passBuf = MakeTestBuffer(*m_Device, 256, BufferUsage::Uniform);
+    const auto drawBuf = MakeTestBuffer(*m_Device, 256, BufferUsage::Uniform);
+    const auto passTex = MakeTestTexture(*m_Device);
+    const auto drawTex = MakeTestTexture(*m_Device);
+    ASSERT_TRUE(passBuf.IsValid() && drawBuf.IsValid() && passTex.IsValid() && drawTex.IsValid());
+
+    auto& binder = m_Services.Materials().Binder();
+    (void)binder.GetSetCounters();
+
+    auto sealed = MakeEmptyPassContext();
+    sealed.PassResources.Buffers.PushBack({HashStringId("Cam"), passBuf, 0, 256});
+    sealed.PassResources.Textures.PushBack({HashStringId("Albedo"), passTex, {}});
+    sealed.SealPassResources();
+
+    const auto base1 = binder.BuildSetForBindingFromMeta(sealed, m_Material, set, {});
+    const auto base2 = binder.BuildSetForBindingFromMeta(sealed, m_Material, set, {});
+    ASSERT_TRUE(base1.IsValid());
+    EXPECT_EQ(base1, base2);
+    const uint64_t l0AfterWarm = binder.GetSetCounters().SealedL0Hits;
+    ASSERT_GE(l0AfterWarm, 1u);
+
+    DrawBindings::BufferEntry bufOverride{HashStringId("Cam"), drawBuf, 0, 256};
+    DrawBindings drawWithBuf{};
+    drawWithBuf.Buffers = {&bufOverride, 1};
+    const auto bufSet = binder.BuildSetForBindingFromMeta(sealed, m_Material, set, drawWithBuf);
+    EXPECT_TRUE(bufSet.IsValid());
+    EXPECT_NE(bufSet, base1);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0AfterWarm);
+
+    DrawBindings::TextureEntry texOverride{HashStringId("Albedo"), drawTex, {}};
+    DrawBindings drawWithTex{};
+    drawWithTex.Textures = {&texOverride, 1};
+    const auto texSet = binder.BuildSetForBindingFromMeta(sealed, m_Material, set, drawWithTex);
+    EXPECT_TRUE(texSet.IsValid());
+    EXPECT_NE(texSet, base1);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0AfterWarm);
+
+    m_Device->DestroyTexture(passTex);
+    m_Device->DestroyTexture(drawTex);
+    m_Device->DestroyBuffer(passBuf);
+    m_Device->DestroyBuffer(drawBuf);
+}
+
+TEST_F(MaterialBindingPlanTests, SealedPassL0_InvalidatesOnSamplerChangeResealBeginFrameAndSkipsUnresolvable)
+{
+    auto doc = MaterialDocument::CreateDefaultPBR("L0Sampler");
+    const auto guid = GUID::Generate();
+    Material* edited = m_Services.Materials().Registry().Register(guid, doc);
+    ASSERT_NE(edited, nullptr);
+
+    const auto imgSet = MakeSet("Image", ShaderMetaBindingType::kCombinedImageSampler);
+    const auto missingBufSet = MakeSet("MissingStaticBuf", ShaderMetaBindingType::kUniformBuffer);
+    DescriptorSetMeta unfinalized = MakeSet("Image", ShaderMetaBindingType::kCombinedImageSampler);
+    unfinalized.BindingPlan.reset();
+
+    auto& binder = m_Services.Materials().Binder();
+    (void)binder.GetSetCounters();
+
+    auto sealed = MakeEmptyPassContext();
+    sealed.PassResources.Textures.PushBack(
+        {HashStringId("Image"), m_Services.Textures().GetDefaultWhiteTexture(), {}});
+    sealed.SealPassResources();
+
+    const auto linear1 = binder.BuildSetForBindingFromMeta(sealed, *edited, imgSet, {});
+    const auto linear2 = binder.BuildSetForBindingFromMeta(sealed, *edited, imgSet, {});
+    ASSERT_TRUE(linear1.IsValid());
+    EXPECT_EQ(linear1, linear2);
+    uint64_t l0 = binder.GetSetCounters().SealedL0Hits;
+    ASSERT_GE(l0, 1u);
+
+    // Material sampler change misses L0 and binds the updated sampler.
+    doc.textureFilter = MaterialTextureFilter::Point;
+    m_Services.Textures().UpdateMaterialTextures(guid, doc);
+    ASSERT_NE(edited->GetSamplerPreset(), SamplerPreset::LinearRepeat);
+    const auto point1 = binder.BuildSetForBindingFromMeta(sealed, *edited, imgSet, {});
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0);
+    EXPECT_NE(point1, linear1);
+    const auto point2 = binder.BuildSetForBindingFromMeta(sealed, *edited, imgSet, {});
+    EXPECT_EQ(point2, point1);
+    l0 = binder.GetSetCounters().SealedL0Hits;
+
+    // PassResources edit + re-seal misses L0 and binds the new texture.
+    sealed.PassResources.Textures[0].Texture = m_Services.Textures().GetDefaultBlackTexture();
+    sealed.SealPassResources();
+    const auto black1 = binder.BuildSetForBindingFromMeta(sealed, *edited, imgSet, {});
+    EXPECT_NE(black1, point1);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0);
+    const auto black2 = binder.BuildSetForBindingFromMeta(sealed, *edited, imgSet, {});
+    EXPECT_EQ(black2, black1);
+    l0 = binder.GetSetCounters().SealedL0Hits;
+    ASSERT_GE(l0, 3u);
+
+    // OnBeginFrame invalidates L0 epoch.
+    binder.OnBeginFrame();
+    EXPECT_TRUE(binder.BuildSetForBindingFromMeta(sealed, *edited, imgSet, {}).IsValid());
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0);
+
+    // Unresolvable set never populates L0.
+    bool missing1 = false;
+    bool missing2 = false;
+    (void)binder.BuildSetForBindingFromMeta(sealed, *edited, missingBufSet, {}, &missing1);
+    (void)binder.BuildSetForBindingFromMeta(sealed, *edited, missingBufSet, {}, &missing2);
+    EXPECT_TRUE(missing1);
+    EXPECT_TRUE(missing2);
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0);
+
+    // Unfinalized meta (no BindingPlan) does not use L0.
+    (void)binder.BuildSetForBindingFromMeta(sealed, *edited, unfinalized, {});
+    (void)binder.BuildSetForBindingFromMeta(sealed, *edited, unfinalized, {});
+    EXPECT_EQ(binder.GetSetCounters().SealedL0Hits, l0);
+}
+
 // ubo_copy copies one float from its UBO to its storage buffer. Both dispatches
 // share the pass, material and layout. Only the actual UBO slice changes.
 void MaterialBindingPlanTests::CheckBufferReadback()

@@ -58,6 +58,51 @@ inline size_t PerPassL1Index(size_t keyHash) noexcept
         (static_cast<uint64_t>(keyHash) * 0x9E3779B97F4A7C15ull) >> (64 - 8));
 }
 
+inline size_t SealedPassL0Index(uint64_t passStamp, uint64_t passKeywords, const void* planPtr,
+                                uint64_t planId, uint32_t samplerPreset, uint32_t setIndex) noexcept
+{
+    using ::GameEngine::Rendering::HashUtils::HashCombine;
+    uint64_t h = HashCombine(passStamp, passKeywords);
+    h = HashCombine(h, reinterpret_cast<uintptr_t>(planPtr));
+    h = HashCombine(h, planId);
+    h = HashCombine(h, (static_cast<uint64_t>(samplerPreset) << 32) | setIndex);
+    return static_cast<size_t>((h * 0x9E3779B97F4A7C15ull) >> (64 - 9));
+}
+
+// True when `draw` supplies a buffer or valid texture/sampler matching any slot in `plan`.
+// Mirrors FindDrawBuffer / FindDrawTexture rules in ResolveBindings exactly.
+bool DrawTouchesPlan(const DrawBindings& draw, const Rendering::DescriptorBindingPlan& plan) noexcept
+{
+    using Rendering::DescriptorType;
+    using Rendering::PlanBloomMightContain;
+    for (const auto& entry : draw.Buffers)
+    {
+        if (!PlanBloomMightContain(entry.Name, plan.BufferNameBloomLo, plan.BufferNameBloomHi))
+            continue;
+        for (const auto& slot : plan.Slots)
+        {
+            if ((slot.Type == DescriptorType::UniformBuffer || slot.Type == DescriptorType::StorageBuffer) &&
+                slot.NameId == entry.Name)
+                return true;
+        }
+    }
+    for (const auto& entry : draw.Textures)
+    {
+        if (!entry.Texture.IsValid() && !entry.Sampler.IsValid())
+            continue;
+        if (!PlanBloomMightContain(entry.Name, plan.TextureNameBloomLo, plan.TextureNameBloomHi))
+            continue;
+        for (const auto& slot : plan.Slots)
+        {
+            if ((slot.Type == DescriptorType::Texture || slot.Type == DescriptorType::CombinedImageSampler ||
+                 slot.Type == DescriptorType::Sampler) &&
+                slot.NameId == entry.Name)
+                return true;
+        }
+    }
+    return false;
+}
+
 using ::GameEngine::Rendering::DescriptorBinding;
 using ::GameEngine::Rendering::DescriptorBindingMeta;
 using ::GameEngine::Rendering::DescriptorSetDesc;
@@ -184,6 +229,12 @@ void CountOne(std::atomic<uint64_t>& counter)
 }
 
 } // namespace
+
+void PassBindingContext::SealPassResources() noexcept
+{
+    static std::atomic<uint64_t> nextStamp{1};
+    PassResourcesStamp = nextStamp.fetch_add(1, std::memory_order_relaxed);
+}
 
 uint64_t MaterialBinder::NextPerPassEpoch() noexcept
 {
@@ -315,6 +366,7 @@ MaterialBinder::SetCounters MaterialBinder::GetSetCounters()
     counters.Requests = m_SetCounters.Requests.load(std::memory_order_relaxed);
     counters.SharedSets = m_SetCounters.SharedSets.load(std::memory_order_relaxed);
     counters.L1Hits = m_SetCounters.L1Hits.load(std::memory_order_relaxed);
+    counters.SealedL0Hits = m_SetCounters.SealedL0Hits.load(std::memory_order_relaxed);
     counters.L2Hits = m_SetCounters.L2Hits.load(std::memory_order_relaxed);
     counters.CachedBuilds = m_SetCounters.CachedBuilds.load(std::memory_order_relaxed);
     counters.UncachedBuilds = m_SetCounters.UncachedBuilds.load(std::memory_order_relaxed);
@@ -355,6 +407,32 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
         }
     }
 
+    uint64_t epoch = 0;
+    const uint64_t passKeywordsBits = static_cast<uint64_t>(pass.PassKeywords);
+    uint32_t samplerPreset = 0;
+    SealedPassL0Slot* l0Slot = nullptr;
+    if (pass.PassResourcesStamp != 0 && setMeta.BindingPlan && plan->PlanId != 0 &&
+        !DrawTouchesPlan(draw, *plan))
+    {
+        epoch = m_PerPassEpoch.load(std::memory_order_acquire);
+        samplerPreset = plan->MayUseMaterialSampler ? static_cast<uint32_t>(material.GetSamplerPreset()) : 0u;
+        thread_local std::array<SealedPassL0Slot, kSealedPassL0Slots> l0{};
+        l0Slot = &l0[SealedPassL0Index(pass.PassResourcesStamp, passKeywordsBits, plan.get(),
+                                       plan->PlanId, samplerPreset, setMeta.Set)];
+        if (l0Slot->Epoch == epoch && l0Slot->PassStamp == pass.PassResourcesStamp &&
+            l0Slot->PassKeywords == passKeywordsBits && l0Slot->PlanPtr == plan.get() &&
+            l0Slot->PlanId == plan->PlanId && l0Slot->SamplerPreset == samplerPreset &&
+            l0Slot->SetIndex == setMeta.Set)
+        {
+            if (countSets)
+            {
+                CountOne(m_SetCounters.L1Hits);
+                CountOne(m_SetCounters.SealedL0Hits);
+            }
+            return l0Slot->Handle;
+        }
+    }
+
     thread_local std::vector<ResolvedBinding> writes;
     const auto resolution = ResolveBindings(pass.PassResources, material, setMeta.Set, *plan, draw, writes);
     if (outUnresolvable && resolution.Unresolvable)
@@ -384,13 +462,20 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
         digest = HashCombine(digest, write.Sampler.id);
         digest = HashCombine(digest, write.ArrayIndex);
     }
-    const PerPassCacheKey key{static_cast<uint64_t>(pass.View), static_cast<uint64_t>(pass.PassKeywords),
+    const PerPassCacheKey key{static_cast<uint64_t>(pass.View), passKeywordsBits,
                               digest, setMeta.Set, pass.PassInstanceIndex};
-    const uint64_t epoch = m_PerPassEpoch.load(std::memory_order_acquire);
+    if (epoch == 0)
+        epoch = m_PerPassEpoch.load(std::memory_order_acquire);
+    const auto populateSealedL0 = [&](DescriptorSetHandle handle) noexcept {
+        if (l0Slot && handle.IsValid())
+            *l0Slot = {epoch, pass.PassResourcesStamp, passKeywordsBits, plan.get(),
+                       plan->PlanId, samplerPreset, setMeta.Set, handle};
+    };
     thread_local std::array<PerPassL1Slot, kPerPassL1Slots> l1{};
     auto& slot = l1[PerPassL1Index(PerPassCacheKeyHash{}(key))];
     if (slot.Epoch == epoch && slot.Value && slot.Key == key && slot.Value->Matches(*plan, writes))
     {
+        populateSealedL0(slot.Value->Handle);
         if (countSets)
             CountOne(m_SetCounters.L1Hits);
         return slot.Value->Handle;
@@ -403,6 +488,7 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
         if (const auto* found = FindCachedSet(key, *plan, writes))
         {
             slot = {key, found, epoch};
+            populateSealedL0(found->Handle);
             if (countSets)
                 CountOne(m_SetCounters.L2Hits);
             return found->Handle;
@@ -449,6 +535,7 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
         found = &entry;
     }
     slot = {key, found, epoch};
+    populateSealedL0(found->Handle);
 #if GE_DEBUG_INSTRUMENTATION
     m_PerPassInsertLockHeldDebug = false;
 #endif

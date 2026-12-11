@@ -4,13 +4,13 @@
 #include "Rendering/Materials/Shader/ShaderPropertyTable.h"
 #include "Types/StringId.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
 #include <vector>
 
 namespace GameEngine { namespace Rendering {
@@ -146,6 +146,19 @@ struct DescriptorBindingMeta {
     }
 };
 
+/// 128-bit Bloom helpers over StringId to quickly rule out DrawBindings collisions per set plan.
+inline void AddNameToPlanBloom(StringId nameId, uint64_t& lo, uint64_t& hi) noexcept
+{
+    lo |= uint64_t{1} << (nameId & 63u);
+    hi |= uint64_t{1} << ((nameId >> 6u) & 63u);
+}
+
+inline bool PlanBloomMightContain(StringId nameId, uint64_t lo, uint64_t hi) noexcept
+{
+    return (lo & (uint64_t{1} << (nameId & 63u))) != 0 &&
+           (hi & (uint64_t{1} << ((nameId >> 6u) & 63u))) != 0;
+}
+
 /// Binding metadata published through shared ownership of a const plan.
 /// Build before sharing with render workers; create a new plan when reflection changes.
 /// Descriptor caches retain plan ownership while descriptors are live.
@@ -177,12 +190,33 @@ struct DescriptorBindingPlan
         bool ReadOnly;
         std::optional<DescriptorBindingMeta::ImageInfo> Image;
         ImageDefault Fallback;
-        bool operator==(const Slot&) const = default;
+        bool operator==(const Slot& other) const
+        {
+            return Binding == other.Binding && Type == other.Type && NameId == other.NameId &&
+                   Count == other.Count && StagesMask == other.StagesMask && ReadOnly == other.ReadOnly &&
+                   Fallback == other.Fallback && Image == other.Image && Name == other.Name;
+        }
     };
 
     Source SetSource = Source::Named;
     std::vector<Slot> Slots;
-    bool operator==(const DescriptorBindingPlan&) const = default;
+
+    // Derived immutable metadata populated by BuildDescriptorBindingPlan (excluded from structural equality
+    // except ContentHash fast-reject).
+    uint64_t PlanId = 0;
+    uint64_t ContentHash = 0;
+    uint64_t BufferNameBloomLo = 0;
+    uint64_t BufferNameBloomHi = 0;
+    uint64_t TextureNameBloomLo = 0;
+    uint64_t TextureNameBloomHi = 0;
+    bool MayUseMaterialSampler = false;
+
+    bool operator==(const DescriptorBindingPlan& other) const
+    {
+        if (ContentHash != 0 && other.ContentHash != 0 && ContentHash != other.ContentHash)
+            return false;
+        return SetSource == other.SetSource && Slots == other.Slots;
+    }
 };
 
 struct DescriptorSetMeta {
@@ -219,14 +253,33 @@ inline uint64_t ComputeDescriptorSetLayoutHash(const DescriptorSetMeta& sm) noex
 /// The caller protects snapshot access and rebuilds the plan when bindings change.
 inline std::shared_ptr<const DescriptorBindingPlan> BuildDescriptorBindingPlan(const DescriptorSetMeta& setMeta)
 {
+    static std::atomic<uint64_t> nextPlanId{1};
     auto plan = std::make_shared<DescriptorBindingPlan>();
+    plan->PlanId = nextPlanId.fetch_add(1, std::memory_order_relaxed);
     plan->Slots.reserve(setMeta.Bindings.size());
+
+    uint64_t h = 14695981039346656037ull;
+    const auto mix = [&](uint64_t x) noexcept { h ^= x; h *= 1099511628211ull; };
+
     for (const auto& binding : setMeta.Bindings)
     {
-        const auto type = MapShaderMetaBindingType(binding.Type);
-        plan->Slots.push_back({binding.Name, binding.ResolvedNameId(), type, binding.Binding, binding.Count,
-                              binding.StagesMask, binding.ReadOnly, binding.Image,
-                              DescriptorBindingPlan::DefaultFor(binding.Image)});
+        const DescriptorType type = MapShaderMetaBindingType(binding.Type);
+        const StringId nameId = binding.ResolvedNameId();
+        const DescriptorBindingPlan::ImageDefault fallback = DescriptorBindingPlan::DefaultFor(binding.Image);
+        plan->Slots.push_back({binding.Name, nameId, type, binding.Binding, binding.Count,
+                              binding.StagesMask, binding.ReadOnly, binding.Image, fallback});
+
+        if (type == DescriptorType::UniformBuffer || type == DescriptorType::StorageBuffer)
+        {
+            AddNameToPlanBloom(nameId, plan->BufferNameBloomLo, plan->BufferNameBloomHi);
+        }
+        else if (type == DescriptorType::Texture || type == DescriptorType::CombinedImageSampler ||
+                 type == DescriptorType::Sampler)
+        {
+            AddNameToPlanBloom(nameId, plan->TextureNameBloomLo, plan->TextureNameBloomHi);
+            plan->MayUseMaterialSampler = true;
+        }
+
         if (binding.Binding == 0 && (type == DescriptorType::Texture || type == DescriptorType::CombinedImageSampler))
         {
             if (binding.Name == "ge_BindlessTextures")
@@ -234,7 +287,33 @@ inline std::shared_ptr<const DescriptorBindingPlan> BuildDescriptorBindingPlan(c
             else if (binding.Name == "ge_MaterialTextures0")
                 plan->SetSource = DescriptorBindingPlan::Source::MaterialTextures;
         }
+
+        mix(nameId);
+        mix(static_cast<uint64_t>(type));
+        mix(static_cast<uint64_t>(binding.Binding));
+        mix(static_cast<uint64_t>(binding.Count));
+        mix(static_cast<uint64_t>(binding.StagesMask));
+        mix(static_cast<uint64_t>(binding.ReadOnly));
+        mix(static_cast<uint64_t>(fallback));
+        if (binding.Image)
+        {
+            mix(1ull);
+            mix(static_cast<uint64_t>(binding.Image->Dim));
+            mix(static_cast<uint64_t>(binding.Image->Arrayed));
+            mix(static_cast<uint64_t>(binding.Image->Multisample));
+            mix(static_cast<uint64_t>(binding.Image->Cube));
+            mix(static_cast<uint64_t>(binding.Image->Depth));
+            mix(static_cast<uint64_t>(binding.Image->Filtered));
+            mix(static_cast<uint64_t>(binding.Image->Format));
+            mix(static_cast<uint64_t>(binding.Image->UnsignedInteger));
+        }
+        else
+        {
+            mix(0ull);
+        }
     }
+    mix(static_cast<uint64_t>(plan->SetSource));
+    plan->ContentHash = h != 0 ? h : 1ull;
     return plan;
 }
 

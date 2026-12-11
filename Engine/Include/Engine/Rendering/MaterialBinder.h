@@ -135,6 +135,7 @@ class MaterialBinder
         uint64_t Requests = 0;       // calls to BuildSetForBindingFromMeta
         uint64_t SharedSets = 0;     // the bindless set or the material texture set; no build
         uint64_t L1Hits = 0;         // found in this thread's per-pass cache
+        uint64_t SealedL0Hits = 0;   // subset of L1Hits served directly from the sealed-pass plan cache
         uint64_t L2Hits = 0;         // found in the shared per-pass cache
         uint64_t CachedBuilds = 0;   // per-pass cache misses, served by the device set cache
         uint64_t UncachedBuilds = 0; // builds for one draw, a rotating pass buffer, or no provider
@@ -311,6 +312,7 @@ class MaterialBinder
         std::atomic<uint64_t> Requests{0};
         std::atomic<uint64_t> SharedSets{0};
         std::atomic<uint64_t> L1Hits{0};
+        std::atomic<uint64_t> SealedL0Hits{0};
         std::atomic<uint64_t> L2Hits{0};
         std::atomic<uint64_t> CachedBuilds{0};
         std::atomic<uint64_t> UncachedBuilds{0};
@@ -323,6 +325,20 @@ class MaterialBinder
 #if GE_DEBUG_INSTRUMENTATION
     bool m_PerPassInsertLockHeldDebug = false;
 #endif
+
+    // Per-thread L0 fast cache for sealed passes whose plan has no DrawBindings overrides.
+    static constexpr size_t kSealedPassL0Slots = 512;
+    struct alignas(64) SealedPassL0Slot
+    {
+        uint64_t Epoch = 0;
+        uint64_t PassStamp = 0;
+        uint64_t PassKeywords = 0;
+        const void* PlanPtr = nullptr;
+        uint64_t PlanId = 0;
+        uint32_t SamplerPreset = 0;
+        uint32_t SetIndex = 0;
+        Rendering::DescriptorSetHandle Handle{};
+    };
 
     // Per-thread L1 points into stable nodes of m_PerPassCache until frame reset.
     // Slots outlive the binder and are only valid while their epoch is current;
