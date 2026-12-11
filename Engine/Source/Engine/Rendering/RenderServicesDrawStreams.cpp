@@ -215,6 +215,14 @@ std::span<const DrawCommand> RenderServices::GetLateForwardCommands(Rendering::V
     return {pv->LateForwardCommands.data(), pv->LateForwardCommands.size()};
 }
 
+std::span<const SortedTransparentCommand> RenderServices::GetSortedTransparentCommands(Rendering::ViewId viewId) const
+{
+    const auto* pv = m_ViewRegistry.FindPerView(viewId);
+    if (!pv)
+        return {};
+    return {pv->SortedTransparentCommands.data(), pv->SortedTransparentCommands.size()};
+}
+
 bool RenderServices::HasLateForwardCommands(Rendering::ViewId viewId) const
 {
     const auto* pv = m_ViewRegistry.FindPerView(viewId);

@@ -659,7 +659,9 @@ bool IsOccluderDepthReader(const PrepassOrderDecl& decl, const std::string& pass
 
 PrepassOrderDecl DeclarePrepassResolveWorld(Rendering::IDevice* device, bool withResolve,
                                             ForwardDrawDepth forwardDraw, bool withLateCopy = false,
-                                            bool probeWritesDepth = false, bool withTaa = false)
+                                            bool probeWritesDepth = false, bool withTaa = false,
+                                            bool withAO = true, bool withContactShadows = true,
+                                            bool withProbe = true)
 {
     PrepassOrderDecl out{};
     RenderServices rs;
@@ -679,9 +681,12 @@ PrepassOrderDecl DeclarePrepassResolveWorld(Rendering::IDevice* device, bool wit
     Rendering::ViewClearConfig clear{};
     clear.clearDepth = true;
     rs.Views().SetViewTargets(viewId, 0, 0, 0, clear);
-    PostProcessSettings ambientOcclusion{};
-    ambientOcclusion.AOIntensity = 1.0f;
-    rs.Views().SetViewPostProcessOverride(viewId, ambientOcclusion);
+    if (withAO)
+    {
+        PostProcessSettings ambientOcclusion{};
+        ambientOcclusion.AOIntensity = 1.0f;
+        rs.Views().SetViewPostProcessOverride(viewId, ambientOcclusion);
+    }
     if (withTaa)
         rs.Views().SetViewAntiAliasing(viewId, true, AntiAliasingMode::TAA, 8u);
 
@@ -721,9 +726,11 @@ PrepassOrderDecl DeclarePrepassResolveWorld(Rendering::IDevice* device, bool wit
     addPass("Prepass", "DepthPrepass", R"({"id":"Prepass","type":"DepthPrepass","clearDepthValue":0.0})");
     if (withResolve)
         addPass("DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})");
-    addPass("AO", "AmbientOcclusion", R"({"quality":"medium","temporal":false})");
+    if (withAO)
+        addPass("AO", "AmbientOcclusion", R"({"quality":"medium","temporal":false})");
     addPass("World", "WorldRender", R"({"id":"World","type":"WorldRender","keywords":["Shadows"]})");
-    addPass("Probe", "LateDepthProbe", R"({"id":"Probe","type":"LateDepthProbe"})");
+    if (withProbe)
+        addPass("Probe", "LateDepthProbe", R"({"id":"Probe","type":"LateDepthProbe"})");
     if (withTaa)
         addPass("TAA", "TemporalAA", R"({"id":"TAA","type":"TemporalAA","input":"View.Color"})");
     if (withLateCopy)
@@ -756,7 +763,7 @@ PrepassOrderDecl DeclarePrepassResolveWorld(Rendering::IDevice* device, bool wit
     rs.SubmitLight(0u, sun);
     ResolvedShadowSettings contactShadows{};
     contactShadows.HasOverride = true;
-    contactShadows.ScreenSpaceShadows = true;
+    contactShadows.ScreenSpaceShadows = withContactShadows;
     rs.SetWorldShadowSettings(0u, contactShadows);
 
     const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
@@ -5021,6 +5028,47 @@ TEST(RenderPipelineDeclareTests, ALaterDepthCopyReusesTheLastCopyOnlyWhileNoPass
         EXPECT_FALSE(written.LateCopyReusesSceneDepth) << "a pass after the copy wrote the view depth";
         EXPECT_EQ(written.ResolvePasses, 2) << "the later copy takes a pass of its own";
     }
+}
+
+// When no active pipeline pass, world-pass depth-resolved feature, or drawn material reads
+// View.DepthResolved / View.OccluderDepthResolved, DepthResolve skips its copy/resolve pass,
+// while still letting non-occluding prepass heads enter View.Depth before the colour pass.
+TEST(RenderPipelineDeclareTests, DepthResolveSkipsWhenNoPassFeatureOrMaterialReadsDepthResolved)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    const PrepassOrderDecl contactOnly = DeclarePrepassResolveWorld(
+        device, /*withResolve=*/true, ForwardDrawDepth::Prepass, /*withLateCopy=*/false,
+        /*probeWritesDepth=*/false, /*withTaa=*/false, /*withAO=*/false, /*withContactShadows=*/true,
+        /*withProbe=*/false);
+    if (!contactOnly.Declared)
+        GTEST_SKIP() << "depth_resolve shaders unavailable in this environment";
+    EXPECT_EQ(contactOnly.ResolvePasses, 1) << "positive control: contact shadows read resolved depth";
+    EXPECT_TRUE(contactOnly.SceneDepthPublished);
+
+    const PrepassOrderDecl unused = DeclarePrepassResolveWorld(
+        device, /*withResolve=*/true, ForwardDrawDepth::Prepass, /*withLateCopy=*/false,
+        /*probeWritesDepth=*/false, /*withTaa=*/false, /*withAO=*/false, /*withContactShadows=*/false,
+        /*withProbe=*/false);
+    EXPECT_GE(unused.CameraPrepass, 0);
+    EXPECT_GE(unused.World, 0);
+    EXPECT_EQ(unused.ResolvePasses, 0) << "no pass, feature, or material reads View.DepthResolved";
+    EXPECT_LT(unused.Resolve, 0);
+    EXPECT_FALSE(unused.SceneDepthPublished);
+    EXPECT_FALSE(unused.OccluderDepthPublished);
+
+    const PrepassOrderDecl grassUnused = DeclarePrepassResolveWorld(
+        device, /*withResolve=*/true, ForwardDrawDepth::PrepassNonOccluding, /*withLateCopy=*/false,
+        /*probeWritesDepth=*/false, /*withTaa=*/false, /*withAO=*/false, /*withContactShadows=*/false,
+        /*withProbe=*/false);
+    EXPECT_EQ(grassUnused.ResolvePasses, 0) << "DepthResolve copy is still skipped when unused";
+    EXPECT_GE(grassUnused.NonOccludingPrepass, 0)
+        << "non-occluding prepass heads must still enter View.Depth before WorldRender";
+    EXPECT_TRUE(grassUnused.NonOccludingLoadsViewDepth);
+    EXPECT_LT(grassUnused.CameraPrepass, grassUnused.NonOccludingPrepass);
+    EXPECT_LT(grassUnused.NonOccludingPrepass, grassUnused.World);
 }
 
 // A pipeline that takes no screen-space depth copy declares no non-occluding prepass, and the view

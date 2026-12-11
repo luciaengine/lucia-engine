@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
 
+#include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
@@ -56,6 +57,84 @@ RenderGraph::RGTexture CurrentCopyOfViewDepth(ViewDeclare& d, RenderGraph::RGTex
             return copy;
     }
     return {};
+}
+
+bool PassTypeReadsDepthResolved(std::string_view type, std::string_view passJson)
+{
+    if (type == "ViewParamsUpload" || type == "DepthPrepass" || type == "DepthResolve" ||
+        type == "LightUpload" || type == "IBLGen" || type == "WorldRender" ||
+        type == "SortedTransparent" || type == "Lighting2D" ||
+        type == "ColorGradeParamsUpload" || type == "UIOverlay" ||
+        type == "Tonemap" || type == "SRGBEncode" || type == "PixelPerfectUpscale")
+        return false;
+    if (type == "FullscreenShader")
+        return passJson.find("DepthResolved") != std::string_view::npos ||
+               passJson.find("OccluderDepthResolved") != std::string_view::npos;
+    return true;
+}
+
+bool ShaderMetaBindsSceneDepth(const ShaderMeta* meta)
+{
+    if (!meta)
+        return false;
+    static const ::GameEngine::StringId kSceneDepthTexId = ::GameEngine::HashStringId("ge_sceneDepthTex");
+    static const ::GameEngine::StringId kSceneDepthId = ::GameEngine::HashStringId("ge_sceneDepth");
+    for (const auto& set : meta->Sets)
+    {
+        for (const auto& binding : set.Bindings)
+        {
+            const ::GameEngine::StringId id = binding.ResolvedNameId();
+            if (id == kSceneDepthTexId || id == kSceneDepthId)
+                return true;
+        }
+    }
+    return false;
+}
+
+bool MaterialBindsSceneDepth(const ::GameEngine::Engine::Renderer::Material* material)
+{
+    return material && ShaderMetaBindsSceneDepth(material->GetShaderMeta().get());
+}
+
+bool CommandBindsSceneDepth(const DrawCommand& cmd)
+{
+    return ShaderMetaBindsSceneDepth(cmd.PipelineMeta) || MaterialBindsSceneDepth(cmd.Material);
+}
+
+bool ViewNeedsDepthResolved(ViewDeclare& d)
+{
+    const auto* pipeline = d.PipelineInstance();
+    if (!pipeline)
+        pipeline = d.Services.Spine().PipelineInstanceForFrame(d.Frame);
+    if (!pipeline || pipeline->HasBeforePostProcessCallbacks())
+        return true;
+    for (const auto& pass : pipeline->GetBlueprint().passes)
+    {
+        if (pass.enabled && PassTypeReadsDepthResolved(pass.type, pass.passJson))
+            return true;
+    }
+    if (const auto* ddgi = d.Services.GetFeature<DDGIProbeFeature>();
+        ddgi && ddgi->HasConvergedVolume() && ddgi->GetActiveVolume().WorldId == d.View.worldId)
+        return true;
+    if (d.Services.HasRTShadowMask())
+        return true;
+    if (d.Services.GetWorldShadowSettings(d.View.worldId).ScreenSpaceShadows)
+        return true;
+    if (d.Services.HasVirtualShadowInputs(d.Frame, d.View.id))
+        return true;
+
+    const auto batches = d.Services.GetWorldDrawBuilder().GetBatchKeys(d.View.id);
+    if (std::ranges::any_of(batches, [](const WorldDrawBuilder::BatchKey& key)
+                            { return MaterialBindsSceneDepth(key.material); }))
+        return true;
+    if (std::ranges::any_of(d.Services.GetForwardCommands(d.View.id), CommandBindsSceneDepth))
+        return true;
+    if (std::ranges::any_of(d.Services.GetLateForwardCommands(d.View.id), CommandBindsSceneDepth))
+        return true;
+    if (std::ranges::any_of(d.Services.GetSortedTransparentCommands(d.View.id),
+                            [](const SortedTransparentCommand& c) { return CommandBindsSceneDepth(c.Command); }))
+        return true;
+    return false;
 }
 } // namespace
 
@@ -161,6 +240,13 @@ void DepthResolveNode::DeclareForView(ViewDeclare& d)
     const RenderGraph::RGTexture depth = d.ViewDepth; // prepass override already published
     if (!depth.IsValid())
         return;
+    if (PublishesSceneDepth() && !ViewNeedsDepthResolved(d))
+    {
+        // Even without a depth-resolved reader, non-occluding prepass heads still
+        // enter View.Depth before the colour pass when this pipeline owns them.
+        d.Services.AddWorldNonOccludingDepthPrepassForView(d.Frame, d.View.id, depth);
+        return;
+    }
     // A later instance publishes a copy taken earlier this frame while the view depth is still the same.
     if (!PublishesSceneDepth())
         if (const RenderGraph::RGTexture current = CurrentCopyOfViewDepth(d, depth); current.IsValid())
@@ -221,7 +307,7 @@ void DepthResolveNode::RetakeAfterColourPass(ViewDeclare& d)
 {
     // Without a draw that wrote its own depth, the copy DeclareForView took already holds everything drawn.
     const auto* perView = d.Services.Views().FindPerView(d.View.id);
-    if (!PublishesSceneDepth() || !perView || perView->ForwardDrawsWritingDepth == 0u)
+    if (!PublishesSceneDepth() || !perView || perView->ForwardDrawsWritingDepth == 0u || !ViewNeedsDepthResolved(d))
         return;
     const RenderGraph::RGTexture depth = d.ViewDepth;
     if (!depth.IsValid())
