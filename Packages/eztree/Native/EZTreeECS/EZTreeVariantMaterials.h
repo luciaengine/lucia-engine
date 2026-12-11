@@ -38,11 +38,15 @@ TreeVariantMaterials VariantMaterialGuids(uint32 slot);
 
 /// Registers the bark, leaf and trellis materials of a variant from its options and the
 /// bounds of its generated mesh. The wind in them is the authored wind; ez_tree_wind.glsl
-/// resolves the wind volumes at each instance.
-void RegisterVariantMaterials(Engine::Renderer::RenderServices& renderServices,
+/// resolves the wind volumes at each instance. Returns true while any authored material is
+/// still loading asynchronously and fell back to the default runtime material shape.
+bool RegisterVariantMaterials(Engine::Renderer::RenderServices& renderServices,
                               const TreeVariantMaterials& materials,
                               const EZTree::TreeOptions& options,
                               const Mathematics::BoundingBox& bounds);
+
+/// True when any authored material on `options` has an asset load still in flight.
+bool AnyAuthoredMaterialLoading(const EZTree::TreeOptions& options);
 
 /// True when the wind materials have a pipeline. Until then the static twins draw.
 bool VariantMaterialsReady(Engine::Renderer::RenderServices& renderServices, const TreeVariantMaterials& materials);

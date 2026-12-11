@@ -355,7 +355,7 @@ TEST_F(MaterialVariantCook, ProgramIndexFindsEachCookedVariantAndRefusesAStaleIn
 
     // Keys made for another SPIR-V target name other programs: that index is not used.
     {
-        using Target = ShaderCompileService::SpirvTarget;
+        using Target = ::GameEngine::Rendering::SpirvTarget;
         const Target cooked = ShaderCompileService::MaxSupportedSpirv();
         ShaderCompileService::SetMaxSupportedSpirv(cooked == Target::Spirv_1_6 ? Target::Spirv_1_5 : Target::Spirv_1_6);
         const std::shared_ptr<const ShaderProgramIndex> otherTarget =
@@ -884,7 +884,7 @@ TEST_F(WebMaterialVariantCook, CompatVariantsTranslateToWgslAndServeWithoutAComp
 // scratch kept (its error names the file there) and its package left without WGSL.
 TEST_F(WebMaterialVariantCook, ABatchReportsEachFailureAtItsOwnIndexAndKeepsOnlyItsScratch)
 {
-    ScopedCompatShaderProfile compat;
+    ScopedShaderProfile compat(ShaderProfile::Compat);
     ScopedWebCacheSpirvTarget webSpirv;
     TempTree cookDir("ge_web_variant_batch");
     const CookedProject project = MakeProject(cookDir.Root, m_EngineShaderDir);
@@ -940,7 +940,7 @@ TEST_F(WebMaterialVariantCook, ABatchReportsEachFailureAtItsOwnIndexAndKeepsOnly
 // paths to the interpreter as UTF-8.
 TEST_F(WebMaterialVariantCook, AScratchFolderOutsideAsciiCooks)
 {
-    ScopedCompatShaderProfile compat;
+    ScopedShaderProfile compat(ShaderProfile::Compat);
     ScopedWebCacheSpirvTarget webSpirv;
     TempTree cookDir("ge_web_variant_utf8");
     const CookedProject project = MakeProject(cookDir.Root, m_EngineShaderDir);

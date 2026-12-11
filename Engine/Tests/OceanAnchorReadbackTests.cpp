@@ -69,6 +69,7 @@ struct OceanReadbackTestAccess
             for (uint32 i = 0; i < kResolution; ++i)
                 capture.m_CPUWaterDepth[size_t(j) * kResolution + i] = 0.01f * static_cast<float>(i + kResolution * j);
         capture.m_ReadbackResolution = kResolution;
+        capture.m_CPUReadbackResolution = kResolution;
         capture.m_ReadOriginX = originX;
         capture.m_ReadOriginZ = originZ;
         capture.m_ReadSizeX = size;

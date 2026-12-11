@@ -197,7 +197,7 @@ TEST(ParseStrictDecimalFloat, RoundsTheAuthoredDecimalDirectlyToFloat)
     ASSERT_TRUE(GameEngine::ParseStrictDecimalFloat("-1e-100", value));
     EXPECT_EQ(value, 0.0f);
     EXPECT_TRUE(std::signbit(value));
-    EXPECT_FALSE(GameEngine::ParseStrictDecimalFloat("3.40282347e38", value));
+    EXPECT_FALSE(GameEngine::ParseStrictDecimalFloat("3.4028236e38", value));
 }
 
 TEST(ParseNumber, RemoveThousandsSpacesTakesOnlyWellFormedGroups)

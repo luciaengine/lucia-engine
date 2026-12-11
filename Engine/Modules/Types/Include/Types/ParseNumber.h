@@ -270,10 +270,14 @@ inline bool ParseStrictDecimalFloat(std::string_view text, float& outValue)
     if (status == ParseNumberStatus::OutOfRange || std::abs(value) == std::numeric_limits<float>::max())
     {
         const auto wide = ParseDouble(number, &consumed);
-        if (!wide || consumed != number.size() || std::abs(*wide) > std::numeric_limits<float>::max())
+        if (!wide || consumed != number.size() || !RoundsToFiniteFloat(*wide))
             return false;
         if (status == ParseNumberStatus::OutOfRange)
-            value = std::copysign(0.0f, static_cast<float>(*wide));
+        {
+            value = std::abs(*wide) < 1.0
+                        ? std::copysign(0.0f, static_cast<float>(*wide))
+                        : std::copysign(std::numeric_limits<float>::max(), static_cast<float>(*wide));
+        }
     }
     outValue = value;
     return true;

@@ -1319,7 +1319,7 @@ TEST(MetalResources, LastGraphicsSubmissionTokenWaitsForTheSubmittedGraphicsWork
     {
         GTEST_SKIP() << "Metal backend unavailable";
     }
-    EXPECT_FALSE(device->LastGraphicsSubmissionToken().IsValid()) << "a token before the first graphics submission";
+    EXPECT_FALSE(device->LastSubmissionToken(IDevice::QueueType::Graphics).IsValid()) << "a token before the first graphics submission";
 
     // Large enough that the copy runs for about 0.5 ms, while a wait that does not wait returns in microseconds.
     constexpr size_t kSize = size_t(64) << 20;
@@ -1360,7 +1360,7 @@ TEST(MetalResources, LastGraphicsSubmissionTokenWaitsForTheSubmittedGraphicsWork
     copy->CopyBuffer(source, mirror, kSize);
     copy->End();
     ASSERT_TRUE(device->QueueSubmit(IDevice::QueueType::Graphics, {copy.get()}, {{gate, 1}}, {}));
-    const IDevice::GpuSyncToken held = device->LastGraphicsSubmissionToken();
+    const IDevice::GpuSyncToken held = device->LastSubmissionToken(IDevice::QueueType::Graphics);
     EXPECT_TRUE(held.IsValid()) << "Metal must publish its graphics submissions as a timeline";
     EXPECT_EQ(device->QueryGpuSyncToken(held), IDevice::GpuSyncStatus::Pending);
     EXPECT_FALSE(device->WaitGpuSyncToken(held, kNoWaitNs)) << "the wait returned before the held copy ran";
@@ -1372,7 +1372,7 @@ TEST(MetalResources, LastGraphicsSubmissionTokenWaitsForTheSubmittedGraphicsWork
     unsubmitted->CopyBuffer(source, mirror, kSize);
     unsubmitted->End();
     unsubmitted.reset();
-    EXPECT_EQ(device->LastGraphicsSubmissionToken().value, held.value);
+    EXPECT_EQ(device->LastSubmissionToken(IDevice::QueueType::Graphics).value, held.value);
 
     auto release = device->CreateCommandList(IDevice::QueueType::Compute);
     release->Begin();
@@ -1403,7 +1403,7 @@ TEST(MetalResources, LastGraphicsSubmissionTokenWaitsForTheSubmittedGraphicsWork
             device->ExecuteCommandLists(value == 1 ? std::vector<CommandList*>{next.get()}
                                                    : std::vector<CommandList*>{next.get(), empty.get()});
         }
-        const IDevice::GpuSyncToken token = device->LastGraphicsSubmissionToken();
+        const IDevice::GpuSyncToken token = device->LastSubmissionToken(IDevice::QueueType::Graphics);
         EXPECT_GT(token.value, previous);
         previous = token.value;
         ASSERT_TRUE(device->WaitGpuSyncToken(token, kLongWaitNs)) << "copy " << static_cast<int>(value);
@@ -1441,7 +1441,7 @@ TEST(MetalResources, LastGraphicsSubmissionTokenContinuesAcrossShutdownAndInitia
         cl->FillBuffer(buffer, 0, desc.size, value);
         cl->End();
         device->ExecuteCommandLists({cl.get()});
-        const IDevice::GpuSyncToken token = device->LastGraphicsSubmissionToken();
+        const IDevice::GpuSyncToken token = device->LastSubmissionToken(IDevice::QueueType::Graphics);
         const bool waited = device->WaitGpuSyncToken(token, kLongWaitNs);
         const auto* mapped = static_cast<const uint32_t*>(device->MapBuffer(buffer));
         const bool filled = mapped != nullptr && mapped[0] == value && mapped[kCount - 1] == value;
@@ -1461,7 +1461,7 @@ TEST(MetalResources, LastGraphicsSubmissionTokenContinuesAcrossShutdownAndInitia
     desc.preferredAPI = GraphicsAPI::Metal;
     desc.enableSwapchain = false;
     ASSERT_TRUE(device->Initialize(desc));
-    const IDevice::GpuSyncToken restarted = device->LastGraphicsSubmissionToken();
+    const IDevice::GpuSyncToken restarted = device->LastSubmissionToken(IDevice::QueueType::Graphics);
     EXPECT_EQ(restarted.value, before.value) << "the timeline continues across a second Initialize";
     EXPECT_EQ(device->QueryGpuSyncToken(restarted), IDevice::GpuSyncStatus::Complete);
 
@@ -1501,7 +1501,7 @@ TEST(MetalResources, LastGraphicsSubmissionTokenReturnsWhenASubmitDoesNotSignalI
         cl->FillBuffer(buffer, 0, kBytes, value);
         cl->End();
         device->ExecuteCommandLists({cl.get()});
-        return device->LastGraphicsSubmissionToken();
+        return device->LastSubmissionToken(IDevice::QueueType::Graphics);
     };
 
     metal.SkipNextGraphicsTimelineSignalForTesting();
@@ -1560,10 +1560,13 @@ TEST(MetalSubmitQueueTimeline, AHandlerAfterStopReachesTheValueItsBufferDidNotSi
     buffer->encodeWait(hold, 1);
 
     auto queue = std::make_unique<MetalSubmitQueue>();
-    queue->Start(commandQueue, timeline);
+    queue->Start(commandQueue, static_cast<MetalDevice&>(*device), timeline);
     queue->SkipNextTimelineSignalForTesting();
     MetalSubmitQueue::Submit submit;
-    submit.Buffers.PushBack(buffer);
+    auto tracked = std::make_shared<MetalSubmitQueue::Submit::TrackedBuffer>();
+    tracked->Buffer = buffer;
+    tracked->RetirementClaimed.store(true);
+    submit.Buffers.push_back(std::move(tracked));
     queue->Enqueue(std::move(submit));
     const uint64_t value = queue->LastTimelineValue();
     JobSystem::WorkStealingThreadPool pool(1);
@@ -1601,12 +1604,20 @@ MTL::CommandBuffer* FillCommandBuffer(MTL::CommandQueue& queue, MTL::Buffer& tar
     return buffer->retain();
 }
 
+std::shared_ptr<MetalSubmitQueue::Submit::TrackedBuffer> TrackRawBuffer(MTL::CommandBuffer* buffer)
+{
+    auto tracked = std::make_shared<MetalSubmitQueue::Submit::TrackedBuffer>();
+    tracked->Buffer = buffer;
+    tracked->RetirementClaimed.store(true);
+    return tracked;
+}
+
 // Enqueues `buffer`, held until `event` reaches `value`. The queue takes one reference of each.
 void EnqueueHeld(MetalSubmitQueue& queue, MTL::CommandBuffer& buffer, MTL::SharedEvent& event, uint64_t value)
 {
     MetalSubmitQueue::Submit submit;
     submit.Waits.PushBack({event.retain(), value});
-    submit.Buffers.PushBack(&buffer);
+    submit.Buffers.push_back(TrackRawBuffer(&buffer));
     queue.Enqueue(std::move(submit));
 }
 
@@ -1653,11 +1664,11 @@ TEST(MetalSubmitQueue, AHeldSubmitCommitsBeforeLaterSubmitsWhoseWaitsAreMetFirst
 
     // No fatal check until the gate reaches 2: the queue's teardown would wait on the held submits forever.
     MetalSubmitQueue queue;
-    queue.Start(commandQueue);
+    queue.Start(commandQueue, static_cast<MetalDevice&>(*device));
     EnqueueHeld(queue, *first, *gate, 2u);
     EnqueueHeld(queue, *second, *gate, 1u);
     MetalSubmitQueue::Submit unheld;
-    unheld.Buffers.PushBack(third);
+    unheld.Buffers.push_back(TrackRawBuffer(third));
     queue.Enqueue(std::move(unheld));
     gate->setSignaledValue(1);
     const bool laterHeld = StayUncommitted({second, third}, kHold);
@@ -1699,7 +1710,7 @@ TEST(MetalSubmitQueue, StopWithAPendingValueReturnsOnlyAfterTheHeldSubmitCommits
     MTL::CommandBuffer* held = FillCommandBuffer(*commandQueue, *target, 1u);
 
     auto queue = std::make_unique<MetalSubmitQueue>();
-    queue->Start(commandQueue);
+    queue->Start(commandQueue, static_cast<MetalDevice&>(*device));
     EnqueueHeld(*queue, *held, *gate, 1u);
     JobSystem::WorkStealingThreadPool pool(1);
     std::future<void> stopped = StopInJob(pool, *queue);
@@ -1741,10 +1752,10 @@ TEST(MetalSubmitQueueTimeline, StopThenStartKeepsTheLastValueAndCommitsHeldSubmi
                 target != nullptr);
 
     MetalSubmitQueue queue;
-    queue.Start(commandQueue, before);
+    queue.Start(commandQueue, static_cast<MetalDevice&>(*device), before);
     MTL::CommandBuffer* unheld = FillCommandBuffer(*commandQueue, *target, 1u);
     MetalSubmitQueue::Submit submit;
-    submit.Buffers.PushBack(unheld);
+    submit.Buffers.push_back(TrackRawBuffer(unheld));
     queue.Enqueue(std::move(submit));
     const uint64_t last = queue.LastTimelineValue();
     const bool lastReached = before->waitUntilSignaledValue(last, 5000);
@@ -1753,7 +1764,7 @@ TEST(MetalSubmitQueueTimeline, StopThenStartKeepsTheLastValueAndCommitsHeldSubmi
 
     // The new timeline starts at the last value, as the device's Initialize makes it.
     after->setSignaledValue(last);
-    queue.Start(commandQueue, after);
+    queue.Start(commandQueue, static_cast<MetalDevice&>(*device), after);
     const uint64_t afterStart = queue.LastTimelineValue();
     MTL::CommandBuffer* held = FillCommandBuffer(*commandQueue, *target, 2u);
     EnqueueHeld(queue, *held, *gate, 1u);
@@ -1804,12 +1815,12 @@ TEST(MetalSubmitQueue, ASubmitWithSeveralWaitsCommitsOnlyWhenAllAreMet)
 
     // No fatal check until the second gate reaches 1: the queue's teardown would wait on the held submit forever.
     MetalSubmitQueue queue;
-    queue.Start(commandQueue);
+    queue.Start(commandQueue, static_cast<MetalDevice&>(*device));
     MetalSubmitQueue::Submit submit;
     submit.Waits.PushBack({openGate->retain(), 1u});
     submit.Waits.PushBack({firstGate->retain(), 1u});
     submit.Waits.PushBack({secondGate->retain(), 1u});
-    submit.Buffers.PushBack(held);
+    submit.Buffers.push_back(TrackRawBuffer(held));
     queue.Enqueue(std::move(submit));
     const bool heldAtEnqueue = StayUncommitted({held}, kHold);
     firstGate->setSignaledValue(1);
@@ -8883,10 +8894,11 @@ TEST(MetalCommandList, NonIndirectRenderPassSkipsIndirectCountTranslation)
 // Building a MetalSubmitQueue::Submit for common queue submits keeps entries inline with no heap request.
 TEST(MetalSubmitQueue, SubmitStoresInlineEntriesWithoutAllocating)
 {
-    const GameEngine::Memory::AllocationCountScope scope(GameEngine::Memory::CountWindow::ThisThread);
     MetalSubmitQueue::Submit submit;
+    submit.Buffers.reserve(1);
+    const GameEngine::Memory::AllocationCountScope scope(GameEngine::Memory::CountWindow::ThisThread);
     submit.Waits.PushBack({nullptr, 1u});
-    submit.Buffers.PushBack(nullptr);
+    submit.Buffers.push_back(nullptr);
     submit.Signals.PushBack({nullptr, 2u});
     const uint64_t allocations = scope.Count();
     EXPECT_EQ(allocations, 0u);

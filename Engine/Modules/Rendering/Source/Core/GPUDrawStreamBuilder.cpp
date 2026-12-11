@@ -1866,20 +1866,44 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
 
     struct FadeGroup
     {
-        uint32_t OwnerMesh;
-        std::vector<size_t> TailOffsets;
+        uint32_t OwnerMesh = 0;
+        std::span<size_t> TailOffsets;
     };
     struct FadeReadiness
     {
         RenderGraph::RGUploadRing::Alloc Upload{};
         size_t Bytes = 0;
-        std::vector<FadeGroup> Groups;
+        std::span<FadeGroup> Groups;
     };
-    std::vector<FadeReadiness> FadeViews;
+    struct ArenaFade
+    {
+        BufferHandle handle{};
+        size_t bytes = 0;
+        bool clearAll = false;
+        std::span<const std::pair<uint32_t, uint32_t>> resetRuns;
+    };
+    struct ArenaPrevLod
+    {
+        BufferHandle handle{};
+        size_t bytes = 0;
+        bool clearAll = false;
+        std::span<const std::pair<uint32_t, uint32_t>> resetRuns;
+    };
+    struct ArenaRenderedHistory
+    {
+        BufferHandle previous{};
+        BufferHandle current{};
+        size_t bytes = 0;
+        bool clearCurrent = false;
+        bool clearPreviousAll = false;
+        std::span<const std::pair<uint32_t, uint32_t>> previousResetRuns;
+        std::atomic<bool>* recorded = nullptr;
+    };
+    std::span<FadeReadiness> FadeViews;
     const GPUDrawStreamBuilder* Builder = nullptr;
-    bool* ImpostorPipelinePending = nullptr;
+    uint64_t ElisionGateKey = 0;
 
-    std::vector<SliceRegistration> Slices{};
+    std::span<SliceRegistration> Slices{};
     PipelineHandle Pipeline{};
     PipelineHandle CompactPipeline{};
     PipelineHandle InstanceCompactPipeline{};
@@ -1914,10 +1938,10 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     uint32_t HeadDrawBlockOffset{};
     uint32_t TailStagingRecordOffset{};
     uint32_t TailDrawRecordOffset{};
-    std::vector<uint32_t> SliceTailIndex{};
-    std::vector<uint32_t> SliceClassIndex{};
+    std::span<const uint32_t> SliceTailIndex{};
+    std::span<const uint32_t> SliceClassIndex{};
     CasterClassLayout ClassLayout{};
-    std::vector<uint32_t> SliceCursorOffset{};
+    std::span<const uint32_t> SliceCursorOffset{};
     uint32_t InstanceCount{};
     uint32_t MeshTableCount{};
     uint32_t NeededRecords{};
@@ -1931,14 +1955,14 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     bool InstanceCompactionActive{};
     uint32_t ColorRowRunOffset{};
     uint32_t ShadowRowRunOffset{};
-    std::vector<LodFadeBinding> SliceFade{};
+    std::span<const ArenaFade> SliceFade{};
     float FrameTimeSeconds{};
     RenderGraph::RGBuffer Visibility{};
     RenderGraph::RGBuffer Instances{};
     size_t InstanceStride{};
-    std::vector<PrevLodBinding> SlicePrevLod{};
-    std::vector<float> SliceBand{};
-    std::vector<RenderedHistoryBinding> SliceRenderedHistory{};
+    std::span<const ArenaPrevLod> SlicePrevLod{};
+    std::span<const float> SliceBand{};
+    std::span<const ArenaRenderedHistory> SliceRenderedHistory{};
     RenderGraph::RGBuffer Meshes{};
     RenderGraph::RGBuffer FarSpheres{};
     bool FarSpheresBound = false;
@@ -1950,7 +1974,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     bool ClearRecordRange = false;
     bool Ready = false;
     bool MeshletReads = false;
-    std::vector<PreparedSlice> PreparedSlices;
+    std::span<PreparedSlice> PreparedSlices;
 
     bool Prepare(RenderGraph::RGPrepareContext& context)
     {
@@ -2068,7 +2092,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
         // prevLod (dwell band). Either this view's persistent history or
         // the never-read stand-in; SliceBand[sliceIndex] is 0 in the latter case,
         // which is what stops the shader touching it.
-        const PrevLodBinding& previousLodBinding = SlicePrevLod[sliceIndex];
+        const ArenaPrevLod& previousLodBinding = SlicePrevLod[sliceIndex];
         if (previousLodBinding.handle.IsValid())
             writes[10] = StorageBufferWrite(10, previousLodBinding.handle, 0,
                                             static_cast<size_t>(InstanceCount) * sizeof(uint32_t));
@@ -2076,14 +2100,14 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
             writes[10] = StorageBufferWrite(10, HistoryStandIn, 0, static_cast<size_t>(kPerInstanceHistoryMinBytes));
         // Crossfading slices bind persistent fade state. Other slices bind a
         // stand-in; ge_UpdateLodFade returns before reading it when crossfadeTailActive is 0.
-        const LodFadeBinding& fade = SliceFade[sliceIndex];
+        const ArenaFade& fade = SliceFade[sliceIndex];
         if (fade.handle.IsValid())
             writes[11] = StorageBufferWrite(11, fade.handle, 0, fade.bytes);
         else
             writes[11] = StorageBufferWrite(11, TableRing, ColorTableOffset, ColorTableBytes);
         // Rendered history binds the rotated pair or a stand-in at both bindings.
         // renderedHistoryEnabled prevents shader access to the stand-in.
-        const RenderedHistoryBinding& history = SliceRenderedHistory[sliceIndex];
+        const ArenaRenderedHistory& history = SliceRenderedHistory[sliceIndex];
         const bool historyBound = history.previous.IsValid() && history.current.IsValid();
         if (historyBound)
         {
@@ -2102,8 +2126,8 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
         const SliceRegistration& slice = Slices[sliceIndex];
         const bool sliceIsShadow = slice.table == SliceTable::Shadow;
         const uint32_t sliceBatchCount = sliceIsShadow ? ShadowBatchCount : ColorBatchCount;
-        const LodFadeBinding& fade = SliceFade[sliceIndex];
-        const RenderedHistoryBinding& history = SliceRenderedHistory[sliceIndex];
+        const ArenaFade& fade = SliceFade[sliceIndex];
+        const ArenaRenderedHistory& history = SliceRenderedHistory[sliceIndex];
         const bool historyBound = history.previous.IsValid() && history.current.IsValid();
         ScatterPushConstants pushConstants{};
         pushConstants.instanceCount   = InstanceCount;
@@ -2272,7 +2296,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     void ResetFadeHistory(RenderGraph::RGContext& context)
     {
         // The sentinel adopts the first visible LOD; zero would start a fade from LOD0.
-        for (const LodFadeBinding& fade : SliceFade)
+        for (const ArenaFade& fade : SliceFade)
         {
             if (!fade.handle.IsValid())
                 continue;
@@ -2297,8 +2321,8 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
 
     void ResetDwellHistory(RenderGraph::RGContext& context)
     {
-        // Recycled slots must not inherit the previous tenant's held LOD.
-        for (const PrevLodBinding& previousLod : SlicePrevLod)
+        // Copies `previousLod` state across the arena so warm frames request zero heap allocations.
+        for (const ArenaPrevLod& previousLod : SlicePrevLod)
         {
             if (!previousLod.handle.IsValid())
                 continue;
@@ -2323,7 +2347,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     void ResetRenderedHistory(RenderGraph::RGContext& context)
     {
         // Clear current once per frame and invalidate previous entries whose tenant changed.
-        for (const RenderedHistoryBinding& history : SliceRenderedHistory)
+        for (const ArenaRenderedHistory& history : SliceRenderedHistory)
         {
             if (!history.current.IsValid())
                 continue;
@@ -2352,7 +2376,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                        std::span<const uint32_t> colorClasses, std::span<const uint32_t> orderedMeshes,
                        std::span<const uint32_t> groups, size_t alignment, bool crossfades)
     {
-        FadeViews.resize(Slices.size());
+        FadeViews = frame.AllocatePassArray<FadeReadiness>(Slices.size());
         if (!crossfades || registry.CardRows().Empty())
             return;
         struct SourceRow
@@ -2419,15 +2443,17 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
             std::fill_n(ranks, meshes.size(), kAbsentPoolGroup);
             std::copy_n(orderedMeshes.begin(), std::min(meshes.size(), orderedMeshes.size()), ranks);
             std::vector<size_t> requestedOffsets;
+            std::vector<FadeGroup> groups;
+            std::vector<size_t> groupOffsets;
             for (const Model& model : models)
             {
                 if (model.Parts.empty())
                     continue;
-                auto& group = view.Groups.emplace_back(FadeGroup{model.Owner, {}});
+                groupOffsets.clear();
                 auto requireRow = [&](const SourceRow& row) {
                     const auto range = builder.FindBatchDrawRange(slice.viewId, slice.cascadeIndex, row.Class, row.Mesh, slice.phase);
                     auto require = [&](const BatchDrawSegment& segment) {
-                        group.TailOffsets.push_back(segment.IsPresent() ? segment.countByteOffset : SIZE_MAX);
+                        groupOffsets.push_back(segment.IsPresent() ? segment.countByteOffset : SIZE_MAX);
                         if (segment.IsPresent())
                             requestedOffsets.push_back(segment.countByteOffset);
                     };
@@ -2442,8 +2468,10 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                 if (card != registry.Counts().end())
                     requireRow(sourceRow(model.CardMaterial, slice.lod.impostorCardMesh, card->second));
                 else
-                    group.TailOffsets.push_back(SIZE_MAX);
+                    groupOffsets.push_back(SIZE_MAX);
+                groups.push_back(FadeGroup{model.Owner, frame.CopyPassArray<size_t>(groupOffsets)});
             }
+            view.Groups = frame.CopyPassArray<FadeGroup>(groups);
             // Each slice appends a fresh arena range. Insert its keys in order so the flat
             // pass table never shifts earlier groups' entries as a forest grows.
             std::ranges::sort(requestedOffsets);
@@ -2486,9 +2514,14 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                 pending |= participates && !complete;
             }
         }
-        if (pending != *ImpostorPipelinePending && IdleElisionLoggingEnabled())
+        bool gatePending = pending;
+        if (auto* gate = const_cast<GPUDrawStreamBuilder*>(Builder)->m_ElisionGates.Find(ElisionGateKey))
+        {
+            gatePending = gate->ImpostorPipelinePending;
+            gate->ImpostorPipelinePending = pending;
+        }
+        if (pending != gatePending && IdleElisionLoggingEnabled())
             Logger::Log::Info("[IdleElision] Impostor fade pipelines {}", pending ? "pending" : "ready");
-        *ImpostorPipelinePending = pending;
     }
 
     void RecordScatter(RenderGraph::RGContext& context) const
@@ -2509,7 +2542,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     {
         // A cleared current buffer is valid history even when no slice emitted a record.
         // Preparation does not acknowledge history; only recorded work can become previous.
-        for (const RenderedHistoryBinding& history : SliceRenderedHistory)
+        for (const ArenaRenderedHistory& history : SliceRenderedHistory)
             if (history.recorded)
                 history.recorded->store(true, std::memory_order_release);
     }
@@ -3035,8 +3068,8 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     // (they cycle every frame; content identity = ctx.GpuSceneEpoch) and the
     // upload-ring table OFFSETS (inputs to skipped uploads only).
     // The only lookup of this call; the pass does not capture the gate.
-    SuffixElisionGate& elisionGate =
-        m_ElisionGates.GetOrInsert(Hashing::Fnv1a64(std::string_view(passNameSuffix ? passNameSuffix : "")));
+    const uint64_t elisionKey = Hashing::Fnv1a64(std::string_view(passNameSuffix ? passNameSuffix : ""));
+    SuffixElisionGate& elisionGate = m_ElisionGates.GetOrInsert(elisionKey);
     if (m_PendingRecordCapacity > m_RecordCapacity || m_PendingCursorCapacity > m_CursorCapacity ||
         m_PendingTableRingBytes > m_TableRingBytes)
         elisionGate.Gate.ForceRecompute(); // growth applies next BeginArenaFrame — never skip into it
@@ -3592,7 +3625,7 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     m_Device->UnmapBuffer(m_TableRing);
 
     auto* pass = frame.AllocatePassData<UnifiedScatterPass>();
-    pass->Slices = slices;
+    pass->Slices = frame.CopyPassArray<SliceRegistration>(slices);
     pass->Pipeline = m_ScatterPipeline;
     pass->CompactPipeline = m_GroupCompactPipeline;
     pass->InstanceCompactPipeline = m_InstanceCompactPipeline;
@@ -3626,10 +3659,10 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     pass->HeadDrawBlockOffset = headDrawBlockOffset;
     pass->TailStagingRecordOffset = tailStagingRecordOffset;
     pass->TailDrawRecordOffset = tailDrawRecordOffset;
-    pass->SliceTailIndex = sliceTailIndex;
-    pass->SliceClassIndex = sliceClassIndex;
+    pass->SliceTailIndex = frame.CopyPassArray<uint32_t>(sliceTailIndex);
+    pass->SliceClassIndex = frame.CopyPassArray<uint32_t>(sliceClassIndex);
     pass->ClassLayout = classLayout;
-    pass->SliceCursorOffset = sliceCursorOffset;
+    pass->SliceCursorOffset = frame.CopyPassArray<uint32_t>(sliceCursorOffset);
     pass->InstanceCount = instanceCount;
     pass->MeshTableCount = meshTableCount;
     pass->NeededRecords = neededRecords;
@@ -3643,14 +3676,50 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     pass->InstanceCompactionActive = instanceCompactionActive;
     pass->ColorRowRunOffset = colorRowRunOffset;
     pass->ShadowRowRunOffset = shadowRowRunOffset;
-    pass->SliceFade = sliceFade;
+    const std::span<UnifiedScatterPass::ArenaFade> arenaFade =
+        frame.AllocatePassArray<UnifiedScatterPass::ArenaFade>(sliceFade.size());
+    for (size_t i = 0; i < sliceFade.size(); ++i)
+    {
+        arenaFade[i].handle = sliceFade[i].handle;
+        arenaFade[i].bytes = sliceFade[i].bytes;
+        arenaFade[i].clearAll = sliceFade[i].clearAll;
+        if (!sliceFade[i].resetRuns.empty())
+            arenaFade[i].resetRuns = frame.CopyPassArray<std::pair<uint32_t, uint32_t>>(sliceFade[i].resetRuns);
+    }
+    pass->SliceFade = arenaFade;
     pass->FrameTimeSeconds = frameTimeSeconds;
     pass->Visibility = visibility;
     pass->Instances = instanceReadRG;
     pass->InstanceStride = (useCompact ? kScatterHotStride : sizeof(GPUInstance));
-    pass->SlicePrevLod = slicePrevLod;
-    pass->SliceBand = sliceBand;
-    pass->SliceRenderedHistory = sliceRenderedHistory;
+    const std::span<UnifiedScatterPass::ArenaPrevLod> arenaPrevLod =
+        frame.AllocatePassArray<UnifiedScatterPass::ArenaPrevLod>(slicePrevLod.size());
+    for (size_t i = 0; i < slicePrevLod.size(); ++i)
+    {
+        arenaPrevLod[i].handle = slicePrevLod[i].handle;
+        arenaPrevLod[i].bytes = slicePrevLod[i].bytes;
+        arenaPrevLod[i].clearAll = slicePrevLod[i].clearAll;
+        if (!slicePrevLod[i].resetRuns.empty())
+            arenaPrevLod[i].resetRuns = frame.CopyPassArray<std::pair<uint32_t, uint32_t>>(slicePrevLod[i].resetRuns);
+    }
+    pass->SlicePrevLod = arenaPrevLod;
+    pass->SliceBand = frame.CopyPassArray<float>(sliceBand);
+    const std::span<UnifiedScatterPass::ArenaRenderedHistory> arenaHistory =
+        frame.AllocatePassArray<UnifiedScatterPass::ArenaRenderedHistory>(sliceRenderedHistory.size());
+    for (size_t i = 0; i < sliceRenderedHistory.size(); ++i)
+    {
+        arenaHistory[i].previous = sliceRenderedHistory[i].previous;
+        arenaHistory[i].current = sliceRenderedHistory[i].current;
+        arenaHistory[i].bytes = sliceRenderedHistory[i].bytes;
+        arenaHistory[i].clearCurrent = sliceRenderedHistory[i].clearCurrent;
+        arenaHistory[i].clearPreviousAll = sliceRenderedHistory[i].clearPreviousAll;
+        if (!sliceRenderedHistory[i].previousResetRuns.empty())
+            arenaHistory[i].previousResetRuns =
+                frame.CopyPassArray<std::pair<uint32_t, uint32_t>>(sliceRenderedHistory[i].previousResetRuns);
+        if (sliceRenderedHistory[i].recorded)
+            arenaHistory[i].recorded =
+                frame.AllocatePassData<std::shared_ptr<std::atomic<bool>>>(sliceRenderedHistory[i].recorded)->get();
+    }
+    pass->SliceRenderedHistory = arenaHistory;
     pass->Meshes = meshes;
     pass->FarSpheres = farSpheres;
     pass->FarSpheresBound = farSpheres.IsValid();
@@ -3660,10 +3729,10 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     pass->OwnersBound = impostorOwners.IsValid();
     pass->MeshletReads = m_Device->GetCapabilities().staticMeshletDrawLimit != 0;
     pass->ClearRecordRange = !m_Device->GetCapabilities().supportsDrawIndirectCountNative;
-    pass->PreparedSlices.resize(pass->Slices.size());
+    pass->PreparedSlices = frame.AllocatePassArray<UnifiedScatterPass::PreparedSlice>(slices.size());
 
     pass->Builder = this;
-    pass->ImpostorPipelinePending = &elisionGate.ImpostorPipelinePending;
+    pass->ElisionGateKey = elisionKey;
     pass->InitFadeViews(frame, *this, sceneMeshes, registry, materialColorClass, meshPoolOrdered,
                         orderedToGroup, align, impostorCrossfade);
 

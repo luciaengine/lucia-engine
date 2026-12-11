@@ -1372,14 +1372,15 @@ void GPUCullingPipeline::EndFrameRG()
     {
         if (m_VisibilityBufferU.IsValid())
             m_Device->DestroyBuffer(m_VisibilityBufferU); // deferred-destroy device-side
+        const uint64_t allocBytes = std::min<uint64_t>(std::bit_ceil(requiredBytes), byteLimit);
         BufferDesc d{};
-        d.size = static_cast<size_t>(requiredBytes);
+        d.size = static_cast<size_t>(allocBytes);
         d.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc |
                                         BufferUsage::TransferDst);
         d.memoryUsage = BufferMemoryUsage::DeviceLocal;
         d.debugName = "GPUCulling_Visibility.RenderGraph";
         m_VisibilityBufferU = m_Device->CreateBuffer(d);
-        m_VisibilityBufferUBytes = m_VisibilityBufferU.IsValid() ? static_cast<size_t>(requiredBytes) : 0;
+        m_VisibilityBufferUBytes = m_VisibilityBufferU.IsValid() ? static_cast<size_t>(allocBytes) : 0;
     }
     if (!m_VisibilityBufferU.IsValid())
     {

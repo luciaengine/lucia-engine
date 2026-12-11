@@ -238,9 +238,10 @@ void EZTreeService::Refresh(uint64 deviceRebuildGeneration)
             Generate(variant, *options);
             continue;
         }
-        if (variant.MaterialsReady)
+        if (variant.MaterialsReady && !(variant.MaterialsAwaitLoad && !AnyAuthoredMaterialLoading(*options)))
             continue;
-        RegisterVariantMaterials(*m_RenderServices, variant.Materials, *options, variant.Bounds);
+        variant.MaterialsAwaitLoad =
+            RegisterVariantMaterials(*m_RenderServices, variant.Materials, *options, variant.Bounds);
         variant.MaterialsReady = VariantMaterialsReady(*m_RenderServices, variant.Materials);
     }
 }
@@ -276,7 +277,8 @@ void EZTreeService::Generate(TreeVariant& variant, const EZTree::TreeOptions& op
     if (!tree.trellis.Vertices.empty() && !tree.trellis.Indices.empty())
         variant.Trellis = meshes.RegisterSubmesh(Rendering::MeshGPUKey{variant.MeshKey, 3u}, tree.trellis);
 
-    RegisterVariantMaterials(*m_RenderServices, variant.Materials, options, variant.Bounds);
+    variant.MaterialsAwaitLoad =
+        RegisterVariantMaterials(*m_RenderServices, variant.Materials, options, variant.Bounds);
     variant.MaterialsReady = VariantMaterialsReady(*m_RenderServices, variant.Materials);
 }
 

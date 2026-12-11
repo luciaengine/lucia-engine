@@ -208,7 +208,8 @@ void MaterialBinder::OnBeginFrame()
     // before any parallel record window opens — A2.4-D6). Move to a fresh epoch
     // so per-thread L1 slots holding last frame's (now-stale) handles are
     // retired on their next probe.
-    m_PerPassCache.clear();
+    m_PerPassHeads.clear();
+    m_PerPassUsed = 0;
     m_PerPassEpoch.store(NextPerPassEpoch(), std::memory_order_release);
 }
 
@@ -424,9 +425,29 @@ DescriptorSetHandle MaterialBinder::BuildSetForBindingFromMeta(
     AssertPerPassLockHeld();
     // A competing worker may already have published the same contents while
     // the device looked up or built our set outside the lock.
-    const auto* found = FindCachedSet(key, *plan, writes);
+    const CachedSet* found = FindCachedSet(key, *plan, writes);
     if (!found)
-        found = &m_PerPassCache.emplace(key, CachedSet{plan, writes, handle})->second;
+    {
+        const uint32_t newIndex = static_cast<uint32_t>(m_PerPassUsed);
+        if (m_PerPassUsed >= m_PerPassPool.size())
+            m_PerPassPool.emplace_back();
+        ++m_PerPassUsed;
+        CachedSet& entry = m_PerPassPool[newIndex];
+        entry.Plan = plan;
+        entry.Writes.assign(writes.begin(), writes.end());
+        entry.Handle = handle;
+        auto [headIt, inserted] = m_PerPassHeads.emplace(key, newIndex);
+        if (inserted)
+        {
+            entry.NextIndex = UINT32_MAX;
+        }
+        else
+        {
+            entry.NextIndex = headIt->second;
+            headIt->second = newIndex;
+        }
+        found = &entry;
+    }
     slot = {key, found, epoch};
 #if GE_DEBUG_INSTRUMENTATION
     m_PerPassInsertLockHeldDebug = false;
@@ -444,11 +465,13 @@ const MaterialBinder::CachedSet* MaterialBinder::FindCachedSet(
     const PerPassCacheKey& key, const DescriptorBindingPlan& plan,
     const std::vector<ResolvedBinding>& writes) const
 {
-    const auto [first, last] = m_PerPassCache.equal_range(key);
-    for (auto entry = first; entry != last; ++entry)
+    const auto headIt = m_PerPassHeads.find(key);
+    if (headIt == m_PerPassHeads.end())
+        return nullptr;
+    for (uint32_t index = headIt->second; index != UINT32_MAX; index = m_PerPassPool[index].NextIndex)
     {
-        if (entry->second.Matches(plan, writes))
-            return &entry->second;
+        if (m_PerPassPool[index].Matches(plan, writes))
+            return &m_PerPassPool[index];
     }
     return nullptr;
 }
@@ -577,18 +600,15 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
 
 namespace
 {
-// The layout of a material set; none for a layout with update-after-bind bindings, which the binder does not build.
-std::optional<::GameEngine::Rendering::DescriptorSetLayoutDesc> MaterialSetLayout(
-    const ::GameEngine::Rendering::DescriptorSetMeta& setMeta)
+// Fills `layout` for a material set; false for update-after-bind bindings, which the binder does not build.
+bool FillMaterialSetLayout(const ::GameEngine::Rendering::DescriptorSetMeta& setMeta,
+                           ::GameEngine::Rendering::DescriptorSetLayoutDesc& layout)
 {
     using namespace ::GameEngine::Rendering;
-    DescriptorSetLayoutDesc layout;
     MaterialBuilder::FillSetLayout(setMeta, layout);
-    if (std::any_of(layout.bindings.begin(), layout.bindings.end(), [](const DescriptorBinding& binding) {
-            return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
-        }))
-        return std::nullopt;
-    return layout;
+    return !std::any_of(layout.bindings.begin(), layout.bindings.end(), [](const DescriptorBinding& binding) {
+        return (binding.flags & kDescriptorBindingUpdateAfterBind) != 0;
+    });
 }
 } // namespace
 
@@ -596,8 +616,9 @@ DescriptorSetHandle MaterialBinder::GetCachedSet(
     const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
 {
     using namespace ::GameEngine::Rendering;
-    const auto layout = MaterialSetLayout(setMeta);
-    if (!layout)
+    // Retained across calls per worker thread so steady-state cached lookups allocate nothing.
+    thread_local DescriptorSetLayoutDesc layout{};
+    if (!FillMaterialSetLayout(setMeta, layout))
         return {};
     // The writes BuildSetInternal makes, as plain values: a slot with no valid resource is not written, and a
     // sampler-only slot binds its sampler at element 0.
@@ -630,18 +651,16 @@ DescriptorSetHandle MaterialBinder::GetCachedSet(
             out.Sampler = write.Sampler;
         }
     }
-    return m_Device.GetOrCreateDescriptorSet(*layout, deviceWrites, "MaterialBinder.Set");
+    return m_Device.GetOrCreateDescriptorSet(layout, deviceWrites, "MaterialBinder.Set");
 }
 
 DescriptorSetHandle MaterialBinder::BuildSetInternal(
     const DescriptorSetMeta& setMeta, const DescriptorBindingPlan& plan, std::span<const ResolvedBinding> writes)
 {
     using namespace ::GameEngine::Rendering;
-    auto layout = MaterialSetLayout(setMeta);
-    if (!layout)
-        return {};
     DescriptorSetDesc desc{};
-    desc.layout = std::move(*layout);
+    if (!FillMaterialSetLayout(setMeta, desc.layout))
+        return {};
     desc.transient = true;
     desc.debugName = "MaterialBinder.Set";
     const auto handle = m_Device.CreateDescriptorSet(desc);

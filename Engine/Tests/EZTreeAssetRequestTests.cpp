@@ -149,17 +149,29 @@ class EZTreeAssetRequestTest : public HeldAssetImportFixture
         return CreateTree(world, GUID::Null(), GUID::Null(), GUID::Null());
     }
 
-    // The tree part's runtime material, under the GUID the tree system derives for it.
-    static GUID TreeMaterialGuid(uint64 worldId, ECS::EntityHandle tree, const char* part)
+    // The tree part's variant material, under the variant slot the tree holds.
+    static GUID TreeMaterialGuid(const ECS::World& world, ECS::EntityHandle tree, const char* part)
     {
-        return GUID::Derive(GUID::Null(),
-                            "engine/ez-tree/world/" + std::to_string(worldId) + "/entity/" +
-                                std::to_string(tree.Bits()) + "/material/" + part);
+        const auto* component = world.GetComponent<Components::EZTree>(tree);
+        if (!component || component->RuntimeOptionsHash == 0)
+            return {};
+        const EZTreeECS::TreeVariant variant = EZTreeECS::EZTreeService::Get().FindVariant(component->RuntimeOptionsHash);
+        if (variant.Hash == 0)
+            return {};
+        const std::string partName(part);
+        if (partName == "bark")
+            return variant.Materials.Bark;
+        if (partName == "leaves")
+            return variant.Materials.Leaves;
+        if (partName == "trellis")
+            return variant.Materials.Trellis;
+        return {};
     }
 
     const Material* TreeMaterial(const ECS::World& world, ECS::EntityHandle tree, const char* part) const
     {
-        return m_Services->Materials().Registry().Find(TreeMaterialGuid(world.GetWorldId(), tree, part));
+        const GUID guid = TreeMaterialGuid(world, tree, part);
+        return guid.IsNull() ? nullptr : m_Services->Materials().Registry().Find(guid);
     }
 
     std::string TreeMaterialName(const ECS::World& world, ECS::EntityHandle tree, const char* part) const
@@ -571,8 +583,6 @@ TEST_F(EZTreeAssetRequestTest, AStillTreeStaysStaticAndFollowsRuntimeWindChanges
     RunFrame(treeSystem, world);
     m_Services->BuildWorldBatchKeys();
 
-    ASSERT_TRUE(MaterialDeformsVertices(*TreeMaterial(world, volumeTree, "bark")));
-    ASSERT_TRUE(MaterialDeformsVertices(*TreeMaterial(world, volumeTree, "leaves")));
     const auto* volumeComponent = world.GetComponent<Components::EZTree>(volumeTree);
     ASSERT_NE(volumeComponent, nullptr);
     EXPECT_NE(InstanceFlagsAt(*m_Services, volumeComponent->RuntimeBranchInstanceIndex) & Rendering::kInstanceFlagShadowDynamic, 0u);
@@ -592,7 +602,7 @@ TEST_F(EZTreeAssetRequestTest, AStillTreeStaysStaticAndFollowsRuntimeWindChanges
     EXPECT_TRUE(Rendering::IsStaticShadowCaster(InstanceFlagsAt(*m_Services, windOffComponent->RuntimeBranchInstanceIndex)));
     EXPECT_TRUE(Rendering::IsStaticShadowCaster(InstanceFlagsAt(*m_Services, windOffComponent->RuntimeLeafInstanceIndex)));
 
-    // Calm the wind volume: the snapshot returns to zero and both parts rejoin the static caster class.
+    // Calm the wind volume: the bounds shrink back and both parts rejoin the static caster class.
     volume.Speed = 0.0f;
     windEntity.Set(volume);
     world.ProcessCommands();
@@ -606,8 +616,6 @@ TEST_F(EZTreeAssetRequestTest, AStillTreeStaysStaticAndFollowsRuntimeWindChanges
     RunFrame(treeSystem, world);
     m_Services->BuildWorldBatchKeys();
 
-    ASSERT_FALSE(MaterialDeformsVertices(*TreeMaterial(world, volumeTree, "bark")));
-    ASSERT_FALSE(MaterialDeformsVertices(*TreeMaterial(world, volumeTree, "leaves")));
     EXPECT_TRUE(Rendering::IsStaticShadowCaster(InstanceFlagsAt(*m_Services, volumeComponent->RuntimeBranchInstanceIndex)));
     EXPECT_TRUE(Rendering::IsStaticShadowCaster(InstanceFlagsAt(*m_Services, volumeComponent->RuntimeLeafInstanceIndex)));
 }
@@ -1151,25 +1159,27 @@ TEST_F(EZTreeAssetRequestTest, SecondaryWorldPluginHooksReleaseItsTreesWithoutTo
     const Rendering::MeshGPUHandle secondaryBranchMesh(
         secondaryWorld.GetComponent<Components::EZTree>(secondaryTree)->RuntimeBranchMeshHandleId);
     ASSERT_EQ(secondaryTree.Bits(), primaryTree.Bits())
-        << "secondary tree must match primary tree entity bits to exercise world-scoped GUID isolation";
-    EXPECT_NE(primaryBranchMesh, secondaryBranchMesh)
-        << "trees with matching entity bits and seed in different worlds must use different mesh handles";
+        << "secondary tree must match primary tree entity bits to isolate world-hook teardown";
+    EXPECT_EQ(primaryBranchMesh, secondaryBranchMesh)
+        << "trees with matching options across worlds must share their variant mesh";
     const auto* primaryComponent = primaryWorld->GetComponent<Components::EZTree>(primaryTree);
     const auto* secondaryComponent = secondaryWorld.GetComponent<Components::EZTree>(secondaryTree);
     ASSERT_NE(primaryComponent, nullptr);
     ASSERT_NE(secondaryComponent, nullptr);
+    EXPECT_NE(primaryComponent->RuntimeBranchInstanceIndex, secondaryComponent->RuntimeBranchInstanceIndex)
+        << "each world's tree must own distinct GPU scene instance rows";
     const uint32 primaryBarkMaterialIndex =
         gpuScene->GetInstances()[primaryComponent->RuntimeBranchInstanceIndex].materialIndex;
     const uint32 secondaryBarkMaterialIndex =
         gpuScene->GetInstances()[secondaryComponent->RuntimeBranchInstanceIndex].materialIndex;
-    EXPECT_NE(primaryBarkMaterialIndex, secondaryBarkMaterialIndex)
-        << "trees with matching entity bits in different worlds must not share a bark GPU material slot";
+    EXPECT_EQ(primaryBarkMaterialIndex, secondaryBarkMaterialIndex)
+        << "trees sharing one variant must share their bark GPU material slot";
     const Material* primaryBarkMaterial = TreeMaterial(*primaryWorld, primaryTree, "bark");
     const Material* secondaryBarkMaterial = TreeMaterial(secondaryWorld, secondaryTree, "bark");
     ASSERT_NE(primaryBarkMaterial, nullptr);
     ASSERT_NE(secondaryBarkMaterial, nullptr);
-    EXPECT_NE(primaryBarkMaterial->GetGuid(), secondaryBarkMaterial->GetGuid())
-        << "trees with matching entity bits in different worlds must resolve to different bark material GUIDs";
+    EXPECT_EQ(primaryBarkMaterial->GetGuid(), secondaryBarkMaterial->GetGuid())
+        << "trees sharing one variant must resolve to the same bark variant material GUID";
     EXPECT_EQ(primaryBarkMaterialIndex, primaryBarkMaterial->GetGpuSceneMaterialIndex());
     EXPECT_EQ(secondaryBarkMaterialIndex, secondaryBarkMaterial->GetGpuSceneMaterialIndex());
     ASSERT_EQ(gpuScene->GetLiveInstanceCount(), baselineLive + 6u);
@@ -1178,8 +1188,8 @@ TEST_F(EZTreeAssetRequestTest, SecondaryWorldPluginHooksReleaseItsTreesWithoutTo
 
     EXPECT_EQ(gpuScene->GetLiveInstanceCount(), baselineLive + 3u)
         << "clearing the secondary world must release only its own rows";
-    EXPECT_EQ(m_Services->GetMeshGPURegistry().Find(secondaryBranchMesh), nullptr);
-    EXPECT_NE(m_Services->GetMeshGPURegistry().Find(primaryBranchMesh), nullptr);
+    EXPECT_NE(m_Services->GetMeshGPURegistry().Find(primaryBranchMesh), nullptr)
+        << "primary tree must keep its shared variant mesh alive after secondary world clears";
     EXPECT_EQ(TreeMaterial(*primaryWorld, primaryTree, "bark"), primaryBarkMaterial);
     EXPECT_TRUE(primaryBarkMaterial->GetGraphicsPipelineId().IsValid());
 
@@ -1193,6 +1203,8 @@ TEST_F(EZTreeAssetRequestTest, SecondaryWorldPluginHooksReleaseItsTreesWithoutTo
     EXPECT_EQ(m_Services->ReadShadowCasterChanges(primaryWorld->GetWorldId()).Version, primaryVersionBefore);
 
     primaryWorld->Clear();
+    EXPECT_EQ(m_Services->GetMeshGPURegistry().Find(primaryBranchMesh), nullptr)
+        << "clearing the last world referencing the variant must free the shared variant mesh";
     EXPECT_EQ(gpuScene->GetLiveInstanceCount(), baselineLive);
     EXPECT_EQ(gpuScene->GetInstanceCount(), baselineScanBound);
 }

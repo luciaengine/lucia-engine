@@ -50,7 +50,7 @@ layout(std140, set = 0, binding = 0) uniform OceanFoamParams
     float uShapeSubSurfaceDepthMax;
     float uPatternOffsetX;  // the anchor origin modulo the FFT pattern period (meters)
     float uPatternOffsetZ;
-    float uShapePad2;
+    uint  uResetHistory;
 
     float uWindVelocityX;
     float uWindVelocityZ;
@@ -135,6 +135,8 @@ vec3 FoamSampleSourceDisplacement(vec2 worldXZ, uint count, uint lod)
 
 vec4 FoamSamplePrevious(vec2 worldXZ, uint lod)
 {
+    if (uResetHistory != 0u)
+        return vec4(0.0);
     uint lodCount = min(uPrevCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
     if (lod >= lodCount)
         return vec4(0.0);

@@ -437,75 +437,24 @@ TEST(MaterialBinderTests, DepthPassInstanceIndex_EachTypeAndSliceHasItsOwnKey)
     }
 }
 
-// -- Test ---------------------------------------------------------------------
-// A per-pass set binds the window's upload ring and two pool rings. Each rotates once per
-// device frame at IDevice::GetFrameRingDepth(). The set's content then repeats at that period and the
-// device's set cache serves the same set again, not a new set every frame.
-TEST(MaterialBinderTests, PerPassSet_RepeatsAtTheFrameRingDepth)
+static TextureHandle MakeTestTexture(IDevice& dev)
 {
-    auto device = CreateVulkanDeviceFast();
-    if (!device)
-        GTEST_SKIP() << "No Vulkan device available";
-
-    RenderServices rs;
-    ASSERT_TRUE(rs.Initialize(device.get()));
-
-    auto meta = std::make_shared<ShaderMeta>();
-    DescriptorSetMeta s{};
-    s.Set = 3;
-    DescriptorBindingMeta b{};
-    b.Binding    = 0;
-    b.Name       = "Cam";
-    b.Type       = ShaderMetaBindingType::kUniformBuffer;
-    b.Count      = 1;
-    b.StagesMask = (1u << 0);
-    s.Bindings.push_back(b);
-    meta->Sets.push_back(s);
-
-    Material mat = Material::TestFactory::Create(GUID::Generate(), "DeviceCachedPassSet", 16u);
-    Material::TestFactory::SetShaderMeta(mat, meta);
-
-    auto& binder = rs.Materials().Binder();
-    auto& pool = rs.GetPerFrameWritePool();
-    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
-    const DrawBindings draw{};
-    std::vector<DescriptorSetHandle> sets;
-    constexpr uint32_t kFrames = 18;
-    for (uint32_t frame = 0; frame < kFrames; ++frame)
-    {
-        ASSERT_TRUE(device->BeginFrame());
-        pool.BeginFrame(device->GetFrameIndex());
-        window->UploadRing->BeginFrame(frame);
-        binder.OnBeginFrame();
-        auto pass = MakeEmptyPassContext();
-        const auto cam = window->UploadRing->Allocate(256);
-        pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
-        pass.PassResources.Buffers.PushBack(
-            {HashStringId("MaterialParams"), pool.GetBuffer(FrameWriteUsage::MaterialParams), 0, 0});
-        pass.PassResources.Buffers.PushBack(
-            {HashStringId("BonePaletteAtlas"), pool.GetBuffer(FrameWriteUsage::BonePalette), 0, 0});
-        const DescriptorSetHandle set = binder.BuildSetForBinding(pass, mat, 3, draw);
-        ASSERT_TRUE(set.IsValid()) << "frame " << frame;
-        sets.push_back(set);
-        device->Present();
-    }
-    // A transient set's handle recurs with the device's pacing, so the oracle is the ring period:
-    // the same set one ring depth later, and another set in the next frame.
-    const uint32_t depth = device->GetFrameRingDepth();
-    for (uint32_t frame = depth; frame < kFrames; ++frame)
-    {
-        EXPECT_EQ(sets[frame], sets[frame - depth])
-            << "frame " << frame << " binds the ring slots of frame " << frame - depth
-            << " but got another set: the set is built again instead of served from the device's set cache";
-        EXPECT_NE(sets[frame], sets[frame - 1]) << "frame " << frame << " binds other ring slots than the frame before";
-    }
-
-    window.reset();
-    rs.Shutdown();
-    device->Shutdown();
+    TextureDesc desc{};
+    desc.width = 2;
+    desc.height = 2;
+    desc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource);
+    desc.debugName = "MaterialBinderTests.Texture";
+    return dev.CreateTexture(desc);
 }
 
-// A finalized set 3 of buffers of one type, one binding a name, numbered in order.
+static SamplerHandle MakeTestSampler(IDevice& dev)
+{
+    SamplerDesc desc{};
+    return dev.CreateSampler(desc);
+}
+
+// A finalized set 3 of slots of one type, one binding a name, numbered in order.
 static std::shared_ptr<ShaderMeta> MakeBufferSetMeta(uint32_t type, std::initializer_list<const char*> names)
 {
     auto meta = std::make_shared<ShaderMeta>();
@@ -527,8 +476,63 @@ static std::shared_ptr<ShaderMeta> MakeBufferSetMeta(uint32_t type, std::initial
 }
 
 // -- Test ---------------------------------------------------------------------
-// A pass binds the same material in every frame. When the device's set cache holds the set of each
-// ring slot, the bind of a frame uses again what the earlier frames built and requests no memory.
+// Non-rotating per-pass texture bindings repeat with the frame ring period (depth).
+// The device's set cache serves the same set again after `depth` frames rather than
+// rebuilding a new persistent set, while rotating pass buffers bypass the device cache (#889).
+TEST(MaterialBinderTests, PerPassSet_RepeatsAtTheFrameRingDepth)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+
+    const auto meta = MakeBufferSetMeta(ShaderMetaBindingType::kSampledImage, {"FrameTex"});
+    Material mat = Material::TestFactory::Create(GUID::Generate(), "DeviceCachedPassSet", 16u);
+    Material::TestFactory::SetShaderMeta(mat, meta);
+
+    auto& binder = rs.Materials().Binder();
+    const uint32_t depth = device->GetFrameRingDepth();
+    std::vector<TextureHandle> textures;
+    for (uint32_t i = 0; i < depth; ++i)
+    {
+        const TextureHandle tex = MakeTestTexture(*device);
+        ASSERT_TRUE(tex.IsValid());
+        textures.push_back(tex);
+    }
+    const DrawBindings draw{};
+    std::vector<DescriptorSetHandle> sets;
+    constexpr uint32_t kFrames = 18;
+    for (uint32_t frame = 0; frame < kFrames; ++frame)
+    {
+        ASSERT_TRUE(device->BeginFrame());
+        binder.OnBeginFrame();
+        auto pass = MakeEmptyPassContext();
+        pass.PassResources.Textures.PushBack({HashStringId("FrameTex"), textures[frame % depth], {}});
+        const DescriptorSetHandle set = binder.BuildSetForBinding(pass, mat, 3, draw);
+        ASSERT_TRUE(set.IsValid()) << "frame " << frame;
+        sets.push_back(set);
+        device->Present();
+    }
+    for (uint32_t frame = depth; frame < kFrames; ++frame)
+    {
+        EXPECT_EQ(sets[frame], sets[frame - depth])
+            << "frame " << frame << " binds the resources of frame " << frame - depth
+            << " but got another set: the set is built again instead of served from the device's set cache";
+        if (depth > 1)
+            EXPECT_NE(sets[frame], sets[frame - 1]) << "frame " << frame << " binds other resources than the frame before";
+    }
+
+    for (const TextureHandle tex : textures)
+        device->DestroyTexture(tex);
+    rs.Shutdown();
+    device->Shutdown();
+}
+
+// -- Test ---------------------------------------------------------------------
+// A pass binds the same material in every frame. When the device's set cache holds the set,
+// the bind of a frame uses again what the earlier frames built and requests no memory.
 TEST(MaterialBinderTests, PerPassSet_ASteadyBindRequestsNoMemory)
 {
     auto device = CreateVulkanDeviceFast();
@@ -538,13 +542,15 @@ TEST(MaterialBinderTests, PerPassSet_ASteadyBindRequestsNoMemory)
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device.get()));
 
-    const auto meta = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"Cam", "MaterialParams"});
+    const auto meta = MakeBufferSetMeta(ShaderMetaBindingType::kSampledImage, {"TexA", "TexB"});
     Material mat = Material::TestFactory::Create(GUID::Generate(), "SteadyBind", 16u);
     Material::TestFactory::SetShaderMeta(mat, meta);
 
     auto& binder = rs.Materials().Binder();
-    auto& pool = rs.GetPerFrameWritePool();
-    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
+    const TextureHandle texA = MakeTestTexture(*device);
+    const TextureHandle texB = MakeTestTexture(*device);
+    ASSERT_TRUE(texA.IsValid());
+    ASSERT_TRUE(texB.IsValid());
     const DrawBindings draw{};
     const uint32_t depth = device->GetFrameRingDepth();
     const uint32_t warmFrames = 2 * depth;
@@ -552,14 +558,10 @@ TEST(MaterialBinderTests, PerPassSet_ASteadyBindRequestsNoMemory)
     for (uint32_t frame = 0; frame < warmFrames + depth; ++frame)
     {
         ASSERT_TRUE(device->BeginFrame());
-        pool.BeginFrame(device->GetFrameIndex());
-        window->UploadRing->BeginFrame(frame);
         binder.OnBeginFrame();
         auto pass = MakeEmptyPassContext();
-        const auto cam = window->UploadRing->Allocate(256);
-        pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
-        pass.PassResources.Buffers.PushBack(
-            {HashStringId("MaterialParams"), pool.GetBuffer(FrameWriteUsage::MaterialParams), 0, 0});
+        pass.PassResources.Textures.PushBack({HashStringId("TexA"), texA, {}});
+        pass.PassResources.Textures.PushBack({HashStringId("TexB"), texB, {}});
         DescriptorSetHandle set{};
         uint64_t count = 0;
         {
@@ -581,7 +583,8 @@ TEST(MaterialBinderTests, PerPassSet_ASteadyBindRequestsNoMemory)
     }
     EXPECT_EQ(total, 0u) << "requests of the bind in each steady frame: " << perFrame;
 
-    window.reset();
+    device->DestroyTexture(texA);
+    device->DestroyTexture(texB);
     rs.Shutdown();
     device->Shutdown();
 }
@@ -598,35 +601,33 @@ TEST(MaterialBinderTests, PerPassSet_ABindAfterAnotherMaterialGetsTheSetOfItsOwn
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device.get()));
 
-    const auto metaA = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"Cam", "MaterialParams"});
-    const auto metaB = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"MaterialParams"});
-    Material matA = Material::TestFactory::Create(GUID::Generate(), "TwoBuffers", 16u);
+    const auto metaA = MakeBufferSetMeta(ShaderMetaBindingType::kSampledImage, {"TexA", "TexB"});
+    const auto metaB = MakeBufferSetMeta(ShaderMetaBindingType::kSampledImage, {"TexB"});
+    Material matA = Material::TestFactory::Create(GUID::Generate(), "TwoTextures", 16u);
     Material::TestFactory::SetShaderMeta(matA, metaA);
-    Material matB = Material::TestFactory::Create(GUID::Generate(), "OneBuffer", 16u);
+    Material matB = Material::TestFactory::Create(GUID::Generate(), "OneTexture", 16u);
     Material::TestFactory::SetShaderMeta(matB, metaB);
 
     auto& binder = rs.Materials().Binder();
-    auto& pool = rs.GetPerFrameWritePool();
-    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
     ASSERT_TRUE(device->BeginFrame());
-    pool.BeginFrame(device->GetFrameIndex());
-    window->UploadRing->BeginFrame(0);
     binder.OnBeginFrame();
     auto pass = MakeEmptyPassContext();
-    const auto cam = window->UploadRing->Allocate(256);
-    const BufferHandle params = pool.GetBuffer(FrameWriteUsage::MaterialParams);
-    pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
-    pass.PassResources.Buffers.PushBack({HashStringId("MaterialParams"), params, 0, 0});
+    const TextureHandle texA = MakeTestTexture(*device);
+    const TextureHandle texB = MakeTestTexture(*device);
+    ASSERT_TRUE(texA.IsValid());
+    ASSERT_TRUE(texB.IsValid());
+    pass.PassResources.Textures.PushBack({HashStringId("TexA"), texA, {}});
+    pass.PassResources.Textures.PushBack({HashStringId("TexB"), texB, {}});
 
     const DrawBindings draw{};
     const DescriptorSetHandle setA = binder.BuildSetForBinding(pass, matA, 3, draw);
     const DescriptorSetHandle setB = binder.BuildSetForBinding(pass, matB, 3, draw);
 
     const DescriptorWrite writesA[] = {
-        {.Binding = 0, .Type = DescriptorType::StorageBuffer, .Buffer = cam.Buffer, .Offset = cam.Offset, .Range = 256},
-        {.Binding = 1, .Type = DescriptorType::StorageBuffer, .Buffer = params, .Offset = 0, .Range = 0}};
+        {.Binding = 0, .Type = DescriptorType::Texture, .Texture = texA},
+        {.Binding = 1, .Type = DescriptorType::Texture, .Texture = texB}};
     const DescriptorWrite writesB[] = {
-        {.Binding = 0, .Type = DescriptorType::StorageBuffer, .Buffer = params, .Offset = 0, .Range = 0}};
+        {.Binding = 0, .Type = DescriptorType::Texture, .Texture = texB}};
     ASSERT_TRUE(setA.IsValid());
     ASSERT_TRUE(setB.IsValid());
     EXPECT_NE(setA, setB);
@@ -638,7 +639,8 @@ TEST(MaterialBinderTests, PerPassSet_ABindAfterAnotherMaterialGetsTheSetOfItsOwn
     EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutB, writesB, "Expected"), setB);
     device->Present();
 
-    window.reset();
+    device->DestroyTexture(texA);
+    device->DestroyTexture(texB);
     rs.Shutdown();
     device->Shutdown();
 }
@@ -655,44 +657,44 @@ TEST(MaterialBinderTests, PerPassSet_ABindAfterALayoutOfOtherTypesGetsTheSetOfIt
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device.get()));
 
-    const auto metaStorage = MakeBufferSetMeta(ShaderMetaBindingType::kStorageBuffer, {"Cam"});
-    const auto metaUniform = MakeBufferSetMeta(ShaderMetaBindingType::kUniformBuffer, {"Cam"});
-    Material matStorage = Material::TestFactory::Create(GUID::Generate(), "StorageCam", 16u);
-    Material::TestFactory::SetShaderMeta(matStorage, metaStorage);
-    Material matUniform = Material::TestFactory::Create(GUID::Generate(), "UniformCam", 16u);
-    Material::TestFactory::SetShaderMeta(matUniform, metaUniform);
+    const auto metaTexture = MakeBufferSetMeta(ShaderMetaBindingType::kSampledImage, {"Map"});
+    const auto metaCombined = MakeBufferSetMeta(ShaderMetaBindingType::kCombinedImageSampler, {"Map"});
+    Material matTexture = Material::TestFactory::Create(GUID::Generate(), "TextureMap", 16u);
+    Material::TestFactory::SetShaderMeta(matTexture, metaTexture);
+    Material matCombined = Material::TestFactory::Create(GUID::Generate(), "CombinedMap", 16u);
+    Material::TestFactory::SetShaderMeta(matCombined, metaCombined);
 
     auto& binder = rs.Materials().Binder();
-    auto& pool = rs.GetPerFrameWritePool();
-    auto window = std::make_unique<RenderGraph::RGWindowFrame>(RenderGraph::MakeWindowRGFrame(*device));
     ASSERT_TRUE(device->BeginFrame());
-    pool.BeginFrame(device->GetFrameIndex());
-    window->UploadRing->BeginFrame(0);
     binder.OnBeginFrame();
     auto pass = MakeEmptyPassContext();
-    const auto cam = window->UploadRing->Allocate(256);
-    pass.PassResources.Buffers.PushBack({HashStringId("Cam"), cam.Buffer, cam.Offset, 256});
+    const TextureHandle map = MakeTestTexture(*device);
+    const SamplerHandle sampler = MakeTestSampler(*device);
+    ASSERT_TRUE(map.IsValid());
+    ASSERT_TRUE(sampler.IsValid());
+    pass.PassResources.Textures.PushBack({HashStringId("Map"), map, sampler});
 
     const DrawBindings draw{};
-    const DescriptorSetHandle setStorage = binder.BuildSetForBinding(pass, matStorage, 3, draw);
-    const DescriptorSetHandle setUniform = binder.BuildSetForBinding(pass, matUniform, 3, draw);
+    const DescriptorSetHandle setTexture = binder.BuildSetForBinding(pass, matTexture, 3, draw);
+    const DescriptorSetHandle setCombined = binder.BuildSetForBinding(pass, matCombined, 3, draw);
 
-    const DescriptorWrite writesStorage[] = {
-        {.Binding = 0, .Type = DescriptorType::StorageBuffer, .Buffer = cam.Buffer, .Offset = cam.Offset, .Range = 256}};
-    const DescriptorWrite writesUniform[] = {
-        {.Binding = 0, .Type = DescriptorType::UniformBuffer, .Buffer = cam.Buffer, .Offset = cam.Offset, .Range = 256}};
-    ASSERT_TRUE(setStorage.IsValid());
-    ASSERT_TRUE(setUniform.IsValid());
-    EXPECT_NE(setStorage, setUniform);
-    DescriptorSetLayoutDesc layoutStorage{};
-    DescriptorSetLayoutDesc layoutUniform{};
-    MaterialBuilder::FillSetLayout(metaStorage->Sets[0], layoutStorage);
-    MaterialBuilder::FillSetLayout(metaUniform->Sets[0], layoutUniform);
-    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutStorage, writesStorage, "Expected"), setStorage);
-    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutUniform, writesUniform, "Expected"), setUniform);
+    const DescriptorWrite writesTexture[] = {
+        {.Binding = 0, .Type = DescriptorType::Texture, .Texture = map}};
+    const DescriptorWrite writesCombined[] = {
+        {.Binding = 0, .Type = DescriptorType::CombinedImageSampler, .Texture = map, .Sampler = sampler}};
+    ASSERT_TRUE(setTexture.IsValid());
+    ASSERT_TRUE(setCombined.IsValid());
+    EXPECT_NE(setTexture, setCombined);
+    DescriptorSetLayoutDesc layoutTexture{};
+    DescriptorSetLayoutDesc layoutCombined{};
+    MaterialBuilder::FillSetLayout(metaTexture->Sets[0], layoutTexture);
+    MaterialBuilder::FillSetLayout(metaCombined->Sets[0], layoutCombined);
+    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutTexture, writesTexture, "Expected"), setTexture);
+    EXPECT_EQ(device->GetOrCreateDescriptorSet(layoutCombined, writesCombined, "Expected"), setCombined);
     device->Present();
 
-    window.reset();
+    device->DestroySampler(sampler);
+    device->DestroyTexture(map);
     rs.Shutdown();
     device->Shutdown();
 }
@@ -934,12 +936,12 @@ void ExpectImageFallbackMatchesProvidedResources(MaterialBinder& binder, const M
     ASSERT_FALSE(unresolvable);
     ASSERT_TRUE(fallback.IsValid());
 
-    pass.PassResources.Textures.push_back({binding.ResolvedNameId(), texture, sampler});
+    pass.PassResources.Textures.PushBack({binding.ResolvedNameId(), texture, sampler});
     const auto provided = binder.BuildSetForBindingFromMeta(pass, material, set, {}, &unresolvable);
     EXPECT_FALSE(unresolvable);
     EXPECT_EQ(fallback, provided)
         << "the fallback and explicit expected resources must resolve to the same descriptor contents";
-    pass.PassResources.Textures.front().Sampler = differentSampler;
+    pass.PassResources.Textures[0].Sampler = differentSampler;
     EXPECT_NE(fallback, binder.BuildSetForBindingFromMeta(pass, material, set, {}))
         << "a different sampler must prevent reuse of the fallback descriptor";
 }
@@ -1370,8 +1372,9 @@ TEST_F(MaterialBindingPlanTests, ServedSetUsesItsProviderAndExactBufferSlice)
     const auto second = MakeTestBuffer(*m_Device, 1024, BufferUsage::Uniform);
     ASSERT_TRUE(first.IsValid() && second.IsValid());
     auto pass = MakeEmptyPassContext();
-    pass.PassResources.Buffers = {{HashStringId("Camera"), first, 0, 256},
-                                  {HashStringId("Light"), second, 0, 256}};
+    pass.PassResources.Buffers.Clear();
+    pass.PassResources.Buffers.PushBack({HashStringId("Camera"), first, 0, 256});
+    pass.PassResources.Buffers.PushBack({HashStringId("Light"), second, 0, 256});
     auto& binder = m_Services.Materials().Binder();
     auto build = [&](const DescriptorSetMeta& set) {
         return binder.BuildSetForBindingFromMeta(pass, m_Material, set, {});
@@ -1383,7 +1386,7 @@ TEST_F(MaterialBindingPlanTests, ServedSetUsesItsProviderAndExactBufferSlice)
     const auto original = build(camera);
     ASSERT_TRUE(original.IsValid());
     EXPECT_NE(original, build(light));
-    pass.PassResources.Buffers.back().Buffer = first;
+    pass.PassResources.Buffers[pass.PassResources.Buffers.Size() - 1].Buffer = first;
     const uint64_t beforeSameWrites = misses();
     EXPECT_TRUE(build(light).IsValid());
     EXPECT_EQ(misses(), beforeSameWrites + 1) << "two provider names with identical physical writes";
@@ -1392,16 +1395,16 @@ TEST_F(MaterialBindingPlanTests, ServedSetUsesItsProviderAndExactBufferSlice)
     const uint64_t beforeMoved = misses();
     EXPECT_TRUE(build(moved).IsValid());
     EXPECT_EQ(misses(), beforeMoved + 1) << "the same provider at another set index";
-    pass.PassResources.Buffers.front().Offset = 256;
+    pass.PassResources.Buffers[0].Offset = 256;
     const auto offset = build(camera);
     EXPECT_NE(original, offset);
-    pass.PassResources.Buffers.front().Range = 128;
+    pass.PassResources.Buffers[0].Range = 128;
     EXPECT_NE(offset, build(camera));
-    pass.PassResources.Buffers.front() = {HashStringId("Camera"), second, 0, 256};
+    pass.PassResources.Buffers[0] = {HashStringId("Camera"), second, 0, 256};
     EXPECT_NE(original, build(camera));
-    pass.PassResources.Buffers.front() = {HashStringId("Camera"), first, 0, 256};
+    pass.PassResources.Buffers[0] = {HashStringId("Camera"), first, 0, 256};
     EXPECT_EQ(original, build(camera));
-    pass.PassResources.Buffers.clear();
+    pass.PassResources.Buffers.Clear();
     bool missing = false;
     binder.BuildSetForBindingFromMeta(pass, m_Material, camera, {}, &missing);
     EXPECT_TRUE(missing);
@@ -1418,7 +1421,7 @@ TEST_F(MaterialBindingPlanTests, SplitSamplerOverridesArePerDrawAndDoNotChangePa
     const auto fallback = binder.BuildSetForBindingFromMeta(pass, m_Material, set, {});
     const auto point = m_Services.Textures().GetSampler(SamplerPreset::PointClamp);
     ASSERT_TRUE(point.IsValid() && fallback.IsValid());
-    pass.PassResources.Textures.push_back({name, {}, point});
+    pass.PassResources.Textures.PushBack({name, {}, point});
     const auto passSet = binder.BuildSetForBindingFromMeta(pass, m_Material, set, {});
     EXPECT_NE(fallback, passSet);
     DrawBindings::TextureEntry sampler{name, {}, m_Services.Textures().GetSampler(SamplerPreset::LinearClamp)};
@@ -1459,7 +1462,7 @@ TEST_F(MaterialBindingPlanTests, CombinedImageFollowsAnEditedMaterialSampler)
     ASSERT_NE(edited, nullptr);
     const auto set = MakeSet("Image", ShaderMetaBindingType::kCombinedImageSampler);
     auto pass = MakeEmptyPassContext();
-    pass.PassResources.Textures.push_back({HashStringId("Image"), m_Services.Textures().GetDefaultWhiteTexture(), {}});
+    pass.PassResources.Textures.PushBack({HashStringId("Image"), m_Services.Textures().GetDefaultWhiteTexture(), {}});
     auto& binder = m_Services.Materials().Binder();
     const auto linear = binder.BuildSetForBindingFromMeta(pass, *edited, set, {});
     doc.textureFilter = MaterialTextureFilter::Point;
@@ -1468,7 +1471,7 @@ TEST_F(MaterialBindingPlanTests, CombinedImageFollowsAnEditedMaterialSampler)
     const auto point = binder.BuildSetForBindingFromMeta(pass, *edited, set, {});
     ASSERT_TRUE(linear.IsValid() && point.IsValid());
     EXPECT_NE(linear, point);
-    pass.PassResources.Textures.front().Texture = m_Services.Textures().GetDefaultBlackTexture();
+    pass.PassResources.Textures[0].Texture = m_Services.Textures().GetDefaultBlackTexture();
     EXPECT_NE(point, binder.BuildSetForBindingFromMeta(pass, *edited, set, {}));
 }
 
@@ -1530,7 +1533,7 @@ void MaterialBindingPlanTests::CheckBufferReadback()
     EXPECT_NE(packets[0].Sets[0], packets[1].Sets[0]);
     EXPECT_EQ(pass.PipelineBinds, 0u);
     EXPECT_EQ(pass.DescriptorBinds, 0u);
-    pass.PassResources.Buffers.clear();
+    pass.PassResources.Buffers.Clear();
 
     auto command = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
     ASSERT_TRUE(command);

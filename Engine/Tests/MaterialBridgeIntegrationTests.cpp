@@ -3736,6 +3736,8 @@ TEST_F(MaterialPipelineCompilationTest, ConcreteWarm_ColourOnlyPassFormatBuilds)
     EXPECT_FALSE(variants.EnsureConcreteWarm(*mat, id, PipelineFormatKey{})) << "a pass with no attachment is accepted";
 }
 
+namespace
+{
 // The sky light's twins: a sphere's views draw their IBL colour passes with SkyLightSphere or without it.
 constexpr PipelineVariantCache::TwinRule kSkyLightTwinRule{MaterialKeyword::SkyLightSphere, MaterialKeyword::IBL,
                                                            MaterialKeyword::SkyLightFlatHeight};
@@ -4043,10 +4045,7 @@ TEST_F(MaterialPipelineCompilationTest, SceneWarm_CompilesTheDrawsVariantAndRequ
         << "the warmed pipeline is not the one the pass draws with";
 }
 
-    EXPECT_NE(miss->Message.find("winding=1"), std::string::npos) << "the miss is the draw request's winding";
-}
-
-// WarmPrepassVariant compiles the camera-prepass depth variant on a miss, requests its backend
+// A warm request asks for a variant ahead of the draws, so it is not a miss: it logs [VariantRequest] at
 // Debug. A draw request for a variant that the cache does not hold logs [VariantMiss] at Info.
 TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
 {
@@ -4085,7 +4084,10 @@ TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
     const Logger::LogMessage* miss = TestLog::FirstRecordContaining(records, "[VariantMiss]");
     ASSERT_NE(miss, nullptr);
     EXPECT_EQ(miss->Level, Logger::LogLevel::Info);
-// A warm request asks for a variant ahead of the draws, so it is not a miss: it logs [VariantRequest] at
+    EXPECT_NE(miss->Message.find("winding=1"), std::string::npos) << "the miss is the draw request's winding";
+}
+
+// WarmPrepassVariant compiles the camera-prepass depth variant on a miss, requests its backend
 // pipeline for the warmed depth format at publish, and requests new format keys once published.
 TEST_F(MaterialPipelineCompilationTest, SceneWarm_CompilesThePrepassVariantAndRequestsItsPipelineForThePass)
 {

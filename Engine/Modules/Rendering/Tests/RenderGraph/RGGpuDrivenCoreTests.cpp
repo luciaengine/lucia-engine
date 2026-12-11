@@ -90,6 +90,17 @@ constexpr const char* kHarnessNotInitialized =
     return PackagesLoad({kScatterPackage, kScatterStatsPackage});
 }
 
+const char* FirstUnloadablePkg(std::initializer_list<const char*> packages)
+{
+    for (const char* package : packages)
+    {
+        std::string error;
+        if (LoadComputeStageBytes(package, ShaderSourceKind::SpirV, &TestShaderLoader, &error).empty())
+            return package;
+    }
+    return nullptr;
+}
+
 struct FramePools
 {
     RGResourcePool Persistent;
@@ -804,7 +815,7 @@ void CheckCoreCullingPreparation(GraphicsAPI graphicsAPI)
                   [hzb](RGContext& context)
                   {
                       constexpr float kReverseZFarDepth = 0.0f;
-                      const float farDepth[4] = {kReverseZFarDepth, 0.0f, 0.0f, 0.0f};
+                      const GameEngine::ColorLinear farDepth{kReverseZFarDepth, 0.0f, 0.0f, 0.0f};
                       context.Cmd->ClearColorImageSubresource(context.GetTexture(hzb), 0, 0, farDepth);
                   });
 
@@ -1293,6 +1304,7 @@ TEST(RGGpuDriven, LateShadowListsReportEachPagesCastersInTheShadowArcStats)
         ASSERT_TRUE(lists.IsValid());
         frame.MarkOutput(lists);
         frame.Execute();
+        builder->OnFrameSubmitted(frame, frame.SubmissionToken());
         dev->WaitForIdle();
     }
     // The reduce in this BeginArenaFrame publishes the last frame's counts.
@@ -3794,7 +3806,7 @@ TEST(RGGpuDriven, MissingPartDepthOrCardColorHoldsOnlyItsOwnViewsImpostor)
         Builder::SliceRegistration slice{};
         slice.viewId = view;
         slice.disableVisibilityCheck = true;
-        slice.lod.projScaleY = 1.0f;
+        slice.lod.projection.ScaleY = 1.0f;
         slice.lod.cameraPos.x = 100.0f;
         slice.lod.impostorCardMesh = card;
         slice.lod.impostorSwitchCoverage = 0.2f;
@@ -4162,7 +4174,7 @@ TEST(RGGpuDriven, RenderedHistoryKeepsHeadroomWhileTheSceneStreamsIn)
         slice.viewId                 = 1u;
         slice.cascadeIndex           = GPUDrawStreamBuilder::kCascadeIndexNone;
         slice.disableVisibilityCheck = true;
-        slice.lod.projScaleY         = 1.0f;
+        slice.lod.projection.ScaleY         = 1.0f;
         slice.lod.cameraPos[0]       = 5.0f;
         slice.lod.renderedLevelHistoryRequested = true;
         builder->RegisterSlice(slice);
@@ -4274,7 +4286,6 @@ class StatsFrameHarness
             return false;
         GPUMesh mesh{};
         mesh.indexCount        = 3u;
-        mesh.vertexCount       = 3u;
         mesh.lodCount          = 1u;
         mesh.boundingRadius    = 1.0f;
         mesh.lodIndexCount[0]  = 3u;
@@ -4723,7 +4734,7 @@ ScatterProbeRanges DeclareScatterProbe(RGFrame& frame, ScatterBuilder& builder, 
         slice.viewId = ordinal + 1u;
         slice.visibilityOffsetBytes = ordinal * visibilityStride;
         slice.lod.cameraPos[0] = distance;
-        slice.lod.projScaleY = 1.0f;
+        slice.lod.projection.ScaleY = 1.0f;
         if (ordinal == 1u)
         {
             slice.table = ScatterBuilder::SliceTable::Shadow;
@@ -5055,6 +5066,7 @@ void CheckUnifiedScatterPreparation(GraphicsAPI graphicsAPI, bool instanceCompac
     visibilityWords[2u * stride / sizeof(uint32_t) + 3u] = 1u;
     device->UpdateBuffer(visibilityBuffer, 0, visibilityDesc.size, visibilityWords.data());
     FramePools pools(device.get());
+    RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
 
     for (uint32_t frameIndex = 0; frameIndex < 2u; ++frameIndex)
     {
@@ -5063,7 +5075,6 @@ void CheckUnifiedScatterPreparation(GraphicsAPI graphicsAPI, bool instanceCompac
         builder.BeginArenaFrame();
         builder.SetFrameTimeSeconds(static_cast<float>(frameIndex) * 0.1f);
         scene.BeginFrame();
-        RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
         frame.BeginFrame(100u + frameIndex * 7u);
         ScatterPreparationWitness witness{device.get(), graphicsAPI == GraphicsAPI::Vulkan};
         AddScatterPreparationWitness(frame, witness, true);
@@ -5090,13 +5101,14 @@ void CheckUnifiedScatterPreparation(GraphicsAPI graphicsAPI, bool instanceCompac
         ASSERT_TRUE(output.Records.IsValid() && output.Indirection.IsValid());
         AddScatterPreparationWitness(frame, witness, false);
         const uint64_t rotations = builder.IntrospectScatter().RenderedHistoryRotations;
+        const uint64_t submittedBefore = frame.SubmittedFrameCount();
         for (uint32_t abort = 0; abort < 2u; ++abort)
         {
             const uint32_t before = device->GetDescriptorAllocatorStats().TransientAllocated;
             frame.Execute();
             EXPECT_EQ(witness.RecordCallbacks, 0u);
             EXPECT_EQ(frame.Stats().SubmissionsMade, 0u);
-            EXPECT_EQ(frame.SubmittedFrameCount(), 0u);
+            EXPECT_EQ(frame.SubmittedFrameCount(), submittedBefore);
             EXPECT_EQ(builder.IntrospectScatter().RenderedHistoryRotations, rotations);
             if (witness.Vulkan)
             {
@@ -5106,10 +5118,11 @@ void CheckUnifiedScatterPreparation(GraphicsAPI graphicsAPI, bool instanceCompac
         witness.AllowRecording = true;
         const uint32_t before = device->GetDescriptorAllocatorStats().TransientAllocated;
         frame.Execute();
+        builder.OnFrameSubmitted(frame, frame.SubmissionToken());
         deviceFrame.Finish();
         EXPECT_EQ(witness.PrepareAttempts, 3u);
         EXPECT_EQ(witness.RecordCallbacks, 2u);
-        EXPECT_EQ(frame.SubmittedFrameCount(), 1u);
+        EXPECT_EQ(frame.SubmittedFrameCount(), submittedBefore + 1u);
         if (witness.Vulkan)
         {
             EXPECT_GE(witness.FirstRecordAllocations, before + 9u)

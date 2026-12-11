@@ -1,7 +1,7 @@
 #include "UI/Controls/Label.h"
 #include "IsolatedUIFixture.h"
 #include "UI/Registration/ElementRegistration.h"
-#include "../Source/UIAttributeAccess.h"
+#include "UI/Internal/AttributeAccess.h"
 #include <gtest/gtest.h>
 #include <sstream>
 

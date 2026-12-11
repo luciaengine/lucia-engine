@@ -1159,8 +1159,8 @@ std::array<double, 4> RenderRelative(const Rendering::CameraData& camera, const 
 {
     const Mathematics::Vector3Int sector = Engine::Renderer::CameraRenderOriginSector(camera);
     const double size = Mathematics::kWorldSectorSize;
-    return {static_cast<float>(point.X - sector.x * size), static_cast<float>(point.Y - sector.y * size),
-            static_cast<float>(point.Z - sector.z * size), 1.0};
+    return {static_cast<float>(point.X - sector.X * size), static_cast<float>(point.Y - sector.Y * size),
+            static_cast<float>(point.Z - sector.Z * size), 1.0};
 }
 
 // The point that a pass rebuilds from the depth of `pixel` with its inverse view-projection, in the view's frame,

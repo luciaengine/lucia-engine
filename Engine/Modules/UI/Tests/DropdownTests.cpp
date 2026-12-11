@@ -153,7 +153,7 @@ TEST(DropdownTests, AnEffectiveOptionIsCheckedWithoutCommittingIt)
     dropdown.SetNoSelectionText("Inferred (default)", 0);
 
     ASSERT_NE(dropdown.GetItemsContainer(), nullptr);
-    const auto& rows = dropdown.GetItemsContainer()->GetChildren();
+    const auto& rows = DropdownAccess::ItemRows(dropdown);
     ASSERT_EQ(rows.size(), 3u);
     EXPECT_TRUE(rows[0]->HasClass("selected"));
     EXPECT_FALSE(rows[1]->HasClass("selected"));

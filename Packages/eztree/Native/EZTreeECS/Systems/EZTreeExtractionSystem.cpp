@@ -123,7 +123,8 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
         | Rendering::DepthClassInstanceFlagBits(
             renderServices.Materials().GetMaterialDepthClass(materialIndex))
         | (worldKey16 << 16);
-    if (Engine::Renderer::MaterialDeformsVertices(*material))
+    if (Engine::Renderer::MaterialDeformsVertices(*material) ||
+        (Engine::Renderer::MaterialHasVertexModifier(*material) && boundsInflation > 0.0f))
         instance.flags |= Rendering::kInstanceFlagShadowDynamic;
     if (mirrored && Rendering::MirroredWindingEnabled())
         instance.flags |= Rendering::kInstanceFlagMirrored;
@@ -310,6 +311,7 @@ void WriteVariantToTree(const TreeVariant& variant, Components::EZTree& tree)
     tree.RuntimeVertexCount = variant.VertexCount;
     tree.RuntimeTriangleCount = variant.TriangleCount;
     tree.RuntimeBranchCount = variant.BranchCount;
+    tree.RuntimeMaterialsAwaitLoad = variant.MaterialsAwaitLoad;
 }
 
 } // namespace
@@ -338,8 +340,8 @@ EZTreeExtractionSystem::~EZTreeExtractionSystem()
         return;
     for (const auto& [key, binding] : m_Bindings)
     {
-        if (service->TakeTreeRuntime(key.first, ECS::EntityHandle::FromBits(key.second)).has_value()
-            && binding.Hash != 0)
+        if (binding.Hash != 0 &&
+            !service->FindTreeRuntime(key.first, ECS::EntityHandle::FromBits(key.second)).has_value())
         {
             service->ReleaseVariant(binding.Hash);
         }
@@ -473,6 +475,13 @@ void EZTreeExtractionSystem::ExtractTree(FrameContext& frame,
     const uint64 hash = EZTree::HashOptions(tree.Options) ^ static_cast<uint64>(tree.RandomizeCounter);
     const BindingKey bindingKey{frame.WorldId, entity.Bits()};
     TreeBinding* binding = m_Bindings.Find(bindingKey);
+    if (binding && !frame.Service.FindTreeRuntime(frame.WorldId, entity).has_value())
+    {
+        // A world hook (for example World::Clear / DeserializeWorld) already released this
+        // entity's runtime and variant; re-acquire cleanly as a new binding.
+        m_Bindings.Erase(bindingKey);
+        binding = nullptr;
+    }
     if (!binding)
     {
         if (std::optional<TreeRuntimeState> staleRuntime = frame.Service.TakeTreeRuntime(frame.WorldId, entity))

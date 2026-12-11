@@ -243,8 +243,8 @@ TEST(WorldPositionTests, AFarPointTakesTheSectorOriginThatToSectorGives)
     Vector3Int sector;
     Vector3 local;
     far.ToSector(sector, local);
-    EXPECT_EQ(far.FrameAnchor().X, static_cast<double>(sector.x) * kWorldSectorSize);
-    EXPECT_EQ(far.FrameAnchor().Z, static_cast<double>(sector.z) * kWorldSectorSize);
+    EXPECT_EQ(far.FrameAnchor().X, static_cast<double>(sector.X) * kWorldSectorSize);
+    EXPECT_EQ(far.FrameAnchor().Z, static_cast<double>(sector.Z) * kWorldSectorSize);
 }
 
 TEST(WorldPositionTests, InsideTheBandTheFrameValueHasTheBitsOfTheNarrowingToTheOrigin)

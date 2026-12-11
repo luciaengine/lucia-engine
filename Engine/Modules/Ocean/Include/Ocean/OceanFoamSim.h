@@ -113,6 +113,13 @@ public:
     {
         m_PendingSubsteps = 0u;
         m_SkippedTime = 0.0f;
+        m_ResetHistory = false;
+    }
+    void InvalidateHistory()
+    {
+        m_ResetHistory = true;
+        m_TimeAccumulator = 0.0f;
+        m_SkippedTime = 0.0f;
     }
 
     // Optional combined displacement source. Kept for a future world-stable combine
@@ -187,6 +194,7 @@ private:
     // frames that dispatched no foam (no water in view). The next dispatched
     // step covers them in one closed-form step (FillParams).
     float32 m_SkippedTime = 0.0f;
+    bool m_ResetHistory = false;
 
     ::GameEngine::Rendering::SamplerHandle m_Sampler; // linear/clamp for advection + surface read
 

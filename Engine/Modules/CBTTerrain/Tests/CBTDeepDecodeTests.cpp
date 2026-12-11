@@ -149,9 +149,9 @@ DD::DeepVertex DecodeCornerAboutTheOrigin(const DD::CubeNum& num, float radiusMe
     const DD::DF len2 = DD::Add(DD::Add(DD::Mul(cx, cx), DD::Mul(cy, cy)), DD::Mul(cz, cz));
     const DD::DF scaleR = DD::Mul(DD::RSqrt(len2), DD::TwoSum(radiusMeters, reliefMeters));
     DD::DeepVertex out{};
-    DD::SplitComponent(DD::Mul(cx, scaleR), out.Sector.x, out.Local.x);
-    DD::SplitComponent(DD::Mul(cy, scaleR), out.Sector.y, out.Local.y);
-    DD::SplitComponent(DD::Mul(cz, scaleR), out.Sector.z, out.Local.z);
+    DD::SplitComponent(DD::Mul(cx, scaleR), out.Sector.X, out.Local.x);
+    DD::SplitComponent(DD::Mul(cy, scaleR), out.Sector.Y, out.Local.y);
+    DD::SplitComponent(DD::Mul(cz, scaleR), out.Sector.Z, out.Local.z);
     return out;
 }
 

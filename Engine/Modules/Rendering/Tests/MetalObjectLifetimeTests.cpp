@@ -7,7 +7,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 
-#include "../Source/Metal/MetalCommandList.h"
+#include "../Source/Metal/MetalCommand/MetalCommandList.h"
 #include "../Source/Metal/MetalDevice.h"
 #include "MetalTestDevice.h"
 

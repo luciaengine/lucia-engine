@@ -583,7 +583,7 @@ TEST(RGReadbackRingTests, MetalAppFrameSettleReadsEveryFrameWhileLaterFramesAreI
             EXPECT_EQ(out.Value, expected) << "slots come back in write order";
             ring.Unmap(dev.get());
         }
-        EXPECT_TRUE(dev->LastGraphicsSubmissionToken().IsValid())
+        EXPECT_TRUE(dev->LastSubmissionToken(IDevice::QueueType::Graphics).IsValid())
             << "Metal must publish its graphics submissions as a timeline";
 
         ring.Destroy(dev.get());

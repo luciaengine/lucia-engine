@@ -23,6 +23,7 @@
 #include "Engine/Rendering/MeshLODThresholds.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderOrigin.h"
+#include "FileSystem/FileReadQueue.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/GPUScene.h"
@@ -74,6 +75,7 @@ class ClusterLODRuntimeTest : public ::testing::Test
         if (!IsMeshLODGenerationAvailable())
             GTEST_SKIP() << "meshoptimizer not compiled in";
         m_Jobs = std::make_unique<JobSystem::WorkStealingThreadPool>(WorkerCount());
+        m_ReadQueue = std::make_unique<FileSystem::FileReadQueue>(*m_Jobs);
         m_Device = CreateDevice();
         if (!m_Device)
             GTEST_SKIP() << "No device available";
@@ -81,7 +83,7 @@ class ClusterLODRuntimeTest : public ::testing::Test
         if (!capabilities.supportsBufferDeviceAddress || !capabilities.memoryTopology ||
             capabilities.memoryTopology->largestHostVisibleDeviceLocalHeapBytes == 0)
             GTEST_SKIP() << "fine pages require buffer addresses and host-visible device-local memory";
-        ASSERT_TRUE(m_Assets.Initialize(m_Jobs.get()));
+        ASSERT_TRUE(m_Assets.Initialize(m_ReadQueue.get()));
         ASSERT_TRUE(m_Services.Initialize(m_Device.get()));
         Mesh sourceMesh = Testing::MakeClusterLODGrid();
         sourceMesh.MaterialIndex = 0;
@@ -155,6 +157,7 @@ class ClusterLODRuntimeTest : public ::testing::Test
         m_World.Clear();
         m_Services.Shutdown();
         m_Assets.Shutdown();
+        m_ReadQueue.reset();
         if (m_Device)
             m_Device->Shutdown();
         if (m_Jobs)
@@ -269,6 +272,7 @@ class ClusterLODRuntimeTest : public ::testing::Test
     // The helper outlives pool shutdown even if its acquisition times out.
     std::shared_ptr<GameEngine::Tests::HeldWorkers> m_HeldWorkers;
     std::unique_ptr<JobSystem::WorkStealingThreadPool> m_Jobs;
+    std::unique_ptr<FileSystem::FileReadQueue> m_ReadQueue;
     AssetManager m_Assets;
     std::unique_ptr<IDevice> m_Device;
     RenderServices m_Services;

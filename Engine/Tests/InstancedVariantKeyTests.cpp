@@ -47,7 +47,7 @@ static_assert(std::is_aggregate_v<Key>);
 static_assert(std::is_trivially_copyable_v<Key>);
 static_assert(std::three_way_comparable<Key, std::strong_ordering>);
 static_assert(std::strict_weak_order<std::less<Key>, const Key&, const Key&>);
-static_assert(sizeof(void*) != 8 || sizeof(Key) == 40);
+static_assert(sizeof(void*) != 8 || sizeof(Key) == 48);
 
 struct KeyFieldMutation
 {

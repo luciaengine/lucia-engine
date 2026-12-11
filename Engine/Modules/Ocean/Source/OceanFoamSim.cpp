@@ -345,10 +345,11 @@ void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, uint32 writeIndex,
     out.Resolution = m_Resolution;
     out.LodCount = m_LodCount;
     out.DeltaTime = m_SubstepDelta;
+    out.ResetHistory = m_ResetHistory && substepIndex == 0u ? 1u : 0u;
     // Catch-up: the first step after skipped frames covers them too. The shader
     // decays by exp(-k dt), exact over any dt; its deposits are linear in dt, so
     // they are scaled to the exponential integral over the whole step.
-    if (substepIndex == 0u && m_SkippedTime > 0.0f)
+    if (substepIndex == 0u && m_SkippedTime > 0.0f && !m_ResetHistory)
     {
         out.DeltaTime += m_SkippedTime;
         const float32 waveScale = DecayedDepositScale(m_Params.FadeRate, out.DeltaTime);
@@ -374,10 +375,11 @@ void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, const OceanCascadeStep& s
     out.Resolution = m_Resolution;
     out.LodCount = m_LodCount;
     out.DeltaTime = m_SubstepDelta;
+    out.ResetHistory = m_ResetHistory && substepIndex == 0u ? 1u : 0u;
     // Catch-up: the first step after skipped frames covers them too. The shader
     // decays by exp(-k dt), exact over any dt; its deposits are linear in dt, so
     // they are scaled to the exponential integral over the whole step.
-    if (substepIndex == 0u && m_SkippedTime > 0.0f)
+    if (substepIndex == 0u && m_SkippedTime > 0.0f && !m_ResetHistory)
     {
         out.DeltaTime += m_SkippedTime;
         const float32 waveScale = DecayedDepositScale(m_Params.FadeRate, out.DeltaTime);

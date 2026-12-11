@@ -3178,6 +3178,7 @@ struct VariantPrewarm
     // The world pass keywords that RenderServices resolves from the loaded pipeline, so the prewarm matches it.
     // GetOrCompileColorVariantImpl compiles a variant that a later blueprint change asks for.
     MaterialKeyword ColorPassKeywords{};
+    Rendering::ShaderCompileTarget Target{};
     Rendering::ShaderSourceKind SourceKind{};
     // ShutdownPhaseA waits for the task to end, so the flag stays valid.
     const std::atomic<bool>* Shutdown = nullptr;
@@ -3196,6 +3197,7 @@ void RunVariantPrewarm(const VariantPrewarm& prewarm)
         if (prewarm.Shutdown->load(std::memory_order_relaxed))
             return;
         ShaderCacheKey variantCacheKey{};
+        variantCacheKey.Target = prewarm.Target;
         variantCacheKey.Source = MakeShaderSourceKey(prewarm.Spec.surfaceShaderPath, prewarm.Spec.vertexModifierPath,
                                                      prewarm.MaterialAssetPath);
         variantCacheKey.VariantKey = key;
@@ -3240,6 +3242,7 @@ void MaterialSystem::PrewarmMaterialVariantSet(const Rendering::ShaderVariantKey
                            .MaterialName = materialName,
                            .MaterialAssetPath = materialAssetPath,
                            .ColorPassKeywords = colorPassKeywords,
+                           .Target = Rendering::CurrentShaderCompileTarget(),
                            .SourceKind = m_Device->PreferredShaderSource(),
                            .Shutdown = &m_PrewarmShutdown};
     SubmitTrackedPrewarm(

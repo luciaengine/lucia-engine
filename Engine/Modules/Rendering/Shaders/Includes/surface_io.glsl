@@ -128,10 +128,10 @@ struct SurfaceInput
     vec3 positionFootprintX; // d(positionRelWS)/dx: metres per pixel
     vec3 positionFootprintY; // d(positionRelWS)/dy: metres per pixel
 #endif
-#ifdef GE_PRIMARY_LIGHT_OCCLUSION
+#if defined(GE_PRIMARY_LIGHT_OCCLUSION) || defined(GE_LIT_ALONG_RAY)
     // Unit, surface to the primary directional light, world space: the light the lighting shades as
     // its shadowed directional term (Light.uLightDirWorld, which the sky blends sun to moon). Zero
-    // when that light delivers nothing, so the surface casts no shadow toward it.
+    // when that light delivers nothing and in a shape that shades nothing.
     vec3 primaryLightDirectionWS;
 #endif
 #ifdef GE_PARALLAX_MARCH
@@ -142,12 +142,6 @@ struct SurfaceInput
     // A bound on the error of prepassDepthOffset, metres (GE_ParallaxOffsetError).
     float prepassDepthOffsetError;
 #endif
-#endif
-#if defined(GE_PARALLAX_MARCH) || defined(GE_LIT_ALONG_RAY)
-    // Unit, surface to the primary directional light, world space: the light the lighting shades as
-    // its shadowed directional term (Light.uLightDirWorld, which the sky blends sun to moon). Zero
-    // when that light delivers nothing and in a shape that shades nothing.
-    vec3 primaryLightDirectionWS;
 #endif
 };
 
@@ -459,7 +453,7 @@ SurfaceInput DefaultSurfaceInput()
         si.textureST2[i] = vec4(0.0, 1.0, 0.0, 0.0);
     }
 #endif
-#ifdef GE_PRIMARY_LIGHT_OCCLUSION
+#if defined(GE_PRIMARY_LIGHT_OCCLUSION) || defined(GE_LIT_ALONG_RAY)
     si.primaryLightDirectionWS = vec3(0.0);
 #endif
 #ifdef GE_PARALLAX_MARCH
@@ -470,9 +464,6 @@ SurfaceInput DefaultSurfaceInput()
     si.prepassDepthOffset = 0.0;
     si.prepassDepthOffsetError = 0.0;
 #endif
-#endif
-#if defined(GE_PARALLAX_MARCH) || defined(GE_LIT_ALONG_RAY)
-    si.primaryLightDirectionWS = vec3(0.0);
 #endif
     return si;
 }

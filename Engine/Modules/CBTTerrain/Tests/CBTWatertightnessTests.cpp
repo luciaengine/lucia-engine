@@ -1292,12 +1292,12 @@ std::vector<uint64_t> BuildDeepConformingHeapIds(uint32_t domainMode, uint32_t t
         {
             RegisterSyntheticLeaf(
                 leaves, owners, root.HeapID, 0u,
-                {static_cast<int64_t>(root.V0.x) * extent, static_cast<int64_t>(root.V0.y) * extent,
-                 static_cast<int64_t>(root.V0.z) * extent},
-                {static_cast<int64_t>(root.V1.x) * extent, static_cast<int64_t>(root.V1.y) * extent,
-                 static_cast<int64_t>(root.V1.z) * extent},
-                {static_cast<int64_t>(root.V2.x) * extent, static_cast<int64_t>(root.V2.y) * extent,
-                 static_cast<int64_t>(root.V2.z) * extent});
+                {static_cast<int64_t>(root.V0.X) * extent, static_cast<int64_t>(root.V0.Y) * extent,
+                 static_cast<int64_t>(root.V0.Z) * extent},
+                {static_cast<int64_t>(root.V1.X) * extent, static_cast<int64_t>(root.V1.Y) * extent,
+                 static_cast<int64_t>(root.V1.Z) * extent},
+                {static_cast<int64_t>(root.V2.X) * extent, static_cast<int64_t>(root.V2.Y) * extent,
+                 static_cast<int64_t>(root.V2.Z) * extent});
         }
     }
 

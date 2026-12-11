@@ -114,6 +114,11 @@ public:
                                bool available);
     uint32 GetPendingSubstepCount() const { return m_PendingSubsteps; }
     void FinishSubsteps();
+    void InvalidateHistory()
+    {
+        m_ResetHistory = true;
+        m_TimeAccumulator = 0.0f;
+    }
 
     // True once the sim has advanced impulse-free for enough SIMULATED time that
     // the damped field is imperceptibly flat. Wall/render frames do not count:
@@ -171,6 +176,7 @@ private:
     float32 m_SubstepDelta = 0.0f;
     uint32 m_PendingSubsteps = 0u;
     uint32 m_PendingImpulseCount = 0u;
+    bool m_ResetHistory = false;
 
     ::GameEngine::Rendering::SamplerHandle m_Sampler; // linear/clamp for sim + surface read
 

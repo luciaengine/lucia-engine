@@ -482,10 +482,10 @@ TEST(MetalShippedLibraries, RasterPositionInvarianceMatchesOfflineCompiler)
 // one position whether a stage ships or compiles at run time, whatever order a compiler picks.
 TEST(MetalShippedLibraries, DeviceAndExportCompilePreserveInvariance)
 {
-    MTL::CompileOptions* options = MakeMetalCompileOptions();
+    MTL::CompileOptions* options = MakeMetalCompileOptions(MetalShaderStage::Vertex);
     EXPECT_TRUE(options->preserveInvariance());
     options->release();
-    const std::vector<std::string> flags = MetalLibraryCompileFlags(kShippedFastMath);
+    const std::vector<std::string> flags = MetalLibraryCompileFlags(kShippedFastMath, MetalShaderStage::Vertex);
     EXPECT_NE(std::find(flags.begin(), flags.end(), "-fpreserve-invariance"), flags.end());
 }
 

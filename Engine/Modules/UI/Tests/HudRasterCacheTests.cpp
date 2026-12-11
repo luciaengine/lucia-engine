@@ -105,10 +105,7 @@ class HudFrameLoop
             {
                 RenderGraph::RGAttachmentOps ops{};
                 ops.Load = RenderGraph::RGLoadOp::Clear;
-                ops.Clear.Color[0] = 0.21f;
-                ops.Clear.Color[1] = 0.47f;
-                ops.Clear.Color[2] = 0.68f;
-                ops.Clear.Color[3] = 1.0f;
+                ops.Clear.Color = ColorLinear(0.21f, 0.47f, 0.68f, 1.0f);
                 p.AttachColor(0, target, ops);
             },
             [](RenderGraph::RGContext&) {});

@@ -566,7 +566,7 @@ TEST(MaterialPrewarmVariantsTest, OnlyADirectionalCascadeHeadOfASurfaceShadedAlo
     EXPECT_EQ(ChooseDepthHeadPipeline(pass, DepthPassType::Prepass, true, false, true, true, true).Keywords,
               masked | MaterialKeyword::ParallaxDepthOffset)
         << "the camera prepass writes the depth without the cascade keyword";
-    TestSupport::ScopedCompatShaderProfile compat;
+    TestSupport::ScopedShaderProfile compat(TestSupport::ShaderProfile::Compat);
     EXPECT_EQ(ChooseDepthHeadPipeline(pass, DepthPassType::ShadowCascade, true, false, false, true, true).Keywords,
               masked)
         << "the compatibility profile casts the masked polygon";
@@ -744,7 +744,7 @@ TEST(MaterialPrewarmVariantsTest, OnlyAMaskHeadAfterAReadablePrepassTestsThePrep
     EXPECT_FALSE(
         ColorTestsPrepassCoverage(mask | MaterialKeyword::Transmission, MaterialAlphaMode::Mask, readable, true));
     EXPECT_FALSE(ColorTestsPrepassCoverage(mask | MaterialKeyword::Parallax, MaterialAlphaMode::Mask, readable, true));
-    TestSupport::ScopedCompatShaderProfile compat;
+    TestSupport::ScopedShaderProfile compat(TestSupport::ShaderProfile::Compat);
     EXPECT_FALSE(ColorTestsPrepassCoverage(mask, MaterialAlphaMode::Mask, readable, true));
 }
 

@@ -95,13 +95,12 @@ TEST(PlayerRunOptions, AHeadlessStepThatIsNotAPositiveRateIsRefused)
 
 TEST(PlayerRunOptions, EveryFlagThatNeedsARenderDeviceIsRefusedUnderHeadless)
 {
-    for (const char* flag : {"--write-movie", "--hdr", "--hdr-mode", "--hdr-bit-depth", "--hdr-swapchain-bit-depth",
-                             "--allow-hdr-toggle"})
+    for (const char* flag : {"--hdr", "--hdr-mode", "--hdr-bit-depth", "--hdr-swapchain-bit-depth", "--allow-hdr-toggle"})
     {
         EXPECT_TRUE(Parse({flag})) << flag;
         EXPECT_FALSE(Parse({flag, "--headless"})) << flag;
     }
-    for (const char* flag : {"--screenshot", "--texture-list"})
+    for (const char* flag : {"--write-movie", "--screenshot", "--texture-list"})
     {
         EXPECT_FALSE(Parse({"--headless", flag, "out.file"})) << flag;
         EXPECT_TRUE(Parse({flag, "out.file"})) << flag << " is accepted in a windowed run";
@@ -111,7 +110,7 @@ TEST(PlayerRunOptions, EveryFlagThatNeedsARenderDeviceIsRefusedUnderHeadless)
 
 TEST(PlayerRunOptions, AFileFlagWithNoPathAfterItIsRefused)
 {
-    for (const char* flag : {"--screenshot", "--texture-list", "--file-open-list"})
+    for (const char* flag : {"--write-movie", "--screenshot", "--texture-list", "--file-open-list"})
     {
         EXPECT_FALSE(Parse({flag})) << flag;
         EXPECT_FALSE(Parse({flag, "--silent-audio"})) << flag << " does not take the next flag as its path";

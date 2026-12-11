@@ -516,11 +516,13 @@ inline Vector2 GroundPoint(const Vector3& point)
 	return Vector2(point.x, point.z);
 }
 
-// The ground-plane distance between two exact world positions: the offset subtracts in double and
-// rounds once, so for two 32-bit values it has the bits of the Vector3 form.
+// The ground-plane distance between two exact world positions: subtracts and computes the norm in
+// double before rounding once to float, matching the Vector3 form bit-for-bit for 32-bit values.
 inline float GroundDistance(const WorldPosition& a, const WorldPosition& b)
 {
-	return GroundPoint(a - b).Length();
+	const double dx = a.X - b.X;
+	const double dz = a.Z - b.Z;
+	return static_cast<float>(std::sqrt(dx * dx + dz * dz));
 }
 
 // The convex hull of `points` (Andrew's monotone chain), counter-clockwise with +y up, without

@@ -8,7 +8,7 @@
 
 #include "Memory/AllocationCountScope.h"
 
-#include "../Source/Metal/MetalCommandList.h"
+#include "../Source/Metal/MetalCommand/MetalCommandList.h"
 #include "../Source/Metal/MetalDevice.h"
 #include "../Source/Metal/MetalIndirectCount/MetalIndirectCountResources.h"
 #include "MetalTestDevice.h"

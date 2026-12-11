@@ -47,14 +47,6 @@ void DeclareDraw(RGFrame& frame, RGTexture target)
     if (!dev)                                                                                          \
     GTEST_SKIP() << "no headless device available"
 
-struct FramePools
-{
-    RGResourcePool Persistent;
-    RGTransientPool Transient;
-    RGUploadRing Ring;
-    explicit FramePools(IDevice* d) : Persistent(d), Transient(d), Ring(d, 2, 4096) {}
-};
-
 TEST(RGFrame, FailedPersistentBufferImportLeavesPoolEmpty)
 {
     RG_REQUIRE_DEVICE(dev);

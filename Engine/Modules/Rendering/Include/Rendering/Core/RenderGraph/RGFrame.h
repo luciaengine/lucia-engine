@@ -623,6 +623,18 @@ class RGFrame
         return m_Graph.Arena().New<T>(std::forward<Args>(args)...);
     }
 
+    template <class T>
+    std::span<T> AllocatePassArray(std::size_t count)
+    {
+        return m_Graph.Arena().AllocateArray<T>(count);
+    }
+
+    template <class T>
+    std::span<T> CopyPassArray(std::span<const T> source)
+    {
+        return m_Graph.Arena().CopyArray<T>(source);
+    }
+
     // Declare a pass. `setup` runs IMMEDIATELY (by-ref captures fine); `exec`
     // is stored — placement-new'd into the frame arena — and runs inside
     // Execute() in scheduled order. `exec` MUST capture by value.

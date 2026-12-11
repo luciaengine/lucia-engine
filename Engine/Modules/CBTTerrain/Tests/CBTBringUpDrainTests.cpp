@@ -587,7 +587,9 @@ TEST_F(CBTBringUpTest, SourceRebindRetiresPendingSetsWithoutADeviceDrain)
         case kCBTPageCacheBinding: applied = instance.SetPageCacheSource(1u, height); break;
         }
         EXPECT_TRUE(applied);
-        EXPECT_EQ(pending.Status(), IDevice::GpuSyncStatus::Complete) << "binding " << binding;
+        // When per-frame descriptor sets are active, frame slot 1 writes its own set copy without retiring slot 0's pending submit.
+        if (!m_Device->DescriptorWriteNeedsRetiredSet())
+            EXPECT_EQ(pending.Status(), IDevice::GpuSyncStatus::Complete) << "binding " << binding;
         EXPECT_EQ(m_Device->GetIdleDrainCount(), drains);
         RunUpdate(*m_Device, instance, 1u);
         EXPECT_EQ(instance.ReadValidationCounter(kValidationErrorCounter), 0u);

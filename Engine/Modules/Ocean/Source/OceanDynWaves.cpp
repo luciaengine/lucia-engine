@@ -320,6 +320,7 @@ void OceanDynWaves::FillParams(OceanDynWavesParamsGPU& out, uint32 writeIndex,
     out.LodCount = m_LodCount;
     out.DeltaTime = m_SubstepDelta;
     out.ImpulseCount = substepIndex == 0u ? m_PendingImpulseCount : 0u;
+    out.ResetHistory = m_ResetHistory && substepIndex == 0u ? 1u : 0u;
     out.Cascade = m_State[writeIndex & 1u].GetLayout();
     out.PrevCascade = m_State[(writeIndex & 1u) ^ 1u].LayoutInAnchor(m_State[writeIndex & 1u].GetAnchor());
 }
@@ -332,6 +333,7 @@ void OceanDynWaves::FillParams(OceanDynWavesParamsGPU& out, const OceanCascadeSt
     out.LodCount = m_LodCount;
     out.DeltaTime = m_SubstepDelta;
     out.ImpulseCount = substepIndex == 0u ? m_PendingImpulseCount : 0u;
+    out.ResetHistory = m_ResetHistory && substepIndex == 0u ? 1u : 0u;
     out.Cascade = step.Cascade;
     out.PrevCascade = step.PrevCascade;
 }
@@ -341,6 +343,7 @@ void OceanDynWaves::FinishSubsteps()
     m_PendingSubsteps = 0u;
     m_PendingImpulseCount = 0u;
     m_Params.ImpulseCount = 0u;
+    m_ResetHistory = false;
 }
 
 OceanPreparedSimulationDispatch OceanDynWaves::PrepareDispatch(

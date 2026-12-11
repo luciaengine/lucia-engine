@@ -43,10 +43,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <shared_mutex>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -273,19 +273,22 @@ class MaterialBinder
     ::GameEngine::Rendering::IDevice& m_Device;
 
     // Workers share immutable entries. Insertion holds the exclusive lock.
-    // OnBeginFrame clears the map before any recording workers start.
+    // OnBeginFrame clears the head index map while retaining pool storage across frames.
     struct CachedSet
     {
         std::shared_ptr<const Rendering::DescriptorBindingPlan> Plan;
         std::vector<ResolvedBinding> Writes;
         Rendering::DescriptorSetHandle Handle;
+        uint32_t NextIndex = UINT32_MAX;
         bool Matches(const Rendering::DescriptorBindingPlan& plan,
                      const std::vector<ResolvedBinding>& writes) const;
     };
     // The caller holds m_PerPassCacheMutex while searching immutable entries.
     const CachedSet* FindCachedSet(const PerPassCacheKey& key, const Rendering::DescriptorBindingPlan& plan,
                                   const std::vector<ResolvedBinding>& writes) const;
-    std::unordered_multimap<PerPassCacheKey, CachedSet, PerPassCacheKeyHash> m_PerPassCache;
+    FastHashMap<PerPassCacheKey, uint32_t, PerPassCacheKeyHash> m_PerPassHeads;
+    std::deque<CachedSet> m_PerPassPool;
+    size_t m_PerPassUsed = 0;
     mutable std::shared_mutex m_PerPassCacheMutex;
 
     // Hands out the epoch values that stamp L1 slots. Strictly increasing and

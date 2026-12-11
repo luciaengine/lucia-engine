@@ -203,9 +203,9 @@ TEST(HlodClustering, FarClusterBuildsInTheFrameOfItsCell) {
     ClusterTable t = BuildClusters(members, DefaultConfig(64.0f));
     ASSERT_EQ(t.Clusters.size(), 1u);
     const Cluster& c = t.Clusters[0];
-    EXPECT_EQ(c.AnchorSector.x, 293);
-    EXPECT_EQ(c.AnchorSector.y, 0);
-    EXPECT_EQ(c.AnchorSector.z, 293);
+    EXPECT_EQ(c.AnchorSector.X, 293);
+    EXPECT_EQ(c.AnchorSector.Y, 0);
+    EXPECT_EQ(c.AnchorSector.Z, 293);
     const Mathematics::Vector3F64 error =
         Mathematics::WorldPosition::FromSector(c.AnchorSector, c.SphereCenter).ExactOffsetFrom(p);
     EXPECT_LT(error.Length(), 1.0e-4) << "the composed center is " << error.Length() * 1000.0 << " mm off";
@@ -228,6 +228,6 @@ TEST(HlodClustering, CellReachingIntoTheBandKeepsTheAnchorZero) {
     MemberInput members[] = {MemberAt(0, Mathematics::WorldPosition{16370.25, 0.5, 0.5})};
     ClusterTable t = BuildClusters(members, config);
     ASSERT_EQ(t.Clusters.size(), 1u);
-    EXPECT_EQ(t.Clusters[0].AnchorSector.x, 0);
+    EXPECT_EQ(t.Clusters[0].AnchorSector.X, 0);
     EXPECT_EQ(t.Clusters[0].SphereCenter.x, 16370.25f);
 }

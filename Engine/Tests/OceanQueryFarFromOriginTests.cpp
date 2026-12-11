@@ -375,9 +375,9 @@ TEST(OceanQueryFarFromOriginTests, GPUQueryPatternOffsetKeepsTheBitsOfTheBaseOve
     sectors.push_back(1 << 20);
     OceanParamsGPU ocean{};
     ocean.FFTCascadeCount = kFFTCascadeCount;
-    OceanGPUQuery query;
     for (const int32 sector : sectors)
     {
+        OceanGPUQuery query;
         const float64 origin = static_cast<float64>(sector) * Mathematics::kWorldSectorSize;
         const WorldPosition point{origin + 0.37, 0.0, -origin - 0.61};
         ASSERT_NE(query.Enqueue(&point, 1u, 0.0f), 0u);

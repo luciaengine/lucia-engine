@@ -656,7 +656,7 @@ struct OceanFoamParamsGPU
     // The FFT pattern offset of the write cascade's anchor (OceanFFTPatternOffset).
     float32 PatternOffsetX = 0.0f;
     float32 PatternOffsetZ = 0.0f;
-    float32 _ShapePad2 = 0.0f;
+    uint32 ResetHistory = 0u;
 
     // Additional advection/source controls. WindVelocity is world XZ meters/sec
     // and provides a weak fallback drift even when no explicit flow cascade is
@@ -1036,7 +1036,7 @@ struct OceanDynWavesParamsGPU
     uint32 MinimumCascade = 0u;
     uint32 MaximumCascade = kMaxOceanLodCascades - 1u;
     float32 ShallowDepthScale = 4.0f;
-    uint32 _DynWavesPad0 = 0u;
+    uint32 ResetHistory = 0u;
 
     OceanCascadeLayoutGPU Cascade;
     OceanCascadeLayoutGPU PrevCascade;

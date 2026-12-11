@@ -295,6 +295,19 @@ layout(set = 0, binding = 14, std430) restrict readonly buffer ScatterSliceLevel
 #undef GE_SLICE_LEVEL_UINT
 } sliceLevel;
 
+// The far sphere and far bias of each instance row (five floats, 20 B std430; MUST match GPUScene.h::GPUFarSphere).
+// Only the far decision of a row whose mesh row carries far terms reads it. With no far form, binding 1's buffer.
+struct GPUFarSphere {
+    float centerX; // local to the sector in the instance's sectorPacked words
+    float centerY;
+    float centerZ;
+    float radius;  // meters
+    float lodBias; // log2 coverage steps
+};
+layout(set = 0, binding = 15, std430) restrict readonly buffer FarSphereBuffer {
+    GPUFarSphere farSpheres[];
+};
+
 // The placement owner of each instance (GPUScene::SetInstanceImpostorOwner): the instance of the
 // primary part of the same placement, or kNoImpostorOwner. Read only for an instance whose mesh is
 // linked to a card, and only while the impostor stage is active (a slice without the buffer has no

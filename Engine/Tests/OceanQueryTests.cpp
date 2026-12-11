@@ -2956,7 +2956,7 @@ TEST(OceanQueryTests, ArbitraryGPUQueryQueuesWorldPointsAndSpatialLengths)
     EXPECT_FLOAT_EQ(params.Points[1][1], -16.0f);
     EXPECT_FLOAT_EQ(params.Points[1][2], -4.0f);
     EXPECT_FLOAT_EQ(params.Points[1][3], 9.0f);
-    EXPECT_FALSE(query.HasPending());
+    EXPECT_TRUE(query.HasPending());
 }
 
 TEST(OceanQueryTests, ActiveGPUQuerySurvivesAnUnrecordedFrameAndRefreshesItsEnvironment)

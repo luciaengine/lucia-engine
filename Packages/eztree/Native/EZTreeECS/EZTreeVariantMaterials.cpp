@@ -99,22 +99,31 @@ GUID DefaultBarkTextureGuid(EZTree::BarkType type, const char* suffix)
     return ResolvePackageTextureGuid(DefaultBarkTextureRelativePath(type, suffix));
 }
 
-bool TryLoadMaterialDocument(const GUID& materialGuid, MaterialDocument& outDoc)
+// Requests a material asset without blocking the caller. A resident asset whose payload is
+// not yet loaded counts as Loading so the variant re-registers once its payload settles.
+AssetRequestResult RequestMaterial(const GUID& materialGuid)
 {
     if (materialGuid.IsNull())
-        return false;
+        return {nullptr, AssetRequestState::CannotLoad};
 
-    auto& assets = EngineCore::GetInstance().GetAssetManager();
-    SharedPtr<Asset> asset = assets.GetAsset(materialGuid);
-    if (!asset)
-        asset = assets.LoadAssetAsync(materialGuid).get();
+    AssetRequestResult request = EngineCore::GetInstance().GetAssetManager().GetAssetOrRequestLoad(materialGuid);
+    if (request.State == AssetRequestState::Resident && (!request.Instance || !request.Instance->IsLoaded()))
+        return {nullptr, AssetRequestState::Loading};
+    return request;
+}
 
-    auto* materialAsset = dynamic_cast<MaterialAsset*>(asset.get());
+AssetRequestState RequestMaterialDocument(const GUID& materialGuid, MaterialDocument& outDoc)
+{
+    const AssetRequestResult request = RequestMaterial(materialGuid);
+    if (request.State != AssetRequestState::Resident)
+        return request.State;
+
+    auto* materialAsset = dynamic_cast<MaterialAsset*>(request.Instance.get());
     if (!materialAsset)
-        return false;
+        return AssetRequestState::CannotLoad;
 
     outDoc = materialAsset->GetDocument();
-    return true;
+    return AssetRequestState::Resident;
 }
 
 // The variant's authored wind. ez_tree_wind.glsl resolves the wind volumes at each
@@ -141,11 +150,13 @@ void ApplyWindProperties(MaterialDocument& doc,
 }
 
 MaterialDocument BuildBarkMaterialDocument(const EZTree::TreeOptions& options,
-                                           const Mathematics::BoundingBox& bounds)
+                                           const Mathematics::BoundingBox& bounds,
+                                           AssetRequestState& outAuthoredState)
 {
     MaterialDocument doc{};
     const GUID authoredMaterial = GuidFromArray(options.barkMaterialGuid);
-    const bool hasAuthoredMaterial = TryLoadMaterialDocument(authoredMaterial, doc);
+    outAuthoredState = RequestMaterialDocument(authoredMaterial, doc);
+    const bool hasAuthoredMaterial = outAuthoredState == AssetRequestState::Resident;
 
     if (!hasAuthoredMaterial)
         doc = MakeBarkRuntimeMaterialShape();
@@ -196,11 +207,13 @@ MaterialDocument BuildBarkMaterialDocument(const EZTree::TreeOptions& options,
 }
 
 MaterialDocument BuildLeafMaterialDocument(const EZTree::TreeOptions& options,
-                                           const Mathematics::BoundingBox& bounds)
+                                           const Mathematics::BoundingBox& bounds,
+                                           AssetRequestState& outAuthoredState)
 {
     MaterialDocument doc{};
     const GUID authoredMaterial = GuidFromArray(options.leafMaterialGuid);
-    const bool hasAuthoredMaterial = TryLoadMaterialDocument(authoredMaterial, doc);
+    outAuthoredState = RequestMaterialDocument(authoredMaterial, doc);
+    const bool hasAuthoredMaterial = outAuthoredState == AssetRequestState::Resident;
 
     if (!hasAuthoredMaterial)
         doc = MakeLeafRuntimeMaterialShape();
@@ -254,11 +267,13 @@ MaterialDocument BuildLeafMaterialDocument(const EZTree::TreeOptions& options,
     return doc;
 }
 
-MaterialDocument BuildTrellisMaterialDocument(const EZTree::TreeOptions& options)
+MaterialDocument BuildTrellisMaterialDocument(const EZTree::TreeOptions& options,
+                                              AssetRequestState& outAuthoredState)
 {
     MaterialDocument doc{};
     const GUID authoredMaterial = GuidFromArray(options.trellisMaterialGuid);
-    const bool hasAuthoredMaterial = TryLoadMaterialDocument(authoredMaterial, doc);
+    outAuthoredState = RequestMaterialDocument(authoredMaterial, doc);
+    const bool hasAuthoredMaterial = outAuthoredState == AssetRequestState::Resident;
 
     if (!hasAuthoredMaterial)
         doc = MakeTrellisRuntimeMaterialShape();
@@ -308,17 +323,30 @@ TreeVariantMaterials VariantMaterialGuids(uint32 slot)
                                 VariantMaterialGuid(slot, "impostor")};
 }
 
-void RegisterVariantMaterials(Engine::Renderer::RenderServices& renderServices,
+bool RegisterVariantMaterials(Engine::Renderer::RenderServices& renderServices,
                               const TreeVariantMaterials& materials,
                               const EZTree::TreeOptions& options,
                               const Mathematics::BoundingBox& bounds)
 {
+    AssetRequestState barkState = AssetRequestState::CannotLoad;
+    AssetRequestState leafState = AssetRequestState::CannotLoad;
+    AssetRequestState trellisState = AssetRequestState::CannotLoad;
     RegisterWithStaticTwin(renderServices, materials.Bark, materials.BarkStatic,
-                           BuildBarkMaterialDocument(options, bounds));
+                           BuildBarkMaterialDocument(options, bounds, barkState));
     RegisterWithStaticTwin(renderServices, materials.Leaves, materials.LeavesStatic,
-                           BuildLeafMaterialDocument(options, bounds));
-    MaterialDocument trellis = BuildTrellisMaterialDocument(options);
+                           BuildLeafMaterialDocument(options, bounds, leafState));
+    MaterialDocument trellis = BuildTrellisMaterialDocument(options, trellisState);
     renderServices.Materials().RegisterMaterialFromDocument(materials.Trellis, trellis);
+    return barkState == AssetRequestState::Loading
+        || leafState == AssetRequestState::Loading
+        || trellisState == AssetRequestState::Loading;
+}
+
+bool AnyAuthoredMaterialLoading(const EZTree::TreeOptions& options)
+{
+    return RequestMaterial(GuidFromArray(options.barkMaterialGuid)).State == AssetRequestState::Loading
+        || RequestMaterial(GuidFromArray(options.leafMaterialGuid)).State == AssetRequestState::Loading
+        || RequestMaterial(GuidFromArray(options.trellisMaterialGuid)).State == AssetRequestState::Loading;
 }
 
 bool VariantMaterialsReady(Engine::Renderer::RenderServices& renderServices, const TreeVariantMaterials& materials)

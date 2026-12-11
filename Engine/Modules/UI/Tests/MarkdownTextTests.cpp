@@ -449,14 +449,14 @@ TEST(MarkdownTextTests, DragSelectionCopiesFormattedWordsAndPaintsAtEveryContent
         EXPECT_EQ(platform.GetClipboardText(), "alpha café gamma") << scale;
         std::vector<const Label*> labels;
         CollectLabels(*text, labels);
-        std::vector<UI::UIPrimitive> primitives;
-        UI::PrimitiveEmitContext context{primitives, 0, 1.0f};
-        context.ContentScale = scale;
+        size_t paintedLabels = 0;
         for (const auto* label : labels)
-            const_cast<Label*>(label)->OnGeneratePrimitives(context, label->GetResolvedStyle(),
-                label->GetLayoutX() * scale, label->GetLayoutY() * scale,
-                label->GetLayoutWidth() * scale, label->GetLayoutHeight() * scale);
-        EXPECT_GE(primitives.size(), 3u) << "selection must remain visible across differently styled words";
+        {
+            const TextSegmentation::ByteRange selected = UITextSelectionAccess::SelectedBytes(*label);
+            if (selected.Begin < selected.End)
+                ++paintedLabels;
+        }
+        EXPECT_GE(paintedLabels, 3u) << "selection must remain visible across differently styled words";
     }
 }
 

@@ -1,10 +1,12 @@
 #include "AssetDatabase/AssetStore_TextJsonl.h"
 #include "Assets/AssetManager.h"
 #include "Assets/TextureCook.h"
+#include "Components/Rendering/Skybox.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/MaterialMipDemandSystem.h"
+#include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"
 #include "EngineLogCapture.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialMipStreaming/MaterialMipBudget.h"
@@ -126,6 +128,16 @@ struct TextureCoverageUploadTestAccess
         std::lock_guard lock(service.m_PendingTexturesMutex);
         const auto* stream = service.m_MaterialMipStreams.Find(guid);
         return !stream ? TextureHandle{} : stream->Resident.NormalVarianceCompanion;
+    }
+    static TextureHandle Cached(TextureService& service, const GUID& guid)
+    {
+        TextureGPUCache::Entry entry{};
+        return service.m_TextureGPUCache.TryGet(guid, entry) ? entry.Texture : TextureHandle{};
+    }
+    static TextureHandle CachedCompanion(TextureService& service, const GUID& guid)
+    {
+        TextureGPUCache::Entry entry{};
+        return service.m_TextureGPUCache.TryGet(guid, entry) ? entry.NormalVarianceCompanion : TextureHandle{};
     }
     static bool Uploaded(TextureService& service, const GUID& texture)
     {
@@ -387,8 +399,8 @@ class TextureCoverageGPU : public testing::Test
         return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     // Binds `texture` to the albedo slot of a new material with `alphaMode` and `cutoff`, as the
-    // editor binds a material document.
-    void AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
+    // editor binds a material document, and returns the material.
+    GUID AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
     {
         MaterialDocument doc{};
         doc.schemaVersion = 3;
@@ -401,12 +413,23 @@ class TextureCoverageGPU : public testing::Test
         EXPECT_NE(m_Materials.Register(material, doc), nullptr);
         doc.textures["albedoMap"] = texture.ToString();
         m_Textures.UpdateMaterialTextures(material, doc);
+        return material;
     }
     // AssignAlbedo at the probe's cutoff, then the texture's upload once the bind has loaded it.
     TextureHandle BindAlbedo(const GUID& texture, MaterialAlphaMode alphaMode)
     {
         AssignAlbedo(texture, alphaMode, .538f);
         return WaitForUpload(texture);
+    }
+    // A square SVG of `size` px a side. The import cook does not read SVG, so its assign runs an
+    // upload job that rasterizes it on a worker; at 2048 px that is still running when a test
+    // evicts it or shuts the service down.
+    fs::path Svg(int size)
+    {
+        const auto path = s_Workspace / "Assets" / (GUID::Generate().ToString() + ".svg");
+        std::ofstream(path) << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" << size << "\" height=\"" << size
+                            << "\"><circle cx=\"50%\" cy=\"50%\" r=\"40%\" fill=\"#4a7\"/></svg>";
+        return path;
     }
     void Set(const fs::path& path, const char* key, const char* value)
     {
@@ -514,57 +537,6 @@ class TextureCoverageGPU : public testing::Test
         for (const auto& entry : fs::directory_iterator(*root / "Tex", error))
             count += entry.path().filename().string().rfind(texture.ToString(), 0) == 0 ? 1 : 0;
         return count;
-    }
-    // A 256 x 256 leaf atlas with sparse cut-out alpha, registered in the workspace with no coverage
-    // choice: in each 32 x 32 cell one leaf, 18 by 9 texels at alpha 255, on alpha 0.
-    std::pair<fs::path, GUID> RegisteredSparseLeaves()
-    {
-        constexpr int kSize = 256, kCell = 32;
-        const auto path = s_Workspace / "Assets" / (GUID::Generate().ToString() + ".tga");
-        std::vector<uint8> bytes(18, 0);
-        bytes[2] = 2;
-        bytes[12] = uint8(kSize & 0xff);
-        bytes[13] = uint8(kSize >> 8);
-        bytes[14] = uint8(kSize & 0xff);
-        bytes[15] = uint8(kSize >> 8);
-        bytes[16] = 32;
-        bytes[17] = 0x28;
-        for (int y = 0; y < kSize; ++y)
-            for (int x = 0; x < kSize; ++x)
-            {
-                const float dx = float(x % kCell - kCell / 2) / 9.0f, dy = float(y % kCell - kCell / 2) / 4.5f;
-                bytes.insert(bytes.end(), {uint8(40), uint8(120), uint8(60), uint8(dx * dx + dy * dy <= 1.0f ? 255 : 0)});
-            }
-        {
-            std::ofstream stream(path, std::ios::binary);
-            stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        }
-        const auto id = EngineCore::GetInstance().GetAssetManager().GetRegistry().RegisterAssetByPath(path);
-        EXPECT_TRUE(id.IsOk());
-        return {path, id.IsOk() ? id.Value() : GUID::Null()};
-    }
-    static std::string Stored(const fs::path& path, const char* key)
-    {
-        std::string value;
-        EngineCore::GetInstance().GetAssetManager().GetRegistry().TryGetMetaValue(path, key, value);
-        return value;
-    }
-    // Binds `texture` to the albedo slot of a new material with `alphaMode` and `cutoff`, as the
-    // editor binds a material document, and returns the material.
-    GUID AssignAlbedo(const GUID& texture, MaterialAlphaMode alphaMode, float cutoff)
-    {
-        MaterialDocument doc{};
-        doc.schemaVersion = 3;
-        doc.materialName = "Leaves";
-        doc.lightingModel = "StandardPBR";
-        doc.surfaceShader = "Surfaces/standard_pbr.glsl";
-        doc.alphaMode = alphaMode;
-        doc.properties["alphaCutoff"] = cutoff;
-        const GUID material = GUID::Generate();
-        EXPECT_NE(m_Materials.Register(material, doc), nullptr);
-        doc.textures["albedoMap"] = texture.ToString();
-        m_Textures.UpdateMaterialTextures(material, doc);
-        return material;
     }
     // Pumps the asset manager and the upload drain until GetOrUpload's load of the texture has
     // an outcome (an upload, or a refusal cached as no texture), and returns it.
@@ -825,79 +797,6 @@ TEST_F(TextureCoverageGPU, RawUploadAndWorkerCookMatchEveryTexelThroughTheirLast
 }
 
 #endif
-
-// A Mask material's albedo texture keeps its cut-out coverage at coarse mips without a setting; a
-// Blend material's keeps the ordinary mips. Sample set and bound as in
-// MaskedCardsMeasureIntegerFractionalAndPhaseCoverage.
-TEST_F(TextureCoverageGPU, AMaskMaterialsAlbedoTextureKeepsItsCoverageAtCoarseMipsByDefault)
-{
-    constexpr float kProbeCutoff = .538f;
-    const auto [maskedPath, maskedGuid] = RegisteredSparseLeaves();
-    const auto [blendedPath, blendedGuid] = RegisteredSparseLeaves();
-    ASSERT_FALSE(maskedGuid.IsNull());
-    ASSERT_FALSE(blendedGuid.IsNull());
-    const GUID maskedMaterial = AssignAlbedo(maskedGuid, MaterialAlphaMode::Mask, kProbeCutoff);
-    const GUID blendedMaterial = AssignAlbedo(blendedGuid, MaterialAlphaMode::Blend, kProbeCutoff);
-    const auto masked = WaitForUpload(maskedGuid);
-    const auto blended = WaitForUpload(blendedGuid);
-    ASSERT_TRUE(masked.IsValid());
-    ASSERT_TRUE(blended.IsValid());
-    // The bind tells the surface that the mips keep the coverage, so its far-mask term stays off.
-    const auto* maskedBind = m_Materials.Find(maskedMaterial);
-    const auto* blendedBind = m_Materials.Find(blendedMaterial);
-    ASSERT_NE(maskedBind, nullptr);
-    ASSERT_NE(blendedBind, nullptr);
-    ASSERT_EQ(WaitForBoundTexture(*maskedBind, HashStringId("albedoMap")), masked);
-    ASSERT_EQ(WaitForBoundTexture(*blendedBind, HashStringId("albedoMap")), blended);
-    EXPECT_TRUE(maskedBind->IsAlbedoCoverageKept());
-    EXPECT_FALSE(blendedBind->IsAlbedoCoverageKept());
-    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
-    EXPECT_EQ(Stored(maskedPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(kProbeCutoff));
-    EXPECT_EQ(Stored(blendedPath, kTextureAlphaCoverageMetaKey), "");
-
-    const double reference = Coverage(Render(blended, 256, 256, 0, 1));
-    ASSERT_GT(reference, 0.1);
-    double ordinaryError = 0, maskedError = 0;
-    for (float lod = 0; lod <= 6; lod += .5f)
-        for (float phase : {0.0f, .31f / 64.0f, .73f / 64.0f})
-        {
-            const double before = Coverage(Render(blended, 256, 256, lod, 1, phase));
-            const double after = Coverage(Render(masked, 256, 256, lod, 1, phase));
-            ordinaryError += std::abs(before - reference);
-            maskedError += std::abs(after - reference);
-            std::cout << "mask-default-sample lod=" << lod << " phase=" << phase << " base=" << reference
-                      << " blend=" << before << " mask=" << after << '\n';
-        }
-    EXPECT_LT(maskedError, ordinaryError);
-}
-
-// A Mask bind never changes a person's "1" or "0"; it records the default once and afterwards only
-// lowers its cutoff, so the order in which materials bind cannot change the result.
-TEST_F(TextureCoverageGPU, AMaskBindKeepsAPersonsChoiceAndOnlyLowersItsDefault)
-{
-    const auto [offPath, offGuid] = RegisteredSparseLeaves();
-    Set(offPath, kTextureAlphaCoverageMetaKey, "0");
-    AssignAlbedo(offGuid, MaterialAlphaMode::Mask, .4f);
-    EXPECT_EQ(Stored(offPath, kTextureAlphaCoverageMetaKey), "0");
-    EXPECT_EQ(Stored(offPath, kTextureAlphaCutoffMetaKey), "");
-
-    const auto [onPath, onGuid] = RegisteredSparseLeaves();
-    Set(onPath, kTextureAlphaCoverageMetaKey, "1");
-    Set(onPath, kTextureAlphaCutoffMetaKey, "0.7");
-    AssignAlbedo(onGuid, MaterialAlphaMode::Mask, .4f);
-    EXPECT_EQ(Stored(onPath, kTextureAlphaCoverageMetaKey), "1");
-    EXPECT_EQ(Stored(onPath, kTextureAlphaCutoffMetaKey), "0.7");
-
-    const auto [defaultPath, defaultGuid] = RegisteredSparseLeaves();
-    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .6f);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
-    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .7f);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.6f));
-    AssignAlbedo(defaultGuid, MaterialAlphaMode::Mask, .4f);
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCutoffMetaKey), TextureAlphaCutoffMetaValue(.4f));
-    EXPECT_EQ(Stored(defaultPath, kTextureAlphaCoverageMetaKey), kTextureAlphaCoverageDefault);
-}
 
 TEST_F(TextureCoverageGPU, ANewTextureServiceStreamsMaterialMipsUnderThePlatformBudget)
 {

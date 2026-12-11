@@ -243,9 +243,9 @@ TEST(HlodBaker, NearOriginBakeKeepsThirtyTwoBitWorldValues) {
     HlodBakedScene scene = BakeScene(members, geometry, Config(), nullptr);
     ASSERT_EQ(scene.Clusters.size(), 1u);
     const BakedCluster& c = scene.Clusters[0];
-    EXPECT_EQ(c.AnchorSector.x, 0);
-    EXPECT_EQ(c.AnchorSector.y, 0);
-    EXPECT_EQ(c.AnchorSector.z, 0);
+    EXPECT_EQ(c.AnchorSector.X, 0);
+    EXPECT_EQ(c.AnchorSector.Y, 0);
+    EXPECT_EQ(c.AnchorSector.Z, 0);
     EXPECT_EQ(std::bit_cast<uint32>(c.SphereCenter.x), std::bit_cast<uint32>(center.x));
     EXPECT_EQ(std::bit_cast<uint32>(c.SphereCenter.y), std::bit_cast<uint32>(center.y));
     EXPECT_EQ(std::bit_cast<uint32>(c.SphereCenter.z), std::bit_cast<uint32>(center.z));

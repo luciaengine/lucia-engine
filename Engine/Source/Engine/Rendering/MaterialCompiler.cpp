@@ -562,7 +562,7 @@ std::vector<GUID> MaterialCompiler::SyncMaterialDocumentsFromShaderGraph(
                                       MaterialAsset* matAsset = TryLoadMaterialAsset(materialGuid);
                                       if (!matAsset || !matAsset->GetParentChain().empty())
                                           return;
-                                      if (matAsset->GetState() != AssetState::Loaded)
+                                      if (matAsset->GetState() != AssetState::Loaded || !matAsset->GetErrors().empty())
                                       {
                                           LogMaterialNotSynced(*matAsset);
                                           return;
