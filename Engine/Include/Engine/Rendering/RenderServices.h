@@ -1020,6 +1020,14 @@ class RenderServices
     Rendering::RenderGraph::RGPass AddWorldNonOccludingDepthPrepassForView(
         Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
         Rendering::RenderGraph::RGTexture depth);
+    // Late non-occluding prepass for ForwardDrawDepth::PrepassNonOccluding heads emitted during
+    // EmitFrameForwardCommandsForView (e.g. packed forest draws whose culling reads View.ForestOcclusionHZB).
+    // Loads the camera prepass depth, draws no entity batches, declares nothing when no late heads exist.
+    Rendering::RenderGraph::RGPass AddWorldLateNonOccludingDepthPrepassForView(
+        Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+        Rendering::RenderGraph::RGTexture depth);
+    // True when a camera depth prepass has already been declared for (frame, viewId).
+    bool HasDepthPrepassForView(const Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
     // The deforming-motion producer's pass: the deforming subset
     // of the view's batch keys re-rasterized into the shared motion target
     // under READ-ONLY camera depth, so a closer surface simply wins the test
@@ -1946,6 +1954,7 @@ class RenderServices
         WorldPassNameKind Kind = WorldPassNameKind::World;
         bool IsRecover = false;
         bool IsNonOccluding = false;
+        bool IsLateNonOccluding = false;
         bool IsTransmissiveOnly = false;
         uint8_t SliceCascadeIndex = Rendering::GPUDrawStreamBuilder::kCascadeIndexNone;
     };
@@ -2348,7 +2357,7 @@ class RenderServices
         // against stale depth.
         Rendering::RenderGraph::RGTexture DepthPrepassDepth{};
         Rendering::RenderGraph::RGPass IndexedReplayPrepass{};
-        std::array<Rendering::RenderGraph::RGPass, 4> IndexedReplayContinuations{};
+        std::array<Rendering::RenderGraph::RGPass, 6> IndexedReplayContinuations{};
         const PreparedDepthOnlyPass* IndexedReplayProducer = nullptr;
         const Rendering::CameraData* IndexedReplayCamera = nullptr;
         uint32_t IndexedReplayViewportWidth = 0;
@@ -2379,7 +2388,7 @@ class RenderServices
     // ViewFrameRGFor, but returns null on an absent/stale entry instead of
     // minting a fresh one — the shape the read-only GetShadowMapArrayRG /
     // world-pass probes collapse onto.
-    const ViewFrameRG* FindViewFrameRGFor(Rendering::RenderGraph::RGFrame& frame,
+    const ViewFrameRG* FindViewFrameRGFor(const Rendering::RenderGraph::RGFrame& frame,
                                           Rendering::ViewId viewId) const;
     // ImportShadowMapArrayRG / ImportTransmittanceShadowArrayRG are declared in
     // the public passkey-gated block above (they adopt the pooled physical into

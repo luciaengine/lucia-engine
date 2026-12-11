@@ -28,6 +28,9 @@ enum class PrepassHeads : uint8_t
     Occluding,
     // The non-occluding prepass after DepthResolve: the PrepassNonOccluding heads alone.
     NonOccluding,
+    // The late non-occluding prepass declared in WorldRenderNode after EmitFrameForwardCommandsForView
+    // (packed forest draws that depend on View.ForestOcclusionHZB): LateNonOccludingPrepassHeads alone.
+    LateNonOccluding,
 };
 
 inline constexpr Rendering::TextureFormat kCascadeShadowDepthFormat = Rendering::TextureFormat::D32_FLOAT;

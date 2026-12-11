@@ -382,6 +382,8 @@ bool HasProducerDepthCommands(const ViewRegistry& views, Rendering::ViewId viewI
 // The heads of the view's ForwardDrawDepth::PrepassNonOccluding draws this frame: what the
 // non-occluding prepass draws after DepthResolve, or the camera prepass when none was declared.
 std::span<const DrawCommand> NonOccludingPrepassHeads(const ViewRegistry& views, Rendering::ViewId viewId);
+// The heads emitted during EmitFrameForwardCommandsForView for the late non-occluding prepass.
+std::span<const DrawCommand> LateNonOccludingPrepassHeads(const ViewRegistry& views, Rendering::ViewId viewId);
 
 // Whether a depth pass ever draws a crossfading tail. Only a camera slice
 // publishes a tail block (GPUDrawStreamBuilder's sliceCrossfades: the Color table
@@ -527,6 +529,11 @@ inline bool ColorTestsPrepassCoverage(Rendering::MaterialKeyword materialKeyword
                                 WritesReliefDepth(materialKeywords), /*shadesAlongRay=*/false);
     return !head.UseSharedDepth && head.Keywords == (kEntityDepthPassKeywords | MaterialKeyword::DepthOnlyFragment);
 }
+
+// Color depth test for a forward contributor draw command: EqualToPrepass when the draw carries
+// a non-depth-writing prepass head, uses its material (no interned pipeline), is not under compat
+// or shadow debug, and evaluates depth at the polygon surface (not Impostor / Relief / Ray).
+ColorDepthTest ContributorColorDepthTest(const DrawCommand& command, bool hasDepthPrepass, bool usesShadowDebug);
 
 // The pipeline one entity batch's head draws with in a depth pass: the choice and the vertex layouts the
 // recorder binds. The recorder and PrepassDrawsMaskHead both take it from here.

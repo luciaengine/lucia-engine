@@ -170,8 +170,9 @@ ContributorDepthHead ChooseContributorDepthHead(const Material& material, DepthP
                                         /*sharedDepthOffered=*/false, WritesReliefDepth(materialKeywords),
                                         /*shadesAlongRay=*/false);
     // A contributor supplies its own per-instance fade and matching geometry.
-    // Unlike GPUScene tails, it can partition the shadow map between casters.
-    if (passType == DepthPassType::ShadowCascade &&
+    // Unlike GPUScene tails, it can partition the shadow map between casters,
+    // and in the camera prepass it matches the colour pass's fade dither.
+    if ((passType == DepthPassType::Prepass || passType == DepthPassType::ShadowCascade) &&
         Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::LodCrossfade))
     {
         head.Head.Keywords |= Rendering::MaterialKeyword::DepthOnlyFragment;
@@ -184,12 +185,44 @@ ContributorDepthHead ChooseContributorDepthHead(const Material& material, DepthP
     return head;
 }
 
+ColorDepthTest ContributorColorDepthTest(const DrawCommand& command, bool hasDepthPrepass, bool usesShadowDebug)
+{
+    using Rendering::MaterialKeyword;
+    if (!hasDepthPrepass || usesShadowDebug || !command.PrepassTested || !command.Material ||
+        command.InternedPipeline.IsValid() || Rendering::IsCompatShaderProfile())
+        return ColorDepthTest::Material;
+    const Material& material = *command.Material;
+    if (!material.GetDepthTestOverride().value_or(true))
+        return ColorDepthTest::Material;
+    const auto& compileSpec = material.GetCompileSpec();
+    // Impostor cards write gl_FragDepth, which layout(early_fragment_tests) in; would ignore.
+    if (compileSpec.surfaceShaderPath == "Surfaces/impostor.glsl")
+        return ColorDepthTest::Material;
+    const MaterialKeyword materialKeywords = material.GetVariantKey().materialKeywords;
+    if (WritesReliefDepth(materialKeywords) ||
+        Rendering::HasKeyword(materialKeywords, MaterialKeyword::SurfaceShadesAlongRay))
+        return ColorDepthTest::Material;
+    const bool transmissive = Rendering::HasKeyword(materialKeywords, MaterialKeyword::Transmission);
+    if (FilterDepthPassMaterial(DepthPassType::Prepass, material.GetAlphaMode(), transmissive) !=
+        DepthPassMaterialFilter::Draws)
+        return ColorDepthTest::Material;
+    return ColorDepthTest::EqualToPrepass;
+}
+
 std::span<const DrawCommand> NonOccludingPrepassHeads(const ViewRegistry& views, Rendering::ViewId viewId)
 {
     const auto* pv = views.FindPerView(viewId);
     if (!pv)
         return {};
     return {pv->NonOccludingPrepassHeads.data(), pv->NonOccludingPrepassHeads.size()};
+}
+
+std::span<const DrawCommand> LateNonOccludingPrepassHeads(const ViewRegistry& views, Rendering::ViewId viewId)
+{
+    const auto* pv = views.FindPerView(viewId);
+    if (!pv)
+        return {};
+    return {pv->LateNonOccludingPrepassHeads.data(), pv->LateNonOccludingPrepassHeads.size()};
 }
 
 // Prepass shared-depth collapse (prepass-collapse-2026-07-24): eligible
@@ -471,11 +504,17 @@ class DepthPassPreparation
         // materials whose vertex modifier the composed motion variant can evaluate
         // at two endpoints. Every other pass type draws the view's whole set.
         const bool motionPass = m_Data.Params.PassType == DepthPassType::DeformationMotion;
-        // The non-occluding prepass draws its forward heads alone: the entity batches are in the camera
-        // prepass already, so the key list stays empty and every entity path below is skipped.
-        const bool nonOccludingPrepass = m_Data.Params.PassType == DepthPassType::Prepass &&
-                                         m_Data.Params.Phase == Rendering::GPUDrawStreamBuilder::SlicePhase::A &&
-                                         m_Data.Params.Heads == PrepassHeads::NonOccluding;
+        // The non-occluding prepasses draw their forward heads alone: the entity batches are in the
+        // camera prepass already, so the key list stays empty and every entity path below is skipped.
+        const bool isNonOccluding =
+            m_Data.Params.PassType == DepthPassType::Prepass &&
+            m_Data.Params.Phase == Rendering::GPUDrawStreamBuilder::SlicePhase::A &&
+            m_Data.Params.Heads == PrepassHeads::NonOccluding;
+        const bool isLateNonOccluding =
+            m_Data.Params.PassType == DepthPassType::Prepass &&
+            m_Data.Params.Phase == Rendering::GPUDrawStreamBuilder::SlicePhase::A &&
+            m_Data.Params.Heads == PrepassHeads::LateNonOccluding;
+        const bool nonOccludingPrepass = isNonOccluding || isLateNonOccluding;
         if (m_Services.Streams && m_Data.Params.PassType == DepthPassType::Prepass && !nonOccludingPrepass)
             m_Services.Streams->RequireImpostorPrepass(static_cast<uint32_t>(m_Data.Params.ViewId), m_Data.Params.Phase);
         std::span<const WorldDrawBuilder::BatchKey> entityKeys =
@@ -499,17 +538,18 @@ class DepthPassPreparation
               m_Data.Params.PassType == DepthPassType::PointShadow ||
               m_Data.Params.PassType == DepthPassType::TransmittanceCascade)
                  ? m_Data.Params.CascadeIndex
-                 : 0u);
+                 : (m_Data.Params.PassType == DepthPassType::Prepass ? m_Data.Params.SliceIndex : 0u));
         constexpr uint32_t kVirtualPagePassTag =
             (static_cast<uint32_t>(DepthPassType::Count) + 1u) << 16;
         const uint32_t passInstanceIndex = virtualPage
             ? kVirtualPagePassTag | *m_Data.Params.VirtualPageTile : conventionalPassInstanceIndex;
-        // Contributor draws (CBT terrain in the camera prepass, terrain grass in the non-occluding
-        // prepass, registered depth producers in the light-space passes) draw through the pipeline
-        // they pin, or through their material's depth variant.
+        // Contributor draws (CBT terrain in the camera prepass, terrain grass / forest in the
+        // non-occluding prepasses, registered depth producers in the light-space passes) draw
+        // through the pipeline they pin, or through their material's depth variant.
         const auto depthCommands =
-            nonOccludingPrepass ? NonOccludingPrepassHeads(m_Services.Views, m_Data.Params.ViewId)
-                                : ContributorDepthCommands(m_Services.Views, m_Data.Params.ViewId, m_Data.Params.PassType, m_Data.Params.Phase);
+            isLateNonOccluding ? LateNonOccludingPrepassHeads(m_Services.Views, m_Data.Params.ViewId)
+            : isNonOccluding   ? NonOccludingPrepassHeads(m_Services.Views, m_Data.Params.ViewId)
+                               : ContributorDepthCommands(m_Services.Views, m_Data.Params.ViewId, m_Data.Params.PassType, m_Data.Params.Phase);
         // The camera prepass also draws the non-occluding heads when no non-occluding prepass was
         // declared for the view (a pipeline without DepthResolve, or a resolve that did not run).
         const auto fallbackHeads =

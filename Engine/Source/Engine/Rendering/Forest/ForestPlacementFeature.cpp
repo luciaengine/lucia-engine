@@ -244,6 +244,7 @@ struct ForestNearDraw
     uint64 MeshTriangles = 0;
     double FarthestMeshMeters = 0;
     uint64_t UploadContentHash = 0;
+    bool PrepassReady = false;
 };
 
 void RecordNearMeshCounts(ForestStageCounts& stages, const ForestNearDraw* near)
@@ -403,14 +404,24 @@ std::optional<ForestNearParts> ResolveNearParts(const ForestPlacementSession& se
 }
 
 // True when every part's color variant for the near-mesh pass is ready to record.
-bool WarmNearParts(RenderServices& services, std::span<const ForestSourcePart> parts, MaterialKeyword pass,
+bool WarmNearParts(RenderServices& services, const ForwardEmitContext& context,
+                   std::span<const ForestSourcePart> parts, MaterialKeyword pass,
                    const PipelineFormatKey& format, MaterialKeyword meshKeywords)
 {
+    const bool warmEqual = context.Purpose == ForwardEmitPurpose::World && context.Frame != nullptr &&
+                           !Rendering::IsCompatShaderProfile() &&
+                           services.HasDepthPrepassForView(*context.Frame, context.ViewId);
     bool warm = true;
     for (const auto& part : parts)
+    {
         warm = services.Materials().Variants().WarmColorVariant(*part.Surface, part.Attributes,
             part.Mesh->topology, pass | meshKeywords, services.GetFrontFace(), format,
             PipelineVariantCache::VariantRequestKind::Draw) && warm;
+        if (warmEqual && part.Surface->GetCompileSpec().surfaceShaderPath != "Surfaces/impostor.glsl")
+            services.Materials().Variants().WarmColorVariant(*part.Surface, part.Attributes,
+                part.Mesh->topology, pass | meshKeywords, services.GetFrontFace(),
+                ColorDepthTest::EqualToPrepass, format);
+    }
     return warm;
 }
 
@@ -574,7 +585,7 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
         ? std::span<const ForestMeshOwnedPlacement>(session.NearOwners) : std::span<const ForestMeshOwnedPlacement>{};
     CollectForestNearMeshCandidates(*session.Placements, session.Plan.DetailedDraws, nearView, session.Card->Bounds,
                                     session.NearBudget, session.NearDemand, previous);
-    if (session.NearDemand.empty() || !WarmNearParts(services, near->Parts, pass, format, meshKeywords))
+    if (session.NearDemand.empty() || !WarmNearParts(services, context, near->Parts, pass, format, meshKeywords))
         return nullptr;
 
     const float budgetScale = controls.LodBudgetPercent / 100.0f;
@@ -586,8 +597,19 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
         ? std::max(0.001f, session.DetailDistance * controls.MeshLodEndPercent / 100.0f) : 0.0f;
     const float lodStart = session.DetailDistance * controls.MeshLodStartPercent / 100.0f;
     static const auto producer = DrawProducerRegistry::Register("ForestNearMeshes");
-    return BuildNearDraw(*context.Frame, near->Parts, session.NearDemand, scales, registry,
-                         session.Card->Bounds.w, controls.MeshLods ? force : 0u, producer, meshKeywords, lodStart, lodEnd);
+    auto* nearDraw = BuildNearDraw(*context.Frame, near->Parts, session.NearDemand, scales, registry,
+                                   session.Card->Bounds.w, controls.MeshLods ? force : 0u, producer, meshKeywords,
+                                   lodStart, lodEnd);
+    if (nearDraw)
+    {
+        bool prepassReady = !nearDraw->Commands.empty();
+        for (const auto& part : near->Parts)
+            prepassReady = IsForestContributorPrepassReady(
+                services, context, *part.Surface, meshKeywords,
+                StrippedDepthVertexFlags(part.Mesh->vertexFlags), part.Attributes, part.Mesh->topology) && prepassReady;
+        nearDraw->PrepassReady = prepassReady;
+    }
+    return nearDraw;
 }
 
 // Emits the near meshes and records the placements they own for the frame.
@@ -596,10 +618,16 @@ void EmitNearMeshes(ForestPlacementSession& session, const ForwardEmitContext& c
     auto& services = *context.Services;
     session.PendingNearOwners.assign(near.Owners.begin(), near.Owners.end());
     std::ranges::sort(session.PendingNearOwners);
-    services.EmitForwardSampledBufferRead(*context.Frame, context.ViewId, near.Upload, RGBufferRead::Storage,
-                                         ForwardBufferReaders::WorldPass);
+    const auto readers = near.PrepassReady ? ForwardBufferReaders::WorldPassAndLatePrepass
+                                         : ForwardBufferReaders::WorldPass;
+    services.EmitForwardSampledBufferRead(*context.Frame, context.ViewId, near.Upload, RGBufferRead::Storage, readers);
     for (const auto& command : near.Commands)
-        services.EmitForwardCommand(context.ViewId, command, ForwardDrawDepth::ColourPass);
+    {
+        if (near.PrepassReady)
+            services.EmitForwardCommand(context.ViewId, command, ForwardDrawDepth::PrepassNonOccluding, &command);
+        else
+            services.EmitForwardCommand(context.ViewId, command, ForwardDrawDepth::ColourPass);
+    }
     if (!session.EmittedNearMeshes)
     {
         session.EmittedNearMeshes = true;
@@ -1030,6 +1058,12 @@ bool ForestPlacementFeature::EmitDetails(ForestPlacementSession& session, const 
             PrimitiveTopology::TriangleList, (*pass & ~MaterialKeyword::Instanced) | fadeKeyword,
             services.GetFrontFace(), format, PipelineVariantCache::VariantRequestKind::Draw))
         return false;
+    if (session.Splats && !Rendering::IsCompatShaderProfile() && services.HasDepthPrepassForView(frame, context.ViewId))
+    {
+        services.Materials().Variants().WarmColorVariant(*material, VertexAttributeFlags::None,
+            PrimitiveTopology::TriangleList, (*pass & ~MaterialKeyword::Instanced) | fadeKeyword,
+            services.GetFrontFace(), ColorDepthTest::EqualToPrepass, format);
+    }
 
     const ForestNearDraw* near = PrepareNearDraw(session, context, camera, view, *pass, format, controls);
     const std::span<const ForestMeshOwnedPlacement> owners = near ? std::span(near->Owners) :

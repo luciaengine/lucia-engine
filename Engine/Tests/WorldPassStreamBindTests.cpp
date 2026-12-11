@@ -4,10 +4,13 @@
 
 #include "AssetCore/GUID.h"
 #include "Assets/ModelAsset.h"
+#include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "../Source/Engine/Rendering/DepthPrepassLineage.h"
 #include "Engine/Rendering/SkinPaletteAtlas.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
 #include "Rendering/Camera/CameraTypes.h"
@@ -1094,6 +1097,123 @@ TEST(WorldPassStreamBindTests, CompatDepthPrepassSkipsUnreadStreamsAndDeduplicat
     ASSERT_TRUE(RunEntityDepthPrepassUntilSettled(harness, opaqueSubmissions, /*expectedDraws=*/2u));
     ExpectDepthStreamBinds(harness.Device.Log, harness.MeshBindings, /*expectColorBound=*/false,
                            /*expectSkinned8Bound=*/true, /*expectedBindCount=*/1u);
+}
+
+TEST(WorldPassStreamBindTests, LateNonOccludingPrepassDeclaresBeforeReadOnlyWorldPassAndPassesLineage)
+{
+    WorldPassHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "Vulkan device or staged shaders unavailable";
+
+    Material* masked = harness.Services.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(),
+        MakeStandardDocument("LateNonOccludingMask", /*ignoreVertexColor=*/true, 0.5f, /*doubleSided=*/false));
+    ASSERT_NE(masked, nullptr);
+
+    const BufferHandle lateStorageBuf = harness.Device.CreateBuffer(
+        {.size = 64u,
+         .usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst),
+         .memoryUsage = BufferMemoryUsage::DeviceLocal,
+         .debugName = "Test.LatePrepassStorage"});
+    ASSERT_TRUE(lateStorageBuf.IsValid());
+
+    const ScopedSubscription emitSub = harness.Services.RegisterForwardEmit(
+        [&](ForwardEmitContext& ctx) {
+            if (!ctx.Frame || ctx.ViewId != harness.View)
+                return;
+            const auto rgBuf = ctx.Frame->ImportExternalBuffer("Test.LatePrepassBuf", lateStorageBuf);
+            ctx.Services->EmitForwardSampledBufferRead(
+                *ctx.Frame, ctx.ViewId, rgBuf, RenderGraph::RGBufferRead::Storage,
+                ForwardBufferReaders::WorldPassAndLatePrepass);
+            DrawCommand cmd{};
+            cmd.Material = masked;
+            cmd.Geometry.Mesh = harness.MeshHandle;
+            ctx.Services->EmitForwardCommand(ctx.ViewId, cmd, ForwardDrawDepth::PrepassNonOccluding, &cmd);
+        },
+        {.WritesDepth = true, .RequiresFrame = true});
+
+    FramePools pools(&harness.Device);
+    RenderGraph::RGFrame frame(&harness.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+    harness.Services.BeginWorldDrawFrame();
+    harness.Services.GetPerFrameWritePool().BeginFrame(0);
+    harness.Services.GetSkinPaletteAtlas().BeginFrame(harness.Services.GetPerFrameWritePool(), 2u);
+    harness.Services.BuildWorldBatchKeys();
+    harness.Services.Materials().FinalizeFrameBuffers();
+
+    const RenderGraph::RGTexture color = frame.ImportPersistentTexture(
+        "LatePrepass.Color",
+        MakeTargetDesc(TextureFormat::RGBA8_UNORM, static_cast<uint32_t>(TextureUsage::RenderTarget)));
+    const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(
+        "LatePrepass.Depth",
+        MakeTargetDesc(TextureFormat::D32_FLOAT,
+                       static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
+
+    harness.Services.ScheduleGpuSkinningAndRetarget(frame);
+    harness.Services.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
+    harness.Services.ScheduleWorldBucketerDispatches(frame);
+    const RenderGraph::RGPass prepass =
+        harness.Services.AddWorldDepthPrepassForView(frame, harness.View, depth, ReverseZ::kClearFar);
+    ASSERT_TRUE(prepass.IsValid());
+    EXPECT_TRUE(harness.Services.HasDepthPrepassForView(frame, harness.View));
+
+    Pipeline::ViewDeclare declaration(frame, *harness.Services.Views().FindViewDesc(harness.View),
+                                      harness.Services, "World");
+    declaration.ViewColor = color;
+    declaration.ViewDepth = depth;
+    Pipeline::Nodes::WorldRenderNode node;
+    ASSERT_TRUE(node.Initialize("World", R"({"keywords":["ForwardPlus","Shadows"]})", nullptr));
+    node.DeclareForView(declaration);
+
+    const auto* pv = harness.Services.Views().FindPerView(harness.View);
+    ASSERT_NE(pv, nullptr);
+    EXPECT_TRUE(pv->NonOccludingPrepassHeads.empty());
+    EXPECT_EQ(pv->LateNonOccludingPrepassHeads.size(), 1u);
+    EXPECT_EQ(pv->ForwardDrawsWritingDepth, 0u);
+    ASSERT_EQ(pv->ForwardCommands.size(), 1u);
+    EXPECT_TRUE(pv->ForwardCommands[0].PrepassTested);
+
+    // Find the late non-occluding pass and world pass declared on this frame.
+    const auto& graph = frame.Graph();
+    RenderGraph::RGPassId latePassId = RenderGraph::kInvalidId;
+    RenderGraph::RGPassId worldPassId = RenderGraph::kInvalidId;
+    for (uint32_t i = 0; i < graph.PassCount(); ++i)
+    {
+        const std::string_view name = graph.PassName(static_cast<RenderGraph::RGPassId>(i));
+        if (name.find("LateNonOccluding") != std::string_view::npos)
+            latePassId = static_cast<RenderGraph::RGPassId>(i);
+        else if (name.starts_with("RenderEntities["))
+            worldPassId = static_cast<RenderGraph::RGPassId>(i);
+    }
+    ASSERT_NE(latePassId, RenderGraph::kInvalidId);
+    ASSERT_NE(worldPassId, RenderGraph::kInvalidId);
+
+    const auto isDepthAtt = [&](const RenderGraph::RGAttachmentRec& rec, RenderGraph::RGPassId passId) {
+        return rec.Pass == passId && rec.IsDepth && rec.Tex == depth.Id;
+    };
+    const auto& attachments = frame.Attachments();
+    const auto prepassAtt = std::find_if(attachments.begin(), attachments.end(),
+                                         [&](const auto& r) { return isDepthAtt(r, prepass.Id); });
+    const auto lateAtt = std::find_if(attachments.begin(), attachments.end(),
+                                      [&](const auto& r) { return isDepthAtt(r, latePassId); });
+    const auto worldAtt = std::find_if(attachments.begin(), attachments.end(),
+                                       [&](const auto& r) { return isDepthAtt(r, worldPassId); });
+    ASSERT_NE(prepassAtt, attachments.end());
+    ASSERT_NE(lateAtt, attachments.end());
+    ASSERT_NE(worldAtt, attachments.end());
+    EXPECT_FALSE(lateAtt->ReadOnly);
+    EXPECT_TRUE(worldAtt->ReadOnly) << "late prepass head must leave world pass depth ReadOnly";
+
+    frame.MarkOutput(color);
+    frame.Execute();
+    harness.Device.WaitForIdle();
+
+    const std::array<const RenderGraph::RGAttachmentRec*, 1> continuations{&*lateAtt};
+    const auto lineage = RenderGraph::CheckDepthPrepassLineage(
+        graph, *prepassAtt, *worldAtt, frame.IsPoolBackedTexture(depth), continuations, /*allowMultisampledDepth=*/true);
+    EXPECT_TRUE(static_cast<bool>(lineage)) << (lineage.Rejection ? lineage.Rejection : "");
+
+    harness.Device.DestroyBuffer(lateStorageBuf);
 }
 
 #endif

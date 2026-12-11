@@ -125,6 +125,8 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;
+    if (d.ViewDepth.IsValid())
+        d.Services.AddWorldLateNonOccludingDepthPrepassForView(d.Frame, d.View.id, d.ViewDepth);
 
     // Build the sorted transparent (Blend) draw set first so the opaque pass's
     // peel sees the active flag and drops those batches (T2). Empty-set early-out

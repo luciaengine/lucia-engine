@@ -519,6 +519,10 @@ class PipelineVariantCache
                                               uint32_t materialVersion,
                                               const GUID& materialGuid,
                                               uint64_t registrationGeneration);
+    ShaderCacheKey MakeShaderCacheKeyForTesting(const Material& material, const InstancedVariantKey& key) const
+    {
+        return MakeShaderCacheKey(material, key);
+    }
 
     // Device-rebuilt hook (RenderServices::OnDeviceRebuilt, alongside the device
     // cache's ClearConcreteOnly): the waits describe builds against the

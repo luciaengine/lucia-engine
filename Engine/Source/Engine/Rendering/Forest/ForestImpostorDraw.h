@@ -4,15 +4,29 @@
 #include "ForestPlacementCull.h"
 #include "Mathematics/Vector4.h"
 
-namespace GameEngine::Rendering { struct CameraData; }
+namespace GameEngine::Rendering
+{
+enum class PrimitiveTopology;
+enum class VertexAttributeFlags : uint32_t;
+struct CameraData;
+}
 
 namespace GameEngine::Engine::Renderer
 {
 
+class Material;
+class RenderServices;
 struct DepthEmitContext;
 struct ForwardEmitContext;
 struct ForestSplatCells;
 struct ImpostorFoliageSway;
+
+/// True when `context` is a world pass with a declared depth prepass and `material` has a warm,
+/// texture-ready prepass head pipeline matching `DepthDrawRecorder::PrepareMaterialContributor`.
+bool IsForestContributorPrepassReady(
+    RenderServices& services, const ForwardEmitContext& context, const Material& material,
+    Rendering::MaterialKeyword passKeywords, Rendering::VertexAttributeFlags depthVertexFlags,
+    Rendering::VertexAttributeFlags colorPassVertexFlags, Rendering::PrimitiveTopology topology);
 
 /// The splat bake of a session on the GPU: the cells of ForestSplatCells and their disk indices.
 struct ForestSplatGeometry

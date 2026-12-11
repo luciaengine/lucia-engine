@@ -8,12 +8,15 @@
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "Engine/Rendering/CompileConcurrencyGate.h"
+#include "Engine/Rendering/DepthDrawRecorder.h"
+#include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/MaterialDeformationClassify.h"
 #include "Engine/Rendering/MaterialDepthClassify.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialPrewarmVariants.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/ParallaxReliefDepth.h"
+#include "Engine/Rendering/PipelineVariantCache.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/Device.h"
@@ -2318,4 +2321,117 @@ TEST_F(MaterialTargetPrewarmTest, QueuedVariantSetRetainsItsAdmissionTarget)
     SetCompileHook(services, {});
     EXPECT_EQ(entered, admittedCompiles);
     services.Shutdown();
+}
+
+TEST(MaterialPrewarmVariantsTest, ContributorLodCrossfadePrepassHeadComposesFragment)
+{
+    TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
+    constexpr VertexAttributeFlags kDepthLayout =
+        VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasUV0;
+    constexpr VertexAttributeFlags kColourLayout =
+        kDepthLayout | VertexAttributeFlags::HasNormal | VertexAttributeFlags::HasColor;
+
+    Material opaque = Material::TestFactory::Create(GUID::Derive(GUID{}, "contrib/opaque-fade"), "OpaqueFade", 1u);
+    Material::TestFactory::SetAlphaMode(opaque, MaterialAlphaMode::Opaque);
+
+    const ContributorDepthHead plainHead = ChooseContributorDepthHead(
+        opaque, DepthPassType::Prepass, MaterialKeyword::Instanced, kDepthLayout, kColourLayout);
+    EXPECT_FALSE(Rendering::HasKeyword(plainHead.Head.Keywords, MaterialKeyword::DepthOnlyFragment));
+    EXPECT_FALSE(plainHead.Head.ComposesFragment);
+
+    const ContributorDepthHead fadeHead = ChooseContributorDepthHead(
+        opaque, DepthPassType::Prepass, MaterialKeyword::Instanced | MaterialKeyword::LodCrossfade,
+        kDepthLayout, kColourLayout);
+    EXPECT_TRUE(Rendering::HasKeyword(fadeHead.Head.Keywords, MaterialKeyword::DepthOnlyFragment));
+    EXPECT_TRUE(fadeHead.Head.ComposesFragment);
+}
+
+TEST(MaterialPrewarmVariantsTest, ContributorColorDepthTestHonorsSurfaceAndPrepassGates)
+{
+    TestSupport::ScopedShaderProfile fullProfile(TestSupport::ShaderProfile::Full);
+
+    auto makeCommand = [](Material& mat, bool prepassTested) {
+        DrawCommand cmd{};
+        cmd.Material = &mat;
+        cmd.PrepassTested = prepassTested;
+        return cmd;
+    };
+
+    Material foliage = Material::TestFactory::Create(GUID::Derive(GUID{}, "contrib/foliage"), "Foliage", 1u);
+    Material::TestFactory::SetAlphaMode(foliage, MaterialAlphaMode::Mask);
+    Material::TestFactory::SetVariantKey(foliage, {.materialKeywords = MaterialKeyword::AlphaTest});
+
+    Material splats = Material::TestFactory::Create(GUID::Derive(GUID{}, "contrib/splats"), "Splats", 2u);
+    Material::TestFactory::SetAlphaMode(splats, MaterialAlphaMode::Mask);
+    Material::TestFactory::SetVariantKey(splats, {.materialKeywords = MaterialKeyword::AlphaTest});
+    Material::TestFactory::SetCompileSpec(splats, {.surfaceShaderPath = "Surfaces/forest_splat.glsl"});
+
+    Material impostor = Material::TestFactory::Create(GUID::Derive(GUID{}, "contrib/impostor"), "Impostor", 3u);
+    Material::TestFactory::SetAlphaMode(impostor, MaterialAlphaMode::Mask);
+    Material::TestFactory::SetVariantKey(impostor, {.materialKeywords = MaterialKeyword::AlphaTest});
+    Material::TestFactory::SetCompileSpec(impostor, {.surfaceShaderPath = "Surfaces/impostor.glsl"});
+
+    Material relief = Material::TestFactory::Create(GUID::Derive(GUID{}, "contrib/relief"), "Relief", 4u);
+    Material::TestFactory::SetAlphaMode(relief, MaterialAlphaMode::Opaque);
+    Material::TestFactory::SetVariantKey(relief, {.materialKeywords = MaterialKeyword::Parallax});
+
+    Material blend = Material::TestFactory::Create(GUID::Derive(GUID{}, "contrib/blend"), "Blend", 5u);
+    Material::TestFactory::SetAlphaMode(blend, MaterialAlphaMode::Blend);
+
+    Material ray = Material::TestFactory::Create(GUID::Derive(GUID{}, "contrib/ray"), "Ray", 6u);
+    Material::TestFactory::SetAlphaMode(ray, MaterialAlphaMode::Opaque);
+    Material::TestFactory::SetVariantKey(ray, {.materialKeywords = MaterialKeyword::SurfaceShadesAlongRay});
+
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(foliage, true), true, false), ColorDepthTest::EqualToPrepass);
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(splats, true), true, false), ColorDepthTest::EqualToPrepass);
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(foliage, false), true, false), ColorDepthTest::Material);
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(foliage, true), false, false), ColorDepthTest::Material);
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(foliage, true), true, true), ColorDepthTest::Material);
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(impostor, true), true, false), ColorDepthTest::Material)
+        << "impostors write gl_FragDepth and must not attach EqualToPrepass early_fragment_tests";
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(relief, true), true, false), ColorDepthTest::Material);
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(blend, true), true, false), ColorDepthTest::Material);
+    EXPECT_EQ(ContributorColorDepthTest(makeCommand(ray, true), true, false), ColorDepthTest::Material);
+
+    DrawCommand interned = makeCommand(foliage, true);
+    interned.InternedPipeline = GraphicsPipelineId{42u};
+    EXPECT_EQ(ContributorColorDepthTest(interned, true, false), ColorDepthTest::Material);
+}
+
+TEST(MaterialPrewarmVariantsTest, MakeShaderCacheKeyAddsPrepassCoverageEqualForLodCrossfadeEqualToPrepass)
+{
+    RenderServices services;
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.IncludeDirs = {context.AdapterShaderDir};
+    services.Materials().SetMaterialBuildContext(context);
+
+    Material opaque = Material::TestFactory::Create(GUID::Derive(GUID{}, "cache-key/opaque"), "Opaque", 1u);
+    Material::TestFactory::SetAlphaMode(opaque, MaterialAlphaMode::Opaque);
+
+    Material masked = Material::TestFactory::Create(GUID::Derive(GUID{}, "cache-key/mask"), "Mask", 2u);
+    Material::TestFactory::SetAlphaMode(masked, MaterialAlphaMode::Mask);
+    Material::TestFactory::SetVariantKey(masked, {.materialKeywords = MaterialKeyword::AlphaTest});
+
+    const PipelineVariantCache& variants = services.Materials().Variants();
+    PipelineVariantCache::InstancedVariantKey equalFadeKey{};
+    equalFadeKey.PassKeywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::LodCrossfade;
+    equalFadeKey.DepthTest = ColorDepthTest::EqualToPrepass;
+
+    const ShaderCacheKey opaqueEqual = variants.MakeShaderCacheKeyForTesting(opaque, equalFadeKey);
+    EXPECT_TRUE(Rendering::HasKeyword(opaqueEqual.VariantKey.materialKeywords, MaterialKeyword::PrepassCoverageEqual));
+
+    const ShaderCacheKey maskEqual = variants.MakeShaderCacheKeyForTesting(masked, equalFadeKey);
+    EXPECT_TRUE(Rendering::HasKeyword(maskEqual.VariantKey.materialKeywords, MaterialKeyword::PrepassCoverageEqual));
+
+    equalFadeKey.PassKeywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced;
+    const ShaderCacheKey opaqueNoFade = variants.MakeShaderCacheKeyForTesting(opaque, equalFadeKey);
+    EXPECT_FALSE(
+        Rendering::HasKeyword(opaqueNoFade.VariantKey.materialKeywords, MaterialKeyword::PrepassCoverageEqual));
+
+    equalFadeKey.PassKeywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::LodCrossfade;
+    equalFadeKey.Target.Compatibility = true;
+    const ShaderCacheKey compatEqual = variants.MakeShaderCacheKeyForTesting(opaque, equalFadeKey);
+    EXPECT_FALSE(
+        Rendering::HasKeyword(compatEqual.VariantKey.materialKeywords, MaterialKeyword::PrepassCoverageEqual));
 }

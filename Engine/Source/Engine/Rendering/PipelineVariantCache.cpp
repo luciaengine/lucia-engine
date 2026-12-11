@@ -1050,9 +1050,10 @@ ShaderCacheKey PipelineVariantCache::MakeShaderCacheKey(const Material& material
     ShaderCacheKey cacheKey;
     cacheKey.VariantKey = material.GetVariantKey();
     cacheKey.VariantKey.materialKeywords |= key.PassKeywords;
-    if (key.DepthTest == ColorDepthTest::EqualToPrepass && !key.Target.Compatibility &&
-        Rendering::HasKeyword(material.GetVariantKey().materialKeywords,
-                                Rendering::MaterialKeyword::AlphaTest))
+    const bool hasCoverageDiscard =
+        Rendering::HasKeyword(material.GetVariantKey().materialKeywords, Rendering::MaterialKeyword::AlphaTest) ||
+        Rendering::HasKeyword(key.PassKeywords, Rendering::MaterialKeyword::LodCrossfade);
+    if (key.DepthTest == ColorDepthTest::EqualToPrepass && !key.Target.Compatibility && hasCoverageDiscard)
     {
         cacheKey.VariantKey.materialKeywords |= Rendering::MaterialKeyword::PrepassCoverageEqual;
     }

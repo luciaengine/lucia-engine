@@ -113,6 +113,9 @@ struct DrawCommand
     // Optional GPU-driven draw source. When enabled, IndexCount and InstanceCount
     // are read from the command buffer (RecordIndirect).
     bool UseIndirect = false;
+    // True when EmitForwardCommand accepted a matching prepass head (ForwardDrawDepth::Prepass or
+    // ForwardDrawDepth::PrepassNonOccluding) for this draw this frame.
+    bool PrepassTested = false;
     // The registered producer of this command (Rendering::DrawProducerRegistry); its name is the
     // command's profiler scope inside a shared pass. It fills padding after UseIndirect.
     ::GameEngine::Rendering::DrawProducerId Producer = ::GameEngine::Rendering::DrawProducerRegistry::kOther;

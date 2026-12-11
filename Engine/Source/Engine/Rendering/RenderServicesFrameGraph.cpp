@@ -317,7 +317,7 @@ RenderServices::ViewFrameRG& RenderServices::ViewFrameRGFor(Rendering::RenderGra
 }
 
 const RenderServices::ViewFrameRG* RenderServices::FindViewFrameRGFor(
-    Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
+    const Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
 {
     const auto it = m_ViewFrameRG.find(viewId);
     if (it == m_ViewFrameRG.end() || !it->second.For.IsFor(frame) ||

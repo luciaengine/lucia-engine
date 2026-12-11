@@ -201,6 +201,11 @@ public:
         // Same lifetime as the forward command stream.
         std::vector<DrawCommand> NonOccludingPrepassHeads;
         bool NonOccludingPrepassDeclared = false;
+        // Prepass heads of ForwardDrawDepth::PrepassNonOccluding draws emitted during
+        // EmitFrameForwardCommandsForView (after DepthPrepass / DepthResolve, before AddWorldPassForView).
+        // Drawn by AddWorldLateNonOccludingDepthPrepassForView in WorldRenderNode.
+        std::vector<DrawCommand> LateNonOccludingPrepassHeads;
+        bool InFrameForwardEmit = false;
 
         ViewLetterbox Letterbox{}; // .active == false => no letterboxing
         // True after SetViewLetterbox logged a refused box, until it stores a box with an area or an inactive box.

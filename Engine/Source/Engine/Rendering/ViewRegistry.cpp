@@ -918,6 +918,8 @@ void ViewRegistry::ForgetPerViewGpuResourcesAfterDeviceRebuild()
         for (std::vector<DrawCommand>& depthCommands : pv.DepthCommands)
             depthCommands.clear();
         pv.NonOccludingPrepassHeads.clear();
+        pv.LateNonOccludingPrepassHeads.clear();
+        pv.InFrameForwardEmit = false;
         pv.ForwardDrawsWritingDepth = 0;
     }
 }

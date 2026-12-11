@@ -10,16 +10,16 @@
 //   - Single directional light fallback (when FORWARD_PLUS is not defined)
 //   - Alpha test / blend support
 
-// When the camera prepass already evaluated this Mask head's exact coverage and wrote
-// the winning sample's depth, the color pass tests CompareOp::Equal with depthWriteEnable=false.
-// Declaring early_fragment_tests and skipping the redundant alpha-cutoff discard lets
-// Vulkan (RADV HiZ/Early-Z) and Metal (Apple TBDR [[early_fragment_tests]]) reject occluded
-// and cut-away foliage fragments in hardware before EvaluateSurface, shadows, or lighting run.
-#if defined(GE_PREPASS_COVERAGE_EQUAL) && defined(ALPHA_TEST) \
+// When the camera prepass already evaluated this draw's exact coverage (ALPHA_TEST,
+// GE_LOD_CROSSFADE, or both) and wrote the winning sample's depth, the color pass tests
+// CompareOp::Equal with depthWriteEnable=false. Declaring early_fragment_tests and skipping the
+// redundant discards lets Vulkan (RADV HiZ/Early-Z) and Metal (Apple TBDR [[early_fragment_tests]])
+// reject occluded and cut-away/dithered fragments in hardware before EvaluateSurface or lighting run.
+#if defined(GE_PREPASS_COVERAGE_EQUAL) && (defined(ALPHA_TEST) || defined(GE_LOD_CROSSFADE)) \
     && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) \
     && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) \
     && !defined(GE_GLASS_SHADOW_COLOR) && !defined(GE_PARALLAX_DEPTH_OFFSET) \
-    && !defined(GE_PARALLAX_DEPTH_FROM_PREPASS) && !defined(GE_LOD_CROSSFADE) \
+    && !defined(GE_PARALLAX_DEPTH_FROM_PREPASS) \
     && !defined(LIGHTING_MODEL_SHADOW_ONLY) && !defined(GE_USER_CUSTOM_LIGHTING) \
     && !defined(GE_SCENECOLOR_GRAB) && !defined(GE_COMPAT_PROFILE) \
     && !defined(GE_SURFACE_SHADES_ALONG_RAY)
@@ -1430,12 +1430,14 @@ void main()
 #endif
 
 #ifdef GE_LOD_CROSSFADE
+  #ifndef GE_EARLY_Z_PREPASS_COVERAGE
     // Independent of the alpha test above — a plain conjunction of coverage, so
     // the order does not matter. The depth-only form of this shader runs the
     // identical test, so this discard never removes a fragment whose depth the
-    // prepass wrote.
+    // prepass wrote (elided under GE_EARLY_Z_PREPASS_COVERAGE when early-Z enforces it).
     if (!GE_LodCrossfadeKeep(GE_LodFadeCodeOf(vInstanceFlags), gl_FragCoord.xy))
         discard;
+  #endif
 #endif
 
 #ifdef GE_PARALLAX_STEPS_VIEW

@@ -146,8 +146,16 @@ void RenderServices::EmitForwardCommand(Rendering::ViewId viewId, const DrawComm
     if (prepassHead != nullptr && depth == ForwardDrawDepth::Prepass)
         pv.DepthCommands[static_cast<size_t>(DepthPassType::Prepass)].push_back(*prepassHead);
     else if (prepassHead != nullptr && depth == ForwardDrawDepth::PrepassNonOccluding)
-        pv.NonOccludingPrepassHeads.push_back(*prepassHead);
-    pv.ForwardCommands.push_back(cmd);
+    {
+        if (pv.InFrameForwardEmit)
+            pv.LateNonOccludingPrepassHeads.push_back(*prepassHead);
+        else
+            pv.NonOccludingPrepassHeads.push_back(*prepassHead);
+    }
+    DrawCommand forwardCmd = cmd;
+    forwardCmd.PrepassTested =
+        prepassHead != nullptr && (depth == ForwardDrawDepth::Prepass || depth == ForwardDrawDepth::PrepassNonOccluding);
+    pv.ForwardCommands.push_back(std::move(forwardCmd));
     if (depth == ForwardDrawDepth::ColourPass)
         ++pv.ForwardDrawsWritingDepth;
 }
@@ -186,6 +194,14 @@ void RenderServices::EmitForwardSampledBufferRead(Rendering::RenderGraph::RGFram
             Logger::Log::Error(
                 "[RenderGraph] EmitForwardSampledBufferRead(view {}): the depth prepass already declared, so "
                 "it cannot read this producer's buffers; declare the producer's node BEFORE DepthPrepass",
+                viewId);
+    }
+    else if (readers == ForwardBufferReaders::WorldPassAndLatePrepass)
+    {
+        if (const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId); vfr && vfr->WorldDeclared)
+            Logger::Log::Error(
+                "[RenderGraph] EmitForwardSampledBufferRead(view {}): the world pass already declared, so "
+                "the late non-occluding prepass cannot read this producer's buffers",
                 viewId);
     }
     Rendering::RenderGraph::RGFrameStamp importFrame;
@@ -358,6 +374,8 @@ void RenderServices::ClearDepthCommands()
             pv.CascadeContributorCache = {};
             pv.CascadeDepthBufferReads.clear();
             pv.NonOccludingPrepassHeads.clear();
+            pv.LateNonOccludingPrepassHeads.clear();
+            pv.InFrameForwardEmit = false;
         });
 }
 
@@ -391,6 +409,8 @@ void RenderServices::EmitProducerForwardCommandsForView(Rendering::ViewId viewId
     pv.DepthCommands[static_cast<size_t>(DepthPassType::Prepass)].clear();
     pv.NonOccludingPrepassHeads.clear();
     pv.NonOccludingPrepassDeclared = false;
+    pv.LateNonOccludingPrepassHeads.clear();
+    pv.InFrameForwardEmit = false;
 
     if (m_DrawProducers->Forward.empty())
         return;
@@ -489,6 +509,7 @@ void RenderServices::EmitFrameForwardCommandsForView(RenderGraph::RGFrame& frame
     context.ViewId = viewId;
     context.Purpose = ForwardEmitPurpose::World;
     context.ForestOcclusionHZB = forestOcclusionHZB;
+    pv.InFrameForwardEmit = true;
     for (const auto& entry : m_DrawProducers->Forward)
         if (entry.Options.RequiresFrame)
         {
@@ -497,6 +518,7 @@ void RenderServices::EmitFrameForwardCommandsForView(RenderGraph::RGFrame& frame
             if (entry.Options.WritesDepth && pv.ForwardCommands.size() > emittedBefore)
                 NotifyUnversionedMotion(viewId);
         }
+    pv.InFrameForwardEmit = false;
 }
 
 } // namespace Engine::Renderer

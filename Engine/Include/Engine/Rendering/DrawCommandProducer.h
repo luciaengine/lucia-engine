@@ -83,6 +83,9 @@ enum class ForwardBufferReaders : uint8_t
     // The world pass and the camera prepasses (the camera prepass and the non-occluding prepass),
     // whose heads of those draws read the same buffer.
     WorldPassAndPrepass,
+    // The world pass and the late non-occluding prepass declared in WorldRenderNode after
+    // EmitFrameForwardCommandsForView (packed forest draws that depend on View.ForestOcclusionHZB).
+    WorldPassAndLatePrepass,
 };
 
 // Parameter bag passed to a registered forward-emit callback. Producers push

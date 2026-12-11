@@ -127,7 +127,13 @@ bool EmitForestPlacementDraw(const ForwardEmitContext& context, const ForestPlac
     using namespace Rendering::RenderGraph;
     auto& frame = *context.Frame;
     auto& services = *context.Services;
-    constexpr auto readers = ForwardBufferReaders::WorldPass;
+    const bool usePrepass = color.Material != nullptr &&
+        IsForestContributorPrepassReady(services, context, *color.Material, color.PassKeywords,
+                                        Rendering::VertexAttributeFlags::None,
+                                        Rendering::VertexAttributeFlags::None,
+                                        Rendering::PrimitiveTopology::TriangleList);
+    const auto readers = usePrepass ? ForwardBufferReaders::WorldPassAndLatePrepass
+                                    : ForwardBufferReaders::WorldPass;
     services.EmitForwardSampledBufferRead(frame, context.ViewId, buffers.Slots, RGBufferRead::Storage, readers);
     services.EmitForwardSampledBufferRead(frame, context.ViewId, buffers.Pages, RGBufferRead::Storage, readers);
     services.EmitForwardSampledBufferRead(frame, context.ViewId, buffers.Visible, RGBufferRead::Storage, readers);
@@ -142,11 +148,39 @@ bool EmitForestPlacementDraw(const ForwardEmitContext& context, const ForestPlac
         services.EmitForwardSampledBufferRead(frame, context.ViewId, imported, RGBufferRead::Storage, readers);
     }
     BindForestCard(color, indices, card.Args, card.Buffers);
-    services.EmitForwardCommand(context.ViewId, color, ForwardDrawDepth::ColourPass);
+    if (usePrepass)
+        services.EmitForwardCommand(context.ViewId, color, ForwardDrawDepth::PrepassNonOccluding, &color);
+    else
+        services.EmitForwardCommand(context.ViewId, color, ForwardDrawDepth::ColourPass);
     return true;
 }
 
 } // namespace
+
+bool IsForestContributorPrepassReady(
+    RenderServices& services, const ForwardEmitContext& context, const Material& material,
+    Rendering::MaterialKeyword passKeywords, Rendering::VertexAttributeFlags depthVertexFlags,
+    Rendering::VertexAttributeFlags colorPassVertexFlags, Rendering::PrimitiveTopology topology)
+{
+    if (context.Purpose != ForwardEmitPurpose::World || !context.Frame ||
+        !services.HasDepthPrepassForView(*context.Frame, context.ViewId))
+        return false;
+    const auto prepassFormat = services.Views().GetViewPrepassFormatKey(context.ViewId);
+    if (prepassFormat.DepthFormat == Rendering::TextureFormat{})
+        return false;
+    const auto materialKeywords = material.GetVariantKey().materialKeywords;
+    if (FilterDepthPassMaterial(DepthPassType::Prepass, material.GetAlphaMode(),
+                                Rendering::HasKeyword(materialKeywords, Rendering::MaterialKeyword::Transmission)) !=
+        DepthPassMaterialFilter::Draws)
+        return false;
+    const ContributorDepthHead head = ChooseContributorDepthHead(
+        material, DepthPassType::Prepass, passKeywords, depthVertexFlags, colorPassVertexFlags);
+    const auto* variant = services.Materials().Variants().FindOrRequestPrepassVariant(
+        material, head.VertexFlags, topology, head.Head.Keywords, services.GetFrontFace());
+    if (!variant || !services.Materials().Variants().EnsureConcreteWarm(material, variant->PipelineId, prepassFormat))
+        return false;
+    return !head.ReadsTextures || services.Textures().IsMaterialTextureBindingComplete(material.GetGuid());
+}
 
 Mathematics::Vector4 ForestCardEyeViewer(const Rendering::CameraData& camera)
 {

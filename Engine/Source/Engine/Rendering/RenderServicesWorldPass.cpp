@@ -258,7 +258,8 @@ struct PreparedForwardDraw
 // The command and its spans belong to the frame's declaration snapshot.
 std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
     const DrawCommand& command, uint32_t pipelineSetCount, RenderServices& services,
-    const PassBindingContext& pass, Rendering::FrontFace winding, const RenderGraph::RGPrepareContext& context)
+    const PassBindingContext& pass, Rendering::FrontFace winding, const RenderGraph::RGPrepareContext& context,
+    ColorDepthTest depthTest = ColorDepthTest::Material)
 {
     GE_CPU_PROFILE_SCOPE("World.Prepare.ForwardDraw");
     const auto& meshRegistry = services.GetMeshGPURegistry();
@@ -298,9 +299,15 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
             Rendering::ContributorColorKeywords(pass.PassKeywords, command.PassKeywords,
                                                 meshEntry != nullptr);
         // Contributor draws use the view's base winding (not parity-split).
-        const auto variant = variants.PrepareColorVariant(
+        auto variant = variants.PrepareColorVariant(
             *material, effectiveFlags, ContributorTopology(meshEntry),
-            contributorKeywords, winding, context);
+            contributorKeywords, winding, depthTest, context);
+        if (!variant.Pipeline.IsValid() && depthTest == ColorDepthTest::EqualToPrepass)
+        {
+            variant = variants.PrepareColorVariant(
+                *material, effectiveFlags, ContributorTopology(meshEntry),
+                contributorKeywords, winding, ColorDepthTest::Material, context);
+        }
         pipeline = variant.Pipeline;
         served = variant.Unit;
         if (served)
@@ -789,6 +796,8 @@ struct WorldPassData
     bool Consolidated = false;
     uint32_t LiveGroupCount = 0;
     FlatSet<uint64_t> PrepassTestedHeads;
+    bool HasDepthPrepass = false;
+    bool UsesShadowDebug = false;
 };
 struct WorldBatchPreparation
 {
@@ -2076,7 +2085,10 @@ class RenderServices::WorldPassPreparation
         // Main-world contributors require a material, unlike the separate forward API.
         if (!command.Material)
             return;
-        if (auto prepared = PrepareForwardDrawCommand(command, 0, m_Services, m_Data->Inputs, m_Services.m_FrontFace, m_Context))
+        const ColorDepthTest depthTest =
+            ContributorColorDepthTest(command, m_Data->HasDepthPrepass, m_Data->UsesShadowDebug);
+        if (auto prepared = PrepareForwardDrawCommand(
+                command, 0, m_Services, m_Data->Inputs, m_Services.m_FrontFace, m_Context, depthTest))
             Append(command, *prepared);
     }
 
@@ -2238,12 +2250,13 @@ RenderServices::WorldPassRG RenderServices::AddWorldColorRecoverPassForView(
 
 namespace
 {
-// The first word of a world pass name's key in m_WorldPassNames: the slice in bits 8..15, the flags in bits 2..4 and
+// The first word of a world pass name's key in m_WorldPassNames: the slice in bits 8..15, the flags in bits 2..5 and
 // the kind in bits 0..1. The fields do not overlap.
 constexpr uint64_t kWorldPassNameSliceShift = 8;
 constexpr uint64_t kWorldPassNameRecoverBit = 1u << 2;
 constexpr uint64_t kWorldPassNameNonOccludingBit = 1u << 3;
 constexpr uint64_t kWorldPassNameTransmissiveOnlyBit = 1u << 4;
+constexpr uint64_t kWorldPassNameLateNonOccludingBit = 1u << 5;
 // The second word of a forward pass name's key in m_ForwardPassNames: the pass or its color resolve.
 constexpr uint64_t kForwardPassNameWord = 0;
 constexpr uint64_t kForwardColorResolveNameWord = 1;
@@ -2261,6 +2274,8 @@ void RenderServices::BuildWorldPassName(std::string& name, const ViewDesc& view,
         name += "B";
     if (variant.IsNonOccluding)
         name += "NonOccluding";
+    if (variant.IsLateNonOccluding)
+        name += "LateNonOccluding";
     if (variant.Kind == WorldPassNameKind::ColorResolve)
         name += ".ColorResolve";
 }
@@ -2273,6 +2288,7 @@ const std::string& RenderServices::WorldPassName(const ViewDesc& view, const Wor
     const uint64_t key = (static_cast<uint64_t>(variant.SliceCascadeIndex) << kWorldPassNameSliceShift) |
                          (variant.IsRecover ? kWorldPassNameRecoverBit : 0u) |
                          (variant.IsNonOccluding ? kWorldPassNameNonOccludingBit : 0u) |
+                         (variant.IsLateNonOccluding ? kWorldPassNameLateNonOccludingBit : 0u) |
                          (variant.IsTransmissiveOnly ? kWorldPassNameTransmissiveOnlyBit : 0u) |
                          static_cast<uint64_t>(variant.Kind);
     return m_WorldPassNames.GetOrBuild(view.id, {key, 0},
@@ -2719,6 +2735,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
 
     auto* data = frame.AllocatePassData<WorldPassData>();
     data->PrepassTestedHeads = std::move(prepassTestedHeads);
+    data->HasDepthPrepass = hasDepthPrepass && !isRecover && scope != WorldPassDrawScope::TransmissiveOnly;
+    data->UsesShadowDebug = usesShadowDebug;
     if (m_Device && m_Device->GetCapabilities().supportsTemporalMeshlets && hasDepthPrepass &&
         !flipViewportY && !letterbox.active && GetGPUScene() && scope != WorldPassDrawScope::TransmissiveOnly &&
         sliceCascadeIndex == GPUDrawStreamBuilder::kCascadeIndexNone)

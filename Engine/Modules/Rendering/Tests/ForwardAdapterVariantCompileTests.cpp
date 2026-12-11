@@ -41,6 +41,7 @@
 #if defined(RENDERING_HAS_METAL)
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/Shader/ShaderReflection.h"
+#include "Source/Materials/Shader/SpirvInstructions.h"
 #include "Source/Metal/MetalShaderTranslator.h"
 
 #include <Foundation/Foundation.hpp>
@@ -2388,4 +2389,56 @@ TEST(ForwardAdapterVariantCompile, TheImpostorSurfaceCompilesInEachVariantTheFar
         SKIP_WITHOUT_SHADERC(result);
         ExpectBuildSucceeded(result);
     }
+}
+
+TEST(ForwardAdapterVariantCompile, PrepassCoverageEqualCoversLodCrossfadeAndKeepsAlphaBlockBoundary)
+{
+    const fs::path adapter = GameEngine::Rendering::Tests::GetAdapterShaderDir() / "Adapters/adapter_forward.glsl";
+    std::ifstream input(adapter, std::ios::binary);
+    ASSERT_TRUE(input.good()) << PathToUtf8(adapter);
+    const std::string source{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    const size_t alphaBegin = source.find("    float alpha = outputAlpha;");
+    ASSERT_NE(alphaBegin, std::string::npos);
+    EXPECT_NE(source.find("#ifdef GE_LOD_CROSSFADE", alphaBegin), std::string::npos)
+        << "ForwardAdapterAlphaReadback depends on #ifdef GE_LOD_CROSSFADE ending the alpha block";
+
+    const MaterialBuildResult opaqueFade = BuildStockMaterial(
+        "StandardPBR",
+        kWorldDrawBase | MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows |
+            MaterialKeyword::LodCrossfade | MaterialKeyword::PrepassCoverageEqual,
+        {}, false, MaterialAlphaMode::Opaque);
+    SKIP_WITHOUT_SHADERC(opaqueFade);
+    ExpectBuildSucceeded(opaqueFade);
+
+    const MaterialBuildResult maskedFade = BuildStockMaterial(
+        "StandardPBR",
+        kWorldDrawBase | MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows |
+            MaterialKeyword::AlphaTest | MaterialKeyword::LodCrossfade | MaterialKeyword::PrepassCoverageEqual,
+        {}, false, MaterialAlphaMode::Mask);
+    ExpectBuildSucceeded(maskedFade);
+
+    auto checkEarlyZNoDiscard = [](const MaterialBuildResult& build, const char* label) {
+        ASSERT_NE(build.package, nullptr) << label;
+        const std::vector<uint8_t>& fsSpv = build.package->stageBytes.at("fs");
+        ASSERT_EQ(fsSpv.size() % 4u, 0u) << label;
+        std::vector<uint32_t> words(fsSpv.size() / 4u);
+        std::memcpy(words.data(), fsSpv.data(), fsSpv.size());
+        constexpr uint32_t kExecutionModeEarlyFragmentTests = 9;
+        EXPECT_TRUE(SpirvExecutionModeOperands(words, kExecutionModeEarlyFragmentTests).has_value()) << label;
+        bool hasDiscard = false;
+        ForEachSpirvInstruction(words, [&hasDiscard](uint32_t opcode, std::span<const uint32_t>) {
+            constexpr uint32_t kOpKill = 252;
+            constexpr uint32_t kOpTerminateInvocation = 4416;
+            constexpr uint32_t kOpDemoteToHelperInvocation = 5380;
+            if (opcode == kOpKill || opcode == kOpTerminateInvocation || opcode == kOpDemoteToHelperInvocation)
+            {
+                hasDiscard = true;
+                return false;
+            }
+            return true;
+        });
+        EXPECT_FALSE(hasDiscard) << label;
+    };
+    checkEarlyZNoDiscard(opaqueFade, "opaqueFade");
+    checkEarlyZNoDiscard(maskedFade, "maskedFade");
 }

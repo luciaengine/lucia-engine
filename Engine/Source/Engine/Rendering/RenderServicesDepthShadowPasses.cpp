@@ -790,6 +790,31 @@ Rendering::RenderGraph::RGPass RenderServices::AddWorldNonOccludingDepthPrepassF
     return pass;
 }
 
+Rendering::RenderGraph::RGPass RenderServices::AddWorldLateNonOccludingDepthPrepassForView(
+    Rendering::RenderGraph::RGFrame& frame, ViewId viewId,
+    Rendering::RenderGraph::RGTexture depth)
+{
+    if (!Spine().BindWorldGeometry(frame))
+        return {};
+
+    const auto* pv = m_ViewRegistry.FindPerView(viewId);
+    if (!pv || pv->LateNonOccludingPrepassHeads.empty())
+        return {};
+    if (ViewFrameRGFor(frame, viewId).WorldDeclared)
+        return {};
+    const Rendering::RenderGraph::RGTexture prepassDepth = ViewFrameRGFor(frame, viewId).DepthPrepassDepth;
+    if (!prepassDepth.IsValid() || prepassDepth.Id != depth.Id)
+        return {};
+    return AddWorldDepthPrepassImpl(
+        frame, viewId, depth, 0.0f, Rendering::GPUDrawStreamBuilder::SlicePhase::A, PrepassHeads::LateNonOccluding);
+}
+
+bool RenderServices::HasDepthPrepassForView(const Rendering::RenderGraph::RGFrame& frame, ViewId viewId) const
+{
+    const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId);
+    return vfr != nullptr && vfr->DepthPrepassDepth.IsValid();
+}
+
 Rendering::RenderGraph::RGPass RenderServices::AddWorldDepthRecoverPassForView(
     Rendering::RenderGraph::RGFrame& frame, ViewId viewId,
     Rendering::RenderGraph::RGTexture depth)
@@ -923,8 +948,10 @@ Rendering::RenderGraph::RGPass RenderServices::AddWorldDepthPrepassImpl(
     namespace RenderGraph = Rendering::RenderGraph;
 
     const bool isRecover = phase == Rendering::GPUDrawStreamBuilder::SlicePhase::B;
-    // The non-occluding prepass loads the camera prepass's depth and adds the non-occluding heads.
-    const bool isNonOccluding = !isRecover && heads == PrepassHeads::NonOccluding;
+    // The non-occluding prepasses load the camera prepass's depth and add their non-occluding heads.
+    const bool isEarlyNonOccluding = !isRecover && heads == PrepassHeads::NonOccluding;
+    const bool isLateNonOccluding = !isRecover && heads == PrepassHeads::LateNonOccluding;
+    const bool isNonOccluding = isEarlyNonOccluding || isLateNonOccluding;
 
     // Band color fragments reject geometry by distance; their color pass writes matching depth.
     if (IsDepthPixelationView(viewId))
@@ -961,14 +988,18 @@ Rendering::RenderGraph::RGPass RenderServices::AddWorldDepthPrepassImpl(
     WorldPassNameVariant nameVariant{};
     nameVariant.Kind = WorldPassNameKind::DepthPrepass;
     nameVariant.IsRecover = isRecover;
-    nameVariant.IsNonOccluding = isNonOccluding;
+    nameVariant.IsNonOccluding = isEarlyNonOccluding;
+    nameVariant.IsLateNonOccluding = isLateNonOccluding;
     const std::string& passName = WorldPassName(*view, nameVariant);
 
     DepthOnlyPassParamsRG params{};
     params.ViewId = viewId;
     params.PassType = DepthPassType::Prepass;
     params.Phase = phase;
-    params.Heads = isNonOccluding ? PrepassHeads::NonOccluding : PrepassHeads::Occluding;
+    params.Heads = isLateNonOccluding    ? PrepassHeads::LateNonOccluding
+                   : isEarlyNonOccluding ? PrepassHeads::NonOccluding
+                                         : PrepassHeads::Occluding;
+    params.SliceIndex = isLateNonOccluding ? 2u : (isEarlyNonOccluding ? 1u : 0u);
     params.DepthBiasEnable = false;
     params.RasterizationSamples = 0;
     const ViewLetterbox letterbox = m_ViewRegistry.GetViewLetterbox(viewId);
@@ -1029,9 +1060,12 @@ Rendering::RenderGraph::RGPass RenderServices::AddWorldDepthPrepassImpl(
         // recover pass draws none.
         if (!isRecover)
         {
+            const ForwardBufferReaders expectedReaders = isLateNonOccluding
+                                                             ? ForwardBufferReaders::WorldPassAndLatePrepass
+                                                             : ForwardBufferReaders::WorldPassAndPrepass;
             for (const auto& bufferRead : m_ViewRegistry.PerView(viewId).ForwardSampledBufferRG)
             {
-                if (bufferRead.Readers == ForwardBufferReaders::WorldPassAndPrepass &&
+                if (bufferRead.Readers == expectedReaders &&
                     bufferRead.For.IsFor(frame) && bufferRead.Buffer.IsValid())
                     p.Read(bufferRead.Buffer, bufferRead.Access);
             }
@@ -1065,9 +1099,22 @@ Rendering::RenderGraph::RGPass RenderServices::AddWorldDepthPrepassImpl(
         [preparedDepth](RenderGraph::RGContext& context)
         { RecordPreparedDepthOnlyPass(context, *preparedDepth); });
 
-    if (isNonOccluding)
-        return pass;
     auto& viewFrame = ViewFrameRGFor(frame, viewId);
+    if (isNonOccluding)
+    {
+        if (pass.IsValid() && viewFrame.IndexedReplayPrepass.IsValid() && viewFrame.DepthPrepassDepth.Id == depth.Id)
+        {
+            for (auto& continuation : viewFrame.IndexedReplayContinuations)
+            {
+                if (!continuation.IsValid())
+                {
+                    continuation = pass;
+                    break;
+                }
+            }
+        }
+        return pass;
+    }
     viewFrame.DepthPrepassDepth = depth;
     if (!isRecover && IndexedDepthReuseEnabled(*m_Device))
     {
