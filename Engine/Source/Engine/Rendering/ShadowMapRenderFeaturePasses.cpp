@@ -180,6 +180,15 @@ CascadeRenderInputs ShadowMapRenderFeature::BuildCascadeCacheInputs(RenderServic
         static_cast<uint32_t>(rs.GetMeshGPURegistry().GetLodSelectionMode());
     in.CasterReduction = CacheKeyCasterReductionLane();
     in.HasContributorDrawCommands = hasContributorCommands;
+    if (const uint64_t contribKey = rs.CascadeContributorContentKey(viewId, cascadeIndex); contribKey != 0u)
+        in.CasterEpoch = HashUtils::HashCombine(in.CasterEpoch, contribKey);
+    if (rs.CascadeContributorDeforms(viewId, cascadeIndex))
+    {
+        if (const uint64_t windKey = rs.WeatherWindContentKey(in.WorldId); windKey != 0u)
+            in.CasterEpoch = HashUtils::HashCombine(in.CasterEpoch, windKey);
+        in.DeformationEpoch = HashUtils::HashCombine(
+            in.DeformationEpoch, rs.CurrentDeformationTimeKey() ^ 0x9E3779B97F4A7C15ull);
+    }
     // Spatial attribution consumes monotonic caster epochs. The equality key
     // also covers material edits and CPU geometry replaced in the same handle.
     in.CasterEpoch = CascadeCasterContentKey(in.CasterEpoch, 0u,
@@ -354,7 +363,9 @@ void ShadowMapRenderFeature::Declare(Rendering::RenderGraph::RGFrame& frame, Ren
         // Use the mask after the full cascade declaration loop. Rigid restores
         // can write the array even when no raster pass reaches that receipt.
         std::optional<uint32_t> scheduledDepthMask;
-        if (buildPyramid && m_Device && m_Device->GetAPI() == Rendering::GraphicsAPI::Vulkan &&
+        if (buildPyramid && m_Device &&
+            (m_Device->GetAPI() == Rendering::GraphicsAPI::Vulkan ||
+             m_Device->GetAPI() == Rendering::GraphicsAPI::Metal) &&
             !IsRigidCascadeCacheEnabled())
             scheduledDepthMask = ScheduledCascadeMask(ctx.View, frame);
         rs.PublishPcssPyramid(ctx.Seam, frame, ctx.View,
@@ -446,7 +457,7 @@ void ShadowMapRenderFeature::PlanCascadeMotionFrame(Rendering::RenderGraph::RGFr
     uint32_t cameraMotionMask = 0u;
     for (uint32_t c = 0; c < numCascades; ++c)
     {
-        const bool cascadeContrib = rs.HasCascadeDepthCommands(viewId, c);
+        const bool cascadeContrib = rs.HasUntrackedCascadeDepthCommands(viewId, c);
         const bool tintContrib = cascadeContrib || tintStreamContrib;
         CascadeRenderInputs depthIn = BuildCascadeCacheInputs(
             rs, viewId, *frameData, c, depthPhys, res, cascadeContrib, m_FitFreezeEnabled,
@@ -698,18 +709,19 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
     CascadeRenderInputs cacheIn = BuildCascadeCacheInputs(
         rs, viewId, *frameData, cascadeIndex,
         static_cast<uint64_t>(frame.PhysicalTexture(shadowArr)), res,
-        rs.HasCascadeDepthCommands(viewId, cascadeIndex), m_FitFreezeEnabled,
+        rs.HasUntrackedCascadeDepthCommands(viewId, cascadeIndex), m_FitFreezeEnabled,
         m_CascadeShadowCache, cacheSlot);
     if (ctx.CascadeMaterialContentKey != 0u)
         cacheIn.CasterEpoch = HashUtils::HashCombine(cacheIn.CasterEpoch, ctx.CascadeMaterialContentKey);
     if (staticLayer.Texture.IsValid())
         cacheIn.StaticLayerId = static_cast<uint64_t>(frame.PhysicalTexture(staticLayer.Texture));
+    const bool anyCascadeContrib = rs.HasCascadeDepthCommands(viewId, cascadeIndex);
     const bool prepareRigid = IsRigidCascadeCacheEnabled() && ctx.HasPendingSkinnedInstances &&
-                              !cacheIn.HasContributorDrawCommands && !rs.GetProfile().IsCompat();
+                              !anyCascadeContrib && !rs.GetProfile().IsCompat();
     const auto viewFit = m_ViewFits.find(viewId);
     const auto* culling = rs.GetGPUCullingPipeline();
     const bool currentFitCulled = !prepareRigid && !rs.GetProfile().IsCompat() &&
-        !cacheIn.HasContributorDrawCommands && ctx.DrawStreamOrdering.IsValid() &&
+        !anyCascadeContrib && ctx.DrawStreamOrdering.IsValid() &&
         viewFit != m_ViewFits.end() && viewFit->second.ReusedCullFit &&
         viewFit->second.CullSubmission.IsFor(frame) && culling &&
         culling->HasScheduledCascadeCull(frame, viewId, static_cast<uint8_t>(cascadeIndex));
@@ -894,7 +906,7 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
     // A cascade that keeps a static layer draws in one of the StaticCasterLayerMode modes.
     StaticCasterLayerMode staticMode = StaticCasterLayerMode::Full;
     std::optional<DepthOnlyPassParamsRG> referenceParams;
-    if (staticLayer.Texture.IsValid())
+    if (staticLayer.Texture.IsValid() && !anyCascadeContrib)
     {
         // The test seam's one branch: log the cascade's newest check, and keep this frame's params for a reference
         // pass.
@@ -1227,7 +1239,7 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareTransmittancePass(
     CascadeRenderInputs cacheIn = BuildCascadeCacheInputs(
         rs, viewId, *frameData, cascadeIndex,
         static_cast<uint64_t>(frame.PhysicalTexture(tintArr)), res,
-        rs.HasCascadeDepthCommands(viewId, cascadeIndex) ||
+        rs.HasUntrackedCascadeDepthCommands(viewId, cascadeIndex) ||
             rs.HasDepthCommands(viewId, DepthPassType::TransmittanceCascade),
         m_FitFreezeEnabled, m_CascadeShadowCache, cacheSlot);
     if (ctx.CascadeMaterialContentKey != 0u)

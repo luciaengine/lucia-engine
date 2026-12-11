@@ -13,6 +13,7 @@
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/Impostors/ImpostorBaker.h"
 #include "Engine/Rendering/Impostors/ImpostorStage.h"
+#include "Engine/Rendering/MaterialVertexAnimation.h"
 #include "Engine/Rendering/MeshLODThresholds.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -21,6 +22,7 @@
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
 #include "Rendering/Core/GPUScene.h"
+#include "Rendering/Core/HashUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -241,6 +243,7 @@ struct ForestNearDraw
     uint64 ClusterMaskedParts = 0;
     uint64 MeshTriangles = 0;
     double FarthestMeshMeters = 0;
+    uint64_t UploadContentHash = 0;
 };
 
 void RecordNearMeshCounts(ForestStageCounts& stages, const ForestNearDraw* near)
@@ -537,6 +540,7 @@ ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> 
     if (!WriteNearCommands(frame, *draw, parts, treeTransforms, coverages, scales, registry, modelRadius, force, producer,
                            static_cast<std::byte*>(upload.Ptr), distances, lodStart, lodEnd, meshKeywords))
         return nullptr;
+    draw->UploadContentHash = Hashing::Fnv1a64(upload.Ptr, bytes);
     return draw;
 }
 
@@ -884,17 +888,54 @@ ForestPlacementFeature::CascadeCoverage ForestPlacementFeature::EmitCascadeCaste
             archive ? session.ArchiveCards : session.Slots, slotCount, gpuView, session.Pages,
             archive ? 6u : kImpostorStripIndexCount, nullptr, {}, {}, 0, archive ? session.ArchivePlacementCount : 0u,
             fades ? std::span<const uint32>(*fades) : std::span<const uint32>{});
+        uint64_t placementContentKey = Hashing::Fnv1a64(&gpuView, sizeof(gpuView));
+        if (!session.Pages.empty())
+            placementContentKey = Hashing::Fnv1a64(
+                session.Pages.data(), session.Pages.size() * sizeof(ForestPlacementGpuPage), placementContentKey);
+        if (fades && !fades->empty())
+            placementContentKey = Hashing::Fnv1a64(
+                fades->data(), fades->size() * sizeof(uint32), placementContentKey);
+        placementContentKey = HashUtils::HashCombine(placementContentKey, archive ? 1ull : 0ull);
+        placementContentKey = HashUtils::HashCombine(placementContentKey, slotCount);
+        placementContentKey = HashUtils::HashCombine(
+            placementContentKey, archive ? uint64_t{session.ArchivePlacementCount} : 0ull);
+        const BufferHandle placementBuffer = archive ? session.ArchiveCards : session.Slots;
+        placementContentKey = HashUtils::HashCombine(placementContentKey, static_cast<uint64_t>(placementBuffer));
         if (!buffers || !EmitForestImpostorShadowDraw(context, cascade, *buffers, session.Indices, card.Sway,
                                                       DrawCommand{.Material = &material, .PassKeywords = crossfade
                                                           ? MaterialKeyword::LodCrossfade : MaterialKeyword::None},
-                                                      archive, distanceGrowth))
+                                                      archive, distanceGrowth, placementContentKey))
             return CascadeCoverage::None;
     }
     if (nearDraw)
     {
         context.Services->EmitCascadeDepthBufferRead(*context.Frame, context.ViewId, cascade, nearDraw->Upload, RGBufferRead::Storage);
         for (const auto& draw : nearDraw->Commands)
-            context.Services->EmitCascadeDepthCommand(context.ViewId, cascade, draw);
+        {
+            uint64_t contentKey = nearDraw->UploadContentHash;
+            if (draw.Material)
+            {
+                contentKey = HashUtils::HashCombine(contentKey, std::hash<GUID>{}(draw.Material->GetGuid()));
+                contentKey = HashUtils::HashCombine(contentKey, draw.Material->GetContentRevision());
+                contentKey = HashUtils::HashCombine(contentKey, draw.Material->GetGpuSceneMaterialIndex());
+            }
+            contentKey = HashUtils::HashCombine(contentKey, static_cast<uint64_t>(draw.PassKeywords));
+            contentKey = HashUtils::HashCombine(contentKey, static_cast<uint64_t>(draw.VertexFlags));
+            contentKey = HashUtils::HashCombine(contentKey, draw.FirstIndex);
+            contentKey = HashUtils::HashCombine(contentKey, draw.IndexCount);
+            contentKey = HashUtils::HashCombine(contentKey, static_cast<uint64_t>(static_cast<uint32_t>(draw.VertexOffset)));
+            contentKey = HashUtils::HashCombine(contentKey, draw.InstanceCount);
+            contentKey = HashUtils::HashCombine(contentKey, draw.FirstInstance);
+            contentKey = HashUtils::HashCombine(contentKey, static_cast<uint64_t>(draw.Geometry.Mesh));
+            contentKey = HashUtils::HashCombine(contentKey, static_cast<uint64_t>(draw.Geometry.AltGeom.VB));
+            contentKey = HashUtils::HashCombine(contentKey, static_cast<uint64_t>(draw.Geometry.AltGeom.IB));
+            contentKey = HashUtils::HashCombine(contentKey, static_cast<uint64_t>(draw.Geometry.AltGeom.IndexType));
+            if (!draw.Bindings.PushConstants.empty())
+                contentKey = HashUtils::HashCombine(
+                    contentKey, Hashing::Fnv1a64(draw.Bindings.PushConstants.data(), draw.Bindings.PushConstants.size()));
+            const bool deforms = draw.Material != nullptr && MaterialAnimatesVertices(*draw.Material);
+            context.Services->EmitTrackedCascadeDepthCommand(context.ViewId, cascade, draw, contentKey, deforms);
+        }
         if (!session.EmittedShadowFade && !session.CardFades.empty())
         {
             session.EmittedShadowFade = true;

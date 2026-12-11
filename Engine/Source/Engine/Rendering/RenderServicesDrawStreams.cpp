@@ -31,6 +31,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Logger/Logger.h"
 #include "Rendering/Common/Utils.h"
+#include "Rendering/Core/HashUtils.h"
 #include "Rendering/Core/BindlessResourceManager.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFormatting.h"
@@ -45,6 +46,7 @@
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/Shader/ShaderReflection.h"
 #include "Rendering/Common/Utils.h"
+#include "Rendering/Core/HashUtils.h"
 #include "Rendering/Passes/SRGBEncodePass.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/Utils/BufferHelpers.h"
@@ -265,7 +267,24 @@ void RenderServices::EmitCascadeDepthCommand(Rendering::ViewId viewId, uint32_t 
     assert(cascade < kMaxDepthEmitCascades && "a sun cascade index is below kMaxDepthEmitCascades");
     if (cascade >= kMaxDepthEmitCascades)
         return;
-    m_ViewRegistry.PerView(viewId).CascadeDepthCommands[cascade].push_back(command);
+    auto& pv = m_ViewRegistry.PerView(viewId);
+    pv.CascadeDepthCommands[cascade].push_back(command);
+    pv.CascadeContributorCache[cascade].HasUntracked = true;
+}
+
+void RenderServices::EmitTrackedCascadeDepthCommand(Rendering::ViewId viewId, uint32_t cascade,
+                                                    const DrawCommand& command, uint64_t contentKey,
+                                                    bool deforms)
+{
+    assert(cascade < kMaxDepthEmitCascades && "a sun cascade index is below kMaxDepthEmitCascades");
+    if (cascade >= kMaxDepthEmitCascades)
+        return;
+    auto& pv = m_ViewRegistry.PerView(viewId);
+    pv.CascadeDepthCommands[cascade].push_back(command);
+    auto& state = pv.CascadeContributorCache[cascade];
+    state.ContentKey = Rendering::HashUtils::HashCombine(state.ContentKey, contentKey);
+    ++state.TrackedCount;
+    state.Deforms = state.Deforms || deforms;
 }
 
 void RenderServices::EmitCascadeDepthBufferRead(Rendering::RenderGraph::RGFrame& frame,
@@ -291,6 +310,34 @@ bool RenderServices::HasCascadeDepthCommands(Rendering::ViewId viewId, uint32_t 
            (cascade < kMaxDepthEmitCascades && !pv->CascadeDepthCommands[cascade].empty());
 }
 
+bool RenderServices::HasUntrackedCascadeDepthCommands(Rendering::ViewId viewId, uint32_t cascade) const
+{
+    const auto* pv = m_ViewRegistry.FindPerView(viewId);
+    if (!pv)
+        return false;
+    return !pv->DepthCommands[static_cast<size_t>(DepthPassType::ShadowCascade)].empty() ||
+           (cascade < kMaxDepthEmitCascades && pv->CascadeContributorCache[cascade].HasUntracked);
+}
+
+uint64_t RenderServices::CascadeContributorContentKey(Rendering::ViewId viewId, uint32_t cascade) const
+{
+    const auto* pv = m_ViewRegistry.FindPerView(viewId);
+    if (!pv || cascade >= kMaxDepthEmitCascades)
+        return 0u;
+    const auto& state = pv->CascadeContributorCache[cascade];
+    if (state.TrackedCount == 0u)
+        return 0u;
+    const uint64_t key = Rendering::HashUtils::HashCombine(
+        state.ContentKey, static_cast<uint64_t>(state.TrackedCount));
+    return key != 0u ? key : 1u;
+}
+
+bool RenderServices::CascadeContributorDeforms(Rendering::ViewId viewId, uint32_t cascade) const
+{
+    const auto* pv = m_ViewRegistry.FindPerView(viewId);
+    return pv != nullptr && cascade < kMaxDepthEmitCascades && pv->CascadeContributorCache[cascade].Deforms;
+}
+
 void RenderServices::ClearDepthCommands()
 {
     m_ViewRegistry.ForEachPerView(
@@ -300,6 +347,7 @@ void RenderServices::ClearDepthCommands()
                 cmds.clear();
             for (auto& cmds : pv.CascadeDepthCommands)
                 cmds.clear();
+            pv.CascadeContributorCache = {};
             pv.CascadeDepthBufferReads.clear();
             pv.NonOccludingPrepassHeads.clear();
         });
@@ -385,6 +433,7 @@ void RenderServices::EmitProducerDepthCommandsForView(Rendering::ViewId viewId,
             pv->DepthCommands[static_cast<size_t>(passType)].clear();
         for (auto& cmds : pv->CascadeDepthCommands)
             cmds.clear();
+        pv->CascadeContributorCache = {};
         pv->CascadeDepthBufferReads.clear();
     }
 

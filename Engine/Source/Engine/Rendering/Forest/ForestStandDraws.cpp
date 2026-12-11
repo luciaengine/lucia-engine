@@ -6,12 +6,14 @@
 #include "ForestPlacementFeature.h"
 #include "ForestPlacementSession.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
+#include "Engine/Rendering/MaterialVertexAnimation.h"
 #include "ForestPlacementGpuData.h"
 #include "ForestPlacementRuntime.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Common/Frustum.h"
+#include "Rendering/Core/HashUtils.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 
 #include <algorithm>
@@ -418,7 +420,40 @@ ScopedSubscription RegisterForestStandMesh(
             {
                 group.Color.Producer = StandProducer();
                 group.Color.SubDraws = ranges;
-                ctx.Services->EmitCascadeDepthCommand(ctx.ViewId, cascade, group.Color);
+                uint64_t contentKey = 0u;
+                if (group.Color.Material)
+                {
+                    contentKey = Rendering::HashUtils::HashCombine(
+                        contentKey, std::hash<GUID>{}(group.Color.Material->GetGuid()));
+                    contentKey = Rendering::HashUtils::HashCombine(contentKey, group.Color.Material->GetContentRevision());
+                    contentKey = Rendering::HashUtils::HashCombine(
+                        contentKey, group.Color.Material->GetGpuSceneMaterialIndex());
+                }
+                contentKey = Rendering::HashUtils::HashCombine(
+                    contentKey, static_cast<uint64_t>(group.Color.PassKeywords));
+                contentKey = Rendering::HashUtils::HashCombine(
+                    contentKey, static_cast<uint64_t>(group.Color.VertexFlags));
+                contentKey = Rendering::HashUtils::HashCombine(
+                    contentKey, static_cast<uint64_t>(group.Color.Geometry.AltGeom.VB));
+                contentKey = Rendering::HashUtils::HashCombine(
+                    contentKey, static_cast<uint64_t>(group.Color.Geometry.AltGeom.IB));
+                contentKey = Rendering::HashUtils::HashCombine(
+                    contentKey, static_cast<uint64_t>(group.Color.Geometry.AltGeom.IndexType));
+                contentKey = Rendering::HashUtils::HashCombine(contentKey, group.Color.FirstIndex);
+                contentKey = Rendering::HashUtils::HashCombine(contentKey, group.Color.IndexCount);
+                contentKey = Rendering::HashUtils::HashCombine(
+                    contentKey, static_cast<uint64_t>(static_cast<uint32_t>(group.Color.VertexOffset)));
+                if (!group.Color.Bindings.PushConstants.empty())
+                    contentKey = Rendering::HashUtils::HashCombine(
+                        contentKey,
+                        Hashing::Fnv1a64(group.Color.Bindings.PushConstants.data(),
+                                         group.Color.Bindings.PushConstants.size()));
+                if (!ranges.empty())
+                    contentKey = Rendering::HashUtils::HashCombine(
+                        contentKey, Hashing::Fnv1a64(ranges.data(), ranges.size_bytes()));
+                const bool deforms = group.Color.Material != nullptr &&
+                                     MaterialAnimatesVertices(*group.Color.Material);
+                ctx.Services->EmitTrackedCascadeDepthCommand(ctx.ViewId, cascade, group.Color, contentKey, deforms);
             };
             if (!fades.empty())
             {

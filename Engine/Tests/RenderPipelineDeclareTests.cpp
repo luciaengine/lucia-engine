@@ -1,4 +1,5 @@
 #include "Core/CpuProfiler.h"
+#include "Core/Time.h"
 #include "ScopedPipelineFrame.h"
 #include "EngineLogCapture.h"
 #include <map>
@@ -32165,6 +32166,320 @@ TEST(RenderPipelineDeclareTests, ShadowMinMaxPyramidDeclaresAndPublishesOnlyForE
         device->WaitForIdle();
 
         depHandle.Reset();
+        rs.Shutdown();
+    }
+}
+
+#if defined(__APPLE__)
+TEST(RenderPipelineDeclareTests, ShadowMinMaxPyramidSkipsWhenAllMetalCascadesAreCached)
+{
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::Metal;
+    desc.enableSwapchain = false;
+    std::unique_ptr<IDevice> device = DeviceFactory::CreateDevice(desc);
+    if (!device || !device->Initialize(desc) || device->GetAPI() != GraphicsAPI::Metal)
+        GTEST_SKIP() << "Metal device unavailable";
+    if (!device->GetCapabilities().supportsBindlessResources)
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "PCSS requires bindless resources";
+    }
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& feature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig cfg{};
+        cfg.NumCascades = 2;
+        cfg.Resolution = 128;
+        ASSERT_TRUE(feature.Initialize(device.get(), cfg));
+        feature.SetFilterQuality(ShadowFilterQuality::PCSS);
+        feature.SetMotionCap(0);
+
+        const CameraId camId = rs.Views().AllocateCamera("MetalPyrCam");
+        CameraData cd{};
+        cd.view = Mathematics::Matrix4x4::Identity();
+        cd.proj = Mathematics::Matrix4x4::Identity();
+        cd.viewProj = Mathematics::Matrix4x4::Identity();
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(cd), kTestCameraRanges);
+        const ViewId viewId = rs.Views().AllocateView("MetalPyrView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+
+        CascadeFrameData fit{};
+        fit.NumCascades = 2;
+        for (uint32_t c = 0; c < fit.NumCascades; ++c)
+        {
+            fit.LightVP[c] = Mathematics::Matrix4x4::Identity();
+            fit.LightVPRel[c] = fit.LightVP[c];
+            fit.OrthoHalfExtent[c] = 16.0f;
+            fit.DepthSpan[c] = 32.0f;
+        }
+
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        constexpr float kLightDir[3] = {0.0f, -1.0f, 0.0f};
+        auto countPyramidPasses = [&]() -> uint32_t
+        {
+            uint32_t n = 0;
+            for (size_t p = 0; p < frame.Graph().PassCount(); ++p)
+                if (std::string(frame.Graph().PassName(static_cast<RenderGraph::RGPassId>(p)))
+                        .find("ShadowMinMaxPyramid") != std::string::npos)
+                    ++n;
+            return n;
+        };
+
+        for (uint64_t f = 0; f < 3; ++f)
+        {
+            frame.BeginFrame(f);
+            rs.BeginWorldDrawFrame();
+            rs.BuildWorldBatchKeys();
+            feature.CacheFrameData(viewId, fit);
+            auto ctx = rs.MakeFeatureDeclareContext(frame, viewId, 2u, 128u, kLightDir, {});
+            ctx.ViewNeedsCascades = true;
+            feature.Declare(frame, rs, ctx);
+            const uint32_t pyrPasses = countPyramidPasses();
+            if (f < 2)
+                EXPECT_GT(pyrPasses, 0u) << "frame " << f;
+            else
+                EXPECT_EQ(pyrPasses, 0u) << "Metal must reuse cached PCSS pyramid when no cascade renders";
+            const auto anchor = frame.ImportPersistentTexture("MetalPyr.Anchor", ColorTargetDesc());
+            frame.AddPass("MetalPyr.Anchor", 0,
+                [anchor](RenderGraph::RGPassBuilder& p) { p.AttachColor(0, anchor, {.Load = RenderGraph::RGLoadOp::Clear}); },
+                [](RenderGraph::RGContext&) {});
+            frame.MarkOutput(anchor);
+            frame.Execute();
+            device->WaitForIdle();
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+#endif
+
+// A cache-tracked static cascade producer caches cleanly once settled, re-renders only when its
+// content key changes, and immediately reverts to ContributorPresent if an untracked draw is added.
+TEST(RenderPipelineDeclareTests, TrackedStaticCascadeProducerCachesAndInvalidatesOnContentChange)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No headless device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device));
+        auto& feature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig cfg{};
+        cfg.NumCascades = 3;
+        cfg.Resolution = 128;
+        ASSERT_TRUE(feature.Initialize(device, cfg));
+        feature.SetMotionCap(0);
+
+        const CameraId camId = rs.Views().AllocateCamera("TrackedStaticCam");
+        CameraData cd{};
+        cd.view = Mathematics::Matrix4x4::Identity();
+        cd.proj = Mathematics::Matrix4x4::Identity();
+        cd.viewProj = Mathematics::Matrix4x4::Identity();
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(cd), kTestCameraRanges);
+        const ViewId viewId = rs.Views().AllocateView("TrackedStaticView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+
+        CascadeFrameData fit{};
+        fit.NumCascades = 3;
+        for (uint32_t c = 0; c < fit.NumCascades; ++c)
+        {
+            fit.LightVP[c] = Mathematics::Matrix4x4::Identity();
+            fit.LightVPRel[c] = fit.LightVP[c];
+            fit.OrthoHalfExtent[c] = 16.0f;
+            fit.DepthSpan[c] = 32.0f;
+        }
+
+        FramePools pools(device);
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        constexpr float kLightDir[3] = {0.0f, -1.0f, 0.0f};
+        auto findCascadePass = [&](uint32_t cascade) -> RenderGraph::RGPassId
+        {
+            const std::string name = "Cascade" + std::to_string(cascade);
+            const auto& graph = frame.Graph();
+            for (RenderGraph::RGPassId p = 0; p < graph.PassCount(); ++p)
+                if (name == graph.PassName(p))
+                    return p;
+            return RenderGraph::kInvalidId;
+        };
+        auto executeStep = [&]()
+        {
+            const auto anchor = frame.ImportPersistentTexture("TrackedStatic.Anchor", ColorTargetDesc());
+            frame.AddPass("TrackedStatic.Anchor", 0,
+                [anchor](RenderGraph::RGPassBuilder& p) { p.AttachColor(0, anchor, {.Load = RenderGraph::RGLoadOp::Clear}); },
+                [](RenderGraph::RGContext&) {});
+            frame.MarkOutput(anchor);
+            frame.Execute();
+            device->WaitForIdle();
+        };
+
+        for (uint64_t f = 0; f < 2; ++f)
+        {
+            frame.BeginFrame(f);
+            rs.BeginWorldDrawFrame();
+            rs.BuildWorldBatchKeys();
+            feature.CacheFrameData(viewId, fit);
+            rs.EmitTrackedCascadeDepthCommand(viewId, 0, DrawCommand{}, 101u, false);
+            feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+            EXPECT_NE(findCascadePass(0), RenderGraph::kInvalidId) << "frame " << f;
+            executeStep();
+        }
+
+        // Settled with identical key: cascade 0 skips as Cached.
+        frame.BeginFrame(2);
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        feature.CacheFrameData(viewId, fit);
+        rs.EmitTrackedCascadeDepthCommand(viewId, 0, DrawCommand{}, 101u, false);
+        feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+        EXPECT_EQ(findCascadePass(0), RenderGraph::kInvalidId)
+            << "tracked static cascade producer with unchanged key must cache";
+        EXPECT_EQ(findCascadePass(1), RenderGraph::kInvalidId);
+        executeStep();
+
+        // Changed content key: cascade 0 invalidates while cascade 1 stays cached.
+        frame.BeginFrame(3);
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        feature.CacheFrameData(viewId, fit);
+        rs.EmitTrackedCascadeDepthCommand(viewId, 0, DrawCommand{}, 202u, false);
+        feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+        EXPECT_NE(findCascadePass(0), RenderGraph::kInvalidId)
+            << "changed tracked content key must invalidate cascade 0";
+        EXPECT_EQ(findCascadePass(1), RenderGraph::kInvalidId);
+        executeStep();
+
+        // Since the cascade fit is already settled, the single updated render settles the new key
+        // and the next frame caches immediately.
+        frame.BeginFrame(4);
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        feature.CacheFrameData(viewId, fit);
+        rs.EmitTrackedCascadeDepthCommand(viewId, 0, DrawCommand{}, 202u, false);
+        feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+        EXPECT_EQ(findCascadePass(0), RenderGraph::kInvalidId)
+            << "settled updated key must cache again";
+        executeStep();
+
+        // Mixing in an untracked draw pins cascade 0 every frame.
+        frame.BeginFrame(5);
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        feature.CacheFrameData(viewId, fit);
+        rs.EmitTrackedCascadeDepthCommand(viewId, 0, DrawCommand{}, 202u, false);
+        rs.EmitCascadeDepthCommand(viewId, 0, DrawCommand{});
+        feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+        EXPECT_NE(findCascadePass(0), RenderGraph::kInvalidId)
+            << "untracked draw must revert cascade 0 to ContributorPresent";
+        executeStep();
+
+        rs.Shutdown();
+    }
+}
+
+// A cache-tracked deforming cascade producer reports CasterDeformed when the simulation clock
+// advances, so the motion cap staggers cascades across frames instead of rendering all of them at once.
+TEST(RenderPipelineDeclareTests, TrackedDeformingCascadeProducerClassifiesCasterDeformedAndDefers)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No headless device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device));
+        auto& feature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig cfg{};
+        cfg.NumCascades = 3;
+        cfg.Resolution = 128;
+        ASSERT_TRUE(feature.Initialize(device, cfg));
+        feature.SetMotionCap(1);
+
+        const CameraId camId = rs.Views().AllocateCamera("TrackedDeformCam");
+        CameraData cd{};
+        cd.view = Mathematics::Matrix4x4::Identity();
+        cd.proj = Mathematics::Matrix4x4::Identity();
+        cd.viewProj = Mathematics::Matrix4x4::Identity();
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(cd), kTestCameraRanges);
+        const ViewId viewId = rs.Views().AllocateView("TrackedDeformView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+
+        CascadeFrameData fit{};
+        fit.NumCascades = 3;
+        for (uint32_t c = 0; c < fit.NumCascades; ++c)
+        {
+            fit.LightVP[c] = Mathematics::Matrix4x4::Identity();
+            fit.LightVPRel[c] = fit.LightVP[c];
+            fit.OrthoHalfExtent[c] = 16.0f;
+            fit.DepthSpan[c] = 32.0f;
+        }
+
+        FramePools pools(device);
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        constexpr float kLightDir[3] = {0.0f, -1.0f, 0.0f};
+        auto findCascadePass = [&](uint32_t cascade) -> RenderGraph::RGPassId
+        {
+            const std::string name = "Cascade" + std::to_string(cascade);
+            const auto& graph = frame.Graph();
+            for (RenderGraph::RGPassId p = 0; p < graph.PassCount(); ++p)
+                if (name == graph.PassName(p))
+                    return p;
+            return RenderGraph::kInvalidId;
+        };
+        auto executeStep = [&]()
+        {
+            const auto anchor = frame.ImportPersistentTexture("TrackedDeform.Anchor", ColorTargetDesc());
+            frame.AddPass("TrackedDeform.Anchor", 0,
+                [anchor](RenderGraph::RGPassBuilder& p) { p.AttachColor(0, anchor, {.Load = RenderGraph::RGLoadOp::Clear}); },
+                [](RenderGraph::RGContext&) {});
+            frame.MarkOutput(anchor);
+            frame.Execute();
+            device->WaitForIdle();
+        };
+
+        for (uint64_t f = 0; f < 2; ++f)
+        {
+            frame.BeginFrame(f);
+            rs.BeginWorldDrawFrame();
+            rs.BuildWorldBatchKeys();
+            feature.CacheFrameData(viewId, fit);
+            for (uint32_t c = 0; c < fit.NumCascades; ++c)
+                rs.EmitTrackedCascadeDepthCommand(viewId, c, DrawCommand{}, 303u + c, true);
+            feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+            executeStep();
+        }
+
+        // Without advancing the clock, tracked deforming cascades hit the cache.
+        frame.BeginFrame(2);
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        feature.CacheFrameData(viewId, fit);
+        for (uint32_t c = 0; c < fit.NumCascades; ++c)
+            rs.EmitTrackedCascadeDepthCommand(viewId, c, DrawCommand{}, 303u + c, true);
+        feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+        for (uint32_t c = 0; c < fit.NumCascades; ++c)
+            EXPECT_EQ(findCascadePass(c), RenderGraph::kInvalidId) << "frozen clock cascade " << c;
+        executeStep();
+
+        // Advance simulation time: all 3 cascades become CasterDeformed, and motionCap=1 defers at
+        // least one cascade instead of rendering all 3 as ContributorPresent.
+        Time::Detail::SetFrameDeltaTime(0.016f);
+        frame.BeginFrame(3);
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        feature.CacheFrameData(viewId, fit);
+        for (uint32_t c = 0; c < fit.NumCascades; ++c)
+            rs.EmitTrackedCascadeDepthCommand(viewId, c, DrawCommand{}, 303u + c, true);
+        feature.Declare(frame, rs, rs.MakeFeatureDeclareContext(frame, viewId, fit.NumCascades, cfg.Resolution, kLightDir, {}));
+        uint32_t rendered = 0;
+        for (uint32_t c = 0; c < fit.NumCascades; ++c)
+            if (findCascadePass(c) != RenderGraph::kInvalidId)
+                ++rendered;
+        EXPECT_LT(rendered, fit.NumCascades)
+            << "tracked deforming cascade producers must defer under the motion cap, not render all as ContributorPresent";
+        EXPECT_GT(rendered, 0u);
+        executeStep();
+
         rs.Shutdown();
     }
 }

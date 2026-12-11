@@ -35,7 +35,8 @@ bool EmitForestImpostorDraw(const ForwardEmitContext& context,
 /// has the size of the card that the camera sees.
 bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascade,
     const ForestPlacementCull::DrawBuffers& buffers, Rendering::BufferHandle cardIndices,
-    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad, const Mathematics::Vector2& distanceGrowth);
+    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad, const Mathematics::Vector2& distanceGrowth,
+    uint64_t placementContentKey = 0);
 
 /// What a color card faces (forestCard.viewer in forest_impostor.glsl) and where the distance growth of
 /// every card measures from (forestCard.growthEye): the camera eye relative to the render origin, with w = 1.

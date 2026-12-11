@@ -172,6 +172,18 @@ public:
         // (RenderServices::EmitCascadeDepthCommand). A ShadowCascade draw in DepthCommands draws
         // into every cascade; a draw here draws only into its own. Same lifetime as DepthCommands.
         std::array<std::vector<DrawCommand>, kMaxDepthEmitCascades> CascadeDepthCommands;
+        // Per-cascade cache tracking for contributor draws. Untracked draws (EmitCascadeDepthCommand)
+        // pin the cascade every frame; tracked draws (EmitTrackedCascadeDepthCommand) feed an explicit
+        // content digest and deformation flag into CascadeShadowCache so static/swaying cascades can skip
+        // or stagger cleanly.
+        struct CascadeContributorCacheState
+        {
+            uint64_t ContentKey = 0;
+            uint32_t TrackedCount = 0;
+            bool HasUntracked = false;
+            bool Deforms = false;
+        };
+        std::array<CascadeContributorCacheState, kMaxDepthEmitCascades> CascadeContributorCache{};
         // A buffer that the draws of one cascade read (RenderServices::EmitCascadeDepthBufferRead).
         // The cascade pass of the frame that the buffer was imported into declares the read.
         struct CascadeDepthBufferRead

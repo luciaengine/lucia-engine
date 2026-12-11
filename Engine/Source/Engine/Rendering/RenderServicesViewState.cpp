@@ -40,6 +40,9 @@
 #include "Logger/Logger.h"
 #include "Memory/ScratchScope.h"
 #include "Rendering/Common/Utils.h"
+#include "Rendering/Core/HashUtils.h"
+
+#include <bit>
 #include "Rendering/Core/BindlessResourceManager.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFormatting.h"
@@ -461,6 +464,40 @@ void RenderServices::PackViewMaterialGlobals(ViewId viewId, uint64 worldId, Forw
         ubo.CollectionOverrides = *values;
     ubo.WeatherWind.Count[1] = std::clamp(settings.WaterDropSize, 0.25f, 2.0f);
     ubo.WeatherWind.Count[2] = std::clamp(settings.WaterRippleSpeed, 0.0f, 4.0f);
+}
+
+bool RenderServices::HasActiveWeatherWind(uint64 worldId) const
+{
+    const WeatherWindGPU* wind = m_WorldWeatherWind.Find(worldId);
+    if (!wind || wind->Count[0] < 1.0f)
+        return false;
+    const uint32 count = std::min<uint32>(static_cast<uint32>(wind->Count[0]), kMaxWeatherWindVolumes);
+    for (uint32 i = 0; i < count; ++i)
+    {
+        const float vx = wind->Volumes[i].VelocityWeight[0];
+        const float vz = wind->Volumes[i].VelocityWeight[2];
+        if (vx * vx + vz * vz > 1e-8f)
+            return true;
+    }
+    return false;
+}
+
+uint64_t RenderServices::WeatherWindContentKey(uint64 worldId) const
+{
+    const WeatherWindGPU* wind = m_WorldWeatherWind.Find(worldId);
+    if (!wind || wind->Count[0] < 1.0f)
+        return 0u;
+    const uint32 count = std::min<uint32>(static_cast<uint32>(wind->Count[0]), kMaxWeatherWindVolumes);
+    uint64_t key = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, count);
+    return Hashing::Fnv1a64(wind->Volumes, static_cast<size_t>(count) * sizeof(WeatherWindVolumeGPU), key);
+}
+
+uint64_t RenderServices::CurrentDeformationTimeKey() const
+{
+    const float t = const_cast<ViewTemporalHistory&>(m_ViewTemporalHistory)
+                        .ResolveDeformationClock(Time::GetCumulativeSeconds())
+                        .TimeSeconds;
+    return static_cast<uint64_t>(std::bit_cast<uint32_t>(t));
 }
 
 ForwardLightUBO RenderServices::BuildViewLightUBO(ViewId viewId, uint64 worldId)

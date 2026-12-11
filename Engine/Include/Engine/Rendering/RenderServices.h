@@ -1839,6 +1839,12 @@ class RenderServices
     /// material and keywords for its depth variant. Blend and Transmission materials are skipped.
     void EmitCascadeDepthCommand(::GameEngine::Rendering::ViewId viewId, uint32_t cascade,
                                  const DrawCommand& command);
+    /// Adds a cache-tracked draw to one fitted sun cascade. `contentKey` hashes every non-clock input
+    /// that can alter rasterized depth; `deforms` marks vertex-clock animation so CascadeShadowCache
+    /// reports CasterDeformed instead of ContributorPresent when only simulation time advances.
+    void EmitTrackedCascadeDepthCommand(::GameEngine::Rendering::ViewId viewId, uint32_t cascade,
+                                        const DrawCommand& command, uint64_t contentKey,
+                                        bool deforms = false);
     /// Makes the view's cascade pass `cascade` in `frame` read `buffer`: the indirect arguments
     /// and the storage that its cascade draws read. This gives the graph the edge from the pass
     /// that writes the buffer. `frame` is the frame that the buffer was imported into.
@@ -1849,6 +1855,12 @@ class RenderServices
     /// True when a producer drew into the sun cascade this frame, through the view-wide
     /// ShadowCascade stream or through the cascade's own stream.
     bool HasCascadeDepthCommands(::GameEngine::Rendering::ViewId viewId, uint32_t cascade) const;
+    bool HasUntrackedCascadeDepthCommands(::GameEngine::Rendering::ViewId viewId, uint32_t cascade) const;
+    uint64_t CascadeContributorContentKey(::GameEngine::Rendering::ViewId viewId, uint32_t cascade) const;
+    bool CascadeContributorDeforms(::GameEngine::Rendering::ViewId viewId, uint32_t cascade) const;
+    bool HasActiveWeatherWind(uint64 worldId) const;
+    uint64_t WeatherWindContentKey(uint64 worldId) const;
+    uint64_t CurrentDeformationTimeKey() const;
     bool HasShadowCasters(::GameEngine::Rendering::ViewId viewId) const;
     bool ViewNeedsShadowCascadePasses(::GameEngine::Rendering::ViewId viewId) const;
     void ClearDepthCommands();

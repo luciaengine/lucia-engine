@@ -8,6 +8,7 @@
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Rendering/Core/HashUtils.h"
 
 #include <array>
 #include <cstring>
@@ -37,6 +38,7 @@ struct ForestCardBindings
     std::span<const DrawBindings::BufferEntry> Buffers;
     Rendering::RenderGraph::RGBuffer Parameters;
     Rendering::BufferHandle Args;
+    uint64_t ParamsHash = 0;
 };
 
 void BindForestCard(DrawCommand& command, Rendering::BufferHandle indices, Rendering::BufferHandle args,
@@ -83,7 +85,8 @@ std::optional<ForestCardBindings> PrepareForestBindings(Rendering::RenderGraph::
     }};
     if (extra)
         bindings[5] = *extra;
-    return ForestCardBindings{std::span(bindings).first(extra ? 6u : 5u), parameterBuffer, frame.PhysicalBuffer(buffers.Args)};
+    return ForestCardBindings{std::span(bindings).first(extra ? 6u : 5u), parameterBuffer, frame.PhysicalBuffer(buffers.Args),
+                              Hashing::Fnv1a64(params.data(), params.size())};
 }
 
 // The camera of the view, when it has an eye in an active render origin.
@@ -108,7 +111,7 @@ std::optional<ForestCardBindings> PrepareForestCard(Rendering::RenderGraph::RGFr
     params.Material[2] = static_cast<uint32>(material.GetFloat(HashStringId("impostorSilhouetteFrameSize")));
     params.Viewer = viewer;
     params.DistanceGrowth = {distanceGrowth.x, distanceGrowth.y, 0, 0};
-    params.GrowthEye = ForestCardEyeViewer(camera);
+    params.GrowthEye = distanceGrowth.y != 0.0f ? ForestCardEyeViewer(camera) : Mathematics::Vector4{};
     params.Material[3] = singleQuad ? 1u : 0u;
 
     const DrawBindings::BufferEntry fadeBinding{
@@ -172,7 +175,8 @@ bool EmitForestImpostorDraw(const ForwardEmitContext& context, const ForestPlace
 
 bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascade,
     const ForestPlacementCull::DrawBuffers& buffers, Rendering::BufferHandle cardIndices,
-    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad, const Mathematics::Vector2& distanceGrowth)
+    const ImpostorFoliageSway& sway, DrawCommand card, bool singleQuad, const Mathematics::Vector2& distanceGrowth,
+    uint64_t placementContentKey)
 {
     using namespace Rendering::RenderGraph;
     if (!context.Frame || !context.Services || !context.Cascades || cascade >= context.Cascades->Count ||
@@ -214,7 +218,17 @@ bool EmitForestImpostorShadowDraw(const DepthEmitContext& context, uint32 cascad
     BindForestCard(card, cardIndices, prepared->Args, prepared->Buffers);
     static const auto producer = Rendering::DrawProducerRegistry::Register("ForestImpostorShadow");
     card.Producer = producer;
-    services.EmitCascadeDepthCommand(context.ViewId, cascade, card);
+    uint64_t contentKey = prepared->ParamsHash;
+    contentKey = Rendering::HashUtils::HashCombine(contentKey, std::hash<GUID>{}(material.GetGuid()));
+    contentKey = Rendering::HashUtils::HashCombine(contentKey, material.GetContentRevision());
+    contentKey = Rendering::HashUtils::HashCombine(contentKey, static_cast<uint64_t>(card.PassKeywords));
+    contentKey = Rendering::HashUtils::HashCombine(contentKey, static_cast<uint64_t>(cardIndices));
+    contentKey = Rendering::HashUtils::HashCombine(contentKey, static_cast<uint64_t>(frame.PhysicalBuffer(buffers.Slots)));
+    contentKey = Rendering::HashUtils::HashCombine(contentKey, placementContentKey);
+    const auto* viewDesc = services.Views().FindViewDesc(context.ViewId);
+    const uint64 worldId = viewDesc ? viewDesc->worldId : 0u;
+    const bool deforms = sway.MaxDisplacement > 0.0f && services.HasActiveWeatherWind(worldId);
+    services.EmitTrackedCascadeDepthCommand(context.ViewId, cascade, card, contentKey, deforms);
     return true;
 }
 
