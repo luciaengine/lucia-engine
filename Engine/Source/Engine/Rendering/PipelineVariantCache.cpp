@@ -1050,6 +1050,12 @@ ShaderCacheKey PipelineVariantCache::MakeShaderCacheKey(const Material& material
     ShaderCacheKey cacheKey;
     cacheKey.VariantKey = material.GetVariantKey();
     cacheKey.VariantKey.materialKeywords |= key.PassKeywords;
+    if (key.DepthTest == ColorDepthTest::EqualToPrepass && !key.Target.Compatibility &&
+        Rendering::HasKeyword(material.GetVariantKey().materialKeywords,
+                                Rendering::MaterialKeyword::AlphaTest))
+    {
+        cacheKey.VariantKey.materialKeywords |= Rendering::MaterialKeyword::PrepassCoverageEqual;
+    }
     if (key.VertexFlags != Rendering::VertexAttributeFlags::None)
         cacheKey.VariantKey.vertexFlags = key.VertexFlags;
     const MaterialCompileSpec& spec = material.GetCompileSpec();

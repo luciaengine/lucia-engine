@@ -2657,10 +2657,14 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     if (!isRecover && scope == WorldPassDrawScope::All)
         m_ViewRegistry.PerView(viewId).DeclaredWorldPassKeywords = passKeywords;
 
+    const auto* shadowFeature = GetFeature<ShadowMapRenderFeature>();
+    // Shadow diagnostics can return a color before applying the ordinary alpha cutoff.
+    const bool usesShadowDebug = shadowFeature && shadowFeature->GetDebugMode() != ShadowDebugMode::Off;
+
     // Asked here, before either pass records. This depth is the prepass's own (hasDepthPrepass), and the
     // prepass records with its formats and the entity depth keywords.
     FlatSet<uint64_t> prepassTestedHeads;
-    if (hasDepthPrepass && !isRecover && scope != WorldPassDrawScope::TransmissiveOnly)
+    if (hasDepthPrepass && !isRecover && scope != WorldPassDrawScope::TransmissiveOnly && !usesShadowDebug)
     {
         const RenderGraph::RGResourceDesc& depthDesc = frame.Graph().ResourceDesc(targets.Depth.Id);
         if (const std::optional<Rendering::PipelineFormatKey> prepassFormats = CameraPrepassFormatKey(
@@ -2764,9 +2768,6 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                               ? targets.VolumetricFog : RenderGraph::RGTexture{};
     data->FogSampler = m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp);
 
-    const auto* shadowFeature = GetFeature<ShadowMapRenderFeature>();
-    // Shadow diagnostics can return a color before applying the ordinary alpha cutoff.
-    const bool usesShadowDebug = shadowFeature && shadowFeature->GetDebugMode() != ShadowDebugMode::Off;
     const bool reuseIndexedDepth = !isRecover && scope != WorldPassDrawScope::TransmissiveOnly &&
         !usesShadowDebug && IndexedDepthReuseEnabled(*m_Device);
     result.Pass = frame.AddPass(
