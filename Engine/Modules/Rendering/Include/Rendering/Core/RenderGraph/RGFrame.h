@@ -1242,6 +1242,12 @@ class RGFrame
     std::vector<uint32_t> m_ScratchTransferUsage;
     // Per pass id: 1 when the pass declares an indirect read (sets RenderPassDesc::mayDrawIndirectCount).
     std::vector<uint8_t> m_ScratchPassReadsIndirect;
+    // Per-pass index into m_Graph.Accesses() built lazily when a submission's command list tracks
+    // pass resource uses.
+    std::vector<uint32_t> m_ScratchPassAccessCounts;
+    std::vector<uint32_t> m_ScratchPassAccessOffsets;
+    std::vector<uint32_t> m_ScratchPassAccessIndices;
+    std::vector<CommandList::PassResourceUse> m_ScratchPassResourceUses;
 
     // ── A2.4-P0-R parallel record ──
     // Injected per-frame by the host; empty ⇒ serial fallback.

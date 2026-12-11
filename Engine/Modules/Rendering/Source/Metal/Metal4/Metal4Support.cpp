@@ -146,4 +146,9 @@ bool Metal4BarrierFeedsArguments(const ResourceBarrier& barrier)
            HasStage(barrier.dstStageMask, PipelineStageMask::DrawIndirect);
 }
 
+MTL::Stages Metal4StagesForEngineMask(uint64_t mask)
+{
+    return StagesForEngineMask(mask);
+}
+
 } // namespace GameEngine::Rendering

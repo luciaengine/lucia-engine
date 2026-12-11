@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
 
@@ -47,6 +48,11 @@ class Metal4EncoderFences
     void RecordWrite(BufferHandle buffer);
     void RecordWrite(TextureHandle texture);
 
+    /// Starts a pass scope whose declared resource uses govern fence tracking until EndPassUses.
+    void BeginPassUses(const CommandList::PassResourceUse* uses, size_t count);
+    /// Closes the active pass scope, releasing its resource phase list.
+    void EndPassUses();
+
     /// Gives the new encoder its fence. Call once, right after the encoder is created.
     void BeginEncoder();
     /// Encodes the fence update of the open encoder. Call right before endEncoding.
@@ -54,6 +60,9 @@ class Metal4EncoderFences
     /// Before a command in the open encoder: records it as a user of the resources in a use phase and
     /// encodes the fence waits for the stages `encoderStages` that the encoder runs.
     void Flush(MTL4::CommandEncoder* encoder, MTL::Stages encoderStages);
+
+    uint32_t CurrentEncoderWaitCount() const { return m_CurrentEncoderWaitCount; }
+    uint32_t TotalFenceWaits() const { return m_TotalFenceWaits; }
 
   private:
     static constexpr uint32_t kNoEncoder = UINT32_MAX;
@@ -65,6 +74,7 @@ class Metal4EncoderFences
         uint64_t Key;
         MTL::Stages Stages;
         bool Writes;
+        bool HasRecordedWriter;
         std::vector<uint32_t> WaitOn;
         uint32_t LastEncoder;
     };
@@ -74,22 +84,27 @@ class Metal4EncoderFences
         std::vector<uint32_t> Writers;
         std::vector<uint32_t> Readers;
     };
-    struct WaitedFence
-    {
-        MTL::Fence* Fence;
-        MTL::Stages Stages;
-    };
 
     static uint64_t KeyOf(const ResourceBarrier& barrier);
+    static uint64_t KeyOf(const CommandList::PassResourceUse& use);
     void RecordWrite(uint64_t key);
     void AddUser(const ActiveUse& use);
+    ActiveUse MakeActiveUse(uint64_t key, MTL::Stages stages, bool writes, bool& outHasRecordedWriter);
 
     Metal4Context& m_Context;
     Metal4Recording* m_Recording = nullptr;
     uint32_t m_OpenEncoder = kNoEncoder;
     FlatMap<uint64_t, Users> m_Users;
     std::vector<ActiveUse> m_ActiveUses;
-    std::vector<WaitedFence> m_WaitedFences; // scratch of Flush
+    // O(1) per-Flush deduplication of encoder fence waits indexed by encoder id.
+    std::vector<uint32_t> m_WaitedStamp;
+    std::vector<MTL::Stages> m_WaitedStages;
+    std::vector<uint32_t> m_WaitedIndices;
+    uint32_t m_FlushSeq = 0;
+    uint32_t m_CurrentEncoderWaitCount = 0;
+    uint32_t m_TotalFenceWaits = 0;
+    bool m_PassScoped = false;
+    bool m_CommandsSinceBarrier = false;
     bool m_CommandsInList = false;
 };
 

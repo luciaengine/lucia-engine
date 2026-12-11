@@ -25,5 +25,7 @@ bool Metal4BarrierSourceWrites(const ResourceBarrier& barrier);
 bool Metal4BarrierDestinationWrites(const ResourceBarrier& barrier);
 /// True when the work after the barrier reads the resource as draw or dispatch arguments.
 bool Metal4BarrierFeedsArguments(const ResourceBarrier& barrier);
+/// Translates engine PipelineStageMask bits to Metal 4 stages.
+MTL::Stages Metal4StagesForEngineMask(uint64_t mask);
 
 } // namespace GameEngine::Rendering

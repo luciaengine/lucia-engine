@@ -639,6 +639,32 @@ void RGFrame::RecordAndSubmit()
     bool queryResetDone = false;
 
     const std::vector<RGSubmission>& submissions = m_Graph.Submissions();
+    bool passAccessIndexBuilt = false;
+    auto ensurePassAccessIndex = [&]()
+    {
+        if (passAccessIndexBuilt)
+            return;
+        passAccessIndexBuilt = true;
+        const auto& accesses = m_Graph.Accesses();
+        m_ScratchPassAccessCounts.assign(passCount, 0u);
+        for (const RGAccessRecord& a : accesses)
+        {
+            if (a.Pass < passCount)
+                ++m_ScratchPassAccessCounts[a.Pass];
+        }
+        m_ScratchPassAccessOffsets.assign(passCount + 1u, 0u);
+        for (uint32_t pi = 0; pi < passCount; ++pi)
+            m_ScratchPassAccessOffsets[pi + 1u] = m_ScratchPassAccessOffsets[pi] + m_ScratchPassAccessCounts[pi];
+        m_ScratchPassAccessIndices.resize(m_ScratchPassAccessOffsets[passCount]);
+        std::copy(m_ScratchPassAccessOffsets.begin(), m_ScratchPassAccessOffsets.begin() + passCount,
+                  m_ScratchPassAccessCounts.begin());
+        for (uint32_t ai = 0; ai < static_cast<uint32_t>(accesses.size()); ++ai)
+        {
+            const RGPassId pass = accesses[ai].Pass;
+            if (pass < passCount)
+                m_ScratchPassAccessIndices[m_ScratchPassAccessCounts[pass]++] = ai;
+        }
+    };
     uint32_t exportAfter = kInvalidId;
     if (m_ExportPassCount && submissions.size() == 1 && submissions.front().PhysicalQueue == 0 &&
         m_Device->GetAPI() == GraphicsAPI::Metal)
@@ -666,6 +692,10 @@ void RGFrame::RecordAndSubmit()
             queryResetDone = true;
         }
         const bool subSupportsTimestamps = qp && qp->SupportsTimestamps(cl);
+        const bool tracksPassUses = cl->TracksPassResourceUses();
+        const bool hoistFirstTouch = !tracksPassUses;
+        if (tracksPassUses)
+            ensurePassAccessIndex();
 
         // §4 lever — submission-front hoist: a FIRST-TOUCH barrier (first-use
         // Undefined init, imported first-touch sync) has no intra-frame
@@ -673,38 +703,42 @@ void RGFrame::RecordAndSubmit()
         // here instead of one batch per producing pass. The flag is generation
         // ground truth — a BottomOfPipe source bit alone is NOT sufficient (a
         // writer after pure reads of an import inherits BottomOfPipe in its
-        // source scope yet must stay ordered AFTER those readers).
+        // source scope yet must stay ordered AFTER those readers). Backends that
+        // track per-pass resource uses keep FirstTouch barriers in pass scope.
         m_ScratchHoist.clear();
-        for (uint32_t si = sub.ScheduledFirst; si < sub.ScheduledFirst + sub.ScheduledCount; ++si)
+        if (hoistFirstTouch)
         {
-            const RGBarrierBatch* bb = m_ScratchBatchOfSched[si];
-            if (!bb)
-                continue;
-            for (uint32_t k = 0; k < bb->Count; ++k)
+            for (uint32_t si = sub.ScheduledFirst; si < sub.ScheduledFirst + sub.ScheduledCount; ++si)
             {
-                const RGBarrier& b = m_Graph.Barriers()[bb->First + k];
-                if (!b.FirstTouch)
+                const RGBarrierBatch* bb = m_ScratchBatchOfSched[si];
+                if (!bb)
                     continue;
-                // Same physical-property rule as the per-pass path below: a
-                // hoisted barrier recorded on a non-source physical queue must
-                // have its source scope sanitized to consumer-queue-valid
-                // stages (the timeline wait provides the real ordering).
-                const bool crossPhysical =
-                    b.SrcQueue < kQueueCount &&
-                    m_PhysicalQueueOf[b.SrcQueue] != sub.PhysicalQueue;
-                ResourceBarrier eb;
-                translate(b, crossPhysical, sub.Queue, eb);
-                m_ScratchHoist.push_back(eb);
+                for (uint32_t k = 0; k < bb->Count; ++k)
+                {
+                    const RGBarrier& b = m_Graph.Barriers()[bb->First + k];
+                    if (!b.FirstTouch)
+                        continue;
+                    // Same physical-property rule as the per-pass path below: a
+                    // hoisted barrier recorded on a non-source physical queue must
+                    // have its source scope sanitized to consumer-queue-valid
+                    // stages (the timeline wait provides the real ordering).
+                    const bool crossPhysical =
+                        b.SrcQueue < kQueueCount &&
+                        m_PhysicalQueueOf[b.SrcQueue] != sub.PhysicalQueue;
+                    ResourceBarrier eb;
+                    translate(b, crossPhysical, sub.Queue, eb);
+                    m_ScratchHoist.push_back(eb);
+                }
             }
-        }
-        if (!m_ScratchHoist.empty())
-        {
-            const auto emitBegin = RGClock::now();
-            cl->BarrierBatch(m_ScratchHoist);
-            m_Stats.BarrierEmitMs += elapsedMs(emitBegin);
-            ++m_Stats.BarrierBatchesEmitted;
-            m_Stats.BarriersEmitted += static_cast<uint32_t>(m_ScratchHoist.size());
-            m_Stats.BarriersHoisted += static_cast<uint32_t>(m_ScratchHoist.size());
+            if (!m_ScratchHoist.empty())
+            {
+                const auto emitBegin = RGClock::now();
+                cl->BarrierBatch(m_ScratchHoist);
+                m_Stats.BarrierEmitMs += elapsedMs(emitBegin);
+                ++m_Stats.BarrierBatchesEmitted;
+                m_Stats.BarriersEmitted += static_cast<uint32_t>(m_ScratchHoist.size());
+                m_Stats.BarriersHoisted += static_cast<uint32_t>(m_ScratchHoist.size());
+            }
         }
 
         for (uint32_t si = sub.ScheduledFirst; si < sub.ScheduledFirst + sub.ScheduledCount; ++si)
@@ -713,6 +747,34 @@ void RGFrame::RecordAndSubmit()
             const char* name = m_Graph.PassName(p);
             // Always called, once per pass: the Metal backend splits its compute encoders here.
             cl->BeginEvent(name ? name : "RGPass");
+            if (tracksPassUses)
+            {
+                const RGQueue passQueue = m_Graph.PassQueue(p);
+                const uint32_t accessBegin = m_ScratchPassAccessOffsets[p];
+                const uint32_t accessEnd = m_ScratchPassAccessOffsets[p + 1u];
+                m_ScratchPassResourceUses.clear();
+                for (uint32_t k = accessBegin; k < accessEnd; ++k)
+                {
+                    const RGAccessRecord& a = m_Graph.Accesses()[m_ScratchPassAccessIndices[k]];
+                    const RGResourceKind kind = m_Graph.ResourceDesc(a.Resource).Kind;
+                    if (kind != RGResourceKind::Texture && kind != RGResourceKind::Buffer)
+                        continue;
+                    const uint64_t phys = PhysicalOf(a.Resource);
+                    if (phys == 0)
+                        continue;
+                    const RGAccessInfo info = MapAccess(a.Access, passQueue);
+                    CommandList::PassResourceUse use{};
+                    use.IsTexture = (kind == RGResourceKind::Texture);
+                    use.Writes = info.IsWrite;
+                    use.DstStageMask = ToEngineStageMask(info.Stage);
+                    if (use.IsTexture)
+                        use.Texture = TextureHandle(phys);
+                    else
+                        use.Buffer = BufferHandle(phys);
+                    m_ScratchPassResourceUses.push_back(use);
+                }
+                cl->BeginPassResourceUses(m_ScratchPassResourceUses.data(), m_ScratchPassResourceUses.size());
+            }
 
             // Diagnostic: feed the global marker ring per pass so a GPU-loss dump
             // (DumpRecentDiagnosticMarkers) names the passes in the hung frame. Off by
@@ -735,7 +797,7 @@ void RGFrame::RecordAndSubmit()
                 for (uint32_t k = 0; k < bb->Count; ++k)
                 {
                     const RGBarrier& b = m_Graph.Barriers()[bb->First + k];
-                    if (b.FirstTouch)
+                    if (hoistFirstTouch && b.FirstTouch)
                         continue; // hoisted
                     // Cross-queue is a PHYSICAL property: producer and consumer
                     // on aliased logical queues share one queue's submission
@@ -863,6 +925,8 @@ void RGFrame::RecordAndSubmit()
                 BuildPassEndMarkerName(name ? name : "RGPass", endMarker);
                 cl->SetMarker(endMarker);
             }
+            if (tracksPassUses)
+                cl->EndPassResourceUses();
             cl->EndEvent();
             if (si == exportAfter && m_ExportTimeline.IsValid())
             {

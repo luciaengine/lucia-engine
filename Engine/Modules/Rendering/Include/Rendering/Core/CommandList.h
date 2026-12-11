@@ -564,6 +564,15 @@ class CommandList
     virtual void SetDepthBounds(float minDepth, float maxDepth) = 0;
 
     // Synchronization
+    struct PassResourceUse
+    {
+        bool IsTexture = false;
+        bool Writes = false;
+        uint64_t DstStageMask = 0; // PipelineStageMask bits
+        TextureHandle Texture{};
+        BufferHandle Buffer{};
+    };
+
     virtual void Barrier(const ResourceBarrier& barrier) = 0;
 
     // Batch multiple barriers in one call (default implementations should emit a single backend barrier call)
@@ -576,6 +585,15 @@ class CommandList
     // render graph calls this on the consuming pass's list for a transition it places on
     // another queue's submission. Backends without image layouts keep no record.
     virtual void RecordStateAfterBarriers(const std::vector<ResourceBarrier>& barriers) { (void)barriers; }
+
+    // Optional per-pass resource use notifications for backends that track encoder hazards by pass scope.
+    virtual bool TracksPassResourceUses() const { return false; }
+    virtual void BeginPassResourceUses(const PassResourceUse* uses, size_t count)
+    {
+        (void)uses;
+        (void)count;
+    }
+    virtual void EndPassResourceUses() {}
 
     // Debug and profiling. The render graph calls BeginEvent and EndEvent once around each pass.
     // A backend can end its open encoders in these calls: do not call them between a bind and

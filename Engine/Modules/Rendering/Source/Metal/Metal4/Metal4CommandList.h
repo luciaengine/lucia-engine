@@ -111,6 +111,12 @@ class Metal4CommandList : public CommandList
 
     void Barrier(const ResourceBarrier& barrier) override;
     void BarrierBatch(const std::vector<ResourceBarrier>& barriers) override;
+    bool TracksPassResourceUses() const override { return true; }
+    void BeginPassResourceUses(const PassResourceUse* uses, size_t count) override
+    {
+        m_EncoderFences.BeginPassUses(uses, count);
+    }
+    void EndPassResourceUses() override { m_EncoderFences.EndPassUses(); }
 
     void BeginEvent(const char* name) override;
     void EndEvent() override;

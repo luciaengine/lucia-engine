@@ -98,6 +98,16 @@ struct MetalCommandListTestAccess
     {
         return list.m_PendingBarrierBefore;
     }
+
+    static uint32_t CurrentEncoderWaitCount(const Metal4CommandList& list)
+    {
+        return list.m_EncoderFences.CurrentEncoderWaitCount();
+    }
+
+    static uint32_t TotalFenceWaits(const Metal4CommandList& list)
+    {
+        return list.m_EncoderFences.TotalFenceWaits();
+    }
 };
 
 struct MetalDeviceTestAccess
@@ -9293,6 +9303,373 @@ TEST(Metal4CommandList, ComputeTextureWriteBarrierStagesDeviceVisibilityAcrossPa
     cl->End();
 
     device->DestroyTexture(texture);
+    device->Shutdown();
+}
+
+// Independent RenderGraph passes must not inherit active resource phases from earlier passes
+// and serialize on unrelated fences.
+TEST(Metal4EncoderFences, IndependentRenderGraphPassesDoNotSerializeOnFences)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device || !MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Requires the Metal 4 command path";
+    }
+
+    static const char* kWriteComp = R"(
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { uint values[]; } uOut;
+layout(push_constant) uniform Push { uint value; } uPush;
+void main()
+{
+    uOut.values[0] = uPush.value;
+}
+)";
+    static const char* kCopyAddComp = R"(
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) readonly buffer Src { uint values[]; } uSrc;
+layout(set = 0, binding = 1, std430) writeonly buffer Dst { uint values[]; } uDst;
+void main()
+{
+    uDst.values[0] = uSrc.values[0] + 1u;
+}
+)";
+    const std::vector<uint8_t> writeSpv = CompileGlsl(kWriteComp, shaderc_compute_shader, "fence_write.comp");
+    const std::vector<uint8_t> copySpv = CompileGlsl(kCopyAddComp, shaderc_compute_shader, "fence_copy.comp");
+    ASSERT_FALSE(writeSpv.empty());
+    ASSERT_FALSE(copySpv.empty());
+
+    DescriptorSetLayoutDesc writeLayout{};
+    DescriptorBinding writeBinding{};
+    writeBinding.binding = 0;
+    writeBinding.type = DescriptorType::StorageBuffer;
+    writeBinding.shaderStages = kShaderStageCompute;
+    writeLayout.bindings.push_back(writeBinding);
+
+    DescriptorSetLayoutDesc copyLayout{};
+    copyLayout.bindings.push_back(writeBinding);
+    DescriptorBinding dstBinding = writeBinding;
+    dstBinding.binding = 1;
+    copyLayout.bindings.push_back(dstBinding);
+
+    PipelineDesc writeDesc{};
+    writeDesc.type = PipelineType::Compute;
+    writeDesc.computeShader = writeSpv;
+    writeDesc.descriptorSetLayouts = {writeLayout};
+    writeDesc.pushConstantRanges = {{"uPush", 0, sizeof(uint32_t)}};
+    const PipelineHandle writePipe = device->CreatePipeline(writeDesc);
+
+    PipelineDesc copyDesc{};
+    copyDesc.type = PipelineType::Compute;
+    copyDesc.computeShader = copySpv;
+    copyDesc.descriptorSetLayouts = {copyLayout};
+    const PipelineHandle copyPipe = device->CreatePipeline(copyDesc);
+    ASSERT_TRUE(writePipe.IsValid() && copyPipe.IsValid());
+
+    BufferDesc bd{};
+    bd.size = 64;
+    bd.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    bd.memoryUsage = BufferMemoryUsage::Readback;
+    bd.flags = BufferCreateFlags::PersistentlyMapped;
+    const BufferHandle bufA = device->CreateBuffer(bd);
+    const BufferHandle bufB = device->CreateBuffer(bd);
+    const BufferHandle bufC = device->CreateBuffer(bd);
+    ASSERT_TRUE(bufA.IsValid() && bufB.IsValid() && bufC.IsValid());
+
+    auto makeWriteSet = [&](BufferHandle buf) {
+        DescriptorSetDesc sd{};
+        sd.layout = writeLayout;
+        DescriptorSetHandle set = device->CreateDescriptorSet(sd);
+        device->UpdateStorageBufferBinding(set, 0, buf, 0, bd.size);
+        return set;
+    };
+    const DescriptorSetHandle setA = makeWriteSet(bufA);
+    const DescriptorSetHandle setB = makeWriteSet(bufB);
+    DescriptorSetDesc csd{};
+    csd.layout = copyLayout;
+    const DescriptorSetHandle setC = device->CreateDescriptorSet(csd);
+    device->UpdateStorageBufferBinding(setC, 0, bufA, 0, bd.size);
+    device->UpdateStorageBufferBinding(setC, 1, bufC, 0, bd.size);
+    ASSERT_TRUE(setA.IsValid() && setB.IsValid() && setC.IsValid());
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 4096);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    ASSERT_TRUE(device->BeginFrame());
+    frame.BeginFrame(0);
+    const RenderGraph::RGBuffer rgA = frame.ImportExternalBuffer("BufA", bufA, bd.size);
+    const RenderGraph::RGBuffer rgB = frame.ImportExternalBuffer("BufB", bufB, bd.size);
+    const RenderGraph::RGBuffer rgC = frame.ImportExternalBuffer("BufC", bufC, bd.size);
+
+    Metal4CommandList* recordedList = nullptr;
+    uint32_t passBWaits = 999u;
+    uint32_t passCWaits = 999u;
+
+    frame.AddPass("PassA", 0, [&](RenderGraph::RGPassBuilder& p) { p.Write(rgA); },
+                  [&](RenderGraph::RGContext& ctx) {
+                      recordedList = static_cast<Metal4CommandList*>(ctx.Cmd);
+                      const uint32_t val = 0x1111u;
+                      ctx.Cmd->SetPipeline(writePipe);
+                      ctx.Cmd->BindDescriptorSet(0, setA, writePipe);
+                      ctx.Cmd->SetConstants(0, sizeof(val), &val);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                  });
+    frame.AddPass("PassB", 1, [&](RenderGraph::RGPassBuilder& p) { p.Write(rgB); },
+                  [&](RenderGraph::RGContext& ctx) {
+                      const uint32_t val = 0x2222u;
+                      ctx.Cmd->SetPipeline(writePipe);
+                      ctx.Cmd->BindDescriptorSet(0, setB, writePipe);
+                      ctx.Cmd->SetConstants(0, sizeof(val), &val);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                      passBWaits = MetalCommandListTestAccess::CurrentEncoderWaitCount(*recordedList);
+                  });
+    frame.AddPass("PassC", 2, [&](RenderGraph::RGPassBuilder& p) {
+                      p.Read(rgA, RenderGraph::RGBufferRead::Storage);
+                      p.Write(rgC);
+                  },
+                  [&](RenderGraph::RGContext& ctx) {
+                      ctx.Cmd->SetPipeline(copyPipe);
+                      ctx.Cmd->BindDescriptorSet(0, setC, copyPipe);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                      passCWaits = MetalCommandListTestAccess::CurrentEncoderWaitCount(*recordedList);
+                  });
+    frame.MarkOutput(rgB);
+    frame.MarkOutput(rgC);
+    frame.Execute();
+    device->FinalizeFrame();
+    device->WaitForIdle();
+
+    ASSERT_NE(recordedList, nullptr);
+    EXPECT_EQ(passBWaits, 0u) << "independent PassB must wait on zero fences";
+    EXPECT_EQ(passCWaits, 1u) << "PassC must wait only on PassA, not independent PassB";
+    EXPECT_EQ(MetalCommandListTestAccess::TotalFenceWaits(*recordedList), 1u);
+
+    const auto* mappedB = static_cast<const uint32_t*>(device->MapBuffer(bufB));
+    const auto* mappedC = static_cast<const uint32_t*>(device->MapBuffer(bufC));
+    ASSERT_NE(mappedB, nullptr);
+    ASSERT_NE(mappedC, nullptr);
+    EXPECT_EQ(mappedB[0], 0x2222u);
+    EXPECT_EQ(mappedC[0], 0x1112u);
+    device->UnmapBuffer(bufB);
+    device->UnmapBuffer(bufC);
+
+    device->DestroyDescriptorSet(setA);
+    device->DestroyDescriptorSet(setB);
+    device->DestroyDescriptorSet(setC);
+    device->DestroyPipeline(writePipe);
+    device->DestroyPipeline(copyPipe);
+    device->DestroyBuffer(bufA);
+    device->DestroyBuffer(bufB);
+    device->DestroyBuffer(bufC);
+    device->Shutdown();
+}
+
+// Multi-pass reads of a resource across an unrelated pass without a repeat barrier must keep both
+// readers registered so a later write waits on every reader (WAR), while the unrelated pass waits on none.
+TEST(Metal4EncoderFences, MultiPassReadAndWriteAfterReadOrderWithoutRepeatBarrier)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device || !MetalDeviceTestAccess::UsesMetal4(*device))
+    {
+        GTEST_SKIP() << "Requires the Metal 4 command path";
+    }
+
+    static const char* kSpinWriteComp = R"(
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { uint values[]; } uOut;
+layout(push_constant) uniform Push { uint value; uint spins; } uPush;
+void main()
+{
+    uint spin = 0u;
+    for (uint i = 0u; i < uPush.spins; ++i)
+        spin = spin * 1664525u + 1013904223u;
+    uOut.values[0] = uPush.value + (spin == 0xFFFFFFFFu ? 1u : 0u);
+}
+)";
+    static const char* kSpinCopyComp = R"(
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) readonly buffer Src { uint values[]; } uSrc;
+layout(set = 0, binding = 1, std430) writeonly buffer Dst { uint values[]; } uDst;
+layout(push_constant) uniform Push { uint spins; } uPush;
+void main()
+{
+    uint spin = 0u;
+    for (uint i = 0u; i < uPush.spins; ++i)
+        spin = spin * 1664525u + 1013904223u;
+    uDst.values[0] = uSrc.values[0] + (spin == 0xFFFFFFFFu ? 1u : 0u);
+}
+)";
+    const std::vector<uint8_t> writeSpv = CompileGlsl(kSpinWriteComp, shaderc_compute_shader, "war_write.comp");
+    const std::vector<uint8_t> copySpv = CompileGlsl(kSpinCopyComp, shaderc_compute_shader, "war_copy.comp");
+    ASSERT_FALSE(writeSpv.empty());
+    ASSERT_FALSE(copySpv.empty());
+
+    DescriptorSetLayoutDesc writeLayout{};
+    DescriptorBinding writeBinding{};
+    writeBinding.binding = 0;
+    writeBinding.type = DescriptorType::StorageBuffer;
+    writeBinding.shaderStages = kShaderStageCompute;
+    writeLayout.bindings.push_back(writeBinding);
+
+    DescriptorSetLayoutDesc copyLayout{};
+    copyLayout.bindings.push_back(writeBinding);
+    DescriptorBinding dstBinding = writeBinding;
+    dstBinding.binding = 1;
+    copyLayout.bindings.push_back(dstBinding);
+
+    PipelineDesc writeDesc{};
+    writeDesc.type = PipelineType::Compute;
+    writeDesc.computeShader = writeSpv;
+    writeDesc.descriptorSetLayouts = {writeLayout};
+    writeDesc.pushConstantRanges = {{"uPush", 0, sizeof(uint32_t) * 2u}};
+    const PipelineHandle writePipe = device->CreatePipeline(writeDesc);
+
+    PipelineDesc copyDesc{};
+    copyDesc.type = PipelineType::Compute;
+    copyDesc.computeShader = copySpv;
+    copyDesc.descriptorSetLayouts = {copyLayout};
+    copyDesc.pushConstantRanges = {{"uPush", 0, sizeof(uint32_t)}};
+    const PipelineHandle copyPipe = device->CreatePipeline(copyDesc);
+    ASSERT_TRUE(writePipe.IsValid() && copyPipe.IsValid());
+
+    BufferDesc bd{};
+    bd.size = 64;
+    bd.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    bd.memoryUsage = BufferMemoryUsage::Readback;
+    bd.flags = BufferCreateFlags::PersistentlyMapped;
+    const BufferHandle bufT = device->CreateBuffer(bd);
+    const BufferHandle bufX = device->CreateBuffer(bd);
+    const BufferHandle out1 = device->CreateBuffer(bd);
+    const BufferHandle out3 = device->CreateBuffer(bd);
+    ASSERT_TRUE(bufT.IsValid() && bufX.IsValid() && out1.IsValid() && out3.IsValid());
+
+    auto makeWriteSet = [&](BufferHandle buf) {
+        DescriptorSetDesc sd{};
+        sd.layout = writeLayout;
+        DescriptorSetHandle set = device->CreateDescriptorSet(sd);
+        device->UpdateStorageBufferBinding(set, 0, buf, 0, bd.size);
+        return set;
+    };
+    auto makeCopySet = [&](BufferHandle src, BufferHandle dst) {
+        DescriptorSetDesc sd{};
+        sd.layout = copyLayout;
+        DescriptorSetHandle set = device->CreateDescriptorSet(sd);
+        device->UpdateStorageBufferBinding(set, 0, src, 0, bd.size);
+        device->UpdateStorageBufferBinding(set, 1, dst, 0, bd.size);
+        return set;
+    };
+    const DescriptorSetHandle setT = makeWriteSet(bufT);
+    const DescriptorSetHandle setX = makeWriteSet(bufX);
+    const DescriptorSetHandle setOut1 = makeCopySet(bufT, out1);
+    const DescriptorSetHandle setOut3 = makeCopySet(bufT, out3);
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 4096);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    ASSERT_TRUE(device->BeginFrame());
+    frame.BeginFrame(0);
+    const RenderGraph::RGBuffer rgT = frame.ImportExternalBuffer("T", bufT, bd.size);
+    const RenderGraph::RGBuffer rgX = frame.ImportExternalBuffer("X", bufX, bd.size);
+    const RenderGraph::RGBuffer rgOut1 = frame.ImportExternalBuffer("Out1", out1, bd.size);
+    const RenderGraph::RGBuffer rgOut3 = frame.ImportExternalBuffer("Out3", out3, bd.size);
+
+    Metal4CommandList* recordedList = nullptr;
+    uint32_t pass2Waits = 999u;
+    uint32_t pass4Waits = 999u;
+
+    frame.AddPass("Pass0WriteT1", 0, [&](RenderGraph::RGPassBuilder& p) { p.Write(rgT); },
+                  [&](RenderGraph::RGContext& ctx) {
+                      recordedList = static_cast<Metal4CommandList*>(ctx.Cmd);
+                      const uint32_t push[2] = {0x1111u, 0u};
+                      ctx.Cmd->SetPipeline(writePipe);
+                      ctx.Cmd->BindDescriptorSet(0, setT, writePipe);
+                      ctx.Cmd->SetConstants(0, sizeof(push), push);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                  });
+    frame.AddPass("Pass1ReadT", 1, [&](RenderGraph::RGPassBuilder& p) {
+                      p.Read(rgT, RenderGraph::RGBufferRead::Storage);
+                      p.Write(rgOut1);
+                  },
+                  [&](RenderGraph::RGContext& ctx) {
+                      const uint32_t spins = 4096u;
+                      ctx.Cmd->SetPipeline(copyPipe);
+                      ctx.Cmd->BindDescriptorSet(0, setOut1, copyPipe);
+                      ctx.Cmd->SetConstants(0, sizeof(spins), &spins);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                  });
+    frame.AddPass("Pass2WriteUnrelatedX", 2, [&](RenderGraph::RGPassBuilder& p) { p.Write(rgX); },
+                  [&](RenderGraph::RGContext& ctx) {
+                      const uint32_t push[2] = {0x3333u, 0u};
+                      ctx.Cmd->SetPipeline(writePipe);
+                      ctx.Cmd->BindDescriptorSet(0, setX, writePipe);
+                      ctx.Cmd->SetConstants(0, sizeof(push), push);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                      pass2Waits = MetalCommandListTestAccess::CurrentEncoderWaitCount(*recordedList);
+                  });
+    frame.AddPass("Pass3ReadTAgain", 3, [&](RenderGraph::RGPassBuilder& p) {
+                      p.Read(rgT, RenderGraph::RGBufferRead::Storage);
+                      p.Write(rgOut3);
+                  },
+                  [&](RenderGraph::RGContext& ctx) {
+                      const uint32_t spins = 8192u;
+                      ctx.Cmd->SetPipeline(copyPipe);
+                      ctx.Cmd->BindDescriptorSet(0, setOut3, copyPipe);
+                      ctx.Cmd->SetConstants(0, sizeof(spins), &spins);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                  });
+    frame.AddPass("Pass4OverwriteT", 4, [&](RenderGraph::RGPassBuilder& p) { p.Write(rgT); },
+                  [&](RenderGraph::RGContext& ctx) {
+                      const uint32_t push[2] = {0x2222u, 0u};
+                      ctx.Cmd->SetPipeline(writePipe);
+                      ctx.Cmd->BindDescriptorSet(0, setT, writePipe);
+                      ctx.Cmd->SetConstants(0, sizeof(push), push);
+                      ctx.Cmd->Dispatch(1, 1, 1);
+                      pass4Waits = MetalCommandListTestAccess::CurrentEncoderWaitCount(*recordedList);
+                  });
+
+    frame.MarkOutput(rgOut1);
+    frame.MarkOutput(rgOut3);
+    frame.MarkOutput(rgX);
+    frame.MarkOutput(rgT);
+    frame.Execute();
+    device->FinalizeFrame();
+    device->WaitForIdle();
+
+    EXPECT_EQ(pass2Waits, 0u) << "unrelated Pass2 must not wait on Pass0/Pass1";
+    EXPECT_GE(pass4Waits, 2u) << "Pass4 write must wait on earlier readers/writers of T";
+
+    const auto* m1 = static_cast<const uint32_t*>(device->MapBuffer(out1));
+    const auto* m3 = static_cast<const uint32_t*>(device->MapBuffer(out3));
+    const auto* mT = static_cast<const uint32_t*>(device->MapBuffer(bufT));
+    const auto* mX = static_cast<const uint32_t*>(device->MapBuffer(bufX));
+    ASSERT_TRUE(m1 != nullptr && m3 != nullptr && mT != nullptr && mX != nullptr);
+    EXPECT_EQ(m1[0], 0x1111u);
+    EXPECT_EQ(m3[0], 0x1111u);
+    EXPECT_EQ(mT[0], 0x2222u);
+    EXPECT_EQ(mX[0], 0x3333u);
+    device->UnmapBuffer(out1);
+    device->UnmapBuffer(out3);
+    device->UnmapBuffer(bufT);
+    device->UnmapBuffer(bufX);
+
+    device->DestroyDescriptorSet(setT);
+    device->DestroyDescriptorSet(setX);
+    device->DestroyDescriptorSet(setOut1);
+    device->DestroyDescriptorSet(setOut3);
+    device->DestroyPipeline(writePipe);
+    device->DestroyPipeline(copyPipe);
+    device->DestroyBuffer(bufT);
+    device->DestroyBuffer(bufX);
+    device->DestroyBuffer(out1);
+    device->DestroyBuffer(out3);
     device->Shutdown();
 }
 
