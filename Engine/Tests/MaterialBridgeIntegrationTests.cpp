@@ -3462,6 +3462,98 @@ TEST_F(MaterialPipelineCompilationTest, SpecializedColdPreparationDefersBothBack
     }
 }
 
+TEST_F(MaterialPipelineCompilationTest, PrepareColorVariantMergesDrawSpecializationWithPassSpecialization)
+{
+    MaterialDocument document{};
+    document.materialName = "DeferredDrawSpecializedPBR";
+    document.lightingModel = "StandardPBR";
+    document.surfaceShader = "Surfaces/standard_pbr.glsl";
+    Material* material = m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), document);
+    ASSERT_NE(material, nullptr);
+    auto& variants = m_rs->Materials().Variants();
+    const auto flags = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
+    const auto keywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced;
+    const auto key = variants.EnqueueColorVariantCompileForTesting(
+        *material, flags, PrimitiveTopology::TriangleList, keywords, 1u, FrontFace::CounterClockwise,
+        ColorDepthTest::Material);
+    variants.SubmitPendingVariantCompiles();
+    variants.ApplyPendingVariantPublishes();
+    const auto published = variants.SnapshotColorVariantForTesting(key);
+    ASSERT_TRUE(published.CurrentPipelineId.IsValid());
+
+    auto& caps = const_cast<RenderingDeviceCapabilities&>(m_device->GetCapabilities());
+    const bool originalPreference = caps.prefersForwardShaderSpecialization;
+    caps.prefersForwardShaderSpecialization = true;
+
+    const auto passConstants = MakeForwardPreparationOverrides();
+    SpecializationConstants drawConstants;
+    drawConstants.AddConstant(312u, uint32_t{0});
+    drawConstants.AddConstant(316u, uint32_t{0});
+    const auto passOnlyId = m_device->GetMutablePipelineCache().SpecializeGraphicsPipeline(
+        published.CurrentPipelineId, *passConstants);
+    const auto expectedCombinedId = m_device->GetMutablePipelineCache().SpecializeGraphicsPipeline(
+        passOnlyId, drawConstants);
+    ASSERT_TRUE(passOnlyId.IsValid());
+    ASSERT_TRUE(expectedCombinedId.IsValid());
+    ASSERT_NE(expectedCombinedId, passOnlyId);
+
+    const uint32_t materialIndex = material->GetGpuSceneMaterialIndex();
+    ASSERT_NE(materialIndex, std::numeric_limits<uint32_t>::max());
+
+    PipelineFormatKey format{};
+    format.ColorCount = 1;
+    format.ColorFormats[0] = TextureFormat::R8_UNORM;
+    RG::RGResourcePool persistent(m_device.get());
+    RG::RGTransientPool transient(m_device.get());
+    RG::RGUploadRing uploads(m_device.get(), 2, 4096);
+
+    auto runPrepare = [&](PipelineVariantCache::PreparedVariant& outPrepared) {
+        RG::RGFrame frame(m_device.get(), &persistent, &transient, &uploads);
+        frame.BeginFrame(0);
+        TextureDesc description{};
+        description.width = description.height = 4;
+        description.format = static_cast<uint32_t>(format.ColorFormats[0]);
+        description.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+        const auto target = frame.CreateTexture("DrawSpecMerge.Target", description);
+        const auto pass = frame.AddPass(
+            "DrawSpecMerge.Pass", 0,
+            [&](RG::RGPassBuilder& builder) {
+                builder.AttachColor(0, target, {.Load = RG::RGLoadOp::Clear});
+                builder.Prepare([&](RG::RGPrepareContext& context) {
+                    outPrepared = variants.PrepareColorVariant(
+                        *material, flags, PrimitiveTopology::TriangleList, keywords, FrontFace::CounterClockwise,
+                        ColorDepthTest::Material, context, &drawConstants);
+                    return outPrepared.Pipeline.IsValid();
+                });
+            },
+            [](RG::RGContext&) {});
+        frame.SetGraphicsPipelineSpecialization(pass, passConstants);
+        frame.MarkOutput(target);
+        frame.Execute();
+        m_device->WaitForIdle();
+    };
+
+    variants.BeginServeFrame(materialIndex + 1);
+    PipelineVariantCache::PreparedVariant firstPrepared{};
+    runPrepare(firstPrepared);
+    variants.PruneSettledConcreteWarmWaits();
+
+    variants.BeginServeFrame(materialIndex + 1);
+    PipelineVariantCache::PreparedVariant secondPrepared{};
+    runPrepare(secondPrepared);
+    EXPECT_TRUE(secondPrepared.Pipeline.IsValid());
+    EXPECT_EQ(secondPrepared.ConcreteId, expectedCombinedId);
+    EXPECT_NE(secondPrepared.ConcreteId, passOnlyId);
+    const auto* combinedDesc = m_device->LookupGraphicsPipeline(secondPrepared.ConcreteId);
+    ASSERT_NE(combinedDesc, nullptr);
+    ASSERT_TRUE(combinedDesc->Specialization.has_value());
+    EXPECT_NE(combinedDesc->Specialization->GetEntries().Find(300u), nullptr);
+    EXPECT_NE(combinedDesc->Specialization->GetEntries().Find(312u), nullptr);
+    EXPECT_NE(combinedDesc->Specialization->GetEntries().Find(316u), nullptr);
+
+    caps.prefersForwardShaderSpecialization = originalPreference;
+}
+
 TEST_F(MaterialPipelineCompilationTest, OrdinaryWhiteMapsWarmOnlyTheServedColorVariant)
 {
     MaterialDocument document{};

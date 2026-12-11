@@ -26,6 +26,7 @@
 namespace GameEngine::Rendering
 {
 struct ShaderMeta;
+class SpecializationConstants;
 } // namespace GameEngine::Rendering
 
 namespace GameEngine::Engine::Renderer
@@ -91,6 +92,9 @@ struct DrawCommand
     uint32_t PipelineSetCount = 0;
     ::GameEngine::Rendering::MaterialKeyword     PassKeywords =
         ::GameEngine::Rendering::MaterialKeyword::None;
+    // Optional per-draw specialization constants merged after pass-level specialization.
+    // Must outlive frame preparation (producer-owned cached storage).
+    const ::GameEngine::Rendering::SpecializationConstants* Specialization = nullptr;
 
     // Sort hint (currently unused; populated by ECS path once the entity
     // loop folds in). Producers may leave at 0.
@@ -156,9 +160,9 @@ struct DrawCommand
     std::span<const DrawSubCommand> SubDraws{};
 };
 // PipelineSetCount shares the 8-byte slot after VertexFlags so the 64-bit
-// PassKeywords adds no padding hole. The size holds wherever pointers are
-// 8 bytes; the wasm32 build differs.
-static_assert(sizeof(void*) != 8 || sizeof(DrawCommand) == 216,
+// PassKeywords and Specialization pointer add no padding hole. The size holds
+// wherever pointers are 8 bytes; the wasm32 build differs.
+static_assert(sizeof(void*) != 8 || sizeof(DrawCommand) == 224,
               "DrawCommand changed size: order its fields so none leaves a padding hole, then update this size");
 
 } // namespace GameEngine::Engine::Renderer

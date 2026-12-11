@@ -80,6 +80,13 @@ namespace
 // gate makes an unsaturated frame classify exactly as today regardless of the toggle.
 constexpr bool kNearBiasDefaultEnabled = true;
 
+constexpr uint32_t kCbtSphereConstant = 312u;
+constexpr uint32_t kCbtSurfacePagesConstant = 313u;
+constexpr uint32_t kCbtAtlasBackedConstant = 314u;
+constexpr uint32_t kCbtDebugModeConstant = 315u;
+constexpr uint32_t kCbtPlanarMaterialsConstant = 316u;
+constexpr uint32_t kCbtUntexturedVariationConstant = 317u;
+
 bool NearBiasEnabled()
 {
     static const bool enabled = [] {
@@ -1011,6 +1018,31 @@ bool CBTRenderFeature::BuildDrawCommand(RenderServices& rs, ViewId viewId,
     outCmd.IndirectCommandOffset = static_cast<size_t>(drawStream) * kIndirectDrawStrideBytes;
     outCmd.Bindings.Buffers = buffers;
 
+    if (m_Device && m_Device->GetCapabilities().prefersForwardShaderSpecialization)
+    {
+        const std::array<uint32_t, 6> specState{
+            m_DomainConfig.DomainMode == CBTTerrain::kDomainSpherical ? 1u : 0u,
+            m_DrawSurfacePlaneBits != 0u ? 1u : 0u,
+            m_DrawAtlasBacked ? 1u : 0u,
+            m_DebugView != 0u ? 1u : 0u,
+            terrainFeature->HasTerrainPlanarMaterial(paramsSlot) ? 1u : 0u,
+            terrainFeature->HasTerrainUntexturedVariation(paramsSlot) ? 1u : 0u,
+        };
+        if (!m_DrawSpecValid || m_DrawSpecState != specState)
+        {
+            m_DrawSpecialization = Rendering::SpecializationConstants{};
+            m_DrawSpecialization.AddConstant(kCbtSphereConstant, specState[0]);
+            m_DrawSpecialization.AddConstant(kCbtSurfacePagesConstant, specState[1]);
+            m_DrawSpecialization.AddConstant(kCbtAtlasBackedConstant, specState[2]);
+            m_DrawSpecialization.AddConstant(kCbtDebugModeConstant, specState[3]);
+            m_DrawSpecialization.AddConstant(kCbtPlanarMaterialsConstant, specState[4]);
+            m_DrawSpecialization.AddConstant(kCbtUntexturedVariationConstant, specState[5]);
+            m_DrawSpecState = specState;
+            m_DrawSpecValid = true;
+        }
+        outCmd.Specialization = &m_DrawSpecialization;
+    }
+
     // The twelve maps cbt_surface declares by name under the compat profile (set 2, b20-31). The
     // bindless profile reaches the same images through the indices already in the params/material
     // records, so this whole set exists only there. An invalid handle binds nothing and the shader's
@@ -1627,6 +1659,7 @@ bool CBTRenderFeature::BuildFrameParams(RenderServices& rs, Rendering::ViewId vi
     // (quality-sweep slice 1). Hand the surface the atlas geometry + the four bindless texture indices
     // so cbt_surface.glsl runs the SAME UV -> slot resolve VertexEval runs and taps splat/normal there.
     surfaceParams.AtlasBacked = t.AtlasBacked ? 1u : 0u;
+    m_DrawAtlasBacked = t.AtlasBacked;
     if (t.AtlasBacked)
     {
         surfaceParams.AtlasDim = t.AtlasDim;

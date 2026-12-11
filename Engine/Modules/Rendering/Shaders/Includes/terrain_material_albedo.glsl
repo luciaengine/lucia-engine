@@ -80,6 +80,14 @@
 
 #include "integer_hash.glsl"
 
+#ifdef GE_WGSL_COOK
+const bool GE_CBT_PLANAR_MATERIALS = true;
+const bool GE_CBT_UNTEXTURED_VARIATION = true;
+#else
+layout(constant_id = 316) const bool GE_CBT_PLANAR_MATERIALS = true;
+layout(constant_id = 317) const bool GE_CBT_UNTEXTURED_VARIATION = true;
+#endif
+
 // One terrain material (std430 mirror of TerrainMaterialRecord in TerrainMaterialRecord.h —
 // 20 x 4B). Declared ONCE, here, because both surfaces read the same table off the same buffer: a
 // mirror that drifts reinterprets every record the other consumer wrote.
@@ -121,7 +129,7 @@ const uint CBT_MATFLAG_PLANAR = 64u;
 
 bool CBT_MatIsPlanar(TerrainMaterialRecordData mat)
 {
-    return (mat.Flags & CBT_MATFLAG_PLANAR) != 0u;
+    return GE_CBT_PLANAR_MATERIALS && (mat.Flags & CBT_MATFLAG_PLANAR) != 0u;
 }
 
 // --- Triplanar --------------------------------------------------------------------------------
@@ -427,7 +435,8 @@ const mat3 kVariationRot = mat3(
 // fade above. Strength and hue 0 give the flat tint.
 vec3 CBT_ApplyMaterialVariation(vec3 base, vec3 pos, TerrainMaterialRecordData mat, float footprintWS)
 {
-    if (mat.VariationScale <= 0.0 || (mat.VariationStrength <= 0.0 && mat.VariationHue <= 0.0))
+    if (!GE_CBT_UNTEXTURED_VARIATION || mat.VariationScale <= 0.0 ||
+        (mat.VariationStrength <= 0.0 && mat.VariationHue <= 0.0))
         return base;
     // cells-per-pixel = footprint / cellSize = footprint * scale. A zero footprint (planar fallback /
     // unknown) leaves fade at 1 — full variation, byte-identical to the no-fade path.

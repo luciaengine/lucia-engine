@@ -1,4 +1,5 @@
 #include "TerrainECS/TerrainRenderFeature.h"
+#include "Terrain/TerrainMaterialRecord.h"
 #include "GpuSplatBakePasses.h"
 #include "Mathematics/Interpolation.h"
 #include "TerrainECS/TerrainAtlas.h"
@@ -56,7 +57,11 @@ void DestroyIfValid(Rendering::IDevice& device, Rendering::SamplerHandle sampler
 }
 } // namespace
 
-TerrainRenderFeature::TerrainRenderFeature() = default;
+TerrainRenderFeature::TerrainRenderFeature()
+{
+    std::fill(std::begin(m_TerrainHasPlanarMaterial), std::end(m_TerrainHasPlanarMaterial), true);
+    std::fill(std::begin(m_TerrainHasUntexturedVariation), std::end(m_TerrainHasUntexturedVariation), true);
+}
 
 // The feature owns every resource it releases here; no other class destroys them. RenderServices
 // destroys its features before the device, so the device is still live.
@@ -318,6 +323,8 @@ void TerrainRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
         m_TerrainMaterialTableSSBO[fi] = {};
         m_TerrainMaterialCapacity[fi] = 0;
         m_TerrainMaterialCount[fi] = 0;
+        m_TerrainHasPlanarMaterial[fi] = true;
+        m_TerrainHasUntexturedVariation[fi] = true;
     }
     m_GrassWindVolumes.ForgetAfterDeviceRebuild();
     m_GpuBakePipeline = {};
@@ -1784,6 +1791,35 @@ void TerrainRenderFeature::UploadTerrainParamsArray(std::span<const Terrain::Ter
     // records then stay whatever the element last held; the buffer is zero-filled on creation so
     // that reads as the definite black material rather than as reinterpreted memory.
     m_TerrainMaterialCount[fi] = params.empty() ? 0u : static_cast<uint32>(materials.size());
+    {
+        bool hasPlanar = false;
+        bool hasUntexturedVar = false;
+        if (params.empty() || materials.empty())
+        {
+            hasPlanar = true;
+            hasUntexturedVar = true;
+        }
+        else
+        {
+            for (const auto& param : params)
+            {
+                for (uint32 role : param.LayerRole)
+                {
+                    if (role >= materials.size())
+                        continue;
+                    const auto& m = materials[role];
+                    if ((m.Flags & Terrain::kTerrainMaterialFlagPlanar) != 0u)
+                        hasPlanar = true;
+                    if (m.AlbedoTex == Terrain::kTerrainMaterialUnboundTexture &&
+                        m.VariationScale > 0.0f &&
+                        (m.VariationStrength > 0.0f || m.VariationHue > 0.0f))
+                        hasUntexturedVar = true;
+                }
+            }
+        }
+        m_TerrainHasPlanarMaterial[fi] = hasPlanar;
+        m_TerrainHasUntexturedVariation[fi] = hasUntexturedVar;
+    }
     {
         const size_t materialBytes =
             static_cast<size_t>(m_TerrainMaterialCount[fi]) * sizeof(Terrain::TerrainMaterialRecord);

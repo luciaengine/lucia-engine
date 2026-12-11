@@ -491,16 +491,33 @@ PipelineVariantCache::PreparedVariant
 PipelineVariantCache::ResolveWarmPipeline(const Material& material,
                                           const InstancedVariantEntry& entry,
                                           const Rendering::PipelineFormatKey& formatKey,
-                                          const Rendering::RenderGraph::RGPrepareContext& context)
+                                          const Rendering::RenderGraph::RGPrepareContext& context,
+                                          const Rendering::SpecializationConstants* drawSpecialization)
 {
     Rendering::IDevice* device = m_Materials->GetDevice();
-    const auto pipelineId = context.ResolveGraphicsPipelineId(entry.Current.PipelineId);
+    const auto passPipelineId = context.ResolveGraphicsPipelineId(entry.Current.PipelineId);
+    auto pipelineId = passPipelineId;
+    if (drawSpecialization && !drawSpecialization->IsEmpty() &&
+        device->GetCapabilities().prefersForwardShaderSpecialization)
+    {
+        if (const auto specialized =
+                device->GetMutablePipelineCache().SpecializeGraphicsPipeline(passPipelineId, *drawSpecialization);
+            specialized.IsValid())
+        {
+            pipelineId = specialized;
+        }
+    }
     if (auto pipeline = device->TryGetWarmGraphicsPipeline(pipelineId, formatKey); pipeline.IsValid())
         return {pipeline, &entry.Current, pipelineId};
 
     // Preparation only queues cold IDs; frame begin may build them inline or on workers.
     QueueConcreteWarm(material, pipelineId, formatKey);
-    if (pipelineId != entry.Current.PipelineId)
+    if (pipelineId != passPipelineId)
+    {
+        if (auto pipeline = device->TryGetWarmGraphicsPipeline(passPipelineId, formatKey); pipeline.IsValid())
+            return {pipeline, &entry.Current, passPipelineId};
+    }
+    if (passPipelineId != entry.Current.PipelineId)
     {
         if (auto pipeline = device->TryGetWarmGraphicsPipeline(entry.Current.PipelineId, formatKey); pipeline.IsValid())
             return {pipeline, &entry.Current, entry.Current.PipelineId};
@@ -554,7 +571,8 @@ PipelineVariantCache::ResolveColorVariant(
     Rendering::MaterialKeyword passKeywords,
     Rendering::FrontFace frontFace,
     ColorDepthTest depthTest,
-    const Rendering::RenderGraph::RGPrepareContext& context)
+    const Rendering::RenderGraph::RGPrepareContext& context,
+    const Rendering::SpecializationConstants* drawSpecialization)
 {
     const auto formatKey = context.BuildCurrentFormatKey();
     auto& cache = m_InstancedVariantCache;
@@ -573,7 +591,7 @@ PipelineVariantCache::ResolveColorVariant(
         && slot.Entry->Current.PipelineId.IsValid()
         && slot.Entry->Current.MaterialVersion == materialVersion)
     {
-        return ResolveWarmPipeline(material, *slot.Entry, formatKey, context);
+        return ResolveWarmPipeline(material, *slot.Entry, formatKey, context, drawSpecialization);
     }
     // Keep a published unit visible while its replacement compiles.
     // Serial frame-begin publication and eviction cannot overlap preparation or recording,
@@ -587,7 +605,7 @@ PipelineVariantCache::ResolveColorVariant(
             if (it->second.Current.MaterialVersion == materialVersion)
             {
                 slot = {key, &it->second, epoch};
-                return ResolveWarmPipeline(material, it->second, formatKey, context);
+                return ResolveWarmPipeline(material, it->second, formatKey, context, drawSpecialization);
             }
             staleEntry = &it->second;
         }
@@ -603,12 +621,12 @@ PipelineVariantCache::ResolveColorVariant(
                 material.GetName(),
                 FormatPipelineKey(formatKey));
         return staleEntry != nullptr
-            ? ResolveWarmPipeline(material, *staleEntry, formatKey, context)
+            ? ResolveWarmPipeline(material, *staleEntry, formatKey, context, drawSpecialization)
             : PreparedVariant{};
     }
     EnqueueVariantCompile(key, /*isDepth=*/false);
     if (staleEntry != nullptr)
-        return ResolveWarmPipeline(material, *staleEntry, formatKey, context);
+        return ResolveWarmPipeline(material, *staleEntry, formatKey, context, drawSpecialization);
     return {};
 }
 
@@ -633,10 +651,11 @@ PipelineVariantCache::PrepareColorVariant(
     Rendering::MaterialKeyword passKeywords,
     Rendering::FrontFace frontFace,
     ColorDepthTest depthTest,
-    const Rendering::RenderGraph::RGPrepareContext& context)
+    const Rendering::RenderGraph::RGPrepareContext& context,
+    const Rendering::SpecializationConstants* drawSpecialization)
 {
     return ResolveColorVariant(material, vertexFlags, topology, passKeywords, frontFace, depthTest,
-                               context);
+                               context, drawSpecialization);
 }
 
 template <class Ctx>

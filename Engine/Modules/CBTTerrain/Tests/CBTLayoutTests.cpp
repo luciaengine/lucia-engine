@@ -2446,3 +2446,46 @@ TEST(CBTLayout, GlslFrameRingMirrorsCpp)
     GTEST_SKIP() << "CBT_SHADER_SOURCE_DIR not defined";
 #endif
 }
+
+TEST(CBTLayout, SurfaceSpecializationGatesDeadPathsAndAvoidsLayerLoopUnroll)
+{
+#if defined(CBT_SHADER_SOURCE_DIR) && defined(RENDERING_SHADER_INCLUDES_DIR)
+    const std::string surfaceSrc =
+        StripLineComments(SlurpFile(std::string(CBT_SHADER_SOURCE_DIR) + "/cbt_surface.glsl"));
+    const std::string albedoSrc = StripLineComments(
+        SlurpFile(std::string(RENDERING_SHADER_INCLUDES_DIR) + "/terrain_material_albedo.glsl"));
+    ASSERT_FALSE(surfaceSrc.empty()) << "cannot read cbt_surface.glsl";
+    ASSERT_FALSE(albedoSrc.empty()) << "cannot read terrain_material_albedo.glsl";
+
+    for (const char* decl : {
+             "const bool GE_CBT_SPHERE = true;",
+             "const bool GE_CBT_SURFACE_PAGES = true;",
+             "const bool GE_CBT_ATLAS_BACKED = true;",
+             "const bool GE_CBT_DEBUG_MODE = true;",
+             "layout(constant_id = 312) const bool GE_CBT_SPHERE = true;",
+             "layout(constant_id = 313) const bool GE_CBT_SURFACE_PAGES = true;",
+             "layout(constant_id = 314) const bool GE_CBT_ATLAS_BACKED = true;",
+             "layout(constant_id = 315) const bool GE_CBT_DEBUG_MODE = true;",
+             "const bool isSphere = GE_CBT_SPHERE && (sIn.custom0.w < -0.5);",
+             "GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)",
+         })
+    {
+        EXPECT_NE(surfaceSrc.find(decl), std::string::npos) << "missing in cbt_surface.glsl: " << decl;
+    }
+
+    for (const char* decl : {
+             "const bool GE_CBT_PLANAR_MATERIALS = true;",
+             "const bool GE_CBT_UNTEXTURED_VARIATION = true;",
+             "layout(constant_id = 316) const bool GE_CBT_PLANAR_MATERIALS = true;",
+             "layout(constant_id = 317) const bool GE_CBT_UNTEXTURED_VARIATION = true;",
+             "return GE_CBT_PLANAR_MATERIALS && (mat.Flags & CBT_MATFLAG_PLANAR) != 0u;",
+             "!GE_CBT_UNTEXTURED_VARIATION",
+         })
+    {
+        EXPECT_NE(albedoSrc.find(decl), std::string::npos)
+            << "missing in terrain_material_albedo.glsl: " << decl;
+    }
+#else
+    GTEST_SKIP() << "CBT_SHADER_SOURCE_DIR or RENDERING_SHADER_INCLUDES_DIR not defined";
+#endif
+}

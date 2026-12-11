@@ -543,6 +543,8 @@ public:
     // unbound set-2 SSBO is a null descriptor and a device fault rather than a missing texture.
     Rendering::BufferHandle GetTerrainMaterialTableSSBO(uint32 paramsSlot) const { return m_TerrainMaterialTableSSBO[paramsSlot % kMaxFrames]; }
     uint32 GetTerrainMaterialCount(uint32 paramsSlot) const { return m_TerrainMaterialCount[paramsSlot % kMaxFrames]; }
+    bool HasTerrainPlanarMaterial(uint32 paramsSlot) const { return m_TerrainHasPlanarMaterial[paramsSlot % kMaxFrames]; }
+    bool HasTerrainUntexturedVariation(uint32 paramsSlot) const { return m_TerrainHasUntexturedVariation[paramsSlot % kMaxFrames]; }
     // The parsed material libraries extraction authors that table from. Owned by the table's
     // owner; main-thread only, like the extraction pass that reads it.
     TerrainMaterialLibraryCache& MaterialLibraries() { return m_MaterialLibraries; }
@@ -717,6 +719,8 @@ private:
     Rendering::BufferHandle m_TerrainMaterialTableSSBO[kMaxFrames] = {};
     uint32 m_TerrainMaterialCapacity[kMaxFrames] = {};
     uint32 m_TerrainMaterialCount[kMaxFrames] = {};
+    bool m_TerrainHasPlanarMaterial[kMaxFrames] = {};
+    bool m_TerrainHasUntexturedVariation[kMaxFrames] = {};
     // Grows element `fi`'s material table to `capacity` records, zero-filling a freshly created
     // buffer so an unwritten entry shades black rather than sampling whatever the memory held.
     // Caller holds m_Mutex.

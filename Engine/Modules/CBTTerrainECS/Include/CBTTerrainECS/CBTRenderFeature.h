@@ -32,6 +32,7 @@
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Core/DrawProducerRegistry.h"
+#include "Rendering/Core/SpecializationConstants.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Types/ScopedSubscription.h"
 
@@ -445,6 +446,10 @@ class CBTRenderFeature final : public Engine::Renderer::IRenderFeature
     uint32_t m_DrawSurfacePageBase = 0u;
     uint32_t m_DrawSurfacePlaneBits = 0u;
     std::array<Rendering::TextureHandle, 4> m_DrawSurfacePlanes{};
+    bool m_DrawAtlasBacked = false;
+    bool m_DrawSpecValid = false;
+    std::array<uint32_t, 6> m_DrawSpecState{};
+    Rendering::SpecializationConstants m_DrawSpecialization;
     CBTTerrain::CBTClassifyDesc m_Classify{};
     float m_TargetPixelError = Components::kDefaultTerrainTargetPixelError;
     // BuildFrameParams writes these and the stats reply reads them, both on the main thread.

@@ -17,6 +17,14 @@
 //   sIn.custom0.w  = terrain normalmap bindless index (0 = none)
 
 #extension GL_EXT_nonuniform_qualifier : require
+#ifndef GE_CBT_DONT_UNROLL
+#if !defined(GE_COMPAT_PROFILE) && !defined(GE_WGSL_COOK)
+#extension GL_EXT_control_flow_attributes : require
+#define GE_CBT_DONT_UNROLL [[dont_unroll]]
+#else
+#define GE_CBT_DONT_UNROLL
+#endif
+#endif
 
 // The terrain's inputs are continuous across its facets, so it reads them at the pixel center
 // (MaterialKeyword::SurfaceInputsAtPixelCenter). A centroid input moves off the center on a partly
@@ -39,6 +47,19 @@
 // the SAME resolve the compute height path runs (cbt_layout.glsl includes this file too). The surface
 // taps splat/normal at the resolved slot UV; the indirection rows ride set 2 (gAtlasRows) below.
 #include "cbt_atlas.glsl"
+
+// Per-draw surface specialization (constants 312-315; 316-317 live in terrain_material_albedo.glsl).
+#ifdef GE_WGSL_COOK
+const bool GE_CBT_SPHERE = true;
+const bool GE_CBT_SURFACE_PAGES = true;
+const bool GE_CBT_ATLAS_BACKED = true;
+const bool GE_CBT_DEBUG_MODE = true;
+#else
+layout(constant_id = 312) const bool GE_CBT_SPHERE = true;
+layout(constant_id = 313) const bool GE_CBT_SURFACE_PAGES = true;
+layout(constant_id = 314) const bool GE_CBT_ATLAS_BACKED = true;
+layout(constant_id = 315) const bool GE_CBT_DEBUG_MODE = true;
+#endif
 
 // ---------------------------------------------------------------------------
 // Compat-profile terrain textures (WebGPU class).
@@ -588,11 +609,11 @@ vec3 CBT_MaterialOrm(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplanarC
 vec4 CBT_ColorMapTap(TerrainParamsEntry tp, vec2 uv)
 {
 #if defined(GE_COMPAT_PROFILE)
-    if (gCbtSurf.Params.AtlasBacked != 0u || (tp.Flags & kCBTTerrainFlagHasColorMap) == 0u)
+    if ((GE_CBT_ATLAS_BACKED && gCbtSurf.Params.AtlasBacked != 0u) || (tp.Flags & kCBTTerrainFlagHasColorMap) == 0u)
         return vec4(0.0);
     return CBT_COMPAT_LATTICE_TAP(cbt_Colormap, uv);
 #else
-    if (gCbtSurf.Params.AtlasBacked != 0u)
+    if (GE_CBT_ATLAS_BACKED && gCbtSurf.Params.AtlasBacked != 0u)
     {
         CBTSurfaceParamsData sp = gCbtSurf.Params;
         if (sp.AtlasColorBindless == 0u && sp.AtlasColorCoarseBindless == 0u)
@@ -691,7 +712,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // layer loop. Sphere: pixel arc * radius (fwidth(dir) is precision-safe at planetary magnitude,
     // unlike derivatives of the huge world position). 0 => no fade (the pre-slice full-variation look).
     float pixelFootprintWS = 0.0;
-    const bool isSphere = sIn.custom0.w < -0.5;
+    const bool isSphere = GE_CBT_SPHERE && (sIn.custom0.w < -0.5);
     // A paged surface at this fragment, planar or planet (one locate serves the normal, splat, grass and color).
     CBTSurfacePages surfPages = CBT_SurfPagesNone();
     // The fragment from the planet's center, in the fp32 world frame of positionWS. A planar terrain's center is 0.
@@ -771,11 +792,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         uint normalmapIdx = uint(sIn.custom0.w);
         CBTSurfaceParamsData spN = gCbtSurf.Params;
 #if !defined(GE_COMPAT_PROFILE)
-        if (spN.SurfacePagedPlanes != 0u)
+        if (GE_CBT_SURFACE_PAGES && spN.SurfacePagedPlanes != 0u)
             surfPages = CBT_SurfPagesAt(sIn.uv0, pixelFootprintWS, tp.WorldSizeX, tp.WorldSizeZ,
                                         spN.SurfacePageBase, spN.SurfacePagedPlanes);
 #endif
-        if (surfPages.Resolved)
+        if (GE_CBT_SURFACE_PAGES && surfPages.Resolved)
         {
             // The normal pyramid filters the far field, so the paged arm reads no normal chain.
             vec2 nXZ = surfPages.NormalXZ;
@@ -859,7 +880,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             float ny = sqrt(max(1.0 - dot(nXZ, nXZ), 0.0));
             normalWS = normalize(vec3(nXZ.x, ny, nXZ.y));
         }
-        else if (spN.AtlasBacked != 0u)
+        else if (GE_CBT_ATLAS_BACKED && spN.AtlasBacked != 0u)
         {
             // Phase E resident-window atlas: resolve terrain UV -> tile -> slot UV per-pixel and tap the
             // R16G16F normal atlas (world nx/nz, ny reconstructed) — smooth + apron-seamless, matching
@@ -905,7 +926,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     //   * PLANAR painted: sample the shared RGBA8 splatmap at the terrain UV (CDLOD parity).
     //   * No splat bound (a planet before its pages resolve, an unpainted planar terrain): channel 0.
     vec4 weights = vec4(0.0);
-    if (surfPages.Resolved)
+    if (GE_CBT_SURFACE_PAGES && surfPages.Resolved)
     {
         weights = surfPages.Splat;
     }
@@ -913,7 +934,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         weights = CBT_SAMPLE_SPLATMAP(tp.SplatmapBindless, sIn.uv0);
     }
-    else if (gCbtSurf.Params.AtlasBacked != 0u)
+    else if (GE_CBT_ATLAS_BACKED && gCbtSurf.Params.AtlasBacked != 0u)
     {
         // Resident-window atlas splat: resolve per-pixel and tap the RGBA8 splat at the slot UV, or the
         // coarse splat field out of window (continuous with resident splat at the frontier). This DELETES
@@ -972,10 +993,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             tp.GrassCanopyOcclusion,
             GrassFieldCoverage(
                 GrassSplatCoverage(weights, min(tp.GrassLayerIndex, 3u), tp.GrassMaskThreshold,
-                                   !isSphere && (surfPages.Resolved || CBT_HAS_SPLATMAP(tp)
-                                                || (gCbtSurf.Params.AtlasBacked != 0u
-                                                    && CBT_HAS_ATLAS_MAP(gCbtSurf.Params.AtlasSplatBindless)))),
-                surfPages.Resolved ? surfPages.Grass : CBT_GrassRegionControls(tp, sIn.uv0)));
+                                   !isSphere && ((GE_CBT_SURFACE_PAGES && surfPages.Resolved) || CBT_HAS_SPLATMAP(tp)
+                                                 || (GE_CBT_ATLAS_BACKED && gCbtSurf.Params.AtlasBacked != 0u
+                                                     && CBT_HAS_ATLAS_MAP(gCbtSurf.Params.AtlasSplatBindless)))),
+                (GE_CBT_SURFACE_PAGES && surfPages.Resolved) ? surfPages.Grass : CBT_GrassRegionControls(tp, sIn.uv0)));
     }
 
     // The channel -> material indirection (SF2 telemetry seam): the splat carries four channel
@@ -1000,7 +1021,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float metallic = 0.0;
     float ao = 0.0;
     bool anyNormalMap = false;
-    for (int i = 0; i < 4; ++i)
+    GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)
     {
         // Zeroed entries are the floored and folded-away ones; the survivors carry the whole blend.
         float w = weights[i];
@@ -1048,7 +1069,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // The color map over the blended ground: its premultiplied color mixes the ground toward the
     // painted color by its weight, the same expression the blade root applies
     // (grass_root_ground_color.glsl).
-    vec4 colorMap = surfPages.Resolved ? surfPages.Color : CBT_ColorMapTap(tp, sIn.uv0);
+    vec4 colorMap = (GE_CBT_SURFACE_PAGES && surfPages.Resolved) ? surfPages.Color : CBT_ColorMapTap(tp, sIn.uv0);
     baseColor = TerrainApplyColorMap(baseColor, colorMap);
 
     // The canopy shade of the grass standing here, the same depth its blade roots take
@@ -1074,7 +1095,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // reads at any exposure. Off (the default) leaves shading untouched — planar/planet render
     // exactly as normal. Both domains reach this: DebugMode is uploaded for planar and sphere.
     uint debugMode = gCbtSurf.Params.DebugMode;
-    if (debugMode == CBT_DEBUG_FACETS)
+    if (GE_CBT_DEBUG_MODE && debugMode == CBT_DEBUG_FACETS)
     {
         uint slot = uint(max(sIn.custom0.x, 0.0));
         vec3 facet = fract(vec3(float(slot) * 0.6180339887,
@@ -1085,7 +1106,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         o.roughness = 1.0;
         o.emissive = vec3(0.0);
     }
-    else if (debugMode == CBT_DEBUG_ATLAS_SLOTS && gCbtSurf.Params.AtlasBacked != 0u)
+    else if (GE_CBT_DEBUG_MODE && debugMode == CBT_DEBUG_ATLAS_SLOTS && GE_CBT_ATLAS_BACKED && gCbtSurf.Params.AtlasBacked != 0u)
     {
         // Atlas-resolve visualization (quality-sweep slice 1): run the SAME per-pixel resolve the
         // splat/normal taps use and tint by the resolved slot index (distinct hue per resident slot),

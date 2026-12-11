@@ -41,6 +41,10 @@
 #include <utility>
 #include <vector>
 
+namespace GameEngine::Rendering
+{
+class SpecializationConstants;
+}
 namespace GameEngine::Rendering::RenderGraph
 {
 class RGContext;
@@ -211,7 +215,8 @@ class PipelineVariantCache
         MaterialKeyword passKeywords,
         FrontFace frontFace,
         ColorDepthTest depthTest,
-        const RenderGraph::RGPrepareContext& context);
+        const RenderGraph::RGPrepareContext& context,
+        const Rendering::SpecializationConstants* drawSpecialization = nullptr);
 
     // Compile (or fetch) a color-pass variant for material x vertex flags x
     // pass keywords against the active pass formats. The returned unit is the
@@ -586,7 +591,8 @@ class PipelineVariantCache
         MaterialKeyword passKeywords,
         FrontFace frontFace,
         ColorDepthTest depthTest,
-        const RenderGraph::RGPrepareContext& context);
+        const RenderGraph::RGPrepareContext& context,
+        const Rendering::SpecializationConstants* drawSpecialization = nullptr);
     PreparedVariant ResolveDepthVariant(
         const Material& material,
         VertexAttributeFlags vertexFlags,
@@ -630,7 +636,8 @@ class PipelineVariantCache
     // Queue cold current IDs and preserve the concrete ID, metadata and generation of the selected handle.
     PreparedVariant ResolveWarmPipeline(
         const Material& material, const InstancedVariantEntry& entry,
-        const Rendering::PipelineFormatKey& formatKey, const RenderGraph::RGPrepareContext& context);
+        const Rendering::PipelineFormatKey& formatKey, const RenderGraph::RGPrepareContext& context,
+        const Rendering::SpecializationConstants* drawSpecialization = nullptr);
 
     // Resolve the concrete pipeline for an entry WITHOUT building it here. A
     // record worker must never run a backend pipeline build: on Metal that is

@@ -301,12 +301,12 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
         // Contributor draws use the view's base winding (not parity-split).
         auto variant = variants.PrepareColorVariant(
             *material, effectiveFlags, ContributorTopology(meshEntry),
-            contributorKeywords, winding, depthTest, context);
+            contributorKeywords, winding, depthTest, context, command.Specialization);
         if (!variant.Pipeline.IsValid() && depthTest == ColorDepthTest::EqualToPrepass)
         {
             variant = variants.PrepareColorVariant(
                 *material, effectiveFlags, ContributorTopology(meshEntry),
-                contributorKeywords, winding, ColorDepthTest::Material, context);
+                contributorKeywords, winding, ColorDepthTest::Material, context, command.Specialization);
         }
         pipeline = variant.Pipeline;
         served = variant.Unit;
