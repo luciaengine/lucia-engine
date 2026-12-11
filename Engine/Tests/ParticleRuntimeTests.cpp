@@ -1231,6 +1231,43 @@ TEST(ParticleRuntime, LifetimeFlipbookAllocatesTimeToEveryFrame)
     }
 }
 
+TEST(ParticleRuntime, EachRainContactSpawnsOneChildAtTheSurface)
+{
+    auto document = EmptyStack(2.0f);
+    Append(document, Processor(ParticleEmitBurstProcessor(), ParticleEmitBurstParameters{.Count = 3}));
+    Append(document, Processor(ParticlePropertyProcessor(), SetVector(ParticleAttribute::Velocity, {0, -6, 0}),
+                               ParticleStage::Birth));
+    Append(document, Processor(ParticleCollisionProcessor(),
+                               ParticleCollisionParameters{.Source = ParticleCollisionSource::RainSurface, .KillOnContact = true}));
+    Append(document, Processor(ParticleEventProcessor(), ParticleEventParameters{
+        .Trigger = ParticleEventTrigger::Collision, .Action = ParticleEventAction::Emit}));
+    ParticleCollisionWorld world{};
+    world.SweepRain = [](const void*, const Vector3& from, const Vector3& to, float, CollisionHit& hit)
+    {
+        if (from.y < -1 || to.y > -1)
+            return false;
+        hit.Position = {to.x, -1, to.z};
+        return true;
+    };
+    auto input = Input();
+    input.Collision = &world;
+    ParticleRuntime runtime;
+    runtime.Bind(Compile(document), 16);
+    uint32 children = 0;
+    for (int tick = 0; tick < 60; ++tick)
+    {
+        runtime.Step(input);
+        for (const auto& event : runtime.SpawnEvents())
+        {
+            EXPECT_FLOAT_EQ(event.Position.y, -1);
+            EXPECT_EQ(event.Count, 1u);
+            children += event.Count;
+        }
+    }
+    EXPECT_EQ(children, 3u);
+    EXPECT_EQ(runtime.Count(), 0u);
+}
+
 TEST(ParticleRuntime, PhysicsCollisionSweepsInWorldSpaceAndReportsTheContact)
 {
     auto document = EmptyStack(5.0f);

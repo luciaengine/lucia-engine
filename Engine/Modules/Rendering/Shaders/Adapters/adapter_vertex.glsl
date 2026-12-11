@@ -156,7 +156,7 @@ layout(location = 4) GE_SURFACE_CENTROID out vec4 vColor;
 layout(location = 5) GE_SURFACE_CENTROID out vec2 vUV1;
 #endif
 
-flat layout(location = 6) out uint vMaterialIndex;
+flat layout(location = 6) out uvec2 vMaterialAndWeathering;
 
 #ifdef GE_USER_PARTICLE_BUFFER
 layout(location = 7) out vec4 vCustom0; // ribbon endpoint colors interpolate
@@ -310,6 +310,7 @@ InstanceData ge_FetchInstanceData()
     inst.materialIndex = floatBitsToUint(pc.uExtra.x);
     inst.skinPaletteOffset = floatBitsToUint(pc.uExtra.y);
     inst.flags = 2u | floatBitsToUint(pc.uExtra.z); // receiveShadows on (bit 1), plus the draw's own bits
+    inst.packedWeathering = 0u;
     inst.custom0 = vec4(1.0);
 #ifdef GE_USER_PARTICLE_BUFFER
     inst.particleVelocityAngle = vec4(0.0);
@@ -730,7 +731,7 @@ void main()
 #endif
 #endif // !HAS_VERTEX_OUTPUT_MODIFIER
 
-    vMaterialIndex = inst.materialIndex;
+    vMaterialAndWeathering = uvec2(inst.materialIndex, inst.packedWeathering);
 
     gl_Position = geClipPos;
 }

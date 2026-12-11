@@ -84,7 +84,8 @@ layout(location = 4) GE_SURFACE_CENTROID in vec4 vColor;
 layout(location = 5) GE_SURFACE_CENTROID in vec2 vUV1;
 #endif
 
-flat layout(location = 6) in uint vMaterialIndex;
+flat layout(location = 6) in uvec2 vMaterialAndWeathering;
+#define vMaterialIndex vMaterialAndWeathering.x
 
 #ifdef GE_USER_PARTICLE_BUFFER
 layout(location = 7) in vec4 vCustom0; // ribbon endpoint colors interpolate
@@ -878,6 +879,7 @@ void main()
 #endif
 
     si.custom0 = vCustom0;
+    si.objectWeathering = GE_UnpackObjectWeathering(vMaterialAndWeathering.y);
 #ifdef GE_USER_PARTICLE_BUFFER
     si.particleAnimation = vParticleAnimation;
 #if defined(GE_COMPAT_PROFILE)

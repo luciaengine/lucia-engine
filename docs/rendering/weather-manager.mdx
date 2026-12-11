@@ -30,6 +30,14 @@ In a material graph, use **Scene Weather** to read Rain, Surface Wetness and Sno
 
 The courtyard project in `Tests/EditorHarness/planar-rain` includes a connected sky, wind volume, puddle material, planar reflector, and separate Snow and Hail particle stacks. Open the PlanarPuddles scene and change Condition on the Weather Manager entity.
 
+## Surface weathering and rain shelter
+
+Add **Surface Weathering** to a mesh to track its own wetness and rust. **Seconds To Rust** is the number of fully wet simulation seconds needed for complete oxidation. A damp surface accumulates rust more slowly. During dry weather the surface loses its sheen over the manager's **Drying Seconds**. Saving the running world to a scene preserves both values. Use the **Object Weathering** shader graph node to read Object Wetness and Rust independently for each instance. Materials using the wet-object surface shader show the object's rust as a rough oxide layer.
+
+Scene meshes shelter rain automatically. Place a roof or canopy above an object and its mesh supplies the cover. Moving, disabling, or removing the roof updates exposure. Falling rain, weather-linked rain particles, and camera droplets sample the same overhead geometry. A weathered mesh samples at its origin and ignores its own geometry. The overhead map samples a 56 by 56 grid with more samples where meshes are clustered. Openings and overhangs narrower than the local sample spacing can be missed.
+
+Open **WeatheringGates.scene** in the planar-rain courtyard project. The two gates share DarkMetal. The left gate is exposed and the right gate sits beneath the canopy. Run the rain, change Condition to Clear, and save the simulated scene after the gates dry. Reload to see the accumulated rust on the left gate.
+
 ## Scripting
 
 A C# entity system can accept a writable WeatherManager component and call the following when gameplay requests a change.

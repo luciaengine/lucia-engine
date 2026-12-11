@@ -1,6 +1,7 @@
 #include "Particles/Systems/ParticleSimulationSystem.h"
 
 #include "Assets/AssetManager.h"
+#include "Engine/Weather/RainShelter.h"
 #include "Assets/AssetRegistry.h"
 #include "Components/Name.h"
 #include "Components/Transform.h"
@@ -191,11 +192,26 @@ struct CollisionContext
     Physics::PhysicsWorld* Physics = nullptr;
     /// The simulation origin of the emitter that sweeps now.
     Mathematics::WorldPosition SimulationOrigin{};
+    ECS::World& World;
+    mutable const Engine::RainShelterField* Rain = nullptr;
 };
 
 Mathematics::WorldPosition SectorOrigin(const Mathematics::Vector3Int& sector)
 {
     return Mathematics::WorldPosition::FromSector(sector, Mathematics::Vector3{});
+}
+
+bool SweepRain(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to,
+               float radius, CollisionHit& hit)
+{
+    const auto& collision = *static_cast<const CollisionContext*>(context);
+    if (!collision.Rain)
+        collision.Rain = &Engine::CollectRainShelters(collision.World);
+    const Mathematics::Vector3 worldOffset = collision.SimulationOrigin - Mathematics::WorldPosition{};
+    if (!collision.Rain->IntersectDrop(from + worldOffset, to + worldOffset, radius, hit.Position))
+        return false;
+    hit.Position -= worldOffset;
+    return true;
 }
 
 bool SweepPhysics(const void* context, const Mathematics::Vector3& from, const Mathematics::Vector3& to, float radius,
@@ -319,8 +335,8 @@ void ParticleSimulationSystem::Update(ECS::World& world, float32 deltaTime)
         { GatherEmitter(world, state, entity, transform, emitter); });
     state.Emitters.EraseIf([&state](ECS::EntityHandle, const std::unique_ptr<ParticleEmitterState>& entry)
                            { return entry->Seen != state.Frame; });
-    CollisionContext collisionContext{PhysicsECS::PhysicsWorldService::TryGet()};
-    const ParticleCollisionWorld collisionWorld{SweepPhysics, &collisionContext};
+    CollisionContext collisionContext{PhysicsECS::PhysicsWorldService::TryGet(), {}, world};
+    const ParticleCollisionWorld collisionWorld{SweepPhysics, &collisionContext, SweepRain};
     uint32 remaining = state.Budget;
     // Entity handle order: a stable global-budget and sub-emitter order.
     for (const auto& [entity, slot] : state.Emitters)

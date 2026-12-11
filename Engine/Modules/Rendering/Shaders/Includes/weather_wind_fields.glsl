@@ -2,3 +2,8 @@
 vec4 uWeatherWindCount; // x=volume count, y=water drop size, z=ripple speed, w=reserved
 vec4 uClimate; // rain, surface wetness, snow, manager present
 vec4 uWeatherWind[224];
+vec4 uRainFootprint;
+vec4 uRainElevation;
+vec4 uRainColumns[14];
+vec4 uRainRows[14];
+uvec4 uRainHeights[392]; // 56 x 56 column heights, two samples per uint

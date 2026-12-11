@@ -19,6 +19,15 @@
 
 // Per-instance data visible to surface shaders and vertex modifiers.
 // This is the "contract" between the engine adapter and user shader code.
+uint ge_PackObjectWeathering(float encodedWetness, float encodedRust)
+{
+    if (encodedWetness < 0.5)
+        return 0u;
+    uint wetness = uint(clamp(encodedWetness - 1.0, 0.0, 1.0) * 32767.0 + 0.5);
+    uint rust = uint(clamp(encodedRust, 0.0, 1.0) * 65535.0 + 0.5);
+    return 1u | (wetness << 1u) | (rust << 16u);
+}
+
 struct InstanceData
 {
     mat4 modelMatrix;
@@ -27,6 +36,7 @@ struct InstanceData
     uint materialIndex;       // GPUScene material index
     uint skinPaletteOffset;   // Offset (in bone-slot units; 1 slot = 3 vec4 rows, see bone_palette.glsl) into the bone palette atlas SSBO (0 if unskinned)
     uint flags;               // Per-instance flags: bit0=castShadows, bit1=receiveShadows (GPUScene.h)
+    uint packedWeathering;    // Bit 0: active, bits 1..15: wetness, bits 16..31: rust (SurfaceWeathering)
     vec4 custom0;             // Per-instance shader payload.
     ivec3 sector;             // Render-origin sector (camera-relative rendering); (0,0,0) = sector-local == world.
 #ifdef GE_USER_PARTICLE_BUFFER
@@ -104,6 +114,7 @@ InstanceData ge_ParticleInstanceData(ParticleInstanceData p, uint index)
     inst.instanceIndex = index;
     inst.materialIndex = p.metadata.x;
     inst.flags = 2u; // every particle receives scene shadows (bit 1)
+    inst.packedWeathering = 0u;
     inst.skinPaletteOffset = 0u;
     inst.custom0 = p.color;
     inst.sector = ge_UnpackInstanceSector(p.metadata.z, p.metadata.w);
@@ -140,6 +151,7 @@ InstanceData ge_FetchInstanceData()
     inst.materialIndex = 0u;
     inst.skinPaletteOffset = 0u;
     inst.flags = 2u; // default receiveShadows on (bit 1)
+    inst.packedWeathering = 0u;
     inst.custom0 = vec4(1.0);
     inst.sector = ivec3(0); // procedural geometry rebases in its own domain (CBT)
 #ifdef GE_LOD_CROSSFADE
@@ -190,6 +202,7 @@ InstanceData ge_FetchInstanceData()
     inst.materialIndex = pc_forestMesh.materialIndex;
     inst.skinPaletteOffset = 0u;
     inst.flags = 2u;
+    inst.packedWeathering = 0u;
     inst.custom0 = vec4(1.0);
     inst.sector = ge_UnpackInstanceSector(transform.sectorPacked.x, transform.sectorPacked.y);
 #ifdef GE_LOD_CROSSFADE
@@ -280,6 +293,7 @@ InstanceData ge_FetchInstanceData()
     inst.materialIndex = gpuInst.materialIndex;
     inst.skinPaletteOffset = gpuInst.skinPaletteOffset;
     inst.flags = gpuInst.flags;
+    inst.packedWeathering = ge_PackObjectWeathering(gpuInst.normalMatrixCol1.w, gpuInst.normalMatrixCol2.w);
     inst.custom0 = gpuInst.custom0;
     inst.sector = ge_UnpackInstanceSector(gpuInst.sectorPacked0, gpuInst.sectorPacked1);
 #ifdef GE_LOD_CROSSFADE
@@ -411,6 +425,7 @@ InstanceData ge_FetchInstanceData(uint slot)
                                                                     : gpuInst.materialIndex;
     inst.skinPaletteOffset = gpuInst.skinPaletteOffset;
     inst.flags = gpuInst.flags;
+    inst.packedWeathering = ge_PackObjectWeathering(gpuInst.normalMatrixCol1.w, gpuInst.normalMatrixCol2.w);
     inst.custom0 = gpuInst.custom0;
     inst.sector = ge_UnpackInstanceSector(gpuInst.sectorPacked0, gpuInst.sectorPacked1);
 #ifdef GE_LOD_CROSSFADE

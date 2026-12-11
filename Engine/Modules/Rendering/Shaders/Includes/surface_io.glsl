@@ -105,6 +105,7 @@ struct SurfaceInput
     vec2 screenUV;      // screen-space UV (default: vec2(0))
     float linearDepth;  // linear depth (default: 0)
     vec4 custom0;       // user-defined data from vertex/instance adapter (default: vec4(1))
+    vec3 objectWeathering; // (wetness, rust, active) from SurfaceWeathering (default: vec3(0))
 #ifdef GE_MASK_COVERAGE_SEED
     // The masked surface's far coverage threshold in [0, 1), one per triangle (mask_coverage.glsl).
     float maskCoverageThreshold;
@@ -402,6 +403,15 @@ vec3 GE_SurfaceDiffuseIrradiance(vec3 environment, vec3 ambientFloor)
 }
 #endif
 
+vec3 GE_UnpackObjectWeathering(uint packed)
+{
+    if ((packed & 1u) == 0u)
+        return vec3(0.0);
+    float wetness = float((packed >> 1u) & 32767u) * (1.0 / 32767.0);
+    float rust = float(packed >> 16u) * (1.0 / 65535.0);
+    return vec3(wetness, rust, 1.0);
+}
+
 SurfaceInput DefaultSurfaceInput()
 {
     SurfaceInput si;
@@ -428,6 +438,7 @@ SurfaceInput DefaultSurfaceInput()
     si.screenUV = vec2(0.0);
     si.linearDepth = 0.0;
     si.custom0 = vec4(1.0);
+    si.objectWeathering = vec3(0.0);
 #ifdef GE_MASK_COVERAGE_SEED
     si.maskCoverageThreshold = 0.5;
 #endif

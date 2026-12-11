@@ -193,6 +193,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/ProjectMaterialPrewarmService.cpp
 
 	Source/Engine/Rendering/Systems/RegisterRenderingSystems.cpp
+    Source/Engine/Weather/RainShelter.cpp
     Source/Engine/Weather/WeatherSystem.cpp
     Source/Engine/Rendering/Systems/SkyEnvironmentSystem.cpp
     Source/Engine/Rendering/Systems/SkySunDrivenFields.cpp

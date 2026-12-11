@@ -16,8 +16,8 @@
     // mat3 assembly.
     vec3 normalMatrixCol0;
     uint renderLayerMask;
-    vec4 normalMatrixCol1;
-    vec4 normalMatrixCol2;
+    vec4 normalMatrixCol1;  // xyz = col1; w = 0 unweathered, or 1 + wetness
+    vec4 normalMatrixCol2;  // xyz = col2; w = rust in [0, 1]
     uint meshIndex;
     uint materialIndex;
     uint flags;             // bit 0 cast shadows, bit 1 receive shadows,

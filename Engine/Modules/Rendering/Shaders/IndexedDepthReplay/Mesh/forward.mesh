@@ -22,7 +22,7 @@ layout(location=2) out vec3 vPosWS[];
 #ifdef HAS_COLOR
 layout(location=4) out vec4 vColor[];
 #endif
-layout(location=6) flat out uint vMaterialIndex[];
+layout(location=6) flat out uvec2 vMaterialAndWeathering[];
 layout(location=7) flat out vec4 vCustom0[];
 layout(location=14,component=0) flat out uint vInstanceFlags[];
 // The masked coverage seed of the vertex stage: the triangle's first vertex, so every vertex carries the provoking value.
@@ -75,7 +75,7 @@ void main()
         vNormalWS[vertexSlot] = normalize(inst.normalMatrix * normal);
         vPosWS[vertexSlot] = full;
         vPosRel[vertexSlot] = relative;
-        vMaterialIndex[vertexSlot] = inst.materialIndex;
+        vMaterialAndWeathering[vertexSlot] = uvec2(inst.materialIndex, inst.packedWeathering);
         vCustom0[vertexSlot] = inst.custom0;
         vInstanceFlags[vertexSlot] = inst.flags;
         uint firstVertex = uint(int(indexAt(row.x + primitive*3u)) + int(row.y));

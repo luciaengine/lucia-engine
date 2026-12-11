@@ -15,7 +15,7 @@ layout(location=1) centroid out vec3 vNormalWS[];
 layout(location=2) centroid out vec3 vPosWS[];
 layout(location=3) centroid out vec4 vTangentWS[];
 layout(location=4) centroid out vec4 vColor[];
-layout(location=6) flat out uint vMaterialIndex[];
+layout(location=6) flat out uvec2 vMaterialAndWeathering[];
 layout(location=7) flat out vec4 vCustom0[];
 layout(location=14) flat out uint vInstanceFlags[];
 layout(location=15) centroid out vec3 vPosRel[];
@@ -73,7 +73,7 @@ void main()
             uint c = vertex * 4u;
             vColor[slot] = vec4(colors.values[c], colors.values[c+1u], colors.values[c+2u], colors.values[c+3u]);
         }
-        vMaterialIndex[slot] = instance.materialIndex;
+        vMaterialAndWeathering[slot] = uvec2(instance.materialIndex, instance.packedWeathering);
         vInstanceFlags[slot] = instance.flags;
         vCustom0[slot] = instance.custom0;
     }

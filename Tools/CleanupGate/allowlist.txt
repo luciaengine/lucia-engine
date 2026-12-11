@@ -65,6 +65,7 @@ Apps/Editor/Source/WebMain.cpp:os_time:3  # Frame pacing and Emscripten futex wa
 Apps/Editor/Source/WebMain.cpp:std_async:1  # Browser storage preparation runs before the engine job system starts.
 Apps/Editor/Source/main.cpp:debug_output:1  # crash handler: writes to the debugger after the logger may be gone
 Apps/Editor/Source/main.cpp:printf_output:14  # crash handler: writes to stderr after the logger may be gone
+Engine/Include/Components/Weather/SurfaceWeathering.h:named_for_a_function:1                 # SurfaceWeathering is the reflected component struct that the file defines.
 Engine/Include/Engine/Build/ExportRequirements.h:named_for_a_function:1  # the struct ExportRequirement; the rule ignores the classes a file defines (#5208)
 Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1  # per-world gameplay writes and extraction are callable before a MaterialSystem exists
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1  # a thread-affinity check: the one off-pool submitter

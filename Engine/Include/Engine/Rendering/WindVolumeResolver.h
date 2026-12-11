@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Types/Types.h"
+#include "Engine/Weather/RainShelter.h"
 #include "Rendering/Core/WindVolumeGPU.h"
 #include <vector>
 
@@ -48,9 +49,10 @@ struct alignas(16) WeatherWindGPU
     float32 Count[4]{0.0f, 1.0f, 1.0f, 0.0f};
     Mathematics::Vector4 Climate{}; // rain, surface wetness, snow, manager present
     WeatherWindVolumeGPU Volumes[kMaxWeatherWindVolumes]{};
+    RainShelterGPU Shelter{};
 };
 static_assert(sizeof(WeatherWindVolumeGPU) == 112);
-static_assert(sizeof(WeatherWindGPU) == 3616);
+static_assert(sizeof(WeatherWindGPU) == 3616 + sizeof(RainShelterGPU));
 
 class WindVolumeResolver
 {

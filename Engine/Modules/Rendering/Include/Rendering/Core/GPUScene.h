@@ -124,8 +124,8 @@ struct GPUInstance
     // directly instead of paying 9 muls + 9 adds + divide per vertex.
     Vector3 normalMatrixCol0; // 12 B
     uint32_t renderLayerMask = 0xFFFFFFFFu;
-    Vector4 normalMatrixCol1; // 16 B
-    Vector4 normalMatrixCol2; // 16 B
+    Vector4 normalMatrixCol1; // 16 B (xyz = col1, w = 0 unweathered or 1 + wetness)
+    Vector4 normalMatrixCol2; // 16 B (xyz = col2, w = rust in [0, 1])
     uint32_t meshIndex;      // Index into mesh buffer
     uint32_t materialIndex;  // Index into MaterialSystem's per-material tables
     uint32_t flags;          // Instance flags (visible, cast shadows, etc.)

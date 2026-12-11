@@ -30,11 +30,13 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Components/Weather/WeatherManager.h"
+#include "Components/Weather/SurfaceWeathering.h"
 #include "Engine/Weather/WeatherSystem.h"
 #include "Engine/Rendering/Systems/WorldInstanceRow.h"
 #include "InstanceRowOverrides.h"
 #include "Core/Engine.h"
 #include "Rendering/Common/MatrixUtils.h"
+#include "Mathematics/Interpolation.h"
 
 #include "AssetCore/AssetRegistry.h"
 #include "Components/Animation/AnimatorRef.h"
@@ -173,6 +175,24 @@ inline void ReleaseMeshGpuInstance(GameEngine::Rendering::GPUScene& scene,
     }
     meshGpu.meshIndex = 0xFFFFFFFFu;
     meshGpu.materialIndex = 0xFFFFFFFFu;
+}
+
+void UpdateWeatheredInstance(GameEngine::Rendering::GPUScene& scene, const GameEngine::Components::MeshGPUData& mesh,
+                             const GameEngine::Components::SurfaceWeathering* surface)
+{
+    if (mesh.instanceIndex >= scene.GetInstances().size())
+        return;
+    const auto& row = scene.GetInstances()[mesh.instanceIndex];
+    if (row.meshIndex == 0xFFFFFFFFu || (!surface && row.normalMatrixCol1.w == 0.0f && row.normalMatrixCol2.w == 0.0f))
+        return;
+    const float encodedWetness = surface ? 1.0f + GameEngine::Math::Clamp01(surface->Wetness) : 0.0f;
+    const float encodedRust = surface ? GameEngine::Math::Clamp01(static_cast<float>(surface->Rust)) : 0.0f;
+    if (row.normalMatrixCol1.w == encodedWetness && row.normalMatrixCol2.w == encodedRust)
+        return;
+    auto updated = row;
+    updated.normalMatrixCol1.w = encodedWetness;
+    updated.normalMatrixCol2.w = encodedRust;
+    scene.UpdateInstance(mesh.instanceIndex, updated);
 }
 
 inline void ClearMeshGpuInstance(GameEngine::Rendering::GPUScene& scene,
@@ -1578,6 +1598,7 @@ ResolvedVolumeStack ResolveVolumeStack(std::span<const PostProcessExtractedVolum
 void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64 worldId, RenderServices* rs)
 {
     m_Volumes.clear();
+    const auto& shelters = CollectRainShelters(world);
 
     // The registry's descriptors in registration order, read in place: the span
     // stays valid for the process lifetime, and reading it allocates nothing.
@@ -1675,6 +1696,12 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
         // the blended world settings so a scene with post-processing auto-meters even though no volume
         // carries exposure. Camera-driven views override this per-view from their own sensor below.
         PostProcessSettings worldSettings = worldStack.Any ? worldStack.Settings : PostProcessSettings{};
+        if (worldCamData &&
+            shelters.Covers(Mathematics::WorldPosition::FromSector(
+                                worldCamData->originSector,
+                                {worldCamData->cameraPos.x, worldCamData->cameraPos.y, worldCamData->cameraPos.z}) -
+                            Mathematics::WorldPosition{}))
+            worldSettings.LensRainIntensity = 0.0f;
         ApplyCameraExposure(worldSettings, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
         rs->SetWorldPostProcessSettings(worldId, worldSettings);
         rs->SetWorldVolumetricFogVolumes(worldId, std::move(worldStack.FogVolumes));
@@ -1731,6 +1758,11 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
                 ApplyCameraExposure(perView, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
             }
 
+            if (cam &&
+                shelters.Covers(Mathematics::WorldPosition::FromSector(
+                                    cam->originSector, {cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}) -
+                                Mathematics::WorldPosition{}))
+                perView.LensRainIntensity = 0.0f;
             if (any)
             {
                 rs->Views().SetViewPostProcessOverride(view.id, perView);
@@ -3133,6 +3165,25 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 m_CachesWorldId = worldId;
             }
             } // full lane
+
+            // A removed or disabled component must release the shader payload even when the mesh
+            // itself stayed resident. Only inspect other meshes after an archetype transition.
+            const auto version = world.GetStructuralChangeVersion();
+            if (m_HadWeatheredMeshes && version != m_WeatheringStructure)
+                world.Query<ECS::Read<Components::MeshGPUData>, ECS::Optional<Components::SurfaceWeathering>>().Each(
+                    [&](const Components::MeshGPUData& mesh, const Components::SurfaceWeathering* surface)
+                    {
+                        if (!surface)
+                            UpdateWeatheredInstance(*scene, mesh, nullptr);
+                    });
+            m_WeatheringStructure = version;
+            m_HadWeatheredMeshes = false;
+            world.Query<ECS::Read<Components::SurfaceWeathering>, ECS::Read<Components::MeshGPUData>>().Each(
+                [&](const Components::SurfaceWeathering& surface, const Components::MeshGPUData& mesh)
+                {
+                    m_HadWeatheredMeshes = true;
+                    UpdateWeatheredInstance(*scene, mesh, &surface);
+                });
 
             // Ocean surfaces are feature-rendered (no MeshRenderer record) but
             // still change what a probe capture photographs — fold their

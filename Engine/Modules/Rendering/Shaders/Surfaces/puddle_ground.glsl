@@ -117,6 +117,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (coverage <= 0.0) { puddle = 0.0; damp = 0.0; }
     if (coverage >= 1.0) { puddle = 1.0; damp = 1.0; }
 
+    float exposure = GE_SurfaceRainExposure(sIn.positionWS, 0.55);
+    puddle *= exposure;
+    damp *= exposure;
+
     // Fine aggregate stays in the ground's albedo. Water levels the normal and
     // roughness; it is a dielectric (IOR 1.333), not a metallic mirror.
     float grain = PuddleNoise(world * 37.0) * 0.6 + PuddleNoise(world * 81.0) * 0.4;

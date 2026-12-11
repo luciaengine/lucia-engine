@@ -8,6 +8,9 @@
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Rendering/WindVolume.h"
+#include "Components/Weather/SurfaceWeathering.h"
+#include "Components/Transform.h"
+#include "Engine/Weather/RainShelter.h"
 #include "Components/Weather/WeatherManager.h"
 #include "Components/Weather/WeatherReceiver.h"
 #include "ECS/ECSTemplates.h"
@@ -105,6 +108,26 @@ void Drive(ECS::World& world, ECS::EntityHandle entity, const WeatherManager& we
     SetField(world, entity, &ParticleEmitter3D::EmissionFraction, amount);
     SetField(world, entity, &ParticleEmitter3D::Emitting, amount > receiver.EmissionThreshold);
 }
+
+void UpdateSurface(ECS::World& world, ECS::EntityHandle target, const WorldTransform& transform,
+                   const SurfaceWeathering& surface, const RainShelterField& shelters,
+                   const WeatherManager& weather, float seconds)
+{
+    const bool sheltered = shelters.Covers(transform.GetPosition() - Mathematics::WorldPosition{}, target.Bits());
+    const float targetWet = sheltered ? 0.0f : weather.Rain;
+    const float previous = surface.Wetness;
+    const float duration = targetWet < previous ? weather.DryingSeconds : weather.TransitionSeconds;
+    const float ramp = std::min(seconds, std::abs(targetWet - previous) * std::max(duration, 0.0f));
+    const float wet = duration > 0 ? previous + std::clamp(targetWet - previous, -seconds / duration, seconds / duration) : targetWet;
+    const float dose = ramp * (previous + wet) * 0.5f + (seconds - ramp) * wet;
+    const float64 rust = std::min(1.0, surface.Rust + dose / std::max(1.0f, surface.SecondsToRust));
+    if (previous != wet || surface.Rust != rust)
+    {
+        auto* state = world.GetComponentForWrite<SurfaceWeathering>(target);
+        state->Wetness = wet;
+        state->Rust = rust;
+    }
+}
 }
 
 ECS::EntityHandle WeatherSystem::FindManager(ECS::World& world)
@@ -124,7 +147,14 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
     if (!entity.IsValid())
         return;
     auto& weather = *world.GetComponentForWrite<Components::WeatherManager>(entity);
-    Advance(weather, std::isfinite(deltaTime) ? std::max(0.0f, deltaTime) : 0.0f);
+    const float seconds = std::isfinite(deltaTime) ? std::max(0.0f, deltaTime) : 0.0f;
+    Advance(weather, seconds);
+    const auto& shelters = CollectRainShelters(world);
+    world.Query<ECS::Read<WorldTransform>, ECS::Read<SurfaceWeathering>>().Each(
+        [&](ECS::EntityHandle target, const WorldTransform& transform, const SurfaceWeathering& surface)
+        {
+            UpdateSurface(world, target, transform, surface, shelters, weather, seconds);
+        });
     world.Query<ECS::Read<Components::WeatherReceiver>>().Each(
         [&world, &weather](ECS::EntityHandle target, const Components::WeatherReceiver& receiver) {
             Drive(world, target, weather, receiver);
