@@ -807,7 +807,8 @@ void DrawTheCardOverTheFloor(IDevice* device, const MaterialDocument& cardDocume
         const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(
             "MaskVertexAlpha.Depth",
             TargetDesc(Rendering::TextureFormat::D32_FLOAT,
-                       static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
+                       static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource |
+                                             TextureUsage::TransferSrc)));
 
         rs.ScheduleGpuSkinningAndRetarget(frame);
         rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
@@ -1125,7 +1126,8 @@ void DrawTwoFloorHalvesUnderOneMaterial(IDevice* device, size_t& issuedDepthDraw
         const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(
             "MaskVertexAlpha.HalvesDepth",
             TargetDesc(Rendering::TextureFormat::D32_FLOAT,
-                       static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
+                       static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource |
+                                             TextureUsage::TransferSrc)));
         rs.ScheduleGpuSkinningAndRetarget(frame);
         rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
         rs.ScheduleWorldBucketerDispatches(frame);
