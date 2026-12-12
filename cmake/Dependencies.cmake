@@ -13,7 +13,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/VcpkgHostCompiler.cmake")
 # to skip the expensive vcpkg verify step and assume dependencies are already
 # provisioned. Expose a toggle so callers can opt out without forking the
 # entire dependency pipeline.
-option(GE_SKIP_VCPKG_VERIFY "Skip verify_dependencies() vcpkg install step (assumes dependencies are already installed)" OFF)
+option(GE_SKIP_VCPKG_VERIFY "Skip the vcpkg manifest install in verify_dependencies(); package discovery still runs (assumes dependencies are already installed)" OFF)
 
 # Detect architecture and OS for vcpkg triplets based on target platform
 if(WIN32)
@@ -503,19 +503,18 @@ endfunction()
 
 # Function to verify dependencies are working
 function(verify_dependencies)
-    if(GE_SKIP_VCPKG_VERIFY)
-        message(STATUS "Skipping verify_dependencies() because GE_SKIP_VCPKG_VERIFY=ON (assuming vcpkg deps are already installed)")
-        return()
-    endif()
-
     message(STATUS "Verifying dependency installation...")
 
     # Skip the redundant manifest install if setup_dependencies() just ran one
     # in this configure pass. Re-running back-to-back wastes time AND is a
     # genuine extra failure point (observed: vcpkg can exit non-zero on the
     # second invocation without writing anything to stderr).
+    # GE_SKIP_VCPKG_VERIFY skips only this install. The find_package calls
+    # below always run, because the targets need the imported packages.
     get_property(_GE_VCPKG_FRESH GLOBAL PROPERTY GE_VCPKG_INSTALLED_THIS_CONFIGURE)
-    if(_GE_VCPKG_FRESH)
+    if(GE_SKIP_VCPKG_VERIFY)
+        message(STATUS "Skipping the vcpkg manifest install because GE_SKIP_VCPKG_VERIFY=ON (assuming vcpkg deps are already installed)")
+    elseif(_GE_VCPKG_FRESH)
         message(STATUS "✓ vcpkg manifest dependencies just installed by setup_dependencies(); skipping duplicate install")
     else()
         message(STATUS "Ensuring vcpkg manifest dependencies are installed (triplet: ${VCPKG_ARCH})")
