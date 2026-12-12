@@ -79,6 +79,7 @@ struct AiScriptTask
 };
 
 static_assert(std::is_standard_layout_v<AiScriptTaskEvent> && sizeof(AiScriptTaskEvent) == 24);
-static_assert(std::is_standard_layout_v<AiScriptTaskCall> && sizeof(AiScriptTaskCall) == 112);
+// Holds pointers, so its size follows the pointer width; Scripting/AiNamesABI.cpp checks it against GE_AI_TaskCall.
+static_assert(std::is_standard_layout_v<AiScriptTaskCall>);
 
 } // namespace GameEngine::AIECS
