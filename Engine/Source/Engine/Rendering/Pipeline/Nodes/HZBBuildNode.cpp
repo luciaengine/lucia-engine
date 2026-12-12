@@ -695,9 +695,11 @@ void HZBBuildNode::LoadSpdShader(IDevice* device)
     // guaranteed minimum — verify the reported limit up front so pipeline
     // creation can't fail per-frame (see kSpdFinalizeSharedMemoryBytes).
     const auto& capabilities = device->GetCapabilities();
-    // Metal's direct bindings expose up to eight read-write textures per function.
-    // The finalize shader's twelve mip views need argument buffers.
-    if (device->GetAPI() == GraphicsAPI::Metal && !capabilities.supportsBindlessResources)
+    // The finalize shader binds twelve mip views as one array of storage textures. Metal's direct
+    // bindings expose up to eight read-write textures per function, so Metal needs argument buffers.
+    // WebGPU binds no arrays of storage textures.
+    const GraphicsAPI api = device->GetAPI();
+    if ((api == GraphicsAPI::Metal && !capabilities.supportsBindlessResources) || api == GraphicsAPI::WebGPU)
         return;
 
     const uint32_t sharedLimit = capabilities.maxComputeSharedMemorySize;
