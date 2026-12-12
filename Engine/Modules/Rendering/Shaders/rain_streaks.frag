@@ -8,11 +8,11 @@ layout(location = 0) out vec4 oColor;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 1) uniform sampler2D uDepth;
 layout(set = 0, binding = 5) uniform samplerCube ge_irradianceCube;
-// Prefix of the world-material EnvDataUBO (ibl.glsl).
-layout(set = 0, binding = 6, std140) uniform EnvironmentBlock
-{
-    float iblIntensity;
-} Env;
+// The environment block without the sky light table: no height variant, so the sky light reads the cube as it is.
+#define GE_ENV_DATA_BINDING 6
+#include "Includes/env_data_ubo.glsl"
+#include "Includes/sky_light.glsl"
+#include "Includes/view_origin.glsl"
 struct RainLocalLight
 {
 #include "Includes/light_packed_fields.glsl"
@@ -56,8 +56,8 @@ void main()
     // A droplet gathers light over a broad solid angle. The convolved sky cube
     // supplies that fill in scene HDR units, before the camera's exposure.
     vec3 skyDirection = normalize(vec3(toEye.x, max(toEye.y, 0.35), toEye.z));
-    radiance += max(textureLod(ge_irradianceCube, skyDirection, 0.0).rgb, vec3(0.0)) *
-                max(Env.iblIntensity, 0.0) * 0.65;
+    vec3 positionWS = vPositionRel + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    radiance += max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDirection, 0.0), vec3(0.0)) * 0.65;
     if (RainLights.direction.w > 0.0)
         radiance += max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w *
                     Phase(RainLights.direction.xyz, toEye) * 0.05;
