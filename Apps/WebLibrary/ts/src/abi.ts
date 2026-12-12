@@ -143,7 +143,7 @@ export interface Abi {
      */
     ge_entity_set_mesh(entity: EntityId, meshName: Ptr): number;
     /**
-     * Writes the Transform of `count` entities in one call: `entities` holds uint32 ids,
+     * Writes the Transform of `count` entities in one call: `entities` holds uint64 ids,
      * `positions` 3 float64 meters per entity and `bases` the column-major 3x3 basis, 9 float32
      * per entity. Every id and value is checked before the first write, so a refused call
      * changes nothing; a value that is not finite is refused.

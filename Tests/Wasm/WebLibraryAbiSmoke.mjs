@@ -23,6 +23,8 @@ const kOk = 0;
 const kFailed = -1;
 // An entity id is the handle's 64-bit value (index low, version high), a bigint here.
 const kInvalidEntity = 0n;
+/** A valid handle shape that names no live entity: the last index at the last version. */
+const kNoSuchEntity = 2n ** 64n - 1n;
 
 // The text the engine names an entity by, "index:version" (EntityHandle::ToString).
 function entityText(id) {
@@ -462,10 +464,10 @@ test('ge_transforms_set: every id and value is checked before any write, then ea
     const positionField = transform.fields.findIndex((field) => field.tsName === 'position');
     const basisField = transform.fields.findIndex((field) => field.tsName === 'basis');
     const [first, second] = [abi.ge_entity_create(), abi.ge_entity_create()];
-    const ids = core._malloc(8);
+    const ids = core._malloc(16);
     const positions = core._malloc(48);
     const bases = core._malloc(72);
-    new Uint32Array(core.HEAPU8.buffer, ids, 2).set([first, second]);
+    new BigUint64Array(core.HEAPU8.buffer, ids, 2).set([first, second]);
     new Float64Array(core.HEAPU8.buffer, positions, 6).set([1, 2, 3, -4, 5.5, 1e9]);
     new Float32Array(core.HEAPU8.buffer, bases, 18).set([2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 1, 0, -1, 0, 0, 0, 0, 1]);
 
@@ -475,12 +477,12 @@ test('ge_transforms_set: every id and value is checked before any write, then ea
     assert.equal(abi.ge_transforms_set(ids, 2, positions, bases), kFailed);
     assert.match(lastError(), /^ge_transforms_set: a position or basis value is not finite\./);
     new Float64Array(core.HEAPU8.buffer, positions, 6)[4] = 5.5;
-    new Uint32Array(core.HEAPU8.buffer, ids, 2)[1] = kInvalidEntity - 1;
+    new BigUint64Array(core.HEAPU8.buffer, ids, 2)[1] = kNoSuchEntity;
     assert.equal(abi.ge_transforms_set(ids, 2, positions, bases), kFailed);
     const firstPosition = () => Array.from(new Float64Array(readField(first, transform.typeId, positionField, 24).bytes.buffer));
     assert.deepEqual(firstPosition(), [0, 0, 0], 'a refused call writes nothing');
 
-    new Uint32Array(core.HEAPU8.buffer, ids, 2)[1] = second;
+    new BigUint64Array(core.HEAPU8.buffer, ids, 2)[1] = second;
     assert.equal(abi.ge_transforms_set(ids, 2, positions, bases), kOk, lastError());
     assert.deepEqual(firstPosition(), [1, 2, 3]);
     const secondPosition = Array.from(new Float64Array(readField(second, transform.typeId, positionField, 24).bytes.buffer));
@@ -579,8 +581,8 @@ test('page meshes and materials: the data and handles are checked first, then th
     assert.match(lastError(), /^ge_mesh_destroy: 42 is not a live mesh handle\./);
     assert.equal(abi.ge_entity_set_renderer(entity, 42, 43), kFailed);
     assert.match(lastError(), /^ge_entity_set_renderer: 42 is not a live mesh handle\./);
-    assert.equal(abi.ge_entity_set_renderer(kInvalidEntity - 1, 42, 43), kFailed);
-    assert.match(lastError(), /^ge_entity_set_renderer: entity \d+ does not exist/);
+    assert.equal(abi.ge_entity_set_renderer(kNoSuchEntity, 42, 43), kFailed);
+    assert.match(lastError(), /^ge_entity_set_renderer: entity \d+:\d+ does not exist/);
 
     for (const pointer of [floats, indices, joints, weights, mesh, params]) core._free(pointer);
     assert.equal(abi.ge_entity_destroy(entity), kOk);
@@ -612,10 +614,10 @@ test('page skins and morph weights: handles, counts and values are checked, and 
     assert.equal(abi.ge_entity_set_skin(entity, 42), kFailed);
     assert.match(lastError(), /^ge_entity_set_skin: 42 is not a live skin handle\./);
     assert.equal(abi.ge_entity_set_skin(entity, skin), kFailed);
-    assert.match(lastError(), new RegExp(`^ge_entity_set_skin: entity ${entity} draws no mesh; bind one with ge_entity_set_renderer first\\.`));
+    assert.match(lastError(), new RegExp(`^ge_entity_set_skin: entity ${entityText(entity)} draws no mesh; bind one with ge_entity_set_renderer first\\.`));
     assert.equal(abi.ge_entity_set_skin(entity, 0), kOk);
-    assert.equal(abi.ge_entity_set_skin(kInvalidEntity - 1, skin), kFailed);
-    assert.match(lastError(), /^ge_entity_set_skin: entity \d+ does not exist/);
+    assert.equal(abi.ge_entity_set_skin(kNoSuchEntity, skin), kFailed);
+    assert.match(lastError(), /^ge_entity_set_skin: entity \d+:\d+ does not exist/);
 
     const weights = core._malloc(4 * 65);
     new Float32Array(core.HEAPU8.buffer, weights, 65).fill(0.5);
