@@ -36,6 +36,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,6 +45,16 @@
 #include <vector>
 
 using namespace GameEngine;
+
+// The count of loaded asset entries. A remap re-keys the one entry and adds no second one.
+struct GameEngine::AssetManagerTestAccess
+{
+    static size_t LoadedAssetCount(const AssetManager& manager)
+    {
+        std::shared_lock<std::shared_mutex> lock(manager.m_LoadedAssetsMutex);
+        return manager.m_LoadedAssets.size();
+    }
+};
 
 namespace
 {
@@ -192,7 +203,7 @@ void ExpectHeldLoadStoredOnceUnderNewestGuid(const std::vector<std::string>& rem
     const SharedPtr<Asset> loaded = load.get();
     ASSERT_TRUE(loaded);
     EXPECT_EQ(manager.GetAsset(newestGuid).get(), loaded.get());
-    EXPECT_EQ(manager.RecalculateMemoryStats().LoadedAssetCount, 1u);
+    EXPECT_EQ(AssetManagerTestAccess::LoadedAssetCount(manager), 1u);
     manager.Shutdown();
 }
 
@@ -321,7 +332,7 @@ void ExpectStaleScanCommitKeepsNewestGuid(const std::vector<std::string>& remapA
     const SharedPtr<Asset> loaded = load.get();
     ASSERT_TRUE(loaded);
     EXPECT_EQ(manager.GetAsset(newestGuid).get(), loaded.get());
-    EXPECT_EQ(manager.RecalculateMemoryStats().LoadedAssetCount, 1u);
+    EXPECT_EQ(AssetManagerTestAccess::LoadedAssetCount(manager), 1u);
     manager.Shutdown();
 }
 

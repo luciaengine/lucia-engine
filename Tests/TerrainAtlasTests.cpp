@@ -2344,9 +2344,9 @@ GameEngine::TerrainGrass::TerrainGrassRenderFeature::GrassPlaceParamsGPU GrassPl
     const GameEngine::Mathematics::Vector3Int& sector, int32 cellX, int32 cellZ)
 {
     GameEngine::TerrainGrass::TerrainGrassRenderFeature::GrassPlaceParamsGPU place{};
-    place.RenderOriginSector[0] = sector.x;
-    place.RenderOriginSector[1] = sector.y;
-    place.RenderOriginSector[2] = sector.z;
+    place.RenderOriginSector[0] = sector.X;
+    place.RenderOriginSector[1] = sector.Y;
+    place.RenderOriginSector[2] = sector.Z;
     place.RenderOriginSector[3] = static_cast<int32>(GameEngine::Mathematics::kWorldSectorSize);
     place.CellWindow[0] = cellX;
     place.CellWindow[1] = cellZ;
@@ -2997,20 +2997,22 @@ TEST(AtlasRegionPatch, AFreshFullTileStreamedAtAnotherHeightScaleRegeneratesItsW
     constexpr uint32 tileRes = 17;
     const float32 tileWorld = 512.0f, streamedHeightScale = 100.0f, heightScale = 150.0f;
     TerrainTileData tile;
-    tile.Heightfield = MakeNoiseTile(tileRes, tileWorld, 0.0f, 0.0f, 4242);
-    GenerateNormalmapFromHeightfield(tile.Heightfield, tileWorld, tileWorld, streamedHeightScale, tile.Normalmap,
+    tile.SetHeightfield(MakeNoiseTile(tileRes, tileWorld, 0.0f, 0.0f, 4242));
+    tile.MarkFullDirty();
+    GenerateNormalmapFromHeightfield(tile.Heightfield(), tileWorld, tileWorld, streamedHeightScale, tile.Normalmap,
                                      tile.NormalmapWidth, tile.NormalmapHeight);
-    tile.NormalmapVersion = tile.HeightfieldVersion;
+    // The streaming completion marks a normal made at another height scale not current.
+    tile.NormalmapVersion = 0;
     const std::vector<uint8> jobNormal = tile.Normalmap;
     const Terrain::HeightfieldData right = MakeNoiseTile(tileRes, tileWorld, tileWorld, 0.0f, 4242);
 
     AtlasNormalNeighbors neighbors;
     neighbors.Right = &right;
-    RegenerateAtlasTileNormal(tile, tileWorld, heightScale, streamedHeightScale, neighbors);
+    RegenerateAtlasTileNormal(tile, tileWorld, heightScale, neighbors);
 
     std::vector<uint8> expected;
     uint32 w = 0, h = 0;
-    GenerateNormalmapFromHeightfield(tile.Heightfield, tileWorld, tileWorld, heightScale, expected, w, h,
+    GenerateNormalmapFromHeightfield(tile.Heightfield(), tileWorld, tileWorld, heightScale, expected, w, h,
                                      nullptr, &right, nullptr, nullptr);
     ASSERT_NE(0, std::memcmp(expected.data(), jobNormal.data(), jobNormal.size()))
         << "the two height scales give one normal: nothing to regenerate";

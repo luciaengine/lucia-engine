@@ -1977,7 +1977,7 @@ TEST(PageLevelRule, PinnedLevelsAreTheSixteenMeterTexelsAndUp)
     // 0.25 m: level 6 is the first 16 m texel; levels 6 to 11 are the note's 323 pinned pages.
     const PageRequestTerrain terrain = UserTerrain();
     const std::vector<PageStreaming::PageStoreLevel> levels = PageStreaming::BuildPageStoreLevels(240000, 60000);
-    const uint32 first = FirstPinnedPageLevel(levels, 1u, terrain.Level0TexelX, 2048u);
+    const uint32 first = FirstPinnedPageLevel(levels, 1u, terrain.Level0TexelX(), 2048u);
     EXPECT_EQ(first, 6u);
     uint32 pinnedPages = 0;
     for (uint32 level = first; level < levels.size(); ++level)
@@ -1987,7 +1987,8 @@ TEST(PageLevelRule, PinnedLevelsAreTheSixteenMeterTexelsAndUp)
     // A small terrain with no 16 m level pins its coarsest, so a fallback walk still ends on a page.
     PageRequestTerrain small = terrain;
     small.SamplesX = small.SamplesZ = 300;
-    EXPECT_EQ(FirstPinnedPageLevel(PageStreaming::BuildPageStoreLevels(300, 300), 1u, small.Level0TexelX, 0u), 2u);
+    small.LatticeSizeX = small.LatticeSizeZ = 74.75f; // 300 samples 0.25 m apart
+    EXPECT_EQ(FirstPinnedPageLevel(PageStreaming::BuildPageStoreLevels(300, 300), 1u, small.Level0TexelX(), 0u), 2u);
 }
 
 } // namespace

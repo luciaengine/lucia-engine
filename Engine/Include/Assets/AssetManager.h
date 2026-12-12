@@ -923,6 +923,7 @@ private:
     static thread_local AssetManager* t_threadCurrent;
 
     friend class ExpectedAssetWrite;
+    friend struct AssetManagerTestAccess;
 
     /// Filter write echoes and queue external changes from the watcher thread.
     void OnWatchedFileChanged(const FileChangeEvent& event, uint64 watchId);

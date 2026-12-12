@@ -74,11 +74,11 @@ struct GameEngine::TerrainECS::TerrainHeightPagesTestAccess
     {
         return pages.PlanetDirtyRegions();
     }
-    static const std::vector<HeightPageUpload>& PublishedUploads(const TerrainPageFeature& feature)
+    static const FlatMap<uint32, HeightPageUpload>& PublishedUploads(const TerrainPageFeature& feature)
     {
         return feature.m_PublishedUploads;
     }
-    static const std::vector<SurfacePageUpload>& PublishedSurfaceUploads(const TerrainPageFeature& feature)
+    static const FlatMap<uint32, SurfacePageUpload>& PublishedSurfaceUploads(const TerrainPageFeature& feature)
     {
         return feature.m_PublishedSurfaceUploads;
     }
@@ -1241,6 +1241,7 @@ TEST_P(TerrainPageFeatureGpu, AChangeAdvancesTheChangeSerialThroughItsLastColumn
 {
     {
         TerrainPages pages(nullptr, HeightPageProfile{512, kDesktopHeightPages.DenseTableWords}, DesktopSurfacePageProfile());
+        pages.Update(1, 1.0f / 60.0f, false, 2); // configures the field's cache
         TerrainPageFeature feature;
         const Mathematics::Rect change = ChangeGridRect(10.25f, 20.25f, 13.5f, 23.5f); // columns 10-13, rows 20-23
         pages.ChangeRects().push_back(PageChangeRect{0u, change});
@@ -1587,6 +1588,7 @@ TEST(TerrainPageFeature, PublishesThatNoLatchTakesKeepTheNewestUploadOfASlotAndO
     constexpr std::size_t kPageBytes = PageStreaming::kPageSampleCount * sizeof(float32);
     TerrainPages pages(nullptr, HeightPageProfile{512, kDesktopHeightPages.DenseTableWords},
                        DesktopSurfacePageProfile());
+    pages.Update(1, 1.0f / 60.0f, false, 2); // configures the field's cache
     TerrainPageFeature feature;
     for (uint32 frame = 0; frame < kFrames; ++frame)
     {
@@ -1597,13 +1599,13 @@ TEST(TerrainPageFeature, PublishesThatNoLatchTakesKeepTheNewestUploadOfASlotAndO
         feature.Publish(pages);
     }
 
-    const std::vector<HeightPageUpload>& uploads = TerrainHeightPagesTestAccess::PublishedUploads(feature);
-    ASSERT_EQ(uploads.size(), 1u) << "a slot holds an upload for every frame with no latch";
-    EXPECT_EQ(uploads[0].Bytes.front(), kFrames - 1u) << "the slot holds an older upload than the newest";
-    const std::vector<SurfacePageUpload>& surfaceUploads =
+    const FlatMap<uint32, HeightPageUpload>& uploads = TerrainHeightPagesTestAccess::PublishedUploads(feature);
+    ASSERT_EQ(uploads.Size(), 1u) << "a slot holds an upload for every frame with no latch";
+    EXPECT_EQ(uploads.begin()->second.Bytes.front(), kFrames - 1u) << "the slot holds an older upload than the newest";
+    const FlatMap<uint32, SurfacePageUpload>& surfaceUploads =
         TerrainHeightPagesTestAccess::PublishedSurfaceUploads(feature);
-    ASSERT_EQ(surfaceUploads.size(), 1u) << "a surface slot holds an upload for every frame with no latch";
-    EXPECT_EQ(surfaceUploads[0].Bytes.front(), kFrames - 1u);
+    ASSERT_EQ(surfaceUploads.Size(), 1u) << "a surface slot holds an upload for every frame with no latch";
+    EXPECT_EQ(surfaceUploads.begin()->second.Bytes.front(), kFrames - 1u);
     const std::vector<PageChangeRect>& changes = TerrainHeightPagesTestAccess::PublishedChanges(feature);
     ASSERT_EQ(changes.size(), 1u) << "the change rects grow with every frame with no latch";
     EXPECT_EQ(changes[0].Terrain, kTerrain);
@@ -1657,6 +1659,7 @@ TEST_P(TerrainPageFeatureGpu, APublishAfterALatchKeepsTheNewUploadOfASlotTheLatc
         constexpr std::size_t kPageBytes = PageStreaming::kPageSampleCount * sizeof(float32);
         TerrainPages pages(nullptr, HeightPageProfile{512, kDesktopHeightPages.DenseTableWords},
                            DesktopSurfacePageProfile());
+        pages.Update(1, 1.0f / 60.0f, false, 2); // configures the field's cache
         TerrainPageFeature feature;
         pages.Uploads().push_back(HeightPageUpload{kSlot, std::vector<uint8>(kPageBytes, 1u)});
         pages.Surface().Uploads().push_back(SurfacePageUpload{kSlot, 1u, std::vector<uint8>(4u, 1u)});
@@ -1666,15 +1669,15 @@ TEST_P(TerrainPageFeatureGpu, APublishAfterALatchKeepsTheNewUploadOfASlotTheLatc
         pages.Surface().Uploads().push_back(SurfacePageUpload{kSlot, 1u, std::vector<uint8>(4u, 2u)});
         feature.Publish(pages);
 
-        const std::vector<HeightPageUpload>& uploads = TerrainHeightPagesTestAccess::PublishedUploads(feature);
-        EXPECT_EQ(uploads.size(), 1u) << "the upload went to the index of an upload that the latch took";
-        if (!uploads.empty())
-            EXPECT_EQ(uploads[0].Bytes.front(), 2u);
-        const std::vector<SurfacePageUpload>& surfaceUploads =
+        const FlatMap<uint32, HeightPageUpload>& uploads = TerrainHeightPagesTestAccess::PublishedUploads(feature);
+        EXPECT_EQ(uploads.Size(), 1u) << "the upload went to the index of an upload that the latch took";
+        if (!uploads.Empty())
+            EXPECT_EQ(uploads.begin()->second.Bytes.front(), 2u);
+        const FlatMap<uint32, SurfacePageUpload>& surfaceUploads =
             TerrainHeightPagesTestAccess::PublishedSurfaceUploads(feature);
-        EXPECT_EQ(surfaceUploads.size(), 1u) << "the surface upload went to the index of an upload that the latch took";
-        if (!surfaceUploads.empty())
-            EXPECT_EQ(surfaceUploads[0].Bytes.front(), 2u);
+        EXPECT_EQ(surfaceUploads.Size(), 1u) << "the surface upload went to the index of an upload that the latch took";
+        if (!surfaceUploads.Empty())
+            EXPECT_EQ(surfaceUploads.begin()->second.Bytes.front(), 2u);
     }
 }
 
