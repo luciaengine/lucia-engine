@@ -241,4 +241,3 @@ TEST(PreExposureSourceContract, SceneColourGrabsAreScaledByThePreExposureOnce)
         adapter, "oColor = vec4(texelFetch(ge_sceneColor, ivec2(gl_FragCoord.xy), 0).rgb, alpha); return;"))
         << "an occluded glass fragment passes the grab through, bypassing the multiply by P";
 }
-}
