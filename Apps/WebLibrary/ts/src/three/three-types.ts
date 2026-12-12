@@ -266,6 +266,17 @@ export interface ThreeSkinnedMesh extends ThreeObject3D {
 export interface ThreeScene extends ThreeObject3D {
     readonly isScene: true;
     background: ThreeColor & { isColor?: boolean } | object | null;
+    fog: ThreeFog | null;
+}
+
+/** three.js `Fog` (linear between `near` and `far`) or `FogExp2` (exponential squared). */
+export interface ThreeFog {
+    readonly isFog?: true;
+    readonly isFogExp2?: true;
+    color: ThreeColor;
+    near?: number;
+    far?: number;
+    density?: number;
 }
 
 /** three.js `BackSide`. */

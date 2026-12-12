@@ -6597,6 +6597,8 @@ class HeightFogEffectSchema final : public ISceneComponentSchema
         outLines.push_back(std::string("HeightFogEffect.smoothLength = ") + FormatFloat(c->SmoothLength));
         outLines.push_back(std::string("HeightFogEffect.maxDistance = ") + FormatFloat(c->MaxDistance));
         outLines.push_back(std::string("HeightFogEffect.layerMode = ") + std::to_string(static_cast<int32>(c->LayerMode)));
+        outLines.push_back(std::string("HeightFogEffect.distanceFalloff = ") +
+                           std::to_string(static_cast<int32>(c->DistanceFalloff)));
         outLines.push_back(std::string("HeightFogEffect.heightFogEnabled = ") + (c->HeightFogEnabled ? "true" : "false"));
         outLines.push_back(std::string("HeightFogEffect.baseHeight = ") + FormatFloat(c->BaseHeight));
         outLines.push_back(std::string("HeightFogEffect.transitionLength = ") + FormatFloat(c->TransitionLength));
@@ -6710,6 +6712,13 @@ class HeightFogEffectSchema final : public ISceneComponentSchema
             if (!ParseInteger(value, v, outError))
                 return false;
             c.LayerMode = static_cast<Components::HeightFogLayerMode>(v);
+        }
+        else if (property == "distancefalloff")
+        {
+            int32 v = static_cast<int32>(c.DistanceFalloff);
+            if (!ParseInteger(value, v, outError))
+                return false;
+            c.DistanceFalloff = static_cast<Components::HeightFogDistanceFalloff>(v);
         }
         else if (property == "heightfogenabled")
         {

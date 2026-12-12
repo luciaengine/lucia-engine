@@ -121,6 +121,21 @@ inline void CommitComponentWithUndo(ECS::World* w, ECS::EntityHandle e,
     }
 }
 
+/// Asks the inspector to build entity `e`'s TComponent section again, after an edit that changes
+/// which rows the section shows. Does nothing without `n`.
+template<typename TComponent>
+inline void RequestInspectorRebuild(ECS::World* w, ECS::EntityHandle e, Editor::EditorChangeNotifications* n)
+{
+    if (!n)
+        return;
+    Editor::EditorChangeNotifications::ComponentChangedEvent event{};
+    event.world = w;
+    event.entity = e;
+    event.componentType = ECS::GetComponentTypeId<TComponent>();
+    event.kind = Editor::EditorChangeNotifications::ChangeKind::InspectorRebuild;
+    n->NotifyComponentChanged(event);
+}
+
 /// Applies `apply` to entity `e`'s TComponent and writes it back: in place when an undo edit
 /// records the change, through CommitComponentUpdate (which notifies) when none does.
 template<typename TComponent, typename ApplyFn>

@@ -77,6 +77,7 @@ void FillHeightFogParamsUBO(const PostProcessSettings& settings, HeightFogParams
     out.axisMode = settings.HeightFogAxisMode;
     out.gradientMode = settings.HeightFogGradientMode;
     out.layerMode = settings.HeightFogLayerMode;
+    out.distanceFalloff = settings.HeightFogDistanceFalloff;
     out.horizonHeightOffset = settings.HeightFogHorizonHeightOffset;
     out.horizonHeightBlendStart = settings.HeightFogHorizonHeightBlendStart;
     out.horizonHeightBlendEnd = settings.HeightFogHorizonHeightBlendEnd;

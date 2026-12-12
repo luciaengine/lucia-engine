@@ -412,6 +412,7 @@ struct PostProcessSettings
     int32 HeightFogHeightFogEnabled = 1;
     float32 HeightFogMaxDistance = 1000.0f;
     int32 HeightFogLayerMode = 0;
+    int32 HeightFogDistanceFalloff = 0;
     float32 HeightFogHorizonHeightOffset = 0.0f;
     float32 HeightFogHorizonHeightBlendStart = 0.0f;
     float32 HeightFogHorizonHeightBlendEnd = 0.0f;

@@ -47,6 +47,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_set>
 #include <vector>
@@ -113,8 +114,8 @@ std::size_t CookedVariantCount(const std::string& output, const std::string& mat
     return count;
 }
 
-// The rows `material` cooked whose row name carries the vertex-colour stream ("+color").
-std::size_t CookedVertexColorVariantCount(const std::string& output, const std::string& material)
+// The rows `material` cooked whose row name contains `part`: "+color" for the vertex-colour stream.
+std::size_t CookedRowsContaining(const std::string& output, const std::string& material, std::string_view part)
 {
     const std::string prefix = "  ok   " + material + " [";
     std::size_t count = 0;
@@ -123,7 +124,7 @@ std::size_t CookedVertexColorVariantCount(const std::string& output, const std::
     {
         position += prefix.size();
         const std::string row = output.substr(position, output.find(']', position) - position);
-        count += row.find("+color") != std::string::npos ? 1u : 0u;
+        count += row.find(part) != std::string::npos ? 1u : 0u;
     }
     return count;
 }
@@ -138,7 +139,7 @@ void CheckCook(const GameEngine::ShellProcessResult& result)
     EXPECT_NE(result.output.find("verify: every cooked variant resolves with no compiler"),
               std::string::npos) << result.output;
     const auto controlCount = CookedVariantCount(result.output, "engine-default-pbr");
-    const auto controlColorCount = CookedVertexColorVariantCount(result.output, "engine-default-pbr");
+    const auto controlColorCount = CookedRowsContaining(result.output, "engine-default-pbr", "+color");
     ASSERT_GT(controlCount, 0u) << result.output;
     EXPECT_GT(controlColorCount, 0u) << "the default material cooks the vertex-colour rows\n" << result.output;
     for (const char* sample : {"GraphSamplePBR", "PreviewSphereTest"})
@@ -146,7 +147,7 @@ void CheckCook(const GameEngine::ShellProcessResult& result)
             << sample << '\n' << result.output;
     const std::size_t shapes = GameEngine::Particles::ParticleRenderMaterialShapes().size();
     for (std::size_t shape = 0; shape < shapes; ++shape)
-        EXPECT_EQ(CookedVertexColorVariantCount(result.output, "particles-" + std::to_string(shape)), 0u)
+        EXPECT_EQ(CookedRowsContaining(result.output, "particles-" + std::to_string(shape), "+color"), 0u)
             << "particles-" << shape << " cooks no vertex-colour row\n" << result.output;
 }
 
@@ -1723,9 +1724,11 @@ TEST(MaterialVariantCookIntegration, CommittedGraphSamplesCookValidatedWebPackag
             const std::string name = std::string(page.Name) +
                                      (blends ? GameEngine::Tools::MaterialCook::kPageBlendComposites[composite].Suffix : "");
             EXPECT_GE(CookedVariantCount(result.output, name), page.Rows.size()) << name << '\n' << result.output;
-            EXPECT_GT(CookedVertexColorVariantCount(result.output, name), 0u)
+            EXPECT_GT(CookedRowsContaining(result.output, name, "+color"), 0u)
                 << name << " cooks the vertex-colour rows a page's colored lines and points draw with\n" << result.output;
+            EXPECT_GT(CookedRowsContaining(result.output, name, "-fog"), 0u)
+                << name << " cooks the rows a page draws with under scene.fog\n" << result.output;
         }
     }
-    EXPECT_GT(CookedVertexColorVariantCount(result.output, "page-unlit"), 0u) << result.output;
+    EXPECT_GT(CookedRowsContaining(result.output, "page-unlit", "+color"), 0u) << result.output;
 }

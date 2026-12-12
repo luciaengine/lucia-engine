@@ -34,6 +34,13 @@ namespace GameEngine.Scripting
         Additive = 1,
     }
 
+    public enum HeightFogDistanceFalloff : int
+    {
+        Physical = 0,
+        Linear = 1,
+        ExponentialSquared = 2,
+    }
+
     public enum HeightFogColorMode : int
     {
         FixedColor = 0,
@@ -51,7 +58,7 @@ namespace GameEngine.Scripting
         Night = 6,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 300)]
+    [StructLayout(LayoutKind.Explicit, Size = 304)]
     [BuiltInComponent("GameEngine::Components::HeightFogEffect")]
     public partial struct HeightFogEffect : IComponent
     {
@@ -98,6 +105,16 @@ namespace GameEngine.Scripting
         public float MaxDistance;
 
         [FieldOffset(36)]
+        private HeightFogDistanceFalloff m_DistanceFalloff;
+        public HeightFogDistanceFalloff DistanceFalloff
+        {
+            readonly get => m_DistanceFalloff;
+            set => m_DistanceFalloff = (uint)value <= 2u
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "HeightFogEffect.DistanceFalloff is Physical, Linear or ExponentialSquared.");
+        }
+
+        [FieldOffset(40)]
         private HeightFogLayerMode m_LayerMode;
         public HeightFogLayerMode LayerMode
         {
@@ -107,25 +124,25 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "HeightFogEffect.LayerMode is Dominant or Additive.");
         }
 
-        [FieldOffset(40)]
+        [FieldOffset(44)]
         public bool HeightFogEnabled;
 
-        [FieldOffset(44)]
+        [FieldOffset(48)]
         public float BaseHeight;
 
-        [FieldOffset(48)]
+        [FieldOffset(52)]
         public float TransitionLength;
 
-        [FieldOffset(52)]
+        [FieldOffset(56)]
         public float HorizonHeightOffset;
 
-        [FieldOffset(56)]
+        [FieldOffset(60)]
         public float HorizonHeightBlendStart;
 
-        [FieldOffset(60)]
+        [FieldOffset(64)]
         public float HorizonHeightBlendEnd;
 
-        [FieldOffset(64)]
+        [FieldOffset(68)]
         private HeightFogAxisMode m_AxisMode;
         public HeightFogAxisMode AxisMode
         {
@@ -141,10 +158,10 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(68)]
+        [FieldOffset(72)]
         public CustomAxisArray CustomAxis;
 
-        [FieldOffset(80)]
+        [FieldOffset(84)]
         private HeightFogColorMode m_ColorMode;
         public HeightFogColorMode ColorMode
         {
@@ -160,10 +177,10 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(84)]
+        [FieldOffset(88)]
         public EmissiveArray Emissive;
 
-        [FieldOffset(96)]
+        [FieldOffset(100)]
         private HeightFogGradientMode m_GradientMode;
         public HeightFogGradientMode GradientMode
         {
@@ -173,7 +190,7 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "HeightFogEffect.GradientMode is None, Distance, Height, ScreenY or MainLight.");
         }
 
-        [FieldOffset(100)]
+        [FieldOffset(104)]
         public float GradientStrength;
 
         [InlineArray(3)]
@@ -182,7 +199,7 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(104)]
+        [FieldOffset(108)]
         public GradientLowColorArray GradientLowColor;
 
         [InlineArray(3)]
@@ -191,10 +208,10 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(116)]
+        [FieldOffset(120)]
         public GradientHighColorArray GradientHighColor;
 
-        [FieldOffset(128)]
+        [FieldOffset(132)]
         public bool TrackDirectionalLight;
 
         [InlineArray(3)]
@@ -203,7 +220,7 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(132)]
+        [FieldOffset(136)]
         public SunDirectionArray SunDirection;
 
         [InlineArray(3)]
@@ -212,31 +229,31 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(144)]
+        [FieldOffset(148)]
         public SunColorArray SunColor;
 
-        [FieldOffset(156)]
+        [FieldOffset(160)]
         public float SunIntensity;
 
-        [FieldOffset(160)]
+        [FieldOffset(164)]
         public float SunIntensityScale;
 
-        [FieldOffset(164)]
+        [FieldOffset(168)]
         public float Phase;
 
-        [FieldOffset(168)]
+        [FieldOffset(172)]
         public float PhaseWeight0;
 
-        [FieldOffset(172)]
+        [FieldOffset(176)]
         public float PhaseWeight1;
 
-        [FieldOffset(176)]
+        [FieldOffset(180)]
         public bool NoiseEnabled;
 
-        [FieldOffset(180)]
+        [FieldOffset(184)]
         public float NoiseScale;
 
-        [FieldOffset(184)]
+        [FieldOffset(188)]
         public float NoiseStrength;
 
         [InlineArray(3)]
@@ -245,49 +262,49 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(188)]
+        [FieldOffset(192)]
         public NoiseVelocityArray NoiseVelocity;
 
-        [FieldOffset(200)]
+        [FieldOffset(204)]
         public float NoiseContrast;
 
-        [FieldOffset(204)]
+        [FieldOffset(208)]
         public float NoiseMin;
 
-        [FieldOffset(208)]
+        [FieldOffset(212)]
         public float NoiseMax;
 
-        [FieldOffset(212)]
+        [FieldOffset(216)]
         public float NoiseFadeStart;
 
-        [FieldOffset(216)]
+        [FieldOffset(220)]
         public float NoiseFadeEnd;
 
-        [FieldOffset(220)]
+        [FieldOffset(224)]
         public bool UseTimeOfDay;
 
-        [FieldOffset(221)]
+        [FieldOffset(225)]
         public bool SkyEnabled;
 
-        [FieldOffset(224)]
+        [FieldOffset(228)]
         public float SkyPower;
 
-        [FieldOffset(228)]
+        [FieldOffset(232)]
         public float SkyFillStart;
 
-        [FieldOffset(232)]
+        [FieldOffset(236)]
         public float SkyFillEnd;
 
-        [FieldOffset(236)]
+        [FieldOffset(240)]
         public float SkyHorizonOffset;
 
-        [FieldOffset(240)]
+        [FieldOffset(244)]
         public float SkyBottomStrength;
 
-        [FieldOffset(244)]
+        [FieldOffset(248)]
         public bool FogGlowEnabled;
 
-        [FieldOffset(248)]
+        [FieldOffset(252)]
         private FogGlowQuality m_FogGlowQualityLevel;
         public FogGlowQuality FogGlowQualityLevel
         {
@@ -297,28 +314,28 @@ namespace GameEngine.Scripting
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "HeightFogEffect.FogGlowQualityLevel is Fast, Balanced, High or Cinematic.");
         }
 
-        [FieldOffset(252)]
+        [FieldOffset(256)]
         public float FogGlowIntensity;
 
-        [FieldOffset(256)]
+        [FieldOffset(260)]
         public float FogGlowRadius;
 
-        [FieldOffset(260)]
+        [FieldOffset(264)]
         public int FogGlowOctaves;
 
-        [FieldOffset(264)]
+        [FieldOffset(268)]
         public float FogGlowScatter;
 
-        [FieldOffset(268)]
+        [FieldOffset(272)]
         public float FogGlowThreshold;
 
-        [FieldOffset(272)]
+        [FieldOffset(276)]
         public float FogGlowKnee;
 
-        [FieldOffset(276)]
+        [FieldOffset(280)]
         public float FogGlowFadeStart;
 
-        [FieldOffset(280)]
+        [FieldOffset(284)]
         public float FogGlowFadeEnd;
 
         [InlineArray(3)]
@@ -327,10 +344,10 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(284)]
+        [FieldOffset(288)]
         public FogGlowTintArray FogGlowTint;
 
-        [FieldOffset(296)]
+        [FieldOffset(300)]
         public bool FogGlowAntiFlicker;
     }
 }
