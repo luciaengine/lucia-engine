@@ -75,7 +75,8 @@ struct AiScriptTaskOrder
 };
 
 static_assert(std::is_standard_layout_v<AiOrderData> && sizeof(AiOrderData) == 16);
-static_assert(std::is_standard_layout_v<AiScriptCommandCall> && sizeof(AiScriptCommandCall) == 32);
+// World and the two counts, then two pointers: 32 bytes on a 64-bit target, 24 on wasm32.
+static_assert(std::is_standard_layout_v<AiScriptCommandCall> && sizeof(AiScriptCommandCall) == 16 + 2 * sizeof(void*));
 static_assert(std::is_standard_layout_v<AiScriptTaskOrder> && sizeof(AiScriptTaskOrder) == 72);
 
 } // namespace GameEngine::AIECS

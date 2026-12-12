@@ -334,6 +334,7 @@ void LerpHeightFogEffect(const HeightFogEffect& a, const HeightFogEffect& b, flo
         out.DistanceFogEnabled = b.DistanceFogEnabled;
         out.HeightFogEnabled = b.HeightFogEnabled;
         out.LayerMode = b.LayerMode;
+        out.DistanceFalloff = b.DistanceFalloff;
         out.AxisMode = b.AxisMode;
         out.GradientMode = b.GradientMode;
         out.TrackDirectionalLight = b.TrackDirectionalLight;

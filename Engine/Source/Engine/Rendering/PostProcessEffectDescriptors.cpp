@@ -243,6 +243,7 @@ void CopyHeightFogEffectToSettings(
     settings.HeightFogHeightFogEnabled = effect.HeightFogEnabled ? 1 : 0;
     settings.HeightFogMaxDistance = std::max(effect.MaxDistance, 0.01f);
     settings.HeightFogLayerMode = static_cast<int32_t>(effect.LayerMode);
+    settings.HeightFogDistanceFalloff = static_cast<int32_t>(effect.DistanceFalloff);
     settings.HeightFogHorizonHeightOffset = effect.HorizonHeightOffset;
     settings.HeightFogHorizonHeightBlendStart = std::max(effect.HorizonHeightBlendStart, 0.0f);
     settings.HeightFogHorizonHeightBlendEnd = std::max(effect.HorizonHeightBlendEnd, 0.0f);
@@ -846,6 +847,7 @@ constexpr EffectSettingsField kHeightFogSettings[]{
     PP_SETTING_IN("heightFogSkyHorizonOffset", HeightFogSkyHorizonOffset, HeightFog),
     PP_SETTING_IN("heightFogSkyBottomStrength", HeightFogSkyBottomStrength, HeightFog),
     PP_SETTING_IN("heightFogLayerMode", HeightFogLayerMode, HeightFog),
+    PP_SETTING_IN("heightFogDistanceFalloff", HeightFogDistanceFalloff, HeightFog),
     PP_SETTING_IN("heightFogNoiseMin", HeightFogNoiseMin, HeightFog),
     PP_SETTING_IN("heightFogNoiseMax", HeightFogNoiseMax, HeightFog),
     PP_SETTING_IN("heightFogNoiseFadeStart", HeightFogNoiseFadeStart, HeightFog),

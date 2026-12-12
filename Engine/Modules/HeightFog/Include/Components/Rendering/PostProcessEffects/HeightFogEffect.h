@@ -26,6 +26,18 @@ enum class HeightFogLayerMode : int32 {
     Additive = 1,
 };
 
+// How the distance fog thickens from Min Distance to Max Distance.
+enum class HeightFogDistanceFalloff : int32 {
+    // Like light in real haze: the opacity rises as 1 - e^-depth, with the depth growing with distance after a
+    // fade-in over Smooth Length.
+    Physical = 0,
+    // The opacity rises in an S-curve from 0 at Min Distance to full at Max Distance. Density does not apply.
+    Linear = 1,
+    // The depth grows with the square of the distance past Min Distance: clear near the camera, then dense fast.
+    // It reaches the Physical depth at Max Distance and does not stop there.
+    ExponentialSquared = 2,
+};
+
 // Where the fog takes its colour from.
 enum class HeightFogColorMode : int32 {
     // Emissive, the gradient and the sun in-scatter term: an authored look that holds at one sky.
@@ -74,6 +86,7 @@ struct HeightFogEffect {
     // into the horizon haze on a clear day. Ground at a 3000 m far clip is fogged to 97.5 percent;
     // at the Camera's default 1000 m far clip it is fogged to 64 percent, so the clip shows.
     float32 MaxDistance{3000.0f};
+    HeightFogDistanceFalloff DistanceFalloff{HeightFogDistanceFalloff::Physical};
     HeightFogLayerMode LayerMode{HeightFogLayerMode::Dominant};
 
     // Off by default: the default haze depends on distance only, the same at every height.

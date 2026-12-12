@@ -203,9 +203,9 @@ TEST_F(CloudLayerLatticeComputeTest, AWorldPointKeepsItsLatticeCoordinateFromEve
         for (size_t i = 0; i < lattice.size(); ++i)
         {
             EXPECT_NEAR(lattice[i].first, expectedX, LatticeTolerance(expectedX, point, scale))
-                << "scale " << scale << ", sector x " << sectors[i].x;
+                << "scale " << scale << ", sector x " << sectors[i].X;
             EXPECT_NEAR(lattice[i].second, expectedZ, LatticeTolerance(expectedZ, point, scale))
-                << "scale " << scale << ", sector x " << sectors[i].x;
+                << "scale " << scale << ", sector x " << sectors[i].X;
         }
     }
 }

@@ -17,6 +17,10 @@ const kExposureModes = ['Fixed', 'Manual', 'Physical', 'Auto'].map((name, value)
 const kSkyModes = ['Physical', 'Gradient'].map((name, value) => ({ name, value }));
 const kAmbientModes = ['Flat', 'Gradient'].map((name, value) => ({ name, value }));
 const kShadowCasting = ['Off', 'On', 'ShadowsOnly'].map((name, value) => ({ name, value }));
+const kFogPresets = ['Custom'].map((name, value) => ({ name, value }));
+const kFogFalloffs = ['Physical', 'Linear', 'ExponentialSquared'].map((name, value) => ({ name, value }));
+const kFogColorModes = ['FixedColor', 'SkyHorizon'].map((name, value) => ({ name, value }));
+const kFogGradientModes = ['None'].map((name, value) => ({ name, value }));
 
 /** The page's name for a field: the leading capitals lowered, but not the last of a run that a lower-case letter follows. */
 function tsName(name: string): string {
@@ -49,6 +53,14 @@ const kSchema: Array<[string, StubField[]]> = [
     ['MeshRenderer', [field('meshId', 'UInt32', 4), field('modelAssetGuid', 'AssetGuid', 16), field('RenderLayers', 'Unknown', 4),
         field('shadowCasting', 'UInt8', 1, 1, kShadowCasting), field('receiveShadows', 'Bool', 1)]],
     ['InstanceColor', [field('Color', 'Color', 16)]],
+    ['PostProcessVolume', [field('Weight', 'Float', 4), field('IsGlobal', 'Bool', 1)]],
+    ['HeightFogEffect', [field('Enabled', 'Bool', 1), field('Preset', 'Int32', 4, 1, kFogPresets), field('Intensity', 'Float', 4),
+        field('Density', 'Float', 4), field('MaxOpacity', 'Float', 4), field('DistanceFogEnabled', 'Bool', 1),
+        field('MinDistance', 'Float', 4), field('MaxDistance', 'Float', 4), field('DistanceFalloff', 'Int32', 4, 1, kFogFalloffs),
+        field('HeightFogEnabled', 'Bool', 1), field('ColorMode', 'Int32', 4, 1, kFogColorModes), field('Emissive', 'Float', 12, 3),
+        field('GradientMode', 'Int32', 4, 1, kFogGradientModes), field('TrackDirectionalLight', 'Bool', 1),
+        field('SunIntensity', 'Float', 4), field('NoiseEnabled', 'Bool', 1), field('UseTimeOfDay', 'Bool', 1),
+        field('SkyEnabled', 'Bool', 1), field('FogGlowEnabled', 'Bool', 1)]],
     ['DDGIVolume', [field('Fit', 'Int32', 4, 1, ['Manual', 'FollowCamera'].map((name, value) => ({ name, value }))),
         field('Intensity', 'Float', 4)]],
 ];
@@ -495,7 +507,7 @@ export class StubAbi implements Abi {
 
     ge_transforms_set(entities: Ptr, count: number, positions: Ptr, bases: Ptr): number {
         this.calls.push(`ge_transforms_set(${count})`);
-        const ids = Array.from(new Uint32Array(this.m_Buffer, entities, count));
+        const ids = Array.from(new BigUint64Array(this.m_Buffer, entities, count));
         const missing = ids.find((id) => !this.m_World.has(id));
         if (missing !== undefined) return this.fail(`ge_transforms_set: entity ${missing} does not exist.`);
         const position = new Float64Array(this.m_Buffer, positions, count * 3);

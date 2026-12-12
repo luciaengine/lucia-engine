@@ -9176,6 +9176,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripHeightFogEffectCamelCaseProperties)
     fog.SmoothLength = 3.0f;
     fog.MaxDistance = 640.0f;
     fog.LayerMode = Components::HeightFogLayerMode::Additive;
+    fog.DistanceFalloff = Components::HeightFogDistanceFalloff::ExponentialSquared;
     fog.HeightFogEnabled = true;
     fog.BaseHeight = 4.0f;
     fog.TransitionLength = 120.0f;
@@ -9273,6 +9274,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripHeightFogEffectCamelCaseProperties)
     EXPECT_FLOAT_EQ(loaded->SmoothLength, fog.SmoothLength);
     EXPECT_FLOAT_EQ(loaded->MaxDistance, fog.MaxDistance);
     EXPECT_EQ(loaded->LayerMode, fog.LayerMode);
+    EXPECT_EQ(loaded->DistanceFalloff, fog.DistanceFalloff);
     EXPECT_EQ(loaded->HeightFogEnabled, fog.HeightFogEnabled);
     EXPECT_FLOAT_EQ(loaded->BaseHeight, fog.BaseHeight);
     EXPECT_FLOAT_EQ(loaded->TransitionLength, fog.TransitionLength);

@@ -31,6 +31,7 @@ using namespace InspectorDrag;
 using HF = Components::HeightFogEffect;
 using Components::HeightFogAxisMode;
 using Components::HeightFogColorMode;
+using Components::HeightFogDistanceFalloff;
 using Components::HeightFogGradientMode;
 using Components::HeightFogLayerMode;
 using Components::HeightFogPreset;
@@ -63,6 +64,12 @@ static constexpr EnumEntry<HeightFogGradientMode> kHeightFogGradientModes[] = {
     {HeightFogGradientMode::Height, "Height"},
     {HeightFogGradientMode::ScreenY, "Screen Y"},
     {HeightFogGradientMode::MainLight, "Main Light"},
+};
+
+static constexpr EnumEntry<HeightFogDistanceFalloff> kHeightFogDistanceFalloffs[] = {
+    {HeightFogDistanceFalloff::Physical, "Physical"},
+    {HeightFogDistanceFalloff::Linear, "Linear"},
+    {HeightFogDistanceFalloff::ExponentialSquared, "Exponential Squared"},
 };
 
 static constexpr EnumEntry<HeightFogLayerMode> kHeightFogLayerModes[] = {
@@ -169,17 +176,29 @@ void RegisterHeightFogEffectInspector()
             },
             "Enable camera-distance fog ramp.");
 
+        auto* falloffField = InspectorUI::AddEnumRow(ctx.Parent, "Falloff", kHeightFogDistanceFalloffs,
+            effect->DistanceFalloff,
+            "How the fog thickens with distance. Physical: like real haze. Linear: from clear at Min Distance to "
+            "full at Max Distance. Exponential Squared: clear near the camera, then dense fast.");
+        falloffField->SetOnValueChanged([w, e, n, undo](HeightFogDistanceFalloff falloff) {
+            CommitComponentWithUndo<HF>(w, e, n, undo, "Change Height Fog Falloff",
+                [falloff](HF& u) { u.DistanceFalloff = falloff; u.Preset = HeightFogPreset::Custom; });
+            // Smooth Length shows only for the Physical falloff.
+            RequestInspectorRebuild<HF>(w, e, n);
+        });
+
         AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Min Distance", effect->MinDistance, w, e, n,
             undo, "Change Height Fog Min Distance",
             [](HF& u, float v) { u.MinDistance = std::max(v, 0.0f); u.Preset = HeightFogPreset::Custom; },
             0.5f, "Distance from camera before fog starts.",
             {}, 0.0f, 10000.0f);
 
-        AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Smooth Length", effect->SmoothLength, w, e, n,
-            undo, "Change Height Fog Smooth Length",
-            [](HF& u, float v) { u.SmoothLength = std::max(v, 0.0001f); u.Preset = HeightFogPreset::Custom; },
-            1.0f, "Near-camera fade-in distance.",
-            {}, 0.0001f, 10000.0f);
+        if (effect->DistanceFalloff == HeightFogDistanceFalloff::Physical)
+            AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Smooth Length", effect->SmoothLength, w, e, n,
+                undo, "Change Height Fog Smooth Length",
+                [](HF& u, float v) { u.SmoothLength = std::max(v, 0.0001f); u.Preset = HeightFogPreset::Custom; },
+                1.0f, "Near-camera fade-in distance.",
+                {}, 0.0001f, 10000.0f);
 
         AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Max Distance", effect->MaxDistance, w, e, n,
             undo, "Change Height Fog Max Distance",

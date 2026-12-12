@@ -28,6 +28,10 @@ const int GE_HEIGHT_FOG_FLAG_NOISE = 4;
 const int GE_HEIGHT_FOG_FLAG_SKY = 8;
 // HeightFogColorSource (HeightFogParamsUBO.h); the sky sources are GE_SKY_HORIZON_SOURCE_* values.
 const int GE_HEIGHT_FOG_COLOR_FIXED = 0;
+// HeightFogDistanceFalloff (HeightFogEffect.h).
+const int GE_HEIGHT_FOG_FALLOFF_PHYSICAL = 0;
+const int GE_HEIGHT_FOG_FALLOFF_LINEAR = 1;
+const int GE_HEIGHT_FOG_FALLOFF_EXPONENTIAL_SQUARED = 2;
 
 float GE_HeightFogSaturate(float x)
 {
@@ -239,6 +243,31 @@ vec3 GE_HeightFogColor(vec3 eyeRel, vec3 viewDirWS, float segmentLength, vec2 uv
     return GE_HeightFogLighting(viewDirWS, extinction, emissive);
 }
 
+// The optical depth of the distance fog on a ray of rayLength meters. x is the length past minDistance.
+// Physical: extinction over x, eased in over smoothLength, with x stopped at maxDistance. Linear: the opacity
+// rises as a smoothstep from minDistance to maxDistance. Exponential squared: extinction * x^2 / maxDistance,
+// the Physical depth at maxDistance, growing with the square of x. noise scales the Linear depth.
+float GE_HeightFogDistanceOpticalDepth(float rayLength, float extinction, float noise)
+{
+    float minDistance = max(HeightFogParams.minDistance, 0.0);
+    float maxDistance = max(HeightFogParams.maxDistance, 0.01);
+    if (HeightFogParams.distanceFalloff == GE_HEIGHT_FOG_FALLOFF_LINEAR)
+    {
+        float opacity = smoothstep(minDistance, max(maxDistance, minDistance + 1e-4), rayLength);
+        return -log(max(1.0 - opacity, 1e-7)) * noise;
+    }
+    float x = max(0.0, rayLength - minDistance);
+    if (HeightFogParams.distanceFalloff == GE_HEIGHT_FOG_FALLOFF_EXPONENTIAL_SQUARED)
+        return extinction * x * x / maxDistance;
+
+    x = min(x, max(maxDistance - minDistance, 0.0));
+    float smoothLength = max(HeightFogParams.smoothLength, 0.0001);
+    if (x >= smoothLength)
+        return extinction * ((x - smoothLength) + 0.5 * smoothLength);
+    float invS = 1.0 / smoothLength;
+    return extinction * (invS * invS * x * x * x - 0.5 * invS * invS * invS * x * x * x * x);
+}
+
 // The fog's strength k: HeightFogParams.intensity in [0, 1], or 0 when the fog is off (the intensity
 // or the density at 0). Every result of the term is scaled by it.
 float GE_HeightFogStrength()
@@ -277,30 +306,19 @@ void GE_HeightFogSurface(vec3 eyeRel, vec3 viewDirWS, float segmentLength, vec2 
         return;
     }
 
+    float noise = 1.0;
     if ((HeightFogParams.flags & GE_HEIGHT_FOG_FLAG_NOISE) != 0 && HeightFogParams.noiseStrength > 1e-5)
     {
         vec3 samplePos = eyeRel + viewDirWS * segmentLength * 0.5;
-        extinction *= GE_HeightFogNoiseDensity(samplePos, segmentLength);
+        noise = GE_HeightFogNoiseDensity(samplePos, segmentLength);
+        extinction *= noise;
     }
-
-    segmentLength = min(segmentLength, max(HeightFogParams.maxDistance, 0.01));
 
     float distanceOpticalDepth = 0.0;
     if ((HeightFogParams.flags & GE_HEIGHT_FOG_FLAG_DISTANCE) != 0)
-    {
-        float smoothLength = max(HeightFogParams.smoothLength, 0.0001);
-        float x = max(0.0, segmentLength - max(HeightFogParams.minDistance, 0.0));
-        if (x < smoothLength)
-        {
-            float invS = 1.0 / smoothLength;
-            distanceOpticalDepth = invS * invS * x * x * x - 0.5 * invS * invS * invS * x * x * x * x;
-        }
-        else
-        {
-            distanceOpticalDepth = (x - smoothLength) + 0.5 * smoothLength;
-        }
-        distanceOpticalDepth *= extinction;
-    }
+        distanceOpticalDepth = GE_HeightFogDistanceOpticalDepth(segmentLength, extinction, noise);
+
+    segmentLength = min(segmentLength, max(HeightFogParams.maxDistance, 0.01));
 
     float heightOpticalDepth = 0.0;
     if ((HeightFogParams.flags & GE_HEIGHT_FOG_FLAG_HEIGHT) != 0)

@@ -1,6 +1,6 @@
 // One three.js scene and camera written to the engine's world: an engine entity per draw of each
 // visible mesh, line, points object and sprite (draw-lists.ts) and per light, the camera, the
-// ambient light and the background. A skinned or morphed mesh's draws follow its pose and weights
+// ambient light, the background and the fog. A skinned or morphed mesh's draws follow its pose and weights
 // (deformation.ts). Points larger than one pixel draw as quads that face the camera (point-quads.ts).
 // Each sync writes only what changed since the last one, and destroys the entities of objects
 // that left the scene or were hidden. Mesh transforms go to the engine in one call per sync.
@@ -19,7 +19,7 @@ import { GeometryCache, GeometryFaces, GeometryLayout, GeometryPrimitive, type G
 import { MaterialCache } from './material-cache.js';
 import { drawsOnePixelPoints, PointQuads, type PointView } from './point-quads.js';
 import { kThreeBackSide, type ThreeBatchedMesh, type ThreeCamera, type ThreeColor, type ThreeInstancedMesh,
-    type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene, type ThreeSkeleton,
+    type ThreeFog, type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene, type ThreeSkeleton,
     type ThreeSprite } from './three-types.js';
 import { TransformBatch } from './transform-batch.js';
 
@@ -33,6 +33,10 @@ function linePrimitiveOf(object: ThreeObject3D): GeometryPrimitive {
 const AmbientLight = { name: 'AmbientLight' } as ComponentType<Record<string, unknown>>;
 /** A mesh entity's color, which multiplies its material's base color (Components/Rendering/InstanceColor.h). */
 const InstanceColor = { name: 'InstanceColor' } as ComponentType<{ color: { r: number; g: number; b: number; a: number } }>;
+/** A global volume that carries the scene's fog (Components/Rendering/PostProcessVolume.h). */
+const PostProcessVolume = { name: 'PostProcessVolume' } as ComponentType<Record<string, unknown>>;
+/** The engine's distance fog (Components/Rendering/PostProcessEffects/HeightFogEffect.h). */
+const HeightFogEffect = { name: 'HeightFogEffect' } as ComponentType<Record<string, unknown>>;
 
 /** The illuminance below which a light with no `distance` stops, in three.js units (a 1/200 of reference white). */
 const kLightCutoff = 0.005;
@@ -87,6 +91,24 @@ function colorOf(color: ThreeColor, scale = 1): [number, number, number] {
     return [color.r * scale, color.g * scale, color.b * scale];
 }
 
+/**
+ * The HeightFogEffect distances that match a three.js fog. `Fog` is a smoothstep from `near` to
+ * `far`. `FogExp2` is 1 - exp(-(density d)^2); the engine's exponential squared fog at full
+ * density has the optical depth 4 (d / maxDistance)^2, so maxDistance is 2 / density.
+ * Null when the fog cannot show.
+ */
+function fogFalloffOf(fog: ThreeFog): Record<string, unknown> | null {
+    if (fog.isFogExp2) {
+        const density = fog.density ?? 0;
+        if (!(density > 0)) return null;
+        return { distanceFalloff: 'ExponentialSquared', minDistance: 0, maxDistance: 2 / density };
+    }
+    const near = Math.max(fog.near ?? 1, 0);
+    const far = fog.far ?? 1000;
+    if (!(far > near)) return null;
+    return { distanceFalloff: 'Linear', minDistance: near, maxDistance: far };
+}
+
 /** An RGB color as `field` takes it: a ColorLinear field takes { r, g, b, a }, a float array its components. */
 function colorValue(field: FieldInfo, rgb: [number, number, number]): unknown {
     if (field.kind === 'Color') return { r: rgb[0], g: rgb[1], b: rgb[2], a: 1 };
@@ -116,6 +138,8 @@ export class SceneSync {
     private m_Ambient: EntityImpl | null = null;
     private m_AmbientKey = '';
     private m_BackgroundKey = '';
+    private m_Fog: EntityImpl | null = null;
+    private m_FogKey = '';
     private m_CameraMatrix = new Float64Array(16).fill(Number.NaN);
     private m_CameraKey = '';
     private m_View: ViewSettings | null = null;
@@ -152,6 +176,7 @@ export class SceneSync {
         this.m_Materials.releaseRetired();
         this.writeAmbient(ambient.sky, ambient.ground);
         this.writeBackground(scene.background, view.clearColor);
+        this.writeFog(scene.fog ?? null);
         this.writeCamera(camera, view.exposure);
     }
 
@@ -165,6 +190,9 @@ export class SceneSync {
         this.m_Objects.clear();
         this.m_Ambient?.destroy();
         this.m_Ambient = null;
+        this.m_Fog?.destroy();
+        this.m_Fog = null;
+        this.m_FogKey = '';
     }
 
     /** Forgets every engine resource without releasing it: the engine is gone. */
@@ -173,6 +201,8 @@ export class SceneSync {
         this.m_Geometries.clear();
         this.m_Materials.clear();
         this.m_Ambient = null;
+        this.m_Fog = null;
+        this.m_FogKey = '';
     }
 
     private visit(object: ThreeObject3D, stamp: number, ambient: { sky: number[]; ground: number[] }): void {
@@ -264,7 +294,7 @@ export class SceneSync {
         const created = this.bindDraws(entry, draws);
         if ((object.isSkinnedMesh || object.morphTargetInfluences) && !entry.points) {
             entry.deformation ??= new Deformation(this.m_Scene.bridge, this.m_SkeletonStamps);
-            entry.deformation.sync(object, entry.parts.map((part) => part.entity.id), created, stamp);
+            entry.deformation.sync(object, entry.parts.map((part) => part.entity.engineId), created, stamp);
         }
         const world = object.matrixWorld.elements;
         const moved = !sameMatrix(entry.matrix, world);
@@ -298,7 +328,7 @@ export class SceneSync {
             }
             const binding = draws.binding(draw);
             if (part.mesh === binding.mesh && part.material === binding.material) continue;
-            bridge.check(bridge.abi.ge_entity_set_renderer(part.entity.id, binding.mesh, binding.material), 'LuciaRenderer.render');
+            bridge.check(bridge.abi.ge_entity_set_renderer(part.entity.engineId, binding.mesh, binding.material), 'LuciaRenderer.render');
             part.mesh = binding.mesh;
             part.material = binding.material;
             changed = true;
@@ -313,7 +343,7 @@ export class SceneSync {
             draws.matrix(draw, world, matrix);
             if (sameMatrix(part.matrix, matrix)) return;
             part.matrix.set(matrix);
-            this.m_Transforms.add(part.entity.id, engineTransformOf(matrix));
+            this.m_Transforms.add(part.entity.engineId, engineTransformOf(matrix));
         });
     }
 
@@ -407,6 +437,34 @@ export class SceneSync {
             gradientSkyHorizonColor: colorField('gradientSkyHorizonColor'), gradientSkyBottomColor: colorField('gradientSkyBottomColor'),
             gradientSkyIntensity: kReferenceWhiteNits, iblIntensity: 0, sunLight: null,
         } as never);
+    }
+
+    /**
+     * `Fog` and `FogExp2` as a global distance fog in the fog color, which lights nothing and leaves
+     * the background clear. The emissive is scene-linear, where 1 is the reference white that the
+     * background color is drawn at. The engine measures the distance along the view ray, three.js along
+     * the view axis, so the fog at the edges of a wide view is slightly thicker.
+     */
+    private writeFog(fog: ThreeFog | null): void {
+        const falloff = fog ? fogFalloffOf(fog) : null;
+        const key = fog && falloff ? JSON.stringify([colorOf(fog.color), falloff]) : '';
+        if (key === this.m_FogKey) return;
+        this.m_FogKey = key;
+        if (!fog || !falloff) {
+            this.m_Fog?.destroy();
+            this.m_Fog = null;
+            return;
+        }
+        if (!this.m_Fog) {
+            this.m_Fog = this.m_Scene.create('three.js fog');
+            this.m_Fog.set(PostProcessVolume, { isGlobal: true, weight: 1 });
+        }
+        this.m_Fog.set(HeightFogEffect, {
+            enabled: true, preset: 'Custom', intensity: 1, density: 1, maxOpacity: 1, distanceFogEnabled: true,
+            heightFogEnabled: false, skyEnabled: false, noiseEnabled: false, fogGlowEnabled: false, useTimeOfDay: false,
+            colorMode: 'FixedColor', gradientMode: 'None', emissive: colorOf(fog.color),
+            trackDirectionalLight: false, sunIntensity: 0, ...falloff,
+        });
     }
 
     private writeCamera(camera: ThreeCamera, exposure: number): void {
