@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <vector>
 
 namespace GameEngine::Platform::Web
 {
@@ -20,10 +21,17 @@ enum class BrowserFetchState : int32_t
 /// the main thread, which runs the browser's event loop.
 int32_t StartBrowserFetch(const char* url);
 
-/// Arrived: the bytes are at *outData (malloc, the caller frees) and their count at *outSize.
-/// Failed: *outSize holds the HTTP status, or -1 when the request failed outright. A finished
-/// fetch is forgotten here.
-BrowserFetchState PollBrowserFetch(int32_t id, uint8_t** outData, int32_t* outSize);
+/// A fetch as PollBrowserFetch finds it. Arrived: Bytes holds the body. Failed: Status holds the
+/// HTTP status, or -1 when the request failed outright.
+struct BrowserFetchResult
+{
+    BrowserFetchState State = BrowserFetchState::Running;
+    std::vector<uint8_t> Bytes;
+    int32_t Status = 0;
+};
+
+/// The state of fetch `id`. A finished fetch is forgotten here.
+BrowserFetchResult PollBrowserFetch(int32_t id);
 
 /// Forgets a fetch; its result is dropped when it lands.
 void DropBrowserFetch(int32_t id);

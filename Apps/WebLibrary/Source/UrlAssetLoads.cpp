@@ -6,7 +6,6 @@
 #include "Core/Engine.h"
 #include "Types/Fnv1a.h"
 
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <mutex>
@@ -150,17 +149,15 @@ void UrlAssetLoads::Clear()
 
 void UrlAssetLoads::AdvanceFetch(Load& load)
 {
-    uint8_t* data = nullptr;
-    int32_t size = 0;
-    const Platform::Web::BrowserFetchState state = Platform::Web::PollBrowserFetch(load.FetchId, &data, &size);
-    if (state == Platform::Web::BrowserFetchState::Running)
+    const Platform::Web::BrowserFetchResult fetched = Platform::Web::PollBrowserFetch(load.FetchId);
+    if (fetched.State == Platform::Web::BrowserFetchState::Running)
         return;
     load.FetchId = 0;
-    if (state == Platform::Web::BrowserFetchState::Failed)
+    if (fetched.State == Platform::Web::BrowserFetchState::Failed)
     {
         load.Status = UrlAssetStatus::Failed;
-        load.Failure = size > 0
-                           ? std::format("could not fetch '{}': HTTP {}.", load.Url, size)
+        load.Failure = fetched.Status > 0
+                           ? std::format("could not fetch '{}': HTTP {}.", load.Url, fetched.Status)
                            : std::format("could not fetch '{}': the request failed (a file on another origin "
                                          "loads only when its host sends CORS headers).",
                                          load.Url);
@@ -169,8 +166,8 @@ void UrlAssetLoads::AdvanceFetch(Load& load)
 
     auto& engine = EngineCore::GetInstance();
     const std::filesystem::path relative = AssetPathFor(load.Url, FileNameOf(load.Url));
-    const bool written = Platform::Web::WriteFileBytes(engine.GetResolvedAssetRoot() / relative, data, static_cast<size_t>(size));
-    std::free(data);
+    const bool written = Platform::Web::WriteFileBytes(engine.GetResolvedAssetRoot() / relative, fetched.Bytes.data(),
+                                                       fetched.Bytes.size());
     if (!written)
     {
         load.Status = UrlAssetStatus::Failed;

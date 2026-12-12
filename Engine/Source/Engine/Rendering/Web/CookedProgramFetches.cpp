@@ -4,7 +4,6 @@
 #include "Platform/BrowserFetch.h"
 
 #include <atomic>
-#include <cstdlib>
 #include <format>
 #include <utility>
 
@@ -18,11 +17,26 @@ namespace
 
 std::atomic<CookedProgramFetches*> g_Installed{nullptr};
 
-// The absolute URL of `name` beside the engine module's glue (malloc, the caller frees).
-EM_JS_DEPS(CookedProgramFetches, "$stringToNewUTF8");
-EM_JS(char*, LocateBesideModule, (const char* name), {
-    return stringToNewUTF8(locateFile(UTF8ToString(name)));
+EM_JS_DEPS(CookedProgramFetches, "$lengthBytesUTF8,$stringToUTF8");
+
+// The UTF-8 byte count of the absolute URL of `name` beside the engine module's glue.
+EM_JS(int32_t, LocatedUrlLength, (const char* name), {
+    return lengthBytesUTF8(locateFile(UTF8ToString(name)));
 });
+
+// Writes that URL and its terminator into `destination`, `capacity` bytes.
+EM_JS(void, WriteLocatedUrl, (const char* name, char* destination, int32_t capacity), {
+    stringToUTF8(locateFile(UTF8ToString(name)), destination, capacity);
+});
+
+std::string LocateBesideModule(const std::string& name)
+{
+    const int32_t length = LocatedUrlLength(name.c_str());
+    std::string url(static_cast<size_t>(length) + 1, '\0');
+    WriteLocatedUrl(name.c_str(), url.data(), length + 1);
+    url.resize(static_cast<size_t>(length));
+    return url;
+}
 
 } // namespace
 
@@ -62,9 +76,9 @@ Rendering::CookedProgramFetch CookedProgramFetches::RequestLocked(std::string_vi
                                                                   const std::filesystem::path& destination)
 {
     std::string name(key);
-    if (m_Unavailable.contains(name))
+    if (m_Unavailable.Contains(name))
         return Rendering::CookedProgramFetch::Unavailable;
-    if (m_Pending.insert(name).second)
+    if (m_Pending.Insert(name))
         m_Requested.push_back({std::move(name), destination, 0});
     return Rendering::CookedProgramFetch::Pending;
 }
@@ -79,28 +93,23 @@ void CookedProgramFetches::Advance()
     for (Fetch& fetch : requested)
     {
         const std::string file = std::format("{}/{}.shaderpkg", m_ProgramFolder, fetch.Key);
-        char* url = LocateBesideModule(file.c_str());
-        fetch.FetchId = Platform::Web::StartBrowserFetch(url);
-        std::free(url);
+        fetch.FetchId = Platform::Web::StartBrowserFetch(LocateBesideModule(file).c_str());
         m_Fetching.push_back(std::move(fetch));
     }
 
     for (size_t index = 0; index < m_Fetching.size();)
     {
         Fetch& fetch = m_Fetching[index];
-        uint8_t* data = nullptr;
-        int32_t size = 0;
-        const Platform::Web::BrowserFetchState state = Platform::Web::PollBrowserFetch(fetch.FetchId, &data, &size);
-        if (state == Platform::Web::BrowserFetchState::Running)
+        const Platform::Web::BrowserFetchResult fetched = Platform::Web::PollBrowserFetch(fetch.FetchId);
+        if (fetched.State == Platform::Web::BrowserFetchState::Running)
         {
             ++index;
             continue;
         }
         bool arrived = false;
-        if (state == Platform::Web::BrowserFetchState::Arrived)
+        if (fetched.State == Platform::Web::BrowserFetchState::Arrived)
         {
-            arrived = Platform::Web::WriteFileBytes(fetch.Destination, data, static_cast<size_t>(size));
-            std::free(data);
+            arrived = Platform::Web::WriteFileBytes(fetch.Destination, fetched.Bytes.data(), fetched.Bytes.size());
             if (!arrived)
                 Logger::Log::Error("Could not write the cooked shader program {} to {}.", fetch.Key,
                                    fetch.Destination.generic_string());
@@ -110,7 +119,7 @@ void CookedProgramFetches::Advance()
             Logger::Log::Error("Could not fetch the cooked shader program {}/{}.shaderpkg from beside the engine "
                                "module: {}. Serve the {} folder with the module.",
                                m_ProgramFolder, fetch.Key,
-                               size > 0 ? std::format("HTTP {}", size) : std::string("the request failed"),
+                               fetched.Status > 0 ? std::format("HTTP {}", fetched.Status) : std::string("the request failed"),
                                m_ProgramFolder);
         }
         Settle(fetch, arrived);
@@ -123,9 +132,9 @@ void CookedProgramFetches::Settle(Fetch& fetch, bool arrived)
 {
     {
         std::lock_guard lock(m_Mutex);
-        m_Pending.erase(fetch.Key);
+        m_Pending.Erase(fetch.Key);
         if (!arrived)
-            m_Unavailable.insert(fetch.Key);
+            m_Unavailable.Insert(fetch.Key);
     }
     Rendering::ShaderCompileService::OnCookedProgramFetchSettled();
 }

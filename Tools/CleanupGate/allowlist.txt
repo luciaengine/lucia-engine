@@ -112,6 +112,8 @@ Engine/Modules/Physics/Source/Backend/JoltPoolJobSystem/JoltPoolJobSystem.cpp:ra
 Engine/Modules/Physics/Source/Backend/JoltPoolJobSystem/JoltPoolJobSystem.cpp:raw_new:2  # Jolt's job system boundary: Jolt ref-counts the adapter (JPH::Ref), so Create allocates it; NewJob takes each job from the job system's slab pool through JobEnvelope's class operator new
 Engine/Modules/PhysicsECS/Source/ProceduralMeshCollidersInternal.h:one_free_function_file:1  # the host-only Read for PhysicsInitSystem and its test; the game-facing header holds Register and Release
 Engine/Modules/Platform/Include/Platform/ApplicationScriptApi.h:one_free_function_file:1  # scanner contract: one C# class per *ScriptApi.h
+Engine/Modules/Platform/Source/BrowserFetch_Web.cpp:raw_delete:1  # JavaScript inside EM_JS: a browser Uint8Array and a property delete, not C++ memory
+Engine/Modules/Platform/Source/BrowserFetch_Web.cpp:raw_new:1  # JavaScript inside EM_JS: a browser Uint8Array and a property delete, not C++ memory
 Engine/Modules/Platform/Source/Toolbar/Toolbar_Stub.cpp:one_free_function_file:1  # CreateNativeToolbar for Linux; it can move into ClientToolbar.cpp when a Linux build verifies it
 Engine/Modules/Rendering/Include/Rendering/Core/BufferManager.h:create_buffer:1  # the resource manager that owns the resource
 Engine/Modules/Rendering/Include/Rendering/Core/BufferManager.h:destroy_resource:1  # the resource manager that owns the resource

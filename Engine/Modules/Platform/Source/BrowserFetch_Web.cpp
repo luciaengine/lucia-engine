@@ -31,21 +31,18 @@ EM_JS(int, StartUrlFetch, (const char* url), {
     return id;
 });
 
-EM_JS(int, PollUrlFetch, (int id, uint8_t** outData, int32_t* outSize), {
+// 0: running. 1: arrived, *outSize holds the byte count. 2: failed, *outSize holds the status.
+EM_JS(int, PollUrlFetch, (int id, int32_t* outSize), {
     var fetches = Module['geUrlFetches'];
     var entry = fetches && fetches.pending[id];
     if (!entry || !entry.done)
         return 0;
-    delete fetches.pending[id];
-    if (!entry.bytes) {
-        HEAP32[outSize >> 2] = entry.status;
-        return 2;
-    }
-    var data = _malloc(entry.bytes.length);
-    HEAPU8.set(entry.bytes, data);
-    HEAPU32[outData >> 2] = data;
-    HEAP32[outSize >> 2] = entry.bytes.length;
-    return 1;
+    HEAP32[outSize >> 2] = entry.bytes ? entry.bytes.length : entry.status;
+    return entry.bytes ? 1 : 2;
+});
+
+EM_JS(void, CopyUrlFetch, (int id, uint8_t* destination), {
+    HEAPU8.set(Module['geUrlFetches'].pending[id].bytes, destination);
 });
 
 EM_JS(void, DropUrlFetch, (int id), {
@@ -61,9 +58,24 @@ int32_t StartBrowserFetch(const char* url)
     return StartUrlFetch(url);
 }
 
-BrowserFetchState PollBrowserFetch(int32_t id, uint8_t** outData, int32_t* outSize)
+BrowserFetchResult PollBrowserFetch(int32_t id)
 {
-    return static_cast<BrowserFetchState>(PollUrlFetch(id, outData, outSize));
+    BrowserFetchResult result;
+    int32_t size = 0;
+    result.State = static_cast<BrowserFetchState>(PollUrlFetch(id, &size));
+    if (result.State == BrowserFetchState::Running)
+        return result;
+    if (result.State == BrowserFetchState::Arrived)
+    {
+        result.Bytes.resize(static_cast<size_t>(size));
+        CopyUrlFetch(id, result.Bytes.data());
+    }
+    else
+    {
+        result.Status = size;
+    }
+    DropUrlFetch(id);
+    return result;
 }
 
 void DropBrowserFetch(int32_t id)

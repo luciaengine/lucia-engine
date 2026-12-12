@@ -1,24 +1,21 @@
 #pragma once
 
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Types/FlatSet.h"
 
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
 {
 
-/// The cooked shader programs a web build fetches when a material first needs one. The shipped
-/// packs hold none: each program is its own file, `<program folder>/<key>.shaderpkg` beside the
-/// engine module, which the browser's HTTP cache keeps. While installed, a cache miss of the shader
-/// compile service asks this table for the program (from any thread); Advance, on the main
-/// thread, starts the fetches, writes each arrival into the shader cache and tells the compile
-/// service that a fetch settled, so the material asks again.
+/// Fetches each cooked shader program of a web build, `<program folder>/<key>.shaderpkg` beside the
+/// engine module, when a shader cache miss first asks for it. Advance runs the fetches on the main
+/// thread and writes each arrival into the shader cache.
 class CookedProgramFetches
 {
 public:
@@ -50,9 +47,9 @@ private:
     // Requested since the last Advance, not fetched yet.
     std::vector<Fetch> m_Requested;
     // Requested or fetching: a second request for the key is already pending.
-    std::unordered_set<std::string> m_Pending;
+    FlatSet<std::string> m_Pending;
     // The server has none of these: a request for one is an error.
-    std::unordered_set<std::string> m_Unavailable;
+    FlatSet<std::string> m_Unavailable;
     // Main thread only.
     std::vector<Fetch> m_Fetching;
     std::string m_ProgramFolder;
