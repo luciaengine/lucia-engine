@@ -369,35 +369,6 @@ OceanPreparedDispatch OceanFFT::PreparePass(IDevice* device, ComputePipelineId p
     return {pipe, set, groupsX, groupsY, groupsZ, images[imageCount - 1u]};
 }
 
-bool OceanFFT::TryRecordPass(IDevice* device, CommandList* cl, ComputePipelineId pipeline,
-                             const DescriptorSetLayoutDesc& layout, BufferHandle paramsBuffer,
-                             uint64 paramsOffset, const TextureHandle* images, const uint32* slots,
-                             uint32 imageCount, uint32 groupsX, uint32 groupsY, uint32 groupsZ)
-{
-    // A wind too low for any cascade gives zero layers: such a pass records nothing.
-    if (groupsZ == 0)
-        return true;
-    PipelineHandle pipe = device->GetOrCreateComputePipeline(pipeline);
-    if (!pipe)
-        return false;
-
-    cl->SetPipeline(pipe);
-
-    DescriptorSetDesc dsDesc{};
-    dsDesc.layout = layout;
-    dsDesc.transient = true;
-    dsDesc.debugName = "OceanFFT_DS";
-    DescriptorSetHandle ds = device->CreateDescriptorSet(dsDesc);
-
-    device->UpdateBufferBinding(ds, 0, paramsBuffer, paramsOffset, sizeof(OceanFFTParamsGPU));
-    for (uint32 i = 0; i < imageCount; ++i)
-        device->UpdateStorageImageBinding(ds, slots[i], images[i]);
-
-    cl->BindDescriptorSet(0, ds, pipe);
-    cl->Dispatch(groupsX, groupsY, groupsZ);
-    return true;
-}
-
 OceanPreparedFFTDispatch OceanFFT::PrepareDispatch(
     IDevice* device, BufferHandle paramsBuffer, uint64 paramsOffset) const
 {
@@ -478,80 +449,6 @@ void OceanFFT::RecordDispatch(CommandList* cl, const OceanPreparedFFTDispatch& d
         BarrierAfterStorageWrite(*cl, m_TmpZ, layers);
         RecordOceanPreparedDispatch(cl, dispatch.Vertical);
     }
-    m_DisplacementWritten = true;
-}
-
-void OceanFFT::RecordDispatch(IDevice* device, CommandList* cl,
-                              BufferHandle paramsBuffer, uint64 paramsOffset)
-{
-    if (!m_Ready || !device || !cl || !paramsBuffer.IsValid())
-        return;
-    const uint32 layers = kOceanFFTCascades;
-
-    // First use: move the internal storage textures to UnorderedAccess. They stay in it, and the
-    // render graph does not see them. The graph owns the displacement's transitions: the pass's
-    // declared write, the first declared reader, and MarkOutput for a frame with no reader.
-    if (!m_DisplacementWritten)
-    {
-        for (auto texture : {m_H0, m_SpecH, m_SpecX, m_SpecZ, m_TmpH, m_TmpX, m_TmpZ})
-            cl->Barrier(ResourceBarrier::CreateTextureBarrier(
-                texture, ResourceState::Undefined, ResourceState::UnorderedAccess, 0, 1, 0, layers));
-        cl->Barrier(ResourceBarrier::CreateTextureBarrier(
-            m_Butterfly, ResourceState::ShaderResource, ResourceState::UnorderedAccess, 0, 1, 0, 1));
-    }
-
-    const uint32 res = kOceanFFTResolution;
-    const uint32 g8 = (res + 7u) / 8u;
-
-    // A spectrum change runs every cascade once. The cascades without energy then hold the
-    // zeros that each later run would write, so later frames skip them.
-    // While the device gives no init pipeline, each frame runs every cascade and asks for it again.
-    m_DispatchedCascades = m_SpectrumDirty ? kOceanFFTCascades : m_CascadesWithEnergy;
-
-    // 1. Spectrum init (H0) — only when the spectrum changed.
-    if (m_SpectrumDirty)
-    {
-        const TextureHandle imgs[] = {m_H0};
-        const uint32 slots[] = {1};
-        // Without the init pipeline the change stays pending, so a later frame runs the init.
-        if (TryRecordPass(device, cl, m_InitPipe, m_InitLayout, paramsBuffer, paramsOffset, imgs, slots, 1,
-                          g8, g8, layers))
-        {
-            BarrierAfterStorageWrite(*cl, m_H0, layers);
-            m_SpectrumDirty = false;
-        }
-    }
-
-    // 2. Spectrum update (time evolution -> spectral H/X/Z).
-    {
-        const TextureHandle imgs[] = {m_H0, m_SpecH, m_SpecX, m_SpecZ};
-        const uint32 slots[] = {1, 2, 3, 4};
-        TryRecordPass(device, cl, m_UpdatePipe, m_UpdateLayout, paramsBuffer, paramsOffset, imgs, slots,
-                      4, g8, g8, m_DispatchedCascades);
-        BarrierAfterStorageWrite(*cl, m_SpecH, layers);
-        BarrierAfterStorageWrite(*cl, m_SpecX, layers);
-        BarrierAfterStorageWrite(*cl, m_SpecZ, layers);
-    }
-
-    // 3. FFT horizontal (rows): one workgroup per row.
-    {
-        const TextureHandle imgs[] = {m_SpecH, m_SpecX, m_SpecZ, m_Butterfly, m_TmpH, m_TmpX, m_TmpZ};
-        const uint32 slots[] = {1, 2, 3, 4, 5, 6, 7};
-        TryRecordPass(device, cl, m_FFTHPipe, m_FFTHLayout, paramsBuffer, paramsOffset, imgs, slots, 7,
-                      1, res, m_DispatchedCascades);
-        BarrierAfterStorageWrite(*cl, m_TmpH, layers);
-        BarrierAfterStorageWrite(*cl, m_TmpX, layers);
-        BarrierAfterStorageWrite(*cl, m_TmpZ, layers);
-    }
-
-    // 4. FFT vertical (cols): one workgroup per column; writes the displacement.
-    {
-        const TextureHandle imgs[] = {m_TmpH, m_TmpX, m_TmpZ, m_Butterfly, m_Displacement};
-        const uint32 slots[] = {1, 2, 3, 4, 5};
-        TryRecordPass(device, cl, m_FFTVPipe, m_FFTVLayout, paramsBuffer, paramsOffset, imgs, slots, 5,
-                      res, 1, m_DispatchedCascades);
-    }
-
     m_DisplacementWritten = true;
 }
 

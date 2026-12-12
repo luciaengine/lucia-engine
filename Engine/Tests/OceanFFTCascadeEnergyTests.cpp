@@ -129,12 +129,18 @@ class OceanFFTCascadeEnergyTest : public ::testing::Test
         std::memcpy(m_Device->MapBuffer(buffer), &upload, sizeof(upload));
         m_Device->UnmapBuffer(buffer);
 
+        // The prepared path binds only warm pipelines.
+        for (const ComputePipelineId pipeline : fft.GetPipelineIds())
+            if (pipeline.IsValid())
+                m_Device->GetOrCreateComputePipeline(pipeline);
+        const OceanPreparedFFTDispatch dispatch = fft.PrepareDispatch(m_Device.get(), buffer, 0);
+
         const TextureHandle displacement = fft.GetDisplacementTexture();
         auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
         cl->Begin();
         cl->Barrier(ResourceBarrier::CreateTextureBarrier(displacement, ResourceState::ShaderResource,
                                                           ResourceState::UnorderedAccess, 0, 1, 0, kOceanFFTCascades));
-        fft.RecordDispatch(m_Device.get(), cl.get(), buffer, 0);
+        fft.RecordDispatch(cl.get(), dispatch);
         cl->Barrier(ResourceBarrier::CreateTextureBarrier(displacement, ResourceState::UnorderedAccess,
                                                           ResourceState::ShaderResource, 0, 1, 0, kOceanFFTCascades));
         cl->End();

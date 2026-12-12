@@ -69,7 +69,7 @@ public:
 
     // Finalize this frame's GPU params. Called at DECLARE time; the caller writes
     // the result into a render-graph upload-ring allocation and hands the
-    // {buffer, offset} to PrepareDispatch or RecordDispatch. After a spectrum change
+    // {buffer, offset} to PrepareDispatch. After a spectrum change
     // it also sets how many cascades can hold energy.
     void FillParams(OceanFFTParamsGPU& out);
 
@@ -87,12 +87,6 @@ public:
     /// Render-thread recording commits spectrum initialization only after commands are emitted.
     void RecordDispatch(::GameEngine::Rendering::CommandList* commands,
                         const OceanPreparedFFTDispatch& dispatch);
-
-    // Direct recording helper for standalone tests without render-graph preparation.
-    void RecordDispatch(::GameEngine::Rendering::IDevice* device,
-                        ::GameEngine::Rendering::CommandList* cl,
-                        ::GameEngine::Rendering::BufferHandle paramsBuffer,
-                        uint64 paramsOffset);
 
     ::GameEngine::Rendering::TextureHandle GetDisplacementTexture() const { return m_Displacement; }
     ::GameEngine::Rendering::SamplerHandle GetSampler() const { return m_Sampler; }
@@ -125,17 +119,6 @@ private:
                     const ::GameEngine::Rendering::TextureHandle* images,
                     const uint32* slots, uint32 imageCount,
                     uint32 groupsX, uint32 groupsY, uint32 groupsZ) const;
-
-    // Records one compute pass directly for standalone tests without render-graph preparation.
-    bool TryRecordPass(::GameEngine::Rendering::IDevice* device,
-                       ::GameEngine::Rendering::CommandList* cl,
-                       ::GameEngine::Rendering::ComputePipelineId pipeline,
-                       const ::GameEngine::Rendering::DescriptorSetLayoutDesc& layout,
-                       ::GameEngine::Rendering::BufferHandle paramsBuffer,
-                       uint64 paramsOffset,
-                       const ::GameEngine::Rendering::TextureHandle* images,
-                       const uint32* slots, uint32 imageCount,
-                       uint32 groupsX, uint32 groupsY, uint32 groupsZ);
 
     ::GameEngine::Rendering::IDevice* m_Device = nullptr;
     bool m_Ready = false;
