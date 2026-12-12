@@ -446,9 +446,12 @@ public:
 
     // --- Compound commands -------------------------------------------------
 
-    void BeginCompound(std::string name)
+    /// Opens a compound step. With `includeOpenGesture`, an open drag stays open and joins the compound
+    /// when it commits inside it, so a release that causes dependent edits is one step.
+    void BeginCompound(std::string name, bool includeOpenGesture = false)
     {
-        CommitPendingEdit();
+        if (!includeOpenGesture || !HasOpenInteractiveEdit())
+            CommitPendingEdit();
         m_CompoundStack.push_back({std::make_unique<CompoundHistoryCommand>(std::move(name)), {}});
     }
     void EndCompound()

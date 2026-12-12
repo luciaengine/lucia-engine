@@ -327,6 +327,28 @@ TEST(UndoHistory, AStepIsPassedOverOnlyWhenEveryTargetInItIsGone)
     EXPECT_TRUE(history.GetHistoryNodes().front().PassedOver);
 }
 
+// A drag whose release closes a spline loop and edits what depends on it is one step.
+TEST(UndoHistory, ACompoundCanAdoptAnOpenGesture)
+{
+    UndoRedoService history;
+    int points = 0;
+    int fence = 0;
+    auto splineEdit = history.BeginInteractiveEdit("Move Point", IntegerTarget(points));
+    splineEdit.Preview([&points] { points = 1; });
+    history.BeginCompound("Close Spline Loop", true);
+    splineEdit.Commit();
+    SetValue(history, fence, 2, "Re-address Span Overrides");
+    history.EndCompound();
+
+    ASSERT_EQ(history.GetHistoryNodes().size(), 1u);
+    history.Undo();
+    EXPECT_EQ(points, 0);
+    EXPECT_EQ(fence, 0);
+    history.Redo();
+    EXPECT_EQ(points, 1);
+    EXPECT_EQ(fence, 2);
+}
+
 TEST(UndoHistory, FailedBranchTraversalRestoresTheStartingState)
 {
     UndoRedoService history;
