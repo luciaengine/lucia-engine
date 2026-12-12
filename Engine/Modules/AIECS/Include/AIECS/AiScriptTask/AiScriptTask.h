@@ -79,6 +79,7 @@ struct AiScriptTask
 };
 
 static_assert(std::is_standard_layout_v<AiScriptTaskEvent> && sizeof(AiScriptTaskEvent) == 24);
-static_assert(std::is_standard_layout_v<AiScriptTaskCall> && sizeof(AiScriptTaskCall) == 112);
+// Ten pointers, then eight uint32 counts: 112 bytes on a 64-bit target, 72 on wasm32.
+static_assert(std::is_standard_layout_v<AiScriptTaskCall> && sizeof(AiScriptTaskCall) == 10 * sizeof(void*) + 32);
 
 } // namespace GameEngine::AIECS
