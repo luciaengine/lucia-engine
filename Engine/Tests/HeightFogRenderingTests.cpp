@@ -353,11 +353,11 @@ protected:
             else if (binding.Type == ShaderMetaBindingType::kSampledImage)
             {
                 const auto texture = m_Textures.find(name);
-                m_Device->UpdateImageBinding(ds, binding.Binding,
+                m_Device->UpdateImageBinding(descriptorSet, binding.Binding,
                                              texture == m_Textures.end() ? m_Black : texture->second);
             }
             else if (binding.Type == ShaderMetaBindingType::kSampler)
-                m_Device->UpdateSamplerBinding(ds, binding.Binding, m_Sampler);
+                m_Device->UpdateSamplerBinding(descriptorSet, binding.Binding, m_Sampler);
             else if (name == "uExposure" || name == "ExposureHistory")
                 m_Device->UpdateStorageBufferBinding(descriptorSet, binding.Binding, m_Exposure, 0,
                                                      GameEngine::Engine::Renderer::ExposureReadbackFeature::kStateBytes);
