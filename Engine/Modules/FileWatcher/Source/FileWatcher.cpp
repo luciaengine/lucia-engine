@@ -981,15 +981,12 @@ bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem:
 #else
 bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type)> visit)
 {
-    return ForEachWatchedFileUnder(
-        {}, true,
-        [&visit](const std::filesystem::path& path, std::filesystem::file_time_type lastWrite)
-        { visit(path.native(), lastWrite); });
+    return ForEachWatchedFileUnder({}, true, visit);
 }
 
 bool FileWatcher::ForEachWatchedFileUnder(
     const std::filesystem::path& folder, bool wholeSubtree,
-    FunctionRef<void(const std::filesystem::path&, std::filesystem::file_time_type)> visit)
+    FunctionRef<void(PathText, std::filesystem::file_time_type)> visit)
 {
     // A stop is checked at every entry: a walk of a large tree takes hundreds of
     // milliseconds, and StopWatching waits for the walk.
@@ -1429,8 +1426,8 @@ void FileWatcher::ScanFolders()
     m_ScanModified.clear();
     m_ScanAppeared.clear();
     m_ScanAppearedByIdentity.clear();
-    const auto record = [this](const std::filesystem::path& path, std::filesystem::file_time_type lastWrite)
-    { RecordScannedFile(path.native(), lastWrite); };
+    const auto record = [this](PathText path, std::filesystem::file_time_type lastWrite)
+    { RecordScannedFile(path, lastWrite); };
     for (const ScanFolder& folder : m_ScanFolders)
     {
         if (!ForEachWatchedFileUnder(folder.Relative, folder.WholeSubtree, record))

@@ -349,7 +349,7 @@ class FileWatcher
      */
     bool ForEachWatchedFileUnder(
         const std::filesystem::path& folder, bool wholeSubtree,
-        FunctionRef<void(const std::filesystem::path&, std::filesystem::file_time_type)> visit);
+        FunctionRef<void(PathText, std::filesystem::file_time_type)> visit);
 #endif
 
     /**
