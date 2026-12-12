@@ -1712,13 +1712,8 @@ TEST(MaskVertexAlphaDepth, ComposedMaskedCardsKeepNearCoverageInTheMipTail)
                                                    MaskProjection::MipTailTexture));
     RecordProperty("NearCoverage", std::to_string(nearCoverage));
     RecordProperty("MipTailCoverage", std::to_string(farCoverage));
-    EXPECT_NEAR(nearCoverage, 0.25f, 0.07f);
-    const bool compat = IsCompatibilityProfile(*device);
     device->Shutdown();
-    if (compat)
-        GTEST_SKIP() << "the compatibility profile composes no far-mask coverage (GE_MASK_COVERAGE_SEED), so masked "
-                        "cards vanish in the mip tail (issue #912); mip-tail coverage "
-                     << farCoverage;
+    EXPECT_NEAR(nearCoverage, 0.25f, 0.07f);
     EXPECT_NEAR(farCoverage, nearCoverage, 0.09f);
 }
 

@@ -980,7 +980,7 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
         // Only a surface that consumes the seed needs the varying. Procedural and particle
         // variants have no stable GPU scene slot, so those keep their existing cutoff.
         if (surfaceSource.find("// @maskCoverageSeed") != std::string::npos &&
-            hasDefine("ALPHA_TEST") && hasDefine("GE_INSTANCED") && !hasDefine("GE_COMPAT_PROFILE") &&
+            hasDefine("ALPHA_TEST") && hasDefine("GE_INSTANCED") &&
             !hasDefine("GE_PROCEDURAL_VERTEX_OUTPUT") && !hasDefine("GE_USER_PARTICLE_BUFFER"))
             result.defines.push_back("GE_MASK_COVERAGE_SEED");
         // A marked surface uses only UV1.x in depth passes. It can share UV0's interpolation slot.

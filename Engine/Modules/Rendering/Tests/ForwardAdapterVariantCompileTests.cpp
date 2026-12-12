@@ -1964,12 +1964,16 @@ TEST(ForwardAdapterVariant, MaskCoverageNeedsAnInstancedMeshWithAStableSeed)
     ShaderVariantKey key{};
     key.materialKeywords = MaterialKeyword::Instanced | MaterialKeyword::AlphaTest;
 
-    const auto carriesSeed = [&](const MaterialDocument& material, const ShaderVariantKey& variant) {
-        const auto source = ShaderComposer::Compose(material, variant, {}, context);
+    const auto carriesSeed = [&](const MaterialDocument& material, const ShaderVariantKey& variant,
+                                 const ShaderCompileTarget& target = {}) {
+        const auto source = ShaderComposer::Compose(material, variant, {}, context, nullptr, target);
         EXPECT_TRUE(source.IsValid());
         return std::ranges::find(source.defines, "GE_MASK_COVERAGE_SEED") != source.defines.end();
     };
     EXPECT_TRUE(carriesSeed(doc, key));
+    ShaderCompileTarget compatibility{};
+    compatibility.Compatibility = true;
+    EXPECT_TRUE(carriesSeed(doc, key, compatibility));
     ShaderVariantKey procedural = key;
     procedural.materialKeywords |= MaterialKeyword::ProceduralVertexOutput;
     EXPECT_FALSE(carriesSeed(doc, procedural));

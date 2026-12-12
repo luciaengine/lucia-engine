@@ -27,6 +27,16 @@
 // whatever the view's exposure (Adapters/adapter_forward.glsl).
 #define GE_SURFACE_EMISSIVE_EXPOSURE_WEIGHT Mat.uParams19.w
 
+#ifdef GE_SURFACE_UV_FOOTPRINT
+// The undisplaced uv0 footprint through a map's tiling: the transforms are affine, so the
+// gradients are exact.
+void GE_StandardTiledFootprint(vec4 st, vec4 st2, vec4 uvFootprint, out vec2 uvPerPixelX, out vec2 uvPerPixelY)
+{
+    uvPerPixelX = vec2(dot(uvFootprint.xy, st.xy), dot(uvFootprint.xy, st2.xy));
+    uvPerPixelY = vec2(dot(uvFootprint.zw, st.xy), dot(uvFootprint.zw, st2.xy));
+}
+#endif
+
 #ifdef GE_PARALLAX_MARCH
 float GE_ParallaxSampleHeight(vec2 uvHeight, float lod)
 {
@@ -93,14 +103,6 @@ GE_StandardRelief GE_StandardParallax(SurfaceInput sIn)
     return relief;
 }
 
-// The undisplaced uv0 footprint through a map's tiling: the transforms are affine, so the
-// gradients are exact.
-void GE_StandardTiledFootprint(vec4 st, vec4 st2, vec4 uvFootprint, out vec2 uvPerPixelX, out vec2 uvPerPixelY)
-{
-    uvPerPixelX = vec2(dot(uvFootprint.xy, st.xy), dot(uvFootprint.xy, st2.xy));
-    uvPerPixelY = vec2(dot(uvFootprint.zw, st.xy), dot(uvFootprint.zw, st2.xy));
-}
-
 // One map at uv0 through its own tiling, sampled with the undisplaced footprint.
 vec4 GE_StandardSampleAt(GE_MaterialTexture map, vec4 st, vec4 st2, vec2 uv0, vec4 uvFootprint)
 {
@@ -138,7 +140,7 @@ float GE_StandardMaskFootprint(SurfaceInput sIn)
 {
     vec4 st = sIn.textureST[0];
     vec4 st2 = sIn.textureST2[0];
-#ifdef GE_PARALLAX_MARCH
+#ifdef GE_SURFACE_UV_FOOTPRINT
     vec2 uvDx, uvDy;
     GE_StandardTiledFootprint(st, st2, sIn.uvFootprint, uvDx, uvDy);
 #else
@@ -217,8 +219,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
 
 #if defined(GE_MASK_COVERAGE_SEED) && defined(GE_DEPTH_ONLY_FRAGMENT) && \
-    !defined(GE_PARALLAX_MARCH) && !defined(GE_STANDARD_UV1_CROSSFADE)
+    !defined(GE_PARALLAX_MARCH) && !defined(GE_STANDARD_UV1_CROSSFADE) && !defined(GE_COMPAT_PROFILE)
     // Depth passes need only coverage. In the mip tail the bounded sample already provides it.
+    // WGSL admits no implicit-derivative sample below a non-uniform return, so compat takes the full path.
     float maskTail = GE_StandardMaskTail(sIn);
     if (maskTail > 0.0)
     {

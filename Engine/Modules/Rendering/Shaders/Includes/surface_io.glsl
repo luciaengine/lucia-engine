@@ -28,6 +28,12 @@ const float GE_EMISSION_PAPERWHITE_NITS = 203.0;
 #define GE_PARALLAX_MARCH
 #endif
 
+// The uv0 footprint the adapter takes at the top of main(), in uniform control flow: the relief march
+// reads it, and so does the far mask under the compat profile, where GE_DFDX reads zero.
+#if defined(GE_PARALLAX_MARCH) || (defined(GE_MASK_COVERAGE_SEED) && defined(GE_COMPAT_PROFILE))
+#define GE_SURFACE_UV_FOOTPRINT
+#endif
+
 // A self-shadow toward the primary directional light: the relief march's, or the one a surface
 // declares with `// @primaryLightOcclusion` (MaterialKeyword::SurfaceLightOcclusion). The surface
 // reads SurfaceInput.primaryLightDirectionWS and writes SurfaceOutput.primaryLightOcclusion, and
@@ -121,11 +127,13 @@ struct SurfaceInput
     vec4 textureST[8];
     vec4 textureST2[8];
 
-#ifdef GE_PARALLAX_MARCH
-    // The screen-space footprint the relief march solves its texture-space frame from, taken by
-    // the adapter at the top of main() in uniform control flow (real derivatives even under the
-    // compat profile, where GE_DFDX reads zero).
+#ifdef GE_SURFACE_UV_FOOTPRINT
+    // The screen-space footprint, taken by the adapter at the top of main() in uniform control flow
+    // (real derivatives even under the compat profile, where GE_DFDX reads zero).
     vec4 uvFootprint;        // xy = d(uv0)/dx, zw = d(uv0)/dy: repeats per pixel
+#endif
+#ifdef GE_PARALLAX_MARCH
+    // The frame the relief march solves from, taken with uvFootprint.
     vec3 positionFootprintX; // d(positionRelWS)/dx: metres per pixel
     vec3 positionFootprintY; // d(positionRelWS)/dy: metres per pixel
 #endif
@@ -467,8 +475,10 @@ SurfaceInput DefaultSurfaceInput()
 #if defined(GE_PRIMARY_LIGHT_OCCLUSION) || defined(GE_LIT_ALONG_RAY)
     si.primaryLightDirectionWS = vec3(0.0);
 #endif
-#ifdef GE_PARALLAX_MARCH
+#ifdef GE_SURFACE_UV_FOOTPRINT
     si.uvFootprint = vec4(0.0);
+#endif
+#ifdef GE_PARALLAX_MARCH
     si.positionFootprintX = vec3(0.0);
     si.positionFootprintY = vec3(0.0);
 #ifdef GE_PARALLAX_READS_DEPTH
