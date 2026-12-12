@@ -56,7 +56,6 @@ from __future__ import annotations
 
 import argparse
 import shutil
-import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -83,11 +82,7 @@ kEngineContent = kRepoRoot / "Engine"
 kSkeletonProfiles = Path("Assets") / "SkeletonProfiles"
 kMoonTexture = Path("Assets") / "Textures" / "Sky" / "MoonPhases" / "moon_full.png"
 kToolConfigs = ("DebugFast", "Release", "RelWithDebInfo", "Debug")
-kVariantCache = Path(".workspace") / ".Cache" / "Shaders"
-kProgramIndexPath = (kVariantCache / "program-index.bin").as_posix()
-# kShaderProgramIndexVersion (ShaderProgramIndex.h): the layout ReadProgramIndex reads.
-kProgramIndexVersion = 4
-# The folder beside the pack the web library fetches programs from (CookedProgramFetches::kProgramFolder).
+# The folder beside the pack the web library fetches programs from (WebLibraryApplication's CookedProgramFetches).
 kProgramFolder = "opengine-core-programs"
 
 
@@ -107,57 +102,9 @@ def Layout() -> list[tuple[str, bool]]:
     return layout
 
 
-def ReadProgramIndex(index: bytes) -> tuple[list[str], list[str]]:
-    """The source identities and the package paths a program index records (layout:
-    ShaderProgramIndex.cpp). Package paths are relative to the cache root that holds the index."""
-    magic, version, inputsLength = struct.unpack_from("<8sII", index, 0)
-    if magic != b"GEPRGIDX" or version != kProgramIndexVersion:
-        raise ValueError(f"not a version {kProgramIndexVersion} program index (magic {magic!r}, version "
-                         f"{version}): read the layout ShaderProgramIndex.cpp writes")
-    offset = 16 + inputsLength + 1  # the compile inputs, then the cook's device shader inputs (one byte)
-
-    def String() -> str:
-        nonlocal offset
-        (length,) = struct.unpack_from("<I", index, offset)
-        text = index[offset + 4:offset + 4 + length].decode("utf-8")
-        offset += 4 + length
-        return text
-
-    (count,) = struct.unpack_from("<Q", index, offset)
-    offset += 8
-    identities = []
-    for _ in range(count):
-        identities.append(String())
-        offset += 8  # its u64 content hash
-    (count,) = struct.unpack_from("<Q", index, offset)
-    offset += 8
-    packages = []
-    for _ in range(count):
-        offset += 8  # the u64 input key
-        packages.append(String())
-        offset += 1  # the entry's device shader inputs
-    return identities, sorted(set(packages))
-
-
 def ProgramFolderFor(pack: Path) -> Path:
     """The programs folder beside `pack`."""
     return Path(pack).parent / kProgramFolder
-
-
-def MoveIndexedPrograms(staging: Path, programs: Path) -> int:
-    """Moves every program the staged cache's index names out of `staging` into `programs`, as
-    <key>.shaderpkg; returns how many it moved."""
-    cache = staging / kVariantCache
-    _, packages = ReadProgramIndex((staging / kProgramIndexPath).read_bytes())
-    programs.mkdir(parents=True, exist_ok=True)
-    for package in packages:
-        source = cache / package
-        if not source.is_file():
-            raise EnginePackError(f"the program index names {package}, which the cook did not write")
-        shutil.move(source, programs / f"{source.parent.name}.shaderpkg")
-        if not any(source.parent.iterdir()):
-            source.parent.rmdir()
-    return len(packages)
 
 
 def FindMaterialCook(buildTree: Path) -> Path:
@@ -216,7 +163,7 @@ def build_engine_pack(out_path: Path, build_tree: Path, seed_project: Path = kSe
         builtin_shader_cook.StripShaderPkgSpirv(reflector, sorted(staging.rglob("*.shaderpkg")))
         programs = ProgramFolderFor(out_path)
         shutil.rmtree(programs, ignore_errors=True)
-        MoveIndexedPrograms(staging, programs)
+        export_web_player.MoveIndexedPrograms(staging, programs)
         paths = export_web_player.StagedRelativePaths(staging)
         content_archive.Pack(archiveTool, staging, paths, out_path)
         return paths

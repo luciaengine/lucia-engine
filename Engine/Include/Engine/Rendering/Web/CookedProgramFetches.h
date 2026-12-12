@@ -10,22 +10,20 @@
 #include <unordered_set>
 #include <vector>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::Engine::Renderer
 {
 
-/// The cooked shader programs the module fetches when a material first needs one. The engine
-/// pack holds none: each program is its own file, `opengine-core-programs/<key>.shaderpkg` beside
-/// the module, which the browser's HTTP cache keeps. While installed, a cache miss of the shader
+/// The cooked shader programs a web build fetches when a material first needs one. The shipped
+/// packs hold none: each program is its own file, `<program folder>/<key>.shaderpkg` beside the
+/// engine module, which the browser's HTTP cache keeps. While installed, a cache miss of the shader
 /// compile service asks this table for the program (from any thread); Advance, on the main
 /// thread, starts the fetches, writes each arrival into the shader cache and tells the compile
 /// service that a fetch settled, so the material asks again.
 class CookedProgramFetches
 {
 public:
-    /// The folder beside the engine module that serves the programs.
-    static constexpr std::string_view kProgramFolder = "opengine-core-programs";
-
-    CookedProgramFetches() = default;
+    /// `programFolder`: the folder beside the engine module that serves the programs.
+    explicit CookedProgramFetches(std::string programFolder);
     ~CookedProgramFetches();
     CookedProgramFetches(const CookedProgramFetches&) = delete;
     CookedProgramFetches& operator=(const CookedProgramFetches&) = delete;
@@ -57,7 +55,8 @@ private:
     std::unordered_set<std::string> m_Unavailable;
     // Main thread only.
     std::vector<Fetch> m_Fetching;
+    std::string m_ProgramFolder;
     bool m_Installed = false;
 };
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::Engine::Renderer

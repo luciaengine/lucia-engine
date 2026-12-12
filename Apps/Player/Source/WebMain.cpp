@@ -9,6 +9,7 @@
 #include "Core/EngineLoggerBridge.h"
 #include "Core/Engine.h"
 #include "Engine/Build/GameConfig.h"
+#include "Engine/Rendering/Web/CookedProgramFetches.h"
 #include "Logger/Logger.h"
 #include "Platform/WebEnvironment.h"
 #include "Scripting/ScriptsConfig.h"
@@ -27,6 +28,9 @@ namespace
 constexpr const char kContentRoot[] = "/";
 
 GameEngine::PlayerApplication* g_App = nullptr;
+// The export ships each cooked program in this folder beside WebPlayer.js (Tools/Web/export_web_player.py,
+// kProgramFolder), not in shaders.gepak.
+GameEngine::Engine::Renderer::CookedProgramFetches g_CookedPrograms{"shader-programs"};
 int g_Frame = 0;
 double g_LastHeartbeatMs = 0.0;
 constexpr int kHeartbeatFrames = 300;
@@ -44,6 +48,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int GeTickWebPlayer()
         g_LastHeartbeatMs = nowMs;
         std::printf("WEBPLAYER: heartbeat frame=%d fps=%.1f\n", g_Frame, fps);
     }
+    g_CookedPrograms.Advance();
     if (!g_App->PollEventsAndTick())
     {
         // Exit was requested (device loss, script quit). The page stays up;
@@ -105,6 +110,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int GeStartWebPlayer()
     scriptsConfig.disableClr = true;
     GameEngine::EngineCore::GetInstance().SetScriptsConfig(scriptsConfig);
 
+    // Materials compile while the application starts, so the fetcher is in place first.
+    g_CookedPrograms.Install();
     static GameEngine::PlayerApplication app(appConfig, gameConfig,
                                              GameEngine::WebPlayer::Scripts.Initialize != nullptr);
     g_App = &app;

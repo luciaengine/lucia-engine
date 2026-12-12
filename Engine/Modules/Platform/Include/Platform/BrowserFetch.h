@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::Platform::Web
 {
 
 /// What PollBrowserFetch reports.
@@ -31,4 +31,4 @@ void DropBrowserFetch(int32_t id);
 /// Writes `size` bytes to `file`, creating its folders. False when the write failed.
 bool WriteFileBytes(const std::filesystem::path& file, const uint8_t* data, size_t size);
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::Platform::Web

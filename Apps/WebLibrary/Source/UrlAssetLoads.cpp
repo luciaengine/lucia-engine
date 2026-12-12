@@ -1,6 +1,6 @@
 #include "UrlAssetLoads.h"
 
-#include "BrowserFetch.h"
+#include "Platform/BrowserFetch.h"
 
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
@@ -101,7 +101,7 @@ uint32_t UrlAssetLoads::Start(const std::string& url, std::string& outError)
     m_HandleByUrl[url] = handle;
     Load& load = m_Loads[handle];
     load.Url = url;
-    load.FetchId = StartBrowserFetch(url.c_str());
+    load.FetchId = Platform::Web::StartBrowserFetch(url.c_str());
     return handle;
 }
 
@@ -142,7 +142,7 @@ void UrlAssetLoads::Clear()
     for (auto& [handle, load] : m_Loads)
     {
         if (load.FetchId != 0)
-            DropBrowserFetch(load.FetchId);
+            Platform::Web::DropBrowserFetch(load.FetchId);
     }
     m_Loads.clear();
     m_HandleByUrl.clear();
@@ -152,11 +152,11 @@ void UrlAssetLoads::AdvanceFetch(Load& load)
 {
     uint8_t* data = nullptr;
     int32_t size = 0;
-    const BrowserFetchState state = PollBrowserFetch(load.FetchId, &data, &size);
-    if (state == BrowserFetchState::Running)
+    const Platform::Web::BrowserFetchState state = Platform::Web::PollBrowserFetch(load.FetchId, &data, &size);
+    if (state == Platform::Web::BrowserFetchState::Running)
         return;
     load.FetchId = 0;
-    if (state == BrowserFetchState::Failed)
+    if (state == Platform::Web::BrowserFetchState::Failed)
     {
         load.Status = UrlAssetStatus::Failed;
         load.Failure = size > 0
@@ -169,7 +169,7 @@ void UrlAssetLoads::AdvanceFetch(Load& load)
 
     auto& engine = EngineCore::GetInstance();
     const std::filesystem::path relative = AssetPathFor(load.Url, FileNameOf(load.Url));
-    const bool written = WriteFileBytes(engine.GetResolvedAssetRoot() / relative, data, static_cast<size_t>(size));
+    const bool written = Platform::Web::WriteFileBytes(engine.GetResolvedAssetRoot() / relative, data, static_cast<size_t>(size));
     std::free(data);
     if (!written)
     {
