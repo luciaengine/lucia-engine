@@ -5,6 +5,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/WorldPosition.h"
 #include "Ocean/OceanFrameStamp.h"
 #include "Ocean/OceanShadowSim.h"
 #include "Ocean/OceanTypes.h"
@@ -387,7 +388,9 @@ void CheckShadowHistory(GraphicsAPI api, bool checkRecovery)
             EXPECT_EQ(sim.GetTexture(viewId), recorded);
             OceanShadowSamplingGPU sampling{};
             ASSERT_TRUE(sim.FillSampling(viewId, frame, sampling));
-            EXPECT_FLOAT_EQ(sampling.Layout.CascadeOriginScale[0][0], 992.0f);
+            // The layout is in the frame of the view's own sector, which starts at X = 1024 m.
+            EXPECT_FLOAT_EQ(sampling.Layout.CascadeOriginScale[0][0],
+                            992.0f - static_cast<float>(Mathematics::kWorldSectorSize));
             other.BeginFrame(frame.FrameIndex());
             EXPECT_FALSE(sim.FillSampling(viewId, other, sampling));
             EXPECT_EQ(sim.GetTexture(viewId, other), recorded);
@@ -644,10 +647,10 @@ TEST(OceanShadowSimTest, AReleasedViewFreesItsShadowHistory)
         const std::vector<ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
         instance.Declare(frame, targets, views);
         ASSERT_TRUE(OceanShadowProbeNode::s_Declared) << "the shadow accumulation declared nothing";
-        ASSERT_TRUE(sim.GetTexture(viewId).IsValid()) << "the view has no shadow history";
+        ASSERT_TRUE(sim.GetTexture(viewId, frame).IsValid()) << "the view has no shadow history";
 
         ASSERT_TRUE(rs.Views().ReleaseView(viewId));
-        EXPECT_FALSE(sim.GetTexture(viewId).IsValid()) << "the released view keeps its shadow history";
+        EXPECT_FALSE(sim.GetTexture(viewId, frame).IsValid()) << "the released view keeps its shadow history";
 
         OceanShadowProbeNode::s_Sim = nullptr;
         depthEmit.Reset();

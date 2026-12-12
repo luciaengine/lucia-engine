@@ -380,6 +380,7 @@ TEST_F(IrradianceReadbackTest, TheReadingIsAtTheUpOnTheFaceThatHoldsIt)
 // the cubes still hold it by the world direction, as the dome draws it. The world zenith reads the top color.
 TEST_F(IrradianceReadbackTest, TheCaptureBakesAGradientSkyByTheWorldDirectionOnASphere)
 {
+    ASSERT_NO_FATAL_FAILURE(InitializeSkyBake());
     auto& sky = m_Services->EnsureFeature<SkyRenderFeature>();
     ASSERT_TRUE(sky.Initialize(m_Device.get()));
     SkySettings settings{};

@@ -282,24 +282,41 @@ const ViewDesc* FindLiveView(RenderServices& rs, ViewId viewId)
     return nullptr;
 }
 
+// Declares the mirror of viewId in the current frame; false when the mirror declined.
+bool DeclareMirror(RenderServices& rs, OceanRenderFeature& feature, RenderGraph::RGFrame& frame, ViewId viewId)
+{
+    const ViewDesc* liveView = FindLiveView(rs, viewId);
+    if (!liveView)
+        return false;
+    ViewDeclare declare(frame, *liveView, rs, "Ocean");
+    declare.RenderWidth = kTargetExtent;
+    declare.RenderHeight = kTargetExtent;
+    return feature.GetPlanarReflection().DeclareForView(declare, feature.GetParams().SeaLevel,
+                                                        feature.GetPlanarReflectionScale());
+}
+
 // Declares one view's mirror in a frame whose GPU-driven spine is stamped, so the mirror's world
 // pass declares, and returns the keywords that pass recorded. Nullopt when the mirror declined.
 std::optional<MaterialKeyword> DeclareMirrorWorldPass(RenderServices& rs, OceanRenderFeature& feature,
                                                       RenderGraph::RGFrame& frame, uint64_t frameIndex, ViewId viewId)
 {
-    const ViewDesc* liveView = FindLiveView(rs, viewId);
-    if (!liveView)
-        return std::nullopt;
     frame.BeginFrame(frameIndex);
     rs.BeginWorldDrawFrame();
     rs.BuildWorldBatchKeys();
     rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
-    ViewDeclare declare(frame, *liveView, rs, "Ocean");
-    declare.RenderWidth = kTargetExtent;
-    declare.RenderHeight = kTargetExtent;
-    OceanPlanarReflection& planar = feature.GetPlanarReflection();
-    if (!planar.DeclareForView(declare, feature.GetParams().SeaLevel, feature.GetPlanarReflectionScale()))
-        return std::nullopt;
+    const OceanPlanarReflection& planar = feature.GetPlanarReflection();
+    if (!DeclareMirror(rs, feature, frame, viewId))
+    {
+        // The mirror declines until the render extraction marks its capture view as extracted.
+        const OceanPlanarReflection::Mirror* declined = planar.Find(viewId);
+        const ViewDesc* capture = declined ? rs.Views().FindViewDesc(declined->Capture.View) : nullptr;
+        if (!capture)
+            return std::nullopt;
+        rs.Views().MarkViewExtracted(capture->id, frameIndex);
+        rs.Views().MarkWorldExtracted(capture->worldId, frameIndex);
+        if (!DeclareMirror(rs, feature, frame, viewId))
+            return std::nullopt;
+    }
     const OceanPlanarReflection::Mirror* mirror = planar.Find(viewId);
     return mirror ? rs.Views().GetViewDeclaredWorldPassKeywords(mirror->Capture.View) : std::nullopt;
 }

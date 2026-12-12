@@ -181,8 +181,10 @@ class WaterIntersectionGapShaderTest : public ::testing::Test
         EXPECT_TRUE(set.IsValid());
         for (const auto& binding : m_Meta.Sets[0].Bindings)
         {
-            if (binding.Name == "ge_sceneDepth")
-                m_Device->UpdateCombinedImageSamplerBinding(set, binding.Binding, scene, m_Sampler);
+            if (binding.Name == "ge_sceneDepthTex")
+                m_Device->UpdateImageBinding(set, binding.Binding, scene);
+            else if (binding.Type == ShaderMetaBindingType::kSampler)
+                m_Device->UpdateSamplerBinding(set, binding.Binding, m_Sampler);
             else if (binding.Name == "uWaterEye")
                 m_Device->UpdateCombinedImageSamplerBinding(set, binding.Binding, water, m_Sampler);
             else if (binding.Name.find("ViewParams") != std::string::npos)
