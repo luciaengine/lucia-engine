@@ -183,6 +183,8 @@ void RegisterHeightFogEffectInspector()
         falloffField->SetOnValueChanged([w, e, n, undo](HeightFogDistanceFalloff falloff) {
             CommitComponentWithUndo<HF>(w, e, n, undo, "Change Height Fog Falloff",
                 [falloff](HF& u) { u.DistanceFalloff = falloff; u.Preset = HeightFogPreset::Custom; });
+            // Smooth Length shows only for the Physical falloff.
+            RequestInspectorRebuild<HF>(w, e, n);
         });
 
         AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Min Distance", effect->MinDistance, w, e, n,
