@@ -98,8 +98,6 @@ vec4 SkyOutput(vec3 stored)
 #define SkyOutput(stored) vec4((stored), 1.0)
 #endif
 
-const float PI = 3.14159265359;
-
 // Sky-view LUT height (matches Config::skyViewLutHeight); the sampled elevation
 // is clamped to a half-texel inset so the warped poles never read past the edge.
 const float kSkyViewLutHeight = 256.0;
@@ -139,13 +137,6 @@ vec3 SkyViewLutRadiance(vec3 dirWS, vec3 east, vec3 up, vec3 north)
     vec2 skyUv = GE_SkyDirToViewLutUv(dLocal);
     skyUv.y = clamp(skyUv.y, 0.5 / kSkyViewLutHeight, 1.0 - 0.5 / kSkyViewLutHeight);
     return SampleSkyViewLutSmooth(skyUv);
-}
-
-vec2 EncodeDirToLatLongUv(vec3 dirWS)
-{
-    float u = atan(dirWS.z, dirWS.x) / (2.0 * PI) + 0.5;
-    float v = acos(clamp(dirWS.y, -1.0, 1.0)) / PI;
-    return vec2(u, v);
 }
 
 vec3 RotateAroundY(vec3 dirWS, float radians)
@@ -190,7 +181,7 @@ vec3 SampleOrthoBackdropDirection(vec3 dirWS)
     if (hdriIntensity >= 0.0)
     {
         return GE_TAP_LOD0(uSkyViewLUT,
-                       EncodeDirToLatLongUv(RotateAroundY(dirWS, uSky.skyboxParams.x))).rgb *
+                       GE_SkyDirToHdriUv(RotateAroundY(dirWS, uSky.skyboxParams.x))).rgb *
                hdriIntensity;
     }
 
@@ -431,7 +422,7 @@ void main()
     float hdriIntensity = uSky.skyboxParams.y;
     if (hdriIntensity >= 0.0)
     {
-        vec3 envColor = GE_TAP_LOD0(uSkyViewLUT, EncodeDirToLatLongUv(RotateAroundY(dirWS, uSky.skyboxParams.x))).rgb;
+        vec3 envColor = GE_TAP_LOD0(uSkyViewLUT, GE_SkyDirToHdriUv(RotateAroundY(dirWS, uSky.skyboxParams.x))).rgb;
         oColor = SkyOutput(envColor * hdriIntensity * SkyStoreScale());
         return;
     }
