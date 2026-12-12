@@ -431,6 +431,19 @@ vec3 WaterTintPositiveHighlights(vec3 factor, vec3 tint)
     return darkening + highlight * highlightTint;
 }
 
+#ifdef HAS_SHADOWS
+// WaterShade samples the sun's cascade shadow once, for the scatter tint. The direct sun light reads the
+// same value through GE_SurfaceSunShadow (shadow_sampling.glsl), so the fragment samples the cascade once.
+#define GE_SURFACE_SUN_SHADOW
+float g_WaterSunShadow = 1.0;
+vec3 g_WaterSunShadowTint = vec3(1.0);
+float GE_SurfaceSunShadow(vec3 posRel, vec3 normalWS, float linearDepth, vec3 lightDirWS, vec2 screenPos)
+{
+    ge_lastShadowTint = g_WaterSunShadowTint;
+    return g_WaterSunShadow;
+}
+#endif
+
 SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
 {
     // The detailed surface (filtered normal-map ripples, foam relief, submerged
@@ -497,6 +510,8 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     float shadow = 1.0;
 #ifdef HAS_SHADOWS
     shadow = GE_SampleShadow(sIn.positionRelWS, Nmacro, sIn.linearDepth, sunDir, gl_FragCoord.xy);
+    g_WaterSunShadow = shadow;
+    g_WaterSunShadowTint = ge_lastShadowTint;
 #endif
     // Accumulated water shadows darken the shallow tint too; the engine shadow
     // alone darkens the deep scatter before the shallow mix.
