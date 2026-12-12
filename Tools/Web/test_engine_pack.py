@@ -46,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_web_package  # noqa: E402
 import builtin_shader_cook  # noqa: E402
 import engine_pack  # noqa: E402
+import export_web_player  # noqa: E402
 import content_archive  # noqa: E402
 import test_build_web_package as ports  # noqa: E402
 
@@ -132,7 +133,7 @@ def ProgramFolderEntries(programs: Path) -> list[PackedFile]:
     """The programs in the folder beside a pack, each at the cache path it lands at in the module."""
     if not programs.is_dir():
         return []
-    return [PackedFile(f"{engine_pack.kProgramIndexPath.rsplit('/', 1)[0]}/{file.stem}/program.shaderpkg",
+    return [PackedFile(f"{export_web_player.kProgramIndexPath.rsplit('/', 1)[0]}/{file.stem}/program.shaderpkg",
                        file.read_bytes())
             for file in sorted(programs.glob("*.shaderpkg"))]
 
@@ -140,7 +141,7 @@ def ProgramFolderEntries(programs: Path) -> list[PackedFile]:
 def UnservedPrograms(packages: list[str], programs: list[PackedFile]) -> list[str]:
     """The programs the index names that the programs folder does not hold, one message each."""
     served = {entry.Path for entry in programs}
-    prefix = engine_pack.kProgramIndexPath.rsplit("/", 1)[0]
+    prefix = export_web_player.kProgramIndexPath.rsplit("/", 1)[0]
     return [f"the program index names {package}, and {engine_pack.kProgramFolder}/ beside the pack has no "
             f"{package.split('/')[0]}.shaderpkg" for package in packages if f"{prefix}/{package}" not in served]
 
@@ -157,13 +158,13 @@ def MissingRenderScaleCrossing(entries: list[PackedFile]) -> list[str]:
     return []
 
 
-kProgramIndexPath = engine_pack.kProgramIndexPath
-kProgramIndexVersion = engine_pack.kProgramIndexVersion
+kProgramIndexPath = export_web_player.kProgramIndexPath
+kProgramIndexVersion = export_web_player.kProgramIndexVersion
 
 
 def ProgramIndexSources(index: bytes) -> list[str]:
     """The source identities a program index records."""
-    return engine_pack.ReadProgramIndex(index)[0]
+    return export_web_player.ReadProgramIndex(index)[0]
 
 
 def PortSources(identities: list[str], roots: dict[str, Path]) -> tuple[dict[str, list[str]], list[str]]:
@@ -277,11 +278,11 @@ class ProgramFolderTests(unittest.TestCase):
     kIndexed = ("aa11/program.shaderpkg", "bb22/program.shaderpkg")
 
     def Stage(self, root: Path) -> Path:
-        cache = root / engine_pack.kVariantCache
+        cache = root / export_web_player.kVariantCacheDir
         for package in (*self.kIndexed, "cc33/program.shaderpkg"):
             (cache / package).parent.mkdir(parents=True)
             (cache / package).write_bytes(package.encode())
-        (root / engine_pack.kProgramIndexPath).write_bytes(
+        (root / export_web_player.kProgramIndexPath).write_bytes(
             ProgramIndexFixture([self.__class__.__name__], packages=self.kIndexed))
         return cache
 
@@ -290,12 +291,12 @@ class ProgramFolderTests(unittest.TestCase):
             root = Path(directory)
             cache = self.Stage(root / "staging")
             programs = engine_pack.ProgramFolderFor(root / "out" / "opengine-core.gepak")
-            self.assertEqual(engine_pack.MoveIndexedPrograms(root / "staging", programs), 2)
+            self.assertEqual(export_web_player.MoveIndexedPrograms(root / "staging", programs), 2)
             self.assertEqual(sorted(file.name for file in programs.iterdir()), ["aa11.shaderpkg", "bb22.shaderpkg"])
             self.assertEqual((programs / "aa11.shaderpkg").read_bytes(), b"aa11/program.shaderpkg")
             self.assertFalse((cache / "aa11").exists())
             self.assertTrue((cache / "cc33" / "program.shaderpkg").is_file())
-            self.assertTrue((root / "staging" / engine_pack.kProgramIndexPath).is_file())
+            self.assertTrue((root / "staging" / export_web_player.kProgramIndexPath).is_file())
             moved = ProgramFolderEntries(programs)
             self.assertEqual(UnservedPrograms(list(self.kIndexed), moved), [])
             self.assertEqual(len(UnservedPrograms(list(self.kIndexed), moved[:1])), 1)
@@ -305,8 +306,8 @@ class ProgramFolderTests(unittest.TestCase):
             root = Path(directory)
             cache = self.Stage(root / "staging")
             (cache / "bb22" / "program.shaderpkg").unlink()
-            with self.assertRaisesRegex(engine_pack.EnginePackError, "bb22/program.shaderpkg"):
-                engine_pack.MoveIndexedPrograms(root / "staging", root / "programs")
+            with self.assertRaisesRegex(export_web_player.ExportError, "bb22/program.shaderpkg"):
+                export_web_player.MoveIndexedPrograms(root / "staging", root / "programs")
 
 
 def main() -> int:
@@ -357,7 +358,7 @@ def main() -> int:
     if index is None:
         problems.append(f"the pack has no {kProgramIndexPath}")
     else:
-        identities, packages = engine_pack.ReadProgramIndex(index)
+        identities, packages = export_web_player.ReadProgramIndex(index)
         named, indexProblems = PortSources(identities, roots)
         problems += (indexProblems + UnlistedPortNotices(named) + MarksDisagreeingWithIndex(named)
                      + UnservedPrograms(packages, programs))

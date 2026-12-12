@@ -34,7 +34,10 @@ What it does, in order:
      into the shader cache the runtime probes. --verify is always on: a variant
      that only resolves with a compiler present is not a variant this runtime
      can draw.
-  5. Packs the staged tree into content.gepak + shaders.gepak (the content
+  5. Moves each cooked program the shader cache's index names to
+     shader-programs/<key>.shaderpkg beside the player, which fetches a program
+     when a material first needs it.
+  6. Packs the staged tree into content.gepak + shaders.gepak (the content
      archive, written and checked by ContentArchiveTool from the folder of
      --material-cook), emits player-manifest.json, and copies the player
      template and serve.py.
@@ -72,6 +75,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -130,6 +134,11 @@ kFallbackFont = Path("Apps/Editor/Assets/Fonts/Roboto-Regular.ttf")
 kShaderAssetDir = "Assets/Shaders"
 kWorkspaceDir = ".workspace"
 kVariantCacheDir = f"{kWorkspaceDir}/.Cache/Shaders"
+kProgramIndexPath = f"{kVariantCacheDir}/program-index.bin"
+# kShaderProgramIndexVersion (ShaderProgramIndex.h): the layout ReadProgramIndex reads.
+kProgramIndexVersion = 4
+# The folder beside WebPlayer.js that the Player fetches cooked programs from (Apps/Player/Source/WebMain.cpp).
+kProgramFolder = "shader-programs"
 
 # The template is the wasm Player as built: the link expands Tools/Web/shell.html into
 # WebPlayer.html, so the shell is never a dist file. The WebPlayer build writes the
@@ -231,6 +240,54 @@ def CookMaterialVariants(materialCook: Path, project: Path, engineShaders: Path,
         raise ExportError(f"MaterialVariantCook failed (exit {result.returncode}):\n{tail}")
 
 
+def ReadProgramIndex(index: bytes) -> tuple[list[str], list[str]]:
+    """The source identities and the package paths a program index records (layout:
+    ShaderProgramIndex.cpp). Package paths are relative to the cache root that holds the index."""
+    magic, version, inputsLength = struct.unpack_from("<8sII", index, 0)
+    if magic != b"GEPRGIDX" or version != kProgramIndexVersion:
+        raise ValueError(f"not a version {kProgramIndexVersion} program index (magic {magic!r}, version "
+                         f"{version}): read the layout ShaderProgramIndex.cpp writes")
+    offset = 16 + inputsLength + 1  # the compile inputs, then the cook's device shader inputs (one byte)
+
+    def String() -> str:
+        nonlocal offset
+        (length,) = struct.unpack_from("<I", index, offset)
+        text = index[offset + 4:offset + 4 + length].decode("utf-8")
+        offset += 4 + length
+        return text
+
+    (count,) = struct.unpack_from("<Q", index, offset)
+    offset += 8
+    identities = []
+    for _ in range(count):
+        identities.append(String())
+        offset += 8  # its u64 content hash
+    (count,) = struct.unpack_from("<Q", index, offset)
+    offset += 8
+    packages = []
+    for _ in range(count):
+        offset += 8  # the u64 input key
+        packages.append(String())
+        offset += 1  # the entry's device shader inputs
+    return identities, sorted(set(packages))
+
+
+def MoveIndexedPrograms(staging: Path, programs: Path) -> int:
+    """Moves every program the staged cache's index names out of `staging` into `programs`, as
+    <key>.shaderpkg; returns how many it moved."""
+    cache = staging / kVariantCacheDir
+    _, packages = ReadProgramIndex((staging / kProgramIndexPath).read_bytes())
+    programs.mkdir(parents=True, exist_ok=True)
+    for package in packages:
+        source = cache / package
+        if not source.is_file():
+            raise ExportError(f"the program index names {package}, which the cook did not write")
+        shutil.move(source, programs / f"{source.parent.name}.shaderpkg")
+        if not any(source.parent.iterdir()):
+            source.parent.rmdir()
+    return len(packages)
+
+
 def SplitStagedFiles(staging: Path) -> tuple[list[str], list[str]]:
     """Partition the staged tree into the content pack and the shader pack.
 
@@ -299,6 +356,8 @@ def Export(args: argparse.Namespace) -> None:
                          args.shadercook, staging)
     if not (staging / kVariantCacheDir).is_dir():
         raise ExportError("material variant cook produced no shader cache")
+    # The shader pack keeps the program index; the Player fetches each program when a material first needs it.
+    MoveIndexedPrograms(staging, outDir / kProgramFolder)
 
     contentFiles, shaderFiles = SplitStagedFiles(staging)
     manifestPacks = [

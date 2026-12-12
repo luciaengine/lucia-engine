@@ -30,10 +30,6 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiReflection.cpp
     Source/AbiRenderResources.cpp
     Source/AbiRenderResources.h
-    Source/BrowserFetch.cpp
-    Source/BrowserFetch.h
-    Source/CookedProgramFetches.cpp
-    Source/CookedProgramFetches.h
     Source/PageReflection.cpp
     Source/PageReflection.h
     Source/PageRenderResources.cpp

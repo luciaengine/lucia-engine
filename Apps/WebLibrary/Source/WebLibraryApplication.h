@@ -2,7 +2,7 @@
 
 #include "Core/Application.h"
 
-#include "CookedProgramFetches.h"
+#include "Engine/Rendering/Web/CookedProgramFetches.h"
 
 #include <memory>
 #include <string>
@@ -45,7 +45,7 @@ protected:
 
 private:
     std::unique_ptr<RuntimeHost> m_Host;
-    CookedProgramFetches m_CookedPrograms;
+    Engine::Renderer::CookedProgramFetches m_CookedPrograms{"opengine-core-programs"};
     float m_LastRenderDeltaTime = 1.0f / 60.0f;
 };
 

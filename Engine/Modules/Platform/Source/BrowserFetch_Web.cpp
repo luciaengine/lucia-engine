@@ -1,11 +1,11 @@
-#include "BrowserFetch.h"
+#include "Platform/BrowserFetch.h"
 
 #include <fstream>
 #include <system_error>
 
 #include <emscripten/emscripten.h>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::Platform::Web
 {
 
 namespace
@@ -80,4 +80,4 @@ bool WriteFileBytes(const std::filesystem::path& file, const uint8_t* data, size
     return static_cast<bool>(out);
 }
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::Platform::Web

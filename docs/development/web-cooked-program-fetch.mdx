@@ -1,6 +1,6 @@
 ---
-title: Cooked shader programs on demand in the web library
-description: The design for fetching each cooked material program when a page first needs it, instead of downloading every program inside the engine pack.
+title: Cooked shader programs on demand on the web
+description: The design for fetching each cooked material program when a web page or a web Player first needs it, instead of downloading every program inside a pack.
 ---
 
 Status: ACTIVE.
@@ -31,7 +31,7 @@ The rejected alternative is a smaller variant set. It removes features to save b
 
 ## How a program arrives
 
-1. A material variant misses the shader cache. The runtime has no shader compiler, so `ShaderCompileService::CompileProgramToCache` asks the registered `CookedProgramFetcher` for the key. The web library's `CookedProgramFetches` (in `Apps/WebLibrary/Source/`) records the request and answers `Pending`.
+1. A material variant misses the shader cache. The runtime has no shader compiler, so `ShaderCompileService::CompileProgramToCache` asks the registered `CookedProgramFetcher` for the key. `CookedProgramFetches` (`Engine/Include/Engine/Rendering/Web/CookedProgramFetches.h`, web builds only) records the request and answers `Pending`. The web library and the web Player each install one, with the name of their programs folder.
 2. The compile fails with `ShaderProgramCompileResult::pending` set. `MaterialBuildResult::pending` carries it up. `ShaderCompilationCache` does not cache the failure and reports no error. It marks the key as awaiting a fetch.
 3. Once per frame, on the main thread, `CookedProgramFetches::Advance` starts the browser fetch of each requested program. It writes each arrival to `<workspace>/.Cache/Shaders/<key>/program.shaderpkg`, where the next probe looks. Then it calls `ShaderCompileService::OnCookedProgramFetchSettled`.
 4. That call moves the fetch generation. A key that awaits a fetch composes nothing until the generation moves, so a material does not recompose its shader each frame while its program downloads.
@@ -47,7 +47,10 @@ A program that the server does not have (HTTP 404, or a failed request) is logge
 
 Programs that the program index does not name stay in the pack. Their callers do not retry a pending compile.
 
+## The web Player
+
+`Tools/Web/export_web_player.py` moves the programs that the program index names out of the staged shader cache and into `shader-programs/<key>.shaderpkg` beside `WebPlayer.js`. `shaders.gepak` keeps the program index and the rest of the cache. The Player (`Apps/Player/Source/WebMain.cpp`) installs its fetcher before the application starts, because materials compile during start, and advances it at the start of each frame. The editor's web build runs the same export, so its output folder holds the same `shader-programs` folder.
+
 ## Not covered
 
-- The web Player (`Tools/Web/export_web_player.py`) still ships its game's cooked programs inside its dist. The same split applies to it, with the game's own programs folder.
 - No program is fetched before the first frame that needs it. A page that knows its materials could warm them, but no page needs that yet.

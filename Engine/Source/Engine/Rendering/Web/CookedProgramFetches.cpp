@@ -1,15 +1,16 @@
-#include "CookedProgramFetches.h"
+#include "Engine/Rendering/Web/CookedProgramFetches.h"
 
-#include "BrowserFetch.h"
 #include "Logger/Logger.h"
+#include "Platform/BrowserFetch.h"
 
 #include <atomic>
 #include <cstdlib>
 #include <format>
+#include <utility>
 
 #include <emscripten/emscripten.h>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::Engine::Renderer
 {
 
 namespace
@@ -25,6 +26,11 @@ EM_JS(char*, LocateBesideModule, (const char* name), {
 
 } // namespace
 
+CookedProgramFetches::CookedProgramFetches(std::string programFolder)
+    : m_ProgramFolder(std::move(programFolder))
+{
+}
+
 CookedProgramFetches::~CookedProgramFetches()
 {
     if (!m_Installed)
@@ -32,7 +38,7 @@ CookedProgramFetches::~CookedProgramFetches()
     Rendering::ShaderCompileService::SetCookedProgramFetcher(nullptr);
     g_Installed.store(nullptr, std::memory_order_release);
     for (const Fetch& fetch : m_Fetching)
-        DropBrowserFetch(fetch.FetchId);
+        Platform::Web::DropBrowserFetch(fetch.FetchId);
 }
 
 void CookedProgramFetches::Install()
@@ -72,9 +78,9 @@ void CookedProgramFetches::Advance()
     }
     for (Fetch& fetch : requested)
     {
-        const std::string file = std::format("{}/{}.shaderpkg", kProgramFolder, fetch.Key);
+        const std::string file = std::format("{}/{}.shaderpkg", m_ProgramFolder, fetch.Key);
         char* url = LocateBesideModule(file.c_str());
-        fetch.FetchId = StartBrowserFetch(url);
+        fetch.FetchId = Platform::Web::StartBrowserFetch(url);
         std::free(url);
         m_Fetching.push_back(std::move(fetch));
     }
@@ -84,16 +90,16 @@ void CookedProgramFetches::Advance()
         Fetch& fetch = m_Fetching[index];
         uint8_t* data = nullptr;
         int32_t size = 0;
-        const BrowserFetchState state = PollBrowserFetch(fetch.FetchId, &data, &size);
-        if (state == BrowserFetchState::Running)
+        const Platform::Web::BrowserFetchState state = Platform::Web::PollBrowserFetch(fetch.FetchId, &data, &size);
+        if (state == Platform::Web::BrowserFetchState::Running)
         {
             ++index;
             continue;
         }
         bool arrived = false;
-        if (state == BrowserFetchState::Arrived)
+        if (state == Platform::Web::BrowserFetchState::Arrived)
         {
-            arrived = WriteFileBytes(fetch.Destination, data, static_cast<size_t>(size));
+            arrived = Platform::Web::WriteFileBytes(fetch.Destination, data, static_cast<size_t>(size));
             std::free(data);
             if (!arrived)
                 Logger::Log::Error("Could not write the cooked shader program {} to {}.", fetch.Key,
@@ -103,9 +109,9 @@ void CookedProgramFetches::Advance()
         {
             Logger::Log::Error("Could not fetch the cooked shader program {}/{}.shaderpkg from beside the engine "
                                "module: {}. Serve the {} folder with the module.",
-                               kProgramFolder, fetch.Key,
+                               m_ProgramFolder, fetch.Key,
                                size > 0 ? std::format("HTTP {}", size) : std::string("the request failed"),
-                               kProgramFolder);
+                               m_ProgramFolder);
         }
         Settle(fetch, arrived);
         m_Fetching[index] = std::move(m_Fetching.back());
@@ -124,4 +130,4 @@ void CookedProgramFetches::Settle(Fetch& fetch, bool arrived)
     Rendering::ShaderCompileService::OnCookedProgramFetchSettled();
 }
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::Engine::Renderer
