@@ -281,7 +281,6 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "ocean_underwater": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
     "ocean_underwater_shadowed": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
     "ocean_underwater_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
-    "ocean_scenegrab_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_scene_resolve.frag"},
     "ocean_reflected_caustics": {"vs": "ocean_fullscreen.vert", "fs": "ocean_lightshafts.frag"},
     "ocean_reflected_caustics_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
     "editor_lines": {"vs": "lines.vert", "fs": "lines.frag"},

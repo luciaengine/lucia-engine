@@ -179,6 +179,19 @@ def StageCoverageFailures(repoRoot: Path = cook.kRepoRoot,
     return failures
 
 
+def MissingSourceFailures(shaderSourceDir: Path = engine_pack.kEngineShaders) -> list[str]:
+    """Failure lines for every stage source a cook list names that resolves to no file."""
+    lists = {"kPackages": cook.kPackages, "kEditorPackages": cook.kEditorPackages}
+    failures: list[str] = []
+    for label, packages in lists.items():
+        for name, stages in sorted(packages.items()):
+            for stage in stages.values():
+                source = stage if isinstance(stage, str) else stage[0]
+                if not cook.ResolveShaderSource(source, shaderSourceDir).is_file():
+                    failures.append(f"{label}: {name} cooks '{source}', which no shader root holds")
+    return failures
+
+
 # The lists a target cooks on top of kPackages, by their name in builtin_shader_cook.py.
 kAddedPackageLists = {"kEditorPackages": cook.kEditorPackages, "kLibraryPackages": cook.kLibraryPackages}
 
@@ -199,6 +212,10 @@ class RepositoryCoverageTests(unittest.TestCase):
 
     def test_every_stage_shader_engine_code_loads_ships_in_every_target(self):
         failures = StageCoverageFailures()
+        self.assertEqual(failures, [], "\n" + "\n".join(f"FAIL {failure}" for failure in failures))
+
+    def test_every_package_source_exists(self):
+        failures = MissingSourceFailures()
         self.assertEqual(failures, [], "\n" + "\n".join(f"FAIL {failure}" for failure in failures))
 
     def test_no_added_list_names_a_base_package_again(self):
