@@ -103,10 +103,14 @@ struct HeightFogParamsUBO
     // The forward fog counts only the part of the camera ray where dot(normal, p) + d >= 0, p relative to the
     // view's render origin (a vec4 in std140). All zero: the whole ray. SetHeightFogStartPlane writes it.
     Mathematics::Plane startPlane{Mathematics::Vector3{0.0f, 0.0f, 0.0f}, 0.0f};
+    // HeightFogDistanceFalloff: how the distance fog thickens with distance.
+    int32 distanceFalloff = 0;
+    // std140 pads the block to a multiple of 16 bytes.
+    int32 padding[3] = {};
 };
 
 static_assert(sizeof(Mathematics::Plane) == 4 * sizeof(float), "startPlane is one std140 vec4");
-static_assert(sizeof(HeightFogParamsUBO) == 368, "HeightFogParamsUBO must be 368 bytes");
+static_assert(sizeof(HeightFogParamsUBO) == 384, "HeightFogParamsUBO must be 384 bytes");
 static_assert(offsetof(HeightFogParamsUBO, skyHorizonMeanR) == 244,
               "skyHorizonMeanR must stay 4-byte aligned at byte 244 for GPU CopyBuffer");
 static_assert(offsetof(HeightFogParamsUBO, skyHorizonMeanB) == 252,

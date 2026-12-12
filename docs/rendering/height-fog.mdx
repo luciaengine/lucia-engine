@@ -55,8 +55,19 @@ The fog reads its parameters from the `HeightFogParams` buffer that the `HeightF
 |---|---|
 | **Intensity**, **Density**, **Max Opacity** | How strongly the fog applies. **Max Opacity** caps it so dense fog cannot wash the frame out. |
 | **Distance Fog**: **Min Distance**, **Smooth Length**, **Max Distance** | Where the fog starts, how softly it fades in, and the distance over which **Density** reaches full strength. |
+| **Distance Fog**: **Falloff** | How the fog thickens with distance. The three modes are described below. |
 | **Height Fog**: **Base Height**, **Transition Length** | Below the base the fog is uniform. Above it, it thins over the transition length. |
 | **Sky**: **Sky Fill Start**, **Sky Fill End**, **Sky Power** | How far up the sky the haze reaches above the horizon. |
+
+### Falloff
+
+| Falloff | The fog at a distance `d` from the camera |
+|---|---|
+| **Physical** | The default. The fog thickens at a constant rate from **Min Distance**. It fades in over **Smooth Length** and stops thickening at **Max Distance**. **Density** sets the rate. |
+| **Linear** | The opacity rises from 0 at **Min Distance** to 1 at **Max Distance** along a smooth S curve. **Density** and **Smooth Length** do not apply. |
+| **Exponential Squared** | The opacity is `1 - exp(-4 * (Density * x / Max Distance)^2)`, where `x` is `d` past **Min Distance**. The fog keeps thickening past **Max Distance**. **Smooth Length** does not apply. |
+
+**Linear** and **Exponential Squared** are the two classic fog curves of real-time graphics. Use them to match a fog that was authored for another renderer. The fog of a web page drawn with `LuciaRenderer` uses them.
 
 ## Defaults
 

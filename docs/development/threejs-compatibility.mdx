@@ -3,7 +3,7 @@ title: three.js compatibility
 description: The design for running three.js applications on the engine's web build, and the order in which three.js features arrive.
 ---
 
-Status: ACTIVE. Slices 1 to 5 are on main or in review. Slice 6 is in progress: points, lines and sprites first, then fog, then the environment and background.
+Status: ACTIVE. Slices 1 to 5 are on main or in review. Slice 6 is in progress: points, lines and sprites and fog are done; the environment and background are next.
 
 ## Goal
 
@@ -63,6 +63,7 @@ three.js is right-handed. The engine is left-handed with +Y up and +Z forward. T
 - `Points` of one drawing-buffer pixel upload as an engine point list (`MeshPrimitiveTopology::Points`). The engine draws a point one pixel wide, so larger points draw as quads that face the camera, one per point, in world space (`point-quads.ts`). A quad has the size three.js gives the point: `size` pixels for an orthographic camera or with `sizeAttenuation` false, and `size * tan(fovY / 2) / zoom` world units with `sizeAttenuation` on a perspective camera. The quads carry uv 0 to 1, so a `map` samples as three.js samples `gl_PointCoord`. The bridge builds them again when the camera turns, the object moves or the geometry or size changes, and with `sizeAttenuation` false on a perspective camera also when the camera moves.
 - A `Sprite` draws its geometry as one entity whose transform the bridge writes at each render, as three.js's sprite shader places the quad: in the camera's view plane at the object's position, scaled by its world scale, offset by `center` and turned by `material.rotation`. With `sizeAttenuation` false on a perspective camera the scale grows with depth.
 - `LineBasicMaterial`, `PointsMaterial` and `SpriteMaterial` are unlit.
+- `scene.fog` is one global post-process volume with a `HeightFogEffect` in the fixed fog color, scaled like the background color, with no height falloff, no sun term, and no fog on the background. `Fog` uses the effect's **Linear** falloff from `near` to `far`. `FogExp2` uses **Exponential Squared** with `maxDistance` `2 / density`, because the engine's optical depth at full density is `4 (d / maxDistance)^2`. Fogged pages draw the cooked `forward-color-ibl-fog` rows of their page shapes.
 - Disposal follows three.js: `geometry.dispose()` and `texture.dispose()` free the engine resource. `material.dispose()` ends the engine material's handle, and the engine keeps the registered material for the next material with the same shader. The engine frees no registered material while a frame can still draw it. An object removed from the scene loses its entity on the next `render`.
 
 ## Feature coverage, in delivery order
@@ -89,6 +90,7 @@ Each slice is one pull request, with a sample page and a test.
 - Instancing and cameras (slice 4): an `OrthographicCamera` whose frustum aspect differs from the canvas aspect draws at the canvas aspect, not stretched. An instanced object draws one engine entity per instance, so a very large `count` costs engine memory per instance. `BatchedMesh` per-instance `setVisibleAt` and geometry changes cost a compare of every instance at each render.
 - Skinning and morph targets (slice 5): a mesh has at most 64 morph targets, and the bridge warns once and draws the first 64. Morph targets on an `InstancedMesh` blend once for all instances, not per instance (`setMorphAt`).
 - Points, lines and sprites (slice 6): lines are one pixel wide at every `linewidth`, as in WebGL on most platforms. `LineDashedMaterial` draws solid lines. Points larger than one pixel cost a rebuild of their quads on the CPU whenever the camera turns or the object moves; a points object that turns every frame uploads its quads every frame. Morph targets and skinning on such `Points` do not draw.
+- Fog (slice 6): the engine measures the fog distance along the view ray, and three.js along the view axis, so the fog at the edges of a wide view is a little thicker. `material.fog = false` has no effect: every surface takes the fog. A `Fog` whose `far` is not past `near` draws no fog.
 - The engine adds its own features (sky, global illumination, engine post effects). They stay off unless the application turns them on through `renderer.lucia`, the engine API object of the bridge.
 
 ## Verification

@@ -258,7 +258,7 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "heightFogDensity", "heightFogMaxOpacity", "heightFogMinDistance", "heightFogSmoothLength",
     "heightFogBaseHeight", "heightFogTransitionLength", "heightFogHorizonHeightOffset", "heightFogHorizonHeightBlendStart",
     "heightFogHorizonHeightBlendEnd", "heightFogSunIntensity", "heightFogSkyEnabled", "heightFogSkyHorizonOffset",
-    "heightFogSkyBottomStrength", "heightFogLayerMode", "heightFogNoiseMin", "heightFogNoiseMax",
+    "heightFogSkyBottomStrength", "heightFogLayerMode", "heightFogDistanceFalloff", "heightFogNoiseMin", "heightFogNoiseMax",
     "heightFogNoiseFadeStart", "heightFogNoiseFadeEnd", "colorGradeShadowsR", "colorGradeShadowsG",
     "colorGradeShadowsB", "colorGradeShadowsMaster", "colorGradeMidtonesR", "colorGradeMidtonesG",
     "colorGradeMidtonesB", "colorGradeMidtonesMaster", "colorGradeHighlightsR", "colorGradeHighlightsG",
@@ -351,11 +351,11 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
             }
         });
 
-    // 252 shared members minus the 14 core/fog-glow appendix names
+    // 253 shared members minus the 14 core/fog-glow appendix names
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 238u + 40u + 4u); // shared + pixelation + rain
+    EXPECT_EQ(namedCount, 239u + 40u + 4u); // shared + pixelation + rain
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 3 AO + 7 SSSR + 5 exposure adjustment + 35 volumetric clouds.
     EXPECT_EQ(blendOnlyCount, 138u + 1u); // shared + rain blend-only control
@@ -440,8 +440,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 421u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 421u);
+    EXPECT_EQ(checked, 422u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 422u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2110,6 +2110,7 @@ using GameEngine::uint64;
     X(HeightFogHeightFogEnabled) \
     X(HeightFogMaxDistance) \
     X(HeightFogLayerMode) \
+    X(HeightFogDistanceFalloff) \
     X(HeightFogHorizonHeightOffset) \
     X(HeightFogHorizonHeightBlendStart) \
     X(HeightFogHorizonHeightBlendEnd) \
@@ -2315,7 +2316,7 @@ constexpr std::size_t kFieldCount = 0 PP_BLEND_LOCK_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kExactFieldCount = 0 PP_BLEND_LOCK_EXACT_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kToleranceFieldCount = 0 PP_BLEND_LOCK_TOLERANCE_FIELDS(PP_LOCK_COUNT);
 #undef PP_LOCK_COUNT
-static_assert(kFieldCount == 404, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
+static_assert(kFieldCount == 405, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
 static_assert(kToleranceFieldCount == 1, "the ULP-pinned set is Exposure alone");
 static_assert(kExactFieldCount + kToleranceFieldCount == kFieldCount,
               "the lock partition must cover every member exactly once");
@@ -2345,9 +2346,9 @@ constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 0, "layout moved: re-derive the pad pins");
-// The eight-byte alignment leaves four bytes after the final clamp weight.
+// The final clamp weight ends on the eight-byte alignment, so no bytes follow it.
 // Pin the padding so an unlisted field cannot hide in that space.
-static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2646,6 +2647,7 @@ void RefCopyHeightFogFields(PostProcessSettings& dst, const PostProcessSettings&
     dst.HeightFogHeightFogEnabled = src.HeightFogHeightFogEnabled;
     dst.HeightFogMaxDistance = src.HeightFogMaxDistance;
     dst.HeightFogLayerMode = src.HeightFogLayerMode;
+    dst.HeightFogDistanceFalloff = src.HeightFogDistanceFalloff;
     dst.HeightFogHorizonHeightOffset = src.HeightFogHorizonHeightOffset;
     dst.HeightFogHorizonHeightBlendStart = src.HeightFogHorizonHeightBlendStart;
     dst.HeightFogHorizonHeightBlendEnd = src.HeightFogHorizonHeightBlendEnd;
@@ -3041,6 +3043,7 @@ PostProcessSettings BlendReference(
     out.HeightFogHeightFogEnabled = (w >= 0.5f) ? b.HeightFogHeightFogEnabled : a.HeightFogHeightFogEnabled;
     out.HeightFogMaxDistance = lerp(a.HeightFogMaxDistance, b.HeightFogMaxDistance, w);
     out.HeightFogLayerMode = (w >= 0.5f) ? b.HeightFogLayerMode : a.HeightFogLayerMode;
+    out.HeightFogDistanceFalloff = (w >= 0.5f) ? b.HeightFogDistanceFalloff : a.HeightFogDistanceFalloff;
     out.HeightFogHorizonHeightOffset = lerp(a.HeightFogHorizonHeightOffset, b.HeightFogHorizonHeightOffset, w);
     out.HeightFogHorizonHeightBlendStart = lerp(a.HeightFogHorizonHeightBlendStart, b.HeightFogHorizonHeightBlendStart, w);
     out.HeightFogHorizonHeightBlendEnd = lerp(a.HeightFogHorizonHeightBlendEnd, b.HeightFogHorizonHeightBlendEnd, w);

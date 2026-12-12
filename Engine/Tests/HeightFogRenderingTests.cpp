@@ -858,6 +858,41 @@ TEST_F(HeightFogRendering, FogThickensRightUpToTheFarPlane)
     EXPECT_GT(previous, 0.97f);
 }
 
+TEST_F(HeightFogRendering, LinearFalloffRisesAsASmoothstepFromMinToMaxDistance)
+{
+    // Clear before Min Distance, full past Max Distance, and the smoothstep between: 0.15625 a quarter of
+    // the way, 0.5 halfway. Density does not change it.
+    HeightFogParamsUBO fog = DistanceFog();
+    fog.distanceFalloff = static_cast<int32_t>(GameEngine::Components::HeightFogDistanceFalloff::Linear);
+    fog.minDistance = 200.0f;
+    fog.maxDistance = 600.0f;
+    fog.density = 0.3f;
+    SetFog(fog);
+    const std::pair<float, float> expected[] = {{100.0f, 0.0f}, {300.0f, 0.15625f}, {400.0f, 0.5f}, {1000.0f, 1.0f}};
+    for (const auto& [distance, opacity] : expected)
+    {
+        const Pixel px = Render({Surface(distance, kRed)});
+        EXPECT_NEAR(px[1], opacity, 1e-4f) << "at " << distance;
+        EXPECT_NEAR(px[0], 1.0f - opacity, 1e-4f) << "at " << distance;
+    }
+}
+
+TEST_F(HeightFogRendering, ExponentialSquaredFalloffGrowsWithTheSquareOfDistance)
+{
+    // The optical depth is 4 (d / Max Distance)^2 at full density: 0.25 at a quarter of Max Distance, 1 at
+    // half, and 9 at one and a half, as it does not stop at Max Distance.
+    HeightFogParamsUBO fog = DistanceFog();
+    fog.distanceFalloff = static_cast<int32_t>(GameEngine::Components::HeightFogDistanceFalloff::ExponentialSquared);
+    fog.maxDistance = 1000.0f;
+    SetFog(fog);
+    const std::pair<float, float> expected[] = {{250.0f, 0.25f}, {500.0f, 1.0f}, {1500.0f, 9.0f}};
+    for (const auto& [distance, opticalDepth] : expected)
+    {
+        const Pixel px = Render({Surface(distance, kRed)});
+        EXPECT_NEAR(px[1], 1.0f - std::exp(-opticalDepth), 1e-4f) << "at " << distance;
+    }
+}
+
 TEST_F(HeightFogRendering, ClearedDepthIsSkyAndKeepsTheSceneWithoutSkyFog)
 {
     // The sky pass with the sky fill off leaves the sky as it draws it.

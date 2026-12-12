@@ -234,6 +234,43 @@ test('lights, the camera and the background reach the engine in its units', asyn
     assert.equal(sky.iblIntensity, 0, 'the background lights nothing');
 });
 
+test('scene.fog is a global distance fog in the fog color, and leaving it removes the fog', async () => {
+    const HeightFogEffect = { name: 'HeightFogEffect' };
+    const fogs = (engine) => {
+        const found = [];
+        engine.scene.query([HeightFogEffect]).forEachChunk((chunk) => { for (let i = 0; i < chunk.count; ++i) found.push(chunk.entity(i)); });
+        return found.map((e) => e.get(HeightFogEffect));
+    };
+    const { engine, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    renderer.render(scene, camera);
+    assert.equal(fogs(engine).length, 0, 'no fog without scene.fog');
+
+    scene.fog = new THREE.Fog(new THREE.Color(0.5, 0.25, 1), 10, 50);
+    renderer.render(scene, camera);
+    let [fog] = fogs(engine);
+    assert.equal(fog.distanceFalloff, 'Linear');
+    assert.equal(fog.minDistance, 10);
+    assert.equal(fog.maxDistance, 50);
+    assert.equal(fog.colorMode, 'FixedColor');
+    nearAll(fog.emissive, [0.5 * 203, 0.25 * 203, 1 * 203], 'the fog color is in the background\'s units');
+    assert.equal(fog.skyEnabled, false, 'the background stays clear');
+    assert.equal(fog.sunIntensity, 0, 'the fog takes no light');
+
+    scene.fog = new THREE.FogExp2(0xffffff, 0.02);
+    renderer.render(scene, camera);
+    assert.equal(fogs(engine).length, 1, 'one fog entity');
+    [fog] = fogs(engine);
+    assert.equal(fog.distanceFalloff, 'ExponentialSquared');
+    assert.equal(fog.minDistance, 0);
+    assert.ok(Math.abs(fog.maxDistance - 100) < 1e-3, '4 (d / maxDistance)^2 is (0.02 d)^2');
+
+    scene.fog = null;
+    renderer.render(scene, camera);
+    assert.equal(fogs(engine).length, 0, 'the fog leaves with scene.fog');
+});
+
 test('shadow flags follow the object', async () => {
     const { abi, engine, renderer } = await startRenderer();
     const scene = new THREE.Scene();

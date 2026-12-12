@@ -28,19 +28,24 @@ enum class PageSurface : uint8_t
 };
 
 // The variants a material on a page mesh is asked for: the base variant, the colour pass
-// with and without IBL, and depth, each with and without tangents and skinning.
+// with and without IBL, the IBL colour pass under a scene's fog, and depth, each with and
+// without tangents and skinning.
 inline const VariantRequest kPageMeshVariants[] = {
     {"base", MaterialKeyword::None, VertexAttributeFlags::StandardMesh},
     {"forward-color", kForwardColor, VertexAttributeFlags::StandardMesh},
     {"forward-color+tangent", kForwardColor, VertexAttributeFlags::StandardMeshWithTangent},
     {"forward-color-ibl", kForwardColorIbl, VertexAttributeFlags::StandardMesh},
     {"forward-color-ibl+tangent", kForwardColorIbl, VertexAttributeFlags::StandardMeshWithTangent},
+    {"forward-color-ibl-fog", kForwardColorIblFog, VertexAttributeFlags::StandardMesh},
+    {"forward-color-ibl-fog+tangent", kForwardColorIblFog, VertexAttributeFlags::StandardMeshWithTangent},
     {"depth", kDepth, VertexAttributeFlags::StandardMesh},
     {"depth+tangent", kDepth, VertexAttributeFlags::StandardMeshWithTangent},
     {"forward-color+skin", kForwardColor, VertexAttributeFlags::SkinnedMesh},
     {"forward-color+skin+tangent", kForwardColor, VertexAttributeFlags::SkinnedMeshWithTangent},
     {"forward-color-ibl+skin", kForwardColorIbl, VertexAttributeFlags::SkinnedMesh},
     {"forward-color-ibl+skin+tangent", kForwardColorIbl, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"forward-color-ibl-fog+skin", kForwardColorIblFog, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color-ibl-fog+skin+tangent", kForwardColorIblFog, VertexAttributeFlags::SkinnedMeshWithTangent},
     {"depth+skin", kDepth, VertexAttributeFlags::SkinnedMesh},
     {"depth+skin+tangent", kDepth, VertexAttributeFlags::SkinnedMeshWithTangent},
 };
@@ -54,6 +59,8 @@ inline const VariantRequest kPageTransmissiveMeshVariants[] = {
     {"forward-color+tangent", kForwardColor, VertexAttributeFlags::StandardMeshWithTangent},
     {"forward-color-ibl", kForwardColorIbl, VertexAttributeFlags::StandardMesh},
     {"forward-color-ibl+tangent", kForwardColorIbl, VertexAttributeFlags::StandardMeshWithTangent},
+    {"forward-color-ibl-fog", kForwardColorIblFog, VertexAttributeFlags::StandardMesh},
+    {"forward-color-ibl-fog+tangent", kForwardColorIblFog, VertexAttributeFlags::StandardMeshWithTangent},
     {"depth", kDepth, VertexAttributeFlags::StandardMesh},
     {"depth+tangent", kDepth, VertexAttributeFlags::StandardMeshWithTangent},
     {"depth-tint", kDepthTint, VertexAttributeFlags::StandardMesh},
@@ -62,6 +69,8 @@ inline const VariantRequest kPageTransmissiveMeshVariants[] = {
     {"forward-color+skin+tangent", kForwardColor, VertexAttributeFlags::SkinnedMeshWithTangent},
     {"forward-color-ibl+skin", kForwardColorIbl, VertexAttributeFlags::SkinnedMesh},
     {"forward-color-ibl+skin+tangent", kForwardColorIbl, VertexAttributeFlags::SkinnedMeshWithTangent},
+    {"forward-color-ibl-fog+skin", kForwardColorIblFog, VertexAttributeFlags::SkinnedMesh},
+    {"forward-color-ibl-fog+skin+tangent", kForwardColorIblFog, VertexAttributeFlags::SkinnedMeshWithTangent},
     {"depth+skin", kDepth, VertexAttributeFlags::SkinnedMesh},
     {"depth+skin+tangent", kDepth, VertexAttributeFlags::SkinnedMeshWithTangent},
     {"depth-tint+skin", kDepthTint, VertexAttributeFlags::SkinnedMesh},
