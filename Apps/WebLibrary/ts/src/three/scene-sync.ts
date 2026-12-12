@@ -441,7 +441,8 @@ export class SceneSync {
 
     /**
      * `Fog` and `FogExp2` as a global distance fog in the fog color, which lights nothing and leaves
-     * the background clear. The engine measures the distance along the view ray, three.js along
+     * the background clear. The emissive is scene-linear, where 1 is the reference white that the
+     * background color is drawn at. The engine measures the distance along the view ray, three.js along
      * the view axis, so the fog at the edges of a wide view is slightly thicker.
      */
     private writeFog(fog: ThreeFog | null): void {
@@ -461,7 +462,7 @@ export class SceneSync {
         this.m_Fog.set(HeightFogEffect, {
             enabled: true, preset: 'Custom', intensity: 1, density: 1, maxOpacity: 1, distanceFogEnabled: true,
             heightFogEnabled: false, skyEnabled: false, noiseEnabled: false, fogGlowEnabled: false, useTimeOfDay: false,
-            colorMode: 'FixedColor', gradientMode: 'None', emissive: colorOf(fog.color, kReferenceWhiteNits),
+            colorMode: 'FixedColor', gradientMode: 'None', emissive: colorOf(fog.color),
             trackDirectionalLight: false, sunIntensity: 0, ...falloff,
         });
     }

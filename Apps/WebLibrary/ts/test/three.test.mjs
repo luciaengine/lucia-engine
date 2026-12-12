@@ -254,7 +254,7 @@ test('scene.fog is a global distance fog in the fog color, and leaving it remove
     assert.equal(fog.minDistance, 10);
     assert.equal(fog.maxDistance, 50);
     assert.equal(fog.colorMode, 'FixedColor');
-    nearAll(fog.emissive, [0.5 * 203, 0.25 * 203, 1 * 203], 'the fog color is in the background\'s units');
+    nearAll(fog.emissive, [0.5, 0.25, 1], 'the fog color is scene-linear, where 1 is the reference white of the background');
     assert.equal(fog.skyEnabled, false, 'the background stays clear');
     assert.equal(fog.sunIntensity, 0, 'the fog takes no light');
 
