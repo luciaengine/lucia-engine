@@ -212,6 +212,25 @@ class HeightFogSkyHorizonTest : public ::testing::Test
         return MakeTexture(kWidth, kHeight, texels);
     }
 
+    // An HDRI whose red channel is the texel's column center u, so a tap reads back where it landed.
+    TextureHandle MakeColumnRampHdri()
+    {
+        constexpr uint32_t kWidth = 256u;
+        constexpr uint32_t kHeight = 8u;
+        std::vector<float> texels(static_cast<size_t>(kWidth) * kHeight * 4u);
+        for (uint32_t y = 0; y < kHeight; ++y)
+        {
+            for (uint32_t x = 0; x < kWidth; ++x)
+            {
+                float* t = &texels[(static_cast<size_t>(y) * kWidth + x) * 4u];
+                t[0] = (static_cast<float>(x) + 0.5f) / static_cast<float>(kWidth);
+                t[1] = t[2] = 0.0f;
+                t[3] = 1.0f;
+            }
+        }
+        return MakeTexture(kWidth, kHeight, texels);
+    }
+
     TextureHandle MakeTexture(uint32_t width, uint32_t height, const std::vector<float>& texels)
     {
         TextureDesc td{};
@@ -431,6 +450,32 @@ TEST_F(HeightFogSkyHorizonTest, HdriFogAveragesTheHorizonRowsDetail)
     EXPECT_NEAR(sum / kDirections, 0.5f, 0.05f) << "the fog must carry the row's mean";
     EXPECT_LT(largestStep, 0.1f) << "neighbouring compass directions half a texel apart differ by "
                                  << largestStep << " on a row whose columns alternate 0 and 1";
+}
+
+// An equirectangular panorama is stored as seen from inside: its u grows as the view turns right
+// (clockwise seen from above). In the engine's left-handed frame, turning from +X toward +Z turns
+// left, so the fog's HDRI tap at azimuth a (from +X toward +Z) reads column u = 1 - a / 2pi.
+TEST_F(HeightFogSkyHorizonTest, HdriHorizonReadsThePanoramaUnmirrored)
+{
+    Rendering::SkySettings hdri{};
+    hdri.environmentTexture = TextureHandle{1u, 1u};
+    HeightFogParamsUBO fog{};
+    Engine::Renderer::FillHeightFogSkyColor(SkyHorizonFog(), &hdri, fog);
+
+    const std::vector<float> got = Probe(MakeColumnRampHdri(), fog, hdri, /*mode=*/1);
+    ASSERT_EQ(got.size(), static_cast<size_t>(kDirections) * 8u);
+    // The first directions average taps across the seam at +X, where the ramp jumps from 1 to 0.
+    constexpr uint32_t kPastTheSeam = 8u;
+    size_t mismatched = 0;
+    for (uint32_t i = kPastTheSeam; i < kDirections; ++i)
+    {
+        const float azimuth = (static_cast<float>(i) + 0.5f) / static_cast<float>(kDirections) * 0.5f * std::numbers::pi_v<float>;
+        const float expectedU = 1.0f - azimuth / (2.0f * std::numbers::pi_v<float>);
+        if (std::abs(got[i * 8u] - expectedU) > 2e-3f && mismatched++ < 4)
+            ADD_FAILURE() << "azimuth " << azimuth << " rad: the fog read column u " << got[i * 8u] << ", the panorama has "
+                          << expectedU << " there";
+    }
+    EXPECT_EQ(mismatched, 0u) << mismatched << " directions read a mirrored column";
 }
 
 // Inside the steep blend band (|y| in (0.65, 0.95), about 40.5 to 71.8 degrees above or below the
