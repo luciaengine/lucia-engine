@@ -14,11 +14,14 @@ import os
 import shutil
 import sys
 import tempfile
+import argparse
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import export_web_player  # noqa: E402
+from test_engine_pack import ProgramIndexFixture  # noqa: E402
 
 
 def WriteFile(path: Path, text: str) -> None:
@@ -127,6 +130,63 @@ class TemplateTests(unittest.TestCase):
                                     "THIRD_PARTY_NOTICES.md missing. Build the WebPlayer target"):
             export_web_player.CopyTemplate(self.template, self.out)
         self.assertEqual(list(self.out.iterdir()), [])
+
+
+class ShaderProgramFolderTests(unittest.TestCase):
+    """The cooked programs ship as files beside the Player, which fetches each one when a material
+    first needs it; the shader pack keeps the program index and the rest of the cache."""
+
+    kProgram = "aa11/program.shaderpkg"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.packed: dict[str, list[str]] = {}
+
+    def StageProject(self, project, contentList, staging, gameConfig):
+        WriteFile(staging / "game.config", "{}")
+
+    def CookVariants(self, materialCook, project, engineShaders, shadercook, staging):
+        cache = staging / export_web_player.kVariantCacheDir
+        WriteFile(cache / self.kProgram, "program")
+        WriteFile(cache / "bb22" / "reflection.json", "{}")
+        (staging / export_web_player.kProgramIndexPath).write_bytes(
+            ProgramIndexFixture(["engine/lit.glsl"], packages=(self.kProgram,)))
+
+    def Pack(self, tool, staging, paths, pack):
+        self.packed[pack.name] = list(paths)
+        pack.write_bytes(b"")
+
+    def Export(self) -> Path:
+        out = self.root / "dist"
+        args = argparse.Namespace(out=out, project=self.root / "project", content_list=None, game_config=None,
+                                  engine_shaders=None, font=None, shaderpkg_dir=None,
+                                  material_cook=self.root / "MaterialVariantCook", shadercook=None,
+                                  template=self.root / "template")
+        module = export_web_player
+        with mock.patch.object(module, "CopyProjectContent", self.StageProject), \
+                mock.patch.object(module, "CopyEngineRuntimeAssets"), \
+                mock.patch.object(module.builtin_shader_cook, "CookBuiltinPackages", return_value=[]), \
+                mock.patch.object(module.builtin_shader_cook, "CookStageShaders", return_value=[]), \
+                mock.patch.object(module, "CookMaterialVariants", self.CookVariants), \
+                mock.patch.object(module.content_archive, "FindToolBeside", return_value=Path("tool")), \
+                mock.patch.object(module.content_archive, "Pack", self.Pack), \
+                mock.patch.object(module.content_archive, "Check"), \
+                mock.patch.object(module.content_archive, "Paths", lambda tool, pack: self.packed[pack.name]), \
+                mock.patch.object(module.web_player_aot, "game_sources", return_value=[]), \
+                mock.patch.object(module, "CopyTemplate"):
+            module.Export(args)
+        return out
+
+    def testTheCookedProgramsShipBesideThePlayerAndNotInTheShaderPack(self):
+        out = self.Export()
+        programs = out / export_web_player.kProgramFolder
+        self.assertEqual(sorted(file.name for file in programs.iterdir()), ["aa11.shaderpkg"])
+        self.assertEqual((programs / "aa11.shaderpkg").read_text(), "program")
+        shaders = self.packed[export_web_player.kShaderPackName]
+        self.assertIn(export_web_player.kProgramIndexPath, shaders)
+        self.assertIn(f"{export_web_player.kVariantCacheDir}/bb22/reflection.json", shaders)
+        self.assertEqual([path for path in shaders if "aa11" in path], [])
 
 
 if __name__ == "__main__":

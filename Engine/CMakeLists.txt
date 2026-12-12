@@ -684,6 +684,12 @@ list(APPEND ENGINE_SOURCES Source/HotReloadNativeStubs.cpp)
 # satisfies the single-shared-copy invariants by construction.
 if(GE_WASM OR GE_MOBILE)
     add_library(Engine STATIC ${ENGINE_SOURCES} ${ENGINE_HEADERS})
+    if(EMSCRIPTEN)
+        # Web builds fetch each cooked shader program when a material first needs it.
+        target_sources(Engine PRIVATE
+            Source/Engine/Rendering/Web/CookedProgramFetches.cpp
+            Include/Engine/Rendering/Web/CookedProgramFetches.h)
+    endif()
 else()
     add_library(Engine SHARED ${ENGINE_SOURCES} ${ENGINE_HEADERS})
     target_compile_definitions(Engine PRIVATE GAMEENGINE_BUILD_DLL)

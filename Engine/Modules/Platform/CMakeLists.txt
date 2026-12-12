@@ -101,6 +101,7 @@ elseif(EMSCRIPTEN)
 		Source/WebFileDownload.cpp
 		Source/WebView/WebView_Web.cpp
 		Source/WebEnvironment_Web.cpp
+		Source/BrowserFetch_Web.cpp
 		Source/WebPersistentStorage.cpp
 		Source/SecretStore/SecretStore_Stub.cpp
 	)
