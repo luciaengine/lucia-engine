@@ -12,14 +12,19 @@ sys.path.insert(0, kGateFolder)
 import cleanup_gate  # noqa: E402
 from cleanup_gate import AllowlistLine  # noqa: E402
 
+
+def entry(file, pattern, count, boundary):
+    return AllowlistLine(file, pattern, count, boundary, f"{file}:{pattern}:{count}  # {boundary}")
+
+
 kLines = [
-    AllowlistLine(None, None, 0, "# Boundaries that stay raw."),
-    AllowlistLine(None, None, 0, ""),
-    AllowlistLine("Apps/Editor/Source/Server.cpp", "std_thread", 1, "the socket thread"),
-    AllowlistLine("Engine/Modules/Rendering/Source/Vulkan/VulkanCommandList.h", "raw_array", 2, "a GPU backend"),
+    AllowlistLine(None, None, 0, "", "# Boundaries that stay raw."),
+    AllowlistLine(None, None, 0, "", ""),
+    entry("Apps/Editor/Source/Server.cpp", "std_thread", 1, "the socket thread"),
+    entry("Engine/Modules/Rendering/Source/Vulkan/VulkanCommandList.h", "raw_array", 2, "a GPU backend"),
 ]
-kLongerLine = AllowlistLine("Engine/Modules/Rendering/Source/Vulkan/VulkanPipelineCache/VulkanPipelineCache.cpp", "malloc_free", 2,
-                            "frees the buffer the C runtime allocated")
+kLongerLine = entry("Engine/Modules/Rendering/Source/Vulkan/VulkanPipelineCache/VulkanPipelineCache.cpp", "malloc_free", 2,
+                    "frees the buffer the C runtime allocated")
 
 
 def written_lines(folder, name, lines):
