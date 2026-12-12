@@ -290,10 +290,7 @@ void main() { imageStore(field, ivec3(gl_GlobalInvocationID), vec4(0)); }
             [color, depth, background = m_Background](RenderGraph::RGPassBuilder& p) {
                 RenderGraph::RGAttachmentOps colorOps{}, depthOps{};
                 colorOps.Load = depthOps.Load = RenderGraph::RGLoadOp::Clear;
-                colorOps.Clear.Color[0] = background.r;
-                colorOps.Clear.Color[1] = background.g;
-                colorOps.Clear.Color[2] = background.b;
-                colorOps.Clear.Color[3] = background.a;
+                colorOps.Clear.Color = background;
                 p.AttachColor(0, color, colorOps);
                 p.AttachDepth(depth, depthOps);
             }, [](RenderGraph::RGContext&) {});

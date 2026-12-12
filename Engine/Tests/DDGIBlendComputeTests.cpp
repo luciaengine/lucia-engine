@@ -571,7 +571,7 @@ TEST_F(DDGIBlendComputeTest, FollowedGridSlotCellsStepOneCellPerSnap)
             const Vector3 eye(static_cast<float>(eyeX), 2.0f, 0.4f);
             const DDGIProbeFeature::ProbeGridSnap snap = DDGIProbeFeature::SnapToProbeGrid(eye, size, kDivisions);
             Params grid = params;
-            grid.minCell = {snap.MinCell.x, snap.MinCell.y, snap.MinCell.z, 0};
+            grid.minCell = {snap.MinCell.X, snap.MinCell.Y, snap.MinCell.Z, 0};
             for (int axis = 0; axis < 3; ++axis)
             {
                 grid.size[axis] = size[axis];

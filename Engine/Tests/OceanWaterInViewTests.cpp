@@ -301,7 +301,7 @@ std::optional<MaterialKeyword> DeclareMirrorWorldPass(RenderServices& rs, OceanR
     if (!planar.DeclareForView(declare, feature.GetParams().SeaLevel, feature.GetPlanarReflectionScale()))
         return std::nullopt;
     const OceanPlanarReflection::Mirror* mirror = planar.Find(viewId);
-    return mirror ? rs.Views().GetViewDeclaredWorldPassKeywords(mirror->ViewId) : std::nullopt;
+    return mirror ? rs.Views().GetViewDeclaredWorldPassKeywords(mirror->Capture.View) : std::nullopt;
 }
 } // namespace
 
@@ -1224,9 +1224,9 @@ TEST(OceanWaterInViewTest, AReleasedViewReleasesItsMirror)
         OceanPlanarReflection& reflection = feature.GetPlanarReflection();
         ASSERT_NE(reflection.Find(viewA), nullptr);
         ASSERT_NE(reflection.Find(viewB), nullptr);
-        const ViewId mirrorAViewId = reflection.Find(viewA)->ViewId;
-        const ViewId mirrorBViewId = reflection.Find(viewB)->ViewId;
-        const CameraId mirrorBCameraId = reflection.Find(viewB)->CameraId;
+        const ViewId mirrorAViewId = reflection.Find(viewA)->Capture.View;
+        const ViewId mirrorBViewId = reflection.Find(viewB)->Capture.View;
+        const CameraId mirrorBCameraId = reflection.Find(viewB)->Capture.Camera;
         const size_t viewCountBefore = rs.Views().GetViews().size();
 
         ASSERT_TRUE(rs.Views().ReleaseView(viewB));
@@ -1237,7 +1237,7 @@ TEST(OceanWaterInViewTest, AReleasedViewReleasesItsMirror)
         EXPECT_EQ(rs.Views().FindCameraData(mirrorBCameraId), nullptr) << "the mirror's camera is still registered";
         EXPECT_EQ(rs.Views().GetViews().size(), viewCountBefore - 2u) << "the view and its mirror view go together";
         ASSERT_NE(reflection.Find(viewA), nullptr) << "the other view lost its mirror";
-        EXPECT_EQ(reflection.Find(viewA)->ViewId, mirrorAViewId);
+        EXPECT_EQ(reflection.Find(viewA)->Capture.View, mirrorAViewId);
         EXPECT_NE(rs.Views().FindViewDesc(mirrorAViewId), nullptr);
         device->WaitForIdle();
         rs.Shutdown();

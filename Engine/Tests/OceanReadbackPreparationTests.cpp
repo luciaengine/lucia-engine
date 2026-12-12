@@ -206,7 +206,7 @@ class OceanReadbackPreparationTest : public ::testing::Test
         ASSERT_TRUE(readback.Initialize(m_Device.get()));
         const auto inputs = [&](float camera, float seaLevel)
         {
-            readback.BeginFrame(camera, 0.0f);
+            readback.BeginFrame(OceanSnapEye{OceanAnchor{}, camera, 0.0f});
             if constexpr (kHeight)
                 readback.SetFrameInputs(source, sampler, 1u, seaLevel, 1.0f, 15.0f, 10.0f);
             else
@@ -296,11 +296,11 @@ class OceanReadbackPreparationTest : public ::testing::Test
             m_Device->WaitForIdle();
             float value = -17.0f;
             if (index < 2)
-                EXPECT_FALSE(readback.Sample(0.0f, 0.0f, value));
+                EXPECT_FALSE(readback.Sample(OceanAnchor{}, 0.0f, 0.0f, value));
             else
             {
                 const float point = index == 2 ? 0.0f : 1024.0f;
-                ASSERT_TRUE(readback.Sample(point, 0.0f, value));
+                ASSERT_TRUE(readback.Sample(OceanAnchor{}, point, 0.0f, value));
                 EXPECT_FLOAT_EQ(value, kHeight ? (index == 2 ? 18.5f : 34.5f) : 0.25f);
             }
         }
@@ -318,7 +318,7 @@ class OceanReadbackPreparationTest : public ::testing::Test
         ASSERT_NO_FATAL_FAILURE(CreateConstantField(second, secondSampler, 0.75f));
         Readback readback;
         ASSERT_TRUE(readback.Initialize(m_Device.get()));
-        readback.BeginFrame(0.0f, 0.0f);
+        readback.BeginFrame(OceanSnapEye{OceanAnchor{}, 0.0f, 0.0f});
         if constexpr (kHeight)
             readback.SetFrameInputs(first, firstSampler, 1u, 17.0f, 1.0f, 15.0f, 10.0f);
         else
@@ -380,7 +380,7 @@ class OceanReadbackPreparationTest : public ::testing::Test
         OceanGPUQuery query;
         ASSERT_TRUE(query.Initialize(m_Device.get()));
         query.SetFrameInputs(source, sampler, {}, {});
-        const OceanSurfaceQueryPoint point{12.0f, -8.0f};
+        const Mathematics::WorldPosition point{12.0, 0.0, -8.0};
         const auto token = query.Enqueue(&point, 1u);
         RenderGraph::RGResourcePool persistent(m_Device.get());
         RenderGraph::RGTransientPool transient(m_Device.get());
@@ -391,13 +391,13 @@ class OceanReadbackPreparationTest : public ::testing::Test
         OceanParamsGPU ocean{};
         ocean.SeaLevel = 17.0f;
         ocean.FFTCascadeCount = 0u;
-        EXPECT_EQ(query.PrepareNext(ocean, {}, false), token);
+        EXPECT_EQ(query.PrepareNext(ocean, {}, OceanAnchor{}, false), token);
         const auto original = frame.AllocUpload<OceanGPUQueryParamsGPU>();
         const auto replacement = frame.AllocUpload<OceanGPUQueryParamsGPU>();
         ASSERT_TRUE(original.Valid() && replacement.Valid());
         query.FillParams(*original.Ptr);
         ocean.SeaLevel = 37.0f;
-        EXPECT_EQ(query.PrepareNext(ocean, {}, false), token);
+        EXPECT_EQ(query.PrepareNext(ocean, {}, OceanAnchor{}, false), token);
         query.FillParams(*replacement.Ptr);
         QueryReservationProbe probe{query, frame, original, replacement, token, {}, {}};
         const auto input = frame.ImportExternalTexture("QueryABA.Source", source,
@@ -447,7 +447,7 @@ class OceanReadbackPreparationTest : public ::testing::Test
             OceanParamsGPU ocean{};
             ocean.SeaLevel = 17.0f;
             ocean.FFTCascadeCount = 0;
-            EXPECT_EQ(query.PrepareNext(ocean, {}, false), token);
+            EXPECT_EQ(query.PrepareNext(ocean, {}, OceanAnchor{}, false), token);
             const auto params = frame.AllocUpload<OceanGPUQueryParamsGPU>();
             ASSERT_TRUE(params.Valid());
             query.FillParams(*params.Ptr);
@@ -499,7 +499,7 @@ class OceanReadbackPreparationTest : public ::testing::Test
             m_Device->FinalizeFrame();
             m_Device->WaitForIdle();
         };
-        const OceanSurfaceQueryPoint point{12.0f, -8.0f};
+        const Mathematics::WorldPosition point{12.0, 0.0, -8.0};
         const auto first = query.Enqueue(&point, 1u);
         ASSERT_NO_FATAL_FAILURE(execute(abandoned, 0u, true, true, first));
         const uint32 capacity = std::max(1u, m_Device->GetFramesInFlight()) + 2u;

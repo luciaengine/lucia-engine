@@ -436,7 +436,7 @@ void CheckSeabedSnapshot(RasterCaptureProbe& probe, RenderGraph::RGFrame& foreig
     seabed.ConfigureCascades(&device, 16.0f, 16u);
     seabed.SetRasterDepthCapture(first.Texture, first.Sampler, first.OriginX, first.OriginZ,
                                 first.SizeX, first.SizeZ, first.Deep);
-    ASSERT_TRUE(seabed.BeginFrame(0.0f, 0.0f));
+    ASSERT_TRUE(seabed.BeginFrame(OceanSnapEye{OceanAnchor{}, 0.0f, 0.0f}));
     ASSERT_TRUE(device.BeginFrame());
     foreign.BeginFrame(999u);
     const auto params = foreign.AllocUpload<OceanSeabedDepthParamsGPU>();

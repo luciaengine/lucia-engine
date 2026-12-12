@@ -90,7 +90,7 @@ class SkyLutRestingLayoutTest : public ::testing::Test
         settings.nightSkyBlend = 0.0f;
         m_Sky->SetSettings(settings, Rendering::SkySunState{});
         ASSERT_FALSE(m_Sky->GetRenderer().IsTransmittanceComputed());
-        ASSERT_EQ(m_Sky->GetRenderer().GetSkyViewLutComputedDigest(), 0u);
+        ASSERT_EQ(m_Sky->GetRenderer().SkyViewLutState(SkyViewLut::Camera).ComputedDigest(), 0u);
 
         const auto cameraId = m_Services->Views().AllocateCamera("SkyResting.Camera");
         CameraData camera{};
@@ -201,9 +201,9 @@ class SkyLutRestingLayoutTest : public ::testing::Test
         CheckComputePasses(frame, computeExpected, true);
         auto& renderer = m_Sky->GetRenderer();
         ASSERT_TRUE(renderer.IsTransmittanceComputed());
-        const auto digest = renderer.GetSkyViewLutComputedDigest();
+        const auto digest = renderer.SkyViewLutState(SkyViewLut::Camera).ComputedDigest();
         ASSERT_NE(digest, 0u);
-        ASSERT_TRUE(renderer.IsSkyViewLutCurrentFor(digest));
+        ASSERT_TRUE(renderer.SkyViewLutState(SkyViewLut::Camera).IsCurrentFor(digest));
     }
 
     void CheckValidation()
@@ -270,7 +270,7 @@ TEST_F(SkyLutRestingLayoutTest, ComputeOnlyFrameThenWarmSamplePreservesRestingLa
         ASSERT_FALSE(HasFatalFailure());
         deviceFrame.Finish();
         CheckValidation();
-        digest = m_Sky->GetRenderer().GetSkyViewLutComputedDigest();
+        digest = m_Sky->GetRenderer().SkyViewLutState(SkyViewLut::Camera).ComputedDigest();
         RecordProperty("producer_final_layout", static_cast<int>(frame.Graph().FinalLayout(frame.FindTexture("Sky_View_LUT").Id)));
     }
     // No LUT observation or manual transition occurs between the two submissions.
@@ -281,7 +281,7 @@ TEST_F(SkyLutRestingLayoutTest, ComputeOnlyFrameThenWarmSamplePreservesRestingLa
         ASSERT_FALSE(HasFatalFailure());
         CheckComputePasses(frame, false, false);
         ASSERT_EQ(m_Sky->GetRenderer().GetSkyViewLutTexture(), physicalLut);
-        ASSERT_EQ(m_Sky->GetRenderer().GetSkyViewLutComputedDigest(), digest);
+        ASSERT_EQ(m_Sky->GetRenderer().SkyViewLutState(SkyViewLut::Camera).ComputedDigest(), digest);
         Submit(frame, false);
         ASSERT_FALSE(HasFatalFailure());
         deviceFrame.Finish();

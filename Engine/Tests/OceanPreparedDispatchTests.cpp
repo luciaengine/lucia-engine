@@ -121,7 +121,7 @@ void main()
             ASSERT_TRUE(m_Device->BeginFrame());
             frame.BeginFrame(index);
             clip.SetDefaultClippingState(index == 0 ? 1.0f : 0.0f);
-            EXPECT_TRUE(clip.BeginFrame(index == 0 ? 0.0f : 100.0f, 0.0f));
+            EXPECT_TRUE(clip.BeginFrame(OceanSnapEye{OceanAnchor{}, index == 0 ? 0.0f : 100.0f, 0.0f}));
             const auto params = frame.AllocUpload<OceanClipParamsGPU>();
             ASSERT_TRUE(params.Valid());
             clip.FillParams(*params.Ptr);
@@ -665,12 +665,12 @@ void main()
             SCOPED_TRACE(index);
             ASSERT_TRUE(m_Device->BeginFrame());
             frame.BeginFrame(index);
-            const OceanSurfaceQueryPoint point{12.0f + index, -8.0f};
+            const Mathematics::WorldPosition point{12.0 + index, 0.0, -8.0};
             tokens[index] = query.Enqueue(&point, 1u);
             OceanParamsGPU ocean{};
             ocean.SeaLevel = 17.0f + index;
             ocean.FFTCascadeCount = 0u;
-            const auto token = query.PrepareNext(ocean, {}, false);
+            const auto token = query.PrepareNext(ocean, {}, OceanAnchor{}, false);
             ASSERT_EQ(token, tokens[index]);
             const auto params = frame.AllocUpload<OceanGPUQueryParamsGPU>();
             ASSERT_TRUE(params.Valid());
@@ -711,9 +711,9 @@ void main()
             if (!completed)
                 continue;
             ASSERT_EQ(samples.size(), 1u);
-            EXPECT_FLOAT_EQ(samples[0].PositionWS[0], 12.0f + index);
+            EXPECT_DOUBLE_EQ(samples[0].PositionWS.X, 12.0 + index);
             EXPECT_FLOAT_EQ(samples[0].Height, 17.0f + index);
-            EXPECT_FLOAT_EQ(samples[0].PositionWS[2], -8.0f);
+            EXPECT_DOUBLE_EQ(samples[0].PositionWS.Z, -8.0);
             EXPECT_FLOAT_EQ(samples[0].NormalWS[1], 1.0f);
             EXPECT_EQ(samples[0].Source, OceanQuerySource::GPUQuery);
         }

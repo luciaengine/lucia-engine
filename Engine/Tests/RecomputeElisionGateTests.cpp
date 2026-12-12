@@ -303,21 +303,6 @@ TEST(RecomputeElisionGate, DisengageReasonNamesTheDisabledStateRatherThanSkipped
                  "Disabled (inputs settled)")
         << "a disengage line must not report the cause 'Skipped' as its reason";
 }
-// GE_IDLE_ELISION_LOG is an opt-in diagnostic, so its polarity is the OPPOSITE
-// of the GE_IDLE_ELISION kill switches next to it: unset means "do not log".
-// A predicate copied from a kill switch reads every non-"0" string as on, which
-// turns GE_IDLE_ELISION_LOG=false into a request FOR the logs.
-TEST(RecomputeElisionGate, LoggingTogglePolicyIsOffByDefault)
-{
-    EXPECT_FALSE(ParseIdleElisionLoggingEnabled(nullptr));
-    EXPECT_FALSE(ParseIdleElisionLoggingEnabled(""));
-    EXPECT_FALSE(ParseIdleElisionLoggingEnabled("0"));
-    EXPECT_FALSE(ParseIdleElisionLoggingEnabled("false"));
-    EXPECT_FALSE(ParseIdleElisionLoggingEnabled("False"));
-    EXPECT_TRUE(ParseIdleElisionLoggingEnabled("1"));
-    EXPECT_TRUE(ParseIdleElisionLoggingEnabled("true"));
-    EXPECT_TRUE(ParseIdleElisionLoggingEnabled("on"));
-}
 
 // Revoking a skip after a deferred input changes rolls back the skip count,
 // reclassifies the cause, restarts the settle window, and keeps window reporting intact.

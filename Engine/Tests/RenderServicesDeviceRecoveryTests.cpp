@@ -617,8 +617,9 @@ std::shared_ptr<RGReadbackTicket> ExecutePreparationTicketFrame(
                   [&](RenderGraph::RGPassBuilder& builder) {
                       RenderGraph::RGAttachmentOps operations{};
                       operations.Load = RenderGraph::RGLoadOp::Clear;
-                      operations.Clear.Color[colorChannel] = 1.0f;
-                      operations.Clear.Color[3] = 1.0f;
+                      operations.Clear.Color = ColorLinear(colorChannel == 0 ? 1.0f : 0.0f,
+                                                           colorChannel == 1 ? 1.0f : 0.0f,
+                                                           colorChannel == 2 ? 1.0f : 0.0f, 1.0f);
                       builder.AttachColor(0, color, operations);
                       builder.Prepare([ready](RenderGraph::RGPrepareContext&) { return ready; });
                   },
