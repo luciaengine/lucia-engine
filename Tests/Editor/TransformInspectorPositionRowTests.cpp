@@ -362,6 +362,24 @@ TEST_F(TransformInspectorPositionRowTest, PasteRefusesAValueThatIsNotFinite)
     EXPECT_FALSE(TryParseTransformClipboardText("1e400 2 3 4 5 6 7 8 9", pasted, rotation, scale));
 }
 
+// Copy All then Paste All of a far entity with a rotation and a scale that six significant digits cannot hold.
+TEST_F(TransformInspectorPositionRowTest, CopyAllTextPastesBackTheExactTransform)
+{
+    const Vector3 kRotation(12.3456789f, -33.3333321f, 71.1f);
+    const Vector3 kScale(0.5f, 1.23456791f, 3.00001f);
+    const std::string text = TransformClipboardText(kFarPosition, kRotation, kScale, kFarPosition);
+    Mathematics::WorldPosition position;
+    Vector3 rotation;
+    Vector3 scale;
+    ASSERT_TRUE(TryParseTransformClipboardText(text, position, rotation, scale)) << text;
+    EXPECT_EQ(position, kFarPosition) << text;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        EXPECT_EQ(rotation[axis], kRotation[axis]) << text;
+        EXPECT_EQ(scale[axis], kScale[axis]) << text;
+    }
+}
+
 TEST_F(TransformInspectorPositionRowTest, PasteTransformRefusesARotationOrScaleAFloatCannotHold)
 {
     Mathematics::WorldPosition position;

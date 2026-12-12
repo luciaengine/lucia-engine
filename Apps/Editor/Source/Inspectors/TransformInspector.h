@@ -35,7 +35,7 @@ bool TryParseTransformRowClipboardText(const std::string& text, Mathematics::Wor
 bool TryParseTransformRowClipboardText(const std::string& text, Mathematics::Vector3& out);
 
 // The text of the section's Copy All Transform Values: the Position, Rotation, Scale and World Position rows, one line
-// each, in the row Copy form.
+// each. Each value is the shortest text that parses back to the same double or float.
 std::string TransformClipboardText(const Mathematics::WorldPosition& localPosition, const Mathematics::Vector3& rotationDegrees,
                                    const Mathematics::Vector3& scale, const Mathematics::WorldPosition& worldPosition);
 

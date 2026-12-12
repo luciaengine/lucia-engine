@@ -1381,6 +1381,13 @@ bool TryParseTransformClipboardNumbers(std::string_view text, std::span<double> 
     }
     return true;
 }
+
+// The Copy All text of a rotation or scale row: for each axis the shortest text that parses back to the same float.
+std::string ExactFloatRowText(const Vector3& value)
+{
+    const std::array<std::string, 3> components = {FormatFloat(value.x), FormatFloat(value.y), FormatFloat(value.z)};
+    return Join(components, ", ");
+}
 } // namespace
 
 bool TryParseTransformRowClipboardText(const std::string& text, Mathematics::WorldPosition& out)
@@ -1404,8 +1411,8 @@ bool TryParseTransformRowClipboardText(const std::string& text, Vector3& out)
 std::string TransformClipboardText(const Mathematics::WorldPosition& localPosition, const Vector3& rotationDegrees,
                                    const Vector3& scale, const Mathematics::WorldPosition& worldPosition)
 {
-    return "Position: " + TransformRowClipboardText(localPosition) + "\nRotation: " + TransformRowClipboardText(rotationDegrees) +
-           "\nScale: " + TransformRowClipboardText(scale) + "\nWorld Position: " + TransformRowClipboardText(worldPosition);
+    return "Position: " + TransformRowClipboardText(localPosition) + "\nRotation: " + ExactFloatRowText(rotationDegrees) +
+           "\nScale: " + ExactFloatRowText(scale) + "\nWorld Position: " + TransformRowClipboardText(worldPosition);
 }
 
 bool TryParseTransformClipboardText(const std::string& text, Mathematics::WorldPosition& outPosition,
