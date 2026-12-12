@@ -2446,6 +2446,12 @@ ge_stage_test_asset(SceneViewportTests
 ge_stage_test_asset(SceneViewportTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/SceneViewport/SceneViewport.uxml"
 	"Assets/UI/controls/SceneViewport/SceneViewport.uxml")
+# The pill and the readout layouts measure text in the shipped faces, not in a platform fallback face.
+foreach(_face IN ITEMS Roboto-Regular.ttf Roboto-Medium.ttf)
+	ge_stage_test_asset(SceneViewportTests
+		"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Fonts/${_face}"
+		"Assets/Fonts/${_face}")
+endforeach()
 add_test(NAME SceneViewportTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:SceneViewportTests>

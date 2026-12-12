@@ -784,7 +784,7 @@ TEST_F(ParticleSimulationSystemTest, AnEmitterThatCrossesASectorEdgeLeavesItsPar
     ParticleSimulationSystem system(NewState());
     system.Update(world, kFrame);
     ASSERT_EQ(Emitter(system, entity).Simulation.Count(), 6u);
-    ASSERT_EQ(Emitter(system, entity).Sector.x, 0);
+    ASSERT_EQ(Emitter(system, entity).Sector.X, 0);
     // A trail records its first points on the tick after its particle's birth.
     system.Update(world, kFrame);
     ASSERT_GT(Emitter(system, entity).Simulation.Trails().ActiveCount(), 0u);
@@ -792,7 +792,7 @@ TEST_F(ParticleSimulationSystemTest, AnEmitterThatCrossesASectorEdgeLeavesItsPar
     world.GetComponentForWrite<WorldTransform>(entity)->Position.X = 513.0;
     system.Update(world, kFrame);
     const auto& entry = Emitter(system, entity);
-    ASSERT_EQ(entry.Sector.x, 1);
+    ASSERT_EQ(entry.Sector.X, 1);
     ASSERT_EQ(entry.Simulation.Count(), 6u);
     for (uint32 index = 0; index < entry.Simulation.Count(); ++index)
     {
@@ -832,7 +832,7 @@ TEST_F(ParticleSimulationSystemTest, ASubEmitterInTheNextSectorStartsItsParticle
     system.Update(world, kFrame);
     system.Update(world, kFrame);
     const auto& entry = Emitter(system, child);
-    ASSERT_EQ(entry.Sector.x, 1);
+    ASSERT_EQ(entry.Sector.X, 1);
     ASSERT_EQ(entry.Simulation.Count(), 3u);
     for (uint32 index = 0; index < entry.Simulation.Count(); ++index)
     {
@@ -857,7 +857,7 @@ TEST_F(ParticleSimulationSystemTest, SpawnRequestsThatWaitWhileTheirEmitterCross
     world.GetComponentForWrite<WorldTransform>(child)->Position.X = 513.0;
     system.Update(world, kFrame);
     const auto& entry = Emitter(system, child);
-    ASSERT_EQ(entry.Sector.x, 1);
+    ASSERT_EQ(entry.Sector.X, 1);
     ASSERT_EQ(entry.Simulation.Count(), 3u);
     for (uint32 index = 0; index < entry.Simulation.Count(); ++index)
         EXPECT_NEAR(ParticleWorldPosition(entry, index).X, 511.0, 1.0e-4) << "particle " << index;
@@ -886,7 +886,7 @@ TEST_F(ParticleSimulationSystemTest, AnEmitterThatCrossesASectorEdgeSpreadsTheFr
     system.Update(world, kFrame);
 
     const auto& entry = Emitter(system, entity);
-    ASSERT_EQ(entry.Sector.x, 1);
+    ASSERT_EQ(entry.Sector.X, 1);
     ASSERT_GT(entry.Simulation.Count(), 0u);
     uint32 onThePath = 0;
     for (uint32 index = 0; index < entry.Simulation.Count(); ++index)
@@ -926,7 +926,7 @@ TEST_F(ParticleSimulationSystemTest, APropertyThatSetsAPositionPlacesTheParticle
     const auto& farEntry = Emitter(system, farEmitter);
     const auto& farWorldEntry = Emitter(system, farWorldEmitter);
     const auto& farLocalEntry = Emitter(system, farLocalEmitter);
-    ASSERT_EQ(farEntry.Sector.x, 1);
+    ASSERT_EQ(farEntry.Sector.X, 1);
     ASSERT_EQ(farEntry.Simulation.Count(), 1u);
     ASSERT_EQ(farWorldEntry.Simulation.Count(), 1u);
     ASSERT_EQ(farLocalEntry.Simulation.Count(), 1u);
@@ -960,7 +960,7 @@ TEST_F(ParticleSimulationSystemTest, APropertyThatMultipliesAPositionScalesItAbo
     EXPECT_EQ(nearPosition.y, 2.3f * 0.3f);
     EXPECT_EQ(nearPosition.z, -0.7f * 1.9f);
     const auto& farEntry = Emitter(system, farEmitter);
-    ASSERT_EQ(farEntry.Sector.x, 1);
+    ASSERT_EQ(farEntry.Sector.X, 1);
     ASSERT_EQ(farEntry.Simulation.Count(), 1u);
     const Mathematics::WorldPosition farPosition = ParticleWorldPosition(farEntry, 0);
     EXPECT_NEAR(farPosition.X, 1200.0, 1.0e-3);
@@ -983,8 +983,8 @@ TEST_F(ParticleSimulationSystemTest, TwoEmittersOnEitherSideOfASectorEdgeSampleO
             system.Update(world, kFrame);
         const auto& westEntry = Emitter(system, west);
         const auto& eastEntry = Emitter(system, east);
-        ASSERT_EQ(westEntry.Sector.x, 0);
-        ASSERT_EQ(eastEntry.Sector.x, 1);
+        ASSERT_EQ(westEntry.Sector.X, 0);
+        ASSERT_EQ(eastEntry.Sector.X, 1);
         ASSERT_EQ(westEntry.Simulation.Count(), 1u);
         ASSERT_EQ(eastEntry.Simulation.Count(), 1u);
         const Mathematics::Vector3 westOffset = OffsetFromEmitter(westEntry, 0);
@@ -1015,8 +1015,8 @@ TEST_F(ParticleSimulationSystemTest, ANoiseFieldDoesNotJumpWhenItsEmitterCrosses
             system.Update(world, kFrame);
         const auto& movingEntry = Emitter(system, moving);
         const auto& stillEntry = Emitter(system, still);
-        ASSERT_EQ(movingEntry.Sector.x, 1);
-        ASSERT_EQ(stillEntry.Sector.x, 0);
+        ASSERT_EQ(movingEntry.Sector.X, 1);
+        ASSERT_EQ(stillEntry.Sector.X, 0);
         ASSERT_EQ(movingEntry.Simulation.Count(), 6u);
         ASSERT_EQ(stillEntry.Simulation.Count(), 6u);
         for (uint32 index = 0; index < stillEntry.Simulation.Count(); ++index)

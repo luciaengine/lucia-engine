@@ -378,7 +378,7 @@ class StatusTool final : public GameEngine::Editor::SceneTools::ISceneTool
 public:
     const char* GetName() const override { return "Status"; }
     void OnPointerEvent(const GameEngine::Editor::SceneTools::ScenePointerEvent&) override {}
-    void OnKeyEvent(const GameEngine::Editor::SceneTools::SceneKeyEvent&) override {}
+    bool OnKeyEvent(const GameEngine::Editor::SceneTools::SceneKeyEvent&) override { return false; }
     void GatherGizmos(GameEngine::Editor::SceneTools::GizmoCollector&) override {}
     std::string_view StatusText() const override { return Status; }
 

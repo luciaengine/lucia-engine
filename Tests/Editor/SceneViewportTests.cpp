@@ -359,7 +359,7 @@ public:
     const char* GetName() const override { return "Leave counter"; }
     void OnPointerEvent(const GameEngine::Editor::SceneTools::ScenePointerEvent&) override {}
     void OnPointerLeave() override { ++Leaves; }
-    void OnKeyEvent(const GameEngine::Editor::SceneTools::SceneKeyEvent&) override {}
+    bool OnKeyEvent(const GameEngine::Editor::SceneTools::SceneKeyEvent&) override { return false; }
     void GatherGizmos(GameEngine::Editor::SceneTools::GizmoCollector&) override {}
 
     int Leaves = 0;
