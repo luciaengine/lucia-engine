@@ -4,6 +4,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Ocean/OceanAnchor.h"
 #include "Ocean/OceanRenderFeature.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
@@ -15,6 +16,7 @@
 #include "TestTempDir.h"
 #include "Types/Color.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -124,16 +126,7 @@ class OceanSprayPreparationTest : public ::testing::Test
         m_Services = std::make_unique<RenderServices>();
         ASSERT_TRUE(m_Services->Initialize(m_Device.get()));
         m_Camera = m_Services->Views().AllocateCamera("OceanSprayCamera");
-        CameraData camera{};
-        const auto view = Mathematics::Matrix4x4::LookAt(
-            Mathematics::Vector3(0, 1, 0), Mathematics::Vector3(0, 1, 1), Mathematics::Vector3(0, 1, 0));
-        const auto projection = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.1f, 100.0f);
-        const auto viewProjection = projection * view;
-        camera.view = view;
-        camera.proj = projection;
-        camera.viewProj = viewProjection;
-        camera.cameraPos[1] = 1.0f;
-        m_Services->Views().SetCameraData(m_Camera, ::GameEngine::Tests::TestCameraWithEye(camera), {0.1f, 100.0f});
+        PlaceCamera(Mathematics::Vector3(0, 1, 0));
         m_View = m_Services->Views().AllocateView("OceanSprayView", m_Camera);
         m_Services->Views().SetViewRenderLayerMask(m_View, Rendering::RenderLayerMask::Default());
         ViewClearConfig clear{};
@@ -178,6 +171,26 @@ class OceanSprayPreparationTest : public ::testing::Test
         m_Device->Shutdown();
     }
 
+    // Puts the eye at `eye` (world meters), looking along +Z.
+    void PlaceCamera(const Mathematics::Vector3& eye)
+    {
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::LookAt(eye, eye + Mathematics::Vector3(0, 0, 1),
+                                                     Mathematics::Vector3(0, 1, 0));
+        camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.1f, 100.0f);
+        camera.viewProj = camera.proj * camera.view;
+        camera.cameraPos[0] = eye.x;
+        camera.cameraPos[1] = eye.y;
+        camera.cameraPos[2] = eye.z;
+        m_Services->Views().SetCameraData(m_Camera, ::GameEngine::Tests::TestCameraWithEye(camera), {0.1f, 100.0f});
+    }
+    // The eye in the spray's frame: X and Z relative to the origin of the eye's sector, world Y.
+    Mathematics::Vector3 EyeInSprayFrame() const
+    {
+        const CameraData* camera = m_Services->Views().FindCameraData(m_Camera);
+        const OceanSnapEye eye = OceanEyeInAnchor(*camera, OceanCameraSector(*camera));
+        return Mathematics::Vector3(eye.X, camera->cameraPos[1], eye.Z);
+    }
     PipelineHandle Compile(const char* name, const char* source, DescriptorSetLayoutDesc& layout)
     {
         ShaderProgramCompileRequest request{};
@@ -307,13 +320,18 @@ void main() { imageStore(field, ivec3(gl_GlobalInvocationID), vec4(0)); }
         const auto buffer = frame.FindBuffer(name.c_str());
         return buffer.IsValid() ? frame.PhysicalBuffer(buffer) : BufferHandle{};
     }
-    void Seed(const RenderGraph::RGFrame& frame, float x = 0)
+    // Writes one live droplet at `position` of the spray's frame.
+    void Seed(const RenderGraph::RGFrame& frame, const Mathematics::Vector3& position = Mathematics::Vector3(0, 1, 2),
+              const Mathematics::Vector3& velocity = Mathematics::Vector3(0, 0, 0))
     {
         SprayParticleSample particle{};
-        particle.PositionAge[0] = x;
-        particle.PositionAge[1] = 1;
-        particle.PositionAge[2] = 2;
+        particle.PositionAge[0] = position.x;
+        particle.PositionAge[1] = position.y;
+        particle.PositionAge[2] = position.z;
         particle.PositionAge[3] = 0.2f;
+        particle.VelocityLife[0] = velocity.x;
+        particle.VelocityLife[1] = velocity.y;
+        particle.VelocityLife[2] = velocity.z;
         particle.VelocityLife[3] = 2;
         particle.Look[0] = particle.Look[1] = 0.4f;
         particle.Look[2] = 0.7f;
@@ -501,13 +519,16 @@ void main() { imageStore(field, ivec3(gl_GlobalInvocationID), vec4(0)); }
         RenderGraph::RGUploadRing staleUploads(m_Device.get(), 3, 262144);
         RenderGraph::RGFrame current(m_Device.get(), &pools.Persistent, &pools.Transient, &pools.Uploads);
         RenderGraph::RGFrame stale(m_Device.get(), &pools.Persistent, &pools.Transient, &staleUploads);
+        // Sectors are 1024 m wide and centered on multiples of 1024 m: the recorded simulation runs in
+        // sector 0, the aborted plan in sector 2 and the recovering plan in sector 1.
+        PlaceCamera(Mathematics::Vector3(500, 1, 0));
         Warm(current, 100, 1.0f);
         ASSERT_FALSE(HasFatalFailure());
-        Seed(current, 2.0f);
+        Seed(current, Mathematics::Vector3(513, 1, 2));
         // Stream counters are independent. A retained replay's pool maintenance
         // must not precede the counter of the shared pool's final import.
         bool abort = true;
-        m_Ocean->GetSprayGPU().RebaseOrigin(1, 0, 0);
+        PlaceCamera(Mathematics::Vector3(1600, 1, 0));
         {
             DeviceFrame deviceFrame(*m_Device);
             ASSERT_TRUE(deviceFrame.Active);
@@ -516,13 +537,13 @@ void main() { imageStore(field, ivec3(gl_GlobalInvocationID), vec4(0)); }
             stale.Execute();
             EXPECT_EQ(stale.SubmittedFrameCount(), 0u);
         }
-        m_Ocean->GetSprayGPU().RebaseOrigin(1, 0, 0);
+        PlaceCamera(Mathematics::Vector3(513, 1, 0));
         Warm(current, 107, 1.02f);
         ASSERT_FALSE(HasFatalFailure());
         const auto recovered = Observe(current);
         EXPECT_NEAR(recovered.Particle.PositionAge[3], 0.22f, 1e-5f);
-        EXPECT_NEAR(recovered.Particle.PositionAge[0], 0.0f, 0.001f)
-            << "both origin shifts since the last recorded simulation must apply";
+        EXPECT_NEAR(recovered.Particle.PositionAge[0], 513.0f - 1024.0f, 0.001f)
+            << "the particles move once, from the recorded anchor to the anchor of the recording plan";
         EXPECT_EQ(recovered.Args[1], 1u);
         abort = false;
         {
@@ -547,6 +568,58 @@ void main() { imageStore(field, ivec3(gl_GlobalInvocationID), vec4(0)); }
         EXPECT_EQ(std::memcmp(&afterConsumed.Particle, &recovered.Particle, sizeof(recovered.Particle)), 0);
         m_Ocean->OnFrameStreamRetiredRG(stale);
         m_Ocean->OnFrameStreamRetiredRG(current);
+    }
+    struct DropletRun
+    {
+        SpraySnapshot Snapshot;
+        std::array<uint8, 4> Pixel{};
+    };
+    // One droplet 2 m ahead of an eye at `eye`, simulated for kDropletSteps frames of 1/60 s.
+    DropletRun SimulateDroplet(const Mathematics::Vector3& eye)
+    {
+        constexpr uint32 kDropletSteps = 8;
+        DropletRun run{};
+        PlaceCamera(eye);
+        SprayPools pools(m_Device.get());
+        RenderGraph::RGFrame frame(m_Device.get(), &pools.Persistent, &pools.Transient, &pools.Uploads);
+        Warm(frame, 100, 1.0f);
+        if (HasFatalFailure())
+            return run;
+        Seed(frame, EyeInSprayFrame() + Mathematics::Vector3(0, 0, 2), Mathematics::Vector3(0.6f, 0.5f, 0.3f));
+        for (uint32 step = 1; step <= kDropletSteps && !HasFatalFailure(); ++step)
+            Warm(frame, 100 + 7 * step, 1.0f + static_cast<float>(step) / 60.0f);
+        run.Snapshot = Observe(frame);
+        run.Pixel = CenterPixel(frame);
+        m_Ocean->OnFrameStreamRetiredRG(frame);
+        return run;
+    }
+    void CheckFarFromOrigin()
+    {
+        const DropletRun nearRun = SimulateDroplet(Mathematics::Vector3(0, 1, 0));
+        ASSERT_FALSE(HasFatalFailure());
+        // 300.032 km: the origin of sector 293, so the eye has the same local X as at the origin.
+        const DropletRun farRun = SimulateDroplet(Mathematics::Vector3(300032, 1, 0));
+        ASSERT_FALSE(HasFatalFailure());
+        const auto& nearParticle = nearRun.Snapshot.Particle;
+        const auto& farParticle = farRun.Snapshot.Particle;
+        float positionDifference = 0;
+        float velocityDifference = 0;
+        for (uint32 axis = 0; axis < 3; ++axis)
+        {
+            const float position = std::abs(farParticle.PositionAge[axis] - nearParticle.PositionAge[axis]);
+            const float velocity = std::abs(farParticle.VelocityLife[axis] - nearParticle.VelocityLife[axis]);
+            positionDifference = std::max(positionDifference, position);
+            velocityDifference = std::max(velocityDifference, velocity);
+        }
+        RecordProperty("MaxPositionDifferenceMeters", std::to_string(positionDifference));
+        RecordProperty("MaxVelocityDifferenceMetersPerSecond", std::to_string(velocityDifference));
+        EXPECT_GT(nearParticle.VelocityLife[3], nearParticle.PositionAge[3]) << "the droplet must stay alive";
+        EXPECT_LE(positionDifference, 1e-5f) << "the droplet 300 km out must move as the droplet at the origin";
+        EXPECT_LE(velocityDifference, 1e-5f);
+        EXPECT_FLOAT_EQ(farParticle.PositionAge[3], nearParticle.PositionAge[3]);
+        EXPECT_EQ(nearRun.Snapshot.Args[1], 1u);
+        EXPECT_EQ(farRun.Snapshot.Args[1], nearRun.Snapshot.Args[1]) << "the droplet 300 km out must stay in view";
+        EXPECT_EQ(farRun.Pixel, nearRun.Pixel) << "the droplet 300 km out must draw as the droplet at the origin";
     }
     void CheckPoolAndCapacityIdentity()
     {
@@ -611,6 +684,10 @@ TEST_F(OceanSprayPreparationTest, DifferentPoolsAndCapacityDoNotReuseParticleHis
 {
     CheckPoolAndCapacityIdentity();
 }
+TEST_F(OceanSprayPreparationTest, ADroplet300KilometersOutMovesAndDrawsAsAtTheOrigin)
+{
+    CheckFarFromOrigin();
+}
 #if defined(__APPLE__)
 class MetalOceanSprayPreparationTest : public OceanSprayPreparationTest
 {
@@ -628,6 +705,10 @@ TEST_F(MetalOceanSprayPreparationTest, AbortedPlansCannotConsumeTimeOrOverwriteR
 TEST_F(MetalOceanSprayPreparationTest, DifferentPoolsAndCapacityDoNotReuseParticleHistory)
 {
     CheckPoolAndCapacityIdentity();
+}
+TEST_F(MetalOceanSprayPreparationTest, ADroplet300KilometersOutMovesAndDrawsAsAtTheOrigin)
+{
+    CheckFarFromOrigin();
 }
 #endif
 } // namespace

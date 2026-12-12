@@ -11,6 +11,7 @@
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/VectorOps.h"
+#include "Ocean/OceanAnchor.h"
 #include "Ocean/OceanRenderFeature.h"
 #include "Ocean/OceanFrameStamp.h"
 #include "Ocean/OceanPreparedDispatch.h"
@@ -40,8 +41,10 @@ struct alignas(16) SprayParamsGPU
     OceanCascadeLayoutGPU Layout{};
     Mathematics::Vector4 Interaction;
     uint32 ResourceFlags[4]{};
+    // X and Z: the step in meters from the frame of the recorded particles to the frame of this simulation.
+    Mathematics::Vector4 FrameShift;
 };
-static_assert(sizeof(SprayParamsGPU) == 432);
+static_assert(sizeof(SprayParamsGPU) == 448);
 constexpr uint64 kParticleBytes = 64;
 // Image bindings 2..27 of the shape set, less the uniform blocks at 4 and 15.
 constexpr uint32 kShapeTextureCount = 24;
@@ -68,7 +71,8 @@ constexpr uint32 kFramePointClampSamplerBinding = 142;
 struct OceanSprayGPU::History
 {
     float Time = 0, LastEmissionTime = 0;
-    Mathematics::Vector3 Origin{};
+    // The frame of the recorded particles.
+    OceanAnchor Anchor{};
     std::string StateName, VisibleName, ArgsName;
     bool Active = false;
     BufferHandle State{};
@@ -86,7 +90,8 @@ struct OceanSprayGPU::FramePlan
     uint64 World = 0;
     uint32 Capacity = 0, Width = 0, Height = 0;
     float Time = 0, LastEmissionTime = 0;
-    Mathematics::Vector3 Origin{};
+    // The frame the plan simulates and draws in.
+    OceanAnchor Anchor{};
     bool Fresh = false, Simulated = false, Culled = false, Drawn = false;
     RenderGraph::RGBuffer State{}, Visible{}, Args{};
     RenderGraph::RGTexture Depth{}, ShadowArray{};
@@ -318,10 +323,16 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     const auto upload = d.Frame.AllocUpload<SprayParamsGPU>();
     if (!upload.Valid())
         return false;
+    // The spray simulates and draws in the frame of its view's sector, as the surface does: X and Z
+    // relative to the sector origin, world Y. Every position, layout and matrix below is in this frame.
+    const OceanAnchor sprayFrame = OceanCameraSector(*camera);
+    const OceanSnapEye eye = OceanEyeInAnchor(*camera, sprayFrame);
     SprayParamsGPU u{};
-    u.ViewProjection = camera->viewProj;
-    u.View = camera->view;
+    u.ViewProjection = OceanAnchorViewProjection(*camera, sprayFrame);
+    u.View = OceanAnchorView(*camera, sprayFrame);
     u.Camera = camera->cameraPos;
+    u.Camera[0] = eye.X;
+    u.Camera[2] = eye.Z;
     u.Right[0] = camera->view[0][0];
     u.Right[1] = camera->view[1][0];
     u.Right[2] = camera->view[2][0];
@@ -349,7 +360,7 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     u.Viewport[1] = static_cast<float>(d.RenderHeight);
     u.Viewport[2] = std::abs(camera->proj[3][2]);
     u.Viewport[3] = camera->proj[2][2];
-    u.Layout = ocean.GetFoamSim().FoamLayoutInAnchor(d.Frame, OceanAnchor{});
+    u.Layout = ocean.GetFoamSim().FoamLayoutInAnchor(d.Frame, sprayFrame);
     u.Interaction[0] = m_Surface.SprayGeometryIntersections ? 1.0f : 0.0f;
     u.Interaction[1] = std::max(m_Surface.SprayIntersectionBand, 0.05f);
     // Droplets receive the light the water surface does: the sun through the
@@ -384,8 +395,6 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     const auto combineLayout = d.Frame.AllocUpload<OceanCascadeLayoutGPU>();
     if (!oceanParams.Valid() || !cascadeLayouts.Valid() || !combineLayout.Valid())
         return false;
-    // The spray reads 32-bit world XZ: the frame of sector (0,0).
-    const OceanAnchor sprayFrame{};
     ocean.FillViewParams(*oceanParams.Ptr, *camera, sprayFrame, d.View.id, slot, false, seabedReady, false,
                          flowReady, dynReady, maskReady, clipReady, false, false, false, false);
     OceanRenderFeature::SampledCascadeAvailability available{};
@@ -434,7 +443,7 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     plan->Height = d.RenderHeight;
     plan->Time = params.Time;
     plan->LastEmissionTime = emitting ? params.Time : h.LastEmissionTime;
-    plan->Origin = m_Origin;
+    plan->Anchor = sprayFrame;
     plan->Fresh = fresh;
     plan->State = state;
     plan->Visible = visible;
@@ -544,6 +553,10 @@ bool OceanSprayGPU::PrepareSimulation(ViewId view, FramePlan& plan, RenderGraph:
     auto params = plan.Inputs;
     params.WindTime[3] = reset ? 1.0f / 60.0f : std::clamp(elapsed, 0.0f, 1.0f / 15.0f);
     params.Controls[2] = reset ? 1.0f : 0.0f;
+    // The step is a whole number of sectors: OceanPointInAnchor makes it in double and rounds it once.
+    const Mathematics::Vector3 anchorOrigin(0, 0, 0);
+    const Mathematics::Vector3 shift = reset ? anchorOrigin : OceanPointInAnchor(anchorOrigin, h.Anchor, plan.Anchor);
+    params.FrameShift = Mathematics::Vector4(shift.x, 0.0f, shift.z, 0.0f);
     *plan.Params.Ptr = params;
     // Lazy environment setup can submit between allocation and Prepare. Re-arm
     // the mapped range after this final write, including on same-plan retries.
@@ -684,7 +697,7 @@ void OceanSprayGPU::RecordSimulation(ViewId view, FramePlan& plan, RenderGraph::
     h.Capacity = plan.Capacity;
     h.World = plan.World;
     h.RecordedFrame = plan.Owner;
-    h.Origin = plan.Origin;
+    h.Anchor = plan.Anchor;
 }
 
 void OceanSprayGPU::RecordCull(ViewId view, FramePlan& plan, RenderGraph::RGContext& ctx)

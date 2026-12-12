@@ -108,6 +108,8 @@ void main()
         p.look = vec4(0);
         p.radiance = vec4(0);
     }
+    // A stored particle moves into this simulation's frame.
+    p.positionAge.xz += frameShift.xz;
     float dt = windTime.w;
     bool alive = p.velocityLife.w > 0 && p.positionAge.w < p.velocityLife.w;
     if (alive)

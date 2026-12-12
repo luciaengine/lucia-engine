@@ -1,6 +1,5 @@
 #pragma once
 #include "Components/Rendering/Ocean.h"
-#include "Mathematics/Vector3.h"
 #include "Ocean/OceanFrameStamp.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Camera/CameraTypes.h"
@@ -35,12 +34,6 @@ class OceanSprayGPU
     {
         return m_Surface.Spray;
     }
-    void RebaseOrigin(float x, float y, float z)
-    {
-        m_Origin[0] += x;
-        m_Origin[1] += y;
-        m_Origin[2] += z;
-    }
     /// Render-thread declaration retains a frame-owned history lease until graph retirement.
     bool DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, OceanRenderFeature &ocean);
     /// Render-thread retirement clears borrowed plans while retaining submitted history.
@@ -68,7 +61,6 @@ class OceanSprayGPU
     Rendering::IDevice *m_Device = nullptr;
     Components::OceanSurface m_Surface{};
     float m_WindSpeed = 0, m_WindDegrees = 0;
-    Mathematics::Vector3 m_Origin{};
     Rendering::SamplerHandle m_Sampler{};
     bool m_LoadFailed = false;
     Rendering::ComputePipelineId m_Simulate{}, m_Cull{};

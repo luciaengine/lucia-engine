@@ -22,6 +22,7 @@ layout(std140, set = 0, binding = 0) uniform SprayParams
     uvec4 cascadeMeta;
     vec4 interaction;    // enabled, depth contact band, crest share, pad
     uvec4 resourceFlags; // clip available, flow available, frame seed, lighting inputs
+    vec4 frameShift;     // xz: step in meters from the frame of the stored particles to this frame
 };
 // resourceFlags.w bits: the lighting inputs the simulation found bound.
 const uint GE_OCEAN_SPRAY_SUN_SHADOWS = 1u;
