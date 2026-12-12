@@ -4,6 +4,7 @@
 // (bindMatrixInverse * bone world matrix * inverse bind matrix * bindMatrix), mirrored like every
 // other matrix. Morph weights are written when they change; the engine blends the targets.
 
+import type { EntityId } from '../abi.js';
 import type { Bridge } from '../bridge.js';
 import { multiplyMatrices } from './convert.js';
 import { kMaxMorphTargets } from './geometry-cache.js';
@@ -30,10 +31,10 @@ export class Deformation {
     private readonly m_Left = new Float64Array(16);
     private readonly m_Skinned = new Float64Array(16);
     /** The skin each entity was bound to. */
-    private m_BoundSkins = new Map<number, number>();
+    private m_BoundSkins = new Map<EntityId, number>();
     /** The weights last written, and the entities they were written to. */
     private m_Weights: number[] | null = null;
-    private m_WeightedEntities = new Set<number>();
+    private m_WeightedEntities = new Set<EntityId>();
 
     constructor(bridge: Bridge, skeletonStamps: WeakMap<ThreeSkeleton, number>) {
         this.m_Bridge = bridge;
@@ -44,7 +45,7 @@ export class Deformation {
      * Poses and weights the draw entities `entities` of `object` for the render `stamp`. `rebound`
      * is true when an entity was made or bound to another mesh since the last call.
      */
-    sync(object: ThreeObject3D, entities: number[], rebound: boolean, stamp: number): void {
+    sync(object: ThreeObject3D, entities: EntityId[], rebound: boolean, stamp: number): void {
         if (object.isSkinnedMesh) this.syncSkin(object as ThreeSkinnedMesh, entities, rebound, stamp);
         this.syncWeights(object, entities, rebound);
     }
@@ -55,7 +56,7 @@ export class Deformation {
         this.m_Skin = 0;
     }
 
-    private syncSkin(object: ThreeSkinnedMesh, entities: number[], rebound: boolean, stamp: number): void {
+    private syncSkin(object: ThreeSkinnedMesh, entities: EntityId[], rebound: boolean, stamp: number): void {
         const skeleton = object.skeleton;
         if (!skeleton || skeleton.bones.length === 0) return;
         const bridge = this.m_Bridge;
@@ -67,7 +68,7 @@ export class Deformation {
             this.m_Pose = new Float32Array(jointCount * kFloatsPerMatrix);
             this.m_BoundSkins.clear();
         }
-        const bound = new Map<number, number>();
+        const bound = new Map<EntityId, number>();
         for (const entity of entities) {
             if (rebound || this.m_BoundSkins.get(entity) !== this.m_Skin) {
                 bridge.check(bridge.abi.ge_entity_set_skin(entity, this.m_Skin), 'LuciaRenderer.render');
@@ -97,7 +98,7 @@ export class Deformation {
         bridge.check(bridge.abi.ge_skin_set_pose(this.m_Skin, pointer, jointCount), 'LuciaRenderer.render');
     }
 
-    private syncWeights(object: ThreeObject3D, entities: number[], rebound: boolean): void {
+    private syncWeights(object: ThreeObject3D, entities: EntityId[], rebound: boolean): void {
         const influences = object.morphTargetInfluences;
         const targetCount = object.geometry?.morphAttributes.position?.length ?? 0;
         if (!influences || targetCount === 0) return;
@@ -106,7 +107,7 @@ export class Deformation {
         const changed = !last || last.length !== count || last.some((weight, i) => weight !== influences[i]);
         const weights = changed ? influences.slice(0, count) : last;
         const bridge = this.m_Bridge;
-        const written = new Set<number>();
+        const written = new Set<EntityId>();
         for (const entity of entities) {
             if (changed || rebound || !this.m_WeightedEntities.has(entity)) {
                 const pointer = bridge.scratch(4 * count);

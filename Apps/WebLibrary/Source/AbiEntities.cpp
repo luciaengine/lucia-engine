@@ -264,7 +264,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_entity_parent(uint64_t entityId, uint64_t parent
 /// Writes the Transform of `count` entities: position i is positions[3i..3i+2] in meters and
 /// basis i the column-major 3x3 at bases[9i..9i+8]. Every entity and value is checked before the
 /// first write, so a refused call changes nothing.
-EMSCRIPTEN_KEEPALIVE int32_t ge_transforms_set(const uint32_t* entityIds, uint32_t count, const double* positions,
+EMSCRIPTEN_KEEPALIVE int32_t ge_transforms_set(const uint64_t* entityIds, uint32_t count, const double* positions,
                                                const float* bases)
 {
     constexpr std::string_view kCall = "ge_transforms_set";

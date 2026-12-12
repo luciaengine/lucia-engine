@@ -38,7 +38,7 @@ namespace
 PageSkins g_Skins;
 
 /// The live entity of a call that writes components; false, with the last error, otherwise.
-bool EntityForWrite(uint32_t entityId, std::string_view call, ECS::World*& outWorld, ECS::EntityHandle& outEntity)
+bool EntityForWrite(uint64_t entityId, std::string_view call, ECS::World*& outWorld, ECS::EntityHandle& outEntity)
 {
     if (RefuseWhileQueryRuns(call))
         return false;
@@ -48,7 +48,7 @@ bool EntityForWrite(uint32_t entityId, std::string_view call, ECS::World*& outWo
 
 /// The highest joint index the skinned mesh of `renderer` names, or -1 when its mesh has no
 /// joints and weights. The last error names `call` when the renderer does not hold the mesh.
-int64_t HighestJointOf(const Components::MeshRenderer& renderer, uint32_t entityId, std::string_view call)
+int64_t HighestJointOf(const Components::MeshRenderer& renderer, uint64_t entityId, std::string_view call)
 {
     Engine::Renderer::RenderServices* renderServices = RunningRenderServices();
     if (!renderServices)
@@ -125,7 +125,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_skin_set_pose(uint32_t skin, const float* matric
 /// Makes the skinned mesh of an entity follow `skin`; skin 0 returns the entity to its bind pose.
 /// The entity must draw a mesh with joints and weights (ge_entity_set_renderer) whose joint
 /// indices are all below the skin's joint count.
-EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_skin(uint32_t entityId, uint32_t skin)
+EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_skin(uint64_t entityId, uint32_t skin)
 {
     constexpr std::string_view kCall = "ge_entity_set_skin";
     const AbiCallScope scope(kCall);
@@ -179,7 +179,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_skin(uint32_t entityId, uint32_t skin
 
 /// Writes the morph target weights of an entity's mesh: `count` weights, the rest 0. The engine
 /// blends the mesh's morph targets (ge_mesh_create) into a mesh of the entity's own.
-EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_morph_weights(uint32_t entityId, const float* weights, uint32_t count)
+EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_morph_weights(uint64_t entityId, const float* weights, uint32_t count)
 {
     constexpr std::string_view kCall = "ge_entity_set_morph_weights";
     constexpr uint32_t kMaxWeights = Components::MorphTargetWeights::kMaxWeights;
