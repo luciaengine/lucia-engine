@@ -112,7 +112,7 @@ APIs and file formats may change between releases.
 
 The engine is yours as much as ours: open issues, send pull requests, and help shape it. [CONTRIBUTING.md](CONTRIBUTING.md) and [CodingStyle.md](CodingStyle.md) say how.
 
-Join us on Discord: https://discord.gg/ptyXSNz7NW
+Join us on Discord: https://discord.gg/rEKf7nUgM4
 
 ## A note on AI
 
