@@ -54,15 +54,18 @@ size_t CountLinesWith(const std::vector<std::string>& lines, const std::string& 
                                              [&](const std::string& line) { return line.find(part) != std::string::npos; }));
 }
 
-bool WaitFor(const std::function<bool()>& predicate)
+// AssetManager::Update applies the changes that the watcher queued, so each check runs it first.
+bool WaitFor(AssetManager& assets, const std::function<bool()>& predicate)
 {
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < kWatcherDeadline)
     {
+        assets.Update();
         if (predicate())
             return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+    assets.Update();
     return predicate();
 }
 
@@ -425,9 +428,9 @@ TEST(AssetIgnoreFileRename, ARenameAwayAndBackRemovesAndRestoresTheRules)
 
     std::error_code ec;
     fs::rename(root / ".assetignore", root / "ignore-rules.txt", ec);
-    const bool cameBack = armed && WaitFor([&] { return !assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
+    const bool cameBack = armed && WaitFor(*assets, [&] { return !assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
     fs::rename(root / "ignore-rules.txt", root / ".assetignore", ec);
-    const bool leftAgain = cameBack && WaitFor([&] { return assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
+    const bool leftAgain = cameBack && WaitFor(*assets, [&] { return assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
 
     FileWatchingService::GetInstance().StopWatching();
     assets.reset();
@@ -461,7 +464,7 @@ TEST(AssetIgnoreFileCase, AFileSpelledInOtherCapitalsAppliesWhileOpen)
     const bool armed = ::TestUtils::WaitUntilWatchingIsArmed(root);
 
     WriteText(root / ".AssetIgnore", "Drafts/\n");
-    const bool left = armed && WaitFor([&] { return assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
+    const bool left = armed && WaitFor(*assets, [&] { return assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
 
     FileWatchingService::GetInstance().StopWatching();
     assets.reset();
@@ -504,7 +507,7 @@ TEST(AssetIgnoreFileCase, AnEditSeenThroughTheRootInOtherCapitalsApplies)
 #endif
 
     WriteText(root / ".assetignore", "Drafts/\n");
-    const bool left = armed && WaitFor([&] { return assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
+    const bool left = armed && WaitFor(*assets, [&] { return assets->GetRegistry().GetAssetGUID(draft).IsNull(); });
 
     FileWatchingService::GetInstance().StopWatching();
     assets.reset();
