@@ -307,15 +307,6 @@ kEditorStageShaders: dict[str, tuple[str, list[str]]] = {
     "ui_sdf_encoded_compat.frag": ("ui_sdf.frag", ["UI_BLEND_SPACE_ENCODED"]),
     "ui_sdf_subpixel_encoded_compat.frag": ("ui_sdf.frag",
                                             ["UI_SUBPIXEL_DUAL_SRC", "UI_BLEND_SPACE_ENCODED"]),
-    "fullscreen_noinput.vert": ("fullscreen_noinput.vert", []),
-    # The sky-environment capture chain and the BRDF LUT bake: loaded by bare
-    # stage name through LoadShaderFile, and the source of the IBL env cubes —
-    # without them the cubes stay at their seed and metals reflect nothing.
-    "brdf_lut.comp": ("brdf_lut.comp", []),
-    "sky_capture_cube.frag": ("sky_capture_cube.frag", []),
-    "sky_diffuse_convolve.comp": ("sky_diffuse_convolve.comp", []),
-    "sky_env_mip_downsample.comp": ("sky_env_mip_downsample.comp", []),
-    "sky_specular_prefilter.comp": ("sky_specular_prefilter.comp", []),
     "copy.frag": ("copy.frag", []),
     "lines.vert": ("lines.vert", []),
     "lines.frag": ("lines.frag", []),
@@ -368,6 +359,14 @@ kPlayerStageShaders.update({
     # answers with these siblings. Without them, bone palettes come from the CPU.
     "animation_skinning.comp": ("animation_skinning.comp", []),
     "retarget_full.comp": ("retarget_full.comp", []),
+    # The sky-environment capture chain and the BRDF LUT bake, loaded by bare stage name. Without them
+    # the IBL env cubes stay at their seed and metals reflect nothing.
+    "fullscreen_noinput.vert": ("fullscreen_noinput.vert", []),
+    "brdf_lut.comp": ("brdf_lut.comp", []),
+    "sky_capture_cube.frag": ("sky_capture_cube.frag", []),
+    "sky_diffuse_convolve.comp": ("sky_diffuse_convolve.comp", []),
+    "sky_env_mip_downsample.comp": ("sky_env_mip_downsample.comp", []),
+    "sky_specular_prefilter.comp": ("sky_specular_prefilter.comp", []),
 })
 kEditorStageShaders.update(kPlayerStageShaders)
 
