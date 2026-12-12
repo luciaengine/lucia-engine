@@ -364,6 +364,10 @@ kPlayerStageShaders.update({
     "TerrainGrass/terrain_grass_plan.comp": ("TerrainGrass/terrain_grass_plan.comp", []),
     "TerrainGrass/terrain_grass_place.comp": ("TerrainGrass/terrain_grass_place.comp", []),
     "TerrainGrass/terrain_grass_wind.comp": ("TerrainGrass/terrain_grass_wind.comp", []),
+    # GPU skinning and the humanoid retarget kernel: loaded by their .spv names, which a WGSL device
+    # answers with these siblings. Without them, bone palettes come from the CPU.
+    "animation_skinning.comp": ("animation_skinning.comp", []),
+    "retarget_full.comp": ("retarget_full.comp", []),
 })
 kEditorStageShaders.update(kPlayerStageShaders)
 

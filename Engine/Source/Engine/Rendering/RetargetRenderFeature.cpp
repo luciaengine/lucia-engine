@@ -18,17 +18,21 @@ namespace Engine::Renderer
 
 namespace
 {
-// The build stages retarget kernels to <install assets root>/Shaders for the Editor, the
-// Player and RetargetGPUParityTests alike, so that is the only correct candidate. Relative
-// spellings would resolve against the process working directory, which the engine pins to
-// the open project root — never a directory containing engine shaders.
+// The shader resolver answers first, so a WGSL device gets the cooked ".wgsl" sibling. The build
+// also stages retarget kernels to <install assets root>/Shaders for the Editor, the Player and
+// RetargetGPUParityTests. A path relative to the working directory would resolve against the open
+// project root, which holds no engine shaders.
 std::vector<uint8_t> LoadRetargetSpv(const char* name)
 {
+    const std::string assetPath = std::string("Shaders/") + name;
+    std::vector<uint8_t> shader = ::GameEngine::Rendering::Utils::TryLoadShaderFile(assetPath.c_str());
+    if (!shader.empty())
+        return shader;
     const std::filesystem::path installRoot = ApplicationPaths::GetInstallAssetsRoot();
     if (installRoot.empty())
         return {};
 
-    return ::GameEngine::Rendering::Utils::ReadFile((installRoot / "Shaders" / name).string());
+    return ::GameEngine::Rendering::Utils::ReadFile((installRoot / assetPath).string());
 }
 
 } // namespace
