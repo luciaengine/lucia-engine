@@ -382,27 +382,26 @@ void TransformTranslateGizmo::SetPivot(const Mathematics::WorldPosition& positio
     m_Pivot = position;
 }
 
-float TransformTool::AxisHandleReach(float length, const Vector3& direction, const Vector3* cameraPosition) const
+float TransformTool::AxisHandleReach(float length, const Vector3& direction, const Vector3* cameraFromPivot) const
 {
     if (m_Mode != TransformMode::Universal)
         return length;
 
-    const Vector3 pivot = m_TranslateGizmo.GetPivot() - Mathematics::WorldPosition{};
     float radius = m_RotateGizmo.GetRadius();
-    if (m_ConstantScreenSize && cameraPosition)
+    if (m_ConstantScreenSize && cameraFromPivot)
     {
-        const float distance = ComputeEffectiveGizmoDistance(this, *cameraPosition - pivot);
+        const float distance = ComputeEffectiveGizmoDistance(this, *cameraFromPivot);
         radius = std::max(0.2f, distance * kRotateScreenBase * m_RotateScale);
     }
     const float ring = radius * (m_RotateEnhanced ? kViewRingRadiusScale : 1.0f);
     const float clearance = ring + length * 0.35f;
     float reach = std::max(length * 1.3f, clearance);
-    if (cameraPosition && !HasOrthoHeight())
+    if (cameraFromPivot && !HasOrthoHeight())
     {
         // Foreshortening pulls a tilted axis tip inside the ring on screen.
         // Project onto the plane through the pivot, bounding the extension as
         // the axis turns end-on (where no finite length separates the tip).
-        const Vector3 view = pivot - *cameraPosition;
+        const Vector3 view = *cameraFromPivot * -1.0f;
         const float distance = view.Length();
         if (distance > 1e-4f)
         {
@@ -570,16 +569,14 @@ void TransformTranslateGizmo::Render(GizmoRenderContext& context)
     // X, Y and (outside 2D) Z axes: shaft cylinder, arrow cone and axis line.
     const Color* axisColors[3] = {&xColor, &yColor, &zColor};
     const std::uint32_t axisCount = editor2D ? 2u : 3u;
+    const Mathematics::WorldPosition* eye = context.GetCameraWorldPosition();
+    const Vector3 cameraFromPivot = eye ? context.ToDrawFrame(*eye) - origin : Vector3{};
     for (std::uint32_t axis = 0; axis < axisCount; ++axis)
     {
         const Color& color = *axisColors[axis];
-        const Vector3 camPosVec = context.HasCameraWorldPosition()
-            ? (*context.GetCameraWorldPosition() - Mathematics::WorldPosition{})
-            : Vector3{};
-        const float reach = m_Owner
-            ? m_Owner->AxisHandleReach(axisLength, axisDirs[axis],
-                                       context.HasCameraWorldPosition() ? &camPosVec : nullptr)
-            : axisLength;
+        const float reach =
+            m_Owner ? m_Owner->AxisHandleReach(axisLength, axisDirs[axis], eye ? &cameraFromPivot : nullptr)
+                    : axisLength;
         const GizmoPoint shaftEnd = origin + axisDirs[axis] * (reach - headLength);
         const GizmoPoint tip = origin + axisDirs[axis] * reach;
 
@@ -679,7 +676,8 @@ GizmoHitResult TransformTranslateGizmo::HitTest(const ScenePointerEvent& event)
         }
 
         // Restrict to the finite arrow length.
-        const float reach = m_Owner->AxisHandleReach(axisLength, axisDirs[axis], &ray.origin);
+        const Vector3 cameraFromPivot = ray.origin - origin;
+        const float reach = m_Owner->AxisHandleReach(axisLength, axisDirs[axis], &cameraFromPivot);
         const float start = m_Owner->GetMode() == TransformMode::Universal ? reach - axisLength * 0.3f : 0.0f;
         if (lineT < start || lineT > reach)
         {
@@ -1854,11 +1852,11 @@ void TransformScaleGizmo::SetHover(const GizmoHit& hit)
     m_HoverHandle = hit.handleId;
 }
 
-const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vector3& origin,
-                                                         GizmoAxisDirections& directions, Vector3& lengths,
-                                                         const Vector3* cameraPosition) const
+const WorldTransform* TransformScaleGizmo::ResolveHandles(const Mathematics::WorldPosition& anchor, float axisLength,
+                                                         Vector3& origin, GizmoAxisDirections& directions,
+                                                         Vector3& lengths, const Vector3* cameraFromPivot) const
 {
-    origin = m_Pivot - Mathematics::WorldPosition{};
+    origin = m_Pivot - anchor;
     lengths = Vector3(axisLength, axisLength, axisLength);
     directions = kWorldAxisDirections;
     if (!m_Owner || m_Owner->HasExternalPointTarget())
@@ -1870,7 +1868,7 @@ const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vect
     for (int axis = 0; axis < 3; ++axis)
     {
         directions[axis] = directions[axis] * sign;
-        lengths[axis] = m_Owner->AxisHandleReach(axisLength, directions[axis], cameraPosition);
+        lengths[axis] = m_Owner->AxisHandleReach(axisLength, directions[axis], cameraFromPivot);
     }
     const auto target = m_Owner->GetTargetEntity();
     const auto& world = m_Owner->GetWorld();
@@ -1881,7 +1879,7 @@ const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vect
     if (!transform)
         return nullptr;
 
-    origin = transform->GetPosition() - Mathematics::WorldPosition{};
+    origin = transform->GetPosition() - anchor;
     for (int axis = 0; axis < 3; ++axis)
     {
         const Vector3 basis(transform->Basis[axis]);
@@ -1891,7 +1889,8 @@ const WorldTransform* TransformScaleGizmo::ResolveHandles(float axisLength, Vect
             directions[axis] = basis * (sign / extent);
             lengths[axis] = extent * 0.5f;
             if (m_Owner->GetMode() == TransformMode::Universal)
-                lengths[axis] = std::max(lengths[axis], m_Owner->AxisHandleReach(axisLength, directions[axis], cameraPosition));
+                lengths[axis] =
+                    std::max(lengths[axis], m_Owner->AxisHandleReach(axisLength, directions[axis], cameraFromPivot));
         }
     }
     return transform;
@@ -2040,10 +2039,11 @@ std::array<TransformTool::DecalGuideLabel, 3> TransformTool::GetDecalGuideLabels
     const auto* decal = GetWorld().GetComponent<Components::DecalProjector>(m_TargetEntity);
     const auto* pose = GetWorld().GetComponent<WorldTransform>(m_TargetEntity);
     if (decal && pose)
-        VisitDecalHandles(*pose, pose->GetPosition() - Mathematics::WorldPosition{}, *decal,
+        VisitDecalHandles(*pose, Vector3{}, *decal,
             [&](const DecalGuideHandle& guide) {
                 const float value = guide.Id == FeatherHandle ? guide.Value * 100.0f : guide.Value;
-                labels[guide.Id - FeatherHandle] = {guide.Anchor, static_cast<int>(std::round(value)), true};
+                labels[guide.Id - FeatherHandle] = {pose->GetPosition() + guide.Anchor,
+                                                    static_cast<int>(std::round(value)), true};
             });
     return labels;
 }
@@ -2057,11 +2057,12 @@ void TransformScaleGizmo::Render(GizmoRenderContext& context)
     // Compute axis length - use constant screen size if enabled
     float axisLength = m_AxisLength;
     const bool constantSize = m_Owner && m_Owner->GetConstantScreenSize();
-    const GizmoPoint origin = context.ToDrawFrame(m_Pivot);
-    if (constantSize && context.HasCameraWorldPosition())
+    const GizmoPoint pivot = context.ToDrawFrame(m_Pivot);
+    const Mathematics::WorldPosition* eye = context.GetCameraWorldPosition();
+    const Vector3 cameraFromPivot = eye ? context.ToDrawFrame(*eye) - pivot : Vector3{};
+    if (constantSize && eye)
     {
-        const float distance =
-            ComputeEffectiveGizmoDistance(m_Owner, context.ToDrawFrame(*context.GetCameraWorldPosition()) - origin);
+        const float distance = ComputeEffectiveGizmoDistance(m_Owner, cameraFromPivot);
 
         const float gizmoScale = m_Owner->GetScaleGizmoScale();
         axisLength = std::max(0.1f, distance * kScaleScreenBase * gizmoScale);
@@ -2099,37 +2100,36 @@ void TransformScaleGizmo::Render(GizmoRenderContext& context)
     const Color& centerColor = centerHighlighted ? kUniformScaleHandleHighlightColor
                                                  : kUniformScaleHandleColor;
 
+    // The handles and the guide anchors are offsets from the pivot.
     Vector3 handleOrigin, lengths;
     GizmoAxisDirections axisDirs;
-    const Vector3 camPosVec = context.HasCameraWorldPosition()
-        ? (*context.GetCameraWorldPosition() - Mathematics::WorldPosition{})
-        : Vector3{};
-    if (const auto* projector = ResolveHandles(axisLength, handleOrigin, axisDirs, lengths,
-                                               context.HasCameraWorldPosition() ? &camPosVec : nullptr))
+    if (const auto* projector =
+            ResolveHandles(m_Pivot, axisLength, handleOrigin, axisDirs, lengths, eye ? &cameraFromPivot : nullptr))
     {
         GizmoDepthModeScope boxDepth(context, GizmoDepthMode::SceneDepth);
         const auto* decal = m_Owner->GetWorld().GetComponent<Components::DecalProjector>(m_Owner->GetTargetEntity());
         DrawDecalGuides(context, *projector, *decal);
         GizmoDepthModeScope handles(context, GizmoDepthMode::Handle);
-        const GizmoPoint baseOrigin = context.ToDrawFrame(projector->GetPosition());
-        VisitDecalHandles(*projector, Vector3{}, *decal, [&](const DecalGuideHandle& guide) {
-            const GizmoPoint anchorPt = baseOrigin + guide.Anchor;
+        VisitDecalHandles(*projector, handleOrigin, *decal, [&](const DecalGuideHandle& guide) {
+            const GizmoPoint anchor = pivot + guide.Anchor;
+            const GizmoPoint center = pivot + guide.Center;
             if (guide.Id == FeatherHandle)
             {
-                const GizmoPoint corner = baseOrigin + (guide.Anchor - Vector3(projector->Basis[2]) * 0.08f);
-                context.DrawColoredLine(corner, anchorPt, guide.Tint, 1.5f);
+                const GizmoPoint corner = anchor - Vector3(projector->Basis[2]) * 0.08f;
+                context.DrawColoredLine(corner, anchor, guide.Tint, 1.5f);
             }
             else
             {
-                const GizmoPoint centerPt = baseOrigin + guide.Center;
-                context.DrawColoredLine(centerPt, anchorPt, guide.Tint, 2.0f);
-                const GizmoPoint mirror = baseOrigin + (guide.Anchor - guide.Side * (2.0f * Vector3::Dot(guide.Anchor - guide.Center, guide.Side)));
-                context.DrawColoredLine(centerPt, mirror, guide.Tint, 1.0f);
+                context.DrawColoredLine(center, anchor, guide.Tint, 2.0f);
+                const GizmoPoint mirror =
+                    anchor - guide.Side * (2.0f * Vector3::Dot(guide.Anchor - guide.Center, guide.Side));
+                context.DrawColoredLine(center, mirror, guide.Tint, 1.0f);
             }
             const bool hot = (m_IsDragging ? m_ActiveHandle : m_HoverHandle) == guide.Id;
-            context.DrawSolidSphere(anchorPt, handleSize * 0.65f, hot ? kUniformScaleHandleHighlightColor : guide.Tint);
+            context.DrawSolidSphere(anchor, handleSize * 0.65f, hot ? kUniformScaleHandleHighlightColor : guide.Tint);
         });
     }
+    const GizmoPoint origin = pivot + handleOrigin;
 
     context.SetTriangleLayer(1);
 
@@ -2180,10 +2180,8 @@ GizmoHitResult TransformScaleGizmo::HitTest(const ScenePointerEvent& event)
 
     Vector3 origin, lengths;
     GizmoAxisDirections axisDirs;
-    const Vector3 anchorShift = event.Anchor - Mathematics::WorldPosition{};
-    const Vector3 camPosWorld = ray.origin + anchorShift;
-    const auto* projector = ResolveHandles(axisLength, origin, axisDirs, lengths, &camPosWorld);
-    origin = origin - anchorShift;
+    const Vector3 cameraFromPivot = ray.origin - pivot;
+    const auto* projector = ResolveHandles(event.Anchor, axisLength, origin, axisDirs, lengths, &cameraFromPivot);
 
     bool hasHit = false;
     GizmoHit bestHit{};
@@ -2420,8 +2418,7 @@ bool TransformScaleGizmo::HandlePointerEvent(const ScenePointerEvent& event,
             // visuals so the drag direction matches the rendered scale handle.
             GizmoAxisDirections axisDirs;
             Vector3 lengths;
-            ResolveHandles(m_AxisLength, m_DragOrigin, axisDirs, lengths);
-            m_DragOrigin = m_DragOrigin - (event.Anchor - Mathematics::WorldPosition{});
+            ResolveHandles(event.Anchor, m_AxisLength, m_DragOrigin, axisDirs, lengths);
 
             // Ensure the drag axis is normalized for stable projection.
             m_DragAxis = axisDirs[handle];

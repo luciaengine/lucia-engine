@@ -196,10 +196,11 @@ class TransformScaleGizmo : public IGizmo
     void SetHover(const GizmoHit& hit);
 
   private:
-    const Components::WorldTransform* ResolveHandles(float axisLength, Mathematics::Vector3& origin,
-                                                     GizmoAxisDirections& directions,
+    // The handle origin is an offset from `anchor`; `cameraFromPivot` is the offset from the pivot to the camera.
+    const Components::WorldTransform* ResolveHandles(const Mathematics::WorldPosition& anchor, float axisLength,
+                                                     Mathematics::Vector3& origin, GizmoAxisDirections& directions,
                                                      Mathematics::Vector3& lengths,
-                                                     const Mathematics::Vector3* cameraPosition = nullptr) const;
+                                                     const Mathematics::Vector3* cameraFromPivot = nullptr) const;
 
     bool HandleDecalGuide(const ScenePointerEvent& event, const GizmoHit& hit);
     ECS::EntityHandle m_GuideEntity{};
@@ -254,7 +255,7 @@ class TransformTool : public ISceneTool
 
     struct DecalGuideLabel
     {
-        Mathematics::Vector3 Anchor;
+        Mathematics::WorldPosition Anchor;
         int Value;
         bool Visible = false;
     };
@@ -437,8 +438,9 @@ class TransformTool : public ISceneTool
     friend class TransformScaleGizmo;
     void ApplyTranslationDeltaWithSnapPlane(const Mathematics::Vector3& deltaWorld,
                                             const Mathematics::Vector3& snapPlaneNormal);
+    // `cameraFromPivot` is the offset from the pivot to the camera, or null when there is no camera.
     float AxisHandleReach(float length, const Mathematics::Vector3& direction,
-                          const Mathematics::Vector3* cameraPosition) const;
+                          const Mathematics::Vector3* cameraFromPivot) const;
 
     // Compute world-space directions for the transform axes X/Y/Z based on the
     // current axis space and target entity, one per axis in outAxisDirs. When no

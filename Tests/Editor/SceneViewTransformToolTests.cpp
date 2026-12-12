@@ -345,7 +345,7 @@ TEST_F(SceneViewTransformToolTests, DecalGuideDragsEditOneFadePropertyAndUndoInO
         const size_t labelIndex = field == &DecalProjector::EdgeFeather ? 0 : field == &DecalProjector::StartAngle ? 1 : 2;
         const auto label = tool.GetDecalGuideLabels()[labelIndex];
         ASSERT_TRUE(label.Visible);
-        EXPECT_NEAR((label.Anchor - from).Length(), 0, 0.001f);
+        EXPECT_NEAR((label.Anchor - WorldPosition::FromVector3(from)).Length(), 0, 0.001f);
         ScenePointerEvent event{};
         event.button = PointerButton::Left;
         GameEngine::Editor::TestStubs::SetTestPointerRay(event, from - direction * 10, direction);

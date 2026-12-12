@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include "Core/Application.h"
 #include "Core/Engine.h"
@@ -250,6 +252,43 @@ class SceneViewTransformToolFarFromOriginTests : public ::testing::Test
         return root;
     }
 
+    // The eye of the Universal-mode checks: 10 m in front of the entity, on -Z.
+    static WorldPosition UniversalEye(const WorldPosition& entityPosition)
+    {
+        return WorldPosition{entityPosition.X, entityPosition.Y, entityPosition.Z - 10.0};
+    }
+
+    // The origin of sweep ray `step`: from 3 m left of the eye to 3 m right of it in 5 cm steps, 13 mm above it.
+    static WorldPosition UniversalSweepOrigin(const WorldPosition& eye, int step)
+    {
+        return WorldPosition{eye.X - 3.0 + 0.05 * step + 0.0013, eye.Y + 0.013, eye.Z};
+    }
+
+    // For each sweep ray along +Z, the index of the first Universal-mode gizmo it hits, or -1.
+    std::vector<int> UniversalHitsAlongX(const WorldPosition& entityPosition)
+    {
+        constexpr int kSweepSteps = 120;
+        const EntityHandle entity = MakeEntity(entityPosition);
+        TransformTool tool(*m_World);
+        tool.SetMode(TransformMode::Universal);
+        const WorldPosition eye = UniversalEye(entityPosition);
+        AimTool(tool, entity, eye);
+        GizmoCollector collector;
+        tool.GatherGizmos(collector);
+        EXPECT_EQ(collector.GetGizmos().size(), 3u);
+        std::vector<int> hits;
+        const Vector3 alongZ(0.0f, 0.0f, 1.0f);
+        for (int step = 0; step < kSweepSteps; ++step)
+        {
+            const ScenePointerEvent event = PointerAt(PointerPhase::Move, eye, UniversalSweepOrigin(eye, step), alongZ);
+            int hit = -1;
+            for (size_t index = 0; index < collector.GetGizmos().size() && hit < 0; ++index)
+                hit = collector.GetGizmos()[index]->HitTest(event).hit ? static_cast<int>(index) : -1;
+            hits.push_back(hit);
+        }
+        return hits;
+    }
+
     static std::uint64_t Bits(double value)
     {
         std::uint64_t bits = 0;
@@ -420,6 +459,45 @@ TEST_F(SceneViewTransformToolFarFromOriginTests, AnEndWithNoTransformReadsItsWor
     EXPECT_NEAR(pivot.X, kFarEntity.X + 2.0, kMillimeter);
     EXPECT_NEAR(pivot.Y, kFarEntity.Y, kMillimeter);
     EXPECT_NEAR(pivot.Z, kFarEntity.Z + 1.0, kMillimeter);
+}
+
+// In Universal mode the arrows, the rings and the scale cubes are where they are at the origin, and a 1 mm move
+// of the pointer on the X arrow moves the entity 1 mm.
+TEST_F(SceneViewTransformToolFarFromOriginTests, UniversalHandlesMatchTheOriginAndAMillimeterArrowDragMovesOneMillimeter)
+{
+    const std::vector<int> nearHits = UniversalHitsAlongX(kNearEntity);
+    m_World->Clear();
+    const std::vector<int> farHits = UniversalHitsAlongX(kFarEntity);
+    EXPECT_EQ(farHits, nearHits);
+    const auto arrow = std::find(nearHits.begin(), nearHits.end(), 0);
+    ASSERT_NE(arrow, nearHits.end());
+    const int arrowStep = static_cast<int>(arrow - nearHits.begin());
+
+    m_World->Clear();
+    const EntityHandle entity = MakeEntity(kFarEntity);
+    TransformTool tool(*m_World);
+    tool.SetMode(TransformMode::Universal);
+    const WorldPosition eye = UniversalEye(kFarEntity);
+    AimTool(tool, entity, eye);
+    GizmoCollector collector;
+    tool.GatherGizmos(collector);
+    ASSERT_EQ(collector.GetGizmos().size(), 3u);
+    auto* gizmo = collector.GetGizmos()[0];
+    const Vector3 alongZ(0.0f, 0.0f, 1.0f);
+    const WorldPosition start = UniversalSweepOrigin(eye, arrowStep);
+    const WorldPosition moved{start.X + kMillimeter, start.Y, start.Z};
+    const ScenePointerEvent down = PointerAt(PointerPhase::Down, eye, start, alongZ);
+    const auto hit = gizmo->HitTest(down);
+    ASSERT_TRUE(hit.hit);
+    ASSERT_TRUE(gizmo->HandlePointerEvent(down, hit.info));
+    ASSERT_TRUE(gizmo->HandlePointerEvent(PointerAt(PointerPhase::Move, eye, moved, alongZ), hit.info));
+    ASSERT_TRUE(gizmo->HandlePointerEvent(PointerAt(PointerPhase::Up, eye, moved, alongZ), hit.info));
+    m_World->ProcessCommands();
+
+    const WorldPosition after = ComputeWorldPose(*m_World, entity).GetPosition();
+    EXPECT_NEAR(after.X - kFarEntity.X, kMillimeter, 0.1 * kMillimeter);
+    EXPECT_NEAR(after.Y - kFarEntity.Y, 0.0, 0.1 * kMillimeter);
+    EXPECT_NEAR(after.Z - kFarEntity.Z, 0.0, 0.1 * kMillimeter);
 }
 
 // With the eye in sector (0,0,0) the anchor is the world origin, and each drag writes the pinned bits of the
