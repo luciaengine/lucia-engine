@@ -76,7 +76,7 @@ Engine/Modules/CBTTerrain/Source/CBTInstance.cpp:manual_barrier:20  # the CBT sh
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_buffer:6  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_command_list:2  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_texture:6  # the CBT shadow chain's resources and passes move into the render graph (#4809)
-Engine/Modules/CBTTerrain/Source/CBTResources.cpp:destroy_resource:25  # the CBT shadow chain's resources and passes move into the render graph (#4809)
+Engine/Modules/CBTTerrain/Source/CBTResources.cpp:destroy_resource:27  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:manual_barrier:1  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:queue_submit:1  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrainECS/Source/TerrainShadowFieldLit.cpp:create_texture:1  # the CBT shadow chain's resources and passes move into the render graph (#4809)
@@ -106,7 +106,7 @@ Engine/Modules/Logger/Source/Logger.cpp:std_thread:1  # the log flush thread (Lo
 Engine/Modules/Logger/Source/LoggerInternals.h:condition_variable:1  # the log flush thread (Logger is below JobSystem)
 Engine/Modules/Logger/Source/LoggerInternals.h:future_promise:1  # the log flush thread (Logger is below JobSystem)
 Engine/Modules/Logger/Source/LoggerInternals.h:std_thread:1  # the log flush thread (Logger is below JobSystem)
-Engine/Modules/Logger/Source/LoggerInternals.h:std_thread_id_info:1  # the log flush thread (Logger is below JobSystem)
+Engine/Modules/Logger/Source/LoggerInternals.h:std_thread_id_info:2  # the log flush thread (Logger is below JobSystem)
 Engine/Modules/Mathematics/Include/Mathematics/Vector3.h:loose_feature_file:1  # the fp32 and fp64 vectors share one stem and two one-line bodies; one template or one folder is #6937
 Engine/Modules/Mathematics/Include/Mathematics/Vector3F64.h:duplicate_helper_bodies:2  # the fp32 and fp64 vectors share one stem and two one-line bodies; one template or one folder is #6937
 Engine/Modules/Mathematics/Include/Mathematics/Vector3F64.h:loose_feature_file:1  # the fp32 and fp64 vectors share one stem and two one-line bodies; one template or one folder is #6937

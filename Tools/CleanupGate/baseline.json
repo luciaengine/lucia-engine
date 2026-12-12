@@ -4193,7 +4193,7 @@
    "Engine/Modules/CBTTerrain/Source/CBTActivityReadback.cpp": 2,
    "Engine/Modules/Ocean/Source/OceanCaustics.cpp": 2,
    "Engine/Modules/Ocean/Source/OceanCombineSim.cpp": 2,
-   "Engine/Modules/Ocean/Source/OceanFFT.cpp": 3,
+   "Engine/Modules/Ocean/Source/OceanFFT.cpp": 5,
    "Engine/Modules/Rendering/Include/Rendering/Utils/BufferHelpers.h": 2,
    "Engine/Modules/Rendering/Include/Rendering/Utils/TextureUploadHelpers.h": 4,
    "Engine/Modules/Rendering/Source/Core/GPUCulling.cpp": 6,
