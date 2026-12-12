@@ -1167,7 +1167,7 @@ BufferHandle SkyHorizonMeanOf(const RenderGraph::RGFrame& frame)
 // The sky horizon ring mean computes once when the backdrop changes (physical sky or HDRI),
 // skips on steady frames and when no view uses Sky Horizon fog, holds the computed mean in the
 // first frame's fog block, and patches HeightFogParams bytes 244..255 while preserving bytes
-// 0..243 and 256..367 with a UniformRead edge on consumers.
+// 0..243 and 256..383 with a UniformRead edge on consumers.
 TEST(RenderPipelineDeclareTests, SkyHorizonMeanComputesOncePerSkyChangeAndPatchesHeightFogParams)
 {
     SkyBackdropFixture f;
@@ -1175,7 +1175,7 @@ TEST(RenderPipelineDeclareTests, SkyHorizonMeanComputesOncePerSkyChangeAndPatche
         GTEST_SKIP() << "No Vulkan device available";
     auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
 
-    // Non-zero render origin sector populates noiseOriginCell/Fraction in bytes 256..367 so the
+    // Non-zero render origin sector populates noiseOriginCell/Fraction in bytes 256..383 so the
     // readback check proves both disjoint uploaded slices survive the per-view copy intact.
     f.PlaceEyeAt(Mathematics::Vector3(5000.0f, 3.0f, 3000.0f));
     SkyWindow window(f);
@@ -1191,7 +1191,7 @@ TEST(RenderPipelineDeclareTests, SkyHorizonMeanComputesOncePerSkyChangeAndPatche
     ASSERT_FLOAT_EQ(expectedUploaded.skyHorizonMeanG, 0.0f);
     ASSERT_FLOAT_EQ(expectedUploaded.skyHorizonMeanB, 0.0f);
     ASSERT_TRUE(expectedUploaded.noiseOriginCell[0][0] != 0.0f || expectedUploaded.noiseOriginFraction[0][0] != 0.0f)
-        << "tail bytes 256..367 must carry non-zero render-origin state for the copy check";
+        << "tail bytes 256..383 must carry non-zero render-origin state for the copy check";
 
     window.Declare(f, frameIndex++);
     bool skyReadsPatchedFogUniform = false;
@@ -1237,7 +1237,7 @@ TEST(RenderPipelineDeclareTests, SkyHorizonMeanComputesOncePerSkyChangeAndPatche
     constexpr size_t kMeanBytes = 3u * sizeof(float);
     constexpr size_t kTailOffset = kMeanOffset + kMeanBytes;
     constexpr size_t kTailBytes = sizeof(HeightFogParamsUBO) - kTailOffset;
-    static_assert(kMeanOffset == 244u && kTailOffset == 256u && kTailBytes == 112u);
+    static_assert(kMeanOffset == 244u && kTailOffset == 256u && kTailBytes == 128u);
 
     HeightFogParamsUBO patchedUbo{};
     std::memcpy(&patchedUbo, patchedBytes.data(), sizeof(HeightFogParamsUBO));
@@ -1249,7 +1249,7 @@ TEST(RenderPipelineDeclareTests, SkyHorizonMeanComputesOncePerSkyChangeAndPatche
     EXPECT_EQ(std::memcmp(patchedBytes.data() + kMeanOffset, &gpuMean, kMeanBytes), 0)
         << "bytes 244..255 of published HeightFogParams must equal Sky_Horizon_Mean";
     EXPECT_EQ(std::memcmp(patchedBytes.data() + kTailOffset, expectedBytes.data() + kTailOffset, kTailBytes), 0)
-        << "bytes 256..367 of published HeightFogParams must equal the uploaded UBO";
+        << "bytes 256..383 of published HeightFogParams must equal the uploaded UBO";
 
     // Frame 2: steady sky skips horizon mean compute.
     window.Declare(f, frameIndex++);
