@@ -264,7 +264,7 @@ export class SceneSync {
         const created = this.bindDraws(entry, draws);
         if ((object.isSkinnedMesh || object.morphTargetInfluences) && !entry.points) {
             entry.deformation ??= new Deformation(this.m_Scene.bridge, this.m_SkeletonStamps);
-            entry.deformation.sync(object, entry.parts.map((part) => part.entity.id), created, stamp);
+            entry.deformation.sync(object, entry.parts.map((part) => part.entity.engineId), created, stamp);
         }
         const world = object.matrixWorld.elements;
         const moved = !sameMatrix(entry.matrix, world);
@@ -298,7 +298,7 @@ export class SceneSync {
             }
             const binding = draws.binding(draw);
             if (part.mesh === binding.mesh && part.material === binding.material) continue;
-            bridge.check(bridge.abi.ge_entity_set_renderer(part.entity.id, binding.mesh, binding.material), 'LuciaRenderer.render');
+            bridge.check(bridge.abi.ge_entity_set_renderer(part.entity.engineId, binding.mesh, binding.material), 'LuciaRenderer.render');
             part.mesh = binding.mesh;
             part.material = binding.material;
             changed = true;
@@ -313,7 +313,7 @@ export class SceneSync {
             draws.matrix(draw, world, matrix);
             if (sameMatrix(part.matrix, matrix)) return;
             part.matrix.set(matrix);
-            this.m_Transforms.add(part.entity.id, engineTransformOf(matrix));
+            this.m_Transforms.add(part.entity.engineId, engineTransformOf(matrix));
         });
     }
 

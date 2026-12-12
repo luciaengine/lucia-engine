@@ -495,7 +495,7 @@ export class StubAbi implements Abi {
 
     ge_transforms_set(entities: Ptr, count: number, positions: Ptr, bases: Ptr): number {
         this.calls.push(`ge_transforms_set(${count})`);
-        const ids = Array.from(new Uint32Array(this.m_Buffer, entities, count));
+        const ids = Array.from(new BigUint64Array(this.m_Buffer, entities, count));
         const missing = ids.find((id) => !this.m_World.has(id));
         if (missing !== undefined) return this.fail(`ge_transforms_set: entity ${missing} does not exist.`);
         const position = new Float64Array(this.m_Buffer, positions, count * 3);

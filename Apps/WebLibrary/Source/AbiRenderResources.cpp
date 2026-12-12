@@ -198,7 +198,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_material_destroy(uint32_t material)
 /// Makes the entity draw `mesh` with `material`: a MeshRenderer bound to the mesh and the mesh's
 /// LocalBounds, replacing any it had. The entity keeps its shadow settings when it had a
 /// MeshRenderer.
-EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_renderer(uint32_t entityId, uint32_t mesh, uint32_t material)
+EMSCRIPTEN_KEEPALIVE int32_t ge_entity_set_renderer(uint64_t entityId, uint32_t mesh, uint32_t material)
 {
     constexpr std::string_view kCall = "ge_entity_set_renderer";
     const AbiCallScope scope(kCall);
