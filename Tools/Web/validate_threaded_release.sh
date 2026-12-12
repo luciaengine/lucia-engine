@@ -37,7 +37,7 @@ run host-configure cmake --preset macos-arm64-ninja -B "$out/host" \
     -DENABLE_SCRIPTING=OFF -DVCPKG_MANIFEST_FEATURES=web-validation-tools \
     "-DVCPKG_INSTALL_OPTIONS=${VCPKG_INSTALL_OPTIONS:-}"
 run host-build cmake --build "$out/host" --parallel "$jobs" \
-    --target ComponentScanner CompileShaderPkgs MaterialVariantCook
+    --target ComponentScanner CompileShaderPkgs MaterialVariantCook ContentArchiveTool
 
 host_tools="$out/host/vcpkg_installed/arm64-osx/tools"
 export PATH="$host_tools/shaderc:$host_tools/spirv-tools:$PATH"
@@ -45,7 +45,8 @@ command -v glslc
 command -v spirv-opt
 run shader-toolchain python3 Tools/ShaderCook/toolchain/setup.py
 run engine-pack python3 Tools/Web/engine_pack.py --out "$artifacts/opengine-core.gepak" --build-tree "$out/host"
-run validate-engine-pack python3 Tools/Web/test_engine_pack.py --pack "$artifacts/opengine-core.gepak"
+run validate-engine-pack python3 Tools/Web/test_engine_pack.py --pack "$artifacts/opengine-core.gepak" \
+    --build-tree "$out/host"
 
 # Activating the SDK exports the compiler and subprocess tools into this shell.
 source Tools/emsdk/setup.sh
