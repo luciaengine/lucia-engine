@@ -75,7 +75,8 @@ struct AiScriptTaskOrder
 };
 
 static_assert(std::is_standard_layout_v<AiOrderData> && sizeof(AiOrderData) == 16);
-static_assert(std::is_standard_layout_v<AiScriptCommandCall> && sizeof(AiScriptCommandCall) == 32);
+// Holds pointers, so its size follows the pointer width; Scripting/AiNamesABI.cpp checks it against GE_AI_CommandCall.
+static_assert(std::is_standard_layout_v<AiScriptCommandCall>);
 static_assert(std::is_standard_layout_v<AiScriptTaskOrder> && sizeof(AiScriptTaskOrder) == 72);
 
 } // namespace GameEngine::AIECS
