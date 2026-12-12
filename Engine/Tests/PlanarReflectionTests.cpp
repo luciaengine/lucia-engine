@@ -17,7 +17,6 @@
 #include <gtest/gtest.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
-#include <cstring>
 #include <limits>
 #include <filesystem>
 #include <fstream>
@@ -130,7 +129,7 @@ TEST(PlanarReflectionMath, ReverseZClipsBelowPlaneForPerspectiveAndOrthographicC
 TEST(PlanarReflectionMath, RejectsBacksideCamerasSingularTransformsAndNonfiniteSettings)
 {
     auto main = TestCamera();
-    main.cameraPos[1] = -1;
+    SetCameraEye(main, Mathematics::WorldPosition{0.0, -1.0, -6.0});
     Rendering::CameraData mirror{};
     EXPECT_FALSE(MakePlanarReflectionCamera(main, Plane(), mirror));
     glm::mat4 singular(0);
@@ -205,7 +204,7 @@ TEST(PlanarReflectionMath, SharedShadowsPreserveSourceProjectionAndDepthAcrossOr
     };
     ShadowDataGPU data{};
     glm::mat4 light = glm::scale(glm::mat4(1), glm::vec3(.125f,.25f,.5f));
-    for (auto& vp : data.shadowVP) std::memcpy(vp,glm::value_ptr(light),sizeof(vp));
+    for (auto& vp : data.shadowVP) vp = light;
     data.terrainShadowGrid0[0] = 20.0f;
     data.terrainShadowGrid0[1] = 30.0f;
     data.terrainShadowGrid0[2] = 40.0f;
@@ -220,7 +219,7 @@ TEST(PlanarReflectionMath, SharedShadowsPreserveSourceProjectionAndDepthAcrossOr
     EXPECT_FLOAT_EQ(data.terrainShadowGrid3[2], 60.0f - originDelta.y);
     const glm::vec3 world(100020,3,-60000);
     const auto expected = light * glm::vec4(world-origin(source),1);
-    const auto actual = glm::make_mat4(data.shadowVP[0]) * glm::vec4(world-origin(receiver),1);
+    const auto actual = data.shadowVP[0].GetGLM() * glm::vec4(world-origin(receiver),1);
     EXPECT_LT(glm::length(actual-expected),1e-5f);
     const auto depth = Tests::ExactViewDepth(source, Mathematics::WorldPosition{world.x, world.y, world.z});
     EXPECT_NEAR(glm::dot(glm::make_vec4(data.ShadowReferenceDepth),glm::vec4(world-origin(receiver),1)),depth,1e-4f);
