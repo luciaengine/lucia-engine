@@ -1550,6 +1550,35 @@ TEST(SceneIO, SaveThenLoad_FarPositionRoundTripsExactly)
         << std::format("({}, {}, {})", t->Position.X, t->Position.Y, t->Position.Z);
 }
 
+// The [editor_camera] section keeps the position's doubles and each angle and distance at the same bits.
+TEST(SceneIO, SaveThenLoad_EditorCameraRoundTripsExactly)
+{
+    const auto scenePath = MakeTempPath("editor-camera.scene");
+    Scene::SceneEditorCamera camera{};
+    camera.Position = Mathematics::WorldPosition{1234.567, -45.678901, 300000.0125};
+    camera.YawDeg = 37.123457f;
+    camera.PitchDeg = -12.345678f;
+    camera.Distance = 8.7654321f;
+    camera.Is2D = true;
+
+    ECS::World world;
+    Scene::SceneWriteOptions options{};
+    options.editorCamera = &camera;
+    ASSERT_TRUE(Scene::WriteSceneFile(world, scenePath, options));
+
+    const Scene::SceneReadResult read = Scene::ReadSceneDocument(scenePath);
+    ASSERT_TRUE(read);
+    ASSERT_TRUE(read.Document.EditorCamera.has_value());
+    const Scene::SceneEditorCamera& loaded = *read.Document.EditorCamera;
+    EXPECT_EQ(loaded.Position.X, camera.Position.X);
+    EXPECT_EQ(loaded.Position.Y, camera.Position.Y);
+    EXPECT_EQ(loaded.Position.Z, camera.Position.Z);
+    EXPECT_EQ(loaded.YawDeg, camera.YawDeg);
+    EXPECT_EQ(loaded.PitchDeg, camera.PitchDeg);
+    EXPECT_EQ(loaded.Distance, camera.Distance);
+    EXPECT_EQ(loaded.Is2D, camera.Is2D);
+}
+
 // A navigation agent saves the surface it walks as the surface entity's scene id and loads it back as
 // that entity in the loaded world.
 TEST(SceneIO, SaveThenLoad_NavigationAgentSurfaceIsAnEntityReference)

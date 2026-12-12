@@ -5833,9 +5833,9 @@ SceneIOResult WriteSceneFile(ECS::World& world,
         out << "pos_x = " << FormatDouble(c.Position.X) << "\n";
         out << "pos_y = " << FormatDouble(c.Position.Y) << "\n";
         out << "pos_z = " << FormatDouble(c.Position.Z) << "\n";
-        out << "yaw_deg = " << c.YawDeg << "\n";
-        out << "pitch_deg = " << c.PitchDeg << "\n";
-        out << "distance = " << c.Distance << "\n";
+        out << "yaw_deg = " << FormatFloat(c.YawDeg) << "\n";
+        out << "pitch_deg = " << FormatFloat(c.PitchDeg) << "\n";
+        out << "distance = " << FormatFloat(c.Distance) << "\n";
         out << "is_2d = " << (c.Is2D ? "true" : "false") << "\n";
     }
 
