@@ -171,6 +171,8 @@ private:
     static constexpr uint32 kFoamResolution = 256;
     static constexpr uint32 kFoamLodCount = 4;
     static constexpr float kFoamBaseScale = 64.0f;
+    // The X and Y group size of ocean_foam_sim.comp (kFoamTile).
+    static constexpr uint32 kFoamGroupSize = 16;
 
     ::GameEngine::Rendering::IDevice* m_Device = nullptr;
     bool m_Ready = false;

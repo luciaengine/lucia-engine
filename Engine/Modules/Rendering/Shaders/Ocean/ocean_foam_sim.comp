@@ -12,7 +12,15 @@
 
 #include "Ocean/ocean_cascade_common.glsl"
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+// One group writes a kFoamTile x kFoamTile block of one LOD layer. OceanFoamSim dispatches
+// ceil(resolution / kFoamTile) groups on X and Y.
+const int kFoamTile = 16;
+layout(local_size_x = kFoamTile, local_size_y = kFoamTile, local_size_z = 1) in;
+
+// The shaped displacement at the texel centers of the block and of a one-texel ring around it.
+// The Jacobian reads its four neighbors from here, so each texel center sums the FFT cascades once.
+const int kFoamApron = kFoamTile + 2;
+shared vec3 sFoamDisplacement[kFoamApron * kFoamApron];
 
 const int GE_OCEAN_MAX_FOAM_INPUTS = 8;
 
@@ -202,13 +210,29 @@ vec3 FoamShapeDisplacement(vec2 worldXZ, uint count, vec2 origin, float texel, u
 void main()
 {
     const ivec3 id = ivec3(gl_GlobalInvocationID);
-    if (uint(id.x) >= uResolution || uint(id.y) >= uResolution || uint(id.z) >= uLodCount)
+    // The layer is the same for the whole group, so this return comes before the barrier for all of it.
+    if (uint(id.z) >= uLodCount)
         return;
 
     const vec4 layer = uCascadeOriginScale[id.z];
     const vec2 origin = layer.xy;
     const float texel = layer.z;
     const uint lod = uint(id.z);
+
+    // Fill the block and its ring. The ring texels are one texel step from the block's edge
+    // texels, so they are the central-difference taps of those texels.
+    const ivec2 apronBase = ivec2(gl_WorkGroupID.xy) * kFoamTile - ivec2(1);
+    const int localIndex = int(gl_LocalInvocationIndex);
+    for (int i = localIndex; i < kFoamApron * kFoamApron; i += kFoamTile * kFoamTile)
+    {
+        const ivec2 apronTexel = apronBase + ivec2(i % kFoamApron, i / kFoamApron);
+        sFoamDisplacement[i] = FoamShapeDisplacement(OceanCascadeTexelToWorld(apronTexel, origin, texel),
+                                                     uFFTCascadeCount, origin, texel, lod);
+    }
+    barrier();
+
+    if (uint(id.x) >= uResolution || uint(id.y) >= uResolution)
+        return;
 
     const vec2 worldXZ = OceanCascadeTexelToWorld(id.xy, origin, texel);
 
@@ -218,10 +242,12 @@ void main()
     // pinching / breaking crests.
     const float e = texel;
     const float inv2e = 1.0 / (2.0 * e);
-    vec3 dL = FoamShapeDisplacement(worldXZ - vec2(e, 0.0), uFFTCascadeCount, origin, texel, lod);
-    vec3 dR = FoamShapeDisplacement(worldXZ + vec2(e, 0.0), uFFTCascadeCount, origin, texel, lod);
-    vec3 dD = FoamShapeDisplacement(worldXZ - vec2(0.0, e), uFFTCascadeCount, origin, texel, lod);
-    vec3 dU = FoamShapeDisplacement(worldXZ + vec2(0.0, e), uFFTCascadeCount, origin, texel, lod);
+    const ivec2 apronTexel = ivec2(gl_LocalInvocationID.xy) + ivec2(1);
+    const int apronCenter = apronTexel.y * kFoamApron + apronTexel.x;
+    vec3 dL = sFoamDisplacement[apronCenter - 1];
+    vec3 dR = sFoamDisplacement[apronCenter + 1];
+    vec3 dD = sFoamDisplacement[apronCenter - kFoamApron];
+    vec3 dU = sFoamDisplacement[apronCenter + kFoamApron];
     float dDxdx = (dR.x - dL.x) * inv2e;
     float dDzdz = (dU.z - dD.z) * inv2e;
     float dDxdz = (dU.x - dD.x) * inv2e;
