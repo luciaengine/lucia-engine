@@ -99,7 +99,7 @@ kShippedPorts = {"Engine/Modules/Ocean/NOTICE"}
 # Rows that no web package or game ships, with the reason. The test fails when the source model
 # carries one. Every row is carried by the model or marked here or in kShippedPorts.
 kUnshippedPorts = {
-    "ThirdParty/Slug/LICENSE-MIT": "ui_sdf is an editor stage shader; the pack cooks only the IBL ones, a game none",
+    "ThirdParty/Slug/LICENSE-MIT": "ui_sdf is an editor stage shader; the pack cooks none of the editor ones, a game none",
 }
 
 
@@ -109,7 +109,7 @@ def EnginePackShaderSources() -> set[str]:
     for stages in engine_pack.kPackPackages.values():
         for stage in stages.values():
             sources.append(stage if isinstance(stage, str) else stage[0])
-    sources += [builtin_shader_cook.kEditorStageShaders[name][0] for name in engine_pack.kIblStageShaders]
+    sources += [builtin_shader_cook.kEditorStageShaders[name][0] for name in engine_pack.kPackStageShaders]
     paths = [builtin_shader_cook.ResolveShaderSource(name, engine_pack.kEngineShaders) for name in sources]
     for directory in export_web_player.kEngineShaderDirs:
         paths += (engine_pack.kEngineShaders / directory).rglob("*")

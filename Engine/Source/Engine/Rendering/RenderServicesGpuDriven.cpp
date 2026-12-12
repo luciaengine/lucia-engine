@@ -1067,9 +1067,8 @@ Rendering::RenderGraph::RGBuffer RenderServices::ScheduleLateShadowSlices(
 
 void RenderServices::EnsureAnimComputePass()
 {
-    // Lazy-init the GPU compute skinning pass (shared by both arms). Uses
-    // ResolveShaderPath + ReadFile rather than LoadShaderFile so an absent shader
-    // is an empty blob to degrade on instead of a hard error.
+    // Lazy-init the GPU compute skinning pass (shared by both arms). The shader is optional:
+    // TryLoadShaderFile gives an empty blob to degrade on, and the WGSL sibling on a WGSL device.
     if (m_AnimComputePass)
         return;
     // A configured resolver answering "not found" is terminal: cooked shaders
@@ -1083,34 +1082,26 @@ void RenderServices::EnsureAnimComputePass()
     // nobody has looked (early frames, headless tests) and the next frame must ask
     // again; a resolver that found nothing is the terminal answer this latches on.
     const bool resolverAnswered = Rendering::Utils::HasShaderPathResolver();
-    std::vector<uint8_t> spirv;
+    // Spelled relative to the assets root the resolver searches, like every other engine shader request.
+    std::vector<uint8_t> shader = Rendering::Utils::TryLoadShaderFile("Shaders/animation_skinning.comp.spv");
+    if (shader.empty())
     {
-        // Spelled relative to the assets root the resolver searches, like every other
-        // engine shader request: the bare name resolves nowhere and left this load
-        // riding its install-root fallback on every host.
-        const std::string resolved =
-            Rendering::Utils::ResolveShaderPath("Shaders/animation_skinning.comp.spv");
-        if (!resolved.empty())
-            spirv = Rendering::Utils::ReadFile(resolved);
-    }
-    if (spirv.empty())
-    {
-        spirv = Rendering::Utils::ReadFile(
+        shader = Rendering::Utils::ReadFile(
             (ApplicationPaths::GetInstallAssetsRoot() / "Shaders" / "animation_skinning.comp.spv").string());
     }
-    if (spirv.empty() && resolverAnswered)
+    if (shader.empty() && resolverAnswered)
     {
         m_AnimShaderResolvedMissing = true;
         Logger::Log::Info("[GPUAnim] animation_skinning.comp.spv not found — GPU skinning "
                           "stays off this session");
     }
 
-    if (!spirv.empty())
+    if (!shader.empty())
     {
         m_AnimComputePass = std::make_unique<AnimationComputePass>();
-        m_AnimComputePass->SetComputeShader(spirv);
+        m_AnimComputePass->SetComputeShader(shader);
         m_AnimComputePass->SetDataStore(&m_GPUAnimDataStore);
-        Logger::Log::Info("[GPUAnim] Compute skinning shader loaded ({} bytes)", spirv.size());
+        Logger::Log::Info("[GPUAnim] Compute skinning shader loaded ({} bytes)", shader.size());
     }
 }
 

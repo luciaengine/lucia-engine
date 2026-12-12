@@ -59,6 +59,9 @@ namespace Rendering {
         // blob and an error log, never a throw: callers treat empty as "this
         // shader is unavailable" and degrade.
         [[nodiscard]] std::vector<uint8_t> LoadShaderFile(const char* name);
+        // LoadShaderFile for an optional shader: the same lookup, and an empty blob without an error
+        // log when the name resolves nowhere. The caller logs what it does without the shader.
+        [[nodiscard]] std::vector<uint8_t> TryLoadShaderFile(const char* name);
         // Resolve a shader file path (SPIR-V or source) from common runtime locations.
         [[nodiscard]] std::string ResolveShaderPath(const char* name);
 

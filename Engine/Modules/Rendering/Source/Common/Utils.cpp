@@ -110,11 +110,11 @@ void SetPreferredShaderSource(ShaderSourceKind kind)
     g_preferredShaderSource = kind;
 }
 
-std::vector<uint8_t> LoadShaderFile(const char* name)
+namespace
 {
-    if (!name || !name[0])
-        return {};
-
+// The lookup of LoadShaderFile and TryLoadShaderFile. std::nullopt means the name resolved nowhere.
+std::optional<std::vector<uint8_t>> FindShaderFile(const char* name)
+{
     // A device that ingests WGSL never reads SPIR-V. A stage shader outside the .shaderpkg path is asked for
     // by its .spv name, so its cooked ".wgsl" sibling answers first; the .spv name is the next choice.
     if (g_preferredShaderSource == ShaderSourceKind::Wgsl)
@@ -131,7 +131,16 @@ std::vector<uint8_t> LoadShaderFile(const char* name)
         }
     }
 
-    auto blob = TryLoadShaderBlob(name);
+    return TryLoadShaderBlob(name);
+}
+} // namespace
+
+std::vector<uint8_t> LoadShaderFile(const char* name)
+{
+    if (!name || !name[0])
+        return {};
+
+    auto blob = FindShaderFile(name);
     if (blob)
         return std::move(*blob);
 
@@ -142,6 +151,13 @@ std::vector<uint8_t> LoadShaderFile(const char* name)
     Logger::Log::Error("LoadShaderFile('{}'): shader not found. Ensure the file exists and a "
                        "resolver or file loader is configured.", name);
     return {};
+}
+
+std::vector<uint8_t> TryLoadShaderFile(const char* name)
+{
+    if (!name || !name[0])
+        return {};
+    return FindShaderFile(name).value_or(std::vector<uint8_t>{});
 }
 
 std::string ResolveShaderPath(const char* name)

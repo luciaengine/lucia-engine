@@ -70,10 +70,12 @@ kRepoRoot = Path(__file__).resolve().parents[2]
 kSeedProject = kRepoRoot / "Tools" / "Web" / "smoke-project"
 kPipeline = Path("Assets") / "RenderPipelines" / "Web.rendergraph"
 kPipelineSource = kRepoRoot / "Apps" / "WebLibrary" / kPipeline
-# The stage shaders the IBLGen pass loads by bare name: the BRDF LUT and the sky capture chain,
-# whose cube faces draw with the full-screen vertex stage.
-kIblStageShaders = ("brdf_lut.comp", "fullscreen_noinput.vert", "sky_capture_cube.frag",
-                    "sky_diffuse_convolve.comp", "sky_env_mip_downsample.comp", "sky_specular_prefilter.comp")
+# The stage shaders the engine loads by bare name: the BRDF LUT and the sky capture chain of the
+# IBLGen pass, whose cube faces draw with the full-screen vertex stage, then GPU skinning and the
+# humanoid retarget kernel.
+kPackStageShaders = ("brdf_lut.comp", "fullscreen_noinput.vert", "sky_capture_cube.frag",
+                     "sky_diffuse_convolve.comp", "sky_env_mip_downsample.comp", "sky_specular_prefilter.comp",
+                     "animation_skinning.comp", "retarget_full.comp")
 # The built-in shader packages the pack cooks.
 kPackPackages = builtin_shader_cook.kPackages | builtin_shader_cook.kLibraryPackages
 kEngineShaders = kRepoRoot / "Engine" / "Modules" / "Rendering" / "Shaders"
@@ -206,7 +208,7 @@ def build_engine_pack(out_path: Path, build_tree: Path, seed_project: Path = kSe
             print(f"engine_pack: FAILED {packageName}: {error.splitlines()[0] if error else ''}", file=sys.stderr)
         failures += builtin_shader_cook.CookStageShaders(
             kEngineShaders, staging / export_web_player.kShaderAssetDir,
-            stages={name: builtin_shader_cook.kEditorStageShaders[name] for name in kIblStageShaders})
+            stages={name: builtin_shader_cook.kEditorStageShaders[name] for name in kPackStageShaders})
         if failures:
             failed = sorted({name for name, _ in failures})
             raise EnginePackError(f"built-in shader package(s) failed to cook: {', '.join(failed)}")

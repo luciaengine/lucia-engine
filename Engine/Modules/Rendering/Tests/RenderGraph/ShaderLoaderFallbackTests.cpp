@@ -78,6 +78,20 @@ TEST(ShaderLoaderFallback, WgslPreferenceAsksForTheWgslSiblingOfASpvNameFirst)
     EXPECT_EQ(s_RequestedShaderNames.front(), ".spv");
 }
 
+// An optional shader takes the same lookup: a WGSL device asks for the ".wgsl" sibling first. A name that
+// resolves nowhere gives an empty blob.
+TEST(ShaderLoaderFallback, AnOptionalShaderTakesTheWgslSiblingAndIsEmptyWhenItResolvesNowhere)
+{
+    {
+        const ScopedWgslRecordingLoader loader;
+        EXPECT_FALSE(Utils::TryLoadShaderFile("Shaders/a.comp.spv").empty());
+        ASSERT_FALSE(s_RequestedShaderNames.empty());
+        EXPECT_EQ(s_RequestedShaderNames.front(), "Shaders/a.comp.wgsl");
+    }
+    const ScopedResolver none(nullptr);
+    EXPECT_TRUE(Utils::TryLoadShaderFile("Shaders/no_such_shader.comp.spv").empty());
+}
+
 // With no injected loader, the module-local Utils path (resolver-backed) must
 // deliver the compute stage on its own. The suite's build writes the package.
 TEST(ShaderLoaderFallback, FallsBackToModuleLocalUtilsWhenNoLoaderInjected)
