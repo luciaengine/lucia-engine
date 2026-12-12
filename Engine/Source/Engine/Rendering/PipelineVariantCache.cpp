@@ -2064,6 +2064,12 @@ bool PipelineVariantCache::EnsureSharedDepthShaderLoaded(bool isSkinned)
         return false;
     entry.LoadAttempted = true;
 
+    // The shared depth shader reads its instances through buffer_reference. A device without buffer
+    // device addresses (the compatibility profile, WebGPU) draws depth with the per-material variants.
+    const Rendering::IDevice* device = m_Materials->GetDevice();
+    if (device && !device->GetCapabilities().supportsBufferDeviceAddress)
+        return false;
+
     const char* spvName = isSkinned
         ? "shadow_depth_shared_skinned.vert.spv"
         : "shadow_depth_shared.vert.spv";
@@ -2224,7 +2230,7 @@ void PipelineVariantCache::PreloadSharedDepthShaders()
     for (const bool isSkinned : {false, true})
     {
         if (!EnsureSharedDepthShaderLoaded(isSkinned))
-            continue; // .spv absent — depth falls back to per-material variants
+            continue; // No shader or no buffer device addresses: depth takes the per-material variants.
         // Intern a canonical shared-depth pipeline to populate InternedSetLayoutIds.
         // The concrete rasterizer combo is irrelevant: set layouts come from the
         // shader reflection, not the raster state, so any valid combo warms them.

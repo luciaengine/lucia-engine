@@ -2299,6 +2299,7 @@ endif()
                 Tests/ModelMaterialBridgeTests.cpp
                 Tests/MaterialBinderTests.cpp
                 Tests/RenderingRecordCacheThreadedTests.cpp
+                Tests/SharedDepthCapabilityTests.cpp
                 Tests/MaterialTests.cpp
                 Tests/MaterialVariantCookTests.cpp
                 Tests/MaterialBlendTests.cpp
