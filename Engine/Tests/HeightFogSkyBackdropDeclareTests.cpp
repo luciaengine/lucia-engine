@@ -16,9 +16,11 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyEnvironmentSource.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
+#include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Mathematics/Angle.h"
+#include "Mathematics/HalfFloat.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
@@ -515,6 +517,41 @@ struct IblBakeFrames
 
     bool Settled() const { return Ibl.GetBakeCount() > 0 && Source.InputDigest() == Ibl.GetLastBakedDigest(); }
 
+    // One frame that reads back the center texel of the target the sky draws, at the frame's pre-exposure.
+    std::array<float, 4> StepAndReadSkyCenter()
+    {
+        Time::Detail::SetFrameDeltaTime(1.0f / 60.0f);
+        Declare();
+        RenderGraph::RGTexture skyTarget{};
+        const RenderGraph::RGGraph& graph = Frame.Graph();
+        for (RenderGraph::RGResourceId r = 0; r < graph.ResourceCount() && !skyTarget.IsValid(); ++r)
+        {
+            const char* name = graph.ResourceName(r);
+            if (name && std::string_view(name).ends_with(".VolumetricClouds"))
+                skyTarget.Id = r;
+        }
+        EXPECT_TRUE(skyTarget.IsValid()) << "the frame declared no sky target";
+        const auto ticket = skyTarget.IsValid()
+                                ? RequestTextureReadbackRG(F.Device, Frame, skyTarget, "SkyBackdropDeclare.SkyCenter")
+                                : nullptr;
+        Execute();
+        OnFrameSubmittedReadbacksRG(Frame, Frame.SubmissionToken());
+        F.Device->WaitForIdle();
+        std::array<float, 4> out{};
+        ViewReadbackResult result{};
+        if (!ticket || !ticket->TryGet(result) || result.format != TextureFormat::R16G16B16A16_FLOAT)
+        {
+            ADD_FAILURE() << "the sky target's readback did not resolve as half floats";
+            return out;
+        }
+        std::array<uint16_t, 4> halves{};
+        const size_t texel = (result.height / 2u) * result.width + result.width / 2u;
+        std::memcpy(halves.data(), result.pixels.data() + texel * sizeof(halves), sizeof(halves));
+        for (size_t c = 0; c < out.size(); ++c)
+            out[c] = Mathematics::HalfToFloat(halves[c]);
+        return out;
+    }
+
     // Steps at least one frame, so the LUTs see the current eye. False when the bake did not settle in
     // kMaxSettleFrames.
     bool Settle()
@@ -566,6 +603,129 @@ TEST(RenderPipelineDeclareTests, ACameraAboveTheAtmosphereKeepsTheGroundSkyLight
     EXPECT_EQ(stats.ErrorCount, 0u);
     for (const ValidationVuidStat& v : stats.Vuids)
         EXPECT_FALSE(v.IsError) << v.Vuid << " x" << v.Count << ": " << v.FirstMessage;
+}
+
+namespace
+{
+// An 8x4 equirectangular image of one scene-linear color, ready to sample.
+TextureHandle UniformHdri(IDevice& device, const ColorLinear& color)
+{
+    constexpr uint32_t kWidth = 8;
+    constexpr uint32_t kHeight = 4;
+    TextureDesc desc{};
+    desc.width = kWidth;
+    desc.height = kHeight;
+    desc.depth = 1;
+    desc.mipLevels = 1;
+    desc.arrayLayers = 1;
+    desc.sampleCount = 1;
+    desc.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    desc.debugName = "SkyBackdropDeclare.UniformHdri";
+    const TextureHandle texture = device.CreateTexture(desc);
+    if (!texture.IsValid())
+        return texture;
+    std::vector<float> texels;
+    for (uint32_t i = 0; i < kWidth * kHeight; ++i)
+        texels.insert(texels.end(), {color.r, color.g, color.b, 1.0f});
+    const size_t bytes = texels.size() * sizeof(float);
+    const BufferHandle upload = device.CreateUploadBuffer(bytes, "SkyBackdropDeclare.UniformHdriUpload");
+    device.UpdateBuffer(upload, 0, bytes, texels.data());
+    auto cl = device.CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::Undefined, ResourceState::CopyDest));
+    cl->CopyBufferToTextureSubresource(upload, texture, 0, 0, kWidth, kHeight);
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::CopyDest, ResourceState::ShaderResource));
+    cl->End();
+    device.ExecuteCommandLists({cl.get()});
+    device.WaitForIdle();
+    device.DestroyBuffer(upload);
+    return texture;
+}
+
+// The sky with `hdri` as the lighting source and, as the Skybox's Hdri backdrop, as the backdrop too.
+Rendering::SkySettings HdriSky(TextureHandle hdri)
+{
+    Rendering::SkySettings settings{};
+    settings.environmentTexture = hdri;
+    settings.backdropTexture = hdri;
+    return settings;
+}
+} // namespace
+
+// A Color backdrop draws its color while the HDRI stays the lighting source: the lighting does not rebake and
+// gives the same light as with the HDRI backdrop.
+TEST(RenderPipelineDeclareTests, AColorBackdropDrawsItsColorWhileTheHdriStaysTheLightingSource)
+{
+    SkyBackdropFixture f;
+    if (!f.Up(Components::HeightFogColorMode::FixedColor))
+        GTEST_SKIP() << "No Vulkan device available";
+    // No fog over the sky: the pixel is the backdrop alone.
+    f.Rs->Views().SetViewPostProcessOverride(f.View, PostProcessSettings{});
+    const TextureHandle hdri = UniformHdri(*f.Device, ColorLinear(0.0f, 0.5f, 0.0f));
+    ASSERT_TRUE(hdri.IsValid());
+    auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
+    {
+        sky.SetSettings(HdriSky(hdri), Rendering::SkySunState{});
+        IblBakeFrames frames(f);
+        ASSERT_TRUE(frames.Settle()) << "the HDRI lighting did not settle";
+        const std::array<float, 4> hdriTexel = frames.StepAndReadSkyCenter();
+        ASSERT_GT(hdriTexel[1], 0.0f) << "the HDRI backdrop drew no green; the check is void";
+        EXPECT_EQ(hdriTexel[0], 0.0f);
+        float hdriLux = -1.0f;
+        ASSERT_TRUE(frames.Readback->TryGetUpIrradianceLux(hdriLux)) << "no irradiance reading landed";
+        ASSERT_GT(hdriLux, 0.0f) << "the HDRI gave no light; the check is void";
+        const uint64_t bakes = frames.Ibl.GetBakeCount();
+
+        Rendering::SkySettings colorSky = HdriSky(hdri);
+        colorSky.backdropTexture = {};
+        colorSky.backdropColor = ColorLinear(0.5f, 0.0f, 0.0f);
+        sky.SetSettings(colorSky, Rendering::SkySunState{});
+        ASSERT_TRUE(frames.Settle()) << "the lighting did not settle under the color backdrop";
+        const std::array<float, 4> colorTexel = frames.StepAndReadSkyCenter();
+        EXPECT_GT(colorTexel[0], 0.0f) << "the color backdrop drew no red";
+        EXPECT_EQ(colorTexel[1], 0.0f) << "the sky drew the HDRI, not the backdrop color";
+        EXPECT_EQ(colorTexel[2], 0.0f);
+        float colorLux = -1.0f;
+        ASSERT_TRUE(frames.Readback->TryGetUpIrradianceLux(colorLux));
+        EXPECT_FLOAT_EQ(colorLux, hdriLux) << "the lighting followed the backdrop";
+        EXPECT_EQ(frames.Ibl.GetBakeCount(), bakes) << "a backdrop edit rebaked the lighting";
+    }
+    f.Device->DestroyTexture(hdri);
+    f.Down();
+}
+
+// The lighting's digest reads only the lighting inputs: a backdrop edit keeps it, an environment edit changes it.
+TEST(RenderPipelineDeclareTests, OnlyTheLightingInputsChangeTheLightingDigest)
+{
+    SkyBackdropFixture f;
+    if (!f.Up(Components::HeightFogColorMode::FixedColor))
+        GTEST_SKIP() << "No Vulkan device available";
+    auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
+    const SkyEnvironmentSource source(*f.Rs);
+    const Rendering::SkySettings base = HdriSky(TextureHandle{1u, 1u});
+    sky.SetSettings(base, Rendering::SkySunState{});
+    const uint64_t baseDigest = source.InputDigest();
+
+    Rendering::SkySettings brighterBackdrop = base;
+    brighterBackdrop.backdropIntensity = 4.0f;
+    Rendering::SkySettings otherImage = base;
+    otherImage.backdropTexture = TextureHandle{2u, 1u};
+    otherImage.backdropRotationRadians = 1.0f;
+    Rendering::SkySettings color = base;
+    color.backdropTexture = {};
+    color.backdropColor = ColorLinear(0.1f, 0.2f, 0.3f);
+    for (const Rendering::SkySettings& backdropEdit : {brighterBackdrop, otherImage, color})
+    {
+        sky.SetSettings(backdropEdit, Rendering::SkySunState{});
+        EXPECT_EQ(source.InputDigest(), baseDigest) << "a backdrop edit changed the lighting digest";
+    }
+
+    Rendering::SkySettings brighterEnvironment = base;
+    brighterEnvironment.environmentIntensity = 2.0f;
+    sky.SetSettings(brighterEnvironment, Rendering::SkySunState{});
+    EXPECT_NE(source.InputDigest(), baseDigest) << "an environment edit kept the lighting digest";
+    f.Down();
 }
 
 namespace
@@ -1286,7 +1446,7 @@ TEST(RenderPipelineDeclareTests, SkyHorizonMeanComputesOncePerSkyChangeAndPatche
     }
     Rendering::SkySettings hdriSettings{};
     hdriSettings.environmentTexture = hdriTex;
-    hdriSettings.hdriIntensity = 1.0f;
+    hdriSettings.backdropTexture = hdriTex;
     sky.SetSettings(hdriSettings, Rendering::SkySunState{});
     window.Declare(f, frameIndex++);
     window.Execute(f);

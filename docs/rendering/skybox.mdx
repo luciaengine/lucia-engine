@@ -1,0 +1,47 @@
+---
+title: Skybox
+description: The Skybox component, an HDRI that lights the scene, and the background the sky shows behind it, which can be the same HDRI, another image or one color.
+---
+
+The **Skybox** component lights the scene from an equirectangular HDRI and draws a background behind the scene. Add it to any entity and pick an image in its **HDRI** field. While a Skybox has an HDRI, it replaces the **Sky Environment**: the HDRI is the image-based lighting (the ambient light and the reflections), and the sky drives no light. When a scene holds more than one Skybox with an HDRI, the first one is used.
+
+## The lighting
+
+| Field | What it does |
+|---|---|
+| **HDRI** | The image that lights the scene. |
+| **Resolution** | The Polyhaven download size, for an HDRI that came from Polyhaven. |
+| **Intensity** | Scales the HDRI, in the lighting and in the **HDRI** background. |
+| **IBL intensity** | Scales only the lighting: the ambient light and the reflections. |
+| **IBL ground darkening** | Darkens the lower half of the lighting only (1 = black, 0 = off). The background does not change. |
+| **Rotation** | Turns the HDRI about the vertical axis, in degrees. |
+
+## The background
+
+The **Background** field sets what the sky shows behind the scene. The lighting always comes from the HDRI, whatever the background is, so a change of background never changes how the scene is lit.
+
+| Background | What the sky shows | Fields that show |
+|---|---|---|
+| **HDRI** (the default) | The HDRI above, turned by **Rotation**. | **Background intensity** |
+| **Image** | Another equirectangular image, turned by its own rotation. | **Background image**, **Background rotation**, **Background intensity** |
+| **Color** | One color in every direction. | **Background color**, **Background intensity** |
+
+- **Background intensity** scales only the background. With the **HDRI** background, the sky shows the HDRI at **Intensity** times **Background intensity**.
+- **Background color** is a linear color, as the scene's lights are. Exposure and tone mapping apply to it as to the rest of the image.
+- While a new image loads, the sky keeps the image it showed. An **Image** background with no image, or with an image that cannot load, shows black.
+- The [height fog](height-fog.mdx#sky-horizon-in-detail) in Sky Horizon mode takes its color from the background: the horizon of the image, or the background color.
+
+To show a plain color behind a scene that an HDRI lights, set **Background** to **Color**.
+
+## In a scene file
+
+The background fields are saved on the Skybox's entity:
+
+```text title="A Skybox with a color background"
+Skybox.HDRI = [path="Assets/HDRI/studio.hdr" guid="..."]
+Skybox.Backdrop = Color
+Skybox.BackdropColor = (0.02, 0.02, 0.025)
+Skybox.BackdropIntensity = 1
+```
+
+`Skybox.Backdrop` is stored by name: `Hdri`, `Image` or `Color`. An **Image** background saves its image as `Skybox.BackdropImage`, an asset reference, and its rotation as `Skybox.BackdropRotationDegrees`. A scripted game sets the same fields on the `Skybox` component: `Backdrop`, `BackdropAssetGuid`, `BackdropRotationDegrees`, `BackdropIntensity` and `BackdropColor`.
