@@ -63,6 +63,8 @@ kNotCookedForWeb: dict[str, str] = {
     "sun_glare_report": "the editor's get_sun_glare debug method loads it on request; the glare draws without it",
     "sun_glare_report_ms": "the editor's get_sun_glare debug method loads it on request; the glare draws without it",
     "volumetric_clouds_noise_normalize": "its ForwardPlus.rendergraph passes declare no WGSL source",
+    "planar_reflection_demand": "PlanarReflectionNode builds the demand map only off the compat profile; the web capture covers the whole mirror",
+    "planar_reflection_visibility": "PlanarReflectionNode culls the reflected view only off the compat profile; the web capture draws every instance",
 }
 
 
