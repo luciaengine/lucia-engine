@@ -140,6 +140,8 @@ void RegisterHeightFogEffectInspector()
                     }
                     Components::ApplyHeightFogPreset(u, preset);
                 });
+            // A preset sets every field, the ones that choose which rows show among them.
+            RequestInspectorRebuild<HF>(w, e, n);
         });
 
         AddToggleRow(ctx.Parent, "Time Of Day", effect->UseTimeOfDay,
@@ -255,6 +257,8 @@ void RegisterHeightFogEffectInspector()
         axisField->SetOnValueChanged([w, e, n, undo](HeightFogAxisMode mode) {
             CommitComponentWithUndo<HF>(w, e, n, undo, "Change Height Fog Axis",
                 [mode](HF& u) { u.AxisMode = mode; u.Preset = HeightFogPreset::Custom; });
+            // The Custom Axis rows show only for the Custom axis.
+            RequestInspectorRebuild<HF>(w, e, n);
         });
 
         if (effect->AxisMode == HeightFogAxisMode::Custom)
@@ -282,6 +286,8 @@ void RegisterHeightFogEffectInspector()
         colorModeField->SetOnValueChanged([w, e, n, undo](HeightFogColorMode mode) {
             CommitComponentWithUndo<HF>(w, e, n, undo, "Change Height Fog Color Mode",
                 [mode](HF& u) { u.ColorMode = mode; u.Preset = HeightFogPreset::Custom; });
+            // Sky Horizon shows a line; Fixed Color shows the color, gradient and sun rows.
+            RequestInspectorRebuild<HF>(w, e, n);
         });
 
         // The sky's horizon radiance already carries the sun's scattering, so the sky mode has no
@@ -325,6 +331,8 @@ void RegisterHeightFogEffectInspector()
                 [w, e, n, undo](bool v) {
                     CommitComponentWithUndo<HF>(w, e, n, undo, "Change Height Fog Sun Tracking",
                         [v](HF& u) { u.TrackDirectionalLight = v; u.Preset = HeightFogPreset::Custom; });
+                    // The Sun rows show only when the fog does not track the sun light.
+                    RequestInspectorRebuild<HF>(w, e, n);
                 },
                 "Use the scene directional light for fog sun direction, color, and intensity.");
 
