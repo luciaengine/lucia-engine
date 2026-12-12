@@ -642,7 +642,7 @@ TEST(IblShaderContract, TheTableBakeAndItsReaderShareTheRowsTheLiftTheSunAxisAnd
         << "the capture's ground is lit for the world sun as the bake eye sees it";
     // A sky fixed to the world is baked by the world direction, as sky_render.frag draws it.
     EXPECT_NE(capture.find("GradientSkyColor(dirWS)"), std::string::npos) << "the gradient is baked turned";
-    EXPECT_NE(capture.find("EncodeDirToLatLongUv(RotateAroundY(dirWS,uSky.moonUboPad1))"), std::string::npos)
+    EXPECT_NE(capture.find("GE_SkyDirToHdriUv(RotateAroundY(dirWS,uSky.moonUboPad1))"), std::string::npos)
         << "the skybox is baked turned";
     for (const std::string* reader : {&lut, &ibl, &capture})
         EXPECT_EQ(reader->find("northRef"), std::string::npos) << "a second copy of the eye frame's rule";

@@ -55,6 +55,16 @@ vec3 GE_SkyViewLutUvToDir(vec2 uv)
     return vec3(cosEl * cos(az), sinEl, cosEl * sin(az));
 }
 
+// Encode a world direction to the UV of an equirectangular HDRI. A panorama is stored as seen from
+// inside: u grows as the view turns right (clockwise seen from above), and u = 0.75 is +Z. v = 0 is
+// the zenith.
+vec2 GE_SkyDirToHdriUv(vec3 dirWS)
+{
+    float u = atan(dirWS.z, -dirWS.x) * (0.5 / GE_SKY_PI) + 0.5;
+    float v = acos(clamp(dirWS.y, -1.0, 1.0)) / GE_SKY_PI;
+    return vec2(u, v);
+}
+
 float GE_SkyHash13(vec3 p)
 {
     p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -247,7 +257,7 @@ vec3 GE_SkyHorizonRadiance(sampler2D skyBackdrop,
         float sinOffset = sin(azimuthOffsetRadians);
         vec3 tapDir = vec3(cosOffset * horizonDir.x - sinOffset * horizonDir.z, 0.0,
                            sinOffset * horizonDir.x + cosOffset * horizonDir.z);
-        vec2 tapUv = GE_SkyDirToViewLutUv(tapDir);
+        vec2 tapUv = averageAlongRow ? GE_SkyDirToHdriUv(tapDir) : GE_SkyDirToViewLutUv(tapDir);
 
         if (averageAlongRow)
         {

@@ -51,15 +51,6 @@ layout(set = 0, binding = 1) uniform sampler2D uSkyViewLUT;
 // through the atmosphere, needed by the baked ground bounce.
 layout(set = 0, binding = 3) uniform sampler2D uTransLUT;
 
-const float PI = 3.14159265359;
-
-vec2 EncodeDirToLatLongUv(vec3 dirWS)
-{
-    float u = atan(dirWS.z, dirWS.x) / (2.0 * PI) + 0.5;
-    float v = acos(clamp(dirWS.y, -1.0, 1.0)) / PI;
-    return vec2(u, v);
-}
-
 vec3 RotateAroundY(vec3 dirWS, float radians)
 {
     float s = sin(radians);
@@ -103,7 +94,7 @@ void main()
     float hdriIntensity = uSky.moonUboPad2;
     if (hdriIntensity >= 0.0)
     {
-        vec3 skyColor = texture(uSkyViewLUT, EncodeDirToLatLongUv(RotateAroundY(dirWS, uSky.moonUboPad1))).rgb;
+        vec3 skyColor = texture(uSkyViewLUT, GE_SkyDirToHdriUv(RotateAroundY(dirWS, uSky.moonUboPad1))).rgb;
 
         oColor = vec4(skyColor * hdriIntensity * exp2(uSky.exposureEV), 1.0);
         return;
