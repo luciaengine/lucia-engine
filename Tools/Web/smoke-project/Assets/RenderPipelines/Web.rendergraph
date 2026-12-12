@@ -97,6 +97,10 @@
         "DepthTex": "View.DepthResolved"
       },
       "shaderPkg": "Shaders/cluster_depth_minmax.shaderpkg",
+      "shaderPkgFallbacks": [
+        "Shaders/cluster_depth_minmax_t16.shaderpkg",
+        "Shaders/cluster_depth_minmax_t8.shaderpkg"
+      ],
       "targetBuffer": "DepthMinMaxBuffer",
       "type": "ComputeShader"
     },
@@ -105,6 +109,7 @@
       "cascades": 4,
       "depthBias": 0.0001,
       "enabled": true,
+      "fitShadowDistanceToScene": true,
       "id": "CascadedShadowMap",
       "maxShadowDistance": 200.0,
       "normalBias": 0.5,
@@ -159,6 +164,11 @@
     },
     {
       "enabled": true,
+      "id": "IBLGen",
+      "type": "IBLGen"
+    },
+    {
+      "enabled": true,
       "id": "DDGI",
       "type": "DDGIGen"
     },
@@ -169,7 +179,8 @@
       "keywords": [
         "ForwardPlus",
         "Instanced",
-        "Shadows"
+        "Shadows",
+        "IBL"
       ],
       "type": "WorldRender"
     },
@@ -184,7 +195,8 @@
       "keywords": [
         "ForwardPlus",
         "Instanced",
-        "Shadows"
+        "Shadows",
+        "IBL"
       ],
       "type": "TransmissiveRender",
       "draws": [
@@ -498,7 +510,8 @@
       "keywords": [
         "ForwardPlus",
         "Instanced",
-        "Shadows"
+        "Shadows",
+        "IBL"
       ],
       "output": "VolumetricClouds",
       "type": "TransmissiveRender"
@@ -1739,13 +1752,8 @@
     {
       "enabled": true,
       "id": "Tonemap",
-      "inputUsages": {
-        "uDepth": "Sampled"
-      },
       "inputs": {
-        "uDepth": "View.DepthResolved",
-        "uHDRColor": "HDRPhysicalDoF",
-        "uStarLight": "SkyStarLight"
+        "uHDRColor": "HDRPhysicalDoF"
       },
       "buffers": {
         "uExposure": "ExposureHistory"
@@ -1763,9 +1771,7 @@
       "samplers": {
         "uLut1d": "LinearClamp",
         "uLut3d": "LinearClamp",
-        "uDepth": "PointClamp",
-        "uHDRColor": "LinearClamp",
-        "uStarLight": "LinearClamp"
+        "uHDRColor": "LinearClamp"
       },
       "serviceTextures": [
         "uLut3d",
@@ -2377,7 +2383,6 @@
       "perFrameCopies": true
     },
     "BloomA": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2465,7 +2470,6 @@
       ]
     },
     "BloomQuarter": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2507,7 +2511,6 @@
       ]
     },
     "BloomEighth": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2528,7 +2531,6 @@
       ]
     },
     "BloomSixteenth": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2549,7 +2551,6 @@
       ]
     },
     "BloomThirtySecond": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2570,7 +2571,6 @@
       ]
     },
     "BloomSixtyFourth": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2591,7 +2591,6 @@
       ]
     },
     "BloomOneTwentyEighth": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2612,7 +2611,6 @@
       ]
     },
     "BloomTwoFiftySixth": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2633,7 +2631,6 @@
       ]
     },
     "BloomLensDirtLight": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -2654,7 +2651,6 @@
       ]
     },
     "BloomNormalized": {
-      "transient": true,
       "preExposed": true,
       "extent": {
         "basis": "output",
@@ -3198,6 +3194,9 @@
       ]
     },
     "LDRFinal": {
+      "extent": {
+        "basis": "output"
+      },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
       "scope": "PerView",
