@@ -226,6 +226,9 @@ struct ExtractedLight
     // lights keep a frame-stable order independent of ECS iteration order.
     uint64 SortId{0};
     uint32 LightFunctionId{0};
+    // Fills the tail to the 8-byte alignment of SortId. WorldLightListVersion compares the
+    // list with memcmp, so every byte of the record must have a defined value.
+    uint32 Padding{0};
 };
 
 // The engine shades up to kMaxDirectionalLights directionals per world, but
