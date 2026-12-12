@@ -2678,27 +2678,29 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                                             static_cast<size_t>(CallStatsRows) * StatsRowBytes, 0u);
                 }
             }
-            context.Cmd->Barrier(CreateStreamReadyBarrier(MeshletReads));
-            return;
         }
-        if (LateLatch)
-            LateLatch->store(false, std::memory_order_relaxed);
-        ResetOutputRanges(context);
-        ResetFadeHistory(context);
-        ResetDwellHistory(context);
-        ResetRenderedHistory(context);
-        context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
-            static_cast<uint64_t>(PipelineStageMask::Transfer),
-            static_cast<uint64_t>(PipelineStageMask::ComputeShader),
-            static_cast<uint64_t>(ResourceAccessMask::TransferWrite),
-            static_cast<uint64_t>(ResourceAccessMask::ShaderRead)
-                | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite)));
-        PublishFadeReadiness();
-        RecordScatter(context);
-        CommitRenderedHistory();
-        RecordInstanceCompaction(context);
-        RecordCompact(context);
-        CopyReadbacks(context);
+        else
+        {
+            if (LateLatch)
+                LateLatch->store(false, std::memory_order_relaxed);
+            ResetOutputRanges(context);
+            ResetFadeHistory(context);
+            ResetDwellHistory(context);
+            ResetRenderedHistory(context);
+            context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
+                static_cast<uint64_t>(PipelineStageMask::Transfer),
+                static_cast<uint64_t>(PipelineStageMask::ComputeShader),
+                static_cast<uint64_t>(ResourceAccessMask::TransferWrite),
+                static_cast<uint64_t>(ResourceAccessMask::ShaderRead)
+                    | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite)));
+            PublishFadeReadiness();
+            RecordScatter(context);
+            CommitRenderedHistory();
+            RecordInstanceCompaction(context);
+            RecordCompact(context);
+            CopyReadbacks(context);
+        }
+        // The pass has one stream-ready barrier. It covers the fills of a late pass and the dispatches of a current one.
         context.Cmd->Barrier(CreateStreamReadyBarrier(MeshletReads));
     }
 };
