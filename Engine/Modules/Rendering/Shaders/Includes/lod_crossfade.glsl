@@ -57,7 +57,7 @@ const uint kLodFadeToLevelShift = 4u;
 
 #ifdef GE_LOD_CROSSFADE
 
-// The location-14 varying is one flat uint (WGSL has no component qualifier): flag
+// The flag word of location 14 (vInstanceFlags) is one flat uint: flag
 // bits 0..15, zero in 16..23, the fade code in 24..31. It does not carry the world
 // tag (flag bits 16..31, GPUInstanceDepthClass.h): no fragment stage reads the tag.
 const uint kLodFadeVaryingFlagsMask = 0x0000FFFFu;

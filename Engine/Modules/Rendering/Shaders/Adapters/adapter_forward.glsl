@@ -114,7 +114,14 @@ flat layout(location = 7) in vec4 vCustom0;
 // Instance flags (bit0=castShadows, bit1=receiveShadows), the vertex adapter's location 14: the whole word.
 // Under GE_LOD_CROSSFADE: flag bits 0..15 and the fade code in bits 24..31 (GE_LodFadeCodeOf),
 // without the world tag (flag bits 16..31): no fragment stage reads the tag.
+#if defined(GE_MASK_COVERAGE_SEED) && defined(GE_COMPAT_PROFILE)
+// WGSL has no component qualifier: the flags (.x) and the mask coverage seed (.y) share location 14.
+flat layout(location = 14) in uvec2 vInstanceFlagsAndMaskSeed;
+#define vInstanceFlags vInstanceFlagsAndMaskSeed.x
+#define vMaskCoverageSeed vInstanceFlagsAndMaskSeed.y
+#else
 flat layout(location = 14) in uint vInstanceFlags;
+#endif
 
 #ifdef GE_LOD_CROSSFADE
 // GE_LodCrossfadeKeep lives here: the depth prepass and the colour pass compile
@@ -125,7 +132,9 @@ flat layout(location = 14) in uint vInstanceFlags;
 
 #ifdef GE_MASK_COVERAGE_SEED
 #include "../Includes/mask_coverage.glsl"
+#ifndef GE_COMPAT_PROFILE
 flat layout(location = 14, component = 3) in uint vMaskCoverageSeed;
+#endif
 #endif
 
 #ifdef GE_INDEXED_DEPTH_OWNER
@@ -777,18 +786,20 @@ void main()
 #if defined(HAS_SHADOWS) && defined(GE_READS_PREPASS_RECEIVER_MASK)
     ge_prepassReceiverDepthGradient = vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z));
 #endif
-#ifdef GE_PARALLAX_MARCH
-    // The relief march's footprint, taken before any branch: WGSL admits derivatives only in
-    // uniform control flow, and the march itself runs in non-uniform flow. uv0 in repeats and the
+#ifdef GE_SURFACE_UV_FOOTPRINT
+    // The footprint, taken before any branch: WGSL admits derivatives only in uniform control flow,
+    // and the relief march and the far mask test run in non-uniform flow. uv0 in repeats and the
     // render-origin-relative position in metres (the precise one far from the origin), per pixel.
     // Both at the pixel centre, so the footprint holds along a triangle's MSAA edge pixels.
 #ifdef GE_PACK_DEPTH_UV1_X
-    vec2 parallaxUv0AtCentre = GE_SURFACE_INPUT_AT_CENTRE(vDepthUv).xy;
+    vec2 surfaceUv0AtCentre = GE_SURFACE_INPUT_AT_CENTRE(vDepthUv).xy;
 #else
-    vec2 parallaxUv0AtCentre = GE_SURFACE_INPUT_AT_CENTRE(vUV0);
+    vec2 surfaceUv0AtCentre = GE_SURFACE_INPUT_AT_CENTRE(vUV0);
 #endif
+    vec4 surfaceUvFootprint = vec4(dFdx(surfaceUv0AtCentre), dFdy(surfaceUv0AtCentre));
+#endif
+#ifdef GE_PARALLAX_MARCH
     vec3 parallaxPositionAtCentre = GE_SURFACE_INPUT_AT_CENTRE(vPosRel);
-    vec4 parallaxUvFootprint = vec4(dFdx(parallaxUv0AtCentre), dFdy(parallaxUv0AtCentre));
     vec3 parallaxPositionFootprintX = dFdx(parallaxPositionAtCentre);
     vec3 parallaxPositionFootprintY = dFdy(parallaxPositionAtCentre);
 #endif
@@ -987,8 +998,10 @@ void main()
     }
 #endif
 
+#ifdef GE_SURFACE_UV_FOOTPRINT
+    si.uvFootprint = surfaceUvFootprint;
+#endif
 #ifdef GE_PARALLAX_MARCH
-    si.uvFootprint = parallaxUvFootprint;
     si.positionFootprintX = parallaxPositionFootprintX;
     si.positionFootprintY = parallaxPositionFootprintY;
 #endif

@@ -167,7 +167,14 @@ flat layout(location = 7) out vec4 vCustom0;
 // Instance flags (bit0=castShadows, bit1=receiveShadows) at 14, above vUV2..vUV7 at 8..13: the whole word.
 // Under GE_LOD_CROSSFADE: flag bits 0..15 and the fade code in bits 24..31 (GE_LodFadePackVarying),
 // without the world tag (flag bits 16..31): no fragment stage reads the tag.
+#if defined(GE_MASK_COVERAGE_SEED) && defined(GE_COMPAT_PROFILE)
+// WGSL has no component qualifier: the flags (.x) and the mask coverage seed (.y) share location 14.
+flat layout(location = 14) out uvec2 vInstanceFlagsAndMaskSeed;
+#define vInstanceFlags vInstanceFlagsAndMaskSeed.x
+#define vMaskCoverageSeed vInstanceFlagsAndMaskSeed.y
+#else
 flat layout(location = 14) out uint vInstanceFlags;
+#endif
 
 #ifdef GE_INDEXED_DEPTH_OWNER
 flat layout(location = 14, component = 2) out uint vDepthOwnerSlot;
@@ -175,7 +182,9 @@ flat layout(location = 14, component = 2) out uint vDepthOwnerSlot;
 
 #ifdef GE_MASK_COVERAGE_SEED
 #include "../Includes/mask_coverage.glsl"
+#ifndef GE_COMPAT_PROFILE
 flat layout(location = 14, component = 3) out uint vMaskCoverageSeed;
+#endif
 #endif
 
 // Render-origin-relative world position (Earth-scale precision): PRECISE small-
