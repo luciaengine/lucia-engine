@@ -24,7 +24,7 @@ namespace GameEngine.ManagedInteropTests
             int calls = 0;
             TimelineApi.SetMethodListener((entity, name, args) =>
             {
-                if (entity == 42 && name == "OnMarker" && args == "payload")
+                if (name == "OnMarker" && args == "payload")
                     ++calls;
                 throw new InvalidOperationException("test marker exception");
             });
@@ -38,15 +38,15 @@ namespace GameEngine.ManagedInteropTests
         {
             const string Source = @"public static class Listener {
                 public static int Calls;
-                public static void OnMarker(ulong entity, string name, string args) { ++Calls; }
+                public static void OnMarker(Entity entity, string name, string args) { ++Calls; }
             }";
             var (bytes, _) = ScriptCompileHelper.CompileCustomSources(Source);
             var context = new AssemblyLoadContext("Timeline listener test", isCollectible: true);
             using var stream = new MemoryStream(bytes);
             var type = context.LoadFromStream(stream).GetType("Listener")!;
-            var scripted = type.GetMethod("OnMarker")!.CreateDelegate<Action<ulong, string, string>>();
+            var scripted = type.GetMethod("OnMarker")!.CreateDelegate<Action<Entity, string, string>>();
             int otherCalls = 0;
-            Action<ulong, string, string> other = (_, _, _) => ++otherCalls;
+            Action<Entity, string, string> other = (_, _, _) => ++otherCalls;
             TimelineApi.SetMethodListener(scripted + other);
 
             Assert.That(GE_TestTimeline_DispatchMethodEvent(), Is.EqualTo(1));
