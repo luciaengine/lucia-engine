@@ -525,6 +525,35 @@ function(ge_stage_test_asset target_name source relative_dest)
   add_dependencies(${target_name} ${_ge_stage_target})
 endfunction()
 
+# Stage files of the editor's shipped asset tree (Apps/Editor/Assets) at the same
+# path under the target's Assets/, through ge_stage_test_asset. A test that reads
+# an editor font or layout declares it here, so it passes when built alone.
+#   FONTS               the shipped Roboto and RobotoMono faces
+#   CONTROLS <name>...  UI/controls/<name>/<name>.uxml, the layout a control loads
+#   FILES <path>...     other files, as paths relative to Apps/Editor/Assets
+function(ge_stage_editor_test_assets target_name)
+  cmake_parse_arguments(PARSE_ARGV 1 _ge_editor "FONTS" "" "CONTROLS;FILES")
+  if(_ge_editor_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR
+      "ge_stage_editor_test_assets: unknown arguments '${_ge_editor_UNPARSED_ARGUMENTS}'; use FONTS, CONTROLS or FILES")
+  endif()
+  set(_ge_editor_files ${_ge_editor_FILES})
+  if(_ge_editor_FONTS)
+    foreach(_ge_face IN ITEMS
+        Roboto-Regular Roboto-Bold Roboto-Italic Roboto-BoldItalic
+        Roboto-Medium Roboto-MediumItalic
+        RobotoMono-Regular RobotoMono-Bold RobotoMono-Italic RobotoMono-BoldItalic)
+      list(APPEND _ge_editor_files "Fonts/${_ge_face}.ttf")
+    endforeach()
+  endif()
+  foreach(_ge_control IN LISTS _ge_editor_CONTROLS)
+    list(APPEND _ge_editor_files "UI/controls/${_ge_control}/${_ge_control}.uxml")
+  endforeach()
+  foreach(_ge_file IN LISTS _ge_editor_files)
+    ge_stage_test_asset(${target_name} "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/${_ge_file}" "Assets/${_ge_file}")
+  endforeach()
+endfunction()
+
 # Stage one source directory as a pruned mirror at relative_dest under a target's
 # runtime layout directory; every target sharing that destination must stage through
 # this helper. Runs on every build; the first build without a manifest clears relative_dest once.

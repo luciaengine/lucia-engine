@@ -240,6 +240,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/Engine/Assets)
       FarRepresentationGpuTests
       RenderPipelineDeclareTests
       MaterialGraphCompilerTests
+      ShaderGraphCompilerTests
       BlendSmokeParseTests
       BlendModelLoadTests
       BlendActionExtractTests

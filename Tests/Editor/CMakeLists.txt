@@ -1604,6 +1604,12 @@ ge_stage_runtime_dependencies(GraphPanelHistoryTests)
 if(TARGET StageTestAssets)
 	add_dependencies(GraphPanelHistoryTests StageTestAssets)
 endif()
+# The variable board opens the confirm modal, and each ported node builds its body from its layout.
+ge_stage_editor_test_assets(GraphPanelHistoryTests
+	CONTROLS ConfirmActionModal
+	FILES UI/Graph/graph-ported-node.uxml)
+# The node registry reflects the material palette from the engine node library.
+ge_stage_shader_graph_nodes(GraphPanelHistoryTests)
 add_test(NAME GraphPanelHistoryTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:GraphPanelHistoryTests>
