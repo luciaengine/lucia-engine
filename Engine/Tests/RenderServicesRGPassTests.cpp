@@ -1657,7 +1657,7 @@ TEST(RenderServicesRGPassTests, OnlyAGpuDrivenDeviceWithTheLayerCopyKeepsAStatic
         EXPECT_TRUE(feature.ViewKeepsStaticCasterLayer(game));
         EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(probe));
         EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(onDemand));
-        feature.SetResolution(2 * ShadowMapRenderFeature::kMaxStaticCasterLayerResolution);
+        feature.SetCascadeMaps(cfg.NumCascades, 2 * ShadowMapRenderFeature::kMaxStaticCasterLayerResolution);
         EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(game));
     }
     caps.prefersRedrawingStaticShadowCasters = prefersRedrawing;
@@ -2760,7 +2760,6 @@ uint32_t AddTriangleMesh(GPUScene& scene)
 {
     Rendering::GPUMesh mesh{};
     mesh.indexCount       = 3u;
-    mesh.vertexCount      = 3u;
     mesh.lodCount         = 1u;
     mesh.boundingRadius   = 1.0f;
     mesh.lodIndexCount[0] = 3u;
@@ -3880,7 +3879,7 @@ class CascadeFitFrame
 
     void ExpectSamplingFit(const ShadowDataGPU& data, const CascadeFrameData& expected) const
     {
-        EXPECT_EQ(std::memcmp(data.shadowVP[0], expected.LightVPRel[0].Data(), sizeof(data.shadowVP[0])), 0);
+        EXPECT_EQ(std::memcmp(data.shadowVP[0].Data(), expected.LightVPRel[0].Data(), sizeof(data.shadowVP[0])), 0);
         EXPECT_FLOAT_EQ(data.shadowPcssCascades[0][0], 2 * expected.OrthoHalfExtent[0] / m_Resolution);
         EXPECT_FLOAT_EQ(data.shadowPcssCascades[0][1], expected.DepthSpan[0]);
     }
