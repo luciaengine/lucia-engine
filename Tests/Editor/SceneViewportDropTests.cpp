@@ -252,6 +252,41 @@ TEST(SceneViewportDropTests, ADropAimsAlongTheRayOfThePaneUnderThePointer)
         pane->Bind(SceneViewportBinding{});
 }
 
+// A prefab dropped on a mesh that is still being prepared for picking is not refused: the drop waits for the mesh
+// along its ray and shows no notice.
+TEST(SceneViewportDropTests, ADropOnAMeshStillBeingPreparedWaitsForIt)
+{
+    GameEngine::Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no Vulkan device";
+    UIManager ui(device);
+    const TwoPanes panes = MountTwoPanes(ui);
+    BoundPanes bound;
+    bound.Bind(panes);
+    const GameEngine::TestUtils::ScopedTempDir dir(GameEngine::TestUtils::MakeUniqueTempDirectory("ge_pane_drop"));
+    const std::filesystem::path assets = dir.Path() / "project" / "Assets";
+    const std::filesystem::path prefab = WriteFile(assets / "Hut.prefab");
+    TestStubs::ReadyWaits().clear();
+    TestStubs::SceneViewNotices().clear();
+    TestStubs::DropPointIsOnPendingMesh() = true;
+
+    const auto outcome =
+        GameEngine::Editor::PerformAssetFileDrop(ui, {prefab}, {assets}, kWindowWidth * 0.5f, kPaneHeight * 1.5f);
+
+    EXPECT_TRUE(outcome.Accepted) << outcome.Reason;
+    EXPECT_TRUE(TestStubs::SceneViewNotices().empty()) << "the drop was refused with a notice";
+    const auto& waits = TestStubs::ReadyWaits();
+    ASSERT_EQ(waits.size(), 1u) << "the drop did not wait for the mesh";
+    EXPECT_EQ(waits.front().Label, "Hut.prefab");
+    EXPECT_FALSE(waits.front().IsReady()) << "ready while the mesh is still being prepared";
+    TestStubs::DropPointIsOnPendingMesh() = false;
+    EXPECT_TRUE(waits.front().IsReady());
+
+    TestStubs::ReadyWaits().clear();
+    for (SceneViewport* pane : {panes.Upper, panes.Lower})
+        pane->Bind(SceneViewportBinding{});
+}
+
 TEST(SceneViewportDropTests, ADropMakesItsPaneTheActivePane)
 {
     GameEngine::Rendering::IDevice* device = SharedHeadlessDevice();
