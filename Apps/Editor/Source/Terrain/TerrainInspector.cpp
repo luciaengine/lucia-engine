@@ -736,6 +736,22 @@ static void AddMaterialLayersSection(const InspectorContext& ctx, const Componen
     if (globalTiling)
         globalTiling->SetId("terrain-material-tiling");
 
+    AddComponentFloatRowWithDrag<Components::Terrain>(
+        content, "Wet Darkening", terrain.WetDarkening, ctx.World, ctx.Entity, ctx.ChangeNotifications,
+        ctx.Undo, "Change Terrain Wet Darkening",
+        [](Components::Terrain& u, float v) { u.WetDarkening = Math::Clamp01(v); }, 1.0f,
+        "How far the ground darkens when the weather makes it wet. 1 is physical: water in the pores "
+        "darkens rough ground and darkens dark ground more. 0 keeps wet ground its dry color. The "
+        "grass on this terrain follows it.",
+        {}, 0.0f, 1.0f);
+    AddComponentFloatRowWithDrag<Components::Terrain>(
+        content, "Wet Gloss", terrain.WetGloss, ctx.World, ctx.Entity, ctx.ChangeNotifications,
+        ctx.Undo, "Change Terrain Wet Gloss",
+        [](Components::Terrain& u, float v) { u.WetGloss = Math::Clamp01(v); }, 1.0f,
+        "How far a film of water makes wet ground glossy. 1 is physical. 0 keeps wet ground its "
+        "dry gloss, for a look with fewer reflections. The grass on this terrain follows it.",
+        {}, 0.0f, 1.0f);
+
     AssetField* libraryField = InspectorUI::AddAssetFieldRow(
         content, "Material Library", terrain.MaterialLibraryGuid.ToGuid(),
         {AssetType::TerrainMaterialLibrary},
