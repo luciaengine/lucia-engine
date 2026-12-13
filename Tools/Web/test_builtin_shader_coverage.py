@@ -31,6 +31,8 @@ import builtin_shader_cook as cook  # noqa: E402
 sys.path.insert(0, str(cook.kRepoRoot / "Tools" / "CleanupGate"))
 import gate_common  # noqa: E402
 
+import engine_pack  # noqa: E402
+
 # The trees whose sources and render graphs load built-in packages at run time. Tests are not
 # load sites: they name packages that do not exist on purpose.
 kSearchRoots = ["Engine", "Apps/Player", "Apps/WebLibrary", "Tools/Web/smoke-project"]
@@ -38,6 +40,8 @@ kExcludedPathParts = ("/Tests/", "Tests.cpp", "/test_")
 kCppExtensions = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl")
 kRenderGraphExtension = ".rendergraph"
 kPackageLiteral = re.compile(r'"Shaders/([A-Za-z0-9_]+)\.shaderpkg"')
+# A stage shader that C++ loads by its SPIR-V name; a WGSL device answers it with the cooked sibling.
+kStageLiteral = re.compile(r'"Shaders/([A-Za-z0-9_/]+\.(comp|vert|frag))\.spv"')
 
 # Packages that a pass on the web loads and the web build does not cook, with the reason the
 # pass runs without them.
@@ -59,6 +63,8 @@ kNotCookedForWeb: dict[str, str] = {
     "sun_glare_report": "the editor's get_sun_glare debug method loads it on request; the glare draws without it",
     "sun_glare_report_ms": "the editor's get_sun_glare debug method loads it on request; the glare draws without it",
     "volumetric_clouds_noise_normalize": "its ForwardPlus.rendergraph passes declare no WGSL source",
+    "planar_reflection_demand": "PlanarReflectionNode builds the demand map only off the compat profile; the web capture covers the whole mirror",
+    "planar_reflection_visibility": "PlanarReflectionNode culls the reflected view only off the compat profile; the web capture draws every instance",
 }
 
 
@@ -92,20 +98,21 @@ def IsLoadSitePath(path: str) -> bool:
     return suffix == kRenderGraphExtension or suffix in kCppExtensions
 
 
-def PackagesInSource(path: str, text: str) -> set[str]:
-    """Built-in package names referenced by non-comment code in path."""
+def PackagesInSource(path: str, text: str, literal: re.Pattern[str] = kPackageLiteral) -> set[str]:
+    """Names that `literal` matches in the non-comment code of path."""
     if Path(path).suffix.lower() == kRenderGraphExtension:
-        return set(kPackageLiteral.findall(text))
+        return {match.group(1) for match in literal.finditer(text)}
     packages: set[str] = set()
     for _, _, code in gate_common.comment_lines(text.splitlines()):
-        packages.update(kPackageLiteral.findall(code))
+        packages.update(match.group(1) for match in literal.finditer(code))
     return packages
 
 
-def PackagesBySourceFile(repoRoot: Path = cook.kRepoRoot) -> dict[str, set[str]]:
-    """Source path -> the built-in packages it names, from tracked files under repoRoot."""
+def PackagesBySourceFile(repoRoot: Path = cook.kRepoRoot,
+                         literal: re.Pattern[str] = kPackageLiteral) -> dict[str, set[str]]:
+    """Source path -> the names that `literal` matches in it, from tracked files under repoRoot."""
     result = subprocess.run(
-        ["git", "-C", str(repoRoot), "grep", "-lzE", kPackageLiteral.pattern, "--", *kSearchRoots],
+        ["git", "-C", str(repoRoot), "grep", "-lzE", literal.pattern, "--", *kSearchRoots],
         capture_output=True, text=True, encoding="utf-8")
     if result.returncode == 1:
         return {}
@@ -116,7 +123,7 @@ def PackagesBySourceFile(repoRoot: Path = cook.kRepoRoot) -> dict[str, set[str]]
         if not path or not IsLoadSitePath(path):
             continue
         text = (repoRoot / path).read_text(encoding="utf-8", errors="replace")
-        found = PackagesInSource(path, text)
+        found = PackagesInSource(path, text, literal)
         if found:
             packages[path] = found
     return packages
@@ -149,6 +156,42 @@ def CoverageFailures(
     return failures
 
 
+# Web target -> its stage shader list, by its name in the tools, and the stages in it.
+kStageTargets: dict[str, tuple[str, set[str]]] = {
+    "player-export": ("builtin_shader_cook.kPlayerStageShaders", set(cook.kPlayerStageShaders)),
+    "library-pack": ("engine_pack.kPackStageShaders", set(engine_pack.kPackStageShaders)),
+    "web-editor": ("builtin_shader_cook.kEditorStageShaders", set(cook.kEditorStageShaders)),
+}
+
+
+def StageCoverageFailures(repoRoot: Path = cook.kRepoRoot,
+                          targets: dict[str, tuple[str, set[str]]] = kStageTargets) -> list[str]:
+    """Failure lines for every stage shader that engine code loads and a web target does not cook.
+
+    All targets run one Engine wasm, so a stage that any C++ source loads ships in every target."""
+    failures: list[str] = []
+    for path, stages in sorted(PackagesBySourceFile(repoRoot, kStageLiteral).items()):
+        if Path(path).suffix.lower() == kRenderGraphExtension:
+            continue
+        for target, (listName, cooked) in targets.items():
+            failures += [f"{target}: {path} loads the stage shader '{stage}': add it to {listName}"
+                         for stage in sorted(stages - cooked)]
+    return failures
+
+
+def MissingSourceFailures(shaderSourceDir: Path = engine_pack.kEngineShaders) -> list[str]:
+    """Failure lines for every stage source a cook list names that resolves to no file."""
+    lists = {"kPackages": cook.kPackages, "kEditorPackages": cook.kEditorPackages}
+    failures: list[str] = []
+    for label, packages in lists.items():
+        for name, stages in sorted(packages.items()):
+            for stage in stages.values():
+                source = stage if isinstance(stage, str) else stage[0]
+                if not cook.ResolveShaderSource(source, shaderSourceDir).is_file():
+                    failures.append(f"{label}: {name} cooks '{source}', which no shader root holds")
+    return failures
+
+
 # The lists a target cooks on top of kPackages, by their name in builtin_shader_cook.py.
 kAddedPackageLists = {"kEditorPackages": cook.kEditorPackages, "kLibraryPackages": cook.kLibraryPackages}
 
@@ -165,6 +208,14 @@ def RepeatedPackageFailures(
 class RepositoryCoverageTests(unittest.TestCase):
     def test_every_web_pass_package_is_covered(self):
         failures = CoverageFailures()
+        self.assertEqual(failures, [], "\n" + "\n".join(f"FAIL {failure}" for failure in failures))
+
+    def test_every_stage_shader_engine_code_loads_ships_in_every_target(self):
+        failures = StageCoverageFailures()
+        self.assertEqual(failures, [], "\n" + "\n".join(f"FAIL {failure}" for failure in failures))
+
+    def test_every_package_source_exists(self):
+        failures = MissingSourceFailures()
         self.assertEqual(failures, [], "\n" + "\n".join(f"FAIL {failure}" for failure in failures))
 
     def test_no_added_list_names_a_base_package_again(self):

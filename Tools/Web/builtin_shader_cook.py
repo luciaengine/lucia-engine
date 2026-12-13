@@ -56,8 +56,11 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "msaa_color_resolve_bloom_delta": {"vs": "fullscreen_noinput.vert", "fs": "msaa_color_resolve_bloom_delta.frag"},
     "clear_color_backdrop": {"vs": "fullscreen_noinput.vert", "fs": "clear_color_backdrop.frag"},
     "impostor_mip": {"vs": "fullscreen_noinput.vert", "fs": "impostor_mip.frag"},
+    "impostor_silhouette": {"vs": "fullscreen_noinput.vert", "fs": "impostor_silhouette.frag"},
     "forest_placement_cull": {"cs": "forest_placement_cull.comp"},
     "forest_splat_cull": {"cs": "forest_splat_cull.comp"},
+    "forest_placement_occlusion_cull": {"cs": "forest_placement_occlusion_cull.comp"},
+    "forest_splat_occlusion_cull": {"cs": "forest_splat_occlusion_cull.comp"},
     "solidcolor": {"vs": "fullscreen_noinput.vert", "fs": "solidcolor.frag"},
     "clustered_light_cull": {"cs": "clustered_light_cull.comp"},
     "cluster_depth_minmax": {"cs": "cluster_depth_minmax.comp"},
@@ -279,7 +282,6 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "ocean_underwater": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
     "ocean_underwater_shadowed": {"vs": "ocean_fullscreen.vert", "fs": "ocean_underwater.frag"},
     "ocean_underwater_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
-    "ocean_scenegrab_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_scene_resolve.frag"},
     "ocean_reflected_caustics": {"vs": "ocean_fullscreen.vert", "fs": "ocean_lightshafts.frag"},
     "ocean_reflected_caustics_resolve": {"vs": "ocean_fullscreen.vert", "fs": "ocean_resolve.frag"},
     "editor_lines": {"vs": "lines.vert", "fs": "lines.frag"},
@@ -308,15 +310,6 @@ kEditorStageShaders: dict[str, tuple[str, list[str]]] = {
     "ui_sdf_encoded_compat.frag": ("ui_sdf.frag", ["UI_BLEND_SPACE_ENCODED"]),
     "ui_sdf_subpixel_encoded_compat.frag": ("ui_sdf.frag",
                                             ["UI_SUBPIXEL_DUAL_SRC", "UI_BLEND_SPACE_ENCODED"]),
-    "fullscreen_noinput.vert": ("fullscreen_noinput.vert", []),
-    # The sky-environment capture chain and the BRDF LUT bake: loaded by bare
-    # stage name through LoadShaderFile, and the source of the IBL env cubes —
-    # without them the cubes stay at their seed and metals reflect nothing.
-    "brdf_lut.comp": ("brdf_lut.comp", []),
-    "sky_capture_cube.frag": ("sky_capture_cube.frag", []),
-    "sky_diffuse_convolve.comp": ("sky_diffuse_convolve.comp", []),
-    "sky_env_mip_downsample.comp": ("sky_env_mip_downsample.comp", []),
-    "sky_specular_prefilter.comp": ("sky_specular_prefilter.comp", []),
     "copy.frag": ("copy.frag", []),
     "lines.vert": ("lines.vert", []),
     "lines.frag": ("lines.frag", []),
@@ -369,6 +362,14 @@ kPlayerStageShaders.update({
     # answers with these siblings. Without them, bone palettes come from the CPU.
     "animation_skinning.comp": ("animation_skinning.comp", []),
     "retarget_full.comp": ("retarget_full.comp", []),
+    # The sky-environment capture chain and the BRDF LUT bake, loaded by bare stage name. Without them
+    # the IBL env cubes stay at their seed and metals reflect nothing.
+    "fullscreen_noinput.vert": ("fullscreen_noinput.vert", []),
+    "brdf_lut.comp": ("brdf_lut.comp", []),
+    "sky_capture_cube.frag": ("sky_capture_cube.frag", []),
+    "sky_diffuse_convolve.comp": ("sky_diffuse_convolve.comp", []),
+    "sky_env_mip_downsample.comp": ("sky_env_mip_downsample.comp", []),
+    "sky_specular_prefilter.comp": ("sky_specular_prefilter.comp", []),
 })
 kEditorStageShaders.update(kPlayerStageShaders)
 

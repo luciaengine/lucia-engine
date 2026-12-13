@@ -1,3 +1,4 @@
+#include "Includes/compat_profile.glsl"
 #include "Includes/forest_placement.glsl"
 #include "Includes/frustum_tests.glsl"
 #include "Includes/storage_access.glsl"
@@ -106,10 +107,10 @@ bool ForestPageOccluded(ForestPlacementPage page)
         const vec3 point = mix(page.boundsMinRel.xyz, page.boundsMaxRel.xyz, high);
         const vec4 clip = forestView.viewProjectionRel * vec4(point, 1.0);
         // Clipped edges can be visible even when none of their corners are.
-        if (!(clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w) || any(isinf(clip)))
+        if (!(clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w) || any(GE_IS_INF(clip)))
             return false;
         const vec3 ndc = clip.xyz / clip.w;
-        if (any(isinf(ndc)) || any(isnan(ndc)))
+        if (any(GE_IS_INF(ndc)) || any(GE_IS_NAN(ndc)))
             return false;
         ndcMin = min(ndcMin, ndc.xy);
         ndcMax = max(ndcMax, ndc.xy);
