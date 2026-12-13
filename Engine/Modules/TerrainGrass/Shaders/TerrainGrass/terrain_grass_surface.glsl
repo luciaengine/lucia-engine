@@ -26,6 +26,7 @@ layout(location = 4) flat in float vGrassCoverage;
 #include "Includes/srgb_transfer.glsl"
 #include "Includes/terrain_grass_canopy.glsl"
 #include "Includes/terrain_color_map.glsl"
+#include "Includes/terrain_wet_ground.glsl"
 #include "Includes/view_origin.glsl" // GE_ViewOrigin: the origin of positionRelWS in the view's own passes
 #include "TerrainGrass/grass_clump.glsl"
 
@@ -180,6 +181,9 @@ struct TerrainParamsEntry
     float GrassGroundTintHeight;
     float LatticeOverhangX;
     float LatticeOverhangZ;
+    float WetDarkening;
+    float WetGloss;
+    float GrassGroundRoughness;
 };
 
 layout(std430, set = 2, binding = 1) readonly buffer TerrainParamsBuffer
@@ -464,6 +468,13 @@ const float kGrassNormalSettleBladeRange = 1.0f;
 const float kGrassBladeRoughness = 0.55f;
 const float kGrassCanopyRoughness = 1.0f;
 
+// A wet leaf. The cuticle takes in no water, so the leaf does not soak as the ground does
+// (Includes/terrain_wet_ground.glsl): a film on it darkens it a little and smooths its lobe.
+const float kGrassWetLeafAlbedoRatio = 0.79f;
+const float kGrassWetLeafRoughnessRatio = 0.65f;
+// Keeps the ground's wet roughness ratio finite for a grass layer with a mirror-smooth material.
+const float kGrassWetGroundRoughnessFloor = 0.001f;
+
 // THE GROUND HANDOVER: how far this fragment's ALBEDO has left the ground it grows out of. 0 below
 // RootFadeStart, where the blade IS the ground, and 1 from RootFadeEnd up, where it is entirely its
 // canopy color. This is a material lever, authored on the component, and it moves the color only. It
@@ -658,6 +669,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // The colour the blade's base hands over from: the ground under it (Splat Root Color, the
     // default), or the authored RootColor for a field that does not take its ground's colour.
     vec3 groundedEnd = ((tp.GrassEnabled & 2u) != 0u) ? terrainColor : rootColor;
+    // Surface wetness. The ground the blade stands in takes the ground's own wet response, with the
+    // porosity of the grass layer's material, so the base and the ground beside it stay one colour.
+    // An authored RootColor is leaf, and darkens as the leaf does.
+    float wetness = Light.uClimate.y;
+    float groundPorosity = TerrainWetPorosity(tp.GrassGroundRoughness, 0.0);
+    float leafWetAlbedo = mix(1.0, kGrassWetLeafAlbedoRatio, wetness * tp.WetDarkening);
+    vec3 wetTerrainColor = TerrainWetAlbedo(terrainColor, wetness, groundPorosity, tp.WetDarkening);
+    vec3 wetGroundedEnd = ((tp.GrassEnabled & 2u) != 0u) ? wetTerrainColor : rootColor * leafWetAlbedo;
 
     // Bit 1 is Splat Root Color, bit 5 an automatic Root Color (kTerrainGrassBit* in TerrainTypes.h).
     bool rootFromGround = (tp.GrassEnabled & 34u) == 34u;
@@ -758,9 +777,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // blade changes width along its length, so brightness tracking width would read as a rule.
     col *= max(0.0, 1.0 + (grassHash11(tint + 53.0) * 2.0 - 1.0) * tp.GrassRandomBrightness);
     col *= brightness;
-    // Surface wetness darkens the canopy end only, for the same reason: the grounded end is the
-    // terrain's colour, and the terrain surface takes no wetness term.
-    col *= mix(1.0, 0.79, Light.uClimate.y);
+    // Surface wetness on the canopy end, for the same reason; the grounded end takes the ground's.
+    col *= leafWetAlbedo;
 
     // THE GROUNDED END. A blade's root belongs to the ground it stands in, not to the canopy, so
     // the two ends of the handover are the terrain's own resolved colour and the fully modulated
@@ -784,10 +802,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // GroundingStrength still turns the whole grounding read off: at 0 the weight is 1 everywhere and
     // the blade is its canopy chain from root to tip.
     float groundedRise = GrassBladeGroundedRise(bladeRise, groundingStrength);
-    col = mix(groundedEnd, col, groundedRise);
+    col = mix(wetGroundedEnd, col, groundedRise);
 
     float terrainFade = smoothstep(0.28, 0.92, farLod);
-    col = mix(col, terrainColor, terrainFade * 0.92);
+    col = mix(col, wetTerrainColor, terrainFade * 0.92);
 
     // The blade's OWN normal, turned to face the viewer. Blades are drawn two-sided, so half of
     // them present the face whose normal points away; shading that face on its unflipped normal
@@ -834,9 +852,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
     float reflectionRise = GrassBladeReflectionRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
     o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
-    // Wetness glosses only the leaf's share of the reflection (1 - specularWeight). The root and the
-    // far-settled blade reflect as the ground, and the terrain surface takes no wetness term.
-    o.roughness *= mix(1.0, 0.65, Light.uClimate.y * (1.0 - o.specularWeight));
+    // Wetness glosses the leaf's share of the reflection (1 - specularWeight) as leaf. The share that
+    // reflects as the ground (the root, the far-settled blade) takes the wet ground's change of
+    // roughness, so wetness opens no step against the ground beside it.
+    if (wetness > 0.0)
+    {
+        float leafRoughness = o.roughness * mix(1.0, kGrassWetLeafRoughnessRatio, wetness * tp.WetGloss);
+        float groundRoughness = o.roughness * TerrainWetRoughness(tp.GrassGroundRoughness, wetness, groundPorosity, tp.WetGloss)
+                                / max(tp.GrassGroundRoughness, kGrassWetGroundRoughnessFloor);
+        o.roughness = mix(leafRoughness, groundRoughness, o.specularWeight);
+    }
     vec3 grassNormal = normalize(mix(terrainNormal, bladeNormal, bladeWeight));
     // No brightness is handed back for the blade normal's departure from the terrain normal: the
     // fold and the arched upper blade face the sky, and a noon field measured at 1.00x its ground

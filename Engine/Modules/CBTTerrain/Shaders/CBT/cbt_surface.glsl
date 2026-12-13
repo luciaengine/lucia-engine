@@ -599,6 +599,8 @@ vec3 CBT_MaterialOrm(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplanarC
 #include "Includes/terrain_grass_canopy.glsl"
 // The color map's apply, shared with the blade root.
 #include "Includes/terrain_color_map.glsl"
+// The response to surface wetness, shared with the blade root.
+#include "Includes/terrain_wet_ground.glsl"
 
 // The terrain's color map at a terrain UV (TerrainColorMap.h): the ground's final color times its
 // weight (rgb, decoded from sRGB by the sampler) and the weight (a). The ground becomes
@@ -1020,6 +1022,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float roughness = 0.0;
     float metallic = 0.0;
     float ao = 0.0;
+    // Porosity from each material's roughness value, not its ORM texel: the blade root reads the
+    // same value from the material table (terrain_grass_surface.glsl).
+    float porosity = 0.0;
     bool anyNormalMap = false;
     GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)
     {
@@ -1054,6 +1059,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         vec3 orm =
             CBT_MAT_HAS_ORM(mat) ? CBT_MaterialOrm(layerOrd, mat, tpc, uv) : vec3(1.0, 1.0, 0.0);
         roughness += mat.Roughness * orm.g * w;
+        porosity += TerrainWetPorosity(mat.Roughness, 0.0) * w;
         ao += mat.Ao * orm.r * w;
         if ((mat.Flags & CBT_MATFLAG_ORM_HAS_METALLIC) != 0u)
             metallic += orm.b * w;
@@ -1071,6 +1077,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // (grass_root_ground_color.glsl).
     vec4 colorMap = (GE_CBT_SURFACE_PAGES && surfPages.Resolved) ? surfPages.Color : CBT_ColorMapTap(tp, sIn.uv0);
     baseColor = TerrainApplyColorMap(baseColor, colorMap);
+
+    // Surface wetness, after the color map: the blade root applies it to the same final color.
+    float wetness = Light.uClimate.y;
+    if (wetness > 0.0)
+    {
+        porosity *= 1.0 - clamp(metallic, 0.0, 1.0);
+        baseColor = TerrainWetAlbedo(baseColor, wetness, porosity, tp.WetDarkening);
+        roughness = TerrainWetRoughness(roughness, wetness, porosity, tp.WetGloss);
+    }
 
     // The canopy shade of the grass standing here, the same depth its blade roots take
     // (terrain_grass_surface.glsl): the soil under a field gets less of the sun and the sky than open
