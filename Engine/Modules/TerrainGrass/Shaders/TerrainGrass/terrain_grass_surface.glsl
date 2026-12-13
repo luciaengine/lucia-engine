@@ -12,9 +12,9 @@ layout(location = 3) flat in float vGrassWindStrength;
 #else
 layout(location = 3) flat in vec4 vGrassBlade; // x = wind gate, yzw = root ground colour
 #endif
-// The field coverage at the blade's site, one value per blade (the vertex modifier's
-// vGrassCoverage).
-layout(location = 4) flat in float vGrassCoverage;
+// The blade's foot, one value set per blade (the vertex modifier's vGrassFoot): x the field coverage
+// at its site, y its height in metres, z the roughness of the ground at its root.
+layout(location = 4) flat in vec3 vGrassFoot;
 
 #if defined(GE_USER_GRASS_A2C)
 // The colour pipeline resolves this surface's alpha by alpha-to-coverage, so its depth-only variant
@@ -525,19 +525,42 @@ float GrassBladeSpecularWeight(float rise, float farSettle)
     return 1.0f - rise * (1.0f - farSettle);
 }
 
-// THE CONTACT. Where the blade meets the ground, it reflects with the roughness of the ground's own
-// material, so a low sun seen into it puts no step between the contact line and the ground's sheen.
-// Above this share of the blade's height, the blade keeps its own roughness: matched higher, the lower
-// blade melts into the ground's pale grazing sheen.
-const float kGrassContactSpan = 0.1f;
+// The authored heights along a blade (Root Fade, Ground Tint Height) are world metres: the ground's
+// share of a blade is soil contact, which does not grow with the blade. This converts a height in
+// metres to the height fraction t of a blade `bladeHeight` metres tall.
+const float kGrassMinBladeHeight = 0.001f;
+
+float GrassBladeHeightFraction(float metres, float bladeHeight)
+{
+    return metres / max(bladeHeight, kGrassMinBladeHeight);
+}
+
+// THE CONTACT. Where the blade meets the ground, it reflects with the roughness of the ground at its
+// root, so a low sun seen into it puts no step between the contact line and the ground's sheen. Above
+// this height in metres the blade keeps its own roughness: matched higher, the lower blade melts into
+// the ground's pale grazing sheen.
+const float kGrassContactSpan = 0.03f;
 
 // The blade's roughness at its contact with the ground. `roughness` is the blade's own,
-// `groundRoughness` the roughness of the grass layer's material, `specularWeight` the share that
-// reflects as the ground (GrassBladeSpecularWeight), `t` the height along the blade in [0, 1].
-float GrassBladeContactRoughness(float roughness, float groundRoughness, float specularWeight, float t)
+// `groundRoughness` the ground's at the root, `specularWeight` the share that reflects as the ground
+// (GrassBladeSpecularWeight), `height` the height above the root in metres.
+float GrassBladeContactRoughness(float roughness, float groundRoughness, float specularWeight, float height)
 {
-    float contact = 1.0f - smoothstep(0.0f, kGrassContactSpan, t);
+    float contact = 1.0f - smoothstep(0.0f, kGrassContactSpan, height);
     return mix(roughness, groundRoughness, contact * specularWeight);
+}
+
+// THE FOOT. The lowest centimetres of a blade stand in the shade of the tuft and the soil around them,
+// so the blade's albedo darkens to kGrassContactShade at the root and recovers by kGrassContactShadeSpan
+// metres. The ground does not take this shade: it gives the blade a line where it meets the ground,
+// which the matched colour and roughness would otherwise remove. The far-settled blade takes none.
+const float kGrassContactShade = 0.7f;
+const float kGrassContactShadeSpan = 0.02f;
+
+float GrassBladeContactShade(float height, float farSettle)
+{
+    float shade = mix(kGrassContactShade, 1.0f, smoothstep(0.0f, kGrassContactShadeSpan, height));
+    return mix(shade, 1.0f, farSettle);
 }
 // GE_SHARED_GRASS_BLADE_LOBE_END
 
@@ -667,7 +690,12 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float t = clamp(sIn.uv0.x, 0.0, 1.0);
     float side = clamp(sIn.uv0.y, 0.0, 1.0);
     float farLod = 1.0 - clamp(farLodTerm, 0.0, 1.0);
-    float bladeRise = GrassBladeColourRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
+    float bladeHeight = vGrassFoot.y;
+    float height = t * bladeHeight;
+    float rootFadeStart = GrassBladeHeightFraction(tp.GrassRootFadeStart, bladeHeight);
+    float rootFadeEnd = GrassBladeHeightFraction(tp.GrassRootFadeEnd, bladeHeight);
+    float groundTintHeight = min(GrassBladeHeightFraction(tp.GrassGroundTintHeight, bladeHeight), 1.0);
+    float bladeRise = GrassBladeColourRise(rootFadeStart, rootFadeEnd, t);
 
     // The ground the blade grows out of: ONE colour per blade on the full profile, resolved at its
     // root by the placement compute, so no part of the ground's pattern can be drawn up the blade.
@@ -696,7 +724,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Bit 1 is Splat Root Color, bit 5 an automatic Root Color (kTerrainGrassBit* in TerrainTypes.h).
     bool rootFromGround = (tp.GrassEnabled & 34u) == 34u;
     vec3 col = GrassBladeCanopy(rootColor, groundedEnd, tip, rootFromGround, groundingStrength,
-                                tp.GrassGroundTintHeight, t);
+                                groundTintHeight, t);
     uint atlasTile = grassAtlasTile(tp, tint);
     vec2 textureUv = grassAtlasUV(tp, atlasTile, side, t, tint);
     // Hoisted here, the last uniform-flow point before the blade-texture branches below: WGSL
@@ -828,7 +856,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec3 bladeNormal = normalize(sIn.normalWS);
     bladeNormal = faceforward(bladeNormal, -normalize(sIn.viewDirWS), bladeNormal);
 
-    float canopyOcclusion = GrassBladeCanopyOcclusion(tp.GrassCanopyOcclusion, vGrassCoverage, t);
+    float canopyOcclusion = GrassBladeCanopyOcclusion(tp.GrassCanopyOcclusion, vGrassFoot.x, t);
     o.metallic = 0.0;
     // ONE settle term with two reasons to be settled, so the blade cannot end up shaded as a
     // ribbon in either place the field needs it shaded as ground.
@@ -865,17 +893,18 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // mix(bladeNormal, terrainNormal, settle) it replaces.
     float bladeWeight = 1.0 - normalSettle;
     o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
-    float reflectionRise = GrassBladeReflectionRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
+    float reflectionRise = GrassBladeReflectionRise(rootFadeStart, rootFadeEnd, t);
     o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
-    o.roughness = GrassBladeContactRoughness(o.roughness, tp.GrassGroundRoughness, o.specularWeight, t);
+    float footRoughness = vGrassFoot.z;
+    o.roughness = GrassBladeContactRoughness(o.roughness, footRoughness, o.specularWeight, height);
     // Wetness glosses the leaf's share of the reflection (1 - specularWeight) as leaf. The share that
     // reflects as the ground (the root, the far-settled blade) takes the wet ground's change of
     // roughness, so wetness opens no step against the ground beside it.
     if (wetness > 0.0)
     {
         float leafRoughness = o.roughness * mix(1.0, kGrassWetLeafRoughnessRatio, wetness * tp.WetGloss);
-        float groundRoughness = o.roughness * TerrainWetRoughness(tp.GrassGroundRoughness, wetness, groundPorosity, tp.WetGloss)
-                                / max(tp.GrassGroundRoughness, kGrassWetGroundRoughnessFloor);
+        float groundRoughness = o.roughness * TerrainWetRoughness(footRoughness, wetness, groundPorosity, tp.WetGloss)
+                                / max(footRoughness, kGrassWetGroundRoughnessFloor);
         o.roughness = mix(leafRoughness, groundRoughness, o.specularWeight);
     }
     vec3 grassNormal = normalize(mix(terrainNormal, bladeNormal, bladeWeight));
@@ -889,7 +918,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // blade and its ground are shaded alike and the base stays the ground's colour. A blade-side
     // shade alone dims the base while nothing dims the ground beside it, which lands as a step at the
     // contact line rather than as shadow.
-    o.baseColor = col;
+    o.baseColor = col * GrassBladeContactShade(height, farSettle);
     o.lightVisibility = canopyOcclusion;
 #if defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
     GrassLeafLight leaf = GrassBladeLeafLight(o.baseColor, backlightColor, tp.GrassTranslucency, t);

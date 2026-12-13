@@ -32,7 +32,7 @@
 #define CBT_LAYER_TEX(texIdx) GE_BTEX(texIdx, GE_TS_REPEAT)
 #define CBT_LAYER_TEX_EDGE(texIdx) GE_BTEX(texIdx, GE_TS_CLAMP_ANISO)
 // A compute stage has no implicit derivatives. The taps take explicit gradients, which
-// GrassRootGroundColor sets to the root footprint, so every layer reads the mip whose texel spans
+// GrassResolveRootGround sets to the root footprint, so every layer reads the mip whose texel spans
 // that much ground at its own tiling. The per-view TAAU mip bias is a screen-space correction and
 // does not apply to a footprint chosen in world metres, so the seam drops it.
 #define CBT_LAYER_TAP(slot, tex, uv, ddx, ddy, bias) textureGrad(CBT_LAYER_TEX(tex), uv, ddx, ddy).rgb
@@ -97,9 +97,19 @@ vec4 grassRootColorMap(TerrainParamsEntry tp, vec2 uv, GrassRootGround ground)
                       0.0);
 }
 
-// The terrain's resolved albedo around a blade's root, with the colour map applied. rootRelWS is
-// the root relative to the render origin, which the projection UVs are anchored to.
-vec3 GrassRootGroundColor(TerrainParamsEntry tp, vec3 rootWS, vec3 rootRelWS, GrassRootGround ground)
+// The ground at a blade's root: its albedo with the colour map applied, and its roughness.
+struct GrassRootGroundSurface
+{
+    vec3 Color;
+    float Roughness;
+};
+
+// The terrain's resolved surface around a blade's root. rootRelWS is the root relative to the
+// render origin, which the projection UVs are anchored to. The roughness is the blend of the
+// materials' roughness values by the same weights; a bound ORM texture's roughness channel is not
+// read here.
+GrassRootGroundSurface GrassResolveRootGround(TerrainParamsEntry tp, vec3 rootWS, vec3 rootRelWS,
+                                              GrassRootGround ground)
 {
     vec2 uv = clamp(vec2((rootWS.x - tp.WorldOriginX) / max(tp.WorldSizeX, 0.0001),
                          (rootWS.z - tp.WorldOriginZ) / max(tp.WorldSizeZ, 0.0001)),
@@ -122,17 +132,21 @@ vec3 GrassRootGroundColor(TerrainParamsEntry tp, vec3 rootWS, vec3 rootRelWS, Gr
     tc.dUVdy = vec2(0.0, footprint / max(tp.WorldSizeZ, 0.0001));
     float uvTiling = CBT_MaterialUVTiling(tp.MaterialTiling);
 
-    vec3 color = vec3(0.0);
+    GrassRootGroundSurface surface;
+    surface.Color = vec3(0.0);
+    surface.Roughness = 0.0;
     for (int i = 0; i < 4; ++i)
     {
         if (weights[i] > 0.0)
         {
             TerrainMaterialRecordData mat = TerrainMaterials[roles[i]];
             CBTMaterialUV muv = CBT_MaterialUVs(mat, tc, uvTiling);
-            color += CBT_MaterialAlbedo(uint(i), mat, tc, muv, rootWS, footprint) * weights[i];
+            surface.Color += CBT_MaterialAlbedo(uint(i), mat, tc, muv, rootWS, footprint) * weights[i];
+            surface.Roughness += mat.Roughness * weights[i];
         }
     }
-    return TerrainApplyColorMap(color, grassRootColorMap(tp, uv, ground));
+    surface.Color = TerrainApplyColorMap(surface.Color, grassRootColorMap(tp, uv, ground));
+    return surface;
 }
 
 #endif // GRASS_ROOT_GROUND_COLOR_GLSL

@@ -23,16 +23,20 @@ inline constexpr float32 kMaxTerrainGrassTuftFan = 2.0f;
 // a thin leaf as off it (TerrainGrass::Translucency). Mirror of kGrassMaxTranslucency in
 // terrain_grass_surface.glsl.
 inline constexpr float32 kMaxTerrainGrassTranslucency = 1.0f;
+// The ground's share of a blade (Root Fade, Ground Tint Height) is a height in metres above the
+// root: soil contact, which does not grow with the blade. A span longer than a blade covers it whole.
 // smoothstep is undefined on an empty span: the root fade's end is held this far above its start.
-inline constexpr float32 kMinTerrainGrassRootFadeSpan = 0.01f;
+inline constexpr float32 kMinTerrainGrassRootFadeSpan = 0.005f;
 // The gradient may start below the root: a negative start puts part of the tip colour on the
-// root itself. -1 is one blade height below it.
-inline constexpr float32 kMinTerrainGrassRootFadeStart = -1.0f;
-// The lowest height fraction the ground's share of an automatic root's gradient may end at
+// root itself.
+inline constexpr float32 kMinTerrainGrassRootFadeStart = -0.5f;
+// The highest the ground's share of a blade may reach, in metres.
+inline constexpr float32 kMaxTerrainGrassGroundSpan = 2.0f;
+// The lowest height in metres the ground's share of an automatic root's gradient may end at
 // (TerrainGrass::GroundTintHeight). The gradient is one ramp from its root end to the tip, so no
 // height down to the root shows a band darker than both, on any ground and at any GroundingStrength;
 // the floor only keeps smoothstep's span from being empty, as kMinTerrainGrassRootFadeSpan does.
-inline constexpr float32 kMinTerrainGrassGroundTintHeight = 0.01f;
+inline constexpr float32 kMinTerrainGrassGroundTintHeight = 0.005f;
 
 // How blades resolve their soft alpha, which is the card texture's alpha and nothing else — a
 // blade BODY is opaque. Geometric grass binds no texture, so it has no soft alpha for either mode
@@ -235,38 +239,38 @@ struct TerrainGrass
     // statement about the SHIPPED palette — a bound albedo texture multiplies in before this
     // rotation, so a textured blade's hue excursion is whatever its texture makes it.
     float32 HueVariation = 0.45f;
-    // THE GROUND HANDOVER: the height fractions between which a blade leaves the ground colour it
-    // grows out of and becomes its own canopy colour. Below RootFadeStart the blade IS the terrain;
+    // THE GROUND HANDOVER: the heights in metres above the root between which a blade leaves the
+    // ground colour it grows out of and becomes its own canopy colour. Below RootFadeStart the blade IS the terrain;
     // from RootFadeEnd up it is entirely itself. The canopy's own RootColor-to-TipColor gradient runs
     // the whole blade whatever this span is, so a short span cannot flatten the upper blade. A
     // negative start begins the blend below the root, so the root already carries part of the tip
     // colour. This is a material lever over the blade's albedo
     // only: the shading normal still settles onto the terrain normal over the whole blade, whatever
-    // span is authored. The shipped span ends at 0.275 of the blade's height: over a shorter one
-    // the blade's face-on reflection (kGrassReflectionHandoverSharpness in
-    // terrain_grass_surface.glsl) leaves the ground's too abruptly to keep the contact.
+    // span is authored. The shipped span ends 5 cm above the root, the soil contact: a blade of any
+    // height shows its own colour above it.
     //
     // The ground colour is ONE colour per blade: the terrain's albedo resolved at the blade's ROOT
     // over a 1 m footprint (terrain_grass_vertex_modifier.glsl, kGrassRootGroundFootprint), carried
     // to every fragment of the blade. It cannot draw the ground's pattern up the blade. The blade's
     // root is therefore the ground's local average colour, not the exact texel beside it.
     float32 RootFadeStart = 0.0f;
-    float32 RootFadeEnd = 0.275f;
+    float32 RootFadeEnd = 0.05f;
     // How much a blade reads as growing out of its ground, and nothing to do with cast shadows: it
     // scales the light and dark waves gusts send across the field and the blade's blend into the
     // ground color it grows out of (over the RootFade span, and under an automatic RootColor with
     // UseSplatRootColor the start of the blade's own gradient too, which ends at GroundTintHeight).
     // At 0 a blade takes none of its ground's color, for a stylized field.
     float32 GroundingStrength = 1.0f;
-    // The height fraction where the ground's share of the blade's own gradient ends, under an
+    // The height in metres above the root where the ground's share of the blade's own gradient ends, under an
     // automatic RootColor with UseSplatRootColor, where that gradient starts from the ground
-    // (GrassBladeCanopy in terrain_grass_surface.glsl). At 1 the share falls as the gradient rises
-    // and is gone at the tip; lower, the gradient's whole root end is gone by this height, so the
-    // blade above is the tip color at any GroundingStrength. Held in [kMinTerrainGrassGroundTintHeight, 1]. An
+    // (GrassBladeCanopy in terrain_grass_surface.glsl). At the blade's height or above the share falls as
+    // the gradient rises and is gone at the tip; lower, the gradient's whole root end is gone by this
+    // height, so the blade above is the tip color at any GroundingStrength. Held in
+    // [kMinTerrainGrassGroundTintHeight, kMaxTerrainGrassGroundSpan]. An
     // authored RootColor, or UseSplatRootColor off, gives a gradient with no ground in it, and this
     // does nothing.
-    // @ge-tooltip The height along the blade, from 0 at the root to 1 at the tip, up to which the ground's color tints the blade. At 0.5 the root starts at the ground's color, the ground's color reaches mid-blade, and the upper half keeps the leaf color. At 1 the tint fades out toward the tip. Applies while Root Color is Auto and Splat Root Color is on.
-    float32 GroundTintHeight = 0.5f;
+    // @ge-tooltip The height above the root, in meters, up to which the ground's color tints the blade. At 0.1 the root starts at the ground's color and the blade keeps the leaf color above 10 cm, whatever its height. At the blade's height or more the tint fades out toward the tip. Applies while Root Color is Auto and Splat Root Color is on.
+    float32 GroundTintHeight = 0.1f;
     // How much light the field keeps from its own lower blades and from the soil under it, sun and
     // sky alike. 1 is the physical amount for the authored density, width and height: under a
     // field the ground is darker than open ground and the blade base stays the ground's colour, so

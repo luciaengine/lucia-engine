@@ -15,9 +15,11 @@ layout(location = 3) flat out float vGrassWindStrength;
 #else
 layout(location = 3) flat out vec4 vGrassBlade; // x = wind gate, yzw = root ground colour
 #endif
-// The field coverage at the blade's site, for the surface's canopy occlusion. Location 4 is the
-// adapter's vertex-colour slot, which procedural blades never set (HAS_COLOR).
-layout(location = 4) flat out float vGrassCoverage;
+// The blade's foot, for the surface: x the field coverage at its site (canopy occlusion), y the
+// blade's height in metres (the authored heights along it are metres), z the ground's roughness at
+// its root (the contact). Location 4 is the adapter's vertex-colour slot, which procedural blades
+// never set (HAS_COLOR).
+layout(location = 4) flat out vec3 vGrassFoot;
 
 layout(location = 0) in vec2 aBlade; // x = side -1..1, y = height fraction 0..1
 
@@ -408,7 +410,7 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
         v.normal = vec3(0.0, 1.0, 0.0);
         v.uv0 = vec2(0.0);
         v.custom0 = vec4(0.0);
-        vGrassCoverage = 0.0;
+        vGrassFoot = vec3(0.0);
 #if defined(GE_COMPAT_PROFILE)
         vGrassWindStrength = 0.0;
 #else
@@ -529,13 +531,16 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     GrassBladeVertex bladeVertex = GrassBuildBladeVertex(root, terrainNormal, bendDir, sideDir, tilt,
                                                          bend, twistRadians, t, bladeHeight,
                                                          aBlade.x, width, pixelFloor);
-    vGrassCoverage = GrassUnpackCoverage(blade.RandAndCoverage);
 #if defined(GE_COMPAT_PROFILE)
+    // The compat profile resolves no ground at the root: the contact takes the grass layer's material.
+    vGrassFoot = vec3(GrassUnpackCoverage(blade.RandAndCoverage), bladeHeight, tp.GrassGroundRoughness);
     vGrassWindStrength = windGate;
 #else
     // Every vertex of the blade reads the same instance word, so the flat varying carries one
     // ground colour for the whole blade whichever vertex provokes a triangle.
     vGrassBlade = vec4(windGate, GrassUnpackRootColor(blade.RootColor));
+    vGrassFoot = vec3(GrassUnpackCoverage(blade.RandAndCoverage), bladeHeight,
+                      GrassUnpackGroundRoughness(blade.RandAndCoverage));
 #endif
 
     // Distance LOD term the surface reads: 1 at the camera, 0 at the range placement actually
