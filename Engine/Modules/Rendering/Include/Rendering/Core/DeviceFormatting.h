@@ -77,6 +77,7 @@ inline const char* ToString(TextureFormat f)
     case TextureFormat::BC1_UNORM:          return "BC1_UNORM";
     case TextureFormat::BC1_SRGB:           return "BC1_SRGB";
     case TextureFormat::BC3_UNORM:          return "BC3_UNORM";
+    case TextureFormat::BC3_SRGB:           return "BC3_SRGB";
     case TextureFormat::BC4_UNORM:          return "BC4_UNORM";
     case TextureFormat::BC5_UNORM:          return "BC5_UNORM";
     case TextureFormat::BC6H_UF16:          return "BC6H_UF16";

@@ -259,6 +259,7 @@ const char* AssetFormatName(TextureFormat f)
     switch (f)
     {
     case TextureFormat::BC1:  return "BC1";
+    case TextureFormat::BC3:  return "BC3";
     case TextureFormat::BC4:  return "BC4";
     case TextureFormat::BC5:  return "BC5";
     case TextureFormat::BC6H: return "BC6H";
