@@ -242,31 +242,25 @@ void TileMapEditorIntegration::SyncTargetToSelection(bool paletteVisible)
         return;
     const std::vector<ECS::EntityHandle>& selected = m_Scene->GetSelectedEntities();
     const ECS::EntityHandle back = selected.empty() ? ECS::EntityHandle{} : selected.back();
+    const ECS::World* world = m_Context != nullptr ? m_Context->World : nullptr;
+    // The layer is read each frame: a selected entity can gain a layer
+    // reference, or have it edited, while the selection stays the same.
+    const TileLayerSelection layer = world != nullptr ? TileLayerSelection::Resolve(*world, selected)
+                                                      : TileLayerSelection{};
     // A palette that just came to the front counts as a change too: the layer
     // selected while it was hidden should arm the brush now, not on the next click.
-    if (m_SyncedOnce && selected.size() == m_SyncedSelectionCount &&
-        back == m_SyncedSelectionBack && paletteVisible == m_SyncedPaletteVisible)
+    if (m_SyncedOnce && selected.size() == m_SyncedSelectionCount && back == m_SyncedSelectionBack &&
+        layer == m_SyncedLayer && paletteVisible == m_SyncedPaletteVisible)
         return;
     m_SyncedOnce = true;
     m_SyncedSelectionCount = selected.size();
     m_SyncedSelectionBack = back;
+    m_SyncedLayer = layer;
     m_SyncedPaletteVisible = paletteVisible;
 
-    ECS::World* world = m_Context != nullptr ? m_Context->World : nullptr;
-    if (world == nullptr)
+    if (layer.LayerId != 0)
     {
-        m_EditContext->ClearTarget();
-        return;
-    }
-
-    // The most recently selected entity that draws a layer wins, so a
-    // multi-selection still paints where the user clicked last.
-    for (auto it = selected.rbegin(); it != selected.rend(); ++it)
-    {
-        const auto* layerRef = world->GetComponent<Components::TileMapLayerRef>(*it);
-        if (layerRef == nullptr || layerRef->LayerId == 0 || layerRef->TileMap.IsNull())
-            continue;
-        m_EditContext->SetTarget(*it, layerRef->TileMap.ToGuid(), layerRef->LayerId);
+        m_EditContext->SetTarget(layer.Entity, layer.Map, layer.LayerId);
         if (paletteVisible)
             m_Scene->SetActiveRegisteredTool(kTileMapPaintToolId);
         return;
@@ -274,7 +268,7 @@ void TileMapEditorIntegration::SyncTargetToSelection(bool paletteVisible)
     m_EditContext->ClearTarget();
     // The user moved on to something that is not a tile layer: hand the Scene
     // View back to selection so the next click picks instead of painting.
-    if (!selected.empty() &&
+    if (world != nullptr && !selected.empty() &&
         m_Scene->GetActiveRegisteredToolId() == kTileMapPaintToolId)
     {
         m_Scene->SetActiveTool(SceneViewController::ToolKind::Selection);

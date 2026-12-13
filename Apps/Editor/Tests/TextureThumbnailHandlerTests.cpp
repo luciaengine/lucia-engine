@@ -6,6 +6,9 @@
 
 #include "Thumbnails/TextureThumbnailHandler.h"
 
+#include "Assets/TextureAsset.h"
+#include "Assets/TextureCook.h"
+#include "Image/Decode.h"
 #include "Image/Encode.h"
 #include "TestTempDir.h"
 #include "Image/ImageHeader.h"
@@ -13,14 +16,17 @@
 #include "LogCapture.h"
 #include "Logger/Logger.h"
 #include "ScopedReadOnlyFile.h"
+#include "StagedTestPaths.h"
 #include "Types/PathUtils.h"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -398,7 +404,7 @@ TEST(TextureThumbnailHandler, SourceJustOverThumbnailSizeIsDownscaled)
     EXPECT_EQ(size.Height, TextureThumbnailHandler::kThumbLongEdge);
 }
 
-// Extensions the CPU decoder cannot read are declined outright, so
+// Extensions the handler cannot decode are declined outright, so
 // ThumbnailService keeps its raw-source fallback for them.
 TEST(TextureThumbnailHandler, UndecodableExtensionsAreDeclined)
 {
@@ -409,10 +415,10 @@ TEST(TextureThumbnailHandler, UndecodableExtensionsAreDeclined)
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.bmp"));
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.tga"));
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.hdr"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.ktx2"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.ktx"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.DDS"));
 
-    EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.ktx2"));
-    EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.ktx"));
-    EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.dds"));
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.svg"));
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.exr"));
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.fbx"));
@@ -427,9 +433,9 @@ TEST(TextureThumbnailHandler, UndecodableExtensionsAreDeclined)
 TEST(TextureThumbnailHandler, UnsupportedFormatWritesNothingAndReturnsEmpty)
 {
     const auto root = MakeTempRoot("unsupported");
-    const auto source = root / "Assets" / "compressed.ktx2";
+    const auto source = root / "Assets" / "vector.svg";
     const auto cacheRoot = root / ".Editor" / "Thumbnails";
-    WriteBytes(source, "not really a ktx2 container");
+    WriteBytes(source, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
 
     HandlerHarness harness;
     TextureThumbnailHandler& handler = harness.Handler;
@@ -1234,4 +1240,205 @@ TEST(TextureThumbnailHandler, ThrowingCallbacksDoNotStrandSlotsOrBlockShutdown)
     harness.Handler.GetOrRequest(source, 128, final.Callback(), false);
     EXPECT_TRUE(final.WaitForCount(1, std::chrono::seconds(3)));
     // Destruction also waits for every claimed slot, including failed callbacks.
+}
+
+namespace
+{
+
+using GameEngine::TextureAsset;
+using GameEngine::TextureGpuTranscodeTarget;
+
+// Restores the process-wide transcode target that a test sets. BC7 stands for a device with BC
+// sampling, RGBA32 for a device without it: there the loader decodes the blocks itself.
+class ContainerThumbnailTest : public ::testing::Test
+{
+protected:
+    void SetUp() override { m_Previous = TextureAsset::GetGpuTranscodeTarget(); }
+    void TearDown() override { TextureAsset::SetGpuTranscodeTarget(m_Previous); }
+
+private:
+    TextureGpuTranscodeTarget m_Previous{};
+};
+
+// The cache PNG that one request for `source` produces, decoded. Invalid when the request answers empty.
+GameEngine::Image::Image8 RequestThumbnail(const std::filesystem::path& source, const std::filesystem::path& cacheRoot)
+{
+    HandlerHarness harness;
+    harness.Handler.SetCacheRoot(cacheRoot);
+    ReadyRecorder recorder;
+    harness.Handler.GetOrRequest(source, 128, recorder.Callback(), false);
+    if (!recorder.WaitForCount(1) || recorder.Results[0].empty())
+        return {};
+    std::ifstream in(recorder.Results[0], std::ios::binary);
+    const std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return GameEngine::Image::Decode8(png, recorder.Results[0], GameEngine::Image::DecodeChannels::Rgba);
+}
+
+std::array<uint8_t, 4> Texel(const GameEngine::Image::Image8& image, uint32_t x, uint32_t y)
+{
+    const size_t offset = (static_cast<size_t>(y) * image.Width + x) * 4;
+    return {image.Pixels[offset], image.Pixels[offset + 1], image.Pixels[offset + 2], image.Pixels[offset + 3]};
+}
+
+// A DDS file with the DX10 header, in DXGI format `dxgiFormat`. `texels` holds `levels` levels, level 0 first.
+void WriteDx10Dds(const std::filesystem::path& path, uint32_t width, uint32_t height, uint32_t levels,
+                  uint32_t dxgiFormat, const void* texels, size_t texelBytes)
+{
+    std::array<uint32_t, 1 + 31 + 5> words{};
+    words[0] = 0x20534444;      // "DDS "
+    words[1] = 124;             // header size
+    words[2] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000; // caps, height, width, pixel format, mip count
+    words[3] = height;
+    words[4] = width;
+    words[7] = levels;          // mip count
+    words[19] = 32;             // pixel format size
+    words[20] = 0x4;            // FourCC
+    words[21] = 0x30315844;     // "DX10"
+    words[27] = 0x1000;         // texture
+    words[32] = dxgiFormat;
+    words[33] = 3;              // 2D texture
+    words[35] = 1;              // one array element
+    std::string bytes(sizeof(words) + texelBytes, '\0');
+    std::memcpy(bytes.data(), words.data(), sizeof(words));
+    std::memcpy(bytes.data() + sizeof(words), texels, texelBytes);
+    WriteBytes(path, bytes);
+}
+
+// BC1 and BC3 decode on the CPU only in a build with DirectXTex.
+bool CanDecodeBc1()
+{
+    const std::array<uint8_t, 8> block{0x00, 0xF8, 0x1F, 0x00, 0, 0, 0, 0};
+    std::vector<uint8_t> rgba;
+    return GameEngine::DecodeBlockPayloadRGBA8(GameEngine::TextureFormat::BC1, 4, 4, block.data(), block.size(), rgba);
+}
+
+} // namespace
+
+// A DDS file gets a thumbnail with its own texels, on a device with BC sampling and on one without.
+// The fixtures are smaller than the thumbnail, so each texel is in the PNG as the file holds it.
+TEST_F(ContainerThumbnailTest, DdsFilesGetThumbnailsWithTheirTexels)
+{
+    const std::filesystem::path fixtures = GameEngine::TestPaths::StagedRoot() / "Engine/Tests/Fixtures/Dds";
+    for (const TextureGpuTranscodeTarget target : {TextureGpuTranscodeTarget::BC7, TextureGpuTranscodeTarget::RGBA32})
+    {
+        TextureAsset::SetGpuTranscodeTarget(target);
+        const auto cacheRoot = MakeTempRoot("dds") / "Thumbnails";
+        SCOPED_TRACE(target == TextureGpuTranscodeTarget::BC7 ? "BC sampling" : "no BC sampling");
+
+        const GameEngine::Image::Image8 rgba8 = RequestThumbnail(fixtures / "rgba8_8x4_mips.dds", cacheRoot);
+        ASSERT_TRUE(rgba8.Valid);
+        EXPECT_EQ(rgba8.Width, 8u);
+        EXPECT_EQ(rgba8.Height, 4u);
+        EXPECT_EQ(Texel(rgba8, 7, 3), (std::array<uint8_t, 4>{10, 20, 30, 255}));
+
+        const GameEngine::Image::Image8 bc7 = RequestThumbnail(fixtures / "bc7_8x8_srgb_mips.dds", cacheRoot);
+        ASSERT_TRUE(bc7.Valid);
+        EXPECT_EQ(bc7.Width, 8u);
+        EXPECT_EQ(Texel(bc7, 5, 2), (std::array<uint8_t, 4>{255, 1, 129, 255}));
+
+        if (!CanDecodeBc1())
+            continue;
+        const GameEngine::Image::Image8 bc1 = RequestThumbnail(fixtures / "bc1_16x16_mips.dds", cacheRoot);
+        ASSERT_TRUE(bc1.Valid);
+        EXPECT_EQ(bc1.Width, 16u);
+        EXPECT_EQ(Texel(bc1, 9, 13), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+
+        // In each block, column 0 is red and column 3 is blue; alpha falls from 252 along x + y.
+        const GameEngine::Image::Image8 bc3 = RequestThumbnail(fixtures / "bc3_16x16_mips.dds", cacheRoot);
+        ASSERT_TRUE(bc3.Valid);
+        EXPECT_EQ(Texel(bc3, 4, 0), (std::array<uint8_t, 4>{255, 0, 0, 252}));
+        EXPECT_EQ(Texel(bc3, 7, 0), (std::array<uint8_t, 4>{0, 0, 255, 144}));
+        EXPECT_EQ(Texel(bc3, 7, 3), (std::array<uint8_t, 4>{0, 0, 255, 36}));
+    }
+    if (!CanDecodeBc1())
+        GTEST_SKIP() << "BC1 and BC3 need DirectXTex, which this build does not have";
+}
+
+// A downscaled container filters in its color space: black and white columns average to sRGB
+// mid-gray (188) in an sRGB file and to 128 in a linear file.
+TEST_F(ContainerThumbnailTest, DownscaledDdsFiltersInItsColorSpace)
+{
+    constexpr uint32_t kWidth = 2 * TextureThumbnailHandler::kThumbLongEdge;
+    constexpr uint32_t kHeight = 4;
+    std::vector<uint8_t> columns(static_cast<size_t>(kWidth) * kHeight * 4, 255);
+    for (uint32_t texel = 0; texel < kWidth * kHeight; texel += 2)
+        std::fill_n(columns.begin() + texel * 4, 3, uint8_t{0});
+
+    const auto root = MakeTempRoot("colorspace");
+    WriteDx10Dds(root / "srgb.dds", kWidth, kHeight, 1, 29, columns.data(), columns.size());   // R8G8B8A8_UNORM_SRGB
+    WriteDx10Dds(root / "linear.dds", kWidth, kHeight, 1, 28, columns.data(), columns.size()); // R8G8B8A8_UNORM
+
+    const GameEngine::Image::Image8 srgb = RequestThumbnail(root / "srgb.dds", root / "Thumbnails");
+    const GameEngine::Image::Image8 linear = RequestThumbnail(root / "linear.dds", root / "Thumbnails");
+    ASSERT_TRUE(srgb.Valid);
+    ASSERT_TRUE(linear.Valid);
+    EXPECT_EQ(srgb.Width, static_cast<uint32_t>(TextureThumbnailHandler::kThumbLongEdge));
+    EXPECT_NEAR(Texel(srgb, 200, 1)[0], 188, 4);
+    EXPECT_NEAR(Texel(linear, 200, 1)[0], 128, 4);
+}
+
+// Float texels clamp to [0, 1] and take gamma 1/2.2, as an .hdr file's thumbnail does.
+TEST_F(ContainerThumbnailTest, FloatDdsIsClampedAndGammaEncodedAsAnHdrFile)
+{
+    // Four texels of RGBA (4, 0.5, -1, 1), as the file stores them.
+    std::vector<float> texels;
+    for (int texel = 0; texel < 4; ++texel)
+        texels.insert(texels.end(), {4.0f, 0.5f, -1.0f, 1.0f});
+    const auto root = MakeTempRoot("float");
+    WriteDx10Dds(root / "sky.dds", 2, 2, 1, 2, texels.data(), texels.size() * sizeof(float)); // R32G32B32A32_FLOAT
+
+    const GameEngine::Image::Image8 image = RequestThumbnail(root / "sky.dds", root / "Thumbnails");
+    ASSERT_TRUE(image.Valid);
+    EXPECT_EQ(Texel(image, 1, 1), (std::array<uint8_t, 4>{255, 186, 0, 255}));
+}
+
+// The thumbnail comes from the smallest level that is not below the thumbnail size: level 1 of a
+// 1024-wide file, which is green while level 0 is red.
+TEST_F(ContainerThumbnailTest, ThumbnailComesFromTheLevelNearestTheThumbnailSize)
+{
+    constexpr uint32_t kWidth = 2 * TextureThumbnailHandler::kThumbLongEdge;
+    constexpr uint32_t kHeight = 4;
+    std::vector<uint8_t> texels;
+    for (size_t texel = 0; texel < static_cast<size_t>(kWidth) * kHeight; ++texel)
+        texels.insert(texels.end(), {255, 0, 0, 255});
+    for (size_t texel = 0; texel < static_cast<size_t>(kWidth / 2) * (kHeight / 2); ++texel)
+        texels.insert(texels.end(), {0, 255, 0, 255});
+    const auto root = MakeTempRoot("level");
+    WriteDx10Dds(root / "levels.dds", kWidth, kHeight, 2, 28, texels.data(), texels.size()); // R8G8B8A8_UNORM
+
+    const GameEngine::Image::Image8 image = RequestThumbnail(root / "levels.dds", root / "Thumbnails");
+    ASSERT_TRUE(image.Valid);
+    EXPECT_EQ(image.Width, kWidth / 2);
+    EXPECT_EQ(image.Height, kHeight / 2);
+    EXPECT_EQ(Texel(image, 100, 1), (std::array<uint8_t, 4>{0, 255, 0, 255}));
+}
+
+// A KTX2 file, here one that the texture cook wrote, gets a thumbnail with its texels.
+TEST_F(ContainerThumbnailTest, Ktx2FileGetsAThumbnail)
+{
+#if !defined(GE_HAVE_KTX)
+    GTEST_SKIP() << "this build has no KTX support";
+#else
+    constexpr uint32_t kSide = 2 * TextureThumbnailHandler::kThumbLongEdge;
+    const auto root = MakeTempRoot("ktx2");
+    std::vector<uint8_t> pixels(static_cast<size_t>(kSide) * kSide * 4);
+    for (size_t texel = 0; texel < pixels.size(); texel += 4)
+        std::memcpy(pixels.data() + texel, std::array<uint8_t, 4>{40, 120, 200, 255}.data(), 4);
+    ASSERT_TRUE(GameEngine::Image::WritePngFile(root / "source.png", pixels, kSide, kSide));
+    std::ifstream in(root / "source.png", std::ios::binary);
+    const std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    std::vector<uint8_t> ktx2;
+    std::string error;
+    ASSERT_TRUE(GameEngine::CookTexture(png.data(), png.size(), "source.png", ".png", {},
+                                        GameEngine::TextureCookOutput::Uncompressed, ktx2, error))
+        << error;
+    WriteBytes(root / "albedo.ktx2", std::string(ktx2.begin(), ktx2.end()));
+
+    const GameEngine::Image::Image8 image = RequestThumbnail(root / "albedo.ktx2", root / "Thumbnails");
+    ASSERT_TRUE(image.Valid);
+    EXPECT_EQ(image.Width, static_cast<uint32_t>(TextureThumbnailHandler::kThumbLongEdge));
+    EXPECT_EQ(image.Height, static_cast<uint32_t>(TextureThumbnailHandler::kThumbLongEdge));
+    EXPECT_EQ(Texel(image, 300, 100), (std::array<uint8_t, 4>{40, 120, 200, 255}));
+#endif
 }

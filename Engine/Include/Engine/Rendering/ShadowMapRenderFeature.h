@@ -771,8 +771,11 @@ class ShadowMapRenderFeature : public IRenderFeature
     void SetFitFreezeEnabled(bool enabled) { m_FitFreezeEnabled = enabled; }
 
     // True when the view keeps a static caster layer. Never for a probe or on-demand view, above
-    // kMaxStaticCasterLayerResolution, or on a device without the layer copy and GPU-driven draws.
+    // kMaxStaticCasterLayerResolution, or on a device that DeviceKeepsStaticCasterLayers refuses.
     bool ViewKeepsStaticCasterLayer(const Rendering::ViewDesc& view) const;
+    // True for a device with the layer copy and GPU-driven draws that does not prefer redrawing its static casters
+    // (RenderingDeviceCapabilities::prefersRedrawingStaticShadowCasters).
+    static bool DeviceKeepsStaticCasterLayers(const Rendering::RenderingDeviceCapabilities& caps);
     // True for every cascade of a view that keeps static caster layers.
     bool KeepsStaticCasterLayer(const Rendering::ViewDesc& view, uint32_t cascadeIndex) const;
     // The largest shadow resolution that keeps static caster layers (64 MiB a layer at 4096).

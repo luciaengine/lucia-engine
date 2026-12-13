@@ -59,7 +59,7 @@ bool ResampleRgba32F(std::span<const float> source, uint32_t sourceWidth, uint32
 }
 
 Image8 ResampleToLongEdge(std::span<const uint8_t> source, uint32_t sourceWidth, uint32_t sourceHeight,
-                          uint32_t longEdge)
+                          uint32_t longEdge, ResampleColorSpace colorSpace)
 {
     Image8 result{};
     if (longEdge == 0 || !IsResampleExtent(source.size(), sourceWidth, sourceHeight))
@@ -68,7 +68,7 @@ Image8 ResampleToLongEdge(std::span<const uint8_t> source, uint32_t sourceWidth,
     const uint32_t width = std::max(1u, static_cast<uint32_t>(std::lround(sourceWidth * scale)));
     const uint32_t height = std::max(1u, static_cast<uint32_t>(std::lround(sourceHeight * scale)));
     std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
-    if (!ResampleRgba8(source, sourceWidth, sourceHeight, pixels, width, height, ResampleColorSpace::Srgb))
+    if (!ResampleRgba8(source, sourceWidth, sourceHeight, pixels, width, height, colorSpace))
         return result;
     result.Pixels = std::move(pixels);
     result.Width = width;

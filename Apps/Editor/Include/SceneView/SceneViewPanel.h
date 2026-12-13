@@ -209,6 +209,10 @@ private:
     bool ToggleActiveViewport2DMode();
     void ApplyQuadViewKind(ViewportSlot slot);
     void UpdateQuadViewLabel(ViewportSlot slot);
+    // Sets the view that the pane's label names, then shows it.
+    void SetViewLabelKind(ViewportSlot slot, QuadViewKind kind);
+    // Shows "2D" while the pane's camera is in 2D mode, otherwise the name of its view.
+    void SyncViewLabel(ViewportSlot slot);
     static const char* GetQuadViewKindLabel(QuadViewKind kind);
     static const char* GetQuadViewKindMenuLabel(QuadViewKind kind);
     static const char* GetViewportSlotMenuLabel(ViewportSlot slot);
@@ -316,6 +320,8 @@ private:
     std::array<UIElement*, static_cast<size_t>(ViewportSlot::Count)> m_ViewportSlots{};
     std::array<SceneViewport*, static_cast<size_t>(ViewportSlot::Count)> m_Viewports{}; // not owned
     std::array<Label*, static_cast<size_t>(ViewportSlot::Count)> m_ViewportLabels{};
+    // The view each label names outside 2D mode. A full view can name an axis view that no quad pane holds.
+    std::array<QuadViewKind, static_cast<size_t>(ViewportSlot::Count)> m_ViewLabelKinds{};
     UIElement* m_QuadSplitVerticalTop = nullptr; // not owned
     UIElement* m_QuadSplitVerticalBottom = nullptr; // not owned
     UIElement* m_QuadSplitHorizontal = nullptr; // not owned

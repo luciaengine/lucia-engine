@@ -1468,10 +1468,11 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
     ASSERT_GT(surface.size(), 200u) << "the grass surface read back empty or stripped to nothing";
 
     // The one mix that spans the blade's ground handover: grounded end to canopy end, weighted by
-    // the handover itself.
+    // the handover itself. The grounded end is the ground as it is now: dry, or wet by the ground's
+    // own response (Includes/terrain_wet_ground.glsl).
     std::vector<std::string> scheduleMixes;
     for (const std::string& arg : CallArguments(surface, "mix"))
-        if (arg.find("groundedEnd") != std::string::npos &&
+        if (arg.find("GroundedEnd") != std::string::npos &&
             arg.find("groundedRise") != std::string::npos)
             scheduleMixes.push_back(arg);
     ASSERT_EQ(scheduleMixes.size(), 1u)
@@ -1482,7 +1483,7 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
     grounded.erase(std::remove_if(grounded.begin(), grounded.end(),
                                   [](unsigned char c) { return std::isspace(c) != 0; }),
                    grounded.end());
-    EXPECT_EQ(grounded, "groundedEnd")
+    EXPECT_EQ(grounded, "wetGroundedEnd")
         << "the grounded end of the blade's ground handover is `" << grounded
         << "`, not the grounded colour itself — a scaled contact reads as a colour mismatch at the "
            "root rather than as the blade being seated in its ground";
@@ -1494,6 +1495,9 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
     EXPECT_NE(stripped.find("vec3groundedEnd=((tp.GrassEnabled&2u)!=0u)?terrainColor:rootColor;"),
               std::string::npos)
         << "the grounded colour is no longer the unscaled terrain colour under Splat Root Color";
+    EXPECT_NE(stripped.find("vec3wetGroundedEnd=((tp.GrassEnabled&2u)!=0u)?wetTerrainColor:rootColor*leafWetAlbedo;"),
+              std::string::npos)
+        << "the wet grounded colour is no longer the ground's own wet response under Splat Root Color";
 
     // The blade reflects as the ground over a longer span than it is coloured as the ground, so the
     // write that weights its face-on reflection reads the reflection's handover, not the colour's.
@@ -1550,11 +1554,21 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
         << "the vertex stage no longer hands the surface the coverage its site was placed with";
     EXPECT_NE(stripped.find("o.baseColor=col;o.lightVisibility=canopyOcclusion;"), std::string::npos)
         << "the blade no longer hands its canopy shade to the lighting as the light that reaches it";
-    // Wetness glosses only the leaf's share of the reflection: the root and the far-settled blade
-    // reflect as the ground, and the terrain surface takes no wetness term.
-    EXPECT_NE(stripped.find("o.roughness*=mix(1.0,0.65,Light.uClimate.y*(1.0-o.specularWeight));"),
+    // Wetness: the root's colour and the share of the reflection that reflects as the ground take
+    // the ground's own wet response (Includes/terrain_wet_ground.glsl), at the grass layer's porosity.
+    EXPECT_NE(stripped.find("vec3wetTerrainColor=TerrainWetAlbedo(terrainColor,wetness,groundPorosity,tp.WetDarkening);"),
               std::string::npos)
-        << "the wet gloss reaches the root, which reflects as the ground the terrain does not wet";
+        << "the blade root no longer takes the ground's wet colour";
+    EXPECT_NE(stripped.find("col=mix(wetGroundedEnd,col,groundedRise);"), std::string::npos)
+        << "the grounded end of the blade is no longer the wet ground";
+    EXPECT_NE(stripped.find("floatleafRoughness=GrassBladeRoughness(bladeWeight,mix(1.0,kGrassWetLeafRoughnessRatio,wetness*tp.WetGloss));"),
+              std::string::npos)
+        << "the wet film glosses the settled share of the blade, which reads as chrome into a low sun";
+    EXPECT_NE(stripped.find("floatgroundRoughness=o.roughness*TerrainWetRoughness(tp.GrassGroundRoughness,wetness,groundPorosity,tp.WetGloss)"
+                            "/max(tp.GrassGroundRoughness,kGrassWetGroundRoughnessFloor);"
+                            "o.roughness=mix(leafRoughness,groundRoughness,o.specularWeight);"),
+              std::string::npos)
+        << "the root's reflection no longer takes the wet ground's change of gloss";
     std::ifstream groundFile(std::string(CBT_SHADER_SOURCE_DIR) + "/cbt_surface.glsl");
     ASSERT_TRUE(groundFile.good()) << "cannot read cbt_surface.glsl";
     std::string ground = StripComments(std::string((std::istreambuf_iterator<char>(groundFile)),
@@ -1567,6 +1581,10 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
         << "the ground no longer occludes by the row's canopy depth over the placement's field coverage";
     EXPECT_NE(ground.find("CBT_GrassRegionControls(tp,sIn.uv0)));"), std::string::npos)
         << "the ground's field coverage no longer reads the grass region controls";
+    EXPECT_NE(ground.find("baseColor=TerrainWetAlbedo(baseColor,wetness,porosity,tp.WetDarkening);"
+                          "roughness=TerrainWetRoughness(roughness,wetness,porosity,tp.WetGloss);"),
+              std::string::npos)
+        << "the ground no longer takes the wet response the blade root takes";
     EXPECT_NE(ground.find("o.baseColor=baseColor;o.lightVisibility=grassCanopy;"), std::string::npos)
         << "the ground no longer hands its canopy shade to the lighting as the light that reaches it";
     EXPECT_NE(ground.find("floatgrassCanopy=1.0;if(tp.GrassCanopyOcclusion>0.0){grassCanopy=GrassGroundCanopyOcclusion("),

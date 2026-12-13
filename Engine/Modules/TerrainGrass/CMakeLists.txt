@@ -179,6 +179,23 @@ if(BUILD_TESTING)
             COMMENT "Extracting the colour map apply from terrain_color_map.glsl"
             VERBATIM)
 
+        # And for the ground's wet response, which the ground and the blade root share.
+        set(TERRAIN_WET_GROUND_GLSL
+            ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Shaders/Includes/terrain_wet_ground.glsl)
+        set(TERRAIN_WET_GROUND_HEADER
+            ${CMAKE_CURRENT_BINARY_DIR}/generated/TerrainWetGroundExtracted.h)
+        add_custom_command(
+            OUTPUT ${TERRAIN_WET_GROUND_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${TERRAIN_WET_GROUND_GLSL}
+                                     -DOUT=${TERRAIN_WET_GROUND_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_TERRAIN_WET_GROUND_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_TERRAIN_WET_GROUND_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${TERRAIN_WET_GROUND_GLSL}
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the wet ground response from terrain_wet_ground.glsl"
+            VERBATIM)
+
         # And for the instance's packed blade shape and per-blade random, so the round trip runs on
         # the shipped GLSL pack and unpack.
         set(GRASS_CLUMP_GLSL ${CMAKE_CURRENT_SOURCE_DIR}/Shaders/TerrainGrass/grass_clump.glsl)
@@ -366,12 +383,14 @@ if(BUILD_TESTING)
             ${CBT_SURFACE_PAGE_LEVEL_HEADER}
             ${GRASS_CANOPY_HEADER}
             ${TERRAIN_COLOR_MAP_HEADER}
+            ${TERRAIN_WET_GROUND_HEADER}
             ${GRASS_BLADE_VERTEX_HEADER}
             ${GRASS_WIND_SEED_HEADER}
             Tests/TerrainGrassPlacementStatsTests.cpp
             Tests/GrassPlacementModelTests.cpp
             Tests/GrassCellBoxTests.cpp
             Tests/TerrainColorMapApplyTests.cpp
+            Tests/TerrainWetGroundTests.cpp
             Tests/GrassPlacementElisionTests.cpp
             Source/GrassPlacementElisionInputs.cpp
             Tests/GrassSurfaceSourceTests.cpp

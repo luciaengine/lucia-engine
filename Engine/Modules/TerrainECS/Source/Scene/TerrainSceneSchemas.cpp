@@ -21,6 +21,7 @@
 #include "AssetCore/GUID.h"
 #include "Logger/Logger.h"
 #include "Types/FlatSet.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <format>
@@ -257,6 +258,11 @@ public:
         if (c->SeaLevel > Components::kNoTerrainSeaLevel)
             outLines.push_back("Terrain.seaLevel = " + FormatFloat(c->SeaLevel));
         outLines.push_back("Terrain.materialTiling = " + FormatFloat(c->MaterialTiling));
+        // The wet response; the physical default writes nothing.
+        if (c->WetDarkening != 1.0f)
+            outLines.push_back("Terrain.wetDarkening = " + FormatFloat(c->WetDarkening));
+        if (c->WetGloss != 1.0f)
+            outLines.push_back("Terrain.wetGloss = " + FormatFloat(c->WetGloss));
         // The material library ref. The materials themselves live in the .terrainmatlib;
         // only the reference belongs in the scene, so two terrains can share one library.
         if (!c->MaterialLibraryGuid.IsNull())
@@ -537,6 +543,16 @@ public:
         else if (property == "materialtiling")
         {
             if (!ParseFloat(value, c.MaterialTiling, outError)) return false;
+        }
+        else if (property == "wetdarkening")
+        {
+            if (!ParseFloat(value, c.WetDarkening, outError)) return false;
+            c.WetDarkening = Math::Clamp01(c.WetDarkening);
+        }
+        else if (property == "wetgloss")
+        {
+            if (!ParseFloat(value, c.WetGloss, outError)) return false;
+            c.WetGloss = Math::Clamp01(c.WetGloss);
         }
         else if (property == "materiallibrary")
         {
