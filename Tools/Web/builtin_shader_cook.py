@@ -51,6 +51,8 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "encode_srgb": {"vs": "fullscreen_noinput.vert", "fs": "encode_srgb.frag"},
     "tonemap": {"vs": "fullscreen_noinput.vert", "fs": "tonemap.frag"},
     "copy": {"vs": "fullscreen_noinput.vert", "fs": "copy.frag"},
+    # A view drawn into a render target or into its rect of the canvas (ViewCompositePass).
+    "view_composite": {"vs": "fullscreen_noinput.vert", "fs": "view_composite.frag"},
     "scene_grab_resolve": {"vs": "fullscreen_noinput.vert", "fs": "scene_grab_resolve.frag"},
     "msaa_color_resolve": {"vs": "fullscreen_noinput.vert", "fs": "msaa_color_resolve.frag"},
     "msaa_color_resolve_bloom_delta": {"vs": "fullscreen_noinput.vert", "fs": "msaa_color_resolve_bloom_delta.frag"},
