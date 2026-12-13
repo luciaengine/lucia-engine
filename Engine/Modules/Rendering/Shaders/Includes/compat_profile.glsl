@@ -30,11 +30,14 @@
 // SPIR-V op (OpFUnordNotEqual, not OpIsNan) that a fast-math driver may fold
 // away, so only the compat arm takes it.
 #define GE_IS_NAN(v) notEqual(v, v)
+// WGSL has no isinf either: an infinity is the all-ones exponent with a zero mantissa. Vector arguments only.
+#define GE_IS_INF(v) equal(floatBitsToUint(v) & 0x7fffffffu, floatBitsToUint(v) * 0u + 0x7f800000u)
 #else
 #define GE_DFDX(v) dFdx(v)
 #define GE_DFDY(v) dFdy(v)
 #define GE_ARRAY_IMAGE_SIZE(img, layers) imageSize(img)
 #define GE_IS_NAN(v) isnan(v)
+#define GE_IS_INF(v) isinf(v)
 #endif
 
 #endif // GE_COMPAT_PROFILE_GLSL

@@ -92,11 +92,14 @@ vec3 GE_SchlickFresnelRoughness(vec3 F0, float cosTheta, float roughness)
     return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - cosTheta, 5.0);
 }
 
+// The isotropic GGX lobe. The literals carry the `f` suffix because the block is compiled as C++ by the
+// host tests (GlslShim.h).
+// GE_SHARED_GGX_LOBE_BEGIN
 float GE_D_GGX(float NdotH, float a)
 {
     a = max(a, GE_MIN_GGX_ALPHA); // keep a near-mirror lobe well-defined (base + coat callers pass raw alpha)
     float a2 = a * a;
-    float d = (NdotH * NdotH) * (a2 - 1.0) + 1.0;
+    float d = (NdotH * NdotH) * (a2 - 1.0f) + 1.0f;
     return a2 / (GE_PI * d * d);
 }
 
@@ -107,10 +110,11 @@ float GE_D_GGX(float NdotH, float a)
 float GE_V_SmithGGX(float NdotV, float NdotL, float alpha)
 {
     float a2 = alpha * alpha;
-    float lambdaV = NdotL * sqrt(NdotV * NdotV * (1.0 - a2) + a2);
-    float lambdaL = NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2);
-    return 0.5 / max(lambdaV + lambdaL, 1e-5);
+    float lambdaV = NdotL * sqrt(NdotV * NdotV * (1.0f - a2) + a2);
+    float lambdaL = NdotV * sqrt(NdotL * NdotL * (1.0f - a2) + a2);
+    return 0.5f / max(lambdaV + lambdaL, 1e-5f);
 }
+// GE_SHARED_GGX_LOBE_END
 
 // Anisotropic GGX NDF (Filament D_GGX_Anisotropic, numerically-stable vec3 form).
 // at/ab are the per-axis alphas and must be pre-floored by the caller. Reduces to

@@ -193,19 +193,19 @@ TEST(TerrainGrassClamps, TranslucencyHoldsBetweenOpaqueAndAThinLeaf)
     EXPECT_FLOAT_EQ(Components::kMaxTerrainGrassTranslucency, 1.0f);
 }
 
-TEST(TerrainGrassClamps, GroundTintHeightHoldsAboveTheRootAndAtMostTheTip)
+TEST(TerrainGrassClamps, GroundTintHeightHoldsAboveTheRootAndWithinItsMetres)
 {
     Components::TerrainGrass grass{};
     grass.GroundTintHeight = 0.0f;
     ClampFields(grass);
     EXPECT_FLOAT_EQ(grass.GroundTintHeight, Components::kMinTerrainGrassGroundTintHeight);
-    EXPECT_FLOAT_EQ(Components::kMinTerrainGrassGroundTintHeight, 0.01f);
+    EXPECT_FLOAT_EQ(Components::kMinTerrainGrassGroundTintHeight, 0.005f);
     grass.GroundTintHeight = 0.75f;
     ClampFields(grass);
     EXPECT_FLOAT_EQ(grass.GroundTintHeight, 0.75f);
-    grass.GroundTintHeight = 2.0f;
+    grass.GroundTintHeight = 5.0f;
     ClampFields(grass);
-    EXPECT_FLOAT_EQ(grass.GroundTintHeight, 1.0f);
+    EXPECT_FLOAT_EQ(grass.GroundTintHeight, Components::kMaxTerrainGrassGroundSpan);
 }
 
 TEST(TerrainGrassClamps, RootFadeSpanStaysNonEmpty)
@@ -222,8 +222,8 @@ TEST(TerrainGrassClamps, RootFadeSpanStaysNonEmpty)
     grass.RootFadeStart = 5.0f;
     grass.RootFadeEnd = 5.0f;
     ClampFields(grass);
-    EXPECT_FLOAT_EQ(grass.RootFadeStart, 1.0f - kSpan);
-    EXPECT_FLOAT_EQ(grass.RootFadeEnd, 1.0f);
+    EXPECT_FLOAT_EQ(grass.RootFadeStart, Components::kMaxTerrainGrassGroundSpan - kSpan);
+    EXPECT_FLOAT_EQ(grass.RootFadeEnd, Components::kMaxTerrainGrassGroundSpan);
 
     // The start may sit below the root; the end still has to sit above the start.
     grass = Components::TerrainGrass{};

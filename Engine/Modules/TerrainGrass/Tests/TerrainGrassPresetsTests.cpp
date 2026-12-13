@@ -133,7 +133,7 @@ TEST(TerrainGrassPresets, StylizedIsAnEvenMossGreenFieldInSoftClumps)
     EXPECT_FLOAT_EQ(picked.RandomBrightness, 0.1f);
     EXPECT_FLOAT_EQ(picked.HueVariation, 0.035f);
     EXPECT_FLOAT_EQ(picked.Translucency, 0.35f);
-    EXPECT_FLOAT_EQ(picked.RootFadeEnd, 0.3f);
+    EXPECT_FLOAT_EQ(picked.RootFadeEnd, 0.15f);
     EXPECT_FLOAT_EQ(picked.CanopyShade, 0.85f);
 }
 

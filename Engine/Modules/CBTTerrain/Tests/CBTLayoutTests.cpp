@@ -716,7 +716,7 @@ TEST(CBTLayout, PlanarMaterialsTapEveryMapOnceAtTheFootprintUV)
         albedo, std::regex(R"(if\s*\(\s*CBT_MatIsPlanar\(mat\)\s*\)\s*return\s+CBT_PlanarTap\(slot,\s*mat\.AlbedoTex,\s*mat\.HexRotStrength,\s*uv\s*\))")))
         << "CBT_MaterialAlbedo does not take a Planar material's albedo at uv.Planar";
     EXPECT_TRUE(std::regex_search(
-        surface, std::regex(R"(if\s*\(\s*CBT_MatIsPlanar\(mat\)\s*\)\s*return\s+CBT_PlanarTap\(slot,\s*mat\.OrmTex,\s*mat\.HexRotStrength,\s*uv\s*\))")))
+        albedo, std::regex(R"(if\s*\(\s*CBT_MatIsPlanar\(mat\)\s*\)\s*return\s+CBT_PlanarTap\(slot,\s*mat\.OrmTex,\s*mat\.HexRotStrength,\s*uv\s*\))")))
         << "CBT_MaterialOrm does not take a Planar material's ORM at uv.Planar";
 
     // The normal arm: decoded at uv.Planar, folded and swizzled on the XZ frame.

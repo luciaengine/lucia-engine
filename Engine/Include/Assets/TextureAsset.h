@@ -41,7 +41,7 @@ enum class TextureFormat {
     // TextureColorSpace, not the format: the GPU view format (e.g. BC7_SRGB
     // vs BC7_UNORM) is chosen at upload time. BC1/BC4 use 8 bytes/block, the
     // rest 16. Produced by the import cook (TextureCook) and by authored
-    // KTX2/BasisU containers (BC7 transcode target). BC3 comes only from DDS files.
+    // KTX2/BasisU containers (BC7 transcode target). BC3 comes only from DDS and KTX1 files.
     BC1,
     BC3,
     BC4,
@@ -223,9 +223,9 @@ public:
     static void SetGpuTranscodeTarget(TextureGpuTranscodeTarget target, bool requireBlockAlignedBase = false);
     static TextureGpuTranscodeTarget GetGpuTranscodeTarget();
 
-    /// Reads the base level size of the DDS or KTX2 file at `file` from its header. Reads at most the
-    /// first 148 bytes and no texels. False when the file is neither, when its header is damaged or
-    /// cut short, or when it is a DDS file that does not load. Logs nothing.
+    /// Reads the base level size of the DDS, KTX1 or KTX2 file at `file` from its header. Reads at most the
+    /// first 148 bytes and no texels. False when the file is none of them, when its header is damaged or
+    /// cut short, or when it is a DDS or KTX1 file that does not load. Logs nothing.
     static bool ReadContainerSize(const std::filesystem::path& file, uint32& width, uint32& height);
 
     /** The next batch of reads of a texture load (AssetParser::NextLoadStep), from the files read so far. A cook
@@ -460,6 +460,9 @@ private:
      */
     bool LoadWithKTXFromData(std::span<const uint8> data, const std::filesystem::path& file,
                              TextureGpuTranscodeTarget target = GetGpuTranscodeTarget());
+
+    /// Loads the KTX1 file in `data`, which starts with the KTX1 identifier.
+    bool LoadKtx1FromData(std::span<const uint8> data);
 
     /// Loads the KTX2 file in `data`. A container with no Basis payload, no supercompression and no
     /// gaps between its levels puts them in place inside `data`, which becomes the payload with no

@@ -1499,17 +1499,17 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
               std::string::npos)
         << "the wet grounded colour is no longer the ground's own wet response under Splat Root Color";
 
-    // The blade reflects as the ground over a longer span than it is coloured as the ground, so the
-    // write that weights its face-on reflection reads the reflection's handover, not the colour's.
+    // The blade reflects as the ground only in its contact, a shorter span than it is coloured as the
+    // ground, so the write that weights its face-on reflection reads the contact's rise, not the colour's.
     std::vector<std::string> weightWrites;
     for (const std::string& arg : CallArguments(surface, "GrassBladeSpecularWeight"))
         if (arg.find("float") == std::string::npos)
             weightWrites.push_back(arg);
     ASSERT_EQ(weightWrites.size(), 1u)
         << "expected exactly one specular weight write in the grass surface, found " << weightWrites.size();
-    EXPECT_NE(weightWrites[0].find("reflectionRise"), std::string::npos)
+    EXPECT_NE(weightWrites[0].find("contactRise"), std::string::npos)
         << "the specular weight reads `" << weightWrites[0]
-        << "`, not the reflection's handover: the leaf colour shows at the base before the contact fades";
+        << "`, not the contact's rise: the ground's sheen runs up the blade and ends in a band";
     EXPECT_EQ(weightWrites[0].find("groundedRise"), std::string::npos)
         << "the specular weight reads the colour's handover `" << weightWrites[0] << "`";
 
@@ -1546,14 +1546,24 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
                                             C::GrassFieldCoverage(1.0f, C::vec2(1.0f, 0.0f))),
               1.0f);
     // And both sides apply it, from the one row field, on the ground where the placement spawns.
-    EXPECT_NE(stripped.find("floatcanopyOcclusion=GrassBladeCanopyOcclusion(tp.GrassCanopyOcclusion,vGrassCoverage,t);"),
+    EXPECT_NE(stripped.find("floatcanopyOcclusion=GrassBladeCanopyOcclusion(tp.GrassCanopyOcclusion,vGrassFoot.x,t);"),
               std::string::npos)
         << "the blade no longer takes the row's canopy depth at its site's coverage and its own height";
     const std::string vertex = ReadShaderSource("terrain_grass_vertex_modifier.glsl");
     EXPECT_NE(vertex.find("GrassUnpackCoverage(blade.RandAndCoverage)"), std::string::npos)
         << "the vertex stage no longer hands the surface the coverage its site was placed with";
-    EXPECT_NE(stripped.find("o.baseColor=col;o.lightVisibility=canopyOcclusion;"), std::string::npos)
-        << "the blade no longer hands its canopy shade to the lighting as the light that reaches it";
+    EXPECT_NE(stripped.find("o.baseColor=col;o.lightVisibility=canopyOcclusion*GrassBladeContactShade(contactRise,farSettle);"),
+              std::string::npos)
+        << "the blade no longer hands its canopy and contact shade to the lighting as the light that reaches it";
+    // The contact is a height in metres above the root, from the blade's own height, with the ground's
+    // roughness at the root.
+    EXPECT_NE(stripped.find("floatbladeHeight=vGrassFoot.y;floatheight=t*bladeHeight;"), std::string::npos)
+        << "the blade no longer measures its height in metres";
+    EXPECT_NE(stripped.find("floatcontactRise=GrassBladeContactRise(height);"), std::string::npos)
+        << "the contact no longer rises over its height in metres";
+    EXPECT_NE(stripped.find("o.roughness=GrassBladeContactRoughness(GrassBladeRoughness(bladeWeight,1.0),footRoughness,contactRise);"),
+              std::string::npos)
+        << "the contact no longer reflects with the ground's roughness at the root";
     // Wetness: the root's colour and the share of the reflection that reflects as the ground take
     // the ground's own wet response (Includes/terrain_wet_ground.glsl), at the grass layer's porosity.
     EXPECT_NE(stripped.find("vec3wetTerrainColor=TerrainWetAlbedo(terrainColor,wetness,groundPorosity,tp.WetDarkening);"),
@@ -1564,8 +1574,8 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
     EXPECT_NE(stripped.find("floatleafRoughness=GrassBladeRoughness(bladeWeight,mix(1.0,kGrassWetLeafRoughnessRatio,wetness*tp.WetGloss));"),
               std::string::npos)
         << "the wet film glosses the settled share of the blade, which reads as chrome into a low sun";
-    EXPECT_NE(stripped.find("floatgroundRoughness=o.roughness*TerrainWetRoughness(tp.GrassGroundRoughness,wetness,groundPorosity,tp.WetGloss)"
-                            "/max(tp.GrassGroundRoughness,kGrassWetGroundRoughnessFloor);"
+    EXPECT_NE(stripped.find("floatgroundRoughness=o.roughness*TerrainWetRoughness(footRoughness,wetness,groundPorosity,tp.WetGloss)"
+                            "/max(footRoughness,kGrassWetGroundRoughnessFloor);"
                             "o.roughness=mix(leafRoughness,groundRoughness,o.specularWeight);"),
               std::string::npos)
         << "the root's reflection no longer takes the wet ground's change of gloss";
@@ -1781,7 +1791,18 @@ TEST(GrassClumpModel, TheBladeShapeWordRoundTripsItsFourFields)
             EXPECT_NEAR(G::GrassUnpackCoverage(packed), coverage, 0.5f * kStep + 1e-6f);
         }
     }
-    EXPECT_EQ(G::GrassPackRandAndCoverage(1.0f, 1.0f) >> 24u, 0u) << "bits 24-31 stay unused";
+    EXPECT_EQ(G::GrassPackRandAndCoverage(1.0f, 1.0f) >> 24u, 0u) << "bits 24-31 are the ground roughness's";
+    // The ground roughness at the root to one unorm8 step, in bits 24-31, beside the random and the
+    // coverage, and clamped to [0, 1].
+    for (float32 roughness : {0.0f, 0.3f, 0.85f, 1.0f})
+    {
+        const uint32 packed = G::GrassPackRandAndCoverage(0.999f, 0.5f) | G::GrassPackGroundRoughness(roughness);
+        EXPECT_NEAR(G::GrassUnpackGroundRoughness(packed), roughness, 0.5f * kStep + 1e-6f);
+        EXPECT_NEAR(G::GrassUnpackRand(packed), 0.999f, 0.5f / 65535.0f + 1e-7f);
+        EXPECT_NEAR(G::GrassUnpackCoverage(packed), 0.5f, 0.5f * kStep + 1e-6f);
+    }
+    EXPECT_EQ(G::GrassUnpackGroundRoughness(G::GrassPackGroundRoughness(2.0f)), 1.0f);
+    EXPECT_EQ(G::GrassUnpackGroundRoughness(G::GrassPackGroundRoughness(-1.0f)), 0.0f);
 }
 
 // The root ground colour the placement compute packs and the vertex stage decodes: each channel

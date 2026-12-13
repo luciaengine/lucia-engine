@@ -1130,6 +1130,11 @@ CookedProgramFetch RecordCookedProgramRequest(std::string_view, const std::files
     return CookedProgramFetch::Pending;
 }
 
+CookedProgramFetch AnswerCookedProgramUnavailable(std::string_view, const std::filesystem::path&)
+{
+    return CookedProgramFetch::Unavailable;
+}
+
 std::filesystem::path FindProgramPackage(const std::filesystem::path& root)
 {
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
@@ -1192,4 +1197,38 @@ TEST_F(ShaderCompilationCacheEpochTest, AProgramBeingFetchedIsNotCachedAndIsAske
     EXPECT_EQ(served->fragmentBytes, cooked->fragmentBytes);
     EXPECT_EQ(m_cache.GetEntryCount(), 1u);
     EXPECT_FALSE(m_cache.IsAwaitingCookedProgram(key, ShaderSourceKind::SpirV));
+}
+
+TEST(CookedProgramMissError, AFailedFetchNamesTheProgramAndTheWebCookNotAWorkspacePathOrShaderc)
+{
+    ShaderProgramCompileRequest request{};
+    request.debugName = "FetchMissProbe";
+    request.cacheRoot = TestUtils::MakeUniqueTempDirectory("ge_cooked_program_miss") / ".workspace" / ".Cache" / "Shaders";
+    ShaderStageCompileSpec stage{};
+    stage.stage = "cs";
+    stage.sourcePath = request.cacheRoot / "fetch_miss_probe.comp";
+    stage.inlineSource = "#version 450\nlayout(local_size_x = 1) in;\nvoid main() {}\n";
+    request.stages = {stage};
+
+    struct CompilerOffWithFailingFetcher
+    {
+        CompilerOffWithFailingFetcher()
+        {
+            ShaderCompileService::SetCompilerAvailable(false);
+            ShaderCompileService::SetCookedProgramFetcher(&AnswerCookedProgramUnavailable);
+        }
+        ~CompilerOffWithFailingFetcher()
+        {
+            ShaderCompileService::SetCookedProgramFetcher(nullptr);
+            ShaderCompileService::SetCompilerAvailable(true);
+        }
+    } fetcher;
+
+    ShaderProgramCompileResult result{};
+    std::string error;
+    ASSERT_FALSE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::SpirV, result, &error));
+    EXPECT_NE(error.find(result.shaderPkgPath.parent_path().filename().string()), std::string::npos) << error;
+    EXPECT_NE(error.find("Tools/Web/export_web_player.py"), std::string::npos) << error;
+    EXPECT_EQ(error.find("shaderc"), std::string::npos) << error;
+    EXPECT_EQ(error.find(".workspace"), std::string::npos) << error;
 }

@@ -193,7 +193,8 @@ uint GrassClumpCodeFromFlags(uint flags)
 // fan because the terrain authors no clump.
 //
 // GrassBladeInstance::RandAndCoverage: bits 0-15 the per-blade random (unorm16), bits 16-23 the
-// field coverage at the blade's site (unorm8, terrain_grass_canopy.glsl), bits 24-31 unused.
+// field coverage at the blade's site (unorm8, terrain_grass_canopy.glsl), bits 24-31 the ground's
+// roughness at the blade's root (unorm8, written by the placement on the full profile only).
 //
 // GrassBladeInstance::RootColor: the ground colour under the blade's root, linear RGB clamped to
 // [0, 1], each channel stored as its square root in 10 bits (red in bits 0-9, green 10-19, blue
@@ -282,6 +283,18 @@ float GrassUnpackRand(uint packed)
 float GrassUnpackCoverage(uint packed)
 {
     return float((packed >> kGrassCoverageShift) & kGrassBladeShapeFieldMask) * (1.0f / 255.0f);
+}
+
+const uint kGrassGroundRoughnessShift = 24u;
+
+uint GrassPackGroundRoughness(float roughness)
+{
+    return GrassBladeShapeUnorm8(roughness) << kGrassGroundRoughnessShift;
+}
+
+float GrassUnpackGroundRoughness(uint packed)
+{
+    return float((packed >> kGrassGroundRoughnessShift) & kGrassBladeShapeFieldMask) * (1.0f / 255.0f);
 }
 
 const uint kGrassRootColorChannelMask = 1023u;

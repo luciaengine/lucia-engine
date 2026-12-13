@@ -327,7 +327,9 @@ void WriteGrassParams(Terrain::TerrainGPUParams& params,
     params.GrassBrightness = grass ? std::max(0.0f, grass->Brightness) : 1.0f;
     params.GrassGroundingStrength = grass ? Math::Clamp01(grass->GroundingStrength) : 0.0f;
     params.GrassGroundTintHeight =
-        grass ? std::clamp(grass->GroundTintHeight, Components::kMinTerrainGrassGroundTintHeight, 1.0f) : 1.0f;
+        grass ? std::clamp(grass->GroundTintHeight, Components::kMinTerrainGrassGroundTintHeight,
+                           Components::kMaxTerrainGrassGroundSpan)
+              : Components::kMaxTerrainGrassGroundSpan;
     params.GrassRandomScale = grass ? std::max(0.0f, grass->RandomScale) : 0.0f;
     params.GrassRandomBrightness = grass ? std::max(0.0f, grass->RandomBrightness) : 0.0f;
     params.GrassTranslucency = grass ? std::max(0.0f, grass->Translucency) : 0.0f;
@@ -346,8 +348,8 @@ void WriteGrassParams(Terrain::TerrainGPUParams& params,
     params.GrassClumpAlignment = grass ? Math::Clamp01(grass->ClumpAlignment) : 0.0f;
     params.GrassClumpTaper = grass ? Math::Clamp01(grass->ClumpTaper) : 0.0f;
     params.GrassHueVariation = grass ? Math::Clamp01(grass->HueVariation) : 0.0f;
-    params.GrassRootFadeStart = grass ? std::clamp(grass->RootFadeStart, Components::kMinTerrainGrassRootFadeStart, 1.0f - Components::kMinTerrainGrassRootFadeSpan) : 0.0f;
-    params.GrassRootFadeEnd = grass ? std::clamp(grass->RootFadeEnd, params.GrassRootFadeStart + Components::kMinTerrainGrassRootFadeSpan, 1.0f) : 1.0f;
+    params.GrassRootFadeStart = grass ? std::clamp(grass->RootFadeStart, Components::kMinTerrainGrassRootFadeStart, Components::kMaxTerrainGrassGroundSpan - Components::kMinTerrainGrassRootFadeSpan) : 0.0f;
+    params.GrassRootFadeEnd = grass ? std::clamp(grass->RootFadeEnd, params.GrassRootFadeStart + Components::kMinTerrainGrassRootFadeSpan, Components::kMaxTerrainGrassGroundSpan) : Components::kMaxTerrainGrassGroundSpan;
     ApplyGrassTextureParams(params, grass, renderServices);
     if (placementWaitsForField)
         params.GrassEnabled &= ~Terrain::kTerrainGrassBitEnabled;
