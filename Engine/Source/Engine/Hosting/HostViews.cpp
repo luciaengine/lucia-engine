@@ -23,22 +23,10 @@ namespace
 {
 constexpr uint32 kTargetViewSamples = 4;
 constexpr ColorLinear kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
-
-Rendering::TextureDesc MakeViewTargetDesc(uint32 width, uint32 height, uint32 format, uint32 usage, uint32 samples,
-                                          const char* debugName)
-{
-    Rendering::TextureDesc desc{};
-    desc.width = width;
-    desc.height = height;
-    desc.depth = 1;
-    desc.mipLevels = 1;
-    desc.arrayLayers = 1;
-    desc.sampleCount = samples;
-    desc.format = format;
-    desc.usage = usage;
-    desc.debugName = debugName;
-    return desc;
-}
+constexpr Rendering::TextureFormat kCanvasFormat = Rendering::TextureFormat::R16G16B16A16_FLOAT;
+constexpr uint32 kCanvasUsage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
+                                static_cast<uint32>(Rendering::TextureUsage::ShaderResource) |
+                                static_cast<uint32>(Rendering::TextureUsage::TransferSrc);
 
 bool IsTargetView(const HostViewRecord& record)
 {
@@ -102,19 +90,22 @@ const HostViewRecord* HostViews::SingleCanvasView(uint32 canvasWidth, uint32 can
 
 size_t HostViews::AcquirePooledView(const HostViewRecord& record)
 {
-    // A view recorded twice in one frame takes a second pooled view: each draw keeps its own targets.
+    // A view recorded twice in one frame takes a second pooled view: each draw keeps its own targets. The key has
+    // no viewport position: a view that moves keeps its view, its history and its targets.
     for (size_t index = 0; index < m_Pool.size(); ++index)
     {
         const PooledView& pooled = m_Pool[index];
         if (pooled.View != 0 && pooled.LastFrame != m_FrameCount && pooled.Camera == record.Camera &&
-            pooled.Target == record.Target && pooled.Viewport == record.Viewport)
+            pooled.Target == record.Target && pooled.Width == record.Viewport.Width &&
+            pooled.Height == record.Viewport.Height)
             return index;
     }
     Engine::Renderer::ViewRegistry& views = m_RenderServices.Views();
     PooledView pooled{};
     pooled.Camera = record.Camera;
     pooled.Target = record.Target;
-    pooled.Viewport = record.Viewport;
+    pooled.Width = record.Viewport.Width;
+    pooled.Height = record.Viewport.Height;
     pooled.CameraId = views.AllocateCamera("HostViews.Camera");
     // On demand: a pooled view that a frame does not record sleeps.
     pooled.View = views.AllocateView("HostViews.View", pooled.CameraId, Rendering::ViewPurpose::Game,
@@ -213,40 +204,25 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     m_ViewTargets.clear();
     m_StageEnds.clear();
     m_Canvas = {};
-    m_CanvasCleared = false;
+    m_CanvasWritten = false;
     const Rendering::IDevice* device = m_RenderServices.GetDevice();
     if (!device)
         return;
-    const uint32 colorUsage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
-                              static_cast<uint32>(Rendering::TextureUsage::ShaderResource);
-    const uint32 depthUsage = static_cast<uint32>(Rendering::TextureUsage::DepthStencil) |
-                              static_cast<uint32>(Rendering::TextureUsage::ShaderResource);
-    const uint32 colorFormat = static_cast<uint32>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
-    const uint32 depthFormat = static_cast<uint32>(device->GetCapabilities().preferredDepthAndStencilFormat);
+    const Rendering::TextureFormat depthFormat = device->GetCapabilities().preferredDepthAndStencilFormat;
     for (size_t index = 0; index < m_FrameViews.size(); ++index)
     {
         const FrameView& view = m_FrameViews[index];
         const PooledView& pooled = m_Pool[view.Pooled];
-        const uint32 width = static_cast<uint32>(view.Record.Viewport.Width);
-        const uint32 height = static_cast<uint32>(view.Record.Viewport.Height);
-        Engine::Renderer::Pipeline::ViewTargetsRG targets{};
-        targets.View = pooled.View;
-        targets.Color = frame.ImportPersistentTexture(
-            pooled.ColorName.c_str(),
-            MakeViewTargetDesc(width, height, colorFormat, colorUsage, view.Samples, pooled.ColorName.c_str()));
-        targets.Depth = frame.ImportPersistentTexture(
-            pooled.DepthName.c_str(),
-            MakeViewTargetDesc(width, height, depthFormat, depthUsage, view.Samples, pooled.DepthName.c_str()));
-        if (view.Samples > 1)
-            targets.Resolve = frame.ImportPersistentTexture(
-                pooled.ResolveName.c_str(),
-                MakeViewTargetDesc(width, height, colorFormat, colorUsage, 1u, pooled.ResolveName.c_str()));
-        m_ViewTargets.push_back(targets);
+        const Engine::Renderer::Pipeline::ViewTargetNamesRG names{pooled.ColorName.c_str(), pooled.DepthName.c_str(),
+                                                                  pooled.ResolveName.c_str()};
+        m_ViewTargets.push_back(Engine::Renderer::Pipeline::ImportViewTargetsRG(
+            frame, pooled.View, names, static_cast<uint32>(view.Record.Viewport.Width),
+            static_cast<uint32>(view.Record.Viewport.Height), view.Samples, depthFormat));
         // A render target's write ends the stage: a later view can sample it.
         if (IsTargetView(view.Record) && index + 1 < m_FrameViews.size())
             m_StageEnds.push_back(static_cast<uint32_t>(index + 1));
     }
-    m_Canvas = ImportCanvas(frame);
+    m_Canvas = ImportCanvas(frame, m_CanvasFresh);
     if (m_ViewTargets.empty())
         return;
     m_StageEnds.push_back(static_cast<uint32_t>(m_ViewTargets.size()));
@@ -256,27 +232,41 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     { DeclareStageComposites(stageFrame, stage); };
 }
 
-RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame)
+RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame, bool drawnOver)
 {
-    // A frame with no canvas view shows a transparent canvas.
-    if (m_Canvas.IsValid() && !m_CanvasCleared)
+    if (!m_Canvas.IsValid())
+        return m_Canvas;
+    // A frame with no canvas view re-presents the last composite. A canvas with no composite in it is transparent.
+    if (!m_CanvasWritten && (m_CanvasFresh || !m_CanvasHoldsLastFrame))
     {
         DeclareCanvasClear(frame, m_Canvas);
-        m_CanvasCleared = true;
+        m_CanvasWritten = true;
     }
-    return m_Canvas;
+    if (m_CanvasWritten)
+        frame.MarkPersistentTextureInitialized(m_Canvas);
+    if (!drawnOver)
+        return m_Canvas;
+    // A later pass draws on a copy, so the canvas keeps only the views' image.
+    const RG::RGTexture copy = frame.CreateTexture(
+        "HostViews.CanvasCopy",
+        Engine::Renderer::Pipeline::MakeViewTargetDescRG("HostViews.CanvasCopy", std::max(1u, m_CanvasWidth),
+                                                         std::max(1u, m_CanvasHeight), kCanvasFormat, kCanvasUsage, 1u));
+    Rendering::Passes::ViewCompositeParamsRG composite{};
+    composite.Source = m_Canvas;
+    composite.Destination = copy;
+    composite.Viewport = {0, 0, static_cast<int32_t>(std::max(1u, m_CanvasWidth)),
+                          static_cast<int32_t>(std::max(1u, m_CanvasHeight))};
+    return Rendering::Passes::AddViewCompositePassRG(frame, composite, "HostViews.CanvasCopy").IsValid() ? copy
+                                                                                                        : m_Canvas;
 }
 
-RG::RGTexture HostViews::ImportCanvas(RG::RGFrame& frame) const
+RG::RGTexture HostViews::ImportCanvas(RG::RGFrame& frame, bool& fresh) const
 {
-    const uint32 usage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
-                         static_cast<uint32>(Rendering::TextureUsage::ShaderResource) |
-                         static_cast<uint32>(Rendering::TextureUsage::TransferSrc);
     return frame.ImportPersistentTexture(
         "HostViews.Canvas",
-        MakeViewTargetDesc(std::max(1u, m_CanvasWidth), std::max(1u, m_CanvasHeight),
-                           static_cast<uint32>(Rendering::TextureFormat::R16G16B16A16_FLOAT), usage, 1u,
-                           "HostViews.Canvas"));
+        Engine::Renderer::Pipeline::MakeViewTargetDescRG("HostViews.Canvas", std::max(1u, m_CanvasWidth),
+                                                         std::max(1u, m_CanvasHeight), kCanvasFormat, kCanvasUsage, 1u),
+        &fresh);
 }
 
 void HostViews::DeclareStageComposites(RG::RGFrame& frame, uint32 stage)
@@ -307,11 +297,11 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
     composite.Blend = view.Record.Clear ? Rendering::Passes::ViewCompositeBlend::Replace
                                         : Rendering::Passes::ViewCompositeBlend::PremultipliedOver;
     composite.Clear = view.Record.Clear;
-    // A canvas starts each frame transparent, as a drawing buffer that is not preserved does.
-    if (!target && !m_CanvasCleared && !ClearsWholeDestination(view.Record))
+    // A frame that draws the canvas starts it transparent, as a drawing buffer that is not preserved does.
+    if (!target && !m_CanvasWritten && !ClearsWholeDestination(view.Record))
         DeclareCanvasClear(frame, m_Canvas);
     if (!target)
-        m_CanvasCleared = true;
+        m_CanvasWritten = true;
     if (!Rendering::Passes::AddViewCompositePassRG(frame, composite, target ? "HostViews.TargetComposite"
                                                                              : "HostViews.CanvasComposite")
              .IsValid())
@@ -331,6 +321,7 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
 void HostViews::EndFrame()
 {
     ++m_FrameCount;
+    m_CanvasHoldsLastFrame = m_Canvas.IsValid();
     m_Canvas = {};
     m_Records.clear();
     m_FrameViews.clear();

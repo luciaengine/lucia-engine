@@ -64,8 +64,6 @@ class RenderTargetTextures final
     uint32 Height(RenderTargetTextureHandle handle) const;
     /// Increments at each MarkWritten.
     uint64 Revision(RenderTargetTextureHandle handle) const;
-    /// The name the frame imports the texture under.
-    const std::string& Name(RenderTargetTextureHandle handle) const;
     /// One view of each mip; empty when the texture has one mip or does not exist.
     std::span<const Rendering::TextureViewHandle> MipViews(RenderTargetTextureHandle handle) const;
 

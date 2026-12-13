@@ -21,7 +21,7 @@ struct MipChainDeviceState
     PipelineDesc Pipeline{};
     GraphicsPipelineId PipelineId{};
     SamplerHandle Sampler{};
-    bool LoadAttempted = false;
+    bool WarnedLoad = false;
 };
 
 // Boxed: a pass keeps a pointer to its device state from declaration to record.
@@ -36,13 +36,15 @@ MipChainDeviceState* EnsureMipChainState(IDevice& device)
         device.RegisterPerDeviceCacheCleanup("Passes.MipChain", [](IDevice* d) { CleanupMipChainPassForDevice(d); });
     }
     MipChainDeviceState& state = *slot;
-    if (!state.LoadAttempted)
+    // A failed load retries at the next declaration and logs once.
+    if (state.Pipeline.vertexShader.empty() &&
+        !RenderGraph::LoadCopyPipelineDesc(device.PreferredShaderSource(), "MipChain.Pipeline", "MipChain.Set0",
+                                           state.Layout, state.Pipeline) &&
+        !state.WarnedLoad)
     {
-        state.LoadAttempted = true;
-        if (!RenderGraph::LoadCopyPipelineDesc(device.PreferredShaderSource(), "MipChain.Pipeline", "MipChain.Set0",
-                                               state.Layout, state.Pipeline))
-            Logger::Log::Error("MipChain: Shaders/copy.shaderpkg did not load; mips are not built. Build the "
-                               "CompileShaderPkgs target to stage it");
+        state.WarnedLoad = true;
+        Logger::Log::Error("MipChain: Shaders/copy.shaderpkg did not load; mips are not built. Build the "
+                           "CompileShaderPkgs target to stage it");
     }
     if (!state.PipelineId.IsValid() && !state.Pipeline.vertexShader.empty())
         state.PipelineId = PipelineDescTranslator::InternGraphics(device, state.Pipeline);

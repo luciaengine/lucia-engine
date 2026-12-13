@@ -23,10 +23,9 @@ namespace Engine::Renderer
 class RenderServices;
 }
 
-/// One view of a host frame: a camera of the primary world drawn into a rect of a render target or of the
-/// canvas. Rects are in destination pixels with row 0 the first row in memory. A render target keeps the GL
-/// row order (its row 0 is the bottom of the image), so a GL rect maps to it unchanged; a GL rect on the
-/// canvas has Y = canvas height - y - height.
+/// One view of a host frame: a camera of the primary world drawn into a rect of a render target or of the canvas.
+/// Rects are in destination pixels, row 0 first in memory. A target's row 0 is the image bottom, as in GL; a GL
+/// rect on the canvas has Y = canvas height - y - height.
 struct HostViewRecord
 {
     ECS::EntityHandle Camera{};
@@ -46,7 +45,7 @@ struct HostViewRecord
 
 /// @brief The views a host draws in one engine frame, in record order, each a full pipeline view composited into
 /// its rect of a render target or of the canvas. A view sees what an earlier view of the frame wrote into a target.
-/// Pooled by camera, target and viewport. Main thread only.
+/// Pooled by camera, target and viewport size. Main thread only.
 class HostViews final
 {
   public:
@@ -76,10 +75,10 @@ class HostViews final
     /// at them; the stage callback declares the composites. The span stays valid until EndFrame.
     void DeclareTargets(Rendering::RenderGraph::RGFrame& frame,
                         Engine::Renderer::FrameOrchestrator::FrameGraphBuildParamsRG& params);
-    /// After BuildFrameGraph: the canvas image, RGBA16F at the canvas size, in the pipeline's output space. It
-    /// starts each frame transparent, as a drawing buffer that is not preserved does: with no canvas view in the
-    /// frame, the call declares its clear.
-    Rendering::RenderGraph::RGTexture CanvasImage(Rendering::RenderGraph::RGFrame& frame);
+    /// After BuildFrameGraph: the canvas image, RGBA16F at the canvas size, in the pipeline's output space. A frame
+    /// with no canvas view re-presents the last composite; a canvas that holds no composite is transparent.
+    /// drawnOver: a later pass draws on the image, so the call returns a copy and the canvas stays unchanged.
+    Rendering::RenderGraph::RGTexture CanvasImage(Rendering::RenderGraph::RGFrame& frame, bool drawnOver);
     /// Ends the host's frame, with or without records: clears the records and releases the pooled views that no
     /// frame recorded for kRetireFrames frames.
     void EndFrame();
@@ -89,7 +88,8 @@ class HostViews final
     {
         ECS::EntityHandle Camera{};
         Engine::Renderer::RenderTargetTextureHandle Target{};
-        Mathematics::RectInt Viewport{};
+        int32_t Width = 0;
+        int32_t Height = 0;
         Rendering::ViewId View = 0;
         Rendering::CameraId CameraId = 0;
         uint64 LastFrame = 0;
@@ -108,7 +108,7 @@ class HostViews final
     void PrepareTargetView(const FrameView& view, uint64 worldId);
     void DeclareStageComposites(Rendering::RenderGraph::RGFrame& frame, uint32 stage);
     void DeclareComposite(Rendering::RenderGraph::RGFrame& frame, size_t frameView);
-    Rendering::RenderGraph::RGTexture ImportCanvas(Rendering::RenderGraph::RGFrame& frame) const;
+    Rendering::RenderGraph::RGTexture ImportCanvas(Rendering::RenderGraph::RGFrame& frame, bool& fresh) const;
     void ReleasePooledView(PooledView& pooled);
 
     Engine::Renderer::RenderServices& m_RenderServices;
@@ -121,7 +121,12 @@ class HostViews final
     Rendering::RenderGraph::RGTexture m_Canvas{};
     uint32 m_CanvasWidth = 0;
     uint32 m_CanvasHeight = 0;
-    bool m_CanvasCleared = false;
+    // A clear or a composite wrote the canvas in this frame.
+    bool m_CanvasWritten = false;
+    // The pool gave a new canvas image in this frame: it holds no composite.
+    bool m_CanvasFresh = false;
+    // The last frame presented the canvas.
+    bool m_CanvasHoldsLastFrame = false;
     uint64 m_FrameCount = 0;
     bool m_WarnedMissingCamera = false;
 };

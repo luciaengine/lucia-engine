@@ -1024,6 +1024,35 @@ TEST_F(RuntimeHostViewsFrame, TwoViewsAtTheHalvesOfTheCanvasEachFillTheirHalf)
     EXPECT_EQ(rightCenter[1], 255);
 }
 
+namespace
+{
+// The views host's first swapchain acquire times out, as RuntimeHostFirstAcquireTimesOut.
+class RuntimeHostViewsFirstAcquireTimesOut : public RuntimeHostViewsFrame
+{
+protected:
+    Testing::ScopedEnvVar m_ForcedAcquireTimeout{"GE_VK_FORCE_ACQUIRE_TIMEOUT", "1"};
+};
+} // namespace
+
+// A frame that the device skips drops its recorded views: the next frame draws only its own records.
+TEST_F(RuntimeHostViewsFirstAcquireTimesOut, ASkippedFrameDropsItsRecordedViews)
+{
+    const ECS::EntityHandle camera = StartWithTheDefaultCamera();
+    ASSERT_TRUE(camera.IsValid());
+    Rendering::IDevice& device = *m_Host->GetRenderDeviceContext()->GetDevice();
+    if (device.GetAPI() != Rendering::GraphicsAPI::Vulkan)
+        GTEST_SKIP() << "the forced acquire timeout is a fault injection of the Vulkan device";
+    ASSERT_TRUE(device.DrainWindowTarget(m_Host->GetRenderDeviceContext()->GetWindowTarget()));
+    HostViews* views = m_Host->GetHostViews();
+    ASSERT_NE(views, nullptr);
+    views->Record({.Camera = camera, .Viewport = {0, 0, 8, 8}});
+    views->Record({.Camera = camera, .Viewport = {8, 0, 8, 8}});
+
+    const RuntimeFrameResult skipped = m_Host->Render(1.0f / 60.0f);
+    ASSERT_EQ(skipped, RuntimeFrameResult::DeviceSkippedFrame) << Testing::GetFrameResultName(skipped);
+    EXPECT_FALSE(views->HasRecords()) << "the skipped frame's views wait for the next frame";
+}
+
 TEST_F(RuntimeHostFrame, AFramebufferResizeRecreatesTheSwapchainAtTheNewSize)
 {
     ASSERT_EQ(m_Host->LoadRenderPipeline(), Engine::Renderer::PipelineResolveFailure::None);

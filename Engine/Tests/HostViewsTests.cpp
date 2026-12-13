@@ -4,6 +4,8 @@
 #include "Engine/Hosting/HostViews.h"
 
 #include "Components/Rendering/Camera.h"
+#include "Components/Rendering/PostProcessEffects/DepthPixelationEffect.h"
+#include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
@@ -12,6 +14,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
+#include "Engine/Rendering/ViewRegistry.h"
 #include "Mathematics/Quaternion.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -174,7 +177,7 @@ class HostFrameRunner
         inspect(m_Frame);
 
         const auto canvasTicket =
-            RequestTextureReadbackRG(m_Scene.Device, m_Frame, m_Scene.Views->CanvasImage(m_Frame), "HostViews.Canvas");
+            RequestTextureReadbackRG(m_Scene.Device, m_Frame, m_Scene.Views->CanvasImage(m_Frame, false), "HostViews.Canvas");
         std::vector<std::shared_ptr<RGReadbackTicket>> targetTickets;
         for (const RenderTargetTextureHandle target : targets)
             targetTickets.push_back(RequestTextureReadbackRG(
@@ -276,6 +279,8 @@ struct TargetReadOrder
 {
     bool LaterWorldPassReadsTarget = false;
     bool WriteRunsBeforeTheRead = false;
+    // An attachment view has one mip on WebGPU and Vulkan: the composite attaches mip 0 of a target with mips.
+    bool CompositeAttachesMipZeroOnly = false;
 };
 
 TargetReadOrder InspectTargetRead(RenderGraph::RGFrame& frame, RenderGraph::RGTexture target)
@@ -294,6 +299,10 @@ TargetReadOrder InspectTargetRead(RenderGraph::RGFrame& frame, RenderGraph::RGTe
             reader = pass;
     }
     order.LaterWorldPassReadsTarget = reader.has_value();
+    for (const RenderGraph::RGAccessRecord& access : graph.Accesses())
+        if (writer && access.Pass == *writer && access.Resource == target.Id &&
+            access.Access == RenderGraph::RGAccess::ColorAttachment)
+            order.CompositeAttachesMipZeroOnly = access.Range.BaseMip == 0 && access.Range.MipCount == 1;
     // Declaration order is the order the graph derives its hazard edges in: a read declared after the write sees it.
     order.WriteRunsBeforeTheRead = writer && reader && *writer < *reader;
     return order;
@@ -354,6 +363,7 @@ TEST(HostViewsTests, ATargetWrittenRedThenReadInTheSameFrameReadsRed)
     ASSERT_TRUE(runner.Render(record, targets, images, inspect));
     EXPECT_TRUE(order.LaterWorldPassReadsTarget) << "the later view's world pass does not read the target";
     EXPECT_TRUE(order.WriteRunsBeforeTheRead) << "the later view reads the target before the first view writes it";
+    EXPECT_TRUE(order.CompositeAttachesMipZeroOnly) << "the composite attaches more than mip 0 of the target";
     ASSERT_EQ(images.Targets.size(), 1u);
     const ViewReadbackResult& target = images.Targets.front();
     ASSERT_EQ(target.width, uint32_t{kViewSize});
@@ -367,6 +377,45 @@ TEST(HostViewsTests, ATargetWrittenRedThenReadInTheSameFrameReadsRed)
     ASSERT_EQ(lastMip.width, 1u);
     EXPECT_NEAR(HalfAt(lastMip, 0, 0, 0), 1.0f, 1e-3f) << "the mip chain carries the red to the last mip";
     EXPECT_NEAR(HalfAt(lastMip, 0, 0, 3), 1.0f, 1e-3f);
+}
+
+// A post effect's auxiliary views (the depth pixelation bands) join the first view stage: a frame of two stages
+// and the bands still writes the target before the later view reads it.
+TEST(HostViewsTests, AFrameWithEffectViewsDeclaresTheirTargetsInTheFirstStage)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    const RedTargetFrame red(scene);
+    ECS::World& world = *scene.World;
+    const ECS::EntityHandle volume = world.CreateEntity();
+    world.AddComponentImmediate(volume, Components::PostProcessVolume{});
+    world.AddComponentImmediate(volume, Components::DepthPixelationEffect{});
+    world.AddComponentImmediate(volume, Components::Transform{});
+    world.ProcessCommands();
+    const auto record = [&](HostViews& views) { red.Record(views); };
+    const RenderTargetTextureHandle targets[] = {red.Target};
+    const auto countBandViews = [&]
+    {
+        const auto& views = scene.Services->Views().GetViews();
+        return std::count_if(views.begin(), views.end(),
+                             [](const ViewDesc& view) { return view.purpose == ViewPurpose::UtilityCapture; });
+    };
+
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    TargetReadOrder order{};
+    const auto inspect = [&](RenderGraph::RGFrame& frame)
+    { order = InspectTargetRead(frame, scene.Views->Targets().Import(red.Target, frame)); };
+    // The bands are made at the extraction after the first frame declares the views.
+    for (uint32_t frame = 0; frame < 3; ++frame)
+        ASSERT_TRUE(runner.Render(record, targets, images, inspect));
+    ASSERT_GT(countBandViews(), 0) << "the depth pixelation made no band views: the test does not reach its case";
+    EXPECT_TRUE(order.WriteRunsBeforeTheRead) << "the later view reads the target before the first view writes it";
+    ASSERT_EQ(images.Targets.size(), 1u);
+    EXPECT_NEAR(HalfAt(images.Targets.front(), kViewSize / 2, kViewSize / 2, 0), 1.0f, 1e-3f);
 }
 
 // The same frame under the validation layer: the write, the mip chain and the later read have their barriers.
@@ -432,8 +481,9 @@ TEST(HostViewsTests, ATargetsFirstRowIsTheBottomOfTheImage)
     EXPECT_NEAR(AlphaAt(images.Canvas, kCenter, kLowerRow), 0.0f, 1e-3f) << "the canvas keeps the screen's row order";
 }
 
-// A frame whose views all draw into render targets shows a transparent canvas.
-TEST(HostViewsTests, AFrameWithNoCanvasViewShowsATransparentCanvas)
+// A frame whose views all draw into render targets re-presents the last composite. Before any composite, the
+// canvas is transparent.
+TEST(HostViewsTests, AFrameWithNoCanvasViewShowsTheLastComposite)
 {
     HostViewsScene scene;
     std::string reason;
@@ -441,13 +491,44 @@ TEST(HostViewsTests, AFrameWithNoCanvasViewShowsATransparentCanvas)
         GTEST_SKIP() << reason;
     ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
     const RedTargetFrame red(scene);
-    const auto record = [&](HostViews& views)
-    { views.Record({.Camera = red.Away, .Target = red.Target, .Viewport = {0, 0, kViewSize, kViewSize}, .Clear = kRed}); };
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto targetOnly = [&](HostViews& views)
+    { views.Record({.Camera = red.Away, .Target = red.Target, .Viewport = rect, .Clear = kRed}); };
+    const auto canvasRed = [&](HostViews& views) { views.Record({.Camera = red.Away, .Viewport = rect, .Clear = kRed}); };
+    const auto none = [](RenderGraph::RGFrame&) {};
+    constexpr uint32_t kCenter = kViewSize / 2;
     HostFrameRunner runner(scene, kViewSize, kViewSize);
     HostFrameRunner::Images images{};
-    ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
-    for (const uint32_t at : {0u, uint32_t{kViewSize / 2}, uint32_t{kViewSize - 1}})
-        EXPECT_EQ(AlphaAt(images.Canvas, at, at), 0.0f) << "the canvas starts the frame transparent";
+
+    ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
+    EXPECT_EQ(AlphaAt(images.Canvas, kCenter, kCenter), 0.0f) << "a canvas with no composite in it is transparent";
+    ASSERT_TRUE(runner.Render(canvasRed, {}, images, none));
+    EXPECT_NEAR(HalfAt(images.Canvas, kCenter, kCenter, 0), 1.0f, 1e-3f) << "the canvas view fills the canvas red";
+    ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
+    for (const uint32_t at : {0u, kCenter, uint32_t{kViewSize - 1}})
+    {
+        EXPECT_NEAR(HalfAt(images.Canvas, at, at, 0), 1.0f, 1e-3f) << "the frame re-presents the last composite";
+        EXPECT_NEAR(AlphaAt(images.Canvas, at, at), 1.0f, 1e-3f);
+    }
+}
+
+// A view whose viewport moves keeps its pooled view: the pool key is the camera, the target and the viewport size.
+TEST(HostViewsTests, AViewportThatMovesKeepsItsView)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    const ECS::EntityHandle camera = SpawnCamera(*scene.World, {0.0, 0.0, -2.0});
+    const size_t viewsBefore = scene.Services->Views().GetViews().size();
+    constexpr int32_t kFrames = 10;
+    for (int32_t frame = 0; frame < kFrames; ++frame)
+    {
+        scene.Views->Record({.Camera = camera, .Viewport = {frame, 0, kViewSize, kViewSize}});
+        scene.Views->PrepareViews(*scene.World, 2 * kViewSize, kViewSize);
+        scene.Views->EndFrame();
+    }
+    EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore + 1) << "a moving viewport takes one view";
 }
 
 // A pooled view that no frame records for kRetireFrames frames is released.

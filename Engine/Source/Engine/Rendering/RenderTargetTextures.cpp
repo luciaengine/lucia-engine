@@ -129,11 +129,6 @@ uint64 RenderTargetTextures::Revision(RenderTargetTextureHandle handle) const
     return Resolve(handle).Revision;
 }
 
-const std::string& RenderTargetTextures::Name(RenderTargetTextureHandle handle) const
-{
-    return Resolve(handle).Name;
-}
-
 std::span<const Rendering::TextureViewHandle> RenderTargetTextures::MipViews(RenderTargetTextureHandle handle) const
 {
     const Entry& entry = Resolve(handle);

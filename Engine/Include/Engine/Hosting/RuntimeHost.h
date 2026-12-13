@@ -159,7 +159,8 @@ public:
     void EnsureCamera(ECS::World& world);
     /// Renders one frame of the primary world's active camera and presents it. `deltaTime` is
     /// the frame time the pipeline's temporal passes advance by, in seconds. Returns Rendered, or
-    /// the reason the host skipped the frame. Headless: does nothing and returns NoRenderDevice.
+    /// the reason the host skipped the frame. Headless: does nothing and returns NoRenderDevice. Each call
+    /// ends the HostViews frame: a skipped frame drops its recorded views.
     RuntimeFrameResult Render(float deltaTime);
     /// Waits for the device, then releases the frame stream, the view, the HUD, the rendering
     /// loop, the render device and the window. Readbacks the owner still holds must be read or
@@ -188,6 +189,8 @@ private:
     WindowInputRouterConfig::PlaySurface HudPlaySurface() const;
     // The renderer and, in windowed mode, the window that the player settings apply to.
     Settings::PlayerSettingsTargets CollectPlayerSettingsTargets();
+    // Render without the end of the HostViews frame.
+    RuntimeFrameResult RenderHostFrame(float deltaTime);
     // The immediate-mode frame for the window — pool imports for the view targets,
     // ImportBackbuffer, the spine, the HUD composite, the composite hook, the
     // terminal encode reading GetPipelineOutputRG, Execute, token stamps.

@@ -2884,10 +2884,8 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
             m_LastDeclareTimes.NodeMs[nodeIdx] += MillisecondsSince(nodeBegin);
         }
 
-        // Drain late declares (terminal overlays): every node has declared for the
-        // stage and the blackboard holds its views' final outputs; the spine's
-        // MarkOutput runs after Declare returns. Index-based: a deferred fn may
-        // DeferDeclare again (the vector can grow mid-drain; range-for would be UB).
+        // Late declares run once the stage's views have their final outputs. Index-based: a deferred
+        // declare can defer again, so the vector grows during the drain.
         const auto lateBegin = std::chrono::steady_clock::now();
         for (size_t i = 0; i < m_DeferredDeclares.size(); ++i)
             m_DeferredDeclares[i](frame, *this);

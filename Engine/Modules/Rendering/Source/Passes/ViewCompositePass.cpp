@@ -57,15 +57,36 @@ CompositeShaders& LoadCompositeShaders(const IDevice& device)
     return shaders;
 }
 
-FlatMap<IDevice*, SamplerHandle> g_Samplers;
+struct CompositePipeline
+{
+    GraphicsPipelineId Id{};
+    DescriptorSetLayoutDesc Set0{};
+};
+
+// What a device keeps between declarations: the sampler and the pipeline of each blend.
+struct CompositeDeviceState
+{
+    SamplerHandle Sampler{};
+    CompositePipeline Replace{};
+    CompositePipeline Over{};
+};
+
+FlatMap<IDevice*, CompositeDeviceState> g_States;
+
+CompositeDeviceState& DeviceState(IDevice& device)
+{
+    if (CompositeDeviceState* state = g_States.Find(&device))
+        return *state;
+    device.RegisterPerDeviceCacheCleanup("Passes.ViewComposite",
+                                         [](IDevice* d) { CleanupViewCompositePassForDevice(d); });
+    return g_States.GetOrInsert(&device);
+}
 
 SamplerHandle LinearClampSampler(IDevice& device)
 {
-    if (const SamplerHandle* sampler = g_Samplers.Find(&device); sampler && sampler->IsValid())
-        return *sampler;
-    if (!g_Samplers.Find(&device))
-        device.RegisterPerDeviceCacheCleanup("Passes.ViewComposite",
-                                             [](IDevice* d) { CleanupViewCompositePassForDevice(d); });
+    CompositeDeviceState& state = DeviceState(device);
+    if (state.Sampler.IsValid())
+        return state.Sampler;
     SamplerDesc desc{};
     desc.minFilter = 1; // linear
     desc.magFilter = 1;
@@ -74,16 +95,10 @@ SamplerHandle LinearClampSampler(IDevice& device)
     desc.addressModeV = 2;
     desc.addressModeW = 2;
     desc.debugName = "ViewComposite.LinearClamp";
-    return g_Samplers.InsertOrAssign(&device, device.CreateSampler(desc));
+    state.Sampler = device.CreateSampler(desc);
+    return state.Sampler;
 }
 
-struct CompositePipeline
-{
-    GraphicsPipelineId Id{};
-    DescriptorSetLayoutDesc Set0{};
-};
-
-// The pipeline of one blend, interned per device: a repeat declaration is a cache hit.
 bool InternCompositePipeline(IDevice& device, const CompositeShaders& shaders, ViewCompositeBlend blend,
                              CompositePipeline& out)
 {
@@ -127,6 +142,17 @@ bool InternCompositePipeline(IDevice& device, const CompositeShaders& shaders, V
     }
     out.Id = device.InternGraphicsPipeline(std::move(desc));
     return out.Id.IsValid();
+}
+
+// The pipeline of one blend, interned once per device.
+const CompositePipeline* CompositePipelineFor(IDevice& device, const CompositeShaders& shaders,
+                                              ViewCompositeBlend blend)
+{
+    CompositeDeviceState& state = DeviceState(device);
+    CompositePipeline& pipeline = blend == ViewCompositeBlend::PremultipliedOver ? state.Over : state.Replace;
+    if (!pipeline.Id.IsValid() && !InternCompositePipeline(device, shaders, blend, pipeline))
+        return nullptr;
+    return &pipeline;
 }
 
 // One draw of the pass: a rect, the program's values, and the pipeline it runs.
@@ -230,12 +256,12 @@ void CleanupViewCompositePassForDevice(IDevice* device)
 {
     if (!device)
         return;
-    const SamplerHandle* sampler = g_Samplers.Find(device);
-    if (!sampler)
+    const CompositeDeviceState* state = g_States.Find(device);
+    if (!state)
         return;
-    if (sampler->IsValid())
-        device->DestroySampler(*sampler);
-    g_Samplers.Erase(device);
+    if (state->Sampler.IsValid())
+        device->DestroySampler(state->Sampler);
+    g_States.Erase(device);
 }
 
 RenderGraph::RGPass AddViewCompositePassRG(RenderGraph::RGFrame& frame, const ViewCompositeParamsRG& params,
@@ -262,15 +288,14 @@ RenderGraph::RGPass AddViewCompositePassRG(RenderGraph::RGFrame& frame, const Vi
         return {};
     }
 
-    CompositePipeline replace{};
-    if (!InternCompositePipeline(*device, shaders, ViewCompositeBlend::Replace, replace))
+    const CompositePipeline* replacePipeline = CompositePipelineFor(*device, shaders, ViewCompositeBlend::Replace);
+    const CompositePipeline* imagePipelineEntry =
+        params.Blend == ViewCompositeBlend::Replace ? replacePipeline
+                                                    : CompositePipelineFor(*device, shaders, params.Blend);
+    if (!replacePipeline || !imagePipelineEntry)
         return {};
-    CompositePipeline over{};
-    if (params.Blend == ViewCompositeBlend::PremultipliedOver &&
-        !InternCompositePipeline(*device, shaders, ViewCompositeBlend::PremultipliedOver, over))
-        return {};
-    const GraphicsPipelineId imagePipeline =
-        params.Blend == ViewCompositeBlend::PremultipliedOver ? over.Id : replace.Id;
+    const CompositePipeline replace = *replacePipeline;
+    const GraphicsPipelineId imagePipeline = imagePipelineEntry->Id;
 
     auto* data = frame.AllocatePassData<CompositePassData>();
     data->Set0 = replace.Set0;
@@ -326,7 +351,8 @@ RenderGraph::RGPass AddViewCompositePassRG(RenderGraph::RGFrame& frame, const Vi
             if (fillPipeline.IsValid())
                 pass.UsePipeline(fillPipeline);
             pass.Read(source, RenderGraph::RGTextureRead::Sampled);
-            pass.AttachColor(0, destination, ops);
+            // Mip 0 only: an attachment view has one mip on WebGPU and Vulkan.
+            pass.AttachColor(0, destination, ops, RenderGraph::RGRange{0, 1, 0, 1});
             pass.Prepare([data, source, meta](RenderGraph::RGPrepareContext& context)
                          { return PrepareCompositeDescriptors(context, source, *meta, *data); });
         },

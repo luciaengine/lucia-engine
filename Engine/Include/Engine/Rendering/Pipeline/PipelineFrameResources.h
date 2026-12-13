@@ -25,6 +25,59 @@ struct ViewTargetsRG
     ::GameEngine::Rendering::RenderGraph::RGTexture Resolve{}; // invalid = none
 };
 
+// The pool names of a view's targets. The import reads Resolve only at more than one sample.
+struct ViewTargetNamesRG
+{
+    const char* Color = nullptr;
+    const char* Depth = nullptr;
+    const char* Resolve = nullptr;
+};
+
+/// A one-mip, one-layer 2D target of a view at a size. `usage` is a TextureUsage mask.
+inline ::GameEngine::Rendering::TextureDesc MakeViewTargetDescRG(const char* debugName, uint32_t width,
+                                                                uint32_t height,
+                                                                ::GameEngine::Rendering::TextureFormat format,
+                                                                uint32_t usage, uint32_t samples)
+{
+    ::GameEngine::Rendering::TextureDesc desc{};
+    desc.width = width;
+    desc.height = height;
+    desc.depth = 1;
+    desc.mipLevels = 1;
+    desc.arrayLayers = 1;
+    desc.sampleCount = samples;
+    desc.format = static_cast<uint32_t>(format);
+    desc.usage = usage;
+    desc.debugName = debugName;
+    return desc;
+}
+
+/// Imports a view's targets from the frame's pool at a size: an RGBA16F colour and a depth at `samples`, and at
+/// more than one sample an RGBA16F single-sample resolve. A target's debug name is its pool name.
+inline ViewTargetsRG ImportViewTargetsRG(::GameEngine::Rendering::RenderGraph::RGFrame& frame,
+                                         ::GameEngine::Rendering::ViewId view, const ViewTargetNamesRG& names,
+                                         uint32_t width, uint32_t height, uint32_t samples,
+                                         ::GameEngine::Rendering::TextureFormat depthFormat)
+{
+    using ::GameEngine::Rendering::TextureFormat;
+    using ::GameEngine::Rendering::TextureUsage;
+    constexpr uint32_t kColorUsage =
+        static_cast<uint32_t>(TextureUsage::RenderTarget) | static_cast<uint32_t>(TextureUsage::ShaderResource);
+    constexpr uint32_t kDepthUsage =
+        static_cast<uint32_t>(TextureUsage::DepthStencil) | static_cast<uint32_t>(TextureUsage::ShaderResource);
+    constexpr TextureFormat kColorFormat = TextureFormat::R16G16B16A16_FLOAT;
+    ViewTargetsRG targets{};
+    targets.View = view;
+    targets.Color = frame.ImportPersistentTexture(
+        names.Color, MakeViewTargetDescRG(names.Color, width, height, kColorFormat, kColorUsage, samples));
+    targets.Depth = frame.ImportPersistentTexture(
+        names.Depth, MakeViewTargetDescRG(names.Depth, width, height, depthFormat, kDepthUsage, samples));
+    if (samples > 1)
+        targets.Resolve = frame.ImportPersistentTexture(
+            names.Resolve, MakeViewTargetDescRG(names.Resolve, width, height, kColorFormat, kColorUsage, 1u));
+    return targets;
+}
+
 // Ordered groups of a frame's view targets. The pipeline declares every pass of a stage before any pass of
 // the next stage, so a view of a later stage reads what a view of an earlier stage wrote in the same frame.
 // Inside a stage the nodes declare in blueprint order across the views of the stage.

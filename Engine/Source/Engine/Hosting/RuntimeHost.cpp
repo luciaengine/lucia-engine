@@ -434,6 +434,14 @@ void RuntimeHost::EnsureCamera(ECS::World& world)
 
 RuntimeFrameResult RuntimeHost::Render(float deltaTime)
 {
+    const RuntimeFrameResult result = RenderHostFrame(deltaTime);
+    if (m_HostViews)
+        m_HostViews->EndFrame();
+    return result;
+}
+
+RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
+{
     // A device job that InitRendering has not joined yet is not usable.
     if (!m_Window || !GetRenderDeviceContext())
         return RuntimeFrameResult::NoRenderDevice;
@@ -541,14 +549,11 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
     // pixel-perfect upscale — only the editor Game View does. A port that adds
     // one must state its source's space to AddPixelPerfectUpscalePassRG: on the
     // SDR HUD chain below that source holds sRGB-encoded bytes, not linear.
-    // Letterbox bars clear to black, not to a dim scene background.
     ColorLinear clear = useBlackClear ? ColorLinear(0, 0, 0, 1) : ColorLinear(0.02f, 0.02f, 0.02f, 1);
     if (singleView)
         clear = singleView->Clear.value_or(ColorLinear(0.0f, 0.0f, 0.0f, 0.0f));
     if (m_ViewId != 0 || composited)
         RenderFrameRG(*rs, *device, w, h, clear, composited, deltaTime);
-    if (m_HostViews)
-        m_HostViews->EndFrame();
 
     // Present MUST follow a successful BeginFrame to return the swapchain image.
     device->Present();
@@ -566,55 +571,6 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // Contract: AFTER IDevice::BeginFrame (the profiling resolve reads the
     // slot whose GPU work is complete once BeginFrame returns).
     m_RenderGraphStream.Frame->BeginFrame(m_RGFrameIndex++);
-
-    // Caller view targets: pool-backed, window-sized. HDR-float color because the
-    // ForwardPlus post chain runs in RGBA16F intermediates; the pipeline's
-    // SceneColor redirect owns the resolve, so no caller resolve target is
-    // passed. A window resize is just a new desc: the pool reallocs and the old
-    // physical defer-destroys.
-    // The PER-VIEW resolved sample count (camera override folded against the
-    // engine default) — not the raw engine default, which a camera's explicit
-    // per-camera MSAA choice can differ from.
-    const uint32_t msaaSamples = m_ViewSampleCount;
-    TextureDesc colorDesc{};
-    colorDesc.width = w;
-    colorDesc.height = h;
-    colorDesc.depth = 1;
-    colorDesc.mipLevels = 1;
-    colorDesc.arrayLayers = 1;
-    colorDesc.sampleCount = msaaSamples;
-    colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
-    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget) |
-                      static_cast<uint32_t>(TextureUsage::ShaderResource);
-    colorDesc.debugName = "RuntimeHost.Color";
-    TextureDesc depthDesc{};
-    depthDesc.width = w;
-    depthDesc.height = h;
-    depthDesc.depth = 1;
-    depthDesc.mipLevels = 1;
-    depthDesc.arrayLayers = 1;
-    depthDesc.sampleCount = msaaSamples;
-    depthDesc.format =
-        static_cast<uint32_t>(device.GetCapabilities().preferredDepthAndStencilFormat);
-    depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil) |
-                      static_cast<uint32_t>(TextureUsage::ShaderResource);
-    depthDesc.debugName = "RuntimeHost.Depth";
-    const RenderGraph::RGTexture color = m_RenderGraphStream.Frame->ImportPersistentTexture("RuntimeHost.Color", colorDesc);
-    const RenderGraph::RGTexture depth = m_RenderGraphStream.Frame->ImportPersistentTexture("RuntimeHost.Depth", depthDesc);
-
-    // MSAA: the caller provides the single-sample resolve, so EVERY blueprint —
-    // including one with no SceneColor redirect — hands FinalColor to the
-    // terminal encode as a sampleable 1-sample texture. Under ForwardPlus the
-    // pre-pass prefers the pipeline's SceneColor and this import simply goes
-    // unused (the pool ages it out).
-    RenderGraph::RGTexture resolve{};
-    if (msaaSamples > 1)
-    {
-        TextureDesc resolveDesc = colorDesc;
-        resolveDesc.sampleCount = 1;
-        resolveDesc.debugName = "RuntimeHost.Resolve";
-        resolve = m_RenderGraphStream.Frame->ImportPersistentTexture("RuntimeHost.Resolve", resolveDesc);
-    }
 
     if (!composited)
     {
@@ -652,6 +608,14 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         m_GameUI->SyncDocuments(EngineCore::GetInstance().GetPrimaryWorld());
     const bool sceneCoveredByUI = m_GameUI->CoversTargetOpaque();
 
+    // The host view's window-size targets at the view's own sample count; under MSAA the resolve is the sampleable
+    // FinalColor of every blueprint. A composited frame without a covering menu draws only the recorded views.
+    Engine::Renderer::Pipeline::ViewTargetsRG vt{};
+    if (!composited || sceneCoveredByUI)
+        vt = Engine::Renderer::Pipeline::ImportViewTargetsRG(
+            *m_RenderGraphStream.Frame, m_ViewId, {"RuntimeHost.Color", "RuntimeHost.Depth", "RuntimeHost.Resolve"},
+            w, h, m_ViewSampleCount, device.GetCapabilities().preferredDepthAndStencilFormat);
+
     // A ready Fullscreen menu clears the whole target, so every per-view pass behind it
     // draws pixels nothing will ever see. Keeping the view out of the spine's
     // ViewTargets span drops all of them — the pipeline declares per-view passes from
@@ -668,7 +632,6 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // The editor Game View deliberately does NOT do this: its viewport is a WYSIWYG
     // preview of the scene being authored, and a menu-covered frame there must still
     // show what is behind the menu when the user hides or moves it.
-    const Engine::Renderer::Pipeline::ViewTargetsRG vt{m_ViewId, color, depth, resolve};
     Engine::Renderer::RenderServices::FrameGraphBuildParamsRG params{};
     if (composited && !sceneCoveredByUI)
         m_HostViews->DeclareTargets(*m_RenderGraphStream.Frame, params);
@@ -713,12 +676,14 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     Engine::Renderer::RenderServices::PipelineOutputRG out{};
     if (sceneCoveredByUI)
     {
-        out.Out = resolve.IsValid() ? resolve : color;
+        out.Out = vt.Resolve.IsValid() ? vt.Resolve : vt.Color;
         out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
     }
     else if (composited)
     {
-        out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame);
+        // Under HDR output the HUD draws on the frame's image itself: it takes a copy of the canvas.
+        const bool hudDrawsOnTheImage = hasHudDocuments && !Engine::Renderer::ViewFinalizeEligible(&device);
+        out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame, hudDrawsOnTheImage);
         out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
     }
     else

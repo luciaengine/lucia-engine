@@ -31,7 +31,7 @@ struct ViewCompositeParamsRG
 {
     /// Single sample. The pass samples all of it, linear and clamped, so it stretches to the viewport.
     RenderGraph::RGTexture Source{};
-    /// Single sample, one mip, RenderTarget usage. Not the source.
+    /// Single sample, RenderTarget usage. Not the source. The pass writes mip 0; other mips are not touched.
     RenderGraph::RGTexture Destination{};
     /// The rect the image fills. It can reach past the destination: the part outside is not drawn.
     Mathematics::RectInt Viewport{};
