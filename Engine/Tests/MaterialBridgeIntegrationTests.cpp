@@ -805,6 +805,8 @@ TEST_F(MaterialPipelineCompilationTest, AnInlineBaseCompileGetsItsPipelineOnceIt
     ASSERT_NE(mat, nullptr);
     EXPECT_FALSE(mat->GetGraphicsPipelineId().IsValid());
     ASSERT_EQ(g_CookedProgramRequests.size(), 1u);
+    // A draw path asks this to tell a pipeline that is coming from one whose compile failed.
+    EXPECT_TRUE(m_rs->Materials().IsBaseCompileInFlight(mat->GetGuid()));
 
     // A frame before the download settles leaves the material as it is.
     m_rs->Materials().FlushAsyncMaterialCompiles();
@@ -818,6 +820,7 @@ TEST_F(MaterialPipelineCompilationTest, AnInlineBaseCompileGetsItsPipelineOnceIt
     m_rs->Materials().FlushAsyncMaterialCompiles();
     EXPECT_TRUE(mat->GetGraphicsPipelineId().IsValid());
     EXPECT_NE(mat->GetShaderMeta(), nullptr);
+    EXPECT_FALSE(m_rs->Materials().IsBaseCompileInFlight(mat->GetGuid()));
 }
 
 // The failed-publish restore must not CLOBBER either: when a synchronous
