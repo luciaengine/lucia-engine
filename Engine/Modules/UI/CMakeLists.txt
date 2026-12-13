@@ -853,6 +853,8 @@ if(BUILD_TESTING)
     )
     ge_set_output_tests(UIMouseDispatchAllocationTests)
     ge_stage_runtime_dependencies(UIMouseDispatchAllocationTests)
+    # The UIManager loads its default font atlas from the shipped faces; Apple has no fallback face.
+    ge_stage_editor_test_assets(UIMouseDispatchAllocationTests FONTS)
     add_test(NAME UIMouseDispatchAllocationTests ${_ge_engine_allocation_test_configurations}
         COMMAND $<TARGET_FILE:UIMouseDispatchAllocationTests>)
 

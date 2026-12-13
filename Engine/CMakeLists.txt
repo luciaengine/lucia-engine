@@ -2905,6 +2905,8 @@ endif()
 			    )
 			    ge_set_output_tests(WindowInputRoutingTests)
 			    ge_stage_runtime_dependencies(WindowInputRoutingTests)
+			    # The UIManager loads its default font atlas from the shipped faces; Apple has no fallback face.
+			    ge_stage_editor_test_assets(WindowInputRoutingTests FONTS)
 			    add_test(NAME WindowInputRoutingTests COMMAND $<TARGET_FILE:WindowInputRoutingTests>)
 			endif()
 
@@ -3380,6 +3382,8 @@ endif()
 			    )
 			    ge_set_output_tests(HeadlessViewFixtureTests)
 			    ge_stage_runtime_dependencies(HeadlessViewFixtureTests)
+			    # The UIManager loads its default font atlas from the shipped faces; Apple has no fallback face.
+			    ge_stage_editor_test_assets(HeadlessViewFixtureTests FONTS)
 			    # The finalize loads a .shaderpkg, which only CompileShaderPkgs produces;
 			    # it is an ALL target, so a full build hides a missing edge. The edge
 			    # resolves at generate time. The ui_sdf .spv set the HUD composite loads
