@@ -1,6 +1,10 @@
-"""Generates the DDS fixtures of Engine/Tests/TextureAssetDdsTests.cpp. Every texel of a level has one color.
+"""Generates the DDS fixtures of Engine/Tests/TextureAssetDdsTests.cpp. Every texel of a level has one color, except in
+the BC3 file.
 
 - bc1_16x16_mips.dds: legacy header, FourCC DXT1, 16x16, 5 levels. Each block is red (color0 0xF800, indices 0).
+- bc3_16x16_mips.dds: legacy header, FourCC DXT5, 16x16, 5 levels. Every block is the same per level: column x
+  of a block is red, (170, 0, 85), (85, 0, 170) or blue, and texel (x, y) has alpha code ALPHA_CODE_ORDER[x + y].
+  Level n has alpha endpoints 252 and 7n, so code k is (8 - k) * 36 + (k - 1) * n exactly: no decoder rounds it.
 - bc7_8x8_srgb_mips.dds: DX10 header, BC7_UNORM_SRGB, 8x8, 4 levels. Each block is mode 6 with the
   color (255, 1, 129, 255).
 - rgba8_8x4_mips.dds: DX10 header, R8G8B8A8_UNORM, 8x4, 4 levels. Level n is (10 + n, 20 + n, 30 + n, 255).
@@ -55,6 +59,24 @@ def blocks(width, height):
     return ((width + 3) // 4) * ((height + 3) // 4)
 
 
+# The alpha codes from the largest value to the smallest when alpha0 > alpha1: alpha0, the six steps, alpha1.
+ALPHA_CODE_ORDER = (0, 2, 3, 4, 5, 6, 7, 1)
+# The color codes from color0 to color1 in four-color mode: color0, two thirds, one third, color1.
+COLOR_CODE_ORDER = (0, 2, 3, 1)
+
+
+def bc3_gradient(alpha0, alpha1):
+    # An 8-byte alpha block (two endpoints, 16 3-bit codes) and then a BC1 color block, texel i = 4y + x at bit 3i
+    # and 2i. Color0 0xF800 (red) and color1 0x001F (blue) interpolate exactly in thirds of 255.
+    alpha_codes = color_codes = 0
+    for y in range(4):
+        for x in range(4):
+            texel = 4 * y + x
+            alpha_codes |= ALPHA_CODE_ORDER[x + y] << (3 * texel)
+            color_codes |= COLOR_CODE_ORDER[x] << (2 * texel)
+    return bytes((alpha0, alpha1)) + alpha_codes.to_bytes(6, "little") + struct.pack("<HHI", 0xF800, 0x001F, color_codes)
+
+
 def bc7_mode6_solid(r7, g7, b7, a7):
     # Fields from bit 0: mode (bit 6 set), R0 R1 G0 G1 B0 B1 A0 A1 (7 bits each), P0, P1, then 63 index bits of 0.
     # Each endpoint is (c7 << 1) | p with p = 1.
@@ -76,6 +98,11 @@ def main():
     data = header(16, 16, 5, pixel_format(DDPF_FOURCC, fourcc("DXT1")), blocks(16, 16) * 8)
     data += b"".join(bc1_block * blocks(level_width, level_height) for level_width, level_height in level_sizes(16, 16, 5))
     write("bc1_16x16_mips.dds", data)
+
+    data = header(16, 16, 5, pixel_format(DDPF_FOURCC, fourcc("DXT5")), blocks(16, 16) * 16)
+    data += b"".join(bc3_gradient(252, 7 * level) * blocks(level_width, level_height)
+                     for level, (level_width, level_height) in enumerate(level_sizes(16, 16, 5)))
+    write("bc3_16x16_mips.dds", data)
 
     bc7_block = bc7_mode6_solid(127, 0, 64, 127)
     data = header(8, 8, 4, pixel_format(DDPF_FOURCC, fourcc("DX10")), blocks(8, 8) * 16)

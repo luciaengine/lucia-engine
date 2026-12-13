@@ -73,6 +73,7 @@ namespace
     };
 
     constexpr DdsFormat kBC1{TextureFormat::BC1, 4};
+    constexpr DdsFormat kBC3{TextureFormat::BC3, 4};
     constexpr DdsFormat kBC4{TextureFormat::BC4, 1};
     constexpr DdsFormat kBC5{TextureFormat::BC5, 2};
     constexpr DdsFormat kRgba8{TextureFormat::RGBA8, 4};
@@ -99,6 +100,8 @@ namespace
         case 29: return Srgb(kRgba8);                   // R8G8B8A8_UNORM_SRGB
         case 71: return kBC1;                           // BC1_UNORM
         case 72: return Srgb(kBC1);                     // BC1_UNORM_SRGB
+        case 77: return kBC3;                           // BC3_UNORM
+        case 78: return Srgb(kBC3);                     // BC3_UNORM_SRGB
         case 80: return kBC4;                           // BC4_UNORM
         case 83: return kBC5;                           // BC5_UNORM
         case 87: return SwappedRedBlue(kRgba8);         // B8G8R8A8_UNORM
@@ -119,6 +122,7 @@ namespace
             switch (header[HeaderWord::kFourCC])
             {
             case MakeFourCC('D', 'X', 'T', '1'): return kBC1;
+            case MakeFourCC('D', 'X', 'T', '5'): return kBC3;
             case MakeFourCC('A', 'T', 'I', '1'):
             case MakeFourCC('B', 'C', '4', 'U'): return kBC4;
             case MakeFourCC('A', 'T', 'I', '2'):
@@ -135,6 +139,28 @@ namespace
         if (header[HeaderWord::kRedMask] == 0x00ff0000u && header[HeaderWord::kBlueMask] == 0x000000ffu)
             return SwappedRedBlue(kRgba8);
         return std::nullopt;
+    }
+
+    constexpr const char* kBc2Refusal = "BC2, which does not load; save it as BC3 (DXT5) or BC7";
+
+    // The cause and the fix for a BC2 or premultiplied-alpha FourCC code. Null for every other code.
+    const char* RefusalOfFourCC(uint32 fourCC)
+    {
+        switch (fourCC)
+        {
+        case MakeFourCC('D', 'X', 'T', '2'):
+            return "BC2 with premultiplied alpha, which does not load; save it as BC3 (DXT5) or BC7 with straight alpha";
+        case MakeFourCC('D', 'X', 'T', '3'): return kBc2Refusal;
+        case MakeFourCC('D', 'X', 'T', '4'):
+            return "BC3 with premultiplied alpha, which does not load; save it as BC3 (DXT5) or BC7 with straight alpha";
+        default: return nullptr;
+        }
+    }
+
+    // The cause and the fix for a BC2 DXGI format. Null for every other format.
+    const char* RefusalOfDxgi(uint32 dxgiFormat)
+    {
+        return dxgiFormat == 74 || dxgiFormat == 75 ? kBc2Refusal : nullptr; // BC2_UNORM, BC2_UNORM_SRGB
     }
 
     std::string DescribeFourCC(uint32 fourCC)
@@ -167,7 +193,7 @@ namespace
     }
 
     constexpr const char* kSupportedFormats =
-        "save it as BC1, BC4, BC5, BC6H (unsigned), BC7, RGBA8, BGRA8 or RGBA32F";
+        "save it as BC1, BC3, BC4, BC5, BC6H (unsigned), BC7, RGBA8, BGRA8 or RGBA32F";
 } // namespace
 
 std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string& error)
@@ -219,7 +245,11 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
         format = FormatOfDxgi(dx10[Dx10Word::kDxgiFormat]);
         if (!format)
         {
-            error = std::format("DXGI format {} is not supported; {}", dx10[Dx10Word::kDxgiFormat], kSupportedFormats);
+            const uint32 dxgiFormat = dx10[Dx10Word::kDxgiFormat];
+            if (const char* refusal = RefusalOfDxgi(dxgiFormat))
+                error = std::format("DXGI format {} is {}", dxgiFormat, refusal);
+            else
+                error = std::format("DXGI format {} is not supported; {}", dxgiFormat, kSupportedFormats);
             return std::nullopt;
         }
     }
@@ -228,7 +258,13 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
         format = FormatOfLegacyHeader(header);
         if (!format)
         {
-            error = std::format("{} is not supported; {}", DescribeLegacyFormat(header), kSupportedFormats);
+            const char* refusal = (header[HeaderWord::kPixelFormatFlags] & kPixelFormatFlagFourCC)
+                                      ? RefusalOfFourCC(header[HeaderWord::kFourCC])
+                                      : nullptr;
+            if (refusal)
+                error = std::format("{} is {}", DescribeLegacyFormat(header), refusal);
+            else
+                error = std::format("{} is not supported; {}", DescribeLegacyFormat(header), kSupportedFormats);
             return std::nullopt;
         }
     }
