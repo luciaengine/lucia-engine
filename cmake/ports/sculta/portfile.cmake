@@ -14,7 +14,14 @@ vcpkg_from_github(
 set(ENV{CARGO_HOME} "${DOWNLOADS}/cargo")
 # The runner shells resolve cargo while the port's cmake process does not see
 # it on PATH; the workflow exports the cargo directory as CARGO_BIN_DIR.
-find_program(CARGO_EXECUTABLE NAMES cargo HINTS "$ENV{CARGO_BIN_DIR}")
+# NO_CMAKE_FIND_ROOT_PATH keeps the vcpkg toolchain's find root from hiding the
+# host cargo; when the hint search still fails, the exported directory is
+# trusted directly so one successful resolve is enough.
+message(STATUS "sculta: cargo hint dir [$ENV{CARGO_BIN_DIR}]")
+find_program(CARGO_EXECUTABLE NAMES cargo HINTS "$ENV{CARGO_BIN_DIR}" NO_CMAKE_FIND_ROOT_PATH)
+if(NOT CARGO_EXECUTABLE AND DEFINED ENV{CARGO_BIN_DIR})
+    set(CARGO_EXECUTABLE "$ENV{CARGO_BIN_DIR}/cargo")
+endif()
 if(NOT CARGO_EXECUTABLE)
     message(FATAL_ERROR "sculta: cargo is on neither PATH nor CARGO_BIN_DIR during configure")
 endif()
