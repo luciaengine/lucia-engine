@@ -1,5 +1,6 @@
 #include "Assets/Ktx1Layout.h"
 
+#include "Assets/TextureFileFormat.h"
 #include "Types/LittleEndianReader.h"
 
 #include <algorithm>
@@ -42,41 +43,28 @@ namespace
 
     using Header = std::array<uint32, HeaderWord::kCount>;
 
-    struct Ktx1Format
-    {
-        TextureFormat Format = TextureFormat::Unknown;
-        uint32 Channels = 0;
-        TextureColorSpace ColorSpace = TextureColorSpace::Linear;
-    };
+    constexpr TextureFileFormat kRgba8{TextureFormat::RGBA8, 4};
+    constexpr TextureFileFormat kBC1{TextureFormat::BC1, 4};
+    constexpr TextureFileFormat kBC3{TextureFormat::BC3, 4};
+    constexpr TextureFileFormat kBC7{TextureFormat::BC7, 4};
 
-    constexpr Ktx1Format Srgb(Ktx1Format format)
-    {
-        format.ColorSpace = TextureColorSpace::SRGB;
-        return format;
-    }
-
-    constexpr Ktx1Format kRgba8{TextureFormat::RGBA8, 4};
-    constexpr Ktx1Format kBC1{TextureFormat::BC1, 4};
-    constexpr Ktx1Format kBC3{TextureFormat::BC3, 4};
-    constexpr Ktx1Format kBC7{TextureFormat::BC7, 4};
-
-    std::optional<Ktx1Format> FormatOfGlInternalFormat(uint32 glInternalFormat)
+    std::optional<TextureFileFormat> FormatOfGlInternalFormat(uint32 glInternalFormat)
     {
         switch (glInternalFormat)
         {
         case 0x8058: return kRgba8;                              // GL_RGBA8
-        case 0x8C43: return Srgb(kRgba8);                        // GL_SRGB8_ALPHA8
+        case 0x8C43: return kRgba8.AsSrgb();                        // GL_SRGB8_ALPHA8
         case 0x83F0:                                             // GL_COMPRESSED_RGB_S3TC_DXT1_EXT
         case 0x83F1: return kBC1;                                // GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
         case 0x8C4C:                                             // GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
-        case 0x8C4D: return Srgb(kBC1);                          // GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT
+        case 0x8C4D: return kBC1.AsSrgb();                          // GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT
         case 0x83F3: return kBC3;                                // GL_COMPRESSED_RGBA_S3TC_DXT5_EXT
-        case 0x8C4F: return Srgb(kBC3);                          // GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
-        case 0x8DBB: return Ktx1Format{TextureFormat::BC4, 1};   // GL_COMPRESSED_RED_RGTC1
-        case 0x8DBD: return Ktx1Format{TextureFormat::BC5, 2};   // GL_COMPRESSED_RG_RGTC2
-        case 0x8E8F: return Ktx1Format{TextureFormat::BC6H, 3};  // GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT
+        case 0x8C4F: return kBC3.AsSrgb();                          // GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
+        case 0x8DBB: return TextureFileFormat{TextureFormat::BC4, 1};   // GL_COMPRESSED_RED_RGTC1
+        case 0x8DBD: return TextureFileFormat{TextureFormat::BC5, 2};   // GL_COMPRESSED_RG_RGTC2
+        case 0x8E8F: return TextureFileFormat{TextureFormat::BC6H, 3};  // GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT
         case 0x8E8C: return kBC7;                                // GL_COMPRESSED_RGBA_BPTC_UNORM
-        case 0x8E8D: return Srgb(kBC7);                          // GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM
+        case 0x8E8D: return kBC7.AsSrgb();                          // GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM
         default: return std::nullopt;
         }
     }
@@ -167,7 +155,7 @@ namespace
         }
 
         const uint32 glInternalFormat = header[HeaderWord::kGlInternalFormat];
-        const std::optional<Ktx1Format> format = FormatOfGlInternalFormat(glInternalFormat);
+        const std::optional<TextureFileFormat> format = FormatOfGlInternalFormat(glInternalFormat);
         if (!format)
         {
             const std::string refusal = RefusalOfGlInternalFormat(glInternalFormat);
