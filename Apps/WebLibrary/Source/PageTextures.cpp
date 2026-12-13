@@ -53,8 +53,8 @@ Rendering::TextureHandle Upload(Engine::Renderer::RenderServices& renderServices
     const Rendering::TextureFormat format =
         desc.Srgb != 0 ? Rendering::TextureFormat::RGBA8_SRGB : Rendering::TextureFormat::RGBA8_UNORM;
     uint32_t levels = 0;
-    return UploadRgba8WithMips(renderServices.GetDevice(), pixels, desc.Width, desc.Height, format, settings,
-                               desc.Srgb != 0, "PageTexture", "PageTextureUpload", levels);
+    return UploadRgbaWithMips(renderServices.GetDevice(), pixels, desc.Width, desc.Height, format, settings,
+                              desc.Srgb != 0, "PageTexture", "PageTextureUpload", levels);
 }
 
 } // namespace

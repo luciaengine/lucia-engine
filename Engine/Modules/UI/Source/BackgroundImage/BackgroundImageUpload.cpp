@@ -265,8 +265,8 @@ Rendering::TextureHandle UploadBackgroundImageFromAsset(Rendering::IDevice* devi
     const bool srgb = held.ColorSpace == TextureColorSpace::SRGB;
     const Rendering::TextureFormat gpuFormat =
         srgb ? Rendering::TextureFormat::RGBA8_SRGB : Rendering::TextureFormat::RGBA8_UNORM;
-    return UploadRgba8WithMips(device, static_cast<const uint8_t*>(uploadData), width, height, gpuFormat,
-                               mipSettings, srgb, "UI_BG", "UI_BG_Staging", outMipLevels);
+    return UploadRgbaWithMips(device, static_cast<const uint8_t*>(uploadData), width, height, gpuFormat,
+                              mipSettings, srgb, "UI_BG", "UI_BG_Staging", outMipLevels);
 }
 
 } // namespace UI
