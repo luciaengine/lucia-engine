@@ -1561,6 +1561,9 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
         << "the blade root no longer takes the ground's wet colour";
     EXPECT_NE(stripped.find("col=mix(wetGroundedEnd,col,groundedRise);"), std::string::npos)
         << "the grounded end of the blade is no longer the wet ground";
+    EXPECT_NE(stripped.find("floatleafRoughness=GrassBladeRoughness(bladeWeight,mix(1.0,kGrassWetLeafRoughnessRatio,wetness*tp.WetGloss));"),
+              std::string::npos)
+        << "the wet film glosses the settled share of the blade, which reads as chrome into a low sun";
     EXPECT_NE(stripped.find("floatgroundRoughness=o.roughness*TerrainWetRoughness(tp.GrassGroundRoughness,wetness,groundPorosity,tp.WetGloss)"
                             "/max(tp.GrassGroundRoughness,kGrassWetGroundRoughnessFloor);"
                             "o.roughness=mix(leafRoughness,groundRoughness,o.specularWeight);"),

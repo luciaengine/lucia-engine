@@ -475,6 +475,17 @@ const float kGrassWetLeafRoughnessRatio = 0.65f;
 // Keeps the ground's wet roughness ratio finite for a grass layer with a mirror-smooth material.
 const float kGrassWetGroundRoughnessFloor = 0.001f;
 
+// The leaf's roughness. `bladeWeight` is the share of the blade's own normal (1 - the normal
+// settle), `leafWetGloss` the wet film's roughness ratio, 1 when dry.
+//
+// The film glosses the leaf only where its own normal shades it. The settled share shades with the
+// terrain normal, and a grazing view into a low sun is the mirror direction of that normal: glossed,
+// the lower and middle blade read as chrome.
+float GrassBladeRoughness(float bladeWeight, float leafWetGloss)
+{
+    return mix(kGrassCanopyRoughness, kGrassBladeRoughness * leafWetGloss, bladeWeight);
+}
+
 // THE GROUND HANDOVER: how far this fragment's ALBEDO has left the ground it grows out of. 0 below
 // RootFadeStart, where the blade IS the ground, and 1 from RootFadeEnd up, where it is entirely its
 // canopy color. This is a material lever, authored on the component, and it moves the color only. It
@@ -849,15 +860,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // where the nested form needed two of each, and at f = 1 it reduces exactly to the
     // mix(bladeNormal, terrainNormal, settle) it replaces.
     float bladeWeight = 1.0 - normalSettle;
-    o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
     float reflectionRise = GrassBladeReflectionRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
     o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
+    o.roughness = GrassBladeRoughness(bladeWeight, 1.0);
     // Wetness glosses the leaf's share of the reflection (1 - specularWeight) as leaf. The share that
     // reflects as the ground (the root, the far-settled blade) takes the wet ground's change of
     // roughness, so wetness opens no step against the ground beside it.
     if (wetness > 0.0)
     {
-        float leafRoughness = o.roughness * mix(1.0, kGrassWetLeafRoughnessRatio, wetness * tp.WetGloss);
+        float leafRoughness = GrassBladeRoughness(bladeWeight, mix(1.0, kGrassWetLeafRoughnessRatio, wetness * tp.WetGloss));
         float groundRoughness = o.roughness * TerrainWetRoughness(tp.GrassGroundRoughness, wetness, groundPorosity, tp.WetGloss)
                                 / max(tp.GrassGroundRoughness, kGrassWetGroundRoughnessFloor);
         o.roughness = mix(leafRoughness, groundRoughness, o.specularWeight);

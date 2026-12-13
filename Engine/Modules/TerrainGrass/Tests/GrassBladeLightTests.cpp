@@ -302,6 +302,27 @@ TEST(GrassBladeLight, TheLeafCarriesNoFaceOnReflectionAndTheRootAndFarFieldKeepT
         << "the near root at Grounding Strength 1";
 }
 
+// The wet film glosses the leaf only where the leaf's own normal shades it. The settled share shades
+// with the terrain normal, which faces the mirror direction of a low sun seen into it, so a glossed
+// settled share reads as chrome.
+TEST(GrassBladeLight, WetnessGlossesTheLeafOnlyWhereItsOwnNormalShadesIt)
+{
+    const float wetGloss = Shader::kGrassWetLeafRoughnessRatio;
+    EXPECT_EQ(Shader::GrassBladeRoughness(0.0f, wetGloss), Shader::kGrassCanopyRoughness) << "the fully settled blade, wet";
+    EXPECT_FLOAT_EQ(Shader::GrassBladeRoughness(1.0f, wetGloss), Shader::kGrassBladeRoughness * wetGloss)
+        << "the leaf on its own normal, wet";
+    EXPECT_EQ(Shader::GrassBladeRoughness(1.0f, 1.0f), Shader::kGrassBladeRoughness) << "the leaf, dry";
+    for (float bladeWeight = 0.0f; bladeWeight <= 1.0f; bladeWeight += 0.125f)
+    {
+        const float dry = Shader::GrassBladeRoughness(bladeWeight, 1.0f);
+        const float wet = Shader::GrassBladeRoughness(bladeWeight, wetGloss);
+        EXPECT_LE(wet, dry) << "blade weight " << bladeWeight;
+        // Only the blade's own share is glossed: the wet drop is at most that share of the leaf's.
+        EXPECT_LE(dry - wet, bladeWeight * Shader::kGrassBladeRoughness * (1.0f - wetGloss) + 1e-6f)
+            << "blade weight " << bladeWeight;
+    }
+}
+
 // The blade's albedo before lighting under Auto with Splat Root Color on, at height fraction t over
 // the shipped Root Fade, composed as the surface composes it: the canopy from its root end to the
 // tip, then the ground handover over it.
