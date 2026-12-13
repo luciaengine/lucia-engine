@@ -3,6 +3,8 @@
 
 #include "Engine/Hosting/HostViews.h"
 
+#include "Assets/RenderPipelineAsset.h"
+#include "CBTTerrainECS/Systems/RegisterCBTSystems.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/PostProcessEffects/DepthPixelationEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -10,6 +12,8 @@
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
@@ -21,6 +25,8 @@
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
+#include "TerrainECS/Systems/RegisterTerrainSystems.h"
+#include "TerrainGrass/RegisterTerrainGrass.h"
 #include "CubeTestScene.h"
 #include "RGPassQuery.h"
 #include "ScopedPipelineFrame.h"
@@ -32,8 +38,10 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <vector>
 
 namespace
@@ -551,4 +559,69 @@ TEST(HostViewsTests, AViewNoFrameRecordsIsReleased)
     scene.Views->EndFrame();
     EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore) << "an unrecorded view retires";
 }
+// The web library's pipeline, in place of the world-only pipeline the scene pins.
+bool PinWebPipeline(RenderServices& services)
+{
+    namespace P = Engine::Renderer::Pipeline;
+    const std::filesystem::path path =
+        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph";
+    std::ifstream stream(path, std::ios::binary);
+    std::ostringstream buffer;
+    buffer << stream.rdbuf();
+    const std::string json = buffer.str();
+    RenderPipelineAsset asset(GUID::Null(), path);
+    if (!asset.LoadFromData(Vector<uint8>(json.begin(), json.end())))
+        return false;
+    P::RenderPipelineNodeRegistry& nodes = *services.Spine().GetPipelineNodeRegistry();
+    TerrainECS::RegisterTerrainPipelineNodes(nodes);
+    CBTTerrainECS::RegisterCBTPipelineNodes(nodes);
+    TerrainGrass::RegisterTerrainGrassPipelineNodes(nodes);
+    P::RenderPipelineBlueprint blueprint = P::RenderPipelineCompiler{}.Compile(asset, nodes);
+    if (blueprint.HasErrors())
+        return false;
+    services.Spine().SetActiveRenderPipelineBlueprint(std::move(blueprint));
+    return true;
+}
+
+// Over the web pipeline, a canvas view with no clear keeps the alpha of what it draws: its pixels with no surface
+// are transparent, so the view composites over the views before it.
+TEST(HostViewsTests, ACanvasViewWithNoClearIsTransparentWhereItDrawsNothing)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    ASSERT_TRUE(PinWebPipeline(*scene.Services)) << "the web pipeline did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, scene.Material, CubeAt({0.0, 0.0, 0.0}, 0.3f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kRed, .Layers = RenderLayerMask::None()});
+        views.Record({.Camera = camera, .Viewport = rect});
+    };
+    constexpr uint32_t kCenter = kViewSize / 2;
+    constexpr uint32_t kLast = kViewSize - 1;
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    // The cube's pipeline can take a few frames to draw: the frames go on until the red shows around a darker cube.
+    const auto composited = [&](const HostFrameRunner::Images& i)
+    {
+        const float red = HalfAt(i.Canvas, 0, 0, 0);
+        return red > 0.0f && HalfAt(i.Canvas, kLast, kLast, 0) > 0.0f && HalfAt(i.Canvas, kCenter, kCenter, 0) < red;
+    };
+    const bool shown = runner.RenderUntil(record, {}, images, composited);
+    for (const uint32_t corner : {0u, kLast})
+    {
+        EXPECT_GT(HalfAt(images.Canvas, corner, corner, 0), 0.0f)
+            << "the second view hides the first view's red: its pixels with no surface are opaque";
+        EXPECT_NEAR(HalfAt(images.Canvas, corner, corner, 1), 0.0f, 1e-4f) << "the empty pixels add no colour";
+        EXPECT_NEAR(AlphaAt(images.Canvas, corner, corner), 1.0f, 1e-3f);
+    }
+    ASSERT_TRUE(shown) << "the cube never covered the red at the center";
+    EXPECT_NEAR(AlphaAt(images.Canvas, kCenter, kCenter), 1.0f, 1e-3f) << "the cube is opaque";
+}
+
 } // namespace
