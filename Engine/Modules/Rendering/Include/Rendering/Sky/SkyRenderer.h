@@ -139,7 +139,8 @@ struct SkyUBOGPU
     Mathematics::Vector4 starShape;
     // The unit direction from the planet's center to cameraPosition (SkyPlanetEye::Up): the up of the sky and the
     // stars. The render pass fills it; the sky-view LUT pass leaves it zero and its shader does not declare it.
-    Mathematics::Vector3 eyeRadial; float eyeRadialPad;
+    // backdropBlurLod: the prefiltered environment cube's mip the image backdrop is drawn from; < 0 draws it sharp.
+    Mathematics::Vector3 eyeRadial; float backdropBlurLod;
 };
 
 static_assert(sizeof(SkyUBOGPU) == 288, "SkyUBOGPU must match GLSL SkyUBO std140 layout");
@@ -162,6 +163,20 @@ struct SkyHorizonMeanParamsGPU
     float pad1 = 0.0f;
 };
 static_assert(sizeof(SkyHorizonMeanParamsGPU) == 16, "SkyHorizonMeanParamsGPU must be 16 bytes");
+
+// std140 parameters for sky_backdrop_blur_ring.comp (16 bytes).
+struct SkyBackdropBlurRingParamsGPU
+{
+    float lod = 0.0f;             // the prefiltered cube's mip the blurred backdrop draws from
+    float rotationRadians = 0.0f; // turns a direction of the image into the cube's frame
+    float scale = 0.0f;           // from the cube's radiance to the image's
+    float pad0 = 0.0f;
+};
+static_assert(sizeof(SkyBackdropBlurRingParamsGPU) == 16, "SkyBackdropBlurRingParamsGPU must be 16 bytes");
+// The blurred backdrop's horizon ring (sky_backdrop_blur_ring.comp): 64 columns, the compass resolution of the
+// backdrop's horizon readers (GE_SKY_HORIZON_HDRI_COLUMNS), and the two rows at the horizon.
+inline constexpr uint32_t kSkyBackdropBlurRingWidth = 64;
+inline constexpr uint32_t kSkyBackdropBlurRingHeight = 2;
 
 // Engine-owned moon art, relative to the install assets root. The Editor's and Player's
 // asset staging copy the repo's Engine/Assets/Textures tree next to the executable, so this is a
@@ -233,6 +248,12 @@ class SkyRenderer
         } HorizonMean;
         struct
         {
+            uint32_t Environment = 0; // uEnvironment (cube sampler): the prefiltered environment cube
+            uint32_t Ring = 1;        // oRing (storage image, RGBA16F)
+            uint32_t Params = 2;      // uParams (UBO, SkyBackdropBlurRingParamsGPU)
+        } BackdropBlurRing;
+        struct
+        {
             uint32_t Sky = 0;        // uSky (UBO)
             uint32_t SkyViewLUT = 1; // uSkyViewLUT (sampler)
             uint32_t Atmos = 2;      // uAtmos (UBO)
@@ -243,6 +264,8 @@ class SkyRenderer
             uint32_t ViewParams = 6;        // ViewParams (UBO): the pixel's direction and the far plane
             uint32_t HeightFog = 7;         // HeightFogParams (UBO)
             uint32_t HeightFogBackdrop = 8; // uHeightFogBackdrop (sampler): the backdrop the fog's sky colour reads
+            // Both variants:
+            uint32_t BackdropBlurCube = 9; // uBackdropBlurCube (cube sampler): the prefiltered environment cube
         } SkyRender;
         struct
         {
@@ -323,6 +346,7 @@ class SkyRenderer
     ComputePipelineId  EnsureMultiscatterId(IDevice& device);
     ComputePipelineId  EnsureSkyViewLutId(IDevice& device);
     ComputePipelineId  EnsureSkyHorizonMeanId(IDevice& device);
+    ComputePipelineId  EnsureSkyBackdropBlurRingId(IDevice& device);
     ComputePipelineId  EnsureSkyIrradianceTableId(IDevice& device);
     /// Imports the horizon ring mean (one vec4) from the frame's persistent pool, so each window's pool holds
     /// its own mean. The frame's first import of a fresh buffer declares a zero fill ahead of every reader.
@@ -505,6 +529,7 @@ class SkyRenderer
     PipelineDesc m_MultiscatterPipe;
     PipelineDesc m_SkyViewLutPipe;
     PipelineDesc m_SkyHorizonMeanPipe;
+    PipelineDesc m_SkyBackdropBlurRingPipe;
     PipelineDesc m_SkyIrradianceTablePipe;
     SkyDrawPipeline m_SkyRender;
     SkyDrawPipeline m_SkyRenderFog;
@@ -516,6 +541,7 @@ class SkyRenderer
     ComputePipelineId  m_MultiscatterId{};
     ComputePipelineId  m_SkyViewLutId{};
     ComputePipelineId  m_SkyHorizonMeanId{};
+    ComputePipelineId  m_SkyBackdropBlurRingId{};
     ComputePipelineId  m_SkyIrradianceTableId{};
     uint32_t m_SkyHorizonMeanDispatchCount = 0;
     BufferHandle m_StarSSBO;

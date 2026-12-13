@@ -48,6 +48,9 @@ struct Skybox {
     float32 BackdropRotationDegrees = 0.0f;
     /// Scales only the backdrop, never the lighting.
     float32 BackdropIntensity = 1.0f;
+    /// 0 to 1: blurs the background as a rough mirror shows the HDRI. 0 is sharp. Applies to the Hdri
+    /// backdrop, and to an Image backdrop whose image is the HDRI; another background draws sharp.
+    float32 BackdropBlur = 0.0f;
     /// The Color backdrop, scene-linear.
     ColorLinear BackdropColor{0.0f, 0.0f, 0.0f};
     /// The Image backdrop's texture.

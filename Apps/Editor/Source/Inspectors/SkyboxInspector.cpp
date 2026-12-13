@@ -55,6 +55,16 @@ GUID SkyboxBackdropImageGuid(const Components::Skybox& skybox)
     return guid.IsNull() ? GUID::Null() : guid;
 }
 
+// The background can blur only when it is the HDRI: the blur reads the lighting's prefiltered cube, which holds
+// the HDRI alone.
+bool SkyboxBackdropCanBlur(const Components::Skybox& skybox)
+{
+    if (skybox.Backdrop == Components::SkyboxBackdrop::Hdri)
+        return true;
+    const GUID image = SkyboxBackdropImageGuid(skybox);
+    return skybox.Backdrop == Components::SkyboxBackdrop::Image && !image.IsNull() && image == SkyboxHDRIGuid(skybox);
+}
+
 void ApplySkyboxBackdropImage(ECS::World* world, ECS::EntityHandle entity,
                               Editor::EditorChangeNotifications* notifications, Editor::UndoRedoService* undo,
                               const GUID& guid)
@@ -71,6 +81,8 @@ void ApplySkyboxBackdropImage(ECS::World* world, ECS::EntityHandle entity,
             const std::string text = guid.ToString();
             std::memcpy(u.BackdropAssetGuid, text.data(), std::min(text.size(), sizeof(u.BackdropAssetGuid) - 1));
         });
+    // The blur row shows only while the image is the HDRI.
+    InspectorDrag::RequestInspectorRebuild<Components::Skybox>(world, entity, notifications);
 }
 
 // The rows of the background the sky draws. Rows that apply to one Backdrop value show only for it.
@@ -127,6 +139,14 @@ void AddSkyboxBackdropRows(const InspectorContext& ctx, const Components::Skybox
         skybox.BackdropIntensity, w, e, n, undo, "Change Skybox Background Intensity",
         [](Components::Skybox& u, float v) { u.BackdropIntensity = std::max(0.0f, v); },
         1.0f, "Brightness of the background only; the lighting does not change", extras, 0.0f);
+
+    if (SkyboxBackdropCanBlur(skybox))
+        InspectorDrag::AddComponentFloatSliderRow<Components::Skybox>(ctx.Parent, "Background blur",
+            skybox.BackdropBlur, 0.0f, 1.0f, w, e, n, undo, "Change Skybox Background Blur",
+            [](Components::Skybox& u, float v) { u.BackdropBlur = Math::Clamp01(v); },
+            "Blurs the background as a rough mirror shows the HDRI. 0 is sharp, 1 is the softest. The lighting "
+            "does not change.",
+            extras);
 }
 
 std::string SkyboxResolution(const Components::Skybox& skybox)
@@ -210,6 +230,9 @@ void ApplySkyboxHDRIGuid(ECS::World* world,
     updated.HDRIIntensity = std::max(0.0f, updated.HDRIIntensity);
     world->AddComponentImmediate(entity, updated);
     NotifySkyboxChanged(world, entity, notifications);
+    // An Image background blurs only while its image is the HDRI.
+    if (updated.Backdrop == Components::SkyboxBackdrop::Image)
+        InspectorDrag::RequestInspectorRebuild<Components::Skybox>(world, entity, notifications);
 }
 
 void ApplySkyboxHDRIPath(ECS::World* world,

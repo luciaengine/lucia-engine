@@ -223,6 +223,11 @@ public:
     static void SetGpuTranscodeTarget(TextureGpuTranscodeTarget target, bool requireBlockAlignedBase = false);
     static TextureGpuTranscodeTarget GetGpuTranscodeTarget();
 
+    /// Reads the base level size of the DDS or KTX2 file at `file` from its header. Reads at most the
+    /// first 148 bytes and no texels. False when the file is neither, when its header is damaged or
+    /// cut short, or when it is a DDS file that does not load. Logs nothing.
+    static bool ReadContainerSize(const std::filesystem::path& file, uint32& width, uint32& height);
+
     /** The next batch of reads of a texture load (AssetParser::NextLoadStep), from the files read so far. A cook
      * reads the source's digest (only its facts when they equal its record's), then the artifacts that digest keys,
      * and the source only on a miss; the decode gets the artifacts it adopts and the cook plan that names them. */

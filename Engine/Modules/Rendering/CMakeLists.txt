@@ -1527,6 +1527,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
         COMMENT "Compiling half-float sky-view LUT")
     _ge_add_shaderpkg_compute(sky_view_lut_half sky_view_lut_half.comp)
     _ge_add_shaderpkg_compute(sky_horizon_mean sky_horizon_mean.comp)
+    _ge_add_shaderpkg_compute(sky_backdrop_blur_ring sky_backdrop_blur_ring.comp)
     _ge_add_shaderpkg_compute(sky_irradiance_table sky_irradiance_table.comp)
     _ge_add_shaderpkg_graphics(sky_stars_billboard sky_stars_billboard.vert sky_stars_billboard.frag)
     _ge_add_shaderpkg_graphics(sky_stars_billboard_fog sky_stars_billboard_fog.vert sky_stars_billboard.frag)

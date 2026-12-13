@@ -607,8 +607,9 @@ TEST(RenderPipelineDeclareTests, ACameraAboveTheAtmosphereKeepsTheGroundSkyLight
 
 namespace
 {
-// An 8x4 equirectangular image of one scene-linear color, ready to sample.
-TextureHandle UniformHdri(IDevice& device, const ColorLinear& color)
+// An 8x4 equirectangular image whose columns alternate between two scene-linear colors, `even` first, ready to
+// sample.
+TextureHandle StripedHdri(IDevice& device, const ColorLinear& even, const ColorLinear& odd)
 {
     constexpr uint32_t kWidth = 8;
     constexpr uint32_t kHeight = 4;
@@ -627,7 +628,10 @@ TextureHandle UniformHdri(IDevice& device, const ColorLinear& color)
         return texture;
     std::vector<float> texels;
     for (uint32_t i = 0; i < kWidth * kHeight; ++i)
+    {
+        const ColorLinear& color = (i % kWidth) % 2 == 0 ? even : odd;
         texels.insert(texels.end(), {color.r, color.g, color.b, 1.0f});
+    }
     const size_t bytes = texels.size() * sizeof(float);
     const BufferHandle upload = device.CreateUploadBuffer(bytes, "SkyBackdropDeclare.UniformHdriUpload");
     device.UpdateBuffer(upload, 0, bytes, texels.data());
@@ -662,7 +666,7 @@ TEST(RenderPipelineDeclareTests, AColorBackdropDrawsItsColorWhileTheHdriStaysThe
         GTEST_SKIP() << "No Vulkan device available";
     // No fog over the sky: the pixel is the backdrop alone.
     f.Rs->Views().SetViewPostProcessOverride(f.View, PostProcessSettings{});
-    const TextureHandle hdri = UniformHdri(*f.Device, ColorLinear(0.0f, 0.5f, 0.0f));
+    const TextureHandle hdri = StripedHdri(*f.Device, ColorLinear(0.0f, 0.5f, 0.0f), ColorLinear(0.0f, 0.5f, 0.0f));
     ASSERT_TRUE(hdri.IsValid());
     auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
     {
@@ -690,6 +694,131 @@ TEST(RenderPipelineDeclareTests, AColorBackdropDrawsItsColorWhileTheHdriStaysThe
         ASSERT_TRUE(frames.Readback->TryGetUpIrradianceLux(colorLux));
         EXPECT_FLOAT_EQ(colorLux, hdriLux) << "the lighting followed the backdrop";
         EXPECT_EQ(frames.Ibl.GetBakeCount(), bakes) << "a backdrop edit rebaked the lighting";
+    }
+    f.Device->DestroyTexture(hdri);
+    f.Down();
+}
+
+namespace
+{
+// What a tap along +Z reads from the last mip of the prefiltered cube: the mean of the four center texels of face
+// +Z, layer 4.
+ColorLinear PrefilterLastMipAlongPlusZ(IDevice& device, const ImageBasedLightingFeature& ibl)
+{
+    constexpr uint32_t kPlusZFace = 4;
+    constexpr size_t kRowPitch = 256;
+    const uint32_t mip = ibl.GetPrefilterMaxMip();
+    const uint32_t size = std::max(ibl.GetPrefilterSize() >> mip, 2u);
+    const TextureHandle cube = ibl.GetPrefilterCube();
+    const BufferHandle readback = device.CreateReadbackBuffer(2 * kRowPitch, "SkyBackdropDeclare.PrefilterReadback");
+    auto cl = device.CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(cube, ResourceState::ShaderResource, ResourceState::CopySource,
+                                                      mip, 1, kPlusZFace, 1));
+    cl->CopyTextureSubresourceToBuffer(cube, mip, kPlusZFace, readback, 2, 2, size / 2 - 1, size / 2 - 1, 0,
+                                       kRowPitch);
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(cube, ResourceState::CopySource, ResourceState::ShaderResource,
+                                                      mip, 1, kPlusZFace, 1));
+    cl->End();
+    device.ExecuteCommandLists({cl.get()});
+    device.WaitForIdle();
+    ColorLinear mean(0.0f, 0.0f, 0.0f);
+    if (const auto* mapped = static_cast<const uint8_t*>(device.MapBuffer(readback)))
+    {
+        for (size_t row = 0; row < 2; ++row)
+            for (size_t column = 0; column < 2; ++column)
+            {
+                std::array<uint16_t, 4> halves{};
+                std::memcpy(halves.data(), mapped + row * kRowPitch + column * sizeof(halves), sizeof(halves));
+                mean.r += 0.25f * Mathematics::HalfToFloat(halves[0]);
+                mean.g += 0.25f * Mathematics::HalfToFloat(halves[1]);
+                mean.b += 0.25f * Mathematics::HalfToFloat(halves[2]);
+            }
+        device.UnmapBuffer(readback);
+    }
+    device.DestroyBuffer(readback);
+    return mean;
+}
+} // namespace
+
+// A blur of 1 draws the backdrop from the last mip of the prefiltered environment cube, and a blur of 0 draws the
+// image sharp. The camera faces +Z, and both rotations put the center of column 5 (the odd, green color) there.
+TEST(RenderPipelineDeclareTests, ABlurredHdriBackdropDrawsTheLastPrefilteredMip)
+{
+    SkyBackdropFixture f;
+    if (!f.Up(Components::HeightFogColorMode::FixedColor))
+        GTEST_SKIP() << "No Vulkan device available";
+    f.Rs->Views().SetViewPostProcessOverride(f.View, PostProcessSettings{});
+    const ColorLinear red(1.0f, 0.0f, 0.0f);
+    const ColorLinear green(0.0f, 1.0f, 0.0f);
+    const TextureHandle hdri = StripedHdri(*f.Device, red, green);
+    ASSERT_TRUE(hdri.IsValid());
+    auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
+    {
+        // Half a column of 8: +Z (u = 0.75) turns onto the center of column 5.
+        constexpr float kHalfColumnRadians = 3.14159265f / 8.0f;
+        Rendering::SkySettings settings = HdriSky(hdri);
+        settings.environmentRotationRadians = kHalfColumnRadians;
+        settings.backdropRotationRadians = kHalfColumnRadians;
+        sky.SetSettings(settings, Rendering::SkySunState{});
+        IblBakeFrames frames(f);
+        // The sky source, as IBLGen sets it: the blur reads only a cube the sky baked.
+        frames.Ibl.SetEnvironmentSource(std::make_unique<SkyEnvironmentSource>(*f.Rs));
+        ASSERT_TRUE(frames.Settle()) << "the HDRI lighting did not settle";
+
+        // The center pixel is 0.009 rad right of +Z, about 1% of a column, so the sharp tap mixes in 1% red.
+        const std::array<float, 4> sharp = frames.StepAndReadSkyCenter();
+        EXPECT_NEAR(sharp[0], 0.0f, 0.03f) << "the sharp backdrop is not the green column";
+        EXPECT_NEAR(sharp[1], 1.0f, 0.03f) << "the sharp backdrop is not the green column";
+
+        const ColorLinear lastMip = PrefilterLastMipAlongPlusZ(*f.Device, frames.Ibl);
+        ASSERT_GT(lastMip.r, 0.1f) << "the last mip holds no red: the cube is not blurred, so the check is void";
+        settings.backdropBlur = 1.0f;
+        sky.SetSettings(settings, Rendering::SkySunState{});
+        const std::array<float, 4> blurred = frames.StepAndReadSkyCenter();
+        // 2% of a unit color plus 3% of the value: half-float storage and the center pixel's 0.009 rad offset.
+        EXPECT_NEAR(blurred[0], lastMip.r, 0.02f + 0.03f * lastMip.r) << "the blurred red is not the last mip's";
+        EXPECT_NEAR(blurred[1], lastMip.g, 0.02f + 0.03f * lastMip.g) << "the blurred green is not the last mip's";
+        EXPECT_NEAR(blurred[2], lastMip.b, 0.02f + 0.03f * lastMip.b) << "the blurred blue is not the last mip's";
+        EXPECT_EQ(frames.Ibl.GetLastBakedDigest(), frames.Source.InputDigest()) << "a backdrop blur rebaked the cube";
+    }
+    f.Device->DestroyTexture(hdri);
+    f.Down();
+}
+
+// Sky Horizon fog over a blurred backdrop takes the blurred horizon, not the image's: the camera looks along +Z at
+// the horizon, where the fog covers the sky, and the pixel is the last mip of the prefiltered cube there, as the
+// sky under it. With the image's horizon the fog paints the green column over the blurred sky.
+TEST(RenderPipelineDeclareTests, SkyHorizonFogOverABlurredBackdropTakesTheBlurredHorizon)
+{
+    SkyBackdropFixture f;
+    if (!f.Up(Components::HeightFogColorMode::SkyHorizon))
+        GTEST_SKIP() << "No Vulkan device available";
+    const ColorLinear red(1.0f, 0.0f, 0.0f);
+    const ColorLinear green(0.0f, 1.0f, 0.0f);
+    const TextureHandle hdri = StripedHdri(*f.Device, red, green);
+    ASSERT_TRUE(hdri.IsValid());
+    auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
+    {
+        // Half a column of 8: +Z (u = 0.75) turns onto the center of column 5, the green one.
+        constexpr float kHalfColumnRadians = 3.14159265f / 8.0f;
+        Rendering::SkySettings settings = HdriSky(hdri);
+        settings.environmentRotationRadians = kHalfColumnRadians;
+        settings.backdropRotationRadians = kHalfColumnRadians;
+        settings.backdropBlur = 1.0f;
+        sky.SetSettings(settings, Rendering::SkySunState{});
+        IblBakeFrames frames(f);
+        frames.Ibl.SetEnvironmentSource(std::make_unique<SkyEnvironmentSource>(*f.Rs));
+        ASSERT_TRUE(frames.Settle()) << "the HDRI lighting did not settle";
+        const ColorLinear lastMip = PrefilterLastMipAlongPlusZ(*f.Device, frames.Ibl);
+        ASSERT_GT(lastMip.r, 0.1f) << "the last mip holds no red: the cube is not blurred, so the check is void";
+
+        frames.Step();
+        const std::array<float, 4> fogged = frames.StepAndReadSkyCenter();
+        // The tolerance of the blurred sky's check, and 3% more for the ring's 5.6 degree box at the horizon.
+        EXPECT_NEAR(fogged[0], lastMip.r, 0.02f + 0.06f * lastMip.r) << "the fog's red is not the blurred horizon's";
+        EXPECT_NEAR(fogged[1], lastMip.g, 0.02f + 0.06f * lastMip.g) << "the fog's green is not the blurred horizon's";
+        EXPECT_NEAR(fogged[2], lastMip.b, 0.02f + 0.06f * lastMip.b) << "the fog's blue is not the blurred horizon's";
     }
     f.Device->DestroyTexture(hdri);
     f.Down();

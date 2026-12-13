@@ -53,6 +53,8 @@ export interface ThreeTexture {
     readonly isCompressedTexture?: boolean;
     readonly isCubeTexture?: boolean;
     readonly isVideoTexture?: boolean;
+    /** True on the texture of a render target, such as a PMREMGenerator result. */
+    readonly isRenderTargetTexture?: boolean;
     readonly id: number;
     readonly source: ThreeSource;
     /** The source's data. */
@@ -60,6 +62,8 @@ export interface ThreeTexture {
     version: number;
     format: number;
     type: number;
+    /** How a material or the background samples the texture (UVMapping, the equirectangular and cube mappings). */
+    mapping: number;
     colorSpace: string;
     flipY: boolean;
     wrapS: number;
@@ -78,10 +82,16 @@ export interface ThreeTexture {
     removeEventListener(type: 'dispose', listener: () => void): void;
 }
 
+/** three.js `Euler`: rotations in radians about X, Y and Z. */
+export interface ThreeEuler { x: number; y: number; z: number }
+
 export interface ThreeMaterial {
     readonly isMaterial: true;
+    /** MeshStandardMaterial and MeshPhysicalMaterial: the materials that read `scene.environment`. */
+    readonly isMeshStandardMaterial?: boolean;
     readonly type: string;
     readonly id: number;
+    name: string;
     version: number;
     visible: boolean;
     transparent: boolean;
@@ -151,6 +161,12 @@ export interface ThreeMaterial {
     sizeAttenuation?: boolean;
     /** SpriteMaterial: the sprite's turn about the view direction, in radians. */
     rotation?: number;
+    /** The environment of this material; null leaves `scene.environment` to a standard material. */
+    envMap?: ThreeTexture | null;
+    envMapIntensity?: number;
+    envMapRotation?: ThreeEuler;
+    /** ShaderMaterial's uniforms; PMREMGenerator's materials hold their source in `envMap`. */
+    uniforms?: Record<string, { value: unknown }>;
     addEventListener(type: 'dispose', listener: () => void): void;
     removeEventListener(type: 'dispose', listener: () => void): void;
 }
@@ -265,8 +281,18 @@ export interface ThreeSkinnedMesh extends ThreeObject3D {
 
 export interface ThreeScene extends ThreeObject3D {
     readonly isScene: true;
-    background: ThreeColor & { isColor?: boolean } | object | null;
+    background: ThreeColor & { isColor?: boolean } | ThreeTexture | object | null;
+    backgroundIntensity: number;
+    backgroundRotation: ThreeEuler;
+    environment: ThreeTexture | null;
+    environmentIntensity: number;
+    environmentRotation: ThreeEuler;
     fog: ThreeFog | null;
+}
+
+/** The parts of a three.js render target that the bridge reads. */
+export interface ThreeRenderTarget {
+    readonly texture: ThreeTexture;
 }
 
 /** three.js `Fog` (linear between `near` and `far`) or `FogExp2` (exponential squared). */
@@ -283,3 +309,9 @@ export interface ThreeFog {
 export const kThreeBackSide = 1;
 /** three.js `DoubleSide`. */
 export const kThreeDoubleSide = 2;
+/** three.js `CubeReflectionMapping` and `CubeRefractionMapping`: a CubeTexture. */
+export const kThreeCubeMappings: ReadonlySet<number> = new Set([301, 302]);
+/** three.js `EquirectangularReflectionMapping` and `EquirectangularRefractionMapping`. */
+export const kThreeEquirectangularMappings: ReadonlySet<number> = new Set([303, 304]);
+/** three.js `CubeUVReflectionMapping`: the layout of a PMREMGenerator result. */
+export const kThreeCubeUVMapping = 306;

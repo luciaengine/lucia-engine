@@ -196,9 +196,9 @@ namespace
         "save it as BC1, BC3, BC4, BC5, BC6H (unsigned), BC7, RGBA8, BGRA8 or RGBA32F";
 } // namespace
 
-std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string& error)
+std::optional<DdsLayout> ReadDdsHeader(std::span<const uint8> prefix, std::string& error)
 {
-    LittleEndianReader reader(file);
+    LittleEndianReader reader(prefix);
     uint32 magic = 0;
     if (!reader.Read(magic) || magic != kDdsMagic)
     {
@@ -210,7 +210,7 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
     {
         if (!reader.Read(word))
         {
-            error = std::format("truncated DDS header: the file has {} bytes", file.size());
+            error = std::format("truncated DDS header: the file has {} bytes", prefix.size());
             return std::nullopt;
         }
     }
@@ -229,7 +229,7 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
         {
             if (!reader.Read(word))
             {
-                error = std::format("truncated DDS DX10 header: the file has {} bytes", file.size());
+                error = std::format("truncated DDS DX10 header: the file has {} bytes", prefix.size());
                 return std::nullopt;
             }
         }
@@ -309,10 +309,16 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
         layout.DataBytes += mip.Size;
         layout.MipChain.push_back(mip);
     }
-    if (layout.DataBytes > file.size() - layout.DataOffset)
+    return layout;
+}
+
+std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string& error)
+{
+    std::optional<DdsLayout> layout = ReadDdsHeader(file, error);
+    if (layout && layout->DataBytes > file.size() - layout->DataOffset)
     {
         error = std::format("truncated DDS file: its {} level(s) need {} bytes after the header, the file has {}",
-                            levels, layout.DataBytes, file.size() - layout.DataOffset);
+                            layout->MipChain.size(), layout->DataBytes, file.size() - layout->DataOffset);
         return std::nullopt;
     }
     return layout;

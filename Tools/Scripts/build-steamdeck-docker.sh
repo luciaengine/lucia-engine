@@ -541,6 +541,10 @@ if ((${#output_mount_args[@]} > 0)); then
   docker_run_args+=("${output_mount_args[@]}")
 fi
 docker run "${docker_run_args[@]}" "$image_tag" bash -lc "$container_script"
+# The container runs as root. On a Linux host its output is root-owned, so give it back to the
+# caller before the host steps below write into it.
+docker run --rm --platform "$docker_platform" -v "$candidate_root:/candidate" "$image_tag" \
+  chown -R "$(id -u):$(id -g)" /candidate
 python3 "$script_dir/deck_template.py" seal --repo "$repo_root" \
   --package "$candidate_root/steamdeck-player" --identity "$source_identity"
 # Include the identity in the distribution archive too.

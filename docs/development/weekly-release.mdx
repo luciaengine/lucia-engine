@@ -1,0 +1,24 @@
+---
+title: Weekly release
+description: How the weekly downloadable build is made from main.
+---
+
+# Weekly release
+
+Main takes one squash commit per pull request. Every Monday at 03:00 UTC, the workflow `.github/workflows/weekly-release.yml` builds the current main for every desktop target and publishes it as a GitHub release. No person starts or approves it.
+
+## What a run does
+
+1. **Pick.** It takes the head of main. If the last `weekly-*` tag already names that commit, the run stops and publishes nothing.
+2. **Build.** It builds the Release Editor and Player on hosted runners: Windows x64, Linux x64, macOS arm64 and x86-64, and the Steam Runtime 4 Player for Steam Deck and Steam Machine. Each job inspects its package: the executable architecture, the staged shaders, and the archive contents.
+3. **Publish.** Only when every build passes, it moves the `release` branch to the built commit, tags it `weekly-<year>.<month>.<day>`, and publishes the packages with `SHA256SUMS.txt`. The notes list the commit titles since the previous weekly release. The release is marked latest.
+
+A failed build publishes nothing. The `release` branch then stays on the previous weekly build, and the next week's run tries again.
+
+## A manual run
+
+Run the workflow from the Actions tab to check the builds of the current main. A manual run publishes only when its `publish` input is set.
+
+## Not in the weekly release yet
+
+The WebAssembly package, the Web Editor, and the Android and iOS demo apps. They need the threaded and single-threaded web builds and mobile signing, which the hosted jobs do not have yet.

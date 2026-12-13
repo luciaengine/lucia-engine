@@ -466,9 +466,8 @@ export interface LuciaRendererOptions {
 /**
  * Draws a three.js scene with the engine, in the place of three.js's WebGLRenderer. The
  * application keeps its three.js objects; each `render` writes what changed to the engine and
- * draws one frame. Supported: meshes with BufferGeometry (groups, vertex colors), standard,
- * physical, Lambert, Phong and basic materials without textures, perspective cameras, and
- * directional, point, spot, ambient and hemisphere lights.
+ * draws one frame. docs/development/threejs-compatibility.mdx lists the supported three.js
+ * features and the differences that stay.
  */
 export declare class LuciaRenderer {
     constructor(options?: LuciaRendererOptions);
@@ -480,12 +479,20 @@ export declare class LuciaRenderer {
     /** Kept for three.js code that sets them; the engine's own color pipeline applies. */
     outputColorSpace: string;
     toneMapping: number;
+    /** Kept for three.js code that sets it, such as PMREMGenerator; the engine clears each frame itself. */
+    autoClear: boolean;
+    /** three.js `xr`, which PMREMGenerator turns off and on; the renderer has no XR. */
+    readonly xr: { enabled: boolean };
     readonly info: { render: { frame: number } };
     /** The engine behind the renderer, for engine features three.js has no API for; null before init resolves. */
     readonly lucia: Engine | null;
     /** Starts the engine on `domElement`, which must be in the page and have a size. render and setAnimationLoop call it. */
     init(): Promise<this>;
-    /** Writes the scene to the engine and draws one frame. Before init resolves, starts it and draws nothing. */
+    /**
+     * Writes the scene to the engine and draws one frame. Before init resolves, starts it and draws
+     * nothing. With a render target set it draws nothing; PMREMGenerator results made this way light
+     * the scene as `scene.environment` with their source image.
+     */
     render(scene: object, camera: object): void;
     /** Calls `loop` once per animation frame with the time in milliseconds; null stops it. */
     setAnimationLoop(loop: ((time: number) => void) | null): void;
@@ -496,6 +503,15 @@ export declare class LuciaRenderer {
     getPixelRatio(): number;
     /** The background when the scene has none: a three.js Color, or an sRGB hex number. */
     setClearColor(color: { r: number; g: number; b: number } | number): void;
+    /** Writes the clear color's linear r, g and b into `target`, a three.js Color, and returns it. */
+    getClearColor<T extends { r: number; g: number; b: number }>(target: T): T;
+    /** The target later renders go to; null draws to the canvas. Render targets draw nothing yet. */
+    setRenderTarget(target: { texture: object } | null, activeCubeFace?: number, activeMipmapLevel?: number): void;
+    getRenderTarget(): { texture: object } | null;
+    getActiveCubeFace(): number;
+    getActiveMipmapLevel(): number;
+    /** Kept for three.js code; the engine compiles its own programs. */
+    compile(): void;
     /** Stops the animation loop and the engine; resolves when the engine is gone. */
     dispose(): Promise<void>;
 }
