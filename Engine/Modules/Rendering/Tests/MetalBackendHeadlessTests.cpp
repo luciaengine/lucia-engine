@@ -621,8 +621,8 @@ TEST_P(MetalTextureBatchUpload, PaddedAndTightSourcesEndAtTheLastStoredByte)
 }
 
 INSTANTIATE_TEST_SUITE_P(Metal, MetalTextureBatchUpload, ::testing::Values(
-    TextureFormat::RGBA8_UNORM, TextureFormat::BC1_UNORM, TextureFormat::BC7_UNORM,
-    TextureFormat::ASTC_4x4_UNORM, TextureFormat::ETC2_RGBA8_UNORM));
+    TextureFormat::RGBA8_UNORM, TextureFormat::BC1_UNORM, TextureFormat::BC3_UNORM, TextureFormat::BC3_SRGB,
+    TextureFormat::BC7_UNORM, TextureFormat::ASTC_4x4_UNORM, TextureFormat::ETC2_RGBA8_UNORM));
 
 // The texture service publishes this capability to the asset layer, which
 // adopts a block-compressed cook artifact only when it is true: a device that

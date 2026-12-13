@@ -172,8 +172,8 @@ bool IsTextureCookEncoderAvailable();
 // JPEG normals) still shade through the new decode. Read once.
 bool IsTextureCookDisabled();
 
-// Decode one LDR block-compressed level (BC1, BC4, BC5, BC7) to tightly-packed RGBA8 for CPU readers, previews and
-// tests; BC7 decodes in every build, BC1, BC4 and BC5 only with a decoder. Fails, with the output empty, for BC6H,
+// Decode one LDR block-compressed level (BC1, BC3, BC4, BC5, BC7) to tightly-packed RGBA8 for CPU readers, previews
+// and tests; BC7 decodes in every build, BC1, BC3, BC4 and BC5 only with DirectXTex. Fails, with the output empty, for BC6H,
 // for a zero width or height, and for a level whose payload does not hold its blocks or whose decode passes size_t.
 bool DecodeBlockPayloadRGBA8(TextureFormat format, uint32 width, uint32 height,
                              const uint8* payload, size_t payloadSize,

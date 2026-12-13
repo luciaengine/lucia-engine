@@ -305,20 +305,47 @@ TEST(GrassBladeLight, TheLeafCarriesNoFaceOnReflectionAndTheRootAndFarFieldKeepT
         << "the near root at Grounding Strength 1";
 }
 
+// The wet film glosses the leaf only where the leaf's own normal shades it. The settled share shades
+// with the terrain normal, which faces the mirror direction of a low sun seen into it, so a glossed
+// settled share reads as chrome.
+TEST(GrassBladeLight, WetnessGlossesTheLeafOnlyWhereItsOwnNormalShadesIt)
+{
+    const float wetGloss = Shader::kGrassWetLeafRoughnessRatio;
+    EXPECT_EQ(Shader::GrassBladeRoughness(0.0f, wetGloss), Shader::kGrassCanopyRoughness) << "the fully settled blade, wet";
+    EXPECT_FLOAT_EQ(Shader::GrassBladeRoughness(1.0f, wetGloss), Shader::kGrassBladeRoughness * wetGloss)
+        << "the leaf on its own normal, wet";
+    EXPECT_EQ(Shader::GrassBladeRoughness(1.0f, 1.0f), Shader::kGrassBladeRoughness) << "the leaf, dry";
+    for (float bladeWeight = 0.0f; bladeWeight <= 1.0f; bladeWeight += 0.125f)
+    {
+        const float dry = Shader::GrassBladeRoughness(bladeWeight, 1.0f);
+        const float wet = Shader::GrassBladeRoughness(bladeWeight, wetGloss);
+        EXPECT_LE(wet, dry) << "blade weight " << bladeWeight;
+        // Only the blade's own share is glossed: the wet drop is at most that share of the leaf's.
+        EXPECT_LE(dry - wet, bladeWeight * Shader::kGrassBladeRoughness * (1.0f - wetGloss) + 1e-6f)
+            << "blade weight " << bladeWeight;
+    }
+}
+
+// The default blade's height in metres (TerrainGrass::BladeHeight).
+constexpr float kDefaultBladeHeight = 0.72f;
+
 // The blade's albedo before lighting under Auto with Splat Root Color on, at height fraction t over
-// the shipped Root Fade, composed as the surface composes it: the canopy from its root end to the
-// tip, then the ground handover over it.
+// the shipped Root Fade on the default blade, composed as the surface composes it: the canopy from its
+// root end to the tip, then the ground handover over it.
 static Shader::vec3 AutoRootAlbedo(const Shader::vec3& ground, const Shader::vec3& tip, const Shader::vec3& autoRoot,
                             float t, float groundingStrength, float groundTintHeight)
 {
     const GameEngine::Terrain::TerrainGPUParams shipped{};
     const Shader::vec3 canopy =
         Shader::GrassBladeCanopy(autoRoot, ground, tip, true, groundingStrength, groundTintHeight, t);
-    const float colourRise = Shader::GrassBladeColourRise(shipped.GrassRootFadeStart, shipped.GrassRootFadeEnd, t);
+    const float colourRise =
+        Shader::GrassBladeColourRise(Shader::GrassBladeHeightFraction(shipped.GrassRootFadeStart, kDefaultBladeHeight),
+                                     Shader::GrassBladeHeightFraction(shipped.GrassRootFadeEnd, kDefaultBladeHeight), t);
     return Shader::mix(ground, canopy, Shader::GrassBladeGroundedRise(colourRise, groundingStrength));
 }
 
-// The two ends of Ground Tint Height's range (kMinTerrainGrassGroundTintHeight and 1 in TerrainGrass.h).
+// Two ends of the height fraction GrassBladeCanopy takes for Ground Tint Height: a short tint on a tall
+// blade, and a tint that reaches the tip (the surface caps the fraction at 1).
 constexpr float kGroundTintHeights[] = {0.01f, 1.0f};
 
 // An automatic root reads root, then leaf: with Splat Root Color on, the blade's albedo runs from
@@ -412,19 +439,21 @@ TEST(GrassBladeLight, AGroundTintHeightOfOneIsThePlainCanopyGradientBitForBit)
             }
 }
 
-// The default Ground Tint Height is 0.5 (TerrainGPUParams' default, pinned to the component's by
+// The default Ground Tint Height is 0.1 m (TerrainGPUParams' default, pinned to the component's by
 // RenderPipelineDeclareTests.GrassGpuParamDefaultsMatchTheComponent). At the default the root is the
-// gradient's root end (the ground's color at Grounding Strength 1) and the upper half of the blade is
-// the leaf color, over the default turf and a dirt ground, at any Grounding Strength. This is a look
-// change from 1, where the ground still holds half of the blade's color at mid-height.
-TEST(GrassBladeLight, TheDefaultGroundTintHeightKeepsTheUpperHalfOfTheBladeTheLeafColor)
+// gradient's root end (the ground's color at Grounding Strength 1) and the blade above 10 cm is the
+// leaf color, on a short, the default and a tall blade, over the default turf and a dirt ground, at any
+// Grounding Strength.
+TEST(GrassBladeLight, TheDefaultGroundTintHeightKeepsTheBladeAboveItTheLeafColor)
 {
-    const float groundTintHeight = GameEngine::Terrain::TerrainGPUParams{}.GrassGroundTintHeight;
-    ASSERT_FLOAT_EQ(groundTintHeight, 0.5f);
+    const float groundTintMetres = GameEngine::Terrain::TerrainGPUParams{}.GrassGroundTintHeight;
+    ASSERT_FLOAT_EQ(groundTintMetres, 0.1f);
     const vec3 grounds[] = {vec3(0.10f, 0.16f, 0.035f), vec3(0.20f, 0.12f, 0.06f)};
+    for (const float bladeHeight : {0.2f, kDefaultBladeHeight, 1.1f})
     for (const vec3& ground : grounds)
         for (const float groundingStrength : {0.0f, 0.5f, 1.0f})
         {
+            const float groundTintHeight = Shader::GrassBladeHeightFraction(groundTintMetres, bladeHeight);
             const vec3 rootEnd = Shader::GrassBladeCanopyRoot(kRoot, ground, true, groundingStrength);
             const vec3 root =
                 Shader::GrassBladeCanopy(kRoot, ground, kTip, true, groundingStrength, groundTintHeight, 0.0f);
@@ -432,13 +461,13 @@ TEST(GrassBladeLight, TheDefaultGroundTintHeightKeepsTheUpperHalfOfTheBladeTheLe
                 << "the root is the gradient's root end, Grounding Strength " << groundingStrength;
             EXPECT_NEAR(root.y, rootEnd.y, 1e-6f);
             EXPECT_NEAR(root.z, rootEnd.z, 1e-6f);
-            for (int step = 50; step <= 100; ++step)
+            for (int step = 0; step <= 100; ++step)
             {
-                const float t = static_cast<float>(step) / 100.0f;
+                const float t = groundTintHeight + (1.0f - groundTintHeight) * static_cast<float>(step) / 100.0f;
                 const vec3 drawn = Shader::GrassBladeCanopy(kRoot, ground, kTip, true, groundingStrength,
                                                             groundTintHeight, t);
-                EXPECT_NEAR(drawn.x, kTip.x, 1e-6f) << "the ground still shows at t " << t
-                                                     << ", Grounding Strength " << groundingStrength;
+                EXPECT_NEAR(drawn.x, kTip.x, 1e-6f) << "the ground still shows at t " << t << " of a "
+                                                     << bladeHeight << " m blade, Grounding Strength " << groundingStrength;
                 EXPECT_NEAR(drawn.y, kTip.y, 1e-6f);
                 EXPECT_NEAR(drawn.z, kTip.z, 1e-6f);
             }
@@ -484,35 +513,57 @@ TEST(GrassBladeLight, TheColourEndsAtTheAuthoredEnd)
     }
 }
 
-// The reflection leaves the ground inside the colour's handover and nowhere else. The handover ends at
-// the authored end (0.275 at the shipped span); from there up the blade reflects as leaf, as it is
-// coloured. Inside the handover the blade keeps more of the ground's reflection than it
-// keeps of the ground's colour, so the saturated leaf colour does not show at the base before the
-// contact fades, and the reflection still leaves gradually: no tenth of the authored span takes more
-// than 0.4 of the way from the ground's glaze to the leaf.
-TEST(GrassBladeLight, TheReflectionLeavesTheGroundWithinTheColoursHandover)
+// The blade reflects as the ground only in its contact, the lowest kGrassContactSpan metres. The span
+// is a height above the root, so it is the same on a short and a tall blade. Above it the blade
+// reflects as leaf at any Grounding Strength and far settle. Inside it the handover has no step.
+TEST(GrassBladeLight, TheBladeReflectsAsTheGroundOnlyInItsContact)
 {
-    const float handoverEnd = 0.275f;
-    EXPECT_EQ(Shader::GrassBladeColourRise(0.0f, handoverEnd, handoverEnd), 1.0f) << "the colour at the handover's end";
-    EXPECT_EQ(Shader::GrassBladeColourRise(0.0f, 1.0f, 1.0f), 1.0f) << "the tip, with the span reaching it";
-    for (float t = handoverEnd; t <= 1.0f; t += 0.05f)
+    EXPECT_EQ(Shader::GrassBladeContactRise(0.0f), 0.0f) << "the root";
+    EXPECT_EQ(Shader::GrassBladeContactRise(Shader::kGrassContactSpan), 1.0f) << "the top of the contact";
+    for (float height = Shader::kGrassContactSpan; height <= 1.2f; height += 0.01f)
         for (float groundingStrength : {0.0f, 0.5f, 1.0f})
             for (float farSettle : {0.0f, 0.5f, 1.0f})
             {
-                const float rise = Shader::GrassBladeReflectionRise(0.0f, handoverEnd, t);
+                const float rise = Shader::GrassBladeContactRise(height);
                 EXPECT_EQ(Shader::GrassBladeSpecularWeight(Shader::GrassBladeGroundedRise(rise, groundingStrength), farSettle),
                           Shader::GrassBladeSpecularWeight(Shader::GrassBladeGroundedRise(1.0f, groundingStrength), farSettle))
-                    << "above the handover, t " << t << " Grounding Strength " << groundingStrength << " far settle "
-                    << farSettle;
+                    << "above the contact, height " << height << " m, Grounding Strength " << groundingStrength
+                    << ", far settle " << farSettle;
             }
-    EXPECT_EQ(Shader::GrassBladeReflectionRise(0.0f, handoverEnd, 0.0f), 0.0f) << "the root";
-    for (float t = 0.025f; t < handoverEnd - 0.01f; t += 0.025f)
-        EXPECT_LT(Shader::GrassBladeReflectionRise(0.0f, handoverEnd, t), Shader::GrassBladeColourRise(0.0f, handoverEnd, t))
-            << "inside the handover, t " << t;
-    for (float t = 0.0f; t < handoverEnd; t += 0.0025f)
-        EXPECT_LE(Shader::GrassBladeReflectionRise(0.0f, handoverEnd, t + 0.025f) - Shader::GrassBladeReflectionRise(0.0f, handoverEnd, t), 0.4f)
-            << "the glaze-to-leaf handover over a tenth of the span from t " << t;
-    EXPECT_EQ(Shader::GrassBladeReflectionRise(-0.5f, -0.25f, 0.0f), 1.0f) << "a span ending below the root";
+    const float step = Shader::kGrassContactSpan / 16.0f;
+    for (float height = 0.0f; height < Shader::kGrassContactSpan; height += step)
+    {
+        const float rise = Shader::GrassBladeContactRise(height);
+        EXPECT_GE(Shader::GrassBladeContactRise(height + step), rise) << "height " << height << " m";
+        EXPECT_LE(Shader::GrassBladeContactRise(height + step) - rise, 0.15f) << "the step from height " << height << " m";
+    }
+}
+
+// The authored heights along a blade are metres above the root: 5 cm is an eighth of a 0.4 m blade and
+// under a twentieth of a 1.1 m one. A blade with no height cannot divide by zero.
+TEST(GrassBladeLight, AHeightInMetresIsTheSameShareOfAnyBladeItFits)
+{
+    EXPECT_FLOAT_EQ(Shader::GrassBladeHeightFraction(0.05f, 0.4f), 0.125f);
+    EXPECT_FLOAT_EQ(Shader::GrassBladeHeightFraction(0.05f, 1.1f), 0.05f / 1.1f);
+    EXPECT_FLOAT_EQ(Shader::GrassBladeHeightFraction(0.4f, 0.4f), 1.0f) << "a span the blade's own height";
+    EXPECT_TRUE(std::isfinite(Shader::GrassBladeHeightFraction(0.05f, 0.0f))) << "a blade with no height";
+}
+
+// The contact stands in the shade of the tuft and the soil: the light that reaches the blade is
+// kGrassContactShade at the root and all of it above the contact. The ground does not take this shade,
+// so the blade has a darker line where it meets the ground. The far-settled blade takes none.
+TEST(GrassBladeLight, TheContactTakesTheShadeOfTheGroundAroundIt)
+{
+    EXPECT_EQ(Shader::GrassBladeContactShade(Shader::GrassBladeContactRise(0.0f), 0.0f), Shader::kGrassContactShade);
+    EXPECT_LT(Shader::kGrassContactShade, 1.0f) << "a contact with no shade has no line where it meets the ground";
+    EXPECT_EQ(Shader::GrassBladeContactShade(Shader::GrassBladeContactRise(Shader::kGrassContactSpan), 0.0f), 1.0f)
+        << "above the contact";
+    EXPECT_EQ(Shader::GrassBladeContactShade(Shader::GrassBladeContactRise(0.0f), 1.0f), 1.0f) << "the far-settled blade";
+    const float step = Shader::kGrassContactSpan / 16.0f;
+    for (float height = 0.0f; height < Shader::kGrassContactSpan; height += step)
+        EXPECT_GE(Shader::GrassBladeContactShade(Shader::GrassBladeContactRise(height + step), 0.0f),
+                  Shader::GrassBladeContactShade(Shader::GrassBladeContactRise(height), 0.0f))
+            << "the shade lifts with height, from " << height << " m";
 }
 
 // The weight scales the face-on reflectance only: the leaf part reflects nothing face-on and still
@@ -551,17 +602,16 @@ float TerrainNormalLobe(float roughness, float specularWeight, const vec3& toVie
 } // namespace
 
 // Into a 15 degree sun, the contact line reflects as the ground beside it, from a grazing view to a
-// steep one. The contact fragment shades with the terrain normal and reflects as the ground; with
-// its own roughness it read about 20 % darker than the ground's sheen. Above the contact span, the
-// blade keeps its own roughness, and the match fades out with no step.
+// steep one: the contact fragment shades with the terrain normal, with the ground's roughness at the
+// root. Above the contact the blade keeps its own roughness, and the match fades out with no step.
 TEST(GrassBladeLight, IntoALowSunTheContactLineReflectsAsTheGroundBesideIt)
 {
     const vec3 toSun(kSunElevationCosine, kSunElevationSine, 0.0f);
-    const float groundShare = Shader::GrassBladeSpecularWeight(0.0f, 0.0f);
+    const float groundShare = Shader::GrassBladeSpecularWeight(Shader::GrassBladeContactRise(0.0f), 0.0f);
     for (float groundRoughness : {0.85f, 0.6f, 1.0f})
     {
-        const float contactRoughness =
-            Shader::GrassBladeContactRoughness(Shader::kGrassCanopyRoughness, groundRoughness, groundShare, 0.0f);
+        const float contactRoughness = Shader::GrassBladeContactRoughness(Shader::kGrassCanopyRoughness, groundRoughness,
+                                                                         Shader::GrassBladeContactRise(0.0f));
         for (float viewDegrees : {3.0f, 8.0f, 15.0f, 30.0f})
         {
             const float viewRadians = viewDegrees * 3.14159265359f / 180.0f;
@@ -574,14 +624,13 @@ TEST(GrassBladeLight, IntoALowSunTheContactLineReflectsAsTheGroundBesideIt)
     const float step = Shader::kGrassContactSpan / 16.0f;
     for (float roughness : {Shader::kGrassBladeRoughness, Shader::kGrassCanopyRoughness})
     {
-        EXPECT_EQ(Shader::GrassBladeContactRoughness(roughness, 0.85f, 1.0f, Shader::kGrassContactSpan), roughness)
+        EXPECT_EQ(Shader::GrassBladeContactRoughness(roughness, 0.85f, Shader::GrassBladeContactRise(Shader::kGrassContactSpan)),
+                  roughness)
             << "above the contact span, roughness " << roughness;
-        EXPECT_EQ(Shader::GrassBladeContactRoughness(roughness, 0.85f, 0.0f, 0.0f), roughness)
-            << "the part that reflects as leaf, roughness " << roughness;
-        for (float t = 0.0f; t < Shader::kGrassContactSpan; t += step)
-            EXPECT_LE(std::fabs(Shader::GrassBladeContactRoughness(roughness, 0.85f, 1.0f, t + step)
-                                - Shader::GrassBladeContactRoughness(roughness, 0.85f, 1.0f, t)),
+        for (float height = 0.0f; height < Shader::kGrassContactSpan; height += step)
+            EXPECT_LE(std::fabs(Shader::GrassBladeContactRoughness(roughness, 0.85f, Shader::GrassBladeContactRise(height + step))
+                                - Shader::GrassBladeContactRoughness(roughness, 0.85f, Shader::GrassBladeContactRise(height))),
                       0.15f * std::fabs(roughness - 0.85f) + 1e-6f)
-                << "the step over a sixteenth of the span from t " << t << ", roughness " << roughness;
+                << "the step over a sixteenth of the span from " << height << " m, roughness " << roughness;
     }
 }

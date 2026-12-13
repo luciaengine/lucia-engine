@@ -1324,6 +1324,9 @@ bool TextureAsset::PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sour
         case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
         case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
             blockFormat = TextureFormat::BC1; blockChannels = 4; break;
+        case VK_FORMAT_BC3_UNORM_BLOCK:
+        case VK_FORMAT_BC3_SRGB_BLOCK:
+            blockFormat = TextureFormat::BC3; blockChannels = 4; break;
         case VK_FORMAT_BC4_UNORM_BLOCK:
             blockFormat = TextureFormat::BC4; blockChannels = 1; break;
         case VK_FORMAT_BC5_UNORM_BLOCK:

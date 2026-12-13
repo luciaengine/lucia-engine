@@ -153,7 +153,8 @@ std::string VideoThumbnailHandler::GetOrRequest(const std::filesystem::path& ass
                     // Downscale so the long edge is kThumbLongEdge, preserving aspect ratio.
                     const Image::Image8 thumb =
                         Image::ResampleToLongEdge(frameRGBA, static_cast<uint32_t>(srcW), static_cast<uint32_t>(srcH),
-                                                  static_cast<uint32_t>(kThumbLongEdge));
+                                                  static_cast<uint32_t>(kThumbLongEdge),
+                                                  Image::ResampleColorSpace::Srgb);
 
                     // Ensure cache directory exists.
                     std::error_code dirEc;

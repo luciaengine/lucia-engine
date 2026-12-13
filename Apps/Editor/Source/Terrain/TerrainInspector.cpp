@@ -1510,7 +1510,7 @@ void RegisterTerrainInspector()
         // writes the pair.
         {
             UIElement* row = InspectorUI::AddRow(grassSection);
-            InspectorUI::AddLabel(row, "Root Fade",
+            InspectorUI::AddLabel(row, "Root Fade (m)",
                      "Material look, not lighting: the heights above the root, in meters, where the "
                      "base of a blade changes from the color of its ground to the blade's own color. "
                      "The ground color is one color per blade, the ground's average around its root. "
@@ -1552,8 +1552,8 @@ void RegisterTerrainInspector()
                     fade->GetValue(), updated.RootFadeStart + Components::kMinTerrainGrassRootFadeSpan,
                     Components::kMaxTerrainGrassGroundSpan);
                 TerrainGrass::ReconcileTerrainGrassPreset(updated);
-                startLabel->SetText(FormatFixed(updated.RootFadeStart, 2) + " m");
-                endLabel->SetText(FormatFixed(updated.RootFadeEnd, 2) + " m");
+                startLabel->SetText(FormatFixed(updated.RootFadeStart, 2));
+                endLabel->SetText(FormatFixed(updated.RootFadeEnd, 2));
                 if (commit)
                     Editor::CommitComponentUpdate(w, e, n, updated);
                 else
@@ -1561,8 +1561,8 @@ void RegisterTerrainInspector()
             };
             fade->SetRangeMode(true);
             fade->SetRangeValues(grass->RootFadeStart, grass->RootFadeEnd);
-            startLabel->SetText(FormatFixed(grass->RootFadeStart, 2) + " m");
-            endLabel->SetText(FormatFixed(grass->RootFadeEnd, 2) + " m");
+            startLabel->SetText(FormatFixed(grass->RootFadeStart, 2));
+            endLabel->SetText(FormatFixed(grass->RootFadeEnd, 2));
             // Install the change callbacks only after the range is seeded, so the seeding
             // notification cannot commit an undo entry every time the panel rebuilds.
             fade->SetOnValueChanging([applyFade](const float&) { applyFade(false); });
@@ -1832,7 +1832,7 @@ void RegisterTerrainInspector()
             {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
-            advanced, "Ground Tint Height", grass->GroundTintHeight, w, e, n,
+            advanced, "Ground Tint Height (m)", grass->GroundTintHeight, w, e, n,
             [](Components::TerrainGrass& u, float v) {
                 u.GroundTintHeight =
                     std::clamp(v, Components::kMinTerrainGrassGroundTintHeight, Components::kMaxTerrainGrassGroundSpan);

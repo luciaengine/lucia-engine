@@ -75,6 +75,10 @@ In a maintainer checkout, run `git config --local core.hooksPath Tools/Git` to e
 2. In an isolated worktree at current `origin/main`, squash the reviewed head and commit as Lucia Engine using the repository's approved author and committer identity. Use the pull request title followed by its number in parentheses, for example `Fix the export manifest (#123)`. Confirm the resulting tree matches the verified integration tree and the commit's parent is current `origin/main`.
 3. Push the squash commit to `main` as a fast-forward. If main advances before the push, fetch and repeat from the new base. Once the commit is on main, close the pull request with a link to the landed commit. Close any linked issue the commit resolves if GitHub leaves it open.
 
+### Importing an OpenEngine release
+
+Follow [OpenEngine imports](docs/development/openengine-imports.mdx). Neither project has priority in a conflict: keep the better version or fix, whichever project wrote it, and say in the pull request which one stayed and why. Run `Tools/Scripts/check-openengine-import.py` in both modes before the import merges, and restore each Lucia change that the merge dropped.
+
 ## Platform and build
 
 - Never resolve a runtime path back into the repository; stage the file and load it from the executable directory.

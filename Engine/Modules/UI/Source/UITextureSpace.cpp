@@ -33,6 +33,7 @@ FormatColorClass ClassifyFormat(Rendering::TextureFormat format)
     case TextureFormat::ETC2_RGBA8_SRGB:
     case TextureFormat::BC7_SRGB:
     case TextureFormat::BC1_SRGB:
+    case TextureFormat::BC3_SRGB:
         return FormatColorClass::SrgbEncoded;
 
     case TextureFormat::RGBA8_UNORM:

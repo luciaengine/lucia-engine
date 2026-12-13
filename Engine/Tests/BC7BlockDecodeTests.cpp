@@ -171,14 +171,15 @@ TEST(BlockLevelLayout, RefusesBC7SizesWhoseArithmeticWraps)
         << "0xFFFFFFFF square";
 }
 
-// The other block formats and the size each decodes to: BC1, BC4 and BC5 to RGBA8, BC6H to RGBA32F.
+// The other block formats and the size each decodes to: BC1, BC3, BC4 and BC5 to RGBA8, BC6H to RGBA32F.
 struct BlockFormatSizes
 {
     const char* Name;
     GameEngine::TextureFormat Format;
     uint64 TexelBytes;
 };
-constexpr std::array<BlockFormatSizes, 4> kOtherBlockFormats{{{"BC1", GameEngine::TextureFormat::BC1, kTexelBytes},
+constexpr std::array<BlockFormatSizes, 5> kOtherBlockFormats{{{"BC1", GameEngine::TextureFormat::BC1, kTexelBytes},
+                                                              {"BC3", GameEngine::TextureFormat::BC3, kTexelBytes},
                                                               {"BC4", GameEngine::TextureFormat::BC4, kTexelBytes},
                                                               {"BC5", GameEngine::TextureFormat::BC5, kTexelBytes},
                                                               {"BC6H", GameEngine::TextureFormat::BC6H, kRgba32fTexelBytes}}};
@@ -216,7 +217,8 @@ TEST(BlockLevelDecode, RefusesAHeaderLargerThanItsPayloadInEveryBlockFormat)
 {
     using GameEngine::TextureFormat;
     const std::array<uint8, kBC7BlockBytes> block{};
-    for (const TextureFormat format : {TextureFormat::BC1, TextureFormat::BC4, TextureFormat::BC5, TextureFormat::BC7})
+    for (const TextureFormat format :
+         {TextureFormat::BC1, TextureFormat::BC3, TextureFormat::BC4, TextureFormat::BC5, TextureFormat::BC7})
     {
         std::vector<uint8> decoded;
         EXPECT_FALSE(GameEngine::DecodeBlockPayloadRGBA8(format, 0xFFFFFFFDu, 1, block.data(), block.size(), decoded));

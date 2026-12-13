@@ -18,7 +18,7 @@
 // State lives in a PERSISTENT/imported SSBO (RGFrame::ImportPersistentBuffer) so it survives across
 // frames; transient pool buffers alias and MUST NOT be used here.
 //
-// Picture metering rule (design: GameEngine-Workbench designs/rendering/auto-exposure.md):
+// Picture metering rule:
 //   the meter reads the geometry; the sky is a ceiling, not part of the average. With G and S the
 //   10-90 % log-averages of the geometry and sky histograms and f the sky's share of the metered
 //   pixels,

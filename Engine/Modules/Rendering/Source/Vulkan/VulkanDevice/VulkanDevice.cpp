@@ -3763,6 +3763,7 @@ void VulkanDevice::QueryDeviceCapabilities()
             m_DeviceProperties.apiVersion < VK_API_VERSION_1_2;
         m_Capabilities.prefersForwardShaderSpecialization =
             m_Capabilities.vendor == GpuVendor::Amd || legacyAdreno630;
+        m_Capabilities.prefersRedrawingStaticShadowCasters = m_Capabilities.vendor == GpuVendor::Amd;
         m_Capabilities.prefersOptimizedCompatibilityFragments = legacyAdreno630;
         m_Capabilities.prefersPassScopedSubmissions = legacyAdreno630;
         const bool isAmd = m_Capabilities.vendor == GpuVendor::Amd;
@@ -12919,6 +12920,8 @@ static TextureFormat FromVkFormat(VkFormat f)
         return TextureFormat::ETC2_RGBA8_SRGB;
     case VK_FORMAT_BC3_UNORM_BLOCK:
         return TextureFormat::BC3_UNORM;
+    case VK_FORMAT_BC3_SRGB_BLOCK:
+        return TextureFormat::BC3_SRGB;
     case VK_FORMAT_BC5_UNORM_BLOCK:
         return TextureFormat::BC5_UNORM;
     case VK_FORMAT_BC7_UNORM_BLOCK:

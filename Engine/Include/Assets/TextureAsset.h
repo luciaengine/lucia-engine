@@ -41,8 +41,9 @@ enum class TextureFormat {
     // TextureColorSpace, not the format: the GPU view format (e.g. BC7_SRGB
     // vs BC7_UNORM) is chosen at upload time. BC1/BC4 use 8 bytes/block, the
     // rest 16. Produced by the import cook (TextureCook) and by authored
-    // KTX2/BasisU containers (BC7 transcode target).
+    // KTX2/BasisU containers (BC7 transcode target). BC3 comes only from DDS files.
     BC1,
+    BC3,
     BC4,
     BC5,
     BC6H,
@@ -58,6 +59,7 @@ inline bool IsBlockCompressedTextureFormat(TextureFormat fmt)
     switch (fmt)
     {
     case TextureFormat::BC1:
+    case TextureFormat::BC3:
     case TextureFormat::BC4:
     case TextureFormat::BC5:
     case TextureFormat::BC6H:
@@ -78,6 +80,7 @@ constexpr uint32 TextureFormatBlockBytes(TextureFormat fmt)
     case TextureFormat::BC1:
     case TextureFormat::BC4:
         return 8;
+    case TextureFormat::BC3:
     case TextureFormat::BC5:
     case TextureFormat::BC6H:
     case TextureFormat::BC7:

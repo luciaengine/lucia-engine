@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Assets/DdsLayout.h"
 #include "Assets/TextureAsset.h"
 #include "StagedTestPaths.h"
 
@@ -11,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace GameEngine;
@@ -77,6 +80,35 @@ TEST_F(TextureAssetDdsTest, LoadsBlockCompressedFilesWithTheirMipChains)
     EXPECT_EQ(bc7.GetHeight(), 8u);
     EXPECT_EQ(bc7.GetColorSpace(), TextureColorSpace::SRGB);
     ExpectChain(bc7, {{0, 64, 8, 8}, {64, 16, 4, 4}, {80, 16, 2, 2}, {96, 16, 1, 1}});
+
+    TextureAsset bc3(GUID::Null(), FixturePath("bc3_16x16_mips.dds"));
+    ASSERT_TRUE(bc3.Load());
+    EXPECT_EQ(bc3.GetFormat(), TextureFormat::BC3);
+    EXPECT_EQ(bc3.GetChannels(), 4u);
+    EXPECT_EQ(bc3.GetWidth(), 16u);
+    EXPECT_EQ(bc3.GetHeight(), 16u);
+    EXPECT_EQ(bc3.GetColorSpace(), TextureColorSpace::Linear);
+    ExpectChain(bc3, {{0, 256, 16, 16}, {256, 64, 8, 8}, {320, 16, 4, 4}, {336, 16, 2, 2}, {352, 16, 1, 1}});
+    const uint8 firstAlphaBlock[] = {252, 0};
+    EXPECT_EQ(std::memcmp(bc3.GetPixelData(), firstAlphaBlock, 2), 0) << "level 0 starts with the alpha endpoints";
+}
+
+// The DX10 header names BC3 by DXGI 77 (BC3_UNORM) and 78 (BC3_UNORM_SRGB). BC3 and BC7 blocks are both 16 bytes,
+// so the BC7 fixture with its DXGI format changed is a valid BC3 file.
+TEST_F(TextureAssetDdsTest, LoadsDxgiBc3InBothColorSpaces)
+{
+    TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::BC7);
+    const std::vector<uint8> bc7 = ReadFixture("bc7_8x8_srgb_mips.dds");
+    for (const auto& [dxgiFormat, colorSpace] : {std::pair{77u, TextureColorSpace::Linear}, std::pair{78u, TextureColorSpace::SRGB}})
+    {
+        std::vector<uint8> bytes = bc7;
+        std::memcpy(bytes.data() + 128, &dxgiFormat, sizeof(dxgiFormat));
+        TextureAsset bc3(GUID::Null(), "bc3.dds");
+        ASSERT_TRUE(bc3.LoadFromData(bytes)) << "DXGI " << dxgiFormat;
+        EXPECT_EQ(bc3.GetFormat(), TextureFormat::BC3) << "DXGI " << dxgiFormat;
+        EXPECT_EQ(bc3.GetColorSpace(), colorSpace) << "DXGI " << dxgiFormat;
+        ExpectChain(bc3, {{0, 64, 8, 8}, {64, 16, 4, 4}, {80, 16, 2, 2}, {96, 16, 1, 1}});
+    }
 }
 
 TEST_F(TextureAssetDdsTest, LoadsUncompressedFilesAsRgba8)
@@ -112,6 +144,76 @@ TEST_F(TextureAssetDdsTest, DecodesBlocksForADeviceWithoutBcSampling)
     const uint8 blockColor[] = {255, 1, 129, 255};
     EXPECT_EQ(std::memcmp(bc7.GetPixelData(), blockColor, 4), 0);
     EXPECT_EQ(std::memcmp(bc7.GetPixelData() + 336, blockColor, 4), 0);
+}
+
+#if defined(GE_HAVE_DIRECTXTEX)
+// BC3 decodes to RGBA8 with straight alpha. The fixture's codes decode exactly (generate_fixture.py), so each texel
+// is compared byte for byte: column x of a block sets the color, x + y the alpha step, and level n the alpha1 of 7n.
+TEST_F(TextureAssetDdsTest, DecodesBc3ColorAndAlphaForADeviceWithoutBcSampling)
+{
+    TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget::ASTC4x4);
+    TextureAsset bc3(GUID::Null(), "decoded.dds");
+    ASSERT_TRUE(bc3.LoadFromData(ReadFixture("bc3_16x16_mips.dds")));
+    EXPECT_EQ(bc3.GetFormat(), TextureFormat::RGBA8);
+    EXPECT_EQ(bc3.GetChannels(), 4u);
+    ExpectChain(bc3, {{0, 1024, 16, 16}, {1024, 256, 8, 8}, {1280, 64, 4, 4}, {1344, 16, 2, 2}, {1360, 4, 1, 1}});
+
+    struct Texel
+    {
+        uint32 Level;
+        uint32 X;
+        uint32 Y;
+        uint8 Rgba[4];
+    };
+    const Texel texels[] = {
+        {0, 0, 0, {255, 0, 0, 252}},  {0, 3, 3, {0, 0, 255, 36}},  {0, 1, 2, {170, 0, 85, 144}},
+        {0, 5, 6, {170, 0, 85, 144}}, {0, 15, 12, {0, 0, 255, 144}}, {0, 2, 0, {85, 0, 170, 180}},
+        {2, 2, 1, {85, 0, 170, 150}}, {2, 3, 2, {0, 0, 255, 82}},   {3, 1, 1, {170, 0, 85, 186}},
+        {4, 0, 0, {255, 0, 0, 252}},
+    };
+    const auto& chain = bc3.GetMipChain();
+    for (const Texel& texel : texels)
+    {
+        const TextureMipDesc& mip = chain[texel.Level];
+        const uint8* rgba = bc3.GetPixelData() + mip.Offset + (static_cast<uint64>(texel.Y) * mip.Width + texel.X) * 4;
+        EXPECT_EQ(std::memcmp(rgba, texel.Rgba, 4), 0)
+            << "level " << texel.Level << " texel (" << texel.X << ", " << texel.Y << ") is (" << int(rgba[0]) << ", "
+            << int(rgba[1]) << ", " << int(rgba[2]) << ", " << int(rgba[3]) << ")";
+    }
+}
+#endif
+
+// BC2 and the premultiplied-alpha FourCC codes do not load. The message names the format and the fix.
+TEST_F(TextureAssetDdsTest, RefusesBc2AndPremultipliedAlphaWithTheirFix)
+{
+    const std::vector<uint8> bc3 = ReadFixture("bc3_16x16_mips.dds");
+    const std::vector<uint8> bc7 = ReadFixture("bc7_8x8_srgb_mips.dds");
+    struct Refusal
+    {
+        const std::vector<uint8>* File;
+        size_t Offset;
+        uint32 Value;
+        const char* Message;
+    };
+    const Refusal refusals[] = {
+        {&bc3, 84, 0x32545844u,
+         "FourCC 'DXT2' is BC2 with premultiplied alpha, which does not load; save it as BC3 (DXT5) or BC7 with "
+         "straight alpha"},
+        {&bc3, 84, 0x33545844u, "FourCC 'DXT3' is BC2, which does not load; save it as BC3 (DXT5) or BC7"},
+        {&bc3, 84, 0x34545844u,
+         "FourCC 'DXT4' is BC3 with premultiplied alpha, which does not load; save it as BC3 (DXT5) or BC7 with "
+         "straight alpha"},
+        {&bc7, 128, 74, "DXGI format 74 is BC2, which does not load; save it as BC3 (DXT5) or BC7"},
+        {&bc7, 128, 75, "DXGI format 75 is BC2, which does not load; save it as BC3 (DXT5) or BC7"},
+    };
+    for (const Refusal& refusal : refusals)
+    {
+        std::vector<uint8> bytes = *refusal.File;
+        std::memcpy(bytes.data() + refusal.Offset, &refusal.Value, sizeof(refusal.Value));
+        std::string error;
+        EXPECT_FALSE(ReadDdsLayout(bytes, error).has_value()) << refusal.Message;
+        EXPECT_EQ(error, refusal.Message);
+    }
 }
 
 TEST_F(TextureAssetDdsTest, RefusesTruncatedCorruptAndUnsupportedFiles)
@@ -150,10 +252,10 @@ TEST_F(TextureAssetDdsTest, RefusesTruncatedCorruptAndUnsupportedFiles)
         {"mip count past the full chain", &bc1, 28, 6},
         {"mip count of 2^32 - 1", &bc1, 28, 0xffffffffu},
         {"pixel format size", &bc1, 76, 0},
-        {"FourCC DXT5", &bc1, 84, 0x35545844u},
+        {"FourCC DXT3", &bc1, 84, 0x33545844u},
         {"cube map", &bc1, 112, 0x200},
         {"volume", &bc1, 112, 0x200000},
-        {"DXGI BC3_UNORM", &bc7, 128, 77},
+        {"DXGI BC2_UNORM", &bc7, 128, 74},
         {"DXGI format past the table", &bc7, 128, 0xffffffffu},
         {"1D resource", &bc7, 132, 2},
         {"cube flag", &bc7, 136, 0x4},

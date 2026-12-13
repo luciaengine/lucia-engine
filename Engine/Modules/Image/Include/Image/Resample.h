@@ -41,12 +41,12 @@ bool ResampleRgba8(std::span<const uint8_t> source, uint32_t sourceWidth, uint32
 bool ResampleRgba32F(std::span<const float> source, uint32_t sourceWidth, uint32_t sourceHeight,
                      std::span<float> destination, uint32_t destinationWidth, uint32_t destinationHeight);
 
-/// Resamples an sRGB-encoded RGBA8 color image so that its longer edge is
-/// `longEdge` pixels and its aspect is kept (the shorter edge rounds to the nearest
-/// pixel, at least 1). Filters as ResampleColorSpace::Srgb.
+/// Resamples an RGBA8 image so that its longer edge is `longEdge` pixels and its
+/// aspect is kept (the shorter edge rounds to the nearest pixel, at least 1). Filters
+/// as ResampleRgba8 does with `colorSpace`.
 /// @return An invalid image when `source` does not hold Width * Height * 4 bytes,
 /// an extent or `longEdge` is zero, or the resize fails.
 Image8 ResampleToLongEdge(std::span<const uint8_t> source, uint32_t sourceWidth, uint32_t sourceHeight,
-                          uint32_t longEdge);
+                          uint32_t longEdge, ResampleColorSpace colorSpace);
 
 } // namespace GameEngine::Image

@@ -139,10 +139,8 @@ void SceneViewGridRenderer::RecordRG(const Rendering::RenderGraph::RGContext& ct
     if (!is2DMode)
         cl->SetPushConstants(MakeSceneViewGridPushBlock(*cam, eye, gridOpacity, gridColor));
     else
-    {
-        (void)cells2D;
-        cl->SetPushConstants(MakeSceneViewGrid2DPushBlock(*cam, eye, camDistance, viewportH, gridOpacity, gridColor));
-    }
+        cl->SetPushConstants(
+            MakeSceneViewGrid2DPushBlock(*cam, camDistance, viewportH, gridOpacity, gridColor, cells2D));
 
     cl->Draw(3u, 1u);
 }

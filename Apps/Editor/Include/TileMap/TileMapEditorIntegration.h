@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TileMap/TileLayerSelection.h"
 #include "TileMap/TileMapEditContext.h"
 
 #include "ECS/ECS.h"
@@ -29,8 +30,10 @@ class UndoRedoService;
  * nothing tilemap-specific lives in the application after that. It also keeps
  * the edit context's paint target in step with the scene selection: selecting
  * an entity that draws a tile layer targets that layer, selecting anything
- * else clears the target. A palette row click retargets within the same
- * selection and stands until the selection moves again. It also adds the
+ * else clears the target. A selected entity that gains a layer reference, or
+ * whose reference changes, is targeted too. A palette row click retargets
+ * within the same selection and stands until the selection or its layer
+ * reference changes. It also adds the
  * Assets panel's "Import as Tilemap" item for Tiled and LDtk source files.
  */
 class TileMapEditorIntegration
@@ -53,7 +56,8 @@ public:
 
 private:
     /**
-     * Per frame: re-resolves the target only when the selection itself moved.
+     * Per frame: sets the target again only when the selection or the layer
+     * that it draws changed.
      * With the palette on screen, landing on a tile layer also arms the Scene
      * View's paint tool: the palette already shows a brush as armed, and a
      * click that then moves the entity instead is the wrong surprise.
@@ -76,10 +80,11 @@ private:
     SceneViewController* m_Scene = nullptr;
     UIManager* m_UI = nullptr;
     std::filesystem::path m_PendingImport;
-    // The selection as last resolved: its size and last entry are enough to
-    // tell one selection from the next without reading components every frame.
+    // The selection as last applied: its size, its last entry and the layer
+    // that it draws tell one selection from the next.
     size_t m_SyncedSelectionCount = 0;
     ECS::EntityHandle m_SyncedSelectionBack;
+    TileLayerSelection m_SyncedLayer;
     bool m_SyncedOnce = false;
     bool m_SyncedPaletteVisible = false;
 };

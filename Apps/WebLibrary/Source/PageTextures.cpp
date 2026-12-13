@@ -1,6 +1,7 @@
 #include "PageTextures.h"
 
 #include "AbiErrors.h"
+#include "PageRenderResources.h"
 
 #include "Assets/TextureCook.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -80,6 +81,7 @@ uint32_t PageTextures::Create(Engine::Renderer::RenderServices* renderServices, 
     }
     const uint32_t handle = m_NextHandle++;
     m_Textures.InsertOrAssign(handle, Entry{texture, desc});
+    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), texture);
     return handle;
 }
 
@@ -113,6 +115,8 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
         SetLastError("{}: the renderer could not upload texture {}; the browser console has its log.", call, handle);
         return false;
     }
+    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle),
+                                                      replacement);
     renderServices->Textures().DiscardTextureDeferred(entry->Texture);
     entry->Texture = replacement;
     outReplaced = true;
@@ -129,6 +133,7 @@ bool PageTextures::Destroy(Engine::Renderer::RenderServices* renderServices, uin
     }
     if (!RequireRenderer(renderServices, call))
         return false;
+    renderServices->Textures().WithdrawExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle));
     renderServices->Textures().DiscardTextureDeferred(entry->Texture);
     m_Textures.Erase(handle);
     return true;

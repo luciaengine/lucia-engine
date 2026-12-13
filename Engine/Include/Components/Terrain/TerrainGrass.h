@@ -29,9 +29,9 @@ inline constexpr float32 kMaxTerrainGrassTranslucency = 1.0f;
 inline constexpr float32 kMinTerrainGrassRootFadeSpan = 0.005f;
 // The gradient may start below the root: a negative start puts part of the tip colour on the
 // root itself.
-inline constexpr float32 kMinTerrainGrassRootFadeStart = -0.5f;
+inline constexpr float32 kMinTerrainGrassRootFadeStart = -0.25f;
 // The highest the ground's share of a blade may reach, in metres.
-inline constexpr float32 kMaxTerrainGrassGroundSpan = 2.0f;
+inline constexpr float32 kMaxTerrainGrassGroundSpan = 1.0f;
 // The lowest height in metres the ground's share of an automatic root's gradient may end at
 // (TerrainGrass::GroundTintHeight). The gradient is one ramp from its root end to the tip, so no
 // height down to the root shows a band darker than both, on any ground and at any GroundingStrength;

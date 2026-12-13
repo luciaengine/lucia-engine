@@ -44,6 +44,7 @@ each side 1 to 16384 pixels, in one of these formats:
 | Format | DDS header | Loads as |
 | --- | --- | --- |
 | BC1 | DXGI `BC1_UNORM` or `BC1_UNORM_SRGB`, or FourCC `DXT1` | BC1 |
+| BC3 | DXGI `BC3_UNORM` or `BC3_UNORM_SRGB`, or FourCC `DXT5` | BC3 |
 | BC4 | DXGI `BC4_UNORM`, or FourCC `ATI1` or `BC4U` | BC4 |
 | BC5 | DXGI `BC5_UNORM`, or FourCC `ATI2` or `BC5U` | BC5 |
 | BC6H | DXGI `BC6H_UF16` | BC6H |
@@ -52,17 +53,26 @@ each side 1 to 16384 pixels, in one of these formats:
 | BGRA8 | DXGI `B8G8R8A8_UNORM` or `B8G8R8A8_UNORM_SRGB`, or 32-bit BGRA channel masks | RGBA8 |
 | RGBA32F | DXGI `R32G32B32A32_FLOAT`, or FourCC 116 | RGBA32F |
 
-Any other file does not load, and the log names its format: for example BC2 and BC3
-(`DXT2` to `DXT5`), signed BC6H, 16-bit and single-channel formats, cube maps, volumes
-and arrays. Save the texture again in a format of the table, for example BC7 in place
-of BC3. A file that is truncated or has a damaged header does not load either.
+BC3 keeps straight alpha. These BC2 and premultiplied-alpha files do not load, and the
+log names the fix:
+
+| DDS header | Format | Fix |
+| --- | --- | --- |
+| FourCC `DXT2` | BC2, premultiplied alpha | Save it as BC3 (`DXT5`) or BC7 with straight alpha |
+| FourCC `DXT3`, or DXGI `BC2_UNORM` or `BC2_UNORM_SRGB` | BC2 | Save it as BC3 (`DXT5`) or BC7 |
+| FourCC `DXT4` | BC3, premultiplied alpha | Save it as BC3 (`DXT5`) or BC7 with straight alpha |
+
+Any other file does not load either, and the log names its format: for example signed
+BC6H, 16-bit and single-channel formats, cube maps, volumes and arrays. Save the texture
+again in a format of the first table. A file that is truncated or has a damaged header
+does not load.
 
 An `_SRGB` format loads as sRGB, and every other format loads as linear. For a color
 texture in a format without `_SRGB`, set **Color Space** to sRGB in the Texture Inspector.
 
 A device without BC sampling gets each level of a BC file decoded to RGBA8, or to
-RGBA32F for BC6H, when the file loads. BC7 decodes in every build. BC1, BC4, BC5 and
-BC6H decode only where DirectXTex is part of the build (Windows, Linux and macOS);
+RGBA32F for BC6H, when the file loads. BC7 decodes in every build. BC1, BC3, BC4, BC5
+and BC6H decode only where DirectXTex is part of the build (Windows, Linux and macOS);
 elsewhere, such a file does not load on a device without BC sampling.
 
 ## Encoders

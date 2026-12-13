@@ -461,9 +461,8 @@ const float kGrassNormalSettleBladeRange = 1.0f;
 //
 // THE LEAF'S SHINE. The leaf colour is the leaf as it looks face-on, its shine included, so above
 // the ground handover the lobe carries no face-on reflection of its own: only the Fresnel rise, the
-// pale sheen a waxy leaf takes on toward grazing angles and into a low sun. The root reflects as the
-// ground it is coloured as, keeping the ground's reflection for longer inside the colour's handover
-// (kGrassReflectionHandoverSharpness), and the far field keeps the settled lobe, the full dielectric
+// pale sheen a waxy leaf takes on toward grazing angles and into a low sun. The contact reflects as the
+// ground it stands in (kGrassContactSpan), and the far field keeps the settled lobe, the full dielectric
 // reflectance.
 const float kGrassBladeRoughness = 0.55f;
 const float kGrassCanopyRoughness = 1.0f;
@@ -474,6 +473,17 @@ const float kGrassWetLeafAlbedoRatio = 0.79f;
 const float kGrassWetLeafRoughnessRatio = 0.65f;
 // Keeps the ground's wet roughness ratio finite for a grass layer with a mirror-smooth material.
 const float kGrassWetGroundRoughnessFloor = 0.001f;
+
+// The leaf's roughness. `bladeWeight` is the share of the blade's own normal (1 - the normal
+// settle), `leafWetGloss` the wet film's roughness ratio, 1 when dry.
+//
+// The film glosses the leaf only where its own normal shades it. The settled share shades with the
+// terrain normal, and a grazing view into a low sun is the mirror direction of that normal: glossed,
+// the lower and middle blade read as chrome.
+float GrassBladeRoughness(float bladeWeight, float leafWetGloss)
+{
+    return mix(kGrassCanopyRoughness, kGrassBladeRoughness * leafWetGloss, bladeWeight);
+}
 
 // THE GROUND HANDOVER: how far this fragment's ALBEDO has left the ground it grows out of. 0 below
 // RootFadeStart, where the blade IS the ground, and 1 from RootFadeEnd up, where it is entirely its
@@ -499,25 +509,8 @@ float GrassBladeGroundedRise(float rise, float groundingStrength)
     return mix(1.0f, rise, groundingStrength);
 }
 
-// How late inside the colour's handover the reflection leaves the ground's: the reflection's rise is
-// the colour's rise to this power. Both reach 1 at the handover's end, so above it the blade reflects
-// as leaf. Inside the handover the blade keeps the ground's reflection longer than the ground's colour:
-// with the two rising together the saturated leaf colour shows at the base before the contact has
-// faded into the ground. The power and the handover's span are chosen together: 8 over the default
-// span (RootFadeEnd 0.275) keeps the base's saturation against the ground within 5 % of a blade with
-// the full face-on reflection at every measured pose, and changes from the base's glaze to the leaf
-// more softly than a higher power.
-const float kGrassReflectionHandoverSharpness = 8.0f;
-
-// How far the blade's reflection has left the ground's at this height: 0 at RootFadeStart, 1 where the
-// colour's handover (GrassBladeColourRise) ends and above, rising later inside it.
-float GrassBladeReflectionRise(float rootFadeStart, float rootFadeEnd, float t)
-{
-    return pow(GrassBladeColourRise(rootFadeStart, rootFadeEnd, t), kGrassReflectionHandoverSharpness);
-}
-
 // The weight on the blade's face-on reflectance (SurfaceOutput.specularWeight, which scales F0 only).
-// `rise` is the reflection's ground handover (GrassBladeReflectionRise through GrassBladeGroundedRise),
+// `rise` is the reflection's ground handover (GrassBladeContactRise through GrassBladeGroundedRise),
 // `farSettle` the far-LOD settle. 0 on the part of a near blade that reflects as leaf, 1 where it
 // reflects as ground and across the settled far field.
 float GrassBladeSpecularWeight(float rise, float farSettle)
@@ -535,32 +528,35 @@ float GrassBladeHeightFraction(float metres, float bladeHeight)
     return metres / max(bladeHeight, kGrassMinBladeHeight);
 }
 
-// THE CONTACT. Where the blade meets the ground, it reflects with the roughness of the ground at its
-// root, so a low sun seen into it puts no step between the contact line and the ground's sheen. Above
-// this height in metres the blade keeps its own roughness: matched higher, the lower blade melts into
-// the ground's pale grazing sheen.
-const float kGrassContactSpan = 0.03f;
+// THE CONTACT. The lowest centimetres of a blade stand in the ground: they reflect as the ground at
+// the root, with its roughness, and they stand in the shade of the tuft and the soil around them.
+// The contact span is a height in metres above the root. Above it the blade reflects as leaf.
+const float kGrassContactSpan = 0.02f;
+// The share of the light that reaches the blade at the root. The ground does not take this shade, so
+// under a high sun the blade's foot is darker than the ground. Into a low sun the contact's ground
+// colour and reflection lift the foot a little above the leaf just over it, still below the ground.
+const float kGrassContactShade = 0.7f;
 
-// The blade's roughness at its contact with the ground. `roughness` is the blade's own,
-// `groundRoughness` the ground's at the root, `specularWeight` the share that reflects as the ground
-// (GrassBladeSpecularWeight), `height` the height above the root in metres.
-float GrassBladeContactRoughness(float roughness, float groundRoughness, float specularWeight, float height)
+// How far the blade has left its contact with the ground at `height` metres above the root: 0 at the
+// root, 1 from kGrassContactSpan up.
+float GrassBladeContactRise(float height)
 {
-    float contact = 1.0f - smoothstep(0.0f, kGrassContactSpan, height);
-    return mix(roughness, groundRoughness, contact * specularWeight);
+    return smoothstep(0.0f, kGrassContactSpan, height);
 }
 
-// THE FOOT. The lowest centimetres of a blade stand in the shade of the tuft and the soil around them,
-// so the blade's albedo darkens to kGrassContactShade at the root and recovers by kGrassContactShadeSpan
-// metres. The ground does not take this shade: it gives the blade a line where it meets the ground,
-// which the matched colour and roughness would otherwise remove. The far-settled blade takes none.
-const float kGrassContactShade = 0.7f;
-const float kGrassContactShadeSpan = 0.02f;
-
-float GrassBladeContactShade(float height, float farSettle)
+// The blade's roughness at its contact. `roughness` is the blade's own, `groundRoughness` the ground's
+// at the root, `contactRise` GrassBladeContactRise. A low sun seen into the contact then puts no step
+// in gloss between the blade's foot and the ground beside it.
+float GrassBladeContactRoughness(float roughness, float groundRoughness, float contactRise)
 {
-    float shade = mix(kGrassContactShade, 1.0f, smoothstep(0.0f, kGrassContactShadeSpan, height));
-    return mix(shade, 1.0f, farSettle);
+    return mix(groundRoughness, roughness, contactRise);
+}
+
+// The share of the light that reaches the blade at its contact (SurfaceOutput.lightVisibility). It
+// dims the diffuse and the reflection alike. The far-settled blade takes none.
+float GrassBladeContactShade(float contactRise, float farSettle)
+{
+    return mix(mix(kGrassContactShade, 1.0f, contactRise), 1.0f, farSettle);
 }
 // GE_SHARED_GRASS_BLADE_LOBE_END
 
@@ -835,7 +831,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // starts the blend below the root, so the root carries some tip colour and a value step sits on
     // the contact line by choice.
     //
-    // By default the DEPARTURE spans just over the lowest quarter of the blade, into a canopy that is still
+    // By default the DEPARTURE spans the lowest 5 cm of the blade, into a canopy that is still
     // near RootColor there, so the step from the ground is small; a whole-blade span instead
     // carries the ground colour halfway up the blade.
     //
@@ -880,7 +876,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // ground. Colouring a fragment as the terrain while lighting it as a near-vertical ribbon is
     // what makes the contact read wrong. The blade term here is the whole-blade smoothstep,
     // complemented. It stays on the whole blade when the authored colour span is shorter, as the
-    // shipped quarter span is: the colour is a material choice, the lighting handover is not. What
+    // shipped 5 cm span is: the colour is a material choice, the lighting handover is not. What
     // spanning the whole blade costs under a high sun is measured on kGrassNormalSettleBladeRange.
     // Settling here also gives the blade its dark-root, bright-tip structure out of geometry rather
     // than out of a second shade ramp.
@@ -892,17 +888,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // where the nested form needed two of each, and at f = 1 it reduces exactly to the
     // mix(bladeNormal, terrainNormal, settle) it replaces.
     float bladeWeight = 1.0 - normalSettle;
-    o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
-    float reflectionRise = GrassBladeReflectionRise(rootFadeStart, rootFadeEnd, t);
-    o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
+    float contactRise = GrassBladeContactRise(height);
+    o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(contactRise, groundingStrength), farSettle);
     float footRoughness = vGrassFoot.z;
-    o.roughness = GrassBladeContactRoughness(o.roughness, footRoughness, o.specularWeight, height);
+    o.roughness = GrassBladeContactRoughness(GrassBladeRoughness(bladeWeight, 1.0), footRoughness, contactRise);
     // Wetness glosses the leaf's share of the reflection (1 - specularWeight) as leaf. The share that
     // reflects as the ground (the root, the far-settled blade) takes the wet ground's change of
     // roughness, so wetness opens no step against the ground beside it.
     if (wetness > 0.0)
     {
-        float leafRoughness = o.roughness * mix(1.0, kGrassWetLeafRoughnessRatio, wetness * tp.WetGloss);
+        float leafRoughness = GrassBladeRoughness(bladeWeight, mix(1.0, kGrassWetLeafRoughnessRatio, wetness * tp.WetGloss));
         float groundRoughness = o.roughness * TerrainWetRoughness(footRoughness, wetness, groundPorosity, tp.WetGloss)
                                 / max(footRoughness, kGrassWetGroundRoughnessFloor);
         o.roughness = mix(leafRoughness, groundRoughness, o.specularWeight);
@@ -918,8 +913,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // blade and its ground are shaded alike and the base stays the ground's colour. A blade-side
     // shade alone dims the base while nothing dims the ground beside it, which lands as a step at the
     // contact line rather than as shadow.
-    o.baseColor = col * GrassBladeContactShade(height, farSettle);
-    o.lightVisibility = canopyOcclusion;
+    o.baseColor = col;
+    o.lightVisibility = canopyOcclusion * GrassBladeContactShade(contactRise, farSettle);
 #if defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
     GrassLeafLight leaf = GrassBladeLeafLight(o.baseColor, backlightColor, tp.GrassTranslucency, t);
     o.baseColor = leaf.Albedo;

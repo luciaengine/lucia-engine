@@ -3117,27 +3117,14 @@ void SceneViewController::UpdateDolly(float deltaY)
     if (!m_IsOrbiting)
         m_OrbitPivot = Editor::CameraRig::OrbitPivotFromCamera(m_CamPos, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
 
-    // Scale zoom by distance, but keep a reference floor so the wheel does not
-    // crawl to a stop well above the minimum (multiplicative-only damping).
-    const float prevDistance = m_CamDistance;
-    m_CamDistance += deltaY * kDollySpeed * dollyScale;
-
-    // Clamp distance to reasonable range (user-configurable max; min matches near clip)
-    const float minDist = GetSceneViewMinOrbitDistance();
-    if (m_CamDistance < minDist)
-        m_CamDistance = minDist;
-    {
-        using GameEngine::Editor::SceneViewSettings;
-        const float maxDist = SceneViewSettings::Get().GetMaxDistance();
-        // No snap below the entry distance — see the orthographic branch above.
-        if (m_CamDistance > maxDist)
-            m_CamDistance = std::max(maxDist, std::min(m_CamDistance, prevDistance));
-    }
-
-    // Update camera position to maintain view of the orbit pivot at the new
-    // distance (double: fp32 would quantize the position to the ULP grid of
-    // |pos| — visible stepping at planetary coordinates).
-    m_CamPos = Editor::CameraRig::OrbitCameraPosition(m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
+    // At the minimum distance the pivot moves forward with the camera, so the camera can pass it.
+    const Editor::CameraRig::PerspectiveDollyPose pose = Editor::CameraRig::DollyPerspective(
+        m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance,
+        static_cast<double>(deltaY) * kDollySpeed * dollyScale, GetSceneViewMinOrbitDistance(),
+        Editor::SceneViewSettings::Get().GetMaxDistance());
+    m_CamDistance = pose.Distance;
+    m_OrbitPivot = pose.Pivot;
+    m_CamPos = pose.Position;
 }
 
 void SceneViewController::FramePerspectiveBounds(const Editor::SubtreeWorldBounds& bounds)

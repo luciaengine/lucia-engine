@@ -1,0 +1,39 @@
+---
+title: Evidence checklist
+description: The captures and records that a visible change carries to its review and to the visual critics.
+---
+
+# Evidence checklist
+
+A change that a user can see carries an evidence set to its review. The visual critics judge the change from this set only: they do not start an editor. When the set is incomplete, a critic names the missing item by its line label below, for example "Record line: no viewport size". This page collects the rules that `AGENTS.md` (Test), `CONTRIBUTING.md` (Pull requests), the `change-scrutiny` skill and the visual critic agents state. Where this page and one of those files disagree, the other file wins and this page is corrected.
+
+## Every capture
+
+- **Isolated editor.** Take the capture in an isolated editor instance on a verified-free port that the lane still owns, or in the Player through its own flags. Stop that instance by its recorded process id.
+- **Render graph readback.** Take the capture through the render graph readback. Never capture the desktop and never send operating-system input.
+- **Record line.** Each capture has a record line with the build SHA and the full pose: camera position, camera orientation, field of view and viewport size. For an editor surface, the record line also gives the state of the surface, for example "context menu open on the third row". A capture without a record line cannot be verified again, so it does not count.
+- **Head.** Take the set at the final head, or at an earlier commit that no later change can reach. A fold that can change what renders adds one focused capture pair at the pose that the fold affects. It does not take the full set again.
+- **Place.** Attach the set to the pull request, or keep it in an external evidence folder and attach what another team needs. Captures never go into the repository.
+
+## Before and after
+
+- **Pair.** Each changed view has a capture before the change and a capture after it, at the same pose and the same viewport size.
+- **One variable.** Between the two captures of a pair, only the change is different: the same scene, the same settings, the same time of day and the same quality level. State any confound in the pull request.
+- **Red first.** For a row of a plan that only a user can see, the pair is the red-first record of the row.
+
+## Rendering and scene work
+
+- **Diagnostics.** Give the numbers that the change claims (counts, histograms, timings, warnings) beside the captures that show them. The critics check that the pixels agree with the numbers.
+- **The difficult angle.** Include at least one pose where the change is most likely to fail: a grazing angle, a seam, a far distance or a region that the hero shot hides. A set of hero shots only is incomplete.
+- **Authoring steps.** List the steps that made the content, so that the critics can judge the authoring effort.
+- **Timing.** A timing claim comes from Release builds on both arms, as `AGENTS.md` (Build) states.
+
+## Editor UI
+
+- **At rest and in use.** Capture each changed surface at rest and in use: the menu open, the notice visible, the long item selected. A surface captured only at rest is incomplete.
+- **States.** Where the surface has an unbound, disabled or error state, capture that state, so that the critics can check that the text tells the user what to do next.
+- **Neighbors.** Show the surface beside the panels it sits with, so that the critics can compare words, icons, row heights, fonts and spacing.
+- **Text.** Labels, tooltips and notices in the capture are legible: no text below 12 px.
+- **Asked for by the owner.** A surface that the owner asked for is shown to the owner before it merges.
+
+User documentation screenshots follow their own rules in `.claude/rules/documentation.md`.

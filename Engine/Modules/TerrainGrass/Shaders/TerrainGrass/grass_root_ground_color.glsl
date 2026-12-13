@@ -105,9 +105,9 @@ struct GrassRootGroundSurface
 };
 
 // The terrain's resolved surface around a blade's root. rootRelWS is the root relative to the
-// render origin, which the projection UVs are anchored to. The roughness is the blend of the
-// materials' roughness values by the same weights; a bound ORM texture's roughness channel is not
-// read here.
+// render origin, which the projection UVs are anchored to. The roughness is the ground's: each
+// material's roughness times its ORM texture's roughness channel over the same footprint, blended by
+// the same weights.
 GrassRootGroundSurface GrassResolveRootGround(TerrainParamsEntry tp, vec3 rootWS, vec3 rootRelWS,
                                               GrassRootGround ground)
 {
@@ -142,7 +142,8 @@ GrassRootGroundSurface GrassResolveRootGround(TerrainParamsEntry tp, vec3 rootWS
             TerrainMaterialRecordData mat = TerrainMaterials[roles[i]];
             CBTMaterialUV muv = CBT_MaterialUVs(mat, tc, uvTiling);
             surface.Color += CBT_MaterialAlbedo(uint(i), mat, tc, muv, rootWS, footprint) * weights[i];
-            surface.Roughness += mat.Roughness * weights[i];
+            float textureRoughness = mat.OrmTex != 0u ? CBT_MaterialOrm(uint(i), mat, tc, muv).g : 1.0;
+            surface.Roughness += mat.Roughness * textureRoughness * weights[i];
         }
     }
     surface.Color = TerrainApplyColorMap(surface.Color, grassRootColorMap(tp, uv, ground));
