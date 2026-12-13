@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+#include <string>
 #include <vector>
 
 namespace GameEngine
@@ -36,5 +38,20 @@ struct DragPillCall
 
 /// The ShowDragPill calls since the last clear. A test that reads them clears them first.
 std::vector<DragPillCall>& DragPillCalls();
+
+/// What ResolveSceneViewDropPoint reports for OnPendingMesh. A test that sets it puts it back to false.
+bool& DropPointIsOnPendingMesh();
+/// The texts of the ShowSceneViewNotice calls since the last clear. A test that reads them clears them first.
+std::vector<std::string>& SceneViewNotices();
+
+/// One call of RunWhenReady in SceneViewportTests: its check and its label. The continuation does not run.
+struct ReadyWait
+{
+    std::function<bool()> IsReady;
+    std::string Label;
+};
+
+/// The RunWhenReady calls since the last clear. A test that reads them clears them first.
+std::vector<ReadyWait>& ReadyWaits();
 
 } // namespace GameEngine::Editor::TestStubs

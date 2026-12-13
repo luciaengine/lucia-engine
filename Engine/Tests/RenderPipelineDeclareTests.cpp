@@ -6000,7 +6000,7 @@ TEST(RenderPipelineDeclareTests, AMaterialContributorWithAPendingDepthVariantMar
     rig.Declare();
     rig.Execute();
     const DepthUnderDrawReasonCounts reasons =
-        rig.Services().DepthUnderDraw().ConsumeCascadeReasons(static_cast<uint32_t>(rig.View()));
+        rig.Services().DepthUnderDraw().ConsumeCascadeReasons(static_cast<uint32_t>(rig.View()), 0);
     EXPECT_EQ(FormatDepthUnderDrawReasons(reasons), "depth-variant 1");
 }
 

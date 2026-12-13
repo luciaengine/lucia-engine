@@ -75,20 +75,21 @@ TEST(ImageResample, Rgba8LinearAlphaWeightedMatchesTheCompilersMipChain)
 TEST(ImageResample, LongEdgeKeepsTheAspect)
 {
     const std::vector<uint8_t> wide(400u * 100u * 4u, 128);
-    const Image::Image8 landscape = Image::ResampleToLongEdge(wide, 400, 100, 64);
+    const Image::Image8 landscape = Image::ResampleToLongEdge(wide, 400, 100, 64, Image::ResampleColorSpace::Srgb);
     ASSERT_TRUE(landscape.Valid);
     EXPECT_EQ(landscape.Width, 64u);
     EXPECT_EQ(landscape.Height, 16u);
     EXPECT_EQ(landscape.Channels, 4u);
     EXPECT_EQ(landscape.Pixels.size(), 64u * 16u * 4u);
 
-    const Image::Image8 portrait = Image::ResampleToLongEdge(wide, 100, 400, 64);
+    const Image::Image8 portrait = Image::ResampleToLongEdge(wide, 100, 400, 64, Image::ResampleColorSpace::Srgb);
     ASSERT_TRUE(portrait.Valid);
     EXPECT_EQ(portrait.Width, 16u);
     EXPECT_EQ(portrait.Height, 64u);
 
     // 23 * 32 / 37 = 19.9: the short edge rounds to the nearest pixel.
-    const Image::Image8 odd = Image::ResampleToLongEdge(MakeGoldenPattern(), 37, 23, 32);
+    const Image::Image8 odd = Image::ResampleToLongEdge(MakeGoldenPattern(), 37, 23, 32,
+                                                         Image::ResampleColorSpace::Srgb);
     ASSERT_TRUE(odd.Valid);
     EXPECT_EQ(odd.Width, 32u);
     EXPECT_EQ(odd.Height, 20u);

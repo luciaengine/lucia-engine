@@ -4553,9 +4553,9 @@ TEST(TerrainRegionBake, ABakeRunFiltersEachCoarserPageOnceAtItsFinish)
             const std::string name = std::string(SurfacePlaneName(plane)) + (everyPage ? "-whole" : "-ends");
             SCOPED_TRACE(name);
             const std::vector<std::vector<PageStreaming::PageAddress>>& calls = everyPage ? whole : ends;
-            TerrainSurfacePageBaker onceBaker(terrain.System.SnapshotSurfaceBake(tiled, {}), plane,
+            TerrainSurfacePageBaker onceBaker(terrain.SurfaceSnapshot(), plane,
                                               SurfaceAccess(tiled, plane), GeneratedHeightPages(provider, tiled), &pool);
-            TerrainSurfacePageBaker eachBaker(terrain.System.SnapshotSurfaceBake(tiled, {}), plane,
+            TerrainSurfacePageBaker eachBaker(terrain.SurfaceSnapshot(), plane,
                                               SurfaceAccess(tiled, plane), GeneratedHeightPages(provider, tiled), &pool);
             const std::filesystem::path once = folder.Path() / (name + "-once.gepage");
             const std::filesystem::path each = folder.Path() / (name + "-each.gepage");
@@ -4595,7 +4595,7 @@ TEST(TerrainRegionBake, DISABLED_SurfaceBakeRunTiming)
     for (const PageStreaming::PageFieldKind plane :
          {PageStreaming::PageFieldKind::Splat, PageStreaming::PageFieldKind::Normal})
     {
-        TerrainSurfacePageBaker baker(terrain.System.SnapshotSurfaceBake(tiled, {}), plane, SurfaceAccess(tiled, plane),
+        TerrainSurfacePageBaker baker(terrain.SurfaceSnapshot(), plane, SurfaceAccess(tiled, plane),
                                       GeneratedHeightPages(provider, tiled), &pool);
         const std::filesystem::path file = folder.Path() / (std::string(SurfacePlaneName(plane)) + ".gepage");
         ASSERT_EQ(baker.CreateStore(file, 7u, 1u), "");
@@ -9627,7 +9627,7 @@ TEST(TerrainRegionBake, CoarseArrivalCarriesCurrentHeightsAndNormalsFromTheStrea
     EXPECT_FALSE(standIn.Matches(resolution, tileSize, heightScale + 1.0f, tile.HeightfieldVersion));
 
     CoarseTileStandIn rebuilt;
-    BuildCoarseTileStandIn(tile.Heightfield, resolution, tileSize, heightScale, rebuilt);
+    BuildCoarseTileStandIn(tile.Heightfield(), resolution, tileSize, heightScale, rebuilt);
     ASSERT_EQ(standIn.Heights.GetSampleCount(), rebuilt.Heights.GetSampleCount());
     EXPECT_EQ(0, std::memcmp(standIn.Heights.GetRawSamples(), rebuilt.Heights.GetRawSamples(),
                             rebuilt.Heights.GetSampleCount() * sizeof(float32)));

@@ -1,5 +1,7 @@
 #include "Thumbnails/TextureThumbnailHandler.h"
 
+#include "Assets/TextureAsset.h"
+#include "Assets/TextureCook.h"
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Image/Decode.h"
@@ -11,11 +13,14 @@
 #include "Types/PathUtils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace GameEngine
 {
@@ -52,6 +57,93 @@ std::filesystem::path MakeCachePath(const std::filesystem::path& cacheRoot,
     if (longEdge != TextureThumbnailHandler::kThumbLongEdge)
         cacheName.insert(cacheName.size() - std::string_view(".png").size(), "_" + std::to_string(longEdge));
     return cacheRoot / cacheName;
+}
+
+// The texture containers that TextureAsset loads. Their texels can be block-compressed or float.
+bool IsTextureContainerExtension(std::string_view extension)
+{
+    return extension == ".dds" || extension == ".ktx" || extension == ".ktx2";
+}
+
+// The level of `texture` with the smallest long edge that is not below `longEdge`. Level 0 when
+// every level is below it, so the thumbnail is never made from an enlarged level.
+TextureMipDesc SelectThumbnailLevel(const TextureAsset& texture, uint32_t longEdge)
+{
+    const std::vector<TextureMipDesc>& chain = texture.GetMipChain();
+    if (chain.empty())
+        return {0, texture.GetDataSize(), texture.GetWidth(), texture.GetHeight()};
+    for (auto level = chain.rbegin(); level != chain.rend(); ++level)
+    {
+        if (std::max(level->Width, level->Height) >= longEdge)
+            return *level;
+    }
+    return chain.front();
+}
+
+bool IsFloatTextureFormat(TextureFormat format)
+{
+    return format == TextureFormat::RGBA32F || format == TextureFormat::BC6H;
+}
+
+// The gamma that Image::Decode8 encodes an HDR file's color with.
+constexpr float kHdrFileGamma = 2.2f;
+
+// A float sample as Image::Decode8 stores an HDR file's sample: clamped to [0, 1], color with gamma 1/kHdrFileGamma.
+uint8_t EncodeFloatSample(float value, bool color)
+{
+    const float clamped = value > 0.0f ? std::min(value, 1.0f) : 0.0f;
+    const float encoded = color ? std::pow(clamped, 1.0f / kHdrFileGamma) : clamped;
+    return static_cast<uint8_t>(encoded * 255.0f + 0.5f);
+}
+
+// One level of `texture` as RGBA8. Block formats decode on the CPU; float texels encode as
+// EncodeFloatSample does. Invalid for every other format, and when this build cannot decode the format.
+Image::Image8 DecodeLevelRgba8(const TextureAsset& texture, const TextureMipDesc& level)
+{
+    Image::Image8 result{};
+    const uint64_t texels = static_cast<uint64_t>(level.Width) * level.Height;
+    if (texels == 0 || level.Offset + level.Size > texture.GetDataSize())
+        return result;
+    const uint8_t* payload = texture.GetPixelData() + level.Offset;
+    const auto payloadSize = static_cast<size_t>(level.Size);
+    const TextureFormat format = texture.GetFormat();
+
+    std::vector<float> floats;
+    if (format == TextureFormat::RGBA8)
+    {
+        if (payloadSize < texels * 4)
+            return result;
+        result.Pixels.assign(payload, payload + texels * 4);
+    }
+    else if (format == TextureFormat::RGBA32F)
+    {
+        if (payloadSize < texels * 4 * sizeof(float))
+            return result;
+        floats.resize(texels * 4);
+        std::memcpy(floats.data(), payload, floats.size() * sizeof(float));
+    }
+    else if (format == TextureFormat::BC6H)
+    {
+        if (!DecodeBlockPayloadRGBA32F(format, level.Width, level.Height, payload, payloadSize, floats))
+            return result;
+    }
+    else if (!IsBlockCompressedTextureFormat(format) ||
+             !DecodeBlockPayloadRGBA8(format, level.Width, level.Height, payload, payloadSize, result.Pixels))
+    {
+        return result;
+    }
+
+    if (!floats.empty())
+    {
+        result.Pixels.resize(floats.size());
+        for (size_t sample = 0; sample < floats.size(); ++sample)
+            result.Pixels[sample] = EncodeFloatSample(floats[sample], sample % 4 != 3);
+    }
+    result.Width = level.Width;
+    result.Height = level.Height;
+    result.Channels = 4;
+    result.Valid = true;
+    return result;
 }
 
 bool IsCacheFileReadOnly(const std::filesystem::path& cachePath)
@@ -119,7 +211,7 @@ bool TextureThumbnailHandler::IsDecodableSourceExtension(const std::filesystem::
 {
     const auto ext = LowerCaseExtension(assetPath);
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
-           ext == ".tga" || ext == ".hdr";
+           ext == ".tga" || ext == ".hdr" || IsTextureContainerExtension(ext);
 }
 
 std::string TextureThumbnailHandler::GetOrRequest(
@@ -480,51 +572,21 @@ TextureThumbnailHandler::Outcome TextureThumbnailHandler::GenerateThumbnail(
         return Outcome::Retry;
     }
 
-    // Header first: dimensions decide whether a full decode fits the pixel budget.
-    const Image::ImageHeader header = Image::ReadImageHeader(bytes);
-    if (!header.Valid)
-    {
-        Logger::Log::Warning("TextureThumbnailHandler: cannot decode '{}': {}",
-                             PathToUtf8(sourcePath), DescribeUnreadableHeaderReason(bytes));
-        *outDeclineReason = DeclineReason::Undecodable;
+    Image::Image8 decoded{};
+    Image::ResampleColorSpace colorSpace = Image::ResampleColorSpace::Srgb;
+    const bool decodedSource =
+        IsTextureContainerExtension(LowerCaseExtension(sourcePath))
+            ? DecodeTextureContainer(bytes, sourcePath, longEdge, decoded, colorSpace, outDeclineReason)
+            : DecodeImageFile(bytes, sourcePath, longEdge, decoded, outDeclineReason);
+    if (!decodedSource)
         return Outcome::Declined;
-    }
 
-    const uint64_t sourcePixels = static_cast<uint64_t>(header.Width) * header.Height;
-    if (sourcePixels > kMaxSourcePixels)
-    {
-        Logger::Log::Debug(
-            "TextureThumbnailHandler: '{}' is {}x{}, past the {} pixel decode budget",
-            PathToUtf8(sourcePath), header.Width, header.Height, kMaxSourcePixels);
-        *outDeclineReason = DeclineReason::TooLarge;
-        return Outcome::Declined;
-    }
-
-    g_DecodeAttempts.fetch_add(1, std::memory_order_relaxed);
-    const Image::Image8 decoded = Image::Decode8(bytes, PathToUtf8(sourcePath), Image::DecodeChannels::Rgba);
-    if (!decoded.Valid || decoded.Width == 0 || decoded.Height == 0)
-    {
-        *outDeclineReason = DeclineReason::Undecodable;
-        return Outcome::Declined;
-    }
-
-    // The compressed bytes are dead once the pixels exist, and two decodes
-    // holding both at once is the peak this handler is budgeted against.
-    bytes = ByteBuffer();
-
-    // Already thumbnail-sized and verified decodable: writing a second copy on
-    // disk produces nothing smaller, so the service serves the source itself.
-    if (static_cast<int64_t>(std::max(decoded.Width, decoded.Height)) <= longEdge)
-    {
-        *outDeclineReason = DeclineReason::SmallSource;
-        return Outcome::Declined;
-    }
-
-    // sRGB-aware filtering: browsing is dominated by color textures, and
-    // averaging those in gamma space darkens every thumbnail. Alpha weights the
-    // color taps and stays off the transfer curve.
-    const Image::Image8 resized = Image::ResampleToLongEdge(decoded.Pixels, decoded.Width, decoded.Height,
-                                                            static_cast<uint32_t>(longEdge));
+    // A texture container no larger than `longEdge` is written at its own size: a container tile
+    // binds only its cache PNG, never its source file.
+    Image::Image8 resized = std::move(decoded);
+    if (static_cast<int64_t>(std::max(resized.Width, resized.Height)) > longEdge)
+        resized = Image::ResampleToLongEdge(resized.Pixels, resized.Width, resized.Height,
+                                            static_cast<uint32_t>(longEdge), colorSpace);
     if (!resized.Valid)
     {
         Logger::Log::Warning("TextureThumbnailHandler: downscale failed for '{}'",
@@ -565,6 +627,98 @@ TextureThumbnailHandler::Outcome TextureThumbnailHandler::GenerateThumbnail(
     }
 
     return Outcome::Written;
+}
+
+bool TextureThumbnailHandler::DecodeImageFile(ByteBuffer& bytes, const std::filesystem::path& sourcePath,
+                                              int longEdge, Image::Image8& outPixels,
+                                              DeclineReason* outDeclineReason)
+{
+    // Header first: dimensions decide whether a full decode fits the pixel budget.
+    const Image::ImageHeader header = Image::ReadImageHeader(bytes);
+    if (!header.Valid)
+    {
+        Logger::Log::Warning("TextureThumbnailHandler: cannot decode '{}': {}",
+                             PathToUtf8(sourcePath), DescribeUnreadableHeaderReason(bytes));
+        *outDeclineReason = DeclineReason::Undecodable;
+        return false;
+    }
+
+    const uint64_t sourcePixels = static_cast<uint64_t>(header.Width) * header.Height;
+    if (sourcePixels > kMaxSourcePixels)
+    {
+        Logger::Log::Debug(
+            "TextureThumbnailHandler: '{}' is {}x{}, past the {} pixel decode budget",
+            PathToUtf8(sourcePath), header.Width, header.Height, kMaxSourcePixels);
+        *outDeclineReason = DeclineReason::TooLarge;
+        return false;
+    }
+
+    g_DecodeAttempts.fetch_add(1, std::memory_order_relaxed);
+    outPixels = Image::Decode8(bytes, PathToUtf8(sourcePath), Image::DecodeChannels::Rgba);
+    if (!outPixels.Valid || outPixels.Width == 0 || outPixels.Height == 0)
+    {
+        *outDeclineReason = DeclineReason::Undecodable;
+        return false;
+    }
+
+    // The compressed bytes are dead once the pixels exist, and two decodes
+    // holding both at once is the peak this handler is budgeted against.
+    bytes = ByteBuffer();
+
+    // Already thumbnail-sized and verified decodable: writing a second copy on
+    // disk produces nothing smaller, so the service serves the source itself.
+    if (static_cast<int64_t>(std::max(outPixels.Width, outPixels.Height)) <= longEdge)
+    {
+        *outDeclineReason = DeclineReason::SmallSource;
+        return false;
+    }
+    // An image file filters as sRGB color: browsing is dominated by color
+    // textures, and averaging those in gamma space darkens every thumbnail.
+    return true;
+}
+
+bool TextureThumbnailHandler::DecodeTextureContainer(ByteBuffer& bytes, const std::filesystem::path& sourcePath,
+                                                     int longEdge, Image::Image8& outPixels,
+                                                     Image::ResampleColorSpace& outColorSpace,
+                                                     DeclineReason* outDeclineReason)
+{
+    g_DecodeAttempts.fetch_add(1, std::memory_order_relaxed);
+    TextureAsset texture(GUID::Null(), sourcePath);
+    const bool loaded = texture.LoadFromData(bytes);
+    bytes = ByteBuffer();
+    if (!loaded)
+    {
+        Logger::Log::Warning("TextureThumbnailHandler: cannot decode '{}': the texture does not load",
+                             PathToUtf8(sourcePath));
+        *outDeclineReason = DeclineReason::Undecodable;
+        return false;
+    }
+
+    const TextureMipDesc level = SelectThumbnailLevel(texture, static_cast<uint32_t>(longEdge));
+    const uint64_t levelPixels = static_cast<uint64_t>(level.Width) * level.Height;
+    if (levelPixels > kMaxSourcePixels)
+    {
+        Logger::Log::Debug("TextureThumbnailHandler: '{}' has no level within the {} pixel decode budget",
+                           PathToUtf8(sourcePath), kMaxSourcePixels);
+        *outDeclineReason = DeclineReason::TooLarge;
+        return false;
+    }
+
+    outPixels = DecodeLevelRgba8(texture, level);
+    if (!outPixels.Valid)
+    {
+        Logger::Log::Warning("TextureThumbnailHandler: cannot decode '{}': this build cannot decode its texel "
+                             "format on the CPU",
+                             PathToUtf8(sourcePath));
+        *outDeclineReason = DeclineReason::Undecodable;
+        return false;
+    }
+
+    // Float texels are gamma-encoded at this point. Linear data and linear color filter without the transfer curve.
+    const bool linear = texture.GetColorSpace() == TextureColorSpace::Linear &&
+                        !IsFloatTextureFormat(texture.GetFormat());
+    outColorSpace = linear ? Image::ResampleColorSpace::LinearAlphaWeighted : Image::ResampleColorSpace::Srgb;
+    return true;
 }
 
 } // namespace GameEngine

@@ -353,12 +353,12 @@ TEST(ThumbnailServiceRouting, ARepeatedRequestForASmallImageIsAnsweredThroughThe
 
     Recorder first;
     fixture.Service.GetOrRequest(source, 64, first.Callback());
-    ASSERT_TRUE(first.WaitForCount(1));
+    ASSERT_TRUE(first.PumpUntilCount(fixture.Service, 1));
     EXPECT_EQ(first.Results[0], "capture.png");
 
     Recorder repeat;
     fixture.Service.GetOrRequest(source, 64, repeat.Callback());
-    ASSERT_TRUE(repeat.WaitForCount(1, std::chrono::seconds(2))) << "the repeated request was never answered";
+    ASSERT_TRUE(repeat.PumpUntilCount(fixture.Service, 1)) << "the repeated request was never answered";
     EXPECT_EQ(repeat.Results[0], "capture.png");
 }
 
@@ -859,6 +859,7 @@ TEST(ThumbnailServiceRouting, UndecodableImagesMarkElementUnavailableWithOneWarn
             corruptEl->HasClass(GameEngine::Editor::kThumbnailPendingClass)) &&
            std::chrono::steady_clock::now() < deadline)
     {
+        fixture.Service.BeginFrame();
         ui->DrainDeferredActionsOnce();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
@@ -878,17 +879,59 @@ TEST(ThumbnailServiceRouting, UndecodableImagesMarkElementUnavailableWithOneWarn
     // the raw broken path.
     Recorder largerGarbage;
     EXPECT_TRUE(fixture.Service.GetOrRequest(garbage, 256, largerGarbage.Callback()).empty());
-    ASSERT_TRUE(largerGarbage.WaitForCount(1));
+    ASSERT_TRUE(largerGarbage.PumpUntilCount(fixture.Service, 1));
     EXPECT_TRUE(largerGarbage.Results[0].empty());
 
     Recorder largerCorrupt;
     EXPECT_TRUE(fixture.Service.GetOrRequest(smallCorrupt, 256, largerCorrupt.Callback()).empty());
-    ASSERT_TRUE(largerCorrupt.WaitForCount(1));
+    ASSERT_TRUE(largerCorrupt.PumpUntilCount(fixture.Service, 1));
     EXPECT_TRUE(largerCorrupt.Results[0].empty());
 
     Logger::Log::Flush();
     EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(warnings, garbageUtf8), 1u);
     EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(warnings, smallCorruptUtf8), 1u);
+}
+
+// A .dds file that does not load marks its element unavailable with one warning that names it,
+// and a larger request for it answers empty instead of the broken file.
+TEST(ThumbnailServiceRouting, ACorruptDdsMarksTheElementUnavailableWithOneWarning)
+{
+    ServiceFixture fixture("corrupt-dds");
+    const auto corrupt = fixture.Root / "Assets" / "corrupt.dds";
+    std::filesystem::create_directories(corrupt.parent_path());
+    std::ofstream(corrupt, std::ios::binary) << "DDS not a real header";
+
+    std::vector<std::string> warnings;
+    const GameEngine::TestLog::ScopedLogCapture capture(&warnings, Logger::LogLevel::Warning);
+
+    auto ui = std::make_unique<GameEngine::UIManager>(nullptr);
+    auto root = std::make_unique<GameEngine::UIElement>();
+    auto box = std::make_unique<GameEngine::UIElement>();
+    GameEngine::UIElement* element = box.get();
+    root->AddChild(std::move(box));
+    ui->SetRoot(std::move(root));
+
+    GameEngine::Editor::ShowThumbnail(fixture.Service, 0, *element, corrupt, 64);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (element->HasClass(GameEngine::Editor::kThumbnailPendingClass) && std::chrono::steady_clock::now() < deadline)
+    {
+        fixture.Service.BeginFrame();
+        ui->DrainDeferredActionsOnce();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ui->DrainDeferredActionsOnce();
+
+    EXPECT_FALSE(element->HasClass(GameEngine::Editor::kThumbnailPendingClass));
+    EXPECT_TRUE(element->HasClass(GameEngine::Editor::kThumbnailUnavailableClass));
+    EXPECT_FALSE(element->Style().Get(GameEngine::Style::BackgroundImage).has_value());
+
+    Recorder larger;
+    EXPECT_TRUE(fixture.Service.GetOrRequest(corrupt, 256, larger.Callback()).empty());
+    ASSERT_TRUE(larger.PumpUntilCount(fixture.Service, 1));
+    EXPECT_TRUE(larger.Results[0].empty());
+
+    Logger::Log::Flush();
+    EXPECT_EQ(GameEngine::TestLog::CountLinesContaining(warnings, GameEngine::PathToUtf8(corrupt)), 1u);
 }
 
 TEST(ThumbnailServiceRouting, AacFilesDoNotReceiveTheAudioThumbnailIcon)

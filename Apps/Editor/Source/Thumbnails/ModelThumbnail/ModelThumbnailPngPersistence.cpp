@@ -334,7 +334,7 @@ void ModelThumbnailHandler::PollDiskCacheReadback()
         if (maxPngLongEdge > 0 && std::max(w, h) > maxPngLongEdge)
         {
             downscaled = Image::ResampleToLongEdge(std::span(pngSrc, static_cast<size_t>(w) * h * 4), w, h,
-                                                   maxPngLongEdge);
+                                                   maxPngLongEdge, Image::ResampleColorSpace::Srgb);
             if (!downscaled.Valid)
             {
                 Logger::Log::Warning("ModelThumbnailHandler: thumb downscale failed for '{}'",

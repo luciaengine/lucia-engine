@@ -45,6 +45,21 @@ std::vector<Editor::TestStubs::DragPillCall>& Editor::TestStubs::DragPillCalls()
     static std::vector<DragPillCall> s_Calls;
     return s_Calls;
 }
+bool& Editor::TestStubs::DropPointIsOnPendingMesh()
+{
+    static bool s_OnPendingMesh = false;
+    return s_OnPendingMesh;
+}
+std::vector<std::string>& Editor::TestStubs::SceneViewNotices()
+{
+    static std::vector<std::string> s_Notices;
+    return s_Notices;
+}
+std::vector<Editor::TestStubs::ReadyWait>& Editor::TestStubs::ReadyWaits()
+{
+    static std::vector<ReadyWait> s_Waits;
+    return s_Waits;
+}
 
 SceneViewController::SceneViewController(Engine::Renderer::RenderServices* renderServices, ECS::World& world)
     : m_RenderServices(renderServices)
@@ -190,6 +205,11 @@ void RunWhenAssetLoaded(AssetManager&, const GUID&, AssetLoadPriority, UIElement
                         std::function<void()>, std::string)
 {
 }
+void RunWhenReady(std::function<bool()> isReady, UIElement*, const ECS::World*, std::function<void()>,
+                  std::string pendingLabel)
+{
+    TestStubs::ReadyWaits().push_back({std::move(isReady), std::move(pendingLabel)});
+}
 void ExportModelMaterials(const std::filesystem::path&, const GUID&, const std::vector<ECS::EntityHandle>&,
                           ECS::World&, AssetManager&)
 {
@@ -209,7 +229,9 @@ ECS::EntityHandle PrefabService::Place(ECS::World&, const std::filesystem::path&
 SceneViewDropPoint ResolveSceneViewDropPoint(const Mathematics::WorldRay&, ECS::World&,
                                              std::span<const ECS::EntityHandle>)
 {
-    return {};
+    SceneViewDropPoint point{};
+    point.OnPendingMesh = TestStubs::DropPointIsOnPendingMesh();
+    return point;
 }
 void PlaceDroppedRoot(ECS::World&, ECS::EntityHandle, const Mathematics::WorldPosition&) {}
 SceneViewDropMesh PickSceneViewDropMesh(const Mathematics::WorldRay&, ECS::World&, std::span<const ECS::EntityHandle>)
@@ -228,7 +250,10 @@ std::string DescribeRefusedDrop(std::span<const std::filesystem::path>)
 {
     return {};
 }
-void ShowSceneViewNotice(std::string) {}
+void ShowSceneViewNotice(std::string text)
+{
+    TestStubs::SceneViewNotices().push_back(std::move(text));
+}
 bool AssignTextureToEntityMaterialSlot(ECS::World&, ECS::EntityHandle, const GUID&, std::string_view,
                                        TextureOnMeshAssignState*, const char*)
 {

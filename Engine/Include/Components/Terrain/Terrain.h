@@ -167,6 +167,11 @@ struct Terrain
 
     // ---- Materials ----
     float32 MaterialTiling = 10.0f;     // world-space UV tiling for material textures
+    // How the ground answers the weather's surface wetness (Includes/terrain_wet_ground.glsl), in
+    // [0, 1], 1 = physical: how far wet ground darkens, and how far a water film glosses it. The
+    // grass roots on this terrain take the same response.
+    float32 WetDarkening = 1.0f;
+    float32 WetGloss = 1.0f;
 
     // The terrain material library (.terrainmatlib) this terrain shades from: an ordered list of
     // authored materials, each carrying a stable slot ID. Referenced rather than inlined because

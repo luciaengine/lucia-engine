@@ -45,7 +45,7 @@ namespace GameEngine.Scripting
         AtlasSlots = 2,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 328)]
+    [StructLayout(LayoutKind.Explicit, Size = 336)]
     [BuiltInComponent("GameEngine::Components::Terrain")]
     public partial struct Terrain : IComponent
     {
@@ -188,6 +188,12 @@ namespace GameEngine.Scripting
         public float MaterialTiling;
 
         [FieldOffset(212)]
+        public float WetDarkening;
+
+        [FieldOffset(216)]
+        public float WetGloss;
+
+        [FieldOffset(220)]
         public AssetGuid MaterialLibraryGuid;
 
         [InlineArray(4)]
@@ -196,7 +202,7 @@ namespace GameEngine.Scripting
             private byte m_Element;
         }
 
-        [FieldOffset(228)]
+        [FieldOffset(236)]
         public LayerRoleSlotArray LayerRoleSlot;
 
         [InlineArray(4)]
@@ -205,7 +211,7 @@ namespace GameEngine.Scripting
             private AssetGuid m_Element;
         }
 
-        [FieldOffset(232)]
+        [FieldOffset(240)]
         public LayerAlbedoTextureArray LayerAlbedoTexture;
 
         [InlineArray(4)]
@@ -214,19 +220,19 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(296)]
+        [FieldOffset(304)]
         public LayerTilingArray LayerTiling;
 
-        [FieldOffset(312)]
+        [FieldOffset(320)]
         public uint LayerHexTiling;
 
-        [FieldOffset(316)]
+        [FieldOffset(324)]
         public RenderLayerMask RenderLayers;
 
-        [FieldOffset(320)]
+        [FieldOffset(328)]
         public bool CastShadows;
 
-        [FieldOffset(321)]
+        [FieldOffset(329)]
         public bool ReceiveShadows;
     }
 }

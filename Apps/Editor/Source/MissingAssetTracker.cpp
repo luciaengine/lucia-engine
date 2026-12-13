@@ -49,12 +49,6 @@ std::vector<SchemaPresence> BuildPresenceTable(
     return table;
 }
 
-bool IsSchemaPresent(const SchemaPresence& sp, const ECS::World& world, ECS::EntityHandle handle)
-{
-    return sp.TypeId != 0 ? world.HasComponent(handle, sp.TypeId)
-                          : sp.Schema->IsPresent(world, handle);
-}
-
 // Match the reflection fallback used by the scene writer for unhandled components.
 void AppendReflectionSchemas(const ECS::Archetype& archetype, std::vector<const Scene::ISceneComponentSchema*>& out)
 {
@@ -72,15 +66,41 @@ void AppendReflectionSchemas(const ECS::Archetype& archetype, std::vector<const 
     }
 }
 
-void CollectEntitySchemas(const std::vector<SchemaPresence>& presence,
-                          const std::vector<const Scene::ISceneComponentSchema*>& reflected, const ECS::World& world,
-                          ECS::EntityHandle handle, std::vector<const Scene::ISceneComponentSchema*>& out)
+// The schemas of one archetype, resolved once for all of its entities.
+struct ArchetypeSchemas
 {
-    out.clear();
-    for (const auto& sp : presence)
-        if (IsSchemaPresent(sp, world, handle))
-            out.push_back(sp.Schema);
-    out.insert(out.end(), reflected.begin(), reflected.end());
+    // A mapped component of the signature, or a reflected one: each entity of the archetype has it.
+    std::vector<const Scene::ISceneComponentSchema*> OnEveryEntity;
+    // A schema with no ECS mapping: each entity answers IsPresent for itself.
+    std::vector<const Scene::ISceneComponentSchema*> AskEachEntity;
+};
+
+void CollectArchetypeSchemas(const std::vector<SchemaPresence>& presence, const ECS::Archetype& archetype,
+                             ArchetypeSchemas& out)
+{
+    out.OnEveryEntity.clear();
+    out.AskEachEntity.clear();
+    const auto& signature = archetype.GetSignature();
+    for (const SchemaPresence& entry : presence)
+    {
+        if (entry.TypeId == 0)
+            out.AskEachEntity.push_back(entry.Schema);
+        else if (signature.Contains(entry.TypeId))
+            out.OnEveryEntity.push_back(entry.Schema);
+    }
+    AppendReflectionSchemas(archetype, out.OnEveryEntity);
+}
+
+// Calls `visit` for each schema of `schemas` that `handle` has.
+template <class Visit>
+void ForEachEntitySchema(const ArchetypeSchemas& schemas, const ECS::World& world, ECS::EntityHandle handle,
+                         Visit&& visit)
+{
+    for (const auto* schema : schemas.OnEveryEntity)
+        visit(*schema);
+    for (const auto* schema : schemas.AskEachEntity)
+        if (schema->IsPresent(world, handle))
+            visit(*schema);
 }
 
 // What one rescan reads for every reference. All are borrowed for the time of the walk.
@@ -97,28 +117,31 @@ struct RescanResult
     std::vector<MissingAssetEntry> Entries; // one for each missing GUID, from its first reference
     FlatSet<GUID> MissingGuids;
     FlatSet<GUID> ReferencedGuids; // every GUID that a component references, missing or not
+    FlatSet<GUID> AuthoredGuids;   // the GUIDs as written, before alias resolution: a repeat is checked once
     size_t EntityCount = 0;
     size_t ReferenceCount = 0; // references with a GUID that is not null
 };
 
-// Records one asset reference of `componentName` on the entity `entityTag`. A missing GUID gets one entry.
-void RecordReference(RescanResult& result, const RescanSources& sources, std::string_view entityTag,
-                     std::string_view componentName, const GUID& guid, AssetType type, std::string_view authoredPath,
-                     std::string_view propertyName)
+// Records one asset reference of `componentName` on `entity`. Each GUID is checked once in a rescan, and a missing
+// GUID gets one entry, from its first reference.
+void RecordReference(RescanResult& result, const RescanSources& sources, const ECS::World& world,
+                     ECS::EntityHandle entity, std::string_view componentName, const GUID& guid, AssetType type,
+                     std::string_view authoredPath, std::string_view propertyName)
 {
     if (guid.IsNull())
         return;
     ++result.ReferenceCount;
+    if (!result.AuthoredGuids.Insert(guid))
+        return;
     const GUID canonical = sources.Registry.ResolveGuid(guid);
-    result.ReferencedGuids.Insert(canonical);
+    if (!result.ReferencedGuids.Insert(canonical))
+        return;
     if (!Engine::Renderer::PrimitiveGenerator::BuiltInAssetName(canonical).empty())
         return; // An engine built-in has no file and no registry row, and is never missing.
     AssetMetadata metaUnused;
     if (sources.Registry.TryGetAssetMetadata(canonical, metaUnused))
         return; // Known to the registry — not missing.
-
-    if (!result.MissingGuids.Insert(canonical))
-        return; // Already seen this missing guid; skip duplicate.
+    result.MissingGuids.Insert(canonical);
 
     MissingAssetEntry e{};
     e.Guid = canonical;
@@ -130,10 +153,38 @@ void RecordReference(RescanResult& result, const RescanSources& sources, std::st
         e.LastKnownPath = *recorded;
     else if (const std::string* tomb = sources.LastKnownPaths.Find(canonical))
         e.LastKnownPath = *tomb;
-    e.EntityTag = std::string(entityTag);
+    if (const auto* tag = world.GetComponent<Components::SceneEntityTag>(entity))
+        e.EntityTag.assign(tag->View());
     e.ComponentName = std::string(componentName);
     e.PropertyName = std::string(propertyName);
     result.Entries.push_back(std::move(e));
+}
+
+// Sets each property of `schema` on `handle` that references `guid` to the null GUID. Returns the count.
+size_t ClearSchemaReferencesTo(ECS::World& world, ECS::EntityHandle handle, const Scene::ISceneComponentSchema& schema,
+                               const GUID& guid)
+{
+    // The property names are collected first: a write during the enumeration would invalidate the schema's walk.
+    std::vector<std::string> propertiesToClear;
+    schema.EnumerateAssetReferences(world, handle,
+        [&propertiesToClear, &guid](const GUID& referenced, AssetType, std::string_view, std::string_view propertyName)
+        {
+            if (referenced == guid)
+                propertiesToClear.emplace_back(propertyName);
+        });
+    size_t cleared = 0;
+    Scene::SceneReadContext readContext{};
+    for (const std::string& property : propertiesToClear)
+    {
+        std::string error;
+        if (schema.ApplyProperty(world, handle, readContext, property, "0", &error))
+            ++cleared;
+        else
+            Logger::Log::Warning("MissingAssetTracker: failed to clear "
+                                 "{}.{} on entity {}: {}",
+                                 schema.GetComponentName(), property, handle.ToString(), error);
+    }
+    return cleared;
 }
 } // namespace
 
@@ -165,8 +216,19 @@ bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
     }
     const RescanSources sources{registry, world.TryGetUnresolvedComponents(), lastKnownPaths};
 
-    std::vector<const Scene::ISceneComponentSchema*> reflected;
-    std::vector<const Scene::ISceneComponentSchema*> schemas;
+    // The visitor is built once: the cursor names the entity and the schema that the walk is at.
+    ECS::EntityHandle cursorEntity;
+    const Scene::ISceneComponentSchema* cursorSchema = nullptr;
+    const Scene::ISceneComponentSchema::AssetRefVisitor visitor =
+        [&result, &sources, &world, &cursorEntity, &cursorSchema](const GUID& guid, AssetType type,
+                                                                  std::string_view authoredPath,
+                                                                  std::string_view propertyName)
+        {
+            RecordReference(result, sources, world, cursorEntity, cursorSchema->GetComponentName(), guid, type,
+                            authoredPath, propertyName);
+        };
+
+    ArchetypeSchemas schemas;
     for (auto* archetype : world.GetAllArchetypes())
     {
         if (!archetype)
@@ -175,30 +237,20 @@ bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
         const auto& signature = archetype->GetSignature();
         if (signature.Contains(ECS::GetComponentTypeId<ECS::PendingActivation>()))
             continue;
-        reflected.clear();
-        AppendReflectionSchemas(*archetype, reflected);
+        CollectArchetypeSchemas(presence, *archetype, schemas);
 
         for (const auto handle : archetype->CollectEntities())
         {
             if (!handle.IsValid() || !world.IsValid(handle))
                 continue;
             ++result.EntityCount;
-
-            std::string entityTag;
-            if (const auto* tag = world.GetComponent<Components::SceneEntityTag>(handle))
-                entityTag.assign(tag->View());
-
-            CollectEntitySchemas(presence, reflected, world, handle, schemas);
-            for (const auto* schema : schemas)
-            {
-                schema->EnumerateAssetReferences(world, handle,
-                    [&result, &sources, &entityTag, schema](const GUID& guid, AssetType type, std::string_view authoredPath,
-                                                            std::string_view propertyName)
-                    {
-                        RecordReference(result, sources, entityTag, schema->GetComponentName(), guid, type, authoredPath,
-                                        propertyName);
-                    });
-            }
+            cursorEntity = handle;
+            ForEachEntitySchema(schemas, world, handle,
+                                [&world, &visitor, &cursorSchema, handle](const Scene::ISceneComponentSchema& schema)
+                                {
+                                    cursorSchema = &schema;
+                                    schema.EnumerateAssetReferences(world, handle, visitor);
+                                });
         }
     }
 
@@ -262,44 +314,20 @@ size_t MissingAssetTracker::ClearAllReferencesTo(ECS::World& world,
         BuildPresenceTable(Scene::SceneSchemaRegistry::GetAllSorted());
 
     size_t cleared = 0;
-    std::vector<const Scene::ISceneComponentSchema*> reflected;
-    std::vector<const Scene::ISceneComponentSchema*> schemas;
+    ArchetypeSchemas schemas;
     auto archetypes = world.GetAllArchetypes();
     for (auto* arch : archetypes)
     {
         if (!arch)
             continue;
-        reflected.clear();
-        AppendReflectionSchemas(*arch, reflected);
+        CollectArchetypeSchemas(presence, *arch, schemas);
         for (const auto& handle : arch->CollectEntities())
         {
             if (!handle.IsValid() || !world.IsValid(handle))
                 continue;
-            CollectEntitySchemas(presence, reflected, world, handle, schemas);
-            for (const auto* schema : schemas)
-            {
-                // Collect property names referencing this guid first; mutating
-                // the entity during enumeration would invalidate the schema's
-                // internal walk.
-                std::vector<std::string> propsToClear;
-                schema->EnumerateAssetReferences(world, handle,
-                    [&](const GUID& g, AssetType, std::string_view, std::string_view propertyName)
-                    {
-                        if (g == guid)
-                            propsToClear.emplace_back(propertyName);
-                    });
-                Scene::SceneReadContext stubCtx{};
-                for (const auto& prop : propsToClear)
-                {
-                    std::string err;
-                    if (schema->ApplyProperty(world, handle, stubCtx, prop, "0", &err))
-                        ++cleared;
-                    else
-                        Logger::Log::Warning("MissingAssetTracker: failed to clear "
-                                             "{}.{} on entity {}: {}",
-                                             schema->GetComponentName(), prop, handle.ToString(), err);
-                }
-            }
+            ForEachEntitySchema(schemas, world, handle,
+                                [&world, &guid, &cleared, handle](const Scene::ISceneComponentSchema& schema)
+                                { cleared += ClearSchemaReferencesTo(world, handle, schema, guid); });
         }
     }
 

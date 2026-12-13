@@ -521,7 +521,9 @@ enum class TextureFormat : uint32_t
     ETC2_RGBA8_UNORM,
     ETC2_RGBA8_SRGB,
     // One 16-bit normalized channel (a step of 1/65535), appended: TextureDesc.format carries raw enum values.
-    R16_UNORM
+    R16_UNORM,
+    // BC3 sRGB view, appended: TextureDesc.format carries raw enum values.
+    BC3_SRGB
 };
 
 // Texture usage flags
@@ -718,6 +720,7 @@ inline uint32_t BytesPerPixel(TextureFormat fmt)
     case TextureFormat::BC1_UNORM:
     case TextureFormat::BC1_SRGB:
     case TextureFormat::BC3_UNORM:
+    case TextureFormat::BC3_SRGB:
     case TextureFormat::BC4_UNORM:
     case TextureFormat::BC5_UNORM:
     case TextureFormat::BC6H_UF16:
@@ -743,6 +746,7 @@ inline bool IsBlockCompressedFormat(TextureFormat fmt)
     case TextureFormat::BC1_UNORM:
     case TextureFormat::BC1_SRGB:
     case TextureFormat::BC3_UNORM:
+    case TextureFormat::BC3_SRGB:
     case TextureFormat::BC4_UNORM:
     case TextureFormat::BC5_UNORM:
     case TextureFormat::BC6H_UF16:
@@ -768,6 +772,7 @@ inline uint32_t BytesPerBlock(TextureFormat fmt)
     case TextureFormat::BC4_UNORM:
         return 8;
     case TextureFormat::BC3_UNORM:
+    case TextureFormat::BC3_SRGB:
     case TextureFormat::BC5_UNORM:
     case TextureFormat::BC6H_UF16:
     case TextureFormat::BC7_UNORM:

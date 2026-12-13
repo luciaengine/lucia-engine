@@ -7627,6 +7627,8 @@ TEST(SceneIO, SaveThenLoad_RoundTripAllTerrainGrassSettings)
 
     Components::Terrain terrain{};
     terrain.MaterialTiling = 7.5f;
+    terrain.WetDarkening = 0.25f;
+    terrain.WetGloss = 0.5f;
     const GUID terrainAssetGuid(GUID::Data{{
         0x10, 0x32, 0x54, 0x76,
         0x98, 0xba,
@@ -7774,6 +7776,8 @@ TEST(SceneIO, SaveThenLoad_RoundTripAllTerrainGrassSettings)
     EXPECT_EQ(loaded->TerrainAssetGuid.ToGuid(), terrainAssetGuid);
     EXPECT_EQ(loaded->TerrainAssetType, 7u);
     EXPECT_FLOAT_EQ(loaded->MaterialTiling, 7.5f);
+    EXPECT_FLOAT_EQ(loaded->WetDarkening, 0.25f);
+    EXPECT_FLOAT_EQ(loaded->WetGloss, 0.5f);
     const auto* loadedGrass = w2.GetComponent<Components::TerrainGrass>(loadedEntity);
     ASSERT_NE(loadedGrass, nullptr);
     EXPECT_FALSE(ECS::Entity(&w2, loadedEntity).IsEnabled<Components::TerrainGrass>());

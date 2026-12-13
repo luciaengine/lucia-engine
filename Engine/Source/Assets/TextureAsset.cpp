@@ -8,6 +8,7 @@
 #include "Assets/AssetLoadStep.h"
 #include "AssetCore/SnapshotFingerprint.h"
 #include "Assets/AssetManager.h"
+#include "Assets/DdsLayout.h"
 #include "Assets/SvgRasterizer.h"
 #include "Assets/TextureCook.h"
 #include "Assets/TextureCookActivity.h"
@@ -450,7 +451,7 @@ bool TextureAsset::DecodeBlockPayloadToPixels()
                                          decoded[level]);
         if (!ok)
         {
-            Logger::Log::Error("TextureAsset[{}]: this packaged block-compressed payload cannot be decoded to pixels; export a portable texture", GetName());
+            Logger::Log::Error("TextureAsset[{}]: this build cannot decode the block-compressed payload to pixels; use a BC7 or uncompressed texture", GetName());
             return false;
         }
         total += decoded[level].size();
@@ -1132,15 +1133,41 @@ bool TextureAsset::DecodeSourceBytes(std::span<const uint8> data) {
 }
 
 bool TextureAsset::LoadDDS() {
-    // TODO: Implement DDS loading
-    Logger::Log::Warning("DDS texture loading not yet implemented");
-    return false;
+    ByteBuffer bytes;
+    if (!ReadFileBytesShared(GetPath(), bytes)) {
+        Logger::Log::Error("Failed to read DDS file '{}'", GetPath().string());
+        return false;
+    }
+    return LoadDDSFromData(bytes);
 }
 
-bool TextureAsset::LoadDDSFromData([[maybe_unused]] std::span<const uint8> data) {
-    // TODO: Implement DDS loading from memory
-    Logger::Log::Warning("DDS texture loading from memory not yet implemented");
-    return false;
+bool TextureAsset::LoadDDSFromData(std::span<const uint8> data) {
+    std::string error;
+    std::optional<DdsLayout> layout = ReadDdsLayout(data, error);
+    if (!layout) {
+        Logger::Log::Error("TextureAsset[{}]: {}", GetName(), error);
+        return false;
+    }
+    m_PixelData = AllocatePixels(layout->DataBytes);
+    std::memcpy(m_PixelData.get(), data.data() + layout->DataOffset, static_cast<size_t>(layout->DataBytes));
+    if (layout->SwapRedBlue) {
+        for (uint64 texel = 0; texel < layout->DataBytes; texel += 4)
+            std::swap(m_PixelData[texel], m_PixelData[texel + 2]);
+    }
+    m_Width = layout->Width;
+    m_Height = layout->Height;
+    m_Channels = layout->Channels;
+    m_Format = layout->Format;
+    m_ColorSpace = layout->ColorSpace;
+    m_DataSize = layout->DataBytes;
+    m_MipmapLevels = static_cast<uint32>(layout->MipChain.size());
+    m_HasMipmaps = m_MipmapLevels > 1;
+    m_MipChain = std::move(layout->MipChain);
+    m_LevelFile.reset();
+    // The GPU transcode target is BC7 only on a device with BC sampling. Any other device takes pixels.
+    if (IsBlockCompressed() && GetGpuTranscodeTarget() != TextureGpuTranscodeTarget::BC7)
+        return DecodeBlockPayloadToPixels();
+    return true;
 }
 
 void TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget target, bool requireBlockAlignedBase)
@@ -1297,6 +1324,9 @@ bool TextureAsset::PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sour
         case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
         case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
             blockFormat = TextureFormat::BC1; blockChannels = 4; break;
+        case VK_FORMAT_BC3_UNORM_BLOCK:
+        case VK_FORMAT_BC3_SRGB_BLOCK:
+            blockFormat = TextureFormat::BC3; blockChannels = 4; break;
         case VK_FORMAT_BC4_UNORM_BLOCK:
             blockFormat = TextureFormat::BC4; blockChannels = 1; break;
         case VK_FORMAT_BC5_UNORM_BLOCK:
