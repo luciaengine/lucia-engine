@@ -183,6 +183,9 @@ class VerifyScene
     {
         const std::filesystem::path shaderDir = TestPaths::StagedRenderingShadersDir();
         ASSERT_TRUE(std::filesystem::exists(shaderDir)) << shaderDir.string();
+        // The kept layers are the subject, so they stay on a device that prefers redrawing its static casters (AMD).
+        const_cast<RenderingDeviceCapabilities&>(m_Device->GetCapabilities()).prefersRedrawingStaticShadowCasters =
+            false;
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(m_Device));
         auto& feature = rs.EnsureFeature<ShadowMapRenderFeature>();
