@@ -76,6 +76,28 @@ private:
 /// Future: support priority/tag-based camera selection (e.g., MainCamera component).
 std::optional<Camera> FindActiveCamera(ECS::World& world);
 
+/// The camera of `entity`, as FindActiveCamera gives the active one. Empty when the entity has no Camera.
+std::optional<Camera> FindCamera(ECS::World& world, ECS::EntityHandle entity);
+
+class RenderServices;
+
+/// What ApplyGameCameraToView published for a frame.
+struct GameCameraViewState
+{
+    /// The sample count of the view's colour and depth targets.
+    uint32_t SampleCount = 1;
+    /// The camera's aspect leaves bars: the target clears to black.
+    bool Letterboxed = false;
+    /// The HUD composites before the view's post-process chain.
+    bool IncludeUIInPostProcessing = false;
+};
+
+/// Publishes `camera` of world `worldId` onto `view` for a frame drawn at width x height device pixels: the game
+/// view declaration, the world, the default occlusion culling, the anti-aliasing, the aspect, the exposure, the
+/// volume layers and the render scale. The Player's view and each view of a host's frame call it.
+GameCameraViewState ApplyGameCameraToView(RenderServices& rs, Rendering::ViewId view, Rendering::CameraId cameraId,
+                                          const Camera& camera, uint64 worldId, uint32_t width, uint32_t height);
+
 class ViewRegistry;
 
 /// Declares a game view for this frame once its world's active camera is resolved: the view draws the

@@ -19,9 +19,6 @@
 #include "Engine/Hosting/RuntimeFrameReadback.h"
 #include "Engine/Loading/SceneLoader.h"
 #include "Engine/Rendering/Camera.h"
-#include "Engine/Rendering/CameraAntiAliasing.h"
-#include "Engine/Rendering/CameraAspectRatio.h"
-#include "Engine/Rendering/CameraExposureHelpers.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderDeviceContext.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -35,7 +32,6 @@
 #include "Platform/Window.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFormatting.h"
-#include "Rendering/Core/HzbCullingStrategy.h"
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/Passes/SRGBEncodePass.h"
 #include "Rendering/Passes/TemporalDither.h"
@@ -490,6 +486,9 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
     // to its (reference + 2-texel border) resolution rather than the window, and
     // a dedicated upscale pass blits that to the swapchain. ApplyActiveCameraAspect
     // publishes that per-view state, which we read back to size the targets.
+    // Letterboxed cameras clear to black so the bars read as bars, not as a
+    // dim scene background.
+    bool useBlackClear = false;
     if (world)
     {
         auto activeCam = Engine::Renderer::FindActiveCamera(*world);
@@ -504,37 +503,11 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
             else
                 rs->Views().SetViewCamera(m_ViewId, m_CameraId);
 
-            if (m_ViewId != 0)
-            {
-                Engine::Renderer::DeclareGameCameraView(rs->Views(), m_ViewId, &*activeCam);
-                rs->Views().SetViewWorldId(m_ViewId, world->GetWorldId());
-                // Two-phase HZB occlusion for the shipped player's main view,
-                // matching the editor game view + free scene view (#253):
-                // default-on, GE_HZB_OCCLUSION=0 reverts to frustum-only.
-                rs->Views().SetViewCullingStrategy(
-                    m_ViewId, Rendering::MakeDefaultOcclusionStrategyOrNull());
-            }
-
-            // Per-camera AA policy — the same one the editor's Game View
-            // applies (Engine/Rendering/CameraAntiAliasing.h owns it).
-            const Engine::Renderer::CameraAspectResolution aspectResolution =
-                Engine::Renderer::ResolveCameraAspect(activeCam->params, w, h);
-            m_ViewSampleCount =
-                Engine::Renderer::ApplyCameraAntiAliasing(*rs, m_ViewId, *activeCam,
-                                                          aspectResolution)
-                    .SampleCount;
-
-            Engine::Renderer::ApplyActiveCameraAspect(*rs, m_ViewId, m_CameraId, *activeCam, w, h);
-            m_IncludeUIInPostProcessing = activeCam->params.IncludeUIInPostProcessing;
-            rs->Views().SetCameraVolumeLayers(m_CameraId, activeCam->params.VolumeLayers);
-            rs->Views().SetCameraExposure(m_CameraId, Engine::Renderer::ToCameraExposure(activeCam->params));
-            // Per-camera render scale: an explicit value pins this view to a
-            // fixed scale (opting out of the engine-wide dynamic controller);
-            // 0 inherits the engine default, Dynamic included.
-            rs->Views().SetViewRenderScale(
-                m_ViewId, activeCam->params.RenderScale > 0.0f
-                              ? std::optional<float>(activeCam->params.RenderScale)
-                              : std::nullopt);
+            const Engine::Renderer::GameCameraViewState cameraState = Engine::Renderer::ApplyGameCameraToView(
+                *rs, m_ViewId, m_CameraId, *activeCam, world->GetWorldId(), w, h);
+            m_ViewSampleCount = cameraState.SampleCount;
+            m_IncludeUIInPostProcessing = cameraState.IncludeUIInPostProcessing;
+            useBlackClear = cameraState.Letterboxed;
         }
         else if (engine.GetSceneLoader().IsLoading())
         {
@@ -546,16 +519,6 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
             m_WarnedNoCamera = true;
             Logger::Log::Warning("Runtime: no enabled Camera in the scene — nothing will be drawn");
         }
-    }
-
-    // Letterboxed cameras clear to black so the bars read as bars, not as a
-    // dim scene background. Shared by both arms.
-    bool useBlackClear = false;
-    if (world)
-    {
-        if (auto activeCam = Engine::Renderer::FindActiveCamera(*world))
-            useBlackClear =
-                Engine::Renderer::ResolveCameraAspect(activeCam->params, w, h).letterbox.active;
     }
 
     // RenderGraph immediate-mode frame driver. The host declares no

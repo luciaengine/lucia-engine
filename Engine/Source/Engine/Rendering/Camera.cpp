@@ -1,7 +1,9 @@
 #include "Engine/Rendering/Camera.h"
 
 #include "Components/Transform.h"
+#include "Engine/Rendering/CameraAntiAliasing.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
+#include "Engine/Rendering/CameraExposureHelpers.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "ECS/ECSTemplates.h"
@@ -9,6 +11,7 @@
 #include "Mathematics/MatrixOps.h"
 #include "Logger/Logger.h"
 #include "Rendering/Common/Math.h"
+#include "Rendering/Core/HzbCullingStrategy.h"
 
 #include <algorithm>
 #include <atomic>
@@ -91,43 +94,76 @@ Rendering::CameraRanges Camera::ToCameraRanges() const
     return {defaults.NearZ, defaults.FarZ};
 }
 
-std::optional<Camera> FindActiveCamera(ECS::World& world)
+namespace
+{
+// The render snapshot of the camera of `entity`.
+Camera SnapshotCamera(ECS::World& world, ECS::EntityHandle entity, const Components::Camera& component)
 {
     Camera result{};
-    bool found = false;
-
-    auto q = world.Query<ECS::Read<Components::Camera>>();
-    q.Each([&](ECS::EntityHandle e, const Components::Camera& cam)
+    // A WorldTransform that holds no pose yet gives way to the camera's own Transform.
+    const auto* worldXf = world.GetComponent<Components::WorldTransform>(entity);
+    const bool hasLocal = world.HasComponent<Components::Transform>(entity);
+    if (worldXf && worldXf->HoldsPose(hasLocal))
     {
-        if (found)
-            return;
-
-        // A WorldTransform that holds no pose yet gives way to the camera's own Transform.
-        const auto* worldXf = world.GetComponent<Components::WorldTransform>(e);
-        const bool hasLocal = world.HasComponent<Components::Transform>(e);
-        if (worldXf && worldXf->HoldsPose(hasLocal))
-        {
-            result.SetPose(worldXf->ToMatrix4x4(Mathematics::Vector3{}), worldXf->GetPosition());
-        }
-        else if (hasLocal)
-        {
-            if (auto* xf = world.GetComponent<Components::Transform>(e))
-            {
-                result.SetPose(xf->ToMatrix4x4(Mathematics::Vector3{}), xf->GetPosition());
-            }
-        }
-        result.params = cam;
-        result.entity = e;
-        found = true;
-    });
-
-    if (!found)
-        return std::nullopt;
-
+        result.SetPose(worldXf->ToMatrix4x4(Mathematics::Vector3{}), worldXf->GetPosition());
+    }
+    else if (hasLocal)
+    {
+        if (auto* xf = world.GetComponent<Components::Transform>(entity))
+            result.SetPose(xf->ToMatrix4x4(Mathematics::Vector3{}), xf->GetPosition());
+    }
+    result.params = component;
+    result.entity = entity;
     // The snapshot holds the density this frame renders at; the component holds the authored intent.
     if (result.params.PixelPerfect && !result.params.Perspective)
         result.params.PixelPerfectPixelsPerUnit = ResolvePixelPerfectPixelsPerUnit(world, result.params);
     return result;
+}
+} // namespace
+
+std::optional<Camera> FindActiveCamera(ECS::World& world)
+{
+    std::optional<Camera> result;
+    auto q = world.Query<ECS::Read<Components::Camera>>();
+    q.Each([&](ECS::EntityHandle e, const Components::Camera& cam)
+    {
+        if (!result)
+            result = SnapshotCamera(world, e, cam);
+    });
+    return result;
+}
+
+std::optional<Camera> FindCamera(ECS::World& world, ECS::EntityHandle entity)
+{
+    if (!world.IsValid(entity))
+        return std::nullopt;
+    const auto* component = world.GetComponent<Components::Camera>(entity);
+    if (!component)
+        return std::nullopt;
+    return SnapshotCamera(world, entity, *component);
+}
+
+GameCameraViewState ApplyGameCameraToView(RenderServices& rs, Rendering::ViewId view, Rendering::CameraId cameraId,
+                                          const Camera& camera, uint64 worldId, uint32_t width, uint32_t height)
+{
+    ViewRegistry& views = rs.Views();
+    DeclareGameCameraView(views, view, &camera);
+    views.SetViewWorldId(view, worldId);
+    // Two-phase HZB occlusion, default on; GE_HZB_OCCLUSION=0 reverts to frustum-only.
+    views.SetViewCullingStrategy(view, Rendering::MakeDefaultOcclusionStrategyOrNull());
+
+    GameCameraViewState state{};
+    const CameraAspectResolution aspect = ResolveCameraAspect(camera.params, width, height);
+    state.SampleCount = ApplyCameraAntiAliasing(rs, view, camera, aspect).SampleCount;
+    state.Letterboxed = aspect.letterbox.active;
+    state.IncludeUIInPostProcessing = camera.params.IncludeUIInPostProcessing;
+    ApplyActiveCameraAspect(rs, view, cameraId, camera, width, height);
+    views.SetCameraVolumeLayers(cameraId, camera.params.VolumeLayers);
+    views.SetCameraExposure(cameraId, ToCameraExposure(camera.params));
+    // An explicit render scale pins the view to it, outside the dynamic controller; 0 follows the engine default.
+    views.SetViewRenderScale(view, camera.params.RenderScale > 0.0f ? std::optional<float>(camera.params.RenderScale)
+                                                                    : std::nullopt);
+    return state;
 }
 
 void DeclareGameCameraView(ViewRegistry& views, Rendering::ViewId view, const Camera* activeCamera)
