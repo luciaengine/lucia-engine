@@ -7,8 +7,8 @@
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO NVIDIA/NVTX
-    REF v3.6.0
-    SHA512 ca43f5c79b5f989f47d6bd973586f5869ffa4a685e1efe0af96f0a68a21f081f479932e4ab6cacf7f456d7f31075ba620d99848c37250ab66d6c1ed328ebe21d
+    REF v3.7.0
+    SHA512 6d9553f51c6f48a471696f291b4349031e0388b7b84d2cb5c4b413bab4904776b39ec242a04e8342acd0ad22d8efba0dcf5f7d40df35774511f4140c0a075dea
 )
 
 # Installs the nvtx3 directory itself (not its contents), so consumers include
@@ -21,7 +21,7 @@ file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/NVTX3_UPSTREAM.json" [=[
 {
   "name": "NVIDIA Tools Extension (NVTX) v3",
   "repository": "https://github.com/NVIDIA/NVTX.git",
-  "tag": "v3.6.0",
+  "tag": "v3.7.0",
   "license": "Apache-2.0 WITH LLVM-exception",
   "files": [
     "c/include/nvtx3/",
