@@ -205,10 +205,11 @@ class RenderPipelineInstance
 
     // ── RenderGraph declaration path. Declare walks the blueprint passes in array
     // order (declaration order IS the ordering — no tags, no RunAfterTag) and
-    // rebuilds the per-frame blackboard from scratch; per-view nodes run for
-    // each entry in `targets` whose view has a nonzero pipeline mask. ──
+    // rebuilds the per-frame blackboard from scratch; per-view nodes run for each
+    // entry in `targets` whose view has a nonzero pipeline mask, by `stages`. ──
     void Declare(Rendering::RenderGraph::RGFrame& frame, std::span<const ViewTargetsRG> targets,
-                 std::span<const Rendering::ViewDesc> views, float deltaTimeSeconds = 0.0f);
+                 std::span<const Rendering::ViewDesc> views, float deltaTimeSeconds = 0.0f,
+                 const ViewStagesRG& stages = {});
     // The CPU time of the last Declare, in milliseconds.
     struct DeclareTimes
     {

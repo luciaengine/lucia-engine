@@ -48,9 +48,11 @@
 #include "ECSModules/Rendering/RenderingLoop.h"
 #include "Engine/GameUI/GameUIHost.h"
 #include "Engine/GameUI/GameplayUI.h"
+#include "Engine/Hosting/HostViews.h"
 #include "Engine/Hosting/RuntimeFrameReadback.h"
 #include "Engine/Hosting/RuntimeHost.h"
 #include "Engine/Loading/SceneLoader.h"
+#include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderDeviceContext.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -122,10 +124,16 @@ struct CompositeProbe
     int Calls = 0;
     std::shared_ptr<Rendering::RGReadbackTicket> Ticket;
     std::optional<UI::UITextureSpace> Space;
+    // The frame's passes that composite a view into the host's canvas.
+    uint32_t CanvasComposites = 0;
 
     void OnFrameComposited(RuntimeFrameReadback& readback)
     {
         ++Calls;
+        const Rendering::RenderGraph::RGGraph& graph = readback.GetFrame().Graph();
+        CanvasComposites = 0;
+        for (Rendering::RenderGraph::RGPassId pass = 0; pass < graph.PassCount(); ++pass)
+            CanvasComposites += std::string_view(graph.PassName(pass)) == "HostViews.CanvasComposite" ? 1u : 0u;
         Ticket = Rendering::RequestTextureReadbackRG(&readback.GetDevice(), readback.GetFrame(),
                                                      readback.GetComposite().PresentSrc,
                                                      "RuntimeHostTests.Composite");
@@ -914,6 +922,135 @@ TEST_F(RuntimeHostFrame, ALoadCancelledWhileItsWorldIsHiddenShowsTheWorldInTheGa
     renderServices->Views().SetViewWorldId(late, world);
     EXPECT_FALSE(renderServices->Views().FindViewDesc(late)->worldHidden) << "the registry keeps the world hidden";
     EXPECT_EQ(m_DeviceFailures, 0);
+}
+
+namespace
+{
+// The host over a pipeline of one world pass, so each view clears its target to its clear colour.
+class RuntimeHostViewsFrame : public RuntimeHostFrame
+{
+protected:
+    RuntimeHostViewsFrame()
+    {
+        m_RenderPipeline = "RenderPipelines/HostWorld.rendergraph";
+        m_RenderPipelineJson =
+            R"({"schemaVersion":2,"pipelineName":"HostWorld","passes":[{"id":"World","type":"WorldRender","enabled":true}],"outputs":{"FinalColor":"View.Resolve"}})";
+    }
+
+    // Loads the pipeline, prepares the world and returns its camera.
+    ECS::EntityHandle StartWithTheDefaultCamera()
+    {
+        EXPECT_EQ(m_Host->LoadRenderPipeline(), Engine::Renderer::PipelineResolveFailure::None);
+        EXPECT_TRUE(PrepareWorld());
+        ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
+        const std::optional<Engine::Renderer::Camera> camera =
+            world ? Engine::Renderer::FindActiveCamera(*world) : std::nullopt;
+        return camera ? camera->entity : ECS::EntityHandle{};
+    }
+
+    // Renders one frame and reads its composited image. Counts the frame's canvas composites.
+    void RenderAndRead(Rendering::ViewReadbackResult& image, uint32_t& canvasComposites)
+    {
+        m_Probe.Ticket.reset();
+        m_Probe.CanvasComposites = 0;
+        ASSERT_TRUE(RenderAFrame());
+        m_Host->GetRenderDeviceContext()->GetDevice()->WaitForIdle();
+        ASSERT_TRUE(m_Probe.Ticket);
+        ASSERT_TRUE(m_Probe.Ticket->TryGet(image));
+        canvasComposites = m_Probe.CanvasComposites;
+    }
+};
+} // namespace
+
+// One view of the whole canvas is the host's own view: the frame is byte for byte the frame of a host with no
+// recorded view, and it composites nothing.
+TEST_F(RuntimeHostViewsFrame, OneViewOfTheWholeCanvasGivesTheSameBytesAsAFrameWithNoViews)
+{
+    const ECS::EntityHandle camera = StartWithTheDefaultCamera();
+    ASSERT_TRUE(camera.IsValid());
+    HostViews* views = m_Host->GetHostViews();
+    ASSERT_NE(views, nullptr);
+    int width = 0;
+    int height = 0;
+    m_Host->GetWindow()->GetFramebufferSize(width, height);
+
+    Rendering::ViewReadbackResult unrecorded{};
+    uint32_t composites = 0;
+    ASSERT_NO_FATAL_FAILURE(RenderAndRead(unrecorded, composites));
+    ASSERT_EQ(composites, 0u);
+
+    // The host clears its own view to this colour.
+    constexpr ColorLinear kHostClear{0.02f, 0.02f, 0.02f, 1.0f};
+    views->Record({.Camera = camera, .Viewport = {0, 0, width, height}, .Clear = kHostClear});
+    Rendering::ViewReadbackResult recorded{};
+    ASSERT_NO_FATAL_FAILURE(RenderAndRead(recorded, composites));
+    EXPECT_EQ(composites, 0u) << "one view of the whole canvas is drawn as the host's own view";
+    ASSERT_EQ(recorded.width, unrecorded.width);
+    ASSERT_EQ(recorded.height, unrecorded.height);
+    ASSERT_EQ(recorded.format, unrecorded.format);
+    EXPECT_TRUE(recorded.pixels == unrecorded.pixels) << "the recorded view changes the frame's bytes";
+}
+
+// Two views at the two halves of the canvas: each half shows its own view's clear colour, and the frame finalizes the
+// canvas once.
+TEST_F(RuntimeHostViewsFrame, TwoViewsAtTheHalvesOfTheCanvasEachFillTheirHalf)
+{
+    const ECS::EntityHandle camera = StartWithTheDefaultCamera();
+    ASSERT_TRUE(camera.IsValid());
+    HostViews* views = m_Host->GetHostViews();
+    ASSERT_NE(views, nullptr);
+    int width = 0;
+    int height = 0;
+    m_Host->GetWindow()->GetFramebufferSize(width, height);
+    const Mathematics::RectInt left{0, 0, width / 2, height};
+    const Mathematics::RectInt right{width / 2, 0, width - width / 2, height};
+    views->Record({.Camera = camera, .Viewport = left, .Scissor = left, .Clear = ColorLinear{1.0f, 0.0f, 0.0f, 1.0f}});
+    views->Record({.Camera = camera, .Viewport = right, .Scissor = right, .Clear = ColorLinear{0.0f, 1.0f, 0.0f, 1.0f}});
+
+    Rendering::ViewReadbackResult image{};
+    uint32_t composites = 0;
+    ASSERT_NO_FATAL_FAILURE(RenderAndRead(image, composites));
+    EXPECT_EQ(composites, 2u);
+    EXPECT_EQ(m_Probe.Calls, 1) << "the frame finalizes once";
+    ASSERT_EQ(image.width, static_cast<uint32_t>(width));
+    ASSERT_EQ(image.height, static_cast<uint32_t>(height));
+    const std::vector<uint8_t> rgba = Rendering::ReadbackToRgba8Srgb(image, *m_Probe.Space);
+    const auto texel = [&](int x, int y) { return &rgba[(static_cast<size_t>(y) * image.width + x) * 4u]; };
+    const uint8_t* leftCenter = texel(width / 4, height / 2);
+    const uint8_t* rightCenter = texel(width * 3 / 4, height / 2);
+    EXPECT_EQ(leftCenter[0], 255);
+    EXPECT_EQ(leftCenter[1], 0);
+    EXPECT_EQ(rightCenter[0], 0);
+    EXPECT_EQ(rightCenter[1], 255);
+}
+
+namespace
+{
+// The views host's first swapchain acquire times out, as RuntimeHostFirstAcquireTimesOut.
+class RuntimeHostViewsFirstAcquireTimesOut : public RuntimeHostViewsFrame
+{
+protected:
+    Testing::ScopedEnvVar m_ForcedAcquireTimeout{"GE_VK_FORCE_ACQUIRE_TIMEOUT", "1"};
+};
+} // namespace
+
+// A frame that the device skips drops its recorded views: the next frame draws only its own records.
+TEST_F(RuntimeHostViewsFirstAcquireTimesOut, ASkippedFrameDropsItsRecordedViews)
+{
+    const ECS::EntityHandle camera = StartWithTheDefaultCamera();
+    ASSERT_TRUE(camera.IsValid());
+    Rendering::IDevice& device = *m_Host->GetRenderDeviceContext()->GetDevice();
+    if (device.GetAPI() != Rendering::GraphicsAPI::Vulkan)
+        GTEST_SKIP() << "the forced acquire timeout is a fault injection of the Vulkan device";
+    ASSERT_TRUE(device.DrainWindowTarget(m_Host->GetRenderDeviceContext()->GetWindowTarget()));
+    HostViews* views = m_Host->GetHostViews();
+    ASSERT_NE(views, nullptr);
+    views->Record({.Camera = camera, .Viewport = {0, 0, 8, 8}});
+    views->Record({.Camera = camera, .Viewport = {8, 0, 8, 8}});
+
+    const RuntimeFrameResult skipped = m_Host->Render(1.0f / 60.0f);
+    ASSERT_EQ(skipped, RuntimeFrameResult::DeviceSkippedFrame) << Testing::GetFrameResultName(skipped);
+    EXPECT_FALSE(views->HasRecords()) << "the skipped frame's views wait for the next frame";
 }
 
 TEST_F(RuntimeHostFrame, AFramebufferResizeRecreatesTheSwapchainAtTheNewSize)

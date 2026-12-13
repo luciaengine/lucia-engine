@@ -185,6 +185,34 @@ double MillisecondsSince(std::chrono::steady_clock::time_point begin)
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
 }
 
+// The stage ends when each one is above the one before it and the last one is the target count; else empty,
+// which declares one stage.
+std::span<const uint32_t> ValidStageEnds(std::span<const uint32_t> ends, size_t targetCount)
+{
+    if (ends.empty())
+        return {};
+    uint32_t previous = 0;
+    for (size_t index = 0; index < ends.size(); ++index)
+    {
+        if (index > 0 && ends[index] <= previous)
+        {
+            assert(false && "ViewStagesRG::Ends must ascend");
+            Logger::Log::Error("RenderPipeline: the view stage ends do not ascend; the views declare as one stage");
+            return {};
+        }
+        previous = ends[index];
+    }
+    if (ends.back() != targetCount)
+    {
+        assert(false && "ViewStagesRG::Ends must end at the target count");
+        Logger::Log::Error("RenderPipeline: the last view stage ends at {}, not at the {} targets; the views "
+                           "declare as one stage",
+                           ends.back(), targetCount);
+        return {};
+    }
+    return ends;
+}
+
 // The formats and sample counts of a view's targets: the inputs of its passes' format keys. The extent
 // is not an input: a node whose pipelines depend on the extent declares another count of passes.
 uint64_t ViewTargetsSignature(const Rendering::RenderGraph::RGFrame& frame, const ViewTargetsRG& vt)
@@ -2469,7 +2497,7 @@ void RenderPipelineInstance::TickDynamicResolution(Rendering::RenderGraph::RGFra
 void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                                      std::span<const ViewTargetsRG> targets,
                                      std::span<const Rendering::ViewDesc> views,
-                                     float deltaTimeSeconds)
+                                     float deltaTimeSeconds, const ViewStagesRG& stages)
 {
     const auto declareBegin = std::chrono::steady_clock::now();
     m_DeclaredViewDescs.assign(views.begin(), views.end());
@@ -2774,96 +2802,107 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
     // Node loop: blueprint array order IS the declaration order IS the
     // ordering (per-cell hazard tracking derives the edges; phase is only the
     // tiebreak a node forwards to AddPass). No tags, no RunAfterTag, no
-    // usedThisBuild bookkeeping.
-    for (uint32_t nodeIdx = 0; nodeIdx < static_cast<uint32_t>(m_Blueprint.passes.size());
-         ++nodeIdx)
+    // usedThisBuild bookkeeping. The loop runs once for each view stage.
+    const std::span<const uint32_t> stageEnds = ValidStageEnds(stages.Ends, targets.size());
+    const size_t stageCount = stageEnds.empty() ? 1u : stageEnds.size();
+    double lateMs = 0.0;
+    for (size_t stage = 0; stage < stageCount; ++stage)
     {
-        const auto& nb = m_Blueprint.passes[nodeIdx];
-        if (!nb.enabled)
-            continue;
-        const auto* node = m_Nodes.Find(nb.id);
-        if (!node || !*node)
-            continue;
-
-        const auto nodeBegin = std::chrono::steady_clock::now();
-        (*node)->Declare(*this, declareContext);
-
-        if (!nb.perView)
+        const size_t stageBegin = stage == 0 ? 0u : stageEnds[stage - 1];
+        const size_t stageEnd = stageEnds.empty() ? targets.size() : stageEnds[stage];
+        const std::span<const ViewTargetsRG> stageTargets = targets.subspan(stageBegin, stageEnd - stageBegin);
+        for (uint32_t nodeIdx = 0; nodeIdx < static_cast<uint32_t>(m_Blueprint.passes.size());
+             ++nodeIdx)
         {
-            m_LastDeclareTimes.NodeMs[nodeIdx] = MillisecondsSince(nodeBegin);
-            continue;
-        }
-        for (const auto& vt : targets)
-        {
-            const Rendering::ViewDesc* v = findView(vt.View);
-            if (!v || !v->RenderedByPipeline() || (v->worldPaused && !(*node)->DeclaresForPausedView()))
+            const auto& nb = m_Blueprint.passes[nodeIdx];
+            if (!nb.enabled)
                 continue;
-            if (compositeOnlyViews.contains(v->id) && nodeIdx < pixelationNode)
+            const auto* node = m_Nodes.Find(nb.id);
+            if (!node || !*node)
                 continue;
-            ViewDeclare d(frame, *v, m_Rs, nb.id.c_str());
-            d.m_Instance = this;
-            d.m_NodeIdx = nodeIdx;
-            d.PipelineHasTransmissivePass = hasTransmissivePass;
-            d.PipelineHasSortedTransparentPass = hasSortedTransparentPass;
-            d.ViewColor = TableTexture(v->id, Names::View::Color);
-            d.ViewDepth = TableTexture(v->id, Names::View::Depth);
-            d.ViewResolve = TableTexture(v->id, Names::View::Resolve);
-            d.ViewBloomSampleDelta = TableTexture(v->id, Names::View::BloomSampleDelta);
-            d.ViewDepthResolved = TableTexture(v->id, Names::View::DepthResolved);
-            d.ViewOccluderDepthResolved = TableTexture(v->id, Names::View::OccluderDepthResolved);
-            if (!d.ViewOccluderDepthResolved.IsValid())
-                d.ViewOccluderDepthResolved = d.ViewDepthResolved;
-            d.ViewOutputColor = TableTexture(v->id, Names::View::OutputColor);
-            d.ViewOutputDepth = TableTexture(v->id, Names::View::OutputDepth);
-            if (auto vi = m_FrameResources.Views.find(v->id); vi != m_FrameResources.Views.end())
+
+            const auto nodeBegin = std::chrono::steady_clock::now();
+            if (stage == 0)
+                (*node)->Declare(*this, declareContext);
+
+            if (!nb.perView)
             {
-                d.ResolveFromPipeline = vi->second.ResolveFromPipeline;
-                d.RenderWidth = vi->second.RenderWidth;
-                d.RenderHeight = vi->second.RenderHeight;
-                d.OutputWidth = vi->second.OutputWidth;
-                d.OutputHeight = vi->second.OutputHeight;
-                d.PixelPerfectCrossing = vi->second.PixelPerfectCrossing;
+                m_LastDeclareTimes.NodeMs[nodeIdx] += MillisecondsSince(nodeBegin);
+                continue;
             }
-            if ((*node)->IsViewColorPostEffect())
+            for (const auto& vt : stageTargets)
             {
-                for (const auto& [owner, callback] : m_BeforePostProcessCallbacks)
+                const Rendering::ViewDesc* v = findView(vt.View);
+                if (!v || !v->RenderedByPipeline() || (v->worldPaused && !(*node)->DeclaresForPausedView()))
+                    continue;
+                if (compositeOnlyViews.contains(v->id) && nodeIdx < pixelationNode)
+                    continue;
+                ViewDeclare d(frame, *v, m_Rs, nb.id.c_str());
+                d.m_Instance = this;
+                d.m_NodeIdx = nodeIdx;
+                d.PipelineHasTransmissivePass = hasTransmissivePass;
+                d.PipelineHasSortedTransparentPass = hasSortedTransparentPass;
+                d.ViewColor = TableTexture(v->id, Names::View::Color);
+                d.ViewDepth = TableTexture(v->id, Names::View::Depth);
+                d.ViewResolve = TableTexture(v->id, Names::View::Resolve);
+                d.ViewBloomSampleDelta = TableTexture(v->id, Names::View::BloomSampleDelta);
+                d.ViewDepthResolved = TableTexture(v->id, Names::View::DepthResolved);
+                d.ViewOccluderDepthResolved = TableTexture(v->id, Names::View::OccluderDepthResolved);
+                if (!d.ViewOccluderDepthResolved.IsValid())
+                    d.ViewOccluderDepthResolved = d.ViewDepthResolved;
+                d.ViewOutputColor = TableTexture(v->id, Names::View::OutputColor);
+                d.ViewOutputDepth = TableTexture(v->id, Names::View::OutputDepth);
+                if (auto vi = m_FrameResources.Views.find(v->id); vi != m_FrameResources.Views.end())
                 {
-                    (void)owner;
-                    if (callback)
-                        callback(d);
+                    d.ResolveFromPipeline = vi->second.ResolveFromPipeline;
+                    d.RenderWidth = vi->second.RenderWidth;
+                    d.RenderHeight = vi->second.RenderHeight;
+                    d.OutputWidth = vi->second.OutputWidth;
+                    d.OutputHeight = vi->second.OutputHeight;
+                    d.PixelPerfectCrossing = vi->second.PixelPerfectCrossing;
+                }
+                if ((*node)->IsViewColorPostEffect())
+                {
+                    for (const auto& [owner, callback] : m_BeforePostProcessCallbacks)
+                    {
+                        (void)owner;
+                        if (callback)
+                            callback(d);
+                    }
+                }
+                const size_t passesBefore = frame.Graph().PassCount();
+                (*node)->DeclareForView(d);
+                if (nodeIdx == lastColourPassNode && sceneDepthResolve)
+                    sceneDepthResolve->RetakeAfterColourPass(d);
+                const size_t passesAdded = frame.Graph().PassCount() - passesBefore;
+                if (passesAdded != 0 && !v->worldPaused)
+                {
+                    uint64_t& passSet = m_DeclaredPassSets[static_cast<size_t>(&vt - targets.data())];
+                    passSet = Hashing::Fnv1a64Value(Hashing::Fnv1a64Value(passSet, nodeIdx), static_cast<uint64_t>(passesAdded));
                 }
             }
-            const size_t passesBefore = frame.Graph().PassCount();
-            (*node)->DeclareForView(d);
-            if (nodeIdx == lastColourPassNode && sceneDepthResolve)
-                sceneDepthResolve->RetakeAfterColourPass(d);
-            const size_t passesAdded = frame.Graph().PassCount() - passesBefore;
-            if (passesAdded != 0 && !v->worldPaused)
-            {
-                uint64_t& passSet = m_DeclaredPassSets[static_cast<size_t>(&vt - targets.data())];
-                passSet = Hashing::Fnv1a64Value(Hashing::Fnv1a64Value(passSet, nodeIdx), static_cast<uint64_t>(passesAdded));
-            }
+            m_LastDeclareTimes.NodeMs[nodeIdx] += MillisecondsSince(nodeBegin);
         }
-        m_LastDeclareTimes.NodeMs[nodeIdx] = MillisecondsSince(nodeBegin);
+
+        // Late declares run once the stage's views have their final outputs. Index-based: a deferred
+        // declare can defer again, so the vector grows during the drain.
+        const auto lateBegin = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < m_DeferredDeclares.size(); ++i)
+            m_DeferredDeclares[i](frame, *this);
+        // A hidden view has declared its whole world chain; only now its outputs name the cleared target.
+        for (const ViewTargetsRG& viewTargets : stageTargets)
+        {
+            const Rendering::ViewDesc* view = findView(viewTargets.View);
+            if (view && view->RenderedByPipeline() && view->worldHidden && !view->worldPaused)
+                DeclareHiddenView(frame, *view);
+        }
+        m_DeferredDeclares.clear();
+        lateMs += MillisecondsSince(lateBegin);
+        if (stages.OnStageDeclared)
+            stages.OnStageDeclared(frame, static_cast<uint32_t>(stage));
     }
     RequestPipelinesOfNewPassSets(frame, targets, views);
-
-    // Drain late declares (terminal overlays): every node has declared and
-    // the blackboard holds the chain's final outputs; the spine's MarkOutput
-    // runs after Declare returns. Index-based: a deferred fn may DeferDeclare
-    // again (the vector can grow mid-drain; range-for would be UB).
-    const auto lateBegin = std::chrono::steady_clock::now();
-    for (size_t i = 0; i < m_DeferredDeclares.size(); ++i)
-        m_DeferredDeclares[i](frame, *this);
-    // A hidden view has declared its whole world chain; only now its outputs name the cleared target.
-    for (const ViewTargetsRG& viewTargets : targets)
-    {
-        const Rendering::ViewDesc* view = findView(viewTargets.View);
-        if (view && view->RenderedByPipeline() && view->worldHidden && !view->worldPaused)
-            DeclareHiddenView(frame, *view);
-    }
-    m_DeferredDeclares.clear();
-    m_LastDeclareTimes.LateMs = MillisecondsSince(lateBegin);
+    m_LastDeclareTimes.LateMs = lateMs;
 }
 
 void RenderPipelineInstance::ReleaseView(Rendering::ViewId viewId)

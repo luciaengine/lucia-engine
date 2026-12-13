@@ -2,15 +2,15 @@
 
 #include "ECS/Entity.h"
 #include "Engine/Rendering/Camera.h"
+#include "Engine/Rendering/Pipeline/PipelineFrameResources.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderWorldHooks.h"
 #include "Engine/Rendering/WorldDrawBuilder.h"
-#include "Logger/Logger.h"
-#include "Rendering/Core/Device.h"
 #include "Rendering/Core/NoneCullingStrategy.h"
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/Passes/TonemapPass.h"
 
+#include <algorithm>
 #include <cassert>
 
 namespace GameEngine::Engine::Renderer
@@ -23,22 +23,6 @@ constexpr Rendering::TextureFormat kColorFormat = Rendering::TextureFormat::R16G
 std::string SizedTargetName(const char* base, uint32 width, uint32 height)
 {
     return std::string(base) + "." + std::to_string(width) + "x" + std::to_string(height);
-}
-
-Rendering::TextureDesc MakeTargetDesc(uint32 width, uint32 height, Rendering::TextureFormat format, uint32 usage,
-                                      uint32 samples, const char* debugName)
-{
-    Rendering::TextureDesc desc{};
-    desc.width = width;
-    desc.height = height;
-    desc.depth = 1;
-    desc.mipLevels = 1;
-    desc.arrayLayers = 1;
-    desc.sampleCount = samples;
-    desc.format = static_cast<uint32>(format);
-    desc.usage = usage;
-    desc.debugName = debugName;
-    return desc;
 }
 } // namespace
 
@@ -59,16 +43,12 @@ struct StagingViewPool::Entry
     std::string DepthTargetName;
     std::string HdrTargetName;
     std::string OutputName;
-    Rendering::TextureHandle Output{};
-    uint64 OutputDeviceGeneration = 0;
-    uint32 OutputWidth = 0;
-    uint32 OutputHeight = 0;
-    bool OutputInitialized = false;
-    uint64 OutputRevision = 0;
+    // Valid while the entry is held.
+    RenderTargetTextureHandle Output{};
 };
 
 StagingViewPool::StagingViewPool(RenderServices& renderServices)
-    : m_RenderServices(renderServices)
+    : m_RenderServices(renderServices), m_Outputs(renderServices)
 {
 }
 
@@ -81,7 +61,6 @@ StagingViewPool::~StagingViewPool()
             continue;
         if (entry->Owner)
             entry->Owner->Detach();
-        DestroyOutputTexture(*entry);
         views.ReleaseView(entry->View);
         views.ReleaseCamera(entry->Camera);
     }
@@ -107,6 +86,8 @@ StagingView StagingViewPool::Acquire(const StagingViewDesc& desc)
     entry.DebugName = desc.DebugName ? desc.DebugName : "Staging View";
     entry.OutputName = entry.DebugName + ".Output";
     entry.CameraPose = Camera{};
+    entry.Output = m_Outputs.Create(RenderTargetTextureDesc{desc.Width, desc.Height, kColorFormat, false,
+                                                            entry.OutputName.c_str()});
     UpdateTargetNames(entry);
 
     ViewRegistry& views = m_RenderServices.Views();
@@ -142,7 +123,8 @@ void StagingViewPool::Release(StagingViewHandle handle)
     entry.World->Clear();
     // The view's draw lists outlive the world's entities until the next extraction: drop them here.
     m_RenderServices.GetWorldDrawBuilder().ClearView(entry.View);
-    DestroyOutputTexture(entry);
+    m_Outputs.Destroy(entry.Output);
+    entry.Output = {};
     m_RenderServices.Views().ClearViewPostProcessOverride(entry.View);
     m_RenderServices.Views().SetViewForcedLOD(entry.View, ViewRegistry::kAutomaticLod);
     // The manager never hands out an index again after its last generation.
@@ -187,6 +169,7 @@ void StagingViewPool::Resize(StagingView& view, uint32 width, uint32 height)
         return;
     entry.Width = width;
     entry.Height = height;
+    m_Outputs.Resize(entry.Output, width, height);
     UpdateTargetNames(entry);
     WriteCameraData(entry);
 }
@@ -225,37 +208,24 @@ StagingWorldPassRG StagingViewPool::DeclareWorldPass(StagingViewHandle handle, R
     // depth at declaration for ge_sceneDepth.
     const uint32 width = entry.Width;
     const uint32 height = entry.Height;
-    const uint32 samples = m_RenderServices.GetDefaultMSAASampleCount();
+    const uint32 samples = std::max(1u, m_RenderServices.GetDefaultMSAASampleCount());
     const bool msaa = samples > 1u;
-    const uint32 colorUsage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
-                              static_cast<uint32>(Rendering::TextureUsage::ShaderResource);
-    const uint32 depthUsage = static_cast<uint32>(Rendering::TextureUsage::DepthStencil) |
-                              static_cast<uint32>(Rendering::TextureUsage::ShaderResource);
-
-    RenderGraph::RGTexture msaaColor{};
-    if (msaa)
-    {
-        const char* name = entry.ColorMsaaTargetName.c_str();
-        msaaColor =
-            frame.ImportPersistentTexture(name, MakeTargetDesc(width, height, kColorFormat, colorUsage, samples, name));
-    }
-    const char* depthName = entry.DepthTargetName.c_str();
-    const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(
-        depthName, MakeTargetDesc(width, height, m_RenderServices.GetDepthFormat(), depthUsage, msaa ? samples : 1u,
-                                  depthName));
-    const char* hdrName = entry.HdrTargetName.c_str();
-    const RenderGraph::RGTexture hdr =
-        frame.ImportPersistentTexture(hdrName, MakeTargetDesc(width, height, kColorFormat, colorUsage, 1u, hdrName));
-    if (!depth.IsValid() || !hdr.IsValid() || (msaa && !msaaColor.IsValid()))
+    // Without MSAA the single-sample colour is the HDR target.
+    const Pipeline::ViewTargetNamesRG names{msaa ? entry.ColorMsaaTargetName.c_str() : entry.HdrTargetName.c_str(),
+                                            entry.DepthTargetName.c_str(), entry.HdrTargetName.c_str()};
+    const Pipeline::ViewTargetsRG imported = Pipeline::ImportViewTargetsRG(frame, entry.View, names, width, height,
+                                                                           samples, m_RenderServices.GetDepthFormat());
+    const RenderGraph::RGTexture hdr = msaa ? imported.Resolve : imported.Color;
+    const RenderGraph::RGTexture depth = imported.Depth;
+    if (!depth.IsValid() || !hdr.IsValid() || !imported.Color.IsValid())
         return result;
 
     // The world pass reads the camera upload at declaration.
     WriteCameraData(entry);
     RenderServices::WorldPassTargetsRG targets{};
-    targets.Color = msaa ? msaaColor : hdr;
+    targets.Color = imported.Color;
     targets.Depth = depth;
-    if (msaa)
-        targets.Resolve = hdr;
+    targets.Resolve = imported.Resolve;
     const RenderServices::WorldPassRG world = m_RenderServices.AddWorldPassForView(frame, entry.View, targets, keywords);
     if (!world.Pass.IsValid())
         return result;
@@ -273,19 +243,14 @@ bool StagingViewPool::DeclareOutput(StagingViewHandle handle, Rendering::RenderG
 {
     namespace RenderGraph = Rendering::RenderGraph;
     Entry& entry = Resolve(handle);
-    if (!source.IsValid() || !EnsureOutputTexture(entry))
+    if (!source.IsValid())
         return false;
-    const RenderGraph::RGTexture output = frame.ImportExternalTexture(
-        entry.UiTextureName.c_str(), entry.Output,
-        entry.OutputInitialized ? Rendering::ResourceState::ShaderResource : Rendering::ResourceState::Undefined,
-        kColorFormat);
+    const RenderGraph::RGTexture output = m_Outputs.Import(entry.Output, frame);
     if (!output.IsValid())
         return false;
     if (!Rendering::Passes::AddTonemapPassRG(frame, source, output, params, entry.OutputName.c_str()).IsValid())
         return false;
-    frame.MarkOutput(output, RenderGraph::RGImageLayout::ShaderReadOnly);
-    entry.OutputInitialized = true;
-    ++entry.OutputRevision;
+    m_Outputs.MarkWritten(entry.Output, frame, output);
     return true;
 }
 
@@ -296,25 +261,22 @@ const std::string& StagingViewPool::UiTextureName(StagingViewHandle handle) cons
 
 Rendering::TextureHandle StagingViewPool::OutputTexture(StagingViewHandle handle) const
 {
-    const Entry& entry = Resolve(handle);
-    return IsOutputCurrent(entry) ? entry.Output : Rendering::TextureHandle{};
+    return m_Outputs.Texture(Resolve(handle).Output);
 }
 
 uint32 StagingViewPool::OutputWidth(StagingViewHandle handle) const
 {
-    const Entry& entry = Resolve(handle);
-    return IsOutputCurrent(entry) ? entry.OutputWidth : 0u;
+    return m_Outputs.Width(Resolve(handle).Output);
 }
 
 uint32 StagingViewPool::OutputHeight(StagingViewHandle handle) const
 {
-    const Entry& entry = Resolve(handle);
-    return IsOutputCurrent(entry) ? entry.OutputHeight : 0u;
+    return m_Outputs.Height(Resolve(handle).Output);
 }
 
 uint64 StagingViewPool::OutputRevision(StagingViewHandle handle) const
 {
-    return Resolve(handle).OutputRevision;
+    return m_Outputs.Revision(Resolve(handle).Output);
 }
 
 StagingViewPool::Entry& StagingViewPool::Resolve(StagingViewHandle handle)
@@ -343,61 +305,4 @@ void StagingViewPool::UpdateTargetNames(Entry& entry)
     entry.HdrTargetName = SizedTargetName("StagingView.HDRColor", entry.Width, entry.Height);
 }
 
-bool StagingViewPool::IsOutputCurrent(const Entry& entry) const
-{
-    const Rendering::IDevice* device = m_RenderServices.GetDevice();
-    return entry.Output.IsValid() && device && device->GetDeviceRebuildGeneration() == entry.OutputDeviceGeneration;
-}
-
-void StagingViewPool::ForgetOutputIfDeviceRebuilt(Entry& entry)
-{
-    // An in-place device rebuild destroys every live texture: the old handle names a freed slot.
-    if (!entry.Output.IsValid() || IsOutputCurrent(entry))
-        return;
-    entry.Output = {};
-    entry.OutputWidth = 0;
-    entry.OutputHeight = 0;
-    entry.OutputInitialized = false;
-}
-
-bool StagingViewPool::EnsureOutputTexture(Entry& entry)
-{
-    ForgetOutputIfDeviceRebuilt(entry);
-    if (entry.Output.IsValid() && entry.OutputWidth == entry.Width && entry.OutputHeight == entry.Height)
-        return true;
-    Rendering::IDevice* device = m_RenderServices.GetDevice();
-    if (!device)
-        return false;
-    DestroyOutputTexture(entry);
-    // TransferSrc: a capture reads the output back to a host buffer.
-    const uint32 usage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
-                         static_cast<uint32>(Rendering::TextureUsage::ShaderResource) |
-                         static_cast<uint32>(Rendering::TextureUsage::TransferSrc);
-    entry.Output = device->CreateTexture(
-        MakeTargetDesc(entry.Width, entry.Height, kColorFormat, usage, 1u, entry.OutputName.c_str()));
-    if (!entry.Output.IsValid())
-    {
-        Logger::Log::Error("StagingViewPool: the {}x{} output texture of '{}' could not be created", entry.Width,
-                           entry.Height, entry.DebugName);
-        return false;
-    }
-    entry.OutputDeviceGeneration = device->GetDeviceRebuildGeneration();
-    entry.OutputWidth = entry.Width;
-    entry.OutputHeight = entry.Height;
-    entry.OutputInitialized = false;
-    return true;
-}
-
-void StagingViewPool::DestroyOutputTexture(Entry& entry)
-{
-    // The device defers the destroy on its timeline: frames in flight may still sample the output.
-    ForgetOutputIfDeviceRebuilt(entry);
-    if (entry.Output.IsValid())
-        if (Rendering::IDevice* device = m_RenderServices.GetDevice())
-            device->DestroyTexture(entry.Output);
-    entry.Output = {};
-    entry.OutputWidth = 0;
-    entry.OutputHeight = 0;
-    entry.OutputInitialized = false;
-}
 } // namespace GameEngine::Engine::Renderer

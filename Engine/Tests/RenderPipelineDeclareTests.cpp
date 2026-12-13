@@ -1049,6 +1049,64 @@ TEST(RenderPipelineDeclareTests, TheLastDeclareKeepsATimeForEachBlueprintNode)
     }
 }
 
+namespace
+{
+// Logs each frame-wide declare and each per-view declare of the probe nodes, in order.
+std::vector<std::string> g_StageLog;
+
+struct StageProbeNode final : IRenderPipelineNode
+{
+    const char* GetTypeName() const override { return "StageProbe"; }
+    bool Initialize(std::string, std::string, std::string*) override { return true; }
+    void Declare(RenderPipelineInstance&, const PipelineDeclareContext&) override { g_StageLog.push_back("declare"); }
+    void DeclareForView(ViewDeclare& d) override { g_StageLog.push_back("view" + std::to_string(d.View.id)); }
+};
+} // namespace
+
+// Two view stages over a frame-wide node and a per-view node: the frame-wide declares run once, in the first
+// stage, and each stage declares its views and runs its callback before the next stage declares.
+TEST(RenderPipelineDeclareTests, ViewStagesDeclareTheFrameWideNodesOnceAndEachStageBeforeTheNext)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        RenderPipelineNodeRegistry registry;
+        ASSERT_TRUE(registry.Register("StageProbe", [] { return std::make_unique<StageProbeNode>(); }, true));
+
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "ViewStageTest";
+        bp.passes.push_back(MakePass("frameWide", /*enabled=*/true, /*perView=*/false));
+        bp.passes.push_back(MakePass("perView"));
+        for (RenderPipelineBlueprint::Pass& pass : bp.passes)
+            pass.type = "StageProbe";
+
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        FramePools pools(device);
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        const RenderGraph::RGTexture color = frame.ImportPersistentTexture("VST.Color", ColorTargetDesc());
+        const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("VST.Depth", DepthTargetDesc());
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{7u, color, depth, {}},
+                                                    ViewTargetsRG{8u, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views = {MakeViewDesc(7u, 1u), MakeViewDesc(8u, 1u)};
+        const uint32_t ends[] = {1u, 2u};
+        ViewStagesRG stages{};
+        stages.Ends = ends;
+        stages.OnStageDeclared = [](RenderGraph::RGFrame&, uint32_t stage)
+        { g_StageLog.push_back("stage" + std::to_string(stage)); };
+
+        g_StageLog.clear();
+        instance.Declare(frame, targets, views, 0.0f, stages);
+
+        const std::vector<std::string> expected = {"declare", "declare", "view7", "stage0", "view8", "stage1"};
+        EXPECT_EQ(g_StageLog, expected);
+    }
+}
+
 TEST(RenderPipelineDeclareTests, BlueprintOrderMaskGateAndBlackboardThreading)
 {
     auto* device = SharedHeadlessDevice();

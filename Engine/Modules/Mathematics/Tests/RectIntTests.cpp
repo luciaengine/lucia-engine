@@ -25,3 +25,12 @@ TEST(RectIntTests, EqualityComparesEveryField)
     EXPECT_NE((RectInt{1, 2, 3, 4}), (RectInt{1, 2, 9, 4}));
     EXPECT_NE((RectInt{1, 2, 3, 4}), (RectInt{1, 2, 3, 9}));
 }
+
+TEST(RectIntTests, IntersectionHoldsTheCellsBothRectsHold)
+{
+    EXPECT_EQ((RectInt{0, 0, 10, 10}.Intersection(RectInt{5, 2, 10, 4})), (RectInt{5, 2, 5, 4}));
+    EXPECT_TRUE((RectInt{0, 0, 10, 10}.Intersection(RectInt{10, 0, 5, 5})).IsEmpty())
+        << "rects that share only an edge hold no common cell";
+    EXPECT_TRUE((RectInt{0, 0, 10, 10}.Intersection(RectInt{})).IsEmpty());
+    EXPECT_FALSE((RectInt{0, 0, 1, 1}).IsEmpty());
+}

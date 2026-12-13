@@ -1,0 +1,554 @@
+// A host frame of several views: each camera drawn at its viewport rect of the canvas or of a render target, a
+// target written and then read by a later view in the same frame, and the row order of a target.
+
+#include "Engine/Hosting/HostViews.h"
+
+#include "Components/Rendering/Camera.h"
+#include "Components/Rendering/PostProcessEffects/DepthPixelationEffect.h"
+#include "Components/Rendering/PostProcessVolume.h"
+#include "Components/Transform.h"
+#include "ECS/World.h"
+#include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
+#include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RenderTargetTextures.h"
+#include "Engine/Rendering/ViewReadbackUtils.h"
+#include "Engine/Rendering/ViewRegistry.h"
+#include "Mathematics/Quaternion.h"
+#include "Rendering/Core/Device.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGResourcePool.h"
+#include "Rendering/Core/RenderGraph/RGTransientPool.h"
+#include "Rendering/Core/RenderGraph/RGUploadRing.h"
+#include "CubeTestScene.h"
+#include "RGPassQuery.h"
+#include "ScopedPipelineFrame.h"
+#include "SharedHeadlessDevice.h"
+#include "StagedTestPaths.h"
+#include "WorldOnlyPipeline.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace
+{
+using namespace GameEngine;
+using namespace GameEngine::Rendering;
+using Engine::Renderer::RenderExtractionSystem;
+using Engine::Renderer::RenderServices;
+using Engine::Renderer::RenderTargetTextureDesc;
+using Engine::Renderer::RenderTargetTextureHandle;
+using Engine::Renderer::TransformHierarchySystem;
+using GameEngine::Testing::HalfAt;
+namespace RGQuery = GameEngine::Testing::RGQuery;
+
+constexpr int32_t kViewSize = 32;
+constexpr ColorLinear kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
+constexpr ColorLinear kRed{1.0f, 0.0f, 0.0f, 1.0f};
+// The default material can take a few frames to reach a drawable pipeline.
+constexpr uint32_t kMaxFrames = 16;
+
+ECS::EntityHandle SpawnCamera(ECS::World& world, const Mathematics::WorldPosition& eye)
+{
+    const ECS::EntityHandle camera = world.CreateEntity();
+    Components::Camera component{};
+    component.FovY = 45.0f;
+    component.NearZ = 0.1f;
+    world.AddComponentImmediate(camera, component);
+    world.AddComponentImmediate(camera, Components::Transform::FromTRS(eye, Quaternion::Identity(),
+                                                                       Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+    world.ProcessCommands();
+    return camera;
+}
+
+Components::Transform CubeAt(const Mathematics::WorldPosition& position, float scale)
+{
+    return Components::Transform::FromTRS(position, Quaternion::Identity(), Mathematics::Vector3(scale, scale, scale));
+}
+
+// A device, a services, a world with the cube material, and the host views over them.
+struct HostViewsScene
+{
+    IDevice* Device = nullptr;
+    std::unique_ptr<IDevice> OwnedDevice;
+    std::unique_ptr<RenderServices> Services;
+    std::unique_ptr<ECS::World> World;
+    std::unique_ptr<HostViews> Views;
+    GUID Material{};
+
+    // validation: the scene's own device runs the Vulkan validation layer. False when there is no device or no
+    // staged shader source; `reason` says which.
+    bool Up(bool validation, std::string& reason)
+    {
+        if (validation)
+        {
+            DeviceDesc desc{};
+            desc.preferredAPI = GraphicsAPI::Vulkan;
+            desc.enableDebugLayer = true;
+            desc.enableDynamicRendering = true;
+            desc.descriptorBuffers = DescriptorBufferMode::Disabled;
+            OwnedDevice = DeviceFactory::CreateDevice(desc);
+            if (OwnedDevice && !OwnedDevice->Initialize(desc))
+                OwnedDevice.reset();
+            Device = OwnedDevice.get();
+        }
+        else
+            Device = SharedHeadlessDevice();
+        if (!Device)
+        {
+            reason = "No Vulkan device available";
+            return false;
+        }
+        const std::filesystem::path shaderDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+        if (!std::filesystem::exists(shaderDir / "Adapters"))
+        {
+            reason = "staged shader sources not found at " + shaderDir.string();
+            return false;
+        }
+        Services = std::make_unique<RenderServices>();
+        if (!Services->Initialize(Device))
+        {
+            reason = "RenderServices did not initialize";
+            return false;
+        }
+        GameEngine::Testing::PinWorldOnlyPipeline(Services->Spine());
+        Engine::Renderer::PrimitiveGenerator::RegisterAll(*Services);
+        Material = GameEngine::Testing::RegisterCubeMaterial(*Services, shaderDir);
+        World = std::make_unique<ECS::World>();
+        Views = std::make_unique<HostViews>(*Services);
+        return true;
+    }
+
+    ~HostViewsScene()
+    {
+        Views.reset();
+        World.reset();
+        if (Services)
+            Services->Shutdown();
+        Services.reset();
+        OwnedDevice.reset();
+    }
+};
+
+// Renders host frames: the records of `record` each frame, and a readback of the canvas and of each target asked for.
+class HostFrameRunner
+{
+  public:
+    struct Images
+    {
+        ViewReadbackResult Canvas{};
+        std::vector<ViewReadbackResult> Targets;
+    };
+
+    HostFrameRunner(HostViewsScene& scene, uint32_t canvasWidth, uint32_t canvasHeight)
+        : m_Scene(scene), m_CanvasWidth(canvasWidth), m_CanvasHeight(canvasHeight), m_Extraction(scene.Services.get()),
+          m_Persistent(scene.Device), m_Transient(scene.Device), m_Ring(scene.Device, 2, 262144),
+          m_Frame(scene.Device, &m_Persistent, &m_Transient, &m_Ring), m_Registration(scene.Services->Spine(), m_Frame)
+    {
+    }
+
+    RenderGraph::RGFrame& Frame() { return m_Frame; }
+
+    // `inspect` runs after the frame is declared, before it executes.
+    template <typename Record, typename Inspect>
+    bool Render(const Record& record, std::span<const RenderTargetTextureHandle> targets, Images& images,
+                const Inspect& inspect)
+    {
+        RenderServices& services = *m_Scene.Services;
+        if (!m_Scene.Device->BeginFrame())
+            return false;
+        m_Frame.BeginFrame(m_FrameIndex++);
+        record(*m_Scene.Views);
+        m_Scene.Views->PrepareViews(*m_Scene.World, m_CanvasWidth, m_CanvasHeight);
+        services.BeginWorldDrawFrame();
+        m_Hierarchy.Update(*m_Scene.World, 0.0f);
+        m_Extraction.Update(*m_Scene.World, 0.0f);
+        services.BuildWorldBatchKeys();
+
+        RenderServices::FrameGraphBuildParamsRG params{};
+        m_Scene.Views->DeclareTargets(m_Frame, params);
+        services.Spine().BuildFrameGraph(m_Frame, params);
+        inspect(m_Frame);
+
+        const auto canvasTicket =
+            RequestTextureReadbackRG(m_Scene.Device, m_Frame, m_Scene.Views->CanvasImage(m_Frame, false), "HostViews.Canvas");
+        std::vector<std::shared_ptr<RGReadbackTicket>> targetTickets;
+        for (const RenderTargetTextureHandle target : targets)
+            targetTickets.push_back(RequestTextureReadbackRG(
+                m_Scene.Device, m_Frame, m_Scene.Views->Targets().Import(target, m_Frame), "HostViews.Target"));
+        m_Frame.Execute();
+        OnFrameSubmittedReadbacksRG(m_Frame, m_Frame.SubmissionToken());
+        m_Scene.Device->Present();
+        m_Scene.Device->WaitForIdle();
+        m_Scene.Views->EndFrame();
+
+        if (!canvasTicket || !canvasTicket->TryGet(images.Canvas))
+            return false;
+        images.Targets.assign(targetTickets.size(), {});
+        for (size_t index = 0; index < targetTickets.size(); ++index)
+            if (!targetTickets[index] || !targetTickets[index]->TryGet(images.Targets[index]))
+                return false;
+        return true;
+    }
+
+    // Renders until `drawn` holds for the images, at most kMaxFrames frames.
+    template <typename Record, typename Drawn>
+    bool RenderUntil(const Record& record, std::span<const RenderTargetTextureHandle> targets, Images& images,
+                     const Drawn& drawn)
+    {
+        for (uint32_t frame = 0; frame < kMaxFrames; ++frame)
+        {
+            if (!Render(record, targets, images, [](RenderGraph::RGFrame&) {}))
+                return false;
+            if (drawn(images))
+                return true;
+        }
+        return false;
+    }
+
+  private:
+    HostViewsScene& m_Scene;
+    uint32_t m_CanvasWidth;
+    uint32_t m_CanvasHeight;
+    TransformHierarchySystem m_Hierarchy;
+    RenderExtractionSystem m_Extraction;
+    RenderGraph::RGResourcePool m_Persistent;
+    RenderGraph::RGTransientPool m_Transient;
+    RenderGraph::RGUploadRing m_Ring;
+    RenderGraph::RGFrame m_Frame;
+    GameEngine::Testing::ScopedPipelineFrame m_Registration;
+    uint32_t m_FrameIndex = 0;
+};
+
+float AlphaAt(const ViewReadbackResult& image, uint32_t x, uint32_t y)
+{
+    return HalfAt(image, x, y, 3);
+}
+
+// Two cameras side by side on one canvas, each at its own viewport and scissor: the left camera sees a large cube,
+// the right camera a small one, so each half shows its own cube.
+TEST(HostViewsTests, TwoCamerasSideBySideEachShowTheirOwnCube)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, scene.Material, CubeAt({-10.0, 0.0, 0.0}, 1.0f));
+    GameEngine::Testing::SpawnCube(*scene.Services, world, scene.Material, CubeAt({10.0, 0.0, 0.0}, 0.3f));
+    const ECS::EntityHandle left = SpawnCamera(world, {-10.0, 0.0, -2.0});
+    const ECS::EntityHandle right = SpawnCamera(world, {10.0, 0.0, -2.0});
+
+    const Mathematics::RectInt leftRect{0, 0, kViewSize, kViewSize};
+    const Mathematics::RectInt rightRect{kViewSize, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        views.Record({.Camera = left, .Viewport = leftRect, .Scissor = leftRect, .Clear = kTransparent});
+        views.Record({.Camera = right, .Viewport = rightRect, .Scissor = rightRect, .Clear = kTransparent});
+    };
+    constexpr uint32_t kCenter = kViewSize / 2;
+    // The large cube covers about 13 pixels each side of its center, the small one about 3.
+    constexpr uint32_t kOffset = 9;
+    HostFrameRunner runner(scene, 2 * kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    ASSERT_TRUE(runner.RenderUntil(record, {}, images,
+                                   [&](const HostFrameRunner::Images& i)
+                                   {
+                                       return AlphaAt(i.Canvas, kCenter, kCenter) > 0.99f &&
+                                              AlphaAt(i.Canvas, kViewSize + kCenter, kCenter) > 0.99f;
+                                   }))
+        << "the two cubes never covered the centers of their halves";
+    ASSERT_EQ(images.Canvas.width, 2u * kViewSize);
+    ASSERT_EQ(images.Canvas.height, uint32_t{kViewSize});
+    EXPECT_NEAR(AlphaAt(images.Canvas, kCenter + kOffset, kCenter), 1.0f, 1e-3f) << "the left half shows the large cube";
+    EXPECT_NEAR(AlphaAt(images.Canvas, kViewSize + kCenter + kOffset, kCenter), 0.0f, 1e-3f)
+        << "the right half shows the small cube";
+    EXPECT_NEAR(AlphaAt(images.Canvas, 0, 0), 0.0f, 1e-3f) << "the left view clears its own rect";
+    EXPECT_NEAR(AlphaAt(images.Canvas, 2 * kViewSize - 1, 0), 0.0f, 1e-3f) << "the right view clears its own rect";
+}
+
+// What the frame declared about a target that a later view reads.
+struct TargetReadOrder
+{
+    bool LaterWorldPassReadsTarget = false;
+    bool WriteRunsBeforeTheRead = false;
+    // An attachment view has one mip on WebGPU and Vulkan: the composite attaches mip 0 of a target with mips.
+    bool CompositeAttachesMipZeroOnly = false;
+};
+
+TargetReadOrder InspectTargetRead(RenderGraph::RGFrame& frame, RenderGraph::RGTexture target)
+{
+    const RenderGraph::RGGraph& graph = frame.Graph();
+    TargetReadOrder order{};
+    std::optional<RenderGraph::RGPassId> writer;
+    std::optional<RenderGraph::RGPassId> reader;
+    for (RenderGraph::RGPassId pass = 0; pass < graph.PassCount(); ++pass)
+    {
+        if (RGQuery::Matches(graph.PassName(pass), RGQuery::Exact{"HostViews.TargetComposite"}) &&
+            graph.HasWriteAccess(pass, target.Id))
+            writer = pass;
+        if (RGQuery::Matches(graph.PassName(pass), RGQuery::Subtree{"RenderEntities"}) &&
+            graph.HasReadAccess(pass, target.Id))
+            reader = pass;
+    }
+    order.LaterWorldPassReadsTarget = reader.has_value();
+    for (const RenderGraph::RGAccessRecord& access : graph.Accesses())
+        if (writer && access.Pass == *writer && access.Resource == target.Id &&
+            access.Access == RenderGraph::RGAccess::ColorAttachment)
+            order.CompositeAttachesMipZeroOnly = access.Range.BaseMip == 0 && access.Range.MipCount == 1;
+    // Declaration order is the order the graph derives its hazard edges in: a read declared after the write sees it.
+    order.WriteRunsBeforeTheRead = writer && reader && *writer < *reader;
+    return order;
+}
+
+// The scene of a target written red and then read by a later view's world pass in the same frame.
+struct RedTargetFrame
+{
+    RenderTargetTextureHandle Target{};
+    ECS::EntityHandle Away{};
+    ECS::EntityHandle Viewer{};
+
+    explicit RedTargetFrame(HostViewsScene& scene)
+    {
+        ECS::World& world = *scene.World;
+        GameEngine::Testing::SpawnCube(*scene.Services, world, scene.Material, CubeAt({0.0, 0.0, 0.0}, 1.0f));
+        // The cube is behind this camera: its view is the clear colour alone.
+        Away = SpawnCamera(world, {0.0, 0.0, 10.0});
+        Viewer = SpawnCamera(world, {0.0, 0.0, -2.0});
+        Target = scene.Views->Targets().Create(RenderTargetTextureDesc{
+            kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, true, "HostViewsTests.Red"});
+    }
+
+    void Record(HostViews& views) const
+    {
+        const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+        views.Record({.Camera = Away, .Target = Target, .Viewport = rect, .Clear = kRed});
+        views.Record({.Camera = Viewer, .Viewport = rect, .Clear = kTransparent});
+    }
+};
+
+// A target written red by the first view holds red in the frame that wrote it, down to its last mip, and the next
+// view's world pass reads it after the write, not before.
+TEST(HostViewsTests, ATargetWrittenRedThenReadInTheSameFrameReadsRed)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    const RedTargetFrame red(scene);
+    const auto record = [&](HostViews& views) { red.Record(views); };
+    const RenderTargetTextureHandle targets[] = {red.Target};
+
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    TargetReadOrder order{};
+    std::shared_ptr<RGReadbackTicket> lastMipTicket;
+    // A 32 x 32 target has six mips; the last one is 1 x 1.
+    constexpr uint32_t kLastMip = 5;
+    const auto inspect = [&](RenderGraph::RGFrame& frame)
+    {
+        const RenderGraph::RGTexture target = scene.Views->Targets().Import(red.Target, frame);
+        order = InspectTargetRead(frame, target);
+        lastMipTicket =
+            RequestTextureSubresourceReadbackRG(scene.Device, frame, target, kLastMip, 0, 0, 0, 0, 0, "HostViews.LastMip");
+    };
+    ASSERT_TRUE(runner.Render(record, targets, images, inspect));
+    EXPECT_TRUE(order.LaterWorldPassReadsTarget) << "the later view's world pass does not read the target";
+    EXPECT_TRUE(order.WriteRunsBeforeTheRead) << "the later view reads the target before the first view writes it";
+    EXPECT_TRUE(order.CompositeAttachesMipZeroOnly) << "the composite attaches more than mip 0 of the target";
+    ASSERT_EQ(images.Targets.size(), 1u);
+    const ViewReadbackResult& target = images.Targets.front();
+    ASSERT_EQ(target.width, uint32_t{kViewSize});
+    constexpr uint32_t kCenter = kViewSize / 2;
+    EXPECT_NEAR(HalfAt(target, kCenter, kCenter, 0), 1.0f, 1e-3f) << "the target holds the red of this frame";
+    EXPECT_NEAR(HalfAt(target, kCenter, kCenter, 1), 0.0f, 1e-3f);
+    EXPECT_NEAR(HalfAt(target, kCenter, kCenter, 3), 1.0f, 1e-3f);
+    EXPECT_EQ(scene.Views->Targets().Revision(red.Target), 1u) << "one frame wrote the target once";
+    ViewReadbackResult lastMip{};
+    ASSERT_TRUE(lastMipTicket && lastMipTicket->TryGet(lastMip));
+    ASSERT_EQ(lastMip.width, 1u);
+    EXPECT_NEAR(HalfAt(lastMip, 0, 0, 0), 1.0f, 1e-3f) << "the mip chain carries the red to the last mip";
+    EXPECT_NEAR(HalfAt(lastMip, 0, 0, 3), 1.0f, 1e-3f);
+}
+
+// A post effect's auxiliary views (the depth pixelation bands) join the first view stage: a frame of two stages
+// and the bands still writes the target before the later view reads it.
+TEST(HostViewsTests, AFrameWithEffectViewsDeclaresTheirTargetsInTheFirstStage)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    const RedTargetFrame red(scene);
+    ECS::World& world = *scene.World;
+    const ECS::EntityHandle volume = world.CreateEntity();
+    world.AddComponentImmediate(volume, Components::PostProcessVolume{});
+    world.AddComponentImmediate(volume, Components::DepthPixelationEffect{});
+    world.AddComponentImmediate(volume, Components::Transform{});
+    world.ProcessCommands();
+    const auto record = [&](HostViews& views) { red.Record(views); };
+    const RenderTargetTextureHandle targets[] = {red.Target};
+    const auto countBandViews = [&]
+    {
+        const auto& views = scene.Services->Views().GetViews();
+        return std::count_if(views.begin(), views.end(),
+                             [](const ViewDesc& view) { return view.purpose == ViewPurpose::UtilityCapture; });
+    };
+
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    TargetReadOrder order{};
+    const auto inspect = [&](RenderGraph::RGFrame& frame)
+    { order = InspectTargetRead(frame, scene.Views->Targets().Import(red.Target, frame)); };
+    // The bands are made at the extraction after the first frame declares the views.
+    for (uint32_t frame = 0; frame < 3; ++frame)
+        ASSERT_TRUE(runner.Render(record, targets, images, inspect));
+    ASSERT_GT(countBandViews(), 0) << "the depth pixelation made no band views: the test does not reach its case";
+    EXPECT_TRUE(order.WriteRunsBeforeTheRead) << "the later view reads the target before the first view writes it";
+    ASSERT_EQ(images.Targets.size(), 1u);
+    EXPECT_NEAR(HalfAt(images.Targets.front(), kViewSize / 2, kViewSize / 2, 0), 1.0f, 1e-3f);
+}
+
+// The same frame under the validation layer: the write, the mip chain and the later read have their barriers.
+TEST(HostViewsTests, ATargetWrittenThenReadInTheSameFrameHasNoValidationError)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(true, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    const RedTargetFrame red(scene);
+    const auto record = [&](HostViews& views) { red.Record(views); };
+    const RenderTargetTextureHandle targets[] = {red.Target};
+    scene.Device->ResetValidationStats();
+    {
+        HostFrameRunner runner(scene, kViewSize, kViewSize);
+        HostFrameRunner::Images images{};
+        ASSERT_TRUE(runner.Render(record, targets, images, [](RenderGraph::RGFrame&) {}));
+    }
+    const ValidationStats stats = scene.Device->GetValidationStats();
+    if (!stats.Enabled)
+        GTEST_SKIP() << "the Vulkan validation layer is not installed: the frame's barriers went unchecked";
+    EXPECT_EQ(stats.ErrorCount, 0u);
+    for (const ValidationVuidStat& vuid : stats.Vuids)
+        EXPECT_FALSE(vuid.IsError) << vuid.Vuid << " x" << vuid.Count << ": " << vuid.FirstMessage;
+}
+
+// A render target keeps the GL row order: its row 0 in memory is the bottom of the image. The canvas keeps the
+// screen's: its row 0 is the top. A cube above the center shows in the target's high rows and the canvas's low rows.
+TEST(HostViewsTests, ATargetsFirstRowIsTheBottomOfTheImage)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, scene.Material, CubeAt({0.0, 0.45, 0.0}, 0.5f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0});
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(
+        RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, false, "HostViewsTests.Rows"});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        views.Record({.Camera = camera, .Target = target, .Viewport = rect, .Clear = kTransparent});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const RenderTargetTextureHandle targets[] = {target};
+    // The cube covers about rows 2 to 13 from the top of the image.
+    constexpr uint32_t kCenter = kViewSize / 2;
+    constexpr uint32_t kUpperRow = 8;
+    constexpr uint32_t kLowerRow = kViewSize - 1 - kUpperRow;
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    ASSERT_TRUE(runner.RenderUntil(record, targets, images,
+                                   [&](const HostFrameRunner::Images& i)
+                                   { return AlphaAt(i.Canvas, kCenter, kUpperRow) > 0.99f; }))
+        << "the cube never covered the canvas above its center";
+    ASSERT_EQ(images.Targets.size(), 1u);
+    const ViewReadbackResult& rows = images.Targets.front();
+    EXPECT_NEAR(AlphaAt(rows, kCenter, kLowerRow), 1.0f, 1e-3f) << "the top of the image is the target's last rows";
+    EXPECT_NEAR(AlphaAt(rows, kCenter, kUpperRow), 0.0f, 1e-3f) << "the bottom of the image is the target's first rows";
+    EXPECT_NEAR(AlphaAt(images.Canvas, kCenter, kLowerRow), 0.0f, 1e-3f) << "the canvas keeps the screen's row order";
+}
+
+// A frame whose views all draw into render targets re-presents the last composite. Before any composite, the
+// canvas is transparent.
+TEST(HostViewsTests, AFrameWithNoCanvasViewShowsTheLastComposite)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    const RedTargetFrame red(scene);
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto targetOnly = [&](HostViews& views)
+    { views.Record({.Camera = red.Away, .Target = red.Target, .Viewport = rect, .Clear = kRed}); };
+    const auto canvasRed = [&](HostViews& views) { views.Record({.Camera = red.Away, .Viewport = rect, .Clear = kRed}); };
+    const auto none = [](RenderGraph::RGFrame&) {};
+    constexpr uint32_t kCenter = kViewSize / 2;
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+
+    ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
+    EXPECT_EQ(AlphaAt(images.Canvas, kCenter, kCenter), 0.0f) << "a canvas with no composite in it is transparent";
+    ASSERT_TRUE(runner.Render(canvasRed, {}, images, none));
+    EXPECT_NEAR(HalfAt(images.Canvas, kCenter, kCenter, 0), 1.0f, 1e-3f) << "the canvas view fills the canvas red";
+    ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
+    for (const uint32_t at : {0u, kCenter, uint32_t{kViewSize - 1}})
+    {
+        EXPECT_NEAR(HalfAt(images.Canvas, at, at, 0), 1.0f, 1e-3f) << "the frame re-presents the last composite";
+        EXPECT_NEAR(AlphaAt(images.Canvas, at, at), 1.0f, 1e-3f);
+    }
+}
+
+// A view whose viewport moves keeps its pooled view: the pool key is the camera, the target and the viewport size.
+TEST(HostViewsTests, AViewportThatMovesKeepsItsView)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    const ECS::EntityHandle camera = SpawnCamera(*scene.World, {0.0, 0.0, -2.0});
+    const size_t viewsBefore = scene.Services->Views().GetViews().size();
+    constexpr int32_t kFrames = 10;
+    for (int32_t frame = 0; frame < kFrames; ++frame)
+    {
+        scene.Views->Record({.Camera = camera, .Viewport = {frame, 0, kViewSize, kViewSize}});
+        scene.Views->PrepareViews(*scene.World, 2 * kViewSize, kViewSize);
+        scene.Views->EndFrame();
+    }
+    EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore + 1) << "a moving viewport takes one view";
+}
+
+// A pooled view that no frame records for kRetireFrames frames is released.
+TEST(HostViewsTests, AViewNoFrameRecordsIsReleased)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    const ECS::EntityHandle camera = SpawnCamera(*scene.World, {0.0, 0.0, -2.0});
+    const size_t viewsBefore = scene.Services->Views().GetViews().size();
+    scene.Views->Record({.Camera = camera, .Viewport = {0, 0, kViewSize, kViewSize}});
+    scene.Views->Record({.Camera = camera, .Viewport = {kViewSize, 0, kViewSize, kViewSize}});
+    scene.Views->PrepareViews(*scene.World, 2 * kViewSize, kViewSize);
+    scene.Views->EndFrame();
+    EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore + 2) << "each recorded rect takes a view";
+    for (uint64_t frame = 1; frame < HostViews::kRetireFrames; ++frame)
+        scene.Views->EndFrame();
+    EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore + 2) << "a view is kept until it retires";
+    scene.Views->EndFrame();
+    EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore) << "an unrecorded view retires";
+}
+} // namespace
