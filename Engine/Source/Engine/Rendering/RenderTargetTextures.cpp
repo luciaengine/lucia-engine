@@ -22,6 +22,13 @@ bool IsSupportedFormat(Rendering::TextureFormat format)
     return format == Rendering::TextureFormat::R16G16B16A16_FLOAT || format == Rendering::TextureFormat::RGBA8_UNORM ||
            format == Rendering::TextureFormat::RGBA8_SRGB;
 }
+
+constexpr uint32 kCubeFaceCount = 6;
+
+uint32 LayerCount(const RenderTargetTextureDesc& desc)
+{
+    return desc.Cube ? kCubeFaceCount : 1u;
+}
 } // namespace
 
 struct RenderTargetTextures::Entry
@@ -53,6 +60,8 @@ RenderTargetTextureHandle RenderTargetTextures::Create(const RenderTargetTexture
 {
     assert(desc.Width > 0 && desc.Height > 0 && "RenderTargetTextures::Create: the size must be non-zero");
     assert(IsSupportedFormat(desc.Format) && "RenderTargetTextures::Create: RGBA16F, RGBA8 or RGBA8 sRGB only");
+    assert((!desc.Cube || (desc.Width == desc.Height && !desc.Mipmaps)) &&
+           "RenderTargetTextures::Create: a cube has square faces and one mip");
     const RenderTargetTextureHandle handle = m_Handles.Create();
     const uint64 index = handle.Index();
     if (index == m_Entries.size())
@@ -80,6 +89,7 @@ void RenderTargetTextures::Resize(RenderTargetTextureHandle handle, uint32 width
 {
     assert(width > 0 && height > 0 && "RenderTargetTextures::Resize: the size must be non-zero");
     Entry& entry = Resolve(handle);
+    assert((!entry.Desc.Cube || width == height) && "RenderTargetTextures::Resize: a cube has square faces");
     entry.Desc.Width = width;
     entry.Desc.Height = height;
 }
@@ -94,7 +104,7 @@ Rendering::RenderGraph::RGTexture RenderTargetTextures::Import(RenderTargetTextu
     return frame.ImportExternalTexture(
         entry.Name.c_str(), entry.Texture,
         entry.Written ? Rendering::ResourceState::ShaderResource : Rendering::ResourceState::Undefined,
-        entry.Desc.Format, mips);
+        entry.Desc.Format, mips, LayerCount(entry.Desc));
 }
 
 void RenderTargetTextures::MarkWritten(RenderTargetTextureHandle handle, Rendering::RenderGraph::RGFrame& frame,
@@ -168,9 +178,10 @@ bool RenderTargetTextures::EnsureTexture(Entry& entry)
     desc.height = entry.Desc.Height;
     desc.depth = 1;
     desc.mipLevels = mips;
-    desc.arrayLayers = 1;
+    desc.arrayLayers = LayerCount(entry.Desc);
     desc.sampleCount = 1;
     desc.format = static_cast<uint32>(entry.Desc.Format);
+    desc.flags = entry.Desc.Cube ? Rendering::TextureCreateFlags::CubeCompatible : Rendering::TextureCreateFlags::None;
     // TransferSrc: a readback copies the texture to a host buffer.
     desc.usage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
                  static_cast<uint32>(Rendering::TextureUsage::ShaderResource) |

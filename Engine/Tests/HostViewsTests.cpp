@@ -4,25 +4,33 @@
 #include "Engine/Hosting/HostViews.h"
 
 #include "Components/Rendering/Camera.h"
+#include "Components/Rendering/LightPhotometry.h"
 #include "Components/Rendering/PostProcessEffects/DepthPixelationEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
+#include "CubeTestScene.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
+#include "Engine/Rendering/IEnvironmentSource.h" // complete type for ImageBasedLightingFeature's unique_ptr
+#include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
+#include "Engine/Rendering/SkyEnvironmentSource.h"
+#include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Mathematics/Quaternion.h"
+#include "RGPassQuery.h"
+#include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
-#include "CubeTestScene.h"
-#include "RGPassQuery.h"
+#include "Rendering/Sky/SkySettings.h"
+#include "Rendering/Sky/SkySunState.h"
 #include "ScopedPipelineFrame.h"
 #include "SharedHeadlessDevice.h"
 #include "StagedTestPaths.h"
@@ -31,6 +39,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -170,6 +179,7 @@ class HostFrameRunner
         m_Hierarchy.Update(*m_Scene.World, 0.0f);
         m_Extraction.Update(*m_Scene.World, 0.0f);
         services.BuildWorldBatchKeys();
+        services.Materials().FinalizeFrameBuffers();
 
         RenderServices::FrameGraphBuildParamsRG params{};
         m_Scene.Views->DeclareTargets(m_Frame, params);
@@ -229,6 +239,168 @@ class HostFrameRunner
 float AlphaAt(const ViewReadbackResult& image, uint32_t x, uint32_t y)
 {
     return HalfAt(image, x, y, 3);
+}
+
+// A PBR material that emits `luminance` nits of white (203 is scene-linear 1), compiled before the first frame.
+GUID RegisterEmissiveMaterial(RenderServices& services, float luminance)
+{
+    MaterialDocument document = MaterialDocument::CreateDefaultPBR("HostViewsTests.Emissive");
+    document.surfaceShader = "Surfaces/standard_pbr.glsl";
+    document.properties["emissive"] = std::vector<float>{1.0f, 1.0f, 1.0f};
+    document.properties["emissionLuminance"] = luminance;
+    const GUID guid = GUID::Generate();
+    const Engine::Renderer::Material* material = services.Materials().RegisterMaterialFromDocument(
+        guid, document, MaterialKeyword::None, Engine::Renderer::MaterialSystem::BaseCompileMode::Synchronous);
+    return material && material->GetGraphicsPipelineId().IsValid() ? guid : GUID{};
+}
+
+// The red channel of texel (x, y), mip 0, of layer `face` of an RGBA16F cube at rest.
+float CubeRed(IDevice& device, TextureHandle cube, uint32_t face, uint32_t x, uint32_t y)
+{
+    constexpr uint32_t kRowPitchBytes = 256;
+    BufferDesc desc{};
+    desc.size = kRowPitchBytes;
+    desc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    desc.memoryUsage = BufferMemoryUsage::Readback;
+    desc.debugName = "HostViewsTests.CubeTexel";
+    const BufferHandle readback = device.CreateBuffer(desc);
+    auto list = device.CreateCommandList(IDevice::QueueType::Graphics);
+    list->Begin();
+    list->Barrier(ResourceBarrier::CreateTextureBarrier(cube, ResourceState::ShaderResource, ResourceState::CopySource,
+                                                        0, 1, face, 1));
+    list->CopyTextureSubresourceToBuffer(cube, 0, face, readback, 1, 1, x, y, 0, kRowPitchBytes);
+    list->Barrier(ResourceBarrier::CreateTextureBarrier(cube, ResourceState::CopySource, ResourceState::ShaderResource,
+                                                        0, 1, face, 1));
+    list->End();
+    device.ExecuteCommandLists({list.get()});
+    device.WaitForIdle();
+    uint16_t texel[4] = {};
+    if (const void* mapped = device.MapBuffer(readback))
+    {
+        std::memcpy(texel, mapped, sizeof(texel));
+        device.UnmapBuffer(readback);
+    }
+    device.DestroyBuffer(readback);
+    return Mathematics::HalfToFloat(texel[0]);
+}
+
+// Frames that schedule the sky's environment bake alone, each executed and completed.
+class SkyBakeFrames
+{
+  public:
+    SkyBakeFrames(IDevice& device, Engine::Renderer::SkyEnvironmentSource& source,
+                  Engine::Renderer::ImageBasedLightingFeature& ibl)
+        : m_Device(device), m_Source(source), m_Ibl(ibl), m_Persistent(&device), m_Transient(&device),
+          m_Ring(&device, 2, 262144), m_Frame(&device, &m_Persistent, &m_Transient, &m_Ring)
+    {
+    }
+
+    // Frames enough to pass the cap on rebakes.
+    static constexpr uint32_t kRebakeWindow = Engine::Renderer::ImageBasedLightingFeature::kIblRebakeIntervalFrames + 1;
+
+    // Runs `frames` frames; returns how many declared a bake.
+    uint32_t CountBakes(uint32_t frames)
+    {
+        uint32_t bakes = 0;
+        for (uint32_t frame = 0; frame < frames; ++frame)
+            bakes += Run() ? 1u : 0u;
+        return bakes;
+    }
+
+    // Runs one frame; returns whether it declared a bake.
+    bool Run()
+    {
+        m_Frame.BeginFrame(m_FrameIndex++);
+        m_Source.ScheduleBake({.Frame = &m_Frame, .Device = &m_Device, .Feature = &m_Ibl});
+        const bool baked = RGQuery::CountDeclared(m_Frame.Graph(), RGQuery::Exact{"IBLGen.DiffuseConvolve"}) > 0;
+        m_Frame.Execute();
+        m_Device.WaitForIdle();
+        return baked;
+    }
+
+  private:
+    IDevice& m_Device;
+    Engine::Renderer::SkyEnvironmentSource& m_Source;
+    Engine::Renderer::ImageBasedLightingFeature& m_Ibl;
+    RenderGraph::RGResourcePool m_Persistent;
+    RenderGraph::RGTransientPool m_Transient;
+    RenderGraph::RGUploadRing m_Ring;
+    RenderGraph::RGFrame m_Frame;
+    uint64_t m_FrameIndex = 0;
+};
+
+// A cube capture of a world with an emissive box on +X, then the cube as the sky's environment: the cube's +X face
+// shows the box, and the irradiance that the sky bakes from the cube is higher toward +X than toward -X. A new
+// revision of the cube bakes again; the same revision does not.
+TEST(HostViewsTests, ACubeCaptureOfAnEmissiveBoxOnPlusXLightsPlusXAboveMinusX)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    const GUID emissive = RegisterEmissiveMaterial(*scene.Services, Components::kReferenceWhiteNits);
+    ASSERT_FALSE(emissive.IsNull()) << "the emissive material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, emissive, CubeAt({3.0, 0.0, 0.0}, 2.0f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0});
+    constexpr uint32_t kCubeSize = 16;
+    RenderTargetTextureDesc cubeDesc{kCubeSize, kCubeSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                     "HostViewsTests.Cube"};
+    cubeDesc.Cube = true;
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(cubeDesc);
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        // The capture's variant of the material compiles off the frame thread.
+        scene.Services->Materials().Variants().SubmitPendingVariantCompiles();
+        scene.Services->Materials().Variants().ApplyPendingVariantPublishes();
+        views.RecordCubeCapture({.Target = target, .Position = {0.0, 0.0, 0.0}, .Near = 0.1f, .Far = 100.0f});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    constexpr uint32_t kCenter = kCubeSize / 2;
+    constexpr uint32_t kMaxCaptureFrames = 64;
+    constexpr uint32_t kPlusX = 0;
+    constexpr uint32_t kMinusX = 1;
+    bool drawn = false;
+    for (uint32_t frame = 0; frame < kMaxCaptureFrames && !drawn; ++frame)
+    {
+        ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
+        const TextureHandle cube = scene.Views->Targets().Texture(target);
+        drawn = scene.Views->Targets().Revision(target) > 0 && cube.IsValid() &&
+                CubeRed(*scene.Device, cube, kPlusX, kCenter, kCenter) > 0.5f;
+    }
+    ASSERT_TRUE(drawn) << "the cube's +X face never showed the emissive box";
+    const TextureHandle cube = scene.Views->Targets().Texture(target);
+    EXPECT_LT(CubeRed(*scene.Device, cube, kMinusX, kCenter, kCenter), 1e-3f) << "the -X face sees no box";
+
+    auto& ibl = scene.Services->EnsureFeature<Engine::Renderer::ImageBasedLightingFeature>();
+    ASSERT_TRUE(ibl.Initialize(scene.Device));
+    auto& sky = scene.Services->EnsureFeature<Engine::Renderer::SkyRenderFeature>();
+    ASSERT_TRUE(sky.Initialize(scene.Device));
+    SkySettings settings{};
+    settings.environmentTexture = cube;
+    settings.environmentCube = true;
+    settings.environmentRevision = scene.Views->Targets().Revision(target);
+    sky.SetSettings(settings, SkySunState{});
+    Engine::Renderer::SkyEnvironmentSource source(*scene.Services);
+    SkyBakeFrames bakes(*scene.Device, source, ibl);
+    ASSERT_TRUE(bakes.Run()) << "the sky declared no bake of the cube";
+    const uint32_t irradianceCenter = Engine::Renderer::ImageBasedLightingFeature::kIrradianceSize / 2;
+    const float towardPlusX = CubeRed(*scene.Device, ibl.GetIrradianceCube(), kPlusX, irradianceCenter, irradianceCenter);
+    const float towardMinusX =
+        CubeRed(*scene.Device, ibl.GetIrradianceCube(), kMinusX, irradianceCenter, irradianceCenter);
+    EXPECT_GT(towardPlusX, 0.0f) << "the bake lit nothing";
+    EXPECT_GT(towardPlusX, 4.0f * towardMinusX) << "the irradiance toward the box is not above the irradiance away";
+
+    // The owner of the cube publishes a new revision after each write; the handle stays.
+    EXPECT_EQ(bakes.CountBakes(SkyBakeFrames::kRebakeWindow), 0u) << "an unchanged cube baked again";
+    settings.environmentRevision += 1;
+    sky.SetSettings(settings, SkySunState{});
+    EXPECT_EQ(bakes.CountBakes(SkyBakeFrames::kRebakeWindow), 1u) << "a new revision of the same cube must bake once";
 }
 
 // Two cameras side by side on one canvas, each at its own viewport and scissor: the left camera sees a large cube,

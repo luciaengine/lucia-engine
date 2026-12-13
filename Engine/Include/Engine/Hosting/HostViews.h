@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ECS/Entity.h"
+#include "Engine/Hosting/HostCubeCaptures.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
 #include "Mathematics/RectInt.h"
@@ -63,7 +64,10 @@ class HostViews final
 
     /// Appends a view to the next frame. The host's next frame takes every record and clears the list.
     void Record(const HostViewRecord& record);
-    bool HasRecords() const { return !m_Records.empty(); }
+    /// Asks for a cube capture of the primary world into a cube target. The capture draws before every view of the
+    /// frame that draws it, so those views sample the cube it wrote; its first record draws one frame late.
+    void RecordCubeCapture(const HostCubeCaptureRecord& record) { m_CubeCaptures.Record(record); }
+    bool HasRecords() const { return !m_Records.empty() || m_CubeCaptures.HasPending(); }
     /// The one record when the frame is a single view of the whole canvas with no scissor: the host draws it
     /// as its own view, with no composite, so the frame is the frame of a host with no records. Else null.
     const HostViewRecord* SingleCanvasView(uint32 canvasWidth, uint32 canvasHeight) const;
@@ -107,12 +111,16 @@ class HostViews final
     size_t AcquirePooledView(const HostViewRecord& record);
     void PrepareTargetView(const FrameView& view, uint64 worldId);
     void DeclareStageComposites(Rendering::RenderGraph::RGFrame& frame, uint32 stage);
+    void DeclareCubeCaptures(Rendering::RenderGraph::RGFrame& frame);
     void DeclareComposite(Rendering::RenderGraph::RGFrame& frame, size_t frameView);
     Rendering::RenderGraph::RGTexture ImportCanvas(Rendering::RenderGraph::RGFrame& frame, bool& fresh) const;
     void ReleasePooledView(PooledView& pooled);
 
     Engine::Renderer::RenderServices& m_RenderServices;
     Engine::Renderer::RenderTargetTextures m_Targets;
+    HostCubeCaptures m_CubeCaptures;
+    // The frame's first view stage holds no view: the cube captures declare in it, before every view.
+    bool m_CubeStage = false;
     std::vector<HostViewRecord> m_Records;
     std::vector<PooledView> m_Pool;
     std::vector<FrameView> m_FrameViews;

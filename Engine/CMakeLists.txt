@@ -962,6 +962,7 @@ target_sources(Engine PRIVATE
 # Runtime host: the window, render device, pipeline, scene and render-graph frame
 # a runtime (the Player) runs a game in.
 target_sources(Engine PRIVATE
+    Source/Engine/Hosting/HostCubeCaptures.cpp
     Source/Engine/Hosting/HostViews.cpp
     Source/Engine/Hosting/HudPointer.cpp
     Source/Engine/Hosting/RuntimeHost.cpp)

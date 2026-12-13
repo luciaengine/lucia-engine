@@ -26,12 +26,15 @@ struct RenderTargetTextureDesc
     uint32 Height = 1;
     /// R16G16B16A16_FLOAT, RGBA8_UNORM or RGBA8_SRGB. An _SRGB format encodes on write and decodes on sample.
     Rendering::TextureFormat Format = Rendering::TextureFormat::R16G16B16A16_FLOAT;
-    /// True: the texture has a full mip chain, and AddMipChainPassesRG builds it from mip 0.
+    /// True: the texture has a full mip chain, and AddMipChainPassesRG builds it from mip 0. Not for a cube.
     bool Mipmaps = false;
     const char* DebugName = "Render Target";
+    /// True: a cube of six square layers in the order +X, -X, +Y, -Y, +Z, -Z, which a shader samples as a
+    /// samplerCube. Width and Height are equal.
+    bool Cube = false;
 };
 
-/// @brief The persistent 2D textures that frames render into and sample, made at their first Import and made
+/// @brief The persistent 2D and cube textures that frames render into and sample, made at their first Import and made
 /// again after a device rebuild. A frame calls Import, declares its write, then MarkWritten: the texture stays in
 /// ShaderReadOnly for later passes and frames. Main thread only.
 class RenderTargetTextures final
