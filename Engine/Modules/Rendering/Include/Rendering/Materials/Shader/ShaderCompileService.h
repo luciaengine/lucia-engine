@@ -75,8 +75,9 @@ struct ShaderProgramCompileResult
     // that missing file re-triggers nothing.
     std::vector<std::string> includeClosurePaths;
 
-    // True when CompileProgramToCache failed only because the cooked program is still being
-    // fetched (CookedProgramFetch): ask again later. Never set with a compiler available.
+    // True when CompileProgramToCache failed only because the program is still being fetched
+    // (CookedProgramFetch) or compiled in the background (DeferredShaderCompiler): ask again later.
+    // Never set with a compiler available.
     bool pending = false;
 };
 
@@ -93,6 +94,49 @@ enum class CookedProgramFetch : uint8_t
 /// the `program.shaderpkg` path of that key under the writable cache root. Called from any
 /// thread, once for each request that misses, so it deduplicates by key itself.
 using CookedProgramFetcher = CookedProgramFetch (*)(std::string_view key, const std::filesystem::path& destination);
+
+/// One stage of a program that a deferred compiler compiles.
+struct DeferredStageCompile
+{
+    /// The stage key: "vs", "fs" or "cs".
+    std::string Stage;
+    /// The browser shader compiler's request for the stage: the source name, the stage, the sources of
+    /// its #include closure by name, the include directories, the defines and the reflection target.
+    std::string RequestJson;
+};
+
+/// A program that a runtime without a shader compiler hands to its deferred compiler on a cache miss.
+struct DeferredProgramCompile
+{
+    /// The program key: the name of its cache folder.
+    std::string Key;
+    /// The `<root>/<key>/program.shaderpkg` path that FinishDeferredCompile saves the program at.
+    std::filesystem::path ShaderPkgPath;
+    std::string DebugName;
+    std::vector<DeferredStageCompile> Stages;
+};
+
+/// What a deferred compiler does with a program.
+enum class DeferredCompileStart : uint8_t
+{
+    /// The program compiles in the background: ask again after the generation moves.
+    Pending,
+    /// The program failed to compile before: the error names the cause.
+    Failed,
+};
+
+/// Starts the background compile of `program`, or reports that the program failed before. Called from
+/// any thread, once for each request that misses, so it deduplicates by key itself. Sets `outError`
+/// when it returns Failed.
+using DeferredShaderCompiler = DeferredCompileStart (*)(const DeferredProgramCompile& program, std::string& outError);
+
+/// One stage that a deferred compiler finished: its stage key, its SPIR-V and its WGSL.
+struct DeferredStageResult
+{
+    std::string Stage;
+    std::vector<uint32_t> Words;
+    std::string Wgsl;
+};
 
 class ShaderCompileService
 {
@@ -137,15 +181,27 @@ public:
     // library, which serves each program as its own file). Null, the default, makes such a miss
     // an error.
     static void SetCookedProgramFetcher(CookedProgramFetcher fetcher);
-    // The fetcher calls this once a fetch it accepted has settled: its program landed in the cache
-    // or the server has none. A program that was pending is worth asking for again only after the
-    // generation moved.
+    // The fetcher or the deferred compiler calls this once a program it accepted has settled: the
+    // program landed in the cache, or the server has none, or its compile failed. A program that was
+    // pending is worth asking for again only after the generation moved.
     static void OnCookedProgramFetchSettled();
     // Asks the fetcher for the cooked program at `shaderPkgPath`, a `<root>/<key>/program.shaderpkg`
     // path that holds no file. True when the program is being fetched; false without a fetcher, or
     // when the fetcher has no such program.
     static bool RequestCookedProgram(const std::filesystem::path& shaderPkgPath);
     static uint64_t CookedProgramFetchGeneration();
+
+    // The compiler a runtime without a shader compiler hands a cache miss to (the web library, which
+    // compiles page shaders in a Worker). It takes the miss in place of the cooked program fetcher:
+    // a program that a cook's program index names is fetched before a compile is asked for
+    // (MaterialBuildService). Null, the default, leaves such a miss to the fetcher.
+    static void SetDeferredCompiler(DeferredShaderCompiler compiler);
+    // Reflects, validates and saves a program that the deferred compiler finished, at
+    // `program.ShaderPkgPath`, where the next probe of its key finds it. The deferred compiler then
+    // calls OnCookedProgramFetchSettled. False with `outError` set when reflection, validation or the
+    // save failed.
+    static bool FinishDeferredCompile(const DeferredProgramCompile& program, std::vector<DeferredStageResult> stages,
+                                      std::string& outError);
 
     // Total number of successful compilations performed in this process. Used by
     // the Monitors panel to chart shader/pipeline build pressure.

@@ -63,6 +63,7 @@
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Rendering/ShaderCache/ShaderProgramIndex.h"
 #include "SceneLoadTracker/SceneLoadTracker.h"
 #include "SceneLoadTrackerTestAccess.h"
 
@@ -770,7 +771,76 @@ struct CompilerOffWithRecordingFetcher
     CompilerOffWithRecordingFetcher(const CompilerOffWithRecordingFetcher&) = delete;
     CompilerOffWithRecordingFetcher& operator=(const CompilerOffWithRecordingFetcher&) = delete;
 };
+
+int g_DeferredCompileRequests = 0;
+
+DeferredCompileStart RecordDeferredCompile(const DeferredProgramCompile&, std::string&)
+{
+    ++g_DeferredCompileRequests;
+    return DeferredCompileStart::Pending;
+}
+
+// A web page that compiles its own shaders: it fetches the cooked programs that the index names and
+// compiles the others in the background.
+struct CompilerOffWithFetcherAndDeferredCompiler
+{
+    CompilerOffWithFetcherAndDeferredCompiler()
+    {
+        g_DeferredCompileRequests = 0;
+        ShaderCompileService::SetDeferredCompiler(&RecordDeferredCompile);
+    }
+    ~CompilerOffWithFetcherAndDeferredCompiler() { ShaderCompileService::SetDeferredCompiler(nullptr); }
+    CompilerOffWithFetcherAndDeferredCompiler(const CompilerOffWithFetcherAndDeferredCompiler&) = delete;
+    CompilerOffWithFetcherAndDeferredCompiler& operator=(const CompilerOffWithFetcherAndDeferredCompiler&) = delete;
+    CompilerOffWithRecordingFetcher Fetcher;
+};
 } // namespace
+
+// The cook's program index names the programs the server has: such a program is fetched, and a
+// program the index does not name (a page's own shader) compiles in the background with no fetch.
+TEST_F(MaterialPipelineCompilationTest, AProgramTheIndexNamesIsFetchedAndAnyOtherCompilesInTheBackground)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_deferred_program_compile"));
+    MaterialDocument doc{};
+    doc.materialName = "DeferredProgram";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = m_shaderDir;
+    context.IncludeDirs = {m_shaderDir};
+    context.CacheRoot = root.Path() / "Cooked";
+    const MaterialBuildResult cooked =
+        BuildMaterialToShaderPackage(doc, root.Path() / "Indexed.mat", "Indexed", context, ShaderSourceKind::SpirV);
+    ASSERT_TRUE(cooked.success);
+
+    // The web pack ships the index; the program is a file the page fetches.
+    const std::filesystem::path index = context.CacheRoot / kShaderProgramIndexFileName;
+    const std::filesystem::path package = cooked.generatedShaderPkgPath;
+    std::string error;
+    ASSERT_TRUE(ShaderProgramIndex::Write(
+        index, {{cooked.programIndexKey, package.lexically_relative(context.CacheRoot).generic_string(),
+                 cooked.programIndexDeviceInputs}},
+        {}, context, &error)) << error;
+    context.ProgramIndex = ShaderProgramIndex::Load(index, context, &error);
+    ASSERT_NE(context.ProgramIndex, nullptr) << error;
+    std::filesystem::remove(package);
+    context.CacheRoot = root.Path() / "Page";
+
+    const CompilerOffWithFetcherAndDeferredCompiler page;
+    const MaterialBuildResult indexed =
+        BuildMaterialToShaderPackage(doc, root.Path() / "Indexed.mat", "Indexed", context, ShaderSourceKind::SpirV);
+    EXPECT_TRUE(indexed.pending);
+    EXPECT_EQ(g_CookedProgramRequests.size(), 1u);
+    EXPECT_EQ(g_DeferredCompileRequests, 0);
+
+    MaterialDocument pageDoc = doc;
+    pageDoc.surfaceShader = "Surfaces/unlit_solid.glsl";
+    const MaterialBuildResult pageShader =
+        BuildMaterialToShaderPackage(pageDoc, root.Path() / "Page.mat", "Page", context, ShaderSourceKind::SpirV);
+    EXPECT_TRUE(pageShader.pending);
+    EXPECT_EQ(g_CookedProgramRequests.size(), 1u) << "a program the index does not name is not fetched";
+    EXPECT_EQ(g_DeferredCompileRequests, 1);
+}
 
 // A device that creates resources on one thread only (WebGPU) compiles the base pipeline inline.
 // A program that is still downloading leaves the material without a pipeline; the material gets

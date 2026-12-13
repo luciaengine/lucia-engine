@@ -689,10 +689,17 @@ list(APPEND ENGINE_SOURCES Source/HotReloadNativeStubs.cpp)
 if(GE_WASM OR GE_MOBILE)
     add_library(Engine STATIC ${ENGINE_SOURCES} ${ENGINE_HEADERS})
     if(EMSCRIPTEN)
-        # Web builds fetch each cooked shader program when a material first needs it.
+        # Web builds fetch each cooked shader program when a material first needs it, and compile
+        # the programs that no cook has in a Worker.
         target_sources(Engine PRIVATE
             Source/Engine/Rendering/Web/CookedProgramFetches.cpp
-            Include/Engine/Rendering/Web/CookedProgramFetches.h)
+            Include/Engine/Rendering/Web/CookedProgramFetches.h
+            Source/Engine/Rendering/Web/WorkerShaderCompiles.cpp
+            Include/Engine/Rendering/Web/WorkerShaderCompiles.h)
+        target_link_options(Engine INTERFACE
+            "SHELL:--js-library ${CMAKE_CURRENT_SOURCE_DIR}/Source/Engine/Rendering/Web/WorkerShaderCompiles.js")
+        set_property(TARGET Engine APPEND PROPERTY INTERFACE_LINK_DEPENDS
+            ${CMAKE_CURRENT_SOURCE_DIR}/Source/Engine/Rendering/Web/WorkerShaderCompiles.js)
     endif()
 else()
     add_library(Engine SHARED ${ENGINE_SOURCES} ${ENGINE_HEADERS})

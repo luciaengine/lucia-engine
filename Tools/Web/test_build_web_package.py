@@ -127,7 +127,8 @@ class StubTree:
         for build in package.kBuilds:
             directory = root / build
             directory.mkdir()
-            for name in (*package.ModuleFiles(build), package.kBindingName):
+            for name in (*package.ModuleFiles(build), package.kBindingName, *package.CompilerFiles()):
+                (directory / name).parent.mkdir(exist_ok=True)
                 (directory / name).write_bytes(b"")
             self.dirs[build] = directory
         self.pack = root / "engine.gepak"
@@ -336,6 +337,22 @@ class PackageTests(unittest.TestCase):
         for build in package.kBuilds:
             for name in package.ModuleFiles(build):
                 self.assertIn(f"{self.tree.dirs[build] / name} is empty (a stub module", str(refusal.exception))
+
+    def test_the_shader_compiler_beside_the_threaded_module_is_packaged(self):
+        compiler = self.tree.dirs["mt"] / package.kCompilerFolder
+        (compiler / "worker.mjs").write_text("self.onmessage = () => {};\n")
+        self.out.mkdir()
+        package.CopyModules(self.tree.dirs, self.out, allowStub=True)
+        self.assertEqual((self.out / package.kCompilerFolder / "worker.mjs").read_text(),
+                         "self.onmessage = () => {};\n")
+        for name in package.CompilerFiles():
+            self.assertTrue((self.out / name).is_file(), name)
+
+        (compiler / "naga-browser.wasm").unlink()
+        with self.assertRaises(package.PackageError) as refusal:
+            package.CopyModules(self.tree.dirs, Path(self.temp.name) / "again", allowStub=True)
+        self.assertIn(f"{compiler / 'naga-browser.wasm'} is missing", str(refusal.exception))
+        self.assertIn("GE_WEB_SHADER_COMPILER_DIR", str(refusal.exception))
 
     def test_missing_glue_is_refused_even_with_allow_stub(self):
         (self.tree.dirs["mt"] / "opengine-core.mt.js").unlink()

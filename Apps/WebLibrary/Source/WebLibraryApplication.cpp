@@ -57,6 +57,7 @@ bool WebLibraryApplication::Start(std::string& outError)
         return false;
     }
     m_CookedPrograms.Install();
+    m_PageShaderCompiles.Install();
     if (!m_Host->InitWindow())
     {
         outError = "the window could not be created on the canvas.";
@@ -118,6 +119,7 @@ void WebLibraryApplication::Update(float64 deltaTime)
 {
     m_LastRenderDeltaTime = static_cast<float>(deltaTime);
     m_CookedPrograms.Advance();
+    m_PageShaderCompiles.Advance();
 }
 
 void WebLibraryApplication::Render()

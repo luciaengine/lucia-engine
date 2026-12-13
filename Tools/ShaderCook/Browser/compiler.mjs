@@ -110,7 +110,8 @@ function compileShaderStage(tools, {sourceName, stage, sources, includeDirectori
 
 /**
  * Loads the browser compiler assets. The returned function compiles one GLSL
- * stage and resolves to WGSL. Paths in a request are relative to its sources.
+ * stage to {wgsl, words}: its WGSL, and its SPIR-V words for reflection when the
+ * request names a reflectionTarget. Paths in a request are relative to its sources.
  */
 export async function createBrowserShaderCompiler(toolDirectory) {
     const [glslc, optimizer, translator, glslcWasm, optimizerWasm] = await Promise.all([
@@ -125,5 +126,5 @@ export async function createBrowserShaderCompiler(toolDirectory) {
         createOptimizer: options => startCompiler(optimizer.default, options, new Uint8Array(optimizerWasm)),
         translator: translator.instance.exports,
     };
-    return request => compileShaderStage(tools, request).wgsl;
+    return request => compileShaderStage(tools, request);
 }

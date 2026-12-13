@@ -140,13 +140,10 @@ endif()
 # Option to enable SPIR-V reflection; default ON for dev/editor builds
 option(RENDERING_ENABLE_SPIRV_REFLECTION "Enable SPIR-V reflection to generate ShaderMeta at build or runtime" ON)
 
-# The browser editor reflects SPIR-V when live compiler assets are staged.
+# Every build reflects SPIR-V: a web build reflects the programs that the browser shader compiler
+# makes (the web editor's in process, the web library's in a Worker).
 set(GE_WEB_SHADER_COMPILER_DIR "" CACHE PATH "Directory containing the BrowserShaderCompilerAssets output")
-if(EMSCRIPTEN AND NOT GE_WEB_SHADER_COMPILER_DIR)
-    set(RENDERING_ENABLE_SPIRV_REFLECTION OFF CACHE BOOL "Enable SPIR-V reflection" FORCE)
-else()
-    set(RENDERING_ENABLE_SPIRV_REFLECTION ON CACHE BOOL "Enable SPIR-V reflection" FORCE)
-endif()
+set(RENDERING_ENABLE_SPIRV_REFLECTION ON CACHE BOOL "Enable SPIR-V reflection" FORCE)
 
 if(Vulkan_FOUND AND RENDERING_BUILD_VULKAN)
     set(RENDERING_HAS_VULKAN TRUE)
