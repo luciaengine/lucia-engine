@@ -11,12 +11,12 @@ layout(location = 0) in vec2 vNDC;
 
 layout(push_constant) uniform PC {
     mat4 uInvVP;         // inverse of the view-projection relative to the render origin
-    vec4 uCameraPos;     // xyz unused in 2D; w = height of the plane z = 0 relative to the render origin
+    vec4 uCells;         // xy = render origin from the authored cells' origin, modulo the cell size; z = cell width, 0 = no authored cells; w = height of the plane z = 0 relative to the render origin
     vec4 uGridColor;     // rgb = non-axis line color, a unused
     float uGridOpacity;
     float uCamDistance;   // ortho visible height in world units
     float uViewportH;    // viewport height in pixels
-    float _pad0;
+    float uCellHeight;   // authored cell height, 0 = no authored cells
     vec4 uOrigin;        // xy = render origin x, y modulo 10^(k+3) for the CPU's decade k; zw = render origin x, y
 } pc;
 
@@ -25,6 +25,16 @@ layout(location = 0) out vec4 oColor;
 float GridLine(vec2 coord, float cellSize)
 {
     vec2 grid = coord / cellSize;
+    vec2 d = abs(fract(grid - 0.5) - 0.5);
+    vec2 ddx = fwidth(grid);
+    vec2 line = 1.0 - smoothstep(vec2(0.0), ddx * 1.5, d);
+    return max(line.x, line.y);
+}
+
+// Lines of an authored cell grid: one line per cell edge. `coord` is measured from the cells' origin.
+float CellLine(vec2 coord, vec2 cell)
+{
+    vec2 grid = coord / cell;
     vec2 d = abs(fract(grid - 0.5) - 0.5);
     vec2 ddx = fwidth(grid);
     vec2 line = 1.0 - smoothstep(vec2(0.0), ddx * 1.5, d);
@@ -56,7 +66,7 @@ void main()
     // Intersect with Z=0 plane (XY view plane for 2D mode).
     if (abs(rayDir.z) < 1e-7)
         discard;
-    float t = (pc.uCameraPos.w - nearPt.z) / rayDir.z;
+    float t = (pc.uCells.w - nearPt.z) / rayDir.z;
     if (t < 0.0)
         discard;
 
@@ -84,6 +94,17 @@ void main()
     float fineFade = 1.0 - smoothstep(0.3, 0.9, abs(logRatio));
     float grid = coarseGrid + fineGrid * fineFade;
     grid = clamp(grid, 0.0, 1.0);
+
+    // Authored cells replace the zoom decades while a cell is at least 8 px tall and wide. Below 4 px the decades
+    // come back, so the lines never turn to noise.
+    vec2 cellSize = vec2(pc.uCells.z, pc.uCellHeight);
+    if (cellSize.x > 0.0 && cellSize.y > 0.0)
+    {
+        float pixelsPerUnit = pc.uViewportH / max(pc.uCamDistance, 1e-6);
+        float cellPx = min(cellSize.x, cellSize.y) * pixelsPerUnit;
+        float cellGrid = CellLine(relativePos.xy + pc.uCells.xy, cellSize);
+        grid = mix(grid, cellGrid, smoothstep(4.0, 8.0, cellPx));
+    }
 
     // Axis coloring: X-axis red, Y-axis green (2D convention).
     vec2 axisDdx = fwidth(coord);
