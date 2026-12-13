@@ -3,7 +3,7 @@ title: three.js compatibility
 description: The design for running three.js applications on the engine's web build, and the order in which three.js features arrive.
 ---
 
-Status: ACTIVE. Slices 1 to 5 are on main or in review. Slice 6 is in progress: points, lines and sprites, fog, and the environment and image backgrounds are done; the blurred background is next.
+Status: ACTIVE. Slices 1 to 5 are on main or in review. Slice 6 is done: points, lines and sprites, fog, the environment and image backgrounds, and the blurred background. Slice 7 (render targets) is next.
 
 ## Goal
 
@@ -67,6 +67,7 @@ three.js is right-handed. The engine is left-handed with +Y up and +Z forward. T
 - `scene.environment` and a texture `scene.background` go to the sky entity's `Skybox`. The environment is the Skybox's HDRI, which lights the scene; the background is its backdrop. A background image without an environment is the HDRI with `IblIntensity` 0. A background that is the environment at the same Y turn is the `Hdri` backdrop, another image the `Image` backdrop, and a color (or the clear color) the `Color` backdrop. Without an environment or background image, the background color is an even gradient sky that lights nothing.
 - An environment or background image uploads once more as a page texture: an equirectangular image with the zenith in row 0, with mips, float data as half floats clamped to 65504. The Skybox names it by its page texture GUID. A `CubeTexture` converts on the page to one equirectangular image, 4N x 2N for faces of N x N up to 4096 wide, filtered bilinearly in linear values. The image takes three.js's directions exactly: a three.js direction `t` is the engine direction `(-t.x, t.y, t.z)`, so a three.js turn of `r` about Y is an engine turn of `-r`.
 - Intensities: `HDRIIntensity` is 1, `IblIntensity` is `environmentIntensity`, `BackdropIntensity` is `backgroundIntensity` for an image and 1 for a color, and `IblLowerHemisphereDarkness` is 0, as three.js lights from every direction.
+- Blur: `BackdropBlur` is `backgroundBlurriness`, clamped to 0..1, when the background draws as the HDRI backdrop: `scene.environment` at the same rotation, or a background image with no environment. Another background image draws sharp, with one warning.
 - `PMREMGenerator` runs on `LuciaRenderer`. A render with a render target set draws nothing and ticks nothing. The bridge records the source image of each `fromEquirectangular` and `fromCubemap` result, and a result used as the environment or background draws its source.
 - With no `scene.environment`, one `envMap` that every visible standard material shares lights the scene, with the first material's `envMapIntensity` and `envMapRotation`, and the bridge warns once. Different `envMap`s draw none and warn.
 - Disposal follows three.js: `geometry.dispose()` and `texture.dispose()` free the engine resource. `material.dispose()` ends the engine material's handle, and the engine keeps the registered material for the next material with the same shader. The engine frees no registered material while a frame can still draw it. An object removed from the scene loses its entity on the next `render`.

@@ -282,6 +282,7 @@ export interface ThreeSkinnedMesh extends ThreeObject3D {
 export interface ThreeScene extends ThreeObject3D {
     readonly isScene: true;
     background: ThreeColor & { isColor?: boolean } | ThreeTexture | object | null;
+    backgroundBlurriness: number;
     backgroundIntensity: number;
     backgroundRotation: ThreeEuler;
     environment: ThreeTexture | null;

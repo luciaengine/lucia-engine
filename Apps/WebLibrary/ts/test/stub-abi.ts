@@ -51,7 +51,7 @@ const kSchema: Array<[string, StubField[]]> = [
     ['Skybox', [field('HDRIIntensity', 'Float', 4), field('RotationDegrees', 'Float', 4), field('IblIntensity', 'Float', 4),
         field('IblLowerHemisphereDarkness', 'Float', 4), field('HDRIAssetGuid', 'String', 37, 37),
         field('Backdrop', 'UInt8', 1, 1, kSkyboxBackdrops), field('BackdropRotationDegrees', 'Float', 4),
-        field('BackdropIntensity', 'Float', 4), field('BackdropColor', 'Color', 16), field('BackdropAssetGuid', 'String', 37, 37)]],
+        field('BackdropIntensity', 'Float', 4), field('BackdropBlur', 'Float', 4), field('BackdropColor', 'Color', 16), field('BackdropAssetGuid', 'String', 37, 37)]],
     ['AmbientLight', [field('Mode', 'UInt8', 1, 1, kAmbientModes), field('SkyColor', 'Float', 12, 3),
         field('EquatorColor', 'Float', 12, 3), field('GroundColor', 'Float', 12, 3), field('Intensity', 'Float', 4)]],
     ['LocalBounds', [field('DynamicObject', 'Bool', 1), field('CastShadows', 'Bool', 1)]],

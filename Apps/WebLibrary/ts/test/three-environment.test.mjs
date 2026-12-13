@@ -109,6 +109,22 @@ test('one image as environment and background uploads once and draws as the HDRI
     assert.deepEqual([box.backdrop, box.backdropAssetGuid, box.iblIntensity], ['Hdri', '', 1]);
 });
 
+test('backgroundBlurriness blurs a background that is the environment; another image warns once and draws sharp', async () => {
+    const { abi, engine, renderer } = await startRenderer();
+    const scene = new THREE.Scene();
+    scene.environment = scene.background = equirect();
+    scene.backgroundBlurriness = 0.4;
+    renderer.render(scene, new THREE.PerspectiveCamera());
+    near(skyOf(engine, abi).box.backdropBlur, 0.4, 'the blur of the environment background');
+    scene.background = equirect(8, 4);
+    const warnings = warningsOf(() => {
+        renderer.render(scene, new THREE.PerspectiveCamera());
+        renderer.render(scene, new THREE.PerspectiveCamera());
+    });
+    assert.equal(skyOf(engine, abi).box.backdropBlur, 0, 'another image draws sharp');
+    assert.equal(warnings.filter((message) => message.includes('backgroundBlurriness')).length, 1);
+});
+
 test('a background other than the environment draws as the Image backdrop at its own turn', async () => {
     const { abi, engine, renderer } = await startRenderer();
     const scene = new THREE.Scene();

@@ -73,7 +73,7 @@ export class EnvironmentSync {
             return;
         }
         this.writeSkybox(lighting && hdri !== null ? { ...lighting, guid: hdri } : null,
-            backdrop && image !== null ? { ...backdrop, guid: image } : null, color);
+            backdrop && image !== null ? { ...backdrop, guid: image } : null, color, scene.backgroundBlurriness);
     }
 
     /** Forgets every texture without releasing it: the engine is gone. */
@@ -139,13 +139,17 @@ export class EnvironmentSync {
     /**
      * The Skybox: the environment as its HDRI, or the background image when there is no environment,
      * then lighting nothing. The backdrop is the HDRI when the background is the environment at the
-     * same turn, the background image otherwise, and the background color without one.
+     * same turn, the background image otherwise, and the background color without one. The engine
+     * blurs only the HDRI backdrop, so the blurriness of another background image is dropped.
      */
     private writeSkybox(lighting: (SkyImage & { guid: string }) | null, backdrop: (SkyImage & { guid: string }) | null,
-        color: ThreeColor): void {
+        color: ThreeColor, blurriness: number): void {
         const hdri = (lighting ?? backdrop)!;
         const reflection = this.m_Scene.bridge.reflection;
         const sameImage = backdrop !== null && backdrop.guid === hdri.guid && backdrop.rotation.y === hdri.rotation.y;
+        if (backdrop !== null && !sameImage && blurriness > 0)
+            this.warnOnce('scene.backgroundBlurriness blurs only a background that is scene.environment at the same ' +
+                'rotation; this background draws sharp');
         const values: Record<string, unknown> = {
             hdriAssetGuid: hdri.guid, hdriIntensity: 1, rotationDegrees: engineDegreesOf(hdri.rotation),
             iblIntensity: lighting ? lighting.intensity : 0, iblLowerHemisphereDarkness: 0,
@@ -153,6 +157,7 @@ export class EnvironmentSync {
             backdropAssetGuid: backdrop && !sameImage ? backdrop.guid : '',
             backdropRotationDegrees: backdrop ? engineDegreesOf(backdrop.rotation) : 0,
             backdropIntensity: backdrop ? backdrop.intensity : 1,
+            backdropBlur: sameImage ? Math.min(Math.max(blurriness, 0), 1) : 0,
             backdropColor: colorValue(reflection.field(reflection.component('Skybox'), 'backdropColor'), backdrop ? { r: 0, g: 0, b: 0 } : color),
         };
         const key = JSON.stringify(values);
