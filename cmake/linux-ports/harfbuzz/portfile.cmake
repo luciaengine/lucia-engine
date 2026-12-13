@@ -77,10 +77,12 @@ else()
     list(APPEND OPTIONS -Dintrospection=disabled)
 endif()
 
-# This option switches the link language to C++,
-# matching the C++ sources. This is necessary
-# for android-dynamic and maybe more platforms.
-if(VCPKG_TARGET_IS_ANDROID)
+# This option switches the link language to C++, matching the C++ sources, so
+# the link carries libstdc++. Android needs it for android-dynamic; on Linux
+# the C driver link misses libstdc++'s assertion handler while meson's debug
+# build defines _GLIBCXX_ASSERTIONS, and GCC 15 keeps those references even
+# with the b_ndebug option below.
+if(VCPKG_TARGET_IS_ANDROID OR VCPKG_TARGET_IS_LINUX)
     list(APPEND OPTIONS -Dwith_libstdcxx=true)
 endif()
 
@@ -120,8 +122,8 @@ if(VCPKG_TARGET_IS_EMSCRIPTEN)
     list(APPEND OPTIONS -Dutilities=disabled)
 endif()
 
-# The debug build defines _GLIBCXX_ASSERTIONS (meson), but harfbuzz links with the C driver,
-# so libstdc++'s assertion handler is missing. Debug skips the assertions.
+# Debug skips the assertions, which is what fixed the debug link on GCC 13 and
+# 14. The link itself is fixed by with_libstdcxx above.
 list(APPEND OPTIONS_DEBUG -Db_ndebug=true)
 
 vcpkg_configure_meson(
