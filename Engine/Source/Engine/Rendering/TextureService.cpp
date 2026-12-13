@@ -494,6 +494,7 @@ void TextureService::ReprovisionAfterDeviceRebuild()
         m_TextureLoadsKicked.clear();
         m_MaterialTextureRefs.clear();
         m_TextureToMaterialBindings.clear();
+        m_ExternalTextureGuids.Clear();
         m_MaterialMipStreams.Clear();
         ReportMaterialMipBytesLocked();
         CancelMaterialMipStep();
@@ -681,6 +682,8 @@ void TextureService::Shutdown()
 
         for (const auto& [guid, entry] : m_TextureGPUCache.Take())
         {
+            if (m_ExternalTextureGuids.Contains(guid))
+                continue;
             for (const Rendering::TextureHandle texture : {entry.Texture, entry.NormalVarianceCompanion})
             {
                 if (texture.IsValid())
@@ -2325,6 +2328,28 @@ Rendering::TextureHandle TextureService::GetOrUpload(const GUID& textureGuid)
     return GetOrUploadEntry(textureGuid).Texture;
 }
 
+void TextureService::PublishExternalTexture(const GUID& textureGuid, Rendering::TextureHandle texture)
+{
+    if (textureGuid.IsNull() || !texture.IsValid())
+        return;
+    {
+        std::lock_guard lock(m_PendingTexturesMutex);
+        m_ExternalTextureGuids.Insert(textureGuid);
+    }
+    m_TextureGPUCache.Set(textureGuid, TextureGPUCache::Entry{texture});
+}
+
+void TextureService::WithdrawExternalTexture(const GUID& textureGuid)
+{
+    {
+        std::lock_guard lock(m_PendingTexturesMutex);
+        if (!m_ExternalTextureGuids.Erase(textureGuid))
+            return;
+    }
+    TextureGPUCache::Entry withdrawn;
+    m_TextureGPUCache.Remove(textureGuid, withdrawn);
+}
+
 bool TextureService::IsUploadPending(const GUID& textureGuid) const
 {
     // GetOrUploadEntry caches every result, a failure too, except a scheduled upload.
@@ -3218,6 +3243,11 @@ void TextureService::FlushPendingUploads()
 
 void TextureService::Evict(const GUID& textureGuid)
 {
+    {
+        std::lock_guard lock(m_PendingTexturesMutex);
+        if (m_ExternalTextureGuids.Contains(textureGuid))
+            return;
+    }
     // An evicted texture loads anew: a load that failed before (an import setting since fixed)
     // is tried again rather than refused from the AssetManager's failure record.
     if (auto* assets = GameEngine::EngineCore::GetInstance().TryGetAssetManager())
