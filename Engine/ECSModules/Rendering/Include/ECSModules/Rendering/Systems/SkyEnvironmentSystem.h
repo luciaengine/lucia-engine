@@ -64,10 +64,12 @@ private:
 
     RenderServices* m_RenderServices = nullptr;
     float32 m_AccumulatedSkyTime = 0.0f;
-    // The skybox HDRI the sky pass samples. A switched-to HDRI loads (and cooks) asynchronously;
-    // this one stays resident and bound until the new one is on the GPU, and is evicted then.
     GUID m_RequestedDayCycleExposureProfile{};
+    // The skybox HDRI the lighting reads and the image the Image backdrop draws. A switched-to texture loads
+    // (and cooks) asynchronously; the bound one stays resident and bound until the new one is on the GPU, and
+    // is evicted then, unless the other role still uses it.
     GUID m_BoundSkyboxHdriGuid{};
+    GUID m_BoundSkyboxBackdropGuid{};
 
     // The light the sky drove last frame, the fields it drove (SkySunIlluminance::kDrives*), and the
     // last colour and Intensity it wrote there.

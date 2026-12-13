@@ -185,8 +185,9 @@ static void FillSkyUBOFromSettings(const Rendering::SkySettings& settings, SkyUB
     ubo.starShape[2] = settings.starSpikeLength;
     ubo.starShape[3] = static_cast<float>(settings.starShape);
 
-    ubo.skyboxParams[0] = settings.environmentTexture.IsValid() ? settings.skyboxRotationRadians : 0.0f;
-    ubo.skyboxParams[1] = settings.environmentTexture.IsValid() ? settings.hdriIntensity : kSkyHdriProceduralSentinel;
+    const bool imageBackdrop = settings.backdropTexture.IsValid();
+    ubo.skyboxParams[0] = imageBackdrop ? settings.backdropRotationRadians : 0.0f;
+    ubo.skyboxParams[1] = imageBackdrop ? settings.backdropIntensity : kSkyHdriProceduralSentinel;
     ubo.skyboxParams[2] = settings.starGlow;
     // The star observer: 1 = the eye (glare, the faint fade), 0 = a camera.
     ubo.skyboxParams[3] = settings.starObserver == 0 ? 1.0f : 0.0f;
@@ -195,12 +196,13 @@ static void FillSkyUBOFromSettings(const Rendering::SkySettings& settings, SkyUB
     ubo.fallingStarParams[1] = settings.fallingStarIntervalSeconds;
 
     // Gradient sky: .rgb already scene-linear (intensity folded in by the system). The mode
-    // sentinel rides gradientSkyTop.w: an HDRI backdrop wins (it is a separate component path),
-    // so gradient is only active when there is no environment texture.
-    const bool gradientMode = ClassifySkyBackdrop(settings) == SkyBackdropKind::Gradient;
-    const ColorLinear& top = settings.gradientSkyTopColor;
-    const ColorLinear& horizon = settings.gradientSkyHorizonColor;
-    const ColorLinear& bottom = settings.gradientSkyBottomColor;
+    // sentinel rides gradientSkyTop.w. A color backdrop is the gradient with one color in all three slots.
+    const SkyBackdropKind backdropKind = ClassifySkyBackdrop(settings);
+    const bool colorBackdrop = backdropKind == SkyBackdropKind::Color;
+    const bool gradientMode = colorBackdrop || backdropKind == SkyBackdropKind::Gradient;
+    const ColorLinear& top = colorBackdrop ? *settings.backdropColor : settings.gradientSkyTopColor;
+    const ColorLinear& horizon = colorBackdrop ? *settings.backdropColor : settings.gradientSkyHorizonColor;
+    const ColorLinear& bottom = colorBackdrop ? *settings.backdropColor : settings.gradientSkyBottomColor;
     ubo.gradientSkyTop = Mathematics::Vector4(top.r, top.g, top.b, gradientMode ? 1.0f : -1.0f);
     ubo.gradientSkyHorizon = Mathematics::Vector4(horizon.r, horizon.g, horizon.b, 0.0f);
     ubo.gradientSkyBottom = Mathematics::Vector4(bottom.r, bottom.g, bottom.b, 0.0f);
@@ -552,7 +554,7 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
 
     const auto& settings = sky.GetSettings();
     const SkyBackdropKind backdropKind = ClassifySkyBackdrop(settings);
-    if (backdropKind == SkyBackdropKind::Gradient)
+    if (backdropKind == SkyBackdropKind::Gradient || backdropKind == SkyBackdropKind::Color)
         return; // constant horizon color: no LUT bake or horizon ring mean needed
 
     auto& renderer = sky.GetRenderer();
@@ -566,12 +568,12 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
         if (DeclaresSkyHorizonMean(rs, settings))
         {
             const RenderGraph::RGTexture hdriBackdrop = ctx.Frame.ImportExternalTexture(
-                "Sky_Backdrop_Source", settings.environmentTexture, Rendering::ResourceState::ShaderResource);
+                "Sky_Backdrop_Source", settings.backdropTexture, Rendering::ResourceState::ShaderResource);
             const uint64_t hdriDigest =
-                ComputeHdriHorizonMeanDigest(settings.environmentTexture, settings.skyboxRotationRadians);
-            DeclareSkyHorizonMean(ctx, renderer, hdriBackdrop, settings.environmentTexture,
+                ComputeHdriHorizonMeanDigest(settings.backdropTexture, settings.backdropRotationRadians);
+            DeclareSkyHorizonMean(ctx, renderer, hdriBackdrop, settings.backdropTexture,
                                   rs.Textures().GetSampler(Rendering::SamplerPreset::LinearRepeat), hdriDigest,
-                                  std::nullopt, settings.skyboxRotationRadians, /*averageAlongRow=*/true);
+                                  std::nullopt, settings.backdropRotationRadians, /*averageAlongRow=*/true);
         }
         return;
     }
@@ -1136,11 +1138,11 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
     const uint32_t viewKey = static_cast<uint32_t>(viewId);
 
     const auto& settings = sky.GetSettings();
-    const Rendering::TextureHandle skySourceTex = settings.environmentTexture.IsValid()
-                                                      ? settings.environmentTexture
+    const Rendering::TextureHandle skySourceTex = settings.backdropTexture.IsValid()
+                                                      ? settings.backdropTexture
                                                       : renderer.GetSkyViewLutTexture();
     // Dedup-by-handle lands these on the frame-scope Declare's ids when the
-    // LUT path is active; the HDRI env texture imports fresh as sampled.
+    // LUT path is active; the backdrop image imports fresh as sampled.
     const RenderGraph::RGTexture skySource = d.Frame.ImportExternalTexture(
         "Sky_Backdrop_Source", skySourceTex, Rendering::ResourceState::ShaderResource);
     d.PublishTexture(Names::Res::SkyBackdrop, skySource);
@@ -1303,7 +1305,7 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
             dev->UpdateBufferBinding(ds, slots.Sky, bSky, 0, sizeof(skyUbo));
             dev->UpdateCombinedImageSamplerBinding(
                 ds, slots.SkyViewLUT,
-                settings.environmentTexture.IsValid() ? settings.environmentTexture
+                settings.backdropTexture.IsValid() ? settings.backdropTexture
                                                       : rendererPtr->GetSkyViewLutTexture(),
                 rendererPtr->GetSkyViewSampler());
             dev->UpdateBufferBinding(ds, slots.Atmos, bAtmo, 0, sizeof(atmo));
@@ -1322,7 +1324,7 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
                 dev->UpdateBufferBinding(ds, slots.HeightFog, fog.Params.Buffer, fog.Params.Offset, fog.Params.Size);
                 dev->UpdateCombinedImageSamplerBinding(
                     ds, slots.HeightFogBackdrop,
-                    settings.environmentTexture.IsValid() ? settings.environmentTexture
+                    settings.backdropTexture.IsValid() ? settings.backdropTexture
                                                           : rendererPtr->GetSkyViewLutTexture(),
                     fog.BackdropSampler);
             }

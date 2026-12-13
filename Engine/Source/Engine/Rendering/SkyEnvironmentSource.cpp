@@ -7,7 +7,6 @@
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "EnvironmentCubeFaces.h"
 
-#include "Components/Rendering/SkyEnvironment.h" // Components::SkyMode
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
 #include "Rendering/Common/Utils.h"
@@ -98,12 +97,13 @@ void FillCaptureUbo(const SkySettings& s, const Mathematics::Vector3& bakeEyeUp,
     // the ocean) that intentionally opt out of ground darkening.
     ubo.iblLowerHemisphereDarkness = 0.0f;
     ubo.moonIntensity = 0.0f;            // the disc-free capture does not sample the moon
-    ubo.moonUboPad1 = s.skyboxRotationRadians;
-    ubo.moonUboPad2 = s.environmentTexture.IsValid() ? s.hdriIntensity : -1.0f;
+    const SkyLightingKind lighting = ClassifySkyLighting(s);
+    ubo.moonUboPad1 = s.environmentRotationRadians;
+    ubo.moonUboPad2 = lighting == SkyLightingKind::Hdri ? s.environmentIntensity : -1.0f;
 
-    // Gradient sky: bake the same scene-linear gradient the dome shows (HDRI wins if both set).
-    const bool gradientMode =
-        s.skyMode == static_cast<uint32_t>(Components::SkyMode::Gradient) && !s.environmentTexture.IsValid();
+    // Gradient sky: bake the same scene-linear gradient the dome shows. The backdrop never sets it: a color
+    // backdrop draws through the gradient branch, and the capture tests the gradient before the HDRI.
+    const bool gradientMode = lighting == SkyLightingKind::Gradient;
     ubo.gradientSkyTop[0] = s.gradientSkyTopColor.r;
     ubo.gradientSkyTop[1] = s.gradientSkyTopColor.g;
     ubo.gradientSkyTop[2] = s.gradientSkyTopColor.b;
@@ -147,7 +147,7 @@ void FillCaptureAtmosphere(const SkySettings& s, AtmosphereParametersGPU& atmo)
 // planet, or a gradient or skybox, which the capture bakes by the world direction).
 Mathematics::Vector3 LightingCubeEyeUp(const SkySettings& s, const SkyRenderer& renderer)
 {
-    const bool eyeFrameSky = s.planet.Spherical && ClassifySkyBackdrop(s) == SkyBackdropKind::Atmosphere;
+    const bool eyeFrameSky = s.planet.Spherical && ClassifySkyLighting(s) == SkyLightingKind::Atmosphere;
     return eyeFrameSky ? renderer.LightingBakeEyeUp() : Mathematics::Vector3(0.0f, 1.0f, 0.0f);
 }
 
@@ -230,7 +230,7 @@ SkySettings SkyEnvironmentSource::GetEffectiveSettings() const
     {
         settings.iblIntensity = m_ProbeOverrides->Intensity;
         settings.exposureEV += m_ProbeOverrides->ExposureEV;
-        settings.skyboxRotationRadians += m_ProbeOverrides->RotationRadians;
+        settings.environmentRotationRadians += m_ProbeOverrides->RotationRadians;
         settings.iblLowerHemisphereDarkness = m_ProbeOverrides->LowerHemisphereDarkness;
     }
 
@@ -257,7 +257,7 @@ EnvironmentSkyLightScale SkyEnvironmentSource::SkyLightScale() const
         return {};
     const SkyRenderFeature& sky = *GetSky();
     const SkySettings& settings = sky.GetSettings();
-    if (ClassifySkyBackdrop(settings) != SkyBackdropKind::Atmosphere)
+    if (ClassifySkyLighting(settings) != SkyLightingKind::Atmosphere)
         return {};
     // A flat planet reads the cubes as they baked unless its sky light follows each point's height.
     if (!settings.planet.Spherical && !settings.iblHeightCorrection)
@@ -301,7 +301,9 @@ uint64_t SkyEnvironmentSource::InputDigest() const
         return 0; // sentinel: no active sky -> never a "real" bake
     const SkySettings s = GetEffectiveSettings();
 
-    if (s.environmentTexture.IsValid())
+    // Only the lighting inputs: a backdrop edit does not rebake.
+    const SkyLightingKind lighting = ClassifySkyLighting(s);
+    if (lighting == SkyLightingKind::Hdri)
     {
         uint64_t h = 14695981039346656037ull;
         auto mix = [&h](const void* data, size_t bytes) {
@@ -315,8 +317,8 @@ uint64_t SkyEnvironmentSource::InputDigest() const
 
         const uint64_t textureId = static_cast<uint64_t>(s.environmentTexture);
         mix(&textureId, sizeof(textureId));
-        mix(&s.hdriIntensity, sizeof(s.hdriIntensity));
-        mix(&s.skyboxRotationRadians, sizeof(s.skyboxRotationRadians));
+        mix(&s.environmentIntensity, sizeof(s.environmentIntensity));
+        mix(&s.environmentRotationRadians, sizeof(s.environmentRotationRadians));
         mix(&s.exposureEV, sizeof(s.exposureEV));
         return h != 0 ? h : 1;
     }
@@ -332,7 +334,7 @@ uint64_t SkyEnvironmentSource::InputDigest() const
     // byte-identical gradient cube every frame (gradient mode even hides the ToD toggle). The
     // gradient colors already carry GradientSkyIntensity (the system folds it in), so the mode +
     // three colors + exposure fully determine the baked cube.
-    if (s.skyMode == static_cast<uint32_t>(Components::SkyMode::Gradient))
+    if (lighting == SkyLightingKind::Gradient)
     {
         mix(&s.skyMode, sizeof(s.skyMode));
         mix(&s.gradientSkyTopColor, sizeof(s.gradientSkyTopColor));

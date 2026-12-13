@@ -11,7 +11,17 @@ using System.Runtime.InteropServices;
 
 namespace GameEngine.Scripting
 {
-    [StructLayout(LayoutKind.Explicit, Size = 388)]
+    /// <summary>
+    /// What the sky draws behind the scene. The image-based lighting always comes from the HDRI. Stored in a scene by name (`Skybox.Backdrop = Color`), never by number.
+    /// </summary>
+    public enum SkyboxBackdrop : byte
+    {
+        Hdri = 0,
+        Image = 1,
+        Color = 2,
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 452)]
     [BuiltInComponent("GameEngine::Components::Skybox")]
     public partial struct Skybox : IComponent
     {
@@ -89,6 +99,39 @@ namespace GameEngine.Scripting
         {
             readonly get => ComponentText.Read(m_HDRIPath);
             set => ComponentText.Write(m_HDRIPath, value, "Skybox.HDRIPath");
+        }
+
+        [FieldOffset(385)]
+        private SkyboxBackdrop m_Backdrop;
+        public SkyboxBackdrop Backdrop
+        {
+            readonly get => m_Backdrop;
+            set => m_Backdrop = (byte)value <= 2
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "Skybox.Backdrop is Hdri, Image or Color.");
+        }
+
+        [FieldOffset(388)]
+        public float BackdropRotationDegrees;
+
+        [FieldOffset(392)]
+        public float BackdropIntensity;
+
+        [FieldOffset(396)]
+        public ColorLinear BackdropColor;
+
+        [InlineArray(37)]
+        private struct BackdropAssetGuidArray
+        {
+            private byte m_Element;
+        }
+
+        [FieldOffset(412)]
+        private BackdropAssetGuidArray m_BackdropAssetGuid;
+        public string BackdropAssetGuid
+        {
+            readonly get => ComponentText.Read(m_BackdropAssetGuid);
+            set => ComponentText.Write(m_BackdropAssetGuid, value, "Skybox.BackdropAssetGuid");
         }
     }
 }

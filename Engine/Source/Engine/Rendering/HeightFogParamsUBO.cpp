@@ -148,8 +148,14 @@ void FillHeightFogSkyColor(const PostProcessSettings& settings, const Rendering:
     {
     case SkyBackdropKind::Hdri:
         out.colorSource = static_cast<int32>(HeightFogColorSource::SkyHdri);
-        out.skyHorizonScale = exposure * sky.hdriIntensity;
-        out.skyAzimuthOffset = sky.skyboxRotationRadians;
+        out.skyHorizonScale = exposure * sky.backdropIntensity;
+        out.skyAzimuthOffset = sky.backdropRotationRadians;
+        return;
+    case SkyBackdropKind::Color:
+        out.colorSource = static_cast<int32>(HeightFogColorSource::SkyConstant);
+        out.skyHorizonColorR = sky.backdropColor->r;
+        out.skyHorizonColorG = sky.backdropColor->g;
+        out.skyHorizonColorB = sky.backdropColor->b;
         return;
     case SkyBackdropKind::Gradient:
         // The gradient at view y == 0 is its horizon colour alone.

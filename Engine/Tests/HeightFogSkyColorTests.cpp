@@ -21,6 +21,7 @@
 #include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SkyBackdrop.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Mathematics/Angle.h"
 #include "Mathematics/Interpolation.h"
@@ -433,7 +434,7 @@ TEST_F(HeightFogSkyHorizonTest, FogColorIsTheSkyAtTheHorizonAtTenAtNight)
 TEST_F(HeightFogSkyHorizonTest, HdriFogAveragesTheHorizonRowsDetail)
 {
     Rendering::SkySettings hdri{};
-    hdri.environmentTexture = TextureHandle{1u, 1u};
+    hdri.backdropTexture = TextureHandle{1u, 1u};
     HeightFogParamsUBO fog{};
     Engine::Renderer::FillHeightFogSkyColor(SkyHorizonFog(), &hdri, fog);
 
@@ -458,7 +459,7 @@ TEST_F(HeightFogSkyHorizonTest, HdriFogAveragesTheHorizonRowsDetail)
 TEST_F(HeightFogSkyHorizonTest, HdriHorizonReadsThePanoramaUnmirrored)
 {
     Rendering::SkySettings hdri{};
-    hdri.environmentTexture = TextureHandle{1u, 1u};
+    hdri.backdropTexture = TextureHandle{1u, 1u};
     HeightFogParamsUBO fog{};
     Engine::Renderer::FillHeightFogSkyColor(SkyHorizonFog(), &hdri, fog);
 
@@ -596,9 +597,9 @@ TEST(HeightFogSkyColor, FollowsEachSkyBackdropAndFallsBackToTheFixedColorWithout
     EXPECT_EQ(fog.colorSource, static_cast<int32>(HeightFogColorSource::Fixed));
 
     Rendering::SkySettings hdri = sky;
-    hdri.environmentTexture = TextureHandle{1u, 1u};
-    hdri.hdriIntensity = 3.0f;
-    hdri.skyboxRotationRadians = 0.7f;
+    hdri.backdropTexture = TextureHandle{1u, 1u};
+    hdri.backdropIntensity = 3.0f;
+    hdri.backdropRotationRadians = 0.7f;
     fog = {};
     Engine::Renderer::FillHeightFogSkyColor(SkyHorizonFog(), &hdri, fog);
     EXPECT_EQ(fog.colorSource, static_cast<int32>(HeightFogColorSource::SkyHdri));
@@ -623,6 +624,60 @@ TEST(HeightFogSkyColor, FollowsEachSkyBackdropAndFallsBackToTheFixedColorWithout
     Engine::Renderer::FillHeightFogSkyColor(SkyHorizonFog(), &stylized, fog);
     EXPECT_EQ(fog.colorSource, static_cast<int32>(HeightFogColorSource::SkyConstant));
     EXPECT_FLOAT_EQ(fog.skyHorizonColorR, 0.6f) << "the rim at a quarter night: 0.8 toward 0";
+}
+
+// A color backdrop is one color at the horizon, while an HDRI still lights the scene.
+TEST(HeightFogSkyColor, AColorBackdropGivesItsColorAtTheHorizon)
+{
+    Rendering::SkySettings sky{};
+    sky.exposureEV = 1.0f;
+    sky.environmentTexture = TextureHandle{1u, 1u};
+    sky.backdropColor = ColorLinear(0.1f, 0.2f, 0.3f);
+    HeightFogParamsUBO fog{};
+    Engine::Renderer::FillHeightFogSkyColor(SkyHorizonFog(), &sky, fog);
+    EXPECT_EQ(fog.colorSource, static_cast<int32>(HeightFogColorSource::SkyConstant));
+    EXPECT_FLOAT_EQ(fog.skyHorizonScale, 2.0f);
+    EXPECT_FLOAT_EQ(fog.skyHorizonColorR, 0.1f);
+    EXPECT_FLOAT_EQ(fog.skyHorizonColorG, 0.2f);
+    EXPECT_FLOAT_EQ(fog.skyHorizonColorB, 0.3f);
+}
+
+// The backdrop and the lighting read their own fields: each Skybox backdrop draws its own source, and an HDRI
+// lights the scene under all of them.
+TEST(SkyBackdropClassification, EachBackdropDrawsItsOwnSourceWhileTheHdriLights)
+{
+    using Engine::Renderer::ClassifySkyBackdrop;
+    using Engine::Renderer::ClassifySkyLighting;
+    using Engine::Renderer::SkyBackdropKind;
+    using Engine::Renderer::SkyLightingKind;
+
+    Rendering::SkySettings hdri{};
+    hdri.environmentTexture = TextureHandle{1u, 1u};
+    hdri.backdropTexture = hdri.environmentTexture;
+    EXPECT_EQ(ClassifySkyBackdrop(hdri), SkyBackdropKind::Hdri);
+    EXPECT_EQ(ClassifySkyLighting(hdri), SkyLightingKind::Hdri);
+
+    Rendering::SkySettings image{};
+    image.environmentTexture = TextureHandle{1u, 1u};
+    image.backdropTexture = TextureHandle{2u, 1u};
+    EXPECT_EQ(ClassifySkyBackdrop(image), SkyBackdropKind::Hdri);
+    EXPECT_EQ(ClassifySkyLighting(image), SkyLightingKind::Hdri);
+
+    Rendering::SkySettings color{};
+    color.environmentTexture = TextureHandle{1u, 1u};
+    color.backdropColor = ColorLinear(0.1f, 0.2f, 0.3f);
+    EXPECT_EQ(ClassifySkyBackdrop(color), SkyBackdropKind::Color);
+    EXPECT_EQ(ClassifySkyLighting(color), SkyLightingKind::Hdri);
+
+    // A gradient sky with no Skybox: the gradient is both the backdrop and the lighting.
+    Rendering::SkySettings gradient{};
+    gradient.skyMode = static_cast<uint32_t>(Components::SkyMode::Gradient);
+    EXPECT_EQ(ClassifySkyBackdrop(gradient), SkyBackdropKind::Gradient);
+    EXPECT_EQ(ClassifySkyLighting(gradient), SkyLightingKind::Gradient);
+
+    const Rendering::SkySettings atmosphere{};
+    EXPECT_EQ(ClassifySkyBackdrop(atmosphere), SkyBackdropKind::Atmosphere);
+    EXPECT_EQ(ClassifySkyLighting(atmosphere), SkyLightingKind::Atmosphere);
 }
 
 // A new fog takes its colour from the sky, and so does the frame no volume covers.

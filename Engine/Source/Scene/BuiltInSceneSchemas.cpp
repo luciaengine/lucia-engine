@@ -3820,6 +3820,40 @@ class AmbientLightSchema final : public ISceneComponentSchema
     }
 };
 
+static bool ParseSkyboxBackdrop(std::string_view value, Components::SkyboxBackdrop& out, std::string* outError)
+{
+    const std::string lowered = ToLowerAscii(value);
+    for (uint32 i = 0; i < Components::kSkyboxBackdropCount; ++i)
+    {
+        if (lowered == ToLowerAscii(Components::kSkyboxBackdropNames[i]))
+        {
+            out = static_cast<Components::SkyboxBackdrop>(i);
+            return true;
+        }
+    }
+    if (outError)
+        *outError = "'" + std::string(value) + "' is not a Skybox backdrop; valid backdrops: " +
+                    std::string(Components::SkyboxBackdropName(Components::SkyboxBackdrop::Hdri)) + " (the HDRI), " +
+                    std::string(Components::SkyboxBackdropName(Components::SkyboxBackdrop::Image)) + " (an image), " +
+                    std::string(Components::SkyboxBackdropName(Components::SkyboxBackdrop::Color)) + " (a color).";
+    return false;
+}
+
+// The Image backdrop's GUID, or null when the field is empty or holds no GUID.
+static GUID SkyboxBackdropImageGuid(const Components::Skybox& skybox)
+{
+    if (skybox.BackdropAssetGuid[0] == '\0')
+        return GUID::Null();
+    try
+    {
+        return GUID(std::string(skybox.GetBackdropAssetGuid()));
+    }
+    catch (...)
+    {
+        return GUID::Null();
+    }
+}
+
 class SkyboxSchema final : public ISceneComponentSchema
 {
   public:
@@ -3860,6 +3894,16 @@ class SkyboxSchema final : public ISceneComponentSchema
             outLines.push_back(std::string("Skybox.HDRI = ") +
                                FormatAssetReferenceForSave(ctx, g, c->GetHDRIPath()));
         }
+        outLines.push_back(std::string("Skybox.Backdrop = ") + std::string(Components::SkyboxBackdropName(c->Backdrop)));
+        // An empty image slot has nothing to reference: skip the line rather than write an empty [].
+        const GUID backdropImage = SkyboxBackdropImageGuid(*c);
+        if (!backdropImage.IsNull() || ctx.WriteEveryField)
+            outLines.push_back(std::string("Skybox.BackdropImage = ") +
+                               FormatAssetReferenceForSave(ctx, backdropImage, ""));
+        outLines.push_back(std::string("Skybox.BackdropRotationDegrees = ") + FormatFloat(c->BackdropRotationDegrees));
+        outLines.push_back(std::string("Skybox.BackdropIntensity = ") + FormatFloat(c->BackdropIntensity));
+        outLines.push_back(std::string("Skybox.BackdropColor = ") +
+                           FormatFloat3(c->BackdropColor.r, c->BackdropColor.g, c->BackdropColor.b));
     }
 
     bool ApplyProperty(ECS::World& world,
@@ -3980,6 +4024,54 @@ class SkyboxSchema final : public ISceneComponentSchema
                 }
             }
         }
+        else if (property == "backdrop")
+        {
+            if (!ParseSkyboxBackdrop(value, c.Backdrop, outError))
+                return false;
+        }
+        else if (property == "backdropimage")
+        {
+            SceneValue sv{};
+            if (!ParseValue(value, sv, outError))
+                return false;
+            AssetReference ref{};
+            std::string err;
+            if (!TryResolveAssetReference(ctx, sv, AssetType::Texture, ref, &err))
+            {
+                if (outError)
+                    *outError = err.empty() ? "Skybox.BackdropImage: invalid reference" : err;
+                return false;
+            }
+            std::memset(c.BackdropAssetGuid, 0, sizeof(c.BackdropAssetGuid));
+            if (!ref.guid.IsNull())
+            {
+                const std::string gs = ref.guid.ToString();
+                std::memcpy(c.BackdropAssetGuid, gs.data(), std::min(gs.size(), sizeof(c.BackdropAssetGuid) - 1));
+            }
+        }
+        else if (property == "backdroprotationdegrees")
+        {
+            if (!ParseFloat(value, c.BackdropRotationDegrees, outError))
+                return false;
+        }
+        else if (property == "backdropintensity")
+        {
+            if (!ParseClampedFloat(value, c.BackdropIntensity, 0.0f, std::numeric_limits<float>::max(), outError))
+                return false;
+        }
+        else if (property == "backdropcolor")
+        {
+            Float3 v{c.BackdropColor.r, c.BackdropColor.g, c.BackdropColor.b};
+            if (!ParseFloat3(value, v))
+            {
+                if (outError)
+                    *outError = "Skybox.BackdropColor must be (x, y, z)";
+                return false;
+            }
+            c.BackdropColor.r = v.X;
+            c.BackdropColor.g = v.Y;
+            c.BackdropColor.b = v.Z;
+        }
         else
         {
             return ReportUnknownField(ctx, GetComponentName(), property, outError);
@@ -4003,7 +4095,11 @@ class SkyboxSchema final : public ISceneComponentSchema
                                   const AssetRefVisitor& visitor) const override
     {
         const auto* c = world.GetComponent<Components::Skybox>(entity);
-        if (!c || !visitor || c->HDRIAssetGuid[0] == '\0')
+        if (!c || !visitor)
+            return;
+        if (const GUID image = SkyboxBackdropImageGuid(*c); !image.IsNull())
+            visitor(image, AssetType::Texture, std::string_view{}, "backdropimage");
+        if (c->HDRIAssetGuid[0] == '\0')
             return;
         GUID g = GUID::Null();
         try
