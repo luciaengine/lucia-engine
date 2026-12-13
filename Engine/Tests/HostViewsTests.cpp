@@ -560,6 +560,30 @@ TEST(HostViewsTests, AViewNoFrameRecordsIsReleased)
     scene.Views->EndFrame();
     EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore) << "an unrecorded view retires";
 }
+// A material binds a render target before a frame writes it: Realize makes the texture at once, and again at a new
+// size.
+TEST(HostViewsTests, ARealizedTargetHasItsTextureBeforeAFrameWritesIt)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    Engine::Renderer::RenderTargetTextures& targets = scene.Views->Targets();
+    const RenderTargetTextureHandle target =
+        targets.Create(RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::RGBA8_UNORM, false, "Realized"});
+    const TextureHandle first = targets.Realize(target);
+    ASSERT_TRUE(first.IsValid());
+    EXPECT_EQ(targets.Texture(target), first);
+    EXPECT_EQ(targets.Width(target), uint32_t{kViewSize});
+    EXPECT_EQ(targets.Realize(target), first) << "a texture at its size is made once";
+    targets.Resize(target, kViewSize / 2, kViewSize);
+    const TextureHandle resized = targets.Realize(target);
+    ASSERT_TRUE(resized.IsValid());
+    EXPECT_NE(resized, first) << "a new size makes a new texture";
+    EXPECT_EQ(targets.Width(target), uint32_t{kViewSize / 2});
+    targets.Destroy(target);
+}
+
 // The web library's pipeline, in place of the world-only pipeline the scene pins.
 bool PinWebPipeline(RenderServices& services)
 {
