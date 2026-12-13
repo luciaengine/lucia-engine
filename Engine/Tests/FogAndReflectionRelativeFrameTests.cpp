@@ -130,6 +130,17 @@ class OceanMirrorNode final : public IRenderPipelineNode
     bool Initialize(std::string, std::string, std::string*) override { return true; }
     void DeclareForView(ViewDeclare& d) override
     {
+        // The first declare allocates the capture view, so keep the id and not the reference.
+        const ViewId viewId = d.View.id;
+        if (m_Mirror.DeclareForView(d, m_SeaLevel, 1.0f))
+            return;
+        // The mirror declines until the render extraction marks its capture view as extracted.
+        const Ocean::OceanPlanarReflection::Mirror* declined = m_Mirror.Find(viewId);
+        const ViewDesc* capture = declined ? d.Services.Views().FindViewDesc(declined->Capture.View) : nullptr;
+        if (!capture)
+            return;
+        d.Services.Views().MarkViewExtracted(capture->id, d.Frame.FrameIndex());
+        d.Services.Views().MarkWorldExtracted(capture->worldId, d.Frame.FrameIndex());
         m_Mirror.DeclareForView(d, m_SeaLevel, 1.0f);
     }
 

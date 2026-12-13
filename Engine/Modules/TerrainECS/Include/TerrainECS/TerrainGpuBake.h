@@ -301,27 +301,32 @@ inline SurfaceRuleBindingSizes ComputeSurfaceRuleBindingSizes(size_t ruleCount,
 // EXACT_END_SECTOR_STEP_BITS in terrain_height_bake.comp).
 inline constexpr uint32 kExactEndSectorStepBits = 16u;
 
-// Push constants for one tile's bake dispatch (mirror PushConstants in
-// terrain_height_bake.comp). 148 bytes, matching PushConstants in terrain_height_bake.comp.
+// A neighbor slot of TerrainHeightBakePush that holds no tile (mirror PUSH_NO_NEIGHBOR in terrain_height_bake.comp).
+inline constexpr uint16 kBakeNoNeighborSlot = 0xFFFFu;
+
+// Push constants for one tile's bake dispatch (mirror PushConstants in terrain_height_bake.comp). 128 bytes,
+// Vulkan's guaranteed maxPushConstantsSize: a new field needs a field packed or removed. Each pair of adjacent
+// 16-bit fields is one uint of the shader's block, the first field in its low bits.
 struct TerrainHeightBakePush
 {
     int32  RectMinX;   // tile-local interior sample rect (inclusive origin)
     int32  RectMinZ;
-    uint32 RectW;      // rect width  in samples (maxX - minX + 1)
-    uint32 RectH;      // rect height in samples
+    uint16 RectW;      // rect width  in samples (maxX - minX + 1)
+    uint16 RectH;      // rect height in samples
 
     float TileSize;    // tile world size (square)
     float HeightScale;
 
     float  BaseFreq;   // the base value noise's stack (Terrain::TerrainNoiseStack)
     float  BaseGain;
-    uint32 BaseOctaves;
+    uint16 BaseOctaves;
+    uint16 NormalReadsUploadedHeight = 0; // nonzero: the normal kernel reads sculpt-uploaded heights and the neighbors
     uint32 BaseSeed;
 
     uint32 Slot;       // atlas slot for this tile
     uint32 ModifierCount;
-    uint32 TileRes;    // interior samples per tile axis
-    uint32 SlotsPerRow;
+    uint16 TileRes;    // interior samples per tile axis
+    uint16 SlotsPerRow;
     // Surface rule rows in the row buffer (SPLAT kernel only; 0 for height/normal). Rules
     // composite on top of the procedural classification in buffer order.
     uint32 SurfaceRuleCount;
@@ -330,11 +335,11 @@ struct TerrainHeightBakePush
     // the flatten branch measures its world-space target against this, mirroring NormalizedHeightForWorldY on the
     // CPU arm.
     float TerrainOriginY;
-    uint32 NormalReadsUploadedHeight = 0;
-    uint32 NormalNeighborLeft = 0xFFFFFFFFu;
-    uint32 NormalNeighborRight = 0xFFFFFFFFu;
-    uint32 NormalNeighborUp = 0xFFFFFFFFu;
-    uint32 NormalNeighborDown = 0xFFFFFFFFu;
+    // The atlas slots of the four neighbor tiles for the normal kernel, or kBakeNoNeighborSlot.
+    uint16 NormalNeighborLeft = kBakeNoNeighborSlot;
+    uint16 NormalNeighborRight = kBakeNoNeighborSlot;
+    uint16 NormalNeighborUp = kBakeNoNeighborSlot;
+    uint16 NormalNeighborDown = kBakeNoNeighborSlot;
     float BaseAmplitude = 0.0f; // the base stack's Amplitude (Terrain::TerrainNoiseStack)
 
     // The tile's place in the terrain's tile grid and the grid's size and origin (XZ) in the terrain's bake frame
@@ -355,8 +360,9 @@ struct TerrainHeightBakePush
     float ExactEndLocalX = 0.0f;
     float ExactEndLocalZ = 0.0f;
 };
-static_assert(offsetof(TerrainHeightBakePush, BaseAmplitude) == 84);
-static_assert(sizeof(TerrainHeightBakePush) == 148, "TerrainHeightBakePush must match terrain_height_bake.comp push_constant layout");
+static_assert(offsetof(TerrainHeightBakePush, BaseSeed) == 32);
+static_assert(offsetof(TerrainHeightBakePush, BaseAmplitude) == 64);
+static_assert(sizeof(TerrainHeightBakePush) == 128, "TerrainHeightBakePush must match terrain_height_bake.comp push_constant layout");
 
 // One tile's GPU height-bake request. The TerrainModifierSystem records these (with the
 // tile-local sample rect it would have CPU-baked) onto the service when the GPU path is

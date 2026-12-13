@@ -714,6 +714,17 @@ static uint32 FindFullAtlasNeighborSlot(const AtlasIndirectionTable& table, bool
     return row.Slot;
 }
 
+// True when an atlas slot, or no slot, fits a neighbor field of the bake push.
+static bool FitsBakeNeighborSlot(uint32 slot)
+{
+    return slot == kAtlasNoSlot || slot < kBakeNoNeighborSlot;
+}
+
+static uint16 ToBakeNeighborSlot(uint32 slot)
+{
+    return slot == kAtlasNoSlot ? kBakeNoNeighborSlot : static_cast<uint16>(slot);
+}
+
 static bool QueueAtlasRegionNormals(TerrainRenderFeature& feature, TerrainHandle handle,
                                     const AtlasIndirectionTable& table, const AtlasGeometry& geometry,
                                     const TileCoord& coord, uint32 slot, float32 tileWorld, float32 heightScale,
@@ -727,26 +738,32 @@ static bool QueueAtlasRegionNormals(TerrainRenderFeature& feature, TerrainHandle
     const bool needsRight = x1 == last && neighbors.Right;
     const bool needsUp = z0 == 0 && neighbors.Up;
     const bool needsDown = z1 == last && neighbors.Down;
+    const uint32 left = FindFullAtlasNeighborSlot(table, needsLeft, coord.X - 1, coord.Z);
+    const uint32 right = FindFullAtlasNeighborSlot(table, needsRight, coord.X + 1, coord.Z);
+    const uint32 up = FindFullAtlasNeighborSlot(table, needsUp, coord.X, coord.Z - 1);
+    const uint32 down = FindFullAtlasNeighborSlot(table, needsDown, coord.X, coord.Z + 1);
+    if ((needsLeft && left == kAtlasNoSlot) || (needsRight && right == kAtlasNoSlot) ||
+        (needsUp && up == kAtlasNoSlot) || (needsDown && down == kAtlasNoSlot))
+        return false;
+    // The push holds a neighbor slot in 16 bits. A slot that does not fit declines; the CPU derives the normals.
+    if (!FitsBakeNeighborSlot(left) || !FitsBakeNeighborSlot(right) || !FitsBakeNeighborSlot(up) ||
+        !FitsBakeNeighborSlot(down))
+        return false;
     TerrainHeightBakePush normal{};
     normal.RectMinX = x0;
     normal.RectMinZ = z0;
-    normal.RectW = static_cast<uint32>(x1 - x0 + 1);
-    normal.RectH = static_cast<uint32>(z1 - z0 + 1);
+    normal.RectW = static_cast<uint16>(x1 - x0 + 1);
+    normal.RectH = static_cast<uint16>(z1 - z0 + 1);
     normal.Slot = slot;
     normal.TileSize = tileWorld;
     normal.HeightScale = heightScale;
-    normal.TileRes = geometry.TileRes;
-    normal.SlotsPerRow = geometry.SlotsPerRow;
+    normal.TileRes = static_cast<uint16>(geometry.TileRes);
+    normal.SlotsPerRow = static_cast<uint16>(geometry.SlotsPerRow);
     normal.NormalReadsUploadedHeight = 1;
-    normal.NormalNeighborLeft = FindFullAtlasNeighborSlot(table, needsLeft, coord.X - 1, coord.Z);
-    normal.NormalNeighborRight = FindFullAtlasNeighborSlot(table, needsRight, coord.X + 1, coord.Z);
-    normal.NormalNeighborUp = FindFullAtlasNeighborSlot(table, needsUp, coord.X, coord.Z - 1);
-    normal.NormalNeighborDown = FindFullAtlasNeighborSlot(table, needsDown, coord.X, coord.Z + 1);
-    if ((needsLeft && normal.NormalNeighborLeft == kAtlasNoSlot) ||
-        (needsRight && normal.NormalNeighborRight == kAtlasNoSlot) ||
-        (needsUp && normal.NormalNeighborUp == kAtlasNoSlot) ||
-        (needsDown && normal.NormalNeighborDown == kAtlasNoSlot))
-        return false;
+    normal.NormalNeighborLeft = ToBakeNeighborSlot(left);
+    normal.NormalNeighborRight = ToBakeNeighborSlot(right);
+    normal.NormalNeighborUp = ToBakeNeighborSlot(up);
+    normal.NormalNeighborDown = ToBakeNeighborSlot(down);
     return feature.QueueAtlasSculptNormals(handle, normal);
 }
 
@@ -1933,20 +1950,20 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                                     TerrainHeightBakePush& p = d.Push;
                                     p.RectMinX = rq.RectMinX;
                                     p.RectMinZ = rq.RectMinZ;
-                                    p.RectW = static_cast<uint32>(rq.RectMaxX - rq.RectMinX + 1);
-                                    p.RectH = static_cast<uint32>(rq.RectMaxZ - rq.RectMinZ + 1);
+                                    p.RectW = static_cast<uint16>(rq.RectMaxX - rq.RectMinX + 1);
+                                    p.RectH = static_cast<uint16>(rq.RectMaxZ - rq.RectMinZ + 1);
                                     p.TileSize = rq.TileSize;
                                     p.HeightScale = batch.HeightScale;
                                     p.TerrainOriginY = batch.TerrainOriginY;
                                     p.BaseFreq = batch.BaseFreq;
                                     p.BaseGain = batch.BaseGain;
-                                    p.BaseOctaves = batch.BaseOctaves;
+                                    p.BaseOctaves = static_cast<uint16>(batch.BaseOctaves);
                                     p.BaseSeed = batch.BaseSeed;
                                     p.BaseAmplitude = batch.BaseAmplitude;
                                     p.Slot = ref.Slot;
                                     p.ModifierCount = modSizes.KernelModifierCount;
-                                    p.TileRes = geo.TileRes;
-                                    p.SlotsPerRow = geo.SlotsPerRow;
+                                    p.TileRes = static_cast<uint16>(geo.TileRes);
+                                    p.SlotsPerRow = static_cast<uint16>(geo.SlotsPerRow);
                                     p.TileX = rq.TileX;
                                     p.TileZ = rq.TileZ;
                                     p.TilesX = geo.TilesPerAxisX;

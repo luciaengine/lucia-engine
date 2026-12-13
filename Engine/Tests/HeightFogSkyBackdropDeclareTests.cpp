@@ -1020,9 +1020,9 @@ TEST(RenderPipelineDeclareTests, TheFrameTheLightingMovesToAnOldSurfaceSkyViewLu
     f.Down();
 }
 
-// A sky-view LUT pass that is declared and does not record (its pipeline is missing, as after a shader
-// compile error) leaves the cubes baked from a LUT the frame did not write. Once the LUT records, the next
-// bake the throttle allows runs, and then a still sky bakes no more.
+// A sky-view LUT pass whose pipeline is missing (as after a shader compile error) fails its preparation, and
+// the frame is dropped: the cubes do not bake from a LUT the frame did not write. Once the LUT records, the
+// next bake the throttle allows runs, and then a still sky bakes no more.
 TEST(RenderPipelineDeclareTests, CubesBakedFromASkyViewLutThatDidNotRecordBakeAgainOnceItRecords)
 {
     SkyBackdropFixture f;
@@ -1040,7 +1040,7 @@ TEST(RenderPipelineDeclareTests, CubesBakedFromASkyViewLutThatDidNotRecordBakeAg
     const Rendering::SkyViewLutDigestState& camera = renderer.SkyViewLutState(Rendering::SkyViewLut::Camera);
     const uint64_t stillLut = camera.ComputedDigest();
 
-    // An id no pipeline holds: the LUT pass finds no pipeline and returns before its dispatch.
+    // An id no pipeline holds: the LUT pass fails its preparation and the frame records nothing.
     ComputePipelineId& pipeline = SkyRendererTestAccess::SkyViewLutPipeline(renderer);
     const ComputePipelineId shipped = pipeline;
     ASSERT_TRUE(shipped.IsValid()) << "the LUT has no pipeline yet; the check is void";
@@ -1050,14 +1050,13 @@ TEST(RenderPipelineDeclareTests, CubesBakedFromASkyViewLutThatDidNotRecordBakeAg
     frames.Step();
     pipeline = shipped;
     ASSERT_EQ(camera.ComputedDigest(), stillLut) << "the LUT recorded without its pipeline; the check is void";
-    ASSERT_EQ(frames.Ibl.GetBakeCount(), bakesBefore + 1u)
-        << "the cubes did not bake in the frame the LUT did not record; the check is void";
+    ASSERT_EQ(frames.Ibl.GetBakeCount(), bakesBefore) << "the cubes baked in the frame the LUT did not record";
 
     bool rebaked = false;
     for (uint32_t i = 0; i < IblBakeFrames::kMaxSettleFrames && !(rebaked && frames.Settled()); ++i)
     {
         frames.Step();
-        rebaked = frames.Ibl.GetBakeCount() > bakesBefore + 1u;
+        rebaked = frames.Ibl.GetBakeCount() > bakesBefore;
     }
     ASSERT_NE(camera.ComputedDigest(), stillLut) << "the LUT did not record once its pipeline came back";
     ASSERT_TRUE(rebaked) << "the cubes keep the sky of a LUT the frame did not write";
@@ -1741,9 +1740,9 @@ TEST(RenderPipelineDeclareTests, AMeanPassThatRecordsNoDispatchIsDeclaredAgainIn
     f.Down();
 }
 
-// A sky-view LUT pass that is declared and does not record (its pipeline is missing, as after a shader
-// compile error) leaves the mean sampled from a LUT the frame did not write. Once the LUT records, the mean
-// is computed again and equals the mean of the written LUT, and then a still sky computes it no more.
+// A sky-view LUT pass whose pipeline is missing (as after a shader compile error) fails its preparation, and
+// the frame is dropped: the mean is not sampled from a LUT the frame did not write. Once the LUT records, the
+// mean is computed again and equals the mean of the written LUT, and then a still sky computes it no more.
 TEST(RenderPipelineDeclareTests, ASkyHorizonMeanFromASkyViewLutThatDidNotRecordIsComputedAgainOnceItRecords)
 {
     SkyBackdropFixture f;
@@ -1760,7 +1759,7 @@ TEST(RenderPipelineDeclareTests, ASkyHorizonMeanFromASkyViewLutThatDidNotRecordI
     const Rendering::SkyViewLutDigestState& camera = renderer.SkyViewLutState(Rendering::SkyViewLut::Camera);
     const uint64_t stillLut = camera.ComputedDigest();
 
-    // An id no pipeline holds: the LUT pass finds no pipeline and returns before its dispatch.
+    // An id no pipeline holds: the LUT pass fails its preparation and the frame records nothing.
     ComputePipelineId& pipeline = SkyRendererTestAccess::SkyViewLutPipeline(renderer);
     const ComputePipelineId shipped = pipeline;
     ASSERT_TRUE(shipped.IsValid()) << "the LUT has no pipeline yet; the check is void";
@@ -1771,8 +1770,8 @@ TEST(RenderPipelineDeclareTests, ASkyHorizonMeanFromASkyViewLutThatDidNotRecordI
     window.Execute(f);
     pipeline = shipped;
     ASSERT_EQ(camera.ComputedDigest(), stillLut) << "the LUT recorded without its pipeline; the check is void";
-    ASSERT_EQ(SkyRendererTestAccess::HorizonMeanDispatchCount(renderer), 2u)
-        << "the mean did not dispatch in the frame the LUT did not record; the check is void";
+    ASSERT_EQ(SkyRendererTestAccess::HorizonMeanDispatchCount(renderer), 1u)
+        << "the mean dispatched in the frame the LUT did not record";
 
     window.Declare(f, frameIndex++);
     EXPECT_TRUE(DeclaresHorizonMeanWriter(window.Frame)) << "the mean keeps the sky of a LUT the frame did not write";
