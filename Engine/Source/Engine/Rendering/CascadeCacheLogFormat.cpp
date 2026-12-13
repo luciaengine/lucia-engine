@@ -95,48 +95,34 @@ std::string FormatCascadeCacheCauseHistogramForCascade(const CascadeShadowCache:
     return FormatCascadeCacheCauseHistogram(cascadeOnly, casterContentVersion);
 }
 
-bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window, bool enabled, uint32_t windowFrames)
+bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window,
+                               const DepthUnderDrawReasonCounts& underDrawReasons, bool enabled,
+                               uint32_t windowFrames)
 {
     // A restore of a kept static layer draws only the dynamic casters: it is a hit, as a skip is.
     const uint64_t hits =
         window.Skipped + window.StaticModeCounts[static_cast<size_t>(StaticCasterLayerMode::Restore)];
-    // A sustained orbit re-renders every frame for these causes. That is not a storm.
-    constexpr CascadeCacheDirtyCause kMotionCauses[] = {CascadeCacheDirtyCause::CameraChanged,
-                                                        CascadeCacheDirtyCause::CascadeFitChanged,
-                                                        CascadeCacheDirtyCause::CullNotSettled};
-    uint64_t motion = 0;
+    // A sustained orbit or a swaying forest re-renders every frame for these causes. That is not a storm.
+    constexpr CascadeCacheDirtyCause kMotionCauses[] = {
+        CascadeCacheDirtyCause::CameraChanged, CascadeCacheDirtyCause::CascadeFitChanged,
+        CascadeCacheDirtyCause::CullNotSettled, CascadeCacheDirtyCause::CasterDeformed};
+    // An under-draw for one of these reasons waits on content or on an empty slice. Its re-render is owed.
+    constexpr DepthUnderDrawReason kOwedReasons[] = {
+        DepthUnderDrawReason::EmptySlice,          DepthUnderDrawReason::MaterialPending,
+        DepthUnderDrawReason::MeshPending,         DepthUnderDrawReason::MeshNotDrawable,
+        DepthUnderDrawReason::TexturesPending,     DepthUnderDrawReason::DepthVariantPending,
+        DepthUnderDrawReason::BindPending,         DepthUnderDrawReason::ScatterPending};
+    uint64_t expected = 0;
     for (const CascadeCacheDirtyCause cause : kMotionCauses)
-        motion += window.CauseCounts[static_cast<size_t>(cause)];
+        expected += window.CauseCounts[static_cast<size_t>(cause)];
+    for (const DepthUnderDrawReason reason : kOwedReasons)
+        expected += underDrawReasons[static_cast<size_t>(reason)];
     const uint64_t misses =
         window.Evaluated - window.CauseCounts[static_cast<size_t>(CascadeCacheDirtyCause::Cached)];
-    // The window is camera motion when motion causes make at least this percentage of its misses.
-    constexpr uint64_t kMotionMissPercent = 95;
-    const bool motionWindow = misses > 0 && motion * 100 >= misses * kMotionMissPercent;
-    return enabled && hits == 0 && window.Evaluated >= windowFrames && !motionWindow;
-}
-
-bool WindowMissesAreExpected(const CascadeShadowCache::Stats& window,
-                             const DepthUnderDrawReasonCounts& underDrawReasons)
-{
-    const auto count = [&window](CascadeCacheDirtyCause c)
-    { return window.CauseCounts[static_cast<size_t>(c)]; };
-    const uint64_t missW = window.Evaluated - window.Skipped;
-    if (missW == 0)
-        return false;
-    const uint64_t motionW = count(CascadeCacheDirtyCause::CameraChanged) +
-                             count(CascadeCacheDirtyCause::CascadeFitChanged) +
-                             count(CascadeCacheDirtyCause::CullNotSettled) +
-                             count(CascadeCacheDirtyCause::CasterDeformed);
-    const uint64_t pendingW =
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::EmptySlice)] +
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::MaterialPending)] +
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::MeshPending)] +
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::MeshNotDrawable)] +
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::TexturesPending)] +
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::DepthVariantPending)] +
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::BindPending)] +
-        underDrawReasons[static_cast<size_t>(DepthUnderDrawReason::ScatterPending)];
-    return (motionW + pendingW) * 100 >= missW * 95;
+    // The window is expected when these causes make at least this percentage of its misses.
+    constexpr uint64_t kExpectedMissPercent = 95;
+    const bool expectedWindow = misses > 0 && expected * 100 >= misses * kExpectedMissPercent;
+    return enabled && hits == 0 && window.Evaluated >= windowFrames && !expectedWindow;
 }
 
 } // namespace Engine::Renderer

@@ -314,9 +314,12 @@ TEST(BlockCompressedFormatRules, BlockHelpersAgree)
     EXPECT_TRUE(Rendering::IsBlockCompressedFormat(TextureFormat::BC7_SRGB));
     EXPECT_TRUE(Rendering::IsBlockCompressedFormat(TextureFormat::BC5_UNORM));
     EXPECT_TRUE(Rendering::IsBlockCompressedFormat(TextureFormat::BC1_UNORM));
+    EXPECT_TRUE(Rendering::IsBlockCompressedFormat(TextureFormat::BC3_SRGB));
     EXPECT_FALSE(Rendering::IsBlockCompressedFormat(TextureFormat::RGBA8_SRGB));
 
     EXPECT_EQ(Rendering::BytesPerBlock(TextureFormat::BC1_UNORM), 8u);
+    EXPECT_EQ(Rendering::BytesPerBlock(TextureFormat::BC3_UNORM), 16u);
+    EXPECT_EQ(Rendering::BytesPerBlock(TextureFormat::BC3_SRGB), 16u);
     EXPECT_EQ(Rendering::BytesPerBlock(TextureFormat::BC5_UNORM), 16u);
     EXPECT_EQ(Rendering::BytesPerBlock(TextureFormat::BC7_UNORM), 16u);
     EXPECT_EQ(Rendering::BytesPerBlock(TextureFormat::BC7_SRGB), 16u);

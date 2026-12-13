@@ -1613,6 +1613,9 @@ static std::optional<Rendering::TextureFormat> ResolveContainerGpuFormat(const R
     case GameEngine::TextureFormat::BC1:
         format = srgb ? Rendering::TextureFormat::BC1_SRGB : Rendering::TextureFormat::BC1_UNORM;
         break;
+    case GameEngine::TextureFormat::BC3:
+        format = srgb ? Rendering::TextureFormat::BC3_SRGB : Rendering::TextureFormat::BC3_UNORM;
+        break;
     case GameEngine::TextureFormat::BC4:
         format = Rendering::TextureFormat::BC4_UNORM;
         break;
