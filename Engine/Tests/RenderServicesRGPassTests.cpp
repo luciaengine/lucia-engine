@@ -1247,6 +1247,17 @@ TEST(RenderServicesRGPassTests, OnlyTheAreaShadowCameraMarksItsDistanceDepth)
 
 namespace
 {
+// Brings the fixture up with the static layers kept. The kept layers are the subject, so they stay on a device that
+// prefers redrawing its static casters (AMD).
+bool UpWithKeptStaticLayers(RsFixture& f)
+{
+    if (!f.Up())
+        return false;
+    auto& caps = const_cast<Rendering::RenderingDeviceCapabilities&>(f.Device->GetCapabilities());
+    caps.prefersRedrawingStaticShadowCasters = false;
+    return true;
+}
+
 // The physicals one frame gives a view: its shadow array and, when the view keeps one, its static layer.
 struct ShadowPhysicals
 {
@@ -1295,7 +1306,7 @@ ShadowPhysicals DeclareCascadesAndCopyTheLastLayer(RsFixture& f, ShadowMapRender
 TEST(RenderServicesRGPassTests, AViewThatKeepsAStaticLayerGetsItAndATransferArray)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1428,7 +1439,7 @@ uint64_t PoolTextureBytes(const RenderGraph::RGResourcePool& pool, const std::st
 TEST(RenderServicesRGPassTests, EveryCascadeCapturesOnAFrameOfItsOwnThenRestoresItsStaticLayer)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1471,7 +1482,7 @@ TEST(RenderServicesRGPassTests, EveryCascadeCapturesOnAFrameOfItsOwnThenRestores
 TEST(RenderServicesRGPassTests, AKeepSwitchChangeInsideAFrameRestoresNoEarlierLayer)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1508,7 +1519,7 @@ TEST(RenderServicesRGPassTests, AKeepSwitchChangeInsideAFrameRestoresNoEarlierLa
 TEST(RenderServicesRGPassTests, AKeptLayerThePoolFreesStartsTheCaptureDelayOver)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1582,7 +1593,7 @@ TEST(RenderServicesRGPassTests, AKeptLayerThePoolFreesStartsTheCaptureDelayOver)
 TEST(RenderServicesRGPassTests, AReleasedViewsStaticLayersAreFreedByThePool)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
