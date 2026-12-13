@@ -300,7 +300,7 @@ public:
 
     /**
      * @brief Per-mip byte ranges into GetPixelData(). Non-empty only for
-     * container formats that author mip chains (KTX2); level 0 first.
+     * container formats that author mip chains (KTX2, DDS); level 0 first.
      */
     const std::vector<TextureMipDesc>& GetMipChain() const { return m_MipChain; }
 

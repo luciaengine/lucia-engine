@@ -353,12 +353,12 @@ TEST(ThumbnailServiceRouting, ARepeatedRequestForASmallImageIsAnsweredThroughThe
 
     Recorder first;
     fixture.Service.GetOrRequest(source, 64, first.Callback());
-    ASSERT_TRUE(first.WaitForCount(1));
+    ASSERT_TRUE(first.PumpUntilCount(fixture.Service, 1));
     EXPECT_EQ(first.Results[0], "capture.png");
 
     Recorder repeat;
     fixture.Service.GetOrRequest(source, 64, repeat.Callback());
-    ASSERT_TRUE(repeat.WaitForCount(1, std::chrono::seconds(2))) << "the repeated request was never answered";
+    ASSERT_TRUE(repeat.PumpUntilCount(fixture.Service, 1)) << "the repeated request was never answered";
     EXPECT_EQ(repeat.Results[0], "capture.png");
 }
 
@@ -859,6 +859,7 @@ TEST(ThumbnailServiceRouting, UndecodableImagesMarkElementUnavailableWithOneWarn
             corruptEl->HasClass(GameEngine::Editor::kThumbnailPendingClass)) &&
            std::chrono::steady_clock::now() < deadline)
     {
+        fixture.Service.BeginFrame();
         ui->DrainDeferredActionsOnce();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
@@ -878,12 +879,12 @@ TEST(ThumbnailServiceRouting, UndecodableImagesMarkElementUnavailableWithOneWarn
     // the raw broken path.
     Recorder largerGarbage;
     EXPECT_TRUE(fixture.Service.GetOrRequest(garbage, 256, largerGarbage.Callback()).empty());
-    ASSERT_TRUE(largerGarbage.WaitForCount(1));
+    ASSERT_TRUE(largerGarbage.PumpUntilCount(fixture.Service, 1));
     EXPECT_TRUE(largerGarbage.Results[0].empty());
 
     Recorder largerCorrupt;
     EXPECT_TRUE(fixture.Service.GetOrRequest(smallCorrupt, 256, largerCorrupt.Callback()).empty());
-    ASSERT_TRUE(largerCorrupt.WaitForCount(1));
+    ASSERT_TRUE(largerCorrupt.PumpUntilCount(fixture.Service, 1));
     EXPECT_TRUE(largerCorrupt.Results[0].empty());
 
     Logger::Log::Flush();
