@@ -1585,6 +1585,7 @@ add_executable(GraphPanelHistoryTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphNest.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphTransitionStore.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/NodeColorSettings.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
 )
 target_include_directories(GraphPanelHistoryTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
@@ -1832,6 +1833,7 @@ add_executable(LightInspectorTests
 	LightInspectorTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/LightInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/LuxText.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
 )
 target_include_directories(LightInspectorTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
@@ -2662,6 +2664,7 @@ add_executable(AnimationPanelReconcileTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/EditorContextMenu/UIContextMenu.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/EditorContextMenu/InterceptableContextMenu.cpp
 	AnimationPanelLeafStubs.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
 )
 target_include_directories(AnimationPanelReconcileTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
