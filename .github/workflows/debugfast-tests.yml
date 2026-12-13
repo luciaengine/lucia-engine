@@ -58,8 +58,20 @@ jobs:
             curl -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
             sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain stable
           fi
-          echo "CARGO_BIN_DIR=$(dirname "$(command -v cargo)")" >> "$GITHUB_ENV"
-          echo "$(dirname "$(command -v cargo)")" >> "$GITHUB_PATH"
+          cargo_dir="$(dirname "$(command -v cargo)")"
+          echo "CARGO_BIN_DIR=${cargo_dir}" >> "$GITHUB_ENV"
+          echo "${cargo_dir}" >> "$GITHUB_PATH"
+          # The sculta port's cmake process inherits neither PATH nor GITHUB_ENV,
+          # so the directory travels in a file under the shared downloads root.
+          if [ -n "${VCPKG_DOWNLOADS}" ]; then
+            downloads="${VCPKG_DOWNLOADS}"
+          elif [ -n "${XDG_CACHE_HOME}" ]; then
+            downloads="${XDG_CACHE_HOME}/vcpkg/downloads"
+          else
+            downloads="${HOME}/.cache/vcpkg/downloads"
+          fi
+          mkdir -p "${downloads}"
+          printf '%s' "${cargo_dir}" > "${downloads}/cargo-bin-dir.txt"
 
       # The vcpkg binary cache, keyed the way the WebAssembly Release workflow
       # keys it, with the Linux port folders in place of the macOS ones.
@@ -159,6 +171,12 @@ jobs:
             Split-Path $cargo.Source | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             "CARGO_BIN_DIR=$(Split-Path $cargo.Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
             Write-Host "cargo: $($cargo.Source)"
+            # The sculta port's cmake process inherits neither PATH nor
+            # GITHUB_ENV, so the directory travels in a file under the shared
+            # downloads root (VcpkgPin.cmake resolves the same root).
+            $downloads = if ($env:VCPKG_DOWNLOADS) { $env:VCPKG_DOWNLOADS } else { "$env:LOCALAPPDATA\vcpkg\downloads" }
+            New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+            Set-Content -Path "$downloads\cargo-bin-dir.txt" -Value (Split-Path $cargo.Source) -Encoding utf8 -NoNewline
           }
 
       # The vcpkg binary cache, keyed like the Linux job's. Vcpkg reads
