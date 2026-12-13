@@ -333,6 +333,79 @@ ColorLinear CurveDrivenHue(const std::optional<ColorLinear>& sunHue, const std::
     return HueOf(blend).value_or(favoured);
 }
 
+// One texture role of a Skybox for a frame: the texture the sky uses and the GUID whose upload it is.
+struct SkyboxTexture
+{
+    Rendering::TextureHandle Texture{};
+    GUID Guid{};
+};
+
+// The GUID a Skybox text field names, or null when the field is empty.
+GUID SkyboxGuid(std::string_view text)
+{
+    return text.empty() ? GUID{} : GUID(std::string(text));
+}
+
+// `guid`'s texture once it is on the GPU. While its upload is pending the role keeps `bound`, the texture it used
+// last frame. When the upload fails, or the role names no texture, the role has no texture.
+SkyboxTexture ResolveSkyboxTexture(TextureService* textures, const GUID& guid, const SkyboxTexture& bound)
+{
+    if (!textures || guid.IsNull())
+        return {};
+    if (const Rendering::TextureHandle texture = textures->GetOrUpload(guid); texture.IsValid())
+        return {texture, guid};
+    return textures->IsUploadPending(guid) && bound.Texture.IsValid() ? bound : SkyboxTexture{};
+}
+
+bool IsSkyboxUploadPending(const TextureService* textures, const GUID& guid)
+{
+    return textures && !guid.IsNull() && textures->IsUploadPending(guid);
+}
+
+// Writes the backdrop fields of `settings`, whose environment fields hold the HDRI. An Image backdrop draws the
+// HDRI while its image loads, and black when it names no image or its image fails to load.
+void SetSkyboxBackdrop(const Components::Skybox& skybox, const SkyboxTexture& image, bool imagePending,
+                       Rendering::SkySettings& settings)
+{
+    const float backdropIntensity = std::max(0.0f, skybox.BackdropIntensity);
+    switch (skybox.Backdrop)
+    {
+    case Components::SkyboxBackdrop::Image:
+        if (image.Texture.IsValid())
+        {
+            settings.backdropTexture = image.Texture;
+            settings.backdropRotationRadians = Mathematics::ToRadians(skybox.BackdropRotationDegrees);
+            settings.backdropIntensity = backdropIntensity;
+            return;
+        }
+        if (!imagePending)
+        {
+            settings.backdropColor = ColorLinear(0.0f, 0.0f, 0.0f);
+            return;
+        }
+        break;
+    case Components::SkyboxBackdrop::Color:
+    {
+        const ColorLinear& color = skybox.BackdropColor;
+        settings.backdropColor =
+            ColorLinear(color.r * backdropIntensity, color.g * backdropIntensity, color.b * backdropIntensity);
+        return;
+    }
+    case Components::SkyboxBackdrop::Hdri:
+        break;
+    }
+    settings.backdropTexture = settings.environmentTexture;
+    settings.backdropRotationRadians = settings.environmentRotationRadians;
+    settings.backdropIntensity = settings.environmentIntensity * backdropIntensity;
+}
+
+// Evicts `replaced` unless a role still uses it.
+void EvictReplacedSkyboxTexture(TextureService& textures, const GUID& replaced, const GUID& hdri, const GUID& image)
+{
+    if (!replaced.IsNull() && replaced != hdri && replaced != image)
+        textures.Evict(replaced);
+}
+
 }
 
 void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
@@ -390,7 +463,10 @@ void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
     }
 
     if (!foundSkybox)
+    {
         m_BoundSkyboxHdriGuid = GUID{};
+        m_BoundSkyboxBackdropGuid = GUID{};
+    }
 
     if (foundSkybox)
     {
@@ -405,45 +481,56 @@ void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
         settings.scatteringSunDir[1] = settings.primarySunDir[1];
         settings.scatteringSunDir[2] = settings.primarySunDir[2];
         settings.exposureEV = 0.0f;
-        settings.hdriIntensity = std::max(0.0f, skyboxComp.HDRIIntensity);
-        settings.skyboxRotationRadians = Mathematics::ToRadians(skyboxComp.RotationDegrees);
+        settings.environmentIntensity = std::max(0.0f, skyboxComp.HDRIIntensity);
+        settings.environmentRotationRadians = Mathematics::ToRadians(skyboxComp.RotationDegrees);
         settings.iblIntensity = std::max(0.0f, skyboxComp.IblIntensity);
         settings.iblLowerHemisphereDarkness =
             Math::Clamp01(skyboxComp.IblLowerHemisphereDarkness);
 
-        GUID guid(std::string(skyboxComp.GetHDRIAssetGuid()));
-
-        // A switched-to HDRI is not on the GPU until its load (a cook on a miss) lands: until
-        // then the sky keeps last frame's settings, whose texture stays resident, and the
-        // previous HDRI is evicted only once the new one is bound. A file replaced on disk
-        // (a Polyhaven resolution swap) reloads through the asset reload, which evicts it.
-        Rendering::TextureHandle envTex{};
-        // Render services with no device have no texture service: the HDRI stays not loaded.
-        if (!guid.IsNull() && rs->GetDevice())
-            envTex = rs->Textures().GetOrUpload(guid);
-        const bool switchedHdri = envTex.IsValid() && guid != m_BoundSkyboxHdriGuid;
-        const GUID replacedHdri = switchedHdri ? m_BoundSkyboxHdriGuid : GUID{};
-        if (switchedHdri)
-            m_BoundSkyboxHdriGuid = guid;
-
-        if (!envTex.IsValid() && fallbackSkySettings &&
-            fallbackSkySettings->environmentTexture.IsValid())
-            envTex = fallbackSkySettings->environmentTexture;
-
-        if (!envTex.IsValid())
+        // A switched-to texture is not on the GPU until its load (a cook on a miss) lands: until
+        // then the role keeps last frame's texture, which stays resident, and the previous texture
+        // is evicted only once the new one is bound. A file replaced on disk (a Polyhaven
+        // resolution swap) reloads through the asset reload, which evicts it.
+        // Render services with no device have no texture service: no texture loads.
+        TextureService* textures = rs->GetDevice() ? &rs->Textures() : nullptr;
+        const GUID hdriGuid = SkyboxGuid(skyboxComp.GetHDRIAssetGuid());
+        const SkyboxTexture boundHdri{fallbackSkySettings ? fallbackSkySettings->environmentTexture
+                                                          : Rendering::TextureHandle{},
+                                      m_BoundSkyboxHdriGuid};
+        const SkyboxTexture hdri = ResolveSkyboxTexture(textures, hdriGuid, boundHdri);
+        if (!hdri.Texture.IsValid())
         {
-            if (fallbackSkySettings)
-            {
+            // A pending HDRI with no texture bound keeps last frame's sky, so the sky pass does not
+            // go inactive for a frame (that toggles world color load/clear and reads as flicker).
+            // An HDRI that fails to load leaves the sky with no settings.
+            if (fallbackSkySettings && IsSkyboxUploadPending(textures, hdriGuid))
                 sky->SetSettings(*fallbackSkySettings, sky->GetSunState());
-            }
+            else
+                sky->ClearActiveSettings();
             return;
         }
+        settings.environmentTexture = hdri.Texture;
 
-        settings.environmentTexture = envTex;
+        const GUID imageGuid = skyboxComp.Backdrop == Components::SkyboxBackdrop::Image
+                                   ? SkyboxGuid(skyboxComp.GetBackdropAssetGuid())
+                                   : GUID{};
+        const SkyboxTexture boundImage =
+            (fallbackSkySettings && !m_BoundSkyboxBackdropGuid.IsNull())
+                ? SkyboxTexture{fallbackSkySettings->backdropTexture, m_BoundSkyboxBackdropGuid}
+                : SkyboxTexture{};
+        const SkyboxTexture image = ResolveSkyboxTexture(textures, imageGuid, boundImage);
+        SetSkyboxBackdrop(skyboxComp, image, IsSkyboxUploadPending(textures, imageGuid), settings);
 
         sky->SetSettings(settings, Rendering::SkySunState{});
-        if (!replacedHdri.IsNull())
-            rs->Textures().Evict(replacedHdri);
+        const GUID replacedHdri = m_BoundSkyboxHdriGuid != hdri.Guid ? m_BoundSkyboxHdriGuid : GUID{};
+        const GUID replacedImage = m_BoundSkyboxBackdropGuid != image.Guid ? m_BoundSkyboxBackdropGuid : GUID{};
+        m_BoundSkyboxHdriGuid = hdri.Guid;
+        m_BoundSkyboxBackdropGuid = image.Guid;
+        if (textures)
+        {
+            EvictReplacedSkyboxTexture(*textures, replacedHdri, hdri.Guid, image.Guid);
+            EvictReplacedSkyboxTexture(*textures, replacedImage, hdri.Guid, image.Guid);
+        }
         return;
     }
 

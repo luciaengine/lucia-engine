@@ -699,8 +699,8 @@ protected:
             Device->DestroyBuffer(readback);
             outMean = GameEngine::ColorLinear(meanRaw[0], meanRaw[1], meanRaw[2], meanRaw[3]);
 
-            return settings.environmentTexture.IsValid() ? settings.environmentTexture
-                                                         : sky.GetRenderer().GetSkyViewLutTexture();
+            return settings.backdropTexture.IsValid() ? settings.backdropTexture
+                                                      : sky.GetRenderer().GetSkyViewLutTexture();
         }
     };
 
@@ -1221,7 +1221,7 @@ TEST_F(HeightFogRendering, GroundStraightBelowHighCameraHasNoNadirPinwheel)
         const TextureHandle hdriTexture = Upload2D(kHdriWidth, kHdriHeight, hdriTexels);
         SkySettings hdriSky{};
         hdriSky.environmentTexture = hdriTexture;
-        hdriSky.hdriIntensity = 1.0f;
+        hdriSky.backdropTexture = hdriTexture;
         (void)BakeSkyAndApplyFog(hdriSky, defaultPost, kAltitudeMeters);
 
         const std::vector<Pixel> frame = Render2D({"height_fog_pixel_probe"}, kFrameSize, kFrameSize);
@@ -1293,7 +1293,7 @@ TEST_F(HeightFogRendering, HdriNadirFogReadsHorizonBandWithoutSkyOrGroundMipBlee
     const GameEngine::Engine::Renderer::PostProcessSettings post = DefaultSkyHorizonFogPost();
     SkySettings hdriSky{};
     hdriSky.environmentTexture = hdriTexture;
-    hdriSky.hdriIntensity = 1.0f;
+    hdriSky.backdropTexture = hdriTexture;
     (void)BakeSkyAndApplyFog(hdriSky, post, kAltitudeMeters);
 
     const std::vector<Pixel> frame = Render2D({"height_fog_pixel_probe"}, kFrameSize, kFrameSize);
@@ -1353,7 +1353,7 @@ TEST_F(HeightFogRendering, SunAzimuthSweepDoesNotPulseSteepSkyHorizonFog)
             const TextureHandle lobeTexture = Upload2D(kLutWidth, kLutHeight, lut);
             SkySettings lobeSky{};
             lobeSky.environmentTexture = lobeTexture;
-            lobeSky.hdriIntensity = 1.0f;
+            lobeSky.backdropTexture = lobeTexture;
             (void)BakeSkyAndApplyFog(lobeSky, post, kAltitudeMeters);
 
             const std::vector<Pixel> frame = Render2D({"height_fog_pixel_probe"}, kFrameSize, kFrameSize);
@@ -1503,7 +1503,7 @@ TEST_F(HeightFogRendering, HorizonMeanResistsBrightSunSpikeAndPreservesUniformRi
         const TextureHandle hdriTexture = Upload2DWithMipChain(kHdriWidth, kHdriHeight, hdri);
         SkySettings hdriSky{};
         hdriSky.environmentTexture = hdriTexture;
-        hdriSky.hdriIntensity = 1.0f;
+        hdriSky.backdropTexture = hdriTexture;
         (void)BakeSkyAndApplyFog(hdriSky, post, kAltitudeMeters);
 
         const std::vector<Pixel> frame = Render2D({"height_fog_pixel_probe"}, kFrameSize, kFrameSize);
@@ -1553,7 +1553,7 @@ TEST_F(HeightFogRendering, HorizonMeanResistsBrightSunSpikeAndPreservesUniformRi
         const TextureHandle hdriTexture = Upload2D(kRingWidth, kRingHeight, hdri);
         SkySettings hdriSky{};
         hdriSky.environmentTexture = hdriTexture;
-        hdriSky.hdriIntensity = 1.0f;
+        hdriSky.backdropTexture = hdriTexture;
         (void)BakeSkyAndApplyFog(hdriSky, post, kAltitudeMeters);
 
         const std::vector<Pixel> frame = Render2D({"height_fog_pixel_probe"}, kFrameSize, kFrameSize);
@@ -1591,7 +1591,7 @@ TEST_F(HeightFogRendering, HorizonMeanResistsBrightSunSpikeAndPreservesUniformRi
         const TextureHandle hdriTexture = Upload2D(kRingWidth, kRingHeight, hdri);
         SkySettings hdriSky{};
         hdriSky.environmentTexture = hdriTexture;
-        hdriSky.hdriIntensity = 1.0f;
+        hdriSky.backdropTexture = hdriTexture;
         (void)BakeSkyAndApplyFog(hdriSky, post, kAltitudeMeters);
 
         const std::vector<Pixel> frame = Render2D({"height_fog_pixel_probe"}, kFrameSize, kFrameSize);

@@ -12,10 +12,12 @@
 #include "EditorChangeNotifications.h"
 #include "Editor/Assets/AssetRelativePath.h"
 #include "EditorContext.h"
+#include "Inspectors/InspectorComponent/InspectorComponentColorRow.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Mathematics/Interpolation.h"
+#include "Panels/ColorPicker.h"
 #include "UI/Controls/Dropdown.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -31,12 +33,100 @@ namespace GameEngine
 namespace
 {
 
+constexpr EnumEntry<Components::SkyboxBackdrop> kSkyboxBackdrops[] = {
+    {Components::SkyboxBackdrop::Hdri, "HDRI"},
+    {Components::SkyboxBackdrop::Image, "Image"},
+    {Components::SkyboxBackdrop::Color, "Color"},
+};
+
 GUID SkyboxHDRIGuid(const Components::Skybox& skybox)
 {
     if (skybox.HDRIAssetGuid[0] == '\0')
         return GUID::Null();
     GUID guid(std::string(skybox.GetHDRIAssetGuid()));
     return guid.IsNull() ? GUID::Null() : guid;
+}
+
+GUID SkyboxBackdropImageGuid(const Components::Skybox& skybox)
+{
+    if (skybox.BackdropAssetGuid[0] == '\0')
+        return GUID::Null();
+    GUID guid(std::string(skybox.GetBackdropAssetGuid()));
+    return guid.IsNull() ? GUID::Null() : guid;
+}
+
+void ApplySkyboxBackdropImage(ECS::World* world, ECS::EntityHandle entity,
+                              Editor::EditorChangeNotifications* notifications, Editor::UndoRedoService* undo,
+                              const GUID& guid)
+{
+    if (!world || !world->GetComponent<Components::Skybox>(entity))
+        return;
+    InspectorDrag::CommitComponentWithUndo<Components::Skybox>(world, entity, notifications, undo,
+        "Change Skybox Background Image",
+        [&guid](Components::Skybox& u)
+        {
+            std::memset(u.BackdropAssetGuid, 0, sizeof(u.BackdropAssetGuid));
+            if (guid.IsNull())
+                return;
+            const std::string text = guid.ToString();
+            std::memcpy(u.BackdropAssetGuid, text.data(), std::min(text.size(), sizeof(u.BackdropAssetGuid) - 1));
+        });
+}
+
+// The rows of the background the sky draws. Rows that apply to one Backdrop value show only for it.
+void AddSkyboxBackdropRows(const InspectorContext& ctx, const Components::Skybox& skybox)
+{
+    ECS::World* w = ctx.World;
+    ECS::EntityHandle e = ctx.Entity;
+    Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+    Editor::UndoRedoService* undo = ctx.Undo;
+    auto extras = InspectorDrag::GetAdditionalEntities(ctx);
+
+    auto* backdropField = InspectorUI::AddEnumRow(ctx.Parent, "Background", kSkyboxBackdrops, skybox.Backdrop,
+        "What the sky shows behind the scene. HDRI: the HDRI above. Image: another image. Color: one color. "
+        "The lighting always comes from the HDRI.");
+    backdropField->SetOnValueChanged([w, e, n, undo](Components::SkyboxBackdrop backdrop) {
+        InspectorDrag::CommitComponentWithUndo<Components::Skybox>(w, e, n, undo, "Change Skybox Background",
+            [backdrop](Components::Skybox& u) { u.Backdrop = backdrop; });
+        // The image and color rows show only for their own background.
+        InspectorDrag::RequestInspectorRebuild<Components::Skybox>(w, e, n);
+    });
+
+    if (skybox.Backdrop == Components::SkyboxBackdrop::Image)
+    {
+        InspectorUI::AddAssetFieldRow(ctx.Parent, "Background image", SkyboxBackdropImageGuid(skybox),
+            {AssetType::Texture}, &EngineCore::GetInstance().GetAssetManager().GetRegistry(),
+            [getWorld = ctx.GetWorld, e, n, undo](const GUID& guid)
+            {
+                ApplySkyboxBackdropImage(getWorld ? getWorld() : nullptr, e, n, undo, guid);
+            },
+            ctx.Thumbnails);
+        InspectorDrag::AddComponentFloatRowWithDrag<Components::Skybox>(ctx.Parent, "Background rotation",
+            skybox.BackdropRotationDegrees, w, e, n, undo, "Change Skybox Background Rotation",
+            [](Components::Skybox& u, float v) { u.BackdropRotationDegrees = v; },
+            0.0f, "Y-axis rotation of the background image in degrees", extras);
+    }
+    else if (skybox.Backdrop == Components::SkyboxBackdrop::Color)
+    {
+        InspectorUI::ComponentColorBinding<Components::Skybox> binding;
+        binding.World = w;
+        binding.Entity = e;
+        binding.AdditionalEntities = extras;
+        binding.Notifications = n;
+        binding.Undo = undo;
+        binding.OpenPicker = ctx.OpenColorPickerWindow;
+        binding.Color = &Components::Skybox::BackdropColor;
+        binding.ChangeLabel = "Change Skybox Background Color";
+        binding.MaxIntensity = kColorPickerMaxIntensity;
+        InspectorUI::AddComponentColorRow<Components::Skybox>(ctx.Parent, "Background color",
+            "The color the sky shows in every direction, linear RGB. Double-click the label to reset it.",
+            std::move(binding));
+    }
+
+    InspectorDrag::AddComponentFloatRowWithDrag<Components::Skybox>(ctx.Parent, "Background intensity",
+        skybox.BackdropIntensity, w, e, n, undo, "Change Skybox Background Intensity",
+        [](Components::Skybox& u, float v) { u.BackdropIntensity = std::max(0.0f, v); },
+        1.0f, "Brightness of the background only; the lighting does not change", extras, 0.0f);
 }
 
 std::string SkyboxResolution(const Components::Skybox& skybox)
@@ -253,7 +343,7 @@ void RegisterSkyboxInspector()
         Editor::EditorComponentTraits traits;
         traits.DisplayName = "Skybox";
         traits.InspectorCategory = "Rendering";
-        traits.InspectorTooltip = "HDRI skybox rendered as the scene background";
+        traits.InspectorTooltip = "HDRI that lights the scene, and the background the sky shows";
         traits.InspectorIconClass = "inspector-section-icon-sky";
         Editor::EditorComponentTraitsRegistry::Get().Register(
             ECS::GetComponentTypeId<Components::Skybox>(), std::move(traits));
@@ -326,7 +416,7 @@ void RegisterSkyboxInspector()
         InspectorDrag::AddComponentFloatRowWithDrag<Components::Skybox>(ctx.Parent, "Intensity", skybox->HDRIIntensity, w, e, n,
             undo, "Change Skybox Intensity",
             [](Components::Skybox& u, float v) { u.HDRIIntensity = std::max(0.0f, v); },
-            skybox->HDRIIntensity, "Brightness multiplier for the HDRI skybox", extras, 0.0f);
+            skybox->HDRIIntensity, "Brightness of the HDRI, in the lighting and as the HDRI background", extras, 0.0f);
 
         InspectorDrag::AddComponentFloatRowWithDrag<Components::Skybox>(ctx.Parent, "IBL intensity", skybox->IblIntensity, w, e, n,
             undo, "Change Skybox IBL Intensity",
@@ -343,6 +433,8 @@ void RegisterSkyboxInspector()
             undo, "Change Skybox Rotation",
             [](Components::Skybox& u, float v) { u.RotationDegrees = v; },
             skybox->RotationDegrees, "Y-axis rotation in degrees", extras);
+
+        AddSkyboxBackdropRows(ctx, *skybox);
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<Components::Skybox>(std::move(fn));
