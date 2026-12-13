@@ -27,20 +27,18 @@ const char* StaticCasterLayerModeName(StaticCasterLayerMode mode);
 std::string FormatCascadeCacheCauseHistogram(const CascadeShadowCache::StatsWindow& windows,
                                              uint64_t casterContentVersion);
 
-// True when every miss of the window is an expected re-render: camera, fit, cull-settle or
-// caster-deformation motion, or an underdraw that waits on pending content or an empty slice.
-// Any other zero-skip window is the invalidation storm the tripwire exists for.
-bool WindowMissesAreExpected(const CascadeShadowCache::Stats& window,
-                             const DepthUnderDrawReasonCounts& underDrawReasons);
-
 // The same histogram for one cascade of the window: that cascade's miss causes and kept modes, not the view's sum.
 std::string FormatCascadeCacheCauseHistogramForCascade(const CascadeShadowCache::StatsWindow& windows,
                                                        uint32_t cascade, uint64_t casterContentVersion);
 
 // True when an enabled cache's full window of one cascade is an invalidation storm: no evaluation is a hit (a skip or
-// a restore of a kept static layer), and camera motion does not explain the misses. `windowFrames` is the minimum
-// number of evaluations in a full window.
-bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window, bool enabled, uint32_t windowFrames);
+// a restore of a kept static layer), and expected re-renders do not explain the misses. A re-render is expected for
+// camera, fit, cull-settle or caster-deformation motion, and for an under-draw that waits on pending content or an
+// empty slice. `underDrawReasons` holds the view's counts for the same window. `windowFrames` is the minimum number of
+// evaluations in a full window.
+bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window,
+                               const DepthUnderDrawReasonCounts& underDrawReasons, bool enabled,
+                               uint32_t windowFrames);
 
 } // namespace Engine::Renderer
 } // namespace GameEngine

@@ -653,6 +653,7 @@ TEST(CascadeCacheLogFormat, CasterVersionPrintsWithNoCasterMisses)
 TEST(CascadeCacheLogFormat, SwayPendingContentAndMotionWindowsAreExpectedNotStorms)
 {
     using namespace GameEngine::Engine::Renderer;
+    constexpr uint32_t kWindowFrames = 300;
     const auto setCause = [](CascadeShadowCache::Stats& stats, CascadeCacheDirtyCause cause,
                              uint64_t value)
     { stats.CauseCounts[static_cast<size_t>(cause)] = value; };
@@ -661,7 +662,7 @@ TEST(CascadeCacheLogFormat, SwayPendingContentAndMotionWindowsAreExpectedNotStor
     CascadeShadowCache::Stats sway{};
     sway.Evaluated = 1200;
     setCause(sway, CascadeCacheDirtyCause::CasterDeformed, 1200);
-    EXPECT_TRUE(WindowMissesAreExpected(sway, none));
+    EXPECT_FALSE(IsCascadeCacheStormWindow(sway, none, /*enabled=*/true, kWindowFrames));
 
     CascadeShadowCache::Stats pending{};
     pending.Evaluated = 1196;
@@ -670,17 +671,19 @@ TEST(CascadeCacheLogFormat, SwayPendingContentAndMotionWindowsAreExpectedNotStor
     reasons[static_cast<size_t>(DepthUnderDrawReason::DepthVariantPending)] = 1043;
     reasons[static_cast<size_t>(DepthUnderDrawReason::EmptySlice)] = 149;
     reasons[static_cast<size_t>(DepthUnderDrawReason::DrawRangeInvalid)] = 4;
-    EXPECT_TRUE(WindowMissesAreExpected(pending, reasons));
+    EXPECT_FALSE(IsCascadeCacheStormWindow(pending, reasons, /*enabled=*/true, kWindowFrames));
+    EXPECT_TRUE(IsCascadeCacheStormWindow(pending, none, /*enabled=*/true, kWindowFrames))
+        << "an under-draw with no pending reason is a loop";
 
     CascadeShadowCache::Stats churn{};
     churn.Evaluated = 1200;
     setCause(churn, CascadeCacheDirtyCause::CasterContentChanged, 1192);
-    EXPECT_FALSE(WindowMissesAreExpected(churn, none));
+    EXPECT_TRUE(IsCascadeCacheStormWindow(churn, none, /*enabled=*/true, kWindowFrames));
 
     CascadeShadowCache::Stats camera{};
     camera.Evaluated = 1200;
     setCause(camera, CascadeCacheDirtyCause::CameraChanged, 1200);
-    EXPECT_TRUE(WindowMissesAreExpected(camera, none));
+    EXPECT_FALSE(IsCascadeCacheStormWindow(camera, none, /*enabled=*/true, kWindowFrames));
 }
 
 // The storm warning names one cascade, so its histogram holds that cascade's causes and kept modes, not the view's sum.
@@ -1283,7 +1286,7 @@ TEST(CascadeCacheLogFormat, AWindowThatRestoresTheKeptLayerInEveryFrameIsNoStorm
         ASSERT_EQ(drv.MovingFrame(in), StaticCasterLayerMode::Restore) << "frame " << frame;
     const CascadeShadowCache::Stats window = drv.Cache.ConsumeStatsWindow(kView).Cascades[kSlot];
     ASSERT_EQ(window.Skipped, 0u) << "the live layer re-renders in every frame";
-    EXPECT_FALSE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window, /*enabled=*/true, kWindowFrames));
+    EXPECT_FALSE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window, {}, /*enabled=*/true, kWindowFrames));
 }
 
 // Each cascade has its own window: a near cascade that draws in full in every frame is a storm, and the cascade that
@@ -1311,9 +1314,8 @@ TEST(CascadeCacheLogFormat, EachCascadeHasItsOwnWindowAndTheStormRuleReadsItAlon
     EXPECT_EQ(window.Cascades[kSlot].Evaluated, kWindowFrames);
     EXPECT_EQ(window.View.Evaluated, 3u * kWindowFrames);
     EXPECT_EQ(window.View.StaticModeCounts[static_cast<size_t>(StaticCasterLayerMode::Restore)], kWindowFrames);
-    EXPECT_TRUE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kNearCascade],
-                                                                        /*enabled=*/true, kWindowFrames));
-    EXPECT_FALSE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kSlot], /*enabled=*/true,
+    EXPECT_TRUE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kNearCascade], {}, /*enabled=*/true, kWindowFrames));
+    EXPECT_FALSE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kSlot], {}, /*enabled=*/true,
                                                                          kWindowFrames));
 }
 
@@ -1329,7 +1331,7 @@ TEST(CascadeCacheLogFormat, AWindowOfCasterChangesWithNoKeptLayerIsAStorm)
         ASSERT_FALSE(drv.Frame(in).Skip) << "frame " << frame;
     }
     const CascadeShadowCache::Stats window = drv.Cache.ConsumeStatsWindow(kView).Cascades[kSlot];
-    EXPECT_TRUE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window, /*enabled=*/true, kWindowFrames));
+    EXPECT_TRUE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window, {}, /*enabled=*/true, kWindowFrames));
 }
 
 // A window of camera motion with no hit is not a storm for that cascade. In the same frames, a cascade whose casters
@@ -1357,10 +1359,9 @@ TEST(CascadeCacheLogFormat, AWindowOfCameraMotionIsNoStorm)
         ASSERT_FALSE(drv.FrameAt(drv.Stamp, changing, /*enabled=*/true, kCasterSlot).Skip) << "frame " << frame;
     }
     const CascadeShadowCache::StatsWindow window = drv.Cache.ConsumeStatsWindow(kView);
-    EXPECT_FALSE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kSlot], /*enabled=*/true,
+    EXPECT_FALSE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kSlot], {}, /*enabled=*/true,
                                                                          kWindowFrames));
-    EXPECT_TRUE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kCasterSlot],
-                                                                        /*enabled=*/true, kWindowFrames));
+    EXPECT_TRUE(GameEngine::Engine::Renderer::IsCascadeCacheStormWindow(window.Cascades[kCasterSlot], {}, /*enabled=*/true, kWindowFrames));
 }
 
 TEST(ShadowCasterChanges, DynamicOverflowKeepsTheStaticSpheres)
