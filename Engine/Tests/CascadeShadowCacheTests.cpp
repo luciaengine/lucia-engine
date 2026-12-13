@@ -8,6 +8,7 @@
 #include "Engine/Rendering/CascadeCacheLogFormat.h"
 #include "Engine/Rendering/CascadeShadowCache.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
+#include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Mathematics/Matrix4x4.h"
 
 #include <gtest/gtest.h>
@@ -1605,4 +1606,24 @@ TEST(CascadeStaticLayer, NoCaptureWithoutAStaticLayerOrWithContributorCommands)
         in.HasContributorDrawCommands = true;
         EXPECT_EQ(drv.FramesUntilCapture(in, 20), 0u) << "contributor commands are not in either range";
     }
+}
+
+// A device keeps static caster layers only with the layer copy and GPU-driven draws, and not when it prefers
+// redrawing its static casters (AMD).
+TEST(StaticCasterLayerDevice, ADeviceThatPrefersRedrawingKeepsNoStaticLayer)
+{
+    using GameEngine::Engine::Renderer::ShadowMapRenderFeature;
+    GameEngine::Rendering::RenderingDeviceCapabilities caps{};
+    caps.supportsTextureLayerCopy = true;
+    caps.supportsBindlessResources = true;
+    caps.supportsBufferDeviceAddress = true;
+    EXPECT_TRUE(ShadowMapRenderFeature::DeviceKeepsStaticCasterLayers(caps));
+    caps.prefersRedrawingStaticShadowCasters = true;
+    EXPECT_FALSE(ShadowMapRenderFeature::DeviceKeepsStaticCasterLayers(caps)) << "the device prefers redrawing";
+    caps.prefersRedrawingStaticShadowCasters = false;
+    caps.supportsTextureLayerCopy = false;
+    EXPECT_FALSE(ShadowMapRenderFeature::DeviceKeepsStaticCasterLayers(caps)) << "no layer copy";
+    caps.supportsTextureLayerCopy = true;
+    caps.supportsBufferDeviceAddress = false;
+    EXPECT_FALSE(ShadowMapRenderFeature::DeviceKeepsStaticCasterLayers(caps)) << "no GPU-driven draws";
 }

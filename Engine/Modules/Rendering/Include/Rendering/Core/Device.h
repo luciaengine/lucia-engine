@@ -1051,6 +1051,11 @@ struct RenderingDeviceCapabilities
     bool prefersStableShadowFiltering = false;
     // Prefer pipeline constants for absent forward features on AMD and legacy Adreno.
     bool prefersForwardShaderSpecialization = false;
+    // Redraw the static shadow casters on every cascade update instead of restoring them from a kept layer
+    // (ShadowMapRenderFeature::DeviceKeepsStaticCasterLayers). Set on AMD: on RADV (RDNA3) restoring a 2048 layer
+    // took 0.55 ms, and the passes that read the cascades ran slower after it, while redrawing the static casters
+    // of the Nordic forest took 0.1 ms a cascade.
+    bool prefersRedrawingStaticShadowCasters = false;
     bool prefersOptimizedCompatibilityFragments = false;
     // Bound the command buffers submitted to drivers with a short GPU watchdog.
     bool prefersPassScopedSubmissions = false;

@@ -3763,6 +3763,7 @@ void VulkanDevice::QueryDeviceCapabilities()
             m_DeviceProperties.apiVersion < VK_API_VERSION_1_2;
         m_Capabilities.prefersForwardShaderSpecialization =
             m_Capabilities.vendor == GpuVendor::Amd || legacyAdreno630;
+        m_Capabilities.prefersRedrawingStaticShadowCasters = m_Capabilities.vendor == GpuVendor::Amd;
         m_Capabilities.prefersOptimizedCompatibilityFragments = legacyAdreno630;
         m_Capabilities.prefersPassScopedSubmissions = legacyAdreno630;
         const bool isAmd = m_Capabilities.vendor == GpuVendor::Amd;

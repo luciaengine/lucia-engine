@@ -337,10 +337,7 @@ bool ShadowMapRenderFeature::Initialize(Rendering::IDevice* device, const Cascad
     m_Config = config;
     m_Config.Resolution = ResolveCascadeMapResolution(device, config.Resolution);
     m_Config.NumCascades = std::min(config.NumCascades, kMaxShadowCascades);
-    // A kept layer needs the layer copy; the class ranges exist only on the GPU-driven path.
-    const auto& caps = device->GetCapabilities();
-    m_DeviceKeepsStaticCasterLayers =
-        caps.supportsTextureLayerCopy && Rendering::RendererProfile::FromCapabilities(caps).UseGpuDrivenDraws;
+    m_DeviceKeepsStaticCasterLayers = DeviceKeepsStaticCasterLayers(device->GetCapabilities());
 
     // Create depth comparison sampler for hardware PCF (shared across views).
     m_ShadowSampler = device->CreateSampler(Rendering::SamplerDesc::ShadowComparePCF("ShadowCascadePCF"));
@@ -2129,6 +2126,13 @@ bool ShadowMapRenderFeature::ViewKeepsStaticCasterLayer(const Rendering::ViewDes
            m_Config.Resolution <= kMaxStaticCasterLayerResolution &&
            view.purpose != Rendering::ViewPurpose::UtilityCapture &&
            view.participation != Rendering::ViewParticipation::OnDemand;
+}
+
+bool ShadowMapRenderFeature::DeviceKeepsStaticCasterLayers(const Rendering::RenderingDeviceCapabilities& caps)
+{
+    // A kept layer needs the layer copy; the class ranges exist only on the GPU-driven path.
+    return caps.supportsTextureLayerCopy && !caps.prefersRedrawingStaticShadowCasters &&
+           Rendering::RendererProfile::FromCapabilities(caps).UseGpuDrivenDraws;
 }
 
 bool ShadowMapRenderFeature::KeepsStaticCasterLayer(const Rendering::ViewDesc& view, uint32_t cascadeIndex) const

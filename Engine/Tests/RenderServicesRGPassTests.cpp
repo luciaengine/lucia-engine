@@ -1622,8 +1622,8 @@ TEST(RenderServicesRGPassTests, AReleasedViewsStaticLayersAreFreedByThePool)
 }
 
 // The kinds that never keep a static layer: a probe or on-demand view, a resolution above 4096, the keep switch
-// off, and a device without the layer copy (supportsTextureLayerCopy) or the GPU-driven path (the compatibility
-// profile, WebGPU).
+// off, a device that prefers redrawing its static casters (AMD), and a device without the layer copy
+// (supportsTextureLayerCopy) or the GPU-driven path (the compatibility profile, WebGPU).
 TEST(RenderServicesRGPassTests, OnlyAGpuDrivenDeviceWithTheLayerCopyKeepsAStaticLayerUpTo4096)
 {
     auto device = CreateVulkanDeviceFast();
@@ -1632,6 +1632,15 @@ TEST(RenderServicesRGPassTests, OnlyAGpuDrivenDeviceWithTheLayerCopyKeepsAStatic
     CascadedShadowConfig cfg{};
     cfg.NumCascades = 4;
     cfg.Resolution = ShadowMapRenderFeature::kMaxStaticCasterLayerResolution;
+    auto& caps = const_cast<Rendering::RenderingDeviceCapabilities&>(device->GetCapabilities());
+    const bool prefersRedrawing = caps.prefersRedrawingStaticShadowCasters;
+    {
+        caps.prefersRedrawingStaticShadowCasters = true;
+        ShadowMapRenderFeature feature;
+        ASSERT_TRUE(feature.Initialize(device.get(), cfg));
+        EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(ViewDesc{})) << "the device prefers redrawing";
+    }
+    caps.prefersRedrawingStaticShadowCasters = false;
     {
         ShadowMapRenderFeature feature;
         ASSERT_TRUE(feature.Initialize(device.get(), cfg));
@@ -1651,6 +1660,7 @@ TEST(RenderServicesRGPassTests, OnlyAGpuDrivenDeviceWithTheLayerCopyKeepsAStatic
         feature.SetResolution(2 * ShadowMapRenderFeature::kMaxStaticCasterLayerResolution);
         EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(game));
     }
+    caps.prefersRedrawingStaticShadowCasters = prefersRedrawing;
 
     const auto keepsOn = [&cfg](Rendering::IDevice& other)
     {
