@@ -96,6 +96,9 @@ struct TerrainParamsEntry
     float GrassGroundTintHeight;
     float LatticeOverhangX;
     float LatticeOverhangZ;
+    float WetDarkening;
+    float WetGloss;
+    float GrassGroundRoughness;
 };
 
 struct DrawIndexedIndirectCommand

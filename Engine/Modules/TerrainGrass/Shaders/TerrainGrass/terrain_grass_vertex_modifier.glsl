@@ -94,6 +94,9 @@ struct TerrainParamsEntry
     float GrassGroundTintHeight;
     float LatticeOverhangX;
     float LatticeOverhangZ;
+    float WetDarkening;
+    float WetGloss;
+    float GrassGroundRoughness;
 };
 
 layout(std430, set = 2, binding = 1) readonly buffer TerrainParamsBuffer
