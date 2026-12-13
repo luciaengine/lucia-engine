@@ -11,6 +11,18 @@ namespace GameEngine::Platform::Web
 namespace
 {
 
+EM_JS_DEPS(BrowserFetch, "$lengthBytesUTF8,$stringToUTF8");
+
+// The UTF-8 byte count of the absolute URL of `name` beside the engine module's glue.
+EM_JS(int32_t, LocatedUrlLength, (const char* name), {
+    return lengthBytesUTF8(locateFile(UTF8ToString(name)));
+});
+
+// Writes that URL and its terminator into `destination`, `capacity` bytes.
+EM_JS(void, WriteLocatedUrl, (const char* name, char* destination, int32_t capacity), {
+    stringToUTF8(locateFile(UTF8ToString(name)), destination, capacity);
+});
+
 EM_JS(int, StartUrlFetch, (const char* url), {
     var fetches = Module['geUrlFetches'] || (Module['geUrlFetches'] = { next: 1, pending: {} });
     var id = fetches.next++;
@@ -81,6 +93,15 @@ BrowserFetchResult PollBrowserFetch(int32_t id)
 void DropBrowserFetch(int32_t id)
 {
     DropUrlFetch(id);
+}
+
+std::string LocateBesideModule(const std::string& name)
+{
+    const int32_t length = LocatedUrlLength(name.c_str());
+    std::string url(static_cast<size_t>(length) + 1, '\0');
+    WriteLocatedUrl(name.c_str(), url.data(), length + 1);
+    url.resize(static_cast<size_t>(length));
+    return url;
 }
 
 bool WriteFileBytes(const std::filesystem::path& file, const uint8_t* data, size_t size)

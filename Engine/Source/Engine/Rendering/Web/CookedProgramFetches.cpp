@@ -7,8 +7,6 @@
 #include <format>
 #include <utility>
 
-#include <emscripten/emscripten.h>
-
 namespace GameEngine::Engine::Renderer
 {
 
@@ -16,27 +14,6 @@ namespace
 {
 
 std::atomic<CookedProgramFetches*> g_Installed{nullptr};
-
-EM_JS_DEPS(CookedProgramFetches, "$lengthBytesUTF8,$stringToUTF8");
-
-// The UTF-8 byte count of the absolute URL of `name` beside the engine module's glue.
-EM_JS(int32_t, LocatedUrlLength, (const char* name), {
-    return lengthBytesUTF8(locateFile(UTF8ToString(name)));
-});
-
-// Writes that URL and its terminator into `destination`, `capacity` bytes.
-EM_JS(void, WriteLocatedUrl, (const char* name, char* destination, int32_t capacity), {
-    stringToUTF8(locateFile(UTF8ToString(name)), destination, capacity);
-});
-
-std::string LocateBesideModule(const std::string& name)
-{
-    const int32_t length = LocatedUrlLength(name.c_str());
-    std::string url(static_cast<size_t>(length) + 1, '\0');
-    WriteLocatedUrl(name.c_str(), url.data(), length + 1);
-    url.resize(static_cast<size_t>(length));
-    return url;
-}
 
 } // namespace
 
@@ -93,7 +70,7 @@ void CookedProgramFetches::Advance()
     for (Fetch& fetch : requested)
     {
         const std::string file = std::format("{}/{}.shaderpkg", m_ProgramFolder, fetch.Key);
-        fetch.FetchId = Platform::Web::StartBrowserFetch(LocateBesideModule(file).c_str());
+        fetch.FetchId = Platform::Web::StartBrowserFetch(Platform::Web::LocateBesideModule(file).c_str());
         m_Fetching.push_back(std::move(fetch));
     }
 
