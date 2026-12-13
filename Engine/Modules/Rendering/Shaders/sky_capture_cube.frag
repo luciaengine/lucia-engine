@@ -34,14 +34,15 @@ layout(set = 0, binding = 0) uniform SkyUBO
     vec4  gradientSkyTop;     // .rgb = scene-linear top color; .w >= 0.5 -> bake the gradient
     vec4  gradientSkyHorizon;
     vec4  gradientSkyBottom;
-    vec3  bakeEyeUpWS;        float bakeEyePad; // the bake eye's unit world up: +Y on a flat planet
+    vec3  bakeEyeUpWS;        float environmentCube; // the bake eye's unit world up: +Y on a flat planet;
+                                                     // >= 0.5: the skybox is uEnvironmentCube, not binding 1
 } uSky;
 
 // Sky-view LUT (azimuth/elevation mapping, planet-local east/up/north frame)
 // produced by sky_view_lut.comp — the atmospheric scattering + multiscatter
 // result. Sampled with the same GE_SkyDirToViewLutUv encode as the on-screen sky.
-// When moonUboPad2 >= 0 this binding is the active HDRI skybox texture instead,
-// sampled with the same lat-long path as sky_render.frag.
+// When moonUboPad2 >= 0 and the skybox is not a cube, this binding is the
+// equirectangular skybox instead, sampled with the same lat-long path as sky_render.frag.
 layout(set = 0, binding = 1) uniform sampler2D uSkyViewLUT;
 
 // AtmosphereUBO (set 0, binding 2) -- shared canonical std140 block.
@@ -50,6 +51,9 @@ layout(set = 0, binding = 1) uniform sampler2D uSkyViewLUT;
 // Transmittance LUT (binding 3, matching sky_render.frag's slot): sun attenuation
 // through the atmosphere, needed by the baked ground bounce.
 layout(set = 0, binding = 3) uniform sampler2D uTransLUT;
+
+// The cube skybox on world axes (+X, -X, +Y, -Y, +Z, -Z), read when environmentCube >= 0.5.
+layout(set = 0, binding = 4) uniform samplerCube uEnvironmentCube;
 
 vec3 RotateAroundY(vec3 dirWS, float radians)
 {
@@ -94,7 +98,9 @@ void main()
     float hdriIntensity = uSky.moonUboPad2;
     if (hdriIntensity >= 0.0)
     {
-        vec3 skyColor = texture(uSkyViewLUT, GE_SkyDirToHdriUv(RotateAroundY(dirWS, uSky.moonUboPad1))).rgb;
+        vec3 skyboxDir = RotateAroundY(dirWS, uSky.moonUboPad1);
+        vec3 skyColor = uSky.environmentCube >= 0.5 ? textureLod(uEnvironmentCube, skyboxDir, 0.0).rgb
+                                                    : texture(uSkyViewLUT, GE_SkyDirToHdriUv(skyboxDir)).rgb;
 
         oColor = vec4(skyColor * hdriIntensity * exp2(uSky.exposureEV), 1.0);
         return;

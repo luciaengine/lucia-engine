@@ -194,12 +194,21 @@ struct SkySettings
     /// world is a cut for the lighting's bake height.
     uint64_t groundWorldId = 0;
 
-    /// The equirectangular image the IBL capture reads. Invalid: the capture bakes the gradient or the atmosphere.
+    /// The image the IBL capture reads: equirectangular, or a cube when environmentCube is set. Invalid: the
+    /// capture bakes the gradient or the atmosphere.
     TextureHandle environmentTexture{};
+    bool environmentCube = false;
+    /// The revision of the content of environmentTexture (TextureService::ExternalTextureState). The capture bakes
+    /// again when it changes: a texture that the frame renders keeps its handle and changes its content.
+    uint64_t environmentRevision = 0;
 
-    /// The equirectangular image the sky pass draws behind the scene, its turn about +Y in radians and its scale.
-    /// Invalid: the sky draws backdropColor when it is set, else the gradient or the atmosphere.
+    /// The image the sky pass draws behind the scene, its turn about +Y in radians and its scale: equirectangular,
+    /// or a cube when backdropCube is set. Invalid: the sky draws backdropColor when it is set, else the gradient or
+    /// the atmosphere.
     TextureHandle backdropTexture{};
+    bool backdropCube = false;
+    /// The revision of the content of backdropTexture, as environmentRevision.
+    uint64_t backdropRevision = 0;
     float backdropRotationRadians = 0.0f;
     float backdropIntensity = 1.0f;
     /// 0 to 1. Above 0 the sky draws the backdrop from the prefiltered environment cube, at this share of its mip

@@ -61,7 +61,7 @@ struct CaptureSkyUbo
     float gradientSkyTop[4];      // .rgb scene-linear; .w >= 0.5 -> bake the gradient sky
     float gradientSkyHorizon[4];
     float gradientSkyBottom[4];
-    float bakeEyeUpWS[3];      float bakeEyePad;
+    float bakeEyeUpWS[3];      float environmentCube; // >= 0.5: the skybox is the cube at binding 4
 };
 static_assert(sizeof(CaptureSkyUbo) == 208, "CaptureSkyUbo must match the GLSL std140 layout");
 // The cubes are on world axes. `bakeEyeUp` is the unit up of the eye whose sky they hold: the capture
@@ -100,6 +100,7 @@ void FillCaptureUbo(const SkySettings& s, const Mathematics::Vector3& bakeEyeUp,
     const SkyLightingKind lighting = ClassifySkyLighting(s);
     ubo.moonUboPad1 = s.environmentRotationRadians;
     ubo.moonUboPad2 = lighting == SkyLightingKind::Hdri ? s.environmentIntensity : -1.0f;
+    ubo.environmentCube = lighting == SkyLightingKind::Hdri && s.environmentCube ? 1.0f : 0.0f;
 
     // Gradient sky: bake the same scene-linear gradient the dome shows. The backdrop never sets it: a color
     // backdrop draws through the gradient branch, and the capture tests the gradient before the HDRI.
@@ -152,11 +153,12 @@ Mathematics::Vector3 LightingCubeEyeUp(const SkySettings& s, const SkyRenderer& 
 }
 
 // Set-0 descriptor layout for the capture graphics pass: SkyUBO (b0), the
-// atmospheric sky-view LUT (b1, sampled exactly like sky_render.frag), the
-// AtmosphereUBO (b2), and the transmittance LUT (b3). The capture still excludes
-// the sun disc; b3 is there for the baked ground bounce, which needs the sun's
-// attenuation down to the planet surface. Slot 3 matches sky_render.frag so both
-// callers of GE_CompositeGroundFloor read the same LUT from the same binding.
+// atmospheric sky-view LUT or the equirectangular skybox (b1, sampled exactly like
+// sky_render.frag), the AtmosphereUBO (b2), the transmittance LUT (b3) and the cube
+// skybox (b4). The capture still excludes the sun disc; b3 is there for the baked
+// ground bounce, which needs the sun's attenuation down to the planet surface. Slot 3
+// matches sky_render.frag so both callers of GE_CompositeGroundFloor read the same LUT
+// from the same binding.
 const DescriptorSetLayoutDesc& CaptureDSD()
 {
     static const DescriptorSetLayoutDesc d = []() {
@@ -166,7 +168,11 @@ const DescriptorSetLayoutDesc& CaptureDSD()
             {1, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
             {2, DescriptorType::UniformBuffer, 1, kShaderStageFragment},
             {3, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
+            {4, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
         };
+        // WebGPU bakes the view dimension into the layout: b4 is a samplerCube.
+        x.bindings[4].imageDim = 4;
+        x.bindings[4].imageFilterableFloat = true;
         x.debugName = "IBL_Capture_Set0";
         return x;
     }();
@@ -317,6 +323,9 @@ uint64_t SkyEnvironmentSource::InputDigest() const
 
         const uint64_t textureId = static_cast<uint64_t>(s.environmentTexture);
         mix(&textureId, sizeof(textureId));
+        // A texture that the frame renders keeps its handle: its revision names its content.
+        mix(&s.environmentCube, sizeof(s.environmentCube));
+        mix(&s.environmentRevision, sizeof(s.environmentRevision));
         mix(&s.environmentIntensity, sizeof(s.environmentIntensity));
         mix(&s.environmentRotationRadians, sizeof(s.environmentRotationRadians));
         mix(&s.exposureEV, sizeof(s.exposureEV));
@@ -518,13 +527,18 @@ void SkyEnvironmentSource::RecordCaptureFace(RenderGraph::RGContext& ctx, uint32
     dsd.debugName = "IBL_Capture_DS0";
     DescriptorSetHandle ds = dev->CreateDescriptorSet(dsd);
     dev->UpdateBufferBinding(ds, 0, uploads.SkyBuffer, uploads.SkyOffset, sizeof(CaptureSkyUbo));
-    // The source texture is either the active HDRI skybox or the atmospheric sky-view
-    // LUT over the ground under the camera. The capture shader uses the same HDRI
-    // lat-long path as the on-screen sky when an environment texture is present.
-    const TextureHandle skySourceTexture = settings.environmentTexture.IsValid()
-        ? settings.environmentTexture
-        : ctx.GetTexture(skyViewLut);
+    // The source texture is either the active equirectangular skybox or the atmospheric
+    // sky-view LUT over the ground under the camera. The capture shader uses the same HDRI
+    // lat-long path as the on-screen sky when an equirectangular texture is present. A cube
+    // skybox binds at b4, and b1 then holds the LUT, which the shader does not read.
+    const bool cubeSkybox = settings.environmentTexture.IsValid() && settings.environmentCube;
+    const TextureHandle skySourceTexture = settings.environmentTexture.IsValid() && !cubeSkybox
+                                               ? settings.environmentTexture
+                                               : ctx.GetTexture(skyViewLut);
     dev->UpdateCombinedImageSamplerBinding(ds, 1, skySourceTexture, renderer.GetSkyViewSampler());
+    const TextureHandle cubeTexture =
+        cubeSkybox ? settings.environmentTexture : m_Services->Textures().GetDefaultBlackCubeTexture();
+    dev->UpdateCombinedImageSamplerBinding(ds, 4, cubeTexture, renderer.GetSkyViewSampler());
     dev->UpdateBufferBinding(ds, 2, uploads.AtmoBuffer, uploads.AtmoOffset,
                              sizeof(AtmosphereParametersGPU));
     // Same texture AND same sampler the on-screen sky binds for this LUT — a sampler
@@ -607,6 +621,18 @@ void SkyEnvironmentSource::RecordSpecularPrefilter(RenderGraph::RGContext& ctx,
     feature.MarkBaked();
 }
 
+RenderGraph::RGTexture SkyEnvironmentSource::ImportSkybox(RenderGraph::RGFrame& frame) const
+{
+    const SkySettings settings = GetEffectiveSettings();
+    if (ClassifySkyLighting(settings) != SkyLightingKind::Hdri)
+        return {};
+    // The import lands on the writer's id for the same texture (a render target), so the graph orders the
+    // face after the write. Mips 1: the face samples the base mip only.
+    return frame.ImportExternalTexture("Sky_Environment_Texture", settings.environmentTexture,
+                                       ResourceState::ShaderResource, TextureFormat{}, 1u,
+                                       settings.environmentCube ? ImageBasedLightingFeature::kNumCaptureFaces : 1u);
+}
+
 void SkyEnvironmentSource::AddCaptureFacePass(RenderGraph::RGFrame& frame, const char* name, int32_t phase,
                                               RenderGraph::RGTexture cube, uint32_t size, uint32_t face,
                                               const Mathematics::Vector3& eyeUp) const
@@ -619,10 +645,12 @@ void SkyEnvironmentSource::AddCaptureFacePass(RenderGraph::RGFrame& frame, const
     const RenderGraph::RGTexture transLut = frame.ImportExternalTexture(
         "Sky_Transmittance_LUT", GetSky()->GetRenderer().GetTransmittanceLutTexture(),
         ResourceState::ShaderResource);
+    const RenderGraph::RGTexture skybox = ImportSkybox(frame);
     const SkyEnvironmentSource* self = this;
     frame.AddPass(
         name, phase,
-        [this, cube, skyView, transLut, face](RenderGraph::RGPassBuilder& p) {
+        [this, cube, skyView, transLut, skybox, face](RenderGraph::RGPassBuilder& p)
+        {
             p.UsePipeline(m_CapturePipelineId);
             RenderGraph::RGAttachmentOps ops{};
             ops.Load = RenderGraph::RGLoadOp::Clear;
@@ -638,11 +666,15 @@ void SkyEnvironmentSource::AddCaptureFacePass(RenderGraph::RGFrame& frame, const
             p.AttachColor(0, cube, ops, layer);
             p.Read(skyView, RenderGraph::RGTextureRead::Sampled);
             p.Read(transLut, RenderGraph::RGTextureRead::Sampled);
+            // A skybox that a pass of this frame renders is read after that pass.
+            if (skybox.IsValid())
+                p.Read(skybox, RenderGraph::RGTextureRead::Sampled);
             // The cube's readers can sit outside the graph (a bake's convolves), so nothing anchors its
             // producers against cull.
             p.PreventCulling();
         },
-        [self, size, skyView, uploads = AllocCaptureFaceUploads(frame, face, eyeUp)](RenderGraph::RGContext& c) {
+        [self, size, skyView, uploads = AllocCaptureFaceUploads(frame, face, eyeUp)](RenderGraph::RGContext& c)
+        {
             self->RecordCaptureFace(c, size, uploads, skyView);
         });
 }
@@ -654,6 +686,9 @@ bool SkyEnvironmentSource::DeclareCaptureFace(RenderGraph::RGFrame& frame, Rende
         return false;
     auto* device = m_Services->GetDevice();
     if (!device || !HasActiveSky() || !EnsureCapturePipeline(*device))
+        return false;
+    // A cube that is its own skybox draws no sky: a pass cannot sample the texture it writes.
+    if (GetEffectiveSettings().environmentTexture == frame.PhysicalTexture(cube))
         return false;
     const Mathematics::Vector3 eyeUp = LightingCubeEyeUp(GetSky()->GetSettings(), GetSky()->GetRenderer());
     const std::string name = std::string(passPrefix) + ".Face" + std::to_string(face);

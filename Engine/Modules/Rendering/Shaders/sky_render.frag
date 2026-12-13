@@ -33,7 +33,8 @@ layout(set = 0, binding = 0) uniform SkyUBO
     vec4  gradientSkyBottom;
     vec4  starShape;    // read by the star billboard only
     vec3  eyeRadialWS;  float backdropBlurLod; // the unit direction from the planet's center to the eye, the sky's up;
-                                               // the mip of uBackdropBlurCube the image backdrop reads, < 0 = sharp
+                                               // the mip of uBackdropBlurCube the image backdrop reads, < 0 = the
+                                               // equirectangular image
 } uSky;
 
 layout(set = 0, binding = 1) uniform sampler2D uSkyViewLUT;
@@ -47,8 +48,10 @@ layout(set = 0, binding = 4) uniform sampler2D uMoonFullTexture;
 // pre-exposure P, so everything this pass writes is multiplied by P with the sky's own trim.
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #include "Includes/exposure_history.glsl"
-// The prefiltered environment cube (the IBL's specular cube). It holds the environment texture at its own turn,
-// intensity and the sky's exposure trim; the host folds those into skyboxParams for a blurred backdrop.
+// The cube the image backdrop reads when backdropBlurLod >= 0: the prefiltered environment cube (the IBL's specular
+// cube) for a blurred backdrop, or the backdrop texture itself when it is a cube. The prefiltered cube holds the
+// environment texture at its own turn, intensity and the sky's exposure trim; the host folds those into
+// skyboxParams.
 layout(set = 0, binding = 9) uniform samplerCube uBackdropBlurCube;
 
 // The multiply that lands sky radiance in scene colour: the sky's exposure trim and P.
@@ -153,7 +156,7 @@ vec3 RotateAroundY(vec3 dirWS, float radians)
 }
 
 // The image backdrop's radiance toward dirWS: the image turned by skyboxParams.x, scaled by skyboxParams.y. A
-// blurred backdrop reads the prefiltered environment cube at backdropBlurLod instead of the image.
+// blurred backdrop or a cube backdrop reads uBackdropBlurCube at backdropBlurLod instead of the 2D image.
 vec3 BackdropImageRadiance(vec3 dirWS)
 {
     vec3 dir = RotateAroundY(dirWS, uSky.skyboxParams.x);

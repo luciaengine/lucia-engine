@@ -113,6 +113,8 @@ class SkyEnvironmentSource final : public IEnvironmentSource
     void RecordCaptureFace(GameEngine::Rendering::RenderGraph::RGContext& ctx, uint32_t size,
                            const CaptureFaceUploads& uploads,
                            GameEngine::Rendering::RenderGraph::RGTexture skyViewLut) const;
+    // The skybox texture the capture samples, imported into `frame`; invalid when the sky has none.
+    GameEngine::Rendering::RenderGraph::RGTexture ImportSkybox(GameEngine::Rendering::RenderGraph::RGFrame& frame) const;
     // Declares one face pass; `uploads` were allocated for `face`.
     void AddCaptureFacePass(GameEngine::Rendering::RenderGraph::RGFrame& frame, const char* name, int32_t phase,
                             GameEngine::Rendering::RenderGraph::RGTexture cube, uint32_t size, uint32_t face,

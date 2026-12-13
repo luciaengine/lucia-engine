@@ -306,14 +306,32 @@ class TextureService
     // yield Null and route to embedded handling.
     GUID ResolveTextureRefGuid(const std::string& guidStr, const std::string& pathStr) const;
 
+    /// How a reader samples an external texture: a 2D image, or a cube of six layers (samplerCube).
+    enum class ExternalTextureView : uint8_t
+    {
+        Texture2D,
+        Cube,
+    };
+    /// The view and the revision of an external texture. Each publish gives a new revision, so a reader that
+    /// derives data from the content (a sky bake) derives it again when the revision changes.
+    struct ExternalTextureState
+    {
+        ExternalTextureView View = ExternalTextureView::Texture2D;
+        uint64 Revision = 0;
+    };
+
     /// Makes `texture` the GPU texture of `textureGuid`, a GUID that names no asset (a texture made at
     /// run time). GetOrUpload returns it, IsUploadPending is false for it, and Evict and Shutdown keep it.
     /// The caller owns the texture: it calls WithdrawExternalTexture before it frees the texture.
-    /// A second call for the same GUID replaces the texture.
-    void PublishExternalTexture(const GUID& textureGuid, Rendering::TextureHandle texture);
+    /// A second call for the same GUID replaces the texture. Each call gives the GUID a new revision:
+    /// the owner publishes again after each write of the content. A Cube texture has six layers.
+    void PublishExternalTexture(const GUID& textureGuid, Rendering::TextureHandle texture,
+                                ExternalTextureView view = ExternalTextureView::Texture2D);
     /// Removes the entry PublishExternalTexture added. The texture stays alive. GetOrUpload of a
     /// withdrawn GUID logs once and returns an invalid handle.
     void WithdrawExternalTexture(const GUID& textureGuid);
+    /// The state of a published external texture; empty for any other GUID.
+    std::optional<ExternalTextureState> FindExternalTexture(const GUID& textureGuid) const;
 
     // Drop a single texture from the GPU + bindless caches so the next
     // GetOrUpload reloads (skybox HDRI swaps, hot-reload paths). Repairs
@@ -917,7 +935,10 @@ class TextureService
     FlatSet<GUID> m_FullTextureRequests;
     FlatSet<GUID> m_HotSwapTextureRequests;
     // The GUIDs whose m_TextureGPUCache entry PublishExternalTexture added. Their owner frees the texture.
-    FlatSet<GUID> m_ExternalTextureGuids;
+    FlatMap<GUID, ExternalTextureState> m_ExternalTextures;
+    // The last revision a publish gave. One count for every GUID: a GUID published again after a withdraw
+    // never takes a revision it had before.
+    uint64 m_ExternalTextureRevision = 0;
     std::vector<PendingGpuUpload> m_PendingGpuUploads;
     std::vector<PendingTextureBind> m_PendingTextureBinds;
     // The render.texture-upload gate; null until ReportLoadingWork. It reads the binds
