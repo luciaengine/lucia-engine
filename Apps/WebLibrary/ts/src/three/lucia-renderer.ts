@@ -1,12 +1,14 @@
 // LuciaRenderer: the engine in the place of three.js's WebGLRenderer. The application keeps its
 // three.js scene, camera, geometries, materials and lights; each render writes what changed to
-// the engine and runs one engine frame.
+// the engine and runs one engine frame. A render into a render target draws nothing: it records
+// PMREMGenerator's source draws (pmrem-sources.ts), so its results can light the scene.
 
 import type { Engine as EngineApi, ThreadsOption } from '../../opengine.js';
 import { Engine, type EngineImpl } from '../engine.js';
 import { OpenEngineError } from '../errors.js';
+import { PmremSources } from './pmrem-sources.js';
 import { SceneSync } from './scene-sync.js';
-import type { ThreeCamera, ThreeColor, ThreeScene } from './three-types.js';
+import type { ThreeCamera, ThreeColor, ThreeRenderTarget, ThreeScene } from './three-types.js';
 
 export interface LuciaRendererOptions {
     /** The canvas to draw into; a new one when left out (append `renderer.domElement` to the page). */
@@ -36,6 +38,10 @@ export class LuciaRenderer {
     /** Kept for three.js code that sets them; the engine's own color pipeline applies. */
     outputColorSpace = 'srgb';
     toneMapping = 0;
+    /** Kept for three.js code that sets it, such as PMREMGenerator; the engine clears each frame itself. */
+    autoClear = true;
+    /** three.js `xr`, which PMREMGenerator turns off and on; the renderer has no XR. */
+    readonly xr = { enabled: false };
     readonly info = { render: { frame: 0 } };
 
     private readonly m_Options: LuciaRendererOptions;
@@ -47,6 +53,10 @@ export class LuciaRenderer {
     private m_PixelRatio = 1;
     private m_ClearColor: ThreeColor = { r: 0, g: 0, b: 0 };
     private m_Disposed = false;
+    private m_RenderTarget: ThreeRenderTarget | null = null;
+    private m_ActiveCubeFace = 0;
+    private m_ActiveMipmapLevel = 0;
+    private readonly m_Pmrem = new PmremSources();
 
     constructor(options: LuciaRendererOptions = {}) {
         this.m_Options = options;
@@ -69,9 +79,16 @@ export class LuciaRenderer {
         return this.m_Init;
     }
 
-    /** Writes the scene to the engine and draws one frame. Before init resolves, starts it and draws nothing. */
+    /**
+     * Writes the scene to the engine and draws one frame. Before init resolves, starts it and draws
+     * nothing. With a render target set it draws nothing and records PMREMGenerator's source draws.
+     */
     render(scene: ThreeScene, camera: ThreeCamera): void {
         if (this.m_Disposed) throw new OpenEngineError('Disposed', 'LuciaRenderer.render was called after dispose().');
+        if (this.m_RenderTarget) {
+            this.m_Pmrem.record(this.m_RenderTarget.texture, scene);
+            return;
+        }
         if (!this.m_Engine || !this.m_Sync) {
             void this.init();
             return;
@@ -120,6 +137,36 @@ export class LuciaRenderer {
         this.m_ClearColor = typeof color === 'number' ? linearFromSrgbHex(color) : { r: color.r, g: color.g, b: color.b };
     }
 
+    /** The clear color as a three.js Color writes it: `target` takes its linear r, g and b. */
+    getClearColor<T extends ThreeColor>(target: T): T {
+        target.r = this.m_ClearColor.r;
+        target.g = this.m_ClearColor.g;
+        target.b = this.m_ClearColor.b;
+        return target;
+    }
+
+    /** The target later renders go to; null draws to the canvas. Render targets draw nothing yet. */
+    setRenderTarget(target: ThreeRenderTarget | null, activeCubeFace = 0, activeMipmapLevel = 0): void {
+        this.m_RenderTarget = target;
+        this.m_ActiveCubeFace = activeCubeFace;
+        this.m_ActiveMipmapLevel = activeMipmapLevel;
+    }
+
+    getRenderTarget(): ThreeRenderTarget | null {
+        return this.m_RenderTarget;
+    }
+
+    getActiveCubeFace(): number {
+        return this.m_ActiveCubeFace;
+    }
+
+    getActiveMipmapLevel(): number {
+        return this.m_ActiveMipmapLevel;
+    }
+
+    /** Kept for three.js code; the engine compiles its own programs. */
+    compile(): void {}
+
     /** Stops the animation loop and the engine; resolves when the engine is gone. */
     async dispose(): Promise<void> {
         if (this.m_Disposed) return;
@@ -148,6 +195,6 @@ export class LuciaRenderer {
         const sun = engine.scene.sun.entity;
         engine.scene.sky.entity.writeField(engine.bridge.reflection.component('SkyEnvironment'), 'sunLight', null);
         sun.destroy();
-        this.m_Sync = new SceneSync(engine.scene);
+        this.m_Sync = new SceneSync(engine.scene, this.m_Pmrem);
     }
 }
