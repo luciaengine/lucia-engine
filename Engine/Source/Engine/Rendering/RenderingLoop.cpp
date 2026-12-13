@@ -134,8 +134,9 @@ void RenderingLoop::Update(ECS::World& world, float32 deltaTime) {
         // Reset per-frame GPU buffer pools BEFORE systems run. AnimationSystem
         // and SkinningUploadSystem allocate from PerFrameWritePool via
         // SkinPaletteAtlas (Reserve / Upload) — those must see the fresh slot.
-        const uint32_t frameIndex = device->GetFrameIndex();
-        m_RenderServices->GetPerFrameWritePool().BeginFrame(frameIndex);
+        // The rings take the advance token: the pacing slot can repeat between two updates.
+        const uint32_t frameToken = device->GetFrameAdvanceToken();
+        m_RenderServices->GetPerFrameWritePool().BeginFrame(frameToken);
         m_RenderServices->GetSkinPaletteAtlas().BeginFrame(
             m_RenderServices->GetPerFrameWritePool(), SkeletonStore::Instance().GetLivePaletteBoneCount());
         // Age each runtime's palette offset into its previous-frame field, after the atlas's new frame and
@@ -145,14 +146,14 @@ void RenderingLoop::Update(ECS::World& world, float32 deltaTime) {
         // Clear previous frame's animation instances. Instances added during
         // this frame's AnimationSystem update survive until the compute
         // pass executes (end of frame). The next frame's BeginFrame clears.
-        m_RenderServices->GetGPUAnimationDataStore().BeginFrame(frameIndex);
+        m_RenderServices->GetGPUAnimationDataStore().BeginFrame(frameToken);
         // Same contract for the GPU retarget data store: BeginFrame resets m_DispatchScheduledThisFrame
         // and ends the last frame's handled runtimes, so the per-frame collectors start clean before
         // HumanoidRetargetSystem fills them.
         if (auto* retargetFeature = m_RenderServices->GetFeature<RetargetRenderFeature>())
         {
             if (retargetFeature->IsInitialized())
-                retargetFeature->BeginFrame(frameIndex);
+                retargetFeature->BeginFrame(device->GetFrameIndex());
         }
 
         // An in-place model reload, drained in BeginWorldDrawFrame above, leaves each LocalBounds of its meshes stale.
