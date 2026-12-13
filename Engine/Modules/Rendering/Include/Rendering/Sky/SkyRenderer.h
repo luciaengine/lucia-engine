@@ -139,7 +139,8 @@ struct SkyUBOGPU
     Mathematics::Vector4 starShape;
     // The unit direction from the planet's center to cameraPosition (SkyPlanetEye::Up): the up of the sky and the
     // stars. The render pass fills it; the sky-view LUT pass leaves it zero and its shader does not declare it.
-    Mathematics::Vector3 eyeRadial; float eyeRadialPad;
+    // backdropBlurLod: the prefiltered environment cube's mip the image backdrop is drawn from; < 0 draws it sharp.
+    Mathematics::Vector3 eyeRadial; float backdropBlurLod;
 };
 
 static_assert(sizeof(SkyUBOGPU) == 288, "SkyUBOGPU must match GLSL SkyUBO std140 layout");
@@ -243,6 +244,8 @@ class SkyRenderer
             uint32_t ViewParams = 6;        // ViewParams (UBO): the pixel's direction and the far plane
             uint32_t HeightFog = 7;         // HeightFogParams (UBO)
             uint32_t HeightFogBackdrop = 8; // uHeightFogBackdrop (sampler): the backdrop the fog's sky colour reads
+            // Both variants:
+            uint32_t BackdropBlurCube = 9; // uBackdropBlurCube (cube sampler): the prefiltered environment cube
         } SkyRender;
         struct
         {

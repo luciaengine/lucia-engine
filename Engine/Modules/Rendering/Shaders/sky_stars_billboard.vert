@@ -51,7 +51,7 @@ layout(set = 0, binding = 1) uniform SkyUBO
     vec4  gradientSkyHorizon;
     vec4  gradientSkyBottom;
     vec4  starShape;    // x = Star core, y = Star spikes, z = Spike length, w = shape (0 point, 1 sparkle)
-    vec3  eyeRadialWS;  float eyeRadialPad; // the unit direction from the planet's center to the eye, the sky's up
+    vec3  eyeRadialWS;  float backdropBlurLod; // the unit direction from the planet's center to the eye, the sky's up
 } uSky;
 
 layout(set = 0, binding = 3) uniform sampler2D uSkyViewLUT;

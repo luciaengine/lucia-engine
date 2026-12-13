@@ -39,4 +39,9 @@ SkyBackdropKind ClassifySkyBackdrop(const Rendering::SkySettings& settings);
 /// Reads only the environment texture and the sky mode. An environment texture wins over a gradient sky.
 SkyLightingKind ClassifySkyLighting(const Rendering::SkySettings& settings);
 
+/// The blur, 0 to 1, that the sky draws its image backdrop with. The prefiltered environment cube holds only the
+/// environment texture, so a backdrop blurs only when it is that texture and the environment intensity is above 0.
+/// 0: the sky draws the image sharp.
+float SkyBackdropBlur(const Rendering::SkySettings& settings);
+
 } // namespace GameEngine::Engine::Renderer

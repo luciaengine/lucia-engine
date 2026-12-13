@@ -21,7 +21,7 @@ namespace GameEngine.Scripting
         Color = 2,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 452)]
+    [StructLayout(LayoutKind.Explicit, Size = 456)]
     [BuiltInComponent("GameEngine::Components::Skybox")]
     public partial struct Skybox : IComponent
     {
@@ -118,6 +118,9 @@ namespace GameEngine.Scripting
         public float BackdropIntensity;
 
         [FieldOffset(396)]
+        public float BackdropBlur;
+
+        [FieldOffset(400)]
         public ColorLinear BackdropColor;
 
         [InlineArray(37)]
@@ -126,7 +129,7 @@ namespace GameEngine.Scripting
             private byte m_Element;
         }
 
-        [FieldOffset(412)]
+        [FieldOffset(416)]
         private BackdropAssetGuidArray m_BackdropAssetGuid;
         public string BackdropAssetGuid
         {

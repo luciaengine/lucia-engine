@@ -47,6 +47,8 @@ static constexpr float kProjectionEpsilon = 1e-6f;
 // sky_render.frag: skyboxParams.y >= 0 selects HDRI path (intensity may be 0 for black sky).
 // Sentinel selects procedural/analytic sky so zero intensity is not confused with "no HDRI".
 static constexpr float kSkyHdriProceduralSentinel = -1.0f;
+// sky_render.frag: a backdropBlurLod below 0 draws the image backdrop sharp, from the image itself.
+static constexpr float kSkyBackdropSharpLod = -1.0f;
 
 static constexpr uint32_t DivCeil(uint32_t a, uint32_t b) { return (a + b - 1) / b; }
 
@@ -191,6 +193,7 @@ static void FillSkyUBOFromSettings(const Rendering::SkySettings& settings, SkyUB
     ubo.skyboxParams[2] = settings.starGlow;
     // The star observer: 1 = the eye (glare, the faint fade), 0 = a camera.
     ubo.skyboxParams[3] = settings.starObserver == 0 ? 1.0f : 0.0f;
+    ubo.backdropBlurLod = kSkyBackdropSharpLod;
 
     ubo.fallingStarParams[0] = static_cast<float>(FallingStarSlots(settings));
     ubo.fallingStarParams[1] = settings.fallingStarIntervalSeconds;
@@ -1101,6 +1104,35 @@ SkyRenderNode::SkyHeightFog SkyRenderNode::ResolveSkyHeightFog(ViewDeclare& d, c
     return fog;
 }
 
+SkyRenderNode::SkyBackdropBlurDraw SkyRenderNode::ResolveSkyBackdropBlur(ViewDeclare& d,
+                                                                      const Rendering::SkySettings& settings)
+{
+    SkyBackdropBlurDraw draw{};
+    draw.Cube = d.Services.Textures().GetDefaultBlackCubeTexture();
+    draw.Sampler = d.Services.Textures().GetSampler(Rendering::SamplerPreset::LinearClamp);
+    const float blur = SkyBackdropBlur(settings);
+    const auto* ibl = d.Services.GetFeature<ImageBasedLightingFeature>();
+    // The cube holds the sky's environment only after a bake from the sky source; a probe source holds a scene.
+    if (blur <= 0.0f || !ibl || !ibl->IsInitialized() || ibl->GetBakeCount() == 0 ||
+        ibl->GetEnvironmentSourceIdentity().Kind != EnvironmentSourceKind::Sky)
+        return draw;
+    draw.Cube = ibl->GetPrefilterCube();
+    draw.Sampler = ibl->GetCubeSampler();
+    if (!draw.Cube.IsValid() || !draw.Sampler.IsValid())
+        return SkyBackdropBlurDraw{};
+    // The same import as the world pass's IBL read, so the graph orders the read against the bake's write.
+    draw.Import = d.Frame.ImportExternalTexture("IBL_Prefilter", draw.Cube, Rendering::ResourceState::ShaderResource,
+                                                Rendering::TextureFormat::R16G16B16A16_FLOAT,
+                                                ibl->GetPrefilterMipCount(),
+                                                ImageBasedLightingFeature::kNumCaptureFaces);
+    draw.Lod = blur * static_cast<float>(ibl->GetPrefilterMaxMip());
+    // The cube holds the environment turned by its own rotation and scaled by its intensity and the sky's
+    // exposure trim (sky_capture_cube.frag); the sky draw applies the trim again through SkyStoreScale.
+    draw.RotationRadians = settings.backdropRotationRadians - settings.environmentRotationRadians;
+    draw.Scale = settings.backdropIntensity / (settings.environmentIntensity * std::exp2(settings.exposureEV));
+    return draw;
+}
+
 static bool PrepareSkyPipeline(RenderGraph::RGPrepareContext& context, Rendering::SkyRenderer& renderer,
                                bool heightFog)
 {
@@ -1154,6 +1186,7 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
     // The height fog's sky fill, drawn here for a view whose height fog is active: the sky is what
     // the far plane shows, and every surface drawn over it takes its own fog in its own shader.
     const SkyHeightFog fog = ResolveSkyHeightFog(d, renderer);
+    const SkyBackdropBlurDraw blur = ResolveSkyBackdropBlur(d, settings);
     const uint32_t starCount = renderer.GetStarInstanceCount(settings.starLimitingMagnitude);
     // The falling stars are the first instances of the stars' draw (sky_stars_billboard.vert).
     const uint32_t instanceCount = FallingStarSlots(settings) + starCount;
@@ -1217,9 +1250,11 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
             p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             if (fog.Active && fog.Params.Graph.IsValid())
                 p.Read(fog.Params.Graph, RenderGraph::RGBufferRead::Uniform);
+            if (blur.Import.IsValid())
+                p.Read(blur.Import, RenderGraph::RGTextureRead::Sampled);
         },
         [this, rendererPtr, skyPtr, rsPtr, viewId, viewKey, vpX, vpY, vpW, vpH, exposure,
-         starsUndoCompensation, fixedNightWeight, fog](RenderGraph::RGContext& passCtx)
+         starsUndoCompensation, fixedNightWeight, fog, blur](RenderGraph::RGContext& passCtx)
         {
             auto* cl = passCtx.Cmd;
             auto* dev = passCtx.GetDevice();
@@ -1274,6 +1309,12 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
             skyUbo.viewportResolution[1] = vh;
             skyUbo.starsUndoCompensation = starsUndoCompensation ? 1.0f : 0.0f;
             skyUbo.moonUboPad1 = fixedNightWeight;
+            if (blur.Lod >= 0.0f)
+            {
+                skyUbo.skyboxParams[0] = blur.RotationRadians;
+                skyUbo.skyboxParams[1] = blur.Scale;
+                skyUbo.backdropBlurLod = blur.Lod;
+            }
 
             const uint32_t slot = rendererPtr->GetFrameSlot(dev);
             Rendering::BufferHandle bSky = GetOrCreatePerViewSkyUBO(dev, viewKey, slot);
@@ -1317,6 +1358,7 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
                                                    rendererPtr->GetLinearSampler());
             dev->UpdateStorageBufferBinding(ds, slots.Exposure, exposure.Buffer, exposure.Offset,
                                             exposure.Size);
+            dev->UpdateCombinedImageSamplerBinding(ds, slots.BackdropBlurCube, blur.Cube, blur.Sampler);
             if (fog.Active)
             {
                 dev->UpdateBufferBinding(ds, slots.ViewParams, fog.ViewParams.Buffer, fog.ViewParams.Offset,

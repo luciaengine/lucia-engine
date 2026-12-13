@@ -64,6 +64,23 @@ class SkyRenderNode final : public IRenderPipelineNode
     // the view's graph published the ViewParams and HeightFogParams buffers.
     static SkyHeightFog ResolveSkyHeightFog(ViewDeclare& d, const Rendering::SkyRenderer& renderer);
 
+    // The cube the sky binds at uBackdropBlurCube, and how a blurred image backdrop reads it.
+    struct SkyBackdropBlurDraw
+    {
+        // The prefiltered environment cube's import; invalid when the backdrop draws sharp.
+        Rendering::RenderGraph::RGTexture Import{};
+        Rendering::TextureHandle Cube{};
+        Rendering::SamplerHandle Sampler{};
+        // The cube's mip, its turn about +Y in radians and the scale from the cube to the backdrop's radiance.
+        // A Lod below 0 draws the image sharp.
+        float Lod = -1.0f;
+        float RotationRadians = 0.0f;
+        float Scale = 0.0f;
+    };
+    // A blurred draw when SkyBackdropBlur is above 0 and the image-based lighting holds a baked sky cube; else the
+    // default black cube, which the sharp draw does not read.
+    static SkyBackdropBlurDraw ResolveSkyBackdropBlur(ViewDeclare& d, const Rendering::SkySettings& settings);
+
     // Bakes the camera's sky-view LUT, which the sky draws, for `settings` and `eye`, then stamps
     // their digest on it.
     void RecordCameraSkyViewLut(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
