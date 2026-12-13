@@ -1,6 +1,7 @@
 #include "Assets/AssetsDataProviders.h"
 #include "Assets/AssetPathKey.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/TextureAsset.h"
 #include "MissingAssetTracker.h"
 #include "UI/SmartFolder/SmartFolderManager.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
@@ -54,7 +55,18 @@ static bool GetImageDimensions(const std::filesystem::path& path, int& outWidth,
         return false;
     
     const std::string ext = LowerCaseExtension(path);
-    
+
+    if (ext == ".dds" || ext == ".ktx" || ext == ".ktx2")
+    {
+        uint32 width = 0;
+        uint32 height = 0;
+        if (!TextureAsset::ReadContainerSize(path, width, height))
+            return false;
+        outWidth = static_cast<int>(width);
+        outHeight = static_cast<int>(height);
+        return true;
+    }
+
     if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && 
         ext != ".tga" && ext != ".gif" && ext != ".hdr" && ext != ".psd")
         return false;

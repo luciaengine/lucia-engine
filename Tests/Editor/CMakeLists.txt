@@ -2524,6 +2524,40 @@ add_test(NAME ProjectPickerJobTests
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 
+# The Assets panel list view's Dimensions column over files in a temporary folder: the sizes
+# of DDS and KTX2 files, and no size for a header that is cut short.
+add_executable(AssetsListDimensionsTests
+	AssetsListDimensionsTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/AssetsDataProviders.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolder.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/SmartFolder/SmartFolderManager.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/MissingAssetTracker.cpp
+)
+target_include_directories(AssetsListDimensionsTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Engine/Tests
+)
+target_link_libraries(AssetsListDimensionsTests PRIVATE
+	Engine
+	EditorSDK
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(AssetsListDimensionsTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(AssetsListDimensionsTests)
+ge_stage_runtime_dependencies(AssetsListDimensionsTests)
+add_dependencies(AssetsListDimensionsTests StageTestAssets)
+add_test(NAME AssetsListDimensionsTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:AssetsListDimensionsTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:AssetsListDimensionsTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
+
 # The zip reader through the EditorSDK export package modules link: archives on disk and in
 # memory, listing, chosen-entry extraction, unsafe entry names and malformed archives (truncated,
 # overlapping, oversized and repeated entries). The test writes its archives with its own link
