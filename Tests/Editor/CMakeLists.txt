@@ -1495,8 +1495,8 @@ set(EDITOR_TEST_SOURCES
     ThumbnailImageOpsTests.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditContext.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileSetDocument.cpp
-    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileLayerEdits.cpp
-    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileLayerSelection.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileLayer/TileLayerEdits.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileLayer/TileLayerSelection.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileReplaceEdit.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditCommand.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Thumbnails/TileMapThumbnailComposite.cpp

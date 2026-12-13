@@ -2,9 +2,9 @@
 
 set(EDITOR_SOURCES
     # 2D editing: tile maps, tile sets, the tile palette, sprite traits and sorting layers.
-    Source/TileMap/TileLayerCommands.cpp
-    Source/TileMap/TileLayerEdits.cpp
-    Source/TileMap/TileLayerSelection.cpp
+    Source/TileMap/TileLayer/TileLayerCommands.cpp
+    Source/TileMap/TileLayer/TileLayerEdits.cpp
+    Source/TileMap/TileLayer/TileLayerSelection.cpp
     Source/TileMap/TileMapEditCommand.cpp
     Source/TileMap/TileMapEditContext.cpp
     Source/TileMap/TileMapEditorIntegration.cpp

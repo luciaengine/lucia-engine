@@ -1,4 +1,4 @@
-#include "TileMap/TileLayerEdits.h"
+#include "TileMap/TileLayer/TileLayerEdits.h"
 #include "TileMap/TileReplaceEdit.h"
 
 #include "TileMap/TileCellEncoding.h"
