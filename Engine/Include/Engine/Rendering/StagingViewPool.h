@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Engine/Rendering/RenderTargetTextures.h"
 #include "Engine/Rendering/StagingView.h"
 #include "Types/Types.h"
 
@@ -22,7 +23,8 @@ struct StagingViewDesc
 };
 
 /**
- * @brief Pooled ECS worlds, each with an OnDemand view that renders into a display-linear RGBA16F output.
+ * @brief Pooled ECS worlds, each with an OnDemand view that renders into a display-linear RGBA16F output, a
+ * RenderTargetTextures texture.
  * One pool per RenderServices (`rs.EnsureFeature<StagingViewPool>(rs)`); RenderServices destroys it at Shutdown.
  * A host acquires a StagingView and works through it. Main thread only, outside a system or a job.
  */
@@ -72,13 +74,11 @@ class StagingViewPool final : public IRenderFeature
     const Entry& Resolve(StagingViewHandle handle) const;
     void WriteCameraData(Entry& entry);
     void UpdateTargetNames(Entry& entry);
-    bool IsOutputCurrent(const Entry& entry) const;
-    void ForgetOutputIfDeviceRebuilt(Entry& entry);
-    bool EnsureOutputTexture(Entry& entry);
-    void DestroyOutputTexture(Entry& entry);
     void RetireEntry(Entry& entry);
 
     RenderServices& m_RenderServices;
+    // The output texture of each entry.
+    RenderTargetTextures m_Outputs;
     // Owns the index and the generation; an entry sits at its handle's index.
     Rendering::HandleManager m_Handles;
     std::vector<std::unique_ptr<Entry>> m_Entries;

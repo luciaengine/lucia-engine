@@ -359,6 +359,7 @@ set(ENGINE_HEADERS
 	Include/Engine/Rendering/RenderDeviceContext.h
 	Include/Engine/Rendering/StagingView.h
 	Include/Engine/Rendering/StagingViewPool.h
+	Include/Engine/Rendering/RenderTargetTextures.h
     Include/Engine/Rendering/AnimationSampling.h
     Include/Engine/Rendering/ClipChannelBonesTable.h
     Include/Engine/Rendering/ProjectMaterialPrewarmService.h
@@ -378,6 +379,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/RenderWorldHooks.cpp
 	Source/Engine/Rendering/StagingView.cpp
 	Source/Engine/Rendering/StagingViewPool.cpp
+	Source/Engine/Rendering/RenderTargetTextures.cpp
 	Source/Engine/Rendering/RenderServices.cpp
 	Source/Engine/Rendering/AntiAliasingEnvOverrides.cpp
 	Source/Engine/Rendering/CameraAntiAliasing.cpp
