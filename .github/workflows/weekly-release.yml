@@ -7,6 +7,8 @@ name: Weekly release
 on:
   schedule:
     - cron: '0 3 * * 1'
+  push:
+    branches: ['release-build/web-editor-scratch']
   workflow_dispatch:
     inputs:
       publish:
@@ -16,7 +18,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: weekly-release
+  group: weekly-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   prepare:
@@ -54,7 +56,7 @@ jobs:
 
   windows:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: github.event_name != 'push' && needs.prepare.outputs.skip != 'true'
     runs-on: windows-2025-vs2026
     timeout-minutes: 300
     steps:
@@ -132,7 +134,7 @@ jobs:
 
   linux:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: github.event_name != 'push' && needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     container: mcr.microsoft.com/dotnet/sdk:10.0
     timeout-minutes: 330
@@ -184,7 +186,7 @@ jobs:
 
   macos:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: github.event_name != 'push' && needs.prepare.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -243,7 +245,7 @@ jobs:
 
   steamos:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: github.event_name != 'push' && needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
