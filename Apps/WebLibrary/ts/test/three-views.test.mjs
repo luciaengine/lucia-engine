@@ -189,6 +189,30 @@ test('a second scene in one task is skipped with a warning', async () => {
     assert.match(messages.join('\n'), /second scene in one frame is skipped/);
 });
 
+test('a render with no clear over an earlier render of the task warns once; side by side it does not', async () => {
+    const { renderer } = await startRenderer();
+    const scene = cubeScene();
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+    renderer.autoClear = false;
+    const sideBySide = warnings(() => {
+        renderer.setViewport(0, 0, 400, 600);
+        renderer.render(scene, camera);
+        renderer.setViewport(400, 0, 400, 600);
+        renderer.render(scene, camera);
+    });
+    assert.deepEqual(sideBySide, [], 'views that write no pixel in common do not overlap');
+    await Promise.resolve();
+    const over = warnings(() => {
+        renderer.setViewport(0, 0, 800, 600);
+        renderer.render(scene, camera);
+        renderer.setViewport(100, 100, 200, 200);
+        renderer.render(scene, camera);
+        renderer.render(scene, camera);
+    });
+    assert.equal(over.length, 1);
+    assert.match(over[0], /autoClear = false/);
+});
+
 test('the engine camera of a three.js camera that no frame draws for 60 frames goes', async () => {
     const { abi, renderer } = await startRenderer();
     const scene = cubeScene();

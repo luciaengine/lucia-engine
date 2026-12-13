@@ -99,6 +99,8 @@ export class LuciaRenderer {
     private m_Recorder: FrameRecorder | null = null;
     /** The scene the task's renders draw; null before the task's first render. */
     private m_TaskScene: ThreeScene | null = null;
+    /** The views the task has recorded, to find a view with no clear over an earlier one. */
+    private readonly m_TaskViews: FrameView[] = [];
     private readonly m_Warned = new Set<string>();
 
     constructor(options: LuciaRendererOptions = {}) {
@@ -149,7 +151,12 @@ export class LuciaRenderer {
             height: this.domElement.clientHeight, pixelRatio: this.domElement.height / Math.max(1, this.domElement.clientHeight),
         });
         const entity = this.m_Cameras.write(camera, this.toneMappingExposure, this.info.render.frame);
-        this.m_Recorder.record(this.viewOf(entity.engineId, scene, target));
+        const view = this.viewOf(entity.engineId, scene, target);
+        if (!view.clear && this.m_TaskViews.some((earlier) => overlaps(earlier, view))) {
+            this.warn('overlay', 'a render with autoClear = false does not composite over an earlier render yet: the sky behind it is opaque and hides what it overlaps');
+        }
+        this.m_TaskViews.push(view);
+        this.m_Recorder.record(view);
     }
 
     /** Calls `loop` once per animation frame with the time in milliseconds; null stops it. */
@@ -346,6 +353,7 @@ export class LuciaRenderer {
     /** One engine frame draws the task's views. */
     private endFrame(): void {
         this.m_TaskScene = null;
+        this.m_TaskViews.length = 0;
         this.m_Engine!.tick('LuciaRenderer.render');
         this.m_Cameras!.retire(this.info.render.frame);
         this.info.render.frame++;
@@ -408,4 +416,22 @@ export class LuciaRenderer {
         this.m_Warned.add(key);
         console.warn(`LuciaRenderer: ${message}.`);
     }
+}
+
+/** The pixels a view writes: its viewport, cut by its scissor. */
+function writtenRect(view: FrameView): ViewRect {
+    const [x, y, width, height] = view.viewport;
+    if (!view.scissor) return view.viewport;
+    const [sx, sy, sw, sh] = view.scissor;
+    const left = Math.max(x, sx);
+    const top = Math.max(y, sy);
+    return [left, top, Math.min(x + width, sx + sw) - left, Math.min(y + height, sy + sh) - top];
+}
+
+/** Whether two views write a pixel in common of one destination. */
+function overlaps(a: FrameView, b: FrameView): boolean {
+    if (a.target !== b.target) return false;
+    const [ax, ay, aw, ah] = writtenRect(a);
+    const [bx, by, bw, bh] = writtenRect(b);
+    return aw > 0 && ah > 0 && bw > 0 && bh > 0 && ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
 }
