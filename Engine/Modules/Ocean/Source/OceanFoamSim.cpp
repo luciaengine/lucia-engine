@@ -458,8 +458,8 @@ OceanPreparedSimulationDispatch OceanFoamSim::PrepareDispatch(
         ? m_CombinedSampler : m_FFTSampler;
     device->UpdateCombinedImageSamplerBinding(ds, 6, combinedTex, combinedSamp);
 
-    const uint32 g8 = (m_Resolution + 7u) / 8u;
-    return {{pipe, ds, g8, g8, layers, nextFoam},
+    const uint32 groups = (m_Resolution + kFoamGroupSize - 1u) / kFoamGroupSize;
+    return {{pipe, ds, groups, groups, layers, nextFoam},
             step, m_PlannedFrame, &plan, substepIndex};
 }
 

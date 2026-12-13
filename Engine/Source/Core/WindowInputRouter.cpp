@@ -245,13 +245,11 @@ void WindowInputRouter::RouteCursorEnter(const WindowInputRouterConfig& config, 
         input->OnMouseLeave();
     if (play.gameplaySink)
         play.gameplaySink->OnMouseLeave();
-    // A surface this router points loses its pointer when the window does:
-    // nothing will reach it until the cursor comes back, so a press in flight
-    // has to be cancelled rather than left armed on a control the user has
-    // walked away from. The host answers for the button state itself, having
-    // been told every edge — which is what handing it no pointer means.
+    // With no press, a surface this router points loses its hover with the window.
+    // A press goes on: the window holds the pointer while a button is down and still
+    // reports the moves and the release; the surface drops its hover at that release.
     if (GameUIHost* surfaceUi = SurfaceUiPointedByThisRouter(play))
-        surfaceUi->UpdatePointer(nullptr);
+        surfaceUi->OnPointerLeave();
 }
 
 void WindowInputRouter::RouteKey(const WindowInputRouterConfig& config, int key, int action, int mods)

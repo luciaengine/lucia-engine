@@ -1585,6 +1585,7 @@ add_executable(GraphPanelHistoryTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphNest.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/GraphTransitionStore.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Graph/NodeColorSettings.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
 )
 target_include_directories(GraphPanelHistoryTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
@@ -1604,6 +1605,12 @@ ge_stage_runtime_dependencies(GraphPanelHistoryTests)
 if(TARGET StageTestAssets)
 	add_dependencies(GraphPanelHistoryTests StageTestAssets)
 endif()
+# The variable board opens the confirm modal, and each ported node builds its body from its layout.
+ge_stage_editor_test_assets(GraphPanelHistoryTests
+	CONTROLS ConfirmActionModal
+	FILES UI/Graph/graph-ported-node.uxml)
+# The node registry reflects the material palette from the engine node library.
+ge_stage_shader_graph_nodes(GraphPanelHistoryTests)
 add_test(NAME GraphPanelHistoryTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:GraphPanelHistoryTests>
@@ -1687,6 +1694,8 @@ set_target_properties(HierarchyEnableStateTests PROPERTIES
 )
 ge_set_output_tests(HierarchyEnableStateTests)
 ge_stage_runtime_dependencies(HierarchyEnableStateTests)
+# The UIManager loads its default font atlas from the shipped faces; Apple has no fallback face.
+ge_stage_editor_test_assets(HierarchyEnableStateTests FONTS)
 add_test(NAME HierarchyEnableStateTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:HierarchyEnableStateTests>
@@ -1824,6 +1833,7 @@ add_executable(LightInspectorTests
 	LightInspectorTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/LightInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/LuxText.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
 )
 target_include_directories(LightInspectorTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
@@ -1837,6 +1847,8 @@ set_target_properties(LightInspectorTests PROPERTIES
 )
 ge_set_output_tests(LightInspectorTests)
 ge_stage_runtime_dependencies(LightInspectorTests)
+# The inspector's notices build their plates from this layout.
+ge_stage_editor_test_assets(LightInspectorTests CONTROLS InspectorNotice)
 add_test(NAME LightInspectorTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:LightInspectorTests>
@@ -2652,6 +2664,7 @@ add_executable(AnimationPanelReconcileTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/EditorContextMenu/UIContextMenu.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules/EditorContextMenu/InterceptableContextMenu.cpp
 	AnimationPanelLeafStubs.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineLogConsoleEnvironment.cpp
 )
 target_include_directories(AnimationPanelReconcileTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
@@ -2675,12 +2688,10 @@ if(MSVC)
 endif()
 ge_set_output_tests(AnimationPanelReconcileTests)
 ge_stage_runtime_dependencies(AnimationPanelReconcileTests)
-ge_stage_test_asset(AnimationPanelReconcileTests
-	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/AnimationWindowPanel.uxml"
-	"Assets/UI/panels/AnimationWindowPanel.uxml")
-ge_stage_test_asset(AnimationPanelReconcileTests
-	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/AnimationWindowPanel.css"
-	"Assets/UI/panels/AnimationWindowPanel.css")
+# The panel and the modals it opens build their trees from these layouts.
+ge_stage_editor_test_assets(AnimationPanelReconcileTests
+	CONTROLS ConfirmActionModal SaveSceneChangesModal
+	FILES UI/panels/AnimationWindowPanel.uxml UI/panels/AnimationWindowPanel.css)
 add_test(NAME AnimationPanelReconcileTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:AnimationPanelReconcileTests>

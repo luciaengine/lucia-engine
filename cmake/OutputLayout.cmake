@@ -197,14 +197,16 @@ endfunction()
 # by moving it aside and re-running). Do not re-derive the call list from
 # linkage; it would sweep in most of the test tree for nothing.
 #
-# The staging is a stamped custom target, not a POST_BUILD, because a POST_BUILD
-# only runs when the target relinks — that leaves a node-only edit staged stale
-# with the build reporting "no work to do".
+# The staging is a custom command, not a POST_BUILD, because a POST_BUILD only
+# runs when the target relinks — that leaves a node-only edit staged stale with
+# the build reporting "no work to do". Its outputs are the staged files, so the
+# next build restores a staged file or tree that was deleted; an app bundle, whose
+# content directory an OUTPUT cannot name, keeps a stamp instead.
 #
 # Deletes are handled by two things together. The glob is written to a list
 # file, so adding OR removing a node file rewrites it and re-fires the recipe:
 # depending on the globbed inputs alone cannot detect a delete, because the
-# stamp is then newer than every input that remains. And the copy is followed
+# outputs are then newer than every input that remains. And the copy is followed
 # by the mirror prune (cmake/PruneStagedMirrorOrphans.cmake), because
 # copy_directory never deletes: a deleted node file would otherwise survive in
 # the staged tree and keep compiling. The prune removes only what this mirror
@@ -246,22 +248,34 @@ function(ge_stage_shader_graph_nodes target_name)
     file(CONFIGURE OUTPUT "${_ge_nodes_list}" CONTENT "${_ge_nodes_inputs}" @ONLY)
 
     set(_ge_nodes_dest "${_ge_content_dir}/Assets/Shaders/Graph/Nodes")
-    set(_ge_nodes_stamp
-      "${CMAKE_CURRENT_BINARY_DIR}/stage-stamps/graph-nodes-${_ge_dest_key}-$<CONFIG>.stamp")
+    # A bundle's content directory names its target, which an OUTPUT cannot, so a bundle uses a stamp.
+    set(_ge_nodes_outputs "")
+    set(_ge_nodes_touch "")
+    if(_ge_is_bundle)
+      set(_ge_nodes_outputs
+        "${CMAKE_CURRENT_BINARY_DIR}/stage-stamps/graph-nodes-${_ge_dest_key}-$<CONFIG>.stamp")
+      set(_ge_nodes_touch COMMAND ${CMAKE_COMMAND} -E touch "${_ge_nodes_outputs}")
+    else()
+      foreach(_ge_nodes_input IN LISTS _ge_nodes_inputs)
+        file(RELATIVE_PATH _ge_nodes_relative "${_ge_nodes_src}" "${_ge_nodes_input}")
+        list(APPEND _ge_nodes_outputs "${_ge_nodes_dest}/${_ge_nodes_relative}")
+      endforeach()
+    endif()
     set(_ge_prune_script "${CMAKE_SOURCE_DIR}/cmake/PruneStagedMirrorOrphans.cmake")
 
-    add_custom_command(OUTPUT "${_ge_nodes_stamp}"
-      COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${_ge_nodes_src}" "${_ge_nodes_dest}"
+    # copy_directory writes every file, so each output is newer than its input after the recipe.
+    add_custom_command(OUTPUT ${_ge_nodes_outputs}
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${_ge_nodes_src}" "${_ge_nodes_dest}"
       COMMAND ${CMAKE_COMMAND}
         "-DSRC=${_ge_nodes_src}" "-DDST=${_ge_nodes_dest}"
         "-DMANIFEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/stage-stamps/$<CONFIG>/mirror-manifests"
         -P "${_ge_prune_script}"
-      COMMAND ${CMAKE_COMMAND} -E touch "${_ge_nodes_stamp}"
+      ${_ge_nodes_touch}
       DEPENDS ${_ge_nodes_inputs} "${_ge_nodes_list}" "${_ge_prune_script}"
       COMMENT "Staging shader-graph node helpers beside ${_ge_layout_dir}"
       VERBATIM
     )
-    add_custom_target(${_ge_stage_target} DEPENDS "${_ge_nodes_stamp}")
+    add_custom_target(${_ge_stage_target} DEPENDS ${_ge_nodes_outputs})
     set_target_properties(${_ge_stage_target} PROPERTIES FOLDER "Staging")
   endif()
   add_dependencies(${target_name} ${_ge_stage_target})
@@ -509,6 +523,35 @@ function(ge_stage_test_asset target_name source relative_dest)
     FOLDER "Staging"
     GE_STAGE_SOURCE "${source}")
   add_dependencies(${target_name} ${_ge_stage_target})
+endfunction()
+
+# Stage files of the editor's shipped asset tree (Apps/Editor/Assets) at the same
+# path under the target's Assets/, through ge_stage_test_asset. A test that reads
+# an editor font or layout declares it here, so it passes when built alone.
+#   FONTS               the shipped Roboto and RobotoMono faces
+#   CONTROLS <name>...  UI/controls/<name>/<name>.uxml, the layout a control loads
+#   FILES <path>...     other files, as paths relative to Apps/Editor/Assets
+function(ge_stage_editor_test_assets target_name)
+  cmake_parse_arguments(PARSE_ARGV 1 _ge_editor "FONTS" "" "CONTROLS;FILES")
+  if(_ge_editor_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR
+      "ge_stage_editor_test_assets: unknown arguments '${_ge_editor_UNPARSED_ARGUMENTS}'; use FONTS, CONTROLS or FILES")
+  endif()
+  set(_ge_editor_files ${_ge_editor_FILES})
+  if(_ge_editor_FONTS)
+    foreach(_ge_face IN ITEMS
+        Roboto-Regular Roboto-Bold Roboto-Italic Roboto-BoldItalic
+        Roboto-Medium Roboto-MediumItalic
+        RobotoMono-Regular RobotoMono-Bold RobotoMono-Italic RobotoMono-BoldItalic)
+      list(APPEND _ge_editor_files "Fonts/${_ge_face}.ttf")
+    endforeach()
+  endif()
+  foreach(_ge_control IN LISTS _ge_editor_CONTROLS)
+    list(APPEND _ge_editor_files "UI/controls/${_ge_control}/${_ge_control}.uxml")
+  endforeach()
+  foreach(_ge_file IN LISTS _ge_editor_files)
+    ge_stage_test_asset(${target_name} "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/${_ge_file}" "Assets/${_ge_file}")
+  endforeach()
 endfunction()
 
 # Stage one source directory as a pruned mirror at relative_dest under a target's
