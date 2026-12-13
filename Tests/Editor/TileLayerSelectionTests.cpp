@@ -9,7 +9,7 @@
 #include "Components/TileMap/TileMapLayerRef.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
-#include "TileMap/TileLayerSelection.h"
+#include "TileMap/TileLayer/TileLayerSelection.h"
 
 #include <vector>
 

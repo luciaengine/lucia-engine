@@ -4817,7 +4817,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripCubeLutEffect)
 }
 
 // The Skybox's backdrop fields round-trip: the backdrop by name, the image as an AssetRef, and its turn,
-// intensity and color. Without a resolver the GUID recovers as a degraded reference.
+// intensity, blur and color. Without a resolver the GUID recovers as a degraded reference.
 TEST(SceneIO, SaveThenLoad_RoundTripSkyboxBackdrop)
 {
     const auto scenePath = MakeTempPath("skybox_backdrop.scene");
@@ -4834,6 +4834,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripSkyboxBackdrop)
     std::memcpy(box.BackdropAssetGuid, imageText.c_str(), std::min(imageText.size(), sizeof(box.BackdropAssetGuid) - 1));
     box.BackdropRotationDegrees = 45.0f;
     box.BackdropIntensity = 2.5f;
+    box.BackdropBlur = 0.375f;
     box.BackdropColor = ColorLinear(0.25f, 0.5f, 0.75f);
     w1.AddComponentImmediate(e, box);
     ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
@@ -4851,6 +4852,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripSkyboxBackdrop)
     EXPECT_EQ(b2->GetBackdropAssetGuid(), imageText);
     EXPECT_FLOAT_EQ(b2->BackdropRotationDegrees, 45.0f);
     EXPECT_FLOAT_EQ(b2->BackdropIntensity, 2.5f);
+    EXPECT_FLOAT_EQ(b2->BackdropBlur, 0.375f);
     EXPECT_FLOAT_EQ(b2->BackdropColor.r, 0.25f);
     EXPECT_FLOAT_EQ(b2->BackdropColor.g, 0.5f);
     EXPECT_FLOAT_EQ(b2->BackdropColor.b, 0.75f);

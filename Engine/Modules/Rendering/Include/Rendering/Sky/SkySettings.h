@@ -202,6 +202,9 @@ struct SkySettings
     TextureHandle backdropTexture{};
     float backdropRotationRadians = 0.0f;
     float backdropIntensity = 1.0f;
+    /// 0 to 1. Above 0 the sky draws the backdrop from the prefiltered environment cube, at this share of its mip
+    /// chain. 0 draws the image sharp. Only a backdrop that is the environment texture can blur (SkyBackdropBlur).
+    float backdropBlur = 0.0f;
     /// Set: the sky draws this scene-linear color in every direction. The system folds the backdrop intensity in.
     std::optional<ColorLinear> backdropColor;
 };

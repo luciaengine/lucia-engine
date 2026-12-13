@@ -73,6 +73,7 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "sky_multiscatter_lut": {"cs": "sky_multiscatter_lut.comp"},
     "sky_view_lut": {"cs": "sky_view_lut.comp"},
     "sky_horizon_mean": {"cs": "sky_horizon_mean.comp"},
+    "sky_backdrop_blur_ring": {"cs": "sky_backdrop_blur_ring.comp"},
     # SkyRenderer::CreatePipelines refuses the whole sky when this package does not load.
     "sky_irradiance_table": {"cs": "sky_irradiance_table.comp"},
     "depth_resolve": {"cs": "depth_resolve.comp"},

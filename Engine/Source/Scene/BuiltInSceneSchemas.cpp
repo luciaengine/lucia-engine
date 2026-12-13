@@ -3902,6 +3902,7 @@ class SkyboxSchema final : public ISceneComponentSchema
                                FormatAssetReferenceForSave(ctx, backdropImage, ""));
         outLines.push_back(std::string("Skybox.BackdropRotationDegrees = ") + FormatFloat(c->BackdropRotationDegrees));
         outLines.push_back(std::string("Skybox.BackdropIntensity = ") + FormatFloat(c->BackdropIntensity));
+        outLines.push_back(std::string("Skybox.BackdropBlur = ") + FormatFloat(c->BackdropBlur));
         outLines.push_back(std::string("Skybox.BackdropColor = ") +
                            FormatFloat3(c->BackdropColor.r, c->BackdropColor.g, c->BackdropColor.b));
     }
@@ -4057,6 +4058,11 @@ class SkyboxSchema final : public ISceneComponentSchema
         else if (property == "backdropintensity")
         {
             if (!ParseClampedFloat(value, c.BackdropIntensity, 0.0f, std::numeric_limits<float>::max(), outError))
+                return false;
+        }
+        else if (property == "backdropblur")
+        {
+            if (!ParseClampedFloat(value, c.BackdropBlur, 0.0f, 1.0f, outError))
                 return false;
         }
         else if (property == "backdropcolor")

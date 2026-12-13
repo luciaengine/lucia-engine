@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <any>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -1178,6 +1179,27 @@ void TextureAsset::SetGpuTranscodeTarget(TextureGpuTranscodeTarget target, bool 
 TextureGpuTranscodeTarget TextureAsset::GetGpuTranscodeTarget()
 {
     return s_TranscodePolicy.load(std::memory_order_relaxed).Target;
+}
+
+bool TextureAsset::ReadContainerSize(const std::filesystem::path& file, uint32& width, uint32& height)
+{
+    // The DDS header with its DX10 extension is longer than the 80-byte KTX2 header.
+    std::array<uint8, kDdsHeaderMaxBytes> header{};
+    SharedFileReader reader;
+    if (!reader.Open(file))
+        return false;
+    const int64 bytesRead = reader.Read(header.data(), header.size());
+    if (bytesRead <= 0)
+        return false;
+    const std::span<const uint8> prefix(header.data(), static_cast<size_t>(bytesRead));
+    std::string error;
+    if (const std::optional<DdsLayout> layout = ReadDdsHeader(prefix, error))
+    {
+        width = layout->Width;
+        height = layout->Height;
+        return true;
+    }
+    return TextureLevelFile::ReadBaseSize(prefix, width, height);
 }
 
 #if defined(GE_HAVE_KTX)

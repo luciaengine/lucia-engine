@@ -11,6 +11,8 @@ namespace
 // The KTX2 header layout (KTX 2.0 specification, section 3). All values are little-endian.
 constexpr std::array<uint8, 12> kKtx2Identifier{0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A};
 constexpr size_t kVkFormatOffset = 12;
+constexpr size_t kPixelWidthOffset = 20;
+constexpr size_t kPixelHeightOffset = 24;
 constexpr size_t kLevelCountOffset = 40;
 constexpr size_t kSupercompressionOffset = 44;
 constexpr size_t kLevelIndexOffset = 80;
@@ -70,6 +72,15 @@ std::optional<TextureLevelFile> TextureLevelFile::Parse(std::span<const uint8> f
     std::copy_n(file.begin(), kHeaderBytes, result.m_Header.begin());
     result.m_Path = std::move(path);
     return result;
+}
+
+bool TextureLevelFile::ReadBaseSize(std::span<const uint8> prefix, uint32& width, uint32& height)
+{
+    if (prefix.size() < kHeaderBytes || !std::equal(kKtx2Identifier.begin(), kKtx2Identifier.end(), prefix.begin()))
+        return false;
+    width = static_cast<uint32>(ReadLittleEndian(prefix, kPixelWidthOffset, sizeof(uint32)));
+    height = static_cast<uint32>(ReadLittleEndian(prefix, kPixelHeightOffset, sizeof(uint32)));
+    return width != 0 && height != 0;
 }
 
 bool TextureLevelFile::Matches(std::span<const uint8> prefix) const

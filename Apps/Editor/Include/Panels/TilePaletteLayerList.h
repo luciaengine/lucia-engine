@@ -4,7 +4,7 @@
 #include "Types/Types.h"
 #include "ECS/ECS.h"
 #include "Platform/ContextMenu.h"
-#include "TileMap/TileLayerEdits.h"
+#include "TileMap/TileLayer/TileLayerEdits.h"
 #include "UI/Interaction/DropTarget.h"
 #include "UI/UIElement.h"
 
