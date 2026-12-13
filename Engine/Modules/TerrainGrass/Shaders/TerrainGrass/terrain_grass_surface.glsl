@@ -464,6 +464,23 @@ const float kGrassNormalSettleBladeRange = 1.0f;
 const float kGrassBladeRoughness = 0.55f;
 const float kGrassCanopyRoughness = 1.0f;
 
+// WET GLOSS. Surface wetness scales the leaf's roughness by this at full wetness.
+const float kGrassWetRoughnessScale = 0.65f;
+
+// The blade's roughness. `bladeWeight` is the share of the blade's own normal (1 - the normal
+// settle), `specularWeight` the share that reflects as the ground (GrassBladeSpecularWeight),
+// `wetness` the surface wetness in [0, 1].
+//
+// Wetness glosses the leaf only where its own normal shades it. The settled share shades with the
+// terrain normal, and a grazing view into a low sun is the mirror direction of that normal: glossed,
+// the lower and middle blade read as chrome. The part that reflects as the ground takes no wetness,
+// because the terrain surface takes none.
+float GrassBladeRoughness(float bladeWeight, float specularWeight, float wetness)
+{
+    float wetGloss = mix(1.0f, kGrassWetRoughnessScale, wetness * (1.0f - specularWeight));
+    return mix(kGrassCanopyRoughness, kGrassBladeRoughness * wetGloss, bladeWeight);
+}
+
 // THE GROUND HANDOVER: how far this fragment's ALBEDO has left the ground it grows out of. 0 below
 // RootFadeStart, where the blade IS the ground, and 1 from RootFadeEnd up, where it is entirely its
 // canopy color. This is a material lever, authored on the component, and it moves the color only. It
@@ -831,12 +848,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // where the nested form needed two of each, and at f = 1 it reduces exactly to the
     // mix(bladeNormal, terrainNormal, settle) it replaces.
     float bladeWeight = 1.0 - normalSettle;
-    o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
     float reflectionRise = GrassBladeReflectionRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
     o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
-    // Wetness glosses only the leaf's share of the reflection (1 - specularWeight). The root and the
-    // far-settled blade reflect as the ground, and the terrain surface takes no wetness term.
-    o.roughness *= mix(1.0, 0.65, Light.uClimate.y * (1.0 - o.specularWeight));
+    o.roughness = GrassBladeRoughness(bladeWeight, o.specularWeight, Light.uClimate.y);
     vec3 grassNormal = normalize(mix(terrainNormal, bladeNormal, bladeWeight));
     // No brightness is handed back for the blade normal's departure from the terrain normal: the
     // fold and the arched upper blade face the sky, and a noon field measured at 1.00x its ground

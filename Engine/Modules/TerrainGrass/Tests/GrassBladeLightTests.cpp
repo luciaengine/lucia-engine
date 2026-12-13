@@ -302,6 +302,33 @@ TEST(GrassBladeLight, TheLeafCarriesNoFaceOnReflectionAndTheRootAndFarFieldKeepT
         << "the near root at Grounding Strength 1";
 }
 
+// Wetness glosses the leaf only where the leaf's own normal shades it. The settled share shades with
+// the terrain normal, which faces the mirror direction of a low sun seen into it, so a glossed
+// settled share reads as chrome. The root reflects as the ground, and the ground takes no wetness.
+TEST(GrassBladeLight, WetnessGlossesTheLeafOnlyWhereItsOwnNormalShadesIt)
+{
+    EXPECT_EQ(Shader::GrassBladeRoughness(0.0f, 0.0f, 1.0f), Shader::kGrassCanopyRoughness)
+        << "the fully settled blade, wet";
+    EXPECT_FLOAT_EQ(Shader::GrassBladeRoughness(1.0f, 0.0f, 1.0f),
+                    Shader::kGrassBladeRoughness * Shader::kGrassWetRoughnessScale)
+        << "the leaf on its own normal, wet";
+    EXPECT_EQ(Shader::GrassBladeRoughness(1.0f, 0.0f, 0.0f), Shader::kGrassBladeRoughness) << "the leaf, dry";
+    for (float bladeWeight = 0.0f; bladeWeight <= 1.0f; bladeWeight += 0.125f)
+    {
+        EXPECT_EQ(Shader::GrassBladeRoughness(bladeWeight, 1.0f, 1.0f), Shader::GrassBladeRoughness(bladeWeight, 1.0f, 0.0f))
+            << "the part that reflects as the ground, blade weight " << bladeWeight;
+        for (float specularWeight = 0.0f; specularWeight <= 1.0f; specularWeight += 0.125f)
+        {
+            const float dry = Shader::GrassBladeRoughness(bladeWeight, specularWeight, 0.0f);
+            const float wet = Shader::GrassBladeRoughness(bladeWeight, specularWeight, 1.0f);
+            EXPECT_LE(wet, dry) << "blade weight " << bladeWeight << " specular weight " << specularWeight;
+            // Only the blade's own share is glossed: the wet drop is at most that share of the leaf's.
+            EXPECT_LE(dry - wet, bladeWeight * Shader::kGrassBladeRoughness * (1.0f - Shader::kGrassWetRoughnessScale) + 1e-6f)
+                << "blade weight " << bladeWeight << " specular weight " << specularWeight;
+        }
+    }
+}
+
 // The blade's albedo before lighting under Auto with Splat Root Color on, at height fraction t over
 // the shipped Root Fade, composed as the surface composes it: the canopy from its root end to the
 // tip, then the ground handover over it.
