@@ -31,15 +31,9 @@ struct RenderTargetTextureDesc
     const char* DebugName = "Render Target";
 };
 
-/**
- * @brief The persistent 2D textures that frames render into and sample: their GPU textures, the state the
- * graph imports each one in, and their rebuild after a device rebuild. The owner of the targets holds one
- * (a staging view pool, the host's views). Main thread only.
- *
- * A texture is made at its first Import, so a target that no frame writes holds no memory. Each frame
- * imports it with Import, declares its write, and calls MarkWritten: the frame then leaves it in
- * ShaderReadOnly for the passes and frames that sample it.
- */
+/// @brief The persistent 2D textures that frames render into and sample, made at their first Import and made
+/// again after a device rebuild. A frame calls Import, declares its write, then MarkWritten: the texture stays in
+/// ShaderReadOnly for later passes and frames. Main thread only.
 class RenderTargetTextures final
 {
   public:

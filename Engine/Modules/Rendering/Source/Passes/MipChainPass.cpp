@@ -4,9 +4,10 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Core/RenderGraph/RGFullscreen.h"
+#include "Types/FlatMap.h"
 
 #include <algorithm>
-#include <unordered_map>
+#include <memory>
 
 namespace GameEngine::Rendering::Passes
 {
@@ -23,14 +24,18 @@ struct MipChainDeviceState
     bool LoadAttempted = false;
 };
 
-std::unordered_map<IDevice*, MipChainDeviceState> g_States;
+// Boxed: a pass keeps a pointer to its device state from declaration to record.
+FlatMap<IDevice*, std::unique_ptr<MipChainDeviceState>> g_States;
 
 MipChainDeviceState* EnsureMipChainState(IDevice& device)
 {
-    auto [it, inserted] = g_States.try_emplace(&device);
-    if (inserted)
+    std::unique_ptr<MipChainDeviceState>& slot = g_States.GetOrInsert(&device);
+    if (!slot)
+    {
+        slot = std::make_unique<MipChainDeviceState>();
         device.RegisterPerDeviceCacheCleanup("Passes.MipChain", [](IDevice* d) { CleanupMipChainPassForDevice(d); });
-    MipChainDeviceState& state = it->second;
+    }
+    MipChainDeviceState& state = *slot;
     if (!state.LoadAttempted)
     {
         state.LoadAttempted = true;
@@ -107,12 +112,12 @@ void CleanupMipChainPassForDevice(IDevice* device)
 {
     if (!device)
         return;
-    const auto it = g_States.find(device);
-    if (it == g_States.end())
+    const std::unique_ptr<MipChainDeviceState>* state = g_States.Find(device);
+    if (!state)
         return;
-    if (it->second.Sampler.IsValid())
-        device->DestroySampler(it->second.Sampler);
-    g_States.erase(it);
+    if (*state && (*state)->Sampler.IsValid())
+        device->DestroySampler((*state)->Sampler);
+    g_States.Erase(device);
 }
 
 bool AddMipChainPassesRG(RenderGraph::RGFrame& frame, const MipChainParamsRG& params, const char* passName)

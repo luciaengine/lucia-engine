@@ -323,7 +323,7 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
     if (!mipViews.empty())
         Rendering::Passes::AddMipChainPassesRG(frame, {destination, mipViews}, "HostViews.TargetMips");
     m_Targets.MarkWritten(view.Record.Target, frame, destination);
-    // Every later view's world pass may sample the target: the read orders it after this write.
+    // Every later view's world pass may sample the target: its declared read takes an edge from this write.
     for (size_t later = frameView + 1; later < m_FrameViews.size(); ++later)
         m_RenderServices.EmitForwardSampledRead(frame, m_Pool[m_FrameViews[later].Pooled].View, destination);
 }

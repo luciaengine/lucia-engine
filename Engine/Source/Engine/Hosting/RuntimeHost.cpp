@@ -483,11 +483,6 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
     m_Window->GetContentScale(densityX, densityY);
     rs->SetPixelDensity(densityX);
 
-    // Find the active ECS camera and set up the view BEFORE allocating render
-    // targets: a smooth pixel-perfect camera renders into an offscreen RT sized
-    // to its (reference + 2-texel border) resolution rather than the window, and
-    // a dedicated upscale pass blits that to the swapchain. ApplyActiveCameraAspect
-    // publishes that per-view state, which we read back to size the targets.
     // Letterboxed cameras clear to black so the bars read as bars, not as a
     // dim scene background.
     bool useBlackClear = false;
@@ -502,6 +497,11 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
         if (m_ViewId != 0)
             rs->Views().SetViewRenderLayerMask(m_ViewId, Rendering::RenderLayerMask::None());
     }
+    // Find the active ECS camera and set up the view BEFORE allocating render
+    // targets: a smooth pixel-perfect camera renders into an offscreen RT sized
+    // to its (reference + 2-texel border) resolution rather than the window, and
+    // a dedicated upscale pass blits that to the swapchain. ApplyActiveCameraAspect
+    // publishes that per-view state, which we read back to size the targets.
     if (world && !composited)
     {
         auto activeCam = singleView ? Engine::Renderer::FindCamera(*world, singleView->Camera)

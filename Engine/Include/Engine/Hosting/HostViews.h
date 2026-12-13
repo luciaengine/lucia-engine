@@ -44,20 +44,13 @@ struct HostViewRecord
     uint32 Samples = 1;
 };
 
-/**
- * @brief The views a host draws in one engine frame, in record order: each one a full pipeline view at the
- * size of its viewport, composited into its rect of a render target or of a canvas-size image that the host
- * then finalizes once. A view that samples a render target an earlier view wrote in the frame sees this
- * frame's content. Main thread only.
- *
- * A render target's view has no look and no display transform (scene-linear, exposure 1), and no ambient
- * occlusion, screen-space reflections, bloom, volumetric fog or temporal anti-aliasing. Views are pooled by
- * camera, target and viewport, so a view keeps its history while its record order changes; a pooled view
- * that no frame records for kRetireFrames frames is released.
- */
+/// @brief The views a host draws in one engine frame, in record order, each a full pipeline view composited into
+/// its rect of a render target or of the canvas. A view sees what an earlier view of the frame wrote into a target.
+/// Pooled by camera, target and viewport. Main thread only.
 class HostViews final
 {
   public:
+    /// A pooled view that no frame records for this many frames is released.
     static constexpr uint64 kRetireFrames = 60;
 
     explicit HostViews(Engine::Renderer::RenderServices& renderServices);
@@ -76,8 +69,8 @@ class HostViews final
     /// as its own view, with no composite, so the frame is the frame of a host with no records. Else null.
     const HostViewRecord* SingleCanvasView(uint32 canvasWidth, uint32 canvasHeight) const;
 
-    /// Publishes each record's camera, size, anti-aliasing and post state onto a pooled view. A record whose
-    /// camera entity has no Camera is dropped with one warning. Call before DeclareTargets.
+    /// Publishes each record's camera onto a pooled view; a render target's view is scene-linear at exposure 1,
+    /// with no look, AO, SSR, bloom, volumetric fog or TAA. Drops a record with no Camera. Call before DeclareTargets.
     void PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canvasHeight);
     /// Imports each prepared view's targets into `frame`, and points params.ViewTargets and params.ViewStages
     /// at them; the stage callback declares the composites. The span stays valid until EndFrame.

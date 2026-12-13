@@ -10,10 +10,10 @@
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Types/FlatMap.h"
 
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Rendering::Passes
@@ -57,16 +57,15 @@ CompositeShaders& LoadCompositeShaders(const IDevice& device)
     return shaders;
 }
 
-std::unordered_map<IDevice*, SamplerHandle> g_Samplers;
+FlatMap<IDevice*, SamplerHandle> g_Samplers;
 
 SamplerHandle LinearClampSampler(IDevice& device)
 {
-    auto [it, inserted] = g_Samplers.try_emplace(&device);
-    if (inserted)
+    if (const SamplerHandle* sampler = g_Samplers.Find(&device); sampler && sampler->IsValid())
+        return *sampler;
+    if (!g_Samplers.Find(&device))
         device.RegisterPerDeviceCacheCleanup("Passes.ViewComposite",
                                              [](IDevice* d) { CleanupViewCompositePassForDevice(d); });
-    if (it->second.IsValid())
-        return it->second;
     SamplerDesc desc{};
     desc.minFilter = 1; // linear
     desc.magFilter = 1;
@@ -75,8 +74,7 @@ SamplerHandle LinearClampSampler(IDevice& device)
     desc.addressModeV = 2;
     desc.addressModeW = 2;
     desc.debugName = "ViewComposite.LinearClamp";
-    it->second = device.CreateSampler(desc);
-    return it->second;
+    return g_Samplers.InsertOrAssign(&device, device.CreateSampler(desc));
 }
 
 struct CompositePipeline
@@ -232,12 +230,12 @@ void CleanupViewCompositePassForDevice(IDevice* device)
 {
     if (!device)
         return;
-    const auto it = g_Samplers.find(device);
-    if (it == g_Samplers.end())
+    const SamplerHandle* sampler = g_Samplers.Find(device);
+    if (!sampler)
         return;
-    if (it->second.IsValid())
-        device->DestroySampler(it->second);
-    g_Samplers.erase(it);
+    if (sampler->IsValid())
+        device->DestroySampler(*sampler);
+    g_Samplers.Erase(device);
 }
 
 RenderGraph::RGPass AddViewCompositePassRG(RenderGraph::RGFrame& frame, const ViewCompositeParamsRG& params,

@@ -23,8 +23,7 @@ struct StagingViewDesc
 };
 
 /**
- * @brief Pooled ECS worlds, each with an OnDemand view that renders into a display-linear RGBA16F output, a
- * RenderTargetTextures texture.
+ * @brief Pooled ECS worlds, each with an OnDemand view that renders into a display-linear RGBA16F output.
  * One pool per RenderServices (`rs.EnsureFeature<StagingViewPool>(rs)`); RenderServices destroys it at Shutdown.
  * A host acquires a StagingView and works through it. Main thread only, outside a system or a job.
  */
