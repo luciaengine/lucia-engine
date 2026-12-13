@@ -1,0 +1,323 @@
+# Every Monday: build main for Windows, Linux, macOS and SteamOS, move the `release` branch to the
+# built commit, and publish the packages as a GitHub release. A week with no new commit publishes
+# nothing. A manual run builds the current main and publishes only when `publish` is set.
+name: Weekly release
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release and move the release branch
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: weekly-release
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      tag: ${{ steps.pick.outputs.tag }}
+      name: ${{ steps.pick.outputs.name }}
+      previous: ${{ steps.pick.outputs.previous }}
+      skip: ${{ steps.pick.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pick the commit and the release name
+        id: pick
+        shell: bash
+        run: |
+          sha=$(git rev-parse HEAD)
+          day=$(date -u +%Y.%m.%d)
+          previous=$(git tag --list 'weekly-*' --sort=-creatordate | head -n 1)
+          [ -n "$previous" ] || previous=v$(cat VERSION)
+          skip=false
+          if [ "$(git rev-list -n 1 "$previous" 2>/dev/null)" = "$sha" ]; then skip=true; fi
+          {
+            echo "sha=$sha"
+            echo "tag=weekly-$day"
+            echo "name=$day"
+            echo "previous=$previous"
+            echo "skip=$skip"
+          } >> "$GITHUB_OUTPUT"
+          echo "main $sha, release weekly-$day, previous $previous, skip $skip"
+
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: D:/lucia-vcpkg-binaries
+          key: windows-vs2026-vcpkg-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: windows-vs2026-vcpkg-v1-
+      - name: Configure Release
+        shell: pwsh
+        env:
+          VCPKG_MAX_CONCURRENCY: '4'
+          VCPKG_BINARY_SOURCES: 'files,D:/lucia-vcpkg-binaries,readwrite'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force D:/lucia-vcpkg-binaries | Out-Null
+          cmake --preset vs2026-x64-local -B D:/lucia-release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_TOOLS=ON
+      - name: Save vcpkg binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: D:/lucia-vcpkg-binaries
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build Release
+        shell: pwsh
+        run: cmake --build D:/lucia-release --config Release --target Editor Player --parallel 4
+      - name: Package and inspect
+        shell: pwsh
+        env:
+          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = 'D:/lucia-release/bin/Release'
+          $name = "LuciaEngine-$env:RELEASE_NAME-Windows-x86_64"
+          $stage = Join-Path $env:RUNNER_TEMP $name
+          New-Item -ItemType Directory "$stage/Apps" -Force | Out-Null
+          Copy-Item "$bin/Apps/Editor", "$bin/Apps/Player" "$stage/Apps" -Recurse
+          if (Test-Path "$bin/Tools") { Copy-Item "$bin/Tools" "$stage/Tools" -Recurse }
+          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md "$stage/"
+          "Lucia Engine weekly $env:RELEASE_NAME`nSource commit: $env:SOURCE_COMMIT`nWindows x86-64. Extract the entire archive, then open Apps/Editor/Editor.exe.`nA Vulkan-capable GPU driver is required." | Set-Content "$stage/README.txt"
+          foreach ($app in @('Editor', 'Player')) {
+            $exe = "$stage/Apps/$app/$app.exe"
+            $bytes = [System.IO.File]::ReadAllBytes($exe)
+            $header = [BitConverter]::ToInt32($bytes, 0x3c)
+            if ([BitConverter]::ToUInt32($bytes, $header) -ne 0x4550 -or
+                [BitConverter]::ToUInt16($bytes, $header + 4) -ne 0x8664) { throw "Not an x86-64 executable: $exe" }
+            if (-not (Test-Path "$stage/Apps/$app/Assets/Shaders")) { throw "Shaders missing for $app" }
+          }
+          New-Item -ItemType Directory D:/lucia-artifacts -Force | Out-Null
+          tar.exe -a -cf "D:/lucia-artifacts/$name.zip" -C $env:RUNNER_TEMP $name
+          $members = @(tar.exe -tf "D:/lucia-artifacts/$name.zip")
+          foreach ($app in @('Editor', 'Player')) {
+            if ($members -notcontains "$name/Apps/$app/$app.exe") { throw "Archive missing $app" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-x86_64
+          path: D:/lucia-artifacts/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  linux:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/dotnet/sdk:10.0
+    timeout-minutes: 330
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang cmake ninja-build pkg-config python3 nasm libgtk-3-dev libwebkit2gtk-4.1-dev autoconf autoconf-archive automake libtool git curl zip unzip tar libxinerama-dev libxcursor-dev libxrandr-dev xorg-dev libglu1-mesa-dev libwayland-dev
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Configure and build Release
+        shell: bash
+        env:
+          VCPKG_MAX_CONCURRENCY: '4'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake --preset linux-x64-local -B "$RUNNER_TEMP/lucia-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON
+          cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player --parallel 4
+      - name: Package and inspect
+        shell: bash
+        env:
+          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          name="LuciaEngine-$RELEASE_NAME-Linux-x86_64"
+          stage="$RUNNER_TEMP/$name"
+          bin="$RUNNER_TEMP/lucia-build/bin/Release"
+          mkdir -p "$stage/Apps" "$RUNNER_TEMP/lucia-artifacts"
+          cp -a "$bin/Apps/Editor" "$bin/Apps/Player" "$stage/Apps/"
+          if [ -d "$bin/Tools" ]; then cp -a "$bin/Tools" "$stage/"; fi
+          cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          printf 'Lucia Engine weekly %s\nSource commit: %s\nLinux x86-64. Extract the archive and run Apps/Editor/Editor. Requires Vulkan and X11 or XWayland.\n' "$RELEASE_NAME" "$SOURCE_COMMIT" > "$stage/README.txt"
+          readelf -h "$stage/Apps/Editor/Editor.bin" | grep 'Advanced Micro Devices X86-64'
+          readelf -h "$stage/Apps/Player/Player" | grep 'Advanced Micro Devices X86-64'
+          test -x "$stage/Apps/Editor/Editor"
+          test -d "$stage/Apps/Editor/Assets/Shaders"
+          test -d "$stage/Apps/Player/Assets/Shaders"
+          tar -czf "$RUNNER_TEMP/lucia-artifacts/$name.tar.gz" -C "$RUNNER_TEMP" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-x86_64
+          path: ${{ runner.temp }}/lucia-artifacts/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            arch: arm64
+            preset: macos-arm64-ninja
+          - runner: macos-26-intel
+            arch: x86_64
+            preset: macos-x64-ninja
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install build dependencies
+        run: brew install ninja pkg-config molten-vk autoconf autoconf-archive automake libtool
+      - name: Configure and build Release
+        shell: bash
+        env:
+          VCPKG_MAX_CONCURRENCY: '4'
+        run: |
+          cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON
+          cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player --parallel 4
+      - name: Package and inspect
+        shell: bash
+        env:
+          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          name="LuciaEngine-$RELEASE_NAME-macOS-${{ matrix.arch }}"
+          stage="$RUNNER_TEMP/$name"
+          mkdir -p "$stage" "$RUNNER_TEMP/lucia-artifacts"
+          for app in Editor Player; do
+            ditto "$RUNNER_TEMP/lucia-build/bin/Release/Apps/$app/$app.app" "$stage/$app.app"
+            lipo "$stage/$app.app/Contents/MacOS/$app" -verify_arch ${{ matrix.arch }}
+            codesign --verify --deep --strict "$stage/$app.app"
+          done
+          if [ -d "$RUNNER_TEMP/lucia-build/bin/Release/Tools" ]; then ditto "$RUNNER_TEMP/lucia-build/bin/Release/Tools" "$stage/Tools"; fi
+          cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          printf 'Lucia Engine weekly %s\nSource commit: %s\nmacOS %s. Extract the archive before opening Editor.app. The apps are ad hoc signed.\n' "$RELEASE_NAME" "$SOURCE_COMMIT" "${{ matrix.arch }}" > "$stage/README.txt"
+          ditto -c -k --keepParent "$stage" "$RUNNER_TEMP/lucia-artifacts/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/lucia-artifacts/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  steamos:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Build the Steam Runtime 4 Player
+        shell: bash
+        env:
+          VCPKG_MAX_CONCURRENCY: '2'
+          GE_STEAMDECK_HOST_DIST_DIR: ${{ runner.temp }}/lucia-steam-deck
+          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
+        run: |
+          set -euo pipefail
+          pin=$(sed -n 's/^set(GE_VCPKG_COMMIT "\([0-9a-f]\{40\}\)")$/\1/p' cmake/VcpkgPin.cmake)
+          test -n "$pin"
+          mkdir -p dependencies
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git dependencies/vcpkg
+          git -C dependencies/vcpkg checkout --detach "$pin"
+          # The hosted runner's disk holds only the release half of the dependency tree.
+          printf '\nset(VCPKG_BUILD_TYPE release)\n' >> cmake/triplets/x64-steamdeck.cmake
+          bash Tools/Scripts/build-steamdeck-docker.sh -j 4
+          name="LuciaEngine-$RELEASE_NAME-SteamOS-x86_64.tar.gz"
+          tar -tzf "$GE_STEAMDECK_HOST_DIST_DIR/steamdeck-player.tar.gz" | grep -E '/Player$'
+          mv "$GE_STEAMDECK_HOST_DIST_DIR/steamdeck-player.tar.gz" "$GE_STEAMDECK_HOST_DIST_DIR/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-steamos-x86_64
+          path: ${{ runner.temp }}/lucia-steam-deck/LuciaEngine-*-SteamOS-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [prepare, windows, linux, macos, steamos]
+    if: needs.prepare.outputs.skip != 'true' && (github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+      - name: Move the release branch and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NAME: ${{ needs.prepare.outputs.name }}
+          PREVIOUS: ${{ needs.prepare.outputs.previous }}
+        run: |
+          set -euo pipefail
+          (cd packages && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          {
+            echo "Weekly build of main at \`$SHA\`."
+            echo
+            echo "| Target | Package |"
+            echo "| --- | --- |"
+            echo "| Windows x64 | Editor and Player |"
+            echo "| Linux x64 | Editor and Player |"
+            echo "| macOS Apple Silicon and Intel | Editor and Player, ad hoc signed |"
+            echo "| Steam Deck and Steam Machine | Steam Runtime 4 Player |"
+            echo
+            echo "Extract the whole archive before opening the Editor. Verify downloads against \`SHA256SUMS.txt\`."
+            echo
+            echo "## Changes since $PREVIOUS"
+            echo
+            git log --no-merges --format='- %s' "$PREVIOUS..$SHA"
+          } > notes.md
+          git push origin "${SHA}:refs/heads/release" --force
+          gh release create "$TAG" packages/* --target "$SHA" --title "Lucia Engine weekly $NAME" --notes-file notes.md --latest
