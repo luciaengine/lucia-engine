@@ -805,7 +805,11 @@ void SceneViewportDrop::QueueDropOnPendingMesh(ECS::World& world, std::vector<st
     Editor::RunWhenReady(
         [worldPtr, ray] { return !Editor::ResolveSceneViewDropPoint(ray, *worldPtr).OnPendingMesh; }, &m_Pane, worldPtr,
         [this, worldPtr, ray, paths = std::move(paths)]
-        { PlaceDroppedFiles(*worldPtr, paths, Editor::ResolveSceneViewDropPoint(ray, *worldPtr).Position); },
+        {
+            if (m_Pane.GetWorld() != worldPtr)
+                return;
+            PlaceDroppedFiles(*worldPtr, paths, Editor::ResolveSceneViewDropPoint(ray, *worldPtr).Position);
+        },
         std::move(label));
 }
 

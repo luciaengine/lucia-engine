@@ -10,6 +10,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Components/GameLogicGraphRef.h"
+#include "Components/SceneEntityTag.h"
 #include "Core/DeferredActionQueue.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
@@ -23,8 +24,10 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <utility>
+#include <vector>
 
 using namespace GameEngine;
 
@@ -357,4 +360,37 @@ TEST(MissingAssetTrackerTests, BuiltInPrimitiveMeshAndMaterialAreNotMissing)
     EXPECT_FALSE(scene.Tracker.IsAssetMissing(PrimitiveGenerator::DefaultMaterialGuid()));
     EXPECT_TRUE(scene.Tracker.IsAssetMissing(deleted));
     EXPECT_EQ(scene.Tracker.GetMissingCount(), 1u);
+}
+
+// Two entities reference one missing graph: the scan checks it once, and its entry names the first
+// reference. Clearing the references sets both to the null GUID and leaves nothing missing.
+TEST(MissingAssetTrackerTests, ARepeatedMissingAssetHasOneEntryAndClearingItClearsEachReference)
+{
+    AssetManager& assets = StartedEngine().GetAssetManager();
+    const GUID graph = RegisterGraph(assets.GetRegistry(), "Shared");
+    ScannedScene scene(assets, graph);
+    const ECS::EntityHandle second = AddReferrer(scene.World, graph);
+    Components::SceneEntityTag tag{};
+    std::memcpy(tag.value, "referrer", sizeof("referrer"));
+    for (const ECS::EntityHandle entity : {scene.Referrer, second})
+        scene.World.AddComponentImmediate(entity, tag);
+
+    assets.GetRegistry().UnregisterAsset(graph);
+    scene.Tracker.RescanActive();
+
+    const std::vector<MissingAssetEntry> missing = scene.Tracker.GetMissing();
+    ASSERT_EQ(missing.size(), 1u);
+    EXPECT_EQ(missing.front().Guid, graph);
+    EXPECT_EQ(missing.front().ComponentName, "GameLogicGraph");
+    EXPECT_FALSE(missing.front().PropertyName.empty());
+    EXPECT_EQ(missing.front().EntityTag, "referrer");
+
+    EXPECT_EQ(scene.Tracker.ClearAllReferencesToActive(graph), 2u);
+    EXPECT_EQ(scene.Tracker.GetMissingCount(), 0u);
+    for (const ECS::EntityHandle entity : {scene.Referrer, second})
+    {
+        const auto* reference = scene.World.GetComponent<Components::GameLogicGraphRef>(entity);
+        ASSERT_NE(reference, nullptr);
+        EXPECT_TRUE(reference->graphGuid.IsNull());
+    }
 }

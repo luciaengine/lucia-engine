@@ -276,10 +276,11 @@ TEST(SceneViewportDropTests, ADropOnAMeshStillBeingPreparedWaitsForIt)
     EXPECT_TRUE(outcome.Accepted) << outcome.Reason;
     EXPECT_TRUE(TestStubs::SceneViewNotices().empty()) << "the drop was refused with a notice";
     const auto& waits = TestStubs::ReadyWaits();
+    const bool readyWhilePending = !waits.empty() && waits.front().IsReady();
+    TestStubs::DropPointIsOnPendingMesh() = false;
     ASSERT_EQ(waits.size(), 1u) << "the drop did not wait for the mesh";
     EXPECT_EQ(waits.front().Label, "Hut.prefab");
-    EXPECT_FALSE(waits.front().IsReady()) << "ready while the mesh is still being prepared";
-    TestStubs::DropPointIsOnPendingMesh() = false;
+    EXPECT_FALSE(readyWhilePending) << "ready while the mesh is still being prepared";
     EXPECT_TRUE(waits.front().IsReady());
 
     TestStubs::ReadyWaits().clear();

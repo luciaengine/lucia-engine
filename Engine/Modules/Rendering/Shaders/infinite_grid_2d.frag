@@ -11,7 +11,9 @@ layout(location = 0) in vec2 vNDC;
 
 layout(push_constant) uniform PC {
     mat4 uInvVP;         // inverse of the view-projection relative to the render origin
-    vec4 uCells;         // xy = render origin from the authored cells' origin, modulo the cell size; z = cell width, 0 = no authored cells; w = height of the plane z = 0 relative to the render origin
+    // xy = render origin from the authored cells' origin, modulo the cell size; z = cell width, 0 = no authored
+    // cells; w = height of the plane z = 0 relative to the render origin
+    vec4 uCells;
     vec4 uGridColor;     // rgb = non-axis line color, a unused
     float uGridOpacity;
     float uCamDistance;   // ortho visible height in world units
