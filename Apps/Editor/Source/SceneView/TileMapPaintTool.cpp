@@ -152,8 +152,8 @@ TileMapPaintTool::PaintTarget TileMapPaintTool::ResolveTarget() const
     return target;
 }
 
-bool TileMapPaintTool::RayToCell(const PaintTarget& target, const GizmoRay& ray, int32& outCellX,
-                                 int32& outCellY) const
+bool TileMapPaintTool::CellAtRay(const PaintTarget& target, const Mathematics::WorldRay& ray,
+                                 int32& outCellX, int32& outCellY) const
 {
     if (!target.Valid)
         return false;
@@ -161,11 +161,14 @@ bool TileMapPaintTool::RayToCell(const PaintTarget& target, const GizmoRay& ray,
     // Intersect in the tilemap's own space: the layer plane is local z = ZOffset
     // whatever the entity's rotation, so one inverse transform replaces having
     // to build a world-space plane.
+    const GizmoRay narrow{
+        Mathematics::Vector3(ray.Origin - Mathematics::WorldPosition{}), ray.Direction};
     const auto& inv = target.WorldToLocal.GetGLM();
+    const Mathematics::Vector3 originFromEntity = narrow.origin;
     const glm::vec4 localOrigin =
-        inv * glm::vec4(ray.origin.x, ray.origin.y, ray.origin.z, 1.0f);
+        inv * glm::vec4(originFromEntity.x, originFromEntity.y, originFromEntity.z, 1.0f);
     const glm::vec4 localDir =
-        inv * glm::vec4(ray.direction.x, ray.direction.y, ray.direction.z, 0.0f);
+        inv * glm::vec4(narrow.direction.x, narrow.direction.y, narrow.direction.z, 0.0f);
 
     constexpr float32 kParallelEpsilon = 1e-6f;
     if (std::abs(localDir.z) < kParallelEpsilon)
@@ -801,19 +804,16 @@ void TileMapPaintTool::OnPointerEvent(const ScenePointerEvent& event)
     if (!target.Valid)
     {
         m_Overlay.HideCursor();
-    ClearPreview();
+        ClearPreview();
         return;
     }
 
     int32 cellX = 0;
     int32 cellY = 0;
-    const GizmoRay worldRay{
-        Mathematics::Vector3(event.Ray.Origin - Mathematics::WorldPosition{}),
-        Mathematics::Vector3(event.Ray.Direction)};
-    if (!RayToCell(target, worldRay, cellX, cellY))
+    if (!CellAtRay(target, event.Ray, cellX, cellY))
     {
         m_Overlay.HideCursor();
-    ClearPreview();
+        ClearPreview();
         return;
     }
     m_HoverCellX = cellX;

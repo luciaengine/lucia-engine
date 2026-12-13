@@ -1647,6 +1647,34 @@ add_test(NAME SceneViewNoticeOverlayTests
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 
+# The paint tool's ray to a cell: the same cell at the world origin and 3,000 km out.
+add_executable(TileMapPaintRayTests
+	TileMapPaintRayTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/TileMapPaintTool.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/TileMapPaintOverlay.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SceneViewGizmos.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditContext.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditCommand.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapTerrainBrush.cpp
+)
+target_include_directories(TileMapPaintRayTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules
+)
+target_link_libraries(TileMapPaintRayTests PRIVATE Engine EditorSDK GTest::gtest_main)
+set_target_properties(TileMapPaintRayTests PROPERTIES
+	CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(TileMapPaintRayTests)
+ge_stage_runtime_dependencies(TileMapPaintRayTests)
+add_test(NAME TileMapPaintRayTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:TileMapPaintRayTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:TileMapPaintRayTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
+
 # Pure editing algorithms, independent of UI initialization and engine fixtures.
 add_executable(AnimationEditingTests AnimationEditingTests.cpp)
 target_include_directories(AnimationEditingTests PRIVATE ${CMAKE_SOURCE_DIR}/Apps/Editor/Include)
