@@ -24,7 +24,6 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include <cstdint>
-#include <cstring>
 #include <span>
 #include <utility>
 #include <vector>
@@ -362,18 +361,20 @@ TEST(MissingAssetTrackerTests, BuiltInPrimitiveMeshAndMaterialAreNotMissing)
     EXPECT_EQ(scene.Tracker.GetMissingCount(), 1u);
 }
 
-// Two entities reference one missing graph: the scan checks it once, and its entry names the first
-// reference. Clearing the references sets both to the null GUID and leaves nothing missing.
+// Two entities reference one missing graph: it has one entry, which names the first reference. Clearing the
+// references sets both to the null GUID and leaves nothing missing.
 TEST(MissingAssetTrackerTests, ARepeatedMissingAssetHasOneEntryAndClearingItClearsEachReference)
 {
     AssetManager& assets = StartedEngine().GetAssetManager();
     const GUID graph = RegisterGraph(assets.GetRegistry(), "Shared");
     ScannedScene scene(assets, graph);
     const ECS::EntityHandle second = AddReferrer(scene.World, graph);
-    Components::SceneEntityTag tag{};
-    std::memcpy(tag.value, "referrer", sizeof("referrer"));
-    for (const ECS::EntityHandle entity : {scene.Referrer, second})
-        scene.World.AddComponentImmediate(entity, tag);
+    Components::SceneEntityTag firstTag{};
+    CopyToFixedString(firstTag.value, "first");
+    scene.World.AddComponentImmediate(scene.Referrer, firstTag);
+    Components::SceneEntityTag secondTag{};
+    CopyToFixedString(secondTag.value, "second");
+    scene.World.AddComponentImmediate(second, secondTag);
 
     assets.GetRegistry().UnregisterAsset(graph);
     scene.Tracker.RescanActive();
@@ -383,7 +384,7 @@ TEST(MissingAssetTrackerTests, ARepeatedMissingAssetHasOneEntryAndClearingItClea
     EXPECT_EQ(missing.front().Guid, graph);
     EXPECT_EQ(missing.front().ComponentName, "GameLogicGraph");
     EXPECT_FALSE(missing.front().PropertyName.empty());
-    EXPECT_EQ(missing.front().EntityTag, "referrer");
+    EXPECT_EQ(missing.front().EntityTag, "first");
 
     EXPECT_EQ(scene.Tracker.ClearAllReferencesToActive(graph), 2u);
     EXPECT_EQ(scene.Tracker.GetMissingCount(), 0u);
