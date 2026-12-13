@@ -32,7 +32,8 @@ layout(set = 0, binding = 0) uniform SkyUBO
     vec4  gradientSkyHorizon;
     vec4  gradientSkyBottom;
     vec4  starShape;    // read by the star billboard only
-    vec3  eyeRadialWS;  float eyeRadialPad; // the unit direction from the planet's center to the eye, the sky's up
+    vec3  eyeRadialWS;  float backdropBlurLod; // the unit direction from the planet's center to the eye, the sky's up;
+                                               // the mip of uBackdropBlurCube the image backdrop reads, < 0 = sharp
 } uSky;
 
 layout(set = 0, binding = 1) uniform sampler2D uSkyViewLUT;
@@ -46,6 +47,9 @@ layout(set = 0, binding = 4) uniform sampler2D uMoonFullTexture;
 // pre-exposure P, so everything this pass writes is multiplied by P with the sky's own trim.
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #include "Includes/exposure_history.glsl"
+// The prefiltered environment cube (the IBL's specular cube). It holds the environment texture at its own turn,
+// intensity and the sky's exposure trim; the host folds those into skyboxParams for a blurred backdrop.
+layout(set = 0, binding = 9) uniform samplerCube uBackdropBlurCube;
 
 // The multiply that lands sky radiance in scene colour: the sky's exposure trim and P.
 float SkyStoreScale()
@@ -148,6 +152,16 @@ vec3 RotateAroundY(vec3 dirWS, float radians)
                 s * dirWS.x + c * dirWS.z);
 }
 
+// The image backdrop's radiance toward dirWS: the image turned by skyboxParams.x, scaled by skyboxParams.y. A
+// blurred backdrop reads the prefiltered environment cube at backdropBlurLod instead of the image.
+vec3 BackdropImageRadiance(vec3 dirWS)
+{
+    vec3 dir = RotateAroundY(dirWS, uSky.skyboxParams.x);
+    if (uSky.backdropBlurLod >= 0.0)
+        return textureLod(uBackdropBlurCube, dir, uSky.backdropBlurLod).rgb * uSky.skyboxParams.y;
+    return GE_TAP_LOD0(uSkyViewLUT, GE_SkyDirToHdriUv(dir)).rgb * uSky.skyboxParams.y;
+}
+
 // Stylized 3-color gradient sky: blend Top/Horizon/Bottom by the view direction's world +Y
 // component (up -> Top, horizon -> Horizon, down -> Bottom). Branchless; colors are already
 // scene-linear (intensity folded in on the CPU). Shared by the perspective and ortho paths.
@@ -177,13 +191,8 @@ vec3 TransmittanceAlongView(vec3 dirWS)
 // physical scene-linear scale so a single camera EV exposes every projection.
 vec3 SampleOrthoBackdropDirection(vec3 dirWS)
 {
-    float hdriIntensity = uSky.skyboxParams.y;
-    if (hdriIntensity >= 0.0)
-    {
-        return GE_TAP_LOD0(uSkyViewLUT,
-                       GE_SkyDirToHdriUv(RotateAroundY(dirWS, uSky.skyboxParams.x))).rgb *
-               hdriIntensity;
-    }
+    if (uSky.skyboxParams.y >= 0.0)
+        return BackdropImageRadiance(dirWS);
 
     vec3 up = uSky.eyeRadialWS;
 
@@ -419,11 +428,9 @@ void main()
         return;
     }
 
-    float hdriIntensity = uSky.skyboxParams.y;
-    if (hdriIntensity >= 0.0)
+    if (uSky.skyboxParams.y >= 0.0)
     {
-        vec3 envColor = GE_TAP_LOD0(uSkyViewLUT, GE_SkyDirToHdriUv(RotateAroundY(dirWS, uSky.skyboxParams.x))).rgb;
-        oColor = SkyOutput(envColor * hdriIntensity * SkyStoreScale());
+        oColor = SkyOutput(BackdropImageRadiance(dirWS) * SkyStoreScale());
         return;
     }
 

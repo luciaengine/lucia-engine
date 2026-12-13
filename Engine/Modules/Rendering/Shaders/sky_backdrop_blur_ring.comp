@@ -1,0 +1,54 @@
+#version 450
+
+// The horizon ring of a blurred image backdrop: the prefiltered environment cube at the sky's blur mip, written as
+// the two rows of a 64-column equirectangular image that hold the horizon (rows 15 and 16 of 32). While the blur
+// applies, every reader of the backdrop's horizon (the height fog's sky colour, the horizon ring mean) reads this
+// ring in place of the image, so the fog takes the colour the sky shows.
+
+#include "Includes/sky_composite.glsl"
+
+// The ring's size. Its width is the compass resolution of the readers (GE_SKY_HORIZON_HDRI_COLUMNS), so they read
+// its only mip. A 2:1 image of that width has kImageRows rows; the ring holds the two rows at the horizon.
+#define GE_SKY_BLUR_RING_COLUMNS 64
+#define GE_SKY_BLUR_RING_ROWS 2
+const float kImageRows = 32.0;
+const float kFirstImageRow = 15.0;
+// Cube taps along each axis of a texel: their mean is the box filter a mip of the image applies.
+const int kTapsPerAxis = 8;
+
+layout(local_size_x = GE_SKY_BLUR_RING_COLUMNS, local_size_y = GE_SKY_BLUR_RING_ROWS, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform samplerCube uEnvironment;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D oRing;
+layout(set = 0, binding = 2, std140) uniform SkyBackdropBlurRingParams
+{
+    float lod;             // the cube's mip that the sky draws the blurred backdrop from
+    float rotationRadians; // turns a direction of the image into the cube's frame
+    float scale;           // from the cube's radiance to the image's
+    float pad0;
+} uParams;
+
+vec3 RotateAroundY(vec3 dir, float radians)
+{
+    float s = sin(radians);
+    float c = cos(radians);
+    return vec3(c * dir.x - s * dir.z, dir.y, s * dir.x + c * dir.z);
+}
+
+void main()
+{
+    ivec2 texel = ivec2(gl_LocalInvocationID.xy);
+    vec2 texelSize = vec2(1.0 / float(GE_SKY_BLUR_RING_COLUMNS), 1.0 / kImageRows);
+    vec2 texelOrigin = vec2(float(texel.x), kFirstImageRow + float(texel.y)) * texelSize;
+    vec3 sum = vec3(0.0);
+    for (int row = 0; row < kTapsPerAxis; ++row)
+    {
+        for (int column = 0; column < kTapsPerAxis; ++column)
+        {
+            vec2 uv = texelOrigin + (vec2(float(column), float(row)) + 0.5) / float(kTapsPerAxis) * texelSize;
+            vec3 dir = RotateAroundY(GE_SkyHdriUvToDir(uv), uParams.rotationRadians);
+            sum += textureLod(uEnvironment, dir, uParams.lod).rgb;
+        }
+    }
+    imageStore(oRing, texel, vec4(sum * (uParams.scale / float(kTapsPerAxis * kTapsPerAxis)), 1.0));
+}
