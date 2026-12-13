@@ -788,18 +788,47 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
     }
 
     // Models, prefabs and lens flares are placed at the drop point: not on a stand-in for a mesh.
+    // A drop on a mesh still being prepared for picking waits for it along the same camera ray.
     if (dropPoint.OnPendingMesh)
     {
-        Editor::ShowSceneViewNotice(Editor::kDropOnPendingMeshNotice);
+        QueueDropOnPendingMesh(*world, payload->paths, ray);
         return;
     }
+    PlaceDroppedFiles(*world, payload->paths, worldPos);
+}
+
+void SceneViewportDrop::QueueDropOnPendingMesh(ECS::World& world, std::vector<std::filesystem::path> paths,
+                                               const Mathematics::WorldRay& ray)
+{
+    ECS::World* worldPtr = &world;
+    std::string label = paths.empty() ? std::string() : paths.front().filename().string();
+    Editor::RunWhenReady(
+        [worldPtr, ray] { return !Editor::ResolveSceneViewDropPoint(ray, *worldPtr).OnPendingMesh; }, &m_Pane, worldPtr,
+        [this, worldPtr, ray, paths = std::move(paths)]
+        {
+            if (m_Pane.GetWorld() != worldPtr)
+                return;
+            PlaceDroppedFiles(*worldPtr, paths, Editor::ResolveSceneViewDropPoint(ray, *worldPtr).Position);
+        },
+        std::move(label));
+}
+
+void SceneViewportDrop::PlaceDroppedFiles(ECS::World& dropWorld, const std::vector<std::filesystem::path>& paths,
+                                          const Mathematics::WorldPosition& worldPos)
+{
+    const SceneViewportBinding& binding = m_Pane.GetBinding();
+    const SceneViewportDropServices* services = Services();
+    if (!services || !services->Context || !services->Context->Assets)
+        return;
+    auto& assets = *services->Context->Assets;
+    ECS::World* world = &dropWorld;
 
     const SceneViewportEdits::DropSelection before = CaptureSelectionBefore();
 
     std::vector<ECS::EntityHandle> droppedRoots;
-    droppedRoots.reserve(payload->paths.size());
+    droppedRoots.reserve(paths.size());
 
-    for (const auto& absPath : payload->paths)
+    for (const auto& absPath : paths)
     {
         if (absPath.empty())
             continue;

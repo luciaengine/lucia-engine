@@ -44,9 +44,9 @@ struct SceneViewGrid2DPushBlock
 {
     /// The inverse of the view-projection relative to the render origin.
     Mathematics::Matrix4x4 InverseViewProjection;
-    /// xyz: the eye relative to the render origin; the 2D shader does not read it. w: the height of the plane
-    /// z = 0 relative to the render origin.
-    Mathematics::Vector4 Eye;
+    /// xy: the render origin's x and y from the origin of the authored cells, modulo the cell size. z: the cell
+    /// width in meters, 0 without authored cells. w: the height of the plane z = 0 relative to the render origin.
+    Mathematics::Vector4 CellsAndPlane;
     /// rgb: the color of the lines that are not an axis.
     Mathematics::Vector4 LineColor;
     float32 Opacity = 0.0f;
@@ -54,7 +54,8 @@ struct SceneViewGrid2DPushBlock
     float32 OrthoHeight = 0.0f;
     /// The height of the viewport, in pixels.
     float32 ViewportHeight = 0.0f;
-    float32 Padding = 0.0f;
+    /// The cell height in meters, 0 without authored cells.
+    float32 CellHeight = 0.0f;
     /// xy: the render origin's x and y modulo 10^(k+3), with k the decade of the grid's cell that the CPU
     /// computes from the zoom. zw: the render origin's x and y, exact in fp32, for the axis lines.
     Mathematics::Vector4 Origin;
@@ -66,7 +67,9 @@ static_assert(sizeof(SceneViewGridPushBlock) == 128);
 static_assert(sizeof(SceneViewGrid2DPushBlock) == sizeof(SceneViewGridPushBlock));
 static_assert(offsetof(SceneViewGridPushBlock, Eye) == 64 && offsetof(SceneViewGridPushBlock, LineColor) == 80 &&
               offsetof(SceneViewGridPushBlock, Opacity) == 96 && offsetof(SceneViewGridPushBlock, Origin) == 112);
-static_assert(offsetof(SceneViewGrid2DPushBlock, OrthoHeight) == 100 &&
+static_assert(offsetof(SceneViewGrid2DPushBlock, CellsAndPlane) == 64 &&
+              offsetof(SceneViewGrid2DPushBlock, OrthoHeight) == 100 &&
+              offsetof(SceneViewGrid2DPushBlock, CellHeight) == 108 &&
               offsetof(SceneViewGrid2DPushBlock, Origin) == 112);
 
 /// The 3D grid's push block for a view.
@@ -81,8 +84,10 @@ SceneViewGridPushBlock MakeSceneViewGridPushBlock(const Rendering::CameraData& c
 /// The 2D grid's push block for a view.
 /// @param orthoHeight The visible height of the orthographic view, in meters.
 /// @param viewportHeight The height of the viewport, in pixels.
-SceneViewGrid2DPushBlock MakeSceneViewGrid2DPushBlock(const Rendering::CameraData& camera,
-                                                      const Mathematics::WorldPosition& eye, float32 orthoHeight,
-                                                      float32 viewportHeight, float32 opacity, uint32 argbColor);
+/// @param cells The authored cells in world units: xy is their origin, zw the cell width and height. A width or a
+/// height of 0 or less draws no authored cells.
+SceneViewGrid2DPushBlock MakeSceneViewGrid2DPushBlock(const Rendering::CameraData& camera, float32 orthoHeight,
+                                                      float32 viewportHeight, float32 opacity, uint32 argbColor,
+                                                      const Mathematics::Vector4& cells);
 
 } // namespace GameEngine

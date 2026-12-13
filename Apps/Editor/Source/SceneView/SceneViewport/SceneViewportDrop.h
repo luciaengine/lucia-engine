@@ -93,6 +93,12 @@ private:
                                 const std::vector<ECS::EntityHandle>& roots,
                                 const SceneViewportEdits::DropSelection& before);
     void PerformOnlineAssetDrop(const Editor::OnlineAssetDragPayload& online);
+    // Places dropped models, prefabs and lens flares at `worldPos` and records the drop.
+    void PlaceDroppedFiles(ECS::World& world, const std::vector<std::filesystem::path>& paths,
+                           const Mathematics::WorldPosition& worldPos);
+    // Places the files once the point along `ray` is not on a mesh still being prepared for picking.
+    void QueueDropOnPendingMesh(ECS::World& world, std::vector<std::filesystem::path> paths,
+                                const Mathematics::WorldRay& ray);
     // Spawns a loaded model where a drop aimed: its entities, its exported materials, its place at the end of the
     // hierarchy. Returns the root, or an invalid handle (logged) when the model did not load.
     ECS::EntityHandle SpawnDroppedModel(ECS::World& world, Engine::Renderer::RenderServices& renderServices,

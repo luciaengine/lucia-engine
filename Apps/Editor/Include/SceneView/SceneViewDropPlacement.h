@@ -40,7 +40,7 @@ struct SceneViewDropPoint
     // The exact point: the hit of the exact ray, or the point on the y = 0 plane or along the ray.
     Mathematics::WorldPosition Position{};
     // Position is on the bounds of a mesh whose picking BVH is still being built: a preview may
-    // show it there, but a drop that would place something refuses it.
+    // show it there. A drop that places files waits for the mesh; a drop that assigns to the mesh refuses it.
     bool OnPendingMesh = false;
 };
 
