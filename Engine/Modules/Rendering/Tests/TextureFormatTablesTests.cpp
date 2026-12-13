@@ -150,6 +150,23 @@ TEST(TextureFormatTables, TightCopyRowsCountRowsOfBlocks)
     EXPECT_EQ(rgba8.RowCount, 3u);
 }
 
+// BC3_SRGB comes after R16_UNORM, so no stored format number moves. It is the sRGB view of BC3: 16-byte 4x4
+// blocks, as BC3_UNORM has, and named in diagnostics.
+TEST(TextureFormatTables, Bc3SrgbIsAppendedWithTheBlocksOfBc3)
+{
+    EXPECT_EQ(static_cast<uint32_t>(TextureFormat::BC3_SRGB), static_cast<uint32_t>(TextureFormat::R16_UNORM) + 1u);
+    EXPECT_STREQ(ToString(TextureFormat::BC3_SRGB), "BC3_SRGB");
+    for (const TextureFormat format : {TextureFormat::BC3_UNORM, TextureFormat::BC3_SRGB})
+    {
+        EXPECT_TRUE(IsBlockCompressedFormat(format)) << ToString(format);
+        EXPECT_EQ(BytesPerBlock(format), 16u) << ToString(format);
+        EXPECT_EQ(BytesPerPixel(format), 0u) << ToString(format);
+        const TightCopyRows rows = ComputeTightCopyRows(format, 10, 6);
+        EXPECT_EQ(rows.RowBytes, 48u) << ToString(format); // 3 blocks of 16 bytes
+        EXPECT_EQ(rows.RowCount, 2u) << ToString(format);
+    }
+}
+
 // R16_UNORM comes after the last format, so no stored format number moves. It is one two-byte
 // color channel: not depth, not block compressed, and named in diagnostics.
 TEST(TextureFormatTables, R16UnormIsAppendedAsOneTwoByteColorChannel)

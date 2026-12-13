@@ -1909,22 +1909,32 @@ void ShadowMapRenderFeature::LogCascadeCacheStatsPeriodic(Rendering::ViewId view
     const uint64_t skipW = window.Skipped;
     const uint64_t cachedW = window.CauseCounts[static_cast<size_t>(CascadeCacheDirtyCause::Cached)];
 
-    (void)underDraw;
+    // The storm rule reads one cascade, so it takes that cascade's reasons. The info line prints the view's sum.
+    std::array<DepthUnderDrawReasonCounts, CascadeShadowCache::kMaxCascadesPerView> cascadeReasons{};
+    DepthUnderDrawReasonCounts viewReasons{};
+    for (uint32_t cascade = 0; cascade < CascadeShadowCache::kMaxCascadesPerView; ++cascade)
+    {
+        cascadeReasons[cascade] = underDraw.ConsumeCascadeReasons(static_cast<uint32_t>(viewId), cascade);
+        for (size_t reason = 0; reason < viewReasons.size(); ++reason)
+            viewReasons[reason] += cascadeReasons[cascade][reason];
+    }
     // Each cascade keeps its own layer, so the storm rule reads each cascade's window. It warns on the first window
     // of a cascade's episode only, then drops to Info.
     bool warnedStorm = false;
     for (uint32_t cascade = 0; cascade < CascadeShadowCache::kMaxCascadesPerView; ++cascade)
     {
         const CascadeShadowCache::Stats& cascadeWindow = windows.Cascades[cascade];
-        const bool stormWindow = IsCascadeCacheStormWindow(cascadeWindow, enabled, kLogPeriodFrames);
+        const bool stormWindow =
+            IsCascadeCacheStormWindow(cascadeWindow, cascadeReasons[cascade], enabled, kLogPeriodFrames);
         const bool wasStormActive = m_CascadeShadowCache.ExchangeStormActive(viewId, cascade, stormWindow);
         if (!stormWindow || wasStormActive)
             continue;
         Logger::Log::Warning(
             "[CascadeCache] view {} cascade {} enabled but ZERO hits (skips or kept-layer restores) over {} "
-            "evaluations — invalidation storm ({})",
+            "evaluations — invalidation storm ({} | underdraw reasons: {})",
             static_cast<uint32_t>(viewId), cascade, cascadeWindow.Evaluated,
-            FormatCascadeCacheCauseHistogramForCascade(windows, cascade, casterContentVersion));
+            FormatCascadeCacheCauseHistogramForCascade(windows, cascade, casterContentVersion),
+            FormatDepthUnderDrawReasons(cascadeReasons[cascade]));
         warnedStorm = true;
     }
     if (warnedStorm)
@@ -1947,9 +1957,10 @@ void ShadowMapRenderFeature::LogCascadeCacheStatsPeriodic(Rendering::ViewId view
         m_MotionScheduler.GetStats(static_cast<uint32_t>(viewId));
     const std::string causes = FormatCascadeCacheCauseHistogram(windows, casterContentVersion);
     Logger::Log::Info("[CascadeCache] view {} {} window: eval {} skip {} cached {} | miss causes: "
-                      "{} | motion-cap {}: deferred {} forcedAge {} forcedBeyondCap {}",
+                      "{} | underdraw reasons: {} | motion-cap {}: deferred {} forcedAge {} forcedBeyondCap {}",
                       static_cast<uint32_t>(viewId), enabled ? "ON" : "off(measuring)", evalW,
-                      skipW, cachedW, causes, m_MotionCap, motion.Deferred, motion.ForcedByAge,
+                      skipW, cachedW, causes, FormatDepthUnderDrawReasons(viewReasons), m_MotionCap, motion.Deferred,
+                      motion.ForcedByAge,
                       motion.ForcedBeyondCap);
 }
 

@@ -35,6 +35,46 @@ On a BC-capable device with **Auto**, Color and Packed usage cook to BC7, Normal
 an HDR image to BC6H. A texture whose usage is unknown stays uncompressed until a
 material slot that binds it tags its usage. Auto never picks BC1.
 
+## DDS files
+
+A `.dds` file is not cooked: it loads with the format and the mip levels that the file
+holds, and an exported game ships the file as it is. The file must hold one 2D texture,
+each side 1 to 16384 pixels, in one of these formats:
+
+| Format | DDS header | Loads as |
+| --- | --- | --- |
+| BC1 | DXGI `BC1_UNORM` or `BC1_UNORM_SRGB`, or FourCC `DXT1` | BC1 |
+| BC3 | DXGI `BC3_UNORM` or `BC3_UNORM_SRGB`, or FourCC `DXT5` | BC3 |
+| BC4 | DXGI `BC4_UNORM`, or FourCC `ATI1` or `BC4U` | BC4 |
+| BC5 | DXGI `BC5_UNORM`, or FourCC `ATI2` or `BC5U` | BC5 |
+| BC6H | DXGI `BC6H_UF16` | BC6H |
+| BC7 | DXGI `BC7_UNORM` or `BC7_UNORM_SRGB` | BC7 |
+| RGBA8 | DXGI `R8G8B8A8_UNORM` or `R8G8B8A8_UNORM_SRGB`, or 32-bit RGBA channel masks | RGBA8 |
+| BGRA8 | DXGI `B8G8R8A8_UNORM` or `B8G8R8A8_UNORM_SRGB`, or 32-bit BGRA channel masks | RGBA8 |
+| RGBA32F | DXGI `R32G32B32A32_FLOAT`, or FourCC 116 | RGBA32F |
+
+BC3 keeps straight alpha. These BC2 and premultiplied-alpha files do not load, and the
+log names the fix:
+
+| DDS header | Format | Fix |
+| --- | --- | --- |
+| FourCC `DXT2` | BC2, premultiplied alpha | Save it as BC3 (`DXT5`) or BC7 with straight alpha |
+| FourCC `DXT3`, or DXGI `BC2_UNORM` or `BC2_UNORM_SRGB` | BC2 | Save it as BC3 (`DXT5`) or BC7 |
+| FourCC `DXT4` | BC3, premultiplied alpha | Save it as BC3 (`DXT5`) or BC7 with straight alpha |
+
+Any other file does not load either, and the log names its format: for example signed
+BC6H, 16-bit and single-channel formats, cube maps, volumes and arrays. Save the texture
+again in a format of the first table. A file that is truncated or has a damaged header
+does not load.
+
+An `_SRGB` format loads as sRGB, and every other format loads as linear. For a color
+texture in a format without `_SRGB`, set **Color Space** to sRGB in the Texture Inspector.
+
+A device without BC sampling gets each level of a BC file decoded to RGBA8, or to
+RGBA32F for BC6H, when the file loads. BC7 decodes in every build. BC1, BC3, BC4, BC5
+and BC6H decode only where DirectXTex is part of the build (Windows, Linux and macOS);
+elsewhere, such a file does not load on a device without BC sampling.
+
 ## Encoders
 
 BC7 is encoded by bc7e, an ISPC-compiled BC7 encoder, at its `slow` profile with
