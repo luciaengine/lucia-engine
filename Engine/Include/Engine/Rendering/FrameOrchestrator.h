@@ -259,6 +259,9 @@ class FrameOrchestrator
     struct FrameGraphBuildParamsRG
     {
         std::span<const Pipeline::ViewTargetsRG> ViewTargets{};
+        // Ordered groups of ViewTargets (Pipeline::ViewStagesRG). The auxiliary views a post effect adds
+        // declare in the first stage.
+        Pipeline::ViewStagesRG ViewStages{};
         // Player (slice 6) passes false: its systems build draw lists in
         // Update. Same guard semantics as the old buildWorldDrawListsIfReady.
         bool BuildWorldDrawListsIfReady = true;

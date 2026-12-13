@@ -7,6 +7,8 @@
 #include "Types/Types.h"
 
 #include <cstdint>
+#include <functional>
+#include <span>
 #include <string_view>
 
 namespace GameEngine::Engine::Renderer::Pipeline
@@ -21,6 +23,18 @@ struct ViewTargetsRG
     ::GameEngine::Rendering::RenderGraph::RGTexture Color{};
     ::GameEngine::Rendering::RenderGraph::RGTexture Depth{};
     ::GameEngine::Rendering::RenderGraph::RGTexture Resolve{}; // invalid = none
+};
+
+// Ordered groups of a frame's view targets. The pipeline declares every pass of a stage before any pass of
+// the next stage, so a view of a later stage reads what a view of an earlier stage wrote in the same frame.
+// Inside a stage the nodes declare in blueprint order across the views of the stage.
+struct ViewStagesRG
+{
+    // One past the last target of each stage, ascending; the last end is the target count. Empty: one stage.
+    std::span<const uint32_t> Ends{};
+    // Runs after the passes of each stage are declared, before the next stage declares. The views of the
+    // stage have their outputs on the blackboard.
+    std::function<void(::GameEngine::Rendering::RenderGraph::RGFrame&, uint32_t stage)> OnStageDeclared;
 };
 
 // A pipeline buffer the way the declaration-time binding table consumes it:
