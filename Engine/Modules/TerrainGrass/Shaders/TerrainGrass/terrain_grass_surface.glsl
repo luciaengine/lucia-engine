@@ -524,6 +524,21 @@ float GrassBladeSpecularWeight(float rise, float farSettle)
 {
     return 1.0f - rise * (1.0f - farSettle);
 }
+
+// THE CONTACT. Where the blade meets the ground, it reflects with the roughness of the ground's own
+// material, so a low sun seen into it puts no step between the contact line and the ground's sheen.
+// Above this share of the blade's height, the blade keeps its own roughness: matched higher, the lower
+// blade melts into the ground's pale grazing sheen.
+const float kGrassContactSpan = 0.1f;
+
+// The blade's roughness at its contact with the ground. `roughness` is the blade's own,
+// `groundRoughness` the roughness of the grass layer's material, `specularWeight` the share that
+// reflects as the ground (GrassBladeSpecularWeight), `t` the height along the blade in [0, 1].
+float GrassBladeContactRoughness(float roughness, float groundRoughness, float specularWeight, float t)
+{
+    float contact = 1.0f - smoothstep(0.0f, kGrassContactSpan, t);
+    return mix(roughness, groundRoughness, contact * specularWeight);
+}
 // GE_SHARED_GRASS_BLADE_LOBE_END
 
 // LIGHT THROUGH THE BLADE. A blade is a thin leaf: some of the light that falls on it leaves through
@@ -852,6 +867,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = mix(kGrassCanopyRoughness, kGrassBladeRoughness, bladeWeight);
     float reflectionRise = GrassBladeReflectionRise(tp.GrassRootFadeStart, tp.GrassRootFadeEnd, t);
     o.specularWeight = GrassBladeSpecularWeight(GrassBladeGroundedRise(reflectionRise, groundingStrength), farSettle);
+    o.roughness = GrassBladeContactRoughness(o.roughness, tp.GrassGroundRoughness, o.specularWeight, t);
     // Wetness glosses the leaf's share of the reflection (1 - specularWeight) as leaf. The share that
     // reflects as the ground (the root, the far-settled blade) takes the wet ground's change of
     // roughness, so wetness opens no step against the ground beside it.

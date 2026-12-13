@@ -32,10 +32,13 @@ using GameEngine::GlslShim::max;
 using GameEngine::GlslShim::min;
 using GameEngine::GlslShim::pow;
 using GameEngine::GlslShim::smoothstep;
+using GameEngine::GlslShim::sqrt;
 // The lighting model's own constant, declared beside the block in standard_pbr.glsl.
 const float GE_PI = 3.14159265359f;
+const float GE_MIN_GGX_ALPHA = 0.0025f;
 #include "GrassDiffuseTransmissionExtracted.h"
 #include "GrassDielectricFresnelExtracted.h"
+#include "GrassGgxLobeExtracted.h"
 #include "GrassBladeLobeExtracted.h"
 #include "GrassTranslucencyExtracted.h"
 #include "GrassCanopyExtracted.h"
@@ -528,4 +531,57 @@ TEST(GrassBladeLight, TheSpecularWeightScalesTheFaceOnReflectionOnly)
     EXPECT_EQ(Shader::GE_FresnelF82(leafF0, white, 1.0f).y, 0.0f) << "the sun's Fresnel on the leaf part face-on";
     EXPECT_NEAR(Shader::GE_FresnelF82(leafF0, white, cos80).y, 0.3853f, 1e-4f)
         << "the sun's Fresnel on the leaf part at 80 degrees";
+}
+
+namespace
+{
+// The specular lobe the lighting model gives a surface on the terrain normal (+Y), per unit of light,
+// in the green channel: GE_D_GGX x GE_V_SmithGGX x the sun's Fresnel (F82, white edge tint).
+float TerrainNormalLobe(float roughness, float specularWeight, const vec3& toView, const vec3& toLight)
+{
+    const vec3 white(1.0f, 1.0f, 1.0f);
+    const vec3 up(0.0f, 1.0f, 0.0f);
+    const vec3 halfway = Shader::normalize(toView + toLight);
+    const float alpha = roughness * roughness;
+    const vec3 fresnel = Shader::GE_FresnelF82(Shader::GE_DielectricF0(specularWeight, white, 1.5f), white,
+                                               std::max(Shader::dot(toView, halfway), 0.0f));
+    return Shader::GE_D_GGX(Shader::dot(up, halfway), alpha)
+        * Shader::GE_V_SmithGGX(Shader::dot(up, toView), Shader::dot(up, toLight), alpha) * fresnel.y;
+}
+} // namespace
+
+// Into a 15 degree sun, the contact line reflects as the ground beside it, from a grazing view to a
+// steep one. The contact fragment shades with the terrain normal and reflects as the ground; with
+// its own roughness it read about 20 % darker than the ground's sheen. Above the contact span, the
+// blade keeps its own roughness, and the match fades out with no step.
+TEST(GrassBladeLight, IntoALowSunTheContactLineReflectsAsTheGroundBesideIt)
+{
+    const vec3 toSun(kSunElevationCosine, kSunElevationSine, 0.0f);
+    const float groundShare = Shader::GrassBladeSpecularWeight(0.0f, 0.0f);
+    for (float groundRoughness : {0.85f, 0.6f, 1.0f})
+    {
+        const float contactRoughness =
+            Shader::GrassBladeContactRoughness(Shader::kGrassCanopyRoughness, groundRoughness, groundShare, 0.0f);
+        for (float viewDegrees : {3.0f, 8.0f, 15.0f, 30.0f})
+        {
+            const float viewRadians = viewDegrees * 3.14159265359f / 180.0f;
+            const vec3 toCamera(-std::cos(viewRadians), std::sin(viewRadians), 0.0f);
+            const float ground = TerrainNormalLobe(groundRoughness, 1.0f, toCamera, toSun);
+            EXPECT_NEAR(TerrainNormalLobe(contactRoughness, groundShare, toCamera, toSun) / ground, 1.0f, 1e-5f)
+                << "ground roughness " << groundRoughness << " view elevation " << viewDegrees;
+        }
+    }
+    const float step = Shader::kGrassContactSpan / 16.0f;
+    for (float roughness : {Shader::kGrassBladeRoughness, Shader::kGrassCanopyRoughness})
+    {
+        EXPECT_EQ(Shader::GrassBladeContactRoughness(roughness, 0.85f, 1.0f, Shader::kGrassContactSpan), roughness)
+            << "above the contact span, roughness " << roughness;
+        EXPECT_EQ(Shader::GrassBladeContactRoughness(roughness, 0.85f, 0.0f, 0.0f), roughness)
+            << "the part that reflects as leaf, roughness " << roughness;
+        for (float t = 0.0f; t < Shader::kGrassContactSpan; t += step)
+            EXPECT_LE(std::fabs(Shader::GrassBladeContactRoughness(roughness, 0.85f, 1.0f, t + step)
+                                - Shader::GrassBladeContactRoughness(roughness, 0.85f, 1.0f, t)),
+                      0.15f * std::fabs(roughness - 0.85f) + 1e-6f)
+                << "the step over a sixteenth of the span from t " << t << ", roughness " << roughness;
+    }
 }
