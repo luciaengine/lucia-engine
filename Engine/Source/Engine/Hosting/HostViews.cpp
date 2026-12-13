@@ -222,9 +222,13 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
         if (IsTargetView(view.Record) && index + 1 < m_FrameViews.size())
             m_StageEnds.push_back(static_cast<uint32_t>(index + 1));
     }
-    m_Canvas = ImportCanvas(frame, m_CanvasFresh);
     if (m_ViewTargets.empty())
         return;
+    if (HasCanvasView())
+        m_Canvas = frame.CreateTexture(
+            "HostViews.Canvas", Engine::Renderer::Pipeline::MakeViewTargetDescRG(
+                                    "HostViews.Canvas", std::max(1u, m_CanvasWidth), std::max(1u, m_CanvasHeight),
+                                    kCanvasFormat, kCanvasUsage, 1u));
     m_StageEnds.push_back(static_cast<uint32_t>(m_ViewTargets.size()));
     params.ViewTargets = m_ViewTargets;
     params.ViewStages.Ends = m_StageEnds;
@@ -232,41 +236,21 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     { DeclareStageComposites(stageFrame, stage); };
 }
 
-RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame, bool drawnOver)
+RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame)
 {
-    if (!m_Canvas.IsValid())
-        return m_Canvas;
-    // A frame with no canvas view re-presents the last composite. A canvas with no composite in it is transparent.
-    if (!m_CanvasWritten && (m_CanvasFresh || !m_CanvasHoldsLastFrame))
+    // A canvas view whose pipeline gave no image writes nothing: the canvas is still cleared.
+    if (m_Canvas.IsValid() && !m_CanvasWritten)
     {
         DeclareCanvasClear(frame, m_Canvas);
         m_CanvasWritten = true;
     }
-    if (m_CanvasWritten)
-        frame.MarkPersistentTextureInitialized(m_Canvas);
-    if (!drawnOver)
-        return m_Canvas;
-    // A later pass draws on a copy, so the canvas keeps only the views' image.
-    const RG::RGTexture copy = frame.CreateTexture(
-        "HostViews.CanvasCopy",
-        Engine::Renderer::Pipeline::MakeViewTargetDescRG("HostViews.CanvasCopy", std::max(1u, m_CanvasWidth),
-                                                         std::max(1u, m_CanvasHeight), kCanvasFormat, kCanvasUsage, 1u));
-    Rendering::Passes::ViewCompositeParamsRG composite{};
-    composite.Source = m_Canvas;
-    composite.Destination = copy;
-    composite.Viewport = {0, 0, static_cast<int32_t>(std::max(1u, m_CanvasWidth)),
-                          static_cast<int32_t>(std::max(1u, m_CanvasHeight))};
-    return Rendering::Passes::AddViewCompositePassRG(frame, composite, "HostViews.CanvasCopy").IsValid() ? copy
-                                                                                                        : m_Canvas;
+    return m_Canvas;
 }
 
-RG::RGTexture HostViews::ImportCanvas(RG::RGFrame& frame, bool& fresh) const
+bool HostViews::HasCanvasView() const
 {
-    return frame.ImportPersistentTexture(
-        "HostViews.Canvas",
-        Engine::Renderer::Pipeline::MakeViewTargetDescRG("HostViews.Canvas", std::max(1u, m_CanvasWidth),
-                                                         std::max(1u, m_CanvasHeight), kCanvasFormat, kCanvasUsage, 1u),
-        &fresh);
+    return std::any_of(m_FrameViews.begin(), m_FrameViews.end(),
+                       [](const FrameView& view) { return !IsTargetView(view.Record); });
 }
 
 void HostViews::DeclareStageComposites(RG::RGFrame& frame, uint32 stage)
@@ -297,7 +281,7 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
     composite.Blend = view.Record.Clear ? Rendering::Passes::ViewCompositeBlend::Replace
                                         : Rendering::Passes::ViewCompositeBlend::PremultipliedOver;
     composite.Clear = view.Record.Clear;
-    // A frame that draws the canvas starts it transparent, as a drawing buffer that is not preserved does.
+    // The canvas starts each frame transparent, as a drawing buffer that is not preserved does.
     if (!target && !m_CanvasWritten && !ClearsWholeDestination(view.Record))
         DeclareCanvasClear(frame, m_Canvas);
     if (!target)
@@ -321,7 +305,6 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
 void HostViews::EndFrame()
 {
     ++m_FrameCount;
-    m_CanvasHoldsLastFrame = m_Canvas.IsValid();
     m_Canvas = {};
     m_Records.clear();
     m_FrameViews.clear();

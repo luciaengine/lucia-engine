@@ -184,8 +184,9 @@ class HostFrameRunner
         services.Spine().BuildFrameGraph(m_Frame, params);
         inspect(m_Frame);
 
+        const RenderGraph::RGTexture canvas = m_Scene.Views->CanvasImage(m_Frame);
         const auto canvasTicket =
-            RequestTextureReadbackRG(m_Scene.Device, m_Frame, m_Scene.Views->CanvasImage(m_Frame, false), "HostViews.Canvas");
+            canvas.IsValid() ? RequestTextureReadbackRG(m_Scene.Device, m_Frame, canvas, "HostViews.Canvas") : nullptr;
         std::vector<std::shared_ptr<RGReadbackTicket>> targetTickets;
         for (const RenderTargetTextureHandle target : targets)
             targetTickets.push_back(RequestTextureReadbackRG(
@@ -196,7 +197,8 @@ class HostFrameRunner
         m_Scene.Device->WaitForIdle();
         m_Scene.Views->EndFrame();
 
-        if (!canvasTicket || !canvasTicket->TryGet(images.Canvas))
+        images.Canvas = {};
+        if (canvas.IsValid() && (!canvasTicket || !canvasTicket->TryGet(images.Canvas)))
             return false;
         images.Targets.assign(targetTickets.size(), {});
         for (size_t index = 0; index < targetTickets.size(); ++index)
@@ -489,9 +491,9 @@ TEST(HostViewsTests, ATargetsFirstRowIsTheBottomOfTheImage)
     EXPECT_NEAR(AlphaAt(images.Canvas, kCenter, kLowerRow), 0.0f, 1e-3f) << "the canvas keeps the screen's row order";
 }
 
-// A frame whose views all draw into render targets re-presents the last composite. Before any composite, the
-// canvas is transparent.
-TEST(HostViewsTests, AFrameWithNoCanvasViewShowsTheLastComposite)
+// A frame whose views all draw into render targets has no canvas image: the host presents nothing. The next frame
+// with a canvas view starts the canvas transparent.
+TEST(HostViewsTests, AFrameWithNoCanvasViewHasNoCanvasImage)
 {
     HostViewsScene scene;
     std::string reason;
@@ -500,24 +502,23 @@ TEST(HostViewsTests, AFrameWithNoCanvasViewShowsTheLastComposite)
     ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
     const RedTargetFrame red(scene);
     const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const Mathematics::RectInt half{0, 0, kViewSize / 2, kViewSize};
     const auto targetOnly = [&](HostViews& views)
     { views.Record({.Camera = red.Away, .Target = red.Target, .Viewport = rect, .Clear = kRed}); };
     const auto canvasRed = [&](HostViews& views) { views.Record({.Camera = red.Away, .Viewport = rect, .Clear = kRed}); };
+    const auto canvasLeftRed = [&](HostViews& views)
+    { views.Record({.Camera = red.Away, .Viewport = half, .Scissor = half, .Clear = kRed}); };
     const auto none = [](RenderGraph::RGFrame&) {};
-    constexpr uint32_t kCenter = kViewSize / 2;
     HostFrameRunner runner(scene, kViewSize, kViewSize);
     HostFrameRunner::Images images{};
 
-    ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
-    EXPECT_EQ(AlphaAt(images.Canvas, kCenter, kCenter), 0.0f) << "a canvas with no composite in it is transparent";
     ASSERT_TRUE(runner.Render(canvasRed, {}, images, none));
-    EXPECT_NEAR(HalfAt(images.Canvas, kCenter, kCenter, 0), 1.0f, 1e-3f) << "the canvas view fills the canvas red";
+    EXPECT_NEAR(HalfAt(images.Canvas, kViewSize / 2, kViewSize / 2, 0), 1.0f, 1e-3f) << "the canvas view fills it red";
     ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
-    for (const uint32_t at : {0u, kCenter, uint32_t{kViewSize - 1}})
-    {
-        EXPECT_NEAR(HalfAt(images.Canvas, at, at, 0), 1.0f, 1e-3f) << "the frame re-presents the last composite";
-        EXPECT_NEAR(AlphaAt(images.Canvas, at, at), 1.0f, 1e-3f);
-    }
+    EXPECT_EQ(images.Canvas.width, 0u) << "a frame with no canvas view has a canvas image";
+    ASSERT_TRUE(runner.Render(canvasLeftRed, {}, images, none));
+    EXPECT_NEAR(HalfAt(images.Canvas, 0, 0, 0), 1.0f, 1e-3f) << "the view fills its half";
+    EXPECT_EQ(AlphaAt(images.Canvas, kViewSize - 1, 0), 0.0f) << "the canvas starts each frame transparent";
 }
 
 // A view whose viewport moves keeps its pooled view: the pool key is the camera, the target and the viewport size.

@@ -126,14 +126,22 @@ struct CompositeProbe
     std::optional<UI::UITextureSpace> Space;
     // The frame's passes that composite a view into the host's canvas.
     uint32_t CanvasComposites = 0;
+    // Whether the frame imported the window's image. On WebGPU the import acquires it, and the browser presents it.
+    bool ImportsBackbuffer = false;
 
     void OnFrameComposited(RuntimeFrameReadback& readback)
     {
         ++Calls;
-        const Rendering::RenderGraph::RGGraph& graph = readback.GetFrame().Graph();
+        Rendering::RenderGraph::RGFrame& frame = readback.GetFrame();
+        const Rendering::RenderGraph::RGGraph& graph = frame.Graph();
         CanvasComposites = 0;
         for (Rendering::RenderGraph::RGPassId pass = 0; pass < graph.PassCount(); ++pass)
             CanvasComposites += std::string_view(graph.PassName(pass)) == "HostViews.CanvasComposite" ? 1u : 0u;
+        ImportsBackbuffer = false;
+        for (Rendering::RenderGraph::RGResourceId resource = 0; resource < graph.ResourceCount(); ++resource)
+            ImportsBackbuffer |= frame.IsBackbuffer(Rendering::RenderGraph::RGTexture{resource});
+        if (!readback.GetComposite().PresentSrc.IsValid())
+            return;
         Ticket = Rendering::RequestTextureReadbackRG(&readback.GetDevice(), readback.GetFrame(),
                                                      readback.GetComposite().PresentSrc,
                                                      "RuntimeHostTests.Composite");
@@ -1022,6 +1030,28 @@ TEST_F(RuntimeHostViewsFrame, TwoViewsAtTheHalvesOfTheCanvasEachFillTheirHalf)
     EXPECT_EQ(leftCenter[1], 0);
     EXPECT_EQ(rightCenter[0], 0);
     EXPECT_EQ(rightCenter[1], 255);
+}
+
+// A frame whose views all draw into render targets presents nothing, so the window keeps its last image: the frame
+// does not import the window's image, and it has no composited image.
+TEST_F(RuntimeHostViewsFrame, AFrameWithNoCanvasViewPresentsNothing)
+{
+    const ECS::EntityHandle camera = StartWithTheDefaultCamera();
+    ASSERT_TRUE(camera.IsValid());
+    HostViews* views = m_Host->GetHostViews();
+    ASSERT_NE(views, nullptr);
+    const Engine::Renderer::RenderTargetTextureHandle target = views->Targets().Create(
+        {8, 8, Rendering::TextureFormat::R16G16B16A16_FLOAT, false, "RuntimeHostTests.Target"});
+    views->Record({.Camera = camera, .Target = target, .Viewport = {0, 0, 8, 8}, .Clear = ColorLinear{1, 0, 0, 1}});
+    views->Record({.Camera = camera, .Target = target, .Viewport = {0, 0, 8, 8}, .Clear = ColorLinear{0, 1, 0, 1}});
+
+    m_Probe.Ticket.reset();
+    m_Probe.Space.reset();
+    ASSERT_TRUE(RenderAFrame());
+    EXPECT_EQ(m_Probe.Calls, 1);
+    EXPECT_FALSE(m_Probe.ImportsBackbuffer) << "a frame with no canvas view imports the window's image";
+    EXPECT_EQ(m_Probe.Ticket, nullptr) << "a frame with no canvas view has a composited image";
+    EXPECT_EQ(views->Targets().Revision(target), 2u) << "the frame draws both target views";
 }
 
 namespace
