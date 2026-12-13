@@ -80,7 +80,23 @@ Rendering::TextureHandle Upload(Engine::Renderer::RenderServices& renderServices
                               desc.Srgb != 0, "PageTexture", "PageTextureUpload", levels);
 }
 
+/// The reason a render target cannot have `desc`, or an empty string.
+std::string RejectRenderTarget(const PageTextureDesc& desc)
+{
+    if (desc.Usage != static_cast<uint32_t>(PageTextureUsage::Color))
+        return std::format("usage {} is not 0 (color): a render target holds color", desc.Usage);
+    return RejectDesc(desc);
+}
+
 } // namespace
+
+uint32_t PageTextures::Publish(Engine::Renderer::RenderServices& renderServices, const Entry& entry)
+{
+    const uint32_t handle = m_NextHandle++;
+    m_Textures.InsertOrAssign(handle, entry);
+    renderServices.Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), entry.Texture);
+    return handle;
+}
 
 uint32_t PageTextures::Create(Engine::Renderer::RenderServices* renderServices, const PageTextureDesc& desc,
                               const uint8_t* pixels, uint32_t byteCount, std::string_view call)
@@ -102,10 +118,64 @@ uint32_t PageTextures::Create(Engine::Renderer::RenderServices* renderServices, 
                      desc.Width, desc.Height);
         return 0;
     }
-    const uint32_t handle = m_NextHandle++;
-    m_Textures.InsertOrAssign(handle, Entry{texture, desc});
+    return Publish(*renderServices, Entry{texture, desc, {}});
+}
+
+uint32_t PageTextures::CreateRenderTarget(Engine::Renderer::RenderServices* renderServices,
+                                          Engine::Renderer::RenderTargetTextures* targets, const PageTextureDesc& desc,
+                                          std::string_view call)
+{
+    if (const std::string reason = RejectRenderTarget(desc); !reason.empty())
+    {
+        SetLastError("{}: {}.", call, reason);
+        return 0;
+    }
+    // The host's render targets exist whenever its renderer does.
+    if (!RequireRenderer(targets ? renderServices : nullptr, call))
+        return 0;
+    const Engine::Renderer::RenderTargetTextureHandle target = targets->Create(
+        {desc.Width, desc.Height, GpuFormat(desc), desc.Mips != 0, "PageRenderTarget"});
+    const Rendering::TextureHandle texture = targets->Realize(target);
+    if (!texture.IsValid())
+    {
+        targets->Destroy(target);
+        SetLastError("{}: the renderer could not create a {}x{} render target; the browser console has its log.",
+                     call, desc.Width, desc.Height);
+        return 0;
+    }
+    return Publish(*renderServices, Entry{texture, desc, target});
+}
+
+bool PageTextures::ResizeRenderTarget(Engine::Renderer::RenderServices* renderServices,
+                                      Engine::Renderer::RenderTargetTextures* targets, uint32_t handle, uint32_t width,
+                                      uint32_t height, std::string_view call)
+{
+    Entry* entry = m_Textures.Find(handle);
+    if (!entry || !entry->Target.IsValid())
+    {
+        SetLastError("{}: {} is not a live render target handle.", call, handle);
+        return false;
+    }
+    if (width == 0 || height == 0)
+    {
+        SetLastError("{}: the size {}x{} is empty.", call, width, height);
+        return false;
+    }
+    if (!RequireRenderer(targets ? renderServices : nullptr, call))
+        return false;
+    targets->Resize(entry->Target, width, height);
+    const Rendering::TextureHandle texture = targets->Realize(entry->Target);
+    if (!texture.IsValid())
+    {
+        SetLastError("{}: the renderer could not resize render target {} to {}x{}; the browser console has its log.",
+                     call, handle, width, height);
+        return false;
+    }
+    entry->Desc.Width = width;
+    entry->Desc.Height = height;
+    entry->Texture = texture;
     renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), texture);
-    return handle;
+    return true;
 }
 
 bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint32_t handle, const uint8_t* pixels,
@@ -116,6 +186,11 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
     if (!entry)
     {
         SetLastError("{}: {} is not a live texture handle.", call, handle);
+        return false;
+    }
+    if (entry->Target.IsValid())
+    {
+        SetLastError("{}: {} is a render target, which its views write; it takes no pixels.", call, handle);
         return false;
     }
     if (const std::string reason = RejectPixels(entry->Desc, pixels, byteCount); !reason.empty())
@@ -146,7 +221,8 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
     return true;
 }
 
-bool PageTextures::Destroy(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call)
+bool PageTextures::Destroy(Engine::Renderer::RenderServices* renderServices,
+                           Engine::Renderer::RenderTargetTextures* targets, uint32_t handle, std::string_view call)
 {
     const Entry* entry = m_Textures.Find(handle);
     if (!entry)
@@ -157,7 +233,10 @@ bool PageTextures::Destroy(Engine::Renderer::RenderServices* renderServices, uin
     if (!RequireRenderer(renderServices, call))
         return false;
     renderServices->Textures().WithdrawExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle));
-    renderServices->Textures().DiscardTextureDeferred(entry->Texture);
+    if (!entry->Target.IsValid())
+        renderServices->Textures().DiscardTextureDeferred(entry->Texture);
+    else if (targets)
+        targets->Destroy(entry->Target);
     m_Textures.Erase(handle);
     return true;
 }
@@ -167,6 +246,14 @@ Rendering::TextureHandle PageTextures::GpuTexture(uint32_t handle, std::string_v
     if (const Entry* entry = m_Textures.Find(handle))
         return entry->Texture;
     SetLastError("{}: {} is not a live texture handle.", call, handle);
+    return {};
+}
+
+Engine::Renderer::RenderTargetTextureHandle PageTextures::RenderTarget(uint32_t handle, std::string_view call) const
+{
+    if (const Entry* entry = m_Textures.Find(handle); entry && entry->Target.IsValid())
+        return entry->Target;
+    SetLastError("{}: {} is not a live render target handle.", call, handle);
     return {};
 }
 

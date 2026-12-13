@@ -682,6 +682,76 @@ test('page textures: the description, pixels and handles are checked first, then
     for (const pointer of [desc, pixels, sampling]) core._free(pointer);
 });
 
+test('render targets and frame views: the description, the block and the handles are checked first, then the renderer', () => {
+    boot();
+    const desc = core._malloc(32);
+    const words = new Uint32Array(core.HEAPU8.buffer, desc, 8);
+    assert.equal(abi.ge_render_target_create(0), 0);
+    assert.match(lastError(), /^ge_render_target_create needs a texture description\./);
+    words.set([4, 4, 0, 1, 0, 0, 0, 0]);
+    assert.equal(abi.ge_render_target_create(desc), 0);
+    assert.match(lastError(), /^ge_render_target_create: usage 1 is not 0 \(color\): a render target holds color\./);
+    words.set([0, 4, 0, 0, 0, 0, 0, 0]);
+    assert.equal(abi.ge_render_target_create(desc), 0);
+    assert.match(lastError(), /^ge_render_target_create: the size 0x4 is empty\./);
+    words.set([4, 4, 1, 0, 0, 1, 0, 0]);
+    assert.equal(abi.ge_render_target_create(desc), 0);
+    assert.match(lastError(), /^ge_render_target_create: an RGBA16 float texture holds linear values/);
+    words.set([4, 4, 0, 0, 1, 1, 0, 0]);
+    assert.equal(abi.ge_render_target_create(desc), 0);
+    assert.match(lastError(), /^ge_render_target_create needs the renderer that ge_create brings up/);
+    assert.equal(abi.ge_render_target_resize(42, 8, 8), kFailed);
+    assert.match(lastError(), /^ge_render_target_resize: 42 is not a live render target handle\./);
+    core._free(desc);
+
+    const camera = componentNamed(reflection(), 'Camera');
+    const viewer = abi.ge_entity_create();
+    const plain = abi.ge_entity_create();
+    assert.equal(abi.ge_component_add(viewer, camera.typeId), kOk);
+    const block = core._malloc(72);
+    const view = new DataView(core.HEAPU8.buffer, block, 72);
+    // A valid canvas view of `viewer`; each case below breaks one field.
+    const reset = () => {
+        new Uint8Array(core.HEAPU8.buffer, block, 72).fill(0);
+        view.setBigUint64(0, viewer, true);
+        view.setUint32(12, 1, true);
+        [0, 0, 4, 4].forEach((value, i) => view.setInt32(16 + 4 * i, value, true));
+        view.setUint32(64, 1, true);
+    };
+    assert.equal(abi.ge_frame_view(0), kFailed);
+    assert.match(lastError(), /^ge_frame_view needs a view block\./);
+    reset();
+    view.setUint32(12, 4, true);
+    assert.equal(abi.ge_frame_view(block), kFailed);
+    assert.match(lastError(), /^ge_frame_view: flags 4 name no option; 1 clears the destination, 0 composites over it\./);
+    reset();
+    view.setInt32(24, 0, true);
+    assert.equal(abi.ge_frame_view(block), kFailed);
+    assert.match(lastError(), /^ge_frame_view: the viewport 0x4 is empty; give it a width and a height\./);
+    reset();
+    view.setInt32(40, -1, true);
+    assert.equal(abi.ge_frame_view(block), kFailed);
+    assert.match(lastError(), /^ge_frame_view: the scissor -1x0 has a negative size\./);
+    reset();
+    view.setUint32(8, 42, true);
+    view.setUint32(64, 2, true);
+    assert.equal(abi.ge_frame_view(block), kFailed);
+    assert.match(lastError(), /^ge_frame_view: a render target's view draws at 1 or 4 samples, not 2\./);
+    reset();
+    view.setBigUint64(0, plain, true);
+    assert.equal(abi.ge_frame_view(block), kFailed);
+    assert.match(lastError(), new RegExp(`^ge_frame_view: entity ${entityText(plain)} has no Camera\\.`));
+    reset();
+    view.setUint32(8, 42, true);
+    assert.equal(abi.ge_frame_view(block), kFailed);
+    assert.match(lastError(), /^ge_frame_view: 42 is not a live render target handle\./);
+    reset();
+    assert.equal(abi.ge_frame_view(block), kFailed);
+    assert.match(lastError(), /^ge_frame_view needs the renderer that ge_create brings up\./);
+    core._free(block);
+    for (const entity of [viewer, plain]) assert.equal(abi.ge_entity_destroy(entity), kOk);
+});
+
 // ---- components -------------------------------------------------------------------------
 
 test('components: add with defaults, has, remove, and the errors', () => {

@@ -1,7 +1,8 @@
 // Meshes, materials and textures a page makes from its own data: ge_mesh_create,
 // ge_mesh_destroy, ge_material_create, ge_material_update, ge_material_destroy,
-// ge_texture_create, ge_texture_update, ge_texture_destroy, ge_material_set_texture and
-// ge_entity_set_renderer (Apps/WebLibrary/ts/src/abi.ts).
+// ge_texture_create, ge_texture_update, ge_texture_destroy, ge_render_target_create,
+// ge_render_target_resize, ge_material_set_texture and ge_entity_set_renderer
+// (Apps/WebLibrary/ts/src/abi.ts).
 
 #include "AbiRenderResources.h"
 
@@ -17,6 +18,7 @@
 #include "Components/Rendering/MeshRenderer.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
+#include "Engine/Hosting/HostViews.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 
@@ -33,6 +35,14 @@ namespace
 PageRenderResources g_Resources;
 PageTextures g_Textures;
 
+/// The render targets of the running host; null before ge_create and after ge_shutdown.
+Engine::Renderer::RenderTargetTextures* RunningRenderTargets()
+{
+    WebLibraryApplication* application = GetRunningApplication();
+    HostViews* views = application ? application->GetHostViews() : nullptr;
+    return views ? &views->Targets() : nullptr;
+}
+
 } // namespace
 
 Engine::Renderer::RenderServices* RunningRenderServices()
@@ -45,6 +55,11 @@ void DropPageRenderResources()
 {
     g_Resources.Clear();
     g_Textures.Clear();
+}
+
+Engine::Renderer::RenderTargetTextureHandle PageRenderTarget(uint32_t texture, std::string_view call)
+{
+    return g_Textures.RenderTarget(texture, call);
 }
 
 } // namespace GameEngine::WebLibrary
@@ -155,7 +170,37 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_texture_destroy(uint32_t texture)
     if (!g_Textures.GpuTexture(texture, kCall).IsValid() || !RequireRenderer(renderServices, kCall))
         return kFailed;
     g_Resources.UnbindTexture(*renderServices, texture);
-    return g_Textures.Destroy(renderServices, texture, kCall) ? kOk : kFailed;
+    return g_Textures.Destroy(renderServices, RunningRenderTargets(), texture, kCall) ? kOk : kFailed;
+}
+
+/// Makes a render target from a 32-byte PageTextureDesc with Usage 0; returns its page texture handle, or 0. Its
+/// views write it (ge_frame_view), a material slot binds it, and ge_texture_destroy releases it.
+EMSCRIPTEN_KEEPALIVE uint32_t ge_render_target_create(const PageTextureDesc* desc)
+{
+    constexpr std::string_view kCall = "ge_render_target_create";
+    const AbiCallScope scope(kCall);
+    if (scope.Refused())
+        return 0;
+    if (!desc)
+    {
+        SetLastError("{} needs a texture description.", kCall);
+        return 0;
+    }
+    return g_Textures.CreateRenderTarget(RunningRenderServices(), RunningRenderTargets(), *desc, kCall);
+}
+
+/// Gives a render target a new texture at a new size, unwritten; the material slots that bind it take the new one.
+EMSCRIPTEN_KEEPALIVE int32_t ge_render_target_resize(uint32_t texture, uint32_t width, uint32_t height)
+{
+    constexpr std::string_view kCall = "ge_render_target_resize";
+    const AbiCallScope scope(kCall);
+    if (scope.Refused())
+        return kFailed;
+    Engine::Renderer::RenderServices* renderServices = RunningRenderServices();
+    if (!g_Textures.ResizeRenderTarget(renderServices, RunningRenderTargets(), texture, width, height, kCall))
+        return kFailed;
+    g_Resources.RebindTexture(*renderServices, texture, g_Textures.GpuTexture(texture, kCall));
+    return kOk;
 }
 
 /// Binds a texture to a material slot (PageTextureSlot), sampled as a 48-byte PageTextureSampling
