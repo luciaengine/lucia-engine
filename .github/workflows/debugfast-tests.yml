@@ -1,0 +1,189 @@
+name: DebugFast build and tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debugfast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux-x64-local DebugFast build and ctest
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      VCPKG_MAX_CONCURRENCY: '4'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # The package list mirrors BUILD.md, Linux prerequisites, plus the
+      # WebKitGTK and GTK packages the Linux Editor build needs.
+      - name: Install build and runtime packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config git curl zip unzip tar \
+            autoconf autoconf-archive automake libtool nasm python3 \
+            libxinerama-dev libxcursor-dev xorg-dev libglu1-mesa-dev libwayland-dev \
+            mesa-vulkan-drivers vulkan-tools vulkan-validationlayers libvulkan1 \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            ccache
+
+      # The engine hosts .NET 10; configure stops and names the fix without it.
+      - name: Install the .NET 10 SDK when the image lacks one
+        run: |
+          if dotnet --list-sdks 2>/dev/null | grep -qE '^10\.'; then
+            exit 0
+          fi
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir /usr/share/dotnet
+          echo /usr/share/dotnet >> "$GITHUB_PATH"
+
+      # The vcpkg binary cache, keyed the way the WebAssembly Release workflow
+      # keys it, with the Linux port folders in place of the macOS ones.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: linux-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/linux-ports/**', 'cmake/triplets/**') }}
+          restore-keys: linux-archives-${{ runner.os }}-${{ runner.arch }}-
+
+      # ccache keeps repeat builds incremental across runs.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.ccache
+          key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}
+          restore-keys: linux-ccache-${{ runner.os }}-
+
+      - name: Configure
+        run: >
+          cmake --preset linux-x64-local
+          -DCMAKE_BUILD_TYPE=DebugFast
+          -DBUILD_TESTING=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      # Builds the whole tree with the tests on, the way the Linux test runner
+      # does. Parallelism stays at 4: one large DebugFast compile needs about
+      # 2 GB and the runner has 16 GB
+      # (docs/development/linux-test-runner.mdx, Memory).
+      - name: Build the whole tree
+        run: cmake --build --preset linux-x64-local --parallel 4
+
+      - name: Run ctest
+        run: >
+          ctest --test-dir build/linux-x64-local
+          --output-on-failure
+          --output-junit "$RUNNER_TEMP/ctest-report.xml"
+          -j 2
+
+      - name: Upload the test report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: linux-ctest-report
+          path: ${{ runner.temp }}/ctest-report.xml
+          retention-days: 7
+
+  windows:
+    name: vs-x64-local DebugFast build and ctest
+    runs-on: windows-latest
+    # Non-blocking until the job is green once: the Windows runner image,
+    # the Visual Studio edition on it and a Vulkan device are unverified here.
+    continue-on-error: true
+    timeout-minutes: 300
+    env:
+      VCPKG_MAX_CONCURRENCY: '4'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # The repo prefers the vs2026 presets and accepts vs2022; pick by what
+      # the image holds, so the job follows the preset the owner builds with.
+      - name: Pick the Visual Studio preset
+        shell: pwsh
+        run: |
+          $vswhere = "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $edition = & $vswhere -latest -property displayName
+          Write-Host "Newest Visual Studio on the runner: $edition"
+          if ($edition -match '2026') {
+            'PRESET=vs2026-x64-local' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            'PRESET=vs2022-x64-local' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      # The engine hosts .NET 10; configure stops and names the fix without it.
+      - name: Install the .NET 10 SDK when the image lacks one
+        shell: pwsh
+        run: |
+          if ((dotnet --list-sdks 2>$null) -match '^10\.') { exit 0 }
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0
+          "$env:USERPROFILE\.dotnet" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      # The vcpkg binary cache, keyed like the Linux job's. Vcpkg reads
+      # VCPKG_DEFAULT_BINARY_CACHE as the "default" source the presets enable;
+      # the runner context exists in steps, not in job env, so the path lives
+      # here and in the steps that run vcpkg.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: windows-archives-${{ runner.os }}-${{ runner.arch }}-
+
+      # ccache when the image holds it; the Configure step checks for it.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}
+          restore-keys: windows-ccache-${{ runner.os }}-
+
+      - name: Configure
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
+          CCACHE_DIR: ${{ runner.temp }}\ccache
+        run: |
+          $launcher = @()
+          if (Get-Command ccache -ErrorAction SilentlyContinue) {
+            $launcher = @('-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
+          }
+          cmake --preset $env:PRESET -DBUILD_TESTING=ON @launcher
+
+      # Builds the whole tree with the tests on. The build preset pins the
+      # DebugFast configuration; parallelism stays at 4 for the runner's
+      # 16 GB of memory.
+      - name: Build the whole tree
+        shell: pwsh
+        env:
+          CCACHE_DIR: ${{ runner.temp }}\ccache
+        run: cmake --build --preset $env:PRESET --parallel 4
+
+      - name: Run ctest
+        shell: pwsh
+        run: >
+          ctest --test-dir "build/$env:PRESET"
+          -C DebugFast
+          --output-on-failure
+          --output-junit "$env:RUNNER_TEMP\ctest-report.xml"
+          -j 2
+
+      - name: Upload the test report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-ctest-report
+          path: ${{ runner.temp }}\ctest-report.xml
+          retention-days: 7
