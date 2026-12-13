@@ -39,6 +39,13 @@ unsigned GetContextMenuBackendGeneration();
 bool GetContextMenuKeepOpenOnToggle();
 void SetContextMenuKeepOpenOnToggle(bool keepOpen);
 
+/// Submenu placement. Off opens a submenu at its parent row's right edge with
+/// its first row level with the parent row; on opens it past the parent
+/// panel's right edge by the submenu gap. Settings > Interface owns the
+/// toggle; default off.
+bool GetContextMenuWiderSubmenus();
+void SetContextMenuWiderSubmenus(bool wider);
+
 /// Use colored artwork for context menu icons. Current is the default.
 bool GetColoredContextMenuIcons();
 void SetColoredContextMenuIcons(bool colored);

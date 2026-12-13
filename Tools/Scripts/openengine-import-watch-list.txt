@@ -13,3 +13,8 @@ Apps/Editor/Source/MissingAssetTracker.cpp | AuthoredGuids.Insert( | The missing
 Engine/Source/Engine/Rendering/RenderingLoop.cpp | GetFrameAdvanceToken() | The per-frame GPU rings advance on the frame advance token, not on the pacing slot.
 Engine/Source/Engine/Rendering/CascadeCacheLogFormat.cpp | kOwedReasons | The cascade cache storm rule does not warn for an under-draw that waits on content.
 Engine/Source/Engine/Rendering/ShadowMapRenderFeaturePasses.cpp | ConsumeCascadeReasons( | The storm rule reads the under-draw reasons of each cascade.
+
+# Dropped by the import of OpenEngine snapshot be9186 (b13e75188). The OpenEngine form stayed
+# through the v2026.12.0-alpha.1 merges, which do not touch this file: a submenu opened two
+# pixels past the parent panel's edge with its top at the parent row, not at its first row.
+Apps/Editor/Modules/EditorContextMenu/UIContextMenu.cpp | anchor->GetLayoutY() - kSubmenuAlignInset | A submenu opens at the parent row's right edge and its first row sits level with the parent row, the way NSMenu aligns a submenu.

@@ -1,11 +1,13 @@
 // The editor-drawn context menu's submenus, over the editor's real stylesheets and real pointer
 // dispatch: a press on a submenu parent opens its submenu and leaves the menu open (only a leaf
-// command or a press outside every panel closes it), and a submenu opens beside its parent
-// panel, never over it, its first row level with the parent row, on the left when the right
-// has no room. A row that names its key shows it at the row's trailing edge.
+// command or a press outside every panel closes it). A submenu opens at its parent row's right
+// edge with its first row level with the parent row, or — under the wider placement setting —
+// past the parent panel's right edge by a gap; either way it flips left when the right has no
+// room. A row that names its key shows it at the row's trailing edge.
 
 #include <gtest/gtest.h>
 
+#include "EditorContextMenu/ContextMenuBackendPolicy.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "InspectorLayoutFixture.h"
 #include "UI/Controls/Label.h"
@@ -35,8 +37,8 @@ constexpr float kFrameSeconds = 1.0f / 60.0f;
 constexpr int kSettleFrames = 12;
 // Layout rounds to a fraction of a pixel.
 constexpr float kTolerance = 0.5f;
-// The space allowed between a submenu and the panel it opened from.
-constexpr float kMaxSubmenuGap = 2.0f;
+// The gap the wider placement leaves between the parent panel and its submenu.
+constexpr float kWiderSubmenuGap = 2.0f;
 
 constexpr uint32_t kCmdLeaf = 1;
 constexpr uint32_t kCmdChildA = 2;
@@ -106,6 +108,8 @@ protected:
         if (!m_Fixture.Build(std::make_unique<UIElement>()))
             GTEST_SKIP() << m_Fixture.Diagnostic;
         UIContextMenu::Register(FakeWindow(), m_Fixture.Ui.get());
+        // The placement setting is process state: every test starts from the default.
+        SetContextMenuWiderSubmenus(false);
         m_Menu = std::make_unique<UIContextMenu>();
         const uint32_t create = m_Menu->AddSubMenu(0, "Create");
         m_Menu->AddItem(create, "Child A", kCmdChildA);
@@ -236,7 +240,7 @@ TEST_F(UIContextMenuSubmenuTests, APressOutsideEveryPanelClosesTheMenu)
     EXPECT_TRUE(m_Commands.empty());
 }
 
-TEST_F(UIContextMenuSubmenuTests, ASubmenuOpensBesideItsParentPanelAlignedWithTheParentRow)
+TEST_F(UIContextMenuSubmenuTests, ASubmenuOpensAtTheParentRowRightEdgeLevelWithTheParentRow)
 {
     ShowAt(100.0f, 100.0f);
     const OpenSubmenu open = HoverCreate();
@@ -244,17 +248,15 @@ TEST_F(UIContextMenuSubmenuTests, ASubmenuOpensBesideItsParentPanelAlignedWithTh
     UIElement* firstChild = FindRow(open.Submenu, "Child A");
     ASSERT_NE(firstChild, nullptr);
 
-    const Rect parentPanel = RectOf(*open.Root);
     const Rect submenu = RectOf(*open.Submenu);
     const Rect parentRow = RectOf(*open.Parent);
     const Rect childRow = RectOf(*firstChild);
     ASSERT_GT(submenu.Width, 0.0f);
 
-    const float gap = submenu.X - parentPanel.Right();
-    EXPECT_GE(gap, -kTolerance) << "the submenu overlaps its parent panel by " << -gap << " px";
-    EXPECT_LE(gap, kMaxSubmenuGap + kTolerance) << "the submenu stands " << gap << " px off its parent panel";
-    EXPECT_FALSE(Intersects(parentPanel, submenu)) << "the submenu covers part of the panel it opened from";
+    EXPECT_NEAR(submenu.X, parentRow.Right(), kTolerance)
+        << "the submenu does not open at its parent row's right edge";
     EXPECT_NEAR(childRow.Y, parentRow.Y, kTolerance) << "the submenu's first row is not level with its parent row";
+    EXPECT_FALSE(Intersects(parentRow, submenu)) << "the submenu covers the parent row";
 }
 
 TEST_F(UIContextMenuSubmenuTests, ASubmenuFlipsToTheLeftWhenTheRightSideHasNoRoom)
@@ -264,16 +266,36 @@ TEST_F(UIContextMenuSubmenuTests, ASubmenuFlipsToTheLeftWhenTheRightSideHasNoRoo
     const OpenSubmenu open = HoverCreate();
     ASSERT_NE(open.Submenu, nullptr) << "the submenu did not open; the test is vacuous";
 
-    const Rect parentPanel = RectOf(*open.Root);
+    const Rect parentRow = RectOf(*open.Parent);
     const Rect submenu = RectOf(*open.Submenu);
-    ASSERT_GT(parentPanel.Right() + submenu.Width, 800.0f)
+    ASSERT_GT(parentRow.Right() + submenu.Width, 800.0f)
         << "the menu opened with room on its right; move it further right for this test to mean anything";
 
-    const float gap = parentPanel.X - submenu.Right();
-    EXPECT_GE(gap, -kTolerance) << "the flipped submenu overlaps its parent panel by " << -gap << " px";
-    EXPECT_LE(gap, kMaxSubmenuGap + kTolerance) << "the flipped submenu stands " << gap << " px off its parent";
-    EXPECT_FALSE(Intersects(parentPanel, submenu));
+    EXPECT_NEAR(submenu.Right(), parentRow.X, kTolerance)
+        << "the flipped submenu does not end at its parent row's left edge";
     EXPECT_GE(submenu.X, 0.0f) << "the flipped submenu left the window";
+}
+
+TEST_F(UIContextMenuSubmenuTests, ASubmenuOpensPastTheParentPanelByTheGapWhenWiderPlacementIsOn)
+{
+    SetContextMenuWiderSubmenus(true);
+    ShowAt(100.0f, 100.0f);
+    const OpenSubmenu open = HoverCreate();
+    ASSERT_NE(open.Submenu, nullptr) << "the submenu did not open; the test is vacuous";
+    UIElement* firstChild = FindRow(open.Submenu, "Child A");
+    ASSERT_NE(firstChild, nullptr);
+
+    const Rect parentPanel = RectOf(*open.Root);
+    const Rect parentRow = RectOf(*open.Parent);
+    const Rect submenu = RectOf(*open.Submenu);
+    const Rect childRow = RectOf(*firstChild);
+    ASSERT_GT(submenu.Width, 0.0f);
+
+    EXPECT_NEAR(submenu.X, parentPanel.Right() + kWiderSubmenuGap, kTolerance)
+        << "the wider placement does not open the submenu past its parent panel by the gap";
+    EXPECT_NEAR(childRow.Y, parentRow.Y, kTolerance)
+        << "the wider placement unlevels the submenu's first row";
+    EXPECT_FALSE(Intersects(parentPanel, submenu)) << "the wider submenu covers part of its parent panel";
 }
 
 // A disabled row keeps its tooltip, where it says why it is off.
