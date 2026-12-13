@@ -463,11 +463,17 @@ export interface LuciaRendererOptions {
     threads?: ThreadsOption;
 }
 
+/** three.js `Vector4`, which the viewport and scissor calls take and write. */
+export interface LuciaVector4 { x: number; y: number; z: number; w: number; set(x: number, y: number, z: number, w: number): unknown }
+/** three.js `Vector2`, which getSize and getDrawingBufferSize write. */
+export interface LuciaVector2 { set(x: number, y: number): unknown }
+
 /**
  * Draws a three.js scene with the engine, in the place of three.js's WebGLRenderer. The
  * application keeps its three.js objects; each `render` writes what changed to the engine and
- * draws one frame. docs/development/threejs-compatibility.mdx lists the supported three.js
- * features and the differences that stay.
+ * records a view into the canvas or a render target. When the JS task ends, one engine frame
+ * draws the task's views in order. docs/development/threejs-compatibility.mdx lists the
+ * supported three.js features and the differences that stay.
  */
 export declare class LuciaRenderer {
     constructor(options?: LuciaRendererOptions);
@@ -479,8 +485,13 @@ export declare class LuciaRenderer {
     /** Kept for three.js code that sets them; the engine's own color pipeline applies. */
     outputColorSpace: string;
     toneMapping: number;
-    /** Kept for three.js code that sets it, such as PMREMGenerator; the engine clears each frame itself. */
+    /** Whether a render clears its destination first. Without it the render composites over what the destination holds. */
     autoClear: boolean;
+    /** With autoClear: whether the clear covers color. */
+    autoClearColor: boolean;
+    /** Kept for three.js code; each render has its own depth and stencil. */
+    autoClearDepth: boolean;
+    autoClearStencil: boolean;
     /** three.js `xr`, which PMREMGenerator turns off and on; the renderer has no XR. */
     readonly xr: { enabled: boolean };
     readonly info: { render: { frame: number } };
@@ -489,29 +500,59 @@ export declare class LuciaRenderer {
     /** Starts the engine on `domElement`, which must be in the page and have a size. render and setAnimationLoop call it. */
     init(): Promise<this>;
     /**
-     * Writes the scene to the engine and draws one frame. Before init resolves, starts it and draws
-     * nothing. With a render target set it draws nothing; PMREMGenerator results made this way light
-     * the scene as `scene.environment` with their source image.
+     * Writes the scene to the engine and records a view of it through `camera` into the render
+     * target, or into the canvas's viewport. The engine draws the task's views in one frame when the
+     * task ends, so a render target that a material samples shows the render of the same task.
+     * Before init resolves, starts it and draws nothing. PMREMGenerator results light the scene as
+     * `scene.environment` with their source image.
      */
     render(scene: object, camera: object): void;
     /** Calls `loop` once per animation frame with the time in milliseconds; null stops it. */
     setAnimationLoop(loop: ((time: number) => void) | null): void;
-    /** Sets the canvas's CSS size; the engine sizes the drawing buffer from it. */
+    /** Sets the canvas's CSS size; the engine sizes the drawing buffer from it. The viewport becomes the whole canvas. */
     setSize(width: number, height: number, updateStyle?: boolean): void;
+    /** Writes the canvas's CSS size into `target`. */
+    getSize<T extends LuciaVector2>(target: T): T;
+    /** Writes the canvas's drawing-buffer size in pixels into `target`. */
+    getDrawingBufferSize<T extends LuciaVector2>(target: T): T;
+    /** The rect of the canvas that later canvas renders draw into, in CSS pixels from the bottom left. */
+    setViewport(x: number | LuciaVector4, y?: number, width?: number, height?: number): void;
+    getViewport<T extends LuciaVector4>(target: T): T;
+    /** The rect of the canvas that later canvas renders may write while the scissor test is on, in CSS pixels from the bottom left. */
+    setScissor(x: number | LuciaVector4, y?: number, width?: number, height?: number): void;
+    getScissor<T extends LuciaVector4>(target: T): T;
+    setScissorTest(enabled: boolean): void;
+    getScissorTest(): boolean;
+    /** Writes the viewport the next render draws into, in pixels from the bottom left, into `target`. */
+    getCurrentViewport<T extends LuciaVector4>(target: T): T;
     /** Kept for three.js code; the engine draws at the device's pixel ratio within its pixel cap. */
     setPixelRatio(ratio: number): void;
     getPixelRatio(): number;
-    /** The background when the scene has none: a three.js Color, or an sRGB hex number. */
-    setClearColor(color: { r: number; g: number; b: number } | number): void;
+    /** The background when the scene has none and the color a clear writes: a three.js Color, or an sRGB hex number. `alpha` is the clear alpha. */
+    setClearColor(color: { r: number; g: number; b: number } | number, alpha?: number): void;
     /** Writes the clear color's linear r, g and b into `target`, a three.js Color, and returns it. */
     getClearColor<T extends { r: number; g: number; b: number }>(target: T): T;
-    /** The target later renders go to; null draws to the canvas. Render targets draw nothing yet. */
+    setClearAlpha(alpha: number): void;
+    getClearAlpha(): number;
+    /** Clears the destination of the next render first when `color` is set; depth and stencil are each render's own. */
+    clear(color?: boolean, depth?: boolean, stencil?: boolean): void;
+    clearColor(): void;
+    /** Kept for three.js code; each render has its own depth. */
+    clearDepth(): void;
+    /** Kept for three.js code; each render has its own stencil. */
+    clearStencil(): void;
+    /**
+     * The render target later renders draw into; null draws into the canvas. A WebGLRenderTarget
+     * draws; a cube, 3D, array or multiple render target is not drawn.
+     */
     setRenderTarget(target: { texture: object } | null, activeCubeFace?: number, activeMipmapLevel?: number): void;
     getRenderTarget(): { texture: object } | null;
     getActiveCubeFace(): number;
     getActiveMipmapLevel(): number;
     /** Kept for three.js code; the engine compiles its own programs. */
     compile(): void;
+    /** Kept for three.js code; the engine makes a render target at its first use. */
+    initRenderTarget(target?: object): void;
     /** Stops the animation loop and the engine; resolves when the engine is gone. */
     dispose(): Promise<void>;
 }

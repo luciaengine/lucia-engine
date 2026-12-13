@@ -292,8 +292,32 @@ export interface ThreeScene extends ThreeObject3D {
 }
 
 /** The parts of a three.js render target that the bridge reads. */
+/** three.js `Vector4`: a render target's viewport and scissor (x, y, width, height). */
+export interface ThreeVector4 {
+    x: number;
+    y: number;
+    z: number;
+    w: number;
+}
+
 export interface ThreeRenderTarget {
     readonly texture: ThreeTexture;
+    readonly isWebGLCubeRenderTarget?: boolean;
+    readonly isWebGL3DRenderTarget?: boolean;
+    readonly isWebGLArrayRenderTarget?: boolean;
+    readonly width: number;
+    readonly height: number;
+    /** In pixels; row 0 is the bottom of the image. */
+    readonly viewport: ThreeVector4;
+    readonly scissor: ThreeVector4;
+    scissorTest: boolean;
+    /** 0: no multisampling. */
+    samples: number;
+    /** The render target's own texture list; more than one is MultipleRenderTargets. */
+    readonly textures?: readonly ThreeTexture[];
+    depthTexture?: ThreeTexture | null;
+    addEventListener(type: 'dispose', listener: () => void): void;
+    removeEventListener(type: 'dispose', listener: () => void): void;
 }
 
 /** three.js `Fog` (linear between `near` and `far`) or `FogExp2` (exponential squared). */

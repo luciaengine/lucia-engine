@@ -86,7 +86,9 @@ test('a mesh uploads mirrored geometry once and draws through an engine entity',
     nearAll(material.baseColor, [1, 0, 0, 1], 'base color');
     assert.equal(material.metallic, 1);
     assert.equal(material.roughness, 0.25);
-    assert.equal(abi.calls.filter((c) => c === 'ge_tick').length, 2, 'each render runs one engine frame');
+    assert.equal(abi.calls.filter((c) => c === 'ge_tick').length, 0, 'a render does not tick');
+    await Promise.resolve();
+    assert.equal(abi.calls.filter((c) => c === 'ge_tick').length, 1, 'the two renders of one task run one engine frame');
 });
 
 test('replacing position or index attributes at the same version refreshes the mesh', async () => {
