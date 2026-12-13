@@ -1028,7 +1028,7 @@ void BackgroundImageCache::CompleteSvgSize(const SvgBake& bake)
     TextureCookSettings levelZeroOnly;
     levelZeroOnly.MipsEnabled = false;
     uint32_t mipLevels = 1;
-    const Rendering::TextureHandle handle = UploadRgba8WithMips(
+    const Rendering::TextureHandle handle = UploadRgbaWithMips(
         m_Device, image.Data.get(), image.Width, image.Height,
         srgb ? Rendering::TextureFormat::RGBA8_SRGB : Rendering::TextureFormat::RGBA8_UNORM, levelZeroOnly, srgb,
         "UI_BG_Svg", "UI_BG_Svg_Staging", mipLevels);

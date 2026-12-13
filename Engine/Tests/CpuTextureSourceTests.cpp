@@ -14,6 +14,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureMipUpload.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Mathematics/HalfFloat.h"
 #include "NativeScripting/UserSystemRegistry.h"
 #include "Components/Navigation/NavigationAgent.h"
 #include "PathfindingECS/Components/NavigationAgentState.h"
@@ -175,6 +176,30 @@ class CpuTextureTest : public testing::Test
         Device.ExecuteCommandLists({commands.get()});
         Device.WaitForIdle();
         std::vector<std::byte> result(size);
+        const void* mapped = Device.MapBuffer(buffer);
+        EXPECT_NE(mapped, nullptr);
+        if (mapped)
+            std::memcpy(result.data(), mapped, size);
+        Device.UnmapBuffer(buffer);
+        Device.DestroyBuffer(buffer);
+        return result;
+    }
+    std::vector<uint16_t> ReadHalfLevel(TextureHandle texture, uint32_t level, uint32_t width, uint32_t height)
+    {
+        const size_t size = size_t(width) * height * 4 * sizeof(uint16_t);
+        auto buffer = Device.CreateReadbackBuffer(size, "HalfLevelOracle");
+        EXPECT_TRUE(buffer.IsValid());
+        auto commands = Device.CreateCommandList(IDevice::QueueType::Graphics);
+        commands->Begin();
+        commands->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::ShaderResource,
+                                                                ResourceState::CopySource, level, 1));
+        commands->CopyTextureSubresourceToBuffer(texture, level, 0, buffer, width, height);
+        commands->Barrier(ResourceBarrier::CreateTextureBarrier(texture, ResourceState::CopySource,
+                                                                ResourceState::ShaderResource, level, 1));
+        commands->End();
+        Device.ExecuteCommandLists({commands.get()});
+        Device.WaitForIdle();
+        std::vector<uint16_t> result(size / sizeof(uint16_t));
         const void* mapped = Device.MapBuffer(buffer);
         EXPECT_NE(mapped, nullptr);
         if (mapped)
@@ -419,7 +444,7 @@ TEST_F(CpuTextureTest, RgbaMipUploadRejectsPreparationFailuresAndRecovers)
         const uint32_t destroyed = Device.Destroyed;
         const uint32_t submitted = Device.Submits;
         uint32_t levels = 99;
-        const auto texture = UploadRgba8WithMips(&Device, pixels.data(), kWidth, kWidth,
+        const auto texture = UploadRgbaWithMips(&Device, pixels.data(), kWidth, kWidth,
             TextureFormat::RGBA8_UNORM, settings, false, "RejectedRgba", "RejectedStaging", levels);
         EXPECT_FALSE(texture.IsValid());
         EXPECT_EQ(levels, 0u);
@@ -431,7 +456,7 @@ TEST_F(CpuTextureTest, RgbaMipUploadRejectsPreparationFailuresAndRecovers)
     Device.RefuseStaging = false;
     Device.RefuseCommands = false;
     uint32_t levels = 0;
-    const auto texture = UploadRgba8WithMips(&Device, pixels.data(), kWidth, kWidth,
+    const auto texture = UploadRgbaWithMips(&Device, pixels.data(), kWidth, kWidth,
         TextureFormat::RGBA8_UNORM, settings, false, "RecoveredRgba", "RecoveredStaging", levels);
     ASSERT_TRUE(texture.IsValid());
     EXPECT_GT(levels, 0u);
@@ -444,6 +469,61 @@ TEST_F(CpuTextureTest, RgbaMipUploadRejectsPreparationFailuresAndRecovers)
     Device.DestroyTexture(texture);
     ASSERT_EQ(actual.size(), pixels.size());
     EXPECT_EQ(std::memcmp(actual.data(), pixels.data(), pixels.size()), 0);
+}
+
+// Half-float pixels filter as floats: each level holds values above 1, and equals the cook's float
+// chain written as half floats.
+TEST_F(CpuTextureTest, HalfFloatMipUploadKeepsTheFloatChain)
+{
+    constexpr uint32_t kWidth = 8;
+    constexpr uint32_t kHeight = 4;
+    const TextureCookSettings settings{};
+    std::vector<uint16_t> halves(size_t(kWidth) * kHeight * 4);
+    std::vector<TextureCookMipLevel> chain(1);
+    chain[0].Width = kWidth;
+    chain[0].Height = kHeight;
+    chain[0].Bytes.resize(halves.size() * sizeof(float));
+    for (size_t i = 0; i < halves.size(); ++i)
+    {
+        halves[i] = Mathematics::FloatToHalf(2.0f + 0.5f * float(i % 13));
+        const float value = Mathematics::HalfToFloat(halves[i]);
+        std::memcpy(chain[0].Bytes.data() + i * sizeof(float), &value, sizeof(float));
+    }
+
+    uint32_t levels = 0;
+    const auto texture = UploadRgbaWithMips(&Device, reinterpret_cast<const uint8_t*>(halves.data()), kWidth,
+        kHeight, TextureFormat::R16G16B16A16_FLOAT, settings, false, "HalfRgba", "HalfRgbaStaging", levels);
+    ASSERT_TRUE(texture.IsValid());
+    ASSERT_GT(levels, 1u);
+    ASSERT_EQ(levels, ComputeTextureCookMipCount(kWidth, kHeight, settings));
+    ASSERT_TRUE(BuildTextureCookMipChain(chain, levels, /*isFloat*/ true, /*srgb*/ false, settings));
+    for (uint32_t level = 0; level < levels; ++level)
+    {
+        std::vector<uint16_t> expected(chain[level].Bytes.size() / sizeof(float));
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            float value = 0.0f;
+            std::memcpy(&value, chain[level].Bytes.data() + i * sizeof(float), sizeof(float));
+            expected[i] = Mathematics::FloatToHalf(value);
+        }
+        const auto actual = ReadHalfLevel(texture, level, chain[level].Width, chain[level].Height);
+        EXPECT_EQ(actual, expected) << "level " << level;
+        EXPECT_GT(Mathematics::HalfToFloat(actual.front()), 1.0f) << "level " << level;
+    }
+    Device.DestroyTexture(texture);
+}
+
+// sRGB encodes 8-bit color: a half-float upload that asks for it creates no texture.
+TEST_F(CpuTextureTest, HalfFloatMipUploadRefusesSrgb)
+{
+    const std::array<uint16_t, 4> halves{};
+    const uint32_t created = Device.Created;
+    uint32_t levels = 99;
+    const auto texture = UploadRgbaWithMips(&Device, reinterpret_cast<const uint8_t*>(halves.data()), 1, 1,
+        TextureFormat::R16G16B16A16_FLOAT, TextureCookSettings{}, true, "SrgbHalf", "SrgbHalfStaging", levels);
+    EXPECT_FALSE(texture.IsValid());
+    EXPECT_EQ(levels, 0u);
+    EXPECT_EQ(Device.Created, created);
 }
 
 TEST_F(CpuTextureTest, CheckedBatchDoesNotSubmitAnyCopiesWhenOneStagingBufferFails)

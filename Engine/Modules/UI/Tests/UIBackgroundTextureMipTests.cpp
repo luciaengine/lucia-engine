@@ -141,8 +141,8 @@ TEST(UIBackgroundTextureMips, OddSizedImageLevelsMatchTheCookChain)
 
     uint32_t levels = 0;
     const Rendering::TextureHandle texture =
-        UploadRgba8WithMips(device, chain[0].Bytes.data(), kWidth, kHeight, Rendering::TextureFormat::RGBA8_SRGB,
-                            TextureCookSettings{}, /*srgb*/ true, "OddSizedMips", "OddSizedMipsStaging", levels);
+        UploadRgbaWithMips(device, chain[0].Bytes.data(), kWidth, kHeight, Rendering::TextureFormat::RGBA8_SRGB,
+                           TextureCookSettings{}, /*srgb*/ true, "OddSizedMips", "OddSizedMipsStaging", levels);
     ASSERT_TRUE(texture.IsValid());
     ASSERT_TRUE(BuildTextureCookMipChain(chain, levels, /*isFloat*/ false, /*srgb*/ true, TextureCookSettings{}));
     ASSERT_EQ(chain.size(), levels);

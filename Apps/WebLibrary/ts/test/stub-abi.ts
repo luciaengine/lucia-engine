@@ -68,6 +68,11 @@ const kSchema: Array<[string, StubField[]]> = [
 /** The engine's archetype chunk starts every column on this boundary. */
 const kColumnAlignment = 16;
 
+/** Bytes of one texel of a page texture format: 4 for RGBA8, 8 for RGBA16 float. */
+function texelBytes(format: number): number {
+    return format === 1 ? 8 : 4;
+}
+
 /** The built-in meshes ge_entity_set_mesh knows and their LocalBounds boxes (center, half extents). */
 const kBuiltInMeshes = new Map<string, number[]>([
     ['plane', [0, 0, 0, 0.5, 0, 0.5]], ['cube', [0, 0, 0, 0.5, 0.5, 0.5]],
@@ -103,7 +108,7 @@ export interface StubMaterial {
 }
 
 export interface StubTexture {
-    width: number; height: number; srgb: number; usage: number; mips: number; rgba: number[]; uploads: number;
+    width: number; height: number; srgb: number; usage: number; mips: number; format: number; rgba: number[]; uploads: number;
 }
 
 export interface StubSlot { texture: number; transform: number[]; wrap: number; filter: number }
@@ -408,11 +413,13 @@ export class StubAbi implements Abi {
     }
 
     ge_texture_create(desc: Ptr, pixels: Ptr, byteCount: number): number {
-        const [width, height, srgb, usage, mips] = new Uint32Array(this.m_Buffer, desc, 5);
+        const [width, height, srgb, usage, mips, format] = new Uint32Array(this.m_Buffer, desc, 6);
         this.calls.push(`ge_texture_create(${width}x${height})`);
-        if (byteCount !== width * height * 4) return this.fail(`ge_texture_create: ${byteCount} bytes is not ${width}x${height} RGBA8`);
+        if (format > 1) return this.fail(`ge_texture_create: format ${format} is not 0 (RGBA8) or 1 (RGBA16 float)`);
+        if (format === 1 && srgb !== 0) return this.fail('ge_texture_create: an RGBA16 float texture is not sRGB');
+        if (byteCount !== width * height * texelBytes(format)) return this.fail(`ge_texture_create: ${byteCount} bytes is not a ${width}x${height} image of format ${format}`);
         const handle = this.m_NextResource++;
-        this.textures.set(handle, { width, height, srgb, usage, mips, rgba: Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount)), uploads: 1 });
+        this.textures.set(handle, { width, height, srgb, usage, mips, format, rgba: Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount)), uploads: 1 });
         return handle;
     }
 
@@ -420,7 +427,7 @@ export class StubAbi implements Abi {
         this.calls.push(`ge_texture_update(${texture})`);
         const stub = this.textures.get(texture);
         if (!stub) return this.fail(`ge_texture_update: ${texture} is not a live texture handle.`);
-        if (byteCount !== stub.width * stub.height * 4) return this.fail('ge_texture_update: a texture keeps its size');
+        if (byteCount !== stub.width * stub.height * texelBytes(stub.format)) return this.fail('ge_texture_update: a texture keeps its size');
         stub.rgba = Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount));
         ++stub.uploads;
         return 0;

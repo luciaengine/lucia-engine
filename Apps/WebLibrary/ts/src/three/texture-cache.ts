@@ -17,6 +17,12 @@ export enum TextureUsage {
     Normal = 1,
 }
 
+/** How a texture's pixels are stored, as PageTextureFormat numbers it. */
+enum TextureFormat {
+    Rgba8 = 0,
+    Rgba16Float = 1,
+}
+
 /** three.js minification filters that read mips. */
 const kMipmapFilters = new Set([1004, 1005, 1007, 1008]);
 const kSrgbColorSpace = 'srgb';
@@ -207,7 +213,7 @@ export class TextureCache {
         return this.withPixels(pixels.rgba, (pointer) => {
             const desc = this.m_Bridge.scratch(kTextureDescBytes);
             new Uint32Array(abi.HEAPU8.buffer, desc, kTextureDescBytes / 4).set(
-                [pixels.width, pixels.height, spec.srgb ? 1 : 0, spec.usage, spec.mips ? 1 : 0, 0, 0, 0]);
+                [pixels.width, pixels.height, spec.srgb ? 1 : 0, spec.usage, spec.mips ? 1 : 0, TextureFormat.Rgba8, 0, 0]);
             const handle = abi.ge_texture_create(desc, pointer, pixels.rgba.byteLength);
             if (handle === 0) throw this.m_Bridge.failure('LuciaRenderer.render');
             return handle;

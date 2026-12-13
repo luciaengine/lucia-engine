@@ -1142,7 +1142,7 @@ void WebPanel::BindWebViewBackdrop(const Platform::WebViewSnapshot& snapshot)
     TextureCookSettings settings{};
     settings.MipsEnabled = false;
     uint32_t levels = 0;
-    m_WebViewBackdrop = UploadRgba8WithMips(device, snapshot.Rgba.data(), snapshot.Width, snapshot.Height,
+    m_WebViewBackdrop = UploadRgbaWithMips(device, snapshot.Rgba.data(), snapshot.Width, snapshot.Height,
         Rendering::TextureFormat::RGBA8_SRGB, settings, true, "Web panel backdrop", "Web panel snapshot upload", levels);
     if (!m_WebViewBackdrop.IsValid())
         return;
