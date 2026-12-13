@@ -2264,6 +2264,10 @@ void SceneViewPanel::UpdateFPS(float deltaTime)
                 pane->TickOverlays();
         }
 
+        // A camera enters and leaves 2D mode from the toolbar, a bookmark or the debug port.
+        for (size_t i = 0; i < m_ViewportLabels.size(); ++i)
+            SyncViewLabel(static_cast<ViewportSlot>(i));
+
         // The tool overlay takes the "rulers-visible" class while the active pane
         // shows its 2D rulers, so CSS moves it inward off the ruler ticks.
         if (UIElement* overlay = HeldSharedViewportOverlay("SceneToolOverlay"_sid))

@@ -28,6 +28,9 @@ namespace GameEngine
 {
 namespace
 {
+// The label of a pane whose camera is in 2D mode.
+constexpr const char* kView2DLabel = "2D";
+
 constexpr StringId kSharedViewportOverlayIds[] = {
     "SceneToolOverlay"_sid,
     "SceneViewFpsLabel"_sid,
@@ -359,11 +362,31 @@ void SceneViewPanel::ApplyQuadViewKind(ViewportSlot slot)
 
 void SceneViewPanel::UpdateQuadViewLabel(ViewportSlot slot)
 {
+    SetViewLabelKind(slot, GetQuadViewKind(slot));
+}
+
+void SceneViewPanel::SetViewLabelKind(ViewportSlot slot, QuadViewKind kind)
+{
+    const size_t index = static_cast<size_t>(slot);
+    if (index >= m_ViewLabelKinds.size())
+        return;
+    m_ViewLabelKinds[index] = kind;
+    SyncViewLabel(slot);
+}
+
+void SceneViewPanel::SyncViewLabel(ViewportSlot slot)
+{
     const size_t index = static_cast<size_t>(slot);
     if (index >= m_ViewportLabels.size())
         return;
-    if (Label* label = m_ViewportLabels[index])
-        label->SetText(GetQuadViewKindLabel(GetQuadViewKind(slot)));
+    Label* label = m_ViewportLabels[index];
+    if (!label)
+        return;
+    const SceneViewController* controller = GetSceneControllerForSlot(slot);
+    const char* text = controller && controller->Is2DTarget() ? kView2DLabel
+                                                               : GetQuadViewKindLabel(m_ViewLabelKinds[index]);
+    if (label->GetText() != text)
+        label->SetText(text);
 }
 
 void SceneViewPanel::NotifyRotationGizmoOrbit(SceneViewport& pane)
@@ -381,14 +404,13 @@ void SceneViewPanel::NotifyRotationGizmoOrbit(SceneViewport& pane)
     const bool primaryFullView = !IsQuadViewEnabled() && slot == ViewportSlot::Perspective;
     if (primaryFullView)
     {
-        if (Label* label = m_ViewportLabels[viewportIndex])
-            label->SetText(GetQuadViewKindLabel(QuadViewKind::Perspective));
         if (SceneViewController* controller = GetSceneControllerForSlot(slot))
         {
             controller->SetFixedViewOrientation(SceneViewController::FixedViewOrientation::Free);
             controller->Set2DMode(false);
             controller->SetOrthographic(false);
         }
+        SetViewLabelKind(slot, QuadViewKind::Perspective);
         return;
     }
 
@@ -431,8 +453,7 @@ void SceneViewPanel::NotifyRotationGizmoAxisSnap(SceneViewport& pane, int axis)
     const auto slot = static_cast<ViewportSlot>(viewportIndex);
     if (!IsQuadViewEnabled() && slot == ViewportSlot::Perspective)
     {
-        if (Label* label = m_ViewportLabels[viewportIndex])
-            label->SetText(GetQuadViewKindLabel(kind));
+        SetViewLabelKind(slot, kind);
         return;
     }
 
