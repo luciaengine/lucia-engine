@@ -15,6 +15,7 @@
 #include "ECSModules/Rendering/Systems/RenderGraphBuildSystem.h"
 #include "Engine/GameUI/GameUIHost.h"
 #include "Engine/GameUI/GameplayUI.h"
+#include "Engine/Hosting/HostViews.h"
 #include "Engine/Hosting/HudPointer.h"
 #include "Engine/Hosting/RuntimeFrameReadback.h"
 #include "Engine/Loading/SceneLoader.h"
@@ -316,6 +317,7 @@ bool RuntimeHost::InitRendering()
         Logger::Log::Error("Runtime: RenderServices was not created");
         return false;
     }
+    m_HostViews = std::make_unique<HostViews>(*rs);
 
     // Enable the engine-managed rendering loop (ECS extraction, culling, draw list build).
     auto& engine = EngineCore::GetInstance();
@@ -489,9 +491,21 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
     // Letterboxed cameras clear to black so the bars read as bars, not as a
     // dim scene background.
     bool useBlackClear = false;
-    if (world)
+    // Recorded views replace the active camera. One view of the whole canvas is the host's own view: the
+    // frame is the frame of a host with no records. Any other set of views composites.
+    const HostViewRecord* singleView = m_HostViews ? m_HostViews->SingleCanvasView(w, h) : nullptr;
+    const bool composited = world && m_HostViews && m_HostViews->HasRecords() && !singleView;
+    if (composited)
     {
-        auto activeCam = Engine::Renderer::FindActiveCamera(*world);
+        m_HostViews->PrepareViews(*world, w, h);
+        // The host's own view draws nothing while recorded views replace it: no culling and no draw lists.
+        if (m_ViewId != 0)
+            rs->Views().SetViewRenderLayerMask(m_ViewId, Rendering::RenderLayerMask::None());
+    }
+    if (world && !composited)
+    {
+        auto activeCam = singleView ? Engine::Renderer::FindCamera(*world, singleView->Camera)
+                                    : Engine::Renderer::FindActiveCamera(*world);
 
         if (activeCam)
         {
@@ -508,6 +522,8 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
             m_ViewSampleCount = cameraState.SampleCount;
             m_IncludeUIInPostProcessing = cameraState.IncludeUIInPostProcessing;
             useBlackClear = cameraState.Letterboxed;
+            if (singleView && singleView->Layers)
+                rs->Views().SetViewRenderLayerMask(m_ViewId, *singleView->Layers);
         }
         else if (engine.GetSceneLoader().IsLoading())
         {
@@ -525,8 +541,14 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
     // pixel-perfect upscale — only the editor Game View does. A port that adds
     // one must state its source's space to AddPixelPerfectUpscalePassRG: on the
     // SDR HUD chain below that source holds sRGB-encoded bytes, not linear.
-    if (m_ViewId != 0)
-        RenderFrameRG(*rs, *device, w, h, useBlackClear, deltaTime);
+    // Letterbox bars clear to black, not to a dim scene background.
+    ColorLinear clear = useBlackClear ? ColorLinear(0, 0, 0, 1) : ColorLinear(0.02f, 0.02f, 0.02f, 1);
+    if (singleView)
+        clear = singleView->Clear.value_or(ColorLinear(0.0f, 0.0f, 0.0f, 0.0f));
+    if (m_ViewId != 0 || composited)
+        RenderFrameRG(*rs, *device, w, h, clear, composited, deltaTime);
+    if (m_HostViews)
+        m_HostViews->EndFrame();
 
     // Present MUST follow a successful BeginFrame to return the swapchain image.
     device->Present();
@@ -535,7 +557,7 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
 
 void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
                                 Rendering::IDevice& device, uint32_t w, uint32_t h,
-                                bool useBlackClear, float deltaTime)
+                                const ColorLinear& clearColor, bool composited, float deltaTime)
 {
     using namespace Rendering;
 
@@ -594,16 +616,19 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         resolve = m_RenderGraphStream.Frame->ImportPersistentTexture("RuntimeHost.Resolve", resolveDesc);
     }
 
-    Rendering::ViewClearConfig clear{};
-    clear.clearColor = true;
-    clear.clearColorValue = useBlackClear ? ColorLinear(0, 0, 0, 1) : ColorLinear(0.02f, 0.02f, 0.02f, 1);
-    clear.clearDepth = true;
-    clear.clearDepthValue = Rendering::ReverseZ::kClearFar;
-    rs.Views().SetViewClearConfig(m_ViewId, clear);
+    if (!composited)
+    {
+        Rendering::ViewClearConfig clear{};
+        clear.clearColor = true;
+        clear.clearColorValue = clearColor;
+        clear.clearDepth = true;
+        clear.clearDepthValue = Rendering::ReverseZ::kClearFar;
+        rs.Views().SetViewClearConfig(m_ViewId, clear);
 
-    // Forward+ directional/ambient lighting reads the per-view LightUBO —
-    // populate it before the spine declares the passes that read it.
-    rs.WriteViewLightBuffer(m_ViewId);
+        // Forward+ directional/ambient lighting reads the per-view LightUBO —
+        // populate it before the spine declares the passes that read it.
+        rs.WriteViewLightBuffer(m_ViewId);
+    }
 
     const RenderGraph::RGTexture backbuffer = m_RenderGraphStream.Frame->ImportBackbuffer();
 
@@ -645,7 +670,9 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // show what is behind the menu when the user hides or moves it.
     const Engine::Renderer::Pipeline::ViewTargetsRG vt{m_ViewId, color, depth, resolve};
     Engine::Renderer::RenderServices::FrameGraphBuildParamsRG params{};
-    if (!sceneCoveredByUI)
+    if (composited && !sceneCoveredByUI)
+        m_HostViews->DeclareTargets(*m_RenderGraphStream.Frame, params);
+    else if (!sceneCoveredByUI)
         params.ViewTargets = std::span<const Engine::Renderer::Pipeline::ViewTargetsRG>(&vt, 1);
     params.BuildWorldDrawListsIfReady = false; // the ECS loop builds keys during Update
     params.DeltaTime = deltaTime;
@@ -687,6 +714,11 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     if (sceneCoveredByUI)
     {
         out.Out = resolve.IsValid() ? resolve : color;
+        out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
+    }
+    else if (composited)
+    {
+        out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame);
         out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
     }
     else
@@ -919,6 +951,7 @@ void RuntimeHost::Shutdown()
     // destructor after those services are gone.
     m_UiPostProcessLifetime.reset();
     m_GameUI.reset();
+    m_HostViews.reset();
 
     auto& engine = EngineCore::GetInstance();
     if (auto* world = engine.GetPrimaryWorld())

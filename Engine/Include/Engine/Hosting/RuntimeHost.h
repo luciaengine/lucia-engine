@@ -31,6 +31,7 @@ enum class PipelineResolveFailure : uint8_t;
 } // namespace Engine::Renderer
 class Application;
 class GameUIHost;
+class HostViews;
 class RuntimeFrameReadback;
 
 /// The settings a RuntimeHost reads to bring up its window, its render device and its pipeline.
@@ -172,6 +173,9 @@ public:
     /// The window's render-graph frame, for its per-pass GPU profiling. Null before the first
     /// rendered frame, after Shutdown, and always when headless.
     Rendering::RenderGraph::RGFrame* GetRenderGraphFrame() const { return m_RenderGraphStream.Frame.get(); }
+    /// The views the next frame draws in place of the active camera, and their render targets. Null until
+    /// InitRendering succeeds, after Shutdown, and always when headless.
+    HostViews* GetHostViews() const { return m_HostViews.get(); }
 
 private:
     // The device settings from the host's desc: the window title, vsync, HDR and validation.
@@ -187,8 +191,10 @@ private:
     // The immediate-mode frame for the window — pool imports for the view targets,
     // ImportBackbuffer, the spine, the HUD composite, the composite hook, the
     // terminal encode reading GetPipelineOutputRG, Execute, token stamps.
+    // `clear` is the host view's background colour. With `composited`, HostViews declares the views and the
+    // frame finalizes its canvas image.
     void RenderFrameRG(Engine::Renderer::RenderServices& rs, Rendering::IDevice& device,
-                       uint32_t w, uint32_t h, bool useBlackClear, float deltaTime);
+                       uint32_t w, uint32_t h, const ColorLinear& clear, bool composited, float deltaTime);
     // Recreates the window's swapchain at a positive framebuffer size (the monitor-changed handler).
     void RecreateSwapchain(int width, int height);
     // Recreates it only when the framebuffer size differs from the swapchain's (the
@@ -222,6 +228,9 @@ private:
     // The missing-camera warning is logged once, and again only after a camera was found or a scene was
     // loaded. It is never logged while a scene loads.
     bool m_WarnedNoCamera = false;
+
+    // The views a frame draws in place of the active camera (HostViews.h).
+    std::unique_ptr<HostViews> m_HostViews;
 
     // Game UI host: composites UIDocument entities over FinalColor before the
     // terminal encode — the runtime HUD. Lazy-created on first render.

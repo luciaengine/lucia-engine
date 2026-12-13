@@ -960,6 +960,7 @@ target_sources(Engine PRIVATE
 # Runtime host: the window, render device, pipeline, scene and render-graph frame
 # a runtime (the Player) runs a game in.
 target_sources(Engine PRIVATE
+    Source/Engine/Hosting/HostViews.cpp
     Source/Engine/Hosting/HudPointer.cpp
     Source/Engine/Hosting/RuntimeHost.cpp)
 target_sources(Engine PRIVATE
@@ -3217,6 +3218,8 @@ endif()
 			        Tests/DeviceTemporalUpscaleTests.cpp
 			        Tests/KeptViewNamesTests.cpp
 			        Tests/StagingViewPoolTests.cpp
+			        # A host frame of several views: rects of the canvas and of render targets, in record order.
+			        Tests/HostViewsTests.cpp
 			        # Which depth the auto-exposure meter reads, and the ocean step's post-ocean resolve.
 			        Tests/MeteringDepthDeclareTests.cpp
 			        # The water surface keeps writing the screen-space reflection slices.
