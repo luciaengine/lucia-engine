@@ -1,22 +1,23 @@
 // One three.js scene and camera written to the engine's world: an engine entity per draw of each
 // visible mesh, line, points object and sprite (draw-lists.ts) and per light, the camera, the
-// ambient light, the background and the fog. A skinned or morphed mesh's draws follow its pose and weights
+// ambient light and the fog; the environment and the background go to the sky (environment-sync.ts). A skinned or morphed mesh's draws follow its pose and weights
 // (deformation.ts). Points larger than one pixel draw as quads that face the camera (point-quads.ts).
 // Each sync writes only what changed since the last one, and destroys the entities of objects
 // that left the scene or were hidden. Mesh transforms go to the engine in one call per sync.
 
 import type { Light as LightValues } from '../../components.js';
 import type { ComponentType } from '../../opengine.js';
-import { Camera, Light, MeshRenderer, SkyEnvironment, Transform } from '../components.js';
+import { Camera, Light, MeshRenderer, Transform } from '../components.js';
 import type { EntityImpl } from '../entity.js';
-import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
 import { Deformation } from './deformation.js';
 import { BatchedDraws, InstancedDraws, MeshDraws, SpriteDraws, WorldSpaceDraws, type DrawBinding,
     type DrawList } from './draw-lists.js';
+import { EnvironmentSync } from './environment-sync.js';
 import { GeometryCache, GeometryFaces, GeometryLayout, GeometryPrimitive, type GeometryPart } from './geometry-cache.js';
 import { MaterialCache } from './material-cache.js';
+import type { PmremSources } from './pmrem-sources.js';
 import { drawsOnePixelPoints, PointQuads, type PointView } from './point-quads.js';
 import { kThreeBackSide, type ThreeBatchedMesh, type ThreeCamera, type ThreeColor, type ThreeInstancedMesh,
     type ThreeFog, type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene, type ThreeSkeleton,
@@ -55,6 +56,15 @@ export interface ViewSettings {
     pixelRatio: number;
 }
 
+/** What a walk of the scene gathers for the scene-wide writes. */
+interface Gathered {
+    /** The sum of the ambient and hemisphere lights' sky and ground colors. */
+    sky: number[];
+    ground: number[];
+    /** The visible standard materials that have an envMap. */
+    envMapped: ThreeMaterial[];
+}
+
 interface PartBinding {
     entity: EntityImpl;
     mesh: number;
@@ -80,6 +90,12 @@ interface ObjectEntry {
     deformation: Deformation | null;
     /** The quads of Points larger than one pixel; null for any other object. */
     points: PointQuads | null;
+}
+
+/** Adds the visible standard materials of a mesh that have an envMap to `envMapped`. */
+function addEnvMapped(object: ThreeObject3D, envMapped: ThreeMaterial[]): void {
+    const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
+    for (const material of materials) if (material.visible && material.isMeshStandardMaterial && material.envMap) envMapped.push(material);
 }
 
 function sameMatrix(a: Float64Array, b: ArrayLike<number>): boolean {
@@ -109,12 +125,6 @@ function fogFalloffOf(fog: ThreeFog): Record<string, unknown> | null {
     return { distanceFalloff: 'Linear', minDistance: near, maxDistance: far };
 }
 
-/** An RGB color as `field` takes it: a ColorLinear field takes { r, g, b, a }, a float array its components. */
-function colorValue(field: FieldInfo, rgb: [number, number, number]): unknown {
-    if (field.kind === 'Color') return { r: rgb[0], g: rgb[1], b: rgb[2], a: 1 };
-    return field.count === 4 ? [...rgb, 1] : rgb;
-}
-
 /**
  * The world matrix of an orthographic camera moved to the center of its frustum. An engine
  * orthographic view is centered on its camera, and moving an orthographic camera in its view
@@ -137,7 +147,7 @@ export class SceneSync {
     private m_Stamp = 0;
     private m_Ambient: EntityImpl | null = null;
     private m_AmbientKey = '';
-    private m_BackgroundKey = '';
+    private readonly m_Environment: EnvironmentSync;
     private m_Fog: EntityImpl | null = null;
     private m_FogKey = '';
     private m_CameraMatrix = new Float64Array(16).fill(Number.NaN);
@@ -150,10 +160,11 @@ export class SceneSync {
     /** The render at which each skeleton last computed its bone matrices (Deformation). */
     private readonly m_SkeletonStamps = new WeakMap<ThreeSkeleton, number>();
 
-    constructor(scene: SceneImpl) {
+    constructor(scene: SceneImpl, pmrem: PmremSources) {
         this.m_Scene = scene;
         this.m_Geometries = new GeometryCache(scene.bridge);
         this.m_Materials = new MaterialCache(scene.bridge);
+        this.m_Environment = new EnvironmentSync(scene, pmrem);
     }
 
     /** Writes `scene` as seen through `camera`. */
@@ -163,8 +174,8 @@ export class SceneSync {
         scene.updateMatrixWorld();
         if (camera.parent === null) camera.updateMatrixWorld();
         const stamp = ++this.m_Stamp;
-        const ambient = { sky: [0, 0, 0], ground: [0, 0, 0] };
-        this.visit(scene, stamp, ambient);
+        const gathered: Gathered = { sky: [0, 0, 0], ground: [0, 0, 0], envMapped: [] };
+        this.visit(scene, stamp, gathered);
         this.m_Transforms.flush(this.m_Scene.bridge);
         for (const [object, entry] of this.m_Objects) {
             if (entry.stamp === stamp) continue;
@@ -174,8 +185,8 @@ export class SceneSync {
             this.m_Objects.delete(object);
         }
         this.m_Materials.releaseRetired();
-        this.writeAmbient(ambient.sky, ambient.ground);
-        this.writeBackground(scene.background, view.clearColor);
+        this.writeAmbient(gathered.sky, gathered.ground);
+        this.m_Environment.write(scene, view.clearColor, gathered.envMapped);
         this.writeFog(scene.fog ?? null);
         this.writeCamera(camera, view.exposure);
     }
@@ -200,17 +211,20 @@ export class SceneSync {
         this.m_Objects.clear();
         this.m_Geometries.clear();
         this.m_Materials.clear();
+        this.m_Environment.abandon();
         this.m_Ambient = null;
         this.m_Fog = null;
         this.m_FogKey = '';
     }
 
-    private visit(object: ThreeObject3D, stamp: number, ambient: { sky: number[]; ground: number[] }): void {
+    private visit(object: ThreeObject3D, stamp: number, gathered: Gathered): void {
         if (!object.visible) return;
-        if (object.isMesh || object.isLine || object.isPoints || object.isSprite) this.syncMesh(object, stamp);
-        else if (object.isAmbientLight || object.isHemisphereLight) this.addAmbient(object as ThreeLight, ambient);
+        if (object.isMesh || object.isLine || object.isPoints || object.isSprite) {
+            this.syncMesh(object, stamp);
+            if (object.isMesh) addEnvMapped(object, gathered.envMapped);
+        } else if (object.isAmbientLight || object.isHemisphereLight) this.addAmbient(object as ThreeLight, gathered);
         else if (object.isDirectionalLight || object.isPointLight || object.isSpotLight) this.syncLight(object as ThreeLight, stamp);
-        for (const child of object.children) this.visit(child, stamp, ambient);
+        for (const child of object.children) this.visit(child, stamp, gathered);
     }
 
     private entry(object: ThreeObject3D, stamp: number): ObjectEntry {
@@ -399,7 +413,7 @@ export class SceneSync {
         return { ...common, type: 'Point' };
     }
 
-    private addAmbient(light: ThreeLight, ambient: { sky: number[]; ground: number[] }): void {
+    private addAmbient(light: ThreeLight, ambient: Gathered): void {
         const sky = colorOf(light.color, light.intensity);
         const ground = light.groundColor ? colorOf(light.groundColor, light.intensity) : sky;
         for (let c = 0; c < 3; ++c) {
@@ -418,25 +432,6 @@ export class SceneSync {
         this.m_Ambient.set(AmbientLight, {
             mode: 'Gradient', skyColor: sky, equatorColor: equator, groundColor: ground, intensity: kReferenceWhiteNits,
         });
-    }
-
-    /**
-     * A color background, or the clear color without one, as an even gradient sky of that color
-     * that lights nothing. Other backgrounds (textures, cube maps) are not supported yet and show
-     * the clear color.
-     */
-    private writeBackground(background: ThreeScene['background'], clearColor: ThreeColor): void {
-        const color = colorOf(background && (background as { isColor?: boolean }).isColor ? background as ThreeColor : clearColor);
-        const key = color.join(',');
-        if (key === this.m_BackgroundKey) return;
-        this.m_BackgroundKey = key;
-        const sky = this.m_Scene.bridge.reflection.component('SkyEnvironment');
-        const colorField = (name: string) => colorValue(this.m_Scene.bridge.reflection.field(sky, name), color);
-        this.m_Scene.sky.entity.set(SkyEnvironment, {
-            mode: 'Gradient', gradientSkyTopColor: colorField('gradientSkyTopColor'),
-            gradientSkyHorizonColor: colorField('gradientSkyHorizonColor'), gradientSkyBottomColor: colorField('gradientSkyBottomColor'),
-            gradientSkyIntensity: kReferenceWhiteNits, iblIntensity: 0, sunLight: null,
-        } as never);
     }
 
     /**

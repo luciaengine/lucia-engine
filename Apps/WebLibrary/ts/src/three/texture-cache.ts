@@ -2,10 +2,15 @@
 // again when its or its source's version rises: in place at the same size, as a new engine
 // texture at a new size. Textures the engine reads in another layout than three.js (roughness and
 // metalness in one image, the alpha map in the base color's alpha) are derived on the page and
-// cached by their sources' versions. Every engine texture goes when a source is disposed.
+// cached by their sources' versions. An environment or background image uploads once more in the
+// layout the engine's sky reads (environmentHandle). Every engine texture goes when a source is
+// disposed. Each engine texture is also named by a GUID (pageTextureGuid), which a Skybox takes.
 
 import type { Bridge } from '../bridge.js';
-import { texturePixelsOf, type TexturePixels, type TexturePixelsResult } from './texture-pixels.js';
+import { fnv1a64 } from '../reflection.js';
+import { equirectFromCube } from './cube-equirect.js';
+import { cubeFacePixelsOf, environmentPixelsOf, PixelFormat, texturePixelsOf, type TexturePixels,
+    type TexturePixelsResult } from './texture-pixels.js';
 import type { ThreeTexture } from './three-types.js';
 
 /** Bytes of the description ge_texture_create reads (PageTextureDesc, PageTextures.h). */
@@ -17,15 +22,40 @@ export enum TextureUsage {
     Normal = 1,
 }
 
-/** How a texture's pixels are stored, as PageTextureFormat numbers it. */
-enum TextureFormat {
-    Rgba8 = 0,
-    Rgba16Float = 1,
-}
-
 /** three.js minification filters that read mips. */
 const kMipmapFilters = new Set([1004, 1005, 1007, 1008]);
 const kSrgbColorSpace = 'srgb';
+/** GUID::Derive's separator between the parent GUID and the key. */
+const kGuidSeparator = 0x7c;
+
+/** The SplitMix64 output function (Hashing::SplitMix64, Types/Fnv1a.h). */
+function splitMix64(value: bigint): bigint {
+    const kMask = 0xffffffffffffffffn;
+    value = (value + 0x9e3779b97f4a7c15n) & kMask;
+    value = ((value ^ (value >> 30n)) * 0xbf58476d1ce4e5b9n) & kMask;
+    value = ((value ^ (value >> 27n)) * 0x94d049bb133111ebn) & kMask;
+    return value ^ (value >> 31n);
+}
+
+/**
+ * The GUID that names page texture `handle` as an asset GUID names an asset, as text:
+ * GUID::Derive(GUID::Null(), "web/page-texture/{handle}") (PageResourceGuid, PageRenderResources.cpp).
+ */
+export function pageTextureGuid(handle: number): string {
+    let lower = fnv1a64(new Uint8Array(16));
+    lower = fnv1a64(Uint8Array.of(kGuidSeparator), lower);
+    lower = fnv1a64(new TextEncoder().encode(`web/page-texture/${handle}`), lower);
+    const upper = splitMix64(lower);
+    const bytes = new Uint8Array(16);
+    for (let i = 0; i < 8; ++i) {
+        bytes[i] = Number((lower >> BigInt(8 * i)) & 0xffn);
+        bytes[8 + i] = Number((upper >> BigInt(8 * i)) & 0xffn);
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 interface Upload {
     handle: number;
@@ -42,6 +72,17 @@ interface UploadSpec {
     usage: TextureUsage;
     mips: boolean;
     pixels: () => TexturePixelsResult;
+    /** What the page sees while the texture has no pixels, for the warning. */
+    unusable: string;
+}
+
+const kMaterialDefault = 'a texture draws as its material\'s default';
+
+/** A CubeTexture's faces as one equirectangular image. */
+function equirectPixelsOf(texture: ThreeTexture): TexturePixelsResult {
+    const { faces, reason } = cubeFacePixelsOf(texture);
+    if (!faces) return { pixels: null, reason };
+    return { pixels: equirectFromCube(faces, texture.colorSpace === kSrgbColorSpace), reason: null };
 }
 
 function versionsOf(sources: ThreeTexture[]): string {
@@ -75,7 +116,7 @@ function combine(entries: Array<{ source: TexturePixels | null; channel: number;
             });
         }
     }
-    return { width, height, rgba };
+    return { width, height, format: PixelFormat.Rgba8, rgba };
 }
 
 /** The pixels of every texture in `textures`, or the first reason one has none. */
@@ -113,6 +154,24 @@ export class TextureCache {
             usage,
             mips: readsMips(texture),
             pixels: () => texturePixelsOf(texture),
+            unusable: kMaterialDefault,
+        });
+    }
+
+    /**
+     * The engine texture of an environment or background: an equirectangular image with the
+     * zenith in row 0, a CubeTexture converted to one, float data as half floats; 0 while it has
+     * no pixels. It always has mips, which the sky's capture samples, so an update makes a new GPU
+     * texture and the environment bakes again.
+     */
+    environmentHandle(texture: ThreeTexture): number {
+        return this.upload(`${texture.id}/environment`, {
+            sources: [texture],
+            srgb: texture.colorSpace === kSrgbColorSpace,
+            usage: TextureUsage.Color,
+            mips: true,
+            pixels: () => (texture.isCubeTexture ? equirectPixelsOf(texture) : environmentPixelsOf(texture)),
+            unusable: 'the scene\'s environment or background texture is not drawn',
         });
     }
 
@@ -124,6 +183,7 @@ export class TextureCache {
             srgb: false,
             usage: TextureUsage.Color,
             mips: sources.some(readsMips),
+            unusable: kMaterialDefault,
             pixels: () => {
                 const { pixels, reason } = allPixels([roughnessMap, metalnessMap]);
                 if (reason !== null) return { pixels: null, reason };
@@ -147,6 +207,7 @@ export class TextureCache {
             srgb: map !== null && map.colorSpace === kSrgbColorSpace,
             usage: TextureUsage.Color,
             mips: sources.some(readsMips),
+            unusable: kMaterialDefault,
             pixels: () => {
                 const { pixels, reason } = allPixels([map, alphaMap]);
                 if (reason !== null) return { pixels: null, reason };
@@ -191,7 +252,7 @@ export class TextureCache {
         if (existing && existing.versions === versions) return existing.handle;
         const result = spec.pixels();
         if (!result.pixels) {
-            this.report(key, result.reason);
+            this.report(key, spec.unusable, result.reason);
             return existing?.handle ?? 0;
         }
         const { width, height, rgba } = result.pixels;
@@ -213,7 +274,8 @@ export class TextureCache {
         return this.withPixels(pixels.rgba, (pointer) => {
             const desc = this.m_Bridge.scratch(kTextureDescBytes);
             new Uint32Array(abi.HEAPU8.buffer, desc, kTextureDescBytes / 4).set(
-                [pixels.width, pixels.height, spec.srgb ? 1 : 0, spec.usage, spec.mips ? 1 : 0, TextureFormat.Rgba8, 0, 0]);
+                [pixels.width, pixels.height, spec.srgb && pixels.format === PixelFormat.Rgba8 ? 1 : 0, spec.usage,
+                    spec.mips ? 1 : 0, pixels.format, 0, 0]);
             const handle = abi.ge_texture_create(desc, pointer, pixels.rgba.byteLength);
             if (handle === 0) throw this.m_Bridge.failure('LuciaRenderer.render');
             return handle;
@@ -244,9 +306,9 @@ export class TextureCache {
     }
 
     /** Warns once per upload and reason; an image that has not loaded yet draws without its texture silently. */
-    private report(key: string, reason: string): void {
+    private report(key: string, unusable: string, reason: string): void {
         if (reason === 'its image has not loaded' || this.m_Reported.has(`${key}:${reason}`)) return;
         this.m_Reported.add(`${key}:${reason}`);
-        console.warn(`LuciaRenderer: a texture draws as its material's default because ${reason}.`);
+        console.warn(`LuciaRenderer: ${unusable} because ${reason}.`);
     }
 }

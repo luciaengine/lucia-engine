@@ -28,16 +28,20 @@ export interface ComponentInfo {
     readonly fieldsByJsName: ReadonlyMap<string, FieldInfo>;
 }
 
-/** FNV-1a 64 over the UTF-8 bytes of `text`, as 16 lowercase hex digits. */
-export function fingerprint(text: string): string {
+/** FNV-1a 64 over `bytes`, continued from `hash` (Hashing::Fnv1a64, Types/Fnv1a.h). */
+export function fnv1a64(bytes: Uint8Array, hash = 0xcbf29ce484222325n): bigint {
     const kPrime = 0x100000001b3n;
     const kMask = 0xffffffffffffffffn;
-    let hash = 0xcbf29ce484222325n;
-    for (const byte of new TextEncoder().encode(text)) {
+    for (const byte of bytes) {
         hash ^= BigInt(byte);
         hash = (hash * kPrime) & kMask;
     }
-    return hash.toString(16).padStart(16, '0');
+    return hash;
+}
+
+/** FNV-1a 64 over the UTF-8 bytes of `text`, as 16 lowercase hex digits. */
+export function fingerprint(text: string): string {
+    return fnv1a64(new TextEncoder().encode(text)).toString(16).padStart(16, '0');
 }
 
 /**
