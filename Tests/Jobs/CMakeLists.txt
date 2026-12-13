@@ -188,11 +188,16 @@ if(BUILD_MANAGED_HOTRELOAD)
 add_dependencies(HotReloadPipelineTests BuildManagedHotReload)
 endif()
 
-# Optional managed interop test project (NUnit)
-add_custom_target(BuildManagedInteropTests ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG}
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    COMMENT "Building managed interop tests")
+# Optional managed interop test project (NUnit). Tests/ManagedInterop creates
+# this target first when scripting is on, and add_custom_command(TARGET) only
+# resolves a target created in this directory, so this copy, with the staging
+# commands below, is the fallback for a configure without scripting.
+if(NOT TARGET BuildManagedInteropTests)
+    add_custom_target(BuildManagedInteropTests ALL
+        COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG}
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMENT "Building managed interop tests")
+endif()
 
 # The client starts the compile server only from beside the executable (FindStagedCompileServerHost), and this
 # exe has an output folder of its own that StageTestCompileServerHost does not reach. A target of its own, so the
@@ -248,22 +253,24 @@ set_tests_properties(ManagedCoreBridgeTests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     ENVIRONMENT "DOTNET_ROLL_FORWARD=LatestPatch;DOTNET_ROOT=${DOTNET_DIR};GE_NATIVE_DIR=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;PATH=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;${DOTNET_DIR};$ENV{PATH}")
 
-# Ensure native shim is available next to managed interop tests
-add_dependencies(BuildManagedInteropTests GameEngine.NativeShim)
-add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:GameEngine.NativeShim>
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/$<TARGET_FILE_NAME:GameEngine.Native>
-    COMMENT "Copying GameEngine.Native to Managed InteropTests output")
+if(NOT TARGET BuildManagedInteropTests)
+    # Ensure native shim is available next to managed interop tests
+    add_dependencies(BuildManagedInteropTests GameEngine.NativeShim)
+    add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:GameEngine.NativeShim>
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/$<TARGET_FILE_NAME:GameEngine.Native>
+        COMMENT "Copying GameEngine.Native to Managed InteropTests output")
 
-add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E remove -f
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/hostfxr.dll
-    COMMAND ${CMAKE_COMMAND} -E remove -f
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/nethost.dll
-    COMMENT "Preparing Managed InteropTests output")
+    add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E remove -f
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/hostfxr.dll
+        COMMAND ${CMAKE_COMMAND} -E remove -f
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/nethost.dll
+        COMMENT "Preparing Managed InteropTests output")
+endif()
 
 
 # Derive the dotnet installation directory for PATH augmentation
