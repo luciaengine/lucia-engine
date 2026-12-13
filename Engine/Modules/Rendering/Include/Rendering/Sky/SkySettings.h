@@ -6,6 +6,7 @@
 #include "Types/Color.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace GameEngine {
 namespace Rendering {
@@ -123,13 +124,14 @@ struct SkySettings
     /// The observer: 0 = a dark-adapted eye (the glare, faint stars fading to white), 1 = a camera
     /// (the same stars without the glare, each in its catalog color).
     uint32_t starObserver = 0;
-    float hdriIntensity = 1.0f;
-    float skyboxRotationRadians = 0.0f;
+    /// The scale of environmentTexture and its turn about +Y in radians, as the IBL capture reads it.
+    float environmentIntensity = 1.0f;
+    float environmentRotationRadians = 0.0f;
     /// Linear multiplier on the image-based-lighting ambient + reflections
     /// (SkyEnvironment.IblIntensity); pushed to ImageBasedLightingFeature.
     float iblIntensity = 1.0f;
     /// IBL-only lower-hemisphere darkening (SkyEnvironment.IblLowerHemisphereDarkness):
-    /// baked into the env capture, leaves the visible sky unchanged. 0 = off, 1 = black.
+    /// applied when the IBL is sampled, not baked into the capture; leaves the visible sky unchanged. 0 = off, 1 = black.
     float iblLowerHemisphereDarkness = 1.0f;
     /// SkyEnvironment.IblHeightCorrection: a flat planet's sky light follows each point's height. Without
     /// it a flat planet's environment block carries no table (SkyEnvironmentSource::SkyLightScale), and its
@@ -192,7 +194,16 @@ struct SkySettings
     /// world is a cut for the lighting's bake height.
     uint64_t groundWorldId = 0;
 
+    /// The equirectangular image the IBL capture reads. Invalid: the capture bakes the gradient or the atmosphere.
     TextureHandle environmentTexture{};
+
+    /// The equirectangular image the sky pass draws behind the scene, its turn about +Y in radians and its scale.
+    /// Invalid: the sky draws backdropColor when it is set, else the gradient or the atmosphere.
+    TextureHandle backdropTexture{};
+    float backdropRotationRadians = 0.0f;
+    float backdropIntensity = 1.0f;
+    /// Set: the sky draws this scene-linear color in every direction. The system folds the backdrop intensity in.
+    std::optional<ColorLinear> backdropColor;
 };
 
 } // namespace Rendering

@@ -95,6 +95,7 @@
 #include "Components/Rendering/PostProcessEffects/HeightFogEffectPresets.h"
 #include "Components/Rendering/AmbientLight.h"
 #include "Components/Rendering/SkyEnvironment.h"
+#include "Components/Rendering/Skybox.h"
 #include "Components/RuntimeOnlyEntity.h"
 #include "Components/PrefabInstance.h"
 #include "Components/SceneEntityTag.h"
@@ -4813,6 +4814,46 @@ TEST(SceneIO, SaveThenLoad_RoundTripCubeLutEffect)
     EXPECT_FLOAT_EQ(l2->Intensity, 0.75f);
     EXPECT_EQ(l2->Stage, Components::CubeLutStage::Grade);
     EXPECT_EQ(l2->LutAssetGuid.ToGuid(), lutGuid);
+}
+
+// The Skybox's backdrop fields round-trip: the backdrop by name, the image as an AssetRef, and its turn,
+// intensity and color. Without a resolver the GUID recovers as a degraded reference.
+TEST(SceneIO, SaveThenLoad_RoundTripSkyboxBackdrop)
+{
+    const auto scenePath = MakeTempPath("skybox_backdrop.scene");
+    const GUID imageGuid = GUID::Generate();
+    ASSERT_FALSE(imageGuid.IsNull());
+
+    ECS::World w1;
+    const ECS::EntityHandle e = w1.CreateEntity();
+    ASSERT_TRUE(e.IsValid());
+    w1.AddComponentImmediate(e, Components::SceneEntityTag{{'s', 'k', 'y', '\0'}});
+    Components::Skybox box{};
+    box.Backdrop = Components::SkyboxBackdrop::Image;
+    const std::string imageText = imageGuid.ToString();
+    std::memcpy(box.BackdropAssetGuid, imageText.c_str(), std::min(imageText.size(), sizeof(box.BackdropAssetGuid) - 1));
+    box.BackdropRotationDegrees = 45.0f;
+    box.BackdropIntensity = 2.5f;
+    box.BackdropColor = ColorLinear(0.25f, 0.5f, 0.75f);
+    w1.AddComponentImmediate(e, box);
+    ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
+    std::string saved;
+    ASSERT_TRUE(ReadFile(scenePath, saved));
+    EXPECT_NE(saved.find("Skybox.Backdrop = Image"), std::string::npos) << "the backdrop is stored by name";
+
+    ECS::World w2;
+    ASSERT_TRUE(Scene::ReadSceneInto(w2, scenePath, Scene::SceneReadOptions{}));
+    auto e2 = FindByTag(w2, "sky");
+    ASSERT_TRUE(e2.IsValid());
+    const auto* b2 = w2.GetComponent<Components::Skybox>(e2);
+    ASSERT_NE(b2, nullptr);
+    EXPECT_EQ(b2->Backdrop, Components::SkyboxBackdrop::Image);
+    EXPECT_EQ(b2->GetBackdropAssetGuid(), imageText);
+    EXPECT_FLOAT_EQ(b2->BackdropRotationDegrees, 45.0f);
+    EXPECT_FLOAT_EQ(b2->BackdropIntensity, 2.5f);
+    EXPECT_FLOAT_EQ(b2->BackdropColor.r, 0.25f);
+    EXPECT_FLOAT_EQ(b2->BackdropColor.g, 0.5f);
+    EXPECT_FLOAT_EQ(b2->BackdropColor.b, 0.75f);
 }
 
 TEST(SceneIO, SaveThenLoad_RoundTripAtmosphericCloudOpacity)
