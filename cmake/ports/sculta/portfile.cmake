@@ -12,11 +12,11 @@ vcpkg_from_github(
 )
 
 set(ENV{CARGO_HOME} "${DOWNLOADS}/cargo")
-# The Windows runner's PATH lookup fails for the bare cargo name while the
-# same shell finds it; the resolved program removes the lookup from the path.
-find_program(CARGO_EXECUTABLE NAMES cargo)
+# The runner shells resolve cargo while the port's cmake process does not see
+# it on PATH; the workflow exports the cargo directory as CARGO_BIN_DIR.
+find_program(CARGO_EXECUTABLE NAMES cargo HINTS "$ENV{CARGO_BIN_DIR}")
 if(NOT CARGO_EXECUTABLE)
-    message(FATAL_ERROR "sculta: cargo is not on PATH during configure")
+    message(FATAL_ERROR "sculta: cargo is on neither PATH nor CARGO_BIN_DIR during configure")
 endif()
 vcpkg_execute_required_process(
     COMMAND "${CARGO_EXECUTABLE}" build --release --locked

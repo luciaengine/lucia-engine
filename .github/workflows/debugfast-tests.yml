@@ -54,12 +54,12 @@ jobs:
       # toolchain when the image lacks one.
       - name: Install the Rust toolchain when the image lacks one
         run: |
-          if command -v cargo >/dev/null 2>&1; then
-            exit 0
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
+            sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain stable
           fi
-          curl -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
-          sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain stable
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_BIN_DIR=$(dirname "$(command -v cargo)")" >> "$GITHUB_ENV"
+          echo "$(dirname "$(command -v cargo)")" >> "$GITHUB_PATH"
 
       # The vcpkg binary cache, keyed the way the WebAssembly Release workflow
       # keys it, with the Linux port folders in place of the macOS ones.
@@ -157,6 +157,7 @@ jobs:
           }
           if ($cargo) {
             Split-Path $cargo.Source | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            "CARGO_BIN_DIR=$(Split-Path $cargo.Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
             Write-Host "cargo: $($cargo.Source)"
           }
 
