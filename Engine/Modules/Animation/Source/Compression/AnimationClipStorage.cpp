@@ -22,7 +22,7 @@ void AnimationClip::SetDuration(float32 duration)
 
 SharedPtr<const AnimationClipData> AnimationClip::GetRuntimeData() const
 {
-    return std::atomic_load_explicit(&m_RuntimeData, std::memory_order_acquire);
+    return m_RuntimeData.load(std::memory_order_acquire);
 }
 
 const std::vector<AnimChannel>& AnimationClip::GetChannels() const
@@ -87,7 +87,7 @@ void AnimationClip::AdoptLoadedData(AnimationClip& loaded, SharedPtr<const Anima
     m_Settings = std::move(loaded.m_Settings);
     m_EventTrack = std::move(loaded.m_EventTrack);
     std::vector<AnimChannel>().swap(m_Channels);
-    std::atomic_store_explicit(&m_RuntimeData, std::move(runtime), std::memory_order_release);
+    m_RuntimeData.store(std::move(runtime), std::memory_order_release);
     SetState(AssetState::Loaded);
 }
 
@@ -101,7 +101,7 @@ bool AnimationClip::RebuildRuntimeData()
         return false;
     }
     m_PublishedDuration = m_Duration;
-    std::atomic_store_explicit(&m_RuntimeData, std::move(runtime), std::memory_order_release);
+    m_RuntimeData.store(std::move(runtime), std::memory_order_release);
     return true;
 }
 

@@ -263,7 +263,7 @@ class AnimationClip : public ::GameEngine::Asset
     float32 m_Duration = 0.0f;
     mutable std::vector<AnimChannel> m_Channels;
     mutable std::mutex m_AuthoringMutex;
-    SharedPtr<const AnimationClipData> m_RuntimeData;
+    std::atomic<SharedPtr<const AnimationClipData>> m_RuntimeData;
     float32 m_PublishedDuration = 0.0f;
     std::atomic<uint64> m_ChannelsStamp{0}; // set with release order by ChannelsWritten
     AnimationClipSettings m_Settings;
