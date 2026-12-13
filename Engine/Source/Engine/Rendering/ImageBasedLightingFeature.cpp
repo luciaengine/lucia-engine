@@ -867,8 +867,6 @@ bool ImageBasedLightingFeature::Initialize(IDevice* device)
 void ImageBasedLightingFeature::OnScheduleCulling(const FeatureCullingContext& ctx)
 {
     m_LocalProbeWorkScheduled = false;
-    if (m_Source)
-        m_Source->ScheduleCulling(ctx);
     // ECS registers live worlds before this once-per-frame hook. Release worlds
     // that stopped registering (scene closed / play world destroyed), including
     // their OnDemand capture views, rather than baking abandoned worlds forever.

@@ -369,6 +369,31 @@ uint64_t SkyEnvironmentSource::InputDigest() const
     return h != 0 ? h : 1; // never collide with the no-active-sky sentinel
 }
 
+bool SkyEnvironmentSource::EnsureCapturePipeline(IDevice& device)
+{
+    if (m_CapturePipelineId.IsValid())
+        return true;
+    std::vector<uint8_t> vs = Utils::LoadShaderFile("Shaders/fullscreen_noinput.vert.spv");
+    std::vector<uint8_t> fsCube = Utils::LoadShaderFile("Shaders/sky_capture_cube.frag.spv");
+    if (vs.empty() || fsCube.empty())
+        return false;
+
+    GraphicsPipelineDesc gd{};
+    gd.Kind = GraphicsPipelineKind::VertexFragment;
+    gd.VertexShader = std::make_shared<const std::vector<uint8_t>>(std::move(vs));
+    gd.PixelShader = std::make_shared<const std::vector<uint8_t>>(std::move(fsCube));
+    gd.DescriptorSetLayouts.push_back(device.InternDescriptorSetLayout(CaptureDSD()));
+    gd.Rasterization.cullMode = CullModeFlagBits::None;
+    gd.DepthStencil.depthTestEnable = false;
+    gd.DepthStencil.depthWriteEnable = false;
+    DynamicStateInfo dyn{};
+    dyn.states = {DynamicState::Viewport, DynamicState::Scissor};
+    gd.DynamicState = dyn;
+    gd.DebugName = "IBL_SkyCapture";
+    m_CapturePipelineId = device.InternGraphicsPipeline(gd);
+    return m_CapturePipelineId.IsValid();
+}
+
 bool SkyEnvironmentSource::EnsurePipelines(IDevice& device,
                                            const ImageBasedLightingFeature& feature)
 {
@@ -379,12 +404,10 @@ bool SkyEnvironmentSource::EnsurePipelines(IDevice& device,
         m_PipelinePrefilterMipCount == prefilterMipCount)
         return true;
 
-    std::vector<uint8_t> vs = Utils::LoadShaderFile("Shaders/fullscreen_noinput.vert.spv");
-    std::vector<uint8_t> fsCube = Utils::LoadShaderFile("Shaders/sky_capture_cube.frag.spv");
     std::vector<uint8_t> csDownsample = Utils::LoadShaderFile("Shaders/sky_env_mip_downsample.comp.spv");
     std::vector<uint8_t> csDiffuse = Utils::LoadShaderFile("Shaders/sky_diffuse_convolve.comp.spv");
     std::vector<uint8_t> csSpecular = Utils::LoadShaderFile("Shaders/sky_specular_prefilter.comp.spv");
-    if (vs.empty() || fsCube.empty() || csDownsample.empty() || csDiffuse.empty() || csSpecular.empty())
+    if (!EnsureCapturePipeline(device) || csDownsample.empty() || csDiffuse.empty() || csSpecular.empty())
     {
         static bool warned = false;
         if (!warned)
@@ -395,22 +418,7 @@ bool SkyEnvironmentSource::EnsurePipelines(IDevice& device,
         return false;
     }
 
-    const DescriptorSetLayoutId captureLayout = device.InternDescriptorSetLayout(CaptureDSD());
     const DescriptorSetLayoutId convolveLayout = device.InternDescriptorSetLayout(ImageBasedLightingFeature::ConvolveSet0());
-
-    GraphicsPipelineDesc gd{};
-    gd.Kind = GraphicsPipelineKind::VertexFragment;
-    gd.VertexShader = std::make_shared<const std::vector<uint8_t>>(std::move(vs));
-    gd.PixelShader = std::make_shared<const std::vector<uint8_t>>(std::move(fsCube));
-    gd.DescriptorSetLayouts.push_back(captureLayout);
-    gd.Rasterization.cullMode = CullModeFlagBits::None;
-    gd.DepthStencil.depthTestEnable = false;
-    gd.DepthStencil.depthWriteEnable = false;
-    DynamicStateInfo dyn{};
-    dyn.states = {DynamicState::Viewport, DynamicState::Scissor};
-    gd.DynamicState = dyn;
-    gd.DebugName = "IBL_SkyCapture";
-    m_CapturePipelineId = device.InternGraphicsPipeline(gd);
 
     // Env-cube box-downsample: same set-0 layout as the convolves (samplerCube +
     // storage image). The source mip is selected by binding a single-mip view —
@@ -443,8 +451,8 @@ bool SkyEnvironmentSource::EnsurePipelines(IDevice& device,
     sd.Specialization = std::move(specConstants);
     m_SpecularPipelineId = device.InternComputePipeline(sd);
 
-    m_PipelinesReady = m_CapturePipelineId.IsValid() && m_MipDownsamplePipelineId.IsValid() &&
-                       m_DiffusePipelineId.IsValid() && m_SpecularPipelineId.IsValid();
+    m_PipelinesReady = m_MipDownsamplePipelineId.IsValid() && m_DiffusePipelineId.IsValid() &&
+                       m_SpecularPipelineId.IsValid();
     if (m_PipelinesReady)
     {
         m_PipelineCaptureResolution = captureResolution;
@@ -476,8 +484,7 @@ SkyEnvironmentSource::CaptureFaceUploads SkyEnvironmentSource::AllocCaptureFaceU
     return out;
 }
 
-void SkyEnvironmentSource::RecordCaptureFace(RenderGraph::RGContext& ctx,
-                                             ImageBasedLightingFeature& feature,
+void SkyEnvironmentSource::RecordCaptureFace(RenderGraph::RGContext& ctx, uint32_t size,
                                              const CaptureFaceUploads& uploads,
                                              RenderGraph::RGTexture skyViewLut) const
 {
@@ -494,10 +501,8 @@ void SkyEnvironmentSource::RecordCaptureFace(RenderGraph::RGContext& ctx,
         return;
     cl->SetPipeline(pipe);
 
-    const float size = static_cast<float>(feature.GetEnvCaptureSize());
-    cl->SetViewport(0.0f, 0.0f, size, size);
-    cl->SetScissor(0, 0, static_cast<int>(feature.GetEnvCaptureSize()),
-                   static_cast<int>(feature.GetEnvCaptureSize()));
+    cl->SetViewport(0.0f, 0.0f, static_cast<float>(size), static_cast<float>(size));
+    cl->SetScissor(0, 0, static_cast<int>(size), static_cast<int>(size));
 
     const SkySettings settings = GetEffectiveSettings();
     SkyRenderer& renderer = sky->GetRenderer();
@@ -638,63 +643,57 @@ void SkyEnvironmentSource::RecordSpecularPrefilter(RenderGraph::RGContext& ctx,
     feature.MarkBaked();
 }
 
-bool SkyEnvironmentSource::ScheduleCaptureFacesOnly(const EnvironmentBakeContext& ctx,
-                                                    const char* passPrefix,
-                                                    int32_t phase, uint32_t faceFilter)
+void SkyEnvironmentSource::AddCaptureFacePass(RenderGraph::RGFrame& frame, const char* name, int32_t phase,
+                                              RenderGraph::RGTexture cube, uint32_t size, uint32_t face,
+                                              const Mathematics::Vector3& eyeUp) const
 {
-    if (!ctx.Frame || !ctx.Feature || !m_Services)
-        return false;
-    auto* device = m_Services->GetDevice();
-    if (!device || !EnsurePipelines(*device, *ctx.Feature) || !HasActiveSky())
-        return false;
-
-    RenderGraph::RGFrame& frame = *ctx.Frame;
-    ImageBasedLightingFeature& feature = *ctx.Feature;
-    const SkyEnvironmentSource* self = this;
-    const char* prefix = (passPrefix && passPrefix[0] != '\0') ? passPrefix : "IBLGen.SkyCaptureOnly";
-
-    const RenderGraph::RGTexture envCube = frame.ImportExternalTexture(
-        "IBL_EnvCapture", feature.GetEnvCaptureTex(), ResourceState::ShaderResource,
-        TextureFormat::R16G16B16A16_FLOAT, feature.GetEnvCaptureMipCount(),
-        ImageBasedLightingFeature::kNumCaptureFaces);
+    // The import lands on SkyRenderNode's id for the same LUT, so the render graph orders the face
+    // after the LUT's compute and places the barrier between them.
     const RenderGraph::RGTexture skyView = ImportLightingSkyViewLut(frame, GetSky()->GetRenderer());
-    const Mathematics::Vector3 eyeUp = LightingCubeEyeUp(GetSky()->GetSettings(), GetSky()->GetRenderer());
-    // The capture's ground bounce samples the transmittance LUT. Dedup-by-handle lands
-    // this on SkyRenderNode's id, so RG orders the captures after the transmittance
-    // compute and inserts the StorageWrite->SampledRead barrier when it is recomputed.
+    // The ground bounce samples the transmittance LUT: the same dedup-by-handle orders the face after
+    // the transmittance compute.
     const RenderGraph::RGTexture transLut = frame.ImportExternalTexture(
         "Sky_Transmittance_LUT", GetSky()->GetRenderer().GetTransmittanceLutTexture(),
         ResourceState::ShaderResource);
+    const SkyEnvironmentSource* self = this;
+    frame.AddPass(
+        name, phase,
+        [this, cube, skyView, transLut, face](RenderGraph::RGPassBuilder& p) {
+            p.UsePipeline(m_CapturePipelineId);
+            RenderGraph::RGAttachmentOps ops{};
+            ops.Load = RenderGraph::RGLoadOp::Clear;
+            ops.Store = RenderGraph::RGStoreOp::Store;
+            ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+            // Exactly mip 0 of this face: the capture draws the base mip only (a downsample fills the
+            // rest), and a color attachment view is a single level.
+            RenderGraph::RGRange layer = RenderGraph::RGRange::All();
+            layer.BaseMip = 0;
+            layer.MipCount = 1;
+            layer.BaseLayer = face;
+            layer.LayerCount = 1;
+            p.AttachColor(0, cube, ops, layer);
+            p.Read(skyView, RenderGraph::RGTextureRead::Sampled);
+            p.Read(transLut, RenderGraph::RGTextureRead::Sampled);
+            // The cube's readers can sit outside the graph (a bake's convolves), so nothing anchors its
+            // producers against cull.
+            p.PreventCulling();
+        },
+        [self, size, skyView, uploads = AllocCaptureFaceUploads(frame, face, eyeUp)](RenderGraph::RGContext& c) {
+            self->RecordCaptureFace(c, size, uploads, skyView);
+        });
+}
 
-    for (uint32_t face = 0; face < ImageBasedLightingFeature::kNumCaptureFaces; ++face)
-    {
-        if (faceFilter != UINT32_MAX && face != faceFilter)
-            continue;
-        const std::string name = std::string(prefix) + ".Face" + std::to_string(face);
-        frame.AddPass(
-            name.c_str(), phase,
-            [this, envCube, skyView, transLut, face](RenderGraph::RGPassBuilder& p) {
-                p.UsePipeline(m_CapturePipelineId);
-                RenderGraph::RGAttachmentOps ops{};
-                ops.Load = RenderGraph::RGLoadOp::Clear;
-                ops.Store = RenderGraph::RGStoreOp::Store;
-                ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
-                RenderGraph::RGRange layer = RenderGraph::RGRange::All();
-                layer.BaseMip = 0;
-                layer.MipCount = 1;
-                layer.BaseLayer = face;
-                layer.LayerCount = 1;
-                p.AttachColor(0, envCube, ops, layer);
-                p.Read(skyView, RenderGraph::RGTextureRead::Sampled);
-                p.Read(transLut, RenderGraph::RGTextureRead::Sampled);
-                p.PreventCulling();
-            },
-            [self, feature = &feature, skyView,
-             uploads = self->AllocCaptureFaceUploads(frame, face, eyeUp)](RenderGraph::RGContext& c) {
-                self->RecordCaptureFace(c, *feature, uploads, skyView);
-            });
-    }
-
+bool SkyEnvironmentSource::DeclareCaptureFace(RenderGraph::RGFrame& frame, RenderGraph::RGTexture cube,
+                                              uint32_t size, const char* passPrefix, int32_t phase, uint32_t face)
+{
+    if (!m_Services || !cube.IsValid())
+        return false;
+    auto* device = m_Services->GetDevice();
+    if (!device || !HasActiveSky() || !EnsureCapturePipeline(*device))
+        return false;
+    const Mathematics::Vector3 eyeUp = LightingCubeEyeUp(GetSky()->GetSettings(), GetSky()->GetRenderer());
+    const std::string name = std::string(passPrefix) + ".Face" + std::to_string(face);
+    AddCaptureFacePass(frame, name.c_str(), phase, cube, size, face, eyeUp);
     return true;
 }
 
@@ -770,16 +769,6 @@ void SkyEnvironmentSource::ScheduleBake(const EnvironmentBakeContext& ctx)
         TextureFormat::R16G16B16A16_FLOAT, feature.GetPrefilterMipCount(),
         ImageBasedLightingFeature::kNumCaptureFaces);
 
-    // The import lands on SkyRenderNode's id for the same LUT, so the render graph orders the
-    // face captures after the LUT's compute and places the barrier between them.
-    const RenderGraph::RGTexture skyView = ImportLightingSkyViewLut(frame, GetSky()->GetRenderer());
-    // Same dedup-by-handle reasoning as the sky-view LUT above: the capture's ground
-    // bounce samples the transmittance LUT, so declaring the read orders these passes
-    // after the transmittance compute and inserts its barrier.
-    const RenderGraph::RGTexture transLut = frame.ImportExternalTexture(
-        "Sky_Transmittance_LUT", GetSky()->GetRenderer().GetTransmittanceLutTexture(),
-        ResourceState::ShaderResource);
-
     // Six sky face captures (one graphics pass per cube layer). Each samples the
     // atmospheric sky-view LUT + composites ground/night, clears + writes only its
     // own layer; no whole-cube init pass — RG derives the per-layer
@@ -787,36 +776,8 @@ void SkyEnvironmentSource::ScheduleBake(const EnvironmentBakeContext& ctx)
     for (uint32_t face = 0; face < ImageBasedLightingFeature::kNumCaptureFaces; ++face)
     {
         const std::string name = "IBLGen.SkyCapture.Face" + std::to_string(face);
-        frame.AddPass(
-            name.c_str(), PassPhase::kEarlySetup,
-            [this, envCube, skyView, transLut, face](RenderGraph::RGPassBuilder& p) {
-                p.UsePipeline(m_CapturePipelineId);
-                RenderGraph::RGAttachmentOps ops{};
-                ops.Load = RenderGraph::RGLoadOp::Clear;
-                ops.Store = RenderGraph::RGStoreOp::Store;
-                ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
-                // Attach exactly mip 0 of this face: the capture renders the base
-                // mip only (the downsample fills 1..N-1). The cube now carries a
-                // full mip chain, so MipCount must be 1 — a color attachment view
-                // is a single level (a kRemaining MipCount would bind all mips).
-                RenderGraph::RGRange layer = RenderGraph::RGRange::All();
-                layer.BaseMip = 0;
-                layer.MipCount = 1;
-                layer.BaseLayer = face;
-                layer.LayerCount = 1;
-                p.AttachColor(0, envCube, ops, layer);
-                // Sampling the atmospheric sky-view LUT: orders this capture after the
-                // sky-view compute + inserts the StorageWrite->SampledRead barrier.
-                p.Read(skyView, RenderGraph::RGTextureRead::Sampled);
-                p.Read(transLut, RenderGraph::RGTextureRead::Sampled);
-                // The env cube has NO world-side reader (only the convolves sample
-                // it), so its producers have no in-graph consumer to anchor cull.
-                p.PreventCulling();
-            },
-            [self, feature = &feature, skyView,
-             uploads = self->AllocCaptureFaceUploads(frame, face, bakedEyeUp)](RenderGraph::RGContext& c) {
-                self->RecordCaptureFace(c, *feature, uploads, skyView);
-            });
+        AddCaptureFacePass(frame, name.c_str(), PassPhase::kEarlySetup, envCube, feature.GetEnvCaptureSize(), face,
+                           bakedEyeUp);
     }
 
     // Env-cube mip chain: box-downsample mip N from mip N-1 (one compute pass per

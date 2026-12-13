@@ -104,8 +104,8 @@ class ImageBasedLightingFeature final : public IRenderFeature
     // real sky/probe cubes re-convolve over the next frames (IBL visibly pops in).
     void OnDeviceRebuilt(GameEngine::Rendering::IDevice* device) override;
 
-    // Forwards to the active environment source: a scene-capturing source
-    // submits its capture-view culling here.
+    // Releases the local-probe worlds that stopped registering since the last call. A probe's capture
+    // view culls itself through its own culling strategy (CubeFaceCapture).
     void OnScheduleCulling(const FeatureCullingContext& ctx) override;
 
     // Resources bound into the world pass by RenderServices::ResolvePassResources

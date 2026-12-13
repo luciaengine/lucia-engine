@@ -1,9 +1,9 @@
 #pragma once
 
+#include "Engine/Rendering/CubeFaceCapture.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/SceneProbeWorldEpochs.h"
 #include "Events/Event.h"
-#include "Engine/Rendering/SkyEnvironmentSource.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Core/Device.h"
@@ -28,7 +28,6 @@ namespace Engine::Renderer
 
 class ImageBasedLightingFeature;
 class RenderServices;
-struct FeatureCullingContext;
 
 enum class SceneReflectionProbeUpdateMode : uint32_t
 {
@@ -72,8 +71,8 @@ struct SceneReflectionProbeEnvironmentDesc
 };
 
 // Captures the current scene from the probe position into its own IBL
-// capture cube, using the active sky/HDRI as the background and then rendering
-// world geometry over the six cubemap faces.
+// capture cube through a CubeFaceCapture (the active sky/HDRI as the background,
+// then the world over the six cubemap faces), one face per frame, then filters it.
 class SceneReflectionProbeEnvironmentSource final : public IEnvironmentSource
 {
   public:
@@ -91,10 +90,6 @@ class SceneReflectionProbeEnvironmentSource final : public IEnvironmentSource
     float LowerHemisphereDarkness() const override { return m_Desc.LowerHemisphereDarkness; }
     EnvironmentLocalReflectionData LocalReflectionData() const override;
     void ScheduleBake(const EnvironmentBakeContext& ctx) override;
-    // One fused CascadeCullingGroup per run of armed faces (faces 0-3 and 4-5
-    // for a full bake, one face while slicing), each face a color slice at
-    // ProbeFaceCullingIndex(face) of the single capture view.
-    void ScheduleCulling(const FeatureCullingContext& ctx) override;
 
     void TickPending(float deltaTimeSeconds);
     bool NeedsBake() const { return m_CaptureState != CaptureState::Idle || BakeDue(); }
@@ -119,7 +114,7 @@ class SceneReflectionProbeEnvironmentSource final : public IEnvironmentSource
     // Aging dominates finite visibility/importance bonuses, preventing starvation.
     double SchedulingScore() const;
 
-    bool IsCaptureView(uint32_t viewId) const { return m_ViewsAllocated && m_ViewId == viewId; }
+    bool IsCaptureView(uint32_t viewId) const { return m_Capture.View() != 0 && m_Capture.View() == viewId; }
 
     void SetProbe(const SceneReflectionProbeEnvironmentDesc& desc);
     const SceneReflectionProbeEnvironmentDesc& GetProbe() const { return m_Desc; }
@@ -137,25 +132,13 @@ class SceneReflectionProbeEnvironmentSource final : public IEnvironmentSource
     // set is swapped only after all filtering has recorded successfully.
     enum class CaptureState : uint8_t { Idle, Slicing, Filtering };
 
-    bool EnsureViews();
-    // Request the view frame + world/mask stamp, and record which faces the
-    // next frame's ScheduleCulling submits. No state change.
+    void EnsureViews();
+    // Arms the capture's faces of `faceMask` at the capture position for the next frame. No state change.
     void ArmFaces(uint32_t faceMask);
-    // Per-frame shared prelude for the armed faces: camera/mask/world stamp,
-    // light buffer, batch keys, and the ONE bucketer call registering a
-    // Color-table slice per face. Must precede every DeclareFaceCapture.
-    bool DeclareCaptureFrame(const EnvironmentBakeContext& ctx, uint32_t faceMask);
-    // One face's world capture: sky background face, face camera + clear,
-    // this face's forward emit, and the world pass drawing the face's slice
-    // into envCube layer `face`.
-    bool DeclareFaceCapture(const EnvironmentBakeContext& ctx,
-                            GameEngine::Rendering::RenderGraph::RGTexture envCube,
-                            uint32_t face);
     bool BakeDue() const;
     void TickBakeClock(float deltaTimeSeconds);
     bool EnsurePipelines(GameEngine::Rendering::IDevice& device,
                          const ImageBasedLightingFeature& feature);
-    GameEngine::Rendering::CameraData MakeFaceCamera(uint32_t face) const;
     GameEngine::Rendering::CameraRanges MakeFaceRanges() const;
     uint64_t BaseDigest() const;
     SceneProbeWorldEpochs WorldEpochs() const;
@@ -184,18 +167,13 @@ class SceneReflectionProbeEnvironmentSource final : public IEnvironmentSource
     bool m_VariantSubscribed = false;
     uint64_t m_MaterialReadyGeneration = 0;
     RenderServices* m_Services = nullptr;
-    SkyEnvironmentSource m_SkyBackground;
+    CubeFaceCapture m_Capture;
     SceneReflectionProbeEnvironmentDesc m_Desc{};
     SceneReflectionProbeEnvironmentDesc m_CaptureDesc{};
     Mathematics::WorldPosition m_PublishedPosition{};
     const SceneReflectionProbeEnvironmentDesc& CaptureDesc() const
     { return IsBaking() ? m_CaptureDesc : m_Desc; }
-    std::string m_ViewDebugName;
-    GameEngine::Rendering::CameraId m_CameraId = 0;
-    GameEngine::Rendering::ViewId m_ViewId = 0;
-    bool m_ViewsAllocated = false;
     CaptureState m_CaptureState = CaptureState::Idle;
-    uint32_t m_ArmedFaceMask = 0; // faces the current arm covers (bit = face)
     uint32_t m_SliceFace = 0;     // next face to capture while Slicing
     uint64_t m_SliceDigest = 0;   // digest the current slice cycle bakes FOR
     uint32_t m_CaptureGeneration = 0;

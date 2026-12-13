@@ -525,6 +525,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ImageBasedLightingFeature.cpp
 	Source/Engine/Rendering/SkyEnvironmentSource.cpp
 	Source/Engine/Rendering/SceneReflectionProbeEnvironmentSource.cpp
+	Source/Engine/Rendering/CubeFaceCapture.cpp
 	Source/Engine/Rendering/SceneProbeWorldEpochs.cpp
 	Source/Engine/Rendering/MirrorCaptureView.cpp
 	Source/Engine/Rendering/ProbeCaptureWorldPass.cpp
