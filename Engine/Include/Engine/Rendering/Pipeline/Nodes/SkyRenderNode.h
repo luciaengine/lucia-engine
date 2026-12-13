@@ -45,7 +45,7 @@ class SkyRenderNode final : public IRenderPipelineNode
   private:
     void RebuildPassNames(const std::string& pipelineName);
 
-    // Build the five transient descriptor set descs once from the renderer's
+    // Build the six transient descriptor set descs once from the renderer's
     // reflected binding slots. Cached as members so the per-frame execute
     // callbacks never heap-allocate a bindings vector (the property the old
     // static Get*DSD() helpers preserved).
@@ -76,10 +76,34 @@ class SkyRenderNode final : public IRenderPipelineNode
         float Lod = -1.0f;
         float RotationRadians = 0.0f;
         float Scale = 0.0f;
+        // The cube's turn about +Y from a direction of the image, the scale from the cube's radiance to the
+        // image's, and the bakes the cube holds: the horizon ring's inputs.
+        float ImageToCubeRadians = 0.0f;
+        float CubeToImageScale = 0.0f;
+        uint64_t BakeCount = 0;
     };
     // A blurred draw when SkyBackdropBlur is above 0 and the image-based lighting holds a baked sky cube; else the
     // default black cube, which the sharp draw does not read.
-    static SkyBackdropBlurDraw ResolveSkyBackdropBlur(ViewDeclare& d, const Rendering::SkySettings& settings);
+    static SkyBackdropBlurDraw ResolveSkyBackdropBlur(Rendering::RenderGraph::RGFrame& frame,
+                                                      Engine::Renderer::RenderServices& services,
+                                                      const Rendering::SkySettings& settings);
+    // True when the frame writes the blurred backdrop's horizon ring: the blur applies and a view reads the
+    // backdrop's horizon (DeclaresSkyHorizonMean). Declare and DeclareForView both use it.
+    static bool UsesBackdropBlurRing(const Engine::Renderer::RenderServices& services,
+                                     const Rendering::SkySettings& settings, const SkyBackdropBlurDraw& blur);
+    // The blurred backdrop's horizon ring (sky_backdrop_blur_ring.comp), from the frame's persistent pool. The
+    // writer in Declare and the readers in DeclareForView import the same resource by name.
+    static Rendering::RenderGraph::RGTexture ImportBackdropBlurRing(Rendering::RenderGraph::RGFrame& frame);
+    // Declares the pass that writes the horizon ring from `blur`'s cube. Returns the ring, invalid when nothing
+    // was declared.
+    Rendering::RenderGraph::RGTexture DeclareBackdropBlurRing(const PipelineDeclareContext& ctx,
+                                                              Rendering::SkyRenderer& renderer,
+                                                              const SkyBackdropBlurDraw& blur);
+    // Writes the horizon ring from the prefiltered `cube` with the parameters at `paramsBuffer` + `paramsOffset`.
+    void RecordBackdropBlurRing(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
+                                Rendering::RenderGraph::RGTexture ring, Rendering::TextureHandle cube,
+                                Rendering::SamplerHandle sampler, Rendering::BufferHandle paramsBuffer,
+                                uint64_t paramsOffset) const;
 
     // Bakes the camera's sky-view LUT, which the sky draws, for `settings` and `eye`, then stamps
     // their digest on it.
@@ -127,6 +151,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     std::string m_MultiscatterPassName;
     std::string m_SkyViewLutPassName;
     std::string m_SkyHorizonMeanPassName;
+    std::string m_SkyBackdropBlurRingPassName;
     std::string m_SurfaceSkyViewLutPassName;
     std::string m_SkyIrradianceTablePassName;
 
@@ -151,6 +176,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_MultiscatterDSD;
     Rendering::DescriptorSetDesc m_SkyViewLutDSD;
     Rendering::DescriptorSetDesc m_SkyHorizonMeanDSD;
+    Rendering::DescriptorSetDesc m_SkyBackdropBlurRingDSD;
     Rendering::DescriptorSetDesc m_SkyIrradianceTableDSD;
 };
 

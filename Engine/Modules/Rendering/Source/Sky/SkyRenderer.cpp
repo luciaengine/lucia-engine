@@ -191,6 +191,7 @@ void SkyRenderer::DestroyResources()
     m_MultiscatterLutTex = {};
     m_StarSSBO = {};
     m_SkyHorizonMeanId = {};
+    m_SkyBackdropBlurRingId = {};
     m_MoonFullTexture = {};
     m_StarCount = 0;
     m_LinearSampler = {};
@@ -222,6 +223,7 @@ void SkyRenderer::ReprovisionAfterDeviceRebuild()
     m_SurfaceSkyViewLutState.Reset();
     m_MultiscatterComputedOnce = false;
     m_SkyHorizonMeanId = {};
+    m_SkyBackdropBlurRingId = {};
     // The table's ring died with the device: drop it and its reading, and dispatch the table again.
     m_SkyIrradianceTableRing.Destroy(device);
     m_SkyIrradianceTableDispatched = false;
@@ -617,6 +619,43 @@ bool SkyRenderer::CreatePipelines()
         m_SkyHorizonMeanId = {};
     }
 
+    // The blurred backdrop's horizon ring (one workgroup per frame while the blur applies)
+    {
+        ShaderPackage pkg{};
+        std::string err;
+        if (!LoadShaderPkg("Shaders/sky_backdrop_blur_ring.shaderpkg", sourceKind, pkg, &err))
+            return false;
+        auto itCs = pkg.stageBytes.find("cs");
+        if (itCs == pkg.stageBytes.end() || itCs->second.empty())
+            return false;
+
+        auto& slots = m_Bindings.BackdropBlurRing;
+        slots.Environment = ResolveSet0Binding(pkg.meta, "uEnvironment", 0, "sky_backdrop_blur_ring");
+        slots.Ring = ResolveSet0Binding(pkg.meta, "oRing", 1, "sky_backdrop_blur_ring");
+        slots.Params = ResolveSet0Binding(pkg.meta, "uParams", 2, "sky_backdrop_blur_ring");
+
+        DescriptorSetLayoutDesc sl{};
+        sl.bindings = {
+            {slots.Environment, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+            {slots.Ring, DescriptorType::StorageImage, 1, kShaderStageCompute},
+            {slots.Params, DescriptorType::UniformBuffer, 1, kShaderStageCompute}
+        };
+        for (auto& b : sl.bindings)
+        {
+            if (b.type == DescriptorType::CombinedImageSampler)
+                b.imageFilterableFloat = true;
+            if (b.type == DescriptorType::StorageImage)
+                b.storageTexelFormat = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        }
+        ApplyMetaImageShapeToLayout(pkg.meta, sl);
+        m_SkyBackdropBlurRingPipe = {};
+        m_SkyBackdropBlurRingPipe.type = PipelineType::Compute;
+        m_SkyBackdropBlurRingPipe.computeShader = itCs->second;
+        m_SkyBackdropBlurRingPipe.descriptorSetLayouts.push_back(sl);
+        m_SkyBackdropBlurRingPipe.debugName = "Sky_Backdrop_Blur_Ring_Pipe";
+        m_SkyBackdropBlurRingId = {};
+    }
+
     // Sky irradiance table compute
     {
         ShaderPackage pkg{};
@@ -960,6 +999,16 @@ ComputePipelineId SkyRenderer::EnsureSkyHorizonMeanId(IDevice& device)
         m_SkyHorizonMeanId = PipelineDescTranslator::InternCompute(device, m_SkyHorizonMeanPipe);
     }
     return m_SkyHorizonMeanId;
+}
+
+ComputePipelineId SkyRenderer::EnsureSkyBackdropBlurRingId(IDevice& device)
+{
+    if (!m_SkyBackdropBlurRingId.IsValid())
+    {
+        m_SkyBackdropBlurRingPipe.debugName = "Sky_Backdrop_Blur_Ring_Pipe";
+        m_SkyBackdropBlurRingId = PipelineDescTranslator::InternCompute(device, m_SkyBackdropBlurRingPipe);
+    }
+    return m_SkyBackdropBlurRingId;
 }
 
 ComputePipelineId SkyRenderer::EnsureSkyIrradianceTableId(IDevice& device)

@@ -164,6 +164,20 @@ struct SkyHorizonMeanParamsGPU
 };
 static_assert(sizeof(SkyHorizonMeanParamsGPU) == 16, "SkyHorizonMeanParamsGPU must be 16 bytes");
 
+// std140 parameters for sky_backdrop_blur_ring.comp (16 bytes).
+struct SkyBackdropBlurRingParamsGPU
+{
+    float lod = 0.0f;             // the prefiltered cube's mip the blurred backdrop draws from
+    float rotationRadians = 0.0f; // turns a direction of the image into the cube's frame
+    float scale = 0.0f;           // from the cube's radiance to the image's
+    float pad0 = 0.0f;
+};
+static_assert(sizeof(SkyBackdropBlurRingParamsGPU) == 16, "SkyBackdropBlurRingParamsGPU must be 16 bytes");
+// The blurred backdrop's horizon ring (sky_backdrop_blur_ring.comp): 64 columns, the compass resolution of the
+// backdrop's horizon readers (GE_SKY_HORIZON_HDRI_COLUMNS), and the two rows at the horizon.
+inline constexpr uint32_t kSkyBackdropBlurRingWidth = 64;
+inline constexpr uint32_t kSkyBackdropBlurRingHeight = 2;
+
 // Engine-owned moon art, relative to the install assets root. The Editor's and Player's
 // asset staging copy the repo's Engine/Assets/Textures tree next to the executable, so this is a
 // staged-tree path and never a repo path.
@@ -232,6 +246,12 @@ class SkyRenderer
             uint32_t SkyBackdrop = 1; // uSkyBackdrop (sampler)
             uint32_t Params = 2;      // uParams (UBO, SkyHorizonMeanParamsGPU)
         } HorizonMean;
+        struct
+        {
+            uint32_t Environment = 0; // uEnvironment (cube sampler): the prefiltered environment cube
+            uint32_t Ring = 1;        // oRing (storage image, RGBA16F)
+            uint32_t Params = 2;      // uParams (UBO, SkyBackdropBlurRingParamsGPU)
+        } BackdropBlurRing;
         struct
         {
             uint32_t Sky = 0;        // uSky (UBO)
@@ -326,6 +346,7 @@ class SkyRenderer
     ComputePipelineId  EnsureMultiscatterId(IDevice& device);
     ComputePipelineId  EnsureSkyViewLutId(IDevice& device);
     ComputePipelineId  EnsureSkyHorizonMeanId(IDevice& device);
+    ComputePipelineId  EnsureSkyBackdropBlurRingId(IDevice& device);
     ComputePipelineId  EnsureSkyIrradianceTableId(IDevice& device);
     /// Imports the horizon ring mean (one vec4) from the frame's persistent pool, so each window's pool holds
     /// its own mean. The frame's first import of a fresh buffer declares a zero fill ahead of every reader.
@@ -508,6 +529,7 @@ class SkyRenderer
     PipelineDesc m_MultiscatterPipe;
     PipelineDesc m_SkyViewLutPipe;
     PipelineDesc m_SkyHorizonMeanPipe;
+    PipelineDesc m_SkyBackdropBlurRingPipe;
     PipelineDesc m_SkyIrradianceTablePipe;
     SkyDrawPipeline m_SkyRender;
     SkyDrawPipeline m_SkyRenderFog;
@@ -519,6 +541,7 @@ class SkyRenderer
     ComputePipelineId  m_MultiscatterId{};
     ComputePipelineId  m_SkyViewLutId{};
     ComputePipelineId  m_SkyHorizonMeanId{};
+    ComputePipelineId  m_SkyBackdropBlurRingId{};
     ComputePipelineId  m_SkyIrradianceTableId{};
     uint32_t m_SkyHorizonMeanDispatchCount = 0;
     BufferHandle m_StarSSBO;

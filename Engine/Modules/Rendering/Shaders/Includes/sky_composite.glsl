@@ -65,6 +65,15 @@ vec2 GE_SkyDirToHdriUv(vec3 dirWS)
     return vec2(u, v);
 }
 
+// The world direction at an equirectangular HDRI's UV: the inverse of GE_SkyDirToHdriUv.
+vec3 GE_SkyHdriUvToDir(vec2 uv)
+{
+    float azimuth = (uv.x - 0.5) * (2.0 * GE_SKY_PI);
+    float polar = uv.y * GE_SKY_PI;
+    float sinPolar = sin(polar);
+    return vec3(-sinPolar * cos(azimuth), cos(polar), sinPolar * sin(azimuth));
+}
+
 float GE_SkyHash13(vec3 p)
 {
     p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));

@@ -786,6 +786,44 @@ TEST(RenderPipelineDeclareTests, ABlurredHdriBackdropDrawsTheLastPrefilteredMip)
     f.Down();
 }
 
+// Sky Horizon fog over a blurred backdrop takes the blurred horizon, not the image's: the camera looks along +Z at
+// the horizon, where the fog covers the sky, and the pixel is the last mip of the prefiltered cube there, as the
+// sky under it. With the image's horizon the fog paints the green column over the blurred sky.
+TEST(RenderPipelineDeclareTests, SkyHorizonFogOverABlurredBackdropTakesTheBlurredHorizon)
+{
+    SkyBackdropFixture f;
+    if (!f.Up(Components::HeightFogColorMode::SkyHorizon))
+        GTEST_SKIP() << "No Vulkan device available";
+    const ColorLinear red(1.0f, 0.0f, 0.0f);
+    const ColorLinear green(0.0f, 1.0f, 0.0f);
+    const TextureHandle hdri = StripedHdri(*f.Device, red, green);
+    ASSERT_TRUE(hdri.IsValid());
+    auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
+    {
+        // Half a column of 8: +Z (u = 0.75) turns onto the center of column 5, the green one.
+        constexpr float kHalfColumnRadians = 3.14159265f / 8.0f;
+        Rendering::SkySettings settings = HdriSky(hdri);
+        settings.environmentRotationRadians = kHalfColumnRadians;
+        settings.backdropRotationRadians = kHalfColumnRadians;
+        settings.backdropBlur = 1.0f;
+        sky.SetSettings(settings, Rendering::SkySunState{});
+        IblBakeFrames frames(f);
+        frames.Ibl.SetEnvironmentSource(std::make_unique<SkyEnvironmentSource>(*f.Rs));
+        ASSERT_TRUE(frames.Settle()) << "the HDRI lighting did not settle";
+        const ColorLinear lastMip = PrefilterLastMipAlongPlusZ(*f.Device, frames.Ibl);
+        ASSERT_GT(lastMip.r, 0.1f) << "the last mip holds no red: the cube is not blurred, so the check is void";
+
+        frames.Step();
+        const std::array<float, 4> fogged = frames.StepAndReadSkyCenter();
+        // The tolerance of the blurred sky's check, and 3% more for the ring's 5.6 degree box at the horizon.
+        EXPECT_NEAR(fogged[0], lastMip.r, 0.02f + 0.06f * lastMip.r) << "the fog's red is not the blurred horizon's";
+        EXPECT_NEAR(fogged[1], lastMip.g, 0.02f + 0.06f * lastMip.g) << "the fog's green is not the blurred horizon's";
+        EXPECT_NEAR(fogged[2], lastMip.b, 0.02f + 0.06f * lastMip.b) << "the fog's blue is not the blurred horizon's";
+    }
+    f.Device->DestroyTexture(hdri);
+    f.Down();
+}
+
 // The lighting's digest reads only the lighting inputs: a backdrop edit keeps it, an environment edit changes it.
 TEST(RenderPipelineDeclareTests, OnlyTheLightingInputsChangeTheLightingDigest)
 {
