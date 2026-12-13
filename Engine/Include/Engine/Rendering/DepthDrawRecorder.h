@@ -95,15 +95,16 @@ class DepthUnderDrawTracker
         if (passType == static_cast<uint8_t>(DepthPassType::ShadowCascade) && reason < DepthUnderDrawReason::Count)
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
-            ++m_CascadeReasons.GetOrInsert(viewId)[static_cast<size_t>(reason)];
+            ++m_CascadeReasons.GetOrInsert(Key(viewId, passType, sliceIndex))[static_cast<size_t>(reason)];
         }
     }
-    // The reasons of the view's cascade marks since the previous call.
-    DepthUnderDrawReasonCounts ConsumeCascadeReasons(uint32_t viewId)
+    // The reasons of the marks on one cascade of the view since the previous call.
+    DepthUnderDrawReasonCounts ConsumeCascadeReasons(uint32_t viewId, uint32_t cascadeIndex)
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         DepthUnderDrawReasonCounts counts{};
-        if (auto* found = m_CascadeReasons.Find(viewId))
+        const uint64_t key = Key(viewId, static_cast<uint8_t>(DepthPassType::ShadowCascade), cascadeIndex);
+        if (auto* found = m_CascadeReasons.Find(key))
         {
             counts = *found;
             *found = {};
@@ -130,7 +131,7 @@ class DepthUnderDrawTracker
     }
     mutable std::mutex m_Mutex;
     FlatMap<uint64_t, DepthUnderDrawKind> m_Marks;
-    FlatMap<uint32_t, DepthUnderDrawReasonCounts> m_CascadeReasons;
+    FlatMap<uint64_t, DepthUnderDrawReasonCounts> m_CascadeReasons; // by Key, cascade slices only
 };
 
 // The complete dependency surface of the depth-draw executor, resolved as
