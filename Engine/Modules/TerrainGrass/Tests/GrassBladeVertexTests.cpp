@@ -398,10 +398,10 @@ TEST(GrassBladeVertex, TheRowsSpreadTheBendEvenlyAlongTheBlade)
     }
 }
 
-// One ground colour per blade, from its root: the placement compute resolves it once, at the blade's
-// site and relative to the view's render origin, and the vertex stage hands the instance's word to
-// the surface through a FLAT varying, so every fragment of the blade reads the same colour. A colour
-// resolved where each vertex or fragment stands draws the ground's pattern up a leaning blade.
+// One ground colour and roughness per blade, from its root: the placement compute resolves them once,
+// at the blade's site and relative to the view's render origin, and the vertex stage hands the
+// instance's words to the surface through FLAT varyings, so every fragment of the blade reads the same
+// ground. A ground resolved where each vertex or fragment stands draws its pattern up a leaning blade.
 TEST(GrassBladeVertex, ThePlacementResolvesTheGroundColourAtTheBladesRootAndTheVertexStageCarriesIt)
 {
     const auto read = [](const char* name) {
@@ -415,7 +415,7 @@ TEST(GrassBladeVertex, ThePlacementResolvesTheGroundColourAtTheBladesRootAndTheV
     ASSERT_FALSE(placement.empty()) << "cannot read terrain_grass_place.comp";
     ASSERT_FALSE(vertex.empty()) << "cannot read terrain_grass_vertex_modifier.glsl";
 
-    const std::regex call(R"(GrassRootGroundColor\(\s*stp\s*,\s*([^,]+),([^;]+),\s*root\s*\)\s*\)\s*;)");
+    const std::regex call(R"(GrassResolveRootGround\(\s*stp\s*,\s*([^,]+),([^;]+),\s*root\s*\)\s*;)");
     std::vector<std::pair<std::string, std::string>> arguments;
     for (auto it = std::sregex_iterator(placement.begin(), placement.end(), call); it != std::sregex_iterator();
          ++it)
@@ -429,7 +429,12 @@ TEST(GrassBladeVertex, ThePlacementResolvesTheGroundColourAtTheBladesRootAndTheV
     const std::regex rootAtSite(R"(vec3\s+rootWS\s*=\s*vec3\(\s*worldX\s*,\s*blade\.RootY\s*,\s*worldZ\s*\)\s*;)");
     EXPECT_TRUE(std::regex_search(placement, rootAtSite))
         << "the root resolve no longer samples at the blade's site on the surface";
-    EXPECT_EQ(vertex.find("GrassRootGroundColor"), std::string::npos)
+    EXPECT_TRUE(std::regex_search(placement, std::regex(R"(blade\.RootColor\s*=\s*GrassPackRootColor\(\s*rootGround\.Color\s*\)\s*;)")))
+        << "the placement no longer stores the root's ground colour";
+    EXPECT_TRUE(std::regex_search(
+        placement, std::regex(R"(blade\.RandAndCoverage\s*\|=\s*GrassPackGroundRoughness\(\s*rootGround\.Roughness\s*\)\s*;)")))
+        << "the placement no longer stores the root's ground roughness";
+    EXPECT_EQ(vertex.find("GrassResolveRootGround"), std::string::npos)
         << "the vertex stage resolves the root colour again, once per vertex";
     const std::regex rootFromInstance(
         R"(vGrassBlade\s*=\s*vec4\(\s*windGate\s*,\s*GrassUnpackRootColor\(\s*blade\.RootColor\s*\)\s*\)\s*;)");
@@ -437,4 +442,9 @@ TEST(GrassBladeVertex, ThePlacementResolvesTheGroundColourAtTheBladesRootAndTheV
         << "the vertex stage no longer hands the surface the instance's root colour";
     EXPECT_TRUE(std::regex_search(vertex, std::regex(R"(flat\s+out\s+vec4\s+vGrassBlade\s*;)")))
         << "the root ground colour no longer reaches the surface through a flat varying";
+    EXPECT_TRUE(std::regex_search(
+        vertex, std::regex(R"(vGrassFoot\s*=\s*vec3\(\s*GrassUnpackCoverage\(\s*blade\.RandAndCoverage\s*\)\s*,\s*bladeHeight\s*,\s*GrassUnpackGroundRoughness\(\s*blade\.RandAndCoverage\s*\)\s*\)\s*;)")))
+        << "the vertex stage no longer hands the surface the instance's coverage, height and ground roughness";
+    EXPECT_TRUE(std::regex_search(vertex, std::regex(R"(flat\s+out\s+vec3\s+vGrassFoot\s*;)")))
+        << "the root ground roughness no longer reaches the surface through a flat varying";
 }

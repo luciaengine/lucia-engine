@@ -269,12 +269,12 @@ struct TerrainGPUParams
     // depth of the canopy shade at a blade root and on the ground under a full field
     // (TerrainGrassCanopyOcclusionDepth); 0 on a row that places no blade
     float32 GrassCanopyOcclusion = 0.0f;
-    float32 GrassRootFadeStart = 0.0f;        // height fraction where the ground colour starts to leave
-    float32 GrassRootFadeEnd = 0.275f;        // where the tip colour has fully arrived
+    float32 GrassRootFadeStart = 0.0f;        // metres above the root where the ground colour starts to leave
+    float32 GrassRootFadeEnd = 0.05f;         // where the tip colour has fully arrived
     uint32 GrassControlBindless = 0;         // optional RG8: height, density; absent means (1,1)
     uint32 ColorMapBindless = 0;             // optional RGBA8 sRGB colour map; absent means identity
-    // height fraction where the ground's share of an automatic root's gradient ends (GroundTintHeight)
-    float32 GrassGroundTintHeight = 0.5f;
+    // metres above the root where the ground's share of an automatic root's gradient ends (GroundTintHeight)
+    float32 GrassGroundTintHeight = 0.1f;
     // Meters the lattice reaches past the terrain's authored edge on each axis: a tiled terrain's
     // WorldSizeX/Z covers whole tiles. Its ground ends at WorldSize - LatticeOverhang.
     float32 LatticeOverhangX = 0.0f;

@@ -338,6 +338,21 @@ if(BUILD_TESTING)
                     ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
             COMMENT "Extracting the dielectric F0 and Fresnel from standard_pbr.glsl"
             VERBATIM)
+        # And for the lighting model's GGX lobe, so the blade's contact is checked against the ground's
+        # sheen through the distribution and the visibility terms that render.
+        set(GRASS_GGX_LOBE_HEADER
+            ${CMAKE_CURRENT_BINARY_DIR}/generated/GrassGgxLobeExtracted.h)
+        add_custom_command(
+            OUTPUT ${GRASS_GGX_LOBE_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${GRASS_STANDARD_PBR_GLSL}
+                                     -DOUT=${GRASS_GGX_LOBE_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_GGX_LOBE_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_GGX_LOBE_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${GRASS_STANDARD_PBR_GLSL}
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the GGX lobe from standard_pbr.glsl"
+            VERBATIM)
         set(GRASS_TRANSLUCENCY_HEADER
             ${CMAKE_CURRENT_BINARY_DIR}/generated/GrassTranslucencyExtracted.h)
         add_custom_command(
@@ -370,6 +385,7 @@ if(BUILD_TESTING)
         add_executable(TerrainGrassStatsTests
             ${GRASS_DIFFUSE_TRANSMISSION_HEADER}
             ${GRASS_DIELECTRIC_FRESNEL_HEADER}
+            ${GRASS_GGX_LOBE_HEADER}
             ${GRASS_BLADE_LOBE_HEADER}
             ${GRASS_TRANSLUCENCY_HEADER}
             ${GRASS_SRGB_TRANSFER_HEADER}

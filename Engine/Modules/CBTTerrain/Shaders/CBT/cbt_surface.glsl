@@ -563,26 +563,6 @@ vec3 CBT_MaterialNormal(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplan
     return acc;
 }
 
-// A material's ORM tap (R = ambient occlusion, G = roughness, B = metallic), triblended on the same
-// UVs and with the same hex opt-in as its albedo so the maps stay registered with each other. The
-// caller applies the paired scalars — this returns the raw sampled channels.
-vec3 CBT_MaterialOrm(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplanarCtx tc,
-                     CBTMaterialUV uv)
-{
-    const uint slot = CBT_LAYER_SLOT(layerOrd, 2u); // 2 == orm
-    if (CBT_MatIsPlanar(mat))
-        return CBT_PlanarTap(slot, mat.OrmTex, mat.HexRotStrength, uv);
-    vec3 w = tc.weights;
-    vec3 orm = vec3(0.0);
-    if (w.z > 0.0)
-        orm += w.z * CBT_ProjTap(slot, mat.OrmTex, mat.HexRotStrength, uv.XY, uv.dXYdx, uv.dXYdy);
-    if (w.y > 0.0)
-        orm += w.y * CBT_ProjTap(slot, mat.OrmTex, mat.HexRotStrength, uv.XZ, uv.dXZdx, uv.dXZdy);
-    if (w.x > 0.0)
-        orm += w.x * CBT_ProjTap(slot, mat.OrmTex, mat.HexRotStrength, uv.YZ, uv.dYZdx, uv.dYZdy);
-    return orm;
-}
-
 // --- Contribution selection --------------------------------------------------------------------
 // The resolve is SHARED with the grass surface (Includes/terrain_blend_resolve.glsl): a blade's
 // base tint is the ground color under it, so both surfaces fold and rank one splat identically.

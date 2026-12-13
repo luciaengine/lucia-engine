@@ -25631,10 +25631,10 @@ TEST(RenderPipelineDeclareTests, GrassDefaultsCalibrated)
     // are in the grass-look-design.html changelog under 2026-09-04.
     EXPECT_FLOAT_EQ(g.RandomBrightness, 0.42f) << "default per-blade value jitter regressed";
     EXPECT_FLOAT_EQ(g.HueVariation, 0.45f) << "default hue variation regressed";
-    // The gradient ships over the lowest 0.275 of the blade: the blade's ground colour is one root
-    // colour per blade, and above that the blade is its own colour.
+    // The gradient ships over the lowest 5 cm of the blade, the soil contact: the blade's ground colour
+    // is one root colour per blade, and above that the blade is its own colour.
     EXPECT_FLOAT_EQ(g.RootFadeStart, 0.0f) << "default gradient start regressed";
-    EXPECT_FLOAT_EQ(g.RootFadeEnd, 0.275f) << "default gradient end regressed";
+    EXPECT_FLOAT_EQ(g.RootFadeEnd, 0.05f) << "default gradient end regressed";
     // Clumping ships ON: a zero size would leave the golf-lawn field the slice exists to end.
     EXPECT_GT(g.ClumpSize, 0.0f) << "clumping is off by default";
 }

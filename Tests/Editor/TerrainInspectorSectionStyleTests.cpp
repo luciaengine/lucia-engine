@@ -219,7 +219,7 @@ TEST(TerrainInspectorSectionStyle, TheRootFadeValuesAskForTheClassThatHoldsTheir
 
     // The panel half. Scoped to the row, so the class cannot be answered by some other row's use
     // of it further up the panel.
-    const size_t row = panel.find("\"Root Fade\"");
+    const size_t row = panel.find("\"Root Fade (m)\"");
     ASSERT_NE(row, std::string::npos)
         << "the Root Fade row is gone or renamed; re-point this test before trusting it";
     EXPECT_NE(panel.find("SetRangeMode(true)", row), std::string::npos)
