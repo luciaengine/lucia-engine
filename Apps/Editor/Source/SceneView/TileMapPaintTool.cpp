@@ -139,12 +139,16 @@ TileMapPaintTool::PaintTarget TileMapPaintTool::ResolveTarget() const
         return target;
     }
 
-    // Paint targets and gizmo rays use absolute float coordinates.
+    // WorldToLocal draws the layer in float. The ray crosses the plane against
+    // WorldOrigin and BasisInverse, which keep the entity's exact position out
+    // of the rounding, so a far entity keeps the cell under the pointer.
     const Mathematics::Matrix4x4 model =
         worldXf->ToMatrix4x4(worldXf->Position - Mathematics::WorldPosition{});
     target.MapGuid = mapGuid;
     target.LayerId = layerRef->LayerId;
     target.WorldToLocal = Mathematics::Inverse(model);
+    target.WorldOrigin = worldXf->GetPosition();
+    target.BasisInverse = Mathematics::Inverse(worldXf->ToMatrix4x4(Mathematics::Vector3{}));
     target.CellWidth = data->CellWidth;
     target.CellHeight = data->CellHeight;
     target.PlaneZ = layerRef->ZOffset;
@@ -160,15 +164,16 @@ bool TileMapPaintTool::CellAtRay(const PaintTarget& target, const Mathematics::W
 
     // Intersect in the tilemap's own space: the layer plane is local z = ZOffset
     // whatever the entity's rotation, so one inverse transform replaces having
-    // to build a world-space plane.
-    const GizmoRay narrow{
-        Mathematics::Vector3(ray.Origin - Mathematics::WorldPosition{}), ray.Direction};
-    const auto& inv = target.WorldToLocal.GetGLM();
-    const Mathematics::Vector3 originFromEntity = narrow.origin;
+    // to build a world-space plane. The origin leaves the frame against the
+    // entity's exact position first, and the basis carries no translation, so
+    // nothing rounds the pointer's cell at any distance.
+    const auto& inv = target.BasisInverse.GetGLM();
+    const Mathematics::Vector3 originFromEntity =
+        Mathematics::Vector3(ray.Origin - target.WorldOrigin);
     const glm::vec4 localOrigin =
         inv * glm::vec4(originFromEntity.x, originFromEntity.y, originFromEntity.z, 1.0f);
     const glm::vec4 localDir =
-        inv * glm::vec4(narrow.direction.x, narrow.direction.y, narrow.direction.z, 0.0f);
+        inv * glm::vec4(ray.Direction.x, ray.Direction.y, ray.Direction.z, 0.0f);
 
     constexpr float32 kParallelEpsilon = 1e-6f;
     if (std::abs(localDir.z) < kParallelEpsilon)
