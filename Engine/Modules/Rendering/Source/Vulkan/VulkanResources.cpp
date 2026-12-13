@@ -149,6 +149,8 @@ VkFormat GetVulkanFormat(TextureFormat format)
     case TextureFormat::ETC2_RGBA8_SRGB: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
     case TextureFormat::BC3_UNORM:
         return VK_FORMAT_BC3_UNORM_BLOCK;
+    case TextureFormat::BC3_SRGB:
+        return VK_FORMAT_BC3_SRGB_BLOCK;
     case TextureFormat::BC5_UNORM:
         return VK_FORMAT_BC5_UNORM_BLOCK;
     case TextureFormat::BC7_UNORM:

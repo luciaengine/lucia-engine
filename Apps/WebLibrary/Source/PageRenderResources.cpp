@@ -65,11 +65,6 @@ constexpr std::array<float, 8> kIdentityTransform = {1.0f, 0.0f, 0.0f, 0.0f, 0.0
 constexpr uint32_t kWrapCount = 3;
 constexpr uint32_t kFilterCount = 3;
 
-GUID PageResourceGuid(uint32_t handle)
-{
-    return GUID::Derive(GUID::Null(), String(std::format("web/page-resource/{}", handle).c_str()));
-}
-
 bool AllFinite(const float* values, size_t count)
 {
     return std::all_of(values, values + count, [](float v) { return std::isfinite(v); });
@@ -392,6 +387,12 @@ std::string RejectMaterialParams(const PageMaterialParams& params)
 
 } // namespace
 
+GUID PageResourceGuid(PageHandleSpace space, uint32_t handle)
+{
+    const std::string_view name = space == PageHandleSpace::Texture ? "page-texture" : "page-resource";
+    return GUID::Derive(GUID::Null(), String(std::format("web/{}/{}", name, handle).c_str()));
+}
+
 uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices* renderServices, const PageMeshData& data,
                                          std::string_view call)
 {
@@ -403,7 +404,7 @@ uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices* rende
     if (!RequireRenderer(renderServices, call))
         return 0;
     const uint32_t handle = m_NextHandle++;
-    const GUID guid = PageResourceGuid(handle);
+    const GUID guid = PageResourceGuid(PageHandleSpace::RenderResource, handle);
     const Rendering::MeshGPUHandle gpu = renderServices->GetMeshGPURegistry().RegisterSubmesh(
         Rendering::MeshGPUKey{guid, 0}, BuildMesh(data), /*retainCpuMesh=*/true);
     if (!gpu.IsValid())
@@ -457,7 +458,7 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* r
             return handle;
         }
     }
-    const GUID guid = PageResourceGuid(handle);
+    const GUID guid = PageResourceGuid(PageHandleSpace::RenderResource, handle);
     Engine::Renderer::Material* material =
         renderServices->RegisterAndPrewarmMaterial(guid, BuildMaterialDocument(guid, params));
     if (!material)

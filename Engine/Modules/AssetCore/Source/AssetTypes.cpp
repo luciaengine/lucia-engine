@@ -33,6 +33,7 @@ static FlatMap<String, AssetType> BuildExtensionMap()
         {".jpeg", AssetType::Texture},
         {".bmp", AssetType::Texture},
         {".tga", AssetType::Texture},
+        {".dds", AssetType::Texture},
         {".hdr", AssetType::Texture},
         {".exr", AssetType::Texture},
         {".ktx", AssetType::Texture},

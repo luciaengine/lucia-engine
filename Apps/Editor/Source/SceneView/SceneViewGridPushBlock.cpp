@@ -56,15 +56,12 @@ Mathematics::WorldPosition RenderOrigin(const Rendering::CameraData& camera)
                                                   Mathematics::Vector3{});
 }
 
-// The fields both blocks share: the relative inverse view-projection, the eye relative to the render origin and the
-// line color. The alpha of the packed color multiplies the opacity setting.
+// The fields both blocks share: the relative inverse view-projection and the line color. The alpha of the packed
+// color multiplies the opacity setting.
 template <class Block>
-void FillCommon(Block& block, const Rendering::CameraData& camera, const Mathematics::WorldPosition& eye,
-                float32 opacity, uint32 argbColor)
+void FillCommon(Block& block, const Rendering::CameraData& camera, float32 opacity, uint32 argbColor)
 {
     block.InverseViewProjection = Mathematics::Inverse(camera.viewProjRel);
-    const Mathematics::Vector3 eyeFromOrigin = Engine::Renderer::ViewRelativePoint(camera, eye);
-    block.Eye = Mathematics::Vector4(eyeFromOrigin.x, eyeFromOrigin.y, eyeFromOrigin.z, 0.0f);
     block.LineColor =
         Mathematics::Vector4(UnpackChannel(argbColor, 16u), UnpackChannel(argbColor, 8u), UnpackChannel(argbColor, 0u), 1.0f);
     block.Opacity = opacity * UnpackChannel(argbColor, 24u);
@@ -77,32 +74,42 @@ SceneViewGridPushBlock MakeSceneViewGridPushBlock(const Rendering::CameraData& c
                                                   uint32 argbColor)
 {
     SceneViewGridPushBlock block{};
-    FillCommon(block, camera, eye, opacity, argbColor);
+    FillCommon(block, camera, opacity, argbColor);
     block.FadeStart = kGridFadeStart;
     block.FadeEnd = kGridFadeEnd;
 
     // The plane y = 0 and the coordinates on its axes x and z, relative to the render origin.
     const Mathematics::WorldPosition origin = RenderOrigin(camera);
-    block.Eye.w = static_cast<float32>(0.0 - origin.Y);
+    const Mathematics::Vector3 eyeFromOrigin = Engine::Renderer::ViewRelativePoint(camera, eye);
+    block.Eye = Mathematics::Vector4(eyeFromOrigin.x, eyeFromOrigin.y, eyeFromOrigin.z,
+                                     static_cast<float32>(0.0 - origin.Y));
     block.Origin = Mathematics::Vector4(static_cast<float32>(PositiveModulo(origin.X, kGridCoarseCell)),
                                         static_cast<float32>(PositiveModulo(origin.Z, kGridCoarseCell)),
                                         static_cast<float32>(origin.X), static_cast<float32>(origin.Z));
     return block;
 }
 
-SceneViewGrid2DPushBlock MakeSceneViewGrid2DPushBlock(const Rendering::CameraData& camera,
-                                                      const Mathematics::WorldPosition& eye, float32 orthoHeight,
-                                                      float32 viewportHeight, float32 opacity, uint32 argbColor)
+SceneViewGrid2DPushBlock MakeSceneViewGrid2DPushBlock(const Rendering::CameraData& camera, float32 orthoHeight,
+                                                      float32 viewportHeight, float32 opacity, uint32 argbColor,
+                                                      const Mathematics::Vector4& cells)
 {
     SceneViewGrid2DPushBlock block{};
-    FillCommon(block, camera, eye, opacity, argbColor);
+    FillCommon(block, camera, opacity, argbColor);
     block.OrthoHeight = orthoHeight;
     block.ViewportHeight = viewportHeight;
 
     // The plane z = 0 and the coordinates on its axes x and y, relative to the render origin.
     const Mathematics::WorldPosition origin = RenderOrigin(camera);
     const float64 modulus = Grid2DModulus(orthoHeight);
-    block.Eye.w = static_cast<float32>(0.0 - origin.Z);
+    block.CellsAndPlane.w = static_cast<float32>(0.0 - origin.Z);
+    if (cells.z > 0.0f && cells.w > 0.0f)
+    {
+        // The cell lines repeat each cell, so the offset from the cells' origin is exact modulo the cell size.
+        block.CellsAndPlane.x = static_cast<float32>(PositiveModulo(origin.X - cells.x, cells.z));
+        block.CellsAndPlane.y = static_cast<float32>(PositiveModulo(origin.Y - cells.y, cells.w));
+        block.CellsAndPlane.z = cells.z;
+        block.CellHeight = cells.w;
+    }
     block.Origin = Mathematics::Vector4(static_cast<float32>(PositiveModulo(origin.X, modulus)),
                                         static_cast<float32>(PositiveModulo(origin.Y, modulus)),
                                         static_cast<float32>(origin.X), static_cast<float32>(origin.Y));

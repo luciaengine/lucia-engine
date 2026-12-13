@@ -1,7 +1,9 @@
 #pragma once
 
 // The textures a page makes from its own pixels (ge_texture_create): one GPU texture per handle,
-// owned by the page, not an asset. A material slot binds it directly (PageRenderResources).
+// owned by the page, not an asset. A material slot binds it directly (PageRenderResources). Each
+// handle also names a GUID derived from the handle (PageResourceGuid), which the TextureService
+// resolves to the current GPU texture, so a Skybox can name it.
 
 #include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
@@ -49,7 +51,8 @@ public:
     /// is uploaded again as a new GPU texture, and `outReplaced` is set so the caller binds it again.
     bool Update(Engine::Renderer::RenderServices* renderServices, uint32_t handle, const uint8_t* pixels,
                 uint32_t byteCount, std::string_view call, bool& outReplaced);
-    /// Releases the GPU texture once no frame in flight samples it. Unbind its material slots first.
+    /// Withdraws the texture's GUID, then releases the GPU texture once no frame in flight samples it.
+    /// Unbind its material slots first.
     bool Destroy(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
     /// The GPU texture of a live handle; an invalid handle, with the last error naming `call`, otherwise.
     Rendering::TextureHandle GpuTexture(uint32_t handle, std::string_view call) const;

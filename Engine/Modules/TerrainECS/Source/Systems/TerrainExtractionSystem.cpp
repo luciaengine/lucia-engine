@@ -180,6 +180,15 @@ void AppendTerrainMaterials(Terrain::TerrainGPUParams& params,
         feature->SetCompatLayerTextures(compatLayers);
 }
 
+// The roughness value of the material the grass layer's role binds, which the blade root's wet
+// response reads (terrain_grass_surface.glsl). Runs after AppendTerrainMaterials and WriteGrassParams.
+void WriteGrassGroundRoughness(Terrain::TerrainGPUParams& params,
+                               const std::vector<Terrain::TerrainMaterialRecord>& table)
+{
+    const uint32 index = params.LayerRole[std::min(params.GrassLayerIndex, Terrain::kTerrainLayerRoleCount - 1u)];
+    params.GrassGroundRoughness = index < table.size() ? table[index].Roughness : 1.0f;
+}
+
 void ApplyGrassTextureParams(Terrain::TerrainGPUParams& params,
                              const Components::TerrainGrass* grass,
                              Engine::Renderer::RenderServices* renderServices)
@@ -2171,6 +2180,8 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 params.NormalmapBindless = normalmapBindless;
                 params.HeightmapBindless = heightmapBindless;
                 params.MaterialTiling = terrain.MaterialTiling;
+                params.WetDarkening = terrain.WetDarkening;
+                params.WetGloss = terrain.WetGloss;
                 params.LayerCount = Terrain::kMaxTerrainMaterialLayers;
                 AppendTerrainMaterials(params, materialTable, terrain,
                                        feature->MaterialLibraries().Get(
@@ -2223,6 +2234,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 else
                     feature->ReleaseFieldResources(TerrainField::GrassControl, globalGpuHandle);
                 WriteGrassParams(params, grass, grassControlsSuppressed, m_RenderServices);
+                WriteGrassGroundRoughness(params, materialTable);
                 if (grassControlsActive && !atlasBacked)
                 {
                     params.Flags |= Terrain::kTerrainFlagHasGrassControls;
@@ -2599,6 +2611,8 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             params.NormalmapBindless = normalmapBindless;
             params.HeightmapBindless = heightmapBindless;
             params.MaterialTiling = terrain.MaterialTiling;
+            params.WetDarkening = terrain.WetDarkening;
+            params.WetGloss = terrain.WetGloss;
             params.LayerCount = Terrain::kMaxTerrainMaterialLayers;
             AppendTerrainMaterials(params, materialTable, terrain,
                                    feature->MaterialLibraries().Get(
@@ -2631,6 +2645,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             else
                 feature->ReleaseFieldResources(TerrainField::GrassControl, handle);
             WriteGrassParams(params, grass, grassControlsSuppressed, m_RenderServices);
+            WriteGrassGroundRoughness(params, materialTable);
             const TerrainColorMapBinding colorMap = PublishUnifiedColorMap(
                 *m_ColorMapUploader, *feature, *m_RenderServices, handle, data->ColorMap);
             if (colorMap.Unified)

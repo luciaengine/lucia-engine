@@ -555,6 +555,7 @@ bool DecodeBlockPayloadRGBA8(TextureFormat format, uint32 width, uint32 height,
     switch (format)
     {
     case TextureFormat::BC1: dxgi = DXGI_FORMAT_BC1_UNORM; break;
+    case TextureFormat::BC3: dxgi = DXGI_FORMAT_BC3_UNORM; break;
     case TextureFormat::BC4: dxgi = DXGI_FORMAT_BC4_UNORM; break;
     case TextureFormat::BC5: dxgi = DXGI_FORMAT_BC5_UNORM; break;
     default: return false; // BC6H (HDR) and non-block formats unsupported here

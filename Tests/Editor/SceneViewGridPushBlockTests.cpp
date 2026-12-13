@@ -95,10 +95,37 @@ TEST(SceneViewGridPushBlock, FarOriginIsReducedModuloTheCells)
     EXPECT_EQ(block.Eye.w, 0.0f);
 
     const GameEngine::SceneViewGrid2DPushBlock block2D =
-        GameEngine::MakeSceneViewGrid2DPushBlock(camera, eye, kOrthoHeight, kViewportHeight, kOpacity, kOpaqueGray);
+        GameEngine::MakeSceneViewGrid2DPushBlock(camera, kOrthoHeight, kViewportHeight, kOpacity, kOpaqueGray, {});
     EXPECT_NEAR(block2D.Origin.x, 32.0, kOriginTolerance);
     EXPECT_EQ(block2D.Origin.z, kSectorOrigin);
-    EXPECT_EQ(block2D.Eye.w, -kSectorOrigin);
+    EXPECT_EQ(block2D.CellsAndPlane.w, -kSectorOrigin);
+    EXPECT_EQ(block2D.CellsAndPlane.z, 0.0f) << "no authored cells";
+    EXPECT_EQ(block2D.CellHeight, 0.0f);
+}
+
+// Authored cells: the block holds the cell size and the render origin's offset from the cells' origin, modulo the
+// cell size, so the shader's cell lines stay exact far from the world origin.
+TEST(SceneViewGridPushBlock, AuthoredCellsHoldTheirSizeAndTheOriginOffsetModuloTheCell)
+{
+    constexpr double kOffsetTolerance = 1.0e-5;
+    constexpr float kOrthoHeight = 20.0f;
+    constexpr float kViewportHeight = 1080.0f;
+    const WorldPosition eye{300000.3, 2.0, 300000.7}; // render origin x = 300032, y = 0
+    const CameraData camera = MakeSceneViewCamera(eye);
+    const Vector4 cells(0.25f, -0.25f, 1.5f, 0.75f); // origin (0.25, -0.25), cells of 1.5 m by 0.75 m
+
+    const GameEngine::SceneViewGrid2DPushBlock block =
+        GameEngine::MakeSceneViewGrid2DPushBlock(camera, kOrthoHeight, kViewportHeight, kOpacity, kOpaqueGray, cells);
+    EXPECT_EQ(block.CellsAndPlane.z, 1.5f);
+    EXPECT_EQ(block.CellHeight, 0.75f);
+    EXPECT_NEAR(block.CellsAndPlane.x, 0.25, kOffsetTolerance) << "(300032 - 0.25) modulo 1.5";
+    EXPECT_NEAR(block.CellsAndPlane.y, 0.25, kOffsetTolerance) << "(0 + 0.25) modulo 0.75";
+
+    const Vector4 noHeight(0.25f, -0.25f, 1.5f, 0.0f);
+    const GameEngine::SceneViewGrid2DPushBlock none = GameEngine::MakeSceneViewGrid2DPushBlock(
+        camera, kOrthoHeight, kViewportHeight, kOpacity, kOpaqueGray, noHeight);
+    EXPECT_EQ(none.CellsAndPlane.z, 0.0f);
+    EXPECT_EQ(none.CellHeight, 0.0f);
 }
 
 // An eye more than 512 m above the plane y = 0 is in sector 1 on y: the 3D block holds the plane's height relative to

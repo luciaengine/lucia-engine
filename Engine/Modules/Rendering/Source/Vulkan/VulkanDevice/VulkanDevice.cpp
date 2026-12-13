@@ -12919,6 +12919,8 @@ static TextureFormat FromVkFormat(VkFormat f)
         return TextureFormat::ETC2_RGBA8_SRGB;
     case VK_FORMAT_BC3_UNORM_BLOCK:
         return TextureFormat::BC3_UNORM;
+    case VK_FORMAT_BC3_SRGB_BLOCK:
+        return TextureFormat::BC3_SRGB;
     case VK_FORMAT_BC5_UNORM_BLOCK:
         return TextureFormat::BC5_UNORM;
     case VK_FORMAT_BC7_UNORM_BLOCK:

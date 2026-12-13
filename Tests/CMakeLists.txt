@@ -222,7 +222,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/Engine/Assets)
   endif()
 
   # Fixture-consuming suites defined in earlier subdirectories (Engine/Tests,
-  # Engine/Modules/Graph/Tests, Engine/Modules/Rendering/Tests). Wired centrally
+  # Engine/Modules/Graph/Tests, Engine/Modules/Rendering/Tests, Apps/Editor/Tests). Wired centrally
   # here: this file is processed after them and only under BUILD_TESTING, where
   # StageTestAssets exists. Suites in Tests/* subdirectories are added after this
   # point, so those wire the dependency in their own CMakeLists.
@@ -253,7 +253,8 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/Engine/Assets)
       ShaderVariantKeyTests
       RuntimeHostTests
       EZTreeNativeTests
-      ParticleCompatibilityTests)
+      ParticleCompatibilityTests
+      EditorThumbnailTests)
     if(TARGET ${_ge_fixture_test})
       add_dependencies(${_ge_fixture_test} StageTestAssets)
     endif()

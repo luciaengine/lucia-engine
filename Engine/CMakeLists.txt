@@ -28,6 +28,7 @@ set(ENGINE_SOURCES
     Source/Assets/CubeLutAsset.cpp
     Source/Assets/CubeLutColorSettings.cpp
     Source/Assets/CoreAssetRegistrations.cpp
+    Source/Assets/DdsLayout.cpp
     Source/Assets/TextureAsset.cpp
     Source/Assets/TextureLevelFile.cpp
     Source/Assets/TextureAssetLoadStep.cpp
@@ -2363,6 +2364,7 @@ endif()
                 Tests/VideoTextureSystemTests.cpp
                 Tests/VideoPlayerTests.cpp
                 Tests/VideoFrameUploaderTests.cpp
+                Tests/TextureAssetDdsTests.cpp
                 Tests/TextureAssetKtx2Tests.cpp
                 Tests/TextureAssetReloadTests.cpp
                 Tests/TextureLevelFileTests.cpp

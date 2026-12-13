@@ -279,9 +279,16 @@ struct TerrainGPUParams
     // WorldSizeX/Z covers whole tiles. Its ground ends at WorldSize - LatticeOverhang.
     float32 LatticeOverhangX = 0.0f;
     float32 LatticeOverhangZ = 0.0f;
+    // The ground's response to surface wetness (Includes/terrain_wet_ground.glsl), 1 = physical:
+    // how far wet ground darkens, and how far a water film glosses it.
+    float32 WetDarkening = 1.0f;
+    float32 WetGloss = 1.0f;
+    // The roughness value of the material on the grass layer: the ground the grass grows on. The
+    // blade root takes its porosity from it, as the ground beside the root does.
+    float32 GrassGroundRoughness = 1.0f;
 };
 
-static_assert(sizeof(TerrainGPUParams) == 296, "TerrainGPUParams must be 296 bytes");
+static_assert(sizeof(TerrainGPUParams) == 308, "TerrainGPUParams must be 308 bytes");
 
 // Blades per square metre at the camera for this row, in the units the row's mode actually places:
 // cards for a texture-card terrain, blades otherwise. The placement kernels select the same way, so
