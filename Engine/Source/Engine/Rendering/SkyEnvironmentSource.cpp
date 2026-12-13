@@ -536,42 +536,6 @@ void SkyEnvironmentSource::RecordCaptureFace(RenderGraph::RGContext& ctx, uint32
     cl->Draw(3, 1);
 }
 
-void SkyEnvironmentSource::RecordMipDownsample(RenderGraph::RGContext& ctx,
-                                               ImageBasedLightingFeature& feature,
-                                               uint32_t dstMip) const
-{
-    auto* cl = ctx.Cmd;
-    auto* dev = ctx.GetDevice();
-    if (!cl || !dev || dstMip == 0)
-        return;
-
-    TextureViewHandle store = feature.GetEnvCaptureStoreView(dstMip);
-    // Single-mip source view: the sampled descriptor's claim must cover ONLY
-    // the RG-declared Read(mip dstMip-1) — the whole-chain view would claim
-    // ShaderReadOnly for the GENERAL-resident destination mip too (VUID-00344).
-    TextureViewHandle source = feature.GetEnvCaptureMipSampleView(dstMip - 1);
-    if (!store.IsValid() || !source.IsValid())
-        return;
-
-    PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_MipDownsamplePipelineId);
-    if (!pipe.IsValid())
-        return;
-    cl->SetPipeline(pipe);
-
-    DescriptorSetDesc dsd{};
-    dsd.layout = ImageBasedLightingFeature::ConvolveSet0();
-    dsd.transient = true;
-    dsd.debugName = "IBL_EnvMipDownsample_DS0";
-    DescriptorSetHandle ds = dev->CreateDescriptorSet(dsd);
-    dev->UpdateCombinedImageSamplerBinding(ds, 0, source, feature.GetCubeSampler());
-    dev->UpdateStorageImageBinding(ds, 1, store);
-    cl->BindDescriptorSet(0, ds, pipe);
-
-    const uint32_t size = feature.GetEnvCaptureSize() >> dstMip;
-    const uint32_t g = ((size > 0 ? size : 1u) + kGroup - 1) / kGroup;
-    cl->Dispatch(g, g, ImageBasedLightingFeature::kNumCaptureFaces);
-}
-
 void SkyEnvironmentSource::RecordDiffuseConvolve(RenderGraph::RGContext& ctx,
                                                  ImageBasedLightingFeature& feature) const
 {
@@ -804,7 +768,7 @@ void SkyEnvironmentSource::ScheduleBake(const EnvironmentBakeContext& ctx)
                 p.PreventCulling();
             },
             [self, feature = &feature, mip](RenderGraph::RGContext& c) {
-                self->RecordMipDownsample(c, *feature, mip);
+                feature->RecordEnvCaptureMipDownsample(c, self->m_MipDownsamplePipelineId, mip);
             });
     }
 

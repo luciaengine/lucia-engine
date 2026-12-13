@@ -145,8 +145,6 @@ class SceneReflectionProbeEnvironmentSource final : public IEnvironmentSource
     // The schedule's interval argument: < 0 for a Once probe.
     float RealtimeInterval() const;
     uint64_t NextBakeDigest();
-    bool RecordMipDownsample(GameEngine::Rendering::RenderGraph::RGContext& ctx,
-                             ImageBasedLightingFeature& feature, uint32_t dstMip) const;
     bool RecordDiffuseConvolve(GameEngine::Rendering::RenderGraph::RGContext& ctx,
                                ImageBasedLightingFeature& feature) const;
     bool RecordSpecularPrefilter(GameEngine::Rendering::RenderGraph::RGContext& ctx,

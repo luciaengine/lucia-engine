@@ -117,11 +117,6 @@ class SkyEnvironmentSource final : public IEnvironmentSource
     void AddCaptureFacePass(GameEngine::Rendering::RenderGraph::RGFrame& frame, const char* name, int32_t phase,
                             GameEngine::Rendering::RenderGraph::RGTexture cube, uint32_t size, uint32_t face,
                             const Mathematics::Vector3& eyeUp) const;
-    // Box-downsample the env cube's mip `dstMip` from `dstMip - 1`. Run for each
-    // mip 1..N-1 after the capture renders mip 0, so the convolve/prefilter read a
-    // pre-blurred chain (kills the residual horizon-glow banding).
-    void RecordMipDownsample(GameEngine::Rendering::RenderGraph::RGContext& ctx,
-                             ImageBasedLightingFeature& feature, uint32_t dstMip) const;
     void RecordDiffuseConvolve(GameEngine::Rendering::RenderGraph::RGContext& ctx,
                                ImageBasedLightingFeature& feature) const;
     // `bakedLutDigest` is the digest `bakedLut` held at declaration. The bake records `bakedDigest` only

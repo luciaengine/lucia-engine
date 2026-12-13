@@ -337,43 +337,6 @@ CameraRanges SceneReflectionProbeEnvironmentSource::MakeFaceRanges() const
     return {kCaptureNearPlane, std::max(requestedFar, 1.0f)};
 }
 
-bool SceneReflectionProbeEnvironmentSource::RecordMipDownsample(RenderGraph::RGContext& ctx,
-                                                                ImageBasedLightingFeature& feature,
-                                                                uint32_t dstMip) const
-{
-    auto* cl = ctx.Cmd;
-    auto* dev = ctx.GetDevice();
-    if (!cl || !dev || dstMip == 0)
-        return false;
-
-    TextureViewHandle store = feature.GetEnvCaptureStoreView(dstMip);
-    // Single-mip source view: the sampled descriptor's claim must cover ONLY
-    // the RG-declared Read(mip dstMip-1) — the whole-chain view would claim
-    // ShaderReadOnly for the GENERAL-resident destination mip too (VUID-00344).
-    TextureViewHandle source = feature.GetEnvCaptureMipSampleView(dstMip - 1);
-    if (!store.IsValid() || !source.IsValid())
-        return false;
-
-    PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_MipDownsamplePipelineId);
-    if (!pipe.IsValid())
-        return false;
-    cl->SetPipeline(pipe);
-
-    DescriptorSetDesc dsd{};
-    dsd.layout = ImageBasedLightingFeature::ConvolveSet0();
-    dsd.transient = true;
-    dsd.debugName = "IBL_SceneProbeEnvMipDownsample_DS0";
-    DescriptorSetHandle ds = dev->CreateDescriptorSet(dsd);
-    dev->UpdateCombinedImageSamplerBinding(ds, 0, source, feature.GetCubeSampler());
-    dev->UpdateStorageImageBinding(ds, 1, store);
-    cl->BindDescriptorSet(0, ds, pipe);
-
-    const uint32_t size = feature.GetEnvCaptureSize() >> dstMip;
-    const uint32_t g = ((size > 0 ? size : 1u) + kProbeConvolveGroup - 1) / kProbeConvolveGroup;
-    cl->Dispatch(g, g, ImageBasedLightingFeature::kNumCaptureFaces);
-    return true;
-}
-
 bool SceneReflectionProbeEnvironmentSource::RecordDiffuseConvolve(RenderGraph::RGContext& ctx,
                                                                   ImageBasedLightingFeature& feature) const
 {
@@ -628,7 +591,7 @@ void SceneReflectionProbeEnvironmentSource::ScheduleBake(const EnvironmentBakeCo
         },
         [this, feature = &feature, downsample, diffuse, mip](RenderGraph::RGContext& c) {
             const auto begin = std::chrono::steady_clock::now();
-            const bool recorded = downsample ? RecordMipDownsample(c, *feature, mip) :
+            const bool recorded = downsample ? feature->RecordEnvCaptureMipDownsample(c, m_MipDownsamplePipelineId, mip) :
                 diffuse ? RecordDiffuseConvolve(c, *feature) : RecordSpecularPrefilter(c, *feature, mip);
             m_FilterRecordMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
             if (recorded) ++m_FilterStep;
