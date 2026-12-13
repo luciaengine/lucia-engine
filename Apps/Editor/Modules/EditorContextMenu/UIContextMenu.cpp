@@ -29,10 +29,10 @@ std::unordered_map<Platform::Window*, UIManager*> s_WindowRegistry;
 
 constexpr float kContextMenuViewportMargin = 4.0f;
 constexpr float kContextMenuMinWidth = 150.0f;
-// Space between a submenu and the panel it opens from: enough that the two
-// rounded panels read as separate surfaces, never so much that the pointer
-// crosses dead space on its way in.
-constexpr float kSubmenuGap = 2.0f;
+// Border (1px) + top padding (4px) of .context-menu: the submenu panel rises by
+// this so its FIRST ROW top-aligns with the parent item, the way NSMenu aligns
+// a submenu. Must track the .context-menu padding in widgets.css.
+constexpr float kSubmenuAlignInset = 5.0f;
 
 // Stable id so the query field can be focused by id and driven by automation.
 // One context menu is open at a time, so one id suffices.
@@ -159,7 +159,7 @@ public:
     }
 
     /// `anchor` is the parent row, `parentPanel` the panel holding it: the
-    /// submenu opens beside the panel, level with the row.
+    /// submenu opens at the row's right edge, its first row level with the row.
     void SetSubmenuAnchor(UIElement* anchor, UIElement* parentPanel)
     {
         m_Anchor = anchor;
@@ -169,8 +169,8 @@ public:
             // Same reason SetPreferredPosition applies immediately: the first
             // frame renders before the clamp pass can run on a settled size,
             // and a submenu must not spend it at the panel default position.
-            const float x = parentPanel->GetLayoutX() + parentPanel->GetLayoutWidth() + kSubmenuGap;
-            const float y = anchor->GetLayoutY();
+            const float x = anchor->GetLayoutX() + anchor->GetLayoutWidth();
+            const float y = anchor->GetLayoutY() - kSubmenuAlignInset;
             Style()
                 .Set(Style::PositionLeft, StyleLength::Px(x))
                 .Set(Style::PositionTop, StyleLength::Px(y))
@@ -276,10 +276,10 @@ public:
         {
             const UI::Layout::SubmenuAnchor anchor{
                 {
-                    m_AnchorPanel->GetLayoutX(),
-                    m_AnchorPanel->GetLayoutY(),
-                    m_AnchorPanel->GetLayoutWidth(),
-                    m_AnchorPanel->GetLayoutHeight(),
+                    m_Anchor->GetLayoutX(),
+                    m_Anchor->GetLayoutY(),
+                    m_Anchor->GetLayoutWidth(),
+                    m_Anchor->GetLayoutHeight(),
                 },
                 m_Anchor->GetLayoutY(),
             };
@@ -289,7 +289,7 @@ public:
                 GetLayoutWidth(),
                 GetLayoutHeight(),
                 kContextMenuViewportMargin,
-                kSubmenuGap,
+                0.0f,
                 FirstRowInset());
         }
         else
