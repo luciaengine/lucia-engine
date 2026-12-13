@@ -1,4 +1,4 @@
-// The Dimensions column of the Assets panel list view: the size of DDS and KTX2 files, read from
+// The Dimensions column of the Assets panel list view: the size of DDS, KTX1 and KTX2 files, read from
 // their headers, and no size for a file whose header is cut short.
 
 #include <gtest/gtest.h>
@@ -81,6 +81,23 @@ TEST_F(AssetsListDimensionsTest, ShowsTheSizeOfDdsFiles)
     }
 }
 
+TEST_F(AssetsListDimensionsTest, ShowsTheSizeOfKtx1Files)
+{
+    const fs::path fixtures = TestPaths::StagedRoot() / "Engine/Tests/Fixtures/Ktx1";
+    const std::vector<std::pair<const char*, const char*>> expected{
+        {"rgba8_8x4_mips.ktx", "8 x 4"},
+        {"rgba8_8x4_mips_big_endian.ktx", "8 x 4"},
+        {"bc1_16x16_mips.ktx", "16 x 16"},
+        {"bc7_8x8_srgb_mips.ktx", "8 x 8"},
+    };
+    for (const auto& [name, dimensions] : expected)
+    {
+        const fs::path copy = m_Dir.Path() / name;
+        fs::copy_file(fixtures / name, copy);
+        EXPECT_EQ(DimensionsOf(copy), dimensions) << name;
+    }
+}
+
 TEST_F(AssetsListDimensionsTest, ShowsTheSizeOfKtx2Files)
 {
     const std::vector<uint8> tga = UncompressedTga(16, 8);
@@ -112,8 +129,14 @@ TEST_F(AssetsListDimensionsTest, ShowsNoSizeForATruncatedHeader)
     ktx2.resize(40);
     WriteFile(m_Dir.Path() / "cut.ktx2", ktx2);
 
+    // Ends before the base height of the 64-byte KTX1 header.
+    std::vector<uint8> ktx1 = ReadFile(TestPaths::StagedRoot() / "Engine/Tests/Fixtures/Ktx1/rgba8_8x4_mips.ktx");
+    ktx1.resize(40);
+    WriteFile(m_Dir.Path() / "cut.ktx", ktx1);
+
     EXPECT_EQ(DimensionsOf(m_Dir.Path() / "cut.dds"), "-");
     EXPECT_EQ(DimensionsOf(m_Dir.Path() / "cut.ktx2"), "-");
+    EXPECT_EQ(DimensionsOf(m_Dir.Path() / "cut.ktx"), "-");
 }
 
 } // namespace
