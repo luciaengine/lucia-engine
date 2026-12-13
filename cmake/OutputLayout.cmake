@@ -197,14 +197,16 @@ endfunction()
 # by moving it aside and re-running). Do not re-derive the call list from
 # linkage; it would sweep in most of the test tree for nothing.
 #
-# The staging is a stamped custom target, not a POST_BUILD, because a POST_BUILD
-# only runs when the target relinks — that leaves a node-only edit staged stale
-# with the build reporting "no work to do".
+# The staging is a custom command, not a POST_BUILD, because a POST_BUILD only
+# runs when the target relinks — that leaves a node-only edit staged stale with
+# the build reporting "no work to do". Its outputs are the staged files, so the
+# next build restores a staged file or tree that was deleted; an app bundle, whose
+# content directory an OUTPUT cannot name, keeps a stamp instead.
 #
 # Deletes are handled by two things together. The glob is written to a list
 # file, so adding OR removing a node file rewrites it and re-fires the recipe:
 # depending on the globbed inputs alone cannot detect a delete, because the
-# stamp is then newer than every input that remains. And the copy is followed
+# outputs are then newer than every input that remains. And the copy is followed
 # by the mirror prune (cmake/PruneStagedMirrorOrphans.cmake), because
 # copy_directory never deletes: a deleted node file would otherwise survive in
 # the staged tree and keep compiling. The prune removes only what this mirror
@@ -246,22 +248,34 @@ function(ge_stage_shader_graph_nodes target_name)
     file(CONFIGURE OUTPUT "${_ge_nodes_list}" CONTENT "${_ge_nodes_inputs}" @ONLY)
 
     set(_ge_nodes_dest "${_ge_content_dir}/Assets/Shaders/Graph/Nodes")
-    set(_ge_nodes_stamp
-      "${CMAKE_CURRENT_BINARY_DIR}/stage-stamps/graph-nodes-${_ge_dest_key}-$<CONFIG>.stamp")
+    # A bundle's content directory names its target, which an OUTPUT cannot, so a bundle uses a stamp.
+    set(_ge_nodes_outputs "")
+    set(_ge_nodes_touch "")
+    if(_ge_is_bundle)
+      set(_ge_nodes_outputs
+        "${CMAKE_CURRENT_BINARY_DIR}/stage-stamps/graph-nodes-${_ge_dest_key}-$<CONFIG>.stamp")
+      set(_ge_nodes_touch COMMAND ${CMAKE_COMMAND} -E touch "${_ge_nodes_outputs}")
+    else()
+      foreach(_ge_nodes_input IN LISTS _ge_nodes_inputs)
+        file(RELATIVE_PATH _ge_nodes_relative "${_ge_nodes_src}" "${_ge_nodes_input}")
+        list(APPEND _ge_nodes_outputs "${_ge_nodes_dest}/${_ge_nodes_relative}")
+      endforeach()
+    endif()
     set(_ge_prune_script "${CMAKE_SOURCE_DIR}/cmake/PruneStagedMirrorOrphans.cmake")
 
-    add_custom_command(OUTPUT "${_ge_nodes_stamp}"
-      COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${_ge_nodes_src}" "${_ge_nodes_dest}"
+    # copy_directory writes every file, so each output is newer than its input after the recipe.
+    add_custom_command(OUTPUT ${_ge_nodes_outputs}
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${_ge_nodes_src}" "${_ge_nodes_dest}"
       COMMAND ${CMAKE_COMMAND}
         "-DSRC=${_ge_nodes_src}" "-DDST=${_ge_nodes_dest}"
         "-DMANIFEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/stage-stamps/$<CONFIG>/mirror-manifests"
         -P "${_ge_prune_script}"
-      COMMAND ${CMAKE_COMMAND} -E touch "${_ge_nodes_stamp}"
+      ${_ge_nodes_touch}
       DEPENDS ${_ge_nodes_inputs} "${_ge_nodes_list}" "${_ge_prune_script}"
       COMMENT "Staging shader-graph node helpers beside ${_ge_layout_dir}"
       VERBATIM
     )
-    add_custom_target(${_ge_stage_target} DEPENDS "${_ge_nodes_stamp}")
+    add_custom_target(${_ge_stage_target} DEPENDS ${_ge_nodes_outputs})
     set_target_properties(${_ge_stage_target} PROPERTIES FOLDER "Staging")
   endif()
   add_dependencies(${target_name} ${_ge_stage_target})
