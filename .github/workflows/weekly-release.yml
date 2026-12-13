@@ -297,6 +297,12 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+      - name: Scratch only - take the staging tool from the scratch commit
+        shell: bash
+        run: |
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout FETCH_HEAD -- Tools/Web/stage_web_editor.py
+          git status --short
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
