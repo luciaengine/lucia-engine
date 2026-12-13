@@ -322,9 +322,13 @@ jobs:
           tools="$PWD/build/web-host/vcpkg_installed/arm64-osx/tools"
           export PATH="$tools/shaderc:$tools/spirv-tools:$PATH"
           python3 Tools/ShaderCook/toolchain/setup.py
-          # Activating the SDK exports the compiler and its tools into this shell.
+          # Activating the SDK exports the compiler and its tools into this shell. The script
+          # expects a shell without errexit and pipefail, and returns its own status.
+          set +eo pipefail
           source Tools/emsdk/setup.sh
-          test "$_ge_emsdk_status" -eq 0
+          status=$?
+          set -eo pipefail
+          test "$status" -eq 0
           cmake --preset wasm-release -B build/web-editor -DGE_WEB_MANAGED_EDITOR=ON \
             -DGE_COMPONENT_SCANNER_EXECUTABLE="$PWD/build/web-host/bin/Release/Tools/ComponentScanner" \
             -DGE_WEB_SHADERPKG_DIR="$PWD/build/web-host/Shaders" \
