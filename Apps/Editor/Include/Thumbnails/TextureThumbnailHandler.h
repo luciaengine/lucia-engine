@@ -18,11 +18,23 @@ namespace JobSystem
 class WorkStealingThreadPool;
 }
 
+namespace GameEngine::Image
+{
+template <typename Sample>
+struct PixelImage;
+using Image8 = PixelImage<uint8_t>;
+enum class ResampleColorSpace : uint8_t;
+} // namespace GameEngine::Image
+
 namespace GameEngine
 {
 
+class ByteBuffer;
+
 // Generates downscaled PNG thumbnails for texture assets, so the asset browser
 // and search results bind a small image instead of the full-resolution source.
+// A texture container (DDS, KTX, KTX2) loads through TextureAsset, and the
+// thumbnail comes from its level nearest the thumbnail size.
 //
 // Threading: GetOrRequest runs on its caller's thread — the UI thread, both for
 // direct panel requests and for the asset browser's deferred request pump — and
@@ -70,7 +82,8 @@ public:
     std::string GetOrRequestInlineImage(const std::filesystem::path& image,
                                         std::function<void(const std::string& path)> onReady);
 
-    // Largest source this handler will decode, in pixels. Decoding is a whole-
+    // Largest source this handler will decode, in pixels; for a texture
+    // container, the largest level it decodes. Decoding is a whole-
     // image RGBA8 allocation (4 bytes/px, plus the compressed bytes until they
     // are released), and kMaxDecodesInFlight of them run at once while the
     // browser works through a folder's cells. 4096x4096 covers the texture sizes that
@@ -85,11 +98,11 @@ public:
     // decided by timestamp at request time, not by the name.
     static std::string MakeCacheFileName(const std::filesystem::path& assetPath);
 
-    // True when the engine's CPU image decoder (Image::Decode8, stb_image)
-    // can produce an RGBA8 payload for this extension AND the asset registry
-    // routes that extension here. Container formats that decode to GPU blocks
-    // (.ktx/.ktx2/.dds) and vector sources (.svg) are excluded: those keep
-    // ThumbnailService's raw-source fallback.
+    // True when the asset registry routes this extension here and the handler
+    // can make RGBA8 pixels from it: an image file that Image::Decode8
+    // (stb_image) reads, or a texture container that TextureAsset loads
+    // (.dds, .ktx, .ktx2). Vector sources (.svg) and .exr are excluded: those
+    // keep ThumbnailService's raw-source fallback.
     static bool IsDecodableSourceExtension(const std::filesystem::path& assetPath);
 
     // Number of full source decodes begun since process start. A cache hit, a
@@ -169,6 +182,18 @@ private:
                                      FileTime sourceTime,
                                      int longEdge,
                                      DeclineReason* outDeclineReason);
+
+    // Decodes the image file in `bytes` to RGBA8 and releases `bytes`. False, with
+    // `outDeclineReason` set, when the handler declines the source.
+    static bool DecodeImageFile(ByteBuffer& bytes, const std::filesystem::path& sourcePath, int longEdge,
+                                Image::Image8& outPixels, DeclineReason* outDeclineReason);
+
+    // Loads the texture container in `bytes` through TextureAsset, releases `bytes` and
+    // decodes the level nearest `longEdge` to RGBA8. `outColorSpace` is how to filter
+    // those pixels. False, with `outDeclineReason` set, when the handler declines the source.
+    static bool DecodeTextureContainer(ByteBuffer& bytes, const std::filesystem::path& sourcePath, int longEdge,
+                                       Image::Image8& outPixels, Image::ResampleColorSpace& outColorSpace,
+                                       DeclineReason* outDeclineReason);
 
     // Publishes one decode job into the pool's background lane. The job body is
     // DecodeNextQueuedThumbnail, which decodes the queue's head and then either chains
