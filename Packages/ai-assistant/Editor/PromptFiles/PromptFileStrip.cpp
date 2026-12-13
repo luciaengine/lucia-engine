@@ -105,7 +105,8 @@ void WritePictureFile(const std::filesystem::path& path, const PromptFile& image
     Image::Image8 picture = Image::Decode8(bytes, image.Name, Image::DecodeChannels::Rgba);
     const auto longEdge = static_cast<uint32_t>(TextureThumbnailHandler::kThumbLongEdge);
     if (picture.Valid && std::max(picture.Width, picture.Height) > longEdge)
-        picture = Image::ResampleToLongEdge(picture.Pixels, picture.Width, picture.Height, longEdge);
+        picture = Image::ResampleToLongEdge(picture.Pixels, picture.Width, picture.Height, longEdge,
+                                               Image::ResampleColorSpace::Srgb);
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     if (!picture.Valid || !Image::WritePngFile(path, picture.Pixels, picture.Width, picture.Height))

@@ -524,7 +524,8 @@ TextureThumbnailHandler::Outcome TextureThumbnailHandler::GenerateThumbnail(
     // averaging those in gamma space darkens every thumbnail. Alpha weights the
     // color taps and stays off the transfer curve.
     const Image::Image8 resized = Image::ResampleToLongEdge(decoded.Pixels, decoded.Width, decoded.Height,
-                                                            static_cast<uint32_t>(longEdge));
+                                                            static_cast<uint32_t>(longEdge),
+                                                            Image::ResampleColorSpace::Srgb);
     if (!resized.Valid)
     {
         Logger::Log::Warning("TextureThumbnailHandler: downscale failed for '{}'",
