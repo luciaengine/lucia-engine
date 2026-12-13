@@ -22,6 +22,9 @@ namespace RG = Rendering::RenderGraph;
 namespace
 {
 constexpr uint32 kTargetViewSamples = 4;
+// A target view's linear exposure: the reference white (203 nits) stores as 1, the scene-linear value a later view
+// samples.
+constexpr float32 kTargetViewExposure = 1.0f;
 constexpr ColorLinear kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 constexpr Rendering::TextureFormat kCanvasFormat = Rendering::TextureFormat::R16G16B16A16_FLOAT;
 constexpr uint32 kCanvasUsage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
@@ -135,11 +138,14 @@ void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId)
                               m_RenderServices.GetTaaSequenceLength());
     Engine::Renderer::ViewRegistry::CameraExposure exposure{};
     exposure.Mode = static_cast<int32>(Components::ExposureMode::Fixed);
-    exposure.Exposure = 1.0f;
+    exposure.Exposure = kTargetViewExposure;
     views.SetCameraExposure(pooled.CameraId, exposure);
-    // Scene-linear, as a texture a later view samples: no look, and no screen-space or temporal effect.
+    // Scene-linear, as a texture a later view samples: no look, and no screen-space or temporal effect. The override
+    // replaces the world's settings whole, so it carries the exposure itself, not the world's default sensor.
     views.ClearViewPostProcessOverride(pooled.View);
     Engine::Renderer::PostProcessSettings post = m_RenderServices.GetEffectivePostProcessSettings(pooled.View, worldId);
+    post.Exposure = kTargetViewExposure;
+    post.ExposureCompensationEv = 0.0f;
     post.ViewOutput = Engine::Renderer::PostProcessViewOutput::NoLook;
     post.AutoExposureActive = false;
     post.DayCycleExposureEv = 0.0f;
