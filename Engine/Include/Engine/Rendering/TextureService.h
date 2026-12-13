@@ -306,9 +306,19 @@ class TextureService
     // yield Null and route to embedded handling.
     GUID ResolveTextureRefGuid(const std::string& guidStr, const std::string& pathStr) const;
 
+    /// Makes `texture` the GPU texture of `textureGuid`, a GUID that names no asset (a texture made at
+    /// run time). GetOrUpload returns it, IsUploadPending is false for it, and Evict and Shutdown keep it.
+    /// The caller owns the texture: it calls WithdrawExternalTexture before it frees the texture.
+    /// A second call for the same GUID replaces the texture.
+    void PublishExternalTexture(const GUID& textureGuid, Rendering::TextureHandle texture);
+    /// Removes the entry PublishExternalTexture added. The texture stays alive. GetOrUpload of a
+    /// withdrawn GUID logs once and returns an invalid handle.
+    void WithdrawExternalTexture(const GUID& textureGuid);
+
     // Drop a single texture from the GPU + bindless caches so the next
     // GetOrUpload reloads (skybox HDRI swaps, hot-reload paths). Repairs
     // material bindings to defaults first and re-queues them for rebind.
+    // An external texture (PublishExternalTexture) stays.
     void Evict(const GUID& textureGuid);
     // Thread-safe, non-blocking request to re-upload a texture (e.g. after an
     // import-setting change). The swap runs on the render thread at the next
@@ -906,6 +916,8 @@ class TextureService
     std::vector<MaterialMipStepPlanner::Stream> m_MaterialMipPlanInput; // AdvanceMaterialMipStreams scratch
     FlatSet<GUID> m_FullTextureRequests;
     FlatSet<GUID> m_HotSwapTextureRequests;
+    // The GUIDs whose m_TextureGPUCache entry PublishExternalTexture added. Their owner frees the texture.
+    FlatSet<GUID> m_ExternalTextureGuids;
     std::vector<PendingGpuUpload> m_PendingGpuUploads;
     std::vector<PendingTextureBind> m_PendingTextureBinds;
     // The render.texture-upload gate; null until ReportLoadingWork. It reads the binds

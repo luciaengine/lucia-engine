@@ -52,13 +52,15 @@ git config rerere.autoupdate true
 
 4. Resolve each conflict with the policy in [Resolve conflicts](#resolve-conflicts). Then commit the merge.
 
-5. Configure, build, and run the focused suites on the merged tree. A rendering, GPU, or runtime change also needs a check in a running editor.
+5. Run both checks in [Check that the import kept the Lucia changes](#check-that-the-import-kept-the-lucia-changes). Restore each dropped change in the import branch before you continue.
 
-6. Open the pull request. The body gives the OpenEngine commit, the conflict count, each conflict resolution that is not obvious, and the divergence report.
+6. Configure, build, and run the focused suites on the merged tree. A rendering, GPU, or runtime change also needs a check in a running editor.
 
-7. Merge the pull request with **Create a merge commit**.
+7. Open the pull request. The body gives the OpenEngine commit, the conflict count, each conflict resolution that is not obvious, the divergence report, and the result of both checks: each reported commit with "kept", "moved", or "removed on purpose" and the reason.
 
-8. Make sure that `main` records the import. The command exits with 0 when the OpenEngine commit is an ancestor of `main`.
+8. Merge the pull request with **Create a merge commit**.
+
+9. Make sure that `main` records the import. The command exits with 0 when the OpenEngine commit is an ancestor of `main`.
 
    ```bash title="Check that main contains the OpenEngine commit"
    git fetch origin
@@ -71,13 +73,39 @@ git config rerere.autoupdate true
 
 | Conflict | Resolution |
 |---|---|
-| Both projects built the same feature | Keep the OpenEngine version. Then add the Lucia behavior on top of it, in the same subsystem. The engine keeps one implementation of each feature. |
-| An OpenEngine fix touches a Lucia change | Keep the OpenEngine fix. Apply the Lucia change again on top of it. |
+| Both projects built the same feature | Compare the two versions: behavior, quality, performance, and tests. Keep the version that is better for the engine. Then add what the other version does better on top of it, in the same subsystem. The engine keeps one implementation of each feature. The pull request body names the version that was kept and gives the reason. |
+| An OpenEngine fix touches a Lucia change | Read both. When they fix the same problem, keep the better fix. When they fix different problems, keep both: apply one on top of the other. |
 | A Lucia-only change in an OpenEngine file | Keep the Lucia change. |
 | Lucia deleted a file that OpenEngine changed | Read the OpenEngine change. Keep the deletion if Lucia does not need the file. |
 | A test or a fixture | Keep both sets of cases when both sides added cases. Make sure that each test still runs. |
 
-Do not resolve a conflict by a choice of one side for the whole file without a read of the other side. That choice removes the work of the other side with no record.
+Neither side has priority. The better code stays, and the origin of a version is not a reason to keep it. Do not resolve a conflict by a choice of one side for the whole file without a read of the other side. That choice removes the work of the other side with no record.
+
+## Check that the import kept the Lucia changes
+
+A merge can drop a Lucia change with no conflict. When OpenEngine rewrites the lines around a Lucia edit, or a conflict is resolved to the OpenEngine side, the tree builds, the suites pass, and the Lucia behavior is gone. `Tools/Scripts/check-openengine-import.py` finds these changes. Run both modes on the import branch after the merge commit.
+
+```bash title="Lucia changes that an earlier import dropped"
+python3 Tools/Scripts/check-openengine-import.py watch HEAD
+```
+
+`watch` reads `Tools/Scripts/openengine-import-watch-list.txt`. Each entry names a file, a text that the file must contain, and the behavior that the text keeps. An entry that is not in the tree is a change that this import dropped again. The pull request that restores a dropped change adds its entry to the list.
+
+```bash title="Lucia commits whose lines the merge dropped"
+python3 Tools/Scripts/check-openengine-import.py losses origin/main HEAD
+```
+
+`losses` reads each Lucia commit since the last import. It reports a commit when a file had at least 4 of the commit's lines before the merge and lost 40% or more of them in the merge. The run reads each commit, so it takes some minutes.
+
+A reported commit is a candidate, not a defect. Read the file before the merge and after it:
+
+| What the two versions show | What to do |
+|---|---|
+| The lines moved to another file or have another form, and the behavior is there | Nothing. Write "moved" in the pull request body. |
+| OpenEngine replaced the feature and Lucia accepts the replacement | Nothing. Write "removed on purpose" and the reason. |
+| The behavior is gone | Restore it on top of the OpenEngine code in the import branch, with a test that fails without it, and add an entry to the watch list. |
+
+The import of v2026.12.0-alpha.1 (`89bac1885`) did not have this check. Its audit found 86 candidates in 1053 Lucia commits. 77 were moved, 2 were removed on purpose, and 7 were dropped: the watch list holds the 7. The 2 removed on purpose are the cleanup gate allowlist of #547, which the import regenerated, and the night tint in the star presets of #592, which the OpenEngine sky replaced.
 
 ## Keep the divergence small
 
@@ -85,9 +113,9 @@ The cost of each import increases with the number of OpenEngine lines that Lucia
 
 | Change | Where it goes |
 |---|---|
-| A general fix or a performance improvement | Make the smallest edit to the OpenEngine file, in a commit of its own. If a later OpenEngine release fixes the same problem, keep the OpenEngine fix at that import and remove the Lucia edit. |
+| A general fix or a performance improvement | Make the smallest edit to the OpenEngine file, in a commit of its own. If a later OpenEngine release fixes the same problem, compare the two fixes at that import and keep the better one. When the OpenEngine fix is as good, keep it and remove the Lucia edit: that makes the divergence smaller. |
 | A Lucia-only feature | A module that Lucia owns, connected through the engine registries. Do not add the feature to an OpenEngine hub file. |
-| A feature that OpenEngine is building | Use the OpenEngine version, and extend it. Before you start work in a subsystem that OpenEngine owns, look at the open OpenEngine work in that subsystem. |
+| A feature that OpenEngine is building | Before you start work in a subsystem that OpenEngine owns, look at the open OpenEngine work in that subsystem. Build on it when it is the better base. When the Lucia design is better, build that, and expect a conflict at the import. |
 | An edit to an OpenEngine file that you cannot avoid | Keep it small. The divergence report shows it at each import. |
 
 ## Report the divergence

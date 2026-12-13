@@ -137,6 +137,16 @@ struct PageTextureSampling
 };
 static_assert(sizeof(PageTextureSampling) == 48, "PageTextureSampling is the ABI's 48-byte block");
 
+/// The handle sequences of a page's run-time resources. Each sequence counts from 1.
+enum class PageHandleSpace : uint8_t
+{
+    RenderResource, ///< Meshes and materials (PageRenderResources).
+    Texture,        ///< Textures (PageTextures).
+};
+
+/// The GUID that names `handle` of `space`. The renderer keys it like an asset GUID.
+GUID PageResourceGuid(PageHandleSpace space, uint32_t handle);
+
 /// Every call checks its arguments and handles first, then that `renderServices` is not null (the
 /// renderer ge_create brings up), and fails with the last error naming `call`.
 class PageRenderResources
