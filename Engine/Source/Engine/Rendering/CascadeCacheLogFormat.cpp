@@ -107,7 +107,7 @@ bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window,
         CascadeCacheDirtyCause::CameraChanged, CascadeCacheDirtyCause::CascadeFitChanged,
         CascadeCacheDirtyCause::CullNotSettled, CascadeCacheDirtyCause::CasterDeformed};
     // An under-draw for one of these reasons waits on content or on an empty slice. Its re-render is owed.
-    constexpr DepthUnderDrawReason kPendingReasons[] = {
+    constexpr DepthUnderDrawReason kOwedReasons[] = {
         DepthUnderDrawReason::EmptySlice,          DepthUnderDrawReason::MaterialPending,
         DepthUnderDrawReason::MeshPending,         DepthUnderDrawReason::MeshNotDrawable,
         DepthUnderDrawReason::TexturesPending,     DepthUnderDrawReason::DepthVariantPending,
@@ -115,7 +115,7 @@ bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window,
     uint64_t expected = 0;
     for (const CascadeCacheDirtyCause cause : kMotionCauses)
         expected += window.CauseCounts[static_cast<size_t>(cause)];
-    for (const DepthUnderDrawReason reason : kPendingReasons)
+    for (const DepthUnderDrawReason reason : kOwedReasons)
         expected += underDrawReasons[static_cast<size_t>(reason)];
     const uint64_t misses =
         window.Evaluated - window.CauseCounts[static_cast<size_t>(CascadeCacheDirtyCause::Cached)];

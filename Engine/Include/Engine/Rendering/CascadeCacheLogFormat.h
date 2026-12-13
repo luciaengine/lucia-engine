@@ -31,11 +31,9 @@ std::string FormatCascadeCacheCauseHistogram(const CascadeShadowCache::StatsWind
 std::string FormatCascadeCacheCauseHistogramForCascade(const CascadeShadowCache::StatsWindow& windows,
                                                        uint32_t cascade, uint64_t casterContentVersion);
 
-// True when an enabled cache's full window of one cascade is an invalidation storm: no evaluation is a hit (a skip or
-// a restore of a kept static layer), and expected re-renders do not explain the misses. A re-render is expected for
-// camera, fit, cull-settle or caster-deformation motion, and for an under-draw that waits on pending content or an
-// empty slice. `underDrawReasons` holds the view's counts for the same window. `windowFrames` is the minimum number of
-// evaluations in a full window.
+// True when a full window of one cascade of an enabled cache is an invalidation storm: it has no hit, and motion and
+// owed under-draws do not explain its misses. `underDrawReasons` holds that cascade's counts for the same window.
+// `windowFrames` is the minimum number of evaluations in a full window.
 bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window,
                                const DepthUnderDrawReasonCounts& underDrawReasons, bool enabled,
                                uint32_t windowFrames);
