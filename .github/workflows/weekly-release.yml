@@ -187,12 +187,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          # The arm64 build compiles the Editroom workspace, which needs the Xcode 27 SDK.
+          - runner: xcode-27
             arch: arm64
             preset: macos-arm64-ninja
+            xcode: /Applications/Xcode_27.2.app
           - runner: macos-26-intel
             arch: x86_64
             preset: macos-x64-ninja
+            xcode: ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 330
     steps:
@@ -203,6 +206,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Select Xcode
+        if: matrix.xcode != ''
+        run: |
+          sudo xcode-select -s "${{ matrix.xcode }}"
+          xcodebuild -version
       - name: Install build dependencies
         run: brew install ninja pkg-config molten-vk autoconf autoconf-archive automake libtool
       - name: Configure and build Release
