@@ -1,15 +1,24 @@
 #include <gtest/gtest.h>
 
+#include "AssetCore/GUID.h"
+#include "Components/Rendering/Skybox.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SkyRenderFeature.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/BindlessResourceManager.h"
 
 #include "EngineLogCapture.h"
 #include "ScopedStdStreamCapture.h"
+#include "TemporaryWorkspaceEngineFixture.h"
 #include "TestDeviceHelper.h"
 
 #include "Logger/LogLevel.h"
 #include "Logger/Logger.h"
+#include "Types/StringUtils.h"
 
 #include <atomic>
 #include <set>
@@ -213,6 +222,110 @@ TEST_F(RenderServicesBindlessTest, DiscardTextureDeferred_DoesNotAffectOtherText
 
     m_rs.Textures().FlushPendingUploads();
     m_device->DestroyTexture(texB);
+}
+
+// --- External textures (a texture made at run time, named by a GUID with no asset) ---
+
+// GetOrUpload of a GUID with no entry asks the AssetManager, so the engine runs.
+class ExternalTextureTest : public Testing::TemporaryWorkspaceEngineFixture
+{
+  protected:
+    void SetUp() override
+    {
+        TemporaryWorkspaceEngineFixture::SetUp();
+        if (HasFatalFailure())
+            return;
+        m_Device = CreateVulkanDeviceFast();
+        if (!m_Device)
+            GTEST_SKIP() << "No Vulkan device available";
+        ASSERT_TRUE(m_Services.Initialize(m_Device.get()));
+    }
+
+    void TearDown() override
+    {
+        m_Services.Shutdown();
+        if (m_Device)
+            m_Device->Shutdown();
+        TemporaryWorkspaceEngineFixture::TearDown();
+    }
+
+    TextureHandle CreateTexture() const
+    {
+        TextureDesc desc{};
+        desc.width = 1;
+        desc.height = 1;
+        desc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource);
+        return m_Device->CreateTexture(desc);
+    }
+
+    std::unique_ptr<IDevice> m_Device;
+    RenderServices m_Services;
+};
+
+TEST_F(ExternalTextureTest, AnExternalTextureResolvesSurvivesEvictAndEndsAtWithdraw)
+{
+    TextureService& textures = m_Services.Textures();
+    const TextureHandle tex = CreateTexture();
+    const GUID guid = GUID::Generate();
+
+    textures.PublishExternalTexture(guid, tex);
+    EXPECT_EQ(textures.GetOrUpload(guid), tex);
+    EXPECT_FALSE(textures.IsUploadPending(guid));
+
+    textures.Evict(guid);
+    EXPECT_EQ(textures.GetOrUpload(guid), tex) << "Evict must keep a texture its owner frees";
+
+    textures.WithdrawExternalTexture(guid);
+    EXPECT_FALSE(textures.GetOrUpload(guid).IsValid());
+    EXPECT_FALSE(textures.IsUploadPending(guid));
+
+    // The owner frees the texture after the withdraw.
+    textures.DiscardTextureDeferred(tex);
+    textures.FlushPendingUploads();
+}
+
+// A Skybox names a texture made at run time by its external GUID, for the lighting and for the backdrop.
+// A withdrawn GUID leaves the sky with no texture of it: the owner frees that texture next.
+TEST_F(ExternalTextureTest, ASkyboxDrawsAnExternalTextureAndDropsItWhenWithdrawn)
+{
+    TextureService& textures = m_Services.Textures();
+    const TextureHandle hdriTexture = CreateTexture();
+    const TextureHandle imageTexture = CreateTexture();
+    const GUID hdriGuid = GUID::Generate();
+    const GUID imageGuid = GUID::Generate();
+    textures.PublishExternalTexture(hdriGuid, hdriTexture);
+    textures.PublishExternalTexture(imageGuid, imageTexture);
+
+    ECS::World world;
+    SkyEnvironmentSystem system{&m_Services};
+    Components::Skybox box{};
+    CopyToFixedString(box.HDRIAssetGuid, hdriGuid.ToString());
+    box.Backdrop = Components::SkyboxBackdrop::Image;
+    CopyToFixedString(box.BackdropAssetGuid, imageGuid.ToString());
+    world.AddComponentImmediate(world.CreateEntity(), box);
+    system.Update(world, 0.0f);
+
+    const auto* sky = m_Services.GetFeature<SkyRenderFeature>();
+    ASSERT_NE(sky, nullptr);
+    ASSERT_TRUE(sky->HasActiveSettings());
+    EXPECT_EQ(sky->GetSettings().environmentTexture, hdriTexture);
+    EXPECT_EQ(sky->GetSettings().backdropTexture, imageTexture);
+
+    textures.WithdrawExternalTexture(imageGuid);
+    system.Update(world, 0.0f);
+    ASSERT_TRUE(sky->HasActiveSettings());
+    EXPECT_EQ(sky->GetSettings().environmentTexture, hdriTexture);
+    EXPECT_NE(sky->GetSettings().backdropTexture, imageTexture) << "the backdrop kept a withdrawn texture";
+
+    textures.WithdrawExternalTexture(hdriGuid);
+    system.Update(world, 0.0f);
+    EXPECT_FALSE(sky->HasActiveSettings() && sky->GetSettings().environmentTexture == hdriTexture)
+        << "the lighting kept a withdrawn texture";
+
+    textures.DiscardTextureDeferred(hdriTexture);
+    textures.DiscardTextureDeferred(imageTexture);
+    textures.FlushPendingUploads();
 }
 
 // --- Concurrent registration ---
