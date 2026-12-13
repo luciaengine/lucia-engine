@@ -297,12 +297,6 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-      - name: Scratch only - take the staging tool from the scratch commit
-        shell: bash
-        run: |
-          git fetch --depth 1 origin "$GITHUB_SHA"
-          git checkout FETCH_HEAD -- Tools/Web/stage_web_editor.py
-          git status --short
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
@@ -337,6 +331,12 @@ jobs:
             -DGE_WEB_MATERIAL_COOK="$PWD/build/web-host/bin/Release/Tools/MaterialVariantCook" \
             "-DVCPKG_INSTALL_OPTIONS=$VCPKG_INSTALL_OPTIONS"
           cmake --build build/web-editor --target WebEditor
+      - name: Scratch only - take the staging tool from the scratch commit
+        shell: bash
+        run: |
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git checkout FETCH_HEAD -- Tools/Web/stage_web_editor.py
+          git status --short
       - name: Stage and inspect
         shell: bash
         env:
