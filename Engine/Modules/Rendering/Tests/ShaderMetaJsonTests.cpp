@@ -55,7 +55,8 @@ TEST(ShaderMetaJson, UnusedSharedShadowSamplerKeepsComparisonLayout) {
 
     DescriptorSetMeta set{};
     set.Bindings.push_back(shadow);
-    const auto material = MaterialBuilder::BuildSetLayout(set);
+    DescriptorSetLayoutDesc material{};
+    MaterialBuilder::FillSetLayout(set, material);
     ASSERT_EQ(material.bindings.size(), 1u);
     EXPECT_EQ(material.bindings[0].type, DescriptorType::Sampler);
     EXPECT_TRUE(material.bindings[0].imageIsDepth);

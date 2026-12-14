@@ -20,7 +20,9 @@ if(NOT EXISTS "${_csproj}")
 endif()
 
 execute_process(
-    COMMAND "${DOTNET_EXE}" build "${_csproj}" -c "${CONFIG}"
+    COMMAND "${CMAKE_COMMAND}" -E env --unset=TargetName --unset=TARGETNAME --unset=TARGET_NAME
+            --unset=Platform --unset=PLATFORM
+            "${DOTNET_EXE}" build "${_csproj}" -c "${CONFIG}"
     WORKING_DIRECTORY "${SCRIPTS_DIR}"
     RESULT_VARIABLE _rc)
 if(NOT _rc EQUAL 0)

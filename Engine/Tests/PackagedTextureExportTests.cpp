@@ -102,9 +102,9 @@ public:
         }
         return m_EngineParser->ExtractDependencies(referrerGuid, metadata, sink);
     }
-    bool CookForPackage(const fs::path& stagedFile, std::string& error) const override
+    bool CookForPackage(const AssetPackageCookContext& context, std::string& error) const override
     {
-        return m_EngineParser->CookForPackage(stagedFile, error);
+        return m_EngineParser->CookForPackage(context, error);
     }
 
 private:

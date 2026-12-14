@@ -78,7 +78,7 @@ void main() { EmitMeshTasksEXT(2u, 1u, 1u); }
 )";
         pipelineDesc.amplificationShader = Tests::CompileGlsl(kTask, shaderc_task_shader, "two-mesh-groups.task");
         ASSERT_FALSE(pipelineDesc.amplificationShader.empty());
-        constants.AddConstant(0u, 0u, "green");
+        constants.AddConstant(0u, 0u);
         pipelineDesc.specializationConstants = &constants;
     }
     ASSERT_FALSE(pipelineDesc.meshShader.empty());
@@ -151,8 +151,8 @@ void main()
     pass.colorTargets[0] = target;
     pass.colorTargetCount = 1;
     pass.clearColor[0] = true;
-    pass.clearColorValue[0][0] = 1.0f;
-    pass.clearColorValue[0][3] = 1.0f;
+    pass.clearColorValue[0].r = 1.0f;
+    pass.clearColorValue[0].a = 1.0f;
     commands->Begin();
     if (indirect)
     {

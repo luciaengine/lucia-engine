@@ -87,6 +87,7 @@ if(BUILD_TESTING)
     target_link_libraries(TileMapTests PRIVATE
         TileMap
         AssetCore
+        FileSystemObjects
         Logger
         GTest::gtest
     )

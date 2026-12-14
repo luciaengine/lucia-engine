@@ -657,30 +657,6 @@ TEST(DeviceDiagnostics, OwnershipTransferSuppression_AssertZero_SingleQueue)
 
 namespace
 {
-// Build a compute pipeline with one storage buffer at set=0/binding=0.
-PipelineHandle CreateStorageComputePipeline(IDevice& dev, const char* spvName, const char* debugName)
-{
-    std::vector<uint8_t> code = GameEngine::Rendering::Tests::ReadSpirvBytes(spvName);
-    if (code.empty())
-        return {};
-
-    DescriptorSetLayoutDesc setLayout{};
-    DescriptorBinding binding{};
-    binding.binding = 0;
-    binding.type = DescriptorType::StorageBuffer;
-    binding.count = 1;
-    binding.shaderStages = VK_SHADER_STAGE_COMPUTE_BIT;
-    setLayout.bindings.push_back(binding);
-    setLayout.debugName = debugName;
-
-    PipelineDesc pd{};
-    pd.type = PipelineType::Compute;
-    pd.computeShader = std::move(code);
-    pd.debugName = debugName;
-    pd.descriptorSetLayouts.push_back(setLayout);
-    return dev.CreatePipeline(pd);
-}
-
 DescriptorSetHandle CreateStorageDescriptor(IDevice& dev, BufferHandle buffer, size_t range, const char* debugName)
 {
     DescriptorSetLayoutDesc setLayout{};

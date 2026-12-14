@@ -104,7 +104,7 @@ LightmapBakingPanel::LightmapBakingPanel() : DockPanel("Lighting Bake")
     AddButton(*sceneActions,"LightmapAddSceneReceivers","Add scene receivers",[this] {
         std::vector<std::string> skipped;
         const auto receivers=Editor::CollectSceneLightmapReceivers(skipped);
-        std::set<uint32_t> merged(m_Receivers.begin(),m_Receivers.end());
+        std::set<uint64_t> merged(m_Receivers.begin(),m_Receivers.end());
         merged.insert(receivers.begin(),receivers.end());
         if (merged.size()>4096) { ShowMessage("Bake at most 4096 receivers at a time.",true); return; }
         m_Receivers.assign(merged.begin(),merged.end());

@@ -45,8 +45,10 @@ set(JOB_SYSTEM_TEST_SOURCES
 add_executable(JobSystemTests ${JOB_SYSTEM_TEST_SOURCES})
 target_sources(JobSystemTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Memory/Source/AllocationHook.cpp)
 target_include_directories(JobSystemTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Memory/Testing)
-# The blocking-capability contract uses Platform's header-only thread helper.
-target_include_directories(JobSystemTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Include)
+# The blocking-capability and scheduling-class contracts use Platform headers.
+target_include_directories(JobSystemTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/Engine/Include
+    ${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include)
 
 # C6326 fires on EXPECT_EQ(constant, constant) — gtest expands the macro into
 # a helper whose both operands SAL-analyses as constant when the test uses
@@ -88,6 +90,7 @@ set_tests_properties(JobSystemUnitTests PROPERTIES
 if(ENABLE_SCRIPTING)
     add_executable(ScriptsProjectFileTests ScriptsProjectFileTests.cpp)
     target_compile_features(ScriptsProjectFileTests PRIVATE cxx_std_20)
+    target_include_directories(ScriptsProjectFileTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)
     target_link_libraries(ScriptsProjectFileTests PRIVATE Engine GTest::gtest GTest::gtest_main)
     ge_set_output_tests(ScriptsProjectFileTests)
     ge_stage_runtime_dependencies(ScriptsProjectFileTests)
@@ -173,9 +176,12 @@ if(BUILD_MANAGED_HOTRELOAD)
 
 if (NOT TARGET BuildManagedHotReload)
   add_custom_target(BuildManagedHotReload ALL
-      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/HotReload/GameEngine.HotReload.csproj -c ${GE_MANAGED_TEST_CFG}
-      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/GameEngine.CoreBridge.csproj -c ${GE_MANAGED_TEST_CFG}
-	      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/GameEngine.CompileServerHost.csproj -c ${GE_MANAGED_TEST_CFG}
+      COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+          ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/HotReload/GameEngine.HotReload.csproj -c ${GE_MANAGED_TEST_CFG}
+      COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+          ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/GameEngine.CoreBridge.csproj -c ${GE_MANAGED_TEST_CFG}
+      COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+          ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/GameEngine.CompileServerHost.csproj -c ${GE_MANAGED_TEST_CFG}
 
       WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
       COMMENT "Building managed HotReload and CoreBridge projects")
@@ -194,7 +200,8 @@ endif()
 # commands below, is the fallback for a configure without scripting.
 if(NOT TARGET BuildManagedInteropTests)
     add_custom_target(BuildManagedInteropTests ALL
-        COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG}
+        COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+            ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         COMMENT "Building managed interop tests")
 endif()
@@ -213,7 +220,8 @@ add_dependencies(HotReloadPipelineTests StageHotReloadPipelineCompileServerHost)
 add_dependencies(HotReloadPipelineTests BuildManagedInteropTests)
 # Managed CoreBridge tests (NUnit)
 add_custom_target(BuildManagedCoreBridgeTests ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/CoreBridgeTests.csproj -c ${GE_MANAGED_TEST_CFG}
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+        ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/CoreBridgeTests.csproj -c ${GE_MANAGED_TEST_CFG}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building managed CoreBridge tests")
 add_dependencies(HotReloadPipelineTests BuildManagedCoreBridgeTests)
@@ -293,7 +301,8 @@ set_tests_properties(ManagedInteropTests PROPERTIES
     ENVIRONMENT "DOTNET_ROLL_FORWARD=LatestPatch;DOTNET_ROOT=${DOTNET_DIR};GE_NATIVE_DIR=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;PATH=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;${DOTNET_DIR};$ENV{PATH}")
 # Build and run a tiny managed smoke to validate DllImport resolution
 add_custom_target(ManagedInteropSmoke ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/InteropSmoke.csproj -c Debug
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+        ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/InteropSmoke.csproj -c Debug
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building managed interop smoke")
 

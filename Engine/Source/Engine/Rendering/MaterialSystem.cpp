@@ -3025,7 +3025,8 @@ void MaterialSystem::DrainPrewarmJobs()
     }
     if (!everSubmitted)
         return;
-    GameEngine::EngineCore::GetInstance().GetJobSystem().Wait(m_PrewarmCounter);
+    if (auto* jobSystem = GameEngine::EngineCore::GetInstance().FindJobSystem())
+        jobSystem->Wait(m_PrewarmCounter);
 }
 
 void MaterialSystem::PrewarmMaterialVariants(Material& mat,

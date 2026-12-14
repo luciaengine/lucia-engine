@@ -518,13 +518,19 @@ class GtaoComputeTest : public ::testing::Test
                 const auto out = pipeline.GetOutputRG(view, "AO");
                 ASSERT_TRUE(out.IsValid()) << "frame " << index;
                 frame.MarkOutput(out);
-                const auto texture = frame.PhysicalTexture(out);
+                const bool wantRead = std::find(readFrames.begin(), readFrames.end(), index) != readFrames.end();
+                std::shared_ptr<GameEngine::Rendering::RGReadbackTicket> ticket;
+                if (wantRead)
+                {
+                    ticket = GameEngine::Rendering::RequestTextureReadbackRG(Device.get(), frame, out, "GtaoHistory.AO");
+                    ASSERT_NE(ticket, nullptr) << "frame " << index;
+                }
                 frame.Execute();
+                GameEngine::Rendering::OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                 Device->WaitForIdle();
                 depth->States[0] = ResourceState::ShaderResource;
-                ASSERT_TRUE(texture.IsValid()) << "frame " << index;
-                if (std::find(readFrames.begin(), readFrames.end(), index) != readFrames.end())
-                    outFrames.push_back(ReadPooled(texture, size, size));
+                if (wantRead)
+                    outFrames.push_back(DecodeHalfReadback(*ticket));
             }
         }
         services.Shutdown();

@@ -716,14 +716,16 @@ public:
 TEST(TerrainGrassRegionGpuTearDown, RemovesTheShaderCacheFolder)
 {
     ASSERT_FALSE(std::filesystem::temp_directory_path().has_filename()) << "the temp folder ends in a separator";
-    TerrainGrassRegionGpuAccess fixture;
-    fixture.SetUp();
-    if (::testing::Test::IsSkipped() || ::testing::Test::HasFatalFailure())
-        return;
-    const std::filesystem::path cache = fixture.Cache;
-    std::filesystem::create_directories(cache / "cache");
-
-    fixture.TearDown();
+    std::filesystem::path cache;
+    {
+        TerrainGrassRegionGpuAccess fixture;
+        fixture.SetUp();
+        if (::testing::Test::IsSkipped() || ::testing::Test::HasFatalFailure())
+            return;
+        cache = fixture.Cache.Path();
+        std::filesystem::create_directories(cache / "cache");
+        fixture.TearDown();
+    }
 
     EXPECT_FALSE(std::filesystem::exists(cache)) << cache;
 }
