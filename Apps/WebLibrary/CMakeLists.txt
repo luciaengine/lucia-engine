@@ -98,15 +98,8 @@ add_custom_command(TARGET WebLibrary POST_BUILD
 # The browser shader compiler beside the module: WorkerShaderCompiles loads it in a Worker when a page
 # first makes a shader that no cook has. Tools/ShaderCook/Browser builds it (BrowserShaderCompilerAssets).
 if(GE_WEB_SHADER_COMPILER_DIR)
-    set(_ge_web_compiler_files worker.mjs compiler.mjs spirv.mjs glslc.mjs glslc.wasm spirv-opt.mjs
-        spirv-opt.wasm naga-browser.wasm)
-    list(TRANSFORM _ge_web_compiler_files PREPEND "${GE_WEB_SHADER_COMPILER_DIR}/")
-    add_custom_command(TARGET WebLibrary POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:WebLibrary>/opengine-core-shader-compiler
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_ge_web_compiler_files}
-            $<TARGET_FILE_DIR:WebLibrary>/opengine-core-shader-compiler
-        COMMENT "Staging the browser shader compiler beside the engine module")
-    set_property(TARGET WebLibrary APPEND PROPERTY LINK_DEPENDS ${_ge_web_compiler_files})
+    include("${CMAKE_SOURCE_DIR}/cmake/BrowserShaderCompiler.cmake")
+    ge_stage_browser_compiler_folder(WebLibrary)
 else()
     message(STATUS "WebLibrary: GE_WEB_SHADER_COMPILER_DIR is not set, so the module is staged without the "
                    "browser shader compiler and a page's own shaders fail to compile")

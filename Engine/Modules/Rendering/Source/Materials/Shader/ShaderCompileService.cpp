@@ -271,7 +271,7 @@ bool BuildBrowserStageRequest(const ShaderStageCompileSpec& stage, const ShaderP
     requestJson = json{
         {"sourceName", sourceName}, {"stage", toolStage}, {"sources", std::move(sources)},
         {"includeDirectories", includeDirectories}, {"defines", stage.defines},
-        {"reflectionTarget", reflectionTarget},
+        {"reflectionTarget", reflectionTarget}, {"optimize", request.OptimizeRenderCompile},
     }.dump();
     return true;
 }
@@ -764,6 +764,10 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
             : req.Target.Spirv == SpirvTarget::Spirv_1_3
                 ? "ShaderCompileServiceTarget:v9:backend-max=spv1.3;mesh-floor=spv1.6"
                 : "ShaderCompileServiceTarget:v9:backend-max=spv1.5;mesh-floor=spv1.6");
+    // The optimize flag changes the WGSL the browser compiler returns, so the key names it: a key
+    // never names two programs.
+    if (!req.OptimizeRenderCompile)
+        h = HashShaderString(h, "render-spirv=O0");
     // Accumulated across stages: vs and fs of one material share most of their
     // include closure, so a file already folded by an earlier stage need not be
     // read again — the key covers it either way.

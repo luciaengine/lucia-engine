@@ -47,6 +47,11 @@ struct ShaderProgramCompileRequest
     // package when this engine surface is present in the actual include trace.
     std::filesystem::path stockMaskSurface;
     uint64_t stockMaskSurfaceHash = 0;
+    // False skips the optimized GLSL compile and the optimizer's other passes: the reflection
+    // input's -O0 SPIR-V feeds naga directly (the -O vs -O0 decision,
+    // docs/development/web-cooked-program-fetch.mdx). The program key names the flag, so a key
+    // never names two programs. Only the browser compiler honours it.
+    bool OptimizeRenderCompile = true;
 };
 
 struct ShaderProgramCompileResult
