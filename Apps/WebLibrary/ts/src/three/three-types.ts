@@ -291,7 +291,6 @@ export interface ThreeScene extends ThreeObject3D {
     fog: ThreeFog | null;
 }
 
-/** The parts of a three.js render target that the bridge reads. */
 /** three.js `Vector4`: a render target's viewport and scissor (x, y, width, height). */
 export interface ThreeVector4 {
     x: number;
@@ -300,6 +299,7 @@ export interface ThreeVector4 {
     w: number;
 }
 
+/** The parts of a three.js render target that the bridge reads. */
 export interface ThreeRenderTarget {
     readonly texture: ThreeTexture;
     readonly isWebGLCubeRenderTarget?: boolean;

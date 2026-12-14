@@ -50,11 +50,11 @@ export class CameraCache {
         this.m_Scene = scene;
     }
 
-    /** Writes `camera` to its engine entity, drawn in frame `frame`, and returns the entity. */
+    /** Writes `camera` to its engine entity, drawn in frame `frame`, and returns the entity. The caller
+     *  has synced the scene, so `camera.matrixWorld` is current. */
     write(camera: ThreeCamera, exposure: number, frame: number): EntityImpl {
         const entry = this.entry(camera);
         entry.frame = frame;
-        if (camera.parent === null) camera.updateMatrixWorld();
         const cameraMatrix = camera.isOrthographicCamera ? centeredFrustumMatrix(camera) : camera.matrixWorld.elements;
         if (!sameMatrix(entry.matrix, cameraMatrix)) {
             entry.matrix.set(Array.from(cameraMatrix));

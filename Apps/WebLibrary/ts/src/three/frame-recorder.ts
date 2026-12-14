@@ -37,6 +37,8 @@ export class FrameRecorder {
     private m_Views: FrameView[] = [];
     private m_Queued = false;
     private m_Warned = false;
+    /** True once a refused view warned: the page's pattern repeats, and one warning names it. */
+    private m_WarnedRefused = false;
 
     /** `endFrame` runs the engine frame after the views are sent. */
     constructor(bridge: Bridge, endFrame: () => void) {
@@ -61,7 +63,22 @@ export class FrameRecorder {
         if (this.m_Views.length === 0) return;
         const views = this.m_Views;
         this.m_Views = [];
-        for (const view of views) this.send(view);
+        for (const view of views) {
+            try
+            {
+                this.send(view);
+            }
+            catch (error)
+            {
+                // A view the engine refuses — a render target the page disposed, a camera it lost — warns
+                // once; the frame draws the task's other views instead of losing the whole task.
+                if (!this.m_WarnedRefused)
+                {
+                    this.m_WarnedRefused = true;
+                    console.warn(`LuciaRenderer: a render of the task was not drawn: ${error instanceof Error ? error.message : String(error)}`);
+                }
+            }
+        }
         this.m_EndFrame();
     }
 

@@ -234,3 +234,104 @@ test('the engine camera of a three.js camera that no frame draws for 60 frames g
     assert.equal(alive(otherEntity), false, 'gone at the 60th');
     assert.ok(alive(abi.frames[60][0].camera), 'the scene camera stays');
 });
+
+test('a camera the scene never adopts moves when the page moves it', async () => {
+    const { abi, renderer } = await startRenderer();
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(3, 0, -2);
+    renderer.render(cubeScene(), camera);
+    await Promise.resolve();
+    // The engine mirrors X: a three.js world position becomes a left-handed engine position.
+    assert.deepEqual(abi.transformPosition(abi.frames[0][0].camera), [-3, 0, -2],
+        'a camera outside the scene still moves: the bridge updates its world matrix');
+});
+
+test('a render target with the scissor test on records its scissor', async () => {
+    const { abi, renderer } = await startRenderer();
+    const target = new THREE.WebGLRenderTarget(64, 64);
+    target.scissorTest = true;
+    target.scissor.set(10, 20, 30, 40);
+    renderer.setRenderTarget(target);
+    renderer.render(cubeScene(), new THREE.PerspectiveCamera());
+    await Promise.resolve();
+    assert.deepEqual(abi.frames[0][0].scissor, [10, 20, 30, 40]);
+});
+
+test('a render into a cube target is skipped with one warning', async () => {
+    const { abi, renderer } = await startRenderer();
+    const cube = new THREE.WebGLCubeRenderTarget(64);
+    const messages = warnings(() => {
+        renderer.setRenderTarget(cube);
+        renderer.render(cubeScene(), new THREE.PerspectiveCamera());
+        renderer.render(cubeScene(), new THREE.PerspectiveCamera());
+    });
+    await Promise.resolve();
+    assert.equal(abi.calls.filter((call) => call.startsWith('ge_frame_view')).length, 0, 'no view is recorded');
+    assert.equal(ticks(abi), 0, 'and the task runs no frame');
+    assert.equal(messages.length, 1, 'the warning comes once');
+    assert.match(messages[0], /CubeCamera/);
+});
+
+test('getCurrentViewport writes drawing-buffer pixels, not CSS pixels', async () => {
+    const { renderer } = await startRenderer();
+    const view = new THREE.Vector4();
+    renderer.getCurrentViewport(view);
+    assert.deepEqual([view.x, view.y, view.z, view.w], [0, 0, 1600, 1200], 'the whole canvas is the drawing buffer');
+    renderer.setViewport(0, 100, 400, 300);
+    renderer.getCurrentViewport(view);
+    assert.deepEqual([view.x, view.y, view.z, view.w], [0, 200, 800, 600], 'CSS pixels become drawing-buffer pixels');
+});
+
+test('setClearColor with an sRGB hex clears to the linear color', async () => {
+    const { abi, renderer } = await startRenderer();
+    renderer.setClearColor(0x808080);
+    renderer.render(cubeScene(), new THREE.PerspectiveCamera());
+    await Promise.resolve();
+    const [clear] = abi.frames[0];
+    for (const channel of clear.clear.slice(0, 3))
+        assert.ok(Math.abs(channel - 0.21586) < 1e-3, `channel ${channel} is not the linear 0x808080`);
+    assert.equal(clear.clear[3], 1);
+});
+
+test('more than 64 renders in one task warn once', async () => {
+    const { abi, renderer } = await startRenderer();
+    const scene = cubeScene();
+    const camera = new THREE.PerspectiveCamera();
+    const messages = warnings(() => {
+        for (let render = 0; render < 65; ++render) renderer.render(scene, camera);
+    });
+    await Promise.resolve();
+    assert.equal(abi.frames[0].length, 65, 'every render is still a view');
+    assert.equal(messages.length, 1);
+    assert.match(messages[0], /more than 64 renders/);
+});
+
+test('a target disposed in the task that rendered it loses only its view', async () => {
+    const { abi, renderer } = await startRenderer();
+    const target = new THREE.WebGLRenderTarget(64, 64);
+    const scene = cubeScene();
+    const camera = new THREE.PerspectiveCamera();
+    const messages = [];
+    const warn = console.warn;
+    console.warn = (message) => messages.push(String(message));
+    try
+    {
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+        target.dispose();
+        await Promise.resolve();
+    }
+    finally
+    {
+        console.warn = warn;
+    }
+    assert.equal(ticks(abi), 1, 'the task still runs its engine frame');
+    assert.equal(abi.frames[0].length, 1, 'the canvas view is sent');
+    assert.equal(abi.frames[0][0].target, 0);
+    assert.match(messages.join('\n'), /not a live render target handle/, 'the warning names the refused view');
+    renderer.render(scene, camera);
+    await Promise.resolve();
+    assert.equal(ticks(abi), 2, 'the renderer keeps working');
+});
