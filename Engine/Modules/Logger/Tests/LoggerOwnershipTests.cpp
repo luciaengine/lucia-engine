@@ -200,49 +200,50 @@ TEST_F(LoggerOwnershipTestFixture, ConcurrentProducersKeepTheirOwnCallOrder)
 }
 
 // Exit codes of the redirect child process.
-constexpr int kDrainTookNoBatch = 2;
-constexpr int kLineReachedNoSink = 3;
-constexpr int kLineReachedAdoptedSink = 4;
+constexpr int kDrainDidNotPark = 2;
+constexpr int kDrainDidNotWake = 3;
+constexpr int kLineReachedNoSink = 4;
+constexpr int kLineReachedAdoptedSink = 5;
 constexpr std::chrono::seconds kChildTimeout{5};
 
-// True when the drain thread took the queued records into its batch before the deadline.
-bool WaitForDrainToTakeQueue(Log::LoggerState& state)
+// True when the drain thread reaches the requested QueueCV wait state before the deadline.
+bool WaitForDrainWaiting(const Log::LoggerState& state, bool expected)
 {
     const auto deadline = std::chrono::steady_clock::now() + kChildTimeout;
     while (std::chrono::steady_clock::now() < deadline)
     {
-        {
-            std::lock_guard queueLock(state.QueueMutex);
-            if (state.Queue.empty())
-                return true;
-        }
+        if (state.DrainThreadWaiting.load(std::memory_order_relaxed) == expected)
+            return true;
         std::this_thread::yield();
     }
     return false;
 }
 
-// Parks the drain thread with one record, adopts a second state, then lets the drain thread dispatch.
+// Parks the drain thread against SinkWriteMutex with one record, adopts a second state, then lets it dispatch.
 // Exits 0 when the record reaches the sink of the state it was queued in.
 [[noreturn]] void DispatchRecordQueuedBeforeRedirect(const CaptureSink& ownSink)
 {
     Log::LoggerState& ownState = *Log::GetStateForSharing();
     static Log::LoggerState adoptedState;
-    auto adoptedSink = std::make_unique<CaptureSink>();
+    auto adoptedSink = std::make_shared<CaptureSink>();
     const CaptureSink& adoptedSpy = *adoptedSink;
-    adoptedState.Sinks.push_back(std::move(adoptedSink));
+    adoptedState.Sinks =
+        std::make_shared<Log::LoggerState::SinkList>(Log::LoggerState::SinkList{std::move(adoptedSink)});
     {
-        std::unique_lock sinkLock(ownState.Mutex);
+        std::unique_lock sinkLock(ownState.SinkWriteMutex);
+        if (!WaitForDrainWaiting(ownState, true))
+            std::_Exit(kDrainDidNotPark);
         Log::Info("queued before the redirect");
-        if (!WaitForDrainToTakeQueue(ownState))
-            std::_Exit(kDrainTookNoBatch);
+        if (!WaitForDrainWaiting(ownState, false))
+            std::_Exit(kDrainDidNotWake);
         Log::RedirectToSharedState(&adoptedState);
     }
-    // The drain thread writes under ownState.Mutex on both paths, so both sinks are read under it.
+    // The drain thread writes under ownState.SinkWriteMutex on both paths, so both sinks are read under it.
     const auto deadline = std::chrono::steady_clock::now() + kChildTimeout;
     while (std::chrono::steady_clock::now() < deadline)
     {
         {
-            std::lock_guard sinkLock(ownState.Mutex);
+            std::lock_guard sinkLock(ownState.SinkWriteMutex);
             if (adoptedSpy.GetCount() > 0)
                 std::_Exit(kLineReachedAdoptedSink);
             if (ownSink.GetCount() > 0)
