@@ -29,9 +29,12 @@ std::unordered_map<Platform::Window*, UIManager*> s_WindowRegistry;
 
 constexpr float kContextMenuViewportMargin = 4.0f;
 constexpr float kContextMenuMinWidth = 150.0f;
-// Space between a submenu and the panel it opens from: enough that the two
-// rounded panels read as separate surfaces, never so much that the pointer
-// crosses dead space on its way in.
+// Border (1px) + top padding (4px) of .context-menu: the submenu panel rises by
+// this so its FIRST ROW top-aligns with the parent item, the way NSMenu aligns
+// a submenu. Must track the .context-menu padding in widgets.css.
+constexpr float kSubmenuAlignInset = 5.0f;
+// The gap the wider placement leaves between the parent panel's right edge and
+// the submenu. The row-edge placement passes no gap.
 constexpr float kSubmenuGap = 2.0f;
 
 // Stable id so the query field can be focused by id and driven by automation.
@@ -159,7 +162,8 @@ public:
     }
 
     /// `anchor` is the parent row, `parentPanel` the panel holding it: the
-    /// submenu opens beside the panel, level with the row.
+    /// submenu opens at the row's right edge, or past the panel's right edge
+    /// when the wider placement is on; its first row sits level with the row.
     void SetSubmenuAnchor(UIElement* anchor, UIElement* parentPanel)
     {
         m_Anchor = anchor;
@@ -169,8 +173,10 @@ public:
             // Same reason SetPreferredPosition applies immediately: the first
             // frame renders before the clamp pass can run on a settled size,
             // and a submenu must not spend it at the panel default position.
-            const float x = parentPanel->GetLayoutX() + parentPanel->GetLayoutWidth() + kSubmenuGap;
-            const float y = anchor->GetLayoutY();
+            const float x = GetContextMenuWiderSubmenus()
+                ? parentPanel->GetLayoutX() + parentPanel->GetLayoutWidth() + kSubmenuGap
+                : anchor->GetLayoutX() + anchor->GetLayoutWidth();
+            const float y = anchor->GetLayoutY() - kSubmenuAlignInset;
             Style()
                 .Set(Style::PositionLeft, StyleLength::Px(x))
                 .Set(Style::PositionTop, StyleLength::Px(y))
@@ -209,6 +215,7 @@ public:
         const float anchorX = anchored ? m_AnchorPanel->GetLayoutX() : m_PreferredX;
         const float anchorY = anchored ? m_Anchor->GetLayoutY() : m_PreferredY;
         const float anchorWidth = anchored ? m_AnchorPanel->GetLayoutWidth() : 0.0f;
+        const bool wider = anchored && GetContextMenuWiderSubmenus();
         // The clamp works from GetLayoutWidth/Height, and the first layouts
         // run before the fit-content size settles. Clamping against an
         // oversized panel drags it to the viewport margin and it visibly
@@ -245,12 +252,14 @@ public:
             std::abs(m_LastViewportHeight - viewport.Height) <= 0.5f &&
             std::abs(m_LastAnchorX - anchorX) <= 0.5f &&
             std::abs(m_LastAnchorY - anchorY) <= 0.5f &&
-            std::abs(m_LastAnchorWidth - anchorWidth) <= 0.5f;
+            std::abs(m_LastAnchorWidth - anchorWidth) <= 0.5f &&
+            m_LastWider == wider;
         if (inputsUnchanged)
             return;
         m_LastAnchorX = anchorX;
         m_LastAnchorY = anchorY;
         m_LastAnchorWidth = anchorWidth;
+        m_LastWider = wider;
 
         const float availableWidth =
             std::max(1.0f, viewport.Width - 2.0f * kContextMenuViewportMargin);
@@ -274,12 +283,15 @@ public:
         UI::Layout::PopupPosition position{};
         if (anchored)
         {
+            // The row-edge placement follows the row rect; the wider placement
+            // follows the panel rect. Both keep the first row level with the row.
+            const UIElement* anchorRectSource = wider ? m_AnchorPanel : m_Anchor;
             const UI::Layout::SubmenuAnchor anchor{
                 {
-                    m_AnchorPanel->GetLayoutX(),
-                    m_AnchorPanel->GetLayoutY(),
-                    m_AnchorPanel->GetLayoutWidth(),
-                    m_AnchorPanel->GetLayoutHeight(),
+                    anchorRectSource->GetLayoutX(),
+                    anchorRectSource->GetLayoutY(),
+                    anchorRectSource->GetLayoutWidth(),
+                    anchorRectSource->GetLayoutHeight(),
                 },
                 m_Anchor->GetLayoutY(),
             };
@@ -289,7 +301,7 @@ public:
                 GetLayoutWidth(),
                 GetLayoutHeight(),
                 kContextMenuViewportMargin,
-                kSubmenuGap,
+                wider ? kSubmenuGap : 0.0f,
                 FirstRowInset());
         }
         else
@@ -352,6 +364,7 @@ private:
     float m_PreferredY = 0.0f;
     UIElement* m_Anchor = nullptr;      // the parent row of a submenu; null for the root panel
     UIElement* m_AnchorPanel = nullptr; // the panel holding m_Anchor
+    bool m_LastWider = false;
     float m_LastViewportWidth = std::numeric_limits<float>::infinity();
     float m_LastViewportHeight = std::numeric_limits<float>::infinity();
     float m_LastAppliedX = std::numeric_limits<float>::infinity();

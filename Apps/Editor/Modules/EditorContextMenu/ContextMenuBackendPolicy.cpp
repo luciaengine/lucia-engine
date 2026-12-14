@@ -11,6 +11,7 @@ std::atomic<ContextMenuBackend> s_Backend{DefaultContextMenuBackend()};
 std::atomic<unsigned> s_Generation{0};
 std::atomic<bool> s_ColoredIcons{false};
 std::atomic<bool> s_KeepOpenOnToggle{true};
+std::atomic<bool> s_WiderSubmenus{false};
 
 } // namespace
 
@@ -67,6 +68,16 @@ bool GetContextMenuKeepOpenOnToggle()
 void SetContextMenuKeepOpenOnToggle(bool keepOpen)
 {
     s_KeepOpenOnToggle.store(keepOpen, std::memory_order_relaxed);
+}
+
+bool GetContextMenuWiderSubmenus()
+{
+    return s_WiderSubmenus.load(std::memory_order_relaxed);
+}
+
+void SetContextMenuWiderSubmenus(bool wider)
+{
+    s_WiderSubmenus.store(wider, std::memory_order_relaxed);
 }
 
 } // namespace GameEngine

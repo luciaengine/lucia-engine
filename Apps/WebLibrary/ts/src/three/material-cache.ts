@@ -8,6 +8,7 @@ import type { Bridge } from '../bridge.js';
 import { bindingKey, kTextureSamplingBytes, kTextureSlotCount, slotBindingsOf, type SlotBinding } from './material-textures.js';
 import { engineMaterialParamsOf, kMaterialParamsBytes, pipelineKeyOf, Shading, unsupportedPartsOf,
     writeMaterialParams, type EngineMaterialParams } from './material-params.js';
+import type { RenderTargets } from './render-targets.js';
 import { TextureCache } from './texture-cache.js';
 import type { ThreeMaterial } from './three-types.js';
 
@@ -36,9 +37,9 @@ export class MaterialCache {
     /** Engine materials no three.js material uses any more, released by releaseRetired. */
     private readonly m_Retired: number[] = [];
 
-    constructor(bridge: Bridge) {
+    constructor(bridge: Bridge, renderTargets: RenderTargets) {
         this.m_Bridge = bridge;
-        this.m_Textures = new TextureCache(bridge);
+        this.m_Textures = new TextureCache(bridge, renderTargets);
     }
 
     /** The engine material of `material`, made, updated or made again as its values ask. */

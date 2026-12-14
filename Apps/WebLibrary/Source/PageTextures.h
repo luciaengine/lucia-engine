@@ -1,10 +1,12 @@
 #pragma once
 
-// The textures a page makes from its own pixels (ge_texture_create): one GPU texture per handle,
-// owned by the page, not an asset. A material slot binds it directly (PageRenderResources). Each
-// handle also names a GUID derived from the handle (PageResourceGuid), which the TextureService
-// resolves to the current GPU texture, so a Skybox can name it.
+// The textures a page makes from its own pixels (ge_texture_create) and the render targets it draws
+// views into (ge_render_target_create): one GPU texture per handle, owned by the page, not an asset.
+// A material slot binds it directly (PageRenderResources). Each handle also names a GUID derived
+// from the handle (PageResourceGuid), which the TextureService resolves to the current GPU texture,
+// so a Skybox can name it.
 
+#include "Engine/Rendering/RenderTargetTextures.h"
 #include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
 
@@ -34,14 +36,15 @@ enum class PageTextureFormat : uint32_t
 };
 
 /// A page texture as the ABI describes it, 32 bytes. The pixels are RGBA in `Format`,
-/// `Width * Height` texels, row 0 first.
+/// `Width * Height` texels, row 0 first. A render target takes the same block with Usage Color: its
+/// views write row 0 as the bottom of the image, as GL does.
 struct PageTextureDesc
 {
     uint32_t Width = 0;
     uint32_t Height = 0;
     uint32_t Srgb = 0;   ///< 1: the color channels are sRGB encoded. Rgba8 only.
     uint32_t Usage = 0;  ///< PageTextureUsage.
-    uint32_t Mips = 0;   ///< 1: build the full mip chain on every upload.
+    uint32_t Mips = 0;   ///< 1: build the full mip chain on every upload, or for a render target on every write.
     uint32_t Format = 0; ///< PageTextureFormat.
     uint32_t Reserved[2] = {};
 };
@@ -59,11 +62,23 @@ public:
     /// is uploaded again as a new GPU texture, and `outReplaced` is set so the caller binds it again.
     bool Update(Engine::Renderer::RenderServices* renderServices, uint32_t handle, const uint8_t* pixels,
                 uint32_t byteCount, std::string_view call, bool& outReplaced);
+    /// Makes a render target in `targets` with its texture, unwritten; 0, with the last error naming `call`, on failure.
+    uint32_t CreateRenderTarget(Engine::Renderer::RenderServices* renderServices,
+                                Engine::Renderer::RenderTargetTextures* targets, const PageTextureDesc& desc,
+                                std::string_view call);
+    /// Gives a render target a new texture at the new size; the caller binds it again.
+    bool ResizeRenderTarget(Engine::Renderer::RenderServices* renderServices,
+                            Engine::Renderer::RenderTargetTextures* targets, uint32_t handle, uint32_t width,
+                            uint32_t height, std::string_view call);
     /// Withdraws the texture's GUID, then releases the GPU texture once no frame in flight samples it.
-    /// Unbind its material slots first.
-    bool Destroy(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
+    /// Unbind its material slots first. `targets` owns the render targets.
+    bool Destroy(Engine::Renderer::RenderServices* renderServices, Engine::Renderer::RenderTargetTextures* targets,
+                 uint32_t handle, std::string_view call);
     /// The GPU texture of a live handle; an invalid handle, with the last error naming `call`, otherwise.
     Rendering::TextureHandle GpuTexture(uint32_t handle, std::string_view call) const;
+    /// The render target of a live render-target handle; an invalid handle, with the last error naming `call`,
+    /// otherwise.
+    Engine::Renderer::RenderTargetTextureHandle RenderTarget(uint32_t handle, std::string_view call) const;
 
     /// Forgets every handle. The renderer that owned the textures is already gone.
     void Clear();
@@ -73,7 +88,11 @@ private:
     {
         Rendering::TextureHandle Texture;
         PageTextureDesc Desc;
+        /// Valid for a render target, whose texture `Target` owns.
+        Engine::Renderer::RenderTargetTextureHandle Target;
     };
+
+    uint32_t Publish(Engine::Renderer::RenderServices& renderServices, const Entry& entry);
 
     FlatMap<uint32_t, Entry> m_Textures;
     uint32_t m_NextHandle = 1;

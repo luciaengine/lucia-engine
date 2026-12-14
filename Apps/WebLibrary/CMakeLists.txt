@@ -30,6 +30,7 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiReflection.cpp
     Source/AbiRenderResources.cpp
     Source/AbiRenderResources.h
+    Source/AbiViews.cpp
     Source/PageReflection.cpp
     Source/PageReflection.h
     Source/PageRenderResources.cpp
@@ -52,6 +53,7 @@ set(GE_WEB_LIBRARY_EXPORTS
     _ge_load_asset _ge_asset_status _ge_instantiate_model _ge_model_emissive_strength
     _ge_entity_create _ge_entity_bounds _ge_entity_destroy _ge_entity_parent _ge_entity_children _ge_entity_set_mesh _ge_transforms_set
     _ge_mesh_create _ge_mesh_destroy _ge_material_create _ge_material_update _ge_material_destroy _ge_material_set_texture _ge_texture_create _ge_texture_update _ge_texture_destroy
+    _ge_render_target_create _ge_render_target_resize _ge_frame_view
     _ge_entity_set_renderer
     _ge_skin_create _ge_skin_destroy _ge_skin_set_pose _ge_entity_set_skin _ge_entity_set_morph_weights
     _ge_component_add _ge_component_remove _ge_component_has

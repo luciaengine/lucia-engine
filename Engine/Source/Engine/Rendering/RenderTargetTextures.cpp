@@ -97,6 +97,12 @@ Rendering::RenderGraph::RGTexture RenderTargetTextures::Import(RenderTargetTextu
         entry.Desc.Format, mips);
 }
 
+Rendering::TextureHandle RenderTargetTextures::Realize(RenderTargetTextureHandle handle)
+{
+    Entry& entry = Resolve(handle);
+    return EnsureTexture(entry) ? entry.Texture : Rendering::TextureHandle{};
+}
+
 void RenderTargetTextures::MarkWritten(RenderTargetTextureHandle handle, Rendering::RenderGraph::RGFrame& frame,
                                        Rendering::RenderGraph::RGTexture texture)
 {

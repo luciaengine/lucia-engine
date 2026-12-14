@@ -451,10 +451,13 @@ class EditorApplication : public Application
     bool m_VcsProvidersReadySignaled = false;
     bool m_PendingPostInit = false;
     // A non-empty workspace marks a pending boot open after the world path settles.
-    // It opens the project startup scene, or the GE_EDITOR_STARTUP_SCENE override
+    // It opens the project startup scene, or the --scene / GE_EDITOR_STARTUP_SCENE override
     // held in m_DeferredStartupScene, and suppresses the interim untitled save prompt.
     std::filesystem::path m_DeferredStartupScene;
     std::filesystem::path m_DeferredStartupSceneWorkspace;
+    // The --scene startup scene, set by ConfigureFromCommandLine. It outranks the
+    // GE_EDITOR_STARTUP_SCENE environment override at QueueDeferredStartupScene.
+    std::filesystem::path m_StartupSceneOverride;
     bool m_PendingWindowShow = true;
     Editor::Startup::StartupWindowShowGate m_StartupShowGate;
     // Last project the per-project services (native C++ hot-reload, LOD import policy)
