@@ -7,6 +7,7 @@
 #include "Engine/Rendering/CascadeShadowCache.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -37,6 +38,12 @@ std::string FormatCascadeCacheCauseHistogramForCascade(const CascadeShadowCache:
 bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window,
                                const DepthUnderDrawReasonCounts& underDrawReasons, bool enabled,
                                uint32_t windowFrames);
+
+// Evaluates IsCascadeCacheStormWindow for every cascade in the window against its own under-draw reasons.
+std::array<bool, CascadeShadowCache::kMaxCascadesPerView> EvaluateCascadeCacheStormWindows(
+    const CascadeShadowCache::StatsWindow& windows,
+    const std::array<DepthUnderDrawReasonCounts, CascadeShadowCache::kMaxCascadesPerView>& cascadeReasons,
+    bool enabled, uint32_t windowFrames);
 
 } // namespace Engine::Renderer
 } // namespace GameEngine

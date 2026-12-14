@@ -87,17 +87,7 @@ class DepthUnderDrawTracker
   public:
     // A slice keeps the highest kind marked on it: MissedDraws outranks EmptySlice.
     void Mark(uint32_t viewId, uint8_t passType, uint32_t sliceIndex, DepthUnderDrawKind kind);
-    void Mark(uint32_t viewId, uint8_t passType, uint32_t sliceIndex, DepthUnderDrawReason reason)
-    {
-        Mark(viewId, passType, sliceIndex,
-             reason == DepthUnderDrawReason::EmptySlice ? DepthUnderDrawKind::EmptySlice
-                                                        : DepthUnderDrawKind::MissedDraws);
-        if (passType == static_cast<uint8_t>(DepthPassType::ShadowCascade) && reason < DepthUnderDrawReason::Count)
-        {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            ++m_CascadeReasons.GetOrInsert(Key(viewId, passType, sliceIndex))[static_cast<size_t>(reason)];
-        }
-    }
+    void Mark(uint32_t viewId, uint8_t passType, uint32_t sliceIndex, DepthUnderDrawReason reason);
     // The reasons of the marks on one cascade of the view since the previous call.
     DepthUnderDrawReasonCounts ConsumeCascadeReasons(uint32_t viewId, uint32_t cascadeIndex)
     {
