@@ -478,11 +478,9 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
         badges->AddClass("pkg-row-badges");
         if (entry.Missing)
         {
-            auto badge = std::make_unique<Label>();
+            auto badge = MakeLabel("pkg-badge", "MISSING");
             badge->SetId("pkg-missing-" + entry.Name);
-            badge->AddClass("pkg-badge");
             badge->AddClass("missing");
-            badge->SetText("MISSING");
             badges->AddChild(std::move(badge));
         }
         if (showDrift)
