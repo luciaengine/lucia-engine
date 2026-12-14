@@ -3,6 +3,7 @@
 #include "ECS/World.h"
 #include "Engine/Rendering/AntiAliasing.h"
 #include "Engine/Rendering/Camera.h"
+#include "Engine/Rendering/CameraExposureHelpers.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ViewRegistry.h"
@@ -11,6 +12,8 @@
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/Passes/MipChainPass.h"
 #include "Rendering/Passes/ViewCompositePass.h"
+
+#include "../Rendering/Systems/CameraExposureStamp.h"
 
 #include <algorithm>
 #include <cassert>
@@ -127,7 +130,7 @@ size_t HostViews::AcquirePooledView(const HostViewRecord& record)
     return m_Pool.size() - 1;
 }
 
-void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId)
+void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId, const Components::Camera& camera)
 {
     Engine::Renderer::ViewRegistry& views = m_RenderServices.Views();
     const PooledView& pooled = m_Pool[view.Pooled];
@@ -136,7 +139,9 @@ void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId)
                               view.Samples > 1 ? Engine::Renderer::AntiAliasingMode::MSAA
                                                : Engine::Renderer::AntiAliasingMode::Off,
                               m_RenderServices.GetTaaSequenceLength());
-    Engine::Renderer::ViewRegistry::CameraExposure exposure{};
+    // The camera owns its exposure: the target's sensor is the camera's, pinned to a fixed exposure of 1, so the
+    // camera's lens and DoF carry through and reference white stores as 1.
+    Engine::Renderer::ViewRegistry::CameraExposure exposure = Engine::Renderer::ToCameraExposure(camera);
     exposure.Mode = static_cast<int32>(Components::ExposureMode::Fixed);
     exposure.Exposure = kTargetViewExposure;
     views.SetCameraExposure(pooled.CameraId, exposure);
@@ -144,11 +149,10 @@ void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId)
     // replaces the world's settings whole, so it carries the exposure itself, not the world's default sensor.
     views.ClearViewPostProcessOverride(pooled.View);
     Engine::Renderer::PostProcessSettings post = m_RenderServices.GetEffectivePostProcessSettings(pooled.View, worldId);
-    post.Exposure = kTargetViewExposure;
+    // The world's compensation grades the canvas's sensor; the target's exposure is the fixed 1 above.
     post.ExposureCompensationEv = 0.0f;
+    Engine::Renderer::ApplyCameraExposure(post, exposure);
     post.ViewOutput = Engine::Renderer::PostProcessViewOutput::NoLook;
-    post.AutoExposureActive = false;
-    post.DayCycleExposureEv = 0.0f;
     post.AOIntensity = 0.0f;
     post.SSSRIntensity = 0.0f;
     post.VolumetricFogIntensity = 0.0f;
@@ -189,7 +193,7 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
         if (IsTargetView(record))
         {
             view.Samples = record.Samples > 1 ? kTargetViewSamples : 1u;
-            PrepareTargetView(view, world.GetWorldId());
+            PrepareTargetView(view, world.GetWorldId(), camera->params);
         }
         if (record.Layers)
             views.SetViewRenderLayerMask(pooled.View, *record.Layers);

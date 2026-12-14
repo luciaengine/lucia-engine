@@ -605,7 +605,8 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     const bool hasHudDocuments =
         m_GameUI->SyncDocuments(EngineCore::GetInstance().GetPrimaryWorld());
     const bool sceneCoveredByUI = m_GameUI->CoversTargetOpaque();
-    // A composited frame whose views all draw into render targets presents nothing: the window keeps its last image.
+    // A composited frame whose views all draw into render targets presents nothing: on the web the window keeps its
+    // last image; natively the frame leaves its acquired image unwritten.
     const bool presents = !composited || sceneCoveredByUI || m_HostViews->HasCanvasView();
     const RenderGraph::RGTexture backbuffer =
         presents ? m_RenderGraphStream.Frame->ImportBackbuffer() : RenderGraph::RGTexture{};
@@ -839,15 +840,15 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
              // linear chain, where this pass owns the screen's only quantize.
              .DitherPhase = Rendering::Passes::ScreenDitherPhase(m_RenderGraphStream.Frame->FrameIndex())});
     }
-    else
+    // The error names a frame that had a backbuffer to present and no FinalColor to put in it: a frame that
+    // presents nothing by design (every view draws into a render target) logs nothing, and the latch stays for a
+    // real failure.
+    else if (presents && !m_WarnedNoOutput)
     {
-        if (!m_WarnedNoOutput)
-        {
-            Logger::Log::Error(
-                "Runtime(RenderGraph): no FinalColor output for view {} — nothing reaches the swapchain",
-                m_ViewId);
-            m_WarnedNoOutput = true;
-        }
+        Logger::Log::Error(
+            "Runtime(RenderGraph): no FinalColor output for view {} — nothing reaches the swapchain",
+            m_ViewId);
+        m_WarnedNoOutput = true;
     }
 
     const uint64_t submittedFramesBefore = m_RenderGraphStream.Frame->SubmittedFrameCount();

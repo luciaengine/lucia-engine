@@ -18,6 +18,10 @@ namespace ECS
 {
 class World;
 }
+namespace Components
+{
+struct Camera;
+}
 namespace Engine::Renderer
 {
 class RenderServices;
@@ -76,7 +80,8 @@ class HostViews final
     void DeclareTargets(Rendering::RenderGraph::RGFrame& frame,
                         Engine::Renderer::FrameOrchestrator::FrameGraphBuildParamsRG& params);
     /// After PrepareViews: true when a prepared view draws into the canvas. A frame with none presents nothing, so
-    /// the window keeps the last image it presented.
+    /// on the web the window keeps its last image (a native frame that presents nothing leaves its acquired image
+    /// unwritten).
     bool HasCanvasView() const;
     /// After BuildFrameGraph: the canvas image, RGBA16F at the canvas size, in the pipeline's output space. It starts
     /// each frame transparent. Invalid when the frame has no canvas view.
@@ -107,7 +112,7 @@ class HostViews final
     };
 
     size_t AcquirePooledView(const HostViewRecord& record);
-    void PrepareTargetView(const FrameView& view, uint64 worldId);
+    void PrepareTargetView(const FrameView& view, uint64 worldId, const Components::Camera& camera);
     void DeclareStageComposites(Rendering::RenderGraph::RGFrame& frame, uint32 stage);
     void DeclareComposite(Rendering::RenderGraph::RGFrame& frame, size_t frameView);
     void ReleasePooledView(PooledView& pooled);

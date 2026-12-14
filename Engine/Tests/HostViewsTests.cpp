@@ -658,8 +658,8 @@ TEST(HostViewsTests, ACanvasViewWithNoClearIsTransparentWhereItDrawsNothing)
     EXPECT_NEAR(AlphaAt(images.Canvas, kCenter, kCenter), 1.0f, 1e-3f) << "the cube is opaque";
 }
 
-// A target view stores scene-linear values at the canvas view's exposure: a reference-white surface stores 1, as in
-// a three.js render target, whatever sensor the world's settings default to.
+// A target view stores scene-linear values at exposure 1: a reference-white surface stores 1, as in a three.js
+// render target, whatever sensor the world's settings default to.
 TEST(HostViewsTests, ATargetViewStoresAReferenceWhiteSurfaceAsOne)
 {
     HostViewsScene scene;
@@ -695,6 +695,51 @@ TEST(HostViewsTests, ATargetViewStoresAReferenceWhiteSurfaceAsOne)
     for (uint32_t channel = 0; channel < 3; ++channel)
         EXPECT_NEAR(HalfAt(images.Targets.front(), kCenter, kCenter, channel), 1.0f, 1e-2f)
             << "channel " << channel << ": the target holds the surface at another exposure than the canvas";
+}
+
+// A target view's exposure is the fixed 1 whatever the world's grading carries: the world's exposure compensation
+// grades the canvas's sensor, and the target's override zeroes it before the camera stamp scales the exposure.
+TEST(HostViewsTests, ATargetViewStoresReferenceWhiteAsOneUnderWorldExposureCompensation)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_TRUE(PinWebPipeline(*scene.Services)) << "the web pipeline did not compile";
+    const GUID white = GUID::Generate();
+    const Engine::Renderer::Material* registered = scene.Services->Materials().RegisterMaterialFromDocument(
+        white, MaterialDocument::CreateUnlitTextured("HostViewsTests.WhiteEv"), Rendering::MaterialKeyword::None,
+        Engine::Renderer::MaterialSystem::BaseCompileMode::Synchronous);
+    ASSERT_TRUE(registered && registered->GetGraphicsPipelineId().IsValid()) << "the unlit material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, white, CubeAt({0.0, 0.0, 0.0}, 0.3f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0}, 1.0f);
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(
+        RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                "HostViewsTests.WhiteEv"});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        // The world's grading carries +1 EV of exposure compensation. Extraction rewrites the world
+        // settings every frame, so the test sets them where the frame reads them: after the extraction
+        // and before PrepareViews.
+        Engine::Renderer::PostProcessSettings worldSettings{};
+        worldSettings.ExposureCompensationEv = 1.0f;
+        scene.Services->SetWorldPostProcessSettings(world.GetWorldId(), worldSettings);
+        views.Record({.Camera = camera, .Target = target, .Viewport = rect, .Clear = kTransparent});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const RenderTargetTextureHandle targets[] = {target};
+    constexpr uint32_t kCenter = kViewSize / 2;
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    ASSERT_TRUE(runner.RenderUntil(record, targets, images,
+                                   [&](const HostFrameRunner::Images& i)
+                                   { return AlphaAt(i.Targets.front(), kCenter, kCenter) > 0.99f; }))
+        << "the cube never covered the target's center";
+    for (uint32_t channel = 0; channel < 3; ++channel)
+        EXPECT_NEAR(HalfAt(images.Targets.front(), kCenter, kCenter, channel), 1.0f, 1e-2f)
+            << "channel " << channel << ": the world's compensation scaled the target's fixed exposure";
 }
 
 } // namespace

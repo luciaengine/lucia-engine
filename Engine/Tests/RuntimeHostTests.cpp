@@ -1047,7 +1047,15 @@ TEST_F(RuntimeHostViewsFrame, AFrameWithNoCanvasViewPresentsNothing)
 
     m_Probe.Ticket.reset();
     m_Probe.Space.reset();
-    ASSERT_TRUE(RenderAFrame());
+    std::vector<std::string> lines;
+    {
+        TestLog::ScopedEngineLogCapture capture(&lines, Logger::LogLevel::Error);
+        ASSERT_TRUE(RenderAFrame());
+        Logger::Log::Flush();
+    }
+    for (const std::string& line : lines)
+        EXPECT_EQ(line.find("no FinalColor output"), std::string::npos)
+            << "a frame with no canvas view logs no error, so the latch stays for a real failure";
     EXPECT_EQ(m_Probe.Calls, 1);
     EXPECT_FALSE(m_Probe.ImportsBackbuffer) << "a frame with no canvas view imports the window's image";
     EXPECT_EQ(m_Probe.Ticket, nullptr) << "a frame with no canvas view has a composited image";
