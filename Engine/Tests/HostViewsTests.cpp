@@ -45,6 +45,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -260,7 +261,8 @@ float AlphaAt(const ViewReadbackResult& image, uint32_t x, uint32_t y)
 // The revision an external GUID has published, 0 when no GUID has published one.
 uint64 PublishedRevision(RenderServices& services, const GUID& guid)
 {
-    const std::optional<TextureService::ExternalTextureState> state = services.Textures().FindExternalTexture(guid);
+    const std::optional<Engine::Renderer::TextureService::ExternalTextureState> state =
+        services.Textures().FindExternalTexture(guid);
     return state ? state->Revision : 0u;
 }
 
@@ -352,6 +354,31 @@ class SkyBakeFrames
     uint64_t m_FrameIndex = 0;
 };
 
+// What a frame declared about the cube a capture writes and a host view reads.
+struct CaptureReadOrder
+{
+    bool ViewReadsCube = false;
+    bool WriteRunsBeforeTheRead = false;
+};
+
+CaptureReadOrder InspectCubeRead(RenderGraph::RGFrame& frame, RenderGraph::RGTexture cube)
+{
+    const RenderGraph::RGGraph& graph = frame.Graph();
+    CaptureReadOrder order{};
+    std::optional<RenderGraph::RGPassId> writer;
+    std::optional<RenderGraph::RGPassId> firstReader;
+    for (RenderGraph::RGPassId pass = 0; pass < graph.PassCount(); ++pass)
+        if (graph.HasWriteAccess(pass, cube.Id) && !writer)
+            writer = pass;
+    for (RenderGraph::RGPassId pass = 0; pass < graph.PassCount(); ++pass)
+        if ((!writer || pass != *writer) && graph.HasReadAccess(pass, cube.Id) && !firstReader)
+            firstReader = pass;
+    order.ViewReadsCube = firstReader.has_value();
+    // Declaration order is the order the graph derives its hazard edges in: a read declared after the write sees it.
+    order.WriteRunsBeforeTheRead = writer && firstReader && *writer < *firstReader;
+    return order;
+}
+
 // A cube capture of a world with an emissive box on +X, then the cube as the sky's environment: the cube's +X face
 // shows the box, and the irradiance that the sky bakes from the cube is higher toward +X than toward -X. A new
 // revision of the cube bakes again; the same revision does not.
@@ -426,6 +453,175 @@ TEST(HostViewsTests, ACubeCaptureOfAnEmissiveBoxOnPlusXLightsPlusXAboveMinusX)
     settings.environmentRevision += 1;
     sky.SetSettings(settings, SkySunState{});
     EXPECT_EQ(bakes.CountBakes(SkyBakeFrames::kRebakeWindow), 1u) << "a new revision of the same cube must bake once";
+}
+
+// A cube capture declares ahead of every view stage, so the depth-pixelation bands of stage 0 and the host view
+// that reads the cube both run after the capture's write: a view reads the cube, and no read precedes the write.
+TEST(HostViewsTests, ACubeCaptureDeclaresBeforeEveryReadingView)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    ECS::World& world = *scene.World;
+    const ECS::EntityHandle volume = world.CreateEntity();
+    world.AddComponentImmediate(volume, Components::PostProcessVolume{});
+    world.AddComponentImmediate(volume, Components::DepthPixelationEffect{});
+    world.AddComponentImmediate(volume, Components::Transform{});
+    world.ProcessCommands();
+    GameEngine::Testing::SpawnCube(*scene.Services, world, scene.Material, CubeAt({3.0, 0.0, 0.0}, 2.0f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0});
+    constexpr uint32_t kCubeSize = 16;
+    RenderTargetTextureDesc cubeDesc{kCubeSize, kCubeSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                     "HostViewsTests.DeclareOrder"};
+    cubeDesc.Cube = true;
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(cubeDesc);
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        scene.Services->Materials().Variants().SubmitPendingVariantCompiles();
+        scene.Services->Materials().Variants().ApplyPendingVariantPublishes();
+        views.RecordCubeCapture({.Target = target, .Position = {0.0, 0.0, 0.0}, .Near = 0.1f, .Far = 100.0f});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const auto countBands = [&]
+    {
+        const auto& views = scene.Services->Views().GetViews();
+        return std::count_if(views.begin(), views.end(),
+                             [](const ViewDesc& view) { return view.purpose == ViewPurpose::UtilityCapture; });
+    };
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    CaptureReadOrder order{};
+    const auto inspect = [&](RenderGraph::RGFrame& frame)
+    { order = InspectCubeRead(frame, scene.Views->Targets().Import(target, frame)); };
+    // The bands are made at the extraction after the first frame declares the views.
+    for (uint32_t frame = 0; frame < 3; ++frame)
+        ASSERT_TRUE(runner.Render(record, {}, images, inspect));
+    ASSERT_GT(countBands(), 0) << "the depth pixelation made no band views: the test does not reach its case";
+    EXPECT_TRUE(order.ViewReadsCube) << "no view reads the cube: the sampled-read edge is missing";
+    EXPECT_TRUE(order.WriteRunsBeforeTheRead) << "a view reads the cube before the capture writes it";
+}
+
+// A cube capture whose face fails marks the cube read-only and leaves it unwritten: the external revision stays 0,
+// so the cube never reaches the sky, while the faces drawn before the failure show their content.
+TEST(HostViewsTests, AFailedCubeCapturePublishesNoRevision)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    const GUID emissive = RegisterEmissiveMaterial(*scene.Services, Components::kReferenceWhiteNits);
+    ASSERT_FALSE(emissive.IsNull()) << "the emissive material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, emissive, CubeAt({3.0, 0.0, 0.0}, 2.0f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0});
+    constexpr uint32_t kCubeSize = 16;
+    RenderTargetTextureDesc cubeDesc{kCubeSize, kCubeSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                     "HostViewsTests.FailCube"};
+    cubeDesc.Cube = true;
+    const GUID cubeGuid = GUID::Generate();
+    cubeDesc.ExternalTextureGuid = cubeGuid;
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(cubeDesc);
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        scene.Services->Materials().Variants().SubmitPendingVariantCompiles();
+        scene.Services->Materials().Variants().ApplyPendingVariantPublishes();
+        views.RecordCubeCapture({.Target = target, .Position = {0.0, 0.0, 0.0}, .Near = 0.1f, .Far = 100.0f});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+    // The face GE_CUBE_CAPTURE_FAIL_FACE names is not drawn: the capture fails after the earlier faces.
+    setenv("GE_CUBE_CAPTURE_FAIL_FACE", "3", 1);
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    for (uint32_t frame = 0; frame < 8; ++frame)
+        ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
+    unsetenv("GE_CUBE_CAPTURE_FAIL_FACE");
+    EXPECT_EQ(PublishedRevision(*scene.Services, cubeGuid), 0u) << "a failed capture published no revision";
+    const TextureHandle cube = scene.Views->Targets().Texture(target);
+    constexpr uint32_t kPlusX = 0;
+    EXPECT_GT(CubeRed(*scene.Device, cube, kPlusX, kCubeSize / 2, kCubeSize / 2), 0.5f)
+        << "the face drawn before the failure shows its content";
+}
+
+// A cube capture of an empty world with no view: the capture's view has no batch keys, so the early return in
+// ScheduleBucketerDispatchesForViewSlices lets it draw. The face holds the record's background, and each frame
+// publishes the cube.
+TEST(HostViewsTests, ACubeCaptureOfAnEmptyWorldWithNoViewDraws)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    constexpr uint32_t kCubeSize = 16;
+    RenderTargetTextureDesc cubeDesc{kCubeSize, kCubeSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                     "HostViewsTests.EmptyCube"};
+    cubeDesc.Cube = true;
+    const GUID cubeGuid = GUID::Generate();
+    cubeDesc.ExternalTextureGuid = cubeGuid;
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(cubeDesc);
+    const ColorLinear red{1.0f, 0.0f, 0.0f, 1.0f};
+    const auto record = [&](HostViews& views)
+    {
+        views.RecordCubeCapture({.Target = target, .Position = {0.0, 0.0, 0.0}, .Near = 0.1f, .Far = 100.0f,
+                                 .Background = red});
+    };
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    for (uint32_t frame = 0; frame < 8; ++frame)
+        ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
+    EXPECT_GT(PublishedRevision(*scene.Services, cubeGuid), 0u) << "the empty-world capture published no cube";
+    const TextureHandle cube = scene.Views->Targets().Texture(target);
+    const float redChannel = cube.IsValid() ? CubeRed(*scene.Device, cube, 0, kCubeSize / 2, kCubeSize / 2) : -1.0f;
+    EXPECT_GT(redChannel, 0.5f) << "the face holds the background, not the old cube";
+}
+
+// The sky's environment is the capture's own cube: the capture's face reads the sky backdrop it is writing. The
+// feedback guard lets the face draw, so the face clears to the new background and the cube publishes again.
+TEST(HostViewsTests, ASkyThatIsItsOwnCaptureCubeDrawsTheNewBackground)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    constexpr uint32_t kCubeSize = 16;
+    RenderTargetTextureDesc cubeDesc{kCubeSize, kCubeSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                     "HostViewsTests.SelfCube"};
+    cubeDesc.Cube = true;
+    const GUID cubeGuid = GUID::Generate();
+    cubeDesc.ExternalTextureGuid = cubeGuid;
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(cubeDesc);
+    ColorLinear red{1.0f, 0.0f, 0.0f, 1.0f};
+    const auto record = [&](HostViews& views)
+    {
+        views.RecordCubeCapture({.Target = target, .Position = {0.0, 0.0, 0.0}, .Near = 0.1f, .Far = 100.0f,
+                                 .Background = red});
+    };
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    for (uint32_t frame = 0; frame < 3; ++frame)
+        ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
+    const TextureHandle cube = scene.Views->Targets().Texture(target);
+    ASSERT_TRUE(cube.IsValid());
+    auto& ibl = scene.Services->EnsureFeature<Engine::Renderer::ImageBasedLightingFeature>();
+    ASSERT_TRUE(ibl.Initialize(scene.Device));
+    auto& sky = scene.Services->EnsureFeature<Engine::Renderer::SkyRenderFeature>();
+    ASSERT_TRUE(sky.Initialize(scene.Device));
+    SkySettings settings{};
+    settings.environmentTexture = cube;
+    settings.environmentCube = true;
+    settings.environmentRevision = PublishedRevision(*scene.Services, cubeGuid);
+    sky.SetSettings(settings, SkySunState{});
+    red = ColorLinear{0.0f, 1.0f, 0.0f, 1.0f};
+    const uint64 before = PublishedRevision(*scene.Services, cubeGuid);
+    for (uint32_t frame = 0; frame < 3; ++frame)
+        ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
+    EXPECT_GT(PublishedRevision(*scene.Services, cubeGuid), before) << "the capture wrote the cube again";
+    const float redChannel = CubeRed(*scene.Device, cube, 0, kCubeSize / 2, kCubeSize / 2);
+    EXPECT_LT(redChannel, 0.5f) << "the face cleared to the new background (green), not the old cube";
 }
 
 // Two cameras side by side on one canvas, each at its own viewport and scissor: the left camera sees a large cube,

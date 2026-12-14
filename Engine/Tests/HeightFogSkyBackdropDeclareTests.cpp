@@ -655,6 +655,46 @@ Rendering::SkySettings HdriSky(TextureHandle hdri)
     settings.backdropTexture = hdri;
     return settings;
 }
+
+// A 2x2 cube whose six faces hold `color`, ready to sample as a sharp cube backdrop.
+TextureHandle SolidCube(IDevice& device, const ColorLinear& color)
+{
+    constexpr uint32_t kSize = 2;
+    TextureDesc desc{};
+    desc.width = kSize;
+    desc.height = kSize;
+    desc.depth = 1;
+    desc.mipLevels = 1;
+    desc.arrayLayers = 6;
+    desc.flags = TextureCreateFlags::CubeCompatible;
+    desc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    desc.debugName = "SkyBackdropDeclare.SolidCube";
+    const TextureHandle cube = device.CreateTexture(desc);
+    if (!cube.IsValid())
+        return cube;
+    std::vector<uint16_t> face;
+    for (uint32_t i = 0; i < kSize * kSize; ++i)
+    {
+        const std::array<uint16_t, 4> texel{Mathematics::FloatToHalf(color.r), Mathematics::FloatToHalf(color.g),
+                                            Mathematics::FloatToHalf(color.b), Mathematics::FloatToHalf(1.0f)};
+        face.insert(face.end(), texel.begin(), texel.end());
+    }
+    const size_t bytes = face.size() * sizeof(uint16_t);
+    const BufferHandle upload = device.CreateUploadBuffer(bytes, "SkyBackdropDeclare.SolidCubeUpload");
+    device.UpdateBuffer(upload, 0, bytes, face.data());
+    auto cl = device.CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(cube, ResourceState::Undefined, ResourceState::CopyDest));
+    for (uint32_t layer = 0; layer < 6; ++layer)
+        cl->CopyBufferToTextureSubresource(upload, cube, 0, layer, kSize, kSize);
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(cube, ResourceState::CopyDest, ResourceState::ShaderResource));
+    cl->End();
+    device.ExecuteCommandLists({cl.get()});
+    device.WaitForIdle();
+    device.DestroyBuffer(upload);
+    return cube;
+}
 } // namespace
 
 // A Color backdrop draws its color while the HDRI stays the lighting source: the lighting does not rebake and
@@ -783,6 +823,35 @@ TEST(RenderPipelineDeclareTests, ABlurredHdriBackdropDrawsTheLastPrefilteredMip)
         EXPECT_EQ(frames.Ibl.GetLastBakedDigest(), frames.Source.InputDigest()) << "a backdrop blur rebaked the cube";
     }
     f.Device->DestroyTexture(hdri);
+    f.Down();
+}
+
+// A sharp cube backdrop (backdropCube with no blur) draws the cube's own content: the camera faces +Z at a uniform
+// cube, and the sky center reads the cube's color, the production path B3's three.js backdrop reaches.
+TEST(RenderPipelineDeclareTests, ASharpCubeBackdropDrawsTheCube)
+{
+    SkyBackdropFixture f;
+    if (!f.Up(Components::HeightFogColorMode::FixedColor))
+        GTEST_SKIP() << "No Vulkan device available";
+    // No fog over the sky: the pixel is the backdrop alone.
+    f.Rs->Views().SetViewPostProcessOverride(f.View, PostProcessSettings{});
+    const ColorLinear green(0.0f, 1.0f, 0.0f);
+    const TextureHandle cube = SolidCube(*f.Device, green);
+    ASSERT_TRUE(cube.IsValid());
+    auto& sky = f.Rs->EnsureFeature<SkyRenderFeature>();
+    {
+        Rendering::SkySettings settings{};
+        settings.backdropTexture = cube;
+        settings.backdropCube = true;
+        settings.backdropBlur = 0.0f;
+        sky.SetSettings(settings, Rendering::SkySunState{});
+        IblBakeFrames frames(f);
+        const std::array<float, 4> texel = frames.StepAndReadSkyCenter();
+        EXPECT_GT(texel[1], 0.0f) << "the cube backdrop drew no green; the check is void";
+        EXPECT_LT(texel[0], 0.01f) << "the cube backdrop drew red";
+        EXPECT_LT(texel[2], 0.01f) << "the cube backdrop drew blue";
+    }
+    f.Device->DestroyTexture(cube);
     f.Down();
 }
 
