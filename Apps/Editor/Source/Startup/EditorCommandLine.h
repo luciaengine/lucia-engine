@@ -15,6 +15,11 @@ struct EditorCommandLineArgs
     // Absolute, canonicalized when possible.
     std::optional<std::filesystem::path> projectRoot;
 
+    // Startup scene of the opened project: the native spelling of the web editor's
+    // `?scene=`. A relative path resolves against the project root (--project) or the
+    // CWD. It outranks GE_EDITOR_STARTUP_SCENE. Absolute path when provided.
+    std::optional<std::filesystem::path> scene;
+
     // Absolute path when provided.
     std::optional<std::filesystem::path> logFile;
 

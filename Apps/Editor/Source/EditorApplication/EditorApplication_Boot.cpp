@@ -42,14 +42,21 @@ void EditorApplication::QueueDeferredStartupScene()
         return;
     m_DeferredStartupSceneWorkspace = config.WorkspaceDirectory;
     m_DeferredStartupScene.clear();
-    // Web host maps `?GE_EDITOR_STARTUP_SCENE=` (and WebMain seeds it from the
-    // project's game.config when `?project=` is set) so a freshly planted
-    // project actually opens its scene. Queue it for Update: doing the open
-    // from Initialize is the same boot-open class the wasm last-project skip
-    // avoids.
-    const char* startupScene = std::getenv("GE_EDITOR_STARTUP_SCENE");
-    if (startupScene && startupScene[0] != '\0')
-        m_DeferredStartupScene = startupScene;
+    // The --scene flag outranks the environment override. The web host maps
+    // `?GE_EDITOR_STARTUP_SCENE=` (and WebMain seeds it from the project's
+    // game.config when `?project=` is set) so a freshly planted project
+    // actually opens its scene. Queue it for Update: doing the open from
+    // Initialize is the same boot-open class the wasm last-project skip avoids.
+    if (!m_StartupSceneOverride.empty())
+    {
+        m_DeferredStartupScene = m_StartupSceneOverride;
+    }
+    else
+    {
+        const char* startupScene = std::getenv("GE_EDITOR_STARTUP_SCENE");
+        if (startupScene && startupScene[0] != '\0')
+            m_DeferredStartupScene = startupScene;
+    }
     Logger::Log::Info("Editor: deferring startup scene for '{}' until the world path is settled",
                       m_DeferredStartupSceneWorkspace.string());
 }
@@ -80,7 +87,7 @@ void EditorApplication::TryOpenDeferredStartupScene()
         return;
     }
 
-    Logger::Log::Info("Editor: opening GE_EDITOR_STARTUP_SCENE '{}'",
+    Logger::Log::Info("Editor: opening startup scene '{}'",
                       m_DeferredStartupScene.string());
     const std::filesystem::path path = std::move(m_DeferredStartupScene);
     m_DeferredStartupScene.clear();
