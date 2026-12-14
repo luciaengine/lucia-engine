@@ -4,6 +4,7 @@
 #include "EngineLogCapture.h"
 #include <map>
 #include <bit>
+#include "RepoRenderGraph.h"
 #include "WorldOnlyPipeline.h"
 #include "EngineTestShaderSetup.h"
 #include "../Modules/Rendering/Tests/ScopedEnvVar.h"
@@ -17955,7 +17956,6 @@ TEST(RenderPipelineDeclareTests, WebBlueprintsDeclareNoUnreadOcclusionPyramidOnA
         TerrainGrass::RegisterTerrainGrassPipelineNodes(registry);
 
         FramePools pools(device.get());
-        RenderPipelineCompiler compiler;
         uint64_t nextFrameIndex = 0u;
         const std::string phaseBCull = "GPUCulling.View" + std::to_string(static_cast<uint32_t>(view)) + ".C253";
 
@@ -17967,20 +17967,12 @@ TEST(RenderPipelineDeclareTests, WebBlueprintsDeclareNoUnreadOcclusionPyramidOnA
         for (const char* relativePath : blueprints)
         {
             SCOPED_TRACE(relativePath);
-            const std::filesystem::path fullPath = std::filesystem::path(GE_RENDERER_REPO_ROOT) / relativePath;
-            std::ifstream stream(fullPath, std::ios::binary);
-            ASSERT_TRUE(stream.is_open()) << fullPath;
-            std::ostringstream buffer;
-            buffer << stream.rdbuf();
-            const std::string jsonText = buffer.str();
-
-            RenderPipelineAsset asset(GUID::Null(), fullPath);
-            ASSERT_TRUE(asset.LoadFromData(Vector<uint8>(jsonText.begin(), jsonText.end())));
-            const RenderPipelineBlueprint blueprint = compiler.Compile(asset, registry);
-            ASSERT_FALSE(blueprint.HasErrors()) << relativePath;
+            const std::optional<RenderPipelineBlueprint> blueprint =
+                GameEngine::Testing::CompileRepoRenderGraph(relativePath, registry);
+            ASSERT_TRUE(blueprint.has_value()) << relativePath;
 
             RenderPipelineInstance instance(services, registry);
-            instance.SetBlueprint(blueprint);
+            instance.SetBlueprint(*blueprint);
 
             RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
             frame.BeginFrame(nextFrameIndex++);

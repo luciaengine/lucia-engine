@@ -1810,6 +1810,9 @@ void EditorApplication::ConfigureFromCommandLine(const GameEngine::Editor::Start
     m_ForegroundRule = Editor::Startup::WindowForegroundRule(args.startUnfocused);
     m_RefusePointerLock = args.refusePointerLock;
 
+    if (args.scene)
+        m_StartupSceneOverride = *args.scene;
+
     // Stamp session provenance here, before Initialize(), so the branch recorded is the
     // one this binary was built from. The worktree comes from the executable directory,
     // which cannot drift; the branch is read once and deliberately never refreshed.
