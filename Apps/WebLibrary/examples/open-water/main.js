@@ -32,7 +32,9 @@ renderer.setAnimationLoop((time) => {
     film.tick(time / 1000);
     if (!booted) {
         booted = true;
-        document.querySelector('output[name="status"]').hidden = true;
+        /** @type {HTMLElement | null} */
+        const status = document.querySelector('output[name="status"]');
+        if (status) status.hidden = true;
     }
 });
 

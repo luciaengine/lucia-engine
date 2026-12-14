@@ -12,8 +12,9 @@
     "paths": {
       "@openengine/web": ["./opengine.d.ts"],
       "three": ["./node_modules/@types/three/index.d.ts"],
+      "three/webgpu": ["./node_modules/three/build/three.webgpu.js"],
       "three/addons/*": ["./node_modules/@types/three/examples/jsm/*"]
     }
   },
-  "include": ["opengine.d.ts", "components.d.ts", "src/**/*", "test/types/**/*", "../examples/*/main.js"]
+  "include": ["opengine.d.ts", "components.d.ts", "three-webgpu.d.ts", "src/**/*", "test/types/**/*", "../examples/*/main.js"]
 }

@@ -19,6 +19,11 @@ const kModes = [
     [60, 0.6, 0.05], [44, -1.7, 0.03], [33, 2.9, 0.018],       // ripples
 ];
 
+/**
+ * @param {number} x
+ * @param {number} z
+ * @param {number} t
+ */
 function waveHeight(x, z, t) {
     let h = 0;
     for (const [length, dir, amp] of kModes) {
@@ -29,6 +34,11 @@ function waveHeight(x, z, t) {
     return h;
 }
 
+/**
+ * @param {number} x
+ * @param {number} z
+ * @param {number} t
+ */
 function waveSlope(x, z, t) {
     const e = 0.75;
     return [(waveHeight(x + e, z, t) - waveHeight(x - e, z, t)) / (2 * e),
@@ -37,32 +47,54 @@ function waveSlope(x, z, t) {
 
 // ---- small helpers.
 
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} x
+ */
 function smoothstep(a, b, x) {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
 }
 
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} f
+ */
 function lerp(a, b, f) { return a + (b - a) * f; }
 
 /** Samples a keyframe table: each row is [time, ...values]; every value interpolates with a smoothstep. */
+/**
+ * @param {Array<any>} keys
+ * @param {number} t
+ */
 function sampleKeys(keys, t) {
     if (t <= keys[0][0]) return keys[0].slice(1);
     for (let i = 0; i + 1 < keys.length; ++i) {
         if (t < keys[i + 1][0]) {
             const f = smoothstep(keys[i][0], keys[i + 1][0], t);
             const a = keys[i].slice(1), b = keys[i + 1].slice(1);
-            return a.map((v, j) => Array.isArray(v) ? v.map((vv, k) => lerp(vv, b[j][k], f)) : lerp(v, b[j], f));
+            return a.map(/** @param {any} v @param {number} j */ (v, j) => Array.isArray(v) ? v.map(/** @param {any} vv @param {number} k */ (vv, k) => lerp(vv, b[j][k], f)) : lerp(v, b[j], f));
         }
     }
     return keys[keys.length - 1].slice(1);
 }
 
+/**
+ * @param {number} ix
+ * @param {number} iy
+ */
 function hash2(ix, iy) {
     let h = ix * 374761393 + iy * 668265263;
     h = (h ^ (h >> 13)) * 1274126177;
     return ((h ^ (h >> 16)) >>> 0) / 4294967295;
 }
 
+/**
+ * @param {number} x
+ * @param {number} y
+ */
 function valueNoise(x, y) {
     const ix = Math.floor(x), iy = Math.floor(y);
     const fx = x - ix, fy = y - iy;
@@ -71,6 +103,11 @@ function valueNoise(x, y) {
                 lerp(hash2(ix, iy + 1), hash2(ix + 1, iy + 1), sx), sy);
 }
 
+/**
+ * @param {number} x
+ * @param {number} y
+ * @param {number} octaves
+ */
 function fbm(x, y, octaves) {
     let sum = 0, amp = 0.5, scale = 1;
     for (let i = 0; i < octaves; ++i) {
@@ -81,11 +118,20 @@ function fbm(x, y, octaves) {
 }
 
 /** A seeded random, so the film looks the same on every load. */
+/**
+ * @param {number} seed
+ * @returns {function(): number}
+ */
 function seeded(seed) {
     let s = seed >>> 0;
     return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {function(Uint8Array, number, number): void} fill
+ */
 function dataTexture(width, height, fill) {
     const data = new Uint8Array(width * height * 4);
     fill(data, width, height);
@@ -156,6 +202,7 @@ function waveNormalTexture() {
 /** A seamless relief field: fbm height as a normal map, for coral cups, sponge pores and sand. */
 function reliefTexture() {
     return dataTexture(256, 256, (data, width, height) => {
+        /** @type {function(number, number): number} */
         const field = (x, y) => fbm(x * 6, y * 6, 4) + 0.35 * fbm(x * 17 + 31, y * 17 + 7, 3);
         for (let y = 0; y < height; ++y) {
             for (let x = 0; x < width; ++x) {
@@ -197,12 +244,22 @@ function ropeTexture() {
 
 // ---- geometry builders. Everything faces +Z; castShadow lands on the meshes that should take it.
 
+/**
+ * @param {import('three').BufferGeometry} geometry
+ * @param {import('three').Material} material
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ */
 function mesh(geometry, material, x = 0, y = 0, z = 0) {
     const m = new THREE.Mesh(geometry, material);
     m.position.set(x, y, z);
     return m;
 }
 
+/**
+ * @param {import('three').Texture} waveNormal
+ */
 function makeOcean(waveNormal) {
     const geometry = new THREE.PlaneGeometry(2640, 2640, 128, 128);
     geometry.rotateX(-Math.PI / 2);
@@ -221,6 +278,9 @@ function makeOcean(waveNormal) {
     return ocean;
 }
 
+/**
+ * @param {import('three').Texture} relief
+ */
 function makeSeabed(relief) {
     const geometry = new THREE.PlaneGeometry(760, 760, 96, 96);
     geometry.rotateX(-Math.PI / 2);
@@ -239,6 +299,7 @@ function makeSeabed(relief) {
 /** Two silhouette ridges standing in for the layered coastal terrain. */
 function makeCoast() {
     const group = new THREE.Group();
+    /** @type {function(number, number, number, number, number): void} */
     const ridge = (width, height, z, color, seed) => {
         const geometry = new THREE.PlaneGeometry(width, height, 72, 6);
         const position = geometry.attributes.position;
@@ -288,6 +349,10 @@ function makeBoat() {
     return { boat: group };
 }
 
+/**
+ * @param {number} length
+ * @param {number} color
+ */
 function makeWhale(length, color) {
     const group = new THREE.Group();
     const skin = new THREE.MeshStandardMaterial({ color, roughness: 0.58 });
@@ -370,6 +435,10 @@ function makeTurtle() {
     return { group, flippers };
 }
 
+/**
+ * @param {number} count
+ * @param {number} seed
+ */
 function makeFishSchool(count, seed) {
     const geometry = new THREE.ConeGeometry(0.05, 0.24, 5);
     geometry.rotateX(Math.PI / 2);
@@ -387,6 +456,11 @@ function makeFishSchool(count, seed) {
 
 const kCoralColors = [0xcf6a48, 0xc45878, 0x7d9c58, 0x8a68b2, 0xcf9a58, 0x58a89c];
 
+/**
+ * @param {Array<number>} center
+ * @param {import('three').Texture} relief
+ * @param {number} seed
+ */
 function makeCoralCluster(center, relief, seed) {
     const group = new THREE.Group();
     const rand = seeded(seed);
@@ -413,6 +487,9 @@ function makeCoralCluster(center, relief, seed) {
     return group;
 }
 
+/**
+ * @param {import('three').Texture} relief
+ */
 function makeGalleon(relief) {
     const group = new THREE.Group();
     const wood = new THREE.MeshStandardMaterial({ color: 0x54402e, roughness: 0.95, normalMap: relief });
@@ -470,6 +547,9 @@ function makeGalleon(relief) {
     return group;
 }
 
+/**
+ * @param {import('three').Texture} relief
+ */
 function makeRopeDrop(relief) {
     const group = new THREE.Group();
     const rope = mesh(new THREE.CylinderGeometry(0.035, 0.042, 4.6, 8), new THREE.MeshStandardMaterial({
@@ -573,9 +653,14 @@ const kTurtleKeys = [
     [29,   [2, -0.6, 1.5],    0],
 ];
 
+/**
+ * @param {import('three').Scene} scene
+ * @param {import('@openengine/web').LuciaRenderer} renderer
+ * @param {import('three').PerspectiveCamera} camera
+ */
 export function buildFilm(scene, renderer, camera) {
     const split = new URLSearchParams(window.location.search).get('view') === 'split';
-    const theEnd = document.getElementById('the-end');
+    const theEnd = /** @type {HTMLElement} */ (document.getElementById('the-end'));
     const at = new URLSearchParams(window.location.search).get('at');
     /** The held film time ?at= names, or null while the film plays. demo.seek writes it. */
     let held = at === null ? null : Number(at);
@@ -589,7 +674,8 @@ export function buildFilm(scene, renderer, camera) {
     sun.castShadow = true;
     scene.add(sun, new THREE.HemisphereLight(0xffe2bc, 0x16343c, 0.85));
     const deepWater = new THREE.Color(0x0d3540);
-    scene.fog = new THREE.FogExp2(0x9fb8b4, 0.008);
+    const fog = new THREE.FogExp2(0x9fb8b4, 0.008);
+    scene.fog = fog;
 
     // ---- the world.
     const waveNormal = waveNormalTexture();
@@ -629,6 +715,7 @@ export function buildFilm(scene, renderer, camera) {
 
     // ---- the spray, bubbles and crown.
     const rand = seeded(77);
+    /** @type {Array<any>} */
     const spray = [];
     const sprayGeometry = new THREE.SphereGeometry(1, 8, 6);
     for (let i = 0; i < 40; ++i) {
@@ -638,6 +725,7 @@ export function buildFilm(scene, renderer, camera) {
         spray.push({ drop, born: 2.4 + rand() * 5.4, origin: [rand() * 2 - 1, 0.4 + rand() * 1.4, rand() * 2 - 1],
                      velocity: [(rand() - 0.5) * 5, 3.5 + rand() * 4.5, (rand() - 0.5) * 5], size: 0.08 + rand() * 0.2 });
     }
+    /** @type {Array<any>} */
     const bubbles = [];
     const bubbleGeometry = new THREE.SphereGeometry(1, 8, 6);
     const bubbleMaterial = new THREE.MeshStandardMaterial({ color: 0xcfe8ea, roughness: 0.15, transparent: true, opacity: 0.5 });
@@ -651,6 +739,7 @@ export function buildFilm(scene, renderer, camera) {
     crown.rotation.x = -Math.PI / 2;
     crown.visible = false;
     scene.add(crown);
+    /** @type {Array<any>} */
     const crownDrops = [];
     for (let i = 0; i < 14; ++i) {
         const drop = mesh(sprayGeometry, foam);
@@ -678,6 +767,14 @@ export function buildFilm(scene, renderer, camera) {
     let currentT = 0;
     const lastTarget = [0, 0, 0];
 
+    /**
+     * @param {{group: import('three').Group; flukes: import('three').Group}} actor
+     * @param {Array<any>} keys
+     * @param {number} t
+     * @param {number} beatRate
+     * @param {number} beatAmp
+     * @param {number} scaleOffset
+     */
     function placeWhale(actor, keys, t, beatRate, beatAmp, scaleOffset) {
         const [position, pitch] = sampleKeys(keys, t);
         const [ahead] = sampleKeys(keys, t + 0.4);
@@ -691,17 +788,20 @@ export function buildFilm(scene, renderer, camera) {
         }
     }
 
+    /**
+     * @param {number} t
+     */
     function placeActors(t) {
         placeWhale(mother, kMotherKeys, t, 0.5, t < 9 ? 0.55 : 0.4, 0);
         placeWhale(calf, kMotherKeys, t - 0.35, 0.75, 0.5, -2.6);
         const [sharkPos] = sampleKeys(kSharkKeys, t);
         const [sharkAhead] = sampleKeys(kSharkKeys, t + 0.4);
-        shark.group.position.set(...sharkPos);
+        shark.group.position.set(sharkPos[0], sharkPos[1], sharkPos[2]);
         shark.group.rotation.y = Math.atan2(sharkAhead[0] - sharkPos[0], sharkAhead[2] - sharkPos[2]);
         shark.tail.rotation.y = Math.sin(t * 2 * Math.PI * 0.9) * 0.45;
         const [turtlePos] = sampleKeys(kTurtleKeys, t);
         const [turtleAhead] = sampleKeys(kTurtleKeys, t + 0.4);
-        turtle.group.position.set(...turtlePos);
+        turtle.group.position.set(turtlePos[0], turtlePos[1], turtlePos[2]);
         turtle.group.rotation.y = Math.atan2(turtleAhead[0] - turtlePos[0], turtleAhead[2] - turtlePos[2]);
         turtle.group.rotation.z = Math.sin(t * 0.4) * 0.12;
         for (const { pivot, side, front } of turtle.flippers) {
@@ -736,17 +836,23 @@ export function buildFilm(scene, renderer, camera) {
         ropeDrop.miniWhale.group.position.x = 0.3 + Math.sin(t * 0.4) * 0.4;
     }
 
+    /**
+     * @param {number} t
+     */
     function placeCamera(t) {
         const [position, target] = sampleKeys(kCameraKeys, t);
         if (position[1] > -0.4) {
             position[1] += waveHeight(position[0], position[2], t) * 0.55;
         }
-        camera.position.set(...position);
-        camera.lookAt(...target);
+        camera.position.set(position[0], position[1], position[2]);
+        camera.lookAt(target[0], target[1], target[2]);
         lastTarget[0] = target[0]; lastTarget[1] = target[1]; lastTarget[2] = target[2];
         return position[1];
     }
 
+    /**
+     * @param {number} t
+     */
     function placeBoat(t) {
         const [x, , z] = boatParts.boat.position.toArray();
         const h = waveHeight(x, z, t);
@@ -757,6 +863,9 @@ export function buildFilm(scene, renderer, camera) {
         reflection.position.y = h + 0.4;
     }
 
+    /**
+     * @param {number} t
+     */
     function placeSplash(t) {
         for (const particle of spray) {
             const age = t - particle.born;
@@ -804,10 +913,14 @@ export function buildFilm(scene, renderer, camera) {
         theEnd.classList.toggle('show', t >= 94.8);
     }
 
+    /**
+     * @param {number} cameraY
+     * @param {number} t
+     */
     function placeWaterAndAir(cameraY, t) {
         waveNormal.offset.set(t * 0.004, t * 0.0026);
         const underwater = cameraY < 0;
-        scene.fog.density = lerp(0.05, 0.008, smoothstep(-3.5, 0.5, cameraY));
+        fog.density = lerp(0.05, 0.008, smoothstep(-3.5, 0.5, cameraY));
         scene.background = underwater ? deepWater : sky;
     }
 
@@ -832,6 +945,9 @@ export function buildFilm(scene, renderer, camera) {
         renderer.setScissorTest(false);
     }
 
+    /**
+     * @param {number} timeSec
+     */
     function tick(timeSec) {
         const t = held === null ? timeSec : held;
         currentT = t;
@@ -853,8 +969,10 @@ export function buildFilm(scene, renderer, camera) {
 
     /** The TSL node-material slice over a whale-skin material: what N2 would hand the renderer. */
     async function tsl() {
-        const webgpu = await import('three/webgpu');
-        const { buildNodeMaterial } = await import('../../ts/dist/src/three/nodes/lucia-node-builder.js');
+        const webgpu = /** @type {any} */ (await import('three/webgpu'));
+        // The TSL module's path is a variable so a checkout without the TSL slice still checks.
+        const builderPath = '../../ts/dist/ts/src/three/nodes/lucia-node-builder.js';
+        const { buildNodeMaterial } = await import(builderPath);
         const material = new webgpu.MeshStandardNodeMaterial();
         material.colorNode = webgpu.mix(webgpu.color(0x39424a), webgpu.color(0x5a646e),
             webgpu.sin(webgpu.positionWorld.y * 7 + webgpu.positionWorld.z * 3).mul(0.5).add(0.5));
@@ -862,19 +980,20 @@ export function buildFilm(scene, renderer, camera) {
             webgpu.normalLocal.mul(webgpu.sin(webgpu.positionLocal.y * 14).mul(0.035)));
         const node = new webgpu.Mesh(new webgpu.BoxGeometry(1, 0.4, 0.4, 8, 4, 8), material);
         const result = buildNodeMaterial(webgpu, node);
-        if (!result.program) return { refused: result.diagnostics.map((each) => each.feature) };
+        if (!result.program) return { refused: result.diagnostics.map(/** @param {any} each */ (each) => each.feature) };
         return {
             shading: result.program.shading,
             surfaceLines: result.program.surface.length,
             vertexModifierLines: result.program.vertexModifier ? result.program.vertexModifier.length : 0,
-            properties: result.program.properties.map((each) => each.name),
-            textures: result.program.textures.map((each) => each.name),
+            properties: result.program.properties.map(/** @param {any} each */ (each) => each.name),
+            textures: result.program.textures.map(/** @param {any} each */ (each) => each.name),
             discards: result.program.discards,
         };
     }
 
     const demo = {
         /** Holds the film at `t` and draws that moment now, so a gate step's frame matches it. */
+        /** @param {number} t */
         seek(t) { held = t; tick(0); return demo.pose(); },
         pose() {
             return {
@@ -882,7 +1001,7 @@ export function buildFilm(scene, renderer, camera) {
                 camera: camera.position.toArray().map((v) => Math.round(v * 1000) / 1000),
                 target: lastTarget.slice(),
                 fov: camera.fov,
-                fogDensity: scene.fog.density,
+                fogDensity: fog.density,
                 boat: boatParts.boat.position.toArray(),
                 whale: mother.group.position.toArray(),
                 split,
