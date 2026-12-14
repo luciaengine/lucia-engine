@@ -125,5 +125,19 @@ bool IsCascadeCacheStormWindow(const CascadeShadowCache::Stats& window,
     return enabled && hits == 0 && window.Evaluated >= windowFrames && !expectedWindow;
 }
 
+std::array<bool, CascadeShadowCache::kMaxCascadesPerView> EvaluateCascadeCacheStormWindows(
+    const CascadeShadowCache::StatsWindow& windows,
+    const std::array<DepthUnderDrawReasonCounts, CascadeShadowCache::kMaxCascadesPerView>& cascadeReasons,
+    bool enabled, uint32_t windowFrames)
+{
+    std::array<bool, CascadeShadowCache::kMaxCascadesPerView> stormWindows{};
+    for (uint32_t cascade = 0; cascade < CascadeShadowCache::kMaxCascadesPerView; ++cascade)
+    {
+        stormWindows[cascade] =
+            IsCascadeCacheStormWindow(windows.Cascades[cascade], cascadeReasons[cascade], enabled, windowFrames);
+    }
+    return stormWindows;
+}
+
 } // namespace Engine::Renderer
 } // namespace GameEngine
