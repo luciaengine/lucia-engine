@@ -46,6 +46,18 @@
 	pointer-events: none;
 }
 
+.toggle.small {
+	width: 25px;
+	height: 15px;
+	border-radius: 7.5px;
+}
+
+.toggle.small .toggle-knob {
+	width: 11px;
+	height: 11px;
+	border-radius: 5.5px;
+}
+
 /* Hover state for toggle track (unchecked) */
 .toggle:hover {
 	border-color: #888888;
