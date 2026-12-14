@@ -179,6 +179,40 @@ TEST_F(VideoFrameUploaderTest, RefusedSlotGrowsSoBothEntitiesStageLater)
            "overflow became a permanent limit instead of a one-cycle cost";
 }
 
+TEST_F(VideoFrameUploaderTest, FullDeviceCycleAdvancesStagingSlotEvenWhenFrameIndexWraps)
+{
+    const TextureHandle texA = MakeVideoTexture();
+    const TextureHandle texB = MakeVideoTexture();
+    ASSERT_TRUE(texA.IsValid());
+    ASSERT_TRUE(texB.IsValid());
+
+    const uint32_t initialSlot = m_Device->GetFrameIndex();
+    const uint32_t initialToken = m_Device->GetFrameAdvanceToken();
+
+    m_Uploader->BeginFrame();
+    ASSERT_TRUE(Stage(texA));
+    ASSERT_FALSE(Stage(texB));
+    m_Uploader->Submit();
+    m_Device->WaitForIdle();
+
+    for (uint32_t f = 0; f < m_Device->GetFramesInFlight(); ++f)
+    {
+        ASSERT_TRUE(m_Device->BeginFrame());
+        m_Device->FinalizeFrame();
+    }
+
+    ASSERT_EQ(m_Device->GetFrameIndex(), initialSlot);
+    ASSERT_NE(m_Device->GetFrameAdvanceToken(), initialToken);
+
+    m_Uploader->BeginFrame();
+    ASSERT_TRUE(Stage(texA));
+    EXPECT_FALSE(Stage(texB))
+        << "uploader stayed on slot 0 after GetFrameIndex() wrapped instead of rotating to slot 1 on "
+           "GetFrameAdvanceToken()";
+    m_Uploader->Submit();
+    m_Device->WaitForIdle();
+}
+
 // B2. The slot-reuse gate reads a completion token, and an absent token is not
 // evidence of completion. VulkanDevice and MetalDevice override LastGraphicsSubmissionToken();
 // WebGpuDevice inherits IDevice's `return {}`, so on WebGPU no slot holds one.
