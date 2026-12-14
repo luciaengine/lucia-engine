@@ -3,5 +3,7 @@
   "version": "1.0.0",
   "displayName": "Film Simulation",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Give rendered frames a film look with adjustable grain, dust, scratches, and gate weave. Tune the grain response in shadows, midtones, and highlights.",
   "assets": "Assets/"
 }

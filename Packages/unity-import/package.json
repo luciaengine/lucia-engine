@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "displayName": "Unity Package Importer",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Import assets from .unitypackage archives into a Lucia project. Review the package contents before selecting what to bring in.",
   "assets": "",
   "modules": [
     {

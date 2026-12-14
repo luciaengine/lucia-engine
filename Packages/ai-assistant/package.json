@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "displayName": "AI Assistant",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/assistant.png",
+  "description": "Chat with an AI assistant inside Lucia. Use it to inspect project context, write scripts, and make changes through editor tools with a configured model provider.",
   "assets": "Assets/",
   "modules": [
     {

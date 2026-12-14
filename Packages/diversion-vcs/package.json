@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "displayName": "Diversion Version Control",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Connect your project to Diversion version control. View file status and use the Version Control panel for everyday source control tasks.",
   "assets": "Assets/",
   "modules": [
     {

@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "displayName": "Lore Version Control",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Use Lore as your project’s version control provider and inspect asset changes from Lucia’s Version Control panel.",
   "assets": "Assets/",
   "modules": [
     {
