@@ -3,7 +3,6 @@
 
 #include "Engine/Hosting/HostViews.h"
 
-#include "Assets/RenderPipelineAsset.h"
 #include "CBTTerrainECS/Systems/RegisterCBTSystems.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/PostProcessEffects/DepthPixelationEffect.h"
@@ -29,6 +28,7 @@
 #include "TerrainGrass/RegisterTerrainGrass.h"
 #include "CubeTestScene.h"
 #include "RGPassQuery.h"
+#include "RepoRenderGraph.h"
 #include "ScopedPipelineFrame.h"
 #include "SharedHeadlessDevice.h"
 #include "StagedTestPaths.h"
@@ -38,10 +38,8 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <vector>
 
 namespace
@@ -597,23 +595,15 @@ TEST(HostViewsTests, ARealizedTargetHasItsTextureBeforeAFrameWritesIt)
 bool PinWebPipeline(RenderServices& services)
 {
     namespace P = Engine::Renderer::Pipeline;
-    const std::filesystem::path path =
-        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph";
-    std::ifstream stream(path, std::ios::binary);
-    std::ostringstream buffer;
-    buffer << stream.rdbuf();
-    const std::string json = buffer.str();
-    RenderPipelineAsset asset(GUID::Null(), path);
-    if (!asset.LoadFromData(Vector<uint8>(json.begin(), json.end())))
-        return false;
     P::RenderPipelineNodeRegistry& nodes = *services.Spine().GetPipelineNodeRegistry();
     TerrainECS::RegisterTerrainPipelineNodes(nodes);
     CBTTerrainECS::RegisterCBTPipelineNodes(nodes);
     TerrainGrass::RegisterTerrainGrassPipelineNodes(nodes);
-    P::RenderPipelineBlueprint blueprint = P::RenderPipelineCompiler{}.Compile(asset, nodes);
-    if (blueprint.HasErrors())
+    const std::optional<P::RenderPipelineBlueprint> blueprint =
+        GameEngine::Testing::CompileRepoRenderGraph("Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph", nodes);
+    if (!blueprint)
         return false;
-    services.Spine().SetActiveRenderPipelineBlueprint(std::move(blueprint));
+    services.Spine().SetActiveRenderPipelineBlueprint(std::move(*blueprint));
     return true;
 }
 
