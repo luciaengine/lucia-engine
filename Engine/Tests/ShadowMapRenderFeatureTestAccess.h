@@ -98,5 +98,16 @@ struct ShadowMapRenderFeatureTestAccess
         }
         return narrowed;
     }
+    // Sets the per-view shadow specialization flags used when resolving forward constants in isolation.
+    static void SetViewShadowSpecializationState(ShadowMapRenderFeature& feature, Rendering::ViewId viewId,
+                                                 bool rawDepthReady, bool transmittanceActive)
+    {
+        feature.m_ViewPcssRawDepthReady.InsertOrAssign(viewId, rawDepthReady);
+        feature.m_ViewTransmittanceActive.InsertOrAssign(viewId, transmittanceActive);
+    }
+    static void ReleaseView(ShadowMapRenderFeature& feature, Rendering::ViewId viewId, RenderServices& rs)
+    {
+        feature.ReleaseView(viewId, rs);
+    }
 };
 } // namespace GameEngine::Engine::Renderer

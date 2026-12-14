@@ -30,6 +30,7 @@ constexpr uint32_t kShadowDebugConstant = 304;
 constexpr uint32_t kSecondaryLightsConstant = 305;
 constexpr uint32_t kAreaLightsConstant = kForwardAreaLightsConstant;
 constexpr uint32_t kLocalShadowsConstant = kForwardLocalShadowsConstant;
+constexpr uint32_t kShadowTransmittanceConstant = kForwardShadowTransmittanceConstant;
 constexpr int32_t kRuntimeShadowFilter = -1;
 constexpr int32_t kPcssWithPoissonFallback = -2;
 
@@ -254,18 +255,22 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
     }
     int32_t shadowFilter = kRuntimeShadowFilter;
     int32_t shadowDebug = 1;
+    int32_t shadowTransmittance = 1;
     if (auto* shadows = services.GetFeature<ShadowMapRenderFeature>())
     {
         const auto quality = shadows->ResolveEffectiveFilterQuality(services, view.id);
         if (quality == ShadowFilterQuality::Grid5x5)
             shadowFilter = static_cast<int32_t>(ShadowFilterQuality::Grid5x5);
         else if (quality == ShadowFilterQuality::PCSS)
-            shadowFilter = kPcssWithPoissonFallback;
+            shadowFilter = shadows->HasPcssRawDepthForView(view.id)
+                               ? static_cast<int32_t>(ShadowFilterQuality::PCSS)
+                               : kPcssWithPoissonFallback;
         shadowDebug = shadows->GetDebugMode() != ShadowDebugMode::Off ? 1 : 0;
+        shadowTransmittance = shadows->HasTransmittanceShadowForView(view.id) ? 1 : 0;
     }
-    const std::array<int32_t, 8> state{
+    const std::array<int32_t, 9> state{
         localLights, localProbes, HasHexMaterials(services) ? 1 : 0, shadowFilter, shadowDebug,
-        directionalLights > 1 ? 1 : 0, areaLights, localShadows};
+        directionalLights > 1 ? 1 : 0, areaLights, localShadows, shadowTransmittance};
     if (!m_Constants || m_State != state)
     {
         auto constants = std::make_shared<Rendering::SpecializationConstants>();
@@ -278,6 +283,7 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
         constants->AddConstant(kSecondaryLightsConstant, static_cast<uint32_t>(state[5]));
         constants->AddConstant(kAreaLightsConstant, static_cast<uint32_t>(state[6]));
         constants->AddConstant(kLocalShadowsConstant, static_cast<uint32_t>(state[7]));
+        constants->AddConstant(kShadowTransmittanceConstant, static_cast<uint32_t>(state[8]));
         m_Constants = std::move(constants);
         m_State = state;
     }

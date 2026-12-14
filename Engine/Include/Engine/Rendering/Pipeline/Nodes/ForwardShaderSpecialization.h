@@ -19,6 +19,7 @@ inline constexpr uint32_t kForwardHexTilingConstant = 302;
 inline constexpr uint32_t kForwardMaterialRowConstant = 306;
 inline constexpr uint32_t kForwardAreaLightsConstant = 310;
 inline constexpr uint32_t kForwardLocalShadowsConstant = 311;
+inline constexpr uint32_t kForwardShadowTransmittanceConstant = 321;
 
 /// Derives forward pipeline constants from live scene and material state.
 class ForwardShaderSpecialization
@@ -34,7 +35,7 @@ class ForwardShaderSpecialization
     uint64_t m_MaterialEpoch = 0;
     size_t m_MaterialCount = 0;
     bool m_HexMaterials = true;
-    std::array<int32_t, 8> m_State{};
+    std::array<int32_t, 9> m_State{};
     std::shared_ptr<const Rendering::SpecializationConstants> m_Constants;
 };
 }

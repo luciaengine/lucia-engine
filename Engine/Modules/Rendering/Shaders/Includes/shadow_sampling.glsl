@@ -149,17 +149,17 @@ layout(set = 0, binding = 11) uniform texture2DArray ge_transmittanceShadowArray
 vec2 GE_TerrainShadowReadClearance(vec2 gridCoord)
 {
     float side = float(ge_terrainShadowSource.w);
-    return textureLod(GE_BTEX(ge_terrainShadowSource.x, GE_TS_CLAMP), (gridCoord + 0.5) / side, 0.0).rg;
+    return textureLod(GE_BTEX_UNIFORM(ge_terrainShadowSource.x, GE_TS_CLAMP), (gridCoord + 0.5) / side, 0.0).rg;
 }
 float GE_TerrainShadowReadMapGround(vec2 gridCoord)
 {
     float side = float(ge_terrainShadowSource.w);
-    return textureLod(GE_BTEX(ge_terrainShadowSource.y, GE_TS_CLAMP), (gridCoord + 0.5) / side, 0.0).r;
+    return textureLod(GE_BTEX_UNIFORM(ge_terrainShadowSource.y, GE_TS_CLAMP), (gridCoord + 0.5) / side, 0.0).r;
 }
 #define GE_TERRAIN_SHADOW_READS_FIELD 1
 vec2 GE_TerrainShadowReadField(vec2 gridCoord, float level)
 {
-    return textureLod(GE_BTEX(ge_terrainShadowField.x, GE_TS_CLAMP), (gridCoord + 0.5) / float(ge_terrainShadowSource.w),
+    return textureLod(GE_BTEX_UNIFORM(ge_terrainShadowField.x, GE_TS_CLAMP), (gridCoord + 0.5) / float(ge_terrainShadowSource.w),
                       level).rg;
 }
 float GE_TerrainShadowFieldLevels()
@@ -701,7 +701,7 @@ float GE_SampleCascade(vec3 biasedPos, int cascadeIdx, vec2 screenPos,
         return 1.0 - GE_DpcfCurve(percentageOccluded, pcfWeight);
     }
 
-    if ((pcssWithFallback || quality == 3) && int(ge_shadowDebug.y) != 0)
+    if ((pcssWithFallback || quality == 3) && (GE_FORWARD_SHADOW_FILTER == 3 || int(ge_shadowDebug.y) != 0))
     {
         // PCSS: three-phase contact-hardening shadows.
         //   1) Blocker search reads raw depth (GE_PcssRawDepth).
@@ -1156,9 +1156,12 @@ float GE_SampleShadow(vec3 posWS, vec3 normalWS, float linearDepth, vec3 lightDi
     // so sample the tint regardless of the shadow factor. Primary cascade only —
     // the tint is low-frequency, so the blend-zone seam doesn't show. The .a channel
     // carries the glass-presence mask that gates the caustic dapple.
-    vec4 tintSample = GE_SampleCascadeTint(biasedPos, cascadeIdx);
-    ge_lastShadowTint = mix(tintSample.rgb, vec3(1.0), distanceFade);
-    ge_lastGlassPresence = tintSample.a * (1.0 - distanceFade);
+    if (GE_FORWARD_SHADOW_TRANSMITTANCE)
+    {
+        vec4 tintSample = GE_SampleCascadeTint(biasedPos, cascadeIdx);
+        ge_lastShadowTint = mix(tintSample.rgb, vec3(1.0), distanceFade);
+        ge_lastGlassPresence = tintSample.a * (1.0 - distanceFade);
+    }
 
     // The terrain is not in the cascades; its term joins the meshes' by a minimum, after the
     // distance fade, which ends the cascade term only (GE_JoinTerrainAfterFade). Skipped where the

@@ -390,6 +390,8 @@ void ShadowMapRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     m_SdsmRingRG.Destroy(device);
     DestroyStaticLayerVerifyRings(device);
     m_PcssBindlessByView.clear();
+    m_ViewPcssRawDepthReady.Clear();
+    m_ViewTransmittanceActive.Clear();
     // Same for the pyramid's slots — the indices name descriptors in a bindless
     // set that no longer exists, and the pooled physical they viewed died with
     // the device. The pyramid's own device state (pipeline, reflected layout,
@@ -1626,6 +1628,18 @@ bool ShadowMapRenderFeature::SunReadsVirtualPages(RenderServices& rs, Rendering:
     return quality == ShadowFilterQuality::PoissonPCF || quality == ShadowFilterQuality::PCSS;
 }
 
+bool ShadowMapRenderFeature::HasPcssRawDepthForView(Rendering::ViewId viewId) const
+{
+    const bool* ready = m_ViewPcssRawDepthReady.Find(viewId);
+    return ready && *ready;
+}
+
+bool ShadowMapRenderFeature::HasTransmittanceShadowForView(Rendering::ViewId viewId) const
+{
+    const bool* active = m_ViewTransmittanceActive.Find(viewId);
+    return !active || *active;
+}
+
 void ShadowMapRenderFeature::BuildShadowDataGPU(const CascadeFrameData& cascadeFrame,
                                                      Rendering::ViewId viewId,
                                                      RenderServices& rs,
@@ -1771,6 +1785,7 @@ void ShadowMapRenderFeature::BuildShadowDataGPU(const CascadeFrameData& cascadeF
             quality = static_cast<int>(ShadowFilterQuality::PoissonPCF);
         }
     }
+    m_ViewPcssRawDepthReady.InsertOrAssign(viewId, out.shadowDebug[1] > 0.5f);
 
     out.shadowDebug[2] = static_cast<float>(frameIndex);
     out.shadowDebug[3] = static_cast<float>(quality);
@@ -1860,6 +1875,8 @@ void ShadowMapRenderFeature::ReleaseView(ViewId viewId, RenderServices& rs)
     m_StaticCasterLayerByView.Erase(viewId);
     std::erase_if(m_TerrainShadows, [viewId](const PublishedTerrainShadow& entry) { return entry.View == viewId; });
     m_PointShadowDeclareState.erase(viewId);
+    m_ViewPcssRawDepthReady.Erase(viewId);
+    m_ViewTransmittanceActive.Erase(viewId);
     m_MinMaxPyramid.ReleaseView(viewId);
     m_CachedFrameData.erase(viewId);
     m_CascadeShadowCache.ReleaseView(viewId);
