@@ -127,8 +127,6 @@ private:
     // (which keeps the OLD lambda capture) and produce a dangling pointer
     // dereference inside RG::Execute.
     std::unique_ptr<RetargetFullPass> m_Pass;
-
-    uint32_t m_FrameIndex = 0;
 };
 
 } // namespace Engine::Renderer

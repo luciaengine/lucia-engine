@@ -59,9 +59,9 @@ bool VideoFrameUploader::EnsureStaging(size_t frameBytes)
 void VideoFrameUploader::BeginFrame()
 {
     m_Staged.clear();
-    const uint32_t frameToken = m_Device->GetFrameIndex();
-    // The device index is a CHANGE token, not a counter — it wraps at the device's
-    // pacing. Count the advances so a slot's write can be compared against the
+    const uint32_t frameToken = m_Device->GetFrameAdvanceToken();
+    // The advance token changes on every device frame advance even across wrap
+    // cycles. Count the advances so a slot's write can be compared against the
     // device frame it happened in without wrap aliasing two rotations together.
     if (m_HasBegunFrame && frameToken != m_FrameToken)
         ++m_DeviceFrameSeq;
