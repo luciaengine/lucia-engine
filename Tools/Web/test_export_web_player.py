@@ -97,6 +97,13 @@ class PostEffectPipelineTests(unittest.TestCase):
                     self.assertEqual(actual.get("shaderPkg"), row.get("shaderPkg"), row["id"])
                     self.assertEqual(actual.get("enabled"), row.get("enabled"), row["id"])
 
+    def testTheSmokeProjectRunsTheWebLibraryGraph(self):
+        # The browser gates run the smoke project in the Player, so it draws with the graph that web games ship.
+        root = export_web_player.kRepoRoot
+        smoke = json.loads((root / "Tools/Web/smoke-project/Assets/RenderPipelines/Web.rendergraph").read_text())
+        library = json.loads((root / "Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph").read_text())
+        self.assertEqual({**smoke, "pipelineName": None}, {**library, "pipelineName": None})
+
 
 class GameScriptTests(unittest.TestCase):
     def testOnlyRuntimeSourcesUnderProjectAssetsEnterTheAotCompilation(self):

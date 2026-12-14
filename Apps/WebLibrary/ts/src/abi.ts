@@ -171,7 +171,11 @@ export interface Abi {
     ge_material_update(material: number, params: Ptr): number;
     /** Releases a material; unbind it from every entity first. */
     ge_material_destroy(material: number): number;
-    /** Uploads a texture from a 32-byte description and `byteCount` bytes of RGBA8 pixels; its handle, or 0. */
+    /**
+     * Uploads a texture from a 32-byte description of eight uint32: width, height, sRGB, usage, mips,
+     * format (0 RGBA8; 1 RGBA16 float, linear, so sRGB is 0), and two zeros.
+     * `byteCount` is width * height * 4 for RGBA8 and * 8 for RGBA16 float. Its handle, or 0.
+     */
     ge_texture_create(desc: Ptr, pixels: Ptr, byteCount: number): number;
     /** Writes new pixels of the texture's size; the slots that bind it sample them. */
     ge_texture_update(texture: number, pixels: Ptr, byteCount: number): number;

@@ -1247,6 +1247,17 @@ TEST(RenderServicesRGPassTests, OnlyTheAreaShadowCameraMarksItsDistanceDepth)
 
 namespace
 {
+// Brings the fixture up with the static layers kept. The kept layers are the subject, so they stay on a device that
+// prefers redrawing its static casters (AMD).
+bool UpWithKeptStaticLayers(RsFixture& f)
+{
+    if (!f.Up())
+        return false;
+    auto& caps = const_cast<Rendering::RenderingDeviceCapabilities&>(f.Device->GetCapabilities());
+    caps.prefersRedrawingStaticShadowCasters = false;
+    return true;
+}
+
 // The physicals one frame gives a view: its shadow array and, when the view keeps one, its static layer.
 struct ShadowPhysicals
 {
@@ -1295,7 +1306,7 @@ ShadowPhysicals DeclareCascadesAndCopyTheLastLayer(RsFixture& f, ShadowMapRender
 TEST(RenderServicesRGPassTests, AViewThatKeepsAStaticLayerGetsItAndATransferArray)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1428,7 +1439,7 @@ uint64_t PoolTextureBytes(const RenderGraph::RGResourcePool& pool, const std::st
 TEST(RenderServicesRGPassTests, EveryCascadeCapturesOnAFrameOfItsOwnThenRestoresItsStaticLayer)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1471,7 +1482,7 @@ TEST(RenderServicesRGPassTests, EveryCascadeCapturesOnAFrameOfItsOwnThenRestores
 TEST(RenderServicesRGPassTests, AKeepSwitchChangeInsideAFrameRestoresNoEarlierLayer)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1508,7 +1519,7 @@ TEST(RenderServicesRGPassTests, AKeepSwitchChangeInsideAFrameRestoresNoEarlierLa
 TEST(RenderServicesRGPassTests, AKeptLayerThePoolFreesStartsTheCaptureDelayOver)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1582,7 +1593,7 @@ TEST(RenderServicesRGPassTests, AKeptLayerThePoolFreesStartsTheCaptureDelayOver)
 TEST(RenderServicesRGPassTests, AReleasedViewsStaticLayersAreFreedByThePool)
 {
     RsFixture f;
-    if (!f.Up())
+    if (!UpWithKeptStaticLayers(f))
         GTEST_SKIP() << "No Vulkan device available";
     {
         FramePools pools(f.Device.get());
@@ -1622,8 +1633,8 @@ TEST(RenderServicesRGPassTests, AReleasedViewsStaticLayersAreFreedByThePool)
 }
 
 // The kinds that never keep a static layer: a probe or on-demand view, a resolution above 4096, the keep switch
-// off, and a device without the layer copy (supportsTextureLayerCopy) or the GPU-driven path (the compatibility
-// profile, WebGPU).
+// off, a device that prefers redrawing its static casters (AMD), and a device without the layer copy
+// (supportsTextureLayerCopy) or the GPU-driven path (the compatibility profile, WebGPU).
 TEST(RenderServicesRGPassTests, OnlyAGpuDrivenDeviceWithTheLayerCopyKeepsAStaticLayerUpTo4096)
 {
     auto device = CreateVulkanDeviceFast();
@@ -1632,6 +1643,15 @@ TEST(RenderServicesRGPassTests, OnlyAGpuDrivenDeviceWithTheLayerCopyKeepsAStatic
     CascadedShadowConfig cfg{};
     cfg.NumCascades = 4;
     cfg.Resolution = ShadowMapRenderFeature::kMaxStaticCasterLayerResolution;
+    auto& caps = const_cast<Rendering::RenderingDeviceCapabilities&>(device->GetCapabilities());
+    const bool prefersRedrawing = caps.prefersRedrawingStaticShadowCasters;
+    {
+        caps.prefersRedrawingStaticShadowCasters = true;
+        ShadowMapRenderFeature feature;
+        ASSERT_TRUE(feature.Initialize(device.get(), cfg));
+        EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(ViewDesc{})) << "the device prefers redrawing";
+    }
+    caps.prefersRedrawingStaticShadowCasters = false;
     {
         ShadowMapRenderFeature feature;
         ASSERT_TRUE(feature.Initialize(device.get(), cfg));
@@ -1648,9 +1668,10 @@ TEST(RenderServicesRGPassTests, OnlyAGpuDrivenDeviceWithTheLayerCopyKeepsAStatic
         EXPECT_TRUE(feature.ViewKeepsStaticCasterLayer(game));
         EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(probe));
         EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(onDemand));
-        feature.SetResolution(2 * ShadowMapRenderFeature::kMaxStaticCasterLayerResolution);
+        feature.SetCascadeMaps(cfg.NumCascades, 2 * ShadowMapRenderFeature::kMaxStaticCasterLayerResolution);
         EXPECT_FALSE(feature.ViewKeepsStaticCasterLayer(game));
     }
+    caps.prefersRedrawingStaticShadowCasters = prefersRedrawing;
 
     const auto keepsOn = [&cfg](Rendering::IDevice& other)
     {
@@ -2750,7 +2771,6 @@ uint32_t AddTriangleMesh(GPUScene& scene)
 {
     Rendering::GPUMesh mesh{};
     mesh.indexCount       = 3u;
-    mesh.vertexCount      = 3u;
     mesh.lodCount         = 1u;
     mesh.boundingRadius   = 1.0f;
     mesh.lodIndexCount[0] = 3u;
@@ -3870,7 +3890,7 @@ class CascadeFitFrame
 
     void ExpectSamplingFit(const ShadowDataGPU& data, const CascadeFrameData& expected) const
     {
-        EXPECT_EQ(std::memcmp(data.shadowVP[0], expected.LightVPRel[0].Data(), sizeof(data.shadowVP[0])), 0);
+        EXPECT_EQ(std::memcmp(data.shadowVP[0].Data(), expected.LightVPRel[0].Data(), sizeof(data.shadowVP[0])), 0);
         EXPECT_FLOAT_EQ(data.shadowPcssCascades[0][0], 2 * expected.OrthoHalfExtent[0] / m_Resolution);
         EXPECT_FLOAT_EQ(data.shadowPcssCascades[0][1], expected.DepthSpan[0]);
     }

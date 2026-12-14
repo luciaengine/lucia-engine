@@ -2461,7 +2461,10 @@ bool MaterialSystem::IsBaseCompileInFlight(const GUID& guid) const
 {
     assert(std::this_thread::get_id() == m_OwnerThreadId &&
            "IsBaseCompileInFlight is main-thread-only (m_BaseCompileInFlight is unlocked)");
-    return m_BaseCompileInFlight.find(guid) != m_BaseCompileInFlight.end();
+    if (m_BaseCompileInFlight.find(guid) != m_BaseCompileInFlight.end())
+        return true;
+    return std::any_of(m_BaseCompilesAwaitingFetch.begin(), m_BaseCompilesAwaitingFetch.end(),
+                       [&guid](const BaseCompileAwaitingFetch& entry) { return entry.Guid == guid; });
 }
 
 struct MaterialSystem::AsyncBaseCompile

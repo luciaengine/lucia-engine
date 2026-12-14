@@ -79,11 +79,12 @@ inline void ClampFields(Components::TerrainGrass& grass)
     grass.RandomBrightness = std::max(0.0f, grass.RandomBrightness);
     grass.HueVariation = Math::Clamp01(grass.HueVariation);
     grass.RootFadeStart = std::clamp(grass.RootFadeStart, Components::kMinTerrainGrassRootFadeStart,
-                                     1.0f - Components::kMinTerrainGrassRootFadeSpan);
-    grass.RootFadeEnd = std::clamp(grass.RootFadeEnd,
-                                   grass.RootFadeStart + Components::kMinTerrainGrassRootFadeSpan, 1.0f);
+                                     Components::kMaxTerrainGrassGroundSpan - Components::kMinTerrainGrassRootFadeSpan);
+    grass.RootFadeEnd = std::clamp(grass.RootFadeEnd, grass.RootFadeStart + Components::kMinTerrainGrassRootFadeSpan,
+                                   Components::kMaxTerrainGrassGroundSpan);
     grass.GroundingStrength = Math::Clamp01(grass.GroundingStrength);
-    grass.GroundTintHeight = std::clamp(grass.GroundTintHeight, Components::kMinTerrainGrassGroundTintHeight, 1.0f);
+    grass.GroundTintHeight = std::clamp(grass.GroundTintHeight, Components::kMinTerrainGrassGroundTintHeight,
+                                        Components::kMaxTerrainGrassGroundSpan);
     grass.CanopyShade = std::clamp(grass.CanopyShade, 0.0f, kMaxGrassCanopyShade);
     grass.GroundDarkening = std::isfinite(grass.GroundDarkening) ? Math::Clamp01(grass.GroundDarkening) : 0.0f;
     grass.Translucency = std::clamp(grass.Translucency, 0.0f, Components::kMaxTerrainGrassTranslucency);

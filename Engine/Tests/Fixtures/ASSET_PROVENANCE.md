@@ -12,6 +12,7 @@
 | `HandleFrameBench/Assets/Materials/Lookdev/studio_ground.material`, `studio_pedestal.material`, `HandleFrameBench/Assets/Materials/Ocean/rock.material` | Copies of the engine's editor examples of the same names in `Apps/Editor/Assets/Examples/Materials`; no third-party content. | [repository MIT license](../../../LICENSE) | Allowed. |
 | `HandleFrameBench/Assets/Materials/Ocean/crest_foam.png`, `crest_wave_normals.png` | `Foam2.png` and `WaveNormals.png` of [Crest](https://github.com/wave-harmonic/crest/tree/db0658ff0b2e93e4a9e28cc2867509658b0ecc00), © 2019 Wave Harmonic and contributors. Byte for byte the copies in `Apps/Editor/Assets/Examples/Materials/Ocean`. | MIT | Allowed with the notice in `HandleFrameBench/Assets/Materials/Ocean/LICENSE`. |
 | `Dds/bc1_16x16_mips.dds`, `Dds/bc7_8x8_srgb_mips.dds`, `Dds/rgba8_8x4_mips.dds`, `Dds/bgra8_legacy_2x2.dds` | Written by `Dds/generate_fixture.py`; solid-color levels, no third-party content. | [repository MIT license](../../../LICENSE) | Allowed. |
+| `Ktx1/rgba8_8x4_mips.ktx`, `Ktx1/rgba8_8x4_mips_big_endian.ktx`, `Ktx1/bc1_16x16_mips.ktx`, `Ktx1/bc7_8x8_srgb_mips.ktx` | Written by `Ktx1/generate_fixture.py`; solid-color levels, no third-party content. | [repository MIT license](../../../LICENSE) | Allowed. |
 | `Video/playback-pacing.mp4` | Generated for the video playback pacing tests; no third-party content. | [repository MIT license](../../../LICENSE) | Allowed. |
 
 Third-party license text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

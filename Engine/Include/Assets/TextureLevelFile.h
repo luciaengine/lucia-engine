@@ -32,6 +32,10 @@ class TextureLevelFile
     /// the texels, or when a level is outside the file or is not before the next larger level.
     static std::optional<TextureLevelFile> Parse(std::span<const uint8> file, std::filesystem::path path);
 
+    /// The base level size of the KTX2 file that starts with `prefix`, from its 80-byte header.
+    /// Any supercompression scheme. False when `prefix` is not a whole KTX2 header or a side is 0.
+    static bool ReadBaseSize(std::span<const uint8> prefix, uint32& width, uint32& height);
+
     const std::filesystem::path& Path() const { return m_Path; }
     /// Base level first.
     std::span<const Level> Levels() const { return m_Levels; }

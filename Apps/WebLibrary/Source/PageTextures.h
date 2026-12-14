@@ -26,16 +26,24 @@ enum class PageTextureUsage : uint32_t
     Normal = 1, ///< A tangent-space normal map: its mips stay unit length.
 };
 
-/// A page texture as the ABI describes it, 32 bytes. The pixels are RGBA, 8 bits per channel,
-/// `Width * Height * 4` bytes, row 0 first.
+/// How a page texture's pixels are stored. The values are the ABI's.
+enum class PageTextureFormat : uint32_t
+{
+    Rgba8 = 0,       ///< 8 bits per channel, 4 bytes per texel.
+    Rgba16Float = 1, ///< IEEE half floats, 8 bytes per texel, linear.
+};
+
+/// A page texture as the ABI describes it, 32 bytes. The pixels are RGBA in `Format`,
+/// `Width * Height` texels, row 0 first.
 struct PageTextureDesc
 {
     uint32_t Width = 0;
     uint32_t Height = 0;
-    uint32_t Srgb = 0;  ///< 1: the color channels are sRGB encoded.
-    uint32_t Usage = 0; ///< PageTextureUsage.
-    uint32_t Mips = 0;  ///< 1: build the full mip chain on every upload.
-    uint32_t Reserved[3] = {};
+    uint32_t Srgb = 0;   ///< 1: the color channels are sRGB encoded. Rgba8 only.
+    uint32_t Usage = 0;  ///< PageTextureUsage.
+    uint32_t Mips = 0;   ///< 1: build the full mip chain on every upload.
+    uint32_t Format = 0; ///< PageTextureFormat.
+    uint32_t Reserved[2] = {};
 };
 static_assert(sizeof(PageTextureDesc) == 32, "PageTextureDesc is the ABI's 32-byte block");
 

@@ -1,13 +1,7 @@
 // The staging view and its pool: pooled entries, the view object's ownership, the on-demand arm, and a
 // spawned cube rendered into the output.
 
-#include "Components/Rendering/MeshRenderer.h"
 #include "Engine/Rendering/Camera.h"
-#include "Engine/Rendering/Material.h"
-#include "Engine/Rendering/MaterialSystem.h"
-#include "Rendering/Materials/MaterialDocument.h"
-#include "Components/Transform.h"
-#include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
@@ -16,7 +10,6 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/StagingViewPool.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
-#include "Mathematics/HalfFloat.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -24,7 +17,7 @@
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/Passes/TonemapPass.h"
-#include "Rendering/Materials/MaterialBuildContext.h"
+#include "CubeTestScene.h"
 #include "ScopedPipelineFrame.h"
 #include "StagedTestPaths.h"
 #include "SharedHeadlessDevice.h"
@@ -32,7 +25,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cstring>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -49,13 +41,9 @@ using Engine::Renderer::StagingViewPool;
 using Engine::Renderer::TransformHierarchySystem;
 
 constexpr uint32_t kSize = 32;
-
-float HalfAt(const ViewReadbackResult& image, uint32_t x, uint32_t y, uint32_t channel)
-{
-    uint16_t bits = 0;
-    std::memcpy(&bits, image.pixels.data() + ((y * image.width + x) * 4 + channel) * sizeof(uint16_t), sizeof(bits));
-    return Mathematics::HalfToFloat(bits);
-}
+using GameEngine::Testing::HalfAt;
+using GameEngine::Testing::RegisterCubeMaterial;
+using GameEngine::Testing::SpawnCube;
 
 TEST(StagingViewPoolTests, AReleasedEntryIsReusedWithAnEmptyWorld)
 {
@@ -231,23 +219,6 @@ TEST(StagingViewPoolTests, ARequestedFrameArmsTheViewForTheNextFrameOnly)
     services.Shutdown();
 }
 
-// Registers a default PBR material with a synchronous compile, so its pipeline exists before the first frame.
-GUID RegisterCubeMaterial(RenderServices& services, const std::filesystem::path& shaderDir)
-{
-    MaterialBuildContext build{};
-    build.AdapterShaderDir = shaderDir;
-    build.CacheRoot = std::filesystem::temp_directory_path() / "ge_staging_view_cache";
-    build.IncludeDirs = {shaderDir};
-    services.Materials().SetMaterialBuildContext(build);
-    const GUID materialGuid = GUID::Generate();
-    const Engine::Renderer::Material* material = services.Materials().RegisterMaterialFromDocument(
-        materialGuid, MaterialDocument::CreateDefaultPBR("Staging.Cube"), MaterialKeyword::None,
-        Engine::Renderer::MaterialSystem::BaseCompileMode::Synchronous);
-    if (!material || !material->GetGraphicsPipelineId().IsValid())
-        return GUID{};
-    return materialGuid;
-}
-
 // The engine's camera two units in front of the origin, looking at the cube.
 Engine::Renderer::Camera MakeCubeCamera()
 {
@@ -260,20 +231,6 @@ Engine::Renderer::Camera MakeCubeCamera()
     camera.SetPose(pose, Mathematics::WorldPosition{pose[3][0], pose[3][1], pose[3][2]});
     camera.params.FovY = kFovDegrees;
     return camera;
-}
-
-void SpawnCube(RenderServices& services, ECS::World& world, const GUID& materialGuid)
-{
-    const ECS::EntityHandle cube = world.CreateEntity();
-    Components::MeshRenderer renderer = Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(
-        &services, Engine::Renderer::PrimitiveGenerator::CubeGuid(), materialGuid);
-    renderer.RenderLayers = RenderLayerMask::Default();
-    renderer.shadowCasting = Components::ShadowCasting::Off;
-    world.AddComponentImmediate(cube, renderer);
-    world.AddComponentImmediate(cube, Engine::Renderer::PrimitiveGenerator::MakePrimitiveLocalBounds(
-                                          &services, Engine::Renderer::PrimitiveGenerator::CubeGuid()));
-    world.AddComponentImmediate(cube, Components::Transform{});
-    world.ProcessCommands();
 }
 
 // Renders staging-view frames on the shared device: one request, one world pass and one output readback per frame.

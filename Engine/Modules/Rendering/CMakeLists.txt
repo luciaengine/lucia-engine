@@ -915,6 +915,8 @@ set(RENDERING_CORE_SOURCES
     Source/Passes/HdrColorFxPass.cpp
     Source/Passes/CubeLutPreviewSources.cpp
     Source/Passes/PixelPerfectUpscalePass.cpp
+    Source/Passes/ViewCompositePass.cpp
+    Source/Passes/MipChainPass.cpp
 
     # Sky
     Source/Sky/AtmosphereTransmittance.cpp
@@ -1487,6 +1489,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # Built-ins referenced directly in runtime code
     _ge_add_shaderpkg_graphics(encode_srgb fullscreen_noinput.vert encode_srgb.frag)
     _ge_add_shaderpkg_graphics(pixelperfect_upscale fullscreen_noinput.vert pixelperfect_upscale.frag)
+    _ge_add_shaderpkg_graphics(view_composite fullscreen_noinput.vert view_composite.frag)
     _ge_add_shaderpkg_graphics(solidcolor fullscreen_noinput.vert solidcolor.frag)
     _ge_add_shaderpkg_graphics(letterbox_overlay fullscreen_noinput.vert letterbox_overlay.frag)
     _ge_add_shaderpkg_graphics(selection_outline fullscreen_noinput.vert selection_outline.frag)
@@ -1527,6 +1530,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
         COMMENT "Compiling half-float sky-view LUT")
     _ge_add_shaderpkg_compute(sky_view_lut_half sky_view_lut_half.comp)
     _ge_add_shaderpkg_compute(sky_horizon_mean sky_horizon_mean.comp)
+    _ge_add_shaderpkg_compute(sky_backdrop_blur_ring sky_backdrop_blur_ring.comp)
     _ge_add_shaderpkg_compute(sky_irradiance_table sky_irradiance_table.comp)
     _ge_add_shaderpkg_graphics(sky_stars_billboard sky_stars_billboard.vert sky_stars_billboard.frag)
     _ge_add_shaderpkg_graphics(sky_stars_billboard_fog sky_stars_billboard_fog.vert sky_stars_billboard.frag)

@@ -680,6 +680,44 @@ TEST(SkyBackdropClassification, EachBackdropDrawsItsOwnSourceWhileTheHdriLights)
     EXPECT_EQ(ClassifySkyLighting(atmosphere), SkyLightingKind::Atmosphere);
 }
 
+// A backdrop blurs only when it is the environment texture, lit above 0: the prefiltered cube holds that texture
+// alone. Every other backdrop draws sharp, and the blur clamps to 1.
+TEST(SkyBackdropClassification, OnlyTheEnvironmentTextureAsTheBackdropBlurs)
+{
+    using Engine::Renderer::SkyBackdropBlur;
+
+    Rendering::SkySettings hdri{};
+    hdri.environmentTexture = TextureHandle{1u, 1u};
+    hdri.backdropTexture = hdri.environmentTexture;
+    hdri.backdropBlur = 0.5f;
+    EXPECT_FLOAT_EQ(SkyBackdropBlur(hdri), 0.5f);
+
+    Rendering::SkySettings sharp = hdri;
+    sharp.backdropBlur = 0.0f;
+    EXPECT_EQ(SkyBackdropBlur(sharp), 0.0f);
+
+    Rendering::SkySettings tooMuch = hdri;
+    tooMuch.backdropBlur = 3.0f;
+    EXPECT_FLOAT_EQ(SkyBackdropBlur(tooMuch), 1.0f);
+
+    Rendering::SkySettings otherImage = hdri;
+    otherImage.backdropTexture = TextureHandle{2u, 1u};
+    EXPECT_EQ(SkyBackdropBlur(otherImage), 0.0f) << "the cube does not hold another image";
+
+    Rendering::SkySettings color = hdri;
+    color.backdropTexture = {};
+    color.backdropColor = ColorLinear(0.1f, 0.2f, 0.3f);
+    EXPECT_EQ(SkyBackdropBlur(color), 0.0f);
+
+    Rendering::SkySettings unlit = hdri;
+    unlit.environmentIntensity = 0.0f;
+    EXPECT_EQ(SkyBackdropBlur(unlit), 0.0f) << "a black cube cannot give the backdrop back";
+
+    Rendering::SkySettings atmosphere{};
+    atmosphere.backdropBlur = 1.0f;
+    EXPECT_EQ(SkyBackdropBlur(atmosphere), 0.0f);
+}
+
 // A new fog takes its colour from the sky, and so does the frame no volume covers.
 TEST(HeightFogSkyColor, ANewFogTakesItsColorFromTheSky)
 {

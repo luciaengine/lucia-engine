@@ -1510,13 +1510,14 @@ void RegisterTerrainInspector()
         // writes the pair.
         {
             UIElement* row = InspectorUI::AddRow(grassSection);
-            InspectorUI::AddLabel(row, "Root Fade",
-                     "Material look, not lighting: where the base of a blade changes from the color "
-                     "of its ground to the blade's own color. The ground color is one color per "
-                     "blade, the ground's average around its root. Below the low thumb the blade "
-                     "has the ground color; above the high thumb it has its own Root Color to Tip "
-                     "Color gradient, which always runs the full blade. A low thumb below 0 starts "
-                     "the change under the root. The lighting handover always runs the full blade");
+            InspectorUI::AddLabel(row, "Root Fade (m)",
+                     "Material look, not lighting: the heights above the root, in meters, where the "
+                     "base of a blade changes from the color of its ground to the blade's own color. "
+                     "The ground color is one color per blade, the ground's average around its root. "
+                     "Below the low thumb the blade has the ground color; above the high thumb it has "
+                     "its own Root Color to Tip Color gradient, which always runs the full blade. A low "
+                     "thumb below 0 starts the change under the root. The lighting handover always "
+                     "runs the full blade");
             UIElement* fieldContainer = InspectorUI::AddFieldContainer(row);
             fieldContainer->AddClass("inspector-slider-with-value");
 
@@ -1533,7 +1534,7 @@ void RegisterTerrainInspector()
             Slider* fade = sliderOwned.get();
             fade->AddClass("property-slider");
             fade->SetMin(Components::kMinTerrainGrassRootFadeStart);
-            fade->SetMax(1.0f);
+            fade->SetMax(Components::kMaxTerrainGrassGroundSpan);
             fade->SetShowValueBubble(false);
             fieldContainer->AddChild(std::move(sliderOwned));
             Label* endLabel = makeValueLabel();
@@ -1546,10 +1547,10 @@ void RegisterTerrainInspector()
                 Components::TerrainGrass updated = *comp;
                 updated.RootFadeStart =
                     std::clamp(fade->GetRangeStart(), Components::kMinTerrainGrassRootFadeStart,
-                               1.0f - Components::kMinTerrainGrassRootFadeSpan);
+                               Components::kMaxTerrainGrassGroundSpan - Components::kMinTerrainGrassRootFadeSpan);
                 updated.RootFadeEnd = std::clamp(
                     fade->GetValue(), updated.RootFadeStart + Components::kMinTerrainGrassRootFadeSpan,
-                    1.0f);
+                    Components::kMaxTerrainGrassGroundSpan);
                 TerrainGrass::ReconcileTerrainGrassPreset(updated);
                 startLabel->SetText(FormatFixed(updated.RootFadeStart, 2));
                 endLabel->SetText(FormatFixed(updated.RootFadeEnd, 2));
@@ -1831,13 +1832,14 @@ void RegisterTerrainInspector()
             {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<Components::TerrainGrass>(
-            advanced, "Ground Tint Height", grass->GroundTintHeight, w, e, n,
+            advanced, "Ground Tint Height (m)", grass->GroundTintHeight, w, e, n,
             [](Components::TerrainGrass& u, float v) {
-                u.GroundTintHeight = std::clamp(v, Components::kMinTerrainGrassGroundTintHeight, 1.0f);
+                u.GroundTintHeight =
+                    std::clamp(v, Components::kMinTerrainGrassGroundTintHeight, Components::kMaxTerrainGrassGroundSpan);
                 TerrainGrass::ReconcileTerrainGrassPreset(u);
             },
             ReflectedTooltip(ECS::GetComponentTypeId<Components::TerrainGrass>(), "GroundTintHeight"), {},
-            Components::kMinTerrainGrassGroundTintHeight, 1.0f);
+            Components::kMinTerrainGrassGroundTintHeight, Components::kMaxTerrainGrassGroundSpan);
         // The Root Color row and the Splat Root Color toggle rebuild the inspector, so the note
         // follows them.
         if (const std::string inactive = Editor::TerrainGrassVocabulary::GroundTintHeightInactiveNote(

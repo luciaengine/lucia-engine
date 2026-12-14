@@ -639,7 +639,7 @@ test('page textures: the description, pixels and handles are checked first, then
     boot();
     const desc = core._malloc(32);
     const words = new Uint32Array(core.HEAPU8.buffer, desc, 8);
-    const pixels = core._malloc(16);
+    const pixels = core._malloc(32);
 
     assert.equal(abi.ge_texture_create(0, pixels, 16), 0);
     assert.match(lastError(), /^ge_texture_create needs a texture description\./);
@@ -653,6 +653,17 @@ test('page textures: the description, pixels and handles are checked first, then
     assert.equal(abi.ge_texture_create(desc, pixels, 12), 0);
     assert.match(lastError(), /^ge_texture_create: a 2x2 RGBA8 image is 16 bytes \(got 12\)\./);
     assert.equal(abi.ge_texture_create(desc, pixels, 16), 0);
+    assert.match(lastError(), /^ge_texture_create needs the renderer that ge_create brings up/);
+    words.set([2, 2, 0, 0, 0, 2, 0, 0]);
+    assert.equal(abi.ge_texture_create(desc, pixels, 16), 0);
+    assert.match(lastError(), /^ge_texture_create: format 2 is not 0 \(RGBA8\) or 1 \(RGBA16 float\)\./);
+    words.set([2, 2, 1, 0, 0, 1, 0, 0]);
+    assert.equal(abi.ge_texture_create(desc, pixels, 32), 0);
+    assert.match(lastError(), /^ge_texture_create: an RGBA16 float texture holds linear values, so set Srgb to 0 and pass linear pixels\./);
+    words.set([2, 2, 0, 0, 0, 1, 0, 0]);
+    assert.equal(abi.ge_texture_create(desc, pixels, 16), 0);
+    assert.match(lastError(), /^ge_texture_create: a 2x2 RGBA16 float image is 32 bytes \(got 16\)\./);
+    assert.equal(abi.ge_texture_create(desc, pixels, 32), 0);
     assert.match(lastError(), /^ge_texture_create needs the renderer that ge_create brings up/);
 
     assert.equal(abi.ge_texture_update(42, pixels, 16), kFailed);

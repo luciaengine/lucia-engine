@@ -368,6 +368,7 @@ void SetSkyboxBackdrop(const Components::Skybox& skybox, const SkyboxTexture& im
                        Rendering::SkySettings& settings)
 {
     const float backdropIntensity = std::max(0.0f, skybox.BackdropIntensity);
+    settings.backdropBlur = Math::Clamp01(skybox.BackdropBlur);
     switch (skybox.Backdrop)
     {
     case Components::SkyboxBackdrop::Image:

@@ -1,5 +1,6 @@
 #include "Assets/DdsLayout.h"
 
+#include "Assets/TextureFileFormat.h"
 #include "Types/LittleEndianReader.h"
 
 #include <algorithm>
@@ -64,57 +65,37 @@ namespace
 
     using Header = std::array<uint32, HeaderWord::kCount>;
 
-    struct DdsFormat
-    {
-        TextureFormat Format = TextureFormat::Unknown;
-        uint32 Channels = 0;
-        TextureColorSpace ColorSpace = TextureColorSpace::Linear;
-        bool SwapRedBlue = false;
-    };
+    constexpr TextureFileFormat kBC1{TextureFormat::BC1, 4};
+    constexpr TextureFileFormat kBC3{TextureFormat::BC3, 4};
+    constexpr TextureFileFormat kBC4{TextureFormat::BC4, 1};
+    constexpr TextureFileFormat kBC5{TextureFormat::BC5, 2};
+    constexpr TextureFileFormat kRgba8{TextureFormat::RGBA8, 4};
+    constexpr TextureFileFormat kRgba32F{TextureFormat::RGBA32F, 4};
 
-    constexpr DdsFormat kBC1{TextureFormat::BC1, 4};
-    constexpr DdsFormat kBC3{TextureFormat::BC3, 4};
-    constexpr DdsFormat kBC4{TextureFormat::BC4, 1};
-    constexpr DdsFormat kBC5{TextureFormat::BC5, 2};
-    constexpr DdsFormat kRgba8{TextureFormat::RGBA8, 4};
-    constexpr DdsFormat kRgba32F{TextureFormat::RGBA32F, 4};
-
-    constexpr DdsFormat Srgb(DdsFormat format)
-    {
-        format.ColorSpace = TextureColorSpace::SRGB;
-        return format;
-    }
-
-    constexpr DdsFormat SwappedRedBlue(DdsFormat format)
-    {
-        format.SwapRedBlue = true;
-        return format;
-    }
-
-    std::optional<DdsFormat> FormatOfDxgi(uint32 dxgiFormat)
+    std::optional<TextureFileFormat> FormatOfDxgi(uint32 dxgiFormat)
     {
         switch (dxgiFormat)
         {
         case 2: return kRgba32F;                        // R32G32B32A32_FLOAT
         case 28: return kRgba8;                         // R8G8B8A8_UNORM
-        case 29: return Srgb(kRgba8);                   // R8G8B8A8_UNORM_SRGB
+        case 29: return kRgba8.AsSrgb();                   // R8G8B8A8_UNORM_SRGB
         case 71: return kBC1;                           // BC1_UNORM
-        case 72: return Srgb(kBC1);                     // BC1_UNORM_SRGB
+        case 72: return kBC1.AsSrgb();                     // BC1_UNORM_SRGB
         case 77: return kBC3;                           // BC3_UNORM
-        case 78: return Srgb(kBC3);                     // BC3_UNORM_SRGB
+        case 78: return kBC3.AsSrgb();                     // BC3_UNORM_SRGB
         case 80: return kBC4;                           // BC4_UNORM
         case 83: return kBC5;                           // BC5_UNORM
-        case 87: return SwappedRedBlue(kRgba8);         // B8G8R8A8_UNORM
-        case 91: return Srgb(SwappedRedBlue(kRgba8));   // B8G8R8A8_UNORM_SRGB
-        case 95: return DdsFormat{TextureFormat::BC6H, 3}; // BC6H_UF16
-        case 98: return DdsFormat{TextureFormat::BC7, 4};  // BC7_UNORM
-        case 99: return Srgb(DdsFormat{TextureFormat::BC7, 4}); // BC7_UNORM_SRGB
+        case 87: return kRgba8.WithRedBlueSwapped();         // B8G8R8A8_UNORM
+        case 91: return kRgba8.WithRedBlueSwapped().AsSrgb();   // B8G8R8A8_UNORM_SRGB
+        case 95: return TextureFileFormat{TextureFormat::BC6H, 3}; // BC6H_UF16
+        case 98: return TextureFileFormat{TextureFormat::BC7, 4};  // BC7_UNORM
+        case 99: return TextureFileFormat{TextureFormat::BC7, 4}.AsSrgb(); // BC7_UNORM_SRGB
         default: return std::nullopt;
         }
     }
 
     // A header without the DX10 extension names its format by a FourCC code or by its channel masks.
-    std::optional<DdsFormat> FormatOfLegacyHeader(const Header& header)
+    std::optional<TextureFileFormat> FormatOfLegacyHeader(const Header& header)
     {
         const uint32 flags = header[HeaderWord::kPixelFormatFlags];
         if (flags & kPixelFormatFlagFourCC)
@@ -137,7 +118,7 @@ namespace
         if (header[HeaderWord::kRedMask] == 0x000000ffu && header[HeaderWord::kBlueMask] == 0x00ff0000u)
             return kRgba8;
         if (header[HeaderWord::kRedMask] == 0x00ff0000u && header[HeaderWord::kBlueMask] == 0x000000ffu)
-            return SwappedRedBlue(kRgba8);
+            return kRgba8.WithRedBlueSwapped();
         return std::nullopt;
     }
 
@@ -196,9 +177,9 @@ namespace
         "save it as BC1, BC3, BC4, BC5, BC6H (unsigned), BC7, RGBA8, BGRA8 or RGBA32F";
 } // namespace
 
-std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string& error)
+std::optional<DdsLayout> ReadDdsHeader(std::span<const uint8> prefix, std::string& error)
 {
-    LittleEndianReader reader(file);
+    LittleEndianReader reader(prefix);
     uint32 magic = 0;
     if (!reader.Read(magic) || magic != kDdsMagic)
     {
@@ -210,7 +191,7 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
     {
         if (!reader.Read(word))
         {
-            error = std::format("truncated DDS header: the file has {} bytes", file.size());
+            error = std::format("truncated DDS header: the file has {} bytes", prefix.size());
             return std::nullopt;
         }
     }
@@ -221,7 +202,7 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
         return std::nullopt;
     }
 
-    std::optional<DdsFormat> format;
+    std::optional<TextureFileFormat> format;
     if ((header[HeaderWord::kPixelFormatFlags] & kPixelFormatFlagFourCC) && header[HeaderWord::kFourCC] == kFourCCDx10)
     {
         std::array<uint32, Dx10Word::kCount> dx10{};
@@ -229,7 +210,7 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
         {
             if (!reader.Read(word))
             {
-                error = std::format("truncated DDS DX10 header: the file has {} bytes", file.size());
+                error = std::format("truncated DDS DX10 header: the file has {} bytes", prefix.size());
                 return std::nullopt;
             }
         }
@@ -309,10 +290,16 @@ std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string&
         layout.DataBytes += mip.Size;
         layout.MipChain.push_back(mip);
     }
-    if (layout.DataBytes > file.size() - layout.DataOffset)
+    return layout;
+}
+
+std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string& error)
+{
+    std::optional<DdsLayout> layout = ReadDdsHeader(file, error);
+    if (layout && layout->DataBytes > file.size() - layout->DataOffset)
     {
         error = std::format("truncated DDS file: its {} level(s) need {} bytes after the header, the file has {}",
-                            levels, layout.DataBytes, file.size() - layout.DataOffset);
+                            layout->MipChain.size(), layout->DataBytes, file.size() - layout->DataOffset);
         return std::nullopt;
     }
     return layout;

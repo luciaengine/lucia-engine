@@ -581,6 +581,20 @@ std::string DescribeLoadErrors(const std::vector<std::string>& errors)
     }
     return text.empty() ? std::string("it did not parse") : text;
 }
+
+// `targets` holds the caller's `callerCount` targets, then the auxiliary targets the post effects appended.
+// Moves the auxiliary targets to the end of the first stage and returns the stage ends shifted to match.
+std::vector<uint32_t> MoveAuxiliaryTargetsIntoFirstStage(size_t callerCount, std::span<const uint32_t> callerEnds,
+                                                         std::vector<Pipeline::ViewTargetsRG>& targets)
+{
+    const uint32_t auxiliaryCount = static_cast<uint32_t>(targets.size() - callerCount);
+    const auto firstStageEnd = targets.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(callerEnds.front(), callerCount));
+    std::rotate(firstStageEnd, targets.begin() + static_cast<std::ptrdiff_t>(callerCount), targets.end());
+    std::vector<uint32_t> ends(callerEnds.begin(), callerEnds.end());
+    for (uint32_t& end : ends)
+        end += auxiliaryCount;
+    return ends;
+}
 } // namespace
 
 void PipelineCompileReport::RecordCompile(const Pipeline::RenderPipelineBlueprint& blueprint,
@@ -1336,8 +1350,16 @@ bool FrameOrchestrator::BuildFrameGraph(Rendering::RenderGraph::RGFrame& frame,
     for (const auto& hooks : Rendering::PostProcessEffectRegistry::AllViewPreparations())
         if (hooks.PrepareFrameTargets)
             hooks.PrepareFrameTargets(*m_Services, frame, params.ViewTargets, effectTargets);
+    // The auxiliary targets follow the caller's targets: they move into the first stage.
+    std::vector<uint32_t> effectStageEnds;
+    if (!effectTargets.empty() && !params.ViewStages.Ends.empty())
+        effectStageEnds = MoveAuxiliaryTargetsIntoFirstStage(params.ViewTargets.size(), params.ViewStages.Ends,
+                                                             effectTargets);
     const std::span<const Pipeline::ViewTargetsRG> effectiveTargets =
         effectTargets.empty() ? params.ViewTargets : std::span<const Pipeline::ViewTargetsRG>(effectTargets);
+    Pipeline::ViewStagesRG effectiveStages{};
+    effectiveStages.Ends = effectStageEnds.empty() ? params.ViewStages.Ends : std::span<const uint32_t>(effectStageEnds);
+    effectiveStages.OnStageDeclared = params.ViewStages.OnStageDeclared;
 
 
     // ── Stage G: app-frame-global GPU-driven work, declared ONCE per app
@@ -1519,7 +1541,7 @@ bool FrameOrchestrator::BuildFrameGraph(Rendering::RenderGraph::RGFrame& frame,
             const auto& views = m_Services->Views().GetViews();
             slot->Instance->Declare(frame, effectiveTargets,
                                     std::span<const Rendering::ViewDesc>(views.data(), views.size()),
-                                    params.DeltaTime);
+                                    params.DeltaTime, effectiveStages);
             // Nodes take their preloaded packages at their first declare; the store drops the rest.
             if (!m_ActiveRenderPipelineIsFallback && !params.ViewTargets.empty() &&
                 !m_ShaderPkgCacheClosed.load(std::memory_order_relaxed))

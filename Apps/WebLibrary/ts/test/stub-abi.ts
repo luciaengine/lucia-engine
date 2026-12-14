@@ -15,6 +15,7 @@ const kLightUnits = ['Unitless', 'Lux', 'Lumen', 'Candela'].map((name, value) =>
 const kLightFalloffs = ['PhysicalInverseSquare', 'Linear', 'SmoothRange', 'Custom'].map((name, value) => ({ name, value }));
 const kExposureModes = ['Fixed', 'Manual', 'Physical', 'Auto'].map((name, value) => ({ name, value }));
 const kSkyModes = ['Physical', 'Gradient'].map((name, value) => ({ name, value }));
+const kSkyboxBackdrops = ['Hdri', 'Image', 'Color'].map((name, value) => ({ name, value }));
 const kAmbientModes = ['Flat', 'Gradient'].map((name, value) => ({ name, value }));
 const kShadowCasting = ['Off', 'On', 'ShadowsOnly'].map((name, value) => ({ name, value }));
 const kFogPresets = ['Custom'].map((name, value) => ({ name, value }));
@@ -47,6 +48,10 @@ const kSchema: Array<[string, StubField[]]> = [
         field('NorthHeading', 'Float', 4), field('SunLight', 'EntityHandle', 8), field('Mode', 'UInt32', 4, 1, kSkyModes),
         field('GradientSkyTopColor', 'Color', 16), field('GradientSkyHorizonColor', 'Color', 16),
         field('GradientSkyBottomColor', 'Color', 16), field('GradientSkyIntensity', 'Float', 4), field('IblIntensity', 'Float', 4)]],
+    ['Skybox', [field('HDRIIntensity', 'Float', 4), field('RotationDegrees', 'Float', 4), field('IblIntensity', 'Float', 4),
+        field('IblLowerHemisphereDarkness', 'Float', 4), field('HDRIAssetGuid', 'String', 37, 37),
+        field('Backdrop', 'UInt8', 1, 1, kSkyboxBackdrops), field('BackdropRotationDegrees', 'Float', 4),
+        field('BackdropIntensity', 'Float', 4), field('BackdropBlur', 'Float', 4), field('BackdropColor', 'Color', 16), field('BackdropAssetGuid', 'String', 37, 37)]],
     ['AmbientLight', [field('Mode', 'UInt8', 1, 1, kAmbientModes), field('SkyColor', 'Float', 12, 3),
         field('EquatorColor', 'Float', 12, 3), field('GroundColor', 'Float', 12, 3), field('Intensity', 'Float', 4)]],
     ['LocalBounds', [field('DynamicObject', 'Bool', 1), field('CastShadows', 'Bool', 1)]],
@@ -67,6 +72,11 @@ const kSchema: Array<[string, StubField[]]> = [
 
 /** The engine's archetype chunk starts every column on this boundary. */
 const kColumnAlignment = 16;
+
+/** Bytes of one texel of a page texture format: 4 for RGBA8, 8 for RGBA16 float. */
+function texelBytes(format: number): number {
+    return format === 1 ? 8 : 4;
+}
 
 /** The built-in meshes ge_entity_set_mesh knows and their LocalBounds boxes (center, half extents). */
 const kBuiltInMeshes = new Map<string, number[]>([
@@ -103,7 +113,7 @@ export interface StubMaterial {
 }
 
 export interface StubTexture {
-    width: number; height: number; srgb: number; usage: number; mips: number; rgba: number[]; uploads: number;
+    width: number; height: number; srgb: number; usage: number; mips: number; format: number; rgba: number[]; uploads: number;
 }
 
 export interface StubSlot { texture: number; transform: number[]; wrap: number; filter: number }
@@ -408,11 +418,13 @@ export class StubAbi implements Abi {
     }
 
     ge_texture_create(desc: Ptr, pixels: Ptr, byteCount: number): number {
-        const [width, height, srgb, usage, mips] = new Uint32Array(this.m_Buffer, desc, 5);
+        const [width, height, srgb, usage, mips, format] = new Uint32Array(this.m_Buffer, desc, 6);
         this.calls.push(`ge_texture_create(${width}x${height})`);
-        if (byteCount !== width * height * 4) return this.fail(`ge_texture_create: ${byteCount} bytes is not ${width}x${height} RGBA8`);
+        if (format > 1) return this.fail(`ge_texture_create: format ${format} is not 0 (RGBA8) or 1 (RGBA16 float)`);
+        if (format === 1 && srgb !== 0) return this.fail('ge_texture_create: an RGBA16 float texture is not sRGB');
+        if (byteCount !== width * height * texelBytes(format)) return this.fail(`ge_texture_create: ${byteCount} bytes is not a ${width}x${height} image of format ${format}`);
         const handle = this.m_NextResource++;
-        this.textures.set(handle, { width, height, srgb, usage, mips, rgba: Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount)), uploads: 1 });
+        this.textures.set(handle, { width, height, srgb, usage, mips, format, rgba: Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount)), uploads: 1 });
         return handle;
     }
 
@@ -420,7 +432,7 @@ export class StubAbi implements Abi {
         this.calls.push(`ge_texture_update(${texture})`);
         const stub = this.textures.get(texture);
         if (!stub) return this.fail(`ge_texture_update: ${texture} is not a live texture handle.`);
-        if (byteCount !== stub.width * stub.height * 4) return this.fail('ge_texture_update: a texture keeps its size');
+        if (byteCount !== stub.width * stub.height * texelBytes(stub.format)) return this.fail('ge_texture_update: a texture keeps its size');
         stub.rgba = Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount));
         ++stub.uploads;
         return 0;

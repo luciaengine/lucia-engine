@@ -29,6 +29,7 @@ set(ENGINE_SOURCES
     Source/Assets/CubeLutColorSettings.cpp
     Source/Assets/CoreAssetRegistrations.cpp
     Source/Assets/DdsLayout.cpp
+    Source/Assets/Ktx1Layout.cpp
     Source/Assets/TextureAsset.cpp
     Source/Assets/TextureLevelFile.cpp
     Source/Assets/TextureAssetLoadStep.cpp
@@ -359,6 +360,7 @@ set(ENGINE_HEADERS
 	Include/Engine/Rendering/RenderDeviceContext.h
 	Include/Engine/Rendering/StagingView.h
 	Include/Engine/Rendering/StagingViewPool.h
+	Include/Engine/Rendering/RenderTargetTextures.h
     Include/Engine/Rendering/AnimationSampling.h
     Include/Engine/Rendering/ClipChannelBonesTable.h
     Include/Engine/Rendering/ProjectMaterialPrewarmService.h
@@ -378,6 +380,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/RenderWorldHooks.cpp
 	Source/Engine/Rendering/StagingView.cpp
 	Source/Engine/Rendering/StagingViewPool.cpp
+	Source/Engine/Rendering/RenderTargetTextures.cpp
 	Source/Engine/Rendering/RenderServices.cpp
 	Source/Engine/Rendering/AntiAliasingEnvOverrides.cpp
 	Source/Engine/Rendering/CameraAntiAliasing.cpp
@@ -958,6 +961,7 @@ target_sources(Engine PRIVATE
 # Runtime host: the window, render device, pipeline, scene and render-graph frame
 # a runtime (the Player) runs a game in.
 target_sources(Engine PRIVATE
+    Source/Engine/Hosting/HostViews.cpp
     Source/Engine/Hosting/HudPointer.cpp
     Source/Engine/Hosting/RuntimeHost.cpp)
 target_sources(Engine PRIVATE
@@ -2365,6 +2369,7 @@ endif()
                 Tests/VideoPlayerTests.cpp
                 Tests/VideoFrameUploaderTests.cpp
                 Tests/TextureAssetDdsTests.cpp
+                Tests/TextureAssetKtx1Tests.cpp
                 Tests/TextureAssetKtx2Tests.cpp
                 Tests/TextureAssetReloadTests.cpp
                 Tests/TextureLevelFileTests.cpp
@@ -3215,6 +3220,8 @@ endif()
 			        Tests/DeviceTemporalUpscaleTests.cpp
 			        Tests/KeptViewNamesTests.cpp
 			        Tests/StagingViewPoolTests.cpp
+			        # A host frame of several views: rects of the canvas and of render targets, in record order.
+			        Tests/HostViewsTests.cpp
 			        # Which depth the auto-exposure meter reads, and the ocean step's post-ocean resolve.
 			        Tests/MeteringDepthDeclareTests.cpp
 			        # The water surface keeps writing the screen-space reflection slices.

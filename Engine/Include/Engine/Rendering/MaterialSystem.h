@@ -171,7 +171,8 @@ class MaterialSystem
     ShaderCompileErrorLog& ShaderErrors() { return m_ShaderErrors; }
 
     // True while the material's base pipeline compiles on a worker
-    // (BaseCompileMode::Async) and its publish has not been applied. Main thread only.
+    // (BaseCompileMode::Async) and its publish has not been applied, or while its
+    // compile waits on a cooked program download. Main thread only.
     bool IsBaseCompileInFlight(const GUID& guid) const;
 
     // --- registration / compile / prewarm ---

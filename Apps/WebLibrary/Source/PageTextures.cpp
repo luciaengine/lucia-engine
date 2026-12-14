@@ -19,14 +19,28 @@ namespace GameEngine::WebLibrary
 namespace
 {
 
+constexpr uint32_t kRgba8TexelBytes = 4;
+constexpr uint32_t kRgba16FloatTexelBytes = 8;
+
+bool IsHalfFloat(const PageTextureDesc& desc)
+{
+    return desc.Format == static_cast<uint32_t>(PageTextureFormat::Rgba16Float);
+}
+
+uint32_t TexelBytes(const PageTextureDesc& desc)
+{
+    return IsHalfFloat(desc) ? kRgba16FloatTexelBytes : kRgba8TexelBytes;
+}
+
 /// The reason `pixels` cannot fill a texture of `desc`, or an empty string.
 std::string RejectPixels(const PageTextureDesc& desc, const uint8_t* pixels, uint32_t byteCount)
 {
-    const uint64_t expected = static_cast<uint64_t>(desc.Width) * desc.Height * 4u;
+    const uint64_t expected = static_cast<uint64_t>(desc.Width) * desc.Height * TexelBytes(desc);
     if (!pixels)
         return "the pixels are null";
     if (byteCount != expected)
-        return std::format("a {}x{} RGBA8 image is {} bytes (got {})", desc.Width, desc.Height, expected, byteCount);
+        return std::format("a {}x{} {} image is {} bytes (got {})", desc.Width, desc.Height,
+                           IsHalfFloat(desc) ? "RGBA16 float" : "RGBA8", expected, byteCount);
     return {};
 }
 
@@ -36,9 +50,20 @@ std::string RejectDesc(const PageTextureDesc& desc)
         return std::format("the size {}x{} is empty", desc.Width, desc.Height);
     if (desc.Usage > static_cast<uint32_t>(PageTextureUsage::Normal))
         return std::format("usage {} is not 0 (color) or 1 (normal)", desc.Usage);
+    if (desc.Format > static_cast<uint32_t>(PageTextureFormat::Rgba16Float))
+        return std::format("format {} is not 0 (RGBA8) or 1 (RGBA16 float)", desc.Format);
     if (desc.Usage == static_cast<uint32_t>(PageTextureUsage::Normal) && desc.Srgb != 0)
         return "a normal map is not sRGB";
+    if (IsHalfFloat(desc) && desc.Srgb != 0)
+        return "an RGBA16 float texture holds linear values, so set Srgb to 0 and pass linear pixels";
     return {};
+}
+
+Rendering::TextureFormat GpuFormat(const PageTextureDesc& desc)
+{
+    if (IsHalfFloat(desc))
+        return Rendering::TextureFormat::R16G16B16A16_FLOAT;
+    return desc.Srgb != 0 ? Rendering::TextureFormat::RGBA8_SRGB : Rendering::TextureFormat::RGBA8_UNORM;
 }
 
 /// Uploads `pixels` as a new texture with the mips `desc` asks for; invalid on failure.
@@ -50,11 +75,9 @@ Rendering::TextureHandle Upload(Engine::Renderer::RenderServices& renderServices
     settings.Usage = desc.Usage == static_cast<uint32_t>(PageTextureUsage::Normal) ? TextureCookUsage::Normal
                      : desc.Srgb != 0                                               ? TextureCookUsage::Color
                                                                                     : TextureCookUsage::Packed;
-    const Rendering::TextureFormat format =
-        desc.Srgb != 0 ? Rendering::TextureFormat::RGBA8_SRGB : Rendering::TextureFormat::RGBA8_UNORM;
     uint32_t levels = 0;
-    return UploadRgba8WithMips(renderServices.GetDevice(), pixels, desc.Width, desc.Height, format, settings,
-                               desc.Srgb != 0, "PageTexture", "PageTextureUpload", levels);
+    return UploadRgbaWithMips(renderServices.GetDevice(), pixels, desc.Width, desc.Height, GpuFormat(desc), settings,
+                              desc.Srgb != 0, "PageTexture", "PageTextureUpload", levels);
 }
 
 } // namespace
@@ -104,9 +127,9 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
         return false;
     if (entry->Desc.Mips == 0)
     {
+        const size_t rowBytes = static_cast<size_t>(entry->Desc.Width) * TexelBytes(entry->Desc);
         Rendering::ReuploadTexture2D(renderServices->GetDevice(), entry->Texture, pixels, entry->Desc.Width,
-                                     entry->Desc.Height, static_cast<size_t>(entry->Desc.Width) * 4u,
-                                     "PageTextureUpload");
+                                     entry->Desc.Height, rowBytes, "PageTextureUpload");
         return true;
     }
     const Rendering::TextureHandle replacement = Upload(*renderServices, entry->Desc, pixels);

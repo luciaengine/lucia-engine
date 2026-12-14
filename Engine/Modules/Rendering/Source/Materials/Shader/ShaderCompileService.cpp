@@ -948,6 +948,17 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         // "should" have been cooked is almost always a define or source-text
         // skew between the cook and this runtime — list the defines so the two
         // sides can be diffed from this one message.
+        if (g_CookedProgramFetcher.load(std::memory_order_acquire))
+        {
+            // A web page: the fetcher logged the file it could not get, and the cache path is in memory only.
+            SetCompileError(outError,
+                            "ShaderCompileService: no cooked program for '" + req.debugName + "' (" + DescribeStages(req) +
+                                "): the page could not fetch program " + key +
+                                ", and a web build has no shader compiler. The error before this one names the file. "
+                                "Cook the variant with the web build (Tools/Web/engine_pack.py for the web library, "
+                                "Tools/Web/export_web_player.py for a game) and serve its programs folder with the module.");
+            return false;
+        }
         SetCompileError(outError,
                         "ShaderCompileService: no cooked program for '" + req.debugName + "' (" + DescribeStages(req) +
                             ") and this runtime has no shader compiler. Expected " +

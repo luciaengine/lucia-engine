@@ -15,13 +15,11 @@
 #include "ECSModules/Rendering/Systems/RenderGraphBuildSystem.h"
 #include "Engine/GameUI/GameUIHost.h"
 #include "Engine/GameUI/GameplayUI.h"
+#include "Engine/Hosting/HostViews.h"
 #include "Engine/Hosting/HudPointer.h"
 #include "Engine/Hosting/RuntimeFrameReadback.h"
 #include "Engine/Loading/SceneLoader.h"
 #include "Engine/Rendering/Camera.h"
-#include "Engine/Rendering/CameraAntiAliasing.h"
-#include "Engine/Rendering/CameraAspectRatio.h"
-#include "Engine/Rendering/CameraExposureHelpers.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderDeviceContext.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -35,7 +33,6 @@
 #include "Platform/Window.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFormatting.h"
-#include "Rendering/Core/HzbCullingStrategy.h"
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/Passes/SRGBEncodePass.h"
 #include "Rendering/Passes/TemporalDither.h"
@@ -320,6 +317,7 @@ bool RuntimeHost::InitRendering()
         Logger::Log::Error("Runtime: RenderServices was not created");
         return false;
     }
+    m_HostViews = std::make_unique<HostViews>(*rs);
 
     // Enable the engine-managed rendering loop (ECS extraction, culling, draw list build).
     auto& engine = EngineCore::GetInstance();
@@ -436,6 +434,14 @@ void RuntimeHost::EnsureCamera(ECS::World& world)
 
 RuntimeFrameResult RuntimeHost::Render(float deltaTime)
 {
+    const RuntimeFrameResult result = RenderHostFrame(deltaTime);
+    if (m_HostViews)
+        m_HostViews->EndFrame();
+    return result;
+}
+
+RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
+{
     // A device job that InitRendering has not joined yet is not usable.
     if (!m_Window || !GetRenderDeviceContext())
         return RuntimeFrameResult::NoRenderDevice;
@@ -485,14 +491,29 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
     m_Window->GetContentScale(densityX, densityY);
     rs->SetPixelDensity(densityX);
 
+    // Letterboxed cameras clear to black so the bars read as bars, not as a
+    // dim scene background.
+    bool useBlackClear = false;
+    // Recorded views replace the active camera. One view of the whole canvas is the host's own view: the
+    // frame is the frame of a host with no records. Any other set of views composites.
+    const HostViewRecord* singleView = m_HostViews ? m_HostViews->SingleCanvasView(w, h) : nullptr;
+    const bool composited = world && m_HostViews && m_HostViews->HasRecords() && !singleView;
+    if (composited)
+    {
+        m_HostViews->PrepareViews(*world, w, h);
+        // The host's own view draws nothing while recorded views replace it: no culling and no draw lists.
+        if (m_ViewId != 0)
+            rs->Views().SetViewRenderLayerMask(m_ViewId, Rendering::RenderLayerMask::None());
+    }
     // Find the active ECS camera and set up the view BEFORE allocating render
     // targets: a smooth pixel-perfect camera renders into an offscreen RT sized
     // to its (reference + 2-texel border) resolution rather than the window, and
     // a dedicated upscale pass blits that to the swapchain. ApplyActiveCameraAspect
     // publishes that per-view state, which we read back to size the targets.
-    if (world)
+    if (world && !composited)
     {
-        auto activeCam = Engine::Renderer::FindActiveCamera(*world);
+        auto activeCam = singleView ? Engine::Renderer::FindCamera(*world, singleView->Camera)
+                                    : Engine::Renderer::FindActiveCamera(*world);
 
         if (activeCam)
         {
@@ -504,37 +525,13 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
             else
                 rs->Views().SetViewCamera(m_ViewId, m_CameraId);
 
-            if (m_ViewId != 0)
-            {
-                Engine::Renderer::DeclareGameCameraView(rs->Views(), m_ViewId, &*activeCam);
-                rs->Views().SetViewWorldId(m_ViewId, world->GetWorldId());
-                // Two-phase HZB occlusion for the shipped player's main view,
-                // matching the editor game view + free scene view (#253):
-                // default-on, GE_HZB_OCCLUSION=0 reverts to frustum-only.
-                rs->Views().SetViewCullingStrategy(
-                    m_ViewId, Rendering::MakeDefaultOcclusionStrategyOrNull());
-            }
-
-            // Per-camera AA policy — the same one the editor's Game View
-            // applies (Engine/Rendering/CameraAntiAliasing.h owns it).
-            const Engine::Renderer::CameraAspectResolution aspectResolution =
-                Engine::Renderer::ResolveCameraAspect(activeCam->params, w, h);
-            m_ViewSampleCount =
-                Engine::Renderer::ApplyCameraAntiAliasing(*rs, m_ViewId, *activeCam,
-                                                          aspectResolution)
-                    .SampleCount;
-
-            Engine::Renderer::ApplyActiveCameraAspect(*rs, m_ViewId, m_CameraId, *activeCam, w, h);
-            m_IncludeUIInPostProcessing = activeCam->params.IncludeUIInPostProcessing;
-            rs->Views().SetCameraVolumeLayers(m_CameraId, activeCam->params.VolumeLayers);
-            rs->Views().SetCameraExposure(m_CameraId, Engine::Renderer::ToCameraExposure(activeCam->params));
-            // Per-camera render scale: an explicit value pins this view to a
-            // fixed scale (opting out of the engine-wide dynamic controller);
-            // 0 inherits the engine default, Dynamic included.
-            rs->Views().SetViewRenderScale(
-                m_ViewId, activeCam->params.RenderScale > 0.0f
-                              ? std::optional<float>(activeCam->params.RenderScale)
-                              : std::nullopt);
+            const Engine::Renderer::GameCameraViewState cameraState = Engine::Renderer::ApplyGameCameraToView(
+                *rs, m_ViewId, m_CameraId, *activeCam, world->GetWorldId(), w, h);
+            m_ViewSampleCount = cameraState.SampleCount;
+            m_IncludeUIInPostProcessing = cameraState.IncludeUIInPostProcessing;
+            useBlackClear = cameraState.Letterboxed;
+            if (singleView && singleView->Layers)
+                rs->Views().SetViewRenderLayerMask(m_ViewId, *singleView->Layers);
         }
         else if (engine.GetSceneLoader().IsLoading())
         {
@@ -548,22 +545,15 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
         }
     }
 
-    // Letterboxed cameras clear to black so the bars read as bars, not as a
-    // dim scene background. Shared by both arms.
-    bool useBlackClear = false;
-    if (world)
-    {
-        if (auto activeCam = Engine::Renderer::FindActiveCamera(*world))
-            useBlackClear =
-                Engine::Renderer::ResolveCameraAspect(activeCam->params, w, h).letterbox.active;
-    }
-
     // RenderGraph immediate-mode frame driver. The host declares no
     // pixel-perfect upscale — only the editor Game View does. A port that adds
     // one must state its source's space to AddPixelPerfectUpscalePassRG: on the
     // SDR HUD chain below that source holds sRGB-encoded bytes, not linear.
-    if (m_ViewId != 0)
-        RenderFrameRG(*rs, *device, w, h, useBlackClear, deltaTime);
+    ColorLinear clear = useBlackClear ? ColorLinear(0, 0, 0, 1) : ColorLinear(0.02f, 0.02f, 0.02f, 1);
+    if (singleView)
+        clear = singleView->Clear.value_or(ColorLinear(0.0f, 0.0f, 0.0f, 0.0f));
+    if (m_ViewId != 0 || composited)
+        RenderFrameRG(*rs, *device, w, h, clear, composited, deltaTime);
 
     // Present MUST follow a successful BeginFrame to return the swapchain image.
     device->Present();
@@ -572,7 +562,7 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
 
 void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
                                 Rendering::IDevice& device, uint32_t w, uint32_t h,
-                                bool useBlackClear, float deltaTime)
+                                const ColorLinear& clearColor, bool composited, float deltaTime)
 {
     using namespace Rendering;
 
@@ -582,65 +572,19 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // slot whose GPU work is complete once BeginFrame returns).
     m_RenderGraphStream.Frame->BeginFrame(m_RGFrameIndex++);
 
-    // Caller view targets: pool-backed, window-sized. HDR-float color because the
-    // ForwardPlus post chain runs in RGBA16F intermediates; the pipeline's
-    // SceneColor redirect owns the resolve, so no caller resolve target is
-    // passed. A window resize is just a new desc: the pool reallocs and the old
-    // physical defer-destroys.
-    // The PER-VIEW resolved sample count (camera override folded against the
-    // engine default) — not the raw engine default, which a camera's explicit
-    // per-camera MSAA choice can differ from.
-    const uint32_t msaaSamples = m_ViewSampleCount;
-    TextureDesc colorDesc{};
-    colorDesc.width = w;
-    colorDesc.height = h;
-    colorDesc.depth = 1;
-    colorDesc.mipLevels = 1;
-    colorDesc.arrayLayers = 1;
-    colorDesc.sampleCount = msaaSamples;
-    colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
-    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget) |
-                      static_cast<uint32_t>(TextureUsage::ShaderResource);
-    colorDesc.debugName = "RuntimeHost.Color";
-    TextureDesc depthDesc{};
-    depthDesc.width = w;
-    depthDesc.height = h;
-    depthDesc.depth = 1;
-    depthDesc.mipLevels = 1;
-    depthDesc.arrayLayers = 1;
-    depthDesc.sampleCount = msaaSamples;
-    depthDesc.format =
-        static_cast<uint32_t>(device.GetCapabilities().preferredDepthAndStencilFormat);
-    depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil) |
-                      static_cast<uint32_t>(TextureUsage::ShaderResource);
-    depthDesc.debugName = "RuntimeHost.Depth";
-    const RenderGraph::RGTexture color = m_RenderGraphStream.Frame->ImportPersistentTexture("RuntimeHost.Color", colorDesc);
-    const RenderGraph::RGTexture depth = m_RenderGraphStream.Frame->ImportPersistentTexture("RuntimeHost.Depth", depthDesc);
-
-    // MSAA: the caller provides the single-sample resolve, so EVERY blueprint —
-    // including one with no SceneColor redirect — hands FinalColor to the
-    // terminal encode as a sampleable 1-sample texture. Under ForwardPlus the
-    // pre-pass prefers the pipeline's SceneColor and this import simply goes
-    // unused (the pool ages it out).
-    RenderGraph::RGTexture resolve{};
-    if (msaaSamples > 1)
+    if (!composited)
     {
-        TextureDesc resolveDesc = colorDesc;
-        resolveDesc.sampleCount = 1;
-        resolveDesc.debugName = "RuntimeHost.Resolve";
-        resolve = m_RenderGraphStream.Frame->ImportPersistentTexture("RuntimeHost.Resolve", resolveDesc);
+        Rendering::ViewClearConfig clear{};
+        clear.clearColor = true;
+        clear.clearColorValue = clearColor;
+        clear.clearDepth = true;
+        clear.clearDepthValue = Rendering::ReverseZ::kClearFar;
+        rs.Views().SetViewClearConfig(m_ViewId, clear);
+
+        // Forward+ directional/ambient lighting reads the per-view LightUBO —
+        // populate it before the spine declares the passes that read it.
+        rs.WriteViewLightBuffer(m_ViewId);
     }
-
-    Rendering::ViewClearConfig clear{};
-    clear.clearColor = true;
-    clear.clearColorValue = useBlackClear ? ColorLinear(0, 0, 0, 1) : ColorLinear(0.02f, 0.02f, 0.02f, 1);
-    clear.clearDepth = true;
-    clear.clearDepthValue = Rendering::ReverseZ::kClearFar;
-    rs.Views().SetViewClearConfig(m_ViewId, clear);
-
-    // Forward+ directional/ambient lighting reads the per-view LightUBO —
-    // populate it before the spine declares the passes that read it.
-    rs.WriteViewLightBuffer(m_ViewId);
 
     const RenderGraph::RGTexture backbuffer = m_RenderGraphStream.Frame->ImportBackbuffer();
 
@@ -664,6 +608,14 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         m_GameUI->SyncDocuments(EngineCore::GetInstance().GetPrimaryWorld());
     const bool sceneCoveredByUI = m_GameUI->CoversTargetOpaque();
 
+    // The host view's window-size targets at the view's own sample count; under MSAA the resolve is the sampleable
+    // FinalColor of every blueprint. A composited frame without a covering menu draws only the recorded views.
+    Engine::Renderer::Pipeline::ViewTargetsRG vt{};
+    if (!composited || sceneCoveredByUI)
+        vt = Engine::Renderer::Pipeline::ImportViewTargetsRG(
+            *m_RenderGraphStream.Frame, m_ViewId, {"RuntimeHost.Color", "RuntimeHost.Depth", "RuntimeHost.Resolve"},
+            w, h, m_ViewSampleCount, device.GetCapabilities().preferredDepthAndStencilFormat);
+
     // A ready Fullscreen menu clears the whole target, so every per-view pass behind it
     // draws pixels nothing will ever see. Keeping the view out of the spine's
     // ViewTargets span drops all of them — the pipeline declares per-view passes from
@@ -680,9 +632,10 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // The editor Game View deliberately does NOT do this: its viewport is a WYSIWYG
     // preview of the scene being authored, and a menu-covered frame there must still
     // show what is behind the menu when the user hides or moves it.
-    const Engine::Renderer::Pipeline::ViewTargetsRG vt{m_ViewId, color, depth, resolve};
     Engine::Renderer::RenderServices::FrameGraphBuildParamsRG params{};
-    if (!sceneCoveredByUI)
+    if (composited && !sceneCoveredByUI)
+        m_HostViews->DeclareTargets(*m_RenderGraphStream.Frame, params);
+    else if (!sceneCoveredByUI)
         params.ViewTargets = std::span<const Engine::Renderer::Pipeline::ViewTargetsRG>(&vt, 1);
     params.BuildWorldDrawListsIfReady = false; // the ECS loop builds keys during Update
     params.DeltaTime = deltaTime;
@@ -723,7 +676,14 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     Engine::Renderer::RenderServices::PipelineOutputRG out{};
     if (sceneCoveredByUI)
     {
-        out.Out = resolve.IsValid() ? resolve : color;
+        out.Out = vt.Resolve.IsValid() ? vt.Resolve : vt.Color;
+        out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
+    }
+    else if (composited)
+    {
+        // Under HDR output the HUD draws on the frame's image itself: it takes a copy of the canvas.
+        const bool hudDrawsOnTheImage = hasHudDocuments && !Engine::Renderer::ViewFinalizeEligible(&device);
+        out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame, hudDrawsOnTheImage);
         out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
     }
     else
@@ -956,6 +916,7 @@ void RuntimeHost::Shutdown()
     // destructor after those services are gone.
     m_UiPostProcessLifetime.reset();
     m_GameUI.reset();
+    m_HostViews.reset();
 
     auto& engine = EngineCore::GetInstance();
     if (auto* world = engine.GetPrimaryWorld())

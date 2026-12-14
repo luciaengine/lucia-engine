@@ -663,8 +663,10 @@ uint emitCellSlots()
                         root.Paged = ground.Pages.Resolved;
                         root.PagedNormalXZ = ground.Pages.NormalXZ;
                         root.PagedColor = ground.Pages.Color;
-                        blade.RootColor = GrassPackRootColor(
-                            GrassRootGroundColor(stp, rootWS, rootWS - grassRenderOriginWorld(), root));
+                        GrassRootGroundSurface rootGround =
+                            GrassResolveRootGround(stp, rootWS, rootWS - grassRenderOriginWorld(), root);
+                        blade.RootColor = GrassPackRootColor(rootGround.Color);
+                        blade.RandAndCoverage |= GrassPackGroundRoughness(rootGround.Roughness);
 #endif
                         accepted = true;
                     }

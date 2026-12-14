@@ -75,6 +75,44 @@ RGBA32F for BC6H, when the file loads. BC7 decodes in every build. BC1, BC3, BC4
 and BC6H decode only where DirectXTex is part of the build (Windows, Linux and macOS);
 elsewhere, such a file does not load on a device without BC sampling.
 
+## KTX1 files
+
+A KTX1 file (`.ktx`, version 1.1 of the Khronos texture container) is not cooked: it loads
+with the format and the mip levels that the file holds. The engine reads the first bytes
+of a `.ktx` or `.ktx2` file to tell KTX1 from KTX2, so either version loads under either
+extension. The file must hold one 2D texture, each side 1 to 16384 pixels, in one of these
+formats:
+
+| Format | `glInternalFormat` | Loads as |
+| --- | --- | --- |
+| RGBA8 | `GL_RGBA8` or `GL_SRGB8_ALPHA8`, with `glType` `GL_UNSIGNED_BYTE` and `glFormat` `GL_RGBA` | RGBA8 |
+| BC1 | `GL_COMPRESSED_RGB_S3TC_DXT1_EXT`, `GL_COMPRESSED_RGBA_S3TC_DXT1_EXT` or their `SRGB` forms | BC1 |
+| BC3 | `GL_COMPRESSED_RGBA_S3TC_DXT5_EXT` or `GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT` | BC3 |
+| BC4 | `GL_COMPRESSED_RED_RGTC1` | BC4 |
+| BC5 | `GL_COMPRESSED_RG_RGTC2` | BC5 |
+| BC6H | `GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT` | BC6H |
+| BC7 | `GL_COMPRESSED_RGBA_BPTC_UNORM` or `GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM` | BC7 |
+
+A file in the byte order of a big-endian computer loads as a little-endian file does. A file
+with a mip count of 0 loads its one level. The key/value data is not read.
+
+These files do not load, and the log names the fix:
+
+| Format | Fix |
+| --- | --- |
+| BC2 (`DXT3`) | Save it as BC3 (`DXT5`) or BC7 |
+| Signed BC4, BC5 or BC6H | Save it in the unsigned format |
+| ETC1, ETC2, EAC or ASTC | Save it as a KTX2 file with Basis Universal, which loads as ASTC or ETC2 on a device that needs them, or as BC7 |
+
+The engine has no software decoder for ETC2 and ASTC, so a KTX1 file in those formats
+could not load on a desktop device. Any other format does not load either, and the log
+names its `glInternalFormat`. Cube maps, arrays, 1D and 3D textures do not load. A file
+that is truncated, has a damaged header, or has a level whose image size does not match
+its format does not load.
+
+An `SRGB` format loads as sRGB, and every other format loads as linear. A device without
+BC sampling gets each level decoded to pixels, as for a DDS file.
+
 ## Encoders
 
 BC7 is encoded by bc7e, an ISPC-compiled BC7 encoder, at its `slow` profile with

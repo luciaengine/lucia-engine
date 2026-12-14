@@ -112,7 +112,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_material_update(uint32_t material, const PageMat
     return g_Resources.UpdateMaterial(RunningRenderServices(), material, *params, kCall) ? kOk : kFailed;
 }
 
-/// Uploads a texture from a 32-byte PageTextureDesc and its RGBA8 pixels; returns its handle, or 0.
+/// Uploads a texture from a 32-byte PageTextureDesc and its pixels in the desc's format; returns its handle, or 0.
 /// The pixels are copied: the page may free them when the call returns.
 EMSCRIPTEN_KEEPALIVE uint32_t ge_texture_create(const PageTextureDesc* desc, const uint8_t* pixels, uint32_t byteCount)
 {

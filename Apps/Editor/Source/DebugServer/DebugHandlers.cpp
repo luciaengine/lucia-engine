@@ -66,6 +66,7 @@
 #include "DebugServer/MemoryDebugHandlers.h"
 #include "DebugServer/PerformDropRequest.h"
 #include "DebugServer/ScrollSequence.h"
+#include "DebugServer/ScrollTargetResolution.h"
 #include "DebugServer/SkyDebugHandlers.h"
 #include "DebugServer/ThumbnailDebugHandlers.h"
 #include "DebugServer/InjectedInput.h"
@@ -7279,8 +7280,9 @@ void RegisterDebugHandlers(EditorDebugServer& server,
 
     // Programmatic scroll: drives a ScrollView's scroll offset directly.
     // Useful for debug repros of virtualization regressions (e.g. take_screenshot
-    // after scrolling). Resolves the target by elementId (must reference a
-    // ScrollView or an ancestor whose first ScrollView descendant is targeted).
+    // after scrolling). Resolves the target by elementId: ResolveScrollTarget
+    // takes the element itself when it is a ScrollView, else the first
+    // ScrollView at or below it, following dock mount targets.
     server.RegisterHandler("set_scroll", [&app](const EditorDebugServer::RequestContext& ctx) -> json
                            {
         if (app.m_Windows.empty())
@@ -7309,18 +7311,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         }
         if (!el)
             return Editor::RefuseRequest("Element not found: " + elementId);
-        // Find a ScrollView at or below the targeted element. Most virtualized
-        // controls (ListView/TreeView/GridView) own a ScrollView descendant.
-        std::function<ScrollView*(UIElement*)> findScroll = [&](UIElement* node) -> ScrollView*
-        {
-            if (auto* sv = dynamic_cast<ScrollView*>(node))
-                return sv;
-            for (auto& child : node->GetChildren())
-                if (auto* found = findScroll(child.get()))
-                    return found;
-            return nullptr;
-        };
-        ScrollView* sv = findScroll(el);
+        ScrollView* sv = ResolveScrollTarget(el);
         if (!sv)
             return Editor::RefuseRequest("No ScrollView at or below target");
         if (ctx.params.contains("x"))

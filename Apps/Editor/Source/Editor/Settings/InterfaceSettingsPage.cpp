@@ -18,6 +18,7 @@ namespace
 // and menus must not wait for that.
 constexpr const char* kContextMenuBackendPrefKey = "interface.contextMenuBackend";
 constexpr const char* kContextMenuKeepOpenPrefKey = "interface.contextMenuKeepOpenOnToggle";
+constexpr const char* kContextMenuWiderSubmenusPrefKey = "interface.contextMenuWiderSubmenus";
 
 constexpr const char* kIconStyleKey = "interface.contextMenuIconStyle";
 constexpr const char* kToolbarColoredIconsKey = "ui.toolbar.coloredIcons";
@@ -64,6 +65,10 @@ void ApplyStoredValues()
     bool keepOpen = true;
     if (prefs.TryGetBool(kContextMenuKeepOpenPrefKey, keepOpen))
         SetContextMenuKeepOpenOnToggle(keepOpen);
+
+    bool widerSubmenus = false;
+    if (prefs.TryGetBool(kContextMenuWiderSubmenusPrefKey, widerSubmenus))
+        SetContextMenuWiderSubmenus(widerSubmenus);
 }
 
 } // namespace
@@ -148,6 +153,20 @@ void RegisterInterfaceSettingsCategory()
     keepOpenToggle.Set = [](bool value) { SetContextMenuKeepOpenOnToggle(value); };
     keepOpen.Control = std::move(keepOpenToggle);
     interface_.Fields.push_back(std::move(keepOpen));
+
+    SettingsFieldDescriptor wider;
+    wider.Label = "Wider Submenu Placement";
+    wider.Tooltip =
+        "Opens submenus a small gap past the parent panel's right edge. Off opens a "
+        "submenu at its parent row's right edge, its first row level with the parent row.";
+    wider.SearchKeywords = "submenu placement gap offset wider context menu alignment";
+    wider.PrefKey = kContextMenuWiderSubmenusPrefKey;
+    SettingsFieldDescriptor::ToggleField widerToggle;
+    widerToggle.DefaultValue = false;
+    widerToggle.Get = GetContextMenuWiderSubmenus;
+    widerToggle.Set = SetContextMenuWiderSubmenus;
+    wider.Control = std::move(widerToggle);
+    interface_.Fields.push_back(std::move(wider));
 
     EditorSettingsRegistry::Get().RegisterCategory(std::move(interface_));
     SettingsCategoryDescriptor toolbar;

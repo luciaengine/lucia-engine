@@ -35,4 +35,11 @@ struct DdsLayout
 // a format that the engine cannot upload.
 std::optional<DdsLayout> ReadDdsLayout(std::span<const uint8> file, std::string& error);
 
+// The most bytes that ReadDdsHeader reads: the magic number, the header and the DX10 extension.
+inline constexpr size_t kDdsHeaderMaxBytes = 148;
+
+// Reads the header of the DDS file that starts with `prefix`, as ReadDdsLayout does, but does not
+// require the levels to be in `prefix`. The first kDdsHeaderMaxBytes bytes of the file are enough.
+std::optional<DdsLayout> ReadDdsHeader(std::span<const uint8> prefix, std::string& error);
+
 } // namespace GameEngine

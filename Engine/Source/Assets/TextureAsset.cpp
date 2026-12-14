@@ -9,6 +9,7 @@
 #include "AssetCore/SnapshotFingerprint.h"
 #include "Assets/AssetManager.h"
 #include "Assets/DdsLayout.h"
+#include "Assets/Ktx1Layout.h"
 #include "Assets/SvgRasterizer.h"
 #include "Assets/TextureCook.h"
 #include "Assets/TextureCookActivity.h"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <any>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -1180,6 +1182,34 @@ TextureGpuTranscodeTarget TextureAsset::GetGpuTranscodeTarget()
     return s_TranscodePolicy.load(std::memory_order_relaxed).Target;
 }
 
+bool TextureAsset::ReadContainerSize(const std::filesystem::path& file, uint32& width, uint32& height)
+{
+    // The DDS header with its DX10 extension is longer than the 64-byte KTX1 and the 80-byte KTX2 headers.
+    std::array<uint8, kDdsHeaderMaxBytes> header{};
+    SharedFileReader reader;
+    if (!reader.Open(file))
+        return false;
+    const int64 bytesRead = reader.Read(header.data(), header.size());
+    if (bytesRead <= 0)
+        return false;
+    const std::span<const uint8> prefix(header.data(), static_cast<size_t>(bytesRead));
+    std::string error;
+    if (const std::optional<DdsLayout> layout = ReadDdsHeader(prefix, error))
+    {
+        width = layout->Width;
+        height = layout->Height;
+        return true;
+    }
+    if (IsKtx1(prefix))
+    {
+        const std::optional<Ktx1Layout> layout = ReadKtx1Header(prefix, error);
+        width = layout ? layout->Width : 0;
+        height = layout ? layout->Height : 0;
+        return layout.has_value();
+    }
+    return TextureLevelFile::ReadBaseSize(prefix, width, height);
+}
+
 #if defined(GE_HAVE_KTX)
 bool TextureAsset::LoadWithKTX() {
     // Read through the shared-open path (never lets libktx fopen the file
@@ -1198,6 +1228,9 @@ bool TextureAsset::LoadWithKTXFromData(std::span<const uint8> data, const std::f
         Logger::Log::Error("TextureAsset KTX loader: empty data for '{}'", GetName());
         return false;
     }
+    // The identifier, not the extension, tells a KTX1 file from a KTX2 file.
+    if (IsKtx1(data))
+        return LoadKtx1FromData(data);
 
     ktxTexture2* ktexture = nullptr;
     KTX_error_code kerr = ktxTexture2_CreateFromMemory(
@@ -1215,6 +1248,57 @@ bool TextureAsset::LoadWithKTXFromData(std::span<const uint8> data, const std::f
     if (ok)
         AdoptLevelFile(file.empty() ? std::nullopt : TextureLevelFile::Parse(data, file), data.size());
     return ok;
+}
+
+bool TextureAsset::LoadKtx1FromData(std::span<const uint8> data) {
+    // libktx sizes its buffers from the header and does not check them against the file. The layout does.
+    std::string error;
+    std::optional<Ktx1Layout> layout = ReadKtx1Layout(data, error);
+    if (!layout) {
+        Logger::Log::Error("TextureAsset[{}]: {}", GetName(), error);
+        return false;
+    }
+    ktxTexture1* ktexture = nullptr;
+    const KTX_error_code kerr = ktxTexture1_CreateFromMemory(
+        data.data(), static_cast<ktx_size_t>(data.size()),
+        KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT | KTX_TEXTURE_CREATE_SKIP_KVDATA_BIT, &ktexture);
+    if (kerr != KTX_SUCCESS || !ktexture) {
+        Logger::Log::Error("TextureAsset[{}]: libktx cannot read the KTX1 file: {}", GetName(), ktxErrorString(kerr));
+        return false;
+    }
+    ktxTexture* base = ktxTexture(ktexture);
+    const ktx_uint8_t* levels = ktxTexture_GetData(base);
+    const ktx_size_t levelBytes = ktxTexture_GetDataSize(base);
+    std::shared_ptr<uint8[]> pixels = AllocatePixels(layout->DataBytes);
+    bool ok = levels != nullptr && base->numLevels == layout->MipChain.size();
+    for (uint32 level = 0; ok && level < layout->MipChain.size(); ++level) {
+        const TextureMipDesc& mip = layout->MipChain[level];
+        ktx_size_t offset = 0;
+        ok = ktxTexture_GetImageOffset(base, level, 0, 0, &offset) == KTX_SUCCESS &&
+             ktxTexture_GetImageSize(base, level) == mip.Size && offset <= levelBytes && mip.Size <= levelBytes - offset;
+        if (ok)
+            std::memcpy(pixels.get() + mip.Offset, levels + offset, static_cast<size_t>(mip.Size));
+    }
+    ktxTexture1_Destroy(ktexture);
+    if (!ok) {
+        Logger::Log::Error("TextureAsset[{}]: libktx reads a different level layout from the KTX1 file", GetName());
+        return false;
+    }
+    m_PixelData = std::move(pixels);
+    m_Width = layout->Width;
+    m_Height = layout->Height;
+    m_Channels = layout->Channels;
+    m_Format = layout->Format;
+    m_ColorSpace = layout->ColorSpace;
+    m_DataSize = layout->DataBytes;
+    m_MipmapLevels = static_cast<uint32>(layout->MipChain.size());
+    m_HasMipmaps = m_MipmapLevels > 1;
+    m_MipChain = std::move(layout->MipChain);
+    m_LevelFile.reset();
+    // The GPU transcode target is BC7 only on a device with BC sampling. Any other device takes pixels.
+    if (IsBlockCompressed() && GetGpuTranscodeTarget() != TextureGpuTranscodeTarget::BC7)
+        return DecodeBlockPayloadToPixels();
+    return true;
 }
 
 bool TextureAsset::LoadWithKTXFromOwnedData(ByteBuffer data, const std::filesystem::path& file) {

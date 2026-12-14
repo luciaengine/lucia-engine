@@ -311,6 +311,7 @@ test('a map uploads once, binds the base color slot, updates in place and goes w
     assert.deepEqual(texture.rgba, [255, 0, 0, 255, 0, 255, 0, 255]);
     assert.equal(texture.srgb, 1, 'an sRGB map is sRGB');
     assert.equal(texture.usage, 0);
+    assert.equal(texture.format, 0, 'an 8-bit map packs the RGBA8 format');
     const [material] = abi.materials.keys();
     assert.equal(abi.slots.get(material)[0].texture, handle, 'the base color slot binds the map');
     assert.equal(abi.calls.filter((c) => c.startsWith('ge_material_set_texture')).length, 1, 'an unchanged slot is not sent again');

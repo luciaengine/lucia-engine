@@ -700,8 +700,7 @@ TEST_P(GPUAnimationLODTest, ReducedSelectionMatchesIndependentRestClampedCpuRefe
     Rig rig = CreateFingerRig(std::get<0>(GetParam()));
     auto* skeleton = SkeletonStore::Instance().Get(rig.SkeletonId);
     std::reverse(skeleton->JointNodes.begin(), skeleton->JointNodes.end());
-    const glm::mat4 meshRoot = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, -2.0f, 1.0f));
-    std::memcpy(skeleton->MeshRootWorld, glm::value_ptr(meshRoot), sizeof(glm::mat4));
+    skeleton->MeshRootWorld = Mathematics::Matrix4x4::Translation(Mathematics::Vector3(3.0f, -2.0f, 1.0f));
     skeleton->RestLocalMatrix[33u * 16u + 4u] += 0.25f;
     skeleton->ComputeTopologicalSort();
     auto plan = MakeShared<Animation::BoneEvaluationPlan>();

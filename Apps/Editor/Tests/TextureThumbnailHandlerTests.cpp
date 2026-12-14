@@ -1354,6 +1354,45 @@ TEST_F(ContainerThumbnailTest, DdsFilesGetThumbnailsWithTheirTexels)
         GTEST_SKIP() << "BC1 and BC3 need DirectXTex, which this build does not have";
 }
 
+// A KTX1 file gets a thumbnail with its own texels, on a device with BC sampling and on one without.
+TEST_F(ContainerThumbnailTest, Ktx1FilesGetThumbnailsWithTheirTexels)
+{
+#if !defined(GE_HAVE_KTX)
+    GTEST_SKIP() << "this build has no KTX support";
+#else
+    const std::filesystem::path fixtures = GameEngine::TestPaths::StagedRoot() / "Engine/Tests/Fixtures/Ktx1";
+    for (const TextureGpuTranscodeTarget target : {TextureGpuTranscodeTarget::BC7, TextureGpuTranscodeTarget::RGBA32})
+    {
+        TextureAsset::SetGpuTranscodeTarget(target);
+        const auto cacheRoot = MakeTempRoot("ktx1") / "Thumbnails";
+        SCOPED_TRACE(target == TextureGpuTranscodeTarget::BC7 ? "BC sampling" : "no BC sampling");
+
+        for (const char* name : {"rgba8_8x4_mips.ktx", "rgba8_8x4_mips_big_endian.ktx"})
+        {
+            const GameEngine::Image::Image8 rgba8 = RequestThumbnail(fixtures / name, cacheRoot);
+            ASSERT_TRUE(rgba8.Valid) << name;
+            EXPECT_EQ(rgba8.Width, 8u) << name;
+            EXPECT_EQ(rgba8.Height, 4u) << name;
+            EXPECT_EQ(Texel(rgba8, 7, 3), (std::array<uint8_t, 4>{10, 20, 30, 255})) << name;
+        }
+
+        const GameEngine::Image::Image8 bc7 = RequestThumbnail(fixtures / "bc7_8x8_srgb_mips.ktx", cacheRoot);
+        ASSERT_TRUE(bc7.Valid);
+        EXPECT_EQ(bc7.Width, 8u);
+        EXPECT_EQ(Texel(bc7, 5, 2), (std::array<uint8_t, 4>{255, 1, 129, 255}));
+
+        if (!CanDecodeBc1())
+            continue;
+        const GameEngine::Image::Image8 bc1 = RequestThumbnail(fixtures / "bc1_16x16_mips.ktx", cacheRoot);
+        ASSERT_TRUE(bc1.Valid);
+        EXPECT_EQ(bc1.Width, 16u);
+        EXPECT_EQ(Texel(bc1, 9, 13), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+    }
+    if (!CanDecodeBc1())
+        GTEST_SKIP() << "BC1 needs DirectXTex, which this build does not have";
+#endif
+}
+
 // A downscaled container filters in its color space: black and white columns average to sRGB
 // mid-gray (188) in an sRGB file and to 128 in a linear file.
 TEST_F(ContainerThumbnailTest, DownscaledDdsFiltersInItsColorSpace)
