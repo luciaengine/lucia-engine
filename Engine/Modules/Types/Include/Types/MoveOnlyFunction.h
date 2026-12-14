@@ -144,6 +144,12 @@ class MoveOnlyFunction<Result(Arguments...)>
         delete OnHeap<Callable>(storage);
     }
 
+#    if defined(_MSC_VER)
+    // MSVC warns C4268 on these constexpr tables and names a zero-fill path
+    // the generated code does not take; the constant initialisation stands.
+    #    pragma warning(push)
+    #    pragma warning(disable: 4268)
+    #    endif
     template <typename Callable>
     static constexpr Operations kInPlaceOperations{&InvokeInPlace<Callable>, &RelocateInPlace<Callable>,
                                                    &DestroyInPlace<Callable>};
@@ -151,6 +157,9 @@ class MoveOnlyFunction<Result(Arguments...)>
     template <typename Callable>
     static constexpr Operations kOnHeapOperations{&InvokeOnHeap<Callable>, &RelocateOnHeap<Callable>,
                                                   &DestroyOnHeap<Callable>};
+    #    if defined(_MSC_VER)
+    #    pragma warning(pop)
+    #    endif
 
     template <typename Callable>
     static bool HasNoTarget(const Callable& callable)
