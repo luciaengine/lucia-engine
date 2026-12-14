@@ -265,7 +265,7 @@ class SkyRenderer
             uint32_t HeightFog = 7;         // HeightFogParams (UBO)
             uint32_t HeightFogBackdrop = 8; // uHeightFogBackdrop (sampler): the backdrop the fog's sky colour reads
             // Both variants:
-            uint32_t BackdropBlurCube = 9; // uBackdropBlurCube (cube sampler): the prefiltered environment cube
+            uint32_t BackdropCube = 9; // uBackdropCube (cube sampler): the cube the backdrop reads
         } SkyRender;
         struct
         {

@@ -23,6 +23,11 @@ namespace Rendering
 {
 class IDevice;
 enum class MaterialKeyword : uint64_t;
+struct ComputePipelineId;
+namespace RenderGraph
+{
+class RGContext;
+}
 } // namespace Rendering
 
 namespace Engine::Renderer
@@ -94,6 +99,11 @@ class ImageBasedLightingFeature final : public IRenderFeature
     // annotations (view dimension, storage format) live in the layout and a
     // drifted copy fails only at bind-group creation, only on that backend.
     static const Rendering::DescriptorSetLayoutDesc& ConvolveSet0();
+    // Box-downsamples mip `dstMip` of the capture cube from mip `dstMip - 1` with `pipeline`, a pipeline of
+    // sky_env_mip_downsample.comp on ConvolveSet0. Each environment source runs it for mips 1..N-1 after the capture
+    // draws mip 0, so the convolve and the prefilter read a filtered chain. False when nothing was dispatched.
+    bool RecordEnvCaptureMipDownsample(Rendering::RenderGraph::RGContext& ctx, Rendering::ComputePipelineId pipeline,
+                                       uint32_t dstMip) const;
 
     bool Initialize(GameEngine::Rendering::IDevice* device);
     bool IsInitialized() const { return m_Initialized; }
@@ -104,8 +114,8 @@ class ImageBasedLightingFeature final : public IRenderFeature
     // real sky/probe cubes re-convolve over the next frames (IBL visibly pops in).
     void OnDeviceRebuilt(GameEngine::Rendering::IDevice* device) override;
 
-    // Forwards to the active environment source: a scene-capturing source
-    // submits its capture-view culling here.
+    // Releases the local-probe worlds that stopped registering since the last call. A probe's capture
+    // view culls itself through its own culling strategy (CubeFaceCapture).
     void OnScheduleCulling(const FeatureCullingContext& ctx) override;
 
     // Resources bound into the world pass by RenderServices::ResolvePassResources

@@ -525,6 +525,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ImageBasedLightingFeature.cpp
 	Source/Engine/Rendering/SkyEnvironmentSource.cpp
 	Source/Engine/Rendering/SceneReflectionProbeEnvironmentSource.cpp
+	Source/Engine/Rendering/CubeFaceCapture.cpp
 	Source/Engine/Rendering/SceneProbeWorldEpochs.cpp
 	Source/Engine/Rendering/MirrorCaptureView.cpp
 	Source/Engine/Rendering/ProbeCaptureWorldPass.cpp
@@ -968,6 +969,7 @@ target_sources(Engine PRIVATE
 # Runtime host: the window, render device, pipeline, scene and render-graph frame
 # a runtime (the Player) runs a game in.
 target_sources(Engine PRIVATE
+    Source/Engine/Hosting/HostCubeCaptures.cpp
     Source/Engine/Hosting/HostViews.cpp
     Source/Engine/Hosting/HudPointer.cpp
     Source/Engine/Hosting/RuntimeHost.cpp)
@@ -3288,6 +3290,7 @@ endif()
 			        GTest::gtest GTest::gtest_main)
 			    target_include_directories(RenderPipelineDeclareTests PRIVATE
                 ${CMAKE_SOURCE_DIR}/Tests
+			        ${CMAKE_SOURCE_DIR}/Engine/Source # CubeFaceCapture.h, via SceneReflectionProbeEnvironmentSource.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/Rendering # SceneDrawWarm.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering # Source/Materials/Shader/SpirvInstructions.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Modules/TerrainGrass/Source # GrassBladeInstanceGPU.h

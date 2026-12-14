@@ -85,6 +85,8 @@ struct ViewStagesRG
 {
     // One past the last target of each stage, ascending; the last end is the target count. Empty: one stage.
     std::span<const uint32_t> Ends{};
+    // Runs before the first stage declares: a frame-scope write that every view of the frame may sample.
+    std::function<void(::GameEngine::Rendering::RenderGraph::RGFrame&)> OnFrameDeclared;
     // Runs after the passes of each stage are declared, before the next stage declares. The views of the
     // stage have their outputs on the blackboard.
     std::function<void(::GameEngine::Rendering::RenderGraph::RGFrame&, uint32_t stage)> OnStageDeclared;

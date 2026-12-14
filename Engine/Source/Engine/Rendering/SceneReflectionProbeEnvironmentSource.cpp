@@ -51,12 +51,10 @@ namespace
 // Probe-prefixed to stay distinct from SkyEnvironmentSource.cpp's anonymous-namespace
 // twins when a unity build merges both files into one translation unit.
 constexpr uint32_t kProbeConvolveGroup = 8;
-constexpr float kHalfPi = 1.57079632679489661923f;
 constexpr float kFallbackDeltaTimeSeconds = 1.0f / 60.0f;
 constexpr float kCaptureNearPlane = 0.005f;
-constexpr uint32_t kAllFacesMask = (1u << ImageBasedLightingFeature::kNumCaptureFaces) - 1u;
-static_assert(ImageBasedLightingFeature::kNumCaptureFaces == kProbeFaceCount,
-              "the probe-face cull index block is sized to the capture cube's face count");
+static_assert(ImageBasedLightingFeature::kNumCaptureFaces == CubeFaceCapture::kFaceCount,
+              "the probe captures the IBL feature's cube");
 
 void HashBytes(uint64_t& h, const void* data, size_t bytes)
 {
@@ -73,33 +71,18 @@ uint64_t MixDigest(uint64_t base, uint32_t generation)
 
 SceneReflectionProbeEnvironmentSource::SceneReflectionProbeEnvironmentSource(RenderServices& services)
     : m_Services(&services),
-      m_SkyBackground(services)
+      m_Capture(services)
 {
 }
 
-SceneReflectionProbeEnvironmentSource::~SceneReflectionProbeEnvironmentSource()
-{
-    if (!m_Services)
-        return;
-
-    if (m_ViewId != 0)
-    {
-        m_Services->Views().ReleaseView(m_ViewId);
-        m_ViewId = 0;
-    }
-    if (m_CameraId != 0)
-    {
-        m_Services->Views().ReleaseCamera(m_CameraId);
-        m_CameraId = 0;
-    }
-}
+SceneReflectionProbeEnvironmentSource::~SceneReflectionProbeEnvironmentSource() = default;
 
 void SceneReflectionProbeEnvironmentSource::SetProbe(const SceneReflectionProbeEnvironmentDesc& desc)
 {
     const bool worldChanged = desc.WorldId != m_Desc.WorldId;
     m_Desc = desc;
     // Keep the sky background's probe overrides current from frame one:
-    // BaseDigest() hashes m_SkyBackground.InputDigest(), whose effective
+    // BaseDigest() hashes the capture sky's InputDigest(), whose effective
     // settings fold these in — pushing them only at capture time would shift
     // the digest after the first bake and schedule one spurious rebake.
     SkyEnvironmentProbeOverrides skyOverrides{};
@@ -107,7 +90,7 @@ void SceneReflectionProbeEnvironmentSource::SetProbe(const SceneReflectionProbeE
     skyOverrides.ExposureEV = CaptureDesc().ExposureEV;
     skyOverrides.RotationRadians = CaptureDesc().RotationRadians;
     skyOverrides.LowerHemisphereDarkness = CaptureDesc().LowerHemisphereDarkness;
-    m_SkyBackground.SetProbeOverrides(skyOverrides);
+    m_Capture.Sky().SetProbeOverrides(skyOverrides);
     EnsureViews();
 
     // A world retarget cancels the old cycle. A new arm must precede capture
@@ -115,118 +98,24 @@ void SceneReflectionProbeEnvironmentSource::SetProbe(const SceneReflectionProbeE
     if (worldChanged && IsBaking())
     {
         m_CaptureState = CaptureState::Idle;
-        m_ArmedFaceMask = 0;
+        m_Capture.Disarm();
         m_LastBaseDigest = 0;
     }
 }
 
-bool SceneReflectionProbeEnvironmentSource::EnsureViews()
+void SceneReflectionProbeEnvironmentSource::EnsureViews()
 {
-    if (m_ViewsAllocated)
-        return true;
-    if (!m_Services)
-        return false;
-
-    m_CameraId = m_Services->Views().AllocateCamera("Scene Reflection Probe Camera");
-    // OnDemand: the view costs nothing until a bake requests it. One view
-    // serves all six faces; the camera is re-pointed per face at declaration.
-    m_ViewDebugName = "Probe." + std::to_string(m_Desc.SourceKey);
-    m_ViewId = m_Services->Views().AllocateView(m_ViewDebugName.c_str(), m_CameraId,
-                                                Rendering::ViewPurpose::UtilityCapture,
-                                                Rendering::ViewParticipation::OnDemand);
-    m_Services->Views().SetViewActiveRenderPipeline(m_ViewId, false);
-    m_Services->Views().SetViewSchedulesOwnScatter(m_ViewId);
-    m_Services->Views().SetViewRenderLayerMask(m_ViewId, CaptureDesc().CapturedLayers);
-    m_Services->Views().SetViewWorldId(m_ViewId, CaptureDesc().WorldId);
-
-    m_ViewsAllocated = true;
-    // A full capture culls the six faces in a group of four views and a group of two. The scene asks
-    // for the four-view culling pipeline itself; ask for the last group's now.
-    if (Rendering::GPUScene* scene = m_Services->GetGPUScene())
-        scene->RequestCascadeCullingPipeline(ImageBasedLightingFeature::kNumCaptureFaces %
-                                             Rendering::kMaxCullingViewsPerDispatch);
-    return true;
+    m_Capture.EnsureView("Probe." + std::to_string(m_Desc.SourceKey));
 }
 
 void SceneReflectionProbeEnvironmentSource::ArmFaces(uint32_t faceMask)
 {
-    if (!m_Services || !m_ViewsAllocated || m_ViewId == 0)
-        return;
-    m_Services->Views().RequestViewFrame(m_ViewId);
-    m_Services->Views().SetViewRenderLayerMask(m_ViewId, CaptureDesc().CapturedLayers);
-    m_Services->Views().SetViewWorldId(m_ViewId, CaptureDesc().WorldId);
-    m_ArmedFaceMask = faceMask & kAllFacesMask;
-}
-
-
-void SceneReflectionProbeEnvironmentSource::ScheduleCulling(const FeatureCullingContext& ctx)
-{
-    using GameEngine::Mathematics::Vector3;
-
-    // Only the frame(s) the arm requested: the view is fed by extraction then,
-    // and the bake that consumes these slices declares later this frame.
-    if (!ctx.CullingPipeline || !ctx.Views || m_ViewId == 0 || m_ArmedFaceMask == 0 ||
-        m_CaptureState == CaptureState::Idle || ctx.InstanceCount == 0)
-        return;
-    const Rendering::ViewDesc* view = nullptr;
-    for (const Rendering::ViewDesc& v : *ctx.Views)
-    {
-        if (v.id == m_ViewId)
-        {
-            view = &v;
-            break;
-        }
-    }
-    if (!view || view->ActiveRenderLayerMask() == Rendering::RenderLayerMask::None())
-        return;
-
-    // Every face shares the eye and the projection, so one derived camera
-    // describes the group; only the frustum planes differ per face. The planes
-    // come from each face's rebased view-projection, relative to the eye's
-    // origin sector, as the spine does for its per-view dispatch
-    // (ScheduleViewCullingDispatches).
-    const Rendering::CameraRanges faceRanges = MakeFaceRanges();
-    const Rendering::CameraDerivedData shared = Rendering::DeriveCameraData(MakeFaceCamera(0), faceRanges);
-    const Mathematics::Vector3Int originSector = CameraRenderOriginSector(MakeFaceCamera(0));
-
-    // Armed faces pack into runs of consecutive faces, at most
-    // kMaxCullingViewsPerDispatch per group: slice c of a run started at face
-    // f publishes at ProbeFaceCullingIndex(f + c). All six faces = {0-3, 4-5}.
-    uint32_t face = 0;
-    while (face < ImageBasedLightingFeature::kNumCaptureFaces)
-    {
-        if ((m_ArmedFaceMask & (1u << face)) == 0u)
-        {
-            ++face;
-            continue;
-        }
-        Rendering::CascadeCullingGroup group{};
-        group.viewId = m_ViewId;
-        group.cascadeIndexBase = ProbeFaceCullingIndex(face);
-        group.shadowCasterDispatch = false; // color capture: keep non-casters
-        group.cameraForward = shared.Forward;
-        group.nearPlane = shared.NearPlane;
-        group.farPlane = shared.FarPlane;
-        group.originSector = originSector;
-        group.firstInstance = 0;
-        group.instanceCount = ctx.InstanceCount;
-        group.renderLayerMask = view->ActiveRenderLayerMask();
-        group.frameIndex = ctx.FrameIndex;
-        group.deltaTime = ctx.DeltaTime;
-        uint32_t count = 0;
-        while (face < ImageBasedLightingFeature::kNumCaptureFaces &&
-               count < Rendering::kMaxCullingViewsPerDispatch &&
-               (m_ArmedFaceMask & (1u << face)) != 0u)
-        {
-            const Rendering::CameraData faceCamera = MakeFaceCamera(face);
-            group.lightVP[count] = faceCamera.viewProjRel;
-            Rendering::ExtractFrustumPlanes(faceCamera.viewProjRel, group.frustumPlanes[count]);
-            ++count;
-            ++face;
-        }
-        group.cascadeCount = count;
-        ctx.CullingPipeline->SubmitCascadeGroup(group);
-    }
+    CubeFaceCaptureDesc capture{};
+    capture.Position = CaptureDesc().Position;
+    capture.Ranges = MakeFaceRanges();
+    capture.Layers = CaptureDesc().CapturedLayers;
+    capture.WorldId = CaptureDesc().WorldId;
+    m_Capture.Arm(capture, faceMask);
 }
 
 uint64_t SceneReflectionProbeEnvironmentSource::BaseDigest() const
@@ -256,19 +145,17 @@ uint64_t SceneReflectionProbeEnvironmentSource::BaseDigest() const
     HashBytes(h, &m_Desc.CaptureResolution, sizeof(m_Desc.CaptureResolution));
     HashBytes(h, &m_Desc.UpdateMode, sizeof(m_Desc.UpdateMode));
     HashBytes(h, &m_Desc.RealtimeUpdateInterval, sizeof(m_Desc.RealtimeUpdateInterval));
-    // The capture's background is the live sky rendered through m_SkyBackground,
-    // so the sky's bake inputs are this probe's bake inputs too: a time-of-day or
-    // atmosphere edit invalidates the captured cube. Without this, a probe keeps
-    // serving the old sky's lighting until some probe field happens to change
-    // ("Once" means not continuous, not immune to a changed environment).
-    const uint64_t skyDigest = m_SkyBackground.InputDigest();
+    // The capture's background is the live sky, so the sky's bake inputs are this probe's bake inputs too: a
+    // time-of-day or atmosphere edit invalidates the captured cube. "Once" means not continuous, not immune to a
+    // changed environment.
+    const uint64_t skyDigest = m_Capture.Sky().InputDigest();
     HashBytes(h, &skyDigest, sizeof(skyDigest));
     // ALSO hash the sky state the sky-view LUT actually CONTAINS: a bake fired
     // on the change frame can sample the not-yet-recomputed LUT (the recompute
     // may land a frame later or in another window's stream) and silently keep
     // the previous sky. When the LUT catches up this digest moves again and
     // the corrective rebake fires — convergence instead of a stale capture.
-    const uint64_t lutDigest = m_SkyBackground.MaterializedLutDigest();
+    const uint64_t lutDigest = m_Capture.Sky().MaterializedLutDigest();
     HashBytes(h, &lutDigest, sizeof(lutDigest));
     // ECS-owned probes supply a spatially scoped scene digest. Direct users
     // without that digest retain the conservative world-membership fallback.
@@ -448,66 +335,6 @@ CameraRanges SceneReflectionProbeEnvironmentSource::MakeFaceRanges() const
     return {kCaptureNearPlane, std::max(requestedFar, 1.0f)};
 }
 
-CameraData SceneReflectionProbeEnvironmentSource::MakeFaceCamera(uint32_t face) const
-{
-    using GameEngine::Mathematics::MakeLookAtLH;
-    using GameEngine::Mathematics::MakePerspectiveLH_ZO_ReverseZ;
-    using GameEngine::Mathematics::Matrix4x4;
-    using GameEngine::Mathematics::Vector3;
-
-    const EnvironmentCubeFaceBasis& basis = kEnvironmentCubeFaces[face % ImageBasedLightingFeature::kNumCaptureFaces];
-    const Vector3 eye = CaptureDesc().Position - Mathematics::WorldPosition{};
-    const Vector3 target = eye + basis.Forward;
-    const Matrix4x4 view = MakeLookAtLH(eye, target, basis.Up);
-    const CameraRanges ranges = MakeFaceRanges();
-    const Matrix4x4 proj = MakePerspectiveLH_ZO_ReverseZ(kHalfPi, 1.0f, ranges.Near, ranges.CullingRange);
-    const Matrix4x4 viewProj = proj * view;
-
-    CameraData out{};
-    out.view = view;
-    out.proj = proj;
-    out.viewProj = viewProj;
-    SetCameraEye(out, CaptureDesc().Position);
-    return out;
-}
-
-bool SceneReflectionProbeEnvironmentSource::RecordMipDownsample(RenderGraph::RGContext& ctx,
-                                                                ImageBasedLightingFeature& feature,
-                                                                uint32_t dstMip) const
-{
-    auto* cl = ctx.Cmd;
-    auto* dev = ctx.GetDevice();
-    if (!cl || !dev || dstMip == 0)
-        return false;
-
-    TextureViewHandle store = feature.GetEnvCaptureStoreView(dstMip);
-    // Single-mip source view: the sampled descriptor's claim must cover ONLY
-    // the RG-declared Read(mip dstMip-1) — the whole-chain view would claim
-    // ShaderReadOnly for the GENERAL-resident destination mip too (VUID-00344).
-    TextureViewHandle source = feature.GetEnvCaptureMipSampleView(dstMip - 1);
-    if (!store.IsValid() || !source.IsValid())
-        return false;
-
-    PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_MipDownsamplePipelineId);
-    if (!pipe.IsValid())
-        return false;
-    cl->SetPipeline(pipe);
-
-    DescriptorSetDesc dsd{};
-    dsd.layout = ImageBasedLightingFeature::ConvolveSet0();
-    dsd.transient = true;
-    dsd.debugName = "IBL_SceneProbeEnvMipDownsample_DS0";
-    DescriptorSetHandle ds = dev->CreateDescriptorSet(dsd);
-    dev->UpdateCombinedImageSamplerBinding(ds, 0, source, feature.GetCubeSampler());
-    dev->UpdateStorageImageBinding(ds, 1, store);
-    cl->BindDescriptorSet(0, ds, pipe);
-
-    const uint32_t size = feature.GetEnvCaptureSize() >> dstMip;
-    const uint32_t g = ((size > 0 ? size : 1u) + kProbeConvolveGroup - 1) / kProbeConvolveGroup;
-    cl->Dispatch(g, g, ImageBasedLightingFeature::kNumCaptureFaces);
-    return true;
-}
-
 bool SceneReflectionProbeEnvironmentSource::RecordDiffuseConvolve(RenderGraph::RGContext& ctx,
                                                                   ImageBasedLightingFeature& feature) const
 {
@@ -572,92 +399,6 @@ bool SceneReflectionProbeEnvironmentSource::RecordSpecularPrefilter(RenderGraph:
     return true;
 }
 
-bool SceneReflectionProbeEnvironmentSource::DeclareCaptureFrame(const EnvironmentBakeContext& ctx,
-                                                                uint32_t faceMask)
-{
-    // The slices select LODs from the view's camera: every face shares the
-    // eye and the projection, so any armed face's camera describes them all.
-    uint8_t sliceIndices[ImageBasedLightingFeature::kNumCaptureFaces];
-    uint32_t sliceCount = 0;
-    for (uint32_t face = 0; face < ImageBasedLightingFeature::kNumCaptureFaces; ++face)
-    {
-        if ((faceMask & (1u << face)) != 0u)
-            sliceIndices[sliceCount++] = ProbeFaceCullingIndex(face);
-    }
-    if (sliceCount == 0)
-        return false;
-
-    const uint32_t firstFace = static_cast<uint32_t>(sliceIndices[0] - kProbeFaceCullingIndexBase);
-    m_Services->Views().SetCameraData(m_CameraId, MakeFaceCamera(firstFace), MakeFaceRanges());
-    m_Services->Views().SetViewRenderLayerMask(m_ViewId, CaptureDesc().CapturedLayers);
-    m_Services->Views().SetViewWorldId(m_ViewId, CaptureDesc().WorldId);
-
-    m_Services->WriteViewLightBuffer(m_ViewId);
-    m_Services->BuildWorldBatchKeysForView(m_ViewId);
-    return m_Services->ScheduleBucketerDispatchesForViewSlices(
-        *ctx.Frame, m_ViewId, std::span<const uint8_t>(sliceIndices, sliceCount));
-}
-
-bool SceneReflectionProbeEnvironmentSource::DeclareFaceCapture(
-    const EnvironmentBakeContext& ctx, RenderGraph::RGTexture envCube, uint32_t face)
-{
-    RenderGraph::RGFrame& frame = *ctx.Frame;
-    ImageBasedLightingFeature& feature = *ctx.Feature;
-
-    const std::string skyName = "ProbeSky." + std::to_string(CaptureDesc().SourceKey);
-    const bool hasSkyFace = m_SkyBackground.ScheduleCaptureFacesOnly(
-        ctx, skyName.c_str(), PassPhase::kEarlySetup, face);
-
-    // Per-face registry state, consumed at declaration by this face's forward
-    // emit and world pass (camera upload, clear ops), so re-pointing the one
-    // view per face is exact.
-    m_Services->Views().SetCameraData(m_CameraId, MakeFaceCamera(face), MakeFaceRanges());
-
-    Rendering::ViewClearConfig clear{};
-    clear.clearColor = !hasSkyFace;
-    clear.clearColorValue = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
-    clear.clearDepth = true;
-    clear.clearDepthValue = Rendering::ReverseZ::kClearFar;
-    m_Services->Views().SetViewClearConfig(m_ViewId, clear);
-
-    TextureDesc depthDesc{};
-    depthDesc.width = feature.GetEnvCaptureSize();
-    depthDesc.height = feature.GetEnvCaptureSize();
-    depthDesc.depth = 1;
-    depthDesc.mipLevels = 1;
-    depthDesc.arrayLayers = 1;
-    depthDesc.sampleCount = 1;
-    depthDesc.format = static_cast<uint32_t>(m_Services->GetDepthFormat());
-    depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
-    depthDesc.debugName = "IBL.SceneProbe.Depth";
-    const std::string depthName = "IBL.SceneProbe." + std::to_string(CaptureDesc().SourceKey) + ".Depth.Face" + std::to_string(face);
-    const RenderGraph::RGTexture depth = frame.ImportPersistentTexture(depthName.c_str(), depthDesc);
-    if (!depth.IsValid())
-        return false;
-
-    RenderServices::WorldPassTargetsRG targets{};
-    targets.Color = envCube;
-    targets.Depth = depth;
-    targets.ColorRange.BaseMip = 0;
-    targets.ColorRange.MipCount = 1;
-    targets.ColorRange.BaseLayer = face;
-    targets.ColorRange.LayerCount = 1;
-
-    // Forward commands are per view and replaced on every emit, so the pass
-    // must directly follow its own face's emit.
-    m_Services->EmitProducerForwardCommandsForView(
-        m_ViewId, ForwardEmitPurpose::ReflectionProbeCapture, &frame);
-    // Break the capture->cube->capture feedback: unless the probe opts in, the
-    // capture face binds a zero-intensity EnvData so it never samples the cube
-    // it is baking. Scoped to exactly this world pass declaration.
-    m_Services->SetWorldPassExcludeEnvironment(!CaptureDesc().CaptureEnvironment);
-    // The capture view runs no render graph, so its pass binds the fallback ExposureHistory, whose
-    // pre-exposure reads as 1: the cube stores absolute radiance (P = 1 by construction).
-    const auto world = AddProbeCaptureWorldPass(*m_Services, frame, m_ViewId, targets, ProbeFaceCullingIndex(face));
-    m_Services->SetWorldPassExcludeEnvironment(false);
-    return world.Pass.IsValid();
-}
-
 void SceneReflectionProbeEnvironmentSource::TickPending(float deltaTimeSeconds)
 {
     TickBakeClock(deltaTimeSeconds);
@@ -712,7 +453,7 @@ void SceneReflectionProbeEnvironmentSource::ResetDevice(IDevice* device)
 {
     if (m_Staging) m_Staging->OnDeviceRebuilt(device);
     m_CaptureState = CaptureState::Idle;
-    m_ArmedFaceMask = 0;
+    m_Capture.Disarm();
     m_LastBaseDigest = 0;
     m_PipelinesReady = false;
 }
@@ -729,7 +470,7 @@ void SceneReflectionProbeEnvironmentSource::ScheduleBake(const EnvironmentBakeCo
             });
         m_VariantSubscribed = true;
     }
-    if (!EnsureViews()) return;
+    EnsureViews();
     if (!m_Staging) m_Staging = std::make_unique<ImageBasedLightingFeature>();
     if (!m_Staging->Initialize(input.Device)) return;
     // An idle probe declares no bake this frame, so a readback that arrives between bakes copies
@@ -806,7 +547,11 @@ void SceneReflectionProbeEnvironmentSource::ScheduleBake(const EnvironmentBakeCo
     if (m_CaptureState == CaptureState::Slicing)
     {
         const auto begin = std::chrono::steady_clock::now();
-        if (!DeclareCaptureFrame(ctx, 1u << m_SliceFace) || !DeclareFaceCapture(ctx, envCube, m_SliceFace))
+        CubeFaceOptions options{};
+        // Unless the probe opts in, the face shades with a zero environment, so it never samples the cube it bakes.
+        options.ExcludeEnvironment = !CaptureDesc().CaptureEnvironment;
+        if (!m_Capture.DeclareFrame(frame, 1u << m_SliceFace) ||
+            !m_Capture.DeclareFace(frame, envCube, feature.GetEnvCaptureSize(), m_SliceFace, options))
         {
             frame.MarkOutput(envCube, RenderGraph::RGImageLayout::ShaderReadOnly);
             ArmFaces(1u << m_SliceFace);
@@ -815,7 +560,7 @@ void SceneReflectionProbeEnvironmentSource::ScheduleBake(const EnvironmentBakeCo
         m_CaptureRecordMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
         frame.MarkOutput(envCube, RenderGraph::RGImageLayout::ShaderReadOnly);
         if (++m_SliceFace < ImageBasedLightingFeature::kNumCaptureFaces) ArmFaces(1u << m_SliceFace);
-        else { m_ArmedFaceMask = 0; m_CaptureState = CaptureState::Filtering; }
+        else { m_Capture.Disarm(); m_CaptureState = CaptureState::Filtering; }
         return;
     }
     const uint32_t step = m_FilterStep;
@@ -844,7 +589,7 @@ void SceneReflectionProbeEnvironmentSource::ScheduleBake(const EnvironmentBakeCo
         },
         [this, feature = &feature, downsample, diffuse, mip](RenderGraph::RGContext& c) {
             const auto begin = std::chrono::steady_clock::now();
-            const bool recorded = downsample ? RecordMipDownsample(c, *feature, mip) :
+            const bool recorded = downsample ? feature->RecordEnvCaptureMipDownsample(c, m_MipDownsamplePipelineId, mip) :
                 diffuse ? RecordDiffuseConvolve(c, *feature) : RecordSpecularPrefilter(c, *feature, mip);
             m_FilterRecordMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
             if (recorded) ++m_FilterStep;

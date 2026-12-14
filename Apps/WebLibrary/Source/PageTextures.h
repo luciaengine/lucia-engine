@@ -92,7 +92,7 @@ private:
         Engine::Renderer::RenderTargetTextureHandle Target;
     };
 
-    uint32_t Publish(Engine::Renderer::RenderServices& renderServices, const Entry& entry);
+    uint32_t Publish(Engine::Renderer::RenderServices& renderServices, uint32_t handle, const Entry& entry);
 
     FlatMap<uint32_t, Entry> m_Textures;
     uint32_t m_NextHandle = 1;

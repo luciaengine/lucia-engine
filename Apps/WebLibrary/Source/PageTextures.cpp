@@ -90,11 +90,11 @@ std::string RejectRenderTarget(const PageTextureDesc& desc)
 
 } // namespace
 
-uint32_t PageTextures::Publish(Engine::Renderer::RenderServices& renderServices, const Entry& entry)
+uint32_t PageTextures::Publish(Engine::Renderer::RenderServices& renderServices, uint32_t handle, const Entry& entry)
 {
-    const uint32_t handle = m_NextHandle++;
     m_Textures.InsertOrAssign(handle, entry);
-    renderServices.Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), entry.Texture);
+    renderServices.Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), entry.Texture,
+                                                     Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
     return handle;
 }
 
@@ -118,7 +118,7 @@ uint32_t PageTextures::Create(Engine::Renderer::RenderServices* renderServices, 
                      desc.Width, desc.Height);
         return 0;
     }
-    return Publish(*renderServices, Entry{texture, desc, {}});
+    return Publish(*renderServices, m_NextHandle++, Entry{texture, desc, {}});
 }
 
 uint32_t PageTextures::CreateRenderTarget(Engine::Renderer::RenderServices* renderServices,
@@ -133,8 +133,11 @@ uint32_t PageTextures::CreateRenderTarget(Engine::Renderer::RenderServices* rend
     // The host's render targets exist whenever its renderer does.
     if (!RequireRenderer(targets ? renderServices : nullptr, call))
         return 0;
+    // The target's writes publish under the handle's GUID, so the external revision counts them.
+    const uint32_t handle = m_NextHandle++;
     const Engine::Renderer::RenderTargetTextureHandle target = targets->Create(
-        {desc.Width, desc.Height, GpuFormat(desc), desc.Mips != 0, "PageRenderTarget"});
+        {desc.Width, desc.Height, GpuFormat(desc), desc.Mips != 0, "PageRenderTarget", false,
+         PageResourceGuid(PageHandleSpace::Texture, handle)});
     const Rendering::TextureHandle texture = targets->Realize(target);
     if (!texture.IsValid())
     {
@@ -143,7 +146,7 @@ uint32_t PageTextures::CreateRenderTarget(Engine::Renderer::RenderServices* rend
                      call, desc.Width, desc.Height);
         return 0;
     }
-    return Publish(*renderServices, Entry{texture, desc, target});
+    return Publish(*renderServices, handle, Entry{texture, desc, target});
 }
 
 bool PageTextures::ResizeRenderTarget(Engine::Renderer::RenderServices* renderServices,
@@ -178,7 +181,8 @@ bool PageTextures::ResizeRenderTarget(Engine::Renderer::RenderServices* renderSe
     entry->Desc.Width = width;
     entry->Desc.Height = height;
     entry->Texture = texture;
-    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), texture);
+    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), texture,
+                                                      Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
     return true;
 }
 
@@ -209,6 +213,9 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
         const size_t rowBytes = static_cast<size_t>(entry->Desc.Width) * TexelBytes(entry->Desc);
         Rendering::ReuploadTexture2D(renderServices->GetDevice(), entry->Texture, pixels, entry->Desc.Width,
                                      entry->Desc.Height, rowBytes, "PageTextureUpload");
+        renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle),
+                                                          entry->Texture,
+                                                          Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
         return true;
     }
     const Rendering::TextureHandle replacement = Upload(*renderServices, entry->Desc, pixels);
@@ -217,8 +224,8 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
         SetLastError("{}: the renderer could not upload texture {}; the browser console has its log.", call, handle);
         return false;
     }
-    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle),
-                                                      replacement);
+    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), replacement,
+                                                      Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
     renderServices->Textures().DiscardTextureDeferred(entry->Texture);
     entry->Texture = replacement;
     outReplaced = true;

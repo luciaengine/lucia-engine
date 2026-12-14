@@ -789,6 +789,10 @@ bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
     if (!m_FrameRG.For.IsFor(frame))
         return false;
 
+    const auto keys = m_WorldDrawBuilder.GetBatchKeys(viewId);
+    if (keys.empty())
+        return true; // nothing to schedule — a clear-only render is legitimate
+
     // Visibility binding: prefer this frame's culling value. A spine frame
     // with ZERO views (scene tab inactive, assets-only tool window — 8e)
     // runs no culling, so fall back to re-importing the unified physical:
@@ -804,10 +808,6 @@ bool RenderServices::ScheduleBucketerDispatchesForViewSlices(
 
     if (m_GpuScene->IsDirty())
         m_GpuScene->FlushGPUBuffers();
-
-    const auto keys = m_WorldDrawBuilder.GetBatchKeys(viewId);
-    if (keys.empty())
-        return true; // nothing to schedule — a clear-only render is legitimate
 
     const uint32_t instanceCount = m_GpuScene->GetInstanceCount();
     if (instanceCount == 0u)

@@ -1,6 +1,7 @@
 #include "Engine/Hosting/HostViews.h"
 
 #include "ECS/World.h"
+#include "Engine/Hosting/HostCubeCaptures.h"
 #include "Engine/Rendering/AntiAliasing.h"
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/CameraExposureHelpers.h"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <memory>
 
 namespace GameEngine
 {
@@ -62,7 +64,8 @@ void DeclareCanvasClear(RG::RGFrame& frame, RG::RGTexture canvas)
 } // namespace
 
 HostViews::HostViews(Engine::Renderer::RenderServices& renderServices)
-    : m_RenderServices(renderServices), m_Targets(renderServices)
+    : m_RenderServices(renderServices), m_Targets(renderServices),
+      m_CubeCaptures(std::make_unique<HostCubeCaptures>(renderServices, m_Targets))
 {
 }
 
@@ -83,9 +86,19 @@ void HostViews::Record(const HostViewRecord& record)
     m_Records.push_back(record);
 }
 
+void HostViews::RecordCubeCapture(const HostCubeCaptureRecord& record)
+{
+    m_CubeCaptures->Record(record);
+}
+
+bool HostViews::HasRecords() const
+{
+    return !m_Records.empty() || m_CubeCaptures->HasPending();
+}
+
 const HostViewRecord* HostViews::SingleCanvasView(uint32 canvasWidth, uint32 canvasHeight) const
 {
-    if (m_Records.size() != 1)
+    if (m_Records.size() != 1 || m_CubeCaptures->HasPending())
         return nullptr;
     const HostViewRecord& record = m_Records.front();
     const Mathematics::RectInt canvas{0, 0, static_cast<int32_t>(canvasWidth), static_cast<int32_t>(canvasHeight)};
@@ -165,6 +178,7 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
     m_CanvasWidth = canvasWidth;
     m_CanvasHeight = canvasHeight;
     m_FrameViews.clear();
+    m_CubeCaptures->Arm(world.GetWorldId());
     Engine::Renderer::ViewRegistry& views = m_RenderServices.Views();
     for (const HostViewRecord& record : m_Records)
     {
@@ -218,6 +232,9 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     const Rendering::IDevice* device = m_RenderServices.GetDevice();
     if (!device)
         return;
+    m_CubeStage = m_CubeCaptures->HasFed();
+    if (m_CubeStage)
+        m_StageEnds.push_back(0u);
     const Rendering::TextureFormat depthFormat = device->GetCapabilities().preferredDepthAndStencilFormat;
     for (size_t index = 0; index < m_FrameViews.size(); ++index)
     {
@@ -232,18 +249,20 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
         if (IsTargetView(view.Record) && index + 1 < m_FrameViews.size())
             m_StageEnds.push_back(static_cast<uint32_t>(index + 1));
     }
-    if (m_ViewTargets.empty())
+    if (m_ViewTargets.empty() && !m_CubeStage)
         return;
     if (HasCanvasView())
         m_Canvas = frame.CreateTexture(
             "HostViews.Canvas", Engine::Renderer::Pipeline::MakeViewTargetDescRG(
                                     "HostViews.Canvas", std::max(1u, m_CanvasWidth), std::max(1u, m_CanvasHeight),
                                     kCanvasFormat, kCanvasUsage, 1u));
-    m_StageEnds.push_back(static_cast<uint32_t>(m_ViewTargets.size()));
+    if (!m_ViewTargets.empty())
+        m_StageEnds.push_back(static_cast<uint32_t>(m_ViewTargets.size()));
     params.ViewTargets = m_ViewTargets;
     params.ViewStages.Ends = m_StageEnds;
     params.ViewStages.OnStageDeclared = [this](RG::RGFrame& stageFrame, uint32_t stage)
     { DeclareStageComposites(stageFrame, stage); };
+    params.ViewStages.OnFrameDeclared = [this](RG::RGFrame& frame) { DeclareCubeCaptures(frame); };
 }
 
 RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame)
@@ -312,9 +331,19 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
         m_RenderServices.EmitForwardSampledRead(frame, m_Pool[m_FrameViews[later].Pooled].View, destination);
 }
 
+void HostViews::DeclareCubeCaptures(RG::RGFrame& frame)
+{
+    // Every view's world pass may sample a cube: its declared read takes an edge from the capture's write.
+    for (const RG::RGTexture cube : m_CubeCaptures->Declare(frame))
+        for (const FrameView& view : m_FrameViews)
+            m_RenderServices.EmitForwardSampledRead(frame, m_Pool[view.Pooled].View, cube);
+}
+
 void HostViews::EndFrame()
 {
     ++m_FrameCount;
+    m_CubeCaptures->EndFrame();
+    m_CubeStage = false;
     m_Canvas = {};
     m_Records.clear();
     m_FrameViews.clear();
