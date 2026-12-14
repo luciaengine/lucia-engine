@@ -78,27 +78,56 @@ bool SpriteRenderFeature::Initialize(IDevice* device)
         {5, DescriptorType::UniformBuffer, 1, kShaderStageVertex},
     };
 
-    PipelineDesc pipeline{};
-    pipeline.type = PipelineType::Graphics;
-    pipeline.vertexShader = vs->second;
-    pipeline.pixelShader = fs->second;
-    pipeline.rasterizationSamples = 1;
-    pipeline.SetCullingMode(CullModeFlagBits::None);
-    pipeline.EnableDepthTest(true, CompareOp::GreaterOrEqual);
-    pipeline.depthStencilState.depthWriteEnable = false;
-    pipeline.EnableBlending(true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
-    pipeline.pushConstantSize = sizeof(SpritePushConstants);
-    pipeline.pushConstantStagesMask = kShaderStageVertex;
-    pipeline.AddDynamicState(DynamicState::Viewport);
-    pipeline.AddDynamicState(DynamicState::Scissor);
-    pipeline.descriptorSetLayouts.push_back(m_Layout);
-    pipeline.debugName = "Sprite2D";
+    auto buildPipeline = [&](const std::vector<uint8>& vsBytes, const std::vector<uint8>& fsBytes,
+                             const DescriptorSetLayoutDesc& layout, const char* debugName) {
+        PipelineDesc pipeline{};
+        pipeline.type = PipelineType::Graphics;
+        pipeline.vertexShader = vsBytes;
+        pipeline.pixelShader = fsBytes;
+        pipeline.rasterizationSamples = 1;
+        pipeline.SetCullingMode(CullModeFlagBits::None);
+        pipeline.EnableDepthTest(true, CompareOp::GreaterOrEqual);
+        pipeline.depthStencilState.depthWriteEnable = false;
+        pipeline.EnableBlending(true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
+        pipeline.pushConstantSize = sizeof(SpritePushConstants);
+        pipeline.pushConstantStagesMask = kShaderStageVertex;
+        pipeline.AddDynamicState(DynamicState::Viewport);
+        pipeline.AddDynamicState(DynamicState::Scissor);
+        pipeline.descriptorSetLayouts.push_back(layout);
+        pipeline.debugName = debugName;
+        return PipelineDescTranslator::InternGraphics(*device, pipeline);
+    };
 
-    m_PipelineId = PipelineDescTranslator::InternGraphics(*device, pipeline);
+    m_PipelineId = buildPipeline(vs->second, fs->second, m_Layout, "Sprite2D");
     if (!m_PipelineId.IsValid())
     {
         Logger::Log::Warning("SpriteRenderFeature: failed to intern the sprite2d pipeline.");
         return false;
+    }
+
+    ShaderPackage unlitPkg{};
+    if (LoadShaderPkg("Shaders/sprite2d_unlit.shaderpkg", device->PreferredShaderSource(), unlitPkg, &loadErr))
+    {
+        const auto uvs = unlitPkg.stageBytes.find("vs");
+        const auto ufs = unlitPkg.stageBytes.find("fs");
+        if (uvs != unlitPkg.stageBytes.end() && ufs != unlitPkg.stageBytes.end() && !uvs->second.empty() &&
+            !ufs->second.empty())
+        {
+            m_UnlitLayout.debugName = "Sprite2DUnlit.Set0";
+            m_UnlitLayout.bindings = {
+                {kInstanceBinding, DescriptorType::StorageBuffer, 1, kShaderStageVertex},
+                {kAtlasBinding, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
+                {5, DescriptorType::UniformBuffer, 1, kShaderStageVertex},
+            };
+            m_UnlitPipelineId = buildPipeline(uvs->second, ufs->second, m_UnlitLayout, "Sprite2DUnlit");
+            if (m_UnlitPipelineId.IsValid())
+                m_UnlitShaderMeta = std::move(unlitPkg.meta);
+        }
+    }
+    if (!m_UnlitPipelineId.IsValid())
+    {
+        m_UnlitPipelineId = m_PipelineId;
+        m_UnlitShaderMeta = pkg.meta;
     }
 
     // Pixel art is the default authoring case; a linear filter bleeds
@@ -244,6 +273,7 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         if (a.Sort != b.Sort) return RenderSortBefore(a.Sort, b.Sort);
         return a.Draw->Entity < b.Draw->Entity;
     });
+    bool anyLit = false;
     for (const ViewDraw& viewDraw : m_ViewDraws)
     {
         const SpriteDraw& draw = *viewDraw.Draw;
@@ -254,16 +284,26 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         if (!atlas.IsValid())
             continue;
 
-        if(!draw.NormalMap.IsNull())rs.Textures().DeclareTextureClassification(draw.NormalMap,TextureColorSpace::Linear,TextureCookUsage::Normal);
-        const TextureHandle normal=draw.NormalMap.IsNull()?atlas:rs.Textures().GetOrUpload(draw.NormalMap);
-        if(!normal.IsValid())continue;
-        if (outBatches.empty() || !CanAppendSpriteBatch(outBatches.back(),atlas,normal,viewDraw.Sort,draw.LinearFiltering))
+        TextureHandle normal{};
+        if (draw.Lit)
+        {
+            anyLit = true;
+            if (!draw.NormalMap.IsNull())
+                rs.Textures().DeclareTextureClassification(draw.NormalMap, TextureColorSpace::Linear,
+                                                           TextureCookUsage::Normal);
+            normal = draw.NormalMap.IsNull() ? atlas : rs.Textures().GetOrUpload(draw.NormalMap);
+            if (!normal.IsValid())
+                continue;
+        }
+        if (outBatches.empty() ||
+            !CanAppendSpriteBatch(outBatches.back(), atlas, normal, viewDraw.Sort, draw.LinearFiltering, draw.Lit))
         {
             SpriteBatch batch{};
             batch.Entity = draw.Entity;
             batch.Atlas = atlas;
             batch.Normal = normal;
             batch.LinearFiltering = draw.LinearFiltering;
+            batch.Lit = draw.Lit;
             batch.FirstInstance = static_cast<uint32>(m_InstanceScratch.size());
             // The draws arrive Z-sorted, so the run this batch opens is the
             // deepest it will contain — the key that orders it against tiles.
@@ -280,10 +320,10 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
             inst.AxisX[i] = draw.AxisX[i];
             inst.AxisY[i] = draw.AxisY[i];
         }
-        inst.Surface[0]=draw.Lit?1.f:0.f;
-        inst.Surface[1]=draw.NormalStrength;
-        inst.Surface[2]=draw.NormalMap.IsNull()?0.f:1.f;
-        inst.Surface[3]=float(m_Lights.size());
+        inst.Surface[0] = draw.Lit ? 1.f : 0.f;
+        inst.Surface[1] = draw.NormalStrength;
+        inst.Surface[2] = draw.NormalMap.IsNull() ? 0.f : 1.f;
+        inst.Surface[3] = float(m_Lights.size());
         inst.Center[3] = 0.0f;
         inst.AxisX[3] = 0.0f;
         inst.AxisY[3] = 0.0f;
@@ -310,30 +350,49 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
     m_Device->UpdateBuffer(buffer, 0, instanceCount * sizeof(SpriteInstance),
                            m_InstanceScratch.data());
 
-    auto& ring=m_ViewRings[viewId];
-    const uint32 slot=m_Device->GetFrameIndex()%m_FramesInFlight;
-    const size_t lightCount=std::max(size_t(1),m_Lights.size());
-    if(!ring.Lights[slot].IsValid() || ring.LightCapacity[slot]<lightCount) {
-        if(ring.Lights[slot].IsValid())m_Device->DestroyBuffer(ring.Lights[slot]);
-        BufferDesc bd{};bd.size=lightCount*sizeof(SpriteLight);
-        bd.usage=static_cast<uint32>(BufferUsage::Storage);bd.memoryUsage=BufferMemoryUsage::Upload;
-        bd.debugName="Sprite2D_Lights";
-        ring.Lights[slot]=m_Device->CreateBuffer(bd);
-        ring.LightCapacity[slot]=lightCount;
-    }
-    if(!ring.Lights[slot].IsValid()){outBatches.clear();return;}
-    m_LightScratch.clear();
-    for (const auto& light : m_Lights)
+    BufferHandle lightsBuffer{};
+    const bool needLights = anyLit || (m_UnlitPipelineId == m_PipelineId);
+    if (needLights)
     {
-        SpriteLight packed = light.Gpu;
-        const Vector3 relative = ViewRelativePoint(*camera, light.Position);
-        for (int32 axis = 0; axis < 3; ++axis)
-            packed.PositionType[axis] = relative[axis];
-        m_LightScratch.push_back(packed);
+        auto& ring = m_ViewRings[viewId];
+        const uint32 slot = m_Device->GetFrameIndex() % m_FramesInFlight;
+        const size_t lightCount = std::max(size_t(1), m_Lights.size());
+        if (!ring.Lights[slot].IsValid() || ring.LightCapacity[slot] < lightCount)
+        {
+            if (ring.Lights[slot].IsValid())
+                m_Device->DestroyBuffer(ring.Lights[slot]);
+            BufferDesc bd{};
+            bd.size = lightCount * sizeof(SpriteLight);
+            bd.usage = static_cast<uint32>(BufferUsage::Storage);
+            bd.memoryUsage = BufferMemoryUsage::Upload;
+            bd.debugName = "Sprite2D_Lights";
+            ring.Lights[slot] = m_Device->CreateBuffer(bd);
+            ring.LightCapacity[slot] = lightCount;
+        }
+        if (!ring.Lights[slot].IsValid())
+        {
+            outBatches.clear();
+            return;
+        }
+        m_LightScratch.clear();
+        for (const auto& light : m_Lights)
+        {
+            SpriteLight packed = light.Gpu;
+            const Vector3 relative = ViewRelativePoint(*camera, light.Position);
+            for (int32 axis = 0; axis < 3; ++axis)
+                packed.PositionType[axis] = relative[axis];
+            m_LightScratch.push_back(packed);
+        }
+        if (!m_LightScratch.empty())
+            m_Device->UpdateBuffer(ring.Lights[slot], 0, m_LightScratch.size() * sizeof(SpriteLight),
+                                   m_LightScratch.data());
+        lightsBuffer = ring.Lights[slot];
     }
-    if (!m_LightScratch.empty())
-        m_Device->UpdateBuffer(ring.Lights[slot], 0, m_LightScratch.size() * sizeof(SpriteLight), m_LightScratch.data());
-    for (SpriteBatch& batch : outBatches) {batch.Instances=buffer;batch.Lights=ring.Lights[slot];}
+    for (SpriteBatch& batch : outBatches)
+    {
+        batch.Instances = buffer;
+        batch.Lights = (batch.Lit || m_UnlitPipelineId == m_PipelineId) ? lightsBuffer : BufferHandle{};
+    }
 }
 
 void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
@@ -355,12 +414,42 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
     commands.Buffers.resize(count);
     commands.Textures.resize(count);
     const float32 inverseExposure = 1.0f / ResolveViewExposureScale(services, *view);
+    const bool useDedicatedUnlit = (m_UnlitPipelineId != m_PipelineId);
+    BufferHandle importedInstances{};
+    BufferHandle importedLights{};
+    std::vector<TextureHandle> importedTextures;
+    importedTextures.reserve(count);
+    auto importTextureOnce = [&](TextureHandle tex) {
+        if (!tex.IsValid())
+            return;
+        if (std::find(importedTextures.begin(), importedTextures.end(), tex) != importedTextures.end())
+            return;
+        importedTextures.push_back(tex);
+        services.EmitForwardSampledRead(
+            *context.Frame, context.ViewId,
+            context.Frame->ImportExternalTexture("Sprite2D.Texture", tex, ResourceState::ShaderResource));
+    };
+
     for (size_t index = 0; index < count; ++index)
     {
         const auto& batch = commands.Batches[index];
         auto& push = commands.Pushes[index];
         push.InvExposure[0] = inverseExposure;
+        push.InvExposure[1] = 0.0f;
+        push.InvExposure[2] = 0.0f;
+        push.InvExposure[3] = 0.0f;
         push.Batch[0] = batch.FirstInstance;
+        const bool litBatch = batch.Lit || !useDedicatedUnlit;
+        if (!litBatch)
+        {
+            uint32 atlasW = 0, atlasH = 0;
+            m_Device->GetTextureSize(batch.Atlas, atlasW, atlasH);
+            if (atlasW > 0 && atlasH > 0)
+            {
+                push.InvExposure[1] = 1.0f / static_cast<float32>(atlasW);
+                push.InvExposure[2] = 1.0f / static_cast<float32>(atlasH);
+            }
+        }
         auto& buffers = commands.Buffers[index];
         buffers = {{{HashStringId("Instances"), batch.Instances},
                     {HashStringId("Lights"), batch.Lights}}};
@@ -374,24 +463,36 @@ void SpriteRenderFeature::EmitDraws(ForwardEmitContext& context)
         submission.Entity = batch.Entity;
         submission.SubOrder = static_cast<uint32>(index);
         auto& command = submission.Command;
-        command.InternedPipeline = m_PipelineId;
-        command.PipelineMeta = &m_ShaderMeta;
+        command.InternedPipeline = litBatch ? m_PipelineId : m_UnlitPipelineId;
+        command.PipelineMeta = litBatch ? &m_ShaderMeta : &m_UnlitShaderMeta;
         command.Geometry.AltGeom.IB = m_QuadIndices;
         command.Geometry.AltGeom.IndexType = IndexType::Uint16;
         command.IndexCount = 6;
         command.InstanceCount = batch.InstanceCount;
-        command.Bindings.Buffers = buffers;
-        command.Bindings.Textures = textures;
+        command.Bindings.Buffers = std::span(buffers.data(), litBatch ? 2u : 1u);
+        command.Bindings.Textures = std::span(textures.data(), litBatch ? 2u : 1u);
         command.Bindings.PushConstants = std::as_bytes(std::span(&push, 1));
         services.EmitSortedTransparentCommand(context.ViewId, submission);
-        for (const auto& texture : textures)
-            services.EmitForwardSampledRead(*context.Frame, context.ViewId,
-                context.Frame->ImportExternalTexture("Sprite2D.Texture", texture.Texture,
-                                                     ResourceState::ShaderResource));
-        for (const auto& buffer : buffers)
-            services.EmitForwardSampledBufferRead(*context.Frame, context.ViewId,
-                context.Frame->ImportExternalBuffer("Sprite2D.Storage", buffer.Buffer),
+
+        importTextureOnce(batch.Atlas);
+        if (litBatch)
+            importTextureOnce(batch.Normal);
+        if (!importedInstances.IsValid() && batch.Instances.IsValid())
+        {
+            importedInstances = batch.Instances;
+            services.EmitForwardSampledBufferRead(
+                *context.Frame, context.ViewId,
+                context.Frame->ImportExternalBuffer("Sprite2D.Storage", importedInstances),
                 RenderGraph::RGBufferRead::Storage, ForwardBufferReaders::WorldPass);
+        }
+        if (litBatch && !importedLights.IsValid() && batch.Lights.IsValid())
+        {
+            importedLights = batch.Lights;
+            services.EmitForwardSampledBufferRead(
+                *context.Frame, context.ViewId,
+                context.Frame->ImportExternalBuffer("Sprite2D.Storage", importedLights),
+                RenderGraph::RGBufferRead::Storage, ForwardBufferReaders::WorldPass);
+        }
     }
 }
 

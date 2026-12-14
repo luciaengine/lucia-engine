@@ -5,6 +5,7 @@
 #include "Core/CpuProfiler.h"
 
 #include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/2D/SpriteRenderFeature.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/SortedTransparentCull.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
@@ -344,13 +345,17 @@ void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RG
     for (const auto& read : viewResources.ForwardSampledBufferRG)
         if (read.For.IsFor(frame))
             contributorBuffers.push_back({read.Buffer, read.Access});
+    const StringId kSpriteFamily = HashStringId("Sprite2D");
+    bool prevWasSprite = false;
+
     if (holder.Records.empty() && !contributors.empty())
     {
         BuildTransparentComposition({}, {}, {}, contributors, compositionScratch.Resource(), holder.Partition,
                                     holder.CompositionMeshOrder, holder.CompositionSlots, m_Profile.IsCompat());
         holder.Commands.clear();
         for (const auto& slot : holder.CompositionSlots)
-            holder.Commands.push_back(contributors[slot.Index].Command);
+            AppendCoalescedSortedTransparentContributor(holder.Commands, prevWasSprite, contributors[slot.Index],
+                                                        kSpriteFamily);
         AddForwardCommandPassForView(frame, viewId, targets, passKeywords, holder.Commands, contributorTextures,
                                      "SortedTransparent", contributorBuffers);
         return;
@@ -409,9 +414,11 @@ void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RG
         {
             if (slot.Contributor)
             {
-                holder.Commands.push_back(contributors[slot.Index].Command);
+                AppendCoalescedSortedTransparentContributor(holder.Commands, prevWasSprite, contributors[slot.Index],
+                                                            kSpriteFamily);
                 continue;
             }
+            prevWasSprite = false;
             const uint32_t first = holder.Partition.RunStart[slot.Index];
             const auto& record = holder.Records[holder.CompositionMeshOrder[first]];
             const auto& run = holder.Runs[holder.Partition.GroupOfSlot[slot.Index]];
@@ -519,14 +526,17 @@ void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RG
 
     holder.Commands.clear();
     holder.Commands.reserve(runCount + contributors.size());
+    prevWasSprite = false;
     const uint32_t commandCount = static_cast<uint32_t>(holder.CompositionSlots.size());
     for (uint32_t commandIndex = 0; commandIndex < commandCount; ++commandIndex)
     {
         if (holder.CompositionSlots[commandIndex].Contributor)
         {
-            holder.Commands.push_back(contributors[holder.CompositionSlots[commandIndex].Index].Command);
+            AppendCoalescedSortedTransparentContributor(
+                holder.Commands, prevWasSprite, contributors[holder.CompositionSlots[commandIndex].Index], kSpriteFamily);
             continue;
         }
+        prevWasSprite = false;
         const uint32_t slot = holder.CompositionSlots[commandIndex].Index;
         const SortedTransparentView::Run& run = holder.Runs[holder.Partition.GroupOfSlot[slot]];
         DrawCommand cmd{};

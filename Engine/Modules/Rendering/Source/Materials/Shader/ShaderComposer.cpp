@@ -24,11 +24,13 @@
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <sstream>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace GameEngine
@@ -423,8 +425,29 @@ static bool ResolvesInMaterialDirectory(const std::filesystem::path& reference,
 {
     if (materialDir.empty() || reference.is_absolute())
         return false;
+    const uint64_t generation = ShaderSourceCache::Get().Generation();
+    std::string key = materialDir.generic_string();
+    key += '\n';
+    key += reference.generic_string();
+    static std::mutex s_Mutex;
+    static uint64_t s_Generation = UINT64_MAX;
+    static std::unordered_map<std::string, bool> s_Cache;
+    {
+        std::lock_guard<std::mutex> lock(s_Mutex);
+        if (s_Generation != generation)
+        {
+            s_Cache.clear();
+            s_Generation = generation;
+        }
+        if (const auto it = s_Cache.find(key); it != s_Cache.end())
+            return it->second;
+    }
     std::error_code ec;
-    return std::filesystem::exists((materialDir / reference).lexically_normal(), ec);
+    const bool found = std::filesystem::exists((materialDir / reference).lexically_normal(), ec);
+    std::lock_guard<std::mutex> lock(s_Mutex);
+    if (s_Generation == generation)
+        s_Cache.try_emplace(std::move(key), found);
+    return found;
 }
 
 // True where the native text of a path is narrow (macOS, Linux). There a path is absolute

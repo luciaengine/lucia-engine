@@ -21,4 +21,11 @@ void BuildTransparentComposition(
     std::pmr::memory_resource& scratch, SortedTransparentRunPartition& partition,
     std::vector<uint32>& meshOrder, std::vector<TransparentCompositionSlot>& slots,
     bool directDraws);
+
+/// Appends `contributor.Command` to `commands`, coalescing uninterrupted adjacent
+/// Sprite2D commands that share pipeline, bindings, push configuration, and
+/// contiguous instance range `[Batch.x, Batch.x + InstanceCount)`.
+void AppendCoalescedSortedTransparentContributor(
+    std::vector<DrawCommand>& commands, bool& prevWasSprite2D,
+    const SortedTransparentCommand& contributor, StringId spriteFamilyId);
 } // namespace GameEngine::Engine::Renderer

@@ -24,9 +24,11 @@
 #include <deque>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <ranges>
 #include <sstream>
 #include <string_view>
+#include <unordered_map>
 
 #if defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC
 #include <shaderc/shaderc.hpp>
@@ -673,7 +675,8 @@ std::string DescribeStages(const ShaderProgramCompileRequest& req)
 // this request: every dependency the key could not cover (`closure` lists what it did) still hashes
 // as recorded. A missing, unreadable or stale package returns false and leaves `out`'s payload empty.
 bool TryServeCachedProgram(const std::filesystem::path& pkgPath, ShaderSourceKind kind,
-                           const IncludeClosure& closure, ShaderProgramCompileResult& out)
+                           const IncludeClosure& closure, ShaderProgramCompileResult& out,
+                           bool trustReadOnly = false)
 {
     std::vector<uint8_t> bytes;
     if (!ReadShaderCacheFile(pkgPath, bytes))
@@ -681,6 +684,13 @@ bool TryServeCachedProgram(const std::filesystem::path& pkgPath, ShaderSourceKin
     ShaderPackage pkg{};
     if (ParseShaderPkgFromBytes(bytes, kind, pkg) != ShaderPackageReadResult::Read)
         return false;
+    if (trustReadOnly)
+    {
+        out.meta = std::move(pkg.meta);
+        out.stageBytes = std::move(pkg.stageBytes);
+        out.cacheInfoJson = std::move(pkg.cacheInfoJson);
+        return true;
+    }
 
     // Residual staleness check for dependencies the KEY cannot cover. Everything in
     // `closure.covered` is already keyed by content, so reaching this entry proves those bytes are
@@ -747,7 +757,7 @@ bool CanRecordStockMask(const ShaderProgramCompileRequest& req, const IncludeClo
 // point, every define, its source bytes and the content of its #include closure, accumulated across
 // stages into `closure`. Relocatable: nothing machine-specific enters (CompileProgramToCache states why).
 bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, IncludeClosure& closure, std::string& key,
-                                  std::string& error)
+                                  std::string& error, uint64_t sourceGeneration = UINT64_MAX)
 {
     uint64_t h = kShaderHashOffsetBasis;
     // Encode key-format version + chosen compile target so 1.2 and 1.3 builds
@@ -822,7 +832,58 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
         std::vector<std::filesystem::path> searchDirs = req.includeDirs;
         searchDirs.push_back(srcPath.parent_path());
         const size_t foldedBefore = closure.paths.size();
-        CollectIncludeClosure(bytes, srcPath, searchDirs, closure);
+        if (sourceGeneration == UINT64_MAX)
+        {
+            CollectIncludeClosure(bytes, srcPath, searchDirs, closure);
+        }
+        else
+        {
+            static std::mutex s_ClosureMutex;
+            static uint64_t s_ClosureGeneration = UINT64_MAX;
+            static std::unordered_map<std::string, IncludeClosure> s_ClosureCache;
+            const uint64_t bytesHash = HashShaderBytes(bytes.data(), bytes.size());
+            std::string closureKey = srcPath.generic_string();
+            closureKey += '|';
+            closureKey += ShaderSourceCache::MakeRootsSignature(searchDirs);
+            closureKey += '|';
+            closureKey += FormatHex(bytesHash, 16);
+
+            IncludeClosure stageClosure;
+            bool cachedHit = false;
+            {
+                std::lock_guard<std::mutex> lock(s_ClosureMutex);
+                if (s_ClosureGeneration != sourceGeneration)
+                {
+                    s_ClosureCache.clear();
+                    s_ClosureGeneration = sourceGeneration;
+                }
+                if (const auto it = s_ClosureCache.find(closureKey); it != s_ClosureCache.end())
+                {
+                    stageClosure = it->second;
+                    cachedHit = true;
+                }
+            }
+            if (!cachedHit)
+            {
+                CollectIncludeClosure(bytes, srcPath, searchDirs, stageClosure);
+                if (sourceGeneration == ShaderSourceCache::Get().Generation())
+                {
+                    std::lock_guard<std::mutex> lock(s_ClosureMutex);
+                    if (s_ClosureGeneration == sourceGeneration)
+                        s_ClosureCache.try_emplace(std::move(closureKey), stageClosure);
+                }
+            }
+            for (size_t i = 0; i < stageClosure.paths.size(); ++i)
+            {
+                const std::string& p = stageClosure.paths[i];
+                const bool isCovered = stageClosure.covered.count(p) != 0;
+                if (!isCovered || closure.covered.insert(p).second)
+                {
+                    closure.paths.push_back(p);
+                    closure.hashes.push_back(stageClosure.hashes[i]);
+                }
+            }
+        }
         for (size_t i = foldedBefore; i < closure.paths.size(); ++i)
             h = HashShaderBytes(&closure.hashes[i], sizeof(uint64_t), h);
     }
@@ -1034,7 +1095,7 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     IncludeClosure closure{};
     std::string key;
     std::string keyError;
-    if (!ComputeProgramKeyWithClosure(req, closure, key, keyError))
+    if (!ComputeProgramKeyWithClosure(req, closure, key, keyError, sourceGeneration))
     {
         SetCompileError(outError, keyError);
         return false;
@@ -1068,11 +1129,14 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // (diagnostics/log output only) must not decide whether a same-key request hits.
     const std::vector<std::filesystem::path> probedRoots =
         ShaderCacheProbeRoots(req.readOnlyCacheRoots, req.cacheRoot);
-    for (const std::filesystem::path& root : probedRoots)
+    const size_t readOnlyCount = req.readOnlyCacheRoots.size();
+    const bool readOnlyTrusted = !IsCompilerAvailable();
+    for (size_t rootIdx = 0; rootIdx < probedRoots.size(); ++rootIdx)
     {
-        out.outputDir = root / key;
+        out.outputDir = probedRoots[rootIdx] / key;
         out.shaderPkgPath = out.outputDir / "program.shaderpkg";
-        if (TryServeCachedProgram(out.shaderPkgPath, kind, closure, out))
+        if (TryServeCachedProgram(out.shaderPkgPath, kind, closure, out,
+                                  readOnlyTrusted && rootIdx < readOnlyCount))
         {
             const auto ms = std::chrono::duration<double, std::milli>(
                 std::chrono::high_resolution_clock::now() - tCompileStart).count();
