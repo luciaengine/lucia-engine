@@ -10,6 +10,7 @@
 namespace GameEngine
 {
 
+class HostViews;
 class RuntimeHost;
 
 namespace Engine::Renderer { class RenderServices; }
@@ -37,6 +38,9 @@ public:
 
     /// Null before Start succeeds and after Shutdown.
     Engine::Renderer::RenderServices* GetRenderServices() const;
+    /// The views the next frame draws and the render targets they draw into; null before Start succeeds and after
+    /// Shutdown.
+    HostViews* GetHostViews() const;
 
 protected:
     void Update(float64 deltaTime) override;

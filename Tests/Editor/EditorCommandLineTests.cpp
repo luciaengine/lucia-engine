@@ -1,4 +1,4 @@
-// Parser contract for ParseEditorCommandLine, focused on --debug-port.
+// Parser contract for ParseEditorCommandLine, focused on --debug-port and --scene.
 //
 // Why this file exists: a mistyped --debug-port used to be swallowed silently and
 // the editor bound the DEFAULT debug port — which is very often another
@@ -11,7 +11,9 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace GameEngine::Editor::Startup
@@ -144,6 +146,72 @@ TEST(EditorCommandLineTests, DebugPort_NegativeReportsBothTokens)
     EXPECT_FALSE(r.debugPort.has_value());
     EXPECT_EQ(r.unrecognizedArgs,
               (std::vector<std::string>{"--debug-port <missing value>", "-1"}));
+}
+
+// --- --scene: the startup scene of the opened project ---
+
+TEST(EditorCommandLineTests, Scene_SpaceForm)
+{
+    const auto r = Parse({"--scene", "Assets/Scenes/Main.scene"});
+    ASSERT_TRUE(r.scene.has_value());
+    EXPECT_EQ(r.scene->filename(), "Main.scene");
+    EXPECT_TRUE(r.unrecognizedArgs.empty());
+}
+
+TEST(EditorCommandLineTests, Scene_EqualsForm)
+{
+    const auto r = Parse({"--scene=Assets/Scenes/Main.scene"});
+    ASSERT_TRUE(r.scene.has_value());
+    EXPECT_EQ(r.scene->filename(), "Main.scene");
+    EXPECT_TRUE(r.unrecognizedArgs.empty());
+}
+
+// An empty --scene= is ignored like an empty --project=, not warned about.
+TEST(EditorCommandLineTests, Scene_EmptyEqualsFormIgnored)
+{
+    const auto r = Parse({"--scene="});
+    EXPECT_FALSE(r.scene.has_value());
+    EXPECT_TRUE(r.unrecognizedArgs.empty());
+}
+
+TEST(EditorCommandLineTests, Scene_MissingValueNamedInWarning)
+{
+    const auto r = Parse({"--scene"});
+    EXPECT_FALSE(r.scene.has_value());
+    EXPECT_EQ(r.unrecognizedArgs, (std::vector<std::string>{"--scene <missing value>"}));
+}
+
+// A dash-prefixed next token is NOT claimed as the value: "--scene --project X"
+// must leave --project intact rather than eating it.
+TEST(EditorCommandLineTests, Scene_DoesNotSwallowFollowingFlag)
+{
+    const auto r = Parse({"--scene", "--project", "C:/tmp"});
+    EXPECT_FALSE(r.scene.has_value());
+    EXPECT_EQ(r.unrecognizedArgs, (std::vector<std::string>{"--scene <missing value>"}));
+    EXPECT_TRUE(r.projectRoot.has_value()) << "--project must survive the rejected scene";
+}
+
+// A relative scene resolves against the project root, the base --project gives
+// the other path flags.
+TEST(EditorCommandLineTests, Scene_ResolvesAgainstProjectRoot)
+{
+    const std::filesystem::path project =
+        std::filesystem::temp_directory_path() / "ge-editor-scene-flag-resolve";
+    std::filesystem::create_directories(project);
+
+    const std::string projectText = project.string();
+    const std::string sceneText = "Assets/Scenes/Main.scene";
+    const std::vector<const char*> args = {"--project", projectText.c_str(), "--scene", sceneText.c_str()};
+    const auto r = Parse(args);
+
+    std::error_code ec;
+    const std::filesystem::path expected =
+        std::filesystem::weakly_canonical(project / sceneText, ec).lexically_normal();
+    ASSERT_FALSE(ec);
+    ASSERT_TRUE(r.scene.has_value());
+    EXPECT_EQ(*r.scene, expected);
+
+    std::filesystem::remove_all(project);
 }
 
 // --- Unrecognized-argument reporting for everything else ---

@@ -83,8 +83,10 @@ EditorCommandLineArgs ParseEditorCommandLine(int argc, char** argv)
     EditorCommandLineArgs out{};
 
     fs::path rawProject;
+    fs::path rawScene;
     fs::path rawLog;
     bool hasProject = false;
+    bool hasScene = false;
     bool hasLog = false;
 
     fs::path rawUiReplayScenario;
@@ -117,6 +119,38 @@ EditorCommandLineArgs ParseEditorCommandLine(int argc, char** argv)
             {
                 rawProject = fs::path(std::string(value));
                 hasProject = !rawProject.empty();
+            }
+            continue;
+        }
+
+        // --scene <path> / --scene=<path>
+        // The startup scene of the opened project, the native spelling of the web
+        // editor's `?scene=`. A path that must start with '-' has the =form.
+        if (arg == "--scene")
+        {
+            // Same guard as --debug-port: do not let a missing value swallow the
+            // next flag.
+            const char* next = (i + 1 < argc) ? argv[i + 1] : nullptr;
+            const char* value = (next && next[0] != '-') ? next : nullptr;
+            if (value)
+                ++i;
+            if (value && *value)
+            {
+                rawScene = fs::path(value);
+                hasScene = true;
+                continue;
+            }
+            out.unrecognizedArgs.emplace_back(std::string(arg) + " <missing value>");
+            continue;
+        }
+
+        if (arg.starts_with("--scene="))
+        {
+            std::string_view value = arg.substr(std::string_view("--scene=").size());
+            if (!value.empty())
+            {
+                rawScene = fs::path(std::string(value));
+                hasScene = !rawScene.empty();
             }
             continue;
         }
@@ -435,6 +469,11 @@ EditorCommandLineArgs ParseEditorCommandLine(int argc, char** argv)
             normalized = canon.lexically_normal();
         return normalized;
     };
+
+    if (hasScene)
+    {
+        out.scene = resolvePath(rawScene);
+    }
 
     if (hasUiReplayScenario)
     {

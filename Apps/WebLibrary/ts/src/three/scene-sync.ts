@@ -1,16 +1,16 @@
-// One three.js scene and camera written to the engine's world: an engine entity per draw of each
-// visible mesh, line, points object and sprite (draw-lists.ts) and per light, the camera, the
-// ambient light and the fog; the environment and the background go to the sky (environment-sync.ts). A skinned or morphed mesh's draws follow its pose and weights
+// One three.js scene written to the engine's world: an engine entity per draw of each visible
+// mesh, line, points object and sprite (draw-lists.ts) and per light, the ambient light and the
+// fog; cameras go to their own entities (camera-cache.ts); the environment and the background go to the sky (environment-sync.ts). A skinned or morphed mesh's draws follow its pose and weights
 // (deformation.ts). Points larger than one pixel draw as quads that face the camera (point-quads.ts).
 // Each sync writes only what changed since the last one, and destroys the entities of objects
 // that left the scene or were hidden. Mesh transforms go to the engine in one call per sync.
 
 import type { Light as LightValues } from '../../components.js';
 import type { ComponentType } from '../../opengine.js';
-import { Camera, Light, MeshRenderer, Transform } from '../components.js';
+import { Light, MeshRenderer, Transform } from '../components.js';
 import type { EntityImpl } from '../entity.js';
 import type { SceneImpl } from '../scene.js';
-import { engineBasisLookingAlong, engineCameraTransformOf, engineTransformOf, kReferenceWhiteNits } from './convert.js';
+import { engineBasisLookingAlong, engineTransformOf, kReferenceWhiteNits } from './convert.js';
 import { Deformation } from './deformation.js';
 import { BatchedDraws, InstancedDraws, MeshDraws, SpriteDraws, WorldSpaceDraws, type DrawBinding,
     type DrawList } from './draw-lists.js';
@@ -18,6 +18,7 @@ import { EnvironmentSync } from './environment-sync.js';
 import { GeometryCache, GeometryFaces, GeometryLayout, GeometryPrimitive, type GeometryPart } from './geometry-cache.js';
 import { MaterialCache } from './material-cache.js';
 import type { PmremSources } from './pmrem-sources.js';
+import type { RenderTargets } from './render-targets.js';
 import { drawsOnePixelPoints, PointQuads, type PointView } from './point-quads.js';
 import { kThreeBackSide, type ThreeBatchedMesh, type ThreeCamera, type ThreeColor, type ThreeInstancedMesh,
     type ThreeFog, type ThreeLight, type ThreeMaterial, type ThreeObject3D, type ThreeScene, type ThreeSkeleton,
@@ -44,8 +45,6 @@ const kLightCutoff = 0.005;
 
 /** The renderer settings a sync applies. */
 export interface ViewSettings {
-    /** three.js `toneMappingExposure`: the engine camera's linear exposure. */
-    exposure: number;
     /** three.js `shadowMap.enabled`: false turns every light's shadows off. */
     shadows: boolean;
     /** three.js `setClearColor`: the background when the scene has none. */
@@ -125,20 +124,6 @@ function fogFalloffOf(fog: ThreeFog): Record<string, unknown> | null {
     return { distanceFalloff: 'Linear', minDistance: near, maxDistance: far };
 }
 
-/**
- * The world matrix of an orthographic camera moved to the center of its frustum. An engine
- * orthographic view is centered on its camera, and moving an orthographic camera in its view
- * plane moves its frustum the same distance, so the view is the same.
- */
-function centeredFrustumMatrix(camera: ThreeCamera): Float64Array {
-    const world = camera.matrixWorld.elements;
-    const x = (camera.left! + camera.right!) / (2 * camera.zoom);
-    const y = (camera.top! + camera.bottom!) / (2 * camera.zoom);
-    const out = Float64Array.from(Array.from(world));
-    for (let row = 0; row < 3; ++row) out[12 + row] = world[12 + row] + world[row] * x + world[4 + row] * y;
-    return out;
-}
-
 export class SceneSync {
     private readonly m_Scene: SceneImpl;
     private readonly m_Geometries: GeometryCache;
@@ -150,8 +135,6 @@ export class SceneSync {
     private readonly m_Environment: EnvironmentSync;
     private m_Fog: EntityImpl | null = null;
     private m_FogKey = '';
-    private m_CameraMatrix = new Float64Array(16).fill(Number.NaN);
-    private m_CameraKey = '';
     private m_View: ViewSettings | null = null;
     private m_Camera: ThreeCamera | null = null;
     private readonly m_Transforms = new TransformBatch();
@@ -160,14 +143,14 @@ export class SceneSync {
     /** The render at which each skeleton last computed its bone matrices (Deformation). */
     private readonly m_SkeletonStamps = new WeakMap<ThreeSkeleton, number>();
 
-    constructor(scene: SceneImpl, pmrem: PmremSources) {
+    constructor(scene: SceneImpl, pmrem: PmremSources, renderTargets: RenderTargets) {
         this.m_Scene = scene;
         this.m_Geometries = new GeometryCache(scene.bridge);
-        this.m_Materials = new MaterialCache(scene.bridge);
-        this.m_Environment = new EnvironmentSync(scene, pmrem);
+        this.m_Materials = new MaterialCache(scene.bridge, renderTargets);
+        this.m_Environment = new EnvironmentSync(scene, pmrem, renderTargets);
     }
 
-    /** Writes `scene` as seen through `camera`. */
+    /** Writes `scene`; sprites and points larger than one pixel face `camera`. */
     sync(scene: ThreeScene, camera: ThreeCamera, view: ViewSettings): void {
         this.m_View = view;
         this.m_Camera = camera;
@@ -188,7 +171,6 @@ export class SceneSync {
         this.writeAmbient(gathered.sky, gathered.ground);
         this.m_Environment.write(scene, view.clearColor, gathered.envMapped);
         this.writeFog(scene.fog ?? null);
-        this.writeCamera(camera, view.exposure);
     }
 
     /** Destroys every entity the bridge made. The engine stays. */
@@ -460,22 +442,5 @@ export class SceneSync {
             colorMode: 'FixedColor', gradientMode: 'None', emissive: colorOf(fog.color),
             trackDirectionalLight: false, sunIntensity: 0, ...falloff,
         });
-    }
-
-    private writeCamera(camera: ThreeCamera, exposure: number): void {
-        const entity = this.m_Scene.camera;
-        const cameraMatrix = camera.isOrthographicCamera ? centeredFrustumMatrix(camera) : camera.matrixWorld.elements;
-        if (!sameMatrix(this.m_CameraMatrix, cameraMatrix)) {
-            this.m_CameraMatrix.set(Array.from(cameraMatrix));
-            const { position, basis } = engineCameraTransformOf(cameraMatrix);
-            entity.set(Transform, { position, basis: basis as never });
-        }
-        const projection = camera.isOrthographicCamera
-            ? { perspective: false, orthographicSize: (camera.top! - camera.bottom!) / camera.zoom }
-            : { perspective: true, fovY: camera.fov };
-        const key = JSON.stringify([projection, camera.near, camera.far, exposure]);
-        if (key === this.m_CameraKey) return;
-        this.m_CameraKey = key;
-        entity.set(Camera, { ...projection, nearZ: camera.near, farZ: camera.far, exposureControl: 'Fixed', exposure });
     }
 }

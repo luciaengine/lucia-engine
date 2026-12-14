@@ -586,8 +586,6 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         rs.WriteViewLightBuffer(m_ViewId);
     }
 
-    const RenderGraph::RGTexture backbuffer = m_RenderGraphStream.Frame->ImportBackbuffer();
-
     // Game UI: reconcile the UIDocument set BEFORE the spine declares. Two of this
     // frame's decisions read the result — whether a ready Fullscreen menu already owns
     // the target (below) and whether the frame's blend-space topology needs the HUD
@@ -607,6 +605,11 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     const bool hasHudDocuments =
         m_GameUI->SyncDocuments(EngineCore::GetInstance().GetPrimaryWorld());
     const bool sceneCoveredByUI = m_GameUI->CoversTargetOpaque();
+    // A composited frame whose views all draw into render targets presents nothing: on the web the window keeps its
+    // last image; natively the frame leaves its acquired image unwritten.
+    const bool presents = !composited || sceneCoveredByUI || m_HostViews->HasCanvasView();
+    const RenderGraph::RGTexture backbuffer =
+        presents ? m_RenderGraphStream.Frame->ImportBackbuffer() : RenderGraph::RGTexture{};
 
     // The host view's window-size targets at the view's own sample count; under MSAA the resolve is the sampleable
     // FinalColor of every blueprint. A composited frame without a covering menu draws only the recorded views.
@@ -681,10 +684,8 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     }
     else if (composited)
     {
-        // Under HDR output the HUD draws on the frame's image itself: it takes a copy of the canvas.
-        const bool hudDrawsOnTheImage = hasHudDocuments && !Engine::Renderer::ViewFinalizeEligible(&device);
-        out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame, hudDrawsOnTheImage);
-        out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
+        // A transient image: it has no physical texture before the frame executes.
+        out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame);
     }
     else
     {
@@ -839,15 +840,15 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
              // linear chain, where this pass owns the screen's only quantize.
              .DitherPhase = Rendering::Passes::ScreenDitherPhase(m_RenderGraphStream.Frame->FrameIndex())});
     }
-    else
+    // The error names a frame that had a backbuffer to present and no FinalColor to put in it: a frame that
+    // presents nothing by design (every view draws into a render target) logs nothing, and the latch stays for a
+    // real failure.
+    else if (presents && !m_WarnedNoOutput)
     {
-        if (!m_WarnedNoOutput)
-        {
-            Logger::Log::Error(
-                "Runtime(RenderGraph): no FinalColor output for view {} — nothing reaches the swapchain",
-                m_ViewId);
-            m_WarnedNoOutput = true;
-        }
+        Logger::Log::Error(
+            "Runtime(RenderGraph): no FinalColor output for view {} — nothing reaches the swapchain",
+            m_ViewId);
+        m_WarnedNoOutput = true;
     }
 
     const uint64_t submittedFramesBefore = m_RenderGraphStream.Frame->SubmittedFrameCount();

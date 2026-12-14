@@ -1,6 +1,8 @@
 #include "AbiErrors.h"
 
+#ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
+#endif
 
 #include <utility>
 
@@ -60,7 +62,10 @@ extern "C"
 {
 
 /// The message of the last failed call. Callable at any time, during ge_create's suspension too.
-EMSCRIPTEN_KEEPALIVE const char* ge_last_error()
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+const char* ge_last_error()
 {
     return GameEngine::WebLibrary::g_LastError.c_str();
 }

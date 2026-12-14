@@ -5,13 +5,15 @@
 // cached by their sources' versions. An environment or background image uploads once more in the
 // layout the engine's sky reads (environmentHandle). Every engine texture goes when a source is
 // disposed. Each engine texture is also named by a GUID (pageTextureGuid), which a Skybox takes.
+// The texture of a render target is the engine render target that its views write (render-targets.ts).
 
 import type { Bridge } from '../bridge.js';
 import { fnv1a64 } from '../reflection.js';
 import { equirectFromCube } from './cube-equirect.js';
 import { cubeFacePixelsOf, environmentPixelsOf, PixelFormat, texturePixelsOf, type TexturePixels,
     type TexturePixelsResult } from './texture-pixels.js';
-import type { ThreeTexture } from './three-types.js';
+import type { RenderTargets } from './render-targets.js';
+import { kThreeCubeUVMapping, type ThreeTexture } from './three-types.js';
 
 /** Bytes of the description ge_texture_create reads (PageTextureDesc, PageTextures.h). */
 export const kTextureDescBytes = 32;
@@ -141,13 +143,17 @@ export class TextureCache {
     /** The upload keys each texture feeds, and its dispose listener. */
     private readonly m_Sources = new Map<ThreeTexture, { keys: Set<string>; onDispose: () => void }>();
     private readonly m_Reported = new Set<string>();
+    private readonly m_RenderTargets: RenderTargets;
 
-    constructor(bridge: Bridge) {
+    constructor(bridge: Bridge, renderTargets: RenderTargets) {
         this.m_Bridge = bridge;
+        this.m_RenderTargets = renderTargets;
     }
 
     /** The engine texture of `texture` read as `usage`; 0 while it has no pixels. */
     handle(texture: ThreeTexture, usage: TextureUsage): number {
+        // A PMREMGenerator result has no engine target: the environment takes its source (pmrem-sources.ts).
+        if (texture.isRenderTargetTexture && texture.mapping !== kThreeCubeUVMapping) return this.m_RenderTargets.handle(texture);
         return this.upload(`${texture.id}/${usage}`, {
             sources: [texture],
             srgb: usage === TextureUsage.Color && texture.colorSpace === kSrgbColorSpace,

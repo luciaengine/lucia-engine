@@ -695,6 +695,10 @@ set(EDITOR_TEST_SOURCES
 	# send_scroll's wheel: one delta a frame for `count` frames, after a hover frame when the pointer moves.
 	ScrollSequenceTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/ScrollSequence.cpp
+	# set_scroll's target resolution: a dock mount's panel content hangs off the
+	# mount target, so the walk follows mount targets.
+	ScrollTargetResolutionTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/ScrollTargetResolution.cpp
 	# set_parallax_steps_view's enable/toggle contract: a toggle reads what the Scene Views
 	# show, and a non-boolean enable is refused rather than read as truthy. Leaf TU
 	# (nlohmann only).

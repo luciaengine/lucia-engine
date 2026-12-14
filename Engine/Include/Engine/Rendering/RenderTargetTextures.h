@@ -53,6 +53,10 @@ class RenderTargetTextures final
     /// The texture in `frame`, made first when it does not exist. Imports of one texture in one frame give the
     /// same resource. Invalid when the device cannot make it.
     Rendering::RenderGraph::RGTexture Import(RenderTargetTextureHandle handle, Rendering::RenderGraph::RGFrame& frame);
+    /// Makes the texture now when it does not exist at its current size, so a material can bind it before a frame
+    /// writes it; a texture made again replaces the old one, which is freed after the frames in flight. Invalid when
+    /// the device cannot make it.
+    Rendering::TextureHandle Realize(RenderTargetTextureHandle handle);
     /// Call after the passes that write `texture` (the Import of `handle` in `frame`) are declared.
     void MarkWritten(RenderTargetTextureHandle handle, Rendering::RenderGraph::RGFrame& frame,
                      Rendering::RenderGraph::RGTexture texture);
