@@ -221,7 +221,7 @@ bool WaitForDrainToTakeQueue(Log::LoggerState& state)
     return false;
 }
 
-// Parks the drain thread with one record, adopts a second state, then lets the drain thread dispatch.
+// Queues one record, adopts a second state, then lets the drain thread take and dispatch the batch.
 // Exits 0 when the record reaches the sink of the state it was queued in.
 [[noreturn]] void DispatchRecordQueuedBeforeRedirect(const CaptureSink& ownSink)
 {
@@ -229,20 +229,22 @@ bool WaitForDrainToTakeQueue(Log::LoggerState& state)
     static Log::LoggerState adoptedState;
     auto adoptedSink = std::make_unique<CaptureSink>();
     const CaptureSink& adoptedSpy = *adoptedSink;
-    adoptedState.Sinks.push_back(std::move(adoptedSink));
     {
-        std::unique_lock sinkLock(ownState.Mutex);
-        Log::Info("queued before the redirect");
-        if (!WaitForDrainToTakeQueue(ownState))
-            std::_Exit(kDrainTookNoBatch);
-        Log::RedirectToSharedState(&adoptedState);
+        std::lock_guard listLock(adoptedState.SinkListMutex);
+        auto adoptedList = std::make_shared<Log::LoggerState::SinkList>(*adoptedState.Sinks);
+        adoptedList->push_back(std::move(adoptedSink));
+        adoptedState.Sinks = std::move(adoptedList);
     }
-    // The drain thread writes under ownState.Mutex on both paths, so both sinks are read under it.
+    Log::Info("queued before the redirect");
+    Log::RedirectToSharedState(&adoptedState);
+    if (!WaitForDrainToTakeQueue(ownState))
+        std::_Exit(kDrainTookNoBatch);
+    // The drain thread writes under ownState.SinkWriteMutex on both paths, so both sinks are read under it.
     const auto deadline = std::chrono::steady_clock::now() + kChildTimeout;
     while (std::chrono::steady_clock::now() < deadline)
     {
         {
-            std::lock_guard sinkLock(ownState.Mutex);
+            std::lock_guard sinkLock(ownState.SinkWriteMutex);
             if (adoptedSpy.GetCount() > 0)
                 std::_Exit(kLineReachedAdoptedSink);
             if (ownSink.GetCount() > 0)
