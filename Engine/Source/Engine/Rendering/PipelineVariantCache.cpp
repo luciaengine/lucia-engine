@@ -249,7 +249,7 @@ void PipelineVariantCache::WarmPrepassVariant(const Material& material, Renderin
         if (std::find(formats.begin(), formats.end(), formatKey) == formats.end())
             formats.push_back(formatKey);
     }
-    EnqueueVariantCompile(key, /*isDepth=*/true);
+    EnqueueVariantCompile(key, /*isDepth=*/true, VariantRequestKind::Warm);
 }
 
 std::optional<PipelineVariantCache::InstancedVariantKey>
@@ -327,7 +327,7 @@ void PipelineVariantCache::WarmColorVariantKey(const InstancedVariantKey& key, c
         if (std::find(formats.begin(), formats.end(), fk) == formats.end())
             formats.push_back(fk);
     }
-    EnqueueVariantCompile(key, /*isDepth=*/false);
+    EnqueueVariantCompile(key, /*isDepth=*/false, VariantRequestKind::Warm);
 }
 
 void PipelineVariantCache::RequestConcreteWarm(const Material& material,

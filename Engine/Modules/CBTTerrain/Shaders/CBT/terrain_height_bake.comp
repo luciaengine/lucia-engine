@@ -24,27 +24,26 @@ layout(push_constant) uniform PushConstants
 {
     int  RectMinX;   // tile-local interior sample rect (inclusive origin)
     int  RectMinZ;
-    uint RectW;      // rect width  in samples (maxX - minX + 1)
-    uint RectH;      // rect height in samples
+    uint RectSize;   // rect width in samples (maxX - minX + 1) in the low 16 bits, rect height in the high 16
     float TileSize;  // tile world size (square)
     float HeightScale;
     float BaseFreq;  // the base value noise's stack (Terrain::TerrainNoiseStack)
     float BaseGain;
-    uint  BaseOctaves;
+    // The base stack's octaves in the low 16 bits. The high 16 are nonzero when the normal kernel reads heights
+    // that a sculpt uploaded, with the neighbor slots below.
+    uint  BaseOctavesAndNormalSource;
     uint  BaseSeed;
     uint  Slot;      // atlas slot for this tile
     uint  ModifierCount;
-    uint  TileRes;   // interior samples per tile axis
-    uint  SlotsPerRow;
+    uint  TileResAndSlotsPerRow; // interior samples per tile axis in the low 16 bits, atlas slots per row in the high 16
     uint  SurfaceRuleCount; // authored rule rows to composite — splat kernels only
     // The TERRAIN entity's world Y. A sample is read back as `normalized * HeightScale + TerrainOriginY`, so a
     // world-space flatten target is measured against it. Mirrors NormalizedHeightForWorldY in TerrainModifierSystem.h.
     float TerrainOriginY;
-    uint NormalReadsUploadedHeight;
-    uint NormalNeighborLeft;
-    uint NormalNeighborRight;
-    uint NormalNeighborUp;
-    uint NormalNeighborDown;
+    // The atlas slots of the four neighbor tiles, 16 bits each (PUSH_NO_NEIGHBOR = none): left low and right
+    // high, then up low and down high.
+    uint NormalNeighborsLeftRight;
+    uint NormalNeighborsUpDown;
     float BaseAmplitude; // the base stack's Amplitude (Terrain::TerrainNoiseStack)
     int   TileX;         // the tile's place in the terrain's tile grid
     int   TileZ;
@@ -67,6 +66,19 @@ layout(push_constant) uniform PushConstants
     float ExactEndLocalZ;
 } pc;
 
+// The block is 128 bytes, Vulkan's guaranteed maxPushConstantsSize: a new field needs a field packed or removed.
+// Mirror kBakeNoNeighborSlot in TerrainGpuBake.h.
+const uint PUSH_NO_NEIGHBOR = 0xFFFFu;
+
+uint PushLow16(uint packed) { return packed & 0xFFFFu; }
+uint PushHigh16(uint packed) { return packed >> 16u; }
+uint PushRectW() { return PushLow16(pc.RectSize); }
+uint PushRectH() { return PushHigh16(pc.RectSize); }
+uint PushTileRes() { return PushLow16(pc.TileResAndSlotsPerRow); }
+uint PushSlotsPerRow() { return PushHigh16(pc.TileResAndSlotsPerRow); }
+uint PushBaseOctaves() { return PushLow16(pc.BaseOctavesAndNormalSource); }
+bool PushNormalReadsUploadedHeight() { return PushHigh16(pc.BaseOctavesAndNormalSource) != 0u; }
+
 // Mirror kExactEndSectorStepBits in TerrainGpuBake.h.
 const uint EXACT_END_SECTOR_STEP_BITS = 16u;
 
@@ -75,9 +87,9 @@ const uint EXACT_END_SECTOR_STEP_BITS = 16u;
 CBTAtlasParams MakeAtlasParams()
 {
     CBTAtlasParams ap;
-    ap.TileRes = pc.TileRes;
-    ap.SlotStride = pc.TileRes + 2u * CBT_ATLAS_APRON;
-    ap.SlotsPerRow = pc.SlotsPerRow;
+    ap.TileRes = PushTileRes();
+    ap.SlotStride = PushTileRes() + 2u * CBT_ATLAS_APRON;
+    ap.SlotsPerRow = PushSlotsPerRow();
     ap.AtlasDim = 0u;
     ap.TilesPerAxisX = 0u;
     ap.TilesPerAxisZ = 0u;
@@ -87,7 +99,7 @@ CBTAtlasParams MakeAtlasParams()
 // Tile t's sample s is lattice sample t * TileInterior() + s on each axis.
 int TileInterior()
 {
-    return int(pc.TileRes) - 1;
+    return int(PushTileRes()) - 1;
 }
 
 // The distance between two adjacent samples, in meters.
@@ -397,7 +409,7 @@ float EvalHeightAt(BakeSample point)
     float wz = point.Frame.y;
     // The noise is world-anchored: it reads the frame's anchor and the frame position without rounding their sum,
     // as the CPU bake does.
-    float h = BaseFill(pc.NoiseAnchorX, pc.NoiseAnchorZ, wx, wz, pc.BaseFreq, pc.BaseGain, pc.BaseOctaves, pc.BaseSeed,
+    float h = BaseFill(pc.NoiseAnchorX, pc.NoiseAnchorZ, wx, wz, pc.BaseFreq, pc.BaseGain, PushBaseOctaves(), pc.BaseSeed,
                        pc.BaseAmplitude);
     bool inBand = CBT_InNearBand(point.Frame);
 
@@ -452,39 +464,39 @@ layout(rg16f, set = 0, binding = 1) uniform writeonly image2D gAtlasNormalStorag
 
 float LoadH(CBTAtlasParams ap, ivec2 sampleCoord, uint neighborSlot, ivec2 neighborCoord)
 {
-    if (pc.NormalReadsUploadedHeight == 0u)
+    if (!PushNormalReadsUploadedHeight())
         return imageLoad(gAtlasHeightRead, CBT_AtlasSlotTexel(pc.Slot, sampleCoord, ap)).r;
     int last = TileInterior();
     ivec2 local = clamp(sampleCoord, ivec2(0), ivec2(last));
-    if (any(notEqual(local, sampleCoord)) && neighborSlot != CBT_ATLAS_NO_SLOT)
+    if (any(notEqual(local, sampleCoord)) && neighborSlot != PUSH_NO_NEIGHBOR)
         return imageLoad(gAtlasHeightRead, CBT_AtlasSlotTexel(neighborSlot, neighborCoord, ap)).r;
     return imageLoad(gAtlasHeightRead, CBT_AtlasSlotTexel(pc.Slot, local, ap)).r;
 }
 
 void main()
 {
-    uint total = pc.RectW * pc.RectH;
+    uint total = PushRectW() * PushRectH();
     uint invocation = gl_GlobalInvocationID.x;
     if (invocation >= total)
         return;
 
-    int sx = pc.RectMinX + int(invocation % pc.RectW);
-    int sz = pc.RectMinZ + int(invocation / pc.RectW);
+    int sx = pc.RectMinX + int(invocation % PushRectW());
+    int sz = pc.RectMinZ + int(invocation / PushRectW());
 
     CBTAtlasParams ap = MakeAtlasParams();
 
     // World-scale spacing (mirror GenerateNormalmapRegionFromHeightfield): divide by
     // heightScale so the central-difference gradient reflects actual world-space height.
     float hs = max(pc.HeightScale, 0.001);
-    float denom = float(pc.TileRes > 1u ? int(pc.TileRes) - 1 : 1) * hs;
+    float denom = float(PushTileRes() > 1u ? int(PushTileRes()) - 1 : 1) * hs;
     float spacingX = pc.TileSize / denom;
     float spacingZ = pc.TileSize / denom;
 
     int lastX = TileInterior();
-    float hL = LoadH(ap, ivec2(sx - 1, sz), pc.NormalNeighborLeft, ivec2(lastX - 1, sz));
-    float hR = LoadH(ap, ivec2(sx + 1, sz), pc.NormalNeighborRight, ivec2(1, sz));
-    float hD = LoadH(ap, ivec2(sx, sz - 1), pc.NormalNeighborUp, ivec2(sx, lastX - 1));
-    float hU = LoadH(ap, ivec2(sx, sz + 1), pc.NormalNeighborDown, ivec2(sx, 1));
+    float hL = LoadH(ap, ivec2(sx - 1, sz), PushLow16(pc.NormalNeighborsLeftRight), ivec2(lastX - 1, sz));
+    float hR = LoadH(ap, ivec2(sx + 1, sz), PushHigh16(pc.NormalNeighborsLeftRight), ivec2(1, sz));
+    float hD = LoadH(ap, ivec2(sx, sz - 1), PushLow16(pc.NormalNeighborsUpDown), ivec2(sx, lastX - 1));
+    float hU = LoadH(ap, ivec2(sx, sz + 1), PushHigh16(pc.NormalNeighborsUpDown), ivec2(sx, 1));
     float dx = (hR - hL) / (spacingX * 2.0);
     float dz = (hU - hD) / (spacingZ * 2.0);
     vec3 n = normalize(vec3(-dx, 1.0, -dz));
@@ -547,8 +559,8 @@ SplatWindow MakeSplatWindow()
     window.Radius = int(GE_SurfaceRuleBorderRadius(SampleSpacing()));
     window.MinX = max(pc.RectMinX - window.Radius, LatticeMinX());
     window.MinZ = max(pc.RectMinZ - window.Radius, LatticeMinZ());
-    window.Width = min(pc.RectMinX + int(pc.RectW) - 1 + window.Radius, LatticeMaxX()) - window.MinX + 1;
-    window.Height = min(pc.RectMinZ + int(pc.RectH) - 1 + window.Radius, LatticeMaxZ()) - window.MinZ + 1;
+    window.Width = min(pc.RectMinX + int(PushRectW()) - 1 + window.Radius, LatticeMaxX()) - window.MinX + 1;
+    window.Height = min(pc.RectMinZ + int(PushRectH()) - 1 + window.Radius, LatticeMaxZ()) - window.MinZ + 1;
     return window;
 }
 
@@ -651,13 +663,13 @@ void main()
 void main()
 {
     SplatWindow window = MakeSplatWindow();
-    uint total = pc.RectW * uint(window.Height);
+    uint total = PushRectW() * uint(window.Height);
     uint invocation = gl_GlobalInvocationID.x;
     if (invocation >= total)
         return;
 
-    int column = int(invocation % pc.RectW);
-    int row = int(invocation / pc.RectW);
+    int column = int(invocation % PushRectW());
+    int row = int(invocation / PushRectW());
     int sx = pc.RectMinX + column;
     int reachX = BoxReach(sx, LatticeMinX(), LatticeMaxX(), window.Radius);
     uint plane = uint(window.Width) * uint(window.Height);
@@ -682,14 +694,14 @@ float BoxMean(uvec2 sum, int reachX, int reachZ)
 
 void main()
 {
-    uint total = pc.RectW * pc.RectH;
+    uint total = PushRectW() * PushRectH();
     uint invocation = gl_GlobalInvocationID.x;
     if (invocation >= total)
         return;
 
-    int column = int(invocation % pc.RectW);
+    int column = int(invocation % PushRectW());
     int sx = pc.RectMinX + column;
-    int sz = pc.RectMinZ + int(invocation / pc.RectW);
+    int sz = pc.RectMinZ + int(invocation / PushRectW());
 
     CBTAtlasParams ap = MakeAtlasParams();
     // The unbaked base is all zero in byte units, as the CPU's ResetSplatmap makes it. The surface reads zero as
@@ -704,7 +716,7 @@ void main()
         int reachX = BoxReach(sx, LatticeMinX(), LatticeMaxX(), window.Radius);
         int reachZ = BoxReach(sz, LatticeMinZ(), LatticeMaxZ(), window.Radius);
         uint plane = uint(window.Width) * uint(window.Height);
-        uint rowPlane = pc.RectW * uint(window.Height);
+        uint rowPlane = PushRectW() * uint(window.Height);
         for (uint r = 0u; r < pc.SurfaceRuleCount; ++r)
         {
             float boxWeight;
@@ -717,7 +729,7 @@ void main()
             {
                 uvec2 sum = uvec2(0u);
                 for (int dz = -reachZ; dz <= reachZ; ++dz)
-                    sum = AddSums(sum, gSplatRowSums.Items[r * rowPlane + uint(sz + dz - window.MinZ) * pc.RectW +
+                    sum = AddSums(sum, gSplatRowSums.Items[r * rowPlane + uint(sz + dz - window.MinZ) * PushRectW() +
                                                            uint(column)]);
                 boxWeight = BoxMean(sum, reachX, reachZ);
             }
@@ -753,13 +765,13 @@ layout(r32f, set = 0, binding = 1) uniform writeonly image2D gAtlasHeightStorage
 
 void main()
 {
-    uint total = pc.RectW * pc.RectH;
+    uint total = PushRectW() * PushRectH();
     uint invocation = gl_GlobalInvocationID.x;
     if (invocation >= total)
         return;
 
-    int sx = pc.RectMinX + int(invocation % pc.RectW);
-    int sz = pc.RectMinZ + int(invocation / pc.RectW);
+    int sx = pc.RectMinX + int(invocation % PushRectW());
+    int sz = pc.RectMinZ + int(invocation / PushRectW());
 
     CBTAtlasParams ap = MakeAtlasParams();
     float h = EvalHeight(sx, sz);
