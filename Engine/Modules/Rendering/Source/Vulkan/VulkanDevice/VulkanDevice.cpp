@@ -5749,7 +5749,8 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
             const std::span<const uint8_t> stageCode[] = {reflected.amplificationShader, reflected.meshShader, reflected.pixelShader};
             const VulkanPipelineCompileGate::Hold compileTurn =
                 m_PipelineCompileGate.Enter(VulkanPipelineCompileGate::StageKey(stageCode, nullptr));
-            PIPELINE_CREATION_TIMER(m_VkDiskPipelineCache.get(), false);
+            // Named, not the macro: the outer timer of this function already owns `timer`.
+            PipelineCreationTimer stageTimer(m_VkDiskPipelineCache.get(), false);
             VkPipelineCache pc = m_VkDiskPipelineCache ? m_VkDiskPipelineCache->GetVkPipelineCache() : VK_NULL_HANDLE;
             res = vkCreateGraphicsPipelines(m_Device, pc, 1, &pipelineInfo, nullptr, &pipeline);
             if (res == VK_SUCCESS && !GetCmdSetDepthWriteEnable() && depthStencil.depthWriteEnable)
