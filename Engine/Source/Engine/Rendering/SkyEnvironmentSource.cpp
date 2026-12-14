@@ -152,13 +152,9 @@ Mathematics::Vector3 LightingCubeEyeUp(const SkySettings& s, const SkyRenderer& 
     return eyeFrameSky ? renderer.LightingBakeEyeUp() : Mathematics::Vector3(0.0f, 1.0f, 0.0f);
 }
 
-// Set-0 descriptor layout for the capture graphics pass: SkyUBO (b0), the
-// atmospheric sky-view LUT or the equirectangular skybox (b1, sampled exactly like
-// sky_render.frag), the AtmosphereUBO (b2), the transmittance LUT (b3) and the cube
-// skybox (b4). The capture still excludes the sun disc; b3 is there for the baked
-// ground bounce, which needs the sun's attenuation down to the planet surface. Slot 3
-// matches sky_render.frag so both callers of GE_CompositeGroundFloor read the same LUT
-// from the same binding.
+// Set-0 descriptor layout for the capture graphics pass: SkyUBO (b0), the sky-view LUT or the equirectangular
+// skybox (b1), the AtmosphereUBO (b2), the transmittance LUT (b3) and the cube skybox (b4). Slot 3 matches
+// sky_render.frag, so both callers of GE_CompositeGroundFloor read the same LUT from the same binding.
 const DescriptorSetLayoutDesc& CaptureDSD()
 {
     static const DescriptorSetLayoutDesc d = []() {
@@ -527,10 +523,8 @@ void SkyEnvironmentSource::RecordCaptureFace(RenderGraph::RGContext& ctx, uint32
     dsd.debugName = "IBL_Capture_DS0";
     DescriptorSetHandle ds = dev->CreateDescriptorSet(dsd);
     dev->UpdateBufferBinding(ds, 0, uploads.SkyBuffer, uploads.SkyOffset, sizeof(CaptureSkyUbo));
-    // The source texture is either the active equirectangular skybox or the atmospheric
-    // sky-view LUT over the ground under the camera. The capture shader uses the same HDRI
-    // lat-long path as the on-screen sky when an equirectangular texture is present. A cube
-    // skybox binds at b4, and b1 then holds the LUT, which the shader does not read.
+    // The source texture is the equirectangular skybox when one is present, else the sky-view LUT; a cube skybox
+    // binds at b4, and b1 then holds the LUT, which the shader does not read.
     const bool cubeSkybox = settings.environmentTexture.IsValid() && settings.environmentCube;
     const TextureHandle skySourceTexture = settings.environmentTexture.IsValid() && !cubeSkybox
                                                ? settings.environmentTexture

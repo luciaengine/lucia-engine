@@ -2506,7 +2506,7 @@ endif()
                 Tests/ForestSplatDiskShaderTests.cpp
                 Tests/WorldPassStreamBindTests.cpp)
             # Engine/Source: the private headers the world-draw tests reach (ECS/SceneViewHiddenInHierarchySystem.h,
-            # Engine/Rendering/MaterialSystemTesting.h).
+            # Engine/Rendering/MaterialSystemTesting.h, Engine/Rendering/CubeFaceCapture.h).
             target_include_directories(EngineWorldDrawTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
             # Modules/Rendering: the shader source cache's read counter (Source/Materials/Shader/ShaderSourceCache.h) and
             # the scatter's slice cursor offsets (Source/Core/ScatterStatsReadback.h).
@@ -2645,6 +2645,8 @@ endif()
                 Tests/OceanContentDigestTests.cpp
                 # What a capture face draws: the emission, a directional light and a local light in reach, and the event after a skipped draw.
                 Tests/ProbeCaptureFaceDrawTests.cpp)
+            # Engine/Source: SceneReflectionProbeEnvironmentSource.h includes the private CubeFaceCapture.h.
+            target_include_directories(ReflectionProbeTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 
             # The render services themselves and the lighting they carry:
             # the feature registry, device recovery, views and cameras, project settings,
@@ -2752,6 +2754,7 @@ endif()
                 Tests/ReadbackSourceSpaceTests.cpp
                 Tests/ShaderAnimationClockContractTests.cpp)
             target_include_directories(EngineRenderServicesTests PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/Source # CubeFaceCapture.h, via SceneReflectionProbeEnvironmentSource.h
                 ${CMAKE_CURRENT_SOURCE_DIR}/Modules/Ocean/Source # OceanRingMesh.h
                 ${CMAKE_CURRENT_SOURCE_DIR}/Modules/Rendering/Source/Vulkan # TextureUsagePolicy.h
                 ${CMAKE_SOURCE_DIR}/Tests) # TestTempDir.h
@@ -3282,6 +3285,7 @@ endif()
 			        GTest::gtest GTest::gtest_main)
 			    target_include_directories(RenderPipelineDeclareTests PRIVATE
                 ${CMAKE_SOURCE_DIR}/Tests
+			        ${CMAKE_SOURCE_DIR}/Engine/Source # CubeFaceCapture.h, via SceneReflectionProbeEnvironmentSource.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/Rendering # SceneDrawWarm.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering # Source/Materials/Shader/SpirvInstructions.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Modules/TerrainGrass/Source # GrassBladeInstanceGPU.h

@@ -1,6 +1,7 @@
 #include "Engine/Hosting/HostViews.h"
 
 #include "ECS/World.h"
+#include "Engine/Hosting/HostCubeCaptures.h"
 #include "Engine/Rendering/AntiAliasing.h"
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <memory>
 
 namespace GameEngine
 {
@@ -56,7 +58,8 @@ void DeclareCanvasClear(RG::RGFrame& frame, RG::RGTexture canvas)
 } // namespace
 
 HostViews::HostViews(Engine::Renderer::RenderServices& renderServices)
-    : m_RenderServices(renderServices), m_Targets(renderServices), m_CubeCaptures(renderServices, m_Targets)
+    : m_RenderServices(renderServices), m_Targets(renderServices),
+      m_CubeCaptures(std::make_unique<HostCubeCaptures>(renderServices, m_Targets))
 {
 }
 
@@ -77,9 +80,19 @@ void HostViews::Record(const HostViewRecord& record)
     m_Records.push_back(record);
 }
 
+void HostViews::RecordCubeCapture(const HostCubeCaptureRecord& record)
+{
+    m_CubeCaptures->Record(record);
+}
+
+bool HostViews::HasRecords() const
+{
+    return !m_Records.empty() || m_CubeCaptures->HasPending();
+}
+
 const HostViewRecord* HostViews::SingleCanvasView(uint32 canvasWidth, uint32 canvasHeight) const
 {
-    if (m_Records.size() != 1 || m_CubeCaptures.HasPending())
+    if (m_Records.size() != 1 || m_CubeCaptures->HasPending())
         return nullptr;
     const HostViewRecord& record = m_Records.front();
     const Mathematics::RectInt canvas{0, 0, static_cast<int32_t>(canvasWidth), static_cast<int32_t>(canvasHeight)};
@@ -155,7 +168,7 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
     m_CanvasWidth = canvasWidth;
     m_CanvasHeight = canvasHeight;
     m_FrameViews.clear();
-    m_CubeCaptures.Arm(world.GetWorldId());
+    m_CubeCaptures->Arm(world.GetWorldId());
     Engine::Renderer::ViewRegistry& views = m_RenderServices.Views();
     for (const HostViewRecord& record : m_Records)
     {
@@ -209,7 +222,7 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     const Rendering::IDevice* device = m_RenderServices.GetDevice();
     if (!device)
         return;
-    m_CubeStage = m_CubeCaptures.HasFed();
+    m_CubeStage = m_CubeCaptures->HasFed();
     if (m_CubeStage)
         m_StageEnds.push_back(0u);
     const Rendering::TextureFormat depthFormat = device->GetCapabilities().preferredDepthAndStencilFormat;
@@ -235,6 +248,7 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     params.ViewStages.Ends = m_StageEnds;
     params.ViewStages.OnStageDeclared = [this](RG::RGFrame& stageFrame, uint32_t stage)
     { DeclareStageComposites(stageFrame, stage); };
+    params.ViewStages.OnFrameDeclared = [this](RG::RGFrame& frame) { DeclareCubeCaptures(frame); };
 }
 
 RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame, bool drawnOver)
@@ -276,8 +290,6 @@ RG::RGTexture HostViews::ImportCanvas(RG::RGFrame& frame, bool& fresh) const
 
 void HostViews::DeclareStageComposites(RG::RGFrame& frame, uint32 stage)
 {
-    if (stage == 0 && m_CubeStage)
-        DeclareCubeCaptures(frame);
     const size_t begin = stage == 0 ? 0u : m_StageEnds[stage - 1];
     for (size_t index = begin; index < m_StageEnds[stage]; ++index)
         DeclareComposite(frame, index);
@@ -328,7 +340,7 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
 void HostViews::DeclareCubeCaptures(RG::RGFrame& frame)
 {
     // Every view's world pass may sample a cube: its declared read takes an edge from the capture's write.
-    for (const RG::RGTexture cube : m_CubeCaptures.Declare(frame))
+    for (const RG::RGTexture cube : m_CubeCaptures->Declare(frame))
         for (const FrameView& view : m_FrameViews)
             m_RenderServices.EmitForwardSampledRead(frame, m_Pool[view.Pooled].View, cube);
 }
@@ -336,7 +348,7 @@ void HostViews::DeclareCubeCaptures(RG::RGFrame& frame)
 void HostViews::EndFrame()
 {
     ++m_FrameCount;
-    m_CubeCaptures.EndFrame();
+    m_CubeCaptures->EndFrame();
     m_CubeStage = false;
     m_CanvasHoldsLastFrame = m_Canvas.IsValid();
     m_Canvas = {};

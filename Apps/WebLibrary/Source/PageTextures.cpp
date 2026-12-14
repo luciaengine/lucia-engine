@@ -104,7 +104,8 @@ uint32_t PageTextures::Create(Engine::Renderer::RenderServices* renderServices, 
     }
     const uint32_t handle = m_NextHandle++;
     m_Textures.InsertOrAssign(handle, Entry{texture, desc});
-    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), texture);
+    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), texture,
+                                                      Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
     return handle;
 }
 
@@ -130,6 +131,9 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
         const size_t rowBytes = static_cast<size_t>(entry->Desc.Width) * TexelBytes(entry->Desc);
         Rendering::ReuploadTexture2D(renderServices->GetDevice(), entry->Texture, pixels, entry->Desc.Width,
                                      entry->Desc.Height, rowBytes, "PageTextureUpload");
+        renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle),
+                                                          entry->Texture,
+                                                          Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
         return true;
     }
     const Rendering::TextureHandle replacement = Upload(*renderServices, entry->Desc, pixels);
@@ -138,8 +142,8 @@ bool PageTextures::Update(Engine::Renderer::RenderServices* renderServices, uint
         SetLastError("{}: the renderer could not upload texture {}; the browser console has its log.", call, handle);
         return false;
     }
-    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle),
-                                                      replacement);
+    renderServices->Textures().PublishExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle), replacement,
+                                                      Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
     renderServices->Textures().DiscardTextureDeferred(entry->Texture);
     entry->Texture = replacement;
     outReplaced = true;

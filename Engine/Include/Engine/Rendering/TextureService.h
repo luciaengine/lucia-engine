@@ -326,7 +326,7 @@ class TextureService
     /// A second call for the same GUID replaces the texture. Each call gives the GUID a new revision:
     /// the owner publishes again after each write of the content. A Cube texture has six layers.
     void PublishExternalTexture(const GUID& textureGuid, Rendering::TextureHandle texture,
-                                ExternalTextureView view = ExternalTextureView::Texture2D);
+                                ExternalTextureView view);
     /// Removes the entry PublishExternalTexture added. The texture stays alive. GetOrUpload of a
     /// withdrawn GUID logs once and returns an invalid handle.
     void WithdrawExternalTexture(const GUID& textureGuid);

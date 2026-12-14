@@ -64,7 +64,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     // the view's graph published the ViewParams and HeightFogParams buffers.
     static SkyHeightFog ResolveSkyHeightFog(ViewDeclare& d, const Rendering::SkyRenderer& renderer);
 
-    // The cube the sky binds at uBackdropBlurCube, and how a blurred image backdrop reads it.
+    // The cube the sky binds at uBackdropCube, and how the backdrop reads it.
     struct SkyBackdropCubeDraw
     {
         // The import of the cube the backdrop reads; invalid when the backdrop draws the equirectangular image.
@@ -95,18 +95,18 @@ class SkyRenderNode final : public IRenderPipelineNode
                                                         SkyBackdropCubeDraw draw);
     // True when the frame writes the cube backdrop's horizon ring: the backdrop draws from a cube and a view reads
     // the backdrop's horizon (DeclaresSkyHorizonMean). Declare and DeclareForView both use it.
-    static bool UsesBackdropBlurRing(const Engine::Renderer::RenderServices& services,
+    static bool UsesBackdropRing(const Engine::Renderer::RenderServices& services,
                                      const Rendering::SkySettings& settings, const SkyBackdropCubeDraw& blur);
     // The blurred backdrop's horizon ring (sky_backdrop_blur_ring.comp), from the frame's persistent pool. The
     // writer in Declare and the readers in DeclareForView import the same resource by name.
-    static Rendering::RenderGraph::RGTexture ImportBackdropBlurRing(Rendering::RenderGraph::RGFrame& frame);
+    static Rendering::RenderGraph::RGTexture ImportBackdropRing(Rendering::RenderGraph::RGFrame& frame);
     // Declares the pass that writes the horizon ring from `blur`'s cube. Returns the ring, invalid when nothing
     // was declared.
-    Rendering::RenderGraph::RGTexture DeclareBackdropBlurRing(const PipelineDeclareContext& ctx,
+    Rendering::RenderGraph::RGTexture DeclareBackdropRing(const PipelineDeclareContext& ctx,
                                                               Rendering::SkyRenderer& renderer,
                                                               const SkyBackdropCubeDraw& blur);
     // Writes the horizon ring from the prefiltered `cube` with the parameters at `paramsBuffer` + `paramsOffset`.
-    void RecordBackdropBlurRing(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
+    void RecordBackdropRing(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
                                 Rendering::RenderGraph::RGTexture ring, Rendering::TextureHandle cube,
                                 Rendering::SamplerHandle sampler, Rendering::BufferHandle paramsBuffer,
                                 uint64_t paramsOffset) const;
@@ -157,7 +157,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     std::string m_MultiscatterPassName;
     std::string m_SkyViewLutPassName;
     std::string m_SkyHorizonMeanPassName;
-    std::string m_SkyBackdropBlurRingPassName;
+    std::string m_SkyBackdropRingPassName;
     std::string m_SurfaceSkyViewLutPassName;
     std::string m_SkyIrradianceTablePassName;
 
@@ -182,7 +182,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_MultiscatterDSD;
     Rendering::DescriptorSetDesc m_SkyViewLutDSD;
     Rendering::DescriptorSetDesc m_SkyHorizonMeanDSD;
-    Rendering::DescriptorSetDesc m_SkyBackdropBlurRingDSD;
+    Rendering::DescriptorSetDesc m_SkyBackdropRingDSD;
     Rendering::DescriptorSetDesc m_SkyIrradianceTableDSD;
 };
 

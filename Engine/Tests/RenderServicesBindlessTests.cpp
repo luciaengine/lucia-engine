@@ -281,7 +281,7 @@ TEST_F(ExternalTextureTest, AnExternalTextureResolvesSurvivesEvictAndEndsAtWithd
     const TextureHandle tex = CreateTexture();
     const GUID guid = GUID::Generate();
 
-    textures.PublishExternalTexture(guid, tex);
+    textures.PublishExternalTexture(guid, tex, TextureService::ExternalTextureView::Texture2D);
     EXPECT_EQ(textures.GetOrUpload(guid), tex);
     EXPECT_FALSE(textures.IsUploadPending(guid));
 
@@ -349,8 +349,8 @@ TEST_F(ExternalTextureTest, ASkyboxDrawsAnExternalTextureAndDropsItWhenWithdrawn
     const TextureHandle imageTexture = CreateTexture();
     const GUID hdriGuid = GUID::Generate();
     const GUID imageGuid = GUID::Generate();
-    textures.PublishExternalTexture(hdriGuid, hdriTexture);
-    textures.PublishExternalTexture(imageGuid, imageTexture);
+    textures.PublishExternalTexture(hdriGuid, hdriTexture, TextureService::ExternalTextureView::Texture2D);
+    textures.PublishExternalTexture(imageGuid, imageTexture, TextureService::ExternalTextureView::Texture2D);
 
     ECS::World world;
     SkyEnvironmentSystem system{&m_Services};

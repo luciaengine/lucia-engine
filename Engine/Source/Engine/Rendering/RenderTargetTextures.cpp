@@ -42,7 +42,6 @@ struct RenderTargetTextures::Entry
     uint32 TextureHeight = 0;
     // The texture holds a write: a frame imports it at ShaderResource, not Undefined.
     bool Written = false;
-    uint64 Revision = 0;
 };
 
 RenderTargetTextures::RenderTargetTextures(RenderServices& renderServices)
@@ -85,6 +84,11 @@ bool RenderTargetTextures::IsAlive(RenderTargetTextureHandle handle) const
     return m_Handles.IsAlive(handle);
 }
 
+bool RenderTargetTextures::IsCube(RenderTargetTextureHandle handle) const
+{
+    return IsAlive(handle) && Resolve(handle).Desc.Cube;
+}
+
 void RenderTargetTextures::Resize(RenderTargetTextureHandle handle, uint32 width, uint32 height)
 {
     assert(width > 0 && height > 0 && "RenderTargetTextures::Resize: the size must be non-zero");
@@ -113,7 +117,12 @@ void RenderTargetTextures::MarkWritten(RenderTargetTextureHandle handle, Renderi
     Entry& entry = Resolve(handle);
     frame.MarkOutput(texture, Rendering::RenderGraph::RGImageLayout::ShaderReadOnly);
     entry.Written = true;
-    ++entry.Revision;
+    if (!entry.Desc.ExternalTextureGuid.IsNull())
+    {
+        const TextureService::ExternalTextureView view =
+            entry.Desc.Cube ? TextureService::ExternalTextureView::Cube : TextureService::ExternalTextureView::Texture2D;
+        m_RenderServices.Textures().PublishExternalTexture(entry.Desc.ExternalTextureGuid, entry.Texture, view);
+    }
 }
 
 Rendering::TextureHandle RenderTargetTextures::Texture(RenderTargetTextureHandle handle) const
@@ -132,11 +141,6 @@ uint32 RenderTargetTextures::Height(RenderTargetTextureHandle handle) const
 {
     const Entry& entry = Resolve(handle);
     return IsCurrent(entry) ? entry.TextureHeight : 0u;
-}
-
-uint64 RenderTargetTextures::Revision(RenderTargetTextureHandle handle) const
-{
-    return Resolve(handle).Revision;
 }
 
 std::span<const Rendering::TextureViewHandle> RenderTargetTextures::MipViews(RenderTargetTextureHandle handle) const

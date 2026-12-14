@@ -1,14 +1,16 @@
 #pragma once
 
 #include "ECS/Entity.h"
-#include "Engine/Hosting/HostCubeCaptures.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
 #include "Mathematics/RectInt.h"
+#include "Mathematics/WorldPosition.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/RenderLayerMask.h"
 #include "Types/Color.h"
 #include "Types/Types.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@ namespace ECS
 {
 class World;
 }
+class HostCubeCaptures;
 namespace Engine::Renderer
 {
 class RenderServices;
@@ -44,6 +47,21 @@ struct HostViewRecord
     uint32 Samples = 1;
 };
 
+/// One cube capture of a host frame: the primary world drawn from a point into the six faces of a cube render target.
+struct HostCubeCaptureRecord
+{
+    /// A cube render target (RenderTargetTextureDesc::Cube) in R16G16B16A16_FLOAT.
+    Engine::Renderer::RenderTargetTextureHandle Target{};
+    Mathematics::WorldPosition Position{};
+    /// The near plane and the far plane of the six 90-degree faces, in meters.
+    float Near = 0.1f;
+    float Far = 1000.0f;
+    /// Empty: every layer.
+    std::optional<Rendering::RenderLayerMask> Layers{};
+    /// The color of a face where it draws no sky and no surface.
+    ColorLinear Background{0.0f, 0.0f, 0.0f, 1.0f};
+};
+
 /// @brief The views a host draws in one engine frame, in record order, each a full pipeline view composited into
 /// its rect of a render target or of the canvas. A view sees what an earlier view of the frame wrote into a target.
 /// Pooled by camera, target and viewport size. Main thread only.
@@ -65,9 +83,9 @@ class HostViews final
     /// Appends a view to the next frame. The host's next frame takes every record and clears the list.
     void Record(const HostViewRecord& record);
     /// Asks for a cube capture of the primary world into a cube target. The capture draws before every view of the
-    /// frame that draws it, so those views sample the cube it wrote; its first record draws one frame late.
-    void RecordCubeCapture(const HostCubeCaptureRecord& record) { m_CubeCaptures.Record(record); }
-    bool HasRecords() const { return !m_Records.empty() || m_CubeCaptures.HasPending(); }
+    /// frame, so those views sample the cube it wrote; its first record draws one frame late.
+    void RecordCubeCapture(const HostCubeCaptureRecord& record);
+    bool HasRecords() const;
     /// The one record when the frame is a single view of the whole canvas with no scissor: the host draws it
     /// as its own view, with no composite, so the frame is the frame of a host with no records. Else null.
     const HostViewRecord* SingleCanvasView(uint32 canvasWidth, uint32 canvasHeight) const;
@@ -118,8 +136,9 @@ class HostViews final
 
     Engine::Renderer::RenderServices& m_RenderServices;
     Engine::Renderer::RenderTargetTextures m_Targets;
-    HostCubeCaptures m_CubeCaptures;
-    // The frame's first view stage holds no view: the cube captures declare in it, before every view.
+    std::unique_ptr<HostCubeCaptures> m_CubeCaptures;
+    // A cube capture can draw this frame: the frame's first stage holds no view, and a frame of only a capture
+    // still declares its stages.
     bool m_CubeStage = false;
     std::vector<HostViewRecord> m_Records;
     std::vector<PooledView> m_Pool;

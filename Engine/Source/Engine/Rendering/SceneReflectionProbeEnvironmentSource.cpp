@@ -145,11 +145,9 @@ uint64_t SceneReflectionProbeEnvironmentSource::BaseDigest() const
     HashBytes(h, &m_Desc.CaptureResolution, sizeof(m_Desc.CaptureResolution));
     HashBytes(h, &m_Desc.UpdateMode, sizeof(m_Desc.UpdateMode));
     HashBytes(h, &m_Desc.RealtimeUpdateInterval, sizeof(m_Desc.RealtimeUpdateInterval));
-    // The capture's background is the live sky rendered through the capture's sky,
-    // so the sky's bake inputs are this probe's bake inputs too: a time-of-day or
-    // atmosphere edit invalidates the captured cube. Without this, a probe keeps
-    // serving the old sky's lighting until some probe field happens to change
-    // ("Once" means not continuous, not immune to a changed environment).
+    // The capture's background is the live sky, so the sky's bake inputs are this probe's bake inputs too: a
+    // time-of-day or atmosphere edit invalidates the captured cube. "Once" means not continuous, not immune to a
+    // changed environment.
     const uint64_t skyDigest = m_Capture.Sky().InputDigest();
     HashBytes(h, &skyDigest, sizeof(skyDigest));
     // ALSO hash the sky state the sky-view LUT actually CONTAINS: a bake fired

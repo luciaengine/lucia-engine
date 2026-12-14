@@ -470,12 +470,12 @@ void SkyRenderNode::EnsureDescriptorSetDescs(const Rendering::SkyRenderer& rende
     m_SkyHorizonMeanDSD.transient = true;
     m_SkyHorizonMeanDSD.debugName = "Sky.HorizonMean.Set0";
 
-    m_SkyBackdropBlurRingDSD.layout.bindings = {
+    m_SkyBackdropRingDSD.layout.bindings = {
         {slots.BackdropBlurRing.Environment, DescriptorType::CombinedImageSampler, 1, kCompute},
         {slots.BackdropBlurRing.Ring, DescriptorType::StorageImage, 1, kCompute},
         {slots.BackdropBlurRing.Params, DescriptorType::UniformBuffer, 1, kCompute}
     };
-    for (auto& b : m_SkyBackdropBlurRingDSD.layout.bindings)
+    for (auto& b : m_SkyBackdropRingDSD.layout.bindings)
     {
         if (b.type == DescriptorType::CombinedImageSampler)
         {
@@ -485,9 +485,9 @@ void SkyRenderNode::EnsureDescriptorSetDescs(const Rendering::SkyRenderer& rende
         if (b.type == DescriptorType::StorageImage)
             b.storageTexelFormat = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
     }
-    m_SkyBackdropBlurRingDSD.layout.debugName = "Sky.BackdropBlurRing";
-    m_SkyBackdropBlurRingDSD.transient = true;
-    m_SkyBackdropBlurRingDSD.debugName = "Sky.BackdropBlurRing.Set0";
+    m_SkyBackdropRingDSD.layout.debugName = "Sky.BackdropRing";
+    m_SkyBackdropRingDSD.transient = true;
+    m_SkyBackdropRingDSD.debugName = "Sky.BackdropRing.Set0";
 }
 
 bool SkyRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
@@ -519,7 +519,7 @@ void SkyRenderNode::RebuildPassNames(const std::string& pipelineName)
     m_MultiscatterPassName = prefix + "MultiscatterLUT";
     m_SkyViewLutPassName = prefix + "SkyViewLUT";
     m_SkyHorizonMeanPassName = prefix + "HorizonMean";
-    m_SkyBackdropBlurRingPassName = prefix + "BackdropBlurRing";
+    m_SkyBackdropRingPassName = prefix + "BackdropRing";
     m_SurfaceSkyViewLutPassName = prefix + "SurfaceSkyViewLUT";
     m_SkyIrradianceTablePassName = prefix + "SkyIrradianceTable";
 }
@@ -603,10 +603,10 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
     if (backdropKind == SkyBackdropKind::Hdri)
     {
         const SkyBackdropCubeDraw blur = ResolveSkyBackdropCube(ctx.Frame, rs, settings);
-        if (UsesBackdropBlurRing(rs, settings, blur))
+        if (UsesBackdropRing(rs, settings, blur))
         {
             // The fog's horizon reads the blurred ring the sky shows, so the mean is the ring's.
-            const RenderGraph::RGTexture ring = DeclareBackdropBlurRing(ctx, renderer, blur);
+            const RenderGraph::RGTexture ring = DeclareBackdropRing(ctx, renderer, blur);
             if (ring.IsValid())
                 DeclareSkyHorizonMean(ctx, renderer, ring, ctx.Frame.PhysicalTexture(ring),
                                       rs.Textures().GetSampler(Rendering::SamplerPreset::LinearRepeat),
@@ -1208,13 +1208,13 @@ SkyRenderNode::SkyBackdropCubeDraw SkyRenderNode::ResolveSkyBackdropCube(RenderG
     return draw;
 }
 
-bool SkyRenderNode::UsesBackdropBlurRing(const Engine::Renderer::RenderServices& services,
+bool SkyRenderNode::UsesBackdropRing(const Engine::Renderer::RenderServices& services,
                                          const Rendering::SkySettings& settings, const SkyBackdropCubeDraw& blur)
 {
     return blur.Lod >= 0.0f && DeclaresSkyHorizonMean(services, settings);
 }
 
-RenderGraph::RGTexture SkyRenderNode::ImportBackdropBlurRing(RenderGraph::RGFrame& frame)
+RenderGraph::RGTexture SkyRenderNode::ImportBackdropRing(RenderGraph::RGFrame& frame)
 {
     Rendering::TextureDesc desc{};
     desc.width = Rendering::kSkyBackdropBlurRingWidth;
@@ -1225,15 +1225,15 @@ RenderGraph::RGTexture SkyRenderNode::ImportBackdropBlurRing(RenderGraph::RGFram
     desc.sampleCount = 1u;
     desc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
     desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess | Rendering::TextureUsage::ShaderResource);
-    desc.debugName = "Sky.BackdropBlurRing";
+    desc.debugName = "Sky.BackdropRing";
     return frame.ImportPersistentTexture(desc.debugName, desc);
 }
 
-RenderGraph::RGTexture SkyRenderNode::DeclareBackdropBlurRing(const PipelineDeclareContext& ctx,
+RenderGraph::RGTexture SkyRenderNode::DeclareBackdropRing(const PipelineDeclareContext& ctx,
                                                               Rendering::SkyRenderer& renderer,
                                                               const SkyBackdropCubeDraw& blur)
 {
-    const RenderGraph::RGTexture ring = ImportBackdropBlurRing(ctx.Frame);
+    const RenderGraph::RGTexture ring = ImportBackdropRing(ctx.Frame);
     const auto paramsUpload = ctx.Frame.AllocUpload<Rendering::SkyBackdropBlurRingParamsGPU>();
     if (!ring.IsValid() || !blur.Import.IsValid() || !paramsUpload.Valid())
         return {};
@@ -1245,7 +1245,7 @@ RenderGraph::RGTexture SkyRenderNode::DeclareBackdropBlurRing(const PipelineDecl
 
     auto* rendererPtr = &renderer;
     ctx.Frame.AddComputePass(
-        m_SkyBackdropBlurRingPassName.c_str(), Rendering::PassPhase::kEarlySetup,
+        m_SkyBackdropRingPassName.c_str(), Rendering::PassPhase::kEarlySetup,
         [ring, cube = blur.Import](RenderGraph::RGPassBuilder& builder)
         {
             builder.Read(cube, RenderGraph::RGTextureRead::SampledCompute);
@@ -1253,11 +1253,11 @@ RenderGraph::RGTexture SkyRenderNode::DeclareBackdropBlurRing(const PipelineDecl
         },
         [this, rendererPtr, ring, cube = blur.Cube, sampler = blur.Sampler, paramsBuffer = paramsUpload.Buffer,
          paramsOffset = paramsUpload.Offset](RenderGraph::RGContext& passCtx)
-        { RecordBackdropBlurRing(passCtx, *rendererPtr, ring, cube, sampler, paramsBuffer, paramsOffset); });
+        { RecordBackdropRing(passCtx, *rendererPtr, ring, cube, sampler, paramsBuffer, paramsOffset); });
     return ring;
 }
 
-void SkyRenderNode::RecordBackdropBlurRing(RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
+void SkyRenderNode::RecordBackdropRing(RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
                                            RenderGraph::RGTexture ring, Rendering::TextureHandle cube,
                                            Rendering::SamplerHandle sampler, Rendering::BufferHandle paramsBuffer,
                                            uint64_t paramsOffset) const
@@ -1270,7 +1270,7 @@ void SkyRenderNode::RecordBackdropBlurRing(RenderGraph::RGContext& passCtx, Rend
     if (!pipeline.IsValid())
         return;
     const auto& slots = renderer.GetBindingSlots().BackdropBlurRing;
-    auto descriptorSet = device->CreateDescriptorSet(m_SkyBackdropBlurRingDSD);
+    auto descriptorSet = device->CreateDescriptorSet(m_SkyBackdropRingDSD);
     device->UpdateCombinedImageSamplerBinding(descriptorSet, slots.Environment, cube, sampler);
     device->UpdateStorageImageBinding(descriptorSet, slots.Ring, passCtx.GetTexture(ring));
     device->UpdateBufferBinding(descriptorSet, slots.Params, paramsBuffer, paramsOffset,
@@ -1329,7 +1329,7 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
     // While the blur applies, the readers of the backdrop's horizon take the ring that Declare wrote from the
     // blurred cube, so the fog takes the colour the sky shows.
     const RenderGraph::RGTexture blurRing =
-        UsesBackdropBlurRing(rs, settings, blur) ? ImportBackdropBlurRing(d.Frame) : RenderGraph::RGTexture{};
+        UsesBackdropRing(rs, settings, blur) ? ImportBackdropRing(d.Frame) : RenderGraph::RGTexture{};
     const RenderGraph::RGTexture fogBackdrop = blurRing.IsValid() ? blurRing : skySource;
     d.PublishTexture(Names::Res::SkyBackdrop, fogBackdrop);
     PatchHeightFogParamsWithSkyHorizonMean(d, viewId, d.ResolveBuffer(Names::Res::HeightFogParams));
@@ -1510,7 +1510,7 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
                                                    rendererPtr->GetLinearSampler());
             dev->UpdateStorageBufferBinding(ds, slots.Exposure, exposure.Buffer, exposure.Offset,
                                             exposure.Size);
-            dev->UpdateCombinedImageSamplerBinding(ds, slots.BackdropBlurCube, blur.Cube, blur.Sampler);
+            dev->UpdateCombinedImageSamplerBinding(ds, slots.BackdropCube, blur.Cube, blur.Sampler);
             if (fog.Active)
             {
                 dev->UpdateBufferBinding(ds, slots.ViewParams, fog.ViewParams.Buffer, fog.ViewParams.Offset,

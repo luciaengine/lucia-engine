@@ -23,9 +23,9 @@ HostCubeCaptures::~HostCubeCaptures() = default;
 
 void HostCubeCaptures::Record(const HostCubeCaptureRecord& record)
 {
-    if (!m_Targets.IsAlive(record.Target) || !(record.Near > 0.0f) || !(record.Far > record.Near))
+    if (!m_Targets.IsCube(record.Target) || !(record.Near > 0.0f) || !(record.Far > record.Near))
     {
-        assert(false && "HostCubeCaptures::Record: a live target and 0 < Near < Far");
+        assert(false && "HostCubeCaptures::Record: a live cube target and 0 < Near < Far");
         Logger::Log::Error("HostViews: a cube capture needs a live cube target and 0 < near < far; it is not drawn");
         return;
     }
@@ -106,13 +106,20 @@ bool HostCubeCaptures::DeclareCapture(RG::RGFrame& frame, Capture& capture)
         capture.Pending.reset();
         return false;
     }
+    // The cube keeps a sampling layout after a failed capture, so a later read of it is ordered.
     if (!capture.Faces->DeclareFrame(frame, CubeFaceCapture::kAllFaces))
+    {
+        frame.MarkOutput(cube, RG::RGImageLayout::ShaderReadOnly);
         return false;
+    }
     Engine::Renderer::CubeFaceOptions options{};
     options.Background = capture.Pending->Background;
     for (uint32 face = 0; face < CubeFaceCapture::kFaceCount; ++face)
         if (!capture.Faces->DeclareFace(frame, cube, size, face, options))
+        {
+            frame.MarkOutput(cube, RG::RGImageLayout::ShaderReadOnly);
             return false;
+        }
     m_Targets.MarkWritten(capture.Target, frame, cube);
     m_Written.push_back(cube);
     return true;

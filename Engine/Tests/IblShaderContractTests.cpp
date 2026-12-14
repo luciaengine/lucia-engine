@@ -644,7 +644,7 @@ TEST(IblShaderContract, TheTableBakeAndItsReaderShareTheRowsTheLiftTheSunAxisAnd
     EXPECT_NE(capture.find("GradientSkyColor(dirWS)"), std::string::npos) << "the gradient is baked turned";
     EXPECT_NE(capture.find("vec3skyboxDir=RotateAroundY(dirWS,uSky.moonUboPad1);"), std::string::npos)
         << "the skybox is baked turned";
-    EXPECT_NE(capture.find("textureLod(uEnvironmentCube,skyboxDir,0.0)"), std::string::npos)
+    EXPECT_NE(capture.find("texture(uEnvironmentCube,skyboxDir)"), std::string::npos)
         << "a cube skybox is baked turned";
     EXPECT_NE(capture.find("GE_SkyDirToHdriUv(skyboxDir)"), std::string::npos) << "an image skybox is baked turned";
     for (const std::string* reader : {&lut, &ibl, &capture})

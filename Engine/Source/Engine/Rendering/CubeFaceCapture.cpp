@@ -6,6 +6,7 @@
 #include "EnvironmentCubeFaces.h"
 #include "RenderServicesDetail.h"
 
+#include "Mathematics/Angle.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Camera/CameraDerivation.h"
@@ -16,6 +17,7 @@
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/ReverseZ.h"
 
+#include <cstdlib>
 #include <span>
 
 namespace GameEngine::Engine::Renderer
@@ -24,7 +26,7 @@ using namespace GameEngine::Rendering;
 
 namespace
 {
-constexpr float kFaceFieldOfView = 1.57079632679489661923f;
+constexpr float kFaceFieldOfView = Mathematics::ToRadians(90.0f);
 static_assert(CubeFaceCapture::kFaceCount == kProbeFaceCount,
               "the probe-face cull index block is sized to the cube's face count");
 static_assert(kEnvironmentCubeFaces.size() == CubeFaceCapture::kFaceCount);
@@ -188,6 +190,11 @@ bool CubeFaceCapture::DeclareFrame(RenderGraph::RGFrame& frame, uint32_t faceMas
 bool CubeFaceCapture::DeclareFace(RenderGraph::RGFrame& frame, RenderGraph::RGTexture cube, uint32_t size,
                                   uint32_t face, const CubeFaceOptions& options)
 {
+    // A test hook: the face GE_CUBE_CAPTURE_FAIL_FACE names is not drawn.
+    if (const char* failFace = std::getenv("GE_CUBE_CAPTURE_FAIL_FACE");
+        failFace && std::atoi(failFace) == static_cast<int>(face))
+        return false;
+
     const std::string skyName = m_Name + ".Sky";
     const bool hasSkyFace = m_Sky.DeclareCaptureFace(frame, cube, size, skyName.c_str(), PassPhase::kEarlySetup, face);
 

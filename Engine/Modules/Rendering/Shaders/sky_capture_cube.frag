@@ -99,7 +99,7 @@ void main()
     if (hdriIntensity >= 0.0)
     {
         vec3 skyboxDir = RotateAroundY(dirWS, uSky.moonUboPad1);
-        vec3 skyColor = uSky.environmentCube >= 0.5 ? textureLod(uEnvironmentCube, skyboxDir, 0.0).rgb
+        vec3 skyColor = uSky.environmentCube >= 0.5 ? texture(uEnvironmentCube, skyboxDir).rgb
                                                     : texture(uSkyViewLUT, GE_SkyDirToHdriUv(skyboxDir)).rgb;
 
         oColor = vec4(skyColor * hdriIntensity * exp2(uSky.exposureEV), 1.0);

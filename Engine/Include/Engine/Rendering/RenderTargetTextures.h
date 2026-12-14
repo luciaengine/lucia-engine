@@ -32,6 +32,8 @@ struct RenderTargetTextureDesc
     /// True: a cube of six square layers in the order +X, -X, +Y, -Y, +Z, -Z, which a shader samples as a
     /// samplerCube. Width and Height are equal.
     bool Cube = false;
+    /// The GUID that MarkWritten publishes the texture under, with its revision. Null: the texture is not published.
+    GUID ExternalTextureGuid{};
 };
 
 /// @brief The persistent 2D and cube textures that frames render into and sample, made at their first Import and made
@@ -50,6 +52,8 @@ class RenderTargetTextures final
     /// Frees the texture after the frames in flight; the handle is dead after the call.
     void Destroy(RenderTargetTextureHandle handle);
     bool IsAlive(RenderTargetTextureHandle handle) const;
+    /// True when the target is a cube of six layers.
+    bool IsCube(RenderTargetTextureHandle handle) const;
     /// A new size makes a new texture at the next Import, and its content starts undefined.
     void Resize(RenderTargetTextureHandle handle, uint32 width, uint32 height);
 
@@ -65,8 +69,6 @@ class RenderTargetTextures final
     /// Zero while Texture is invalid.
     uint32 Width(RenderTargetTextureHandle handle) const;
     uint32 Height(RenderTargetTextureHandle handle) const;
-    /// Increments at each MarkWritten.
-    uint64 Revision(RenderTargetTextureHandle handle) const;
     /// One view of each mip; empty when the texture has one mip or does not exist.
     std::span<const Rendering::TextureViewHandle> MipViews(RenderTargetTextureHandle handle) const;
 

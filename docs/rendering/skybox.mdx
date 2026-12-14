@@ -36,7 +36,7 @@ To show a plain color behind a scene that an HDRI lights, set **Background** to 
 
 ## Textures made at run time
 
-The **HDRI** and the **Background image** can name a texture that the game makes at run time, for example a render target, by the GUID it publishes the texture under. Such a texture can be an equirectangular image or a cube with six square faces. The sky reads a cube by direction, turned by the same rotation as an image. The game publishes the texture again after each frame that writes it: the lighting then bakes again from the new content, and a texture that is not published again does not bake again.
+The **HDRI** and the **Background image** can name a texture that the game makes at run time, for example a render target, by the GUID it publishes the texture under. Such a texture can be an equirectangular image or a cube with six square faces. The sky reads a cube by direction, turned by the same rotation as an image. The engine publishes the texture again after each write of it: a render target publishes at each write, and a page texture publishes again after each update. The lighting bakes again from the new content, and a texture that is not written again does not bake again.
 
 ## In a scene file
 

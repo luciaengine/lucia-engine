@@ -721,7 +721,7 @@ bool SkyRenderer::CreateSkyRenderPipeline(const char* packagePath, bool heightFo
     slots.TransLUT = ResolveSet0Binding(pkg.meta, "uTransLUT", 3, name);
     slots.MoonFull = ResolveSet0Binding(pkg.meta, "uMoonFullTexture", 4, name);
     slots.Exposure = ResolveSet0Binding(pkg.meta, "uExposure", 5, name);
-    slots.BackdropBlurCube = ResolveSet0Binding(pkg.meta, "uBackdropBlurCube", 9, name);
+    slots.BackdropCube = ResolveSet0Binding(pkg.meta, "uBackdropCube", 9, name);
 
     DescriptorSetLayoutDesc sl{};
     sl.bindings = {
@@ -731,7 +731,7 @@ bool SkyRenderer::CreateSkyRenderPipeline(const char* packagePath, bool heightFo
         {slots.TransLUT, DescriptorType::CombinedImageSampler, 1, 0x10},
         {slots.MoonFull, DescriptorType::CombinedImageSampler, 1, 0x10},
         {slots.Exposure, DescriptorType::StorageBuffer, 1, 0x10},
-        {slots.BackdropBlurCube, DescriptorType::CombinedImageSampler, 1, 0x10},
+        {slots.BackdropCube, DescriptorType::CombinedImageSampler, 1, 0x10},
     };
     if (heightFog)
     {

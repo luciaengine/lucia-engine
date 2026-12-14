@@ -241,6 +241,13 @@ float AlphaAt(const ViewReadbackResult& image, uint32_t x, uint32_t y)
     return HalfAt(image, x, y, 3);
 }
 
+// The revision an external GUID has published, 0 when no GUID has published one.
+uint64 PublishedRevision(RenderServices& services, const GUID& guid)
+{
+    const std::optional<TextureService::ExternalTextureState> state = services.Textures().FindExternalTexture(guid);
+    return state ? state->Revision : 0u;
+}
+
 // A PBR material that emits `luminance` nits of white (203 is scene-linear 1), compiled before the first frame.
 GUID RegisterEmissiveMaterial(RenderServices& services, float luminance)
 {
@@ -348,6 +355,8 @@ TEST(HostViewsTests, ACubeCaptureOfAnEmissiveBoxOnPlusXLightsPlusXAboveMinusX)
     RenderTargetTextureDesc cubeDesc{kCubeSize, kCubeSize, TextureFormat::R16G16B16A16_FLOAT, false,
                                      "HostViewsTests.Cube"};
     cubeDesc.Cube = true;
+    const GUID cubeGuid = GUID::Generate();
+    cubeDesc.ExternalTextureGuid = cubeGuid;
     const RenderTargetTextureHandle target = scene.Views->Targets().Create(cubeDesc);
     const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
     const auto record = [&](HostViews& views)
@@ -370,7 +379,7 @@ TEST(HostViewsTests, ACubeCaptureOfAnEmissiveBoxOnPlusXLightsPlusXAboveMinusX)
     {
         ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
         const TextureHandle cube = scene.Views->Targets().Texture(target);
-        drawn = scene.Views->Targets().Revision(target) > 0 && cube.IsValid() &&
+        drawn = PublishedRevision(*scene.Services, cubeGuid) > 0 && cube.IsValid() &&
                 CubeRed(*scene.Device, cube, kPlusX, kCenter, kCenter) > 0.5f;
     }
     ASSERT_TRUE(drawn) << "the cube's +X face never showed the emissive box";
@@ -384,7 +393,7 @@ TEST(HostViewsTests, ACubeCaptureOfAnEmissiveBoxOnPlusXLightsPlusXAboveMinusX)
     SkySettings settings{};
     settings.environmentTexture = cube;
     settings.environmentCube = true;
-    settings.environmentRevision = scene.Views->Targets().Revision(target);
+    settings.environmentRevision = PublishedRevision(*scene.Services, cubeGuid);
     sky.SetSettings(settings, SkySunState{});
     Engine::Renderer::SkyEnvironmentSource source(*scene.Services);
     SkyBakeFrames bakes(*scene.Device, source, ibl);
@@ -484,6 +493,7 @@ TargetReadOrder InspectTargetRead(RenderGraph::RGFrame& frame, RenderGraph::RGTe
 struct RedTargetFrame
 {
     RenderTargetTextureHandle Target{};
+    GUID Guid{};
     ECS::EntityHandle Away{};
     ECS::EntityHandle Viewer{};
 
@@ -494,8 +504,11 @@ struct RedTargetFrame
         // The cube is behind this camera: its view is the clear colour alone.
         Away = SpawnCamera(world, {0.0, 0.0, 10.0});
         Viewer = SpawnCamera(world, {0.0, 0.0, -2.0});
-        Target = scene.Views->Targets().Create(RenderTargetTextureDesc{
-            kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, true, "HostViewsTests.Red"});
+        RenderTargetTextureDesc desc{kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, true,
+                                     "HostViewsTests.Red"};
+        Guid = GUID::Generate();
+        desc.ExternalTextureGuid = Guid;
+        Target = scene.Views->Targets().Create(desc);
     }
 
     void Record(HostViews& views) const
@@ -543,7 +556,7 @@ TEST(HostViewsTests, ATargetWrittenRedThenReadInTheSameFrameReadsRed)
     EXPECT_NEAR(HalfAt(target, kCenter, kCenter, 0), 1.0f, 1e-3f) << "the target holds the red of this frame";
     EXPECT_NEAR(HalfAt(target, kCenter, kCenter, 1), 0.0f, 1e-3f);
     EXPECT_NEAR(HalfAt(target, kCenter, kCenter, 3), 1.0f, 1e-3f);
-    EXPECT_EQ(scene.Views->Targets().Revision(red.Target), 1u) << "one frame wrote the target once";
+    EXPECT_EQ(PublishedRevision(*scene.Services, red.Guid), 1u) << "one frame wrote the target once";
     ViewReadbackResult lastMip{};
     ASSERT_TRUE(lastMipTicket && lastMipTicket->TryGet(lastMip));
     ASSERT_EQ(lastMip.width, 1u);

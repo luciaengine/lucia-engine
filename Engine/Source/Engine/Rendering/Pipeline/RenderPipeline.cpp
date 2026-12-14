@@ -2805,6 +2805,8 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
     // usedThisBuild bookkeeping. The loop runs once for each view stage.
     const std::span<const uint32_t> stageEnds = ValidStageEnds(stages.Ends, targets.size());
     const size_t stageCount = stageEnds.empty() ? 1u : stageEnds.size();
+    if (stages.OnFrameDeclared)
+        stages.OnFrameDeclared(frame);
     double lateMs = 0.0;
     for (size_t stage = 0; stage < stageCount; ++stage)
     {

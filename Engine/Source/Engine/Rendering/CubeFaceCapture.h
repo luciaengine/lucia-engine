@@ -38,11 +38,9 @@ struct CubeFaceOptions
     bool ExcludeEnvironment = false;
 };
 
-/// @brief Draws a world into the six layers of a cube from one point, on world axes (EnvironmentCubeFaces.h): the
-/// sky first, then the world through the Forward+ capture pass (AddProbeCaptureWorldPass). One OnDemand view
-/// serves every face. Arm requests the faces one frame ahead, so the next frame's extraction and culling feed them;
-/// the view's culling strategy culls each armed face into its own slice. Reflection probes and cube render
-/// targets use it. Main thread only.
+/// @brief Draws a world into the six layers of a cube from one point, on world axes: the sky first, then the world
+/// through the Forward+ capture pass. One OnDemand view serves every face; Arm feeds the faces one frame ahead.
+/// Reflection probes and cube render targets use it. Main thread only.
 class CubeFaceCapture final
 {
   public:
