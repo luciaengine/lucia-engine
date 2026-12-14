@@ -504,7 +504,8 @@ export declare class LuciaRenderer {
      * target, or into the canvas's viewport. The engine draws the task's views in one frame when the
      * task ends, so a render target that a material samples shows the render of the same task.
      * Before init resolves, starts it and draws nothing. PMREMGenerator results light the scene as
-     * `scene.environment` with their source image.
+     * `scene.environment` with their source image. After `dispose()`, render throws an
+     * `OpenEngineError` whose code is `'Disposed'`.
      */
     render(scene: object, camera: object): void;
     /** Calls `loop` once per animation frame with the time in milliseconds; null stops it. */
