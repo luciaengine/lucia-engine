@@ -1799,10 +1799,7 @@
    "Engine/Modules/Types/Include/Types/StringHash.h": 1,
    "Engine/Modules/Types/Include/Types/StringId.h": 1,
    "Engine/Modules/Types/Include/Types/StringUtils.h": 1,
-   "Engine/Modules/UI/Source/Controls/MarkdownCodeScrollView.h": 1,
    "Engine/Modules/UI/Source/Controls/MarkdownText.cpp": 1,
-   "Engine/Modules/UI/Source/Controls/MarkdownTextRun.h": 1,
-   "Engine/Modules/UI/Source/Controls/MarkdownTextSelection.cpp": 1,
    "Engine/Modules/UI/Source/Parsers/MarkdownDocument.h": 1,
    "Engine/Modules/UI/Source/Parsers/MarkdownInlineParser.cpp": 1,
    "Engine/Modules/UI/Source/Parsers/MarkdownParser.cpp": 1,
@@ -3504,7 +3501,6 @@
    "Engine/Modules/AssetDatabase/Source/ChunkedParallel.h": 1,
    "Engine/Modules/MarkupECS/Source/MarkupRegionOutline.cpp": 1,
    "Engine/Modules/Ocean/Source/OceanSeabedVisibility.cpp": 1,
-   "Engine/Modules/UI/Source/Controls/MarkdownTextSelection.cpp": 1,
    "Engine/Modules/VolumetricFog/Source/VolumetricFogRenderer.cpp": 1,
    "Engine/Source/Engine/Rendering/Pipeline/Nodes/ShadowReceiverReduce.cpp": 1
   },
