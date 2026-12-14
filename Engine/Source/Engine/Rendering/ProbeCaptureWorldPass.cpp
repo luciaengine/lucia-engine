@@ -30,11 +30,18 @@ using FaceLights = std::array<uint32_t, kMaxProbeCaptureLocalLights>;
 
 // The ClusterBuffer of a grid with one cluster (clustered_lighting.glsl): the header
 // (clusters x, y, depth slices, lights per cluster), then the cluster's (first index, light count).
+#if defined(_MSC_VER)
+    #    pragma warning(push)
+    #    pragma warning(disable: 4324) // the buffer addresses one cluster per 16-byte-aligned slot; the padding is the point
+#endif
 struct alignas(16) SingleClusterGPU
 {
     uint32_t Header[4] = {};
     uint32_t Cluster[2] = {};
 };
+#if defined(_MSC_VER)
+    #    pragma warning(pop)
+#endif
 
 // The LightBuffer indices of the local lights whose reach meets the face frustum, strongest first (the
 // world list order), up to kMaxProbeCaptureLocalLights. The LightBuffer holds every buffered light of

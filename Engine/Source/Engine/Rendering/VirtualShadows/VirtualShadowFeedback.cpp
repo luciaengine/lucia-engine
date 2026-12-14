@@ -42,9 +42,10 @@ Mathematics::Matrix4x4 MakeDirectionalMatrix(
     auto matrix = Mathematics::Matrix4x4::Identity();
     for (size_t column = 0; column < 3; ++column)
     {
-        matrix[column][0] = static_cast<float>(axes[0][column] * xyScale);
-        matrix[column][1] = static_cast<float>(axes[1][column] * xyScale);
-        matrix[column][2] = static_cast<float>(-axes[2][column] * zScale);
+        const int columnIndex = static_cast<int>(column);
+        matrix[columnIndex][0] = static_cast<float>(axes[0][column] * xyScale);
+        matrix[columnIndex][1] = static_cast<float>(axes[1][column] * xyScale);
+        matrix[columnIndex][2] = static_cast<float>(-axes[2][column] * zScale);
     }
     matrix[3][0] = static_cast<float>((ToLightAxis(axes[0], renderOrigin) - centerX) * xyScale);
     matrix[3][1] = static_cast<float>((ToLightAxis(axes[1], renderOrigin) - centerY) * xyScale);
@@ -72,7 +73,8 @@ std::optional<VirtualShadowDirectionalWindow> BuildVirtualShadowDirectionalWindo
     VirtualShadowDirectionalGrid grid{};
     for (size_t axis = 0; axis < 3; ++axis)
         for (size_t component = 0; component < 3; ++component)
-            grid.LightAxes[axis][component] = lightRotation[component][axis];
+            grid.LightAxes[axis][component] =
+                lightRotation[static_cast<int>(component)][static_cast<int>(axis)];
 
     grid.DepthStep = std::max(static_cast<double>(shadowDistance), 1.0);
     const int scale = static_cast<int>(level) - static_cast<int>(levelCount) + 2;
