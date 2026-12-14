@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 namespace GameEngine::Platform::Web
@@ -35,6 +36,9 @@ BrowserFetchResult PollBrowserFetch(int32_t id);
 
 /// Forgets a fetch; its result is dropped when it lands.
 void DropBrowserFetch(int32_t id);
+
+/// The absolute URL of `name` beside the engine module's JavaScript glue (Emscripten's locateFile).
+std::string LocateBesideModule(const std::string& name);
 
 /// Writes `size` bytes to `file`, creating its folders. False when the write failed.
 bool WriteFileBytes(const std::filesystem::path& file, const uint8_t* data, size_t size);

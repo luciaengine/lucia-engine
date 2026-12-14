@@ -32,9 +32,10 @@
 #include <shaderc/shaderc.hpp>
 #endif
 
+#include <nlohmann/json.hpp>
+
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
-#include <nlohmann/json.hpp>
 #include <cstdlib>
 #endif
 
@@ -80,12 +81,18 @@ static std::atomic<bool> g_CompilerAvailable{
 #endif
 };
 std::atomic<CookedProgramFetcher> g_CookedProgramFetcher{nullptr};
+std::atomic<DeferredShaderCompiler> g_DeferredCompiler{nullptr};
 std::atomic<uint64_t> g_CookedProgramFetchGeneration{0};
 } // namespace
 
 void ShaderCompileService::SetCookedProgramFetcher(CookedProgramFetcher fetcher)
 {
     g_CookedProgramFetcher.store(fetcher, std::memory_order_release);
+}
+
+void ShaderCompileService::SetDeferredCompiler(DeferredShaderCompiler compiler)
+{
+    g_DeferredCompiler.store(compiler, std::memory_order_release);
 }
 
 void ShaderCompileService::OnCookedProgramFetchSettled()
@@ -205,7 +212,6 @@ static bool MapStage(const std::string& stageLower, ShaderStageKind& outStage, s
     return false;
 }
 
-#if defined(__EMSCRIPTEN__)
 std::string BrowserShaderPath(const std::filesystem::path& path)
 {
     if (path.empty())
@@ -213,43 +219,13 @@ std::string BrowserShaderPath(const std::filesystem::path& path)
     return std::filesystem::absolute(path).lexically_normal().relative_path().generic_string();
 }
 
-bool PrepareBrowserShaderCompiler(std::string& diagnostics)
-{
-    thread_local bool prepared = false;
-    if (prepared)
-        return true;
-
-    auto readTool = [](const char* path)
-    {
-        std::ifstream file(path, std::ios::binary);
-        return std::vector<uint8_t>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    };
-    const auto glslc = readTool("/WebShaderCompiler/glslc.wasm");
-    const auto optimizer = readTool("/WebShaderCompiler/spirv-opt.wasm");
-    const auto naga = readTool("/WebShaderCompiler/naga-browser.wasm");
-    if (glslc.empty() || optimizer.empty() || naga.empty())
-    {
-        diagnostics = "The browser shader compiler assets could not be read.";
-        return false;
-    }
-    const std::unique_ptr<char, decltype(&std::free)> error(
-        BrowserPrepareShaderCompiler(glslc.data(), glslc.size(), optimizer.data(), optimizer.size(),
-                                     naga.data(), naga.size()), &std::free);
-    if (error)
-    {
-        diagnostics = error.get();
-        return false;
-    }
-    prepared = true;
-    return true;
-}
-
-bool CompileBrowserStage(const ShaderStageCompileSpec& stage,
-                         const ShaderProgramCompileRequest& request,
-                         const std::vector<std::string>& includePaths,
-                         std::vector<uint32_t>& words,
-                         std::vector<uint8_t>& wgsl,
-                         std::string& diagnostics)
+// The browser shader compiler's request for one GLSL stage (Tools/ShaderCook/Browser/compiler.mjs):
+// the stage source and the sources of `includePaths` by their browser names, the include directories,
+// the defines and the SPIR-V target that reflection reads. False with `diagnostics` set when the
+// stage is not GLSL with a main entry point, or is not a vertex, fragment or compute stage.
+bool BuildBrowserStageRequest(const ShaderStageCompileSpec& stage, const ShaderProgramCompileRequest& request,
+                              const std::vector<std::string>& includePaths, std::string& requestJson,
+                              std::string& diagnostics)
 {
     using nlohmann::json;
     const auto path = stage.sourcePath.is_absolute() ? stage.sourcePath : request.baseDirectory / stage.sourcePath;
@@ -292,13 +268,59 @@ bool CompileBrowserStage(const ShaderStageCompileSpec& stage,
 
     const char* reflectionTarget = request.Target.Spirv == SpirvTarget::Spirv_1_3 ? "vulkan1.1" :
                                    request.Target.Spirv == SpirvTarget::Spirv_1_6 ? "vulkan1.3" : "vulkan1.2";
-    if (!PrepareBrowserShaderCompiler(diagnostics))
-        return false;
-    const std::string input = json{
+    requestJson = json{
         {"sourceName", sourceName}, {"stage", toolStage}, {"sources", std::move(sources)},
         {"includeDirectories", includeDirectories}, {"defines", stage.defines},
-        {"reflectionTarget", reflectionTarget},
+        {"reflectionTarget", reflectionTarget}, {"optimize", request.OptimizeRenderCompile},
     }.dump();
+    return true;
+}
+
+#if defined(__EMSCRIPTEN__)
+bool PrepareBrowserShaderCompiler(std::string& diagnostics)
+{
+    thread_local bool prepared = false;
+    if (prepared)
+        return true;
+
+    auto readTool = [](const char* path)
+    {
+        std::ifstream file(path, std::ios::binary);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    };
+    const auto glslc = readTool("/WebShaderCompiler/glslc.wasm");
+    const auto optimizer = readTool("/WebShaderCompiler/spirv-opt.wasm");
+    const auto naga = readTool("/WebShaderCompiler/naga-browser.wasm");
+    if (glslc.empty() || optimizer.empty() || naga.empty())
+    {
+        diagnostics = "The browser shader compiler assets could not be read.";
+        return false;
+    }
+    const std::unique_ptr<char, decltype(&std::free)> error(
+        BrowserPrepareShaderCompiler(glslc.data(), glslc.size(), optimizer.data(), optimizer.size(),
+                                     naga.data(), naga.size()), &std::free);
+    if (error)
+    {
+        diagnostics = error.get();
+        return false;
+    }
+    prepared = true;
+    return true;
+}
+
+bool CompileBrowserStage(const ShaderStageCompileSpec& stage,
+                         const ShaderProgramCompileRequest& request,
+                         const std::vector<std::string>& includePaths,
+                         std::vector<uint32_t>& words,
+                         std::vector<uint8_t>& wgsl,
+                         std::string& diagnostics)
+{
+    using nlohmann::json;
+    std::string input;
+    if (!BuildBrowserStageRequest(stage, request, includePaths, input, diagnostics))
+        return false;
+    if (!PrepareBrowserShaderCompiler(diagnostics))
+        return false;
     const std::unique_ptr<char, decltype(&std::free)> reply(BrowserCompileShaderStage(input.c_str()), &std::free);
     if (!reply)
     {
@@ -742,6 +764,10 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
             : req.Target.Spirv == SpirvTarget::Spirv_1_3
                 ? "ShaderCompileServiceTarget:v9:backend-max=spv1.3;mesh-floor=spv1.6"
                 : "ShaderCompileServiceTarget:v9:backend-max=spv1.5;mesh-floor=spv1.6");
+    // The optimize flag changes the WGSL the browser compiler returns, so the key names it: a key
+    // never names two programs.
+    if (!req.OptimizeRenderCompile)
+        h = HashShaderString(h, "render-spirv=O0");
     // Accumulated across stages: vs and fs of one material share most of their
     // include closure, so a file already folded by an earlier stage need not be
     // read again — the key covers it either way.
@@ -818,6 +844,108 @@ void SetCompileError(std::string* outError, const std::string& message)
     *outError = message.empty() ? std::string("Unknown shader compile error") : message;
 }
 
+// Hands a miss to the deferred compiler: one browser request per stage. Sets `out.pending` when the
+// program compiles in the background, and the error otherwise.
+void StartDeferredCompile(DeferredShaderCompiler compiler, const ShaderProgramCompileRequest& req,
+                          const std::string& key, ShaderProgramCompileResult& out, std::string* outError)
+{
+    DeferredProgramCompile program{};
+    program.Key = key;
+    program.ShaderPkgPath = out.shaderPkgPath;
+    program.DebugName = req.debugName;
+    program.Stages.reserve(req.stages.size());
+    for (const ShaderStageCompileSpec& stage : req.stages)
+    {
+        DeferredStageCompile& deferred = program.Stages.emplace_back();
+        deferred.Stage = ToLowerAscii(stage.stage);
+        std::string diagnostics;
+        if (!BuildBrowserStageRequest(stage, req, out.includeClosurePaths, deferred.RequestJson, diagnostics))
+        {
+            SetCompileError(outError, "Compile failed (" + deferred.Stage + "):\n" + diagnostics);
+            return;
+        }
+    }
+    std::string error;
+    if (compiler(program, error) == DeferredCompileStart::Failed)
+    {
+        SetCompileError(outError, "ShaderCompileService: '" + req.debugName + "' (" + key + ") failed to compile:\n" + error);
+        return;
+    }
+    out.pending = true;
+    SetCompileError(outError, "ShaderCompileService: '" + req.debugName + "' (" + key + ") is still compiling.");
+}
+
+// One compiled stage of a program: its stage key ("vs", "fs", "cs"), its SPIR-V and, from the
+// browser compiler, its WGSL.
+struct CompiledStage
+{
+    std::string Key;
+    ShaderStageKind Kind{};
+    std::vector<uint32_t> Words;
+    std::vector<uint8_t> Wgsl;
+};
+
+// The tail every compile shares: reflects each stage, merges and validates the meta, and saves the
+// program at out.shaderPkgPath with out.cacheInfoJson unless `store` is false. Fills out.meta, and
+// out.stageBytes in `kind` (SPIR-V when a stage has no WGSL). `requiredDefines`, when set, records the
+// defines a stock mask compiled with.
+bool FinishCompiledProgram(std::vector<CompiledStage>& stages, const std::vector<std::string>* requiredDefines,
+                           bool store, ShaderSourceKind kind, ShaderProgramCompileResult& out, std::string* outError)
+{
+    std::unordered_map<std::string, std::vector<uint8_t>> spvBytes;
+    std::unordered_map<std::string, std::vector<uint8_t>> wgslBytes;
+    std::vector<StageReflectionResult> reflectedStages;
+    reflectedStages.reserve(stages.size());
+    for (CompiledStage& stage : stages)
+    {
+        StageReflectionResult reflected{};
+        std::string reflectionError;
+        if (!ReflectSpirv(stage.Kind, stage.Words.data(), stage.Words.size(), ReflectionOptions{}, reflected,
+                          &reflectionError))
+        {
+            SetCompileError(outError, "Reflection failed (" + stage.Key + "): " + reflectionError);
+            return false;
+        }
+        reflectedStages.push_back(std::move(reflected));
+
+        std::vector<uint8_t> bytes(stage.Words.size() * sizeof(uint32_t));
+        if (!bytes.empty())
+            std::memcpy(bytes.data(), stage.Words.data(), bytes.size());
+        spvBytes[stage.Key] = std::move(bytes);
+        if (!stage.Wgsl.empty())
+            wgslBytes[stage.Key] = std::move(stage.Wgsl);
+    }
+
+    ShaderMeta meta = MergeStages(reflectedStages);
+    if (requiredDefines)
+        meta.RequiredDefines = *requiredDefines;
+    const auto report = ValidateShaderMeta(meta, 128);
+    if (report.HasErrors())
+    {
+        std::string message = "ShaderMeta validation failed: ";
+        for (const auto& issue : report.Issues)
+            if (issue.Severity == IssueSeverity::Error)
+                message += issue.Code + ": " + issue.Message + "; ";
+        SetCompileError(outError, message);
+        return false;
+    }
+    out.meta = std::move(meta);
+
+    if (store)
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(out.outputDir, ec);
+        std::string saveErr;
+        if (!SaveShaderPkg(out.shaderPkgPath, out.meta, spvBytes, out.cacheInfoJson, &saveErr, wgslBytes))
+        {
+            SetCompileError(outError, saveErr.empty() ? "Failed to save .shaderpkg" : saveErr);
+            return false;
+        }
+    }
+    out.stageBytes = kind == ShaderSourceKind::Wgsl && !wgslBytes.empty() ? std::move(wgslBytes) : std::move(spvBytes);
+    return true;
+}
+
 } // namespace
 
 bool ShaderCompileService::ServeCachedProgram(const std::filesystem::path& shaderPkgPath, ShaderSourceKind kind,
@@ -829,6 +957,31 @@ bool ShaderCompileService::ServeCachedProgram(const std::filesystem::path& shade
     // No key was computed, so no include is proven by one: every dependency the package's cache
     // info records is revalidated by content.
     return TryServeCachedProgram(shaderPkgPath, kind, IncludeClosure{}, out);
+}
+
+bool ShaderCompileService::FinishDeferredCompile(const DeferredProgramCompile& program,
+                                                 std::vector<DeferredStageResult> stages, std::string& outError)
+{
+    std::vector<CompiledStage> compiled;
+    compiled.reserve(stages.size());
+    for (DeferredStageResult& stage : stages)
+    {
+        CompiledStage& entry = compiled.emplace_back();
+        entry.Key = ToLowerAscii(stage.Stage);
+        if (!MapStage(entry.Key, entry.Kind, outError))
+            return false;
+        entry.Words = std::move(stage.Words);
+        entry.Wgsl.assign(stage.Wgsl.begin(), stage.Wgsl.end());
+    }
+    ShaderProgramCompileResult out{};
+    out.shaderPkgPath = program.ShaderPkgPath;
+    out.outputDir = program.ShaderPkgPath.parent_path();
+    // A browser compile records no include the key could not cover.
+    out.cacheInfoJson = BuildShaderCacheInfoJson(ShaderCacheInfo{});
+    if (!FinishCompiledProgram(compiled, nullptr, true, ShaderSourceKind::SpirV, out, &outError))
+        return false;
+    g_TotalCompilations.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 bool ShaderCompileService::ComputeProgramKey(const ShaderProgramCompileRequest& req, std::string& outKey,
@@ -937,6 +1090,11 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // offline cook must have produced.
     if (!IsCompilerAvailable())
     {
+        if (const DeferredShaderCompiler deferred = g_DeferredCompiler.load(std::memory_order_acquire))
+        {
+            StartDeferredCompile(deferred, req, key, out, outError);
+            return false;
+        }
         if (RequestCookedProgram(out.shaderPkgPath))
         {
             out.pending = true;
@@ -969,10 +1127,8 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     }
 
 #if defined(__EMSCRIPTEN__) || (defined(RENDERING_HAS_SHADERC) && RENDERING_HAS_SHADERC)
-    std::unordered_map<std::string, std::vector<uint8_t>> spvBytes;
-    std::unordered_map<std::string, std::vector<uint8_t>> wgslBytes;
-    std::vector<StageReflectionResult> reflectedStages;
-    reflectedStages.reserve(req.stages.size());
+    std::vector<CompiledStage> compiledStages;
+    compiledStages.reserve(req.stages.size());
     FlatMap<std::string, uint64_t> includeHashes;
     FlatMap<std::string, uint64_t> stockMaskFragmentIncludes;
     const ShaderStageCompileSpec* stockMaskFragment = nullptr;
@@ -988,38 +1144,23 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
             return false;
         }
 
-        std::vector<uint32_t> words;
+        CompiledStage& compiled = compiledStages.emplace_back();
+        compiled.Key = stageKey;
+        compiled.Kind = stageKind;
         std::string diag;
 #if defined(__EMSCRIPTEN__)
-        if (!CompileBrowserStage(stageSpec, req, out.includeClosurePaths, words, wgslBytes[stageKey], diag))
+        if (!CompileBrowserStage(stageSpec, req, out.includeClosurePaths, compiled.Words, compiled.Wgsl, diag))
 #else
         const bool checkMask = canRecordStockMask && stageKey == "fs";
         if (checkMask)
             stockMaskFragment = &stageSpec;
         auto& trace = checkMask ? stockMaskFragmentIncludes : includeHashes;
-        if (!CompileOneStage(stageSpec, req, stageKind, words, diag, &trace))
+        if (!CompileOneStage(stageSpec, req, stageKind, compiled.Words, diag, &trace))
 #endif
         {
             SetCompileError(outError, "Compile failed (" + stageKey + "):\n" + diag);
             return false;
         }
-
-        // Keep SPIR-V bytes in-memory; we package them into a single .shaderpkg.
-        std::vector<uint8_t> bytes(words.size() * sizeof(uint32_t));
-        if (!bytes.empty())
-            std::memcpy(bytes.data(), words.data(), bytes.size());
-        spvBytes[stageKey] = std::move(bytes);
-
-        // Reflect
-        StageReflectionResult rr{};
-        ReflectionOptions ro{};
-        std::string reflErr;
-        if (!ReflectSpirv(stageKind, words.data(), words.size(), ro, rr, &reflErr))
-        {
-            SetCompileError(outError, "Reflection failed (" + stageKey + "): " + reflErr);
-            return false;
-        }
-        reflectedStages.push_back(std::move(rr));
     }
 
     {
@@ -1053,32 +1194,6 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
             out.includeClosurePaths.push_back(kv.first);
     }
 
-    // Merge and validate metadata
-    ShaderMeta meta = MergeStages(reflectedStages);
-    if (stockMaskMatched)
-        meta.RequiredDefines = stockMaskFragment->defines;
-    {
-        auto report = ValidateShaderMeta(meta, 128);
-        if (report.HasErrors())
-        {
-            if (outError)
-            {
-                std::string msg = "ShaderMeta validation failed: ";
-                for (const auto& i : report.Issues)
-                {
-                    if (i.Severity == IssueSeverity::Error)
-                    {
-                        msg += i.Code + ": " + i.Message + "; ";
-                    }
-                }
-                SetCompileError(outError, msg);
-            }
-            return false;
-        }
-    }
-
-    out.meta = std::move(meta);
-
     // Record ONLY the dependencies the key could not cover — Slang module
     // imports and macro-form directives, which no textual scan resolves. A
     // covered include is proven by the key match itself, and recording its
@@ -1107,23 +1222,13 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // announcement emptied. The program is still this request's result, but
     // stored, it would be served to whoever keys the pre-edit bytes later (an
     // undo, a revert) as SPIR-V built from the edit.
-    if (ShaderSourceCache::Get().Generation() != sourceGeneration)
-    {
+    const bool store = ShaderSourceCache::Get().Generation() == sourceGeneration;
+    if (!store)
         Logger::Log::Info("[ShaderCache] NOT STORED '{}': a shader source edit was announced during its compile",
                           req.debugName);
-    }
-    else
-    {
-        std::error_code ec;
-        std::filesystem::create_directories(out.outputDir, ec);
-        std::string saveErr;
-        if (!SaveShaderPkg(out.shaderPkgPath, out.meta, spvBytes, out.cacheInfoJson, &saveErr, wgslBytes))
-        {
-            SetCompileError(outError, saveErr.empty() ? "Failed to save .shaderpkg" : saveErr);
-            return false;
-        }
-    }
-    out.stageBytes = kind == ShaderSourceKind::Wgsl && !wgslBytes.empty() ? std::move(wgslBytes) : std::move(spvBytes);
+    if (!FinishCompiledProgram(compiledStages, stockMaskMatched ? &stockMaskFragment->defines : nullptr, store, kind,
+                               out, outError))
+        return false;
 
     g_TotalCompilations.fetch_add(1, std::memory_order_relaxed);
     return true;

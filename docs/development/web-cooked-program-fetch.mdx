@@ -47,6 +47,19 @@ A program that the server does not have (HTTP 404, or a failed request) is logge
 
 Programs that the program index does not name stay in the pack. Their callers do not retry a pending compile.
 
+## Programs that no cook has
+
+A web page can make its own shaders (a three.js `ShaderMaterial`). No cook has their programs, so the web library compiles them in the browser, off the main thread.
+
+1. The web library installs `WorkerShaderCompiles` (`Engine/Include/Engine/Rendering/Web/WorkerShaderCompiles.h`) as the compile service's deferred compiler. A program that the program index names is fetched as above: `MaterialBuildService` asks for it before it composes the variant. A miss in `ShaderCompileService::CompileProgramToCache` goes to the deferred compiler instead of the fetcher, so a page shader costs no failed request. The compile service builds the browser compiler's request for each stage (the stage source, its `#include` closure, the include directories and the defines) and reports the compile as pending.
+2. `WorkerShaderCompiles::Advance` looks each program up in the browser's Cache Storage (`opengine-shader-programs`). A program from an earlier visit is written to the shader cache, as a fetched program is.
+3. On a miss it posts the stages to a module Worker, `opengine-core-shader-compiler/worker.mjs` beside the engine module. The Worker loads the browser shader compiler (`Tools/ShaderCook/Browser`: glslc, spirv-opt and naga) on the first compile and returns the SPIR-V and the WGSL of each stage.
+4. On the main thread, `ShaderCompileService::FinishDeferredCompile` reflects the SPIR-V, validates the meta and saves the program in the shader cache, with the tail that every compile shares. The program also goes into Cache Storage. Then the generation moves, and the material gets its pipeline as after a fetch.
+
+A compile that fails logs the compiler's message once. The next request for the key fails with that message, and nothing that uses the program draws.
+
+The `WebLibrary` target stages the compiler folder when the wasm tree is configured with `GE_WEB_SHADER_COMPILER_DIR` (the `BrowserShaderCompilerAssets` output). `Tools/Web/build_web_package.py` copies it into the package. A page downloads it only when it first compiles a shader.
+
 ## The web Player
 
 `Tools/Web/export_web_player.py` moves the programs that the program index names out of the staged shader cache and into `shader-programs/<key>.shaderpkg` beside `WebPlayer.js`. `shaders.gepak` keeps the program index and the rest of the cache. The Player (`Apps/Player/Source/WebMain.cpp`) installs its fetcher before the application starts, because materials compile during start, and advances it at the start of each frame. The editor's web build runs the same export, so its output folder holds the same `shader-programs` folder.

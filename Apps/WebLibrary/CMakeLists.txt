@@ -97,6 +97,15 @@ add_custom_command(TARGET WebLibrary POST_BUILD
         ${CMAKE_CURRENT_SOURCE_DIR}/opengine-core-binding.js
         $<TARGET_FILE_DIR:WebLibrary>/opengine-core-binding.js
     COMMENT "Staging opengine-core-binding.js beside the engine module")
+# The browser shader compiler beside the module: WorkerShaderCompiles loads it in a Worker when a page
+# first makes a shader that no cook has. Tools/ShaderCook/Browser builds it (BrowserShaderCompilerAssets).
+if(GE_WEB_SHADER_COMPILER_DIR)
+    include("${CMAKE_SOURCE_DIR}/cmake/BrowserShaderCompiler.cmake")
+    ge_stage_browser_compiler_folder(WebLibrary)
+else()
+    message(STATUS "WebLibrary: GE_WEB_SHADER_COMPILER_DIR is not set, so the module is staged without the "
+                   "browser shader compiler and a page's own shaders fail to compile")
+endif()
 if(NOT GE_WASM_SINGLE_THREAD)
     # Classic asyncify's rewind window must not run the pthread mailbox pump (the WebEditor's
     # patch; Tools/Web/patch_check_mailbox.py says why). ge_create is that window here.

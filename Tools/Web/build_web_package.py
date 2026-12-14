@@ -21,6 +21,8 @@ The package, flat so the facade finds the engine module beside itself (its defau
                                     defines its contents: the built-in shaders, the engine GLSL)
     opengine-core-programs/         the cooked material programs, one file each, which the module
                                     fetches when a material first needs one (engine_pack.py)
+    opengine-core-shader-compiler/  the browser shader compiler (Tools/ShaderCook/Browser), which
+                                    the module loads in a Worker when a page first makes a shader
     coi-serviceworker.js, .LICENSE the isolation worker for hosts without headers: its scope is this
                                     folder, which must hold the engine module (the threaded
                                     build's workers start from opengine-core.mt.js)
@@ -78,6 +80,11 @@ kBuilds = ("st", "mt")
 kFacadeName = "opengine.mjs"
 kBindingName = "opengine-core-binding.js"
 kEnginePackName = "opengine-core.gepak"
+# The browser shader compiler beside the module (WorkerShaderCompiles): the WebLibrary target stages it
+# when the wasm tree is configured with GE_WEB_SHADER_COMPILER_DIR. Both trees stage the same files.
+kCompilerFolder = "opengine-core-shader-compiler"
+kCompilerFiles = ("worker.mjs", "compiler.mjs", "spirv.mjs", "glslc.mjs", "glslc.wasm", "spirv-opt.mjs",
+                  "spirv-opt.wasm", "naga-browser.wasm")
 # On the site the pack is split: GitHub refuses a file over 100 MB, and a release asset, the
 # other place a large file can live, answers without CORS headers, so a page cannot read it.
 kPackPartsIndex = "opengine-core.gepak.parts.json"
@@ -168,12 +175,18 @@ def ModuleFiles(build: str) -> tuple[str, str]:
     return f"opengine-core.{build}.js", f"opengine-core.{build}.wasm"
 
 
+def CompilerFiles() -> list[str]:
+    """The browser shader compiler's files, relative to the package root."""
+    return [f"{kCompilerFolder}/{name}" for name in kCompilerFiles]
+
+
 def PackageFiles() -> list[str]:
     """Every file of the package outside examples/, relative to its root."""
     files = [kFacadeName, *kDeclarations, kComponentTypes, kBindingName, kEnginePackName,
              *kDocuments, *kServiceWorker, kNoticesName, "LICENSE", "package.json"]
     for build in kBuilds:
         files.extend(ModuleFiles(build))
+    files.extend(CompilerFiles())
     return sorted(files)
 
 
@@ -219,8 +232,22 @@ def CommitVersion(repo: Path) -> str:
 
 def ModuleProblems(directory: Path, build: str, allowStub: bool) -> list[str]:
     """What keeps `directory` from holding a loadable `build` module; empty when it does."""
+    return FileProblems(directory, (*ModuleFiles(build), kBindingName), allowStub)
+
+
+def CompilerProblems(directory: Path, allowStub: bool) -> list[str]:
+    """What keeps `directory` from holding the browser shader compiler beside its module."""
+    problems = FileProblems(directory, CompilerFiles(), allowStub)
+    if problems:
+        problems.append(f"configure the wasm tree of {directory} with GE_WEB_SHADER_COMPILER_DIR, "
+                        "the BrowserShaderCompilerAssets output, and build WebLibrary again")
+    return problems
+
+
+def FileProblems(directory: Path, names, allowStub: bool) -> list[str]:
+    """What keeps the files `names` under `directory` from being packaged; empty when nothing does."""
     problems = []
-    for name in (*ModuleFiles(build), kBindingName):
+    for name in names:
         path = directory / name
         if not path.is_file():
             problems.append(f"{path} is missing")
@@ -236,6 +263,7 @@ def CopyModules(directories: dict[str, Path], out: Path, allowStub: bool) -> Non
     problems = []
     for build, directory in directories.items():
         problems += ModuleProblems(directory, build, allowStub)
+    problems += CompilerProblems(directories["mt"], allowStub)
     bindings = {build: directory / kBindingName for build, directory in directories.items()}
     if not problems and bindings["st"].read_bytes() != bindings["mt"].read_bytes():
         problems.append(f"{bindings['st']} and {bindings['mt']} differ: the two trees were built "
@@ -248,6 +276,7 @@ def CopyModules(directories: dict[str, Path], out: Path, allowStub: bool) -> Non
         for name in ModuleFiles(build):
             shutil.copy2(directory / name, out / name)
     shutil.copy2(bindings["st"], out / kBindingName)
+    shutil.copytree(directories["mt"] / kCompilerFolder, out / kCompilerFolder)
 
 
 def EsbuildCommand(esbuild: Path) -> list[str]:
@@ -517,6 +546,7 @@ def Check(out: Path, archiveTool: Path, allowStub: bool, reportSizes: bool) -> l
         return problems
     for build in kBuilds:
         problems += ModuleProblems(out, build, allowStub)
+    problems += CompilerProblems(out, allowStub)
     image = JoinPack(out)
     if image or not allowStub:
         problems += PackProblems(image, archiveTool)
