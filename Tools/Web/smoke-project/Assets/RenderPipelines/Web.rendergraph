@@ -2193,6 +2193,12 @@
     },
     {
       "enabled": true,
+      "id": "Outline",
+      "output": "LDRFinal",
+      "type": "Outline"
+    },
+    {
+      "enabled": true,
       "id": "TemporalFxaa",
       "input": "LDRFinal",
       "output": "LDRFxaa",

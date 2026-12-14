@@ -7,6 +7,7 @@
 #include "Mathematics/Ray.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Passes/OutlineRenderer.h"
 #include "SceneView/SceneViewCameraPose.h"
 #include "SceneView/SceneViewProjection.h"
 #include "SceneView/SceneViewTools.h"
@@ -835,14 +836,10 @@ class SceneViewController
 
     SceneViewGridRenderer m_GridRenderer;
 
-    // Persistent descriptor-set cache for the skinned selection-mask variant,
-    // keyed by the atlas buffer handle that PerFrameWritePool returns. The pool
-    // cycles through a small fixed set of buffers (one per frame-in-flight) so
-    // after the first few frames every handle has a cached DS and further frames
-    // only do a hash-map lookup instead of allocating + updating a transient
-    // set. Created with transient=false so the device owns them for the
-    // editor's lifetime.
-    std::unordered_map<uint64_t, Rendering::DescriptorSetHandle> m_SelectionMaskSkinnedDSByBuffer;
+    // The selection and hover outline: the runtime OutlineEffect's mask and composite passes.
+    Rendering::Passes::OutlineRenderer m_Outline;
+    // The sample count of the mask pipelines last requested ahead of the first selection.
+    uint32_t m_OutlinePipelinesRequestedSamples = 0;
 
     // Frame-cache for the selection/hover silhouette mask. The mask is a retained
     // pool-persistent texture; the geometry pass that fills it (and the per-entity
@@ -865,14 +862,6 @@ class SceneViewController
     // a contributor is in the set — otherwise an inspector edit to a held-selected
     // tree would leave a persistently stale silhouette.
     bool m_OutlineMaskHasPlugin = false;
-
-    // Fires a one-shot JobSystem task that pre-compiles the SV_Selection_Mask
-    // and SV_Selection_Mask_Skinned pipelines on a worker thread. The runtime
-    // `GetOrCreatePipelineVariant` calls hash to the same canonical desc so they
-    // hit the pre-warmed cache and skip the ~10ms vkCreateGraphicsPipelines
-    // stall on first selection.
-    void SchedulePipelinePreWarm();
-    bool m_PipelinePreWarmScheduled = false;
 
     struct MeasureEndpointEditState
     {

@@ -60,6 +60,7 @@
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffectPresets.h"
+#include "Components/Rendering/PostProcessEffects/OutlineEffect.h"
 #include "Components/Rendering/PostProcessEffects/ScreenSpaceReflectionsEffect.h"
 #include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
 #include "Components/Rendering/PostProcessEffects/VhsEffect.h"
@@ -382,6 +383,12 @@ constexpr EffectFieldIO kHeatDistortionIO[]{
 constexpr EffectFieldIO kVignetteIO[]{
     {.FieldName = "Intensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
     {.FieldName = "Smoothness", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+};
+
+constexpr EffectFieldIO kOutlineIO[]{
+    {.FieldName = "Thickness", .HasClamp = true, .ClampMin = 0.5f, .ClampMax = 16.0f},
+    {.FieldName = "VisibleEdgeStrength", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "HiddenEdgeStrength", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
 };
 
 // The hand schema hard-failed the load on an out-of-table blendMode; the
@@ -719,6 +726,16 @@ constexpr EffectSettingsField kVignetteSettings[]{
     PP_SETTING("vignetteColorG", VignetteColorG),
     PP_SETTING("vignetteColorB", VignetteColorB),
     PP_SETTING("vignetteStackOrder", VignetteStackOrder),
+};
+
+constexpr EffectSettingsField kOutlineSettings[]{
+    PP_BLEND(OutlineColorR),
+    PP_BLEND(OutlineColorG),
+    PP_BLEND(OutlineColorB),
+    PP_BLEND(OutlineColorA),
+    PP_BLEND(OutlineThickness),
+    PP_BLEND(OutlineVisibleStrength),
+    PP_BLEND(OutlineHiddenStrength),
 };
 
 constexpr EffectSettingsField kCrtSettings[]{
@@ -1639,6 +1656,33 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.VignetteColorG     = Math::Clamp01(vig->Color.g);
                 out.Settings.VignetteColorB     = Math::Clamp01(vig->Color.b);
                 out.Settings.VignetteStackOrder = vig->StackOrder;
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<OutlineEffect>(),
+        .ComponentName = "OutlineEffect",
+        .DisplayName = "Outline",
+        .Description = "Outline around the entities that carry an Outlined component",
+        .IconPath = "Icons/PostFX/Outline.svg",
+        .FieldIO = kOutlineIO,
+        .SettingsFields = kOutlineSettings,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (const auto* outline = world.GetComponent<GameEngine::Components::OutlineEffect>(entity);
+                outline && outline->Enabled)
+            {
+                out.Settings.OutlineColorR = Math::Clamp01(outline->Color.r);
+                out.Settings.OutlineColorG = Math::Clamp01(outline->Color.g);
+                out.Settings.OutlineColorB = Math::Clamp01(outline->Color.b);
+                out.Settings.OutlineColorA = Math::Clamp01(outline->Color.a);
+                out.Settings.OutlineThickness = std::clamp(outline->Thickness, 0.5f, 16.0f);
+                out.Settings.OutlineVisibleStrength = Math::Clamp01(outline->VisibleEdgeStrength);
+                out.Settings.OutlineHiddenStrength = Math::Clamp01(outline->HiddenEdgeStrength);
             }
         },
     });

@@ -332,8 +332,7 @@ if(GLSLC_EXECUTABLE)
     # Add tonemap and shadow-moment shaders to compile lists
     list(APPEND FRAGMENT_SHADERS tonemap.frag copy.frag evsm_write.frag evsm_blur_h.frag evsm_blur_v.frag
                                 msm_write.frag msm_blur_h.frag msm_blur_v.frag
-                                bloom_threshold.frag bloom_downsample.frag bloom_combine.frag cas.frag post_fx_ldr_stack.frag selection_outline.frag selection_mask.frag selection_mask_alpha.frag)
-    list(APPEND VERTEX_SHADERS selection_mask.vert selection_mask_alpha.vert)
+                                bloom_threshold.frag bloom_downsample.frag bloom_combine.frag cas.frag post_fx_ldr_stack.frag)
     # Lens flare (instanced additive screen-space quads)
     list(APPEND VERTEX_SHADERS lens_flare.vert)
     list(APPEND FRAGMENT_SHADERS decal_projector.frag decal_projector_ms.frag)
@@ -910,6 +909,7 @@ set(RENDERING_CORE_SOURCES
     Source/Passes/TemporalDither.cpp
     Source/Passes/TonemapPass.cpp
     Source/Passes/HdrColorFxPass.cpp
+    Source/Passes/OutlineRenderer.cpp
     Source/Passes/CubeLutPreviewSources.cpp
     Source/Passes/PixelPerfectUpscalePass.cpp
     Source/Passes/ViewCompositePass.cpp
@@ -1489,9 +1489,11 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(view_composite fullscreen_noinput.vert view_composite.frag)
     _ge_add_shaderpkg_graphics(solidcolor fullscreen_noinput.vert solidcolor.frag)
     _ge_add_shaderpkg_graphics(letterbox_overlay fullscreen_noinput.vert letterbox_overlay.frag)
-    _ge_add_shaderpkg_graphics(selection_outline fullscreen_noinput.vert selection_outline.frag)
-    _ge_add_shaderpkg_graphics(selection_mask selection_mask.vert selection_mask.frag)
-    _ge_add_shaderpkg_graphics(selection_mask_alpha selection_mask_alpha.vert selection_mask_alpha.frag)
+    # Outline effect: mask draws (static, skinned, alpha-tested) and the composite.
+    _ge_add_shaderpkg_graphics(outline_composite fullscreen_noinput.vert outline_composite.frag)
+    _ge_add_shaderpkg_graphics(outline_mask outline_mask.vert outline_mask.frag)
+    _ge_add_shaderpkg_graphics(outline_mask_skinned outline_mask_skinned.vert outline_mask.frag)
+    _ge_add_shaderpkg_graphics(outline_mask_alpha outline_mask_alpha.vert outline_mask_alpha.frag)
     # Default world debug pipeline used by RenderServices (Editor Scene/Game view)
     _ge_add_shaderpkg_graphics(world_debug world_debug.vert world_debug.frag)
     _ge_add_shaderpkg_graphics(world_depthonly world_debug.vert world_depthonly.frag)

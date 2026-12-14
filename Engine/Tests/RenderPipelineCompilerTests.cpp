@@ -1664,6 +1664,7 @@ TEST(RenderPipelineCompilerFleet, AllRepoBlueprintsCompileWithoutErrors)
     int fileCount = 0;
     int errorFiles = 0;
     int totalWarnings = 0;
+    int legacyKeyWarnings = 0;
     int duplicatePublishWarnings = 0;
     int unreadOcclusionHzbWarnings = 0;
 

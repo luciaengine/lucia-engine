@@ -1,6 +1,6 @@
 #version 450
 
-// Selection mask draw (skinned meshes).
+// Outline mask draw (skinned meshes).
 //
 // Samples the shared bone palette atlas SSBO (owned by RenderServices /
 // SkinPaletteAtlas, bound at set 0 / binding 12) to produce the animated
@@ -11,7 +11,7 @@
 //   - Binding 4, location 6: uvec4 joints (R16G16B16A16_UINT)
 //   - Binding 5, location 7: vec4 weights
 //
-// The push-constant layout is shared with selection_mask.vert. uVPM is
+// The push-constant layout is shared with outline_mask.vert. uVPM is
 // viewProj * model combined on the CPU. uMaskParams.w stores the atlas
 // offset (in bone-slot units; one slot = 3 vec4 rows in the mat3x4 layout,
 // see Includes/bone_palette.glsl) for this entity's palette; entities with

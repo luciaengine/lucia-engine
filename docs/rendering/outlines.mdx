@@ -1,0 +1,51 @@
+---
+title: Outlines
+description: Draw an outline around chosen objects with the Outlined component and the Outline post effect, with separate strengths for the edges in front of the scene and the edges behind it.
+---
+
+The Outline post effect draws a band of color around the screen silhouette of chosen objects: a target under the cursor, an item to pick up, a unit in a strategy game, a quest object. The editor's selection outline is the same effect.
+
+![The editor's scene view of the outline capture scene at a recorded pose: a sphere above a lit plane, the scene view gizmo at the sphere's origin, and the horizon behind](img/outline-effect-scene.png)
+
+## Choose the outlined objects
+
+Add an `Outlined` component to each entity to outline. The effect draws the entity's `MeshRenderer` and, while `IncludeDescendants` is on, the mesh renderers of all its children, as one shape. Disable the component to remove the outline; nothing else changes.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `Outlined.IncludeDescendants` | true | Outline the meshes of the entity's descendants with it, as one shape. Off outlines only the entity's own mesh. |
+
+A mesh draws in the outline only when the view draws it: its renderer is enabled, it is not a shadows-only caster, the entity is active in the hierarchy, and its render layers meet the camera's culling mask.
+
+## Turn on the effect
+
+Attach an `OutlineEffect` component to the same entity as a `PostProcessVolume`. The volume blends its values like any other volume property, so a trigger volume can fade an outline in. A view with no `OutlineEffect` in its volumes draws no outline.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `OutlineEffect.Enabled` | true | Whether this volume gives the outline. False pins it off where the volume applies. |
+| `OutlineEffect.Color` | white | The outline color. Its alpha scales both strengths. |
+| `OutlineEffect.Thickness` | 2 | The width of the outline in screen pixels, 0.5 to 16. |
+| `OutlineEffect.VisibleEdgeStrength` | 1 | The opacity of the outline next to the parts of the object that are in front of the scene. |
+| `OutlineEffect.HiddenEdgeStrength` | 0.3 | The opacity of the outline next to the parts that the scene hides. 0 hides the outline behind walls; 1 draws it through them at full strength. |
+
+Both strengths at 0 turn the effect off.
+
+## What it costs
+
+The effect does nothing in a frame where no entity has an enabled `Outlined` component or no volume gives the effect. Otherwise it adds two passes per view:
+
+- **Mask.** It draws each outlined mesh once into a one-channel mask at the size of the view, with no shading. With different visible and hidden strengths, the mask has two channels and the meshes draw a second time against the scene depth to find the visible parts. Equal strengths skip that draw and the depth test.
+- **Composite.** A full-screen pass searches the mask around each pixel, out to the thickness, and blends the outline color over the image. Its cost grows with the square of the thickness.
+
+The effect runs after the color grade and before anti-aliasing, so the outline is not tone mapped and the anti-aliasing smooths its edge.
+
+## Limits
+
+- One outline color and thickness per view: all outlined objects in a view share the values that its volumes blend to. Objects that need different colors in the same frame need separate views or a material effect.
+- The visible test compares the outline mesh with the scene depth through a small depth bias. A mesh that the scene draws at a lower level of detail than the outline mesh, or a surface very close behind another, can show a hidden strength at a few edge pixels.
+- Alpha-tested foliage draws in the outline as a solid shape, unless an editor package gives an alpha mask for it (the editor selection of a tree does).
+
+## In the editor
+
+The Scene View's selection and hover outline uses the same mask and composite passes. Its color and thickness come from the Scene View settings, and it always draws through every surface. The Scene View draws game outlines too, so an `Outlined` object shows its game outline while you edit.
