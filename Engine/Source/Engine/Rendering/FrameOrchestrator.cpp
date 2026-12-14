@@ -1360,7 +1360,7 @@ bool FrameOrchestrator::BuildFrameGraph(Rendering::RenderGraph::RGFrame& frame,
     Pipeline::ViewStagesRG effectiveStages{};
     effectiveStages.Ends = effectStageEnds.empty() ? params.ViewStages.Ends : std::span<const uint32_t>(effectStageEnds);
     effectiveStages.OnStageDeclared = params.ViewStages.OnStageDeclared;
-
+    effectiveStages.OnFrameDeclared = params.ViewStages.OnFrameDeclared;
 
     // ── Stage G: app-frame-global GPU-driven work, declared ONCE per app
     // frame into the first frame stream that gets here (the "owner frame").
