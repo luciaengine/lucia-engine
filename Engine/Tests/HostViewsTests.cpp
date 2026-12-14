@@ -3,6 +3,7 @@
 
 #include "Engine/Hosting/HostViews.h"
 
+#include "CBTTerrainECS/Systems/RegisterCBTSystems.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/LightPhotometry.h"
 #include "Components/Rendering/PostProcessEffects/DepthPixelationEffect.h"
@@ -14,6 +15,8 @@
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Engine/Rendering/IEnvironmentSource.h" // complete type for ImageBasedLightingFeature's unique_ptr
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
@@ -31,9 +34,12 @@
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/Sky/SkySettings.h"
 #include "Rendering/Sky/SkySunState.h"
+#include "RepoRenderGraph.h"
 #include "ScopedPipelineFrame.h"
 #include "SharedHeadlessDevice.h"
 #include "StagedTestPaths.h"
+#include "TerrainECS/Systems/RegisterTerrainSystems.h"
+#include "TerrainGrass/RegisterTerrainGrass.h"
 #include "WorldOnlyPipeline.h"
 
 #include <gtest/gtest.h>
@@ -63,12 +69,18 @@ constexpr ColorLinear kRed{1.0f, 0.0f, 0.0f, 1.0f};
 // The default material can take a few frames to reach a drawable pipeline.
 constexpr uint32_t kMaxFrames = 16;
 
-ECS::EntityHandle SpawnCamera(ECS::World& world, const Mathematics::WorldPosition& eye)
+// exposure: a fixed linear exposure; 0 keeps the camera's default exposure.
+ECS::EntityHandle SpawnCamera(ECS::World& world, const Mathematics::WorldPosition& eye, float exposure = 0.0f)
 {
     const ECS::EntityHandle camera = world.CreateEntity();
     Components::Camera component{};
     component.FovY = 45.0f;
     component.NearZ = 0.1f;
+    if (exposure > 0.0f)
+    {
+        component.ExposureControl = Components::ExposureMode::Fixed;
+        component.Exposure = exposure;
+    }
     world.AddComponentImmediate(camera, component);
     world.AddComponentImmediate(camera, Components::Transform::FromTRS(eye, Quaternion::Identity(),
                                                                        Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
@@ -173,11 +185,13 @@ class HostFrameRunner
         if (!m_Scene.Device->BeginFrame())
             return false;
         m_Frame.BeginFrame(m_FrameIndex++);
-        record(*m_Scene.Views);
-        m_Scene.Views->PrepareViews(*m_Scene.World, m_CanvasWidth, m_CanvasHeight);
+        // The order of a RuntimeHost frame: the world's tick extracts it, then the host prepares the recorded views.
         services.BeginWorldDrawFrame();
+        services.GetPerFrameWritePool().BeginFrame(m_Scene.Device->GetFrameAdvanceToken());
         m_Hierarchy.Update(*m_Scene.World, 0.0f);
         m_Extraction.Update(*m_Scene.World, 0.0f);
+        record(*m_Scene.Views);
+        m_Scene.Views->PrepareViews(*m_Scene.World, m_CanvasWidth, m_CanvasHeight);
         services.BuildWorldBatchKeys();
         services.Materials().FinalizeFrameBuffers();
 
@@ -186,8 +200,9 @@ class HostFrameRunner
         services.Spine().BuildFrameGraph(m_Frame, params);
         inspect(m_Frame);
 
+        const RenderGraph::RGTexture canvas = m_Scene.Views->CanvasImage(m_Frame);
         const auto canvasTicket =
-            RequestTextureReadbackRG(m_Scene.Device, m_Frame, m_Scene.Views->CanvasImage(m_Frame, false), "HostViews.Canvas");
+            canvas.IsValid() ? RequestTextureReadbackRG(m_Scene.Device, m_Frame, canvas, "HostViews.Canvas") : nullptr;
         std::vector<std::shared_ptr<RGReadbackTicket>> targetTickets;
         for (const RenderTargetTextureHandle target : targets)
             targetTickets.push_back(RequestTextureReadbackRG(
@@ -198,7 +213,8 @@ class HostFrameRunner
         m_Scene.Device->WaitForIdle();
         m_Scene.Views->EndFrame();
 
-        if (!canvasTicket || !canvasTicket->TryGet(images.Canvas))
+        images.Canvas = {};
+        if (canvas.IsValid() && (!canvasTicket || !canvasTicket->TryGet(images.Canvas)))
             return false;
         images.Targets.assign(targetTickets.size(), {});
         for (size_t index = 0; index < targetTickets.size(); ++index)
@@ -666,9 +682,9 @@ TEST(HostViewsTests, ATargetsFirstRowIsTheBottomOfTheImage)
     EXPECT_NEAR(AlphaAt(images.Canvas, kCenter, kLowerRow), 0.0f, 1e-3f) << "the canvas keeps the screen's row order";
 }
 
-// A frame whose views all draw into render targets re-presents the last composite. Before any composite, the
-// canvas is transparent.
-TEST(HostViewsTests, AFrameWithNoCanvasViewShowsTheLastComposite)
+// A frame whose views all draw into render targets has no canvas image: the host presents nothing. The next frame
+// with a canvas view starts the canvas transparent.
+TEST(HostViewsTests, AFrameWithNoCanvasViewHasNoCanvasImage)
 {
     HostViewsScene scene;
     std::string reason;
@@ -677,24 +693,23 @@ TEST(HostViewsTests, AFrameWithNoCanvasViewShowsTheLastComposite)
     ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
     const RedTargetFrame red(scene);
     const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const Mathematics::RectInt half{0, 0, kViewSize / 2, kViewSize};
     const auto targetOnly = [&](HostViews& views)
     { views.Record({.Camera = red.Away, .Target = red.Target, .Viewport = rect, .Clear = kRed}); };
     const auto canvasRed = [&](HostViews& views) { views.Record({.Camera = red.Away, .Viewport = rect, .Clear = kRed}); };
+    const auto canvasLeftRed = [&](HostViews& views)
+    { views.Record({.Camera = red.Away, .Viewport = half, .Scissor = half, .Clear = kRed}); };
     const auto none = [](RenderGraph::RGFrame&) {};
-    constexpr uint32_t kCenter = kViewSize / 2;
     HostFrameRunner runner(scene, kViewSize, kViewSize);
     HostFrameRunner::Images images{};
 
-    ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
-    EXPECT_EQ(AlphaAt(images.Canvas, kCenter, kCenter), 0.0f) << "a canvas with no composite in it is transparent";
     ASSERT_TRUE(runner.Render(canvasRed, {}, images, none));
-    EXPECT_NEAR(HalfAt(images.Canvas, kCenter, kCenter, 0), 1.0f, 1e-3f) << "the canvas view fills the canvas red";
+    EXPECT_NEAR(HalfAt(images.Canvas, kViewSize / 2, kViewSize / 2, 0), 1.0f, 1e-3f) << "the canvas view fills it red";
     ASSERT_TRUE(runner.Render(targetOnly, {}, images, none));
-    for (const uint32_t at : {0u, kCenter, uint32_t{kViewSize - 1}})
-    {
-        EXPECT_NEAR(HalfAt(images.Canvas, at, at, 0), 1.0f, 1e-3f) << "the frame re-presents the last composite";
-        EXPECT_NEAR(AlphaAt(images.Canvas, at, at), 1.0f, 1e-3f);
-    }
+    EXPECT_EQ(images.Canvas.width, 0u) << "a frame with no canvas view has a canvas image";
+    ASSERT_TRUE(runner.Render(canvasLeftRed, {}, images, none));
+    EXPECT_NEAR(HalfAt(images.Canvas, 0, 0, 0), 1.0f, 1e-3f) << "the view fills its half";
+    EXPECT_EQ(AlphaAt(images.Canvas, kViewSize - 1, 0), 0.0f) << "the canvas starts each frame transparent";
 }
 
 // A view whose viewport moves keeps its pooled view: the pool key is the camera, the target and the viewport size.
@@ -736,4 +751,169 @@ TEST(HostViewsTests, AViewNoFrameRecordsIsReleased)
     scene.Views->EndFrame();
     EXPECT_EQ(scene.Services->Views().GetViews().size(), viewsBefore) << "an unrecorded view retires";
 }
+// A material binds a render target before a frame writes it: Realize makes the texture at once, and again at a new
+// size.
+TEST(HostViewsTests, ARealizedTargetHasItsTextureBeforeAFrameWritesIt)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    Engine::Renderer::RenderTargetTextures& targets = scene.Views->Targets();
+    const RenderTargetTextureHandle target =
+        targets.Create(RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::RGBA8_UNORM, false, "Realized"});
+    const TextureHandle first = targets.Realize(target);
+    ASSERT_TRUE(first.IsValid());
+    EXPECT_EQ(targets.Texture(target), first);
+    EXPECT_EQ(targets.Width(target), uint32_t{kViewSize});
+    EXPECT_EQ(targets.Realize(target), first) << "a texture at its size is made once";
+    targets.Resize(target, kViewSize / 2, kViewSize);
+    const TextureHandle resized = targets.Realize(target);
+    ASSERT_TRUE(resized.IsValid());
+    EXPECT_NE(resized, first) << "a new size makes a new texture";
+    EXPECT_EQ(targets.Width(target), uint32_t{kViewSize / 2});
+    targets.Destroy(target);
+}
+
+// The web library's pipeline, in place of the world-only pipeline the scene pins.
+bool PinWebPipeline(RenderServices& services)
+{
+    namespace P = Engine::Renderer::Pipeline;
+    P::RenderPipelineNodeRegistry& nodes = *services.Spine().GetPipelineNodeRegistry();
+    TerrainECS::RegisterTerrainPipelineNodes(nodes);
+    CBTTerrainECS::RegisterCBTPipelineNodes(nodes);
+    TerrainGrass::RegisterTerrainGrassPipelineNodes(nodes);
+    const std::optional<P::RenderPipelineBlueprint> blueprint =
+        GameEngine::Testing::CompileRepoRenderGraph("Apps/WebLibrary/Assets/RenderPipelines/Web.rendergraph", nodes);
+    if (!blueprint)
+        return false;
+    services.Spine().SetActiveRenderPipelineBlueprint(std::move(*blueprint));
+    return true;
+}
+
+// Over the web pipeline, a canvas view with no clear keeps the alpha of what it draws: its pixels with no surface
+// are transparent, so the view composites over the views before it.
+TEST(HostViewsTests, ACanvasViewWithNoClearIsTransparentWhereItDrawsNothing)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_FALSE(scene.Material.IsNull()) << "the cube's material did not compile";
+    ASSERT_TRUE(PinWebPipeline(*scene.Services)) << "the web pipeline did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, scene.Material, CubeAt({0.0, 0.0, 0.0}, 0.3f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kRed, .Layers = RenderLayerMask::None()});
+        views.Record({.Camera = camera, .Viewport = rect});
+    };
+    constexpr uint32_t kCenter = kViewSize / 2;
+    constexpr uint32_t kLast = kViewSize - 1;
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    // The cube's pipeline can take a few frames to draw: the frames go on until the red shows around a darker cube.
+    const auto composited = [&](const HostFrameRunner::Images& i)
+    {
+        const float red = HalfAt(i.Canvas, 0, 0, 0);
+        return red > 0.0f && HalfAt(i.Canvas, kLast, kLast, 0) > 0.0f && HalfAt(i.Canvas, kCenter, kCenter, 0) < red;
+    };
+    const bool shown = runner.RenderUntil(record, {}, images, composited);
+    for (const uint32_t corner : {0u, kLast})
+    {
+        EXPECT_GT(HalfAt(images.Canvas, corner, corner, 0), 0.0f)
+            << "the second view hides the first view's red: its pixels with no surface are opaque";
+        EXPECT_NEAR(HalfAt(images.Canvas, corner, corner, 1), 0.0f, 1e-4f) << "the empty pixels add no colour";
+        EXPECT_NEAR(AlphaAt(images.Canvas, corner, corner), 1.0f, 1e-3f);
+    }
+    ASSERT_TRUE(shown) << "the cube never covered the red at the center";
+    EXPECT_NEAR(AlphaAt(images.Canvas, kCenter, kCenter), 1.0f, 1e-3f) << "the cube is opaque";
+}
+
+// A target view stores scene-linear values at exposure 1: a reference-white surface stores 1, as in a three.js
+// render target, whatever sensor the world's settings default to.
+TEST(HostViewsTests, ATargetViewStoresAReferenceWhiteSurfaceAsOne)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_TRUE(PinWebPipeline(*scene.Services)) << "the web pipeline did not compile";
+    const GUID white = GUID::Generate();
+    const Engine::Renderer::Material* registered = scene.Services->Materials().RegisterMaterialFromDocument(
+        white, MaterialDocument::CreateUnlitTextured("HostViewsTests.White"), Rendering::MaterialKeyword::None,
+        Engine::Renderer::MaterialSystem::BaseCompileMode::Synchronous);
+    ASSERT_TRUE(registered && registered->GetGraphicsPipelineId().IsValid()) << "the unlit material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, white, CubeAt({0.0, 0.0, 0.0}, 0.3f));
+    // The camera of a three.js page: a fixed exposure of 1, so the canvas shows reference white as 1.
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0}, 1.0f);
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(
+        RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, false, "HostViewsTests.White"});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        views.Record({.Camera = camera, .Target = target, .Viewport = rect, .Clear = kTransparent});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const RenderTargetTextureHandle targets[] = {target};
+    constexpr uint32_t kCenter = kViewSize / 2;
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    ASSERT_TRUE(runner.RenderUntil(record, targets, images,
+                                   [&](const HostFrameRunner::Images& i)
+                                   { return AlphaAt(i.Targets.front(), kCenter, kCenter) > 0.99f; }))
+        << "the cube never covered the target's center";
+    for (uint32_t channel = 0; channel < 3; ++channel)
+        EXPECT_NEAR(HalfAt(images.Targets.front(), kCenter, kCenter, channel), 1.0f, 1e-2f)
+            << "channel " << channel << ": the target holds the surface at another exposure than the canvas";
+}
+
+// A target view's exposure is the fixed 1 whatever the world's grading carries: the world's exposure compensation
+// grades the canvas's sensor, and the target's override zeroes it before the camera stamp scales the exposure.
+TEST(HostViewsTests, ATargetViewStoresReferenceWhiteAsOneUnderWorldExposureCompensation)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_TRUE(PinWebPipeline(*scene.Services)) << "the web pipeline did not compile";
+    const GUID white = GUID::Generate();
+    const Engine::Renderer::Material* registered = scene.Services->Materials().RegisterMaterialFromDocument(
+        white, MaterialDocument::CreateUnlitTextured("HostViewsTests.WhiteEv"), Rendering::MaterialKeyword::None,
+        Engine::Renderer::MaterialSystem::BaseCompileMode::Synchronous);
+    ASSERT_TRUE(registered && registered->GetGraphicsPipelineId().IsValid()) << "the unlit material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, white, CubeAt({0.0, 0.0, 0.0}, 0.3f));
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0}, 1.0f);
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(
+        RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                "HostViewsTests.WhiteEv"});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto record = [&](HostViews& views)
+    {
+        // The world's grading carries +1 EV of exposure compensation. Extraction rewrites the world
+        // settings every frame, so the test sets them where the frame reads them: after the extraction
+        // and before PrepareViews.
+        Engine::Renderer::PostProcessSettings worldSettings{};
+        worldSettings.ExposureCompensationEv = 1.0f;
+        scene.Services->SetWorldPostProcessSettings(world.GetWorldId(), worldSettings);
+        views.Record({.Camera = camera, .Target = target, .Viewport = rect, .Clear = kTransparent});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const RenderTargetTextureHandle targets[] = {target};
+    constexpr uint32_t kCenter = kViewSize / 2;
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    ASSERT_TRUE(runner.RenderUntil(record, targets, images,
+                                   [&](const HostFrameRunner::Images& i)
+                                   { return AlphaAt(i.Targets.front(), kCenter, kCenter) > 0.99f; }))
+        << "the cube never covered the target's center";
+    for (uint32_t channel = 0; channel < 3; ++channel)
+        EXPECT_NEAR(HalfAt(images.Targets.front(), kCenter, kCenter, channel), 1.0f, 1e-2f)
+            << "channel " << channel << ": the world's compensation scaled the target's fixed exposure";
+}
+
 } // namespace

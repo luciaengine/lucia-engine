@@ -6,7 +6,7 @@
 // (asset handles, pointers), so their results are read back as unsigned.
 const kUnsignedExports = [
     'ge_load_asset', 'ge_reflection_json', 'ge_last_error', 'ge_animation_clips',
-    'ge_mesh_create', 'ge_material_create', 'ge_texture_create', 'ge_skin_create',
+    'ge_mesh_create', 'ge_material_create', 'ge_texture_create', 'ge_render_target_create', 'ge_skin_create',
 ];
 // These return a 64-bit entity id, which reaches JavaScript as a signed BigInt; it is read back
 // as the unsigned 64-bit value, whole. An entity id argument is a bigint too, as a type id is.
@@ -19,7 +19,7 @@ const kSignedExports = [
     'ge_field_get', 'ge_field_set', 'ge_query_begin', 'ge_query_next_chunk', 'ge_query_end',
     'ge_animation_play', 'ge_animation_pause',
     'ge_mesh_destroy', 'ge_material_update', 'ge_material_destroy', 'ge_entity_set_renderer', 'ge_texture_update',
-    'ge_texture_destroy', 'ge_material_set_texture',
+    'ge_texture_destroy', 'ge_material_set_texture', 'ge_render_target_resize', 'ge_frame_view',
     'ge_skin_destroy', 'ge_skin_set_pose', 'ge_entity_set_skin', 'ge_entity_set_morph_weights',
 ];
 // The position of each entity id argument, by export. A wasm i64 argument takes any bigint modulo

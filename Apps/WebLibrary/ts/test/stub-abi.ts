@@ -114,6 +114,13 @@ export interface StubMaterial {
 
 export interface StubTexture {
     width: number; height: number; srgb: number; usage: number; mips: number; format: number; rgba: number[]; uploads: number;
+    /** A render target (ge_render_target_create): views write it, and ge_texture_update refuses it. */
+    renderTarget: boolean;
+}
+
+/** One view ge_frame_view recorded, as its 72-byte block holds it. */
+export interface StubFrameView {
+    camera: EntityId; target: number; clears: boolean; viewport: number[]; scissor: number[]; clear: number[]; samples: number;
 }
 
 export interface StubSlot { texture: number; transform: number[]; wrap: number; filter: number }
@@ -143,6 +150,10 @@ export class StubAbi implements Abi {
     readonly materials = new Map<number, StubMaterial>();
     /** The textures ge_texture_create made, by handle. */
     readonly textures = new Map<number, StubTexture>();
+    /** The views ge_frame_view recorded since the last ge_tick. */
+    frameViews: StubFrameView[] = [];
+    /** The views each ge_tick drew, one list per tick. */
+    readonly frames: StubFrameView[][] = [];
     /** The slots ge_material_set_texture bound, by material handle, by slot. */
     readonly slots = new Map<number, Array<StubSlot | undefined>>();
     /** The mesh and material ge_entity_set_renderer bound, by entity. */
@@ -218,6 +229,8 @@ export class StubAbi implements Abi {
 
     ge_tick(): number {
         this.calls.push('ge_tick');
+        this.frames.push(this.frameViews);
+        this.frameViews = [];
         this.onTick?.();
         this.updateAssets();
         return 0;
@@ -424,14 +437,53 @@ export class StubAbi implements Abi {
         if (format === 1 && srgb !== 0) return this.fail('ge_texture_create: an RGBA16 float texture is not sRGB');
         if (byteCount !== width * height * texelBytes(format)) return this.fail(`ge_texture_create: ${byteCount} bytes is not a ${width}x${height} image of format ${format}`);
         const handle = this.m_NextResource++;
-        this.textures.set(handle, { width, height, srgb, usage, mips, format, rgba: Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount)), uploads: 1 });
+        this.textures.set(handle, {
+            width, height, srgb, usage, mips, format, rgba: Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount)), uploads: 1,
+            renderTarget: false,
+        });
         return handle;
+    }
+
+    ge_render_target_create(desc: Ptr): number {
+        const [width, height, srgb, usage, mips, format] = new Uint32Array(this.m_Buffer, desc, 6);
+        this.calls.push(`ge_render_target_create(${width}x${height})`);
+        if (format > 1 || usage !== 0) return this.fail(`ge_render_target_create: format ${format} and usage ${usage} make no render target`);
+        const handle = this.m_NextResource++;
+        this.textures.set(handle, { width, height, srgb, usage, mips, format, rgba: [], uploads: 0, renderTarget: true });
+        return handle;
+    }
+
+    ge_render_target_resize(texture: number, width: number, height: number): number {
+        this.calls.push(`ge_render_target_resize(${texture}, ${width}x${height})`);
+        const stub = this.textures.get(texture);
+        if (!stub?.renderTarget) return this.fail(`ge_render_target_resize: ${texture} is not a live render target handle.`);
+        stub.width = width;
+        stub.height = height;
+        return 0;
+    }
+
+    ge_frame_view(view: Ptr): number {
+        const data = new DataView(this.m_Buffer, view, 72);
+        const ints = (at: number) => [0, 1, 2, 3].map((i) => data.getInt32(at + 4 * i, true));
+        const record: StubFrameView = {
+            camera: data.getBigUint64(0, true), target: data.getUint32(8, true), clears: (data.getUint32(12, true) & 1) !== 0,
+            viewport: ints(16), scissor: ints(32), clear: [0, 1, 2, 3].map((i) => data.getFloat32(48 + 4 * i, true)),
+            samples: data.getUint32(64, true),
+        };
+        this.calls.push(`ge_frame_view(${record.target})`);
+        if (record.target !== 0 && !this.textures.get(record.target)?.renderTarget) {
+            return this.fail(`ge_frame_view: ${record.target} is not a live render target handle.`);
+        }
+        if (!this.m_World.has(record.camera)) return this.fail(`ge_frame_view: entity ${entityText(record.camera)} does not exist`);
+        this.frameViews.push(record);
+        return 0;
     }
 
     ge_texture_update(texture: number, pixels: Ptr, byteCount: number): number {
         this.calls.push(`ge_texture_update(${texture})`);
         const stub = this.textures.get(texture);
         if (!stub) return this.fail(`ge_texture_update: ${texture} is not a live texture handle.`);
+        if (stub.renderTarget) return this.fail(`ge_texture_update: ${texture} is a render target, which its views write; it takes no pixels.`);
         if (byteCount !== stub.width * stub.height * texelBytes(stub.format)) return this.fail('ge_texture_update: a texture keeps its size');
         stub.rgba = Array.from(new Uint8Array(this.m_Buffer, pixels, byteCount));
         ++stub.uploads;

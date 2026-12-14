@@ -114,6 +114,11 @@ Engine::Renderer::RenderServices* WebLibraryApplication::GetRenderServices() con
     return context ? context->GetRenderServices() : nullptr;
 }
 
+HostViews* WebLibraryApplication::GetHostViews() const
+{
+    return m_Host->GetHostViews();
+}
+
 void WebLibraryApplication::Update(float64 deltaTime)
 {
     m_LastRenderDeltaTime = static_cast<float>(deltaTime);

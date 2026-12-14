@@ -808,6 +808,7 @@ set(EDITOR_SOURCES
 	Source/DebugServer/RenderGraphResourceFilter.cpp
 	Source/DebugServer/ScreenshotCaptureWait.cpp
 	Source/DebugServer/ScrollSequence.cpp
+	Source/DebugServer/ScrollTargetResolution.cpp
 	Source/DebugServer/Terrain/PlanetPageOverlayHandler.cpp
 	Source/DebugServer/Terrain/TerrainDebugHandlers.cpp
 	Source/DebugServer/Terrain/TerrainStrokeTarget.cpp

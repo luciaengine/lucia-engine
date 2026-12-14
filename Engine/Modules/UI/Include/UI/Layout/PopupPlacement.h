@@ -74,16 +74,16 @@ inline AnchoredPopupPosition PlacePopupBelowOrAbove(const PopupRect& viewport,
     return {ClampPopupToViewport(viewport, anchor.X, desiredY, popupWidth, popupHeight, margin), *side};
 }
 
-// Where a submenu opens from: the menu panel that holds its parent row, and that row.
+// Where a submenu opens from: the rect its near edge follows, and the parent row.
 struct SubmenuAnchor
 {
-    PopupRect ParentPanel; // border box of the panel the parent row sits in
-    float RowTop = 0.0f;   // top edge of the parent row
+    PopupRect AnchorRect; // rect the submenu's near edge follows, panel or row
+    float RowTop = 0.0f;  // top edge of the parent row
 };
 
-// Places a submenu beside its parent panel, never over it. Its left edge sits `gap` past the
-// parent panel's right edge; when the right side has no room and the left side has, its right
-// edge sits `gap` before the parent panel's left edge, and when neither side has room it takes
+// Places a submenu beside its anchor rect, never over it. Its left edge sits `gap` past the
+// rect's right edge; when the right side has no room and the left side has, its right
+// edge sits `gap` before the rect's left edge, and when neither side has room it takes
 // the roomier one. Its first row is level with the parent row: `firstRowInset` is the distance
 // from the submenu panel's top edge to its first row (border plus top padding). The result is
 // clamped to the viewport inset by `margin`, so a submenu wider than the room on either side
@@ -98,10 +98,10 @@ inline PopupPosition PlaceSubmenuInViewport(const PopupRect& viewport,
 {
     const float viewportLeft = viewport.X + margin;
     const float viewportRight = viewport.X + viewport.Width - margin;
-    const float rightX = anchor.ParentPanel.X + anchor.ParentPanel.Width + gap;
-    const float leftX = anchor.ParentPanel.X - gap - popupWidth;
+    const float rightX = anchor.AnchorRect.X + anchor.AnchorRect.Width + gap;
+    const float leftX = anchor.AnchorRect.X - gap - popupWidth;
     const float roomRight = viewportRight - rightX;
-    const float roomLeft = anchor.ParentPanel.X - gap - viewportLeft;
+    const float roomLeft = anchor.AnchorRect.X - gap - viewportLeft;
 
     float desiredX = rightX;
     if (roomRight < popupWidth && (roomLeft >= popupWidth || roomLeft > roomRight))
