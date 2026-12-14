@@ -1864,7 +1864,6 @@
    "Engine/Include/Engine/Rendering/DrawCommandProducer.h": 1,
    "Engine/Include/Engine/Rendering/DrawStreamLookupKey.h": 1,
    "Engine/Include/Engine/Rendering/Pipeline/Nodes/ClearColorBackdrop.h": 1,
-   "Engine/Include/Engine/Rendering/Pipeline/Nodes/ComputeDescriptorScratch.h": 1,
    "Engine/Include/Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h": 1,
    "Engine/Include/Jobs/CompileServerClient.h": 1,
    "Engine/Include/Jobs/CompileServerUtil.h": 1,
