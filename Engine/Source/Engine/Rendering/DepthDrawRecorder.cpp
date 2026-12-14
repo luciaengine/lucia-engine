@@ -1626,10 +1626,10 @@ void DeclareIndexedOwnerCompaction(RenderGraph::RGFrame& frame, IDevice& device,
         if (!shaderModules[i])
             return;
         auto& program = programs[i];
-        for (uint32_t slot = 0; slot < bindingCounts[i]; ++slot)
+        for (uint32_t bindingSlot = 0; bindingSlot < bindingCounts[i]; ++bindingSlot)
         {
-            const bool image = i == 0 && slot == 0;
-            DescriptorBinding binding{slot, image ? DescriptorType::StorageImage : DescriptorType::StorageBuffer,
+            const bool image = i == 0 && bindingSlot == 0;
+            DescriptorBinding binding{bindingSlot, image ? DescriptorType::StorageImage : DescriptorType::StorageBuffer,
                                        1, kShaderStageCompute};
             if (image)
             {
