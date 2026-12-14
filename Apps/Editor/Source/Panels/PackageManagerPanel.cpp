@@ -14,6 +14,7 @@
 #include "Types/Fnv1a.h"
 #include "UI/Controls/Splitter.h"
 #include "UI/Controls/TextField.h"
+#include "UI/Controls/Toggle.h"
 #include "UI/Controls/WeightedPane.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/UIElement.h"
@@ -397,6 +398,8 @@ void PackageManagerPanel::RefreshList()
     }
 
     m_Entries = entries;
+    // The resolver groups disabled packages last. Keep the switch in place when it changes.
+    std::ranges::sort(m_Entries, {}, &PackageManagerEntry::Name);
     ApplyFilter();
 }
 
@@ -456,9 +459,22 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
         row->AddClass("missing");
     row->SetTooltip("Select to manage this package");
 
-    // Line 1: name + version, then the kind pill pushed to the right.
     auto main = std::make_unique<UIElement>();
     main->AddClass("pkg-row-main");
+
+    auto toggle = std::make_unique<Toggle>();
+    toggle->SetId("pkg-toggle-" + entry.Name);
+    toggle->SetValueWithoutNotify(entry.Enabled);
+    toggle->SetEnabled(static_cast<bool>(m_Actions.Toggle));
+    toggle->SetTooltip(std::string(entry.Enabled ? "Disable " : "Enable ") + entry.Name +
+                       " when the project reopens");
+    toggle->SetOnValueChanged([this, name = entry.Name](const bool& enabled) {
+        RunAction([this, name, enabled](std::string& error) {
+            return m_Actions.Toggle({name}, !enabled, error);
+        }, std::string(enabled ? "Enabled '" : "Disabled '") + name + "' — applies on project reopen.");
+    });
+    main->AddChild(std::move(toggle));
+
     if (Editor::GetPackagePreviewsEnabled())
         main->AddChild(MakePackageIcon(entry, false));
     main->AddChild(MakeLabel("pkg-row-name", entry.Name));
@@ -467,10 +483,9 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
     rowSpacer->AddClass("pkg-row-spacer");
     main->AddChild(std::move(rowSpacer));
     // Status badges share the main row and keep its height stable.
-    const bool showDisabled = !entry.Enabled && !entry.Missing;
     const bool showDrift =
         !entry.Missing && (entry.MountDrift || (entry.Enabled != entry.Mounted));
-    if (entry.Missing || showDisabled || showDrift)
+    if (entry.Missing || showDrift)
     {
         auto badges = std::make_unique<UIElement>();
         badges->AddClass("pkg-row-badges");
@@ -481,12 +496,6 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
             badge->AddClass("pkg-badge");
             badge->AddClass("missing");
             badge->SetText("MISSING");
-            badges->AddChild(std::move(badge));
-        }
-        if (showDisabled)
-        {
-            auto badge = MakeLabel("pkg-badge", "DISABLED");
-            badge->AddClass("disabled");
             badges->AddChild(std::move(badge));
         }
         if (showDrift)
@@ -565,6 +574,8 @@ void PackageManagerPanel::RebuildDetail(const std::vector<PackageManagerEntry>& 
     kindRow->AddChild(MakePill(entry.SourceKind, KindLabel(entry.SourceKind)));
     kindRow->AddChild(MakeLabel("pkg-detail-state", entry.Enabled ? "enabled" : "disabled"));
     m_DetailContainer->AddChild(std::move(kindRow));
+    if (!entry.Description.empty())
+        m_DetailContainer->AddChild(MakeLabel("pkg-description", entry.Description));
 
     if (Editor::GetPackagePreviewsEnabled() && !entry.ScreenshotPath.empty())
     {
@@ -601,7 +612,8 @@ void PackageManagerPanel::RebuildDetail(const std::vector<PackageManagerEntry>& 
         }
     }
     BuildDetailInfo(*m_DetailContainer, entry);
-    BuildDetailActions(*m_DetailContainer, entry);
+    if (entry.SourceKind != "engine")
+        BuildDetailActions(*m_DetailContainer, entry);
 }
 
 void PackageManagerPanel::ToggleSelectedPackages(bool disable)
@@ -669,21 +681,6 @@ void PackageManagerPanel::BuildDetailActions(UIElement& detail, const PackageMan
 
     const std::string name = entry.Name;
 
-    auto toggle = MakeActionButton("pkg-toggle-" + name, entry.Enabled ? "Disable" : "Enable");
-    const bool disable = entry.Enabled;
-    toggle->RegisterEventHandler(kEventButtonClick, [this, name, disable](UIEvent&) {
-        if (!m_Actions.Toggle)
-            return;
-        RunAction([this, name, disable](std::string& outError)
-                  { return m_Actions.Toggle({name}, disable, outError); },
-                  std::string(disable ? "Disabled '" : "Enabled '") + name +
-                      "' — applies on project reopen.");
-    });
-    actions->AddChild(std::move(toggle));
-
-    // Engine packages are implicit (staged next to the executable): there is no
-    // manifest entry to remove — disabling is the opt-out.
-    if (entry.SourceKind != "engine")
     {
         const bool confirming = m_ConfirmRemovePackage == name;
         auto remove =
@@ -767,7 +764,7 @@ void PackageManagerPanel::BuildDetailActions(UIElement& detail, const PackageMan
 
     // Locate: recover a file: package whose directory moved. Offered for missing
     // non-git rows (embedded rows relocate into file: specs too).
-    if (entry.Missing && entry.SourceKind != "git" && entry.SourceKind != "engine")
+    if (entry.Missing && entry.SourceKind != "git")
     {
         auto pathField = std::make_unique<TextField>();
         pathField->SetId("pkg-path-" + name);
