@@ -1224,6 +1224,17 @@ TEST_F(MeshClusterLODAssetTest, RefusesNonopaqueNonfiniteAndUnresolvedTextureMat
     }
 }
 
+// The same triangles as a sorted list, so two index lists compare equal when they hold the
+// same triangles in any order; the vertex cache reorders a cut, which keeps its triangles.
+std::vector<std::array<uint32, 3>> SortedTriangles(const Vector<uint32>& indices)
+{
+    std::vector<std::array<uint32, 3>> triangles;
+    for (size_t tri = 0; tri < indices.size() / 3; ++tri)
+        triangles.push_back({indices[tri * 3], indices[tri * 3 + 1], indices[tri * 3 + 2]});
+    std::sort(triangles.begin(), triangles.end());
+    return triangles;
+}
+
 // The far chain simplifies the whole coarse mesh. LOD0 stays the resident cut that streamed
 // units refine, and every generated level carries the error of that cut on top of its own.
 TEST_F(MeshClusterLODAssetTest, LodGenerationBuildsAFarChainOverTheUnchangedResidentCut)
@@ -1448,8 +1459,9 @@ TEST_F(MeshClusterLODAssetTest, ManagerDrainRejectsChangedGroupsIncludingItsInli
     const auto path = project / "Assets" / "generated.gecluster";
     ASSERT_TRUE(Cook(path)) << m_Error;
     JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue(pool);
     AssetManager manager;
-    ASSERT_TRUE(manager.Initialize(project / "Assets", &pool, project / "AssetDatabase.assetdb", project / ".Cache"));
+    ASSERT_TRUE(manager.Initialize(project / "Assets", &readQueue, project / "AssetDatabase.assetdb", project / ".Cache"));
     // Update drains completed reloads through its enabled hot-reload path.
     manager.SetHotReloadEnabled(true);
     manager.WaitForStartupScan();
