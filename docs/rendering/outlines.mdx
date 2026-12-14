@@ -5,6 +5,8 @@ description: Draw an outline around chosen objects with the Outlined component a
 
 The Outline post effect draws a band of color around the screen silhouette of chosen objects: a target under the cursor, an item to pick up, a unit in a strategy game, a quest object. The editor's selection outline is the same effect.
 
+![The editor's scene view of the outline capture scene at a recorded pose: a sphere above a lit plane, the scene view gizmo at the sphere's origin, and the horizon behind](img/outline-effect-scene.png)
+
 ## Choose the outlined objects
 
 Add an `Outlined` component to each entity to outline. The effect draws the entity's `MeshRenderer` and, while `IncludeDescendants` is on, the mesh renderers of all its children, as one shape. Disable the component to remove the outline; nothing else changes.
