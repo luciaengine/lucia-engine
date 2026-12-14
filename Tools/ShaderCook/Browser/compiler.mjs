@@ -64,7 +64,7 @@ function translateSpirv(translator, words) {
     return text;
 }
 
-function compileShaderStage(tools, {sourceName, stage, sources, includeDirectories, defines, reflectionTarget}) {
+function compileShaderStage(tools, {sourceName, stage, sources, includeDirectories, defines, reflectionTarget, optimize = true}) {
     if (!ShaderStages.has(stage)) {
         throw new Error(`Unsupported browser shader stage: ${stage}`);
     }
@@ -83,12 +83,20 @@ function compileShaderStage(tools, {sourceName, stage, sources, includeDirectori
     const includeFlags = includeDirectories.map(path => '-I' + (path === '.' ? SourceRoot : sourcePath(path)));
     const defineFlags = defines.map(define => '-D' + define);
     let words;
-    if (reflectionTarget) {
-        runCompiler(glslc, [stageFlag, '--target-env=' + reflectionTarget, '-O0',
+    if (reflectionTarget || !optimize) {
+        runCompiler(glslc, [stageFlag, '--target-env=' + (reflectionTarget || 'vulkan1.1'), '-O0',
             ...defineFlags, ...includeFlags, entryFile, '-o', SourceSpirv],
             `${sourceName} SPIR-V reflection input`, diagnostics);
         const spirv = glslc.FS.readFile(SourceSpirv);
         words = Array.from(new Uint32Array(spirv.buffer, spirv.byteOffset, spirv.length / 4));
+        if (!optimize) {
+            // The -O0 SPIR-V is the render input too: the sampler split still runs (combined
+            // samplers need it); the -O compile and the optimizer's other passes are skipped.
+            optimizer.FS.writeFile(SourceSpirv, spirv);
+            runCompiler(optimizer, ['--split-combined-image-sampler', SourceSpirv, '-o', SplitSpirv],
+                `${sourceName} sampler split`, diagnostics);
+            return {wgsl: translateSpirv(tools.translator, normalizeSpirv(optimizer.FS.readFile(SplitSpirv))), words};
+        }
     }
     runCompiler(glslc, ['-E', stageFlag, '-DGE_WGSL_COOK=1',
         ...defineFlags, ...includeFlags, entryFile, '-o', PreprocessedSource],
@@ -111,7 +119,9 @@ function compileShaderStage(tools, {sourceName, stage, sources, includeDirectori
 /**
  * Loads the browser compiler assets. The returned function compiles one GLSL
  * stage to {wgsl, words}: its WGSL, and its SPIR-V words for reflection when the
- * request names a reflectionTarget. Paths in a request are relative to its sources.
+ * request names a reflectionTarget. A request with optimize === false takes the -O0
+ * SPIR-V through naga directly (the -O vs -O0 decision). Paths in a request are
+ * relative to its sources.
  */
 export async function createBrowserShaderCompiler(toolDirectory) {
     const [glslc, optimizer, translator, glslcWasm, optimizerWasm] = await Promise.all([
