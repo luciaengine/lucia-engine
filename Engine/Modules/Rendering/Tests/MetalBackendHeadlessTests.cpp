@@ -2182,8 +2182,16 @@ TEST(MetalFrameSync, ShutdownFreesTheFramePacingSemaphore)
     EXPECT_TRUE(freed.load()) << "Shutdown kept the frame-pacing semaphore";
 }
 
-TEST(MetalDeviceInitialization, ForwardShaderSpecializationRequiresOptIn)
+TEST(MetalDeviceInitialization, ForwardShaderSpecializationDefaultsOnAndHonorsEnvOverride)
 {
+    {
+        const Tests::ScopedEnvVar cleared("GE_METAL_TRY_FORWARD_SPECIALIZATION", nullptr);
+        auto device = CreateHeadlessMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        EXPECT_TRUE(device->GetCapabilities().prefersForwardShaderSpecialization);
+        device->Shutdown();
+    }
     for (const bool enabled : {false, true})
     {
         SCOPED_TRACE(enabled);
