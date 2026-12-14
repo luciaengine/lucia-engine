@@ -2436,6 +2436,7 @@ endif()
                 Tests/MaskVertexAlphaDepthTests.cpp
                 Tests/SkinnedDeformationMotionTests.cpp
                 Tests/ZeroEnvelopeDepthTests.cpp
+                Tests/ThreeSpaceAdapterGpuTests.cpp
                 Tests/DisabledInHierarchyTests.cpp
                 Tests/SceneViewHiddenInHierarchyTests.cpp
                 Tests/ExtractionFastPathTests.cpp

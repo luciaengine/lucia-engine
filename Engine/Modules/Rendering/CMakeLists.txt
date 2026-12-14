@@ -3045,6 +3045,7 @@ if(GTest_FOUND)
             Tests/SurfaceShaderTemplateTests.cpp
             Tests/ProjectSurfaceSceneGrabTests.cpp
             Tests/ForwardAdapterVariantCompileTests.cpp
+            Tests/ThreeSpaceAdapterCompileTests.cpp
             Tests/VertexDeformationClockTests.cpp
             Tests/DeformationMotionVariantTests.cpp
             Tests/ImpostorBakeVariantTests.cpp
