@@ -24,11 +24,13 @@
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <sstream>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace GameEngine
@@ -423,8 +425,29 @@ static bool ResolvesInMaterialDirectory(const std::filesystem::path& reference,
 {
     if (materialDir.empty() || reference.is_absolute())
         return false;
+    const uint64_t generation = ShaderSourceCache::Get().Generation();
+    std::string key = materialDir.generic_string();
+    key += '\n';
+    key += reference.generic_string();
+    static std::mutex s_Mutex;
+    static uint64_t s_Generation = UINT64_MAX;
+    static std::unordered_map<std::string, bool> s_Cache;
+    {
+        std::lock_guard<std::mutex> lock(s_Mutex);
+        if (s_Generation != generation)
+        {
+            s_Cache.clear();
+            s_Generation = generation;
+        }
+        if (const auto it = s_Cache.find(key); it != s_Cache.end())
+            return it->second;
+    }
     std::error_code ec;
-    return std::filesystem::exists((materialDir / reference).lexically_normal(), ec);
+    const bool found = std::filesystem::exists((materialDir / reference).lexically_normal(), ec);
+    std::lock_guard<std::mutex> lock(s_Mutex);
+    if (s_Generation == generation)
+        s_Cache.try_emplace(std::move(key), found);
+    return found;
 }
 
 // True where the native text of a path is narrow (macOS, Linux). There a path is absolute
@@ -558,6 +581,34 @@ static void MergeSurfaceShaderVariantDefines(std::vector<std::string>& defines,
     for (const std::string& line :
          ShaderComposer::DiagnoseUnreadKeywords(surfaceSource, keywords, surfaceShader))
         Logger::Log::Warning("{}", line);
+}
+
+// Adds the defines of a page vertex program from its modifier source: GE_THREE_VERTEX_PROGRAM when it
+// defines ThreeVertexMain (adapter_vertex.glsl), and GE_THREE_VARYINGS when it declares `// @threeVaryings`.
+// Returns why the modifier is refused, or an empty string.
+std::string AddPageVertexProgramDefines(const std::string& modifierSource, std::vector<std::string>& defines)
+{
+    const auto hasDefine = [&defines](std::string_view name)
+    { return std::find(defines.begin(), defines.end(), name) != defines.end(); };
+    if (modifierSource.empty() || !hasDefine("HAS_VERTEX_MODIFIER"))
+        return {};
+    const std::string code = StripComments(modifierSource);
+    const bool pageProgram = code.find("ThreeVertexMain(") != std::string::npos;
+    const bool threeVaryings = modifierSource.find("// @threeVaryings") != std::string::npos;
+    if (pageProgram && code.find("ModifyVertex(") != std::string::npos)
+        return "it defines both ThreeVertexMain and ModifyVertex. A page vertex program defines only "
+               "vec4 ThreeVertexMain(InstanceData inst).";
+    if (threeVaryings && !pageProgram)
+        return "it declares @threeVaryings, which only a page vertex program writes. Define "
+               "vec4 ThreeVertexMain(InstanceData inst), or remove @threeVaryings.";
+    if (threeVaryings && (hasDefine("GE_USER_PARTICLE_BUFFER") || hasDefine("GE_MESH_FIELD_INPUTS")))
+        return "its @threeVaryings take varying locations 8-13, which the particle and mesh field inputs of "
+               "the surface use. Use a surface without those inputs.";
+    if (pageProgram)
+        defines.emplace_back("GE_THREE_VERTEX_PROGRAM");
+    if (threeVaryings)
+        defines.emplace_back("GE_THREE_VARYINGS");
+    return {};
 }
 
 } // namespace
@@ -967,6 +1018,13 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
     if (haveSurface)
         MergeSurfaceShaderVariantDefines(result.defines, source.surfaceShader, source.keywords, surfaceSource, materialDir, key);
 
+    const std::filesystem::path vertexModifierPath =
+        source.vertexModifier.empty() ? std::filesystem::path{}
+                                   : ResolveShaderReference(source.vertexModifier, materialDir, context);
+    std::string modifierSource;
+    if (!vertexModifierPath.empty())
+        ShaderSourceCache::Get().ReadText(vertexModifierPath, modifierSource);
+
     // Either modifier form deforms vertices; the vertex adapter guards the clock fields on this one define.
     // It is read from the merged list, which holds a graph's @sg-variant tag also under a key without the bit.
     {
@@ -990,6 +1048,13 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
             !hasDefine("GE_COMPAT_PROFILE") && !hasDefine("GE_MOTION_VECTORS") &&
             !hasDefine("GE_PROCEDURAL_VERTEX_OUTPUT") && !hasDefine("HAS_VERTEX_OUTPUT_MODIFIER"))
             result.defines.push_back("GE_PACK_DEPTH_UV1_X");
+    }
+    if (const std::string refusal = AddPageVertexProgramDefines(modifierSource, result.defines); !refusal.empty())
+    {
+        const std::string message = "ShaderComposer: vertex modifier '" + source.vertexModifier + "': " + refusal;
+        addError(message);
+        Logger::Log::Error("{}", message);
+        return result; // invalid (no sources) — the build fails loudly
     }
 
     // Named texture slots: resolve the surface's `@texture` declarations to
@@ -1062,9 +1127,6 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
     // GE_Props block substituted into both adapters. Every declaration error is a
     // compose failure carrying file:line, so it reaches the Shader Errors panel
     // and the inspector's diagnostics; the material keeps its last good shader.
-    const std::filesystem::path vertexModifierPath =
-        source.vertexModifier.empty() ? std::filesystem::path{}
-                                   : ResolveShaderReference(source.vertexModifier, materialDir, context);
     std::shared_ptr<const ShaderPropertyTable> declared = ShaderPropertyTableCache::Instance().Resolve(
         ShaderPropertyTableInputs{fsPath, haveSurface ? resolvedSurfacePath : std::filesystem::path{},
                                   vertexModifierPath});
@@ -1086,9 +1148,6 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
         Logger::Log::Warning("ShaderComposer: {}", w.Format("warning"));
     if (haveSurface && declared->HasSurfaceDeclarations)
     {
-        std::string modifierSource;
-        if (!vertexModifierPath.empty())
-            ShaderSourceCache::Get().ReadText(vertexModifierPath, modifierSource);
         const std::string surfaceCode =
             StripComments(surfaceSource) + IncludedShaderCode(surfaceSource, resolvedSurfacePath, includeRoots);
         const std::string modifierCode =

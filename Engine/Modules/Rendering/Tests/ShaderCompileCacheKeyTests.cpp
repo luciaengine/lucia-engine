@@ -1432,3 +1432,101 @@ TEST(ShaderCompileCacheKey, AMissWithoutACompilerAsksTheFetcherForTheProgramAndR
     EXPECT_FALSE(missing.pending);
     EXPECT_NE(missingErr.find("no cooked program"), std::string::npos) << missingErr;
 }
+
+namespace
+{
+struct DeferredProbe
+{
+    int Requests = 0;
+    DeferredProgramCompile Program;
+    DeferredCompileStart Answer = DeferredCompileStart::Pending;
+};
+DeferredProbe g_DeferredProbe;
+
+DeferredCompileStart RecordDeferredCompile(const DeferredProgramCompile& program, std::string& outError)
+{
+    ++g_DeferredProbe.Requests;
+    g_DeferredProbe.Program = program;
+    if (g_DeferredProbe.Answer == DeferredCompileStart::Failed)
+        outError = "ERROR: probe.frag:2: 'undeclared' : undeclared identifier";
+    return g_DeferredProbe.Answer;
+}
+
+// A web page that compiles its own shaders: no compiler in process, a fetcher, and a deferred compiler.
+struct CompilerOffWithDeferredCompiler
+{
+    CompilerOffWithDeferredCompiler()
+    {
+        g_DeferredProbe = {};
+        ShaderCompileService::SetDeferredCompiler(&RecordDeferredCompile);
+    }
+    ~CompilerOffWithDeferredCompiler() { ShaderCompileService::SetDeferredCompiler(nullptr); }
+    CompilerOffWithFetcher Fetcher;
+};
+} // namespace
+
+// A fragment stage of `tree` that includes Includes/probe_color.glsl, cached under `cacheRoot`.
+ShaderProgramCompileRequest MakeIncludingFragmentRequest(const TempTree& tree, const fs::path& cacheRoot)
+{
+    auto request = MakeInlineRequest(cacheRoot, tree.Root / "probe.frag", "deferred",
+                                     "#version 450\n#include \"probe_color.glsl\"\n"
+                                     "layout(location = 0) out vec4 color;\nvoid main() { color = ProbeColor(); }\n",
+                                     "fs");
+    request.includeDirs = {tree.Root / "Includes"};
+    return request;
+}
+
+TEST(ShaderCompileCacheKey, AMissWithADeferredCompilerCompilesInTheBackgroundAndTheNextProbeServesTheResult)
+{
+    TempTree tree("ge_cachekey_deferred");
+    fs::create_directories(tree.Root / "Includes");
+    std::ofstream(tree.Root / "Includes" / "probe_color.glsl") << "vec4 ProbeColor() { return vec4(0.25); }\n";
+    // The browser compiler's output for the stage: this process's SPIR-V for it.
+    ShaderProgramCompileResult reference{};
+    COMPILE_OR_SKIP(MakeIncludingFragmentRequest(tree, tree.Root / "Reference"), reference);
+    const std::vector<uint8_t>& spirv = reference.stageBytes.at("fs");
+
+    CompilerOffWithDeferredCompiler deferred;
+    const auto request = MakeIncludingFragmentRequest(tree, tree.Root / "User");
+    ShaderProgramCompileResult pending{};
+    std::string err;
+    EXPECT_FALSE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::Wgsl, pending, &err));
+    EXPECT_TRUE(pending.pending) << err;
+    ASSERT_EQ(g_DeferredProbe.Requests, 1);
+    EXPECT_EQ(g_FetchProbe.Requests, 0) << "a program no index names is not fetched";
+    const DeferredProgramCompile& program = g_DeferredProbe.Program;
+    EXPECT_EQ(program.Key, reference.outputDir.filename().string());
+    EXPECT_EQ(program.ShaderPkgPath, tree.Root / "User" / program.Key / "program.shaderpkg");
+    ASSERT_EQ(program.Stages.size(), 1u);
+    EXPECT_EQ(program.Stages[0].Stage, "fs");
+    const std::string& stageRequest = program.Stages[0].RequestJson;
+    EXPECT_NE(stageRequest.find("\"stage\":\"frag\""), std::string::npos) << stageRequest;
+    EXPECT_NE(stageRequest.find("ProbeColor() { return vec4(0.25); }"), std::string::npos)
+        << "the request carries its #include closure";
+
+    // The Worker answers: the program is saved where the next probe looks, and served without a compile.
+    std::vector<DeferredStageResult> stages(1);
+    stages[0].Stage = "fs";
+    stages[0].Words.resize(spirv.size() / sizeof(uint32_t));
+    std::memcpy(stages[0].Words.data(), spirv.data(), spirv.size());
+    stages[0].Wgsl = "@fragment fn main() {}";
+    ASSERT_TRUE(ShaderCompileService::FinishDeferredCompile(program, std::move(stages), err)) << err;
+    ShaderCompileService::OnCookedProgramFetchSettled();
+    ShaderProgramCompileResult served{};
+    ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::Wgsl, served, &err)) << err;
+    EXPECT_EQ(g_DeferredProbe.Requests, 1) << "a hit compiles nothing";
+    const std::vector<uint8_t>& wgsl = served.stageBytes.at("fs");
+    EXPECT_EQ(std::string(wgsl.begin(), wgsl.end()), "@fragment fn main() {}");
+    EXPECT_TRUE(served.meta.Stages.contains("fs")) << "the saved program carries its reflection";
+
+    // A program whose compile failed is the compiler's error, not pending.
+    g_DeferredProbe.Answer = DeferredCompileStart::Failed;
+    auto broken = MakeInlineRequest(tree.Root / "User", tree.Root / "probe.frag", "broken",
+                                    "#version 450\nvoid main() { undeclared = 1; }\n", "fs");
+    ShaderProgramCompileResult failed{};
+    std::string failedErr;
+    EXPECT_FALSE(ShaderCompileService::CompileProgramToCache(broken, ShaderSourceKind::Wgsl, failed, &failedErr));
+    EXPECT_FALSE(failed.pending);
+    EXPECT_NE(failedErr.find("'undeclared' : undeclared identifier"), std::string::npos) << failedErr;
+    EXPECT_EQ(g_FetchProbe.Requests, 0);
+}

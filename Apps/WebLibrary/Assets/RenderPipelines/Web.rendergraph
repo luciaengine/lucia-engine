@@ -1766,6 +1766,7 @@
       "pushConstants": {
         "ditherMode": 0,
         "exposure": 1.0,
+        "preserveAlpha": 1,
         "useAutoExposure": 0
       },
       "samplers": {
@@ -2190,6 +2191,12 @@
         "crtActive": 0.0
       },
       "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "Outline",
+      "output": "LDRFinal",
+      "type": "Outline"
     },
     {
       "enabled": true,

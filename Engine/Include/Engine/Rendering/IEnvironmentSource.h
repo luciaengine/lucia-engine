@@ -22,7 +22,6 @@ class IDevice;
 namespace Engine::Renderer
 {
 class ImageBasedLightingFeature;
-struct FeatureCullingContext;
 
 /// The three-color ambient gradient tint (scene-linear RGB). White is the identity.
 struct EnvironmentAmbientGradientTint
@@ -155,12 +154,6 @@ class IEnvironmentSource
     // Invoked by the IBL generation node only when the digest changed or on first
     // use; the feature then convolves the capture cube into the IBLSet.
     virtual void ScheduleBake(const EnvironmentBakeContext& ctx) = 0;
-
-    // GPU culling submissions for the source's own capture views, forwarded from
-    // ImageBasedLightingFeature::OnScheduleCulling once per frame (before
-    // GPUCullingPipeline::EndFrame). A source that captures the scene submits
-    // its capture frusta here; an analytic sky has nothing to cull.
-    virtual void ScheduleCulling(const FeatureCullingContext& /*ctx*/) {}
 };
 
 } // namespace Engine::Renderer

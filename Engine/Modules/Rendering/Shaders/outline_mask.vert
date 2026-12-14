@@ -1,6 +1,6 @@
 #version 450
 
-// Selection mask draw (static meshes).
+// Outline mask draw (static meshes).
 //
 // Reads only the position attribute from the standard interleaved core
 // vertex buffer (Position + Normal + UV0, stride 32). Normal/UV streams
@@ -22,12 +22,12 @@ layout(push_constant) uniform PC
     vec4 uWindParams;   // x frequency, y spatial scale, z height, w base Y
 } pc;
 
-float SelectionMaskWindHash(vec3 p)
+float OutlineMaskWindHash(vec3 p)
 {
     return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
-vec3 ApplySelectionMaskTreeWind(vec3 position)
+vec3 ApplyOutlineMaskTreeWind(vec3 position)
 {
     if (pc.uWindStrength.w < 0.5)
         return position;
@@ -40,7 +40,7 @@ vec3 ApplySelectionMaskTreeWind(vec3 position)
     float time = pc.uMaskExtra.z * max(pc.uWindParams.x, 0.0);
     float spatialScale = max(pc.uWindParams.y, 0.001);
     float spatial = (position.x * 0.21 + position.y * 0.13 + position.z * 0.17) / spatialScale;
-    float seed = SelectionMaskWindHash(floor(position * 0.173 + vec3(pc.uMaskExtra.w * 0.031)));
+    float seed = OutlineMaskWindHash(floor(position * 0.173 + vec3(pc.uMaskExtra.w * 0.031)));
     float edgeFlutter = 0.35;
 
     vec3 wind = pc.uWindStrength.xyz;
@@ -69,5 +69,5 @@ vec3 ApplySelectionMaskTreeWind(vec3 position)
 
 void main()
 {
-    gl_Position = pc.uVPM * vec4(ApplySelectionMaskTreeWind(aPos), 1.0);
+    gl_Position = pc.uVPM * vec4(ApplyOutlineMaskTreeWind(aPos), 1.0);
 }

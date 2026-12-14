@@ -64,43 +64,49 @@ class SkyRenderNode final : public IRenderPipelineNode
     // the view's graph published the ViewParams and HeightFogParams buffers.
     static SkyHeightFog ResolveSkyHeightFog(ViewDeclare& d, const Rendering::SkyRenderer& renderer);
 
-    // The cube the sky binds at uBackdropBlurCube, and how a blurred image backdrop reads it.
-    struct SkyBackdropBlurDraw
+    // The cube the sky binds at uBackdropCube, and how the backdrop reads it.
+    struct SkyBackdropCubeDraw
     {
-        // The prefiltered environment cube's import; invalid when the backdrop draws sharp.
+        // The import of the cube the backdrop reads; invalid when the backdrop draws the equirectangular image.
         Rendering::RenderGraph::RGTexture Import{};
         Rendering::TextureHandle Cube{};
         Rendering::SamplerHandle Sampler{};
         // The cube's mip, its turn about +Y in radians and the scale from the cube to the backdrop's radiance.
-        // A Lod below 0 draws the image sharp.
+        // A Lod below 0 draws the equirectangular image.
         float Lod = -1.0f;
         float RotationRadians = 0.0f;
         float Scale = 0.0f;
-        // The cube's turn about +Y from a direction of the image, the scale from the cube's radiance to the
-        // image's, and the bakes the cube holds: the horizon ring's inputs.
+        // The cube's turn about +Y from a direction of the backdrop image, the scale from the cube's radiance to the
+        // image's, and the version of the cube's content (a bake count or a texture revision): the horizon ring's
+        // inputs.
         float ImageToCubeRadians = 0.0f;
         float CubeToImageScale = 0.0f;
         uint64_t BakeCount = 0;
     };
-    // A blurred draw when SkyBackdropBlur is above 0 and the image-based lighting holds a baked sky cube; else the
-    // default black cube, which the sharp draw does not read.
-    static SkyBackdropBlurDraw ResolveSkyBackdropBlur(Rendering::RenderGraph::RGFrame& frame,
+    // The prefiltered environment cube when SkyBackdropBlur is above 0 and the image-based lighting holds a baked
+    // sky cube; else the backdrop texture at mip 0 when it is a cube; else the default black cube, which the
+    // equirectangular draw does not read.
+    static SkyBackdropCubeDraw ResolveSkyBackdropCube(Rendering::RenderGraph::RGFrame& frame,
                                                       Engine::Renderer::RenderServices& services,
                                                       const Rendering::SkySettings& settings);
-    // True when the frame writes the blurred backdrop's horizon ring: the blur applies and a view reads the
-    // backdrop's horizon (DeclaresSkyHorizonMean). Declare and DeclareForView both use it.
-    static bool UsesBackdropBlurRing(const Engine::Renderer::RenderServices& services,
-                                     const Rendering::SkySettings& settings, const SkyBackdropBlurDraw& blur);
+    // The backdrop texture at mip 0 when it is a cube; else `draw` unchanged.
+    static SkyBackdropCubeDraw ResolveSharpBackdropCube(Rendering::RenderGraph::RGFrame& frame,
+                                                        const Rendering::SkySettings& settings,
+                                                        SkyBackdropCubeDraw draw);
+    // True when the frame writes the cube backdrop's horizon ring: the backdrop draws from a cube and a view reads
+    // the backdrop's horizon (DeclaresSkyHorizonMean). Declare and DeclareForView both use it.
+    static bool UsesBackdropRing(const Engine::Renderer::RenderServices& services,
+                                     const Rendering::SkySettings& settings, const SkyBackdropCubeDraw& blur);
     // The blurred backdrop's horizon ring (sky_backdrop_blur_ring.comp), from the frame's persistent pool. The
     // writer in Declare and the readers in DeclareForView import the same resource by name.
-    static Rendering::RenderGraph::RGTexture ImportBackdropBlurRing(Rendering::RenderGraph::RGFrame& frame);
+    static Rendering::RenderGraph::RGTexture ImportBackdropRing(Rendering::RenderGraph::RGFrame& frame);
     // Declares the pass that writes the horizon ring from `blur`'s cube. Returns the ring, invalid when nothing
     // was declared.
-    Rendering::RenderGraph::RGTexture DeclareBackdropBlurRing(const PipelineDeclareContext& ctx,
+    Rendering::RenderGraph::RGTexture DeclareBackdropRing(const PipelineDeclareContext& ctx,
                                                               Rendering::SkyRenderer& renderer,
-                                                              const SkyBackdropBlurDraw& blur);
+                                                              const SkyBackdropCubeDraw& blur);
     // Writes the horizon ring from the prefiltered `cube` with the parameters at `paramsBuffer` + `paramsOffset`.
-    void RecordBackdropBlurRing(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
+    void RecordBackdropRing(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
                                 Rendering::RenderGraph::RGTexture ring, Rendering::TextureHandle cube,
                                 Rendering::SamplerHandle sampler, Rendering::BufferHandle paramsBuffer,
                                 uint64_t paramsOffset) const;
@@ -151,7 +157,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     std::string m_MultiscatterPassName;
     std::string m_SkyViewLutPassName;
     std::string m_SkyHorizonMeanPassName;
-    std::string m_SkyBackdropBlurRingPassName;
+    std::string m_SkyBackdropRingPassName;
     std::string m_SurfaceSkyViewLutPassName;
     std::string m_SkyIrradianceTablePassName;
 
@@ -176,7 +182,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_MultiscatterDSD;
     Rendering::DescriptorSetDesc m_SkyViewLutDSD;
     Rendering::DescriptorSetDesc m_SkyHorizonMeanDSD;
-    Rendering::DescriptorSetDesc m_SkyBackdropBlurRingDSD;
+    Rendering::DescriptorSetDesc m_SkyBackdropRingDSD;
     Rendering::DescriptorSetDesc m_SkyIrradianceTableDSD;
 };
 

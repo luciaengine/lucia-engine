@@ -179,8 +179,26 @@ export interface Abi {
     ge_texture_create(desc: Ptr, pixels: Ptr, byteCount: number): number;
     /** Writes new pixels of the texture's size; the slots that bind it sample them. */
     ge_texture_update(texture: number, pixels: Ptr, byteCount: number): number;
-    /** Releases a texture; the slots that bind it return to their defaults. */
+    /** Releases a texture or a render target; the slots that bind it return to their defaults. */
     ge_texture_destroy(texture: number): number;
+    /**
+     * Makes a render target from the 32-byte texture description with usage 0: format 0 RGBA8 (sRGB 0 or 1) or
+     * 1 RGBA16 float; mips 1 builds the mip chain after each write. Its texture handle, which a material slot binds
+     * and ge_texture_destroy releases, or 0. Its content is undefined until a view writes it.
+     */
+    ge_render_target_create(desc: Ptr): number;
+    /** Gives a render target a new, unwritten texture of `width` x `height`; the slots that bind it take the new one. */
+    ge_render_target_resize(texture: number, width: number, height: number): number;
+    /**
+     * Records one view of the next frame from a 72-byte block: uint64 camera entity @0; uint32 target @8 (a render
+     * target handle, or 0 for the canvas); uint32 flags @12 (1 clears the destination to the clear color, 0 draws
+     * over it); int32 viewport x, y, width, height @16; int32 scissor @32 (width or height 0: none); float linear
+     * clear RGBA @48; uint32 samples @64 (a render target's view: 1 or 4); 4 unused bytes. Rects are destination
+     * pixels with row 0 first in memory: the bottom row of a render target, the top row of the canvas. ge_tick draws
+     * the recorded views in record order and takes them; a tick with none draws the canvas from the scene's camera,
+     * and a tick whose views all draw into render targets leaves the canvas as it was.
+     */
+    ge_frame_view(view: Ptr): number;
     /** Binds `texture` to a material slot, sampled as a 48-byte block says; texture 0 clears the slot. */
     ge_material_set_texture(material: number, slot: number, texture: number, sampling: Ptr): number;
     /** Makes the entity draw `mesh` with `material`: a MeshRenderer and the mesh's LocalBounds. */

@@ -3,6 +3,7 @@
 #include "Core/Application.h"
 
 #include "Engine/Rendering/Web/CookedProgramFetches.h"
+#include "Engine/Rendering/Web/WorkerShaderCompiles.h"
 
 #include <memory>
 #include <string>
@@ -10,6 +11,7 @@
 namespace GameEngine
 {
 
+class HostViews;
 class RuntimeHost;
 
 namespace Engine::Renderer { class RenderServices; }
@@ -37,6 +39,9 @@ public:
 
     /// Null before Start succeeds and after Shutdown.
     Engine::Renderer::RenderServices* GetRenderServices() const;
+    /// The views the next frame draws and the render targets they draw into; null before Start succeeds and after
+    /// Shutdown.
+    HostViews* GetHostViews() const;
 
 protected:
     void Update(float64 deltaTime) override;
@@ -46,6 +51,7 @@ protected:
 private:
     std::unique_ptr<RuntimeHost> m_Host;
     Engine::Renderer::CookedProgramFetches m_CookedPrograms{"opengine-core-programs"};
+    Engine::Renderer::WorkerShaderCompiles m_PageShaderCompiles{"opengine-core-shader-compiler"};
     float m_LastRenderDeltaTime = 1.0f / 60.0f;
 };
 

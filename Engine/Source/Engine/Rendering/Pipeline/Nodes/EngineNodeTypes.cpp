@@ -17,6 +17,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LightUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/OcclusionCullP2Node.h"
+#include "Engine/Rendering/Pipeline/Nodes/OutlineNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/PixelPerfectUpscaleNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.h"
@@ -310,6 +311,13 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "SunGlare",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<SunGlareRenderNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"output"}, .PublishKeys = {{"output", Names::View::Resolve}}});
+
+    (void)registry.Register(
+        "Outline",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<OutlineNode>(); },
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"output"}, .PublishKeys = {{"output", Names::View::Resolve}}});
 

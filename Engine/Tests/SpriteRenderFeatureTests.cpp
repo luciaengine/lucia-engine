@@ -201,6 +201,7 @@ TEST_F(SpriteWorldDraw, MatchingWorldProducesGpuBatchBeforeForeignWorldIsRejecte
     pixelPerfect.Active = false;
     Services.Views().SetViewPixelPerfect(viewId, pixelPerfect);
     constexpr double kBoundary = 100000256.0;
+    sprite.Lit = true;
     sprite.Center = Mathematics::WorldPosition{kBoundary + 0.25, 0.0, 0.5};
     std::vector<SpriteLightDraw> lightDraws(1);
     lightDraws[0].Position = Mathematics::WorldPosition{kBoundary + 0.5, 0.0, 0.5};
@@ -256,4 +257,40 @@ TEST_F(SpriteWorldDraw, MatchingWorldProducesGpuBatchBeforeForeignWorldIsRejecte
     Services.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::None());
     Feature->BuildViewDraws(Services, viewId, batches);
     EXPECT_TRUE(batches.empty());
+
+    // Unlit sprites use the dedicated fast unlit path (no normal map or lights SSBO allocated),
+    // whereas lit sprites allocate/bind the lights buffer and stay separate from unlit batches.
+    Services.Views().SetViewWorldId(viewId, 12);
+    Services.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::All());
+    camera.view = Mathematics::Matrix4x4{};
+    camera.viewProj = camera.proj * camera.view;
+    SetCameraEye(camera, Mathematics::WorldPosition{});
+    Services.Views().SetCameraData(cameraId, camera, cameraRanges);
+    SpriteDraw unlitA{};
+    unlitA.Texture = registered.Value();
+    unlitA.Center = Mathematics::WorldPosition{0.0, 0.0, 0.5};
+    unlitA.AxisX[0] = unlitA.AxisY[1] = 0.25f;
+    unlitA.Lit = false;
+    SpriteDraw unlitB = unlitA;
+    unlitB.Center = Mathematics::WorldPosition{0.2, 0.0, 0.5};
+    draws = {unlitA, unlitB};
+    Feature->SetSpriteDraws(12, draws);
+    Feature->BuildViewDraws(Services, viewId, batches);
+    ASSERT_EQ(batches.size(), 1u);
+    EXPECT_FALSE(batches[0].Lit);
+    EXPECT_EQ(batches[0].InstanceCount, 2u);
+    EXPECT_FALSE(batches[0].Normal.IsValid());
+    EXPECT_FALSE(batches[0].Lights.IsValid());
+
+    SpriteDraw litSprite = unlitA;
+    litSprite.Lit = true;
+    draws = {unlitA, litSprite};
+    Feature->SetSpriteDraws(12, draws);
+    Feature->BuildViewDraws(Services, viewId, batches);
+    ASSERT_EQ(batches.size(), 2u);
+    EXPECT_FALSE(batches[0].Lit);
+    EXPECT_FALSE(batches[0].Lights.IsValid());
+    EXPECT_TRUE(batches[1].Lit);
+    EXPECT_TRUE(batches[1].Lights.IsValid());
+    EXPECT_TRUE(batches[1].Normal.IsValid());
 }

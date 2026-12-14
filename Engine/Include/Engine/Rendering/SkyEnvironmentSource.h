@@ -73,11 +73,11 @@ class SkyEnvironmentSource final : public IEnvironmentSource
     void ClearProbeOverrides();
     bool HasProbeOverrides() const { return m_ProbeOverrides.has_value(); }
 
-    // faceFilter: UINT32_MAX declares all six faces; a face index declares only
-    // that face (probe time-slicing bakes one face per frame).
-    bool ScheduleCaptureFacesOnly(const EnvironmentBakeContext& ctx, const char* passPrefix,
-                                  int32_t phase,
-                                  uint32_t faceFilter = UINT32_MAX);
+    /// Draws the sky of face `face` into mip 0 of layer `face` of `cube`, a `size` square (a cube capture's
+    /// backdrop). False, with no pass, when no sky is active or its pipeline is not ready.
+    bool DeclareCaptureFace(GameEngine::Rendering::RenderGraph::RGFrame& frame,
+                            GameEngine::Rendering::RenderGraph::RGTexture cube, uint32_t size, const char* passPrefix,
+                            int32_t phase, uint32_t face);
 
   private:
     SkyRenderFeature* GetSky() const;
@@ -87,6 +87,8 @@ class SkyEnvironmentSource final : public IEnvironmentSource
     // and load their SPIR-V (once). Returns false until all are available.
     bool EnsurePipelines(GameEngine::Rendering::IDevice& device,
                          const ImageBasedLightingFeature& feature);
+    // The face capture pipeline alone: a cube capture's backdrop filters nothing.
+    bool EnsureCapturePipeline(GameEngine::Rendering::IDevice& device);
 
     // Per-pass execute bodies (record into the pass's command list).
     // Per-face capture UBO allocs, written into the frame upload ring at
@@ -108,15 +110,15 @@ class SkyEnvironmentSource final : public IEnvironmentSource
                                                const Mathematics::Vector3& eyeUp) const;
     // `skyViewLut` is the sky-view LUT the face samples, the one the pass imported at
     // declaration (SkyRenderer::LightingSkyViewLut).
-    void RecordCaptureFace(GameEngine::Rendering::RenderGraph::RGContext& ctx,
-                           ImageBasedLightingFeature& feature,
+    void RecordCaptureFace(GameEngine::Rendering::RenderGraph::RGContext& ctx, uint32_t size,
                            const CaptureFaceUploads& uploads,
                            GameEngine::Rendering::RenderGraph::RGTexture skyViewLut) const;
-    // Box-downsample the env cube's mip `dstMip` from `dstMip - 1`. Run for each
-    // mip 1..N-1 after the capture renders mip 0, so the convolve/prefilter read a
-    // pre-blurred chain (kills the residual horizon-glow banding).
-    void RecordMipDownsample(GameEngine::Rendering::RenderGraph::RGContext& ctx,
-                             ImageBasedLightingFeature& feature, uint32_t dstMip) const;
+    // The skybox texture the capture samples, imported into `frame`; invalid when the sky has none.
+    GameEngine::Rendering::RenderGraph::RGTexture ImportSkybox(GameEngine::Rendering::RenderGraph::RGFrame& frame) const;
+    // Declares one face pass; `uploads` were allocated for `face`.
+    void AddCaptureFacePass(GameEngine::Rendering::RenderGraph::RGFrame& frame, const char* name, int32_t phase,
+                            GameEngine::Rendering::RenderGraph::RGTexture cube, uint32_t size, uint32_t face,
+                            const Mathematics::Vector3& eyeUp) const;
     void RecordDiffuseConvolve(GameEngine::Rendering::RenderGraph::RGContext& ctx,
                                ImageBasedLightingFeature& feature) const;
     // `bakedLutDigest` is the digest `bakedLut` held at declaration. The bake records `bakedDigest` only

@@ -494,7 +494,7 @@ void TextureService::ReprovisionAfterDeviceRebuild()
         m_TextureLoadsKicked.clear();
         m_MaterialTextureRefs.clear();
         m_TextureToMaterialBindings.clear();
-        m_ExternalTextureGuids.Clear();
+        m_ExternalTextures.Clear();
         m_MaterialMipStreams.Clear();
         ReportMaterialMipBytesLocked();
         CancelMaterialMipStep();
@@ -682,7 +682,7 @@ void TextureService::Shutdown()
 
         for (const auto& [guid, entry] : m_TextureGPUCache.Take())
         {
-            if (m_ExternalTextureGuids.Contains(guid))
+            if (m_ExternalTextures.Contains(guid))
                 continue;
             for (const Rendering::TextureHandle texture : {entry.Texture, entry.NormalVarianceCompanion})
             {
@@ -2331,22 +2331,32 @@ Rendering::TextureHandle TextureService::GetOrUpload(const GUID& textureGuid)
     return GetOrUploadEntry(textureGuid).Texture;
 }
 
-void TextureService::PublishExternalTexture(const GUID& textureGuid, Rendering::TextureHandle texture)
+void TextureService::PublishExternalTexture(const GUID& textureGuid, Rendering::TextureHandle texture,
+                                            ExternalTextureView view)
 {
     if (textureGuid.IsNull() || !texture.IsValid())
         return;
+    assert((!m_Device || (m_Device->GetTextureArrayLayers(texture) == 6u) == (view == ExternalTextureView::Cube)) &&
+           "TextureService::PublishExternalTexture: a Cube texture has six layers, and only a Cube has six");
     {
         std::lock_guard lock(m_PendingTexturesMutex);
-        m_ExternalTextureGuids.Insert(textureGuid);
+        m_ExternalTextures.InsertOrAssign(textureGuid, ExternalTextureState{view, ++m_ExternalTextureRevision});
     }
     m_TextureGPUCache.Set(textureGuid, TextureGPUCache::Entry{texture});
+}
+
+std::optional<TextureService::ExternalTextureState> TextureService::FindExternalTexture(const GUID& textureGuid) const
+{
+    std::lock_guard lock(m_PendingTexturesMutex);
+    const ExternalTextureState* state = m_ExternalTextures.Find(textureGuid);
+    return state ? std::optional<ExternalTextureState>(*state) : std::nullopt;
 }
 
 void TextureService::WithdrawExternalTexture(const GUID& textureGuid)
 {
     {
         std::lock_guard lock(m_PendingTexturesMutex);
-        if (!m_ExternalTextureGuids.Erase(textureGuid))
+        if (!m_ExternalTextures.Erase(textureGuid))
             return;
     }
     TextureGPUCache::Entry withdrawn;
@@ -3248,7 +3258,7 @@ void TextureService::Evict(const GUID& textureGuid)
 {
     {
         std::lock_guard lock(m_PendingTexturesMutex);
-        if (m_ExternalTextureGuids.Contains(textureGuid))
+        if (m_ExternalTextures.Contains(textureGuid))
             return;
     }
     // An evicted texture loads anew: a load that failed before (an import setting since fixed)

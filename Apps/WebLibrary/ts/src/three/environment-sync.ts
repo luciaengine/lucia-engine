@@ -16,6 +16,7 @@ import type { FieldInfo } from '../reflection.js';
 import type { SceneImpl } from '../scene.js';
 import { kReferenceWhiteNits } from './convert.js';
 import type { PmremSources } from './pmrem-sources.js';
+import type { RenderTargets } from './render-targets.js';
 import { pageTextureGuid, TextureCache } from './texture-cache.js';
 import { kThreeCubeUVMapping, kThreeEquirectangularMappings, type ThreeColor, type ThreeEuler, type ThreeMaterial,
     type ThreeScene, type ThreeTexture } from './three-types.js';
@@ -49,10 +50,10 @@ export class EnvironmentSync {
     private readonly m_Warned = new Set<string>();
     private m_Key = '';
 
-    constructor(scene: SceneImpl, pmrem: PmremSources) {
+    constructor(scene: SceneImpl, pmrem: PmremSources, renderTargets: RenderTargets) {
         this.m_Scene = scene;
         this.m_Pmrem = pmrem;
-        this.m_Textures = new TextureCache(scene.bridge);
+        this.m_Textures = new TextureCache(scene.bridge, renderTargets);
     }
 
     /**

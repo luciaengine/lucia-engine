@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Water on the engine</title>
+<script>window.coi = { coepCredentialless: () => false };</script>
+<script src="../../coi-serviceworker.js"></script>
+<!-- Where the library and three.js are served from; the package build sets the library's. -->
+<script type="importmap">{ "imports": {
+    "@openengine/web": "../../ts/dist/src/index.js",
+    "three": "../../ts/node_modules/three/build/three.module.js",
+    "three/webgpu": "../../ts/node_modules/three/build/three.webgpu.js",
+    "three/addons/": "../../ts/node_modules/three/examples/jsm/"
+} }</script>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+canvas { display: block; }
+#the-end {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    font: 300 min(9vw, 84px) Georgia, 'Times New Roman', serif; letter-spacing: 0.14em;
+    color: #f5ead6; opacity: 0; pointer-events: none; transition: opacity 2.4s ease;
+    text-shadow: 0 2px 24px rgba(20, 12, 4, 0.55);
+}
+#the-end.show { opacity: 1; }
+output[name="status"] {
+    position: fixed; left: 10px; top: 8px; color: #e8dcc8; font: 12px system-ui, sans-serif;
+    opacity: 0.85; pointer-events: none;
+}
+</style>
+</head>
+<body>
+<output name="status">Loading the engine...</output>
+<progress class="download" hidden></progress>
+<div id="the-end">The End</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

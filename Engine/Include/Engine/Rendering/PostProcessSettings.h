@@ -297,6 +297,16 @@ struct PostProcessSettings
     float32 VignetteColorB     = 0.0f;
     int32   VignetteStackOrder = 0;
 
+    // Outline of the Outlined entities (OutlineEffect; both strengths 0 = off). The color is linear and its alpha
+    // scales both strengths; the thickness is in screen pixels.
+    float32 OutlineColorR = 1.0f;
+    float32 OutlineColorG = 1.0f;
+    float32 OutlineColorB = 1.0f;
+    float32 OutlineColorA = 1.0f;
+    float32 OutlineThickness = 2.0f;
+    float32 OutlineVisibleStrength = 0.0f;
+    float32 OutlineHiddenStrength = 0.0f;
+
     // Animated analog-tape distortion (LDR; intensity 0 = pass-through).
     float32 VhsIntensity = 0.0f;
     float32 VhsWobble = 0.45f;
@@ -701,6 +711,7 @@ struct PostProcessSettings
     // A LUT at the Grade stage: it turns the HDRColorFx pass on.
     bool IsGradeLutActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsVignetteActive(float32 epsilon = 1.0f / 1024.0f) const;
+    bool IsOutlineActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsLdrStackActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsVhsActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsCrtActive(float32 epsilon = 1.0f / 1024.0f) const;

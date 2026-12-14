@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "displayName": "Editroom",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/screenshot.jpg",
+  "description": "Edit video in a dockable timeline workspace. Trim and arrange clips, work with audio and captions, and export the finished edit.",
   "enabledByDefault": true,
   "assets": "",
   "modules": [

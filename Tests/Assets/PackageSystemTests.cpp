@@ -239,6 +239,7 @@ TEST(PackageManifestParse, FullManifestRoundTrip)
         "name": "@studio/ocean-pack",
         "version": "1.2.0",
         "displayName": "Ocean Pack",
+        "description": "Simulate ocean waves.",
         "dependencies": { "water-core": "^2.1" },
         "assets": "Content/",
         "modules": [
@@ -257,6 +258,7 @@ TEST(PackageManifestParse, FullManifestRoundTrip)
     EXPECT_EQ(manifest.Name, "@studio/ocean-pack");
     EXPECT_EQ(manifest.Version.ToString(), "1.2.0");
     EXPECT_EQ(manifest.DisplayName, "Ocean Pack");
+    EXPECT_EQ(manifest.Description, "Simulate ocean waves.");
     ASSERT_EQ(manifest.Dependencies.size(), 1u);
     EXPECT_EQ(manifest.Dependencies.begin()->first, "water-core");
     EXPECT_EQ(manifest.AssetsDir, "Content/");
@@ -332,6 +334,7 @@ TEST(PackageManifestParse, DefaultsApply)
     ASSERT_TRUE(TryParsePackageManifest(PackageJson("tiny", "0.1.0"), "mem://package.json", manifest, error))
         << error;
     EXPECT_EQ(manifest.DisplayName, "tiny");
+    EXPECT_TRUE(manifest.Description.empty());
     EXPECT_EQ(manifest.AssetsDir, "Assets/");
     EXPECT_TRUE(manifest.EnabledByDefault);
     EXPECT_TRUE(manifest.Modules.empty());

@@ -2683,7 +2683,18 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
         }
 
         Rendering::RenderGraph::RGTexture resolveTarget{};
-        if (!m_Blueprint.worldColorResolveTargetRef.empty())
+        bool bypassedResolveToDirectColor = false;
+        if (vt.Color.IsValid() && vt.Resolve.IsValid() && vt.Color.Id == vt.Resolve.Id &&
+            !multisampled && !splitInternalDepth.IsValid() && !DeclaresBloomSampleDelta(*v, samples) &&
+            frame.Graph().ResourceDesc(vt.Color.Id).Format ==
+                static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_SRGB) &&
+            !m_Blueprint.worldColorResolveTargetRef.empty())
+        {
+            m_FrameResources.Textures[{v->id, m_Blueprint.worldColorResolveTargetRef}] = vt.Color;
+            resolveTarget = vt.Color;
+            bypassedResolveToDirectColor = true;
+        }
+        if (!bypassedResolveToDirectColor && !m_Blueprint.worldColorResolveTargetRef.empty())
         {
             // Through the blackboard resolver: the materializer creates the
             // pool-backed SceneColor on first request, sized to this view.
@@ -2805,6 +2816,8 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
     // usedThisBuild bookkeeping. The loop runs once for each view stage.
     const std::span<const uint32_t> stageEnds = ValidStageEnds(stages.Ends, targets.size());
     const size_t stageCount = stageEnds.empty() ? 1u : stageEnds.size();
+    if (stages.OnFrameDeclared)
+        stages.OnFrameDeclared(frame);
     double lateMs = 0.0;
     for (size_t stage = 0; stage < stageCount; ++stage)
     {

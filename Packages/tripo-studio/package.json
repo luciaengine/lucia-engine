@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "displayName": "Tripo Studio",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Generate 3D models from text or images with a connected Tripo account. Import the generated models as assets in your Lucia project.",
   "assets": "Assets/",
   "modules": [
     {

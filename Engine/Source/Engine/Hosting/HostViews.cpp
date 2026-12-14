@@ -1,8 +1,10 @@
 #include "Engine/Hosting/HostViews.h"
 
 #include "ECS/World.h"
+#include "Engine/Hosting/HostCubeCaptures.h"
 #include "Engine/Rendering/AntiAliasing.h"
 #include "Engine/Rendering/Camera.h"
+#include "Engine/Rendering/CameraExposureHelpers.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ViewRegistry.h"
@@ -12,8 +14,11 @@
 #include "Rendering/Passes/MipChainPass.h"
 #include "Rendering/Passes/ViewCompositePass.h"
 
+#include "../Rendering/Systems/CameraExposureStamp.h"
+
 #include <algorithm>
 #include <cassert>
+#include <memory>
 
 namespace GameEngine
 {
@@ -22,6 +27,9 @@ namespace RG = Rendering::RenderGraph;
 namespace
 {
 constexpr uint32 kTargetViewSamples = 4;
+// A target view's linear exposure: the reference white (203 nits) stores as 1, the scene-linear value a later view
+// samples.
+constexpr float32 kTargetViewExposure = 1.0f;
 constexpr ColorLinear kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 constexpr Rendering::TextureFormat kCanvasFormat = Rendering::TextureFormat::R16G16B16A16_FLOAT;
 constexpr uint32 kCanvasUsage = static_cast<uint32>(Rendering::TextureUsage::RenderTarget) |
@@ -56,7 +64,8 @@ void DeclareCanvasClear(RG::RGFrame& frame, RG::RGTexture canvas)
 } // namespace
 
 HostViews::HostViews(Engine::Renderer::RenderServices& renderServices)
-    : m_RenderServices(renderServices), m_Targets(renderServices)
+    : m_RenderServices(renderServices), m_Targets(renderServices),
+      m_CubeCaptures(std::make_unique<HostCubeCaptures>(renderServices, m_Targets))
 {
 }
 
@@ -77,9 +86,19 @@ void HostViews::Record(const HostViewRecord& record)
     m_Records.push_back(record);
 }
 
+void HostViews::RecordCubeCapture(const HostCubeCaptureRecord& record)
+{
+    m_CubeCaptures->Record(record);
+}
+
+bool HostViews::HasRecords() const
+{
+    return !m_Records.empty() || m_CubeCaptures->HasPending();
+}
+
 const HostViewRecord* HostViews::SingleCanvasView(uint32 canvasWidth, uint32 canvasHeight) const
 {
-    if (m_Records.size() != 1)
+    if (m_Records.size() != 1 || m_CubeCaptures->HasPending())
         return nullptr;
     const HostViewRecord& record = m_Records.front();
     const Mathematics::RectInt canvas{0, 0, static_cast<int32_t>(canvasWidth), static_cast<int32_t>(canvasHeight)};
@@ -124,7 +143,7 @@ size_t HostViews::AcquirePooledView(const HostViewRecord& record)
     return m_Pool.size() - 1;
 }
 
-void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId)
+void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId, const Components::Camera& camera)
 {
     Engine::Renderer::ViewRegistry& views = m_RenderServices.Views();
     const PooledView& pooled = m_Pool[view.Pooled];
@@ -133,16 +152,20 @@ void HostViews::PrepareTargetView(const FrameView& view, uint64 worldId)
                               view.Samples > 1 ? Engine::Renderer::AntiAliasingMode::MSAA
                                                : Engine::Renderer::AntiAliasingMode::Off,
                               m_RenderServices.GetTaaSequenceLength());
-    Engine::Renderer::ViewRegistry::CameraExposure exposure{};
+    // The camera owns its exposure: the target's sensor is the camera's, pinned to a fixed exposure of 1, so the
+    // camera's lens and DoF carry through and reference white stores as 1.
+    Engine::Renderer::ViewRegistry::CameraExposure exposure = Engine::Renderer::ToCameraExposure(camera);
     exposure.Mode = static_cast<int32>(Components::ExposureMode::Fixed);
-    exposure.Exposure = 1.0f;
+    exposure.Exposure = kTargetViewExposure;
     views.SetCameraExposure(pooled.CameraId, exposure);
-    // Scene-linear, as a texture a later view samples: no look, and no screen-space or temporal effect.
+    // Scene-linear, as a texture a later view samples: no look, and no screen-space or temporal effect. The override
+    // replaces the world's settings whole, so it carries the exposure itself, not the world's default sensor.
     views.ClearViewPostProcessOverride(pooled.View);
     Engine::Renderer::PostProcessSettings post = m_RenderServices.GetEffectivePostProcessSettings(pooled.View, worldId);
+    // The world's compensation grades the canvas's sensor; the target's exposure is the fixed 1 above.
+    post.ExposureCompensationEv = 0.0f;
+    Engine::Renderer::ApplyCameraExposure(post, exposure);
     post.ViewOutput = Engine::Renderer::PostProcessViewOutput::NoLook;
-    post.AutoExposureActive = false;
-    post.DayCycleExposureEv = 0.0f;
     post.AOIntensity = 0.0f;
     post.SSSRIntensity = 0.0f;
     post.VolumetricFogIntensity = 0.0f;
@@ -155,6 +178,7 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
     m_CanvasWidth = canvasWidth;
     m_CanvasHeight = canvasHeight;
     m_FrameViews.clear();
+    m_CubeCaptures->Arm(world.GetWorldId());
     Engine::Renderer::ViewRegistry& views = m_RenderServices.Views();
     for (const HostViewRecord& record : m_Records)
     {
@@ -183,7 +207,7 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
         if (IsTargetView(record))
         {
             view.Samples = record.Samples > 1 ? kTargetViewSamples : 1u;
-            PrepareTargetView(view, world.GetWorldId());
+            PrepareTargetView(view, world.GetWorldId(), camera->params);
         }
         if (record.Layers)
             views.SetViewRenderLayerMask(pooled.View, *record.Layers);
@@ -208,6 +232,9 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     const Rendering::IDevice* device = m_RenderServices.GetDevice();
     if (!device)
         return;
+    m_CubeStage = m_CubeCaptures->HasFed();
+    if (m_CubeStage)
+        m_StageEnds.push_back(0u);
     const Rendering::TextureFormat depthFormat = device->GetCapabilities().preferredDepthAndStencilFormat;
     for (size_t index = 0; index < m_FrameViews.size(); ++index)
     {
@@ -222,51 +249,37 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
         if (IsTargetView(view.Record) && index + 1 < m_FrameViews.size())
             m_StageEnds.push_back(static_cast<uint32_t>(index + 1));
     }
-    m_Canvas = ImportCanvas(frame, m_CanvasFresh);
-    if (m_ViewTargets.empty())
+    if (m_ViewTargets.empty() && !m_CubeStage)
         return;
-    m_StageEnds.push_back(static_cast<uint32_t>(m_ViewTargets.size()));
+    if (HasCanvasView())
+        m_Canvas = frame.CreateTexture(
+            "HostViews.Canvas", Engine::Renderer::Pipeline::MakeViewTargetDescRG(
+                                    "HostViews.Canvas", std::max(1u, m_CanvasWidth), std::max(1u, m_CanvasHeight),
+                                    kCanvasFormat, kCanvasUsage, 1u));
+    if (!m_ViewTargets.empty())
+        m_StageEnds.push_back(static_cast<uint32_t>(m_ViewTargets.size()));
     params.ViewTargets = m_ViewTargets;
     params.ViewStages.Ends = m_StageEnds;
     params.ViewStages.OnStageDeclared = [this](RG::RGFrame& stageFrame, uint32_t stage)
     { DeclareStageComposites(stageFrame, stage); };
+    params.ViewStages.OnFrameDeclared = [this](RG::RGFrame& frame) { DeclareCubeCaptures(frame); };
 }
 
-RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame, bool drawnOver)
+RG::RGTexture HostViews::CanvasImage(RG::RGFrame& frame)
 {
-    if (!m_Canvas.IsValid())
-        return m_Canvas;
-    // A frame with no canvas view re-presents the last composite. A canvas with no composite in it is transparent.
-    if (!m_CanvasWritten && (m_CanvasFresh || !m_CanvasHoldsLastFrame))
+    // A canvas view whose pipeline gave no image writes nothing: the canvas is still cleared.
+    if (m_Canvas.IsValid() && !m_CanvasWritten)
     {
         DeclareCanvasClear(frame, m_Canvas);
         m_CanvasWritten = true;
     }
-    if (m_CanvasWritten)
-        frame.MarkPersistentTextureInitialized(m_Canvas);
-    if (!drawnOver)
-        return m_Canvas;
-    // A later pass draws on a copy, so the canvas keeps only the views' image.
-    const RG::RGTexture copy = frame.CreateTexture(
-        "HostViews.CanvasCopy",
-        Engine::Renderer::Pipeline::MakeViewTargetDescRG("HostViews.CanvasCopy", std::max(1u, m_CanvasWidth),
-                                                         std::max(1u, m_CanvasHeight), kCanvasFormat, kCanvasUsage, 1u));
-    Rendering::Passes::ViewCompositeParamsRG composite{};
-    composite.Source = m_Canvas;
-    composite.Destination = copy;
-    composite.Viewport = {0, 0, static_cast<int32_t>(std::max(1u, m_CanvasWidth)),
-                          static_cast<int32_t>(std::max(1u, m_CanvasHeight))};
-    return Rendering::Passes::AddViewCompositePassRG(frame, composite, "HostViews.CanvasCopy").IsValid() ? copy
-                                                                                                        : m_Canvas;
+    return m_Canvas;
 }
 
-RG::RGTexture HostViews::ImportCanvas(RG::RGFrame& frame, bool& fresh) const
+bool HostViews::HasCanvasView() const
 {
-    return frame.ImportPersistentTexture(
-        "HostViews.Canvas",
-        Engine::Renderer::Pipeline::MakeViewTargetDescRG("HostViews.Canvas", std::max(1u, m_CanvasWidth),
-                                                         std::max(1u, m_CanvasHeight), kCanvasFormat, kCanvasUsage, 1u),
-        &fresh);
+    return std::any_of(m_FrameViews.begin(), m_FrameViews.end(),
+                       [](const FrameView& view) { return !IsTargetView(view.Record); });
 }
 
 void HostViews::DeclareStageComposites(RG::RGFrame& frame, uint32 stage)
@@ -297,7 +310,7 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
     composite.Blend = view.Record.Clear ? Rendering::Passes::ViewCompositeBlend::Replace
                                         : Rendering::Passes::ViewCompositeBlend::PremultipliedOver;
     composite.Clear = view.Record.Clear;
-    // A frame that draws the canvas starts it transparent, as a drawing buffer that is not preserved does.
+    // The canvas starts each frame transparent, as a drawing buffer that is not preserved does.
     if (!target && !m_CanvasWritten && !ClearsWholeDestination(view.Record))
         DeclareCanvasClear(frame, m_Canvas);
     if (!target)
@@ -318,10 +331,19 @@ void HostViews::DeclareComposite(RG::RGFrame& frame, size_t frameView)
         m_RenderServices.EmitForwardSampledRead(frame, m_Pool[m_FrameViews[later].Pooled].View, destination);
 }
 
+void HostViews::DeclareCubeCaptures(RG::RGFrame& frame)
+{
+    // Every view's world pass may sample a cube: its declared read takes an edge from the capture's write.
+    for (const RG::RGTexture cube : m_CubeCaptures->Declare(frame))
+        for (const FrameView& view : m_FrameViews)
+            m_RenderServices.EmitForwardSampledRead(frame, m_Pool[view.Pooled].View, cube);
+}
+
 void HostViews::EndFrame()
 {
     ++m_FrameCount;
-    m_CanvasHoldsLastFrame = m_Canvas.IsValid();
+    m_CubeCaptures->EndFrame();
+    m_CubeStage = false;
     m_Canvas = {};
     m_Records.clear();
     m_FrameViews.clear();

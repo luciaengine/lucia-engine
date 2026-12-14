@@ -358,7 +358,8 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     EXPECT_EQ(namedCount, 239u + 40u + 4u); // shared + pixelation + rain
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 3 AO + 7 SSSR + 5 exposure adjustment + 35 volumetric clouds.
-    EXPECT_EQ(blendOnlyCount, 138u + 1u); // shared + rain blend-only control
+    // The 7 outline members are blend-only controls (OutlineEffect registers them).
+    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u); // shared + rain + outline blend-only controls
 }
 
 // Every gate an effect registers is readable by name, listed once, and reads
@@ -440,8 +441,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 422u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 422u);
+    EXPECT_EQ(checked, 429u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 429u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2007,6 +2008,13 @@ using GameEngine::uint64;
     X(VignetteColorG) \
     X(VignetteColorB) \
     X(VignetteStackOrder) \
+    X(OutlineColorR) \
+    X(OutlineColorG) \
+    X(OutlineColorB) \
+    X(OutlineColorA) \
+    X(OutlineThickness) \
+    X(OutlineVisibleStrength) \
+    X(OutlineHiddenStrength) \
     X(VhsIntensity) \
     X(VhsWobble) \
     X(VhsTracking) \
@@ -2316,7 +2324,7 @@ constexpr std::size_t kFieldCount = 0 PP_BLEND_LOCK_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kExactFieldCount = 0 PP_BLEND_LOCK_EXACT_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kToleranceFieldCount = 0 PP_BLEND_LOCK_TOLERANCE_FIELDS(PP_LOCK_COUNT);
 #undef PP_LOCK_COUNT
-static_assert(kFieldCount == 405, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
+static_assert(kFieldCount == 412, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
 static_assert(kToleranceFieldCount == 1, "the ULP-pinned set is Exposure alone");
 static_assert(kExactFieldCount + kToleranceFieldCount == kFieldCount,
               "the lock partition must cover every member exactly once");
@@ -2346,9 +2354,9 @@ constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 0, "layout moved: re-derive the pad pins");
-// The final clamp weight ends on the eight-byte alignment, so no bytes follow it.
-// Pin the padding so an unlisted field cannot hide in that space.
-static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// The struct ends on eight-byte alignment for its GUID words, so four padding
+// bytes follow the final clamp weight. Pin them so an unlisted field cannot hide.
+static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2918,6 +2926,13 @@ PostProcessSettings BlendReference(
     out.VignetteColorB     = lerp(a.VignetteColorB,     b.VignetteColorB,     w);
     out.VignetteRounded    = (w >= 0.5f) ? b.VignetteRounded : a.VignetteRounded;
     out.VignetteStackOrder = (w >= 0.5f) ? b.VignetteStackOrder : a.VignetteStackOrder;
+    out.OutlineColorR          = lerp(a.OutlineColorR,          b.OutlineColorR,          w);
+    out.OutlineColorG          = lerp(a.OutlineColorG,          b.OutlineColorG,          w);
+    out.OutlineColorB          = lerp(a.OutlineColorB,          b.OutlineColorB,          w);
+    out.OutlineColorA          = lerp(a.OutlineColorA,          b.OutlineColorA,          w);
+    out.OutlineThickness       = lerp(a.OutlineThickness,       b.OutlineThickness,       w);
+    out.OutlineVisibleStrength = lerp(a.OutlineVisibleStrength, b.OutlineVisibleStrength, w);
+    out.OutlineHiddenStrength  = lerp(a.OutlineHiddenStrength,  b.OutlineHiddenStrength,  w);
     out.VhsIntensity = lerp(a.VhsIntensity, b.VhsIntensity, w);
     out.VhsWobble = lerp(a.VhsWobble, b.VhsWobble, w);
     out.VhsTracking = lerp(a.VhsTracking, b.VhsTracking, w);
@@ -4002,7 +4017,7 @@ TEST(PostProcessExtractHooks, EveryDescriptorRegistersExtractAndFogOrderHolds)
             ++index;
             ++count;
         });
-    EXPECT_EQ(count, 24u);
+    EXPECT_EQ(count, 25u);
     ASSERT_GE(volumetricIndex, 0);
     ASSERT_GE(heightIndex, 0);
     EXPECT_LT(volumetricIndex, heightIndex)
@@ -4033,7 +4048,7 @@ TEST(PostProcessEffectRegistry, EveryDescriptorIsFactoryCreatable)
             EXPECT_TRUE(world.HasComponent(entity, d.Type)) << d.ComponentName;
         });
 
-    EXPECT_EQ(count, 24u);
+    EXPECT_EQ(count, 25u);
 }
 
 #if GTEST_HAS_DEATH_TEST

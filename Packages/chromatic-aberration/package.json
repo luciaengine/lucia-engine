@@ -3,5 +3,7 @@
   "version": "1.0.0",
   "displayName": "Chromatic Aberration",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Add lens-like color fringing to rendered scenes by shifting the color channels near the edges of the frame. Use it as a post-processing effect.",
   "assets": "Assets/"
 }

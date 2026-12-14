@@ -34,6 +34,9 @@ using namespace GameEngine::Rendering;
 
 namespace
 {
+// The workgroup edge of sky_env_mip_downsample.comp.
+constexpr uint32_t kEnvMipDownsampleGroup = 8;
+
 // IEEE-754 half-float bit patterns for the BRDF-LUT fallback values.
 constexpr uint16_t kHalfOne = 0x3C00;  // 1.0
 constexpr uint16_t kHalfZero = 0x0000; // 0.0
@@ -565,6 +568,41 @@ const DescriptorSetLayoutDesc& ImageBasedLightingFeature::ConvolveSet0()
     return d;
 }
 
+bool ImageBasedLightingFeature::RecordEnvCaptureMipDownsample(RenderGraph::RGContext& ctx, ComputePipelineId pipeline,
+                                                              uint32_t dstMip) const
+{
+    auto* cl = ctx.Cmd;
+    auto* dev = ctx.GetDevice();
+    if (!cl || !dev || dstMip == 0)
+        return false;
+
+    const TextureViewHandle store = GetEnvCaptureStoreView(dstMip);
+    // Single-mip source view: the sampled descriptor's claim must cover ONLY the RG-declared Read(mip dstMip-1);
+    // the whole-chain view would claim ShaderReadOnly for the GENERAL-resident destination mip too (VUID-00344).
+    const TextureViewHandle source = GetEnvCaptureMipSampleView(dstMip - 1);
+    if (!store.IsValid() || !source.IsValid())
+        return false;
+
+    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(pipeline);
+    if (!pipe.IsValid())
+        return false;
+    cl->SetPipeline(pipe);
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = ConvolveSet0();
+    dsd.transient = true;
+    dsd.debugName = "IBL_EnvMipDownsample_DS0";
+    const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsd);
+    dev->UpdateCombinedImageSamplerBinding(ds, 0, source, GetCubeSampler());
+    dev->UpdateStorageImageBinding(ds, 1, store);
+    cl->BindDescriptorSet(0, ds, pipe);
+
+    const uint32_t size = std::max(GetEnvCaptureSize() >> dstMip, 1u);
+    const uint32_t groups = (size + kEnvMipDownsampleGroup - 1) / kEnvMipDownsampleGroup;
+    cl->Dispatch(groups, groups, kNumCaptureFaces);
+    return true;
+}
+
 uint32_t ImageBasedLightingFeature::NormalizeCaptureResolution(uint32_t requested)
 {
     if (requested == 0)
@@ -867,8 +905,6 @@ bool ImageBasedLightingFeature::Initialize(IDevice* device)
 void ImageBasedLightingFeature::OnScheduleCulling(const FeatureCullingContext& ctx)
 {
     m_LocalProbeWorkScheduled = false;
-    if (m_Source)
-        m_Source->ScheduleCulling(ctx);
     // ECS registers live worlds before this once-per-frame hook. Release worlds
     // that stopped registering (scene closed / play world destroyed), including
     // their OnDemand capture views, rather than baking abandoned worlds forever.

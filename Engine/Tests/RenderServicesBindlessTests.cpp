@@ -259,6 +259,18 @@ class ExternalTextureTest : public Testing::TemporaryWorkspaceEngineFixture
         return m_Device->CreateTexture(desc);
     }
 
+    TextureHandle CreateCubeTexture() const
+    {
+        TextureDesc desc{};
+        desc.width = 1;
+        desc.height = 1;
+        desc.arrayLayers = 6;
+        desc.flags = TextureCreateFlags::CubeCompatible;
+        desc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        desc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource);
+        return m_Device->CreateTexture(desc);
+    }
+
     std::unique_ptr<IDevice> m_Device;
     RenderServices m_Services;
 };
@@ -269,7 +281,7 @@ TEST_F(ExternalTextureTest, AnExternalTextureResolvesSurvivesEvictAndEndsAtWithd
     const TextureHandle tex = CreateTexture();
     const GUID guid = GUID::Generate();
 
-    textures.PublishExternalTexture(guid, tex);
+    textures.PublishExternalTexture(guid, tex, TextureService::ExternalTextureView::Texture2D);
     EXPECT_EQ(textures.GetOrUpload(guid), tex);
     EXPECT_FALSE(textures.IsUploadPending(guid));
 
@@ -285,6 +297,49 @@ TEST_F(ExternalTextureTest, AnExternalTextureResolvesSurvivesEvictAndEndsAtWithd
     textures.FlushPendingUploads();
 }
 
+// A Skybox that names an external cube lights and draws from a cube. The owner publishes the texture again after
+// each write of its content: the sky takes the new revision, so the lighting bakes again; a frame with no publish
+// keeps the revision, so a steady texture does not bake again.
+TEST_F(ExternalTextureTest, ASkyboxTakesTheViewAndTheRevisionOfAnExternalCube)
+{
+    TextureService& textures = m_Services.Textures();
+    const TextureHandle cube = CreateCubeTexture();
+    ASSERT_TRUE(cube.IsValid());
+    const GUID guid = GUID::Generate();
+    EXPECT_FALSE(textures.FindExternalTexture(guid).has_value()) << "a GUID never published has no state";
+    textures.PublishExternalTexture(guid, cube, TextureService::ExternalTextureView::Cube);
+
+    ECS::World world;
+    SkyEnvironmentSystem system{&m_Services};
+    Components::Skybox box{};
+    CopyToFixedString(box.HDRIAssetGuid, guid.ToString());
+    box.Backdrop = Components::SkyboxBackdrop::Hdri;
+    world.AddComponentImmediate(world.CreateEntity(), box);
+    system.Update(world, 0.0f);
+
+    const auto* sky = m_Services.GetFeature<SkyRenderFeature>();
+    ASSERT_NE(sky, nullptr);
+    ASSERT_TRUE(sky->HasActiveSettings());
+    EXPECT_EQ(sky->GetSettings().environmentTexture, cube);
+    EXPECT_TRUE(sky->GetSettings().environmentCube);
+    EXPECT_TRUE(sky->GetSettings().backdropCube) << "the HDRI backdrop draws the environment cube";
+    const uint64_t first = sky->GetSettings().environmentRevision;
+    EXPECT_EQ(sky->GetSettings().backdropRevision, first);
+
+    system.Update(world, 0.0f);
+    EXPECT_EQ(sky->GetSettings().environmentRevision, first) << "a texture not published again kept its revision";
+
+    textures.PublishExternalTexture(guid, cube, TextureService::ExternalTextureView::Cube);
+    system.Update(world, 0.0f);
+    EXPECT_NE(sky->GetSettings().environmentRevision, first) << "a publish after a write gives a new revision";
+    EXPECT_EQ(sky->GetSettings().environmentTexture, cube) << "the handle stays";
+
+    textures.WithdrawExternalTexture(guid);
+    EXPECT_FALSE(textures.FindExternalTexture(guid).has_value());
+    textures.DiscardTextureDeferred(cube);
+    textures.FlushPendingUploads();
+}
+
 // A Skybox names a texture made at run time by its external GUID, for the lighting and for the backdrop.
 // A withdrawn GUID leaves the sky with no texture of it: the owner frees that texture next.
 TEST_F(ExternalTextureTest, ASkyboxDrawsAnExternalTextureAndDropsItWhenWithdrawn)
@@ -294,8 +349,8 @@ TEST_F(ExternalTextureTest, ASkyboxDrawsAnExternalTextureAndDropsItWhenWithdrawn
     const TextureHandle imageTexture = CreateTexture();
     const GUID hdriGuid = GUID::Generate();
     const GUID imageGuid = GUID::Generate();
-    textures.PublishExternalTexture(hdriGuid, hdriTexture);
-    textures.PublishExternalTexture(imageGuid, imageTexture);
+    textures.PublishExternalTexture(hdriGuid, hdriTexture, TextureService::ExternalTextureView::Texture2D);
+    textures.PublishExternalTexture(imageGuid, imageTexture, TextureService::ExternalTextureView::Texture2D);
 
     ECS::World world;
     SkyEnvironmentSystem system{&m_Services};

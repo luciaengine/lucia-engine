@@ -48,15 +48,31 @@ protected:
         ASSERT_TRUE(m_Device && m_Device->Initialize(deviceDesc));
         Utils::SetShaderFileLoader(nullptr);
         Utils::SetShaderPathResolver(&Testing::EngineTestShaderPathResolver);
-        ShaderPackage package;
-        std::string error;
-        ASSERT_TRUE(LoadShaderPkg("Shaders/sprite2d.shaderpkg", m_Device->PreferredShaderSource(), package, &error)) << error;
-        m_Layout.bindings = {
+        m_Pipeline = CreateSpritePipeline("Shaders/sprite2d.shaderpkg", {
             {0, DescriptorType::StorageBuffer, 1, kShaderStageVertex},
             {1, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
             {2, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
             {3, DescriptorType::StorageBuffer, 1, kShaderStageFragment},
-            {5, DescriptorType::UniformBuffer, 1, kShaderStageVertex}};
+            {5, DescriptorType::UniformBuffer, 1, kShaderStageVertex}}, m_Layout);
+        ASSERT_TRUE(m_Pipeline.IsValid());
+        m_UnlitPipeline = CreateSpritePipeline("Shaders/sprite2d_unlit.shaderpkg", {
+            {0, DescriptorType::StorageBuffer, 1, kShaderStageVertex},
+            {1, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
+            {5, DescriptorType::UniformBuffer, 1, kShaderStageVertex}}, m_UnlitLayout);
+        ASSERT_TRUE(m_UnlitPipeline.IsValid());
+    }
+
+    PipelineHandle CreateSpritePipeline(const char* shaderPkg, std::vector<DescriptorBinding> bindings,
+                                        DescriptorSetLayoutDesc& outLayout)
+    {
+        ShaderPackage package;
+        std::string error;
+        if (!LoadShaderPkg(shaderPkg, m_Device->PreferredShaderSource(), package, &error))
+        {
+            ADD_FAILURE() << error;
+            return {};
+        }
+        outLayout.bindings = std::move(bindings);
         PipelineDesc pipeline;
         pipeline.type = PipelineType::Graphics;
         pipeline.vertexShader = package.stageBytes.at("vs");
@@ -66,12 +82,11 @@ protected:
         pipeline.SetCullingMode(CullModeFlagBits::None);
         pipeline.AddDynamicState(DynamicState::Viewport);
         pipeline.AddDynamicState(DynamicState::Scissor);
-        pipeline.descriptorSetLayouts = {m_Layout};
+        pipeline.descriptorSetLayouts = {outLayout};
         pipeline.pushConstantSize = sizeof(Engine::Renderer::SpritePushConstants);
         pipeline.pushConstantStagesMask = kShaderStageVertex;
         pipeline.colorAttachmentFormats = {uint32(TextureFormat::R32G32B32A32_FLOAT)};
-        m_Pipeline = m_Device->CreatePipeline(pipeline);
-        ASSERT_TRUE(m_Pipeline.IsValid());
+        return m_Device->CreatePipeline(pipeline);
     }
 
     void TearDown() override
@@ -86,22 +101,39 @@ protected:
         if (m_Set.IsValid()) m_Device->DestroyDescriptorSet(m_Set);
         if (m_Sampler.IsValid()) m_Device->DestroySampler(m_Sampler);
         if (m_Pipeline.IsValid()) m_Device->DestroyPipeline(m_Pipeline);
+        if (m_UnlitPipeline.IsValid()) m_Device->DestroyPipeline(m_UnlitPipeline);
         m_Device->Shutdown();
         std::error_code error;
         std::filesystem::remove_all(m_Workspace, error);
     }
 
-    std::vector<ColorLinear> Render(bool linear, bool flipped, bool normalMapped, bool rotated)
+    std::vector<ColorLinear> Render(bool linear, bool flipped, bool normalMapped, bool rotated, bool useUnlit = false)
     {
+        if (m_Set.IsValid())
+        {
+            m_Device->DestroyDescriptorSet(m_Set);
+            m_Set = {};
+        }
+        if (m_Sampler.IsValid())
+        {
+            m_Device->DestroySampler(m_Sampler);
+            m_Sampler = {};
+        }
         m_Sampler = m_Device->CreateSampler(linear ? SamplerDesc::MaterialLinearClamp() : SamplerDesc::PointClamp());
-        m_Set = m_Device->CreateDescriptorSet({m_Layout, "SpriteAtlasSampling", true});
+        const auto activePipeline = useUnlit ? m_UnlitPipeline : m_Pipeline;
+        const auto& activeLayout = useUnlit ? m_UnlitLayout : m_Layout;
+        m_Set = m_Device->CreateDescriptorSet({activeLayout, "SpriteAtlasSampling", true});
+        const DescriptorSetHandle activeSet = m_Set;
         const std::array<uint8, 16> colors = {0, 0, 255, 255, 0, 0, 255, 255,
                                              255, 0, 0, 255, 255, 0, 0, 255};
         const std::array<uint8, 8> normals = {128, 128, 255, 255, 255, 128, 255, 255};
         const auto atlas = Upload(colors.data(), 4);
-        const auto normal = Upload(normals.data(), 2);
-        m_Device->UpdateCombinedImageSamplerBinding(m_Set, 1, atlas, m_Sampler);
-        m_Device->UpdateCombinedImageSamplerBinding(m_Set, 2, normal, m_Sampler);
+        m_Device->UpdateCombinedImageSamplerBinding(activeSet, 1, atlas, m_Sampler);
+        if (!useUnlit)
+        {
+            const auto normal = Upload(normals.data(), 2);
+            m_Device->UpdateCombinedImageSamplerBinding(activeSet, 2, normal, m_Sampler);
+        }
 
         // Mirrors the production instance buffer and sprite2d.vert std430 layout.
         struct Instance
@@ -125,11 +157,14 @@ protected:
         CameraData camera{};
         Engine::Renderer::SetCameraEye(camera, Mathematics::WorldPosition{});
         BindBuffer(5, &camera, sizeof(camera), BufferUsage::Uniform);
-        Engine::Renderer::SpriteLight light{};
-        light.DirectionFalloff[2] = 1;
-        constexpr float32 kPi = 3.14159265359f;
-        light.ColorRange[0] = light.ColorRange[1] = light.ColorRange[2] = kPi;
-        BindBuffer(3, &light, sizeof(light), BufferUsage::Storage);
+        if (!useUnlit)
+        {
+            Engine::Renderer::SpriteLight light{};
+            light.DirectionFalloff[2] = 1;
+            constexpr float32 kPi = 3.14159265359f;
+            light.ColorRange[0] = light.ColorRange[1] = light.ColorRange[2] = kPi;
+            BindBuffer(3, &light, sizeof(light), BufferUsage::Storage);
+        }
 
         constexpr uint32 kWidth = 64;
         constexpr uint32 kHeight = 32;
@@ -153,9 +188,15 @@ protected:
         commands->BeginRenderPass(pass);
         commands->SetViewport(0, 0, float32(kWidth), float32(kHeight));
         commands->SetScissor(0, 0, kWidth, kHeight);
-        commands->SetPipeline(m_Pipeline);
-        commands->BindDescriptorSet(0, m_Set, m_Pipeline);
-        commands->SetPushConstants(Engine::Renderer::SpritePushConstants{});
+        commands->SetPipeline(activePipeline);
+        commands->BindDescriptorSet(0, activeSet, activePipeline);
+        Engine::Renderer::SpritePushConstants push{};
+        if (useUnlit)
+        {
+            push.InvExposure[1] = 1.0f / 4.0f;
+            push.InvExposure[2] = 1.0f;
+        }
+        commands->SetPushConstants(push);
         commands->Draw(6);
         commands->EndRenderPass();
         commands->Barrier(ResourceBarrier::CreateTextureBarrier(target, ResourceState::RenderTarget, ResourceState::CopySource));
@@ -211,7 +252,9 @@ private:
     std::unique_ptr<IDevice> m_Device;
     std::filesystem::path m_Workspace;
     PipelineHandle m_Pipeline;
+    PipelineHandle m_UnlitPipeline;
     DescriptorSetLayoutDesc m_Layout;
+    DescriptorSetLayoutDesc m_UnlitLayout;
     DescriptorSetHandle m_Set;
     SamplerHandle m_Sampler;
     std::vector<BufferHandle> m_Buffers;
@@ -237,4 +280,11 @@ TEST_F(SpriteAtlasSampling, NormalAtlasUsesItsOwnTexelSize)
 TEST_F(SpriteAtlasSampling, PointFilteringStillSamplesTheAuthoredFrame)
 {
     ExpectBlue(Render(false, false, false, false));
+}
+
+TEST_F(SpriteAtlasSampling, UnlitFastPathKeepsNeighboringFramesOutWhenFilteredRotatedOrPoint)
+{
+    ExpectBlue(Render(true, false, false, false, true));
+    ExpectBlue(Render(true, true, false, true, true));
+    ExpectBlue(Render(false, false, false, false, true));
 }

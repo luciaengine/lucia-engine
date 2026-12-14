@@ -96,6 +96,7 @@ struct SpriteBatch
     ::GameEngine::Rendering::TextureHandle Normal{};
     ::GameEngine::Rendering::BufferHandle Lights{};
     bool LinearFiltering = false;
+    bool Lit = false;
     ::GameEngine::Rendering::BufferHandle Instances{};
     uint32 FirstInstance = 0;
     uint32 InstanceCount = 0;
@@ -113,9 +114,10 @@ struct SpriteBatch
 // sort keys: a tile chunk can belong between any two distinct keys.
 inline bool CanAppendSpriteBatch(const SpriteBatch& batch,
     ::GameEngine::Rendering::TextureHandle atlas, ::GameEngine::Rendering::TextureHandle normal,
-    const RenderSortKey& sort, bool linear)
+    const RenderSortKey& sort, bool linear, bool lit = false)
 {
-    return batch.Atlas==atlas && batch.Normal==normal && batch.Sort==sort && batch.LinearFiltering==linear;
+    return batch.Atlas == atlas && batch.Normal == normal && batch.Sort == sort &&
+           batch.LinearFiltering == linear && batch.Lit == lit;
 }
 
 /**
@@ -200,7 +202,10 @@ private:
     bool m_Initialized = false;
 
     ::GameEngine::Rendering::GraphicsPipelineId m_PipelineId{};
+    ::GameEngine::Rendering::GraphicsPipelineId m_UnlitPipelineId{};
+    ::GameEngine::Rendering::ShaderMeta m_UnlitShaderMeta;
     ::GameEngine::Rendering::DescriptorSetLayoutDesc m_Layout{};
+    ::GameEngine::Rendering::DescriptorSetLayoutDesc m_UnlitLayout{};
     ::GameEngine::Rendering::SamplerHandle m_Sampler{};
     ::GameEngine::Rendering::SamplerHandle m_LinearSampler{};
 

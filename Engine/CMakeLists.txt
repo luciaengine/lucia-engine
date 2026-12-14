@@ -492,6 +492,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/IrradianceReadbackFeature.cpp
 	Source/Engine/Rendering/SkyRenderFeature.cpp
 	Source/Engine/Rendering/LensFlareRenderFeature.cpp
+	Source/Engine/Rendering/OutlineMaskDrawBuilder.cpp
 	Source/Engine/Rendering/SunGlareRenderFeature.cpp
 	Source/Engine/Rendering/SunGlareReport.cpp
 	Source/Engine/Rendering/SunGlareReportPass.cpp
@@ -525,6 +526,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ImageBasedLightingFeature.cpp
 	Source/Engine/Rendering/SkyEnvironmentSource.cpp
 	Source/Engine/Rendering/SceneReflectionProbeEnvironmentSource.cpp
+	Source/Engine/Rendering/CubeFaceCapture.cpp
 	Source/Engine/Rendering/SceneProbeWorldEpochs.cpp
 	Source/Engine/Rendering/MirrorCaptureView.cpp
 	Source/Engine/Rendering/ProbeCaptureWorldPass.cpp
@@ -581,6 +583,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/ClearColorBackdrop.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SunGlareRenderNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowReceiverReduce.cpp
@@ -689,10 +692,17 @@ list(APPEND ENGINE_SOURCES Source/HotReloadNativeStubs.cpp)
 if(GE_WASM OR GE_MOBILE)
     add_library(Engine STATIC ${ENGINE_SOURCES} ${ENGINE_HEADERS})
     if(EMSCRIPTEN)
-        # Web builds fetch each cooked shader program when a material first needs it.
+        # Web builds fetch each cooked shader program when a material first needs it, and compile
+        # the programs that no cook has in a Worker.
         target_sources(Engine PRIVATE
             Source/Engine/Rendering/Web/CookedProgramFetches.cpp
-            Include/Engine/Rendering/Web/CookedProgramFetches.h)
+            Include/Engine/Rendering/Web/CookedProgramFetches.h
+            Source/Engine/Rendering/Web/WorkerShaderCompiles.cpp
+            Include/Engine/Rendering/Web/WorkerShaderCompiles.h)
+        target_link_options(Engine INTERFACE
+            "SHELL:--js-library ${CMAKE_CURRENT_SOURCE_DIR}/Source/Engine/Rendering/Web/WorkerShaderCompiles.js")
+        set_property(TARGET Engine APPEND PROPERTY INTERFACE_LINK_DEPENDS
+            ${CMAKE_CURRENT_SOURCE_DIR}/Source/Engine/Rendering/Web/WorkerShaderCompiles.js)
     endif()
 else()
     add_library(Engine SHARED ${ENGINE_SOURCES} ${ENGINE_HEADERS})
@@ -961,6 +971,7 @@ target_sources(Engine PRIVATE
 # Runtime host: the window, render device, pipeline, scene and render-graph frame
 # a runtime (the Player) runs a game in.
 target_sources(Engine PRIVATE
+    Source/Engine/Hosting/HostCubeCaptures.cpp
     Source/Engine/Hosting/HostViews.cpp
     Source/Engine/Hosting/HudPointer.cpp
     Source/Engine/Hosting/RuntimeHost.cpp)
@@ -2429,6 +2440,7 @@ endif()
                 Tests/MaskVertexAlphaDepthTests.cpp
                 Tests/SkinnedDeformationMotionTests.cpp
                 Tests/ZeroEnvelopeDepthTests.cpp
+                Tests/ThreeSpaceAdapterGpuTests.cpp
                 Tests/DisabledInHierarchyTests.cpp
                 Tests/SceneViewHiddenInHierarchyTests.cpp
                 Tests/ExtractionFastPathTests.cpp
@@ -2866,6 +2878,25 @@ endif()
 			    ge_stage_runtime_dependencies(BloomRenderingTests)
 			    add_test(NAME BloomRenderingTests COMMAND $<TARGET_FILE:BloomRenderingTests>)
 
+			    # The outline mask and composite passes on a real device, plus the contracts of the outline
+			    # node, the mask-draw builder and the effect: coverage, the visible channel, the strength pick.
+			    add_executable(OutlineRenderingTests Tests/OutlineRenderingTests.cpp)
+			    target_link_libraries(OutlineRenderingTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(OutlineRenderingTests PRIVATE
+			        RENDERING_SHADER_OUTPUT_DIR="${CMAKE_BINARY_DIR}/Shaders"
+			        GE_RENDERER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+			    add_dependencies(OutlineRenderingTests CompileShaders)
+			    # The suite loads .shaderpkg by name: Engine/ configures before the Rendering
+			    # module, so guard this edge on GLSLC_EXECUTABLE, not on the target.
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(OutlineRenderingTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(OutlineRenderingTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(OutlineRenderingTests)
+			    ge_stage_runtime_dependencies(OutlineRenderingTests)
+			    add_test(NAME OutlineRenderingTests COMMAND $<TARGET_FILE:OutlineRenderingTests>)
+
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.
 			    add_executable(FogForwardParityTests Tests/FogForwardParityTests.cpp)
@@ -3280,6 +3311,7 @@ endif()
 			        GTest::gtest GTest::gtest_main)
 			    target_include_directories(RenderPipelineDeclareTests PRIVATE
                 ${CMAKE_SOURCE_DIR}/Tests
+			        ${CMAKE_SOURCE_DIR}/Engine/Source # CubeFaceCapture.h, via SceneReflectionProbeEnvironmentSource.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/Rendering # SceneDrawWarm.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering # Source/Materials/Shader/SpirvInstructions.h
 			        ${CMAKE_SOURCE_DIR}/Engine/Modules/TerrainGrass/Source # GrassBladeInstanceGPU.h

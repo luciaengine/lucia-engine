@@ -25,6 +25,7 @@ struct PackageManagerEntry
 {
     std::string Name;
     std::string DisplayName;
+    std::string Description;
     std::string Version;
     std::string IconPath;       // resolved local artwork; empty uses the package icon
     std::string ScreenshotPath; // empty omits the screenshot
@@ -96,9 +97,9 @@ struct PackageManagerActions
 
 // Package Manager panel: a toolbar of global actions (add local/git by text or
 // browse, refresh-all) over a master-detail body — a left list of resolved
-// packages (name, version, kind pill, status badges; no controls) and a right
+// packages (name, version, kind pill, status badges, enable toggle) and a right
 // detail view of the selected package (spec/ref/pin info + its action cluster:
-// enable/disable, remove, git re-pin/update/check, relocate missing file:
+// remove, git re-pin/update/check, relocate missing file:
 // packages). All actions are manifest/lock edits; mounts and code modules
 // update on the next project open, which the panel says explicitly.
 class PackageManagerPanel : public DockPanel

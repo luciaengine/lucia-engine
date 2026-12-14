@@ -30,6 +30,7 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiReflection.cpp
     Source/AbiRenderResources.cpp
     Source/AbiRenderResources.h
+    Source/AbiViews.cpp
     Source/PageReflection.cpp
     Source/PageReflection.h
     Source/PageRenderResources.cpp
@@ -52,6 +53,7 @@ set(GE_WEB_LIBRARY_EXPORTS
     _ge_load_asset _ge_asset_status _ge_instantiate_model _ge_model_emissive_strength
     _ge_entity_create _ge_entity_bounds _ge_entity_destroy _ge_entity_parent _ge_entity_children _ge_entity_set_mesh _ge_transforms_set
     _ge_mesh_create _ge_mesh_destroy _ge_material_create _ge_material_update _ge_material_destroy _ge_material_set_texture _ge_texture_create _ge_texture_update _ge_texture_destroy
+    _ge_render_target_create _ge_render_target_resize _ge_frame_view
     _ge_entity_set_renderer
     _ge_skin_create _ge_skin_destroy _ge_skin_set_pose _ge_entity_set_skin _ge_entity_set_morph_weights
     _ge_component_add _ge_component_remove _ge_component_has
@@ -95,6 +97,15 @@ add_custom_command(TARGET WebLibrary POST_BUILD
         ${CMAKE_CURRENT_SOURCE_DIR}/opengine-core-binding.js
         $<TARGET_FILE_DIR:WebLibrary>/opengine-core-binding.js
     COMMENT "Staging opengine-core-binding.js beside the engine module")
+# The browser shader compiler beside the module: WorkerShaderCompiles loads it in a Worker when a page
+# first makes a shader that no cook has. Tools/ShaderCook/Browser builds it (BrowserShaderCompilerAssets).
+if(GE_WEB_SHADER_COMPILER_DIR)
+    include("${CMAKE_SOURCE_DIR}/cmake/BrowserShaderCompiler.cmake")
+    ge_stage_browser_compiler_folder(WebLibrary)
+else()
+    message(STATUS "WebLibrary: GE_WEB_SHADER_COMPILER_DIR is not set, so the module is staged without the "
+                   "browser shader compiler and a page's own shaders fail to compile")
+endif()
 if(NOT GE_WASM_SINGLE_THREAD)
     # Classic asyncify's rewind window must not run the pthread mailbox pump (the WebEditor's
     # patch; Tools/Web/patch_check_mailbox.py says why). ge_create is that window here.

@@ -556,6 +556,14 @@ static int EditorMainImpl(int argc, char** argv) {
                           config.WorkspaceDirectory);
     }
 
+    // The startup scene belongs to the opened project; on the picker the deferred
+    // open never fires. Say so rather than let the flag read as applied.
+    if (editorArgs.scene.has_value() && !editorArgs.projectRoot.has_value())
+    {
+        Logger::Log::Warning("Editor: --scene '{}' is ignored without --project: the project picker opens",
+                             editorArgs.scene->string());
+    }
+
     GameEngine::ScriptsConfig scriptsConfig;
     if (editorArgs.uiReplayScenario.has_value())
     {

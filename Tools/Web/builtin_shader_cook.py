@@ -163,6 +163,11 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "sun_glare": {"vs": "sun_glare.vert", "fs": "sun_glare.frag"},
     "sun_glare_ms": {"vs": "sun_glare_ms.vert", "fs": "sun_glare.frag"},
     "sun_glare_casters": {"cs": "sun_glare_casters.comp"},
+    # Outline effect (OutlineRenderer): the mask draws and the composite. The editor's selection outline uses them too.
+    "outline_composite": {"vs": "fullscreen_noinput.vert", "fs": "outline_composite.frag"},
+    "outline_mask": {"vs": "outline_mask.vert", "fs": "outline_mask.frag"},
+    "outline_mask_skinned": {"vs": "outline_mask_skinned.vert", "fs": "outline_mask.frag"},
+    "outline_mask_alpha": {"vs": "outline_mask_alpha.vert", "fs": "outline_mask_alpha.frag"},
     # Volumetric fog: five compute stages + the fullscreen composite. Sources
     # live in Engine/Modules/VolumetricFog/Shaders (an extra-root glob).
     "volumetric_fog_media": {"cs": "volumetric_fog_media.comp"},
@@ -315,12 +320,6 @@ kEditorStageShaders: dict[str, tuple[str, list[str]]] = {
     "copy.frag": ("copy.frag", []),
     "lines.vert": ("lines.vert", []),
     "lines.frag": ("lines.frag", []),
-    "selection_mask.vert": ("selection_mask.vert", []),
-    "selection_mask.frag": ("selection_mask.frag", []),
-    "selection_mask_skinned.vert": ("selection_mask_skinned.vert", []),
-    "selection_mask_alpha.vert": ("selection_mask_alpha.vert", []),
-    "selection_mask_alpha.frag": ("selection_mask_alpha.frag", []),
-    "selection_outline.frag": ("selection_outline.frag", []),
 }
 
 # CBT terrain's compute kernels. Two things make these unlike every other entry above.

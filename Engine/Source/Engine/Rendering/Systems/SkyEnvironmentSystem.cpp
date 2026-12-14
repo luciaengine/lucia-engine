@@ -333,11 +333,14 @@ ColorLinear CurveDrivenHue(const std::optional<ColorLinear>& sunHue, const std::
     return HueOf(blend).value_or(favoured);
 }
 
-// One texture role of a Skybox for a frame: the texture the sky uses and the GUID whose upload it is.
+// One texture role of a Skybox for a frame: the texture the sky uses, the GUID whose upload it is, and for a texture
+// made at run time (TextureService::PublishExternalTexture) whether it is a cube and the revision of its content.
 struct SkyboxTexture
 {
     Rendering::TextureHandle Texture{};
     GUID Guid{};
+    bool Cube = false;
+    uint64 Revision = 0;
 };
 
 // The GUID a Skybox text field names, or null when the field is empty.
@@ -353,7 +356,12 @@ SkyboxTexture ResolveSkyboxTexture(TextureService* textures, const GUID& guid, c
     if (!textures || guid.IsNull())
         return {};
     if (const Rendering::TextureHandle texture = textures->GetOrUpload(guid); texture.IsValid())
-        return {texture, guid};
+    {
+        const std::optional<TextureService::ExternalTextureState> external = textures->FindExternalTexture(guid);
+        if (!external)
+            return {texture, guid};
+        return {texture, guid, external->View == TextureService::ExternalTextureView::Cube, external->Revision};
+    }
     return textures->IsUploadPending(guid) && bound.Texture.IsValid() ? bound : SkyboxTexture{};
 }
 
@@ -375,6 +383,8 @@ void SetSkyboxBackdrop(const Components::Skybox& skybox, const SkyboxTexture& im
         if (image.Texture.IsValid())
         {
             settings.backdropTexture = image.Texture;
+            settings.backdropCube = image.Cube;
+            settings.backdropRevision = image.Revision;
             settings.backdropRotationRadians = Mathematics::ToRadians(skybox.BackdropRotationDegrees);
             settings.backdropIntensity = backdropIntensity;
             return;
@@ -396,6 +406,8 @@ void SetSkyboxBackdrop(const Components::Skybox& skybox, const SkyboxTexture& im
         break;
     }
     settings.backdropTexture = settings.environmentTexture;
+    settings.backdropCube = settings.environmentCube;
+    settings.backdropRevision = settings.environmentRevision;
     settings.backdropRotationRadians = settings.environmentRotationRadians;
     settings.backdropIntensity = settings.environmentIntensity * backdropIntensity;
 }
@@ -495,9 +507,11 @@ void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
         // Render services with no device have no texture service: no texture loads.
         TextureService* textures = rs->GetDevice() ? &rs->Textures() : nullptr;
         const GUID hdriGuid = SkyboxGuid(skyboxComp.GetHDRIAssetGuid());
-        const SkyboxTexture boundHdri{fallbackSkySettings ? fallbackSkySettings->environmentTexture
-                                                          : Rendering::TextureHandle{},
-                                      m_BoundSkyboxHdriGuid};
+        const SkyboxTexture boundHdri =
+            fallbackSkySettings ? SkyboxTexture{fallbackSkySettings->environmentTexture, m_BoundSkyboxHdriGuid,
+                                                fallbackSkySettings->environmentCube,
+                                                fallbackSkySettings->environmentRevision}
+                                : SkyboxTexture{Rendering::TextureHandle{}, m_BoundSkyboxHdriGuid};
         const SkyboxTexture hdri = ResolveSkyboxTexture(textures, hdriGuid, boundHdri);
         if (!hdri.Texture.IsValid())
         {
@@ -511,13 +525,16 @@ void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
             return;
         }
         settings.environmentTexture = hdri.Texture;
+        settings.environmentCube = hdri.Cube;
+        settings.environmentRevision = hdri.Revision;
 
         const GUID imageGuid = skyboxComp.Backdrop == Components::SkyboxBackdrop::Image
                                    ? SkyboxGuid(skyboxComp.GetBackdropAssetGuid())
                                    : GUID{};
         const SkyboxTexture boundImage =
             (fallbackSkySettings && !m_BoundSkyboxBackdropGuid.IsNull())
-                ? SkyboxTexture{fallbackSkySettings->backdropTexture, m_BoundSkyboxBackdropGuid}
+                ? SkyboxTexture{fallbackSkySettings->backdropTexture, m_BoundSkyboxBackdropGuid,
+                                fallbackSkySettings->backdropCube, fallbackSkySettings->backdropRevision}
                 : SkyboxTexture{};
         const SkyboxTexture image = ResolveSkyboxTexture(textures, imageGuid, boundImage);
         SetSkyboxBackdrop(skyboxComp, image, IsSkyboxUploadPending(textures, imageGuid), settings);

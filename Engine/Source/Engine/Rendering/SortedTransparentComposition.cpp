@@ -1,8 +1,10 @@
 #include "Engine/Rendering/SortedTransparentComposition.h"
+#include "Engine/Rendering/2D/SpriteRenderFeature.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numeric>
 
@@ -123,5 +125,55 @@ void BuildTransparentComposition(
         previousMaterial = material;
         previousRecord = index;
     }
+}
+
+void AppendCoalescedSortedTransparentContributor(
+    std::vector<DrawCommand>& commands, bool& prevWasSprite2D,
+    const SortedTransparentCommand& contributor, StringId spriteFamilyId)
+{
+    const DrawCommand& next = contributor.Command;
+    const bool isSprite =
+        contributor.Family == spriteFamilyId && !next.UseIndirect && next.Material == nullptr &&
+        next.IndexCount == 6 && next.Bindings.PushConstants.size() == sizeof(SpritePushConstants);
+    if (prevWasSprite2D && isSprite && !commands.empty())
+    {
+        DrawCommand& prev = commands.back();
+        if (prev.InternedPipeline == next.InternedPipeline && prev.PipelineMeta == next.PipelineMeta &&
+            prev.Geometry.AltGeom.IB == next.Geometry.AltGeom.IB &&
+            prev.Bindings.Buffers.size() == next.Bindings.Buffers.size() &&
+            prev.Bindings.Textures.size() == next.Bindings.Textures.size())
+        {
+            bool sameBindings = true;
+            for (size_t i = 0; i < prev.Bindings.Buffers.size() && sameBindings; ++i)
+            {
+                const auto& a = prev.Bindings.Buffers[i];
+                const auto& b = next.Bindings.Buffers[i];
+                sameBindings =
+                    (a.Name == b.Name && a.Buffer == b.Buffer && a.Offset == b.Offset && a.Range == b.Range);
+            }
+            for (size_t i = 0; i < prev.Bindings.Textures.size() && sameBindings; ++i)
+            {
+                const auto& a = prev.Bindings.Textures[i];
+                const auto& b = next.Bindings.Textures[i];
+                sameBindings = (a.Name == b.Name && a.Texture == b.Texture && a.Sampler == b.Sampler);
+            }
+            if (sameBindings)
+            {
+                SpritePushConstants prevPc{}, nextPc{};
+                std::memcpy(&prevPc, prev.Bindings.PushConstants.data(), sizeof(prevPc));
+                std::memcpy(&nextPc, next.Bindings.PushConstants.data(), sizeof(nextPc));
+                if (prevPc.InvExposure[0] == nextPc.InvExposure[0] &&
+                    prevPc.InvExposure[1] == nextPc.InvExposure[1] &&
+                    prevPc.InvExposure[2] == nextPc.InvExposure[2] &&
+                    nextPc.Batch[0] == prevPc.Batch[0] + prev.InstanceCount)
+                {
+                    prev.InstanceCount += next.InstanceCount;
+                    return;
+                }
+            }
+        }
+    }
+    commands.push_back(next);
+    prevWasSprite2D = isSprite;
 }
 } // namespace GameEngine::Engine::Renderer

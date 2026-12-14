@@ -291,6 +291,11 @@ bool PostProcessSettings::IsVignetteActive(float32 epsilon) const
     return VignetteIntensity > epsilon;
 }
 
+bool PostProcessSettings::IsOutlineActive(float32 epsilon) const
+{
+    return OutlineColorA > epsilon && (OutlineVisibleStrength > epsilon || OutlineHiddenStrength > epsilon);
+}
+
 bool PostProcessSettings::IsLdrStackActive(float32 epsilon) const
 {
     return IsCasActive(epsilon) || IsVignetteActive(epsilon);

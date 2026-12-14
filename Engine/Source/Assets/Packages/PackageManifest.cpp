@@ -394,6 +394,9 @@ bool TryParsePackageManifest(std::string_view jsonText,
     if (out.DisplayName.empty())
         out.DisplayName = out.Name;
 
+    if (const auto description = doc.find("description"); description != doc.end() && description->is_string())
+        out.Description = description->get<std::string>();
+
     if (!TryReadPreviewPath(doc, "icon", manifestPathForErrors, out.Icon, outError) ||
         !TryReadPreviewPath(doc, "screenshot", manifestPathForErrors, out.Screenshot, outError))
         return false;

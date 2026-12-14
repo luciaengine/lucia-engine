@@ -86,7 +86,7 @@ add_custom_command(
     VERBATIM)
 
 set(browserCompilerModules)
-foreach(module compiler.mjs spirv.mjs)
+foreach(module compiler.mjs spirv.mjs worker.mjs)
     set(destination "${browserCompilerDirectory}/${module}")
     add_custom_command(
         OUTPUT "${destination}"
