@@ -1,14 +1,15 @@
 #version 450
 
-// Alpha-aware selection mask draw.
+// Outline mask draw of alpha-tested cutout geometry.
 //
-// Writes only visible cutout pixels into the R8 selection mask so the Sobel
-// outline follows leaf silhouettes instead of billboard card rectangles.
+// Writes only the visible cutout pixels into the outline mask, so the outline
+// follows leaf silhouettes instead of billboard card rectangles. The pipeline's
+// color write mask picks the channel (outline_mask.frag).
 
 layout(set = 0, binding = 0) uniform sampler2D uAlbedoMap;
 
 layout(location = 0) in vec2 vUV0;
-layout(location = 0) out float oMask;
+layout(location = 0) out vec2 oMask;
 
 layout(push_constant) uniform PC
 {
@@ -37,5 +38,5 @@ void main()
     if (LeafMaskAlpha(albedo) < clamp(pc.uMaskParams.x, 0.0, 1.0))
         discard;
 
-    oMask = 1.0;
+    oMask = vec2(1.0);
 }
