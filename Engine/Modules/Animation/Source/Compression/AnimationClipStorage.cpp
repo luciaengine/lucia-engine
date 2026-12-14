@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <thread>
 #include <variant>
 
 namespace GameEngine::Animation
@@ -22,7 +23,10 @@ void AnimationClip::SetDuration(float32 duration)
 
 SharedPtr<const AnimationClipData> AnimationClip::GetRuntimeData() const
 {
-    return m_RuntimeData.load(std::memory_order_acquire);
+    LockRuntimeData();
+    SharedPtr<const AnimationClipData> runtime = m_RuntimeData;
+    UnlockRuntimeData();
+    return runtime;
 }
 
 const std::vector<AnimChannel>& AnimationClip::GetChannels() const
@@ -87,7 +91,9 @@ void AnimationClip::AdoptLoadedData(AnimationClip& loaded, SharedPtr<const Anima
     m_Settings = std::move(loaded.m_Settings);
     m_EventTrack = std::move(loaded.m_EventTrack);
     std::vector<AnimChannel>().swap(m_Channels);
-    m_RuntimeData.store(std::move(runtime), std::memory_order_release);
+    LockRuntimeData();
+    m_RuntimeData = std::move(runtime);
+    UnlockRuntimeData();
     SetState(AssetState::Loaded);
 }
 
@@ -101,8 +107,21 @@ bool AnimationClip::RebuildRuntimeData()
         return false;
     }
     m_PublishedDuration = m_Duration;
-    m_RuntimeData.store(std::move(runtime), std::memory_order_release);
+    LockRuntimeData();
+    m_RuntimeData = std::move(runtime);
+    UnlockRuntimeData();
     return true;
+}
+
+void AnimationClip::LockRuntimeData() const noexcept
+{
+    while (m_RuntimeDataLock.test_and_set(std::memory_order_acquire))
+        std::this_thread::yield();
+}
+
+void AnimationClip::UnlockRuntimeData() const noexcept
+{
+    m_RuntimeDataLock.clear(std::memory_order_release);
 }
 
 } // namespace GameEngine::Animation
