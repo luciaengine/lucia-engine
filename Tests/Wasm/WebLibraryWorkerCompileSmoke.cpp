@@ -160,7 +160,7 @@ void KickCacheKeys()
 
 std::string ReadSlot(const char* slot)
 {
-    char* text = EM_ASM_PTR({ return stringToUTF8OnStack(globalThis[UTF8ToString($0)] ?? ''); }, slot);
+    char* text = (char*)EM_ASM_PTR({ return stringToUTF8OnStack(globalThis[UTF8ToString($0)] ?? ""); }, slot);
     return text == nullptr ? std::string() : std::string(text);
 }
 

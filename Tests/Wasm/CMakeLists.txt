@@ -89,6 +89,13 @@ if(GE_WEB_SHADER_COMPILER_DIR)
         "SHELL:-s FORCE_FILESYSTEM"
         "SHELL:-s INITIAL_MEMORY=256MB")
     ge_stage_browser_compiler_folder(WebLibraryWorkerCompileSmoke)
+    # The gate serves bin/ and navigates to a page: the module needs an HTML page
+    # with the #result node the smoke writes (CBTTerrainBrowserSmoke is the same pattern).
+    add_custom_command(TARGET WebLibraryWorkerCompileSmoke POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/WebLibraryWorkerCompileSmoke.html
+            ${CMAKE_BINARY_DIR}/bin/WebLibraryWorkerCompileSmoke.html
+        VERBATIM)
 endif()
 
 # Headless engine-core smoke for the wasm target (web platform plan, Phase 4).
