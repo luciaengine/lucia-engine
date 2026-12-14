@@ -462,19 +462,6 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
     auto main = std::make_unique<UIElement>();
     main->AddClass("pkg-row-main");
 
-    auto toggle = std::make_unique<Toggle>();
-    toggle->SetId("pkg-toggle-" + entry.Name);
-    toggle->SetValueWithoutNotify(entry.Enabled);
-    toggle->SetEnabled(static_cast<bool>(m_Actions.Toggle));
-    toggle->SetTooltip(std::string(entry.Enabled ? "Disable " : "Enable ") + entry.Name +
-                       " when the project reopens");
-    toggle->SetOnValueChanged([this, name = entry.Name](const bool& enabled) {
-        RunAction([this, name, enabled](std::string& error) {
-            return m_Actions.Toggle({name}, !enabled, error);
-        }, std::string(enabled ? "Enabled '" : "Disabled '") + name + "' — applies on project reopen.");
-    });
-    main->AddChild(std::move(toggle));
-
     if (Editor::GetPackagePreviewsEnabled())
         main->AddChild(MakePackageIcon(entry, false));
     main->AddChild(MakeLabel("pkg-row-name", entry.Name));
@@ -507,6 +494,21 @@ void PackageManagerPanel::BindRow(UIElement& element, const PackageManagerEntry&
         main->AddChild(std::move(badges));
     }
     main->AddChild(MakePill(entry.SourceKind, KindLabel(entry.SourceKind)));
+
+    auto toggle = std::make_unique<Toggle>();
+    toggle->SetId("pkg-toggle-" + entry.Name);
+    toggle->AddClass("small");
+    toggle->SetValueWithoutNotify(entry.Enabled);
+    toggle->SetEnabled(static_cast<bool>(m_Actions.Toggle));
+    toggle->SetTooltip(std::string(entry.Enabled ? "Disable " : "Enable ") + entry.Name +
+                       " when the project reopens");
+    toggle->SetOnValueChanged([this, name = entry.Name](const bool& enabled) {
+        RunAction([this, name, enabled](std::string& error) {
+            return m_Actions.Toggle({name}, !enabled, error);
+        }, std::string(enabled ? "Enabled '" : "Disabled '") + name + "' — applies on project reopen.");
+    });
+    main->AddChild(std::move(toggle));
+
     row->AddChild(std::move(main));
 }
 

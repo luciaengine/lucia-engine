@@ -67,7 +67,11 @@ const rows = tree.filter(node => node.cls?.split(' ').includes('pkg-row') && nod
 assert(rows.length > 0);
 for (const row of rows) {
     const name = row.id.slice('pkg-row-'.length);
-    assert(nodes(row).some(node => node.id === 'pkg-toggle-' + name), 'Missing row toggle for ' + name);
+    const toggle = nodes(row).find(node => node.id === 'pkg-toggle-' + name);
+    assert(toggle, 'Missing row toggle for ' + name);
+    assert(toggle.w === 25 && toggle.h === 15, 'Expected a compact switch for ' + name);
+    const pill = nodes(row).find(node => node.cls?.split(' ').includes('pkg-pill'));
+    assert(toggle.x >= pill.x + pill.w, 'Toggle must follow the package badge for ' + name);
 }
 click('PackageList');
 key('Home');
