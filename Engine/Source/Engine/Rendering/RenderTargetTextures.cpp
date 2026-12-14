@@ -42,6 +42,8 @@ struct RenderTargetTextures::Entry
     uint32 TextureHeight = 0;
     // The texture holds a write: a frame imports it at ShaderResource, not Undefined.
     bool Written = false;
+    // Increments at each MarkWritten: a write count a frame can compare against to see a target written again.
+    uint64 Revision = 0;
 };
 
 RenderTargetTextures::RenderTargetTextures(RenderServices& renderServices)
@@ -123,6 +125,7 @@ void RenderTargetTextures::MarkWritten(RenderTargetTextureHandle handle, Renderi
     Entry& entry = Resolve(handle);
     frame.MarkOutput(texture, Rendering::RenderGraph::RGImageLayout::ShaderReadOnly);
     entry.Written = true;
+    ++entry.Revision;
     if (!entry.Desc.ExternalTextureGuid.IsNull())
     {
         const TextureService::ExternalTextureView view =
@@ -147,6 +150,11 @@ uint32 RenderTargetTextures::Height(RenderTargetTextureHandle handle) const
 {
     const Entry& entry = Resolve(handle);
     return IsCurrent(entry) ? entry.TextureHeight : 0u;
+}
+
+uint64 RenderTargetTextures::Revision(RenderTargetTextureHandle handle) const
+{
+    return Resolve(handle).Revision;
 }
 
 std::span<const Rendering::TextureViewHandle> RenderTargetTextures::MipViews(RenderTargetTextureHandle handle) const

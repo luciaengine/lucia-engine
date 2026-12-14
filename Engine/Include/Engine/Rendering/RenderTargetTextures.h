@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetCore/GUID.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/Types.h"
@@ -73,6 +74,8 @@ class RenderTargetTextures final
     /// Zero while Texture is invalid.
     uint32 Width(RenderTargetTextureHandle handle) const;
     uint32 Height(RenderTargetTextureHandle handle) const;
+    /// Increments at each MarkWritten: a count a frame compares against to see the target written again.
+    uint64 Revision(RenderTargetTextureHandle handle) const;
     /// One view of each mip; empty when the texture has one mip or does not exist.
     std::span<const Rendering::TextureViewHandle> MipViews(RenderTargetTextureHandle handle) const;
 
