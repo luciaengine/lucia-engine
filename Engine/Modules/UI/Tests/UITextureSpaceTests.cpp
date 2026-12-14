@@ -32,7 +32,8 @@ TEST(UITextureSpaceTests, EncodedFormatsAcceptOnlyAuthoredSrgb)
 {
     for (TextureFormat f : {TextureFormat::RGBA8_SRGB, TextureFormat::BGRA8_SRGB,
                             TextureFormat::BC7_SRGB, TextureFormat::BC1_SRGB, TextureFormat::BC3_SRGB,
-                            TextureFormat::ASTC_4x4_SRGB,
+                            TextureFormat::ASTC_4x4_SRGB, TextureFormat::ASTC_5x5_SRGB,
+                            TextureFormat::ASTC_6x6_SRGB, TextureFormat::ASTC_8x8_SRGB,
                             TextureFormat::ETC2_RGBA8_SRGB})
     {
         EXPECT_EQ(CheckTextureSpaceAgainstFormat(f, UITextureSpace::SrgbAuthored()),
@@ -51,7 +52,9 @@ TEST(UITextureSpaceTests, EncodedFormatsAcceptOnlyAuthoredSrgb)
 TEST(UITextureSpaceTests, EightBitUnormHoldsEncodedBytesButNotLinearContent)
 {
     for (TextureFormat f : {TextureFormat::RGBA8_UNORM, TextureFormat::BGRA8_UNORM,
-                            TextureFormat::BC7_UNORM, TextureFormat::ASTC_4x4_UNORM, TextureFormat::ETC2_RGBA8_UNORM})
+                            TextureFormat::BC7_UNORM, TextureFormat::ASTC_4x4_UNORM,
+                            TextureFormat::ASTC_5x5_UNORM, TextureFormat::ASTC_6x6_UNORM,
+                            TextureFormat::ASTC_8x8_UNORM, TextureFormat::ETC2_RGBA8_UNORM})
     {
         EXPECT_EQ(CheckTextureSpaceAgainstFormat(f, UITextureSpace::SrgbAuthored()),
                   UITextureSpaceCheck::Valid);

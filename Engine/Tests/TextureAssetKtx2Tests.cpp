@@ -305,6 +305,49 @@ TEST_F(TextureAssetKtx2Test, LinearDfdYieldsLinearColorSpace)
     EXPECT_EQ(asset.GetColorSpace(), TextureColorSpace::Linear);
 }
 
+TEST_F(TextureAssetKtx2Test, PrecompressedVariableAstc6x6Ktx2RetainsFormatAndMipSizes)
+{
+    constexpr ktx_uint32_t kVkFormatAstc6x6SrgbBlock = 166;
+    ktxTextureCreateInfo createInfo{};
+    createInfo.vkFormat = kVkFormatAstc6x6SrgbBlock;
+    createInfo.baseWidth = 13;
+    createInfo.baseHeight = 7;
+    createInfo.baseDepth = 1;
+    createInfo.numDimensions = 2;
+    createInfo.numLevels = 2; // 13x7 -> 3x2 blocks (96B); 6x3 -> 1x1 block (16B)
+    createInfo.numLayers = 1;
+    createInfo.numFaces = 1;
+    createInfo.isArray = KTX_FALSE;
+    createInfo.generateMipmaps = KTX_FALSE;
+
+    ktxTexture2* ktx = nullptr;
+    ASSERT_EQ(ktxTexture2_Create(&createInfo, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &ktx), KTX_SUCCESS);
+    ASSERT_NE(ktx, nullptr);
+    const std::vector<uint8> mip0(6u * 16u, 0x5Au);
+    const std::vector<uint8> mip1(1u * 16u, 0xA5u);
+    ASSERT_EQ(ktxTexture_SetImageFromMemory(ktxTexture(ktx), 0, 0, 0, mip0.data(), mip0.size()), KTX_SUCCESS);
+    ASSERT_EQ(ktxTexture_SetImageFromMemory(ktxTexture(ktx), 1, 0, 0, mip1.data(), mip1.size()), KTX_SUCCESS);
+
+    ktx_uint8_t* bytes = nullptr;
+    ktx_size_t byteSize = 0;
+    ASSERT_EQ(ktxTexture_WriteToMemory(ktxTexture(ktx), &bytes, &byteSize), KTX_SUCCESS);
+    std::vector<uint8> container(bytes, bytes + byteSize);
+    free(bytes);
+    ktxTexture_Destroy(ktxTexture(ktx));
+
+    TextureAsset asset(GUID::Null(), "Astc6x6.ktx2");
+    ASSERT_TRUE(asset.LoadFromData(container));
+    EXPECT_EQ(asset.GetFormat(), TextureFormat::ASTC6x6);
+    EXPECT_TRUE(asset.IsBlockCompressed());
+    EXPECT_EQ(asset.GetColorSpace(), TextureColorSpace::SRGB);
+    EXPECT_EQ(asset.GetWidth(), 13u);
+    EXPECT_EQ(asset.GetHeight(), 7u);
+    ASSERT_EQ(asset.GetMipChain().size(), 2u);
+    EXPECT_EQ(asset.GetMipChain()[0].Size, 96u);
+    EXPECT_EQ(asset.GetMipChain()[1].Size, 16u);
+    EXPECT_EQ(asset.GetDataSize(), 112u);
+}
+
 #endif // GE_HAVE_KTX
 
 TEST(BlockCompressedFormatRules, BlockHelpersAgree)
@@ -327,6 +370,14 @@ TEST(BlockCompressedFormatRules, BlockHelpersAgree)
 
     // Block-compressed formats have no per-pixel byte size; callers must use
     // block rules (this is what routes the copy path to tight packing).
+    EXPECT_EQ(Rendering::BlockDim(TextureFormat::ASTC_5x5_UNORM), 5u);
+    EXPECT_EQ(Rendering::BlockDim(TextureFormat::ASTC_6x6_SRGB), 6u);
+    EXPECT_EQ(Rendering::BlockDim(TextureFormat::ASTC_8x8_UNORM), 8u);
+    EXPECT_EQ(Rendering::BytesPerBlock(TextureFormat::ASTC_6x6_SRGB), 16u);
+    EXPECT_EQ(Rendering::BytesPerPixel(TextureFormat::ASTC_8x8_SRGB), 0u);
+    EXPECT_EQ(TextureFormatBlockDim(GameEngine::TextureFormat::ASTC6x6), 6u);
+    EXPECT_EQ(TextureFormatBlockBytes(GameEngine::TextureFormat::ASTC6x6), 16u);
+    EXPECT_TRUE(IsBlockCompressedTextureFormat(GameEngine::TextureFormat::ASTC8x8));
     EXPECT_EQ(Rendering::BytesPerPixel(TextureFormat::BC7_SRGB), 0u);
     EXPECT_EQ(Rendering::BytesPerPixel(TextureFormat::BC7_UNORM), 0u);
 }

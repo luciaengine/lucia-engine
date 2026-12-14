@@ -65,6 +65,12 @@ WGPUTextureFormat ToWgpuTextureFormat(TextureFormat format)
     case TextureFormat::BC1_SRGB:             return WGPUTextureFormat_BC1RGBAUnormSrgb;
     case TextureFormat::ASTC_4x4_UNORM: return WGPUTextureFormat_ASTC4x4Unorm;
     case TextureFormat::ASTC_4x4_SRGB: return WGPUTextureFormat_ASTC4x4UnormSrgb;
+    case TextureFormat::ASTC_5x5_UNORM: return WGPUTextureFormat_ASTC5x5Unorm;
+    case TextureFormat::ASTC_5x5_SRGB: return WGPUTextureFormat_ASTC5x5UnormSrgb;
+    case TextureFormat::ASTC_6x6_UNORM: return WGPUTextureFormat_ASTC6x6Unorm;
+    case TextureFormat::ASTC_6x6_SRGB: return WGPUTextureFormat_ASTC6x6UnormSrgb;
+    case TextureFormat::ASTC_8x8_UNORM: return WGPUTextureFormat_ASTC8x8Unorm;
+    case TextureFormat::ASTC_8x8_SRGB: return WGPUTextureFormat_ASTC8x8UnormSrgb;
     case TextureFormat::ETC2_RGBA8_UNORM: return WGPUTextureFormat_ETC2RGBA8Unorm;
     case TextureFormat::ETC2_RGBA8_SRGB: return WGPUTextureFormat_ETC2RGBA8UnormSrgb;
     case TextureFormat::BC3_UNORM:            return WGPUTextureFormat_BC3RGBAUnorm;
@@ -131,6 +137,12 @@ TextureFormat FromWgpuTextureFormat(WGPUTextureFormat format)
     case WGPUTextureFormat_BC1RGBAUnormSrgb:      return TextureFormat::BC1_SRGB;
     case WGPUTextureFormat_ASTC4x4Unorm: return TextureFormat::ASTC_4x4_UNORM;
     case WGPUTextureFormat_ASTC4x4UnormSrgb: return TextureFormat::ASTC_4x4_SRGB;
+    case WGPUTextureFormat_ASTC5x5Unorm: return TextureFormat::ASTC_5x5_UNORM;
+    case WGPUTextureFormat_ASTC5x5UnormSrgb: return TextureFormat::ASTC_5x5_SRGB;
+    case WGPUTextureFormat_ASTC6x6Unorm: return TextureFormat::ASTC_6x6_UNORM;
+    case WGPUTextureFormat_ASTC6x6UnormSrgb: return TextureFormat::ASTC_6x6_SRGB;
+    case WGPUTextureFormat_ASTC8x8Unorm: return TextureFormat::ASTC_8x8_UNORM;
+    case WGPUTextureFormat_ASTC8x8UnormSrgb: return TextureFormat::ASTC_8x8_SRGB;
     case WGPUTextureFormat_ETC2RGBA8Unorm: return TextureFormat::ETC2_RGBA8_UNORM;
     case WGPUTextureFormat_ETC2RGBA8UnormSrgb: return TextureFormat::ETC2_RGBA8_SRGB;
     case WGPUTextureFormat_BC3RGBAUnorm:          return TextureFormat::BC3_UNORM;

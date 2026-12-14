@@ -845,7 +845,7 @@ void WebGpuCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         dstSlicePitchBytes != 0 && rowPitch != 0 ? static_cast<uint32_t>(dstSlicePitchBytes / rowPitch) : tight.RowCount;
 
     // WebGPU copies a compressed edge mip using its physical (whole-block) extent.
-    const uint32_t block = IsBlockCompressedFormat(engineFormat) ? kBlockCompressedBlockDim : 1;
+    const uint32_t block = BlockDim(engineFormat);
     WGPUExtent3D extent{static_cast<uint32_t>(AlignUp(width, block)), static_cast<uint32_t>(AlignUp(height, block)), depth};
     wgpuCommandEncoderCopyTextureToBuffer(m_Encoder, &source, &destination, &extent);
 }
@@ -919,7 +919,7 @@ void WebGpuCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
     destination.aspect = WGPUTextureAspect_All;
 
     // WebGPU copies a compressed edge mip using its physical (whole-block) extent.
-    const uint32_t block = IsBlockCompressedFormat(engineFormat) ? kBlockCompressedBlockDim : 1;
+    const uint32_t block = BlockDim(engineFormat);
     WGPUExtent3D extent{static_cast<uint32_t>(AlignUp(width, block)), static_cast<uint32_t>(AlignUp(height, block)), sliceCount};
     wgpuCommandEncoderCopyBufferToTexture(m_Encoder, &source, &destination, &extent);
 }

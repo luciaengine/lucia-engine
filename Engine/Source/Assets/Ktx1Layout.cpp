@@ -109,7 +109,10 @@ namespace
     uint64 LevelBytes(TextureFormat format, uint32 width, uint32 height)
     {
         if (const uint64 blockBytes = TextureFormatBlockBytes(format))
-            return ((static_cast<uint64>(width) + 3) / 4) * ((static_cast<uint64>(height) + 3) / 4) * blockBytes;
+        {
+            const uint64 dim = TextureFormatBlockDim(format);
+            return ((static_cast<uint64>(width) + dim - 1) / dim) * ((static_cast<uint64>(height) + dim - 1) / dim) * blockBytes;
+        }
         return static_cast<uint64>(width) * height * 4;
     }
 
