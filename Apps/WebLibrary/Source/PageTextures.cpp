@@ -169,6 +169,10 @@ bool PageTextures::ResizeRenderTarget(Engine::Renderer::RenderServices* renderSe
     {
         SetLastError("{}: the renderer could not resize render target {} to {}x{}; the browser console has its log.",
                      call, handle, width, height);
+        // Realize freed the old texture before making nothing: withdraw the GUID and the handle, so the
+        // handle names nothing until a resize succeeds again.
+        renderServices->Textures().WithdrawExternalTexture(PageResourceGuid(PageHandleSpace::Texture, handle));
+        entry->Texture = {};
         return false;
     }
     entry->Desc.Width = width;
