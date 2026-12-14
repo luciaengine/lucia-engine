@@ -257,6 +257,7 @@ void PackageManagerController::WirePanels()
                 PackageManagerEntry entry;
                 entry.Name = pkg.Manifest.Name;
                 entry.DisplayName = pkg.Manifest.DisplayName;
+                entry.Description = pkg.Manifest.Description;
                 entry.Version = pkg.Manifest.Version.ToString();
                 entry.IconPath = ResolvePackagePreviewPath(pkg.RootDir, pkg.Manifest.Icon);
                 entry.ScreenshotPath = ResolvePackagePreviewPath(pkg.RootDir, pkg.Manifest.Screenshot);

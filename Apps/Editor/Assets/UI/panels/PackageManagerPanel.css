@@ -281,7 +281,6 @@
 }
 
 .package-manager-panel .pkg-badge.missing  { background-color: #5A2020; color: #FF9090; }
-.package-manager-panel .pkg-badge.disabled { background-color: #3A3A3A; color: #B0A488; }
 .package-manager-panel .pkg-badge.drift    { background-color: #3A2E12; color: #E0BC66; }
 
 /* ---- Right: detail view ---- */
@@ -302,6 +301,14 @@
     padding: 10px 12px;
     gap: 4px;
     min-width: 0;
+}
+
+.pkg-description {
+    font-size: var(--ui_font_size_base);
+    color: var(--ui_color_text);
+    white-space: normal;
+    min-width: 0;
+    flex-shrink: 0;
 }
 
 .package-manager-panel .pkg-detail-empty {

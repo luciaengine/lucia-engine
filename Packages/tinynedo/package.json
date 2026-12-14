@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "displayName": "tinyNeDO",
   "icon": "Preview/icon.svg",
-  "description": "Native Metal and Vulkan SDK for neural deformable physics.",
+  "screenshot": "Preview/cloth.png",
+  "description": "Simulate cloth and soft bodies in C++ with a GPU-accelerated neural solver for Metal and Vulkan. The macOS cloth example shows a pinned sheet bending around a moving sphere.",
   "enabledByDefault": false,
   "assets": "Assets/"
 }

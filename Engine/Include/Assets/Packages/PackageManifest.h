@@ -52,6 +52,7 @@ struct PackageManifest
     std::string Name;
     PackageVersion Version;
     std::string DisplayName; // defaults to Name
+    std::string Description;
     // Optional package-root-relative artwork for the Package Manager.
     std::string Icon;
     std::string Screenshot;
