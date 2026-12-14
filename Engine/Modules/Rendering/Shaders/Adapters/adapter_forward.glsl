@@ -165,6 +165,23 @@ layout(location = 12) GE_SURFACE_CENTROID in vec3 vMeshFieldPosition;
 layout(location = 13) GE_SURFACE_CENTROID in vec3 vMeshFieldNormal;
 #endif
 
+// Locations 8-13 carry one of three sets: the particle varyings, the varyings of a page vertex
+// program (GE_THREE_VARYINGS, six vec4 that a surface reads by name), or vUV2..vUV7.
+#if defined(GE_THREE_VARYINGS) && (defined(GE_USER_PARTICLE_BUFFER) || defined(GE_MESH_FIELD_VARYINGS))
+#error "GE_THREE_VARYINGS takes locations 8-13, which the particle and mesh field varyings use."
+#endif
+#if !defined(GE_USER_PARTICLE_BUFFER) && !defined(GE_THREE_VARYINGS)
+#define GE_UV2_TO_UV7_VARYINGS
+#endif
+#ifdef GE_THREE_VARYINGS
+layout(location = 8) in vec4 GE_ThreeVarying0;
+layout(location = 9) in vec4 GE_ThreeVarying1;
+layout(location = 10) in vec4 GE_ThreeVarying2;
+layout(location = 11) in vec4 GE_ThreeVarying3;
+layout(location = 12) in vec4 GE_ThreeVarying4;
+layout(location = 13) in vec4 GE_ThreeVarying5;
+#endif
+
 #ifdef GE_USER_PARTICLE_BUFFER
 flat layout(location = 8) in vec4 vParticleAnimation;
 #if defined(GE_COMPAT_PROFILE)
@@ -180,27 +197,27 @@ flat layout(location = 12) in float vParticleColorScale;
 flat layout(location = 13) in float vParticleNearFade;
 #endif
 
-#if defined(HAS_UV2) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV2) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 8) GE_SURFACE_CENTROID in vec2 vUV2;
 #endif
 
-#if defined(HAS_UV3) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV3) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 9) GE_SURFACE_CENTROID in vec2 vUV3;
 #endif
 
-#if defined(HAS_UV4) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV4) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 10) GE_SURFACE_CENTROID in vec2 vUV4;
 #endif
 
-#if defined(HAS_UV5) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV5) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 11) GE_SURFACE_CENTROID in vec2 vUV5;
 #endif
 
-#if defined(HAS_UV6) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV6) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 12) GE_SURFACE_CENTROID in vec2 vUV6;
 #endif
 
-#if defined(HAS_UV7) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV7) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 13) GE_SURFACE_CENTROID in vec2 vUV7;
 #endif
 
@@ -566,8 +583,8 @@ struct GE_MaterialTexture
 // `// @texture <name>` comment tags; the composer resolves each name to an ordinal
 // and injects `#define GE_TEXSLOT_<name> <ordinal>` above. GE_USER_TEXTURE(name)
 // builds the GE_MaterialTexture for a declared name exactly like the fixed aliases,
-// routing through that composed ordinal. Use only as a direct texture()/textureLod()
-// operand.
+// routing through that composed ordinal. Use only as a direct operand of texture()
+// (with or without a bias), textureLod(), textureGrad() or textureSize().
 #define GE_USER_TEXTURE(name) GE_MATERIAL_TEXTURE(GE_TEXSLOT_##name)
 
 // Material texture sampling. Every slot-alias sample funnels through these
@@ -599,24 +616,30 @@ const float kImpostorBakeMipBias = -2.0;
 #define GE_MATERIAL_MIP_BIAS ge_mipBiasParams.x
 #endif
 
+// `bias` adds to the view's mip bias, as the bias operand of GLSL texture() does.
 #if defined(GE_COMPAT_PROFILE)
-vec4 texture(GE_MaterialTexture t, vec2 uv)
+vec4 texture(GE_MaterialTexture t, vec2 uv, float bias)
 {
-    return ge_CompatSampleSlot(t.Slot, uv, GE_MATERIAL_MIP_BIAS);
+    return ge_CompatSampleSlot(t.Slot, uv, GE_MATERIAL_MIP_BIAS + bias);
 }
 #else
-vec4 texture(GE_MaterialTexture t, vec2 uv)
+vec4 texture(GE_MaterialTexture t, vec2 uv, float bias)
 {
 #ifdef GE_CAN_SPECIALIZE_MATERIAL_ROW
     if (GE_FORWARD_MATERIAL_ROW != kPerInstanceMaterialRow)
         return texture(sampler2D(ge_BindlessTextures[t.TexIdx], ge_BindlessSamplers[t.SamplerIdx]),
-                       uv, GE_MATERIAL_MIP_BIAS);
+                       uv, GE_MATERIAL_MIP_BIAS + bias);
 #endif
     return texture(sampler2D(ge_BindlessTextures[nonuniformEXT(t.TexIdx)],
                              ge_BindlessSamplers[nonuniformEXT(t.SamplerIdx)]),
-                   uv, GE_MATERIAL_MIP_BIAS);
+                   uv, GE_MATERIAL_MIP_BIAS + bias);
 }
 #endif
+
+vec4 texture(GE_MaterialTexture t, vec2 uv)
+{
+    return texture(t, uv, 0.0);
+}
 
 // Explicit-gradient variant of the alias contract, for samples at a UV whose own
 // derivatives are meaningless (the relief march's displaced UV): the caller supplies
@@ -936,27 +959,27 @@ void main()
     si.maskCoverageThreshold = GE_MaskCoverageThreshold(vMaskCoverageSeed);
 #endif
 
-#if defined(HAS_UV2) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV2) && defined(GE_UV2_TO_UV7_VARYINGS)
     si.uv2 = vUV2;
 #endif
 
-#if defined(HAS_UV3) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV3) && defined(GE_UV2_TO_UV7_VARYINGS)
     si.uv3 = vUV3;
 #endif
 
-#if defined(HAS_UV4) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV4) && defined(GE_UV2_TO_UV7_VARYINGS)
     si.uv4 = vUV4;
 #endif
 
-#if defined(HAS_UV5) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV5) && defined(GE_UV2_TO_UV7_VARYINGS)
     si.uv5 = vUV5;
 #endif
 
-#if defined(HAS_UV6) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV6) && defined(GE_UV2_TO_UV7_VARYINGS)
     si.uv6 = vUV6;
 #endif
 
-#if defined(HAS_UV7) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV7) && defined(GE_UV2_TO_UV7_VARYINGS)
     si.uv7 = vUV7;
 #endif
 

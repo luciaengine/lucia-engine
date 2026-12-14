@@ -8,6 +8,14 @@
 #include "camera_relative.glsl"
 #include "deformation_motion.glsl"
 
+// Exports "no previous endpoint" (w = 0): the pixels reproject from depth.
+void ge_EmitNoPreviousDeformationEndpoint()
+{
+    vMotionPrevClipXY = vec2(0.0);
+    vMotionPrevClipZ = 0.0;
+    vMotionPrevClipW = 0.0;
+}
+
 // Projects the previous endpoint: a sector-local position with the previous instance
 // transform applied, in the instance's sector. It goes relative to this frame's render
 // origin, the frame of uMotionPrevViewProj. gl_Position is set by the caller.
@@ -19,9 +27,7 @@ void ge_EmitPreviousDeformationEndpoint(vec3 prevSectorLocalWorldPos, ivec3 sect
     // would claim that the surface did not move.
     if (!ge_DeformationHistoryContinuous(instanceIndex))
     {
-        vMotionPrevClipXY = vec2(0.0);
-        vMotionPrevClipZ = 0.0;
-        vMotionPrevClipW = 0.0;
+        ge_EmitNoPreviousDeformationEndpoint();
         return;
     }
     vec4 prevClip = MotionParams.uMotionPrevViewProj *

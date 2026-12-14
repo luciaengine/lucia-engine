@@ -220,6 +220,23 @@ layout(location = 13) GE_SURFACE_CENTROID out vec3 vMeshFieldNormal;
 #endif
 
 
+// Locations 8-13 carry one of three sets: the particle varyings, the varyings of a page vertex
+// program (GE_THREE_VARYINGS, six vec4 it writes), or vUV2..vUV7.
+#if defined(GE_THREE_VARYINGS) && (defined(GE_USER_PARTICLE_BUFFER) || defined(GE_MESH_FIELD_VARYINGS))
+#error "GE_THREE_VARYINGS takes locations 8-13, which the particle and mesh field varyings use."
+#endif
+#if !defined(GE_USER_PARTICLE_BUFFER) && !defined(GE_THREE_VARYINGS)
+#define GE_UV2_TO_UV7_VARYINGS
+#endif
+#ifdef GE_THREE_VARYINGS
+layout(location = 8) out vec4 GE_ThreeVarying0;
+layout(location = 9) out vec4 GE_ThreeVarying1;
+layout(location = 10) out vec4 GE_ThreeVarying2;
+layout(location = 11) out vec4 GE_ThreeVarying3;
+layout(location = 12) out vec4 GE_ThreeVarying4;
+layout(location = 13) out vec4 GE_ThreeVarying5;
+#endif
+
 #ifdef GE_USER_PARTICLE_BUFFER
 flat layout(location = 8) out vec4 vParticleAnimation;
 #if defined(GE_COMPAT_PROFILE)
@@ -237,27 +254,27 @@ flat layout(location = 12) out float vParticleColorScale;
 flat layout(location = 13) out float vParticleNearFade;
 #endif
 
-#if defined(HAS_UV2) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV2) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 8) GE_SURFACE_CENTROID out vec2 vUV2;
 #endif
 
-#if defined(HAS_UV3) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV3) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 9) GE_SURFACE_CENTROID out vec2 vUV3;
 #endif
 
-#if defined(HAS_UV4) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV4) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 10) GE_SURFACE_CENTROID out vec2 vUV4;
 #endif
 
-#if defined(HAS_UV5) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV5) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 11) GE_SURFACE_CENTROID out vec2 vUV5;
 #endif
 
-#if defined(HAS_UV6) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV6) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 12) GE_SURFACE_CENTROID out vec2 vUV6;
 #endif
 
-#if defined(HAS_UV7) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV7) && defined(GE_UV2_TO_UV7_VARYINGS)
 layout(location = 13) GE_SURFACE_CENTROID out vec2 vUV7;
 #endif
 
@@ -474,6 +491,11 @@ vec3 ge_PreviousSkinnedPosition(uint instanceIndex, vec3 currentSkinned)
 //    which runs once before ModifyVertex, to set inst.custom0 for the fragment stage.
 //    GE_VERTEX_MODIFIER_FRAME adds a local-space rotation for normals and tangents.
 //
+//    A page vertex program (GE_THREE_VERTEX_PROGRAM) is a simple-form modifier that defines
+//      vec4 ThreeVertexMain(InstanceData inst);
+//    instead of ModifyVertex. It reads three_space.glsl and returns a three.js (GL) clip position,
+//    which replaces the engine's. An area-light shadow (Cam.uShadowPass.w < 0) keeps the engine's.
+//
 // 2. Extended (HAS_VERTEX_OUTPUT_MODIFIER): full vertex output control.
 //      void ModifyVertex(inout VertexOutput v, InstanceData inst);
 //    The modifier may take `inout InstanceData inst` to set inst.flags.
@@ -624,8 +646,12 @@ void main()
 #endif
 #endif
 
+#ifdef GE_THREE_SPACE_GLSL
+    ge_ThreeBeginVertex(localPos, localNormal, inst);
+#endif
+
     // Simple vertex modifier (operates in local space).
-#ifdef HAS_VERTEX_MODIFIER
+#if defined(HAS_VERTEX_MODIFIER) && !defined(GE_THREE_VERTEX_PROGRAM)
 #ifdef GE_VERTEX_MODIFIER_INSTANCE
     // A modifier that defines GE_VERTEX_MODIFIER_INSTANCE sets per-instance data (custom0) for
     // every endpoint and for the fragment stage, before it moves the vertex.
@@ -655,7 +681,10 @@ void main()
     // clip position. vPosWS stays FULL world for the fragment stage (lighting /
     // shadows / fog are world-space this slice).
     vec4 sectorLocalWorldPos = inst.modelMatrix * vec4(localPos, 1.0);
-#ifdef GE_MOTION_VECTORS
+#if defined(GE_MOTION_VECTORS) && defined(GE_THREE_VERTEX_PROGRAM)
+    // A page vertex program has no previous position: the pixel reprojects from its depth.
+    ge_EmitNoPreviousDeformationEndpoint();
+#elif defined(GE_MOTION_VECTORS)
     ge_EmitPreviousDeformationEndpoint(
         (gePrevInst.modelMatrix * vec4(gePrevLocalPos, 1.0)).xyz, inst.sector,
         inst.instanceIndex);
@@ -665,6 +694,14 @@ void main()
     geClipPos = GE_ClipFromSectorLocal(sectorLocalWorldPos.xyz, inst.sector, fullWorldPos, relWorldPos);
     vPosWS = fullWorldPos;
     vPosRel = relWorldPos;
+#ifdef GE_THREE_VERTEX_PROGRAM
+    // The fragment's world position stays the mesh's: the program moves only the clip position. The program
+    // runs in every pass, so it writes its varyings, but an area-light shadow's distance depth is no clip
+    // matrix that a GL clip position converts to: that pass draws the mesh where the engine puts it.
+    vec4 geThreeClipPos = ThreeVertexMain(inst);
+    if (Cam.uShadowPass.w >= 0.0)
+        geClipPos = GE_ThreeEngineClip(geThreeClipPos);
+#endif
 
 #ifdef HAS_NORMAL
     vNormalWS = normalize(inst.normalMatrix * localNormal);
@@ -715,27 +752,27 @@ void main()
 #endif
 #endif
 
-#if defined(HAS_UV2) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV2) && defined(GE_UV2_TO_UV7_VARYINGS)
     vUV2 = aUV2;
 #endif
 
-#if defined(HAS_UV3) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV3) && defined(GE_UV2_TO_UV7_VARYINGS)
     vUV3 = aUV3;
 #endif
 
-#if defined(HAS_UV4) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV4) && defined(GE_UV2_TO_UV7_VARYINGS)
     vUV4 = aUV4;
 #endif
 
-#if defined(HAS_UV5) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV5) && defined(GE_UV2_TO_UV7_VARYINGS)
     vUV5 = aUV5;
 #endif
 
-#if defined(HAS_UV6) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV6) && defined(GE_UV2_TO_UV7_VARYINGS)
     vUV6 = aUV6;
 #endif
 
-#if defined(HAS_UV7) && !defined(GE_USER_PARTICLE_BUFFER)
+#if defined(HAS_UV7) && defined(GE_UV2_TO_UV7_VARYINGS)
     vUV7 = aUV7;
 #endif
 #endif // !HAS_VERTEX_OUTPUT_MODIFIER
