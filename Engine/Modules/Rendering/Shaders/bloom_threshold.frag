@@ -75,7 +75,7 @@ vec3 BloomInput(vec2 uv)
     return SafeHDR(texture(uHDR, uv).rgb + texture(uSampleDelta, uv).rgb);
 }
 
-vec3 ModernSource(vec2 uv, float expScale)
+vec3 ModernSource(vec2 uv, vec2 d, float expScale)
 {
     vec3 c = BloomInput(uv);
     // Threshold each tap before the wide average. Thresholding the diluted
@@ -87,16 +87,22 @@ vec3 ModernSource(vec2 uv, float expScale)
         // units. One shared RGB scale preserves hue; real multi-pixel emitters
         // keep their brightness. The shoulder preserves small colored lights
         // below sixteen display whites, then softly bounds isolated outliers.
-        vec2 d = 1.0 / vec2(textureSize(uHDR, 0));
-        float neighbour = max(min(GE_ExposedMaxChannel(BloomInput(uv + vec2(d.x, 0)), expScale),
-                                  GE_ExposedMaxChannel(BloomInput(uv - vec2(d.x, 0)), expScale)),
-                              min(GE_ExposedMaxChannel(BloomInput(uv + vec2(0, d.y)), expScale),
-                                  GE_ExposedMaxChannel(BloomInput(uv - vec2(0, d.y)), expScale)));
+        // Because shoulder >= pc.threshold + 16.0, any tap at or below that
+        // floor has zero excess regardless of its neighbours, so skip the four
+        // neighbour fetches.
         float brightness = GE_ExposedMaxChannel(c, expScale);
-        float shoulder = max(neighbour * 2.0, pc.threshold + 16.0);
-        float excess = max(brightness - shoulder, 0.0);
-        float stable = min(brightness, shoulder) + excess / (1.0 + excess / 2.0);
-        c *= stable / max(brightness, 1e-6);
+        float minShoulder = pc.threshold + 16.0;
+        if (brightness > minShoulder)
+        {
+            float neighbour = max(min(GE_ExposedMaxChannel(BloomInput(uv + vec2(d.x, 0)), expScale),
+                                      GE_ExposedMaxChannel(BloomInput(uv - vec2(d.x, 0)), expScale)),
+                                  min(GE_ExposedMaxChannel(BloomInput(uv + vec2(0, d.y)), expScale),
+                                      GE_ExposedMaxChannel(BloomInput(uv - vec2(0, d.y)), expScale)));
+            float shoulder = max(neighbour * 2.0, minShoulder);
+            float excess = max(brightness - shoulder, 0.0);
+            float stable = min(brightness, shoulder) + excess / (1.0 + excess / 2.0);
+            c *= stable / max(brightness, 1e-6);
+        }
     }
     return BrightPass(c, expScale);
 }
@@ -106,19 +112,19 @@ vec3 ModernSource(vec2 uv, float expScale)
 // same linear weights, preserving tiny colored lights and constant fields.
 vec3 WidePrefilter(vec2 d, float expScale)
 {
-    vec3 a = ModernSource(vUV + d * vec2(-2, -2), expScale);
-    vec3 b = ModernSource(vUV + d * vec2( 0, -2), expScale);
-    vec3 c = ModernSource(vUV + d * vec2( 2, -2), expScale);
-    vec3 e = ModernSource(vUV + d * vec2(-2,  0), expScale);
-    vec3 f = ModernSource(vUV, expScale);
-    vec3 g = ModernSource(vUV + d * vec2( 2,  0), expScale);
-    vec3 i = ModernSource(vUV + d * vec2(-2,  2), expScale);
-    vec3 j = ModernSource(vUV + d * vec2( 0,  2), expScale);
-    vec3 k = ModernSource(vUV + d * vec2( 2,  2), expScale);
-    vec3 inner = ModernSource(vUV + d * vec2(-1, -1), expScale)
-               + ModernSource(vUV + d * vec2( 1, -1), expScale)
-               + ModernSource(vUV + d * vec2(-1,  1), expScale)
-               + ModernSource(vUV + d * vec2( 1,  1), expScale);
+    vec3 a = ModernSource(vUV + d * vec2(-2, -2), d, expScale);
+    vec3 b = ModernSource(vUV + d * vec2( 0, -2), d, expScale);
+    vec3 c = ModernSource(vUV + d * vec2( 2, -2), d, expScale);
+    vec3 e = ModernSource(vUV + d * vec2(-2,  0), d, expScale);
+    vec3 f = ModernSource(vUV,                    d, expScale);
+    vec3 g = ModernSource(vUV + d * vec2( 2,  0), d, expScale);
+    vec3 i = ModernSource(vUV + d * vec2(-2,  2), d, expScale);
+    vec3 j = ModernSource(vUV + d * vec2( 0,  2), d, expScale);
+    vec3 k = ModernSource(vUV + d * vec2( 2,  2), d, expScale);
+    vec3 inner = ModernSource(vUV + d * vec2(-1, -1), d, expScale)
+               + ModernSource(vUV + d * vec2( 1, -1), d, expScale)
+               + ModernSource(vUV + d * vec2(-1,  1), d, expScale)
+               + ModernSource(vUV + d * vec2( 1,  1), d, expScale);
     return (a + c + i + k) * 0.03125 + (b + e + g + j) * 0.0625
          + f * 0.125 + inner * 0.125;
 }
@@ -129,7 +135,7 @@ void main(){
 
     vec2 texel = 1.0 / vec2(textureSize(uHDR, 0));
     vec3 bloomSource = pc.bloomAntiFlicker != 0 ? WidePrefilter(texel, expScale)
-                                                            : ModernSource(vUV, expScale);
+                                                            : ModernSource(vUV, texel, expScale);
     float veilSource = 0.0;
     if (pc.thresholdFree == 0 && pc.bloomDepthVeilEnabled != 0 && pc.bloomDepthVeilIntensity > 0.0
         && pc.bloomDepthVeilEnd > pc.bloomDepthVeilStart)
