@@ -82,3 +82,17 @@ TEST(ScopedEngineLogCaptureLifetime, RestoresTheLevelTheProcessHadOnEntry)
     EXPECT_EQ(Logger::LogLevel::Warning, Logger::Log::GetLogLevel())
         << "the scope handed back a level the process did not ask for";
 }
+
+TEST(ScopedEngineLogCaptureLifetime, RedirectToSharedStateIsIdempotentAfterChannelsAreRegistered)
+{
+    Logger::Log::RedirectToSharedState(GameEngine::GetEngineLoggerState());
+    Logger::RegisterChannel("EngineLogCaptureTests.Extra", Logger::LogLevel::Info);
+
+    std::vector<std::string> captured;
+    {
+        ScopedEngineLogCapture capture(&captured, Logger::LogLevel::Info);
+        Logger::Log::Info(kInsideLine);
+        Logger::Log::Flush();
+    }
+    EXPECT_EQ(1u, CountLinesContaining(captured, kInsideLine));
+}
