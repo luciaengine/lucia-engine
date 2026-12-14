@@ -582,6 +582,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/ClearColorBackdrop.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SunGlareRenderNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowReceiverReduce.cpp
@@ -2866,6 +2867,25 @@ endif()
 			    ge_set_output_tests(BloomRenderingTests)
 			    ge_stage_runtime_dependencies(BloomRenderingTests)
 			    add_test(NAME BloomRenderingTests COMMAND $<TARGET_FILE:BloomRenderingTests>)
+
+			    # The outline mask and composite passes on a real device, plus the contracts of the outline
+			    # node, the mask-draw builder and the effect: coverage, the visible channel, the strength pick.
+			    add_executable(OutlineRenderingTests Tests/OutlineRenderingTests.cpp)
+			    target_link_libraries(OutlineRenderingTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(OutlineRenderingTests PRIVATE
+			        RENDERING_SHADER_OUTPUT_DIR="${CMAKE_BINARY_DIR}/Shaders"
+			        GE_RENDERER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+			    add_dependencies(OutlineRenderingTests CompileShaders)
+			    # The suite loads .shaderpkg by name: Engine/ configures before the Rendering
+			    # module, so guard this edge on GLSLC_EXECUTABLE, not on the target.
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(OutlineRenderingTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(OutlineRenderingTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(OutlineRenderingTests)
+			    ge_stage_runtime_dependencies(OutlineRenderingTests)
+			    add_test(NAME OutlineRenderingTests COMMAND $<TARGET_FILE:OutlineRenderingTests>)
 
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.
