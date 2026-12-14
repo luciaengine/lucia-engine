@@ -492,6 +492,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/IrradianceReadbackFeature.cpp
 	Source/Engine/Rendering/SkyRenderFeature.cpp
 	Source/Engine/Rendering/LensFlareRenderFeature.cpp
+	Source/Engine/Rendering/OutlineMaskDrawBuilder.cpp
 	Source/Engine/Rendering/SunGlareRenderFeature.cpp
 	Source/Engine/Rendering/SunGlareReport.cpp
 	Source/Engine/Rendering/SunGlareReportPass.cpp

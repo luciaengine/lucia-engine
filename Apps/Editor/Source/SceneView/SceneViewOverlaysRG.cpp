@@ -1,6 +1,7 @@
 // Slice 7e — the Scene View editor overlays as fresh per-frame RenderGraph
-// declarations: gizmos (grid/tools/icons) into a transient GizmoColor,
-// selection mask + Sobel outline, and the gizmo composite, all attaching the
+// declarations: gizmos (grid/tools/icons) into a transient GizmoColor, the
+// selection outline (the OutlineEffect's mask and composite passes,
+// Rendering::Passes::OutlineRenderer), and the gizmo composite, all attaching the
 // pipeline's ACTUAL FinalColor (GetPipelineOutputRG's out.Out — never the
 // caller-imported Color/Resolve, which under FinalCopy elision is a texture
 // the UI never samples) with Load. Declaration order is execution order:
@@ -14,12 +15,10 @@
 // they capture by value only (the sole pointer capture, &m_GridRenderer, is
 // safe because the controller strictly outlives this frame's Execute()).
 
-#include "Mathematics/Interpolation.h"
 #include "SceneView/SceneViewController.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
-#include "Components/Animation/SkeletonRef.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
@@ -29,19 +28,16 @@
 #include "ECS/Components.h"
 #include "Engine/GameUI/GameUIHost.h"
 #include "UI/UITextureSpace.h"
-#include "ECSModules/Rendering/SkeletonStore.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "SceneView/SelectionOutlineContributors.h"
 #include "Editor/Settings/SceneViewSettings.h"
 #include "Engine/Rendering/Camera.h"
-#include "Engine/Rendering/MeshGPURegistry.h"
-#include "Engine/Rendering/RenderOrigin.h"
+#include "Engine/Rendering/OutlineMaskDrawBuilder.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 #include "Markups/MarkupEditorBridge.h"
 #include "Markups/MarkupRenderFeature.h"
 #include "Mathematics/Matrix4x4.h"
-#include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
@@ -49,8 +45,6 @@
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/ReverseZ.h"
-#include "Rendering/Geometry/VertexAttributeFlags.h"
-#include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "SceneView/SceneViewGizmos.h"
 #include "SceneView/SceneViewOverlayShared.h"
 #include "SceneView/SceneViewTools.h"
@@ -65,7 +59,6 @@
 #include <string>
 #include <vector>
 
-#include <glm/glm.hpp>
 
 namespace GameEngine
 {
@@ -89,29 +82,6 @@ struct GizmoPC
     float color[4];
 };
 static_assert(sizeof(GizmoPC) == 80, "GizmoPC layout must match editor_lines shaders");
-
-// The GPU boundary: selection_mask's push constants, whose layout pins the raw arrays.
-struct MaskPC
-{
-    float uVPM[16];
-    float uMaskParams[4];
-    float uMaskExtra[4];
-    float uWindStrength[4];
-    float uWindParams[4];
-};
-static_assert(sizeof(MaskPC) == 128, "MaskPC layout must match selection_mask shaders");
-
-// The GPU boundary: selection_outline.frag's push constants, whose layout pins the raw arrays.
-struct OutlinePush
-{
-    float outlineColor[4];
-    float texelSize[2];
-    float edgeThreshold;
-    float smokeTint;
-    float outlineRadius;
-    float pad[3];
-};
-static_assert(sizeof(OutlinePush) == 48, "OutlinePush layout must match selection_outline.frag");
 
 // One packed gizmo group: an absolute firstVertex into the ring buffer plus
 // the per-group color. Only triangles carry layer/sort keys; depthMode
@@ -212,58 +182,6 @@ DescriptorSetLayoutDesc FullscreenSamplerSet0Layout(const char* debugName)
     return set0;
 }
 
-constexpr uint32_t kBonePaletteAtlasBinding = 12;
-
-DescriptorSetLayoutDesc SkinnedMaskSet0Layout()
-{
-    DescriptorSetLayoutDesc l{};
-    l.debugName = "SV_Selection_Mask_Skinned_Set0";
-    DescriptorBinding b{};
-    b.binding = kBonePaletteAtlasBinding;
-    b.type = DescriptorType::StorageBuffer;
-    b.count = 1;
-    b.shaderStages = kShaderStageVertex;
-    l.bindings.push_back(b);
-    return l;
-}
-
-DescriptorSetLayoutDesc AlphaMaskSet0Layout()
-{
-    DescriptorSetLayoutDesc l{};
-    l.debugName = "SV_Selection_Mask_Alpha_Set0";
-    DescriptorBinding b{};
-    b.binding = 0;
-    b.type = DescriptorType::CombinedImageSampler;
-    b.count = 1;
-    b.shaderStages = kShaderStageFragment;
-    l.bindings.push_back(b);
-    return l;
-}
-
-struct MaskDraw
-{
-    Mathematics::Matrix4x4 vpm;
-    uint32_t paletteOffset = 0;
-    float alphaCutoff = 0.5f;
-    Mathematics::Vector2 uvScale{1.0f, 1.0f};
-    Mathematics::Vector2 uvOffset{0.0f, 0.0f};
-    float windStrength[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    float windParams[4] = {0.0f, 1.0f, 1.0f, 0.0f};
-    float windTime = 0.0f;
-    float windSeed = 0.0f;
-    bool skinned = false;
-    bool alphaTest = false;
-    BufferHandle coreVB{};
-    BufferHandle jointsVB{};
-    BufferHandle weightsVB{};
-    BufferHandle indexBuffer{};
-    TextureHandle alphaTexture{};
-    uint32_t indexType = 0;
-    uint32_t indexCount = 0;
-    uint32_t firstIndex = 0;
-    int32_t vertexOffset = 0;
-};
-
 PipelineDesc BuildGizmoLinesPipelineDesc(const std::vector<uint8_t>& vs,
                                          const std::vector<uint8_t>& fs,
                                          const DescriptorSetLayoutDesc& set0,
@@ -342,94 +260,50 @@ PipelineDesc BuildFullscreenBlendPipelineDesc(const std::vector<uint8_t>& vs,
     return pd;
 }
 
-PipelineDesc BuildSelectionMaskPipelineDesc(const std::vector<uint8_t>& vs,
-                                            const std::vector<uint8_t>& fs,
-                                            bool skinned,
-                                            bool alphaTest = false)
+// The editor's selection outline: the settings' color and thickness, drawn through every surface.
+Rendering::Passes::OutlineStyle SelectionOutlineStyle()
 {
-    PipelineDesc pd{};
-    pd.type = PipelineType::Graphics;
-    pd.vertexShader = vs;
-    pd.pixelShader = fs;
-    pd.debugName = alphaTest ? "SV_Selection_Mask_Alpha" : (skinned ? "SV_Selection_Mask_Skinned" : "SV_Selection_Mask");
-    pd.topology = PrimitiveTopology::TriangleList;
-    pd.AddDynamicState(DynamicState::Viewport);
-    pd.AddDynamicState(DynamicState::Scissor);
-    pd.colorAttachmentFormats.push_back(0u);
-    pd.depthAttachmentFormat = 0;
-    pd.rasterizationSamples = 0;
-    // On-top silhouette: no depth test and culling off, so the outline reads the
-    // same as the pre-cache path (x-ray, like Unity/Unreal selection outlines)
-    // and honours material double-sidedness (no back-face culling to drop
-    // one-sided or double-sided-material faces). Triangle winding is irrelevant
-    // with culling off.
-    pd.SetCullingMode(CullModeFlagBits::None);
-    pd.EnableDepthTest(false, CompareOp::Always);
-    pd.EnableBlending(false);
+    const auto& settings = Editor::SceneViewSettings::Get();
+    const uint32_t argb = settings.GetSelectionOutlineColor();
+    Rendering::Passes::OutlineStyle style{};
+    style.Color = {static_cast<float>((argb >> 16) & 0xFFu) / 255.0f, static_cast<float>((argb >> 8) & 0xFFu) / 255.0f,
+                   static_cast<float>(argb & 0xFFu) / 255.0f, static_cast<float>((argb >> 24) & 0xFFu) / 255.0f};
+    style.Thickness = settings.GetSelectionOutlineThickness();
+    return style;
+}
 
-    // Only position from the standard interleaved core VB (stride 32:
-    // pos + normal + uv0); joints/weights plug in for the skinned variant —
-    // bindings/locations match VertexLayoutBuilder.
-    {
-        VertexInputBinding vb0{};
-        vb0.binding = VertexBinding::Core;
-        vb0.stride = 32u;
-        vb0.inputRate = 0;
-        pd.vertexBindings.push_back(vb0);
-        VertexInputAttribute a0{};
-        a0.location = VertexLocation::Position;
-        a0.binding = VertexBinding::Core;
-        a0.format = Format::R32G32B32_FLOAT;
-        a0.offset = 0;
-        pd.vertexAttributes.push_back(a0);
-    }
-    if (alphaTest)
-    {
-        VertexInputAttribute aUv{};
-        aUv.location = VertexLocation::UV0;
-        aUv.binding = VertexBinding::Core;
-        aUv.format = Format::R32G32_FLOAT;
-        aUv.offset = 24u;
-        pd.vertexAttributes.push_back(aUv);
-        pd.descriptorSetLayouts.push_back(AlphaMaskSet0Layout());
-    }
-    if (skinned)
-    {
-        {
-            VertexInputBinding vbJ{};
-            vbJ.binding = VertexBinding::Joints;
-            vbJ.stride = 4u * sizeof(uint16_t);
-            vbJ.inputRate = 0;
-            pd.vertexBindings.push_back(vbJ);
-            VertexInputAttribute aJ{};
-            aJ.location = VertexLocation::Joints;
-            aJ.binding = VertexBinding::Joints;
-            aJ.format = Format::R16G16B16A16_UINT;
-            aJ.offset = 0;
-            pd.vertexAttributes.push_back(aJ);
-        }
-        {
-            VertexInputBinding vbW{};
-            vbW.binding = VertexBinding::Weights;
-            vbW.stride = 4u * sizeof(float);
-            vbW.inputRate = 0;
-            pd.vertexBindings.push_back(vbW);
-            VertexInputAttribute aW{};
-            aW.location = VertexLocation::Weights;
-            aW.binding = VertexBinding::Weights;
-            aW.format = Format::R32G32B32A32_FLOAT;
-            aW.offset = 0;
-            pd.vertexAttributes.push_back(aW);
-        }
-        pd.descriptorSetLayouts.push_back(SkinnedMaskSet0Layout());
-    }
+Rendering::Passes::OutlineMaskSurface SurfaceOf(const Editor::SelectionMaskPart& part)
+{
+    Rendering::Passes::OutlineMaskSurface surface{};
+    surface.AlphaTexture = part.AlphaTexture;
+    surface.AlphaCutoff = part.AlphaCutoff;
+    surface.UvScale = {part.UvScale[0], part.UvScale[1]};
+    surface.UvOffset = {part.UvOffset[0], part.UvOffset[1]};
+    surface.WindStrength = {part.WindStrength[0], part.WindStrength[1], part.WindStrength[2], part.WindStrength[3]};
+    surface.WindParams = {part.WindParams[0], part.WindParams[1], part.WindParams[2], part.WindParams[3]};
+    surface.WindSeed = part.WindSeed;
+    return surface;
+}
 
-    PipelineDesc::PushConstantRangeDesc pr{};
-    pr.offset = 0;
-    pr.size = static_cast<uint32_t>(sizeof(MaskPC));
-    pr.stagesMask = kShaderStageVertex | kShaderStageFragment;
-    pd.pushConstantRanges = {pr};
-    return pd;
+// Adds the mask draws of one selection contributor: its MeshRenderer and the parts that editor plugins give for it.
+// True when a plugin gave a part: their content is not in the cache key.
+bool AppendSelectionMaskDraws(ECS::World& world, Engine::Renderer::OutlineMaskDrawBuilder& builder,
+                              ECS::EntityHandle entity, std::vector<Editor::SelectionMaskPart>& pluginParts)
+{
+    if (!world.IsValid(entity))
+        return false;
+    const auto* transform = world.GetComponent<Components::WorldTransform>(entity);
+    if (!transform)
+        return false;
+    builder.AppendMeshRenderer(entity, *transform);
+
+    // Plugin-owned runtime meshes: enabled editor plugins give mask parts as pure data (mesh handle id, alpha
+    // texture, wind), resolved plugin-side against Engine.dll.
+    pluginParts.clear();
+    Editor::EditorPluginRegistry::Get().CollectSelectionMaskParts(world, entity, pluginParts);
+    for (const Editor::SelectionMaskPart& part : pluginParts)
+        builder.AppendMesh(entity, *transform, part.MeshGpuHandleId, part.AllowSkinning, SurfaceOf(part));
+    return !pluginParts.empty();
 }
 
 } // namespace
@@ -988,132 +862,6 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
     if (!device)
         return;
 
-    MeshGPURegistry& meshReg = rs->GetMeshGPURegistry();
-    auto& skeletonStore = Engine::Renderer::SkeletonStore::Instance();
-
-    // The mask draws in the render-origin frame: the relative view-projection times a model matrix whose
-    // translation is the entity's position narrowed to the render origin. In sector (0,0,0) both are the bits
-    // of the full-world matrices.
-    const glm::mat4 viewProj = m_FrameCameraData.viewProjRel.GetGLM();
-
-    // Resolve every selection/hover draw NOW — the exec lambda replays the
-    // snapshot with zero ECS/registry access.
-    std::vector<MaskDraw> draws;
-    uint32_t dbgNoHandle = 0, dbgNoEntry = 0;
-    // Set when any contributor produced plugin/procedural mask parts: their
-    // content is not in the cheap key, so the resolve marks the cache to
-    // re-render every frame while such a contributor is present.
-    bool anyPluginContributor = false;
-    auto appendMeshDraw = [&](ECS::EntityHandle entity,
-                              const Components::WorldTransform& xf,
-                              MeshGPUHandle handle,
-                              bool allowSkinning,
-                              TextureHandle alphaTexture = {},
-                              float alphaCutoff = 0.5f,
-                              float uvScaleX = 1.0f,
-                              float uvScaleY = 1.0f,
-                              float uvOffsetX = 0.0f,
-                              float uvOffsetY = 0.0f,
-                              const float* windStrength = nullptr,
-                              const float* windParams = nullptr,
-                              float windSeed = 0.0f) -> bool
-    {
-        if (!handle.IsValid())
-        {
-            ++dbgNoHandle;
-            return false;
-        }
-        const MeshGPUEntry* entry = meshReg.Find(handle);
-        if (!entry)
-        {
-            ++dbgNoEntry;
-            return false;
-        }
-        MeshGPUEntryBindings entryBindings{};
-        if (!meshReg.TryGetDrawableBindings(*entry, entryBindings) || entry->indexCount == 0)
-            return false;
-
-        MaskDraw d{};
-        d.alphaTest = alphaTexture.IsValid();
-        d.alphaTexture = alphaTexture;
-        d.alphaCutoff = Math::Clamp01(alphaCutoff);
-        d.uvScale = Mathematics::Vector2(uvScaleX, uvScaleY);
-        d.uvOffset = Mathematics::Vector2(uvOffsetX, uvOffsetY);
-        d.windTime = rs->GetShaderAnimationTimeSeconds();
-        d.windSeed = windSeed;
-        if (windStrength)
-            std::memcpy(d.windStrength, windStrength, sizeof(d.windStrength));
-        if (windParams)
-            std::memcpy(d.windParams, windParams, sizeof(d.windParams));
-        d.skinned = allowSkinning && IsSkinned(entry->vertexFlags) && entryBindings.jointsVB.IsValid() &&
-                    entryBindings.weightsVB.IsValid();
-        if (d.skinned)
-        {
-            // Palette offset 0 = the identity block SkinPaletteAtlas seeds
-            // each frame, so entities without an active animation render
-            // bind pose, not garbage.
-            const auto* skelRef = world->GetComponent<Components::SkeletonRef>(entity);
-            if (skelRef && skelRef->runtimeId != 0)
-            {
-                if (const auto* runtime = skeletonStore.GetRuntime(skelRef->runtimeId))
-                    d.paletteOffset = runtime->AtlasPaletteOffsetBones;
-            }
-        }
-
-        const glm::mat4 model =
-            xf.ToMatrix4x4(Engine::Renderer::ViewRelativePoint(m_FrameCameraData, xf.GetPosition())).GetGLM();
-        d.vpm = Mathematics::Matrix4x4(viewProj * model);
-
-        d.coreVB = entryBindings.coreVB;
-        d.jointsVB = entryBindings.jointsVB;
-        d.weightsVB = entryBindings.weightsVB;
-        d.indexBuffer = entryBindings.indexBuffer;
-        d.indexType = entry->indexType;
-        d.indexCount = entry->indexCount;
-        d.firstIndex = entry->firstIndex;
-        d.vertexOffset = static_cast<int32_t>(entry->vertexOffset);
-        draws.push_back(d);
-        return true;
-    };
-
-    std::vector<Editor::SelectionMaskPart> pluginParts; // reused across the per-entity loop
-    auto appendEntity = [&](ECS::EntityHandle entity)
-    {
-        if (!world->IsValid(entity))
-            return;
-        const auto* xfPtr = world->GetComponent<Components::WorldTransform>(entity);
-        if (!xfPtr)
-            return;
-
-        const auto* mrPtr = world->GetComponent<Components::MeshRenderer>(entity);
-        if (mrPtr && world->IsComponentEnabled(entity, ECS::GetComponentTypeId<Components::MeshRenderer>()))
-            (void)appendMeshDraw(entity, *xfPtr, MeshGPUHandle(mrPtr->meshGpuHandleId), true);
-
-        // Plugin-owned runtime meshes: enabled editor plugins contribute mask
-        // parts as pure data (mesh handle id, alpha texture, wind), resolved
-        // plugin-side against Engine.dll.
-        pluginParts.clear();
-        Editor::EditorPluginRegistry::Get().CollectSelectionMaskParts(*world, entity, pluginParts);
-        if (!pluginParts.empty())
-            anyPluginContributor = true;
-        for (const Editor::SelectionMaskPart& part : pluginParts)
-        {
-            (void)appendMeshDraw(entity,
-                                 *xfPtr,
-                                 MeshGPUHandle(part.MeshGpuHandleId),
-                                 part.AllowSkinning,
-                                 part.AlphaTexture,
-                                 part.AlphaCutoff,
-                                 part.UvScale[0],
-                                 part.UvScale[1],
-                                 part.UvOffset[0],
-                                 part.UvOffset[1],
-                                 part.WindStrength,
-                                 part.WindParams,
-                                 part.WindSeed);
-        }
-    };
-
     // Ordered contributor set (selection + descendants, hover + descendants),
     // de-duped exactly as the resolve below consumes it, without the entities
     // that are not active in the hierarchy: they render nothing, so they outline
@@ -1163,6 +911,8 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
         key = Hashing::Fnv1a64Value(key, contentWord);
     }
 
+    const Rendering::Passes::OutlineStyle style = SelectionOutlineStyle();
+
     // ── Retained (pool-persistent, per-view) silhouette mask. NOT a transient:
     // transients alias frame-to-frame, so a mask read on a cache-hit frame
     // (when no geometry re-renders) would sample stale/aliased memory. The
@@ -1172,7 +922,7 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
     TextureDesc md{};
     md.width = w;
     md.height = h;
-    md.format = static_cast<uint32_t>(TextureFormat::R8_UNORM);
+    md.format = static_cast<uint32_t>(Rendering::Passes::OutlineRenderer::MaskFormat(style));
     md.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
     md.sampleCount = 1;
     md.debugName = "SV.SelectionMask";
@@ -1191,11 +941,14 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
 
     if (needResolve)
     {
-        // Resolve the per-entity mesh/plugin draws NOW (the expensive part —
-        // component lookups + plugin dispatch + MeshGPURegistry resolves, skipped
-        // entirely on a cache hit).
+        // Resolve the per-entity mesh and plugin draws now: the costly part (component lookups, plugin dispatch,
+        // MeshGPURegistry resolves) that a cache hit skips.
+        Engine::Renderer::OutlineMaskDrawBuilder builder(*world, *rs, m_FrameCameraData);
+        std::vector<Editor::SelectionMaskPart> pluginParts;
+        bool anyPluginContributor = false;
         for (const ECS::EntityHandle e : contributors)
-            appendEntity(e);
+            anyPluginContributor = AppendSelectionMaskDraws(*world, builder, e, pluginParts) || anyPluginContributor;
+        std::vector<Rendering::Passes::OutlineMaskDraw> draws = builder.TakeDraws();
 
         if (draws.empty())
         {
@@ -1205,7 +958,7 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
             m_OutlineMaskValid = false;
             m_OutlineMaskAnimated = false;
             m_OutlineMaskHasPlugin = false;
-            if (dbgNoHandle > 0 || dbgNoEntry > 0)
+            if (builder.UnboundMeshCount() > 0 || builder.UnknownMeshCount() > 0)
             {
                 static bool sLoggedOnce = false;
                 if (!sLoggedOnce)
@@ -1214,309 +967,45 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
                     Logger::Log::Warning(
                         "[SelectionMask] selected entity has no MeshGPU handle/entry (noHandle={}, "
                         "noEntry={}); outline will be missing for primitives whose meshGpuHandleId is 0.",
-                        dbgNoHandle, dbgNoEntry);
+                        builder.UnboundMeshCount(), builder.UnknownMeshCount());
                 }
             }
             return;
         }
 
-        bool anySkinned = false;
-        bool anyAnimated = false;
-        for (const MaskDraw& d : draws)
-        {
-            anySkinned = anySkinned || d.skinned;
-            const bool hasWind = d.windStrength[0] != 0.0f || d.windStrength[1] != 0.0f ||
-                                 d.windStrength[2] != 0.0f || d.windStrength[3] != 0.0f;
-            anyAnimated = anyAnimated || d.skinned || hasWind;
-        }
-        // Skinned/wind content, and any plugin/procedural contributor, re-render
-        // every frame (their silhouettes change under a stable cheap key); static
-        // MeshRenderer content rides the cache next frame.
-        m_OutlineMaskAnimated = anyAnimated;
+        // Skinned and wind content, and any plugin contributor, re-render every frame (their silhouettes change
+        // under a stable cheap key); static MeshRenderer content rides the cache next frame.
+        m_OutlineMaskAnimated = std::any_of(draws.begin(), draws.end(),
+                                            [](const Rendering::Passes::OutlineMaskDraw& d) { return d.Animates(); });
         m_OutlineMaskHasPlugin = anyPluginContributor;
 
-        // Pipelines + the skinned palette descriptor set, resolved at declaration.
-        // The mask is on-top (culling off, no depth), so no winding split.
-        std::vector<uint8_t> vsStatic;
-        std::vector<uint8_t> fsShared;
-        if (!LoadSelectionMaskShaderBytes(vsStatic, fsShared))
+        Rendering::Passes::OutlineMaskTargets targets{};
+        targets.Mask = maskTex;
+        targets.Samples = samples;
+        targets.Viewport = {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
+        // The mask pass reads the palette atlas only in the frame that declared the atlas.
+        Rendering::Passes::OutlinePalette palette{};
+        palette.Buffer = rs->GetSkinPaletteAtlas().GetBuffer();
+        if (rs->FrameRG().For.Frame == &frame)
+            palette.Graph = rs->FrameRG().SkinPaletteAtlas;
+        if (!m_Outline.DeclareMask(frame, targets, std::move(draws), palette,
+                                   rs->Textures().GetSampler(SamplerPreset::LinearRepeat), "SV.SelectionMask",
+                                   kOverlayPhase))
+        {
+            m_OutlineMaskValid = false;
             return;
-        const GraphicsPipelineId idStatic = PipelineDescTranslator::InternGraphics(
-            *device, BuildSelectionMaskPipelineDesc(vsStatic, fsShared, /*skinned*/ false));
-        if (!idStatic.IsValid())
-            return;
-
-        GraphicsPipelineId idAlpha{};
-        DescriptorSetLayoutDesc alphaSet0{};
-        SamplerHandle alphaSampler{};
-        {
-            std::vector<uint8_t> vsAlpha;
-            std::vector<uint8_t> fsAlpha;
-            if (LoadSelectionMaskAlphaShaderBytes(vsAlpha, fsAlpha))
-            {
-                alphaSet0 = AlphaMaskSet0Layout();
-                idAlpha = PipelineDescTranslator::InternGraphics(
-                    *device, BuildSelectionMaskPipelineDesc(vsAlpha, fsAlpha, /*skinned*/ false,
-                                                            /*alphaTest*/ true));
-                alphaSampler = rs->Textures().GetSampler(SamplerPreset::LinearRepeat);
-            }
         }
-
-        GraphicsPipelineId idSkinned{};
-        DescriptorSetHandle skinnedDS{};
-        if (anySkinned)
-        {
-            std::vector<uint8_t> vsSkinned;
-            if (LoadSelectionMaskSkinnedVertexBytes(vsSkinned))
-                idSkinned = PipelineDescTranslator::InternGraphics(
-                    *device,
-                    BuildSelectionMaskPipelineDesc(vsSkinned, fsShared, /*skinned*/ true));
-
-            // PerFrameWritePool cycles a small fixed ring of persistent palette
-            // buffers; one cached (non-transient) DS per distinct buffer handle.
-            const BufferHandle paletteBuf = rs->GetSkinPaletteAtlas().GetBuffer();
-            if (idSkinned.IsValid() && paletteBuf.IsValid())
-            {
-                const uint64_t paletteKey = static_cast<uint64_t>(paletteBuf);
-                auto it = m_SelectionMaskSkinnedDSByBuffer.find(paletteKey);
-                if (it != m_SelectionMaskSkinnedDSByBuffer.end())
-                {
-                    skinnedDS = it->second;
-                }
-                else
-                {
-                    DescriptorSetDesc dsDesc{};
-                    dsDesc.layout = SkinnedMaskSet0Layout();
-                    dsDesc.transient = false;
-                    dsDesc.debugName = "SV_Selection_Mask_Skinned_DS";
-                    skinnedDS = device->CreateDescriptorSet(dsDesc);
-                    if (skinnedDS.IsValid())
-                    {
-                        device->UpdateStorageBufferBinding(skinnedDS, kBonePaletteAtlasBinding,
-                                                           paletteBuf, 0, 0);
-                        m_SelectionMaskSkinnedDSByBuffer.emplace(paletteKey, skinnedDS);
-                    }
-                }
-            }
-            // No skinned pipeline/DS: skinned draws fall back to the static path
-            // below (bind pose, but never missing) — same policy as the old arm.
-            if (!idSkinned.IsValid() || !skinnedDS.IsValid())
-            {
-                idSkinned = {};
-                skinnedDS = {};
-            }
-        }
-
-        // Anti-alias the silhouette at the view's MSAA level: render into a
-        // transient MSAA mask and resolve into the single-sample retained mask
-        // (mirrors the gizmo overlay's msaa target). Single-sample views attach
-        // the retained mask directly.
-        RenderGraph::RGTexture maskMsaa{};
-        if (samples > 1u)
-        {
-            TextureDesc tm = md;
-            tm.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
-            tm.sampleCount = samples;
-            tm.debugName = "SV.SelectionMaskMsaa";
-            maskMsaa = frame.CreateTexture("SV.SelectionMaskMsaa", tm);
-        }
-
-        // Pointer-only compare preserved across the RGFrameStamp adoption: this
-        // check pre-dates the (pointer, FrameIndex) pair convention, and upgrading
-        // it to IsFor would strengthen the guard (behavior change) — follow-up.
-        const bool readsPalette = anySkinned && skinnedDS.IsValid() &&
-                                  rs->FrameRG().For.Frame == &frame &&
-                                  rs->FrameRG().SkinPaletteAtlas.IsValid();
-        const RenderGraph::RGBuffer paletteAtlas =
-            readsPalette ? rs->FrameRG().SkinPaletteAtlas : RenderGraph::RGBuffer{};
-
-        frame.AddPass(
-            "SV.SelectionMask", kOverlayPhase,
-            [&](RenderGraph::RGPassBuilder& p)
-            {
-                p.UsePipeline(idStatic);
-                if (idSkinned.IsValid())
-                    p.UsePipeline(idSkinned);
-                if (idAlpha.IsValid())
-                    p.UsePipeline(idAlpha);
-                RenderGraph::RGAttachmentOps ops{};
-                ops.Load = RenderGraph::RGLoadOp::Clear;
-                ops.Store = RenderGraph::RGStoreOp::Store;
-                if (maskMsaa.IsValid())
-                    p.AttachColorResolve(0, maskMsaa, maskTex, ops);
-                else
-                    p.AttachColor(0, maskTex, ops);
-                // The skinned VS binds the palette atlas descriptor-direct; this
-                // declared read is the ONLY thing ordering it after the skinning
-                // compute (RenderServices.h GpuDrivenFrameRG contract).
-                if (paletteAtlas.IsValid())
-                    p.Read(paletteAtlas, RenderGraph::RGBufferRead::Storage);
-            },
-            [draws = std::move(draws), idStatic, idAlpha, alphaSet0, alphaSampler, idSkinned,
-             skinnedDS, w, h](RenderGraph::RGContext& ctx)
-            {
-                auto* cl = ctx.Cmd;
-                auto* dev = ctx.GetDevice();
-                if (!cl || !dev)
-                    return;
-                const PipelineHandle pipeStatic = ctx.GetOrCreatePipelineVariant(idStatic);
-                if (!pipeStatic.IsValid())
-                    return;
-                PipelineHandle pipeSkinned{};
-                if (idSkinned.IsValid())
-                    pipeSkinned = ctx.GetOrCreatePipelineVariant(idSkinned);
-                PipelineHandle pipeAlpha{};
-                if (idAlpha.IsValid())
-                    pipeAlpha = ctx.GetOrCreatePipelineVariant(idAlpha);
-
-                cl->SetViewport(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
-                cl->SetScissor(0, 0, static_cast<int>(w), static_cast<int>(h));
-
-                cl->SetPipeline(pipeStatic);
-                PipelineHandle currentPipe = pipeStatic;
-
-                MaskPC pcData{};
-                for (const MaskDraw& d : draws)
-                {
-                    const bool drawAlpha = d.alphaTest && pipeAlpha.IsValid() && alphaSampler.IsValid();
-                    const bool drawSkinned =
-                        !drawAlpha && d.skinned && pipeSkinned.IsValid() && skinnedDS.IsValid();
-                    const PipelineHandle desiredPipe =
-                        drawAlpha ? pipeAlpha : (drawSkinned ? pipeSkinned : pipeStatic);
-                    if (desiredPipe != currentPipe)
-                    {
-                        cl->SetPipeline(desiredPipe);
-                        if (drawSkinned)
-                            cl->BindDescriptorSet(0, skinnedDS, pipeSkinned);
-                        currentPipe = desiredPipe;
-                    }
-                    if (drawAlpha)
-                    {
-                        DescriptorSetDesc dsDesc{};
-                        dsDesc.layout = alphaSet0;
-                        dsDesc.transient = true;
-                        dsDesc.debugName = "SV_Selection_Mask_Alpha_DS";
-                        const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
-                        if (!ds.IsValid())
-                            continue;
-                        dev->UpdateCombinedImageSamplerBinding(ds, 0, d.alphaTexture, alphaSampler);
-                        cl->BindDescriptorSet(0, ds, pipeAlpha);
-                    }
-
-                    std::memcpy(pcData.uVPM, d.vpm.Data(), sizeof(pcData.uVPM));
-                    pcData.uMaskParams[0] = d.alphaCutoff;
-                    pcData.uMaskParams[1] = d.uvScale.x;
-                    pcData.uMaskParams[2] = d.uvScale.y;
-                    pcData.uMaskParams[3] = static_cast<float>(d.paletteOffset);
-                    pcData.uMaskExtra[0] = d.uvOffset.x;
-                    pcData.uMaskExtra[1] = d.uvOffset.y;
-                    pcData.uMaskExtra[2] = d.windTime;
-                    pcData.uMaskExtra[3] = d.windSeed;
-                    std::memcpy(pcData.uWindStrength, d.windStrength, sizeof(pcData.uWindStrength));
-                    std::memcpy(pcData.uWindParams, d.windParams, sizeof(pcData.uWindParams));
-                    cl->SetPushConstants(pcData);
-
-                    cl->SetVertexBuffer(d.coreVB, VertexBinding::Core);
-                    if (drawSkinned)
-                    {
-                        cl->SetVertexBuffer(d.jointsVB, VertexBinding::Joints);
-                        cl->SetVertexBuffer(d.weightsVB, VertexBinding::Weights);
-                    }
-                    cl->SetIndexBuffer(d.indexBuffer, static_cast<IndexType>(d.indexType));
-                    cl->DrawIndexed(d.indexCount, 1u, d.firstIndex, d.vertexOffset, 0u);
-                }
-            });
 
         m_OutlineMaskKey = key;
         m_OutlineMaskPhysical = maskPhysical;
         m_OutlineMaskValid = true;
     }
 
-    // Cache hit (or a resolve that produced no mask): only draw the Sobel
-    // outline when a valid cached mask exists to sample.
+    // A cache hit, or a resolve that made a mask: draw the outline only over a valid cached mask.
     if (!m_OutlineMaskValid)
         return;
-
-    // Outline: fullscreen Sobel over the mask, alpha-blended onto FinalColor.
-    std::vector<uint8_t> vsOutline;
-    std::vector<uint8_t> fsOutline;
-    if (!LoadSelectionOutlineShaderBytes(vsOutline, fsOutline))
-        return;
-    const SamplerHandle linearClamp = rs->Textures().GetSampler(SamplerPreset::LinearClamp);
-    if (!linearClamp.IsValid())
-        return;
-    const DescriptorSetLayoutDesc set0 = FullscreenSamplerSet0Layout("SV_Selection_Outline_Set0");
-    PipelineDesc pdOutline = BuildFullscreenBlendPipelineDesc(vsOutline, fsOutline, set0,
-                                                              "SV_Selection_Outline",
-                                                              BlendFactor::SrcAlpha);
-    {
-        PipelineDesc::PushConstantRangeDesc pr{};
-        pr.offset = 0;
-        pr.size = static_cast<uint32_t>(sizeof(OutlinePush));
-        pr.stagesMask = kShaderStageFragment;
-        pdOutline.pushConstantRanges = {pr};
-    }
-    const GraphicsPipelineId idOutline = PipelineDescTranslator::InternGraphics(*device, pdOutline);
-    if (!idOutline.IsValid())
-        return;
-
-    OutlinePush push{};
-    const auto& settings = Editor::SceneViewSettings::Get();
-    {
-        const uint32_t argb = settings.GetSelectionOutlineColor();
-        push.outlineColor[3] = static_cast<float>((argb >> 24) & 0xFFu) / 255.0f;
-        push.outlineColor[0] = static_cast<float>((argb >> 16) & 0xFFu) / 255.0f;
-        push.outlineColor[1] = static_cast<float>((argb >> 8) & 0xFFu) / 255.0f;
-        push.outlineColor[2] = static_cast<float>((argb) & 0xFFu) / 255.0f;
-    }
-    push.texelSize[0] = 1.0f / static_cast<float>(w);
-    push.texelSize[1] = 1.0f / static_cast<float>(h);
-    push.edgeThreshold = 0.10f;
-    push.smokeTint = 0.0f;
-    {
-        const float t = settings.GetSelectionOutlineThickness();
-        push.outlineRadius = t > 0.5f ? t : 0.5f;
-    }
-
-    frame.AddPass(
-        "SV.Selection_Outline", kOverlayPhase,
-        [&](RenderGraph::RGPassBuilder& p)
-        {
-            RenderGraph::RGAttachmentOps ops{};
-            ops.Load = RenderGraph::RGLoadOp::Load; // blend over the scene (derives ColorLoad)
-            ops.Store = RenderGraph::RGStoreOp::Store;
-            p.UsePipeline(idOutline);
-            p.AttachColor(0, finalColor, ops);
-            p.Read(maskTex, RenderGraph::RGTextureRead::Sampled);
-        },
-        [idOutline, set0, maskTex, push, linearClamp, w, h](RenderGraph::RGContext& ctx)
-        {
-            auto* cl = ctx.Cmd;
-            auto* dev = ctx.GetDevice();
-            if (!cl || !dev)
-                return;
-            const TextureHandle maskHandle = ctx.GetTexture(maskTex);
-            if (!maskHandle.IsValid())
-                return;
-            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(idOutline);
-            if (!pipe.IsValid())
-                return;
-
-            cl->SetPipeline(pipe);
-            DescriptorSetDesc dsDesc{};
-            dsDesc.layout = set0;
-            dsDesc.transient = true;
-            dsDesc.debugName = "SV_Selection_Outline_DS";
-            const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
-            if (!ds.IsValid())
-                return;
-            dev->UpdateCombinedImageSamplerBinding(ds, 0, maskHandle, linearClamp);
-            cl->BindDescriptorSet(0, ds, pipe);
-            cl->SetPushConstants(push);
-            cl->SetViewport(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
-            cl->SetScissor(0, 0, static_cast<int>(w), static_cast<int>(h));
-            cl->Draw(3, 1);
-        });
+    m_Outline.DeclareComposite(frame, finalColor, maskTex, style, rs->Textures().GetSampler(SamplerPreset::LinearClamp),
+                               "SV.Selection_Outline", kOverlayPhase);
 }
 
 } // namespace GameEngine

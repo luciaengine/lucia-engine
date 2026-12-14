@@ -35,7 +35,6 @@
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/HzbCullingStrategy.h"
 #include "Rendering/Core/NoneCullingStrategy.h"
-#include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
@@ -89,17 +88,6 @@
 
 namespace
 {
-inline GameEngine::Rendering::GraphicsPipelineId InternEditorGraphicsId(
-    GameEngine::Rendering::IDevice& device, const GameEngine::Rendering::PipelineDesc& base)
-{
-    return GameEngine::Rendering::PipelineDescTranslator::InternGraphics(device, base);
-}
-
-inline GameEngine::Rendering::PipelineFormatKey EditorFormatKey(const GameEngine::Rendering::PipelineDesc& base)
-{
-    return GameEngine::Rendering::PipelineDescTranslator::BuildFormatKey(base);
-}
-
 std::shared_ptr<GameEngine::Rendering::ICullingStrategy> FixedOrthographicSceneViewCullingStrategy()
 {
     static std::shared_ptr<GameEngine::Rendering::ICullingStrategy> s_Strategy =
@@ -3310,183 +3298,6 @@ Mathematics::WorldRay SceneViewController::MakePointerRay(float viewX, float vie
     return Editor::SceneTools::MakeScenePointerRay(PointerCamera(), viewX, viewY, viewWidth, viewHeight);
 }
 
-void SceneViewController::SchedulePipelinePreWarm()
-{
-    if (m_PipelinePreWarmScheduled)
-        return;
-    if (!m_RenderServices)
-        return;
-    Rendering::IDevice* device = m_RenderServices->GetDevice();
-    if (!device)
-        return;
-    if (!GameEngine::EngineCore::GetInstance().IsInitialized())
-        return;
-
-    // Load the SPV bytecodes up front on the calling thread. Both loaders
-    // cache statically, so this is cheap after the first call and avoids
-    // touching the disk from a worker thread for the one-shot pre-warm.
-    std::vector<uint8_t> vsStaticBytes;
-    std::vector<uint8_t> fsBytes;
-    if (!LoadSelectionMaskShaderBytes(vsStaticBytes, fsBytes))
-        return;
-    std::vector<uint8_t> vsSkinnedBytes;
-    if (!LoadSelectionMaskSkinnedVertexBytes(vsSkinnedBytes))
-        return;
-
-    m_PipelinePreWarmScheduled = true;
-
-    auto preWarm =
-        [device,
-         vsStatic = std::move(vsStaticBytes),
-         fs = std::move(fsBytes),
-         vsSkinned = std::move(vsSkinnedBytes)]() mutable
-        {
-            using namespace Rendering;
-
-            const auto t0 = std::chrono::high_resolution_clock::now();
-
-            // Shared settings that match the runtime pipeline creation in
-            // maskExecute. The mask target is R8_UNORM, single-sample, no
-            // depth — hashing to those exact values is required for the
-            // runtime GetOrCreatePipelineVariant to hit the cache.
-            constexpr uint32_t kMaskColorFormat = static_cast<uint32_t>(TextureFormat::R8_UNORM);
-
-            // --- Static variant ---
-            PipelineDesc pdStatic{};
-            pdStatic.type = PipelineType::Graphics;
-            pdStatic.vertexShader = vsStatic;
-            pdStatic.pixelShader = fs;
-            pdStatic.debugName = "SV_Selection_Mask";
-            pdStatic.topology = PrimitiveTopology::TriangleList;
-            pdStatic.AddDynamicState(DynamicState::Viewport);
-            pdStatic.AddDynamicState(DynamicState::Scissor);
-            pdStatic.colorAttachmentFormats.push_back(kMaskColorFormat);
-            pdStatic.depthAttachmentFormat = 0;
-            pdStatic.rasterizationSamples = 1;
-            pdStatic.SetCullingMode(CullModeFlagBits::None);
-            pdStatic.EnableDepthTest(false, CompareOp::Always);
-            pdStatic.EnableBlending(false);
-            {
-                VertexInputBinding vb0{};
-                vb0.binding = VertexBinding::Core;
-                vb0.stride = 32u;
-                vb0.inputRate = 0;
-                pdStatic.vertexBindings.push_back(vb0);
-                VertexInputAttribute a0{};
-                a0.location = VertexLocation::Position;
-                a0.binding = VertexBinding::Core;
-                a0.format = Format::R32G32B32_FLOAT;
-                a0.offset = 0;
-                pdStatic.vertexAttributes.push_back(a0);
-            }
-            {
-                PipelineDesc::PushConstantRangeDesc pr{};
-                pr.offset = 0;
-                pr.size = 128u; // must match MaskPC + selection_mask*.vert (SceneViewOverlaysRG.cpp)
-                pr.stagesMask = kShaderStageVertex;
-                pdStatic.pushConstantRanges = {pr};
-            }
-            const auto staticId = InternEditorGraphicsId(*device, pdStatic);
-            const auto staticFk = EditorFormatKey(pdStatic);
-            const bool okStatic = device->PrewarmGraphicsPipeline(staticId, {&staticFk, 1}) > 0
-                                  || device->GetOrCreateGraphicsPipeline(staticId, staticFk).IsValid();
-
-            // --- Skinned variant ---
-            PipelineDesc pdSkinned{};
-            pdSkinned.type = PipelineType::Graphics;
-            pdSkinned.vertexShader = vsSkinned;
-            pdSkinned.pixelShader = fs;
-            pdSkinned.debugName = "SV_Selection_Mask_Skinned";
-            pdSkinned.topology = PrimitiveTopology::TriangleList;
-            pdSkinned.AddDynamicState(DynamicState::Viewport);
-            pdSkinned.AddDynamicState(DynamicState::Scissor);
-            pdSkinned.colorAttachmentFormats.push_back(kMaskColorFormat);
-            pdSkinned.depthAttachmentFormat = 0;
-            pdSkinned.rasterizationSamples = 1;
-            pdSkinned.SetCullingMode(CullModeFlagBits::None);
-            pdSkinned.EnableDepthTest(false, CompareOp::Always);
-            pdSkinned.EnableBlending(false);
-            {
-                VertexInputBinding vb0{};
-                vb0.binding = VertexBinding::Core;
-                vb0.stride = 32u;
-                vb0.inputRate = 0;
-                pdSkinned.vertexBindings.push_back(vb0);
-                VertexInputAttribute a0{};
-                a0.location = VertexLocation::Position;
-                a0.binding = VertexBinding::Core;
-                a0.format = Format::R32G32B32_FLOAT;
-                a0.offset = 0;
-                pdSkinned.vertexAttributes.push_back(a0);
-            }
-            {
-                VertexInputBinding vbJ{};
-                vbJ.binding = VertexBinding::Joints;
-                vbJ.stride = 4u * sizeof(uint16_t);
-                vbJ.inputRate = 0;
-                pdSkinned.vertexBindings.push_back(vbJ);
-                VertexInputAttribute aJ{};
-                aJ.location = VertexLocation::Joints;
-                aJ.binding = VertexBinding::Joints;
-                aJ.format = Format::R16G16B16A16_UINT;
-                aJ.offset = 0;
-                pdSkinned.vertexAttributes.push_back(aJ);
-            }
-            {
-                VertexInputBinding vbW{};
-                vbW.binding = VertexBinding::Weights;
-                vbW.stride = 4u * sizeof(float);
-                vbW.inputRate = 0;
-                pdSkinned.vertexBindings.push_back(vbW);
-                VertexInputAttribute aW{};
-                aW.location = VertexLocation::Weights;
-                aW.binding = VertexBinding::Weights;
-                aW.format = Format::R32G32B32A32_FLOAT;
-                aW.offset = 0;
-                pdSkinned.vertexAttributes.push_back(aW);
-            }
-            {
-                DescriptorSetLayoutDesc set0{};
-                set0.debugName = "SV_Selection_Mask_Skinned_Set0";
-                DescriptorBinding b{};
-                b.binding = 12; // BonePaletteAtlas SSBO
-                b.type = DescriptorType::StorageBuffer;
-                b.count = 1;
-                b.shaderStages = kShaderStageVertex;
-                set0.bindings.push_back(b);
-                pdSkinned.descriptorSetLayouts.push_back(set0);
-            }
-            {
-                PipelineDesc::PushConstantRangeDesc pr{};
-                pr.offset = 0;
-                pr.size = 128u; // must match MaskPC + selection_mask*.vert (SceneViewOverlaysRG.cpp)
-                pr.stagesMask = kShaderStageVertex;
-                pdSkinned.pushConstantRanges = {pr};
-            }
-            const auto skinnedId = InternEditorGraphicsId(*device, pdSkinned);
-            const auto skinnedFk = EditorFormatKey(pdSkinned);
-            const bool okSkinned = device->PrewarmGraphicsPipeline(skinnedId, {&skinnedFk, 1}) > 0
-                                   || device->GetOrCreateGraphicsPipeline(skinnedId, skinnedFk).IsValid();
-
-            const double ms = std::chrono::duration<double, std::milli>(
-                std::chrono::high_resolution_clock::now() - t0).count();
-            Logger::Log::Info(
-                "[SelectionMaskPreWarm] static={} skinned={} in {:.1f}ms",
-                okStatic ? 1 : 0, okSkinned ? 1 : 0, ms);
-        };
-
-    // Compiling these pipelines off the frame thread is the point of the
-    // pre-warm. A device that confines its GPU objects to the thread that made
-    // them cannot be touched from a worker at all, so there the warm-up runs
-    // here and pays its milliseconds up front instead.
-    if (!device->GetCapabilities().supportsMultithreadedResourceCreation)
-    {
-        preWarm();
-        return;
-    }
-    GameEngine::EngineCore::GetInstance().GetJobSystem().Submit(std::move(preWarm));
-}
-
 bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& frame, uint32_t width,
                                             uint32_t height, uint64_t windowId,
                                             Engine::Renderer::Pipeline::ViewTargetsRG& outTargets)
@@ -3531,7 +3342,6 @@ bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& fram
         m_LastH = h;
         ApplyPixelPerfectIfActive();
     }
-    SchedulePipelinePreWarm();
 
     // AA policy: the engine-wide mode picks between MSAA samples and TAA
     // (mutually exclusive by construction — TAA renders single-sample). A
@@ -3543,6 +3353,12 @@ bool SceneViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& fram
         samples = m_RenderSampleCountOverride;
     if (samples != 1u && samples != 2u && samples != 4u && samples != 8u)
         samples = 4u;
+    // Build the selection mask pipelines ahead of the first selection, so it waits on no pipeline build.
+    if (samples != m_OutlinePipelinesRequestedSamples)
+    {
+        m_Outline.RequestMaskPipelines(*rs->GetDevice(), Rendering::Passes::OutlineRenderer::MaskFormat({}), samples);
+        m_OutlinePipelinesRequestedSamples = samples;
+    }
     // TAA and TemporalFXAA take the jittered single-sample path; FXAA and SMAA
     // register the same per-view AA state so their nodes can gate on the mode,
     // but stay unjittered (ViewRegistry zeroes their offsets). MSAA/off and
