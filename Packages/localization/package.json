@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "displayName": "Localization",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Organize localized strings and translations for multiple languages. Use the Editor tools to maintain the text game code looks up at runtime.",
   "assets": "Assets/",
   "modules": [
     {

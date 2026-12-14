@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "displayName": "Git Version Control",
   "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Use Git from Lucia’s Version Control panel to inspect changed files and manage project revisions.",
   "assets": "Assets/",
   "modules": [
     {
