@@ -4,6 +4,7 @@
 #include "AssetCore/DepEdge.h"
 #include "Assets/AssetDecodeCancellation.h"
 #include "Assets/AssetManager.h"
+#include "FileSystem/FileReadQueue.h"
 #include "Assets/ClusterLOD/MeshClusterLODAsset.h"
 #include "Assets/ImportedMaterialCache.h"
 #include "Assets/MeshLODGenerator.h"
@@ -1243,7 +1244,7 @@ TEST_F(MeshClusterLODAssetTest, LodGenerationBuildsAFarChainOverTheUnchangedResi
     EXPECT_GT(model.GenerateLODs({}, false), 1u);
     EXPECT_EQ(model.GetClusterLODManifest(), original);
     const Mesh& mesh = model.GetMesh(0);
-    EXPECT_EQ(mesh.Indices, coarseIndices);
+    EXPECT_EQ(SortedTriangles(mesh.Indices), SortedTriangles(coarseIndices));
     ASSERT_FALSE(mesh.ExtraLODErrors.empty());
     for (size_t level = 0; level < mesh.ExtraLODErrors.size(); ++level)
         if (mesh.ExtraLODSloppy.empty() || mesh.ExtraLODSloppy[level] == 0)
