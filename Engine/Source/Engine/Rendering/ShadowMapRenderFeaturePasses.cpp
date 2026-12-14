@@ -288,6 +288,13 @@ void ShadowMapRenderFeature::Declare(Rendering::RenderGraph::RGFrame& frame, Ren
     m_MotionPlanByView[ctx.View] = {};
     m_MotionPlanByView[ctx.View].For.Stamp(frame);
 
+    const bool transmittanceActive =
+        ctx.DirectionalLightDirWS != nullptr && ctx.ViewNeedsCascades &&
+        ctx.HasTransmissiveCaster && IsInitialized();
+    m_ViewTransmittanceActive.InsertOrAssign(ctx.View, transmittanceActive);
+    if (!ctx.DirectionalLightDirWS)
+        m_ViewPcssRawDepthReady.InsertOrAssign(ctx.View, false);
+
     // Directional cascades + glass tint only when the view has a shadow-casting
     // directional light (the node's full branch). Depth cascades first, then the
     // glass-tint cascades: each tint reads the opaque cascade depth it follows

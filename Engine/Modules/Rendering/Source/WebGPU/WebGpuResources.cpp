@@ -814,6 +814,7 @@ uint64_t PackedTextureBytes(const WebGpuTexture& t)
 {
     const TextureFormat format = WebGpu::FromWgpuTextureFormat(t.format);
     const bool blocks = IsBlockCompressedFormat(format);
+    const uint32_t blockDim = BlockDim(format);
     const uint64_t unit = blocks ? BytesPerBlock(format) : BytesPerPixel(format);
     uint64_t total = 0;
     for (uint32_t mip = 0; mip < t.mipLevels; ++mip)
@@ -823,8 +824,8 @@ uint64_t PackedTextureBytes(const WebGpuTexture& t)
         const uint64_t d = std::max<uint32_t>(1u, t.depth >> mip);
         if (blocks)
         {
-            w = (w + kBlockCompressedBlockDim - 1) / kBlockCompressedBlockDim;
-            h = (h + kBlockCompressedBlockDim - 1) / kBlockCompressedBlockDim;
+            w = (w + blockDim - 1) / blockDim;
+            h = (h + blockDim - 1) / blockDim;
         }
         total += w * h * d * unit;
     }

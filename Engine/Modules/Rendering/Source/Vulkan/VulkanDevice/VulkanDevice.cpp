@@ -7820,7 +7820,7 @@ IDevice::GpuSyncToken VulkanDevice::SubmitTextureUploads(const TextureUploadRequ
                 std::max(1u, texture->extent.height >> request.MipLevel),
                 std::max(1u, texture->extent.depth >> request.MipLevel)};
             const uint32_t z = texture->extent.depth > 1 ? request.ArrayLayer : 0;
-            const uint32_t block = BytesPerBlock(GetTextureFormat(request.Texture)) ? kBlockCompressedBlockDim : 1;
+            const uint32_t block = BlockDim(GetTextureFormat(request.Texture));
             if (!FitsUploadGranularity(granularity, mipExtent, {request.Width, request.Height, 1}, z, block))
             {
                 uploadQueue = QueueType::Graphics;
@@ -12915,6 +12915,18 @@ static TextureFormat FromVkFormat(VkFormat f)
         return TextureFormat::ASTC_4x4_UNORM;
     case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:
         return TextureFormat::ASTC_4x4_SRGB;
+    case VK_FORMAT_ASTC_5x5_UNORM_BLOCK:
+        return TextureFormat::ASTC_5x5_UNORM;
+    case VK_FORMAT_ASTC_5x5_SRGB_BLOCK:
+        return TextureFormat::ASTC_5x5_SRGB;
+    case VK_FORMAT_ASTC_6x6_UNORM_BLOCK:
+        return TextureFormat::ASTC_6x6_UNORM;
+    case VK_FORMAT_ASTC_6x6_SRGB_BLOCK:
+        return TextureFormat::ASTC_6x6_SRGB;
+    case VK_FORMAT_ASTC_8x8_UNORM_BLOCK:
+        return TextureFormat::ASTC_8x8_UNORM;
+    case VK_FORMAT_ASTC_8x8_SRGB_BLOCK:
+        return TextureFormat::ASTC_8x8_SRGB;
     case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK:
         return TextureFormat::ETC2_RGBA8_UNORM;
     case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK:

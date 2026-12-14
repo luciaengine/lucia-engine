@@ -42,6 +42,8 @@
 #include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
 #include "Engine/Rendering/PipelineVariantCache.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "ShadowMapRenderFeatureTestAccess.h"
 #include "Engine/Rendering/SceneProbeWorldEpochs.h"
 #include "HeldPipelineBuilds.h"
 #include "SceneDrawWarm.h"
@@ -6034,6 +6036,88 @@ TEST_F(MaterialBridgeIntegrationTest, ForwardSpecializationTracksAreaLightsAndLo
     m_rs->Views().ReleaseView(view);
     m_rs->Views().ReleaseCamera(cam);
     caps.prefersForwardShaderSpecialization = originalPreference;
+}
+
+TEST_F(MaterialBridgeIntegrationTest, ForwardSpecializationTracksPcssRawDepthAndTransmittance)
+{
+    if (!m_device || !m_rs)
+        GTEST_SKIP() << "No device available";
+
+    auto& caps = const_cast<RenderingDeviceCapabilities&>(m_device->GetCapabilities());
+    const bool originalPreference = caps.prefersForwardShaderSpecialization;
+    const bool originalStable = caps.prefersStableShadowFiltering;
+    const bool originalBindless = caps.supportsBindlessResources;
+    caps.prefersForwardShaderSpecialization = true;
+    caps.prefersStableShadowFiltering = false;
+    caps.supportsBindlessResources = true;
+
+    auto& shadows = m_rs->EnsureFeature<ShadowMapRenderFeature>();
+    ASSERT_TRUE(shadows.Initialize(m_device.get(), {}));
+    shadows.SetFilterQuality(ShadowFilterQuality::PCSS);
+
+    constexpr uint64_t kWorld = 180;
+    const auto cam = m_rs->Views().AllocateCamera("ShadowSpecCam");
+    const auto view = m_rs->Views().AllocateView("ShadowSpecView", cam);
+    m_rs->Views().SetViewWorldId(view, kWorld);
+    const auto* viewDesc = m_rs->Views().FindViewDesc(view);
+    ASSERT_NE(viewDesc, nullptr);
+
+    auto readU32 = [](const SpecializationConstants& constants, uint32_t id) -> uint32_t {
+        const auto* entry = constants.GetEntries().Find(id);
+        EXPECT_NE(entry, nullptr) << "missing constant " << id;
+        if (!entry || entry->Size != sizeof(uint32_t))
+            return std::numeric_limits<uint32_t>::max();
+        uint32_t val = 0;
+        std::memcpy(&val, constants.GetDataPtr() + entry->Offset, sizeof(val));
+        return val;
+    };
+    auto readI32 = [](const SpecializationConstants& constants, uint32_t id) -> int32_t {
+        const auto* entry = constants.GetEntries().Find(id);
+        EXPECT_NE(entry, nullptr) << "missing constant " << id;
+        if (!entry || entry->Size != sizeof(int32_t))
+            return std::numeric_limits<int32_t>::min();
+        int32_t val = 0;
+        std::memcpy(&val, constants.GetDataPtr() + entry->Offset, sizeof(val));
+        return val;
+    };
+
+    // Initial state for an undeclared view: raw depth not ready -> fallback (-2), transmittance conservative true (1).
+    EXPECT_FALSE(shadows.HasPcssRawDepthForView(view));
+    EXPECT_TRUE(shadows.HasTransmittanceShadowForView(view));
+
+    ForwardShaderSpecialization spec;
+    const auto initial = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(initial, nullptr);
+    EXPECT_EQ(readI32(*initial, 303u), -2);
+    EXPECT_EQ(readU32(*initial, kForwardShadowTransmittanceConstant), 1u);
+
+    // Raw depth published, no transmissive casters -> PCSS (3), transmittance off (0).
+    ShadowMapRenderFeatureTestAccess::SetViewShadowSpecializationState(shadows, view, true, false);
+    EXPECT_TRUE(shadows.HasPcssRawDepthForView(view));
+    EXPECT_FALSE(shadows.HasTransmittanceShadowForView(view));
+    const auto pcssOnly = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(pcssOnly, nullptr);
+    EXPECT_EQ(readI32(*pcssOnly, 303u), static_cast<int32_t>(ShadowFilterQuality::PCSS));
+    EXPECT_EQ(readU32(*pcssOnly, kForwardShadowTransmittanceConstant), 0u);
+
+    // Transmissive casters active -> transmittance turns back on (1).
+    ShadowMapRenderFeatureTestAccess::SetViewShadowSpecializationState(shadows, view, true, true);
+    EXPECT_TRUE(shadows.HasTransmittanceShadowForView(view));
+    const auto withTint = spec.Resolve(*m_rs, *viewDesc);
+    ASSERT_NE(withTint, nullptr);
+    EXPECT_EQ(readI32(*withTint, 303u), static_cast<int32_t>(ShadowFilterQuality::PCSS));
+    EXPECT_EQ(readU32(*withTint, kForwardShadowTransmittanceConstant), 1u);
+
+    // Releasing the view resets both flags to their defaults.
+    ShadowMapRenderFeatureTestAccess::ReleaseView(shadows, view, *m_rs);
+    EXPECT_FALSE(shadows.HasPcssRawDepthForView(view));
+    EXPECT_TRUE(shadows.HasTransmittanceShadowForView(view));
+
+    m_rs->Views().ReleaseView(view);
+    m_rs->Views().ReleaseCamera(cam);
+    caps.prefersForwardShaderSpecialization = originalPreference;
+    caps.prefersStableShadowFiltering = originalStable;
+    caps.supportsBindlessResources = originalBindless;
 }
 
 TEST_F(MaterialPipelineCompilationTest, ForwardShaderSpecializationClearsHexTilingForVertexModifiersAndNonHexSurfaces)

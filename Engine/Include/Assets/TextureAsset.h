@@ -49,30 +49,45 @@ enum class TextureFormat {
     BC6H,
     BC7,
     ASTC4x4,
-    ETC2RGBA8
+    ETC2RGBA8,
+    ASTC5x5,
+    ASTC6x6,
+    ASTC8x8
 };
 
-// True when the format holds GPU block-compressed blocks (not addressable as
-// per-pixel channels).
-inline bool IsBlockCompressedTextureFormat(TextureFormat fmt)
+// Block edge dimension in texels for a block-compressed format; 1 for uncompressed.
+constexpr uint32 TextureFormatBlockDim(TextureFormat fmt)
 {
     switch (fmt)
     {
+    case TextureFormat::ASTC5x5:
+        return 5;
+    case TextureFormat::ASTC6x6:
+        return 6;
+    case TextureFormat::ASTC8x8:
+        return 8;
     case TextureFormat::BC1:
     case TextureFormat::BC3:
     case TextureFormat::BC4:
     case TextureFormat::BC5:
     case TextureFormat::BC6H:
+    case TextureFormat::BC7:
     case TextureFormat::ASTC4x4:
     case TextureFormat::ETC2RGBA8:
-    case TextureFormat::BC7:
-        return true;
+        return 4;
     default:
-        return false;
+        return 1;
     }
 }
 
-// The bytes of one 4x4 block of a block-compressed format; 0 for any other format.
+// True when the format holds GPU block-compressed blocks (not addressable as
+// per-pixel channels).
+inline bool IsBlockCompressedTextureFormat(TextureFormat fmt)
+{
+    return TextureFormatBlockDim(fmt) > 1;
+}
+
+// The bytes of one block of a block-compressed format; 0 for any other format.
 constexpr uint32 TextureFormatBlockBytes(TextureFormat fmt)
 {
     switch (fmt)
@@ -84,6 +99,11 @@ constexpr uint32 TextureFormatBlockBytes(TextureFormat fmt)
     case TextureFormat::BC5:
     case TextureFormat::BC6H:
     case TextureFormat::BC7:
+    case TextureFormat::ASTC4x4:
+    case TextureFormat::ASTC5x5:
+    case TextureFormat::ASTC6x6:
+    case TextureFormat::ASTC8x8:
+    case TextureFormat::ETC2RGBA8:
         return 16;
     default:
         return 0;

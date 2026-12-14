@@ -1104,6 +1104,12 @@ class ShadowMapRenderFeature : public IRenderFeature
     ShadowFilterQuality ResolveEffectiveFilterQuality(RenderServices& rs,
                                                       Rendering::ViewId viewId) const;
 
+    // True once BuildShadowDataGPU published bindless raw-depth views for `viewId` (required for PCSS).
+    bool HasPcssRawDepthForView(Rendering::ViewId viewId) const;
+    // False when the view's latest shadow declare had no glass transmittance cascades (safe conservative
+    // true for undeclared views).
+    bool HasTransmittanceShadowForView(Rendering::ViewId viewId) const;
+
     // True when the view's sun takes its visibility from virtual shadow pages: the virtual
     // shadow feature is on, the sun uses cascades (not ray tracing), and the effective filter is
     // one that the page lookup resolves (Poisson or PCSS). The cascades are then the fallback for
@@ -1324,6 +1330,8 @@ class ShadowMapRenderFeature : public IRenderFeature
     // stable assignment logs once and a tier flip under a dolly shows as a log
     // line — the hysteresis (§4.4) is verified by the ABSENCE of per-frame spam.
     std::unordered_map<Rendering::ViewId, uint64_t> m_PointShadowDeclareState;
+    FlatMap<Rendering::ViewId, bool> m_ViewPcssRawDepthReady;
+    FlatMap<Rendering::ViewId, bool> m_ViewTransmittanceActive;
     ShadowDebugMode m_DebugMode = ShadowDebugMode::Off;
     bool m_ShowThumbnails = false;
     // PCSS, or DPCF under the compat shader profile (the constructor). MSM4

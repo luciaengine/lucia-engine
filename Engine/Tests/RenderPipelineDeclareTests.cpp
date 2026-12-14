@@ -20417,6 +20417,19 @@ const DrawBindings::BufferEntry* FindBufferBinding(const DrawCommand& cmd, const
     return nullptr;
 }
 
+// Declares the mirror of view `v` into `frame`. The declare can allocate a view, so the view is found again here.
+bool DeclareCbtMirror(TerrainFixture& f, RenderGraph::RGFrame& frame, ViewId v,
+                      ::GameEngine::Ocean::OceanPlanarReflection& planar)
+{
+    const Rendering::ViewDesc* view = f.Rs->Views().FindViewDesc(v);
+    if (view == nullptr)
+        return false;
+    ViewDeclare declare(frame, *view, *f.Rs, "Ocean");
+    declare.RenderWidth = kCbtMirrorRenderExtent;
+    declare.RenderHeight = kCbtMirrorRenderExtent;
+    return planar.DeclareForView(declare, kCbtMirrorSeaLevel, 0.5f);
+}
+
 // Declares frame `frameIndex` of the view's pipeline and, when `planar` is set, the view's mirror after it in the
 // same graph, as the ocean node declares after the terrain node. Fills `out` once the frame has run.
 void DeclareCbtMirrorFrame(TerrainFixture& f, RenderPipelineInstance& instance, ViewId v,
@@ -20436,13 +20449,18 @@ void DeclareCbtMirrorFrame(TerrainFixture& f, RenderPipelineInstance& instance, 
     const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(), f.Rs->Views().GetViews().end());
     instance.Declare(frame, targets, views);
     out = CbtMirrorFrame{};
-    const Rendering::ViewDesc* view = f.Rs->Views().FindViewDesc(v);
-    if (planar != nullptr && view != nullptr)
+    if (planar != nullptr)
     {
-        ViewDeclare declare(frame, *view, *f.Rs, "Ocean");
-        declare.RenderWidth = kCbtMirrorRenderExtent;
-        declare.RenderHeight = kCbtMirrorRenderExtent;
-        out.Mirrored = planar->DeclareForView(declare, kCbtMirrorSeaLevel, 0.5f);
+        out.Mirrored = DeclareCbtMirror(f, frame, v, *planar);
+        // The mirror declines until the render extraction marks its capture view as extracted.
+        const ::GameEngine::Ocean::OceanPlanarReflection::Mirror* declined = out.Mirrored ? nullptr : planar->Find(v);
+        const Rendering::ViewDesc* capture = declined ? f.Rs->Views().FindViewDesc(declined->Capture.View) : nullptr;
+        if (capture != nullptr)
+        {
+            f.Rs->Views().MarkViewExtracted(capture->id, frameIndex);
+            f.Rs->Views().MarkWorldExtracted(capture->worldId, frameIndex);
+            out.Mirrored = DeclareCbtMirror(f, frame, v, *planar);
+        }
     }
     frame.MarkOutput(color);
     frame.Execute();
@@ -20454,13 +20472,20 @@ void DeclareCbtMirrorFrame(TerrainFixture& f, RenderPipelineInstance& instance, 
         return;
     out.MirrorDraws = TerrainForwardDraws(*f.Rs, mirror->Capture.View);
     out.MirrorPrepassHeads = f.Rs->GetDepthCommands(mirror->Capture.View, DepthPassType::Prepass).size();
+    // The world pass of the mirror is named for its capture view, not for the mirror's color target.
+    const Rendering::ViewDesc* capture = f.Rs->Views().FindViewDesc(mirror->Capture.View);
+    if (capture == nullptr)
+        return;
+    const std::string mirrorPassPrefix =
+        "RenderEntities[" + std::string(capture->debugName ? capture->debugName : "View") + "#" +
+        std::to_string(static_cast<uint32_t>(capture->id)) + "]";
     const RenderGraph::RGGraph& graph = frame.Graph();
     for (const RenderGraph::RGAccessRecord& access : graph.Accesses())
     {
         const char* passName = graph.PassName(access.Pass);
         const char* resourceName = graph.ResourceName(access.Resource);
         out.MirrorReadsCbtStreams |= passName && resourceName &&
-                                     std::string_view(passName).starts_with("RenderEntities[" + mirror->Name) &&
+                                     std::string_view(passName).starts_with(mirrorPassPrefix) &&
                                      std::string_view(resourceName).starts_with("CBT.IndicesVisible");
     }
 }
@@ -28120,7 +28145,7 @@ struct HeightBakeHarness
         const GameEngine::Terrain::TerrainNoiseStack noise = BaseNoise();
         pc.BaseFreq = noise.TopFrequency;
         pc.BaseGain = noise.Gain;
-        pc.BaseOctaves = noise.Octaves;
+        pc.BaseOctaves = static_cast<uint16>(noise.Octaves);
         pc.BaseSeed = noise.TopSeed;
         pc.BaseAmplitude = noise.Amplitude;
         pc.Slot = 0u;
@@ -30652,8 +30677,8 @@ TEST(TerrainGpuSplatBake, MovingFlattenRegionSequenceMatchesFullBakeAndCpu)
     TerrainHeightBakePush regionPush = fullPush;
     regionPush.RectMinX = rectMinX;
     regionPush.RectMinZ = rectMinZ;
-    regionPush.RectW = static_cast<uint32>(rectMaxX - rectMinX + 1);
-    regionPush.RectH = static_cast<uint32>(rectMaxZ - rectMinZ + 1);
+    regionPush.RectW = static_cast<uint16>(rectMaxX - rectMinX + 1);
+    regionPush.RectH = static_cast<uint16>(rectMaxZ - rectMinZ + 1);
 
     // Probe the committed range from a plain full bake at B (both the reference and the accumulated
     // sequence normalize splat against it — parity is independent of the value).

@@ -17,6 +17,12 @@ struct TileMapPaintTarget
     GUID MapGuid;
     uint32 LayerId = 0;
     Mathematics::Matrix4x4 WorldToLocal;
+    /// The entity's exact world position. CellAtRay subtracts it from the ray's
+    /// exact origin, so a far entity does not round the cell under the pointer.
+    Mathematics::WorldPosition WorldOrigin;
+    /// The inverse of the entity's basis without translation: brings the ray's
+    /// origin-minus-WorldOrigin and its direction into the layer's local space.
+    Mathematics::Matrix4x4 BasisInverse;
     float32 CellWidth = 1.0f;
     float32 CellHeight = 1.0f;
     float32 PlaneZ = 0.0f;

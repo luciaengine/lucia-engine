@@ -523,7 +523,14 @@ enum class TextureFormat : uint32_t
     // One 16-bit normalized channel (a step of 1/65535), appended: TextureDesc.format carries raw enum values.
     R16_UNORM,
     // BC3 sRGB view, appended: TextureDesc.format carries raw enum values.
-    BC3_SRGB
+    BC3_SRGB,
+    // Variable block-size ASTC formats, appended: TextureDesc.format carries raw enum values.
+    ASTC_5x5_UNORM,
+    ASTC_5x5_SRGB,
+    ASTC_6x6_UNORM,
+    ASTC_6x6_SRGB,
+    ASTC_8x8_UNORM,
+    ASTC_8x8_SRGB
 };
 
 // Texture usage flags
@@ -727,6 +734,12 @@ inline uint32_t BytesPerPixel(TextureFormat fmt)
     case TextureFormat::BC7_UNORM:
     case TextureFormat::ASTC_4x4_UNORM:
     case TextureFormat::ASTC_4x4_SRGB:
+    case TextureFormat::ASTC_5x5_UNORM:
+    case TextureFormat::ASTC_5x5_SRGB:
+    case TextureFormat::ASTC_6x6_UNORM:
+    case TextureFormat::ASTC_6x6_SRGB:
+    case TextureFormat::ASTC_8x8_UNORM:
+    case TextureFormat::ASTC_8x8_SRGB:
     case TextureFormat::ETC2_RGBA8_UNORM:
     case TextureFormat::ETC2_RGBA8_SRGB:
     case TextureFormat::BC7_SRGB:
@@ -736,13 +749,23 @@ inline uint32_t BytesPerPixel(TextureFormat fmt)
     }
 }
 
-// Block-compression rules. All supported BC formats use 4x4 texel blocks.
+// Block-compression rules. BCn, ETC2 and ASTC 4x4 use 4x4 blocks; larger ASTC
+// footprints are returned by BlockDim(fmt).
 inline constexpr uint32_t kBlockCompressedBlockDim = 4;
 
-inline bool IsBlockCompressedFormat(TextureFormat fmt)
+inline uint32_t BlockDim(TextureFormat fmt)
 {
     switch (fmt)
     {
+    case TextureFormat::ASTC_5x5_UNORM:
+    case TextureFormat::ASTC_5x5_SRGB:
+        return 5;
+    case TextureFormat::ASTC_6x6_UNORM:
+    case TextureFormat::ASTC_6x6_SRGB:
+        return 6;
+    case TextureFormat::ASTC_8x8_UNORM:
+    case TextureFormat::ASTC_8x8_SRGB:
+        return 8;
     case TextureFormat::BC1_UNORM:
     case TextureFormat::BC1_SRGB:
     case TextureFormat::BC3_UNORM:
@@ -756,13 +779,18 @@ inline bool IsBlockCompressedFormat(TextureFormat fmt)
     case TextureFormat::ETC2_RGBA8_UNORM:
     case TextureFormat::ETC2_RGBA8_SRGB:
     case TextureFormat::BC7_SRGB:
-        return true;
+        return kBlockCompressedBlockDim;
     default:
-        return false;
+        return 1;
     }
 }
 
-// Bytes per 4x4 block; 0 for non-block formats.
+inline bool IsBlockCompressedFormat(TextureFormat fmt)
+{
+    return BlockDim(fmt) > 1;
+}
+
+// Bytes per block; 0 for non-block formats. Every supported BC3/5/6H/7, ETC2 and ASTC block is 16 bytes.
 inline uint32_t BytesPerBlock(TextureFormat fmt)
 {
     switch (fmt)
@@ -778,6 +806,12 @@ inline uint32_t BytesPerBlock(TextureFormat fmt)
     case TextureFormat::BC7_UNORM:
     case TextureFormat::ASTC_4x4_UNORM:
     case TextureFormat::ASTC_4x4_SRGB:
+    case TextureFormat::ASTC_5x5_UNORM:
+    case TextureFormat::ASTC_5x5_SRGB:
+    case TextureFormat::ASTC_6x6_UNORM:
+    case TextureFormat::ASTC_6x6_SRGB:
+    case TextureFormat::ASTC_8x8_UNORM:
+    case TextureFormat::ASTC_8x8_SRGB:
     case TextureFormat::ETC2_RGBA8_UNORM:
     case TextureFormat::ETC2_RGBA8_SRGB:
     case TextureFormat::BC7_SRGB:
@@ -809,12 +843,13 @@ struct TightCopyRows
 
 inline TightCopyRows ComputeTightCopyRows(TextureFormat fmt, uint32_t width, uint32_t height)
 {
-    if (!IsBlockCompressedFormat(fmt))
+    const uint32_t dim = BlockDim(fmt);
+    if (dim <= 1)
     {
         return {static_cast<size_t>(width) * BytesPerPixel(fmt), height};
     }
-    const uint32_t blocksWide = (width + kBlockCompressedBlockDim - 1) / kBlockCompressedBlockDim;
-    const uint32_t blocksHigh = (height + kBlockCompressedBlockDim - 1) / kBlockCompressedBlockDim;
+    const uint32_t blocksWide = (width + dim - 1) / dim;
+    const uint32_t blocksHigh = (height + dim - 1) / dim;
     return {static_cast<size_t>(blocksWide) * BytesPerBlock(fmt), blocksHigh};
 }
 
@@ -967,6 +1002,12 @@ struct RenderingDeviceCapabilities
         {
         case TextureFormat::ASTC_4x4_UNORM:
         case TextureFormat::ASTC_4x4_SRGB:
+        case TextureFormat::ASTC_5x5_UNORM:
+        case TextureFormat::ASTC_5x5_SRGB:
+        case TextureFormat::ASTC_6x6_UNORM:
+        case TextureFormat::ASTC_6x6_SRGB:
+        case TextureFormat::ASTC_8x8_UNORM:
+        case TextureFormat::ASTC_8x8_SRGB:
             return supportsTextureCompressionASTC;
         case TextureFormat::ETC2_RGBA8_UNORM:
         case TextureFormat::ETC2_RGBA8_SRGB:

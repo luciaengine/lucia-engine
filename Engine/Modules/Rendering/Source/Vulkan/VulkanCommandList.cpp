@@ -57,7 +57,7 @@ bool ResolveBufferCopyRows(TextureFormat format, uint32_t width, uint32_t height
     rows.Tight = ComputeTightCopyRows(format, width, height);
     const uint32_t blockBytes = BytesPerBlock(format);
     rows.UnitBytes = blockBytes ? blockBytes : BytesPerPixel(format);
-    rows.UnitTexels = blockBytes ? kBlockCompressedBlockDim : 1;
+    rows.UnitTexels = BlockDim(format);
     rows.Pitch = rowPitch ? rowPitch : rows.Tight.RowBytes;
     if (!rows.UnitBytes || !rows.Tight.RowBytes || !rows.Tight.RowCount || rows.Pitch < rows.Tight.RowBytes ||
         rows.Pitch % rows.UnitBytes || rows.Pitch / rows.UnitBytes > UINT32_MAX / rows.UnitTexels)

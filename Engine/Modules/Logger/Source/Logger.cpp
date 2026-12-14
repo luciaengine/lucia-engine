@@ -173,6 +173,8 @@ Log::LoggerState* Log::GetStateForSharing()
 
 void Log::RedirectToSharedState(LoggerState* state)
 {
+    if (s_RedirectedState.load(std::memory_order_acquire) == state)
+        return;
     assert(GetState().Channels.GetCount() == 1 &&
            "a channel registered before RedirectToSharedState holds an index into a table no sink reads");
     s_RedirectedState.store(state, std::memory_order_release);

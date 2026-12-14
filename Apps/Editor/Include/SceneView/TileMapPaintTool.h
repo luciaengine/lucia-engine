@@ -10,6 +10,7 @@
 #include "Types/Types.h"
 #include "ECS/ECS.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/WorldRay.h"
 #include "TileMapECS/TileMapRuntimeStore.h"
 
 #include <memory>
@@ -96,6 +97,11 @@ public:
     /** The layer the next stroke would write, or an invalid target. */
     TileMapPaintTarget ResolveTarget() const;
 
+    /** The cell of `target`'s layer under `ray`, whose origin is exact. False when the
+     *  ray misses the layer plane or runs parallel to it. */
+    bool CellAtRay(const TileMapPaintTarget& target, const Mathematics::WorldRay& ray,
+                   int32& outCellX, int32& outCellY) const;
+
 private:
     using PaintTarget = TileMapPaintTarget;
 
@@ -129,9 +135,6 @@ private:
     };
 
     void RebuildScatterWeights();
-    bool RayToCell(const PaintTarget& target, const GizmoRay& ray, int32& outCellX,
-                   int32& outCellY) const;
-
     void BeginStroke(const char* name);
     void WriteCell(const PaintTarget& target, int32 cellX, int32 cellY,
                    TileMap::TileCell cell);

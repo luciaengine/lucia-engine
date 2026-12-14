@@ -1112,4 +1112,132 @@ TEST(HostViewsTests, ATargetViewStoresReferenceWhiteAsOneUnderWorldExposureCompe
             << "channel " << channel << ": the world's compensation scaled the target's fixed exposure";
 }
 
+// A newly allocated pooled view (canvas or render target) draws the scene on its very first frame, matching the settled
+// image rather than drawing empty pixels until frame 2.
+TEST(HostViewsTests, FirstFrameOfNewPooledCanvasAndTargetViewsDrawsSettledImage)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_TRUE(PinWebPipeline(*scene.Services)) << "the web pipeline did not compile";
+    const GUID white = GUID::Generate();
+    const Engine::Renderer::Material* registered = scene.Services->Materials().RegisterMaterialFromDocument(
+        white, MaterialDocument::CreateUnlitTextured("HostViewsTests.FirstFrameWhite"), Rendering::MaterialKeyword::None,
+        Engine::Renderer::MaterialSystem::BaseCompileMode::Synchronous);
+    ASSERT_TRUE(registered && registered->GetGraphicsPipelineId().IsValid()) << "the unlit material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, white, CubeAt({0.0, 0.0, 0.0}, 0.3f));
+    const ECS::EntityHandle warmupCamera = SpawnCamera(world, {0.0, 0.0, -2.0}, 1.0f);
+    const ECS::EntityHandle camera = SpawnCamera(world, {0.0, 0.0, -2.0}, 1.0f);
+    const RenderTargetTextureHandle target = scene.Views->Targets().Create(
+        RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                "HostViewsTests.FirstFrameTarget"});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto warmupRecord = [&](HostViews& views)
+    {
+        views.Record({.Camera = warmupCamera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const auto record = [&](HostViews& views)
+    {
+        views.Record({.Camera = camera, .Target = target, .Viewport = rect, .Clear = kTransparent});
+        views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const RenderTargetTextureHandle targets[] = {target};
+    const auto none = [](RenderGraph::RGFrame&) {};
+    constexpr uint32_t kCenter = kViewSize / 2;
+
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images warmupImages{};
+    ASSERT_TRUE(runner.RenderUntil(warmupRecord, {}, warmupImages,
+                                   [&](const HostFrameRunner::Images& i)
+                                   { return AlphaAt(i.Canvas, kCenter, kCenter) > 0.99f; }))
+        << "the material variants never warmed";
+
+    HostFrameRunner::Images frame0{};
+    HostFrameRunner::Images frame1{};
+    // First frame recording `camera` on both a new pooled target view and a new pooled canvas view.
+    ASSERT_TRUE(runner.Render(record, targets, frame0, none));
+    ASSERT_TRUE(runner.Render(record, targets, frame1, none));
+
+    ASSERT_EQ(frame0.Targets.size(), 1u);
+    ASSERT_EQ(frame1.Targets.size(), 1u);
+    EXPECT_NEAR(AlphaAt(frame0.Targets.front(), kCenter, kCenter), 1.0f, 1e-3f)
+        << "the first frame of a pooled target view drew nothing";
+    EXPECT_NEAR(AlphaAt(frame0.Canvas, kCenter, kCenter), 1.0f, 1e-3f)
+        << "the first frame of a pooled canvas view drew nothing";
+    EXPECT_NEAR(AlphaAt(frame0.Canvas, 0, 0), 0.0f, 1e-3f) << "the corner stays transparent";
+    for (uint32_t channel = 0; channel < 3; ++channel)
+    {
+        EXPECT_NEAR(HalfAt(frame0.Targets.front(), kCenter, kCenter, channel), 1.0f, 1e-2f)
+            << "target channel " << channel << " differed on frame 0";
+        EXPECT_GT(HalfAt(frame0.Canvas, kCenter, kCenter, channel), 0.5f)
+            << "canvas channel " << channel << " was unexposed or empty on frame 0";
+        EXPECT_NEAR(HalfAt(frame0.Canvas, kCenter, kCenter, channel),
+                    HalfAt(frame1.Canvas, kCenter, kCenter, channel), 1e-2f)
+            << "canvas channel " << channel << " on frame 0 differed from the settled frame";
+    }
+}
+
+// A pooled view added after steady state, or a pooled view that slept until its participation lapsed, draws on its
+// first active frame.
+TEST(HostViewsTests, LatePooledViewAddedAfterSteadyStateDrawsOnItsFirstFrame)
+{
+    HostViewsScene scene;
+    std::string reason;
+    if (!scene.Up(false, reason))
+        GTEST_SKIP() << reason;
+    ASSERT_TRUE(PinWebPipeline(*scene.Services)) << "the web pipeline did not compile";
+    const GUID white = GUID::Generate();
+    const Engine::Renderer::Material* registered = scene.Services->Materials().RegisterMaterialFromDocument(
+        white, MaterialDocument::CreateUnlitTextured("HostViewsTests.LateViewWhite"), Rendering::MaterialKeyword::None,
+        Engine::Renderer::MaterialSystem::BaseCompileMode::Synchronous);
+    ASSERT_TRUE(registered && registered->GetGraphicsPipelineId().IsValid()) << "the unlit material did not compile";
+    ECS::World& world = *scene.World;
+    GameEngine::Testing::SpawnCube(*scene.Services, world, white, CubeAt({0.0, 0.0, 0.0}, 0.3f));
+    const ECS::EntityHandle primaryCamera = SpawnCamera(world, {0.0, 0.0, -2.0}, 1.0f);
+    const ECS::EntityHandle secondaryCamera = SpawnCamera(world, {0.0, 0.0, -2.0}, 1.0f);
+    const RenderTargetTextureHandle secondaryTarget = scene.Views->Targets().Create(
+        RenderTargetTextureDesc{kViewSize, kViewSize, TextureFormat::R16G16B16A16_FLOAT, false,
+                                "HostViewsTests.LateTarget"});
+    const Mathematics::RectInt rect{0, 0, kViewSize, kViewSize};
+    const auto primaryOnly = [&](HostViews& views)
+    {
+        views.Record({.Camera = primaryCamera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const auto withSecondary = [&](HostViews& views)
+    {
+        views.Record({.Camera = secondaryCamera, .Target = secondaryTarget, .Viewport = rect, .Clear = kTransparent});
+        views.Record({.Camera = primaryCamera, .Viewport = rect, .Clear = kTransparent});
+    };
+    const RenderTargetTextureHandle targets[] = {secondaryTarget};
+    const auto none = [](RenderGraph::RGFrame&) {};
+    constexpr uint32_t kCenter = kViewSize / 2;
+
+    HostFrameRunner runner(scene, kViewSize, kViewSize);
+    HostFrameRunner::Images images{};
+    // Steady state on the primary view before introducing the secondary view.
+    ASSERT_TRUE(runner.RenderUntil(primaryOnly, {}, images,
+                                   [&](const HostFrameRunner::Images& i)
+                                   { return AlphaAt(i.Canvas, kCenter, kCenter) > 0.99f; }))
+        << "the primary view never warmed the material";
+    ASSERT_TRUE(runner.Render(primaryOnly, {}, images, none));
+
+    // Frame 2 introduces the secondary pooled target view: it must draw on this very first frame.
+    ASSERT_TRUE(runner.Render(withSecondary, targets, images, none));
+    ASSERT_EQ(images.Targets.size(), 1u);
+    EXPECT_NEAR(AlphaAt(images.Targets.front(), kCenter, kCenter), 1.0f, 1e-3f)
+        << "a newly added pooled view drew nothing on its first frame";
+
+    // Skip recording the secondary view for two frames so its RequestViewFrame participation lapses to 0.
+    ASSERT_TRUE(runner.Render(primaryOnly, {}, images, none));
+    ASSERT_TRUE(runner.Render(primaryOnly, {}, images, none));
+
+    // Frame 5 wakes the reused pooled secondary view: it must draw on its wake-up frame too.
+    ASSERT_TRUE(runner.Render(withSecondary, targets, images, none));
+    ASSERT_EQ(images.Targets.size(), 1u);
+    EXPECT_NEAR(AlphaAt(images.Targets.front(), kCenter, kCenter), 1.0f, 1e-3f)
+        << "a waking pooled view drew nothing on its first active frame";
+}
+
 } // namespace

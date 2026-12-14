@@ -128,6 +128,11 @@ layout(set = 1, binding = 1) uniform sampler   ge_BindlessSamplers[];
 #define GE_BTEX(texIdx, samplerIdx) \
     sampler2D(ge_BindlessTextures[nonuniformEXT(texIdx)], ge_BindlessSamplers[nonuniformEXT(samplerIdx)])
 
+// Wave-uniform bindless texture+sampler pair (UBO texture index + constant/uniform sampler preset).
+// Omits nonuniformEXT so RADV does not emit a waterfall loop on uniform reads.
+#define GE_BTEX_UNIFORM(texIdx, samplerIdx) \
+    sampler2D(ge_BindlessTextures[(texIdx)], ge_BindlessSamplers[(samplerIdx)])
+
 #endif // GE_COMPAT_PROFILE
 
 #endif // GE_TEXTURE_ARRAYS_DECLARED

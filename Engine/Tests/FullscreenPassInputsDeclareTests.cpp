@@ -149,6 +149,7 @@ TEST(FullscreenPassInputs, TheSecondOutputIsAttachedAndDeclaredWritten)
         GTEST_SKIP() << "No Vulkan device available";
     RenderGraph::RGFullscreenDesc desc{};
     desc.Name = "FPI.TwoOutputs";
+    desc.Layout = &f.Layout;
     desc.Target = f.Frame->CreateTexture("FPI.Color", FullscreenTargetDesc());
     desc.SecondTarget = f.Frame->CreateTexture("FPI.Delta", FullscreenTargetDesc());
     const RenderGraph::RGPass pass = RenderGraph::AddFullscreenPass(*f.Frame, desc);

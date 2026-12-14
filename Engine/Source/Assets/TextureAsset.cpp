@@ -396,7 +396,8 @@ std::optional<bool> TextureAsset::LoadPackagedTexture([[maybe_unused]] const std
             return false;
         // A native BC package cannot transcode. Expand every mip if the consumer needs pixels.
         const bool bcPayload = IsBlockCompressed() && m_Format != TextureFormat::ASTC4x4 &&
-                               m_Format != TextureFormat::ETC2RGBA8;
+                               m_Format != TextureFormat::ASTC5x5 && m_Format != TextureFormat::ASTC6x6 &&
+                               m_Format != TextureFormat::ASTC8x8 && m_Format != TextureFormat::ETC2RGBA8;
         if (bcPayload && (!gpuUpload || target != TextureGpuTranscodeTarget::BC7))
         {
             if (!DecodeBlockPayloadToPixels() ||
@@ -425,7 +426,8 @@ bool TextureAsset::ExpandMisalignedBlockPayload()
         return true;
     if (m_NormalVarianceCompanion && !m_NormalVarianceCompanion->ExpandMisalignedBlockPayload())
         return false;
-    return !IsBlockCompressed() || (m_Width % 4 == 0 && m_Height % 4 == 0) || DecodeBlockPayloadToPixels();
+    const uint32 blockDim = TextureFormatBlockDim(m_Format);
+    return !IsBlockCompressed() || (m_Width % blockDim == 0 && m_Height % blockDim == 0) || DecodeBlockPayloadToPixels();
 }
 
 bool TextureAsset::DecodeBlockPayloadToPixels()
@@ -1420,6 +1422,18 @@ bool TextureAsset::PopulateFromKtxTexture(void* ktxTexture2Ptr, const char* sour
         case VK_FORMAT_BC7_UNORM_BLOCK:
         case VK_FORMAT_BC7_SRGB_BLOCK:
             blockFormat = TextureFormat::BC7; blockChannels = 4; break;
+        case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+        case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:
+            blockFormat = TextureFormat::ASTC4x4; blockChannels = 4; break;
+        case VK_FORMAT_ASTC_5x5_UNORM_BLOCK:
+        case VK_FORMAT_ASTC_5x5_SRGB_BLOCK:
+            blockFormat = TextureFormat::ASTC5x5; blockChannels = 4; break;
+        case VK_FORMAT_ASTC_6x6_UNORM_BLOCK:
+        case VK_FORMAT_ASTC_6x6_SRGB_BLOCK:
+            blockFormat = TextureFormat::ASTC6x6; blockChannels = 4; break;
+        case VK_FORMAT_ASTC_8x8_UNORM_BLOCK:
+        case VK_FORMAT_ASTC_8x8_SRGB_BLOCK:
+            blockFormat = TextureFormat::ASTC8x8; blockChannels = 4; break;
         default:
             break;
         }

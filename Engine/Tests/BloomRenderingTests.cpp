@@ -822,4 +822,37 @@ TEST_F(BloomRendering, WidePrefilterDoesNotEraseIsolatedThresholdedLights)
         << "a bright emitter must survive even when its filtered peak falls below threshold";
     EXPECT_NEAR(Energy(result, 2) / Energy(result, 1), 0.25, 1e-5);
 }
+
+TEST_F(BloomRendering, AntiFlickerSkipsNeighbourFetchesBelowShoulderAndStillBoundsOutliers)
+{
+    std::ifstream file(std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Engine/Modules/Rendering/Shaders/bloom_threshold.frag");
+    ASSERT_TRUE(file.is_open());
+    const std::string shaderSrc((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto guardPos = shaderSrc.find("if (brightness > minShoulder)");
+    const auto tapPos = shaderSrc.find("BloomInput(uv + vec2(d.x, 0))");
+    ASSERT_NE(guardPos, std::string::npos);
+    ASSERT_NE(tapPos, std::string::npos);
+    EXPECT_LT(guardPos, tapPos);
+
+    // Uniform field below the minimum outlier shoulder (threshold + 16 = 17): anti-flicker matches off.
+    auto uniform = Solid(64, 32, {8.0f, 4.0f, 2.0f, 1.0f});
+    const auto withAnti = Read(Prefilter(uniform, 1, {{"bloomAntiFlicker", int32_t(1)}}));
+    const auto noAnti = Read(Prefilter(uniform, 1, {{"bloomAntiFlicker", int32_t(0)}}));
+    ASSERT_EQ(withAnti.size(), noAnti.size());
+    for (size_t i = 0; i < withAnti.size(); ++i)
+        for (int c = 0; c < 3; ++c)
+            EXPECT_NEAR(withAnti[i][c], noAnti[i][c], 1e-5f);
+
+    // Isolated outlier firefly above shoulder: anti-flicker compresses energy while keeping hue (g/r == 0.25).
+    std::vector<Pixel> fireflyPixels(64 * 32, {0, 0, 0, 1});
+    fireflyPixels[16 * 64 + 32] = {200.0f, 50.0f, 0.0f, 1.0f};
+    auto firefly = Upload(64, 32, fireflyPixels);
+    const auto bounded = Read(Prefilter(firefly, 1, {{"bloomAntiFlicker", int32_t(1)}}));
+    const auto unbounded = Read(Prefilter(firefly, 1, {{"bloomAntiFlicker", int32_t(0)}}));
+    const double boundedEnergy = Energy(bounded, 0);
+    const double unboundedEnergy = Energy(unbounded, 0);
+    EXPECT_GT(boundedEnergy, 0.0);
+    EXPECT_LT(boundedEnergy, unboundedEnergy * 0.5);
+    EXPECT_NEAR(Energy(bounded, 1) / boundedEnergy, 0.25, 1e-4);
+}
 } // namespace

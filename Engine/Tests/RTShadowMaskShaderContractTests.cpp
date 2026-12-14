@@ -320,7 +320,7 @@ TEST(RTShadowMaskShaderContract, BothShadowModesMeasureFromTheGroundTheBakeStore
     EXPECT_NE(mask.find("float above = abs(y - GE_TerrainShadowReadMapGround(GE_TerrainShadowGridCoord(g, p.x, p.z)));"),
               std::string::npos)
         << "the mask's test for a receiver near the ground measures from the stored ground";
-    EXPECT_NE(raster.find("return textureLod(GE_BTEX(ge_terrainShadowSource.y, GE_TS_CLAMP), (gridCoord + 0.5) / side, "
+    EXPECT_NE(raster.find("return textureLod(GE_BTEX_UNIFORM(ge_terrainShadowSource.y, GE_TS_CLAMP), (gridCoord + 0.5) / side, "
                           "0.0).r;"),
               std::string::npos)
         << "the raster term reads the stored ground at the clearance's own grid position";

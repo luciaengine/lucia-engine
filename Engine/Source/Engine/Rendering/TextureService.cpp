@@ -1610,6 +1610,15 @@ static std::optional<Rendering::TextureFormat> ResolveContainerGpuFormat(const R
     case GameEngine::TextureFormat::ASTC4x4:
         format = srgb ? Rendering::TextureFormat::ASTC_4x4_SRGB : Rendering::TextureFormat::ASTC_4x4_UNORM;
         break;
+    case GameEngine::TextureFormat::ASTC5x5:
+        format = srgb ? Rendering::TextureFormat::ASTC_5x5_SRGB : Rendering::TextureFormat::ASTC_5x5_UNORM;
+        break;
+    case GameEngine::TextureFormat::ASTC6x6:
+        format = srgb ? Rendering::TextureFormat::ASTC_6x6_SRGB : Rendering::TextureFormat::ASTC_6x6_UNORM;
+        break;
+    case GameEngine::TextureFormat::ASTC8x8:
+        format = srgb ? Rendering::TextureFormat::ASTC_8x8_SRGB : Rendering::TextureFormat::ASTC_8x8_UNORM;
+        break;
     case GameEngine::TextureFormat::ETC2RGBA8:
         format = srgb ? Rendering::TextureFormat::ETC2_RGBA8_SRGB : Rendering::TextureFormat::ETC2_RGBA8_UNORM;
         break;

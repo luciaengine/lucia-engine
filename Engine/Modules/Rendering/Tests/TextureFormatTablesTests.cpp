@@ -56,7 +56,11 @@ const std::vector<TextureFormat>& AllFormats()
         TextureFormat::R8_UNORM,         TextureFormat::R8G8_UNORM,
         TextureFormat::D32_FLOAT,        TextureFormat::D24_UNORM_S8_UINT,
         TextureFormat::D32_SFLOAT_S8_UINT, TextureFormat::R16_UNORM,
-        TextureFormat::ASTC_4x4_UNORM, TextureFormat::ASTC_4x4_SRGB, TextureFormat::ETC2_RGBA8_UNORM, TextureFormat::ETC2_RGBA8_SRGB,
+        TextureFormat::ASTC_4x4_UNORM, TextureFormat::ASTC_4x4_SRGB,
+        TextureFormat::ASTC_5x5_UNORM, TextureFormat::ASTC_5x5_SRGB,
+        TextureFormat::ASTC_6x6_UNORM, TextureFormat::ASTC_6x6_SRGB,
+        TextureFormat::ASTC_8x8_UNORM, TextureFormat::ASTC_8x8_SRGB,
+        TextureFormat::ETC2_RGBA8_UNORM, TextureFormat::ETC2_RGBA8_SRGB,
     };
     return kAll;
 }
@@ -178,6 +182,44 @@ TEST(TextureFormatTables, R16UnormIsAppendedAsOneTwoByteColorChannel)
     const TightCopyRows rows = ComputeTightCopyRows(TextureFormat::R16_UNORM, 5, 3);
     EXPECT_EQ(rows.RowBytes, 10u);
     EXPECT_EQ(rows.RowCount, 3u);
+}
+
+TEST(TextureFormatTables, VariableAstcBlockFormatsComputeExpectedBlockDimsAndCopyRows)
+{
+    struct Case
+    {
+        TextureFormat unorm;
+        TextureFormat srgb;
+        const char* unormName;
+        const char* srgbName;
+        uint32_t dim;
+    };
+    const Case kCases[] = {
+        {TextureFormat::ASTC_5x5_UNORM, TextureFormat::ASTC_5x5_SRGB, "ASTC_5x5_UNORM", "ASTC_5x5_SRGB", 5u},
+        {TextureFormat::ASTC_6x6_UNORM, TextureFormat::ASTC_6x6_SRGB, "ASTC_6x6_UNORM", "ASTC_6x6_SRGB", 6u},
+        {TextureFormat::ASTC_8x8_UNORM, TextureFormat::ASTC_8x8_SRGB, "ASTC_8x8_UNORM", "ASTC_8x8_SRGB", 8u},
+    };
+    GameEngine::Rendering::RenderingDeviceCapabilities astcCaps{};
+    astcCaps.supportsTextureCompressionASTC = true;
+    for (const Case& c : kCases)
+    {
+        EXPECT_STREQ(ToString(c.unorm), c.unormName);
+        EXPECT_STREQ(ToString(c.srgb), c.srgbName);
+        for (TextureFormat f : {c.unorm, c.srgb})
+        {
+            EXPECT_EQ(GameEngine::Rendering::BlockDim(f), c.dim);
+            EXPECT_TRUE(GameEngine::Rendering::IsBlockCompressedFormat(f));
+            EXPECT_EQ(BytesPerBlock(f), 16u);
+            EXPECT_EQ(BytesPerPixel(f), 0u);
+            EXPECT_TRUE(astcCaps.SupportsBlockFormat(f));
+            const TightCopyRows odd = ComputeTightCopyRows(f, 1774u, 887u);
+            const uint32_t expW = (1774u + c.dim - 1u) / c.dim;
+            const uint32_t expH = (887u + c.dim - 1u) / c.dim;
+            EXPECT_EQ(odd.RowBytes, static_cast<size_t>(expW) * 16u);
+            EXPECT_EQ(odd.RowCount, expH);
+        }
+    }
+    EXPECT_EQ(GameEngine::Rendering::BlockDim(TextureFormat::RGBA8_UNORM), 1u);
 }
 
 #if RENDERING_HAS_SHADERC
