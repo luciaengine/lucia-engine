@@ -54,6 +54,8 @@ struct FileRead
     /// When set, the read first reads the file's facts (ReadFileFacts); equal facts end it Unchanged and the
     /// file is not opened for reading.
     std::optional<FileFacts> SkipIfFactsEqual;
+    /// Whole-file (`kToEnd`) and ranged reads refuse files whose byte count exceeds this limit before reading.
+    uint64 MaximumBytes = kToEnd;
 };
 
 /// How one read of a batch ended.

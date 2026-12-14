@@ -947,4 +947,34 @@ TEST_F(FileReadQueueTest, ASaveWindowDigestEndsAtItsFirstCompleteTryAndRefusesAn
     EXPECT_EQ(tries["empty"], 2);
 }
 
+TEST_F(FileReadQueueTest, WholeFileReadOverMaximumBytesFailsBeforeOpeningBody)
+{
+    Completions completions;
+    ::JobSystem::WorkStealingThreadPool pool(0);
+    FileReadQueue queue(pool);
+    FileRead large = MakeRead("large", std::string(32, 'x'));
+    large.Bytes = FileRead::kToEnd;
+    large.MaximumBytes = 16;
+    FileRead exact = MakeRead("exact", std::string(16, 'y'));
+    exact.Bytes = FileRead::kToEnd;
+    exact.MaximumBytes = 16;
+
+    std::map<std::string, int> openedBodyCount;
+    queue.SetAfterOpenHookForTests([&openedBodyCount](const FileRead& read)
+                                   { ++openedBodyCount[read.Path->filename().string()]; });
+
+    completions.Submit(queue, {large, exact}, JobPriority::Normal, nullptr, Name("limit"));
+
+    ASSERT_TRUE(completions.WaitFor(1));
+    const std::vector<FileReadResult>& results = completions.Done.find("limit")->second;
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].Status, FileReadStatus::Failed);
+    EXPECT_EQ(results[0].Bytes.Size(), 0u);
+    EXPECT_NE(results[0].Error.find("read byte limit"), std::string::npos) << results[0].Error;
+    EXPECT_EQ(openedBodyCount["large"], 0);
+    EXPECT_EQ(results[1].Status, FileReadStatus::Complete) << results[1].Error;
+    EXPECT_EQ(Text(results[1]), std::string(16, 'y'));
+    EXPECT_EQ(openedBodyCount["exact"], 1);
+}
+
 } // namespace
