@@ -1,6 +1,7 @@
 #include "Engine/Hosting/HostViews.h"
 
 #include "ECS/World.h"
+#include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
 #include "Engine/Hosting/HostCubeCaptures.h"
 #include "Engine/Rendering/AntiAliasing.h"
 #include "Engine/Rendering/Camera.h"
@@ -180,6 +181,8 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
     m_FrameViews.clear();
     m_CubeCaptures->Arm(world.GetWorldId());
     Engine::Renderer::ViewRegistry& views = m_RenderServices.Views();
+    std::vector<Rendering::ViewId> lateViews;
+    std::vector<Rendering::ViewId> lateCanvasViews;
     for (const HostViewRecord& record : m_Records)
     {
         const std::optional<Engine::Renderer::Camera> camera = Engine::Renderer::FindCamera(world, record.Camera);
@@ -199,6 +202,9 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
         view.Pooled = AcquirePooledView(record);
         PooledView& pooled = m_Pool[view.Pooled];
         pooled.LastFrame = m_FrameCount;
+        // Views allocated or woken after RenderExtractionSystem::Update lack this frame's
+        // submissions, batch keys and (for canvas views) per-view exposure stamp.
+        const bool needsExtraction = !views.IsViewExtractionCurrent(pooled.View);
         const uint32 width = static_cast<uint32>(record.Viewport.Width);
         const uint32 height = static_cast<uint32>(record.Viewport.Height);
         const Engine::Renderer::GameCameraViewState state = Engine::Renderer::ApplyGameCameraToView(
@@ -219,8 +225,16 @@ void HostViews::PrepareViews(ECS::World& world, uint32 canvasWidth, uint32 canva
         views.SetViewClearConfig(pooled.View, clear);
         // Forward+ lighting reads the view's light buffer.
         m_RenderServices.WriteViewLightBuffer(pooled.View);
+        if (needsExtraction)
+        {
+            lateViews.push_back(pooled.View);
+            if (!IsTargetView(record))
+                lateCanvasViews.push_back(pooled.View);
+        }
         m_FrameViews.push_back(view);
     }
+    if (!lateViews.empty())
+        Engine::Renderer::ExtractLateViews(world, m_RenderServices, lateViews, lateCanvasViews);
 }
 
 void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrchestrator::FrameGraphBuildParamsRG& params)

@@ -1593,20 +1593,82 @@ ResolvedVolumeStack ResolveVolumeStack(std::span<const PostProcessExtractedVolum
     stack.ShadowVolume = dominantShadow.Volume;
     return stack;
 }
-} // namespace
-
-void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64 worldId, RenderServices* rs)
+// Resolves per-view volume stack and camera exposure for a single view without touching world settings.
+void ApplyPerViewPostProcess(RenderServices& rs, uint64 worldId, const ViewDesc& view,
+                             std::span<const PostProcessExtractedVolume> volumes,
+                             const RainShelterField& shelters, float dayCycleExposureEv)
 {
-    m_Volumes.clear();
-    const auto& shelters = CollectRainShelters(world);
+    if (view.worldId != 0 && view.worldId != worldId)
+        return;
+    if (view.cameraId == 0)
+        return;
+    if (!rs.Views().HasCameraVolumeLayers(view.cameraId))
+        return;
+
+    const RenderLayerMask cameraMask = rs.Views().GetCameraVolumeLayers(view.cameraId);
+    const auto* cam = rs.Views().FindCameraData(view.cameraId);
+    ResolvedVolumeStack viewStack = ResolveVolumeStack(volumes, cam, cameraMask);
+    PostProcessSettings perView = viewStack.Settings;
+    const bool any = viewStack.Any;
+
+    // The camera owns its exposure: if this view's camera registered one, it sets the view's
+    // exposure (volumes no longer carry exposure). With no contributing volume we still publish
+    // an override so the camera exposure applies, starting from the world grade so global
+    // post-fx is kept.
+    const ViewRegistry::CameraExposure* camExp = rs.Views().FindCameraExposure(view.cameraId);
+    if (camExp)
+    {
+        if (!any)
+        {
+            perView = rs.GetWorldPostProcessSettings(worldId);
+            // The world grade stays as the baseline, but exposure modifiers are
+            // per-volume contributions: a camera whose mask matched no volume must
+            // not inherit them from the mask-ignoring world blend.
+            perView.ExposureCompensationEv = 0.0f;
+            perView.ExposureClampMinEv = kExposureClampNoOpMinEv;
+            perView.ExposureClampMaxEv = kExposureClampNoOpMaxEv;
+            perView.ExposureClampMinWeight = 0.0f;
+            perView.ExposureClampMaxWeight = 0.0f;
+        }
+        ApplyCameraExposure(perView, *camExp, dayCycleExposureEv);
+    }
+    else if (any)
+    {
+        // Masked but camera-less view (e.g. the bookmark preview): the contributing volume
+        // carries only grading, so stamp the world-default Auto sensor instead of leaving the
+        // static Exposure=1.0 default, which would blow the preview out under physical lighting.
+        ApplyCameraExposure(perView, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
+    }
+
+    if (cam && shelters.Covers({cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}))
+        perView.LensRainIntensity = 0.0f;
+    if (any)
+    {
+        rs.Views().SetViewPostProcessOverride(view.id, perView);
+        rs.Views().SetViewVolumetricFogVolumesOverride(view.id, std::move(viewStack.FogVolumes));
+    }
+    else if (camExp)
+    {
+        rs.Views().SetViewPostProcessOverride(view.id, perView);
+        rs.Views().ClearViewVolumetricFogVolumesOverride(view.id);
+    }
+    else
+    {
+        rs.Views().ClearViewPostProcessOverride(view.id);
+        rs.Views().ClearViewVolumetricFogVolumesOverride(view.id);
+    }
+}
+
+void GatherPostProcessVolumes(ECS::World& world, RenderServices* rs,
+                              std::vector<PostProcessExtractedVolume>& outVolumes)
+{
+    outVolumes.clear();
 
     // The registry's descriptors in registration order, read in place: the span
     // stays valid for the process lifetime, and reading it allocates nothing.
     const std::span<const GameEngine::Rendering::PostProcessEffectDescriptor* const> effects =
         GameEngine::Rendering::PostProcessEffectRegistry::AllDescriptors();
     const PostProcessExtractContext extractCtx = MakePostProcessExtractContext(world, rs);
-    const auto* sky = rs->GetFeature<SkyRenderFeature>();
-    const float dayCycleExposureEv = sky ? sky->GetDayCycleExposureEv(worldId) : 0.0f;
 
     world.Query<
              GameEngine::ECS::Read<GameEngine::Components::PostProcessVolume>,
@@ -1667,7 +1729,21 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
                           effectDesc->Extract(world, eHandle, extractCtx, ev);
                   }
 
-                  m_Volumes.push_back(ev); });
+                  outVolumes.push_back(ev); });
+
+    std::stable_sort(outVolumes.begin(), outVolumes.end(),
+                     [](const PostProcessExtractedVolume& a, const PostProcessExtractedVolume& b)
+                     { return a.Priority < b.Priority; });
+}
+} // namespace
+
+void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64 worldId, RenderServices* rs)
+{
+    const auto& shelters = CollectRainShelters(world);
+    const auto* sky = rs->GetFeature<SkyRenderFeature>();
+    const float dayCycleExposureEv = sky ? sky->GetDayCycleExposureEv(worldId) : 0.0f;
+
+    GatherPostProcessVolumes(world, rs, m_Volumes);
 
     if (m_Volumes.empty())
     {
@@ -1681,10 +1757,6 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
     }
     else
     {
-        std::stable_sort(m_Volumes.begin(), m_Volumes.end(),
-                         [](const PostProcessExtractedVolume& a, const PostProcessExtractedVolume& b)
-                         { return a.Priority < b.Priority; });
-
         const Rendering::CameraData* worldCamData = rs->Views().FindMainCameraData(worldId);
         ResolvedVolumeStack worldStack = ResolveVolumeStack(m_Volumes, worldCamData, std::nullopt);
         // Directional shadows are world-global, so the dominant spatially
@@ -1709,71 +1781,8 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
     // VolumeLayers intersect the camera's. Views without registered
     // volume layers (e.g. the editor Scene View, which manages its own override) are
     // left untouched and fall back to the world-level settings.
-    {
-        const auto& views = rs->Views().GetViews();
-        for (const auto& view : views)
-        {
-            if (view.worldId != 0 && view.worldId != worldId)
-                continue;
-            if (view.cameraId == 0)
-                continue;
-            if (!rs->Views().HasCameraVolumeLayers(view.cameraId))
-                continue;
-
-            const RenderLayerMask cameraMask = rs->Views().GetCameraVolumeLayers(view.cameraId);
-            const auto* cam = rs->Views().FindCameraData(view.cameraId);
-            ResolvedVolumeStack viewStack = ResolveVolumeStack(m_Volumes, cam, cameraMask);
-            PostProcessSettings perView = viewStack.Settings;
-            const bool any = viewStack.Any;
-
-            // The camera owns its exposure: if this view's camera registered one, it sets the view's
-            // exposure (volumes no longer carry exposure). With no contributing volume we still publish
-            // an override so the camera exposure applies, starting from the world grade so global
-            // post-fx is kept.
-            const ViewRegistry::CameraExposure* camExp = rs->Views().FindCameraExposure(view.cameraId);
-            if (camExp)
-            {
-                if (!any)
-                {
-                    perView = rs->GetWorldPostProcessSettings(worldId);
-                    // The world grade stays as the baseline, but exposure modifiers are
-                    // per-volume contributions: a camera whose mask matched no volume must
-                    // not inherit them from the mask-ignoring world blend.
-                    perView.ExposureCompensationEv = 0.0f;
-                    perView.ExposureClampMinEv = kExposureClampNoOpMinEv;
-                    perView.ExposureClampMaxEv = kExposureClampNoOpMaxEv;
-                    perView.ExposureClampMinWeight = 0.0f;
-                    perView.ExposureClampMaxWeight = 0.0f;
-                }
-                ApplyCameraExposure(perView, *camExp, dayCycleExposureEv);
-            }
-            else if (any)
-            {
-                // Masked but camera-less view (e.g. the bookmark preview): the contributing volume
-                // carries only grading, so stamp the world-default Auto sensor instead of leaving the
-                // static Exposure=1.0 default, which would blow the preview out under physical lighting.
-                ApplyCameraExposure(perView, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
-            }
-
-            if (cam && shelters.Covers({cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z}))
-                perView.LensRainIntensity = 0.0f;
-            if (any)
-            {
-                rs->Views().SetViewPostProcessOverride(view.id, perView);
-                rs->Views().SetViewVolumetricFogVolumesOverride(view.id, std::move(viewStack.FogVolumes));
-            }
-            else if (camExp)
-            {
-                rs->Views().SetViewPostProcessOverride(view.id, perView);
-                rs->Views().ClearViewVolumetricFogVolumesOverride(view.id);
-            }
-            else
-            {
-                rs->Views().ClearViewPostProcessOverride(view.id);
-                rs->Views().ClearViewVolumetricFogVolumesOverride(view.id);
-            }
-        }
-    }
+    for (const auto& view : rs->Views().GetViews())
+        ApplyPerViewPostProcess(*rs, worldId, view, m_Volumes, shelters, dayCycleExposureEv);
 }
 
 
@@ -3332,6 +3341,98 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             sceneFrameIndex,
             static_cast<const void*>(&world),
             worldId);
+    }
+}
+
+void ExtractLateViews(ECS::World& world, RenderServices& rs,
+                      std::span<const Rendering::ViewId> viewIds,
+                      std::span<const Rendering::ViewId> postProcessViewIds)
+{
+    GPUScene* scene = rs.GetGPUScene();
+    if (viewIds.empty() || !scene)
+        return;
+
+    const uint64 worldId = world.GetWorldId();
+    const uint64 sceneFrameIndex = scene->GetFrameIndex();
+
+    if (!postProcessViewIds.empty())
+    {
+        std::vector<PostProcessExtractedVolume> volumes;
+        GatherPostProcessVolumes(world, &rs, volumes);
+        const auto& shelters = CollectRainShelters(world);
+        const auto* sky = rs.GetFeature<SkyRenderFeature>();
+        const float dayCycleExposureEv = sky ? sky->GetDayCycleExposureEv(worldId) : 0.0f;
+        for (const Rendering::ViewId viewId : postProcessViewIds)
+        {
+            if (const ViewDesc* view = rs.Views().FindViewDesc(viewId))
+                ApplyPerViewPostProcess(rs, worldId, *view, volumes, shelters, dayCycleExposureEv);
+        }
+    }
+
+    std::vector<const ViewDesc*> matchingViews;
+    matchingViews.reserve(viewIds.size());
+    for (const Rendering::ViewId viewId : viewIds)
+    {
+        const ViewDesc* view = rs.Views().FindViewDesc(viewId);
+        if (!view || !ViewDrawsWorld(*view, worldId) || !view->Participates())
+            continue;
+        matchingViews.push_back(view);
+    }
+    if (matchingViews.empty())
+        return;
+
+    const Rendering::SortingLayers sortingLayers = Rendering::SortingLayers::Current();
+    std::vector<RenderExtractionSystem::WorldRenderableRecord> records;
+    uint32 hlodSkipped = 0;
+    uint32_t pendingUnresolvedTransform = 0;
+    auto renderables = RenderableQuery(world);
+    AppendRenderableRecords(renderables, records, hlodSkipped, pendingUnresolvedTransform, world, sortingLayers);
+
+    if (!records.empty())
+    {
+        auto& meshReg = rs.GetMeshGPURegistry();
+        auto& matReg = rs.Materials().Registry();
+        const auto* overridesState = world.GetSingleton<InstanceRowOverridesState>();
+        const InstanceRowOverrides* rowOverrides = overridesState ? overridesState->Overrides : nullptr;
+
+        RenderExtractionParallelState parallelState;
+        std::vector<WorldSubmissionRecord> submissions;
+        uint64 contentDigest = GameEngine::Hashing::kFnv1a64OffsetBasis;
+        uint32_t digestTermsHashed = 0;
+        uint32_t rebuildCount = 0;
+        uint32_t skippedCount = 0;
+        uint32_t skipNoMeshHandle = 0;
+        uint32_t skipNoMeshEntry = 0;
+        uint32_t skipNoMatGuid = 0;
+        uint32_t skipNoMatFound = 0;
+        uint32_t skipNoPipeline = 0;
+        uint32_t pendingMaterialLoad = 0;
+        uint32_t pendingSentinelIndex = 0;
+        uint32_t refusedRows = 0;
+        double prepareMs = 0.0;
+        double applyMs = 0.0;
+
+        ProcessRecordsParallel(
+            world, *scene, rs, worldId, matchingViews, meshReg, matReg, false, records, submissions,
+            parallelState, contentDigest, digestTermsHashed, rebuildCount, skippedCount,
+            skipNoMeshHandle, skipNoMeshEntry, skipNoMatGuid, skipNoMatFound, skipNoPipeline,
+            pendingMaterialLoad, pendingSentinelIndex, refusedRows, prepareMs, applyMs,
+            false, rowOverrides,
+            [](uint32, bool, const GPUInstance&, const GPUInstance&, RecentlyChangedCasters::RowWrite) {});
+
+        if (!submissions.empty())
+            rs.SubmitWorldSubmissions(submissions);
+    }
+
+    for (const ViewDesc* view : matchingViews)
+        rs.Views().MarkViewExtracted(view->id, sceneFrameIndex);
+    rs.Views().MarkWorldExtracted(worldId, sceneFrameIndex);
+
+    for (const ViewDesc* view : matchingViews)
+    {
+        rs.BuildWorldBatchKeysForView(view->id);
+        rs.EmitProducerForwardCommandsForView(view->id);
+        rs.EmitProducerDepthCommandsForView(view->id, nullptr, nullptr);
     }
 }
 

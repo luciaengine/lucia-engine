@@ -399,4 +399,12 @@ private:
 
 };
 
+/// Extracts world mesh instances, per-view submissions, batch keys and producer commands for
+/// views allocated or armed after RenderExtractionSystem::Update ran this frame. For views in
+/// `postProcessViewIds`, also resolves per-view post-process volumes and camera exposure
+/// without modifying world-level post-process settings or lights.
+void ExtractLateViews(ECS::World& world, RenderServices& rs,
+                      std::span<const Rendering::ViewId> viewIds,
+                      std::span<const Rendering::ViewId> postProcessViewIds = {});
+
 } } // namespace GameEngine::Engine::Renderer
