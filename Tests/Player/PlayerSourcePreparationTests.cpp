@@ -202,6 +202,7 @@ TEST_F(PlayerSourcePreparation, EmptyManifestCannotProduceAnEmptyExecutable)
 TEST(PlayerCMakeTemplate, WritesMarkerNamesInValuesLiterally)
 {
     const GameEngine::PlayerCMakeTemplateValues values{
+        .FileSafeGameName = "Safe_@GE_GAME_NAME@",
         .GameName = "Game@GE_SDK_CMAKE_DIR@",
         .SdkCMakeDir = "sdk/cmake",
         .DiscoveredSources = "Source/@GE_APP_ICON_SECTION@.cpp",
@@ -209,8 +210,8 @@ TEST(PlayerCMakeTemplate, WritesMarkerNamesInValuesLiterally)
         .AppIconSection = "icons",
     };
     EXPECT_EQ(GameEngine::ExpandPlayerCMakeTemplate(
-                  "@GE_GAME_NAME@ @GE_SDK_CMAKE_DIR@ @GE_DISCOVERED_SOURCES@", values),
-              "Game@GE_SDK_CMAKE_DIR@ sdk/cmake Source/@GE_APP_ICON_SECTION@.cpp");
+                  "@GE_FILE_SAFE_GAME_NAME@ @GE_GAME_NAME@ @GE_SDK_CMAKE_DIR@ @GE_DISCOVERED_SOURCES@", values),
+              "Safe_@GE_GAME_NAME@ Game@GE_SDK_CMAKE_DIR@ sdk/cmake Source/@GE_APP_ICON_SECTION@.cpp");
     EXPECT_EQ(GameEngine::ExpandPlayerCMakeTemplate(
                   "@unknown@@GE_USER_INCLUDE_DIRS@@GE_APP_ICON_SECTION@@GE_APP_ICON_SECTION@", values),
               "@unknown@iconsicons");

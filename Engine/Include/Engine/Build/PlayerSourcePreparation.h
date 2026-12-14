@@ -14,6 +14,7 @@ std::filesystem::path GetPlayerBuildProjectDirectory(const std::filesystem::path
 
 struct PlayerCMakeTemplateValues
 {
+    std::string_view FileSafeGameName;
     std::string_view GameName;
     std::string_view SdkCMakeDir;
     std::string_view DiscoveredSources;
