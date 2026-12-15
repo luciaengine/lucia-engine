@@ -141,12 +141,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Free runner disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /usr/local/lib/node_modules
-          df -h /
-
       # The repo prefers the vs2026 presets and accepts vs2022; pick by what
       # the image holds, so the job follows the preset the owner builds with.
       - name: Pick the Visual Studio preset
