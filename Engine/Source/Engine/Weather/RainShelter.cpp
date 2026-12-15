@@ -9,11 +9,13 @@
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/Geometry.h"
+#include "Types/FlatSet.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 namespace GameEngine::Engine
@@ -36,28 +38,49 @@ struct RainMesh
     }
 };
 
-SharedPtr<const Mesh> FindRainMesh(const Components::MeshRenderer& renderer, Renderer::RenderServices* services)
+SharedPtr<const Mesh> FindRainMesh(const Components::MeshRenderer& renderer, const Rendering::MeshGPURegistry* registry,
+                                   AssetManager* assets, bool& pendingModel)
 {
+    pendingModel = false;
     const GUID model = renderer.modelAssetGuid.ToGuid();
-    if (services)
+    bool hasGpuEntry = false;
+    if (registry)
     {
-        const auto& registry = services->GetMeshGPURegistry();
-        Rendering::MeshGPURegistry::TableScope scope(registry);
-        const auto* entry = Renderer::FindRendererMeshEntry(registry, renderer);
-        if (entry && entry->cpuMesh)
-            return entry->cpuMesh;
+        if (const auto* entry = Renderer::FindRendererMeshEntry(*registry, renderer))
+        {
+            hasGpuEntry = true;
+            if (entry->cpuMesh)
+                return entry->cpuMesh;
+        }
     }
-    // Without a registry, the default subdivided plane and single quad have the same silhouette.
+    // Without a cpuMesh on the GPU entry (or without a registry), the default subdivided plane and single quad have the same silhouette.
     const bool flat = model == PrimitiveGenerator::PlaneGuid() || model == PrimitiveGenerator::GroundGuid();
     if (const auto* primitive = PrimitiveGenerator::CachedMeshByGuid(flat ? PrimitiveGenerator::PlaneSpriteUvGuid() : model))
         return SharedPtr<const Mesh>(SharedPtr<const Mesh>{}, primitive);
-    auto* assets = EngineCore::GetInstance().TryGetAssetManager();
     const auto asset = assets ? assets->GetAsset(model) : nullptr;
     const auto* imported = dynamic_cast<const ModelAsset*>(asset.get());
-    if (!imported || !imported->IsLoaded())
-        return nullptr;
-    const uint32 index = Renderer::ResolveSubmeshIndex(model, *imported, renderer);
-    return index < imported->GetMeshCount() ? SharedPtr<const Mesh>(asset, &imported->GetMesh(index)) : nullptr;
+    if (imported && imported->IsLoaded())
+    {
+        const uint32 index = Renderer::ResolveSubmeshIndex(model, *imported, renderer);
+        return index < imported->GetMeshCount() ? SharedPtr<const Mesh>(asset, &imported->GetMesh(index)) : nullptr;
+    }
+    if (!hasGpuEntry && !model.IsNull())
+        pendingModel = true;
+    return nullptr;
+}
+
+bool HasResolvedPendingModel(const FlatSet<GUID>& pending, AssetManager* assets)
+{
+    if (pending.Empty() || !assets)
+        return false;
+    for (const GUID& guid : pending)
+    {
+        const auto asset = assets->GetAsset(guid);
+        const auto* imported = dynamic_cast<const ModelAsset*>(asset.get());
+        if (imported && imported->IsLoaded())
+            return true;
+    }
+    return false;
 }
 
 using RainAxis = std::array<float, kRainMapSize>;
@@ -266,41 +289,52 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
         uint64 World = 0, Epoch = 0, MeshRevision = 0;
         size_t Structure = 0;
         ECS::ChangeGate Gate;
-        bool PendingMesh = false;
+        FlatSet<GUID> PendingModels;
         std::vector<RainMesh> Sources, Previous;
         RainShelterField Field;
     };
     static thread_local Cache cache;
     auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* assets = EngineCore::GetInstance().TryGetAssetManager();
     const uint64 revision = services ? services->GetMeshGPURegistry().GetContentRevision() : 0;
     const auto structure = world.GetStructuralChangeVersion();
     const auto version = world.GetGlobalSystemVersion();
     if (cache.World == world.GetWorldId() && cache.Epoch == world.GetEntityHandleEpoch() && cache.Structure == structure && cache.MeshRevision == revision &&
-        !cache.PendingMesh && ECS::ChangeFilter::Enabled())
+        ECS::ChangeFilter::Enabled())
     {
-        bool changed = false;
-        auto poses = world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>();
-        poses.Changed<Components::MeshRenderer, Components::WorldTransform>(cache.Gate);
-        poses.BatchEach([&changed](const Components::MeshRenderer*, const Components::WorldTransform*, size_t)
+        bool changed = HasResolvedPendingModel(cache.PendingModels, assets);
+        if (!changed)
         {
-            changed = true;
-        });
+            auto poses = world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>();
+            poses.Changed<Components::MeshRenderer, Components::WorldTransform>(cache.Gate);
+            poses.BatchEach([&changed](const Components::MeshRenderer*, const Components::WorldTransform*, size_t)
+            {
+                changed = true;
+            });
+        }
         if (!changed)
             return cache.Field;
     }
     cache.Gate.LastRunVersion = version;
     cache.Structure = structure;
-    cache.PendingMesh = false;
+    cache.PendingModels.Clear();
+    ++cache.Field.ScanCount;
     cache.Sources.clear();
     auto& sources = cache.Sources;
+    const Rendering::MeshGPURegistry* registry = services ? &services->GetMeshGPURegistry() : nullptr;
+    std::optional<Rendering::MeshGPURegistry::TableScope> tableScope;
+    if (registry)
+        tableScope.emplace(*registry);
     world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle entity, const Components::MeshRenderer& renderer, const Components::WorldTransform& pose)
         {
-            if (auto mesh = FindRainMesh(renderer, services))
+            bool pendingModel = false;
+            if (auto mesh = FindRainMesh(renderer, registry, assets, pendingModel))
                 sources.push_back({entity.Bits(), std::move(mesh), pose.ToMatrix4x4(pose.GetPosition() - Mathematics::WorldPosition{})});
-            else if (!renderer.modelAssetGuid.IsNull())
-                cache.PendingMesh = true;
+            else if (pendingModel)
+                cache.PendingModels.Insert(renderer.modelAssetGuid.ToGuid());
         });
+    tableScope.reset();
     if (cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() || cache.MeshRevision != revision || sources != cache.Previous)
     {
         BuildMap(cache.Field, sources);

@@ -491,5 +491,46 @@ TEST(VirtualShadowPageCacheTests, CropMapsTopLeftAtlasCoordinatesWithoutChanging
     EXPECT_FALSE(CropVirtualShadowProjection(projection, 4, 0, 4));
 }
 
+TEST(VirtualShadowPageCacheTests, CoarsestDemandedDirectionalPagesResidentHonorsRenderBudgetAndRefreshingTiles)
+{
+    EXPECT_FALSE(VirtualShadowDirectionalCoarsestDemandedLevelResident({}));
+
+    const VirtualShadowPage localPage{2, VirtualShadowLight::Spot, 0, 0, 0, 0};
+    const VirtualShadowPage fineSun{1, VirtualShadowLight::Directional, 0, 0, 1, 2};
+    const VirtualShadowPage canopyCoarseA{1, VirtualShadowLight::Directional, 2, 0, 1, 2};
+    const VirtualShadowPage canopyCoarseB{1, VirtualShadowLight::Directional, 2, 0, 3, 4};
+
+    const VirtualShadowPageWork localOnly[] = {
+        {localPage, 0u, 1u, false, false},
+    };
+    EXPECT_FALSE(VirtualShadowDirectionalCoarsestDemandedLevelResident(localOnly));
+
+    // When only clip levels 0..2 are demanded (no level 3), level 2 is the coarsest demanded level.
+    const VirtualShadowPageWork canopyResidentAndInBudget[] = {
+        {fineSun, kUnmappedShadowPage, 0u, false, false},
+        {canopyCoarseA, 0u, 1u, false, false},
+        {canopyCoarseB, 1u, 1u, true, false}, // mapped and first NeedsRender -> renders this frame
+        {localPage, 2u, 1u, true, false},
+    };
+    EXPECT_TRUE(VirtualShadowDirectionalCoarsestDemandedLevelResident(canopyResidentAndInBudget));
+
+    const VirtualShadowPageWork unmappedCoarse[] = {
+        {fineSun, 0u, 1u, false, false},
+        {canopyCoarseA, kUnmappedShadowPage, 0u, false, false},
+    };
+    EXPECT_FALSE(VirtualShadowDirectionalCoarsestDemandedLevelResident(unmappedCoarse));
+
+    // Fill the full render budget with finer pages ahead of canopyCoarseB.
+    std::vector<VirtualShadowPageWork> overBudget;
+    for (uint32_t i = 0; i < kVirtualShadowPageRenderBudget; ++i)
+        overBudget.push_back({{1, VirtualShadowLight::Directional, 0, 0, static_cast<int64_t>(i), 0}, i, 1u, true, false});
+    overBudget.push_back({canopyCoarseB, kVirtualShadowPageRenderBudget, 1u, true, false});
+    EXPECT_FALSE(VirtualShadowDirectionalCoarsestDemandedLevelResident(overBudget));
+
+    // Refreshing tiles stay readable even when over the render budget.
+    overBudget.back().Refresh = true;
+    EXPECT_TRUE(VirtualShadowDirectionalCoarsestDemandedLevelResident(overBudget));
+}
+
 } // namespace
 } // namespace GameEngine::Engine::Renderer

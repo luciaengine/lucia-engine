@@ -969,3 +969,16 @@ TEST(ShadowSamplingShaderContract, ForwardSpecializationGatesTransmittanceAndUse
     EXPECT_NE(sampling.find("GE_BTEX_UNIFORM(ge_terrainShadowSource.y, GE_TS_CLAMP)"), std::string::npos);
     EXPECT_NE(sampling.find("GE_BTEX_UNIFORM(ge_terrainShadowField.x, GE_TS_CLAMP)"), std::string::npos);
 }
+
+TEST(ShadowSamplingShaderContract, ForwardExplicitLightTapsEnablesPrimaryBackfaceAndConeSkips)
+{
+    const std::string clustered = ShaderIncludeSource("clustered_lighting.glsl");
+    const std::string compat = ShaderIncludeSource("compat_profile.glsl");
+    ASSERT_FALSE(clustered.empty());
+    ASSERT_FALSE(compat.empty());
+
+    EXPECT_NE(compat.find("defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)"), std::string::npos);
+    EXPECT_NE(clustered.find("defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)"),
+              std::string::npos);
+    EXPECT_NE(clustered.find("if (attenuation <= 0.0)"), std::string::npos);
+}

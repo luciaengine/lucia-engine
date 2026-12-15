@@ -127,6 +127,7 @@ struct VirtualShadowRenderFeature::ViewState
     uint64_t CasterVersion = 0;
     uint64_t GeometryRevision = 0;
     uint64_t CapturedSequence = 0;
+    bool DirectionalPagesResident = false;
     Rendering::TextureHandle PhysicalAtlas{};
     RenderGraph::RGReadbackRing<FeedbackSnapshot> Feedback;
     VirtualShadowPageCache Cache;
@@ -167,6 +168,7 @@ bool VirtualShadowRenderFeature::Configure(const VirtualShadowOptions& options)
     for (auto& [view, state] : m_Views)
     {
         state->Cache.InvalidateAll();
+        state->DirectionalPagesResident = false;
         // A new pool size needs a new view state. Recorded work of the old one still gets frame hooks.
         if (resized)
             m_RetiredViews.push_back(std::move(state));
@@ -193,6 +195,17 @@ uint32_t VirtualShadowRenderFeature::PhysicalPages()
 bool VirtualShadowRenderFeature::IsEnabled() const
 {
     return m_Options.Enabled || VirtualShadowFeedbackEnabled();
+}
+
+bool VirtualShadowRenderFeature::DirectionalPagesResident(
+    Rendering::ViewId view, uint64_t worldId, uint32_t renderLayerMask) const
+{
+    const auto found = m_Views.Find(view);
+    if (!found || !*found)
+        return false;
+    const ViewState& state = **found;
+    return state.DirectionalPagesResident && state.Previous.World == worldId &&
+           state.Previous.RenderLayerMask == renderLayerMask;
 }
 
 void VirtualShadowRenderFeature::OnScheduleCulling(const FeatureCullingContext& context)
@@ -302,6 +315,7 @@ void VirtualShadowRenderFeature::OnFrameAbortedRG(RenderGraph::RGFrame& frame)
         {
             state->PlanFrame = nullptr;
             state->Plan = {};
+            state->DirectionalPagesResident = false;
         }
     }
     for (auto& state : m_RetiredViews)
@@ -431,13 +445,17 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
         state.Captured = {};
         state.Words.clear();
         state.Cache.InvalidateAll();
+        state.DirectionalPagesResident = false;
     }
     else if (state.CasterVersion != casters.Version)
     {
         if (casters.Version == state.CasterVersion + 1 && casters.VertexDeformation)
             state.Cache.MarkDeformed();
         else if (casters.Version != state.CasterVersion + 1 || casters.Unbounded)
+        {
             state.Cache.InvalidateAll();
+            state.DirectionalPagesResident = false;
+        }
         else
             state.Cache.InvalidatePages([&layout, &casters](const VirtualShadowPage& page)
             {
@@ -479,6 +497,7 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
         return {};
     const uint64_t completed = state.CompletedSequence();
     const uint64_t sequence = state.TrackUse(frame);
+    state.DirectionalPagesResident = false;
     if (!demand.empty())
     {
         Rendering::TextureDesc descriptor{};
@@ -507,6 +526,8 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
             frame.MarkOutput(atlas, RenderGraph::RGImageLayout::ShaderReadOnly);
             state.Plan = {*work, state.PhysicalPages, atlas, physical, state.Generation, state.AtlasGeneration, {}};
             state.Plan.For.Stamp(frame);
+            state.DirectionalPagesResident =
+                state.CapturedSequence > 0 && VirtualShadowDirectionalCoarsestDemandedLevelResident(*work);
         }
     }
 

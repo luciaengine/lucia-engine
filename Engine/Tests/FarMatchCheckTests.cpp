@@ -14,9 +14,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <iterator>
 #include <random>
+#include <string>
 
 using namespace GameEngine;
 using namespace GameEngine::Engine::Renderer;
@@ -859,3 +862,42 @@ TEST(FarMatchCheck, TheLightingMeasureSeesALightFromTheEye)
         EXPECT_GT(std::fabs(score.NormalResponseDifference()), FarMatchThresholdsOf(preset).NormalResponse)
             << DisplayName(preset);
 }
+
+#ifdef GE_RENDERER_REPO_ROOT
+TEST(FarMatchCheck, FarImpostorStochasticTaaUsesUniformAnalyticDerivatives)
+{
+    const std::filesystem::path root{GE_RENDERER_REPO_ROOT};
+    std::ifstream shaderStream(root / "Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl", std::ios::binary);
+    ASSERT_TRUE(shaderStream.is_open());
+    const std::string raw((std::istreambuf_iterator<char>(shaderStream)), std::istreambuf_iterator<char>());
+    std::string code;
+    code.reserve(raw.size());
+    for (std::size_t pos = 0; pos < raw.size();)
+    {
+        const std::size_t comment = raw.find("//", pos);
+        const std::size_t lineEnd = raw.find('\n', pos);
+        if (comment == std::string::npos || (lineEnd != std::string::npos && comment > lineEnd))
+        {
+            code.append(raw, pos, lineEnd == std::string::npos ? std::string::npos : lineEnd + 1 - pos);
+            if (lineEnd == std::string::npos)
+                break;
+            pos = lineEnd + 1;
+            continue;
+        }
+        code.append(raw, pos, comment - pos);
+        if (lineEnd == std::string::npos)
+            break;
+        code.push_back('\n');
+        pos = lineEnd + 1;
+    }
+
+    EXPECT_EQ(code.find("dFdx(startUv)"), std::string::npos);
+    EXPECT_EQ(code.find("dFdy(startUv)"), std::string::npos);
+    EXPECT_NE(code.find("vec3 offsetDx = dFdx(offset);"), std::string::npos);
+    EXPECT_NE(code.find("vec3 offsetDy = dFdy(offset);"), std::string::npos);
+    EXPECT_NE(code.find("dot(offsetDx, axes.right)"), std::string::npos);
+    EXPECT_NE(code.find("dot(offsetDy, axes.up)"), std::string::npos);
+    EXPECT_NE(code.find("0x9E3779B9u"), std::string::npos);
+    EXPECT_NE(code.find("any(notEqual(ge_taaJitter, vec4(0.0)))"), std::string::npos);
+}
+#endif

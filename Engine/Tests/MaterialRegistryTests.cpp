@@ -17,6 +17,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/ParallaxReliefDepth.h"
 #include "Engine/Rendering/PipelineVariantCache.h"
+#include "SceneDrawWarm.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/Device.h"
@@ -2436,4 +2437,26 @@ TEST(MaterialPrewarmVariantsTest, MakeShaderCacheKeyAddsPrepassCoverageEqualForL
     const ShaderCacheKey compatEqual = variants.MakeShaderCacheKeyForTesting(opaque, equalFadeKey);
     EXPECT_FALSE(
         Rendering::HasKeyword(compatEqual.VariantKey.materialKeywords, MaterialKeyword::PrepassCoverageEqual));
+}
+
+// Impostors write gl_FragDepth, so their colour draws must keep Material depth testing instead of
+// EqualToPrepass with early_fragment_tests (which would compare polygon depth against offset prepass depth).
+TEST(MaterialPrewarmVariantsTest, SceneColorKeysExcludeEqualToPrepassForImpostorDepth)
+{
+    Material impostor = Material::TestFactory::Create(GUID::Derive(GUID{}, "scene-key/impostor"), "Impostor", 1u);
+    Material::TestFactory::SetAlphaMode(impostor, MaterialAlphaMode::Mask);
+    Material::TestFactory::SetVariantKey(impostor, {.materialKeywords = MaterialKeyword::AlphaTest});
+    Material::TestFactory::SetCompileSpec(impostor, {.surfaceShaderPath = "Surfaces/impostor.glsl"});
+
+    const std::vector<SceneColorDrawKey> keys = EnumerateSceneColorDrawKeys(
+        impostor, VertexAttributeFlags::HasPosition, false, MaterialKeyword::ForwardPlus,
+        ReliefDepthSource::PrepassReadable);
+    ASSERT_FALSE(keys.empty());
+    for (const SceneColorDrawKey& key : keys)
+    {
+        EXPECT_NE(key.DepthTest, ColorDepthTest::EqualToPrepass)
+            << "impostors write custom fragment depth and must not test EqualToPrepass";
+    }
+    EXPECT_FALSE(ColorTestsPrepassCoverage(MaterialKeyword::AlphaTest, MaterialAlphaMode::Mask,
+                                           ReliefDepthSource::PrepassReadable, true, /*writesCustomDepth=*/true));
 }

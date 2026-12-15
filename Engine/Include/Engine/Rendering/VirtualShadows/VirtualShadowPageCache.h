@@ -128,4 +128,10 @@ private:
     uint64_t m_PlanStamp = 0;
 };
 
+/// True when work has at least one directional page and every demanded page at the coarsest
+/// demanded directional clip level is either already resident (or refreshing in place) or mapped
+/// to be rendered within kVirtualShadowPageRenderBudget in this frame. Finer levels may overflow
+/// the physical pool and fade into this level via VirtualShadowResidentRadius.
+bool VirtualShadowDirectionalCoarsestDemandedLevelResident(std::span<const VirtualShadowPageWork> work);
+
 } // namespace GameEngine::Engine::Renderer

@@ -1443,6 +1443,7 @@ class ShadowMapRenderFeature : public IRenderFeature
         uint32_t ScheduledDepthMask = 0;
     };
     std::unordered_map<Rendering::ViewId, MotionFramePlan> m_MotionPlanByView;
+    std::unordered_map<Rendering::ViewId, std::array<uint64_t, kMaxShadowCascades>> m_VirtualResidentDeferFrames;
     CascadeMotionScheduler m_MotionScheduler;
     uint32_t m_MotionCap = 1;    // env-overridable in the constructor; 0 = off
     uint32_t m_MotionMaxAge = 2; // max consecutive deferrals per cascade
