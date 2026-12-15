@@ -2569,10 +2569,12 @@ if(ENABLE_SCRIPTING)
 				COMMAND ${CMAKE_COMMAND}
 					"-DGE_APP_BUNDLE=${_editor_bundle}"
 					"-DGE_APP_EXECUTABLE=${_editor_bundle}/Contents/MacOS/Editor"
+					"-DGE_CODESIGN_ENTITLEMENTS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
 					-P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
 				DEPENDS "${_stage_stamp}"
 					"${_editor_bundle}/Contents/Resources/Assets/.stage-assets.stamp"
 					"${_editor_bundle}/Contents/Resources/Assets/Shaders/.stage-shaders.stamp"
+					"${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
 					"${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
 				COMMENT "Signing Editor.app after stamped resource staging"
 				VERBATIM)
@@ -3179,6 +3181,7 @@ if(APPLE)
 			COMMAND ${CMAKE_COMMAND}
 					-DGE_APP_BUNDLE=$<TARGET_BUNDLE_DIR:Editor>
 					-DGE_CODESIGN_IDENTITY=${GE_MAC_CODESIGN_IDENTITY}
+					-DGE_CODESIGN_ENTITLEMENTS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements
 					-P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
 			COMMENT "Re-signing Editor.app after all post-build staging (macOS)"
 			VERBATIM

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <random>
 #include <string_view>
 
 namespace GameEngine::ThreeJsRuntime
@@ -215,6 +216,11 @@ const char* kDomShimScript = R"JS(
             this.nodeName = this.tagName;
             this.id = '';
             this.hidden = false;
+            this.checked = true;
+            this.textContent = '';
+            this.innerText = '';
+            this.dataset = {};
+            this._attributes = new Map();
             this.style = { width: '', height: '', touchAction: '' };
             this._classes = new Set();
             const classes = this._classes;
@@ -250,6 +256,166 @@ const char* kDomShimScript = R"JS(
         }
         setPointerCapture() {}
         releasePointerCapture() {}
+        contains() { return false; }
+        focus() {}
+        blur() {}
+        setAttribute(k, v) { this._attributes.set(String(k), String(v)); }
+        getAttribute(k) { return this._attributes.get(String(k)) ?? null; }
+        removeAttribute(k) { this._attributes.delete(String(k)); }
+        remove() {
+            if (this.parentNode && Array.isArray(this.parentNode.children)) {
+                const idx = this.parentNode.children.indexOf(this);
+                if (idx >= 0) this.parentNode.children.splice(idx, 1);
+            }
+            this.parentNode = null;
+            this.parentElement = null;
+        }
+    }
+
+    class Canvas2DContextShim {
+        constructor(canvas) {
+            this.canvas = canvas;
+            this.fillStyle = '#000000';
+            this.strokeStyle = '#000000';
+            this.font = '10px sans-serif';
+            this.textAlign = 'start';
+            this.textBaseline = 'alphabetic';
+            this.lineWidth = 1;
+            this.globalAlpha = 1;
+            this._stack = [];
+        }
+        _ensureRgba() {
+            const w = Math.max(1, this.canvas.width | 0);
+            const h = Math.max(1, this.canvas.height | 0);
+            const need = w * h * 4;
+            if (!this.canvas.__luciaRgba || this.canvas.__luciaRgba.length !== need) {
+                this.canvas.__luciaRgba = new Uint8Array(need);
+            }
+            return { w, h, data: this.canvas.__luciaRgba };
+        }
+        _parseColor(style) {
+            const s = String(style || '#000').trim();
+            if (s.startsWith('#')) {
+                const hex = s.slice(1);
+                if (hex.length === 3 || hex.length === 4) {
+                    const r = parseInt(hex[0] + hex[0], 16) || 0;
+                    const g = parseInt(hex[1] + hex[1], 16) || 0;
+                    const b = parseInt(hex[2] + hex[2], 16) || 0;
+                    const a = hex.length === 4 ? (parseInt(hex[3] + hex[3], 16) || 0) : 255;
+                    return [r, g, b, a];
+                }
+                if (hex.length === 6 || hex.length === 8) {
+                    const r = parseInt(hex.slice(0, 2), 16) || 0;
+                    const g = parseInt(hex.slice(2, 4), 16) || 0;
+                    const b = parseInt(hex.slice(4, 6), 16) || 0;
+                    const a = hex.length === 8 ? (parseInt(hex.slice(6, 8), 16) || 0) : 255;
+                    return [r, g, b, a];
+                }
+            }
+            const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+            if (m) {
+                return [
+                    Math.max(0, Math.min(255, Number(m[1]) | 0)),
+                    Math.max(0, Math.min(255, Number(m[2]) | 0)),
+                    Math.max(0, Math.min(255, Number(m[3]) | 0)),
+                    m[4] !== undefined ? Math.max(0, Math.min(255, Math.round(Number(m[4]) * 255))) : 255,
+                ];
+            }
+            if (s === 'white') return [255, 255, 255, 255];
+            if (s === 'red') return [255, 0, 0, 255];
+            if (s === 'green') return [0, 128, 0, 255];
+            if (s === 'blue') return [0, 0, 255, 255];
+            if (s === 'transparent') return [0, 0, 0, 0];
+            return [0, 0, 0, 255];
+        }
+        fillRect(x, y, rw, rh) {
+            const { w, h, data } = this._ensureRgba();
+            const [r, g, b, a] = this._parseColor(this.fillStyle);
+            const alpha = Math.max(0, Math.min(255, Math.round(a * this.globalAlpha)));
+            const x0 = Math.max(0, Math.floor(Number(x) || 0));
+            const y0 = Math.max(0, Math.floor(Number(y) || 0));
+            const x1 = Math.min(w, Math.ceil((Number(x) || 0) + (Number(rw) || 0)));
+            const y1 = Math.min(h, Math.ceil((Number(y) || 0) + (Number(rh) || 0)));
+            for (let py = y0; py < y1; ++py) {
+                for (let px = x0; px < x1; ++px) {
+                    const idx = (py * w + px) * 4;
+                    data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = alpha;
+                }
+            }
+        }
+        clearRect(x, y, rw, rh) {
+            const { w, h, data } = this._ensureRgba();
+            const x0 = Math.max(0, Math.floor(Number(x) || 0));
+            const y0 = Math.max(0, Math.floor(Number(y) || 0));
+            const x1 = Math.min(w, Math.ceil((Number(x) || 0) + (Number(rw) || 0)));
+            const y1 = Math.min(h, Math.ceil((Number(y) || 0) + (Number(rh) || 0)));
+            for (let py = y0; py < y1; ++py) {
+                for (let px = x0; px < x1; ++px) {
+                    const idx = (py * w + px) * 4;
+                    data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0; data[idx + 3] = 0;
+                }
+            }
+        }
+        strokeRect() {}
+        beginPath() {}
+        closePath() {}
+        moveTo() {}
+        lineTo() {}
+        arc() {}
+        fill() {}
+        stroke() {}
+        fillText() {}
+        strokeText() {}
+        measureText(t) { return { width: String(t || '').length * 8 }; }
+        save() { this._stack.push({ fillStyle: this.fillStyle, strokeStyle: this.strokeStyle, globalAlpha: this.globalAlpha }); }
+        restore() { const s = this._stack.pop(); if (s) Object.assign(this, s); }
+        translate() {}
+        rotate() {}
+        scale() {}
+        setTransform() {}
+        createLinearGradient() { return { addColorStop() {} }; }
+        createRadialGradient() { return { addColorStop() {} }; }
+        createImageData(w, h) {
+            const cw = Math.max(1, w | 0);
+            const ch = Math.max(1, h | 0);
+            return { width: cw, height: ch, data: new Uint8ClampedArray(cw * ch * 4) };
+        }
+        getImageData(x, y, rw, rh) {
+            const { w, h, data } = this._ensureRgba();
+            const cw = Math.max(1, rw | 0);
+            const ch = Math.max(1, rh | 0);
+            const out = new Uint8ClampedArray(cw * ch * 4);
+            const sx = x | 0; const sy = y | 0;
+            for (let py = 0; py < ch; ++py) {
+                const yy = sy + py;
+                if (yy < 0 || yy >= h) continue;
+                for (let px = 0; px < cw; ++px) {
+                    const xx = sx + px;
+                    if (xx < 0 || xx >= w) continue;
+                    const si = (yy * w + xx) * 4;
+                    const di = (py * cw + px) * 4;
+                    out[di] = data[si]; out[di + 1] = data[si + 1]; out[di + 2] = data[si + 2]; out[di + 3] = data[si + 3];
+                }
+            }
+            return { width: cw, height: ch, data: out };
+        }
+        putImageData(imgData, dx, dy) {
+            if (!imgData || !imgData.data) return;
+            const { w, h, data } = this._ensureRgba();
+            const sx = dx | 0; const sy = dy | 0;
+            for (let py = 0; py < (imgData.height | 0); ++py) {
+                const yy = sy + py;
+                if (yy < 0 || yy >= h) continue;
+                for (let px = 0; px < (imgData.width | 0); ++px) {
+                    const xx = sx + px;
+                    if (xx < 0 || xx >= w) continue;
+                    const si = (py * imgData.width + px) * 4;
+                    const di = (yy * w + xx) * 4;
+                    data[di] = imgData.data[si]; data[di + 1] = imgData.data[si + 1]; data[di + 2] = imgData.data[si + 2]; data[di + 3] = imgData.data[si + 3];
+                }
+            }
+        }
+        drawImage() {}
     }
 
     class HTMLCanvasElementShim extends HTMLElementShim {
@@ -257,6 +423,8 @@ const char* kDomShimScript = R"JS(
             super('canvas');
             this._width = __luciaViewport.width;
             this._height = __luciaViewport.height;
+            this.__luciaRgba = null;
+            this._ctx2d = null;
         }
         get clientWidth() {
             const parsed = parseFloat(this.style.width);
@@ -267,13 +435,19 @@ const char* kDomShimScript = R"JS(
             return Number.isFinite(parsed) && parsed > 0 ? parsed : __luciaViewport.height;
         }
         get width() { return this._width; }
-        set width(v) { this._width = Number(v) || 0; }
+        set width(v) { this._width = Number(v) || 0; this.__luciaRgba = null; }
         get height() { return this._height; }
-        set height(v) { this._height = Number(v) || 0; }
+        set height(v) { this._height = Number(v) || 0; this.__luciaRgba = null; }
         getBoundingClientRect() {
             return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight, right: this.clientWidth, bottom: this.clientHeight };
         }
-        getContext() { return null; }
+        getContext(type) {
+            if (type === '2d') {
+                if (!this._ctx2d) this._ctx2d = new Canvas2DContextShim(this);
+                return this._ctx2d;
+            }
+            return null;
+        }
     }
 
     class ImageShim extends EventTargetShim {
@@ -336,6 +510,7 @@ const char* kDomShimScript = R"JS(
             el.ownerDocument = this;
             return el;
         }
+        createElementNS(_ns, tag) { return this.createElement(tag); }
         getElementById(id) {
             if (!this._elementsById) this._elementsById = new Map();
             const key = String(id);
@@ -348,7 +523,17 @@ const char* kDomShimScript = R"JS(
             }
             return el;
         }
-        querySelector() { return null; }
+        querySelector(selector) {
+            const sel = String(selector || '').trim();
+            if (sel.toLowerCase() === 'canvas') {
+                if (!this._primaryCanvas) this._primaryCanvas = this.createElement('canvas');
+                return this._primaryCanvas;
+            }
+            if (sel.startsWith('#') && sel.length > 1) {
+                return this.getElementById(sel.slice(1));
+            }
+            return null;
+        }
     }
 
     async function fetchShim(input) {
@@ -399,6 +584,231 @@ const char* kDomShimScript = R"JS(
         throw new Error('createImageBitmap: unsupported or invalid image source');
     }
 
+    // ---- Web Audio API shim backed by native C++ WebAudioEngine / miniaudio ----
+    // Param IDs match C++ WebAudioEngine::AudioParamId:
+    // 0:Gain, 1:Frequency, 2:Detune, 3:Q, 4:Pan, 5:PlaybackRate, 6:Threshold, 7:Knee, 8:Ratio, 9:Attack, 10:Release
+    class AudioParamShim {
+        constructor(nodeId, paramId, initialValue, defaultMin = -3.4e38, defaultMax = 3.4e38) {
+            this._nodeId = nodeId;
+            this._paramId = paramId;
+            this._value = initialValue;
+            this.defaultValue = initialValue;
+            this.minValue = defaultMin;
+            this.maxValue = defaultMax;
+            __luciaAudioSetParam(nodeId, paramId, initialValue);
+        }
+        get value() { return this._value; }
+        set value(v) {
+            const num = Number(v);
+            if (Number.isFinite(num)) {
+                this._value = num;
+                __luciaAudioSetParam(this._nodeId, this._paramId, num);
+            }
+        }
+        setValueAtTime(v, t) {
+            const num = Number(v);
+            this._value = num;
+            __luciaAudioScheduleParam(this._nodeId, this._paramId, 0, Number(t) || 0, num, 0);
+            return this;
+        }
+        linearRampToValueAtTime(v, t) {
+            const num = Number(v);
+            this._value = num;
+            __luciaAudioScheduleParam(this._nodeId, this._paramId, 1, Number(t) || 0, num, 0);
+            return this;
+        }
+        exponentialRampToValueAtTime(v, t) {
+            const num = Number(v);
+            this._value = num;
+            __luciaAudioScheduleParam(this._nodeId, this._paramId, 2, Number(t) || 0, num, 0);
+            return this;
+        }
+        setTargetAtTime(v, t, tc) {
+            const num = Number(v);
+            __luciaAudioScheduleParam(this._nodeId, this._paramId, 3, Number(t) || 0, num, Math.max(1e-5, Number(tc) || 0.01));
+            return this;
+        }
+        setValueCurveAtTime(values, t, dur) {
+            if (values && values.length > 0) this.linearRampToValueAtTime(values[values.length - 1], (Number(t) || 0) + (Number(dur) || 0));
+            return this;
+        }
+        cancelScheduledValues(t) {
+            __luciaAudioCancelParam(this._nodeId, this._paramId, Number(t) || 0, false);
+            return this;
+        }
+        cancelAndHoldAtTime(t) {
+            __luciaAudioCancelParam(this._nodeId, this._paramId, Number(t) || 0, true);
+            return this;
+        }
+    }
+
+    class AudioBufferShim {
+        constructor(channels, length, sampleRate) {
+            this.numberOfChannels = Math.max(1, channels | 0);
+            this.length = Math.max(0, length | 0);
+            this.sampleRate = Number(sampleRate) || 48000;
+            this.duration = this.length / this.sampleRate;
+            this._id = __luciaAudioCreateBuffer(this.numberOfChannels, this.length, this.sampleRate);
+            this._channels = [];
+            for (let i = 0; i < this.numberOfChannels; ++i) this._channels.push(new Float32Array(this.length));
+        }
+        getChannelData(ch) {
+            const idx = ch | 0;
+            if (idx < 0 || idx >= this._channels.length) throw new RangeError('Invalid channel index');
+            return this._channels[idx];
+        }
+        _flush() {
+            for (let i = 0; i < this._channels.length; ++i) {
+                __luciaAudioSetBufferChannel(this._id, i, this._channels[i]);
+            }
+        }
+    }
+
+    class AudioNodeShim extends EventTargetShim {
+        constructor(context, nodeId) {
+            super();
+            this.context = context;
+            this._id = nodeId;
+            this.numberOfInputs = 1;
+            this.numberOfOutputs = 1;
+        }
+        connect(dest) {
+            if (dest && typeof dest === 'object' && typeof dest._id === 'number') {
+                __luciaAudioConnect(this._id, dest._id);
+            }
+            return dest;
+        }
+        disconnect(dest) {
+            const dstId = (dest && typeof dest === 'object' && typeof dest._id === 'number') ? dest._id : 0;
+            __luciaAudioDisconnect(this._id, dstId);
+        }
+    }
+
+    class GainNodeShim extends AudioNodeShim {
+        constructor(context) {
+            super(context, __luciaAudioCreateNode(1));
+            this.gain = new AudioParamShim(this._id, 0, 1.0);
+        }
+    }
+
+    class StereoPannerNodeShim extends AudioNodeShim {
+        constructor(context) {
+            super(context, __luciaAudioCreateNode(2));
+            this.pan = new AudioParamShim(this._id, 4, 0.0, -1.0, 1.0);
+        }
+    }
+
+    class BiquadFilterNodeShim extends AudioNodeShim {
+        constructor(context) {
+            super(context, __luciaAudioCreateNode(3));
+            this._type = 'lowpass';
+            this.frequency = new AudioParamShim(this._id, 1, 350.0);
+            this.detune = new AudioParamShim(this._id, 2, 0.0);
+            this.Q = new AudioParamShim(this._id, 3, 1.0);
+            this.gain = new AudioParamShim(this._id, 0, 0.0);
+        }
+        get type() { return this._type; }
+        set type(v) {
+            this._type = String(v);
+            __luciaAudioSetNodeOption(this._id, 'biquadType', this._type);
+        }
+    }
+
+    class DynamicsCompressorNodeShim extends AudioNodeShim {
+        constructor(context) {
+            super(context, __luciaAudioCreateNode(4));
+            this.threshold = new AudioParamShim(this._id, 6, -24.0);
+            this.knee = new AudioParamShim(this._id, 7, 30.0);
+            this.ratio = new AudioParamShim(this._id, 8, 12.0);
+            this.attack = new AudioParamShim(this._id, 9, 0.003);
+            this.release = new AudioParamShim(this._id, 10, 0.25);
+            this.reduction = 0.0;
+        }
+    }
+
+    class OscillatorNodeShim extends AudioNodeShim {
+        constructor(context) {
+            super(context, __luciaAudioCreateNode(5));
+            this.numberOfInputs = 0;
+            this._type = 'sine';
+            this.frequency = new AudioParamShim(this._id, 1, 440.0);
+            this.detune = new AudioParamShim(this._id, 2, 0.0);
+            this.onended = null;
+        }
+        get type() { return this._type; }
+        set type(v) {
+            this._type = String(v);
+            __luciaAudioSetNodeOption(this._id, 'oscType', this._type);
+        }
+        start(when = 0) { __luciaAudioStartSource(this._id, Number(when) || 0, 0, -1); }
+        stop(when = 0) { __luciaAudioStopSource(this._id, Number(when) || 0); }
+    }
+
+    class AudioBufferSourceNodeShim extends AudioNodeShim {
+        constructor(context) {
+            super(context, __luciaAudioCreateNode(6));
+            this.numberOfInputs = 0;
+            this._buffer = null;
+            this._loop = false;
+            this._loopStart = 0;
+            this._loopEnd = 0;
+            this.playbackRate = new AudioParamShim(this._id, 5, 1.0);
+            this.detune = new AudioParamShim(this._id, 2, 0.0);
+            this.onended = null;
+        }
+        get buffer() { return this._buffer; }
+        set buffer(buf) {
+            this._buffer = buf;
+            if (buf && typeof buf._flush === 'function') buf._flush();
+            __luciaAudioSetNodeOption(this._id, 'bufferId', buf ? String(buf._id) : '0');
+        }
+        get loop() { return this._loop; }
+        set loop(v) {
+            this._loop = Boolean(v);
+            __luciaAudioSetNodeOption(this._id, 'loop', this._loop ? '1' : '0');
+        }
+        get loopStart() { return this._loopStart; }
+        set loopStart(v) {
+            this._loopStart = Number(v) || 0;
+            __luciaAudioSetNodeOption(this._id, 'loopStart', String(this._loopStart));
+        }
+        get loopEnd() { return this._loopEnd; }
+        set loopEnd(v) {
+            this._loopEnd = Number(v) || 0;
+            __luciaAudioSetNodeOption(this._id, 'loopEnd', String(this._loopEnd));
+        }
+        start(when = 0, offset = 0, duration = -1) {
+            if (this._buffer && typeof this._buffer._flush === 'function') this._buffer._flush();
+            __luciaAudioStartSource(this._id, Number(when) || 0, Number(offset) || 0, duration === undefined ? -1 : Number(duration));
+        }
+        stop(when = 0) { __luciaAudioStopSource(this._id, Number(when) || 0); }
+    }
+
+    class AudioContextShim extends EventTargetShim {
+        constructor(options = {}) {
+            super();
+            this.sampleRate = 48000;
+            this.destination = new AudioNodeShim(this, 1);
+            this.destination.numberOfOutputs = 0;
+            // Match desktop auto-unlocked native runtime or resume seamlessly
+            __luciaAudioResume();
+        }
+        get state() { return __luciaAudioState(); }
+        get currentTime() { return __luciaAudioCurrentTime(); }
+        async resume() { __luciaAudioResume(); }
+        async suspend() { __luciaAudioSuspend(); }
+        async close() { __luciaAudioClose(); }
+        createGain() { return new GainNodeShim(this); }
+        createStereoPanner() { return new StereoPannerNodeShim(this); }
+        createBiquadFilter() { return new BiquadFilterNodeShim(this); }
+        createDynamicsCompressor() { return new DynamicsCompressorNodeShim(this); }
+        createOscillator() { return new OscillatorNodeShim(this); }
+        createBufferSource() { return new AudioBufferSourceNodeShim(this); }
+        createBuffer(channels, length, sampleRate) {
+            return new AudioBufferShim(channels, length, sampleRate || this.sampleRate);
+        }
+    }
+
     const windowEvents = new EventTargetShim();
     global.EventTarget = EventTargetShim;
     global.TextEncoder = TextEncoderShim;
@@ -409,9 +819,53 @@ const char* kDomShimScript = R"JS(
     global.Image = ImageShim;
     global.HTMLCanvasElement = HTMLCanvasElementShim;
     global.HTMLElement = HTMLElementShim;
+    global.AudioContext = AudioContextShim;
+    global.webkitAudioContext = AudioContextShim;
+    global.GainNode = GainNodeShim;
+    global.StereoPannerNode = StereoPannerNodeShim;
+    global.BiquadFilterNode = BiquadFilterNodeShim;
+    global.DynamicsCompressorNode = DynamicsCompressorNodeShim;
+    global.OscillatorNode = OscillatorNodeShim;
+    global.AudioBufferSourceNode = AudioBufferSourceNodeShim;
+    global.AudioBuffer = AudioBufferShim;
     global.fetch = fetchShim;
     global.createImageBitmap = createImageBitmapShim;
+    global.matchMedia = (q) => ({
+        matches: false,
+        media: String(q || ''),
+        addEventListener() {},
+        removeEventListener() {},
+        addListener() {},
+        removeListener() {},
+    });
+    global.crypto = global.crypto || {};
+    global.crypto.getRandomValues = (typedArray) => {
+        if (typedArray && ArrayBuffer.isView(typedArray)) {
+            const view = new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
+            const randomBytes = __luciaRandomBytes(view.byteLength);
+            view.set(randomBytes);
+        }
+        return typedArray;
+    };
+    global.loadingProgress = global.loadingProgress || (() => {});
+    const storageMap = new Map();
+    global.localStorage = {
+        getItem(k) { return storageMap.has(String(k)) ? storageMap.get(String(k)) : null; },
+        setItem(k, v) { storageMap.set(String(k), String(v)); },
+        removeItem(k) { storageMap.delete(String(k)); },
+        clear() { storageMap.clear(); },
+    };
+    global.history = { state: null, replaceState() {}, pushState() {} };
     global.document = new DocumentShim();
+    global.__threertGpuCanvas = new HTMLCanvasElementShim();
+    global.__threertExitCode = 0;
+    global.__native = {
+        sys: {
+            exit(code = 0) {
+                global.__threertExitCode = code | 0;
+            },
+        },
+    };
     global.navigator = { userAgent: 'LuciaEngine/Native', maxTouchPoints: 0 };
     global.location = { href: __luciaBaseUri, search: '', hash: '', pathname: '/', origin: 'null', protocol: 'file:' };
     global.window = global;
@@ -437,10 +891,27 @@ BrowserShims* BrowserShims::FromContext(JSContext* ctx)
     return static_cast<BrowserShims*>(JS_GetRuntimeOpaque(JS_GetRuntime(ctx)));
 }
 
+void BrowserShims::SetClockPaused(bool paused)
+{
+    if (m_ClockPaused == paused)
+        return;
+    const auto nowWall = std::chrono::steady_clock::now();
+    if (!m_ClockPaused)
+    {
+        const double elapsedMs = std::chrono::duration<double, std::milli>(nowWall - m_LastWallTime).count();
+        m_VirtualNowMs += std::max(0.0, elapsedMs);
+    }
+    m_LastWallTime = nowWall;
+    m_ClockPaused = paused;
+}
+
 double BrowserShims::NowMs() const
 {
-    const auto elapsed = std::chrono::steady_clock::now() - m_StartTime;
-    return std::chrono::duration<double, std::milli>(elapsed).count();
+    if (m_ClockPaused)
+        return m_VirtualNowMs;
+    const double elapsedMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_LastWallTime).count();
+    return m_VirtualNowMs + std::max(0.0, elapsedMs);
 }
 
 std::filesystem::path BrowserShims::ResolveLocalPath(std::string_view url) const
@@ -721,6 +1192,270 @@ JSValue BrowserShims::JsRevokeObjectUrl(JSContext* ctx, JSValueConst /*thisVal*/
     return JS_UNDEFINED;
 }
 
+JSValue BrowserShims::JsRandomBytes(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    int32_t count = 0;
+    if (argc >= 1)
+        JS_ToInt32(ctx, &count, argv[0]);
+    const size_t n = static_cast<size_t>(std::clamp(count, 0, 65536));
+    std::vector<uint8_t> bytes(n);
+    std::random_device rd;
+    for (size_t i = 0; i < n; ++i)
+        bytes[i] = static_cast<uint8_t>(rd() & 0xFFu);
+    return JS_NewUint8ArrayCopy(ctx, bytes.data(), bytes.size());
+}
+
+JSValue BrowserShims::JsAudioState(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/, JSValueConst* /*argv*/)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self)
+        return JS_NewString(ctx, "closed");
+    if (self->m_AudioEngine.IsClosed())
+        return JS_NewString(ctx, "closed");
+    return JS_NewString(ctx, self->m_AudioEngine.IsRunning() ? "running" : "suspended");
+}
+
+JSValue BrowserShims::JsAudioResume(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/, JSValueConst* /*argv*/)
+{
+    if (BrowserShims* self = FromContext(ctx))
+        self->m_AudioEngine.Resume();
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioSuspend(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/, JSValueConst* /*argv*/)
+{
+    if (BrowserShims* self = FromContext(ctx))
+        self->m_AudioEngine.Suspend();
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioClose(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/, JSValueConst* /*argv*/)
+{
+    if (BrowserShims* self = FromContext(ctx))
+        self->m_AudioEngine.Close();
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioCurrentTime(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/, JSValueConst* /*argv*/)
+{
+    BrowserShims* self = FromContext(ctx);
+    return JS_NewFloat64(ctx, self ? self->m_AudioEngine.CurrentTime() : 0.0);
+}
+
+JSValue BrowserShims::JsAudioCreateBuffer(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 3)
+        return JS_NewUint32(ctx, 0);
+    int32_t ch = 1, len = 0, sr = 48000;
+    JS_ToInt32(ctx, &ch, argv[0]);
+    JS_ToInt32(ctx, &len, argv[1]);
+    JS_ToInt32(ctx, &sr, argv[2]);
+    return JS_NewUint32(ctx, self->m_AudioEngine.CreateBuffer(static_cast<uint32_t>(std::max(1, ch)),
+                                                             static_cast<uint32_t>(std::max(0, len)),
+                                                             static_cast<uint32_t>(std::max(1, sr))));
+}
+
+JSValue BrowserShims::JsAudioSetBufferChannel(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 3)
+        return JS_FALSE;
+    uint32_t bufId = 0, ch = 0;
+    JS_ToUint32(ctx, &bufId, argv[0]);
+    JS_ToUint32(ctx, &ch, argv[1]);
+    size_t byteOffset = 0, byteLen = 0, bytesPerElem = 0;
+    JSValue arrBuf = JS_GetTypedArrayBuffer(ctx, argv[2], &byteOffset, &byteLen, &bytesPerElem);
+    if (JS_IsException(arrBuf))
+        return JS_FALSE;
+    size_t rawSize = 0;
+    uint8_t* ptr = JS_GetArrayBuffer(ctx, &rawSize, arrBuf);
+    bool ok = false;
+    if (ptr && bytesPerElem == sizeof(float) && byteOffset + byteLen <= rawSize)
+    {
+        ok = self->m_AudioEngine.SetBufferChannelData(
+            bufId, ch, reinterpret_cast<const float*>(ptr + byteOffset), byteLen / sizeof(float));
+    }
+    JS_FreeValue(ctx, arrBuf);
+    return JS_NewBool(ctx, ok);
+}
+
+JSValue BrowserShims::JsAudioCreateNode(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 1)
+        return JS_NewUint32(ctx, 0);
+    int32_t typeInt = 1;
+    JS_ToInt32(ctx, &typeInt, argv[0]);
+    return JS_NewUint32(ctx, self->m_AudioEngine.CreateNode(static_cast<AudioNodeType>(typeInt)));
+}
+
+JSValue BrowserShims::JsAudioConnect(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 2)
+    {
+        uint32_t src = 0, dst = 0;
+        JS_ToUint32(ctx, &src, argv[0]);
+        JS_ToUint32(ctx, &dst, argv[1]);
+        self->m_AudioEngine.Connect(src, dst);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioDisconnect(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 1)
+    {
+        uint32_t src = 0, dst = 0;
+        JS_ToUint32(ctx, &src, argv[0]);
+        if (argc >= 2)
+            JS_ToUint32(ctx, &dst, argv[1]);
+        self->m_AudioEngine.Disconnect(src, dst);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioSetParam(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 3)
+    {
+        uint32_t nodeId = 0, paramId = 0;
+        double val = 0.0;
+        JS_ToUint32(ctx, &nodeId, argv[0]);
+        JS_ToUint32(ctx, &paramId, argv[1]);
+        JS_ToFloat64(ctx, &val, argv[2]);
+        self->m_AudioEngine.SetParamValue(nodeId, static_cast<AudioParamId>(paramId), static_cast<float>(val));
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioScheduleParam(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 6)
+    {
+        uint32_t nodeId = 0, paramId = 0, kind = 0;
+        double t = 0.0, val = 0.0, tc = 0.0;
+        JS_ToUint32(ctx, &nodeId, argv[0]);
+        JS_ToUint32(ctx, &paramId, argv[1]);
+        JS_ToUint32(ctx, &kind, argv[2]);
+        JS_ToFloat64(ctx, &t, argv[3]);
+        JS_ToFloat64(ctx, &val, argv[4]);
+        JS_ToFloat64(ctx, &tc, argv[5]);
+        self->m_AudioEngine.SetParamEvent(nodeId, static_cast<AudioParamId>(paramId),
+                                          static_cast<ParamEventKind>(kind), t, static_cast<float>(val), tc);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioCancelParam(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 4)
+    {
+        uint32_t nodeId = 0, paramId = 0;
+        double t = 0.0;
+        JS_ToUint32(ctx, &nodeId, argv[0]);
+        JS_ToUint32(ctx, &paramId, argv[1]);
+        JS_ToFloat64(ctx, &t, argv[2]);
+        const bool hold = JS_ToBool(ctx, argv[3]) != 0;
+        self->m_AudioEngine.CancelScheduledValues(nodeId, static_cast<AudioParamId>(paramId), t, hold);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioSetNodeOption(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 3)
+        return JS_UNDEFINED;
+    uint32_t nodeId = 0;
+    JS_ToUint32(ctx, &nodeId, argv[0]);
+    const char* key = JS_ToCString(ctx, argv[1]);
+    const char* val = JS_ToCString(ctx, argv[2]);
+    if (key && val)
+    {
+        const std::string_view k(key);
+        const std::string_view v(val);
+        if (k == "oscType")
+        {
+            OscillatorWaveform wf = OscillatorWaveform::Sine;
+            if (v == "square")
+                wf = OscillatorWaveform::Square;
+            else if (v == "sawtooth")
+                wf = OscillatorWaveform::Sawtooth;
+            else if (v == "triangle")
+                wf = OscillatorWaveform::Triangle;
+            self->m_AudioEngine.SetOscillatorType(nodeId, wf);
+        }
+        else if (k == "biquadType")
+        {
+            BiquadFilterMode mode = BiquadFilterMode::Lowpass;
+            if (v == "highpass")
+                mode = BiquadFilterMode::Highpass;
+            else if (v == "bandpass")
+                mode = BiquadFilterMode::Bandpass;
+            else if (v == "lowshelf")
+                mode = BiquadFilterMode::Lowshelf;
+            else if (v == "highshelf")
+                mode = BiquadFilterMode::Highshelf;
+            else if (v == "peaking")
+                mode = BiquadFilterMode::Peaking;
+            else if (v == "notch")
+                mode = BiquadFilterMode::Notch;
+            else if (v == "allpass")
+                mode = BiquadFilterMode::Allpass;
+            self->m_AudioEngine.SetBiquadType(nodeId, mode);
+        }
+        else if (k == "bufferId")
+        {
+            self->m_AudioEngine.SetSourceBuffer(nodeId, static_cast<uint32_t>(std::strtoul(val, nullptr, 10)));
+        }
+        else if (k == "loop")
+        {
+            self->m_AudioEngine.SetSourceLoop(nodeId, v == "1" || v == "true", 0.0, 0.0);
+        }
+    }
+    if (key)
+        JS_FreeCString(ctx, key);
+    if (val)
+        JS_FreeCString(ctx, val);
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioStartSource(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 4)
+    {
+        uint32_t nodeId = 0;
+        double whenSec = 0.0, offsetSec = 0.0, durSec = -1.0;
+        JS_ToUint32(ctx, &nodeId, argv[0]);
+        JS_ToFloat64(ctx, &whenSec, argv[1]);
+        JS_ToFloat64(ctx, &offsetSec, argv[2]);
+        JS_ToFloat64(ctx, &durSec, argv[3]);
+        self->m_AudioEngine.StartSource(nodeId, whenSec, offsetSec, durSec);
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsAudioStopSource(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 2)
+    {
+        uint32_t nodeId = 0;
+        double whenSec = 0.0;
+        JS_ToUint32(ctx, &nodeId, argv[0]);
+        JS_ToFloat64(ctx, &whenSec, argv[1]);
+        self->m_AudioEngine.StopSource(nodeId, whenSec);
+    }
+    return JS_UNDEFINED;
+}
+
 bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig& viewport,
                            const std::filesystem::path& baseDir, std::string& outError)
 {
@@ -729,8 +1464,11 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
     m_Context = runtime.Context();
     m_Viewport = viewport;
     m_BaseDir = baseDir;
-    m_StartTime = std::chrono::steady_clock::now();
+    m_VirtualNowMs = 16.0;
+    m_LastWallTime = std::chrono::steady_clock::now();
+    m_ClockPaused = false;
     m_Logs.clear();
+    m_AudioEngine.Initialize(viewport.EnableHardwareAudio, 48000);
 
     JS_SetRuntimeOpaque(runtime.Runtime(), this);
 
@@ -769,6 +1507,41 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
                       JS_NewCFunction(m_Context, JsCreateObjectUrl, "__luciaCreateObjectUrl", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaRevokeObjectUrl",
                       JS_NewCFunction(m_Context, JsRevokeObjectUrl, "__luciaRevokeObjectUrl", 1));
+    JS_SetPropertyStr(m_Context, global, "__luciaRandomBytes",
+                      JS_NewCFunction(m_Context, JsRandomBytes, "__luciaRandomBytes", 1));
+
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioState",
+                      JS_NewCFunction(m_Context, JsAudioState, "__luciaAudioState", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioResume",
+                      JS_NewCFunction(m_Context, JsAudioResume, "__luciaAudioResume", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioSuspend",
+                      JS_NewCFunction(m_Context, JsAudioSuspend, "__luciaAudioSuspend", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioClose",
+                      JS_NewCFunction(m_Context, JsAudioClose, "__luciaAudioClose", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioCurrentTime",
+                      JS_NewCFunction(m_Context, JsAudioCurrentTime, "__luciaAudioCurrentTime", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioCreateBuffer",
+                      JS_NewCFunction(m_Context, JsAudioCreateBuffer, "__luciaAudioCreateBuffer", 3));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioSetBufferChannel",
+                      JS_NewCFunction(m_Context, JsAudioSetBufferChannel, "__luciaAudioSetBufferChannel", 3));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioCreateNode",
+                      JS_NewCFunction(m_Context, JsAudioCreateNode, "__luciaAudioCreateNode", 1));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioConnect",
+                      JS_NewCFunction(m_Context, JsAudioConnect, "__luciaAudioConnect", 2));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioDisconnect",
+                      JS_NewCFunction(m_Context, JsAudioDisconnect, "__luciaAudioDisconnect", 2));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioSetParam",
+                      JS_NewCFunction(m_Context, JsAudioSetParam, "__luciaAudioSetParam", 3));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioScheduleParam",
+                      JS_NewCFunction(m_Context, JsAudioScheduleParam, "__luciaAudioScheduleParam", 6));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioCancelParam",
+                      JS_NewCFunction(m_Context, JsAudioCancelParam, "__luciaAudioCancelParam", 4));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioSetNodeOption",
+                      JS_NewCFunction(m_Context, JsAudioSetNodeOption, "__luciaAudioSetNodeOption", 3));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioStartSource",
+                      JS_NewCFunction(m_Context, JsAudioStartSource, "__luciaAudioStartSource", 4));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioStopSource",
+                      JS_NewCFunction(m_Context, JsAudioStopSource, "__luciaAudioStopSource", 2));
 
     JSValue vp = JS_NewObject(m_Context);
     JS_SetPropertyStr(m_Context, vp, "width", JS_NewInt32(m_Context, viewport.Width));
@@ -786,6 +1559,7 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
 
 void BrowserShims::Shutdown()
 {
+    m_AudioEngine.Shutdown();
     if (m_Context)
     {
         for (RafEntry& entry : m_RafCallbacks)
@@ -796,6 +1570,8 @@ void BrowserShims::Shutdown()
     m_RafCallbacks.clear();
     m_Timers.clear();
     m_BlobUrls.clear();
+    m_VirtualNowMs = 16.0;
+    m_ClockPaused = false;
     if (m_Runtime && m_Runtime->Runtime())
         JS_SetRuntimeOpaque(m_Runtime->Runtime(), nullptr);
     m_Context = nullptr;

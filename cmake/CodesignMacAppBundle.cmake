@@ -21,6 +21,8 @@
 # - GE_CODESIGN_SDK_LIBRARIES: ON signs only the libraries the bundle's staged
 #   SDK links (their Frameworks targets), each in place, and leaves the bundle
 #   unsigned. The Editor runs this before writing its engine_abi markers.
+# - GE_CODESIGN_ENTITLEMENTS: Optional entitlements plist applied to the
+#   top-level app bundle (non-deep pass after deep bundle signing).
 #
 
 if(NOT APPLE)
@@ -150,4 +152,16 @@ execute_process(
 
 if(NOT _rc EQUAL 0)
   message(FATAL_ERROR "CodesignMacAppBundle: codesign failed (rc=${_rc})\n${_err}")
+endif()
+
+if(DEFINED GE_CODESIGN_ENTITLEMENTS AND NOT GE_CODESIGN_ENTITLEMENTS STREQUAL "" AND EXISTS "${GE_CODESIGN_ENTITLEMENTS}")
+  execute_process(
+    COMMAND "${_ge_codesign}" --force --sign "${_identity}" --entitlements "${GE_CODESIGN_ENTITLEMENTS}" "${GE_APP_BUNDLE}"
+    RESULT_VARIABLE _ent_rc
+    OUTPUT_VARIABLE _ent_out
+    ERROR_VARIABLE _ent_err
+  )
+  if(NOT _ent_rc EQUAL 0)
+    message(FATAL_ERROR "CodesignMacAppBundle: codesign with entitlements failed (rc=${_ent_rc})\n${_ent_err}")
+  endif()
 endif()

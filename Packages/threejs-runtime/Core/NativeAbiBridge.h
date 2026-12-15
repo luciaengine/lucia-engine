@@ -1,6 +1,6 @@
 #pragma once
 
-#include <quickjs.h>
+#include "JsEngineApi.h"
 
 #include <cstdint>
 #include <filesystem>

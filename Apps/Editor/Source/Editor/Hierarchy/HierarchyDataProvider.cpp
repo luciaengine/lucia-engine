@@ -40,7 +40,18 @@ bool IsListedArchetype(const ECS::Archetype& archetype)
 bool HierarchyDataProvider::IsListed(const World& world, const EntityHandle& e)
 {
     const auto* archetype = world.GetEntityArchetype(e);
-    return !archetype || IsListedArchetype(*archetype);
+    if (!archetype || IsListedArchetype(*archetype))
+        return true;
+
+    const auto& signature = archetype->GetSignature();
+    if (signature.Contains(ECS::GetComponentTypeId<ECS::PendingActivation>()) ||
+        signature.Contains(ECS::GetComponentTypeId<Components::PhysicsWorldSettingsComponent>()))
+    {
+        return false;
+    }
+
+    const auto* rt = world.GetComponent<Components::RuntimeOnlyEntity>(e);
+    return rt && rt->VisibleInHierarchy;
 }
 
 HierarchyDataProvider::EntityHandle HierarchyDataProvider::ListedSelfOrAncestor(const World& world, EntityHandle e)

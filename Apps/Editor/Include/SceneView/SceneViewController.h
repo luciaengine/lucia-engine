@@ -194,6 +194,17 @@ class SceneViewController
         return true;
     }
 
+    // Populate m_FrameCameraData and ViewRegistry camera state when an external plugin owns
+    // scene color rendering (so gizmos, picking, and outlines stay synced to Scene View camera).
+    void PrepareExternalFrameCamera(std::uint32_t width, std::uint32_t height,
+                                    Engine::Renderer::RenderServices* rs);
+
+    // Export current Scene View eye/basis and lens parameters for external camera override.
+    void GetExternalCameraBasisAndLens(std::uint32_t width, std::uint32_t height,
+                                       double outEye[3], double outRight[3], double outUp[3], double outForward[3],
+                                       float& outFovYDeg, float& outOrthoHalfHeight,
+                                       float& outNearClip, float& outFarClip, bool& outOrthographic) const;
+
     // Exposing SceneView camera pose
     SceneViewCameraPose GetCameraPose() const
     {

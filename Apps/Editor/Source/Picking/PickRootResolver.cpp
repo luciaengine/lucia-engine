@@ -181,11 +181,15 @@ void BuildPickCandidates(ECS::World& world,
     for (const Scene::PickHit& hit : sortedHits)
     {
         ECS::EntityHandle candidate = hit.Entity;
-        if (!exactPick && world.HasComponent<Components::RuntimeOnlyEntity>(hit.Entity))
+        if (!exactPick)
         {
-            const ECS::EntityHandle climbRoot = FindOutermostClimbRoot(world, hit.Entity);
-            if (climbRoot.IsValid())
-                candidate = climbRoot;
+            const auto* rt = world.GetComponent<Components::RuntimeOnlyEntity>(hit.Entity);
+            if (rt && !rt->VisibleInHierarchy)
+            {
+                const ECS::EntityHandle climbRoot = FindOutermostClimbRoot(world, hit.Entity);
+                if (climbRoot.IsValid())
+                    candidate = climbRoot;
+            }
         }
         if (std::find(outCandidates.begin(), outCandidates.end(), candidate) == outCandidates.end())
             outCandidates.push_back(candidate);
