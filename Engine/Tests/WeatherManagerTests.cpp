@@ -226,3 +226,39 @@ TEST(WeatherManager, OrdinaryRoofFollowsItsMeshAndLeavesTheOpeningExposed)
     right.SetEnabled<Components::MeshRenderer>(true);
     EXPECT_TRUE(Engine::CollectRainShelters(world).Covers({2, 1, 0}));
 }
+
+TEST(WeatherManager, UnresolvedMeshGuidsDoNotForceFullRainShelterRescanEveryCall)
+{
+    ECS::World world;
+    Components::MeshRenderer roof{};
+    roof.modelAssetGuid.Set(Engine::Renderer::PrimitiveGenerator::CubeGuid());
+    Components::WorldTransform roofPose{};
+    roofPose.Basis[0].x = 2.0f;
+    roofPose.Basis[1].y = 0.2f;
+    roofPose.Basis[2].z = 2.0f;
+    roofPose.Position.Y = 3.0f;
+    auto roofEntity = world.Create(roof, roofPose);
+
+    Components::MeshRenderer unresolved{};
+    unresolved.modelAssetGuid.Set(GUID::Derive(GUID{}, "missing-shelter-mesh"));
+    for (int i = 0; i < 64; ++i)
+    {
+        Components::WorldTransform pose{};
+        pose.Position.X = static_cast<float>(i);
+        world.Create(unresolved, pose);
+    }
+
+    const Engine::RainShelterField& first = Engine::CollectRainShelters(world);
+    const uint64 scan1 = first.ScanCount;
+    EXPECT_GT(scan1, 0u);
+    EXPECT_TRUE(first.Covers({0.0f, 1.0f, 0.0f}));
+
+    EXPECT_EQ(Engine::CollectRainShelters(world).ScanCount, scan1);
+    EXPECT_EQ(Engine::CollectRainShelters(world).ScanCount, scan1);
+
+    roofEntity.GetForWrite<Components::WorldTransform>()->Position.X = 10.0f;
+    const Engine::RainShelterField& moved = Engine::CollectRainShelters(world);
+    EXPECT_EQ(moved.ScanCount, scan1 + 1);
+    EXPECT_FALSE(moved.Covers({0.0f, 1.0f, 0.0f}));
+    EXPECT_TRUE(moved.Covers({10.0f, 1.0f, 0.0f}));
+}
