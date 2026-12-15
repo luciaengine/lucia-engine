@@ -384,3 +384,24 @@ TEST(ShaderProgramIndex, ALoadAsksForMemoryTheSameNumberOfTimesForAnyNumberOfEnt
         GTEST_SKIP() << "the Rendering image counts no allocations in this configuration";
     EXPECT_EQ(many, few) << "a load of 128 entries asked " << many << " times, of 64 entries " << few << " times";
 }
+
+TEST(ShaderProgramIndex, ContainsProgramKeyFindsIndexedKeysWithoutInputKey)
+{
+    const TempFolder folder;
+    const MaterialBuildContext context;
+    const auto indexPath = folder.Root / kShaderProgramIndexFileName;
+    std::string error;
+    ASSERT_TRUE(ShaderProgramIndex::Write(indexPath,
+                                          {{100u, "a4cf5239142a9bd5/program.shaderpkg", 0},
+                                           {200u, "56596859a76d7106/program.shaderpkg", 0},
+                                           {300u, "a4cf5239142a9bd5/program.shaderpkg", 0}},
+                                          {}, context, &error))
+        << error;
+    std::string reason;
+    const std::shared_ptr<const ShaderProgramIndex> index = ShaderProgramIndex::Load(indexPath, context, &reason);
+    ASSERT_NE(index, nullptr) << reason;
+    EXPECT_TRUE(index->ContainsProgramKey("a4cf5239142a9bd5"));
+    EXPECT_TRUE(index->ContainsProgramKey("56596859a76d7106"));
+    EXPECT_FALSE(index->ContainsProgramKey("0000000000000000"));
+    EXPECT_FALSE(index->ContainsProgramKey(""));
+}

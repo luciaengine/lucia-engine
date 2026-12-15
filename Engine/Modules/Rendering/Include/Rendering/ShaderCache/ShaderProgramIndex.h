@@ -79,6 +79,10 @@ public:
     /// or empty when the index does not hold the key.
     std::filesystem::path Find(uint64_t inputKey) const;
 
+    /// True when the index names `programKey` (the cache folder `<programKey>/program.shaderpkg`
+    /// of any entry, regardless of `inputKey`).
+    bool ContainsProgramKey(std::string_view programKey) const;
+
     /// Records how a lookup ended: served from the package the index names (a hit), or composed
     /// and hashed because the index does not hold the key or its package could not be served.
     void CountLookup(bool served) const;
@@ -112,8 +116,9 @@ private:
         uint8_t DeviceInputs = 0;
     };
 
-    std::vector<uint8_t> m_Bytes;       // the index file as read; m_Entries view it
-    std::vector<LoadedEntry> m_Entries; // sorted by InputKey, unique
+    std::vector<uint8_t> m_Bytes;            // the index file as read; m_Entries view it
+    std::vector<LoadedEntry> m_Entries;      // sorted by InputKey, unique
+    std::vector<std::string_view> m_ProgramKeys; // sorted, unique views into m_Bytes
     std::filesystem::path m_CacheRoot;
     uint8_t m_CookedDeviceInputs = 0; // the device shader inputs the cook's device had
     mutable std::atomic<uint64_t> m_Hits{0};

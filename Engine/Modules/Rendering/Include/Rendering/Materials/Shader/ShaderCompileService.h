@@ -15,6 +15,7 @@
 namespace GameEngine { namespace Rendering {
 
 enum class ShaderSourceKind : uint8_t;
+class ShaderProgramIndex;
 
 // Inputs for compiling a multi-stage shader \"program\" (typically from a .shader asset).
 struct ShaderStageCompileSpec
@@ -52,6 +53,10 @@ struct ShaderProgramCompileRequest
     // docs/development/web-cooked-program-fetch.mdx). The program key names the flag, so a key
     // never names two programs. Only the browser compiler honours it.
     bool OptimizeRenderCompile = true;
+    // Optional program index for runtime/synthetic materials whose InputKey missed: when
+    // non-null and its cooked entries name the composed cache key, a cookless runtime fetches
+    // the cooked program before calling the deferred compiler.
+    const ShaderProgramIndex* programIndex = nullptr;
 };
 
 struct ShaderProgramCompileResult
@@ -197,9 +202,10 @@ public:
     static uint64_t CookedProgramFetchGeneration();
 
     // The compiler a runtime without a shader compiler hands a cache miss to (the web library, which
-    // compiles page shaders in a Worker). It takes the miss in place of the cooked program fetcher:
-    // a program that a cook's program index names is fetched before a compile is asked for
-    // (MaterialBuildService). Null, the default, leaves such a miss to the fetcher.
+    // compiles page shaders in a Worker). A program that a cook's program index names (either by
+    // InputKey in MaterialBuildService or by composed program key in `programIndex`) is fetched
+    // before a deferred compile is asked for; other misses go straight to the deferred compiler.
+    // Null, the default, leaves every miss to the fetcher.
     static void SetDeferredCompiler(DeferredShaderCompiler compiler);
     // Reflects, validates and saves a program that the deferred compiler finished, at
     // `program.ShaderPkgPath`, where the next probe of its key finds it. The deferred compiler then
