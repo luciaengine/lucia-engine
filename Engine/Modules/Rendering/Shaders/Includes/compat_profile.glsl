@@ -10,9 +10,9 @@
 #ifndef GE_COMPAT_PROFILE_GLSL
 #define GE_COMPAT_PROFILE_GLSL
 
-// The light textures have one mip. Explicit taps also let masked surfaces
-// sample lighting after discarding without reading gradients from discarded lanes.
-#if defined(GE_COMPAT_PROFILE) || defined(GE_FORWARD_EARLY_ALPHA_TEST)
+// The light textures have one mip. Explicit taps also let masked and shaded surfaces
+// skip back-facing or zero-attenuation lights without reading gradients in non-uniform flow.
+#if defined(GE_COMPAT_PROFILE) || defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)
 #extension GL_EXT_texture_shadow_lod : require
 #define GE_SHADOW_TAP(s, coords) textureLod(s, coords, 0.0)
 #define GE_TAP_LOD0(s, coords) textureLod(s, coords, 0.0)
