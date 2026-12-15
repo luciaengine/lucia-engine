@@ -350,10 +350,11 @@
     flex: 0 0 auto;
     width: 100%;
     max-width: 480px;
-    aspect-ratio: 16/9;
+    max-height: 300px;
+    aspect-ratio: 16/10;
     background-color: var(--ui_color_bg_panel);
     background-repeat: no-repeat;
-    background-size: contain;
+    background-size: cover;
     background-position: center;
     border-radius: 6px;
     margin-top: 4px;
