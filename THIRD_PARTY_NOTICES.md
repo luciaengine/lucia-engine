@@ -44,4 +44,32 @@ The `foil` package bundles `foil-core` from [codepawl/foil](https://github.com/c
 
 The `threejs-runtime` package embeds [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (0.16.2) for native ECMAScript execution. It is licensed under the MIT and Unicode-3.0 licenses.
 
+## SmartImposter (`SamG-Coder/SmartImposter`)
+
+Lucia Engine's stochastic single-frame far impostor sampling in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl` includes adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
+
+```text
+MIT License
+
+Copyright (c) 2026 SamG-Coder
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 Other third-party components retain their respective licenses and notices included with their source.

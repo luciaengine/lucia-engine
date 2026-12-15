@@ -1,4 +1,6 @@
 // The far form of a mesh, drawn as one card that faces the eye (designs/rendering/far-representation.md, 4c).
+// Stochastic single-frame TAA view selection adapted from SamG-Coder/SmartImposter (MIT License; see
+// THIRD_PARTY_NOTICES.md).
 // Only the engine registers a material on this surface (FarFormMaterial). The file is both the material's
 // surface and its vertex modifier; the stage defines choose the half that each stage compiles.
 //
@@ -208,14 +210,14 @@ float FarRayToHit(vec3 offset, vec3 ray, GE_FarFrameAxes axes, float storedDepth
 
 // The read of one frame: the UV of the ray's start gives the frame's stored depth, and the UV moves to where
 // the view ray meets that depth (the parallax between the true view and the frame's view).
-FarFrameRead FarReadFrame(ivec2 frame, vec3 offset, vec3 ray, float radius)
+FarFrameRead FarReadFrame(ivec2 frame, vec3 offset, vec3 offsetDx, vec3 offsetDy, vec3 ray, float radius)
 {
     int frameCount = Props.farFrameCount;
     GE_FarFrameAxes axes = GE_FarFrameAxesFor(GE_FarFrameDirection(frame, frameCount));
     vec2 startUv = FarFrameUv(offset, axes, radius);
-    // Derivatives in uniform control flow, before any discard: the moved UV keeps the start UV's footprint.
-    vec2 startUvPerPixelX = dFdx(startUv);
-    vec2 startUvPerPixelY = dFdy(startUv);
+    // Analytic screen derivatives from uniform control flow: per-pixel frame picks never diverge quads.
+    vec2 startUvPerPixelX = vec2(dot(offsetDx, axes.right), -dot(offsetDx, axes.up)) / (2.0 * radius);
+    vec2 startUvPerPixelY = vec2(dot(offsetDy, axes.right), -dot(offsetDy, axes.up)) / (2.0 * radius);
     vec2 startAtlasUv = FarAtlasUv(FarClampToTile(startUv, startUvPerPixelX, startUvPerPixelY), frame, frameCount);
     vec2 atlasPerPixelX = startUvPerPixelX / float(frameCount);
     vec2 atlasPerPixelY = startUvPerPixelY / float(frameCount);
@@ -311,6 +313,26 @@ float FarCastDistance(FarStoredSample stored, float meanZ, vec3 offset, vec3 ray
 #endif
 
 #ifdef GE_LIT_ALONG_RAY
+void FarApplySunReceiverSample(float storedDepth, vec3 offset, vec3 ray, GE_FarFrameAxes axes, float radius,
+                               float centerPlaneScale, vec3 viewVectorWS, vec3 lightWS, inout SurfaceOutput o)
+{
+    float hitAlongRay = 1.0 + FarRayToHit(offset, ray, axes, storedDepth, radius);
+    float sampleOffset = max(length(viewVectorWS) * (centerPlaneScale * hitAlongRay - 1.0), 0.0);
+    o.shadowReceiverAlongRay = sampleOffset - o.depthOffset;
+    // inverse(M) * L: a world move of lift / |inverse(M) * L| along L is a model move of exactly `lift`, for any scale.
+    vec3 lightModel = vec3(dot(vFarNormal0.xyz, lightWS), dot(vFarNormal1, lightWS), dot(vFarNormal2, lightWS));
+    o.shadowReceiverLift = (2.0 * radius / float(Props.farFrameSize)) / length(lightModel);
+}
+
+void FarSunReceiverFromSample(vec2 atlasUv, vec3 offset, vec3 ray, GE_FarFrameAxes axes, float radius,
+                              float centerPlaneScale, vec3 viewVectorWS, vec3 lightWS, inout SurfaceOutput o)
+{
+    float atlasSide = float(Props.farFrameCount * Props.farFrameSize);
+    vec2 texelCenter = (floor(atlasUv * atlasSide) + 0.5) / atlasSide;
+    float storedDepth = textureLod(GE_USER_TEXTURE(farMap1), texelCenter, 0.0).b;
+    FarApplySunReceiverSample(storedDepth, offset, ray, axes, radius, centerPlaneScale, viewVectorWS, lightWS, o);
+}
+
 // One stored surface sample reads the sun's shadow: the frame that the coverage threshold picks, map 1 at level 0, the
 // view ray's hit, lifted 2R/F toward the sun. The threshold is under the covered weights' sum: the pixel is kept.
 void FarSunReceiver(FarFrameRead read0, FarFrameRead read1, FarFrameRead read2, vec3 covered, float threshold,
@@ -318,12 +340,8 @@ void FarSunReceiver(FarFrameRead read0, FarFrameRead read1, FarFrameRead read2, 
                     inout SurfaceOutput o)
 {
     FarStoredSample stored = FarPickStoredSample(read0, read1, read2, covered, threshold);
-    float hitAlongRay = 1.0 + FarRayToHit(offset, ray, stored.read.axes, stored.surface.b, radius);
-    float sampleOffset = max(length(viewVectorWS) * (centerPlaneScale * hitAlongRay - 1.0), 0.0);
-    o.shadowReceiverAlongRay = sampleOffset - o.depthOffset;
-    // inverse(M) * L: a world move of lift / |inverse(M) * L| along L is a model move of exactly `lift`, for any scale.
-    vec3 lightModel = vec3(dot(vFarNormal0.xyz, lightWS), dot(vFarNormal1, lightWS), dot(vFarNormal2, lightWS));
-    o.shadowReceiverLift = (2.0 * radius / float(Props.farFrameSize)) / length(lightModel);
+    FarApplySunReceiverSample(stored.surface.b, offset, ray, stored.read.axes, radius, centerPlaneScale, viewVectorWS,
+                              lightWS, o);
 }
 #endif
 
@@ -360,6 +378,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
     float radius = Props.farSphere.w;
     vec3 offset = vFarRayStart - Props.farSphere.xyz;
+    vec3 offsetDx = dFdx(offset);
+    vec3 offsetDy = dFdy(offset);
 #ifdef GE_DIRECTIONAL_CASCADE
     vec3 ray = -vFarEye;
 #else
@@ -368,9 +388,58 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     int frameCount = Props.farFrameCount;
     vec3 weights = vFarBlend.xyz;
 
-    FarFrameRead read0 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 0, frameCount), offset, ray, radius);
-    FarFrameRead read1 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 1, frameCount), offset, ray, radius);
-    FarFrameRead read2 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 2, frameCount), offset, ray, radius);
+#if !defined(GE_SURFACE_CAPTURE) && !defined(GE_DIRECTIONAL_CASCADE)
+    if (any(notEqual(ge_taaJitter, vec4(0.0))) || ge_mipBiasParams.y != 0.0)
+    {
+        float framePick = FarCoverageThreshold(gl_FragCoord.xy + vec2(37.0, 17.0), ge_mipBiasParams.y,
+                                               uint(vFarNormal0.w) ^ 0x9E3779B9u);
+        int pickedSlot = framePick < weights.x ? 0 : (framePick < weights.x + weights.y ? 1 : 2);
+        FarFrameRead read = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, pickedSlot, frameCount), offset, offsetDx,
+                                         offsetDy, ray, radius);
+        vec4 color = textureGrad(GE_USER_TEXTURE(farMap0), read.atlasUv, read.uvPerPixelX, read.uvPerPixelY);
+        float threshold = FarCoverageThreshold(gl_FragCoord.xy, ge_mipBiasParams.y, uint(vFarNormal0.w));
+        if (color.a <= threshold)
+            discard;
+#ifdef GE_PARALLAX_WRITES_DEPTH
+        float centerPlaneScale = FarCenterPlaneScale(length(vFarEye - Props.farSphere.xyz), radius);
+        float hitAlongRay = color.a > 0.0 ? read.hitAlongRay : 1.0 / centerPlaneScale;
+        o.depthOffset = max(length(sIn.viewVectorWS) * (centerPlaneScale * hitAlongRay - 1.0), 0.0);
+#ifdef GE_LIT_ALONG_RAY
+        if (any(notEqual(sIn.primaryLightDirectionWS, vec3(0.0))))
+            FarSunReceiverFromSample(read.atlasUv, offset, ray, read.axes, radius, centerPlaneScale,
+                                     sIn.viewVectorWS, sIn.primaryLightDirectionWS, o);
+#endif
+#endif
+        vec4 surface = textureGrad(GE_USER_TEXTURE(farMap1), read.atlasUv, read.uvPerPixelX, read.uvPerPixelY);
+        vec2 occlusionMeanZ =
+            textureGrad(GE_USER_TEXTURE(farMap2), read.atlasUv, read.uvPerPixelX, read.uvPerPixelY).rg;
+        vec3 modelMean = FarMeanNormal(read, surface, occlusionMeanZ.g);
+        float meanLength = length(modelMean);
+        vec3 modelNormal = meanLength > 1e-4 ? modelMean / meanLength : -read.axes.forward;
+
+        o.baseColor = color.rgb;
+        o.opacity = 1.0;
+        o.normalWS = normalize(mat3(vFarNormal0.xyz, vFarNormal1, vFarNormal2) * modelNormal);
+        o.meanNormalLength = min(meanLength, 1.0);
+        o.roughness = surface.a;
+        o.metallic = 0.0;
+        o.ao = occlusionMeanZ.r;
+        if (Props.farTransmission != 0)
+        {
+            o.thickness =
+                textureGrad(GE_USER_TEXTURE(farMap3), read.atlasUv, read.uvPerPixelX, read.uvPerPixelY).r;
+            o.subsurfaceColor = o.baseColor;
+        }
+        return o;
+    }
+#endif
+
+    FarFrameRead read0 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 0, frameCount), offset, offsetDx, offsetDy, ray,
+                                      radius);
+    FarFrameRead read1 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 1, frameCount), offset, offsetDx, offsetDy, ray,
+                                      radius);
+    FarFrameRead read2 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 2, frameCount), offset, offsetDx, offsetDy, ray,
+                                      radius);
 
     vec4 color0 = textureGrad(GE_USER_TEXTURE(farMap0), read0.atlasUv, read0.uvPerPixelX, read0.uvPerPixelY);
     vec4 color1 = textureGrad(GE_USER_TEXTURE(farMap0), read1.atlasUv, read1.uvPerPixelX, read1.uvPerPixelY);
