@@ -186,3 +186,15 @@ TEST_F(WaterShadingCompose, AMeshShadesThroughTheSharedShadingInTheCompatProfile
     ScopedCompatShaderProfile compat;
     ExpectMeshShadesWithoutTheSea(BuildMesh(true));
 }
+
+// Open-water quads without foam or visible refraction gate out the expensive Worley, grab and caustics paths.
+TEST_F(WaterShadingCompose, WaterShadingGatesUnusedFoamAndDeepRefractionReads)
+{
+    std::ifstream file(m_EngineShaderDir / "Water" / "water_shading.glsl", std::ios::binary);
+    const std::string shading{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    ASSERT_FALSE(shading.empty());
+    EXPECT_NE(shading.find("if (waterReadContactFoam && inputs.IntersectionFoam.y > 0.0)"), std::string::npos);
+    EXPECT_NE(shading.find("if (waterReadFoam)"), std::string::npos);
+    EXPECT_NE(shading.find("bool needFoam = GE_QuadAny(maxCoverage > 0.0);"), std::string::npos);
+    EXPECT_NE(shading.find("if (GE_QuadAny(refractionVisible))"), std::string::npos);
+}
