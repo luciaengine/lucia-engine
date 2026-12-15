@@ -327,6 +327,7 @@ class DDGISceneService
     // instance cannot invalidate either. Indexed by plan mesh slot, and only
     // trustworthy while m_BuiltStructure matches the current sweep.
     std::vector<SceneBvh::PooledBvhRange> m_BuiltBlasRanges;
+    std::vector<uint32_t> m_BuiltBlasNodes;
     std::vector<Mathematics::AABB> m_BuiltLocalBounds;
 
     SceneBuffers m_Buffers{};

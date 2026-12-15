@@ -489,7 +489,7 @@ void DDGISceneService::RebuildFromPlan()
     for (size_t m = 0; m < meshCount; ++m)
         meshDefaultMaterialSlots[m] = m_PlanMeshes[m].DefaultMaterialSlot;
 
-    const SceneBvh::PooledThreadedBvh pooled = PoolThreadedBvhs(bvhs, meshDefaultMaterialSlots);
+    SceneBvh::PooledThreadedBvh pooled = PoolThreadedBvhs(bvhs, meshDefaultMaterialSlots);
 
     std::vector<Mathematics::AABB> localBounds(meshCount);
     for (size_t m = 0; m < meshCount; ++m)
@@ -529,11 +529,14 @@ void DDGISceneService::RebuildFromPlan()
         }
     }
 
+    const std::vector<SceneBvh::TlasInstance> tlasInstances =
+        BuildTlasInstances(pooled.Ranges, localBounds);
     const SceneBvh::PackedTlas packed =
-        SceneBvh::TlasPacker::Pack(m_PlanMaterials, BuildTlasInstances(pooled.Ranges, localBounds));
+        SceneBvh::TlasPacker::Pack(m_PlanMaterials, tlasInstances, pooled.Nodes);
     if (packed.IsEmpty() || pooled.Nodes.empty())
     {
         m_BuiltBlasRanges.clear();
+        m_BuiltBlasNodes.clear();
         m_BuiltLocalBounds.clear();
         ReleaseBuffers();
         return;
@@ -556,6 +559,7 @@ void DDGISceneService::RebuildFromPlan()
     {
         Logger::Log::Error("DDGISceneService: software scene upload failed; lane stays inactive");
         m_BuiltBlasRanges.clear();
+        m_BuiltBlasNodes.clear();
         m_BuiltLocalBounds.clear();
         ReleaseBuffers();
         return;
@@ -569,9 +573,10 @@ void DDGISceneService::RebuildFromPlan()
     m_Buffers.TlasNodeCount          = packed.TlasNodeCount;
     m_Buffers.InstanceBase           = packed.InstanceBase;
     m_Buffers.TlasBase               = packed.TlasBase;
-    m_ParticipatingInstanceCount     = packed.InstanceCount;
+    m_ParticipatingInstanceCount     = static_cast<uint32_t>(tlasInstances.size());
 
     m_BuiltBlasRanges = pooled.Ranges;
+    m_BuiltBlasNodes  = std::move(pooled.Nodes);
     m_BuiltLocalBounds = std::move(localBounds);
     m_BuiltMaterials = m_PlanMaterials;
     m_PendingMaterials.clear();
@@ -601,6 +606,7 @@ std::vector<SceneBvh::TlasInstance> DDGISceneService::BuildTlasInstances(
         instance.MaterialSlot   = participant.MaterialSlot;
         instance.GIEmitter      = participant.GIEmitter;
         instance.InstanceId     = participant.GpuInstanceIndex;
+        instance.AllowRebraid   = (m_PlanMeshes[participant.PlanMeshSlot].SkinnedRuntimeId == 0u);
         tlasInstances.push_back(instance);
     }
     return tlasInstances;
@@ -617,8 +623,10 @@ bool DDGISceneService::RepackInstancesFromPlan()
     if (!m_Buffers.IsValid())
         return false;
 
-    const SceneBvh::PackedTlas packed = SceneBvh::TlasPacker::Pack(
-        m_PlanMaterials, BuildTlasInstances(m_BuiltBlasRanges, m_BuiltLocalBounds));
+    const std::vector<SceneBvh::TlasInstance> tlasInstances =
+        BuildTlasInstances(m_BuiltBlasRanges, m_BuiltLocalBounds);
+    const SceneBvh::PackedTlas packed =
+        SceneBvh::TlasPacker::Pack(m_PlanMaterials, tlasInstances, m_BuiltBlasNodes);
     if (packed.IsEmpty())
         return false;
 
@@ -633,6 +641,7 @@ bool DDGISceneService::RepackInstancesFromPlan()
         // which re-creates every buffer — the only recovery available when the
         // packed buffer is the one that failed to allocate.
         m_BuiltBlasRanges.clear();
+        m_BuiltBlasNodes.clear();
         m_BuiltLocalBounds.clear();
         ReleaseBuffers();
         return false;
@@ -642,7 +651,7 @@ bool DDGISceneService::RepackInstancesFromPlan()
     m_Buffers.TlasNodeCount      = packed.TlasNodeCount;
     m_Buffers.InstanceBase       = packed.InstanceBase;
     m_Buffers.TlasBase           = packed.TlasBase;
-    m_ParticipatingInstanceCount = packed.InstanceCount;
+    m_ParticipatingInstanceCount = static_cast<uint32_t>(tlasInstances.size());
     m_BuiltMaterials = m_PlanMaterials;
     m_PendingMaterials.clear();
     return true;
@@ -736,6 +745,9 @@ void DDGISceneService::ReleaseBuffers()
             m_RetiredBuffers.push_back(RetiredBuffer{*buffer, m_FrameClock});
     }
     m_Buffers = SceneBuffers{};
+    m_BuiltBlasRanges.clear();
+    m_BuiltBlasNodes.clear();
+    m_BuiltLocalBounds.clear();
     m_BuiltMaterials.clear();
     m_PendingMaterials.clear();
 }
