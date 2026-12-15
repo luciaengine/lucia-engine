@@ -202,5 +202,33 @@ const CascadeMotionScheduler::Stats& CascadeMotionScheduler::GetStats(uint32_t v
     return it != m_Views.end() ? it->second : kZero;
 }
 
+uint32_t DeferSettledMotionCascades(uint32_t numCascades,
+                                    const std::array<CascadeUpdateClass, CascadeMotionScheduler::kMaxCascades>& classes,
+                                    const std::array<uint64_t, CascadeMotionScheduler::kMaxCascades>& staleness)
+{
+    const uint32_t count = std::min(numCascades, CascadeMotionScheduler::kMaxCascades);
+    uint32_t deferMask = 0u;
+    for (uint32_t c = 0; c < count; ++c)
+    {
+        if (classes[c] == CascadeUpdateClass::Motion &&
+            staleness[c] != CascadeMotionScheduler::kStalenessUnknown)
+            deferMask |= 1u << c;
+    }
+    return deferMask;
+}
+
+void RebaseDeformationStaleness(uint32_t numCascades,
+                                const std::array<uint64_t, CascadeMotionScheduler::kMaxCascades>& residentDeferFrames,
+                                std::array<uint64_t, CascadeMotionScheduler::kMaxCascades>& staleness)
+{
+    const uint32_t count = std::min(numCascades, CascadeMotionScheduler::kMaxCascades);
+    for (uint32_t c = 0; c < count; ++c)
+    {
+        if (staleness[c] == CascadeMotionScheduler::kStalenessUnknown)
+            continue;
+        staleness[c] = staleness[c] > residentDeferFrames[c] ? staleness[c] - residentDeferFrames[c] : 0u;
+    }
+}
+
 } // namespace Engine::Renderer
 } // namespace GameEngine

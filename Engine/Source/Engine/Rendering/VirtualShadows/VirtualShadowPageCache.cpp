@@ -255,4 +255,40 @@ void VirtualShadowPageCache::MarkDeformed()
         tile.Deformed = tile.Rendered;
 }
 
+bool VirtualShadowDirectionalCoarsestDemandedLevelResident(std::span<const VirtualShadowPageWork> work)
+{
+    std::optional<uint8_t> coarsestLevel;
+    for (const VirtualShadowPageWork& row : work)
+    {
+        if (row.Page.Family != VirtualShadowLight::Directional)
+            continue;
+        if (!coarsestLevel || row.Page.Projection > *coarsestLevel)
+            coarsestLevel = row.Page.Projection;
+    }
+    if (!coarsestLevel)
+        return false;
+
+    uint32_t renderedThisFrame = 0;
+    for (const VirtualShadowPageWork& row : work)
+    {
+        const bool isCoarsest =
+            row.Page.Family == VirtualShadowLight::Directional && row.Page.Projection == *coarsestLevel;
+        if (row.Tile == kUnmappedShadowPage)
+        {
+            if (isCoarsest)
+                return false;
+            continue;
+        }
+        bool fitsRenderBudget = false;
+        if (row.NeedsRender && renderedThisFrame < kVirtualShadowPageRenderBudget)
+        {
+            ++renderedThisFrame;
+            fitsRenderBudget = true;
+        }
+        if (isCoarsest && row.NeedsRender && !row.Refresh && !fitsRenderBudget)
+            return false;
+    }
+    return true;
+}
+
 } // namespace GameEngine::Engine::Renderer

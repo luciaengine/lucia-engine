@@ -47,6 +47,9 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     bool Configure(const VirtualShadowOptions& options);
     bool IsEnabled() const;
     const VirtualShadowOptions& GetOptions() const { return m_Options; }
+    /// True when GPU feedback has populated every demanded directional page for this view,
+    /// matching `worldId` and `renderLayerMask`, so fallback cascades can skip deformation redraws.
+    bool DirectionalPagesResident(Rendering::ViewId view, uint64_t worldId, uint32_t renderLayerMask) const;
     void OnScheduleCulling(const FeatureCullingContext& context) override;
 
     RasterPlan DeclareFeedback(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId view,
