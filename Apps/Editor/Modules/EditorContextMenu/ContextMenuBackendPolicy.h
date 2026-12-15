@@ -46,7 +46,7 @@ void SetContextMenuKeepOpenOnToggle(bool keepOpen);
 bool GetContextMenuWiderSubmenus();
 void SetContextMenuWiderSubmenus(bool wider);
 
-/// Use colored artwork for context menu icons. Current is the default.
+/// Use colored artwork for context menu icons. Colored is the default.
 bool GetColoredContextMenuIcons();
 void SetColoredContextMenuIcons(bool colored);
 

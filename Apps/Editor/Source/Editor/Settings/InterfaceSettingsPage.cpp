@@ -58,8 +58,8 @@ void ApplyStoredValues()
         SetContextMenuBackend(BackendFromValue(backend));
 
     std::string iconStyle;
-    prefs.TryGetString(kIconStyleKey, iconStyle);
-    ApplyColoredIcons(iconStyle == kColoredIcons);
+    const bool hasIconStyle = prefs.TryGetString(kIconStyleKey, iconStyle);
+    ApplyColoredIcons(!hasIconStyle || iconStyle != kCurrentIcons);
     prefs.TryGetBool(kToolbarColoredIconsKey, s_ColoredToolbarIcons);
 
     bool keepOpen = true;
@@ -123,7 +123,7 @@ void RegisterInterfaceSettingsCategory()
     icons.Tooltip = "Use color accents in the menu bar, right-click menus, and for scene files in Assets.";
     icons.SearchKeywords = "icon style context menu icons color colored appearance";
     SettingsFieldDescriptor::ToggleField styles;
-    styles.DefaultValue = false;
+    styles.DefaultValue = true;
     styles.Get = [] { return GetColoredContextMenuIcons(); };
     styles.Set = [](bool enabled) {
         if (GetColoredContextMenuIcons() == enabled)

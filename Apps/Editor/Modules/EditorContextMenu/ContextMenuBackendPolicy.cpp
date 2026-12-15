@@ -9,7 +9,7 @@ namespace
 
 std::atomic<ContextMenuBackend> s_Backend{DefaultContextMenuBackend()};
 std::atomic<unsigned> s_Generation{0};
-std::atomic<bool> s_ColoredIcons{false};
+std::atomic<bool> s_ColoredIcons{true};
 std::atomic<bool> s_KeepOpenOnToggle{true};
 std::atomic<bool> s_WiderSubmenus{false};
 
