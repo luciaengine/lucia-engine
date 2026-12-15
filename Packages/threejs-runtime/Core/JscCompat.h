@@ -1,11 +1,11 @@
 #pragma once
 
+#ifdef GE_THREEJS_USE_JSC
+
 #include <JavaScriptCore/JavaScriptCore.h>
 
 #include <cstddef>
 #include <cstdint>
-
-#ifdef GE_THREEJS_USE_JSC
 
 struct JSRuntime;
 struct JSContext;

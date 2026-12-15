@@ -28,8 +28,6 @@ add_library(ThreeJsRuntimeCore STATIC
     Core/GlslTranspiler.cpp
     Core/GlslTranspiler.h
     Core/JsEngineApi.h
-    Core/JscCompat.cpp
-    Core/JscCompat.h
     Core/NativeAbiBridge.cpp
     Core/NativeAbiBridge.h
     Core/NativeWebGLBridge.cpp
@@ -57,6 +55,9 @@ target_include_directories(ThreeJsRuntimeCore
         "${CMAKE_CURRENT_SOURCE_DIR}"
         ${GE_THREEJS_STB_INCLUDE_DIR})
 if(_ge_use_jsc)
+    target_sources(ThreeJsRuntimeCore PRIVATE
+        Core/JscCompat.cpp
+        Core/JscCompat.h)
     target_compile_definitions(ThreeJsRuntimeCore PUBLIC GE_THREEJS_USE_JSC=1)
     target_link_libraries(ThreeJsRuntimeCore
         PUBLIC
