@@ -204,6 +204,7 @@ set(ENGINE_SOURCES
     Source/Engine/Rendering/Systems/DDGIVolumeSystem.cpp
 
     # Audio ECS integration sources (engine-owned, ECS-dependent)
+    Source/Engine/Audio/PhysicsAudioBridge.cpp
     Source/Engine/Audio/Systems/AudioListenerSystem.cpp
     Source/Engine/Audio/Systems/AudioEmitterSystem.cpp
     Source/Engine/Audio/Systems/RegisterAudioSystems.cpp
@@ -377,6 +378,7 @@ set(ENGINE_HEADERS
 
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
+    Include/Engine/Audio/PhysicsAudioBridge.h
 
 	# ECS System Headers - Now using ECS library
 	# (ECS header files moved to ECS library)
