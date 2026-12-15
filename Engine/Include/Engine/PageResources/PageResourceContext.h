@@ -13,6 +13,7 @@
 #include "Engine/PageResources/PageTextures.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +21,10 @@
 namespace GameEngine
 {
 class HostViews;
+namespace Engine::Renderer
+{
+class RenderTargetTextures;
+}
 namespace ECS
 {
 class World;
@@ -117,11 +122,13 @@ private:
     bool ResolveEntity(uint64_t id, std::string_view call, ECS::EntityHandle& outEntity) const;
     void TrackEntity(ECS::EntityHandle entity);
     void UntrackEntity(ECS::EntityHandle entity);
+    Engine::Renderer::RenderTargetTextures* EnsureRenderTargets();
 
     ECS::World* m_World = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
     HostViews* m_HostViews = nullptr;
 
+    std::unique_ptr<Engine::Renderer::RenderTargetTextures> m_OwnedTargets;
     PageRenderResources m_Resources;
     PageTextures m_Textures;
     PageSkins m_Skins;

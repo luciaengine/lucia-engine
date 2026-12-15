@@ -148,12 +148,92 @@ const char* kDomShimScript = R"JS(
         static revokeObjectURL(url) { __luciaRevokeObjectUrl(String(url)); }
     }
 
+    class URLSearchParamsShim {
+        constructor(init = '') {
+            this._entries = [];
+            if (typeof init === 'string') {
+                const raw = init.startsWith('?') ? init.slice(1) : init;
+                if (raw.length > 0) {
+                    for (const part of raw.split('&')) {
+                        if (!part) continue;
+                        const eq = part.indexOf('=');
+                        const k = decodeURIComponent((eq >= 0 ? part.slice(0, eq) : part).replace(/\+/g, ' '));
+                        const v = decodeURIComponent((eq >= 0 ? part.slice(eq + 1) : '').replace(/\+/g, ' '));
+                        this._entries.push([k, v]);
+                    }
+                }
+            } else if (Array.isArray(init)) {
+                for (const item of init) {
+                    if (item && item.length >= 2) this._entries.push([String(item[0]), String(item[1])]);
+                }
+            } else if (init && typeof init === 'object') {
+                for (const [k, v] of Object.entries(init)) this._entries.push([String(k), String(v)]);
+            }
+        }
+        get(name) {
+            const key = String(name);
+            const found = this._entries.find(([k]) => k === key);
+            return found ? found[1] : null;
+        }
+        getAll(name) {
+            const key = String(name);
+            return this._entries.filter(([k]) => k === key).map(([, v]) => v);
+        }
+        has(name) {
+            const key = String(name);
+            return this._entries.some(([k]) => k === key);
+        }
+        set(name, value) {
+            const key = String(name);
+            const val = String(value);
+            let replaced = false;
+            const next = [];
+            for (const entry of this._entries) {
+                if (entry[0] === key) {
+                    if (!replaced) { next.push([key, val]); replaced = true; }
+                } else {
+                    next.push(entry);
+                }
+            }
+            if (!replaced) next.push([key, val]);
+            this._entries = next;
+        }
+        delete(name) {
+            const key = String(name);
+            this._entries = this._entries.filter(([k]) => k !== key);
+        }
+        toString() {
+            return this._entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+        }
+        [Symbol.iterator]() { return this._entries[Symbol.iterator](); }
+    }
+
     class HTMLElementShim extends EventTargetShim {
         constructor(tagName = 'div') {
             super();
             this.tagName = String(tagName).toUpperCase();
             this.nodeName = this.tagName;
+            this.id = '';
+            this.hidden = false;
             this.style = { width: '', height: '', touchAction: '' };
+            this._classes = new Set();
+            const classes = this._classes;
+            this.classList = {
+                add(...tokens) { for (const t of tokens) classes.add(String(t)); },
+                remove(...tokens) { for (const t of tokens) classes.delete(String(t)); },
+                toggle(token, force) {
+                    const key = String(token);
+                    if (force === undefined) {
+                        if (classes.has(key)) { classes.delete(key); return false; }
+                        classes.add(key);
+                        return true;
+                    }
+                    if (force) { classes.add(key); return true; }
+                    classes.delete(key);
+                    return false;
+                },
+                contains(token) { return classes.has(String(token)); },
+            };
             this.children = [];
             this.ownerDocument = null;
             this.parentNode = null;
@@ -256,6 +336,18 @@ const char* kDomShimScript = R"JS(
             el.ownerDocument = this;
             return el;
         }
+        getElementById(id) {
+            if (!this._elementsById) this._elementsById = new Map();
+            const key = String(id);
+            let el = this._elementsById.get(key);
+            if (!el) {
+                el = new HTMLElementShim('div');
+                el.id = key;
+                el.ownerDocument = this;
+                this._elementsById.set(key, el);
+            }
+            return el;
+        }
         querySelector() { return null; }
     }
 
@@ -313,6 +405,7 @@ const char* kDomShimScript = R"JS(
     global.TextDecoder = TextDecoderShim;
     global.Blob = BlobShim;
     global.URL = URLShim;
+    global.URLSearchParams = URLSearchParamsShim;
     global.Image = ImageShim;
     global.HTMLCanvasElement = HTMLCanvasElementShim;
     global.HTMLElement = HTMLElementShim;
@@ -320,6 +413,7 @@ const char* kDomShimScript = R"JS(
     global.createImageBitmap = createImageBitmapShim;
     global.document = new DocumentShim();
     global.navigator = { userAgent: 'LuciaEngine/Native', maxTouchPoints: 0 };
+    global.location = { href: __luciaBaseUri, search: '', hash: '', pathname: '/', origin: 'null', protocol: 'file:' };
     global.window = global;
     global.self = global;
     Object.defineProperty(global, 'innerWidth', { get: () => __luciaViewport.width, configurable: true });
