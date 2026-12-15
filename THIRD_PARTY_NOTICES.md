@@ -74,7 +74,7 @@ SOFTWARE.
 
 ## Falcon Engine
 
-Portions and adaptations in `Engine/Modules/SceneBvh/`, `Engine/Modules/Networking/`, `Engine/Modules/PlatformProviders/Steam/`, `Engine/Modules/Audio/`, `Engine/Modules/ProceduralMaterial/`, and `Engine/Modules/LevelDesign/` originate from [Tebarem/falcon](https://github.com/Tebarem/falcon) under the MIT License:
+Portions and adaptations in `Engine/Modules/SceneBvh/`, `Engine/Modules/Networking/`, `Engine/Modules/PlatformProviders/Steam/`, `Engine/Modules/Audio/`, `Engine/Modules/ProceduralMaterial/`, `Engine/Modules/LevelDesign/`, and `Engine/Modules/PageStreaming/` (`VirtualMaterial`) originate from [Tebarem/falcon](https://github.com/Tebarem/falcon) under the MIT License:
 
 ```text
 MIT License

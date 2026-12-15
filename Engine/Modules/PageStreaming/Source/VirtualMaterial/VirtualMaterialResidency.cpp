@@ -1,0 +1,683 @@
+// Virtual Material Texture residency, versioned page tables, budget planner & LRU pool per
+// docs/development/virtual-material-textures.mdx and streaming design adapted from Falcon
+// (MIT, Copyright (c) 2026 Tebarem, https://github.com/Tebarem/falcon).
+
+#include "PageStreaming/VirtualMaterial/VirtualMaterialResidency.h"
+
+#include <algorithm>
+#include <cmath>
+#include <tuple>
+
+namespace GameEngine::PageStreaming
+{
+namespace
+{
+
+uint32 PageLinearIndex(uint32 pageX, uint32 pageY, uint32 pagesX)
+{
+    return pageY * pagesX + pageX;
+}
+
+uint32 ClampU32(uint32 v, uint32 lo, uint32 hi)
+{
+    return std::max(lo, std::min(v, hi));
+}
+
+} // namespace
+
+VirtualMaterialPoolPlan PlanVirtualMaterialPool(const VirtualMaterialPoolBudget& budget,
+                                                  uint64 pinnedTailAndTableBytes)
+{
+    VirtualMaterialPoolPlan plan;
+    const uint64 fixedOverhead =
+        pinnedTailAndTableBytes + budget.UploadStagingBytes + budget.AlignmentOverheadBytes;
+    if (budget.MaterialTextureBudgetBytes <= fixedOverhead)
+    {
+        plan.PhysicalLayers = 0u;
+        plan.PoolBytes = 0u;
+        plan.ReservedBytes = fixedOverhead;
+        plan.UseConventionalFallback = true;
+        return plan;
+    }
+
+    const uint64 availForPool = budget.MaterialTextureBudgetBytes - fixedOverhead;
+    const uint64 bytesPerLayer = VirtualMaterialPagePayloadBytes(budget.Encoding);
+    const uint64 budgetLayers = availForPool / bytesPerLayer;
+    const uint32 capLayers = std::min(budget.DeviceMaxArrayLayers, budget.ProfileLayerCap);
+    const uint32 usableLayers =
+        static_cast<uint32>(std::min<uint64>(capLayers, budgetLayers));
+
+    if (usableLayers < budget.MinUsableLayers)
+    {
+        plan.PhysicalLayers = 0u;
+        plan.PoolBytes = 0u;
+        plan.ReservedBytes = fixedOverhead;
+        plan.UseConventionalFallback = true;
+        return plan;
+    }
+
+    plan.PhysicalLayers = usableLayers;
+    plan.PoolBytes = static_cast<uint64>(usableLayers) * bytesPerLayer;
+    plan.ReservedBytes = fixedOverhead + plan.PoolBytes;
+    plan.UseConventionalFallback = false;
+    return plan;
+}
+
+VirtualMaterialPageTableRing::VirtualMaterialPageTableRing(uint32 framesInFlight)
+{
+    Reset(framesInFlight);
+}
+
+void VirtualMaterialPageTableRing::Reset(uint32 framesInFlight)
+{
+    m_FramesInFlight = framesInFlight;
+    m_LatestPublishedFrame = 0u;
+    m_Staging.Clear();
+    m_Ring.assign(static_cast<size_t>(framesInFlight) + 1u, FrameSnapshot{});
+}
+
+void VirtualMaterialPageTableRing::ConfigureBundle(const VirtualMaterialBundleHeader& header)
+{
+    BundleTable table;
+    table.BundleId = header.BundleId;
+    table.MipCount = header.MipCount;
+    table.TailStartMip = header.TailStartMip;
+    table.Mips.resize(header.Mips.size());
+
+    uint32 totalEntries = 0u;
+    for (size_t i = 0; i < header.Mips.size(); ++i)
+    {
+        MipLayout layout;
+        layout.Width = header.Mips[i].Width;
+        layout.Height = header.Mips[i].Height;
+        layout.PagesX = header.Mips[i].PagesX;
+        layout.PagesY = header.Mips[i].PagesY;
+        layout.Offset = totalEntries;
+        totalEntries += layout.PagesX * layout.PagesY;
+        table.Mips[i] = layout;
+    }
+    table.Entries.assign(totalEntries, kNoPage);
+    m_Staging.InsertOrAssign(header.BundleId, std::move(table));
+}
+
+void VirtualMaterialPageTableRing::RemoveBundle(uint32 bundleId)
+{
+    m_Staging.Erase(bundleId);
+}
+
+void VirtualMaterialPageTableRing::SetMapping(uint32 bundleId, uint8 mipLevel, uint32 pageX,
+                                              uint32 pageY, uint32 physicalLayer,
+                                              uint8 residentMip)
+{
+    BundleTable* table = m_Staging.Find(bundleId);
+    if (!table || mipLevel >= table->Mips.size())
+        return;
+    const MipLayout& mip = table->Mips[mipLevel];
+    if (pageX >= mip.PagesX || pageY >= mip.PagesY)
+        return;
+
+    table->Entries[mip.Offset + PageLinearIndex(pageX, pageY, mip.PagesX)] =
+        PackPageEntry(physicalLayer, residentMip);
+}
+
+void VirtualMaterialPageTableRing::ClearMapping(uint32 bundleId, uint8 mipLevel, uint32 pageX,
+                                                uint32 pageY)
+{
+    BundleTable* table = m_Staging.Find(bundleId);
+    if (!table || mipLevel >= table->Mips.size())
+        return;
+    const MipLayout& mip = table->Mips[mipLevel];
+    if (pageX >= mip.PagesX || pageY >= mip.PagesY)
+        return;
+
+    table->Entries[mip.Offset + PageLinearIndex(pageX, pageY, mip.PagesX)] = kNoPage;
+}
+
+void VirtualMaterialPageTableRing::PublishFrame(uint64 frameIndex)
+{
+    if (m_Ring.empty())
+        m_Ring.resize(1u);
+    const size_t slot = static_cast<size_t>(frameIndex % m_Ring.size());
+    m_Ring[slot].FrameIndex = frameIndex;
+    m_Ring[slot].Valid = true;
+    m_Ring[slot].Bundles = m_Staging;
+    m_LatestPublishedFrame = frameIndex;
+}
+
+const FlatMap<uint32, VirtualMaterialPageTableRing::BundleTable>*
+VirtualMaterialPageTableRing::FindSnapshot(std::optional<uint64> versionFrame) const
+{
+    if (!versionFrame.has_value())
+        return &m_Staging;
+
+    for (const FrameSnapshot& snap : m_Ring)
+    {
+        if (snap.Valid && snap.FrameIndex == *versionFrame)
+            return &snap.Bundles;
+    }
+    return nullptr;
+}
+
+VirtualMaterialResolvedPage VirtualMaterialPageTableRing::ResolveInBundle(
+    const BundleTable& bundle, uint8 requestedMip, uint32 pageX, uint32 pageY)
+{
+    VirtualMaterialResolvedPage out;
+    if (bundle.Mips.empty())
+        return out;
+
+    uint8 mip = static_cast<uint8>(
+        std::min<uint32>(requestedMip, static_cast<uint32>(bundle.Mips.size() - 1u)));
+    uint32 px = ClampU32(pageX, 0u, std::max(1u, bundle.Mips[mip].PagesX) - 1u);
+    uint32 py = ClampU32(pageY, 0u, std::max(1u, bundle.Mips[mip].PagesY) - 1u);
+
+    while (mip < bundle.Mips.size())
+    {
+        const MipLayout& layout = bundle.Mips[mip];
+        const uint32 cx = ClampU32(px, 0u, std::max(1u, layout.PagesX) - 1u);
+        const uint32 cy = ClampU32(py, 0u, std::max(1u, layout.PagesY) - 1u);
+        const uint32 entry =
+            bundle.Entries[layout.Offset + PageLinearIndex(cx, cy, layout.PagesX)];
+        if (entry != kNoPage)
+        {
+            out.PhysicalLayer = PageEntrySlot(entry);
+            out.ResidentMip = static_cast<uint8>(PageEntryLevel(entry));
+            out.IsFallback = (mip != requestedMip);
+            return out;
+        }
+        if (mip + 1u >= bundle.Mips.size())
+            break;
+        ++mip;
+        px /= 2u;
+        py /= 2u;
+    }
+
+    return out;
+}
+
+VirtualMaterialResolvedPage VirtualMaterialPageTableRing::Resolve(
+    uint32 bundleId, uint8 requestedMip, uint32 pageX, uint32 pageY,
+    std::optional<uint64> versionFrame) const
+{
+    const auto* bundles = FindSnapshot(versionFrame);
+    if (!bundles)
+        return {};
+    const BundleTable* bundle = bundles->Find(bundleId);
+    if (!bundle)
+        return {};
+    return ResolveInBundle(*bundle, requestedMip, pageX, pageY);
+}
+
+VirtualMaterialPhysicalSample VirtualMaterialPageTableRing::ResolvePhysicalSample(
+    uint32 bundleId, float32 u, float32 v, uint8 requestedMip,
+    std::optional<uint64> versionFrame) const
+{
+    VirtualMaterialPhysicalSample out;
+    const auto* bundles = FindSnapshot(versionFrame);
+    if (!bundles)
+        return out;
+    const BundleTable* bundle = bundles->Find(bundleId);
+    if (!bundle || bundle->Mips.empty())
+        return out;
+
+    const float32 uc = std::clamp(u, 0.0f, 1.0f);
+    const float32 vc = std::clamp(v, 0.0f, 1.0f);
+
+    const uint8 reqMip = static_cast<uint8>(
+        std::min<uint32>(requestedMip, static_cast<uint32>(bundle->Mips.size() - 1u)));
+    const MipLayout& reqLayout = bundle->Mips[reqMip];
+    const float32 reqTexX = uc * static_cast<float32>(reqLayout.Width);
+    const float32 reqTexY = vc * static_cast<float32>(reqLayout.Height);
+    const uint32 reqPx = ClampU32(static_cast<uint32>(std::floor(reqTexX)) / kVirtualPageLogicalSize,
+                                  0u, std::max(1u, reqLayout.PagesX) - 1u);
+    const uint32 reqPy = ClampU32(static_cast<uint32>(std::floor(reqTexY)) / kVirtualPageLogicalSize,
+                                  0u, std::max(1u, reqLayout.PagesY) - 1u);
+
+    const VirtualMaterialResolvedPage resolved =
+        ResolveInBundle(*bundle, reqMip, reqPx, reqPy);
+    if (resolved.PhysicalLayer == kNoPage || resolved.ResidentMip >= bundle->Mips.size())
+        return out;
+
+    const MipLayout& resLayout = bundle->Mips[resolved.ResidentMip];
+    const float32 resTexX = uc * static_cast<float32>(resLayout.Width);
+    const float32 resTexY = vc * static_cast<float32>(resLayout.Height);
+    const uint32 resPx = ClampU32(static_cast<uint32>(std::floor(resTexX)) / kVirtualPageLogicalSize,
+                                  0u, std::max(1u, resLayout.PagesX) - 1u);
+    const uint32 resPy = ClampU32(static_cast<uint32>(std::floor(resTexY)) / kVirtualPageLogicalSize,
+                                  0u, std::max(1u, resLayout.PagesY) - 1u);
+
+    const float32 pageStartTexX = static_cast<float32>(resPx * kVirtualPageLogicalSize);
+    const float32 pageStartTexY = static_cast<float32>(resPy * kVirtualPageLogicalSize);
+    const float32 validW = static_cast<float32>(std::min<uint32>(
+        kVirtualPageLogicalSize, resLayout.Width - resPx * kVirtualPageLogicalSize));
+    const float32 validH = static_cast<float32>(std::min<uint32>(
+        kVirtualPageLogicalSize, resLayout.Height - resPy * kVirtualPageLogicalSize));
+
+    const float32 localTexX = std::clamp(resTexX - pageStartTexX, 0.5f, std::max(0.5f, validW - 0.5f));
+    const float32 localTexY = std::clamp(resTexY - pageStartTexY, 0.5f, std::max(0.5f, validH - 0.5f));
+
+    const float32 invPhys = 1.0f / static_cast<float32>(kVirtualPagePhysicalSize);
+    out.PhysicalLayer = resolved.PhysicalLayer;
+    out.ResidentMip = resolved.ResidentMip;
+    out.PhysicalU = (static_cast<float32>(kVirtualPageGutter) + localTexX) * invPhys;
+    out.PhysicalV = (static_cast<float32>(kVirtualPageGutter) + localTexY) * invPhys;
+    out.Valid = true;
+    return out;
+}
+
+VirtualMaterialTrilinearSample VirtualMaterialPageTableRing::ResolveTrilinearPair(
+    uint32 bundleId, float32 u, float32 v, float32 mipLod,
+    std::optional<uint64> versionFrame) const
+{
+    VirtualMaterialTrilinearSample out;
+    const auto* bundles = FindSnapshot(versionFrame);
+    if (!bundles)
+        return out;
+    const BundleTable* bundle = bundles->Find(bundleId);
+    if (!bundle || bundle->Mips.empty())
+        return out;
+
+    const float32 maxMip = static_cast<float32>(bundle->Mips.size() - 1u);
+    const float32 clamped = std::clamp(mipLod, 0.0f, maxMip);
+    const uint8 fineMip = static_cast<uint8>(std::floor(clamped));
+    const uint8 coarseMip =
+        static_cast<uint8>(std::min<uint32>(fineMip + 1u, bundle->Mips.size() - 1u));
+
+    out.Fine = ResolvePhysicalSample(bundleId, u, v, fineMip, versionFrame);
+    out.Coarse = ResolvePhysicalSample(bundleId, u, v, coarseMip, versionFrame);
+    out.BlendFactor = clamped - static_cast<float32>(fineMip);
+    out.CollapseToSingleSample =
+        out.Fine.Valid && out.Coarse.Valid &&
+        out.Fine.PhysicalLayer == out.Coarse.PhysicalLayer &&
+        out.Fine.ResidentMip == out.Coarse.ResidentMip;
+    return out;
+}
+
+uint64 VirtualMaterialPageTableRing::TableByteSize() const
+{
+    uint64 bytes = 0u;
+    for (const auto& [id, bundle] : m_Staging)
+    {
+        (void)id;
+        bytes += static_cast<uint64>(bundle.Entries.size()) * sizeof(uint32);
+    }
+    return bytes * static_cast<uint64>(std::max<size_t>(1u, m_Ring.size()));
+}
+
+VirtualMaterialResidencyManager::VirtualMaterialResidencyManager(
+    const VirtualMaterialPoolBudget& budget)
+    : m_Budget(budget), m_PageTables(budget.FramesInFlight)
+{
+    RecomputePoolPlan();
+}
+
+void VirtualMaterialResidencyManager::RecomputePoolPlan()
+{
+    m_Plan = PlanVirtualMaterialPool(
+        m_Budget, m_TotalTailBytes + m_PageTables.TableByteSize() + m_TotalConventionalBytes);
+    if (!m_Plan.UseConventionalFallback && m_Plan.PhysicalLayers > 0u)
+        m_SlotPool.Initialize(m_Plan.PhysicalLayers, m_Budget.FramesInFlight);
+    else
+        m_SlotPool.Initialize(0u, m_Budget.FramesInFlight);
+}
+
+void VirtualMaterialResidencyManager::OnDeviceRebuild(uint32 maxDeviceLayers)
+{
+    if (maxDeviceLayers > 0u)
+        m_Budget.DeviceMaxArrayLayers = maxDeviceLayers;
+
+    m_SlotPool.Reset();
+    m_PendingDemand.Clear();
+    for (auto& [bundleId, state] : m_Bundles)
+    {
+        state.TailResident = false;
+        state.TailLayer = kNoPage;
+        m_PageTables.ConfigureBundle(state.Header);
+    }
+    RecomputePoolPlan();
+}
+
+bool VirtualMaterialResidencyManager::AdmitBundle(const VirtualMaterialBundleHeader& header,
+                                                  uint64 conventionalDuplicateBytes)
+{
+    uint64 tailBytes = 0u;
+    for (uint8 m = header.TailStartMip; m < header.MipCount && m < header.Mips.size(); ++m)
+        tailBytes += static_cast<uint64>(header.Mips[m].EntryCount) *
+                     VirtualMaterialPagePayloadBytes(header.Encoding);
+
+    uint64 oldTail = 0u;
+    uint64 oldConv = 0u;
+    if (const BundleState* prev = m_Bundles.Find(header.BundleId))
+    {
+        oldTail = prev->TailBytes;
+        oldConv = prev->ConventionalBytes;
+    }
+
+    const uint64 nextTailTotal = (m_TotalTailBytes - oldTail) + tailBytes;
+    const uint64 nextConvTotal = (m_TotalConventionalBytes - oldConv) + conventionalDuplicateBytes;
+    const VirtualMaterialPoolPlan candidate = PlanVirtualMaterialPool(
+        m_Budget, nextTailTotal + m_PageTables.TableByteSize() + nextConvTotal);
+    if (candidate.UseConventionalFallback)
+        return false;
+
+    const bool poolResized = (candidate.PhysicalLayers != m_Plan.PhysicalLayers);
+    BundleState& state = m_Bundles.GetOrInsert(header.BundleId);
+    state.Header = header;
+    state.Revision = std::max(1u, state.Revision);
+    state.TailBytes = tailBytes;
+    state.ConventionalBytes = conventionalDuplicateBytes;
+    state.RetireAfterFrame = UINT64_MAX;
+    state.TailResident = false;
+    state.TailLayer = kNoPage;
+
+    m_TotalTailBytes = nextTailTotal;
+    m_TotalConventionalBytes = nextConvTotal;
+    m_PageTables.ConfigureBundle(header);
+    m_Plan = candidate;
+    if (poolResized)
+        m_SlotPool.Initialize(m_Plan.PhysicalLayers, m_Budget.FramesInFlight);
+    return true;
+}
+
+void VirtualMaterialResidencyManager::RetireConventionalAllocation(uint32 bundleId,
+                                                                   uint64 retireAfterFrame)
+{
+    if (BundleState* state = m_Bundles.Find(bundleId))
+        state->RetireAfterFrame = retireAfterFrame;
+}
+
+void VirtualMaterialResidencyManager::ReloadBundle(uint32 bundleId,
+                                                   const VirtualMaterialBundleHeader& newHeader)
+{
+    BundleState* state = m_Bundles.Find(bundleId);
+    if (!state)
+    {
+        AdmitBundle(newHeader);
+        return;
+    }
+
+    // Quarantine all live fine slots belonging to the old revision.
+    for (uint32 slot = 0; slot < m_SlotPool.SlotCount(); ++slot)
+    {
+        const VirtualMaterialPageKey& owner = m_SlotPool.KeyOf(slot);
+        if (owner.BundleId == bundleId && owner.Revision == state->Revision)
+        {
+            const ResidentSlotRef ref = m_SlotPool.Find(owner);
+            if (ref.IsResident())
+                m_SlotPool.Release(owner, ref.Generation);
+        }
+    }
+
+    // Purge pending demand for prior revisions.
+    std::vector<VirtualMaterialPageKey> staleKeys;
+    for (const auto& [k, d] : m_PendingDemand)
+    {
+        (void)d;
+        if (k.BundleId == bundleId)
+            staleKeys.push_back(k);
+    }
+    for (const VirtualMaterialPageKey& k : staleKeys)
+        m_PendingDemand.Erase(k);
+
+    ++state->Revision;
+    state->Header = newHeader;
+    state->TailResident = false;
+    state->TailLayer = kNoPage;
+    m_PageTables.ConfigureBundle(newHeader);
+}
+
+bool VirtualMaterialResidencyManager::MarkTailResident(uint32 bundleId, uint32 physicalLayerForTail)
+{
+    BundleState* state = m_Bundles.Find(bundleId);
+    if (!state)
+        return false;
+
+    state->TailResident = true;
+    state->TailLayer = physicalLayerForTail;
+    for (uint8 mip = state->Header.TailStartMip; mip < state->Header.Mips.size(); ++mip)
+    {
+        const VirtualMaterialMipDesc& desc = state->Header.Mips[mip];
+        for (uint32 py = 0; py < desc.PagesY; ++py)
+        {
+            for (uint32 px = 0; px < desc.PagesX; ++px)
+                m_PageTables.SetMapping(bundleId, mip, px, py, physicalLayerForTail, mip);
+        }
+    }
+    return true;
+}
+
+void VirtualMaterialResidencyManager::SubmitUvDemand(uint32 bundleId, float32 uMin, float32 vMin,
+                                                     float32 uMax, float32 vMax, uint8 desiredMip,
+                                                     float32 projectedCoverage,
+                                                     float32 distanceSq)
+{
+    const BundleState* state = m_Bundles.Find(bundleId);
+    if (!state || !state->TailResident || state->Header.Mips.empty())
+        return;
+
+    const float32 u0 = std::clamp(std::min(uMin, uMax), 0.0f, 1.0f);
+    const float32 u1 = std::clamp(std::max(uMin, uMax), 0.0f, 1.0f);
+    const float32 v0 = std::clamp(std::min(vMin, vMax), 0.0f, 1.0f);
+    const float32 v1 = std::clamp(std::max(vMin, vMax), 0.0f, 1.0f);
+
+    uint8 selectedMip = static_cast<uint8>(
+        std::min<uint32>(desiredMip, state->Header.TailStartMip));
+
+    auto pageBoundsForMip = [&](uint8 mip, uint32& outPx0, uint32& outPy0, uint32& outPx1,
+                                uint32& outPy1) {
+        const VirtualMaterialMipDesc& desc = state->Header.Mips[mip];
+        const float32 maxX = static_cast<float32>(std::max(1u, desc.Width) - 1u);
+        const float32 maxY = static_cast<float32>(std::max(1u, desc.Height) - 1u);
+        const uint32 tx0 = static_cast<uint32>(std::floor(u0 * maxX));
+        const uint32 ty0 = static_cast<uint32>(std::floor(v0 * maxY));
+        const uint32 tx1 = static_cast<uint32>(std::floor(u1 * maxX));
+        const uint32 ty1 = static_cast<uint32>(std::floor(v1 * maxY));
+        outPx0 = ClampU32(tx0 / kVirtualPageLogicalSize, 0u, std::max(1u, desc.PagesX) - 1u);
+        outPy0 = ClampU32(ty0 / kVirtualPageLogicalSize, 0u, std::max(1u, desc.PagesY) - 1u);
+        outPx1 = ClampU32(tx1 / kVirtualPageLogicalSize, 0u, std::max(1u, desc.PagesX) - 1u);
+        outPy1 = ClampU32(ty1 / kVirtualPageLogicalSize, 0u, std::max(1u, desc.PagesY) - 1u);
+    };
+
+    uint32 px0 = 0, py0 = 0, px1 = 0, py1 = 0;
+    while (selectedMip < state->Header.TailStartMip)
+    {
+        pageBoundsForMip(selectedMip, px0, py0, px1, py1);
+        const uint64 tileSpan = static_cast<uint64>(px1 - px0 + 1u) * (py1 - py0 + 1u);
+        if (tileSpan <= m_Budget.MaxPagesPerDrawRequest)
+            break;
+        ++selectedMip;
+    }
+    if (selectedMip >= state->Header.TailStartMip)
+        return;
+
+    pageBoundsForMip(selectedMip, px0, py0, px1, py1);
+    for (uint32 py = py0; py <= py1; ++py)
+    {
+        for (uint32 px = px0; px <= px1; ++px)
+        {
+            // Enqueue any missing coarser ancestors first, then the requested page.
+            VirtualMaterialPageKey cur{bundleId, state->Revision, selectedMip, px, py};
+            std::vector<std::pair<VirtualMaterialPageKey, bool>> chain;
+            chain.emplace_back(cur, false);
+            while (cur.MipLevel + 1u < state->Header.TailStartMip)
+            {
+                cur = cur.Parent();
+                if (m_SlotPool.SlotOf(cur) == kNoResidentSlot)
+                    chain.emplace_back(cur, true);
+            }
+            for (const auto& [k, isCoarse] : chain)
+            {
+                if (m_SlotPool.SlotOf(k) != kNoResidentSlot)
+                {
+                    m_SlotPool.Touch(k, distanceSq);
+                    continue;
+                }
+                DemandEntry& entry = m_PendingDemand.GetOrInsert(k);
+                entry.ProjectedCoverage = std::max(entry.ProjectedCoverage, projectedCoverage);
+                entry.DistanceSq = entry.DistanceSq == 0.0f
+                                       ? distanceSq
+                                       : std::min(entry.DistanceSq, distanceSq);
+                entry.IsCoarseAncestor = entry.IsCoarseAncestor || isCoarse;
+            }
+        }
+    }
+}
+
+void VirtualMaterialResidencyManager::SubmitFeedbackRequests(
+    std::span<const VirtualMaterialPageKey> feedback, float32 baseDistanceSq)
+{
+    for (const VirtualMaterialPageKey& req : feedback)
+    {
+        const BundleState* state = m_Bundles.Find(req.BundleId);
+        if (!state || !state->TailResident || req.MipLevel >= state->Header.TailStartMip)
+            continue;
+        VirtualMaterialPageKey keyed = req;
+        keyed.Revision = state->Revision;
+        if (m_SlotPool.SlotOf(keyed) != kNoResidentSlot)
+        {
+            m_SlotPool.Touch(keyed, baseDistanceSq);
+            continue;
+        }
+        DemandEntry& entry = m_PendingDemand.GetOrInsert(keyed);
+        entry.ProjectedCoverage = std::max(entry.ProjectedCoverage, 1.0f);
+        entry.DistanceSq =
+            entry.DistanceSq == 0.0f ? baseDistanceSq : std::min(entry.DistanceSq, baseDistanceSq);
+    }
+}
+
+std::vector<VirtualMaterialLoadRequest> VirtualMaterialResidencyManager::BeginFrame(
+    uint64 frameIndex)
+{
+    m_CurrentFrame = frameIndex;
+    m_UploadsPublishedThisFrame = 0u;
+    m_TableUpdatesThisFrame = 0u;
+    m_SlotPool.BeginFrame(frameIndex);
+
+    // Reclaim any conventional allocations whose retirement frame has passed.
+    for (auto& [id, state] : m_Bundles)
+    {
+        (void)id;
+        if (state.ConventionalBytes > 0u && frameIndex > state.RetireAfterFrame)
+        {
+            m_TotalConventionalBytes -= state.ConventionalBytes;
+            state.ConventionalBytes = 0u;
+            state.RetireAfterFrame = UINT64_MAX;
+        }
+    }
+
+    // Clear page table entries for any previously mapped key whose slot was evicted/quarantined.
+    for (const auto& [id, state] : m_Bundles)
+    {
+        for (uint8 mip = 0u; mip < state.Header.TailStartMip && mip < state.Header.Mips.size();
+             ++mip)
+        {
+            const VirtualMaterialMipDesc& desc = state.Header.Mips[mip];
+            for (uint32 py = 0; py < desc.PagesY; ++py)
+            {
+                for (uint32 px = 0; px < desc.PagesX; ++px)
+                {
+                    const VirtualMaterialResolvedPage mapped =
+                        m_PageTables.Resolve(id, mip, px, py);
+                    if (!mapped.IsFallback && mapped.PhysicalLayer != kNoPage)
+                    {
+                        const VirtualMaterialPageKey key{id, state.Revision, mip, px, py};
+                        if (m_SlotPool.SlotOf(key) == kNoResidentSlot)
+                            m_PageTables.ClearMapping(id, mip, px, py);
+                    }
+                }
+            }
+        }
+    }
+
+    struct RankedDemand
+    {
+        VirtualMaterialPageKey Key;
+        DemandEntry Info;
+    };
+    std::vector<RankedDemand> candidates;
+    candidates.reserve(m_PendingDemand.Size());
+    for (const auto& [k, d] : m_PendingDemand)
+        candidates.push_back(RankedDemand{k, d});
+
+    std::sort(candidates.begin(), candidates.end(), [](const RankedDemand& a, const RankedDemand& b) {
+        if (a.Info.IsCoarseAncestor != b.Info.IsCoarseAncestor)
+            return a.Info.IsCoarseAncestor > b.Info.IsCoarseAncestor;
+        if (a.Key.MipLevel != b.Key.MipLevel)
+            return a.Key.MipLevel > b.Key.MipLevel; // coarser first
+        if (std::fabs(a.Info.ProjectedCoverage - b.Info.ProjectedCoverage) > 1.0e-5f)
+            return a.Info.ProjectedCoverage > b.Info.ProjectedCoverage;
+        if (a.Info.DistanceSq != b.Info.DistanceSq)
+            return a.Info.DistanceSq < b.Info.DistanceSq;
+        return a.Key < b.Key;
+    });
+
+    std::vector<VirtualMaterialLoadRequest> requests;
+    const uint32 cap = std::min<uint32>(m_Budget.MaxReadsPerFrame,
+                                        static_cast<uint32>(candidates.size()));
+    uint32 rank = 0u;
+    for (uint32 i = 0; i < cap; ++i)
+    {
+        const RankedDemand& cand = candidates[i];
+        const BundleState* state = m_Bundles.Find(cand.Key.BundleId);
+        if (!state || state->Revision != cand.Key.Revision)
+            continue;
+
+        const ResidentSlotRef acquired = m_SlotPool.Acquire(cand.Key, cand.Info.DistanceSq);
+        if (!acquired.IsResident())
+            continue;
+
+        requests.push_back(
+            VirtualMaterialLoadRequest{cand.Key, acquired.Generation, rank++, cand.Info.DistanceSq});
+    }
+
+    m_PendingDemand.Clear();
+    return requests;
+}
+
+bool VirtualMaterialResidencyManager::CompleteUpload(const VirtualMaterialPageKey& key,
+                                                     uint32 expectedSlotGeneration)
+{
+    const BundleState* state = m_Bundles.Find(key.BundleId);
+    if (!state || state->Revision != key.Revision || !state->TailResident)
+        return false;
+
+    const ResidentSlotRef current = m_SlotPool.Find(key);
+    if (!current.IsResident() || current.Generation != expectedSlotGeneration)
+        return false;
+
+    if (m_UploadsPublishedThisFrame >= m_Budget.MaxUploadsPerFrame ||
+        m_TableUpdatesThisFrame >= m_Budget.MaxTableUpdatesPerFrame)
+    {
+        return false;
+    }
+
+    m_PageTables.SetMapping(key.BundleId, key.MipLevel, key.PageX, key.PageY, current.Slot,
+                            key.MipLevel);
+    ++m_UploadsPublishedThisFrame;
+    ++m_TableUpdatesThisFrame;
+    return true;
+}
+
+void VirtualMaterialResidencyManager::EndFramePublish(uint64 frameIndex)
+{
+    m_PageTables.PublishFrame(frameIndex);
+}
+
+uint64 VirtualMaterialResidencyManager::TotalResidentAndTableBytes() const
+{
+    return m_Plan.PoolBytes + m_TotalTailBytes + m_PageTables.TableByteSize() +
+           m_TotalConventionalBytes;
+}
+
+uint32 VirtualMaterialResidencyManager::BundleRevision(uint32 bundleId) const
+{
+    const BundleState* state = m_Bundles.Find(bundleId);
+    return state ? state->Revision : 0u;
+}
+
+bool VirtualMaterialResidencyManager::IsBundleVirtualReady(uint32 bundleId) const
+{
+    const BundleState* state = m_Bundles.Find(bundleId);
+    return state != nullptr && state->TailResident && !m_Plan.UseConventionalFallback;
+}
+
+} // namespace GameEngine::PageStreaming

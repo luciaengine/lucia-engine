@@ -42,6 +42,8 @@ add_library(PageStreaming OBJECT
     Source/PageFaceSeams.cpp
     Source/TerrainPageContainer.cpp
     Source/NonInheritedFile.cpp
+    Source/VirtualMaterial/VirtualMaterialCooker.cpp
+    Source/VirtualMaterial/VirtualMaterialResidency.cpp
 )
 
 target_compile_features(PageStreaming PUBLIC cxx_std_20)
@@ -74,3 +76,31 @@ target_link_libraries(PageStreaming
         # The exact-endpoint BC4 encode and decode of Bc5 pages.
         BlockCompression
 )
+
+if(BUILD_TESTING AND NOT TARGET GTest::gtest)
+    find_package(GTest CONFIG QUIET)
+endif()
+
+if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE AND (GTest_FOUND OR TARGET GTest::gtest))
+    add_executable(VirtualMaterialTextureTests
+        Tests/VirtualMaterialTextureTests.cpp
+        Source/VirtualMaterial/VirtualMaterialCooker.cpp
+        Source/VirtualMaterial/VirtualMaterialResidency.cpp
+        Source/PageAddress.cpp
+    )
+    target_include_directories(VirtualMaterialTextureTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+    )
+    target_link_libraries(VirtualMaterialTextureTests PRIVATE
+        BlockCompression
+        Types
+        Mathematics
+        Memory
+        Logger
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(VirtualMaterialTextureTests)
+    ge_stage_runtime_dependencies(VirtualMaterialTextureTests)
+    add_test(NAME VirtualMaterialTextureTests COMMAND VirtualMaterialTextureTests)
+endif()
