@@ -20,6 +20,7 @@
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RenderTargetTextures.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
 
 #include <algorithm>
@@ -93,14 +94,24 @@ void PageResourceContext::Shutdown()
     }
     m_OwnedEntities.clear();
 
-    Engine::Renderer::RenderTargetTextures* targets = m_HostViews ? &m_HostViews->Targets() : nullptr;
+    Engine::Renderer::RenderTargetTextures* targets = m_HostViews ? &m_HostViews->Targets() : m_OwnedTargets.get();
     m_Textures.DestroyAll(m_RenderServices, targets);
     m_Resources.DestroyAll(m_RenderServices);
+    m_OwnedTargets.reset();
     m_Skins.Clear();
 
     m_World = nullptr;
     m_RenderServices = nullptr;
     m_HostViews = nullptr;
+}
+
+Engine::Renderer::RenderTargetTextures* PageResourceContext::EnsureRenderTargets()
+{
+    if (m_HostViews)
+        return &m_HostViews->Targets();
+    if (!m_OwnedTargets && m_RenderServices)
+        m_OwnedTargets = std::make_unique<Engine::Renderer::RenderTargetTextures>(*m_RenderServices);
+    return m_OwnedTargets.get();
 }
 
 bool PageResourceContext::ResolveEntity(uint64_t id, std::string_view call, ECS::EntityHandle& outEntity) const
@@ -393,20 +404,18 @@ bool PageResourceContext::DestroyTexture(uint32_t texture, std::string_view call
     if (!m_Textures.GpuTexture(texture, call).IsValid() || !RequireRenderer(m_RenderServices, call))
         return false;
     m_Resources.UnbindTexture(*m_RenderServices, texture);
-    Engine::Renderer::RenderTargetTextures* targets = m_HostViews ? &m_HostViews->Targets() : nullptr;
+    Engine::Renderer::RenderTargetTextures* targets = m_HostViews ? &m_HostViews->Targets() : m_OwnedTargets.get();
     return m_Textures.Destroy(m_RenderServices, targets, texture, call);
 }
 
 uint32_t PageResourceContext::CreateRenderTarget(const PageTextureDesc& desc, std::string_view call)
 {
-    Engine::Renderer::RenderTargetTextures* targets = m_HostViews ? &m_HostViews->Targets() : nullptr;
-    return m_Textures.CreateRenderTarget(m_RenderServices, targets, desc, call);
+    return m_Textures.CreateRenderTarget(m_RenderServices, EnsureRenderTargets(), desc, call);
 }
 
 bool PageResourceContext::ResizeRenderTarget(uint32_t texture, uint32_t width, uint32_t height, std::string_view call)
 {
-    Engine::Renderer::RenderTargetTextures* targets = m_HostViews ? &m_HostViews->Targets() : nullptr;
-    if (!m_Textures.ResizeRenderTarget(m_RenderServices, targets, texture, width, height, call))
+    if (!m_Textures.ResizeRenderTarget(m_RenderServices, EnsureRenderTargets(), texture, width, height, call))
         return false;
     if (m_RenderServices)
         m_Resources.RebindTexture(*m_RenderServices, texture, m_Textures.GpuTexture(texture, call));

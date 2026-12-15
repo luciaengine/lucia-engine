@@ -345,7 +345,16 @@ TEST(ThreeJsRuntimeTests, NativeAbiBridgeHeapAndEntityRoundTrip)
     EXPECT_EQ(world.GetEntityCount(), 0u);
 }
 
-TEST(ThreeJsRuntimeTests, UnmodifiedThreeJsMainRunsAndAnimatesNatively)
+struct DemoExpectation
+{
+    size_t MinEntities = 1;
+    size_t MinMeshes = 1;
+    size_t MinMaterials = 1;
+    size_t MinTextures = 0;
+    size_t MinChangedMeshes = 1;
+};
+
+void RunThreeJsExampleAndVerify(const char* relativeEntry, const DemoExpectation& expected)
 {
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
     const std::filesystem::path threeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
@@ -366,7 +375,7 @@ TEST(ThreeJsRuntimeTests, UnmodifiedThreeJsMainRunsAndAnimatesNatively)
         GTEST_SKIP() << "RenderServices did not initialize";
 
     ThreeJsSessionConfig config;
-    config.EntryScript = sourceRoot / "Apps/WebLibrary/examples/three/main.js";
+    config.EntryScript = sourceRoot / relativeEntry;
     config.ThreeRoot = threeRoot;
     config.WebLibraryRoot = webLibraryRoot;
     config.Viewport = {1280, 720, 1.0};
@@ -378,12 +387,13 @@ TEST(ThreeJsRuntimeTests, UnmodifiedThreeJsMainRunsAndAnimatesNatively)
 
     const ThreeJsSessionStatus startStatus = session.GetStatus();
     EXPECT_TRUE(startStatus.Running);
-    EXPECT_GE(startStatus.EntityCount, 8u);
-    EXPECT_GE(startStatus.MeshCount, 5u);
-    EXPECT_GE(startStatus.MaterialCount, 6u);
+    EXPECT_GE(startStatus.EntityCount, expected.MinEntities);
+    EXPECT_GE(startStatus.MeshCount, expected.MinMeshes);
+    EXPECT_GE(startStatus.MaterialCount, expected.MinMaterials);
+    EXPECT_GE(startStatus.TextureCount, expected.MinTextures);
 
     const auto transformsBefore = SnapshotMeshTransforms(world);
-    ASSERT_GE(transformsBefore.size(), 5u);
+    ASSERT_GE(transformsBefore.size(), expected.MinMeshes);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     ASSERT_TRUE(session.Tick(0.05f, error)) << error;
@@ -401,7 +411,7 @@ TEST(ThreeJsRuntimeTests, UnmodifiedThreeJsMainRunsAndAnimatesNatively)
             ++changedCount;
         }
     }
-    EXPECT_GE(changedCount, 2u);
+    EXPECT_GE(changedCount, expected.MinChangedMeshes);
 
     session.Stop();
     EXPECT_FALSE(session.IsRunning());
@@ -412,6 +422,26 @@ TEST(ThreeJsRuntimeTests, UnmodifiedThreeJsMainRunsAndAnimatesNatively)
     EXPECT_EQ(world.GetEntityCount(), 0u);
 
     renderServices.Shutdown();
+}
+
+TEST(ThreeJsRuntimeTests, UnmodifiedThreeJsMainRunsAndAnimatesNatively)
+{
+    RunThreeJsExampleAndVerify("Apps/WebLibrary/examples/three/main.js",
+                               DemoExpectation{.MinEntities = 8,
+                                               .MinMeshes = 5,
+                                               .MinMaterials = 6,
+                                               .MinTextures = 0,
+                                               .MinChangedMeshes = 2});
+}
+
+TEST(ThreeJsRuntimeTests, OpenWaterOceanDemoRunsAndAnimatesNatively)
+{
+    RunThreeJsExampleAndVerify("Apps/WebLibrary/examples/open-water/main.js",
+                               DemoExpectation{.MinEntities = 6,
+                                               .MinMeshes = 5,
+                                               .MinMaterials = 5,
+                                               .MinTextures = 1,
+                                               .MinChangedMeshes = 1});
 }
 
 } // namespace
