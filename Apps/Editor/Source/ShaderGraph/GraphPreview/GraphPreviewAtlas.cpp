@@ -152,12 +152,19 @@ struct GraphPreviewAtlas::State
 
 struct GraphPreviewAtlas::FramePlan
 {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // Cell embeds 16-byte-aligned PreviewPushConstants.
+#endif
     struct Cell
     {
         CellDraw Request;
         uint32_t X = 0, Y = 0;
         PreviewPushConstants Constants{};
     };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
     struct PreparedCell
     {
         Engine::Renderer::PreparedDrawBindings Bindings;

@@ -166,7 +166,8 @@ class MoveOnlyFunction<Result(Arguments...)>
     {
         if constexpr (std::is_pointer_v<Callable> || std::is_member_pointer_v<Callable>)
             return callable == nullptr;
-        return false;
+        else
+            return false;
     }
 
     template <typename Signature>

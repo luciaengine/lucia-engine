@@ -136,7 +136,7 @@ TEST(WeatherManager, ExposedAndShelteredGatesShareMetalAndKeepRustThroughDryingA
                 EXPECT_EQ(mesh.materialAssetGuid.Guid, metal);
                 const bool outside = pose.Position.X < 0;
                 EXPECT_FLOAT_EQ(surface.Wetness, outside ? wet : 0);
-                EXPECT_FLOAT_EQ(surface.Rust, outside ? rust : 0);
+                EXPECT_DOUBLE_EQ(surface.Rust, outside ? static_cast<float64>(rust) : 0.0);
                 if (outside) ++outsideCount;
                 else ++shelteredCount;
             });

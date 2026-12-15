@@ -137,8 +137,6 @@ std::string FormatValue(float v, const char* suffix)
 
 void RegisterAnimatorInspector()
 {
-    constexpr int kAnimatorSortKey = 33;
-
     {
         Editor::EditorComponentTraits traits;
         traits.DisplayName = "Animator";

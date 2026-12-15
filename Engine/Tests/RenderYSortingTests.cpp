@@ -28,7 +28,7 @@ TEST(RenderYSorting, GroundPointUsesEntityOriginAndTransformedOffset)
     const float32 forward[]{0, 0, 1};
     const auto key = MakeRenderSortKey(data, 999, position, forward);
     EXPECT_TRUE(data.Authored);
-    EXPECT_FLOAT_EQ(key.Depth, -4.0f);
+    EXPECT_DOUBLE_EQ(key.Depth, -4.0);
 }
 
 TEST(RenderYSorting, ManualLayerAndOrderTakePriorityOverGroundPoint)
@@ -79,8 +79,8 @@ TEST(RenderYSorting, OutermostGroupUsesItsGroundPointAndKeepsMembersContiguous)
     const float32 forward[]{0, 0, 1};
     const auto key = MakeRenderSortKey(data, 100, position, forward);
     EXPECT_EQ(key.Group, parent.GetHandle());
-    EXPECT_FLOAT_EQ(key.Depth, 7);
-    EXPECT_FLOAT_EQ(key.MemberDepth, -10);
+    EXPECT_DOUBLE_EQ(key.Depth, 7.0);
+    EXPECT_DOUBLE_EQ(key.MemberDepth, -10.0);
 }
 
 TEST(RenderYSorting, GroupPresenceTracksAuthoredChangesIncludingDisabledAncestors)

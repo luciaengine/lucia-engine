@@ -16,10 +16,10 @@ void MakeTransform(Components::WorldTransform& m, float32 x, float32 y, float32 
     m.Position = Mathematics::WorldPosition{x, y, z};
 }
 
-float32 BottomEdgeY(const SpriteQuadPlacement& p) { return p.Center.Y - p.AxisY[1]; }
-float32 TopEdgeY(const SpriteQuadPlacement& p) { return p.Center.Y + p.AxisY[1]; }
-float32 LeftEdgeX(const SpriteQuadPlacement& p) { return p.Center.X - p.AxisX[0]; }
-float32 RightEdgeX(const SpriteQuadPlacement& p) { return p.Center.X + p.AxisX[0]; }
+float32 BottomEdgeY(const SpriteQuadPlacement& p) { return static_cast<float32>(p.Center.Y - p.AxisY[1]); }
+float32 TopEdgeY(const SpriteQuadPlacement& p) { return static_cast<float32>(p.Center.Y + p.AxisY[1]); }
+float32 LeftEdgeX(const SpriteQuadPlacement& p) { return static_cast<float32>(p.Center.X - p.AxisX[0]); }
+float32 RightEdgeX(const SpriteQuadPlacement& p) { return static_cast<float32>(p.Center.X + p.AxisX[0]); }
 
 constexpr float32 kEps = 1.0e-5f;
 

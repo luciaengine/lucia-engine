@@ -204,7 +204,7 @@ class OceanReadbackPreparationTest : public ::testing::Test
         ASSERT_NO_FATAL_FAILURE(CreateConstantField(source, sampler));
         Readback readback;
         ASSERT_TRUE(readback.Initialize(m_Device.get()));
-        const auto inputs = [&](float camera, float seaLevel)
+        const auto inputs = [&](float camera, [[maybe_unused]] float seaLevel)
         {
             readback.BeginFrame(OceanSnapEye{OceanAnchor{}, camera, 0.0f});
             if constexpr (kHeight)

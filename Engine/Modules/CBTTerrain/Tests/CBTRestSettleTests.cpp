@@ -205,7 +205,8 @@ void ApplyShaping(CBTFrameParams& params, const Shaping& shaping, float nearBias
 void BuildParams(CBTFrameParams& params, const Pose& pose, const Shaping& shaping = {})
 {
     using namespace GameEngine::Mathematics;
-    params = CBTFrameParams{};
+    CBTFrameParams fresh;
+    params = fresh;
     params.TerrainSize[0] = kTerrainSizeM;
     params.TerrainSize[1] = kTerrainSizeM;
     params.TerrainSize[2] = kHeightScale;
@@ -1625,7 +1626,8 @@ void BuildSphereParams(CBTFrameParams& params, const SurfacePose& pose, const Sh
 {
     using namespace GameEngine::Mathematics;
     const TestPlanet& planet = kShippedTestPlanet;
-    params = CBTFrameParams{};
+    CBTFrameParams fresh;
+    params = fresh;
     WritePlanet(params, planet);
     const float latitude = ToRadians(pose.SurfacePoint.x), longitude = ToRadians(pose.SurfacePoint.y);
     const Vector3 up(std::cos(latitude) * std::cos(longitude), std::sin(latitude),
