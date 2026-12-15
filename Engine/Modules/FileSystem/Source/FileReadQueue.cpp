@@ -154,6 +154,9 @@ FileReadResult ReadRange(const FileRead& read, const ReadHook& afterOpen, uint64
                         ? "Short read: " + PathToUtf8(path) + " has no bytes from byte " + std::to_string(read.Offset) + " to its end"
                         : "Short read: " + PathToUtf8(path) + " has no bytes " + std::to_string(read.Offset) + " to " +
                               std::to_string(read.Offset + bytes));
+    if (bytes > read.MaximumBytes)
+        return Fail("the file " + PathToUtf8(path) + " exceeds the read byte limit (" + std::to_string(bytes) +
+                    " > " + std::to_string(read.MaximumBytes) + ")");
     // A file that was just opened is at byte 0.
     if (read.Offset != 0 && !reader.SeekTo(read.Offset))
         return Fail("the file " + PathToUtf8(path) + " could not be read");

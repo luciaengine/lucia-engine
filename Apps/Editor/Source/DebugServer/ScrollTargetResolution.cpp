@@ -5,7 +5,9 @@
 
 namespace GameEngine
 {
-ScrollView* ResolveScrollTarget(UIElement* element)
+namespace
+{
+ScrollView* ResolveScrollTargetDown(UIElement* element)
 {
     if (!element)
         return nullptr;
@@ -16,13 +18,28 @@ ScrollView* ResolveScrollTarget(UIElement* element)
     // a ScrollView placed under the mount node still resolves.
     if (auto* mount = dynamic_cast<Mount*>(element))
     {
-        if (ScrollView* found = ResolveScrollTarget(mount->GetTarget()))
+        if (ScrollView* found = ResolveScrollTargetDown(mount->GetTarget()))
             return found;
     }
     for (auto& child : element->GetChildren())
     {
-        if (ScrollView* found = ResolveScrollTarget(child.get()))
+        if (ScrollView* found = ResolveScrollTargetDown(child.get()))
             return found;
+    }
+    return nullptr;
+}
+} // namespace
+
+ScrollView* ResolveScrollTarget(UIElement* element)
+{
+    if (!element)
+        return nullptr;
+    if (ScrollView* found = ResolveScrollTargetDown(element))
+        return found;
+    for (UIElement* cur = element->GetParent(); cur; cur = cur->GetParent())
+    {
+        if (auto* scroll = dynamic_cast<ScrollView*>(cur))
+            return scroll;
     }
     return nullptr;
 }

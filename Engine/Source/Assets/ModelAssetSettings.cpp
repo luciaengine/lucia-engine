@@ -37,6 +37,42 @@ bool ModelAssetSettings::ParseRigKindMeta(const std::string& value, ModelRigKind
     return false;
 }
 
+const char* ModelAssetSettings::UnwrapModeToMeta(ModelUVUnwrapMode mode)
+{
+    switch (mode)
+    {
+    case ModelUVUnwrapMode::Auto: return "auto";
+    case ModelUVUnwrapMode::UV0:  return "uv0";
+    case ModelUVUnwrapMode::UV1:  return "uv1";
+    default:                      return "off";
+    }
+}
+
+bool ModelAssetSettings::ParseUnwrapModeMeta(const std::string& value, ModelUVUnwrapMode& out)
+{
+    if (value == "auto")
+    {
+        out = ModelUVUnwrapMode::Auto;
+        return true;
+    }
+    if (value == "uv0")
+    {
+        out = ModelUVUnwrapMode::UV0;
+        return true;
+    }
+    if (value == "uv1")
+    {
+        out = ModelUVUnwrapMode::UV1;
+        return true;
+    }
+    if (value == "off" || value.empty())
+    {
+        out = ModelUVUnwrapMode::Off;
+        return true;
+    }
+    return false;
+}
+
 ModelAssetSettings ModelAssetSettings::Load(const AssetRegistry& registry,
                                             const std::filesystem::path& assetPath)
 {
@@ -48,6 +84,21 @@ ModelAssetSettings ModelAssetSettings::Load(const AssetRegistry& registry,
         ParseRigKindMeta(value, settings.RigKind);
     if (registry.TryGetMetaValue(assetPath, kModelCutLeafGeometryMetaKey, value))
         settings.CutLeafGeometry = value == "true";
+    if (registry.TryGetMetaValue(assetPath, kUnwrapUVsKey, value))
+        ParseUnwrapModeMeta(value, settings.UnwrapUVs);
+    if (registry.TryGetMetaValue(assetPath, kUnwrapResolutionKey, value))
+    {
+        if (const auto resolution = ParseUnsigned(value);
+            resolution && *resolution >= kMinUnwrapResolution && *resolution <= kMaxUnwrapResolution)
+        {
+            settings.UnwrapResolution = static_cast<uint32>(*resolution);
+        }
+    }
+    if (registry.TryGetMetaValue(assetPath, kUnwrapMarginPixelsKey, value))
+    {
+        if (const auto margin = ParseUnsigned(value); margin && *margin <= kMaxUnwrapMarginPixels)
+            settings.UnwrapMarginPixels = static_cast<uint32>(*margin);
+    }
     if (registry.TryGetMetaValue(assetPath, kImpostorKey, value))
         settings.Impostor = value == "true";
     if (registry.TryGetMetaValue(assetPath, kModelImpostorScreenHeightMetaKey, value))

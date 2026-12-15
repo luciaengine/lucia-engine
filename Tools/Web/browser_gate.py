@@ -44,7 +44,10 @@ def FindChrome() -> str:
     if override:
         return override
     if sys.platform == "darwin":
-        candidates = [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+        candidates = [
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+        ]
     elif sys.platform == "win32":
         candidates = [
             Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))

@@ -1927,12 +1927,12 @@ void ShadowMapRenderFeature::LogCascadeCacheStatsPeriodic(Rendering::ViewId view
     }
     // Each cascade keeps its own layer, so the storm rule reads each cascade's window. It warns on the first window
     // of a cascade's episode only, then drops to Info.
+    const auto stormWindows = EvaluateCascadeCacheStormWindows(windows, cascadeReasons, enabled, kLogPeriodFrames);
     bool warnedStorm = false;
     for (uint32_t cascade = 0; cascade < CascadeShadowCache::kMaxCascadesPerView; ++cascade)
     {
         const CascadeShadowCache::Stats& cascadeWindow = windows.Cascades[cascade];
-        const bool stormWindow =
-            IsCascadeCacheStormWindow(cascadeWindow, cascadeReasons[cascade], enabled, kLogPeriodFrames);
+        const bool stormWindow = stormWindows[cascade];
         const bool wasStormActive = m_CascadeShadowCache.ExchangeStormActive(viewId, cascade, stormWindow);
         if (!stormWindow || wasStormActive)
             continue;

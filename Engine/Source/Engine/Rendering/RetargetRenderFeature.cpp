@@ -91,7 +91,6 @@ bool RetargetRenderFeature::Initialize(::GameEngine::Rendering::IDevice* device)
 void RetargetRenderFeature::BeginFrame(uint32_t frameIndex)
 {
     if (!m_Initialized) return;
-    m_FrameIndex = frameIndex;
     m_DataStore.BeginFrame(frameIndex);
 }
 

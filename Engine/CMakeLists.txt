@@ -70,6 +70,7 @@ set(ENGINE_SOURCES
     Source/Assets/LodAssetSettings.cpp
     Source/Assets/ProjectLodReimport.cpp
     Source/Assets/ModelAssetSettings.cpp
+    Source/Assets/MeshUVUnwrap.cpp
     Source/Assets/BoneLOD/BoneLODAssetSettings.cpp
     Source/Assets/BoneLOD/ModelBoneLOD.cpp
     Source/Assets/BoneLOD/ModelAssetBoneLOD.cpp
@@ -2529,14 +2530,6 @@ endif()
                 Tests/ImpostorBakerTests.cpp
                 Tests/ImpostorAtlasCacheTests.cpp
                 Tests/ImpostorFrameCameraTests.cpp)
-
-            ge_add_render_services_test(ComputeDescriptorScratchTests
-                Tests/ComputeDescriptorScratchTests.cpp)
-            target_compile_definitions(ComputeDescriptorScratchTests PRIVATE
-                GE_DESCRIPTOR_ALLOCATION_COUNTING=$<NOT:$<BOOL:${ENABLE_MIMALLOC}>>)
-            if(NOT ENABLE_MIMALLOC)
-                target_sources(ComputeDescriptorScratchTests PRIVATE ${_allocation_hook_source})
-            endif()
 
             # Opt-in render checks no gate runs: the Slang lane's parity gate, which needs an
             # external slangc (GE_SLANGC), and the manual microbenchmarks of the extraction

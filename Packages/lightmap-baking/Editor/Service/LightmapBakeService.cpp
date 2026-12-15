@@ -1,8 +1,12 @@
 #include "Service/LightmapBakeService.h"
 #include "Service/LightmapBakeSelection.h"
 #include "Assets/AssetManager.h"
+#include "Assets/AssetRegistry.h"
 #include "Assets/MaterialAsset.h"
+#include "Assets/MeshUVUnwrap.h"
 #include "Assets/ModelAsset.h"
+#include "Assets/ModelAssetSettings.h"
+#include "Assets/RuntimeAssetMetadata.h"
 #include "Assets/TextureAsset.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Name.h"
@@ -218,7 +222,8 @@ struct BakeSession
     }
 };
 
-Snapshot SnapshotMesh(ECS::World& world, uint64_t id, bool receiver, AssetManager& assets, bool inspectOnly=false)
+Snapshot SnapshotMesh(ECS::World& world, uint64_t id, bool receiver, AssetManager& assets, bool inspectOnly=false,
+                      uint32_t unwrapResolution=1024, uint32_t unwrapPadding=4)
 {
     Snapshot result;
     result.Entity = ECS::EntityHandle::FromBits(id); result.Receiver = receiver;
@@ -248,7 +253,33 @@ Snapshot SnapshotMesh(ECS::World& world, uint64_t id, bool receiver, AssetManage
     if (geometry.HasMorphTargets()) throw std::runtime_error("Morph-target geometry is not supported by static lightmap baking.");
     result.BakeMesh.LocalToWorld = PoseMatrix(*transform) * glm::make_mat4(geometry.SourceNodeTransform);
     if (receiver && (!geometry.HasTexCoords1() || geometry.HasOwnVertexLODs()))
-        throw std::runtime_error("Receiver needs a second UV set for lightmaps, shared by all of its detail levels.");
+    {
+        const bool canAutoUnwrap = !geometry.HasOwnVertexLODs() && HasMeshUVUnwrapProvider();
+        if (!canAutoUnwrap)
+            throw std::runtime_error("Receiver needs a second UV set for lightmaps, shared by all of its detail levels.");
+        if (!inspectOnly)
+        {
+            UVUnwrapOptions unwrapOptions{};
+            unwrapOptions.Channel = UVUnwrapChannel::UV1;
+            unwrapOptions.Resolution = unwrapResolution;
+            unwrapOptions.MarginPixels = unwrapPadding;
+            UVUnwrapResult unwrapResult;
+            if (!UnwrapMeshUVs(result.Geometry, unwrapOptions, &unwrapResult))
+                throw std::runtime_error(unwrapResult.Error.empty() ? "Lightmap UV1 unwrap failed." : unwrapResult.Error);
+            if (!model.GetPath().empty())
+            {
+                AssetRegistry& registry = assets.GetRegistry();
+                registry.SetMetaValue(model.GetPath(), kModelUnwrapUVsMetaKey,
+                                      ModelAssetSettings::UnwrapModeToMeta(ModelUVUnwrapMode::UV1));
+                registry.SetMetaValue(model.GetPath(), kModelUnwrapResolutionMetaKey,
+                                      std::to_string(unwrapResolution));
+                registry.SetMetaValue(model.GetPath(), kModelUnwrapMarginPixelsMetaKey,
+                                      std::to_string(unwrapPadding));
+                if (!model.GetGUID().IsNull())
+                    assets.RequestAsyncReload(model.GetGUID());
+            }
+        }
+    }
     fs::path materialPath = model.GetPath();
     const auto materialAsset = renderer->materialAssetGuid.IsNull() ? SharedPtr<Asset>{} : load(renderer->materialAssetGuid.ToGuid());
     if (materialAsset && materialAsset->IsLoaded() && materialAsset->GetType()==AssetType::Material)
@@ -465,13 +496,16 @@ json LightmapBakeService::Start(const json& p)
         if (relative.empty() || *relative.begin()==".." || fs::exists(job->Root))
             return {{"error","Bake output must be a new directory inside project assets."}};
         job->Apply = p.value("apply",true);
+        const uint32_t unwrapResolution = p.value("resolution",1024u);
+        if (!unwrapResolution || unwrapResolution>kMaxLightmapResolution) return {{"error","Resolution must be between 1 and 8192 pixels."}};
+        const uint32_t unwrapPadding = p.value("padding",4u);
         std::set<uint64_t> receiverSet(receivers.begin(),receivers.end()), all(occluders.begin(),occluders.end());
         all.insert(receivers.begin(),receivers.end()); job->Meshes.reserve(all.size());
         for (auto id : all)
         {
             try
             {
-                auto snapshot = SnapshotMesh(*world,id,receiverSet.contains(id),assets);
+                auto snapshot = SnapshotMesh(*world,id,receiverSet.contains(id),assets,false,unwrapResolution,unwrapPadding);
                 if (!CastsShadows(snapshot.Renderer)) throw std::runtime_error("Bake geometry must cast shadows; exclude disabled casters.");
                 job->Meshes.push_back(std::move(snapshot));
             }
@@ -483,13 +517,12 @@ json LightmapBakeService::Start(const json& p)
         }
         job->ReceiverCount=static_cast<uint32_t>(receiverSet.size());
         ShadowLightmapBakeOptions options;
-        options.Width = options.Height = p.value("resolution",1024u);
-        if (!options.Width || options.Width>kMaxLightmapResolution) return {{"error","Resolution must be between 1 and 8192 pixels."}};
+        options.Width = options.Height = unwrapResolution;
         options.IndirectSamples = p.value("giSamples",256u); options.IndirectBounces = p.value("bounces",2u);
         options.Denoise = p.value("denoise",true);
         if (p.value("useGpu",true)) options.CreateRayTracer=CreateGpuLightmapRayTracer;
         options.RaysPerSample = p.value("shadowSamples",32u); options.Bias = p.value("bias",0.001f);
-        options.Padding = p.value("padding",4u);
+        options.Padding = unwrapPadding;
         const auto environment = p.value("environmentRadiance",std::vector<float>{0,0,0});
         if (environment.size()!=3) return {{"error","environmentRadiance must have three linear RGB values."}};
         options.EnvironmentRadiance = {environment[0],environment[1],environment[2]};

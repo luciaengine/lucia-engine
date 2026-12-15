@@ -22,6 +22,7 @@ namespace GameEngine {
 class AssetManager;
 struct MeshClusterLODManifest;
 struct MeshletGeometry;
+struct UVUnwrapOptions;
 class ModelBoneLOD;
 struct ModelAssetFbxTestAccess;
 namespace Animation { struct SkeletonData; class AnimationClip; class HumanoidRig; }
@@ -514,6 +515,8 @@ public:
      * @brief Get all meshes
      */
     const Vector<Mesh>& GetMeshes() const { return m_Meshes; }
+    Vector<Mesh>& GetMeshesMutable() { return m_Meshes; }
+    friend bool UnwrapModelUVs(ModelAsset& model, const UVUnwrapOptions& options, std::string* outError);
 
     /// Immutable fine-page directory; coarse meshes remain ordinary model submeshes.
     std::shared_ptr<const MeshClusterLODManifest> GetClusterLODManifest() const { return m_ClusterLODManifest; }

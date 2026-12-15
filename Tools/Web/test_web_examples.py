@@ -54,6 +54,22 @@ def PanelFiles(example: Path) -> list[Path]:
                   if path.suffix in (".html", ".js", ".css") and path.name != "main.js")
 
 
+def IsThreeDemo(example: Path) -> bool:
+    """Three.js LuciaRenderer compatibility demos live outside the D6 gallery rules."""
+    return example.name == "three" or example.name.startswith("three-")
+
+
+def ProvenanceProblems(example: Path, provenance: str) -> list[str]:
+    name = example.name
+    rows = [row for row in provenance.splitlines() if row.startswith("|")]
+    scripts = "\n".join(path.read_text(encoding="utf-8") for path in example.glob("*.js"))
+    problems = []
+    for asset in sorted(set(kAssetName.findall(scripts))):
+        if not any(asset in row and f"`{name}`" in row for row in rows):
+            problems.append(f"ASSET_PROVENANCE.md has no row for {asset} used by `{name}`")
+    return problems
+
+
 def ExampleProblems(example: Path, gallery: str, provenance: str) -> list[str]:
     name = example.name
     problems = []
@@ -95,11 +111,7 @@ def ExampleProblems(example: Path, gallery: str, provenance: str) -> list[str]:
             problems.append(f"the gallery says {name}'s page and panel are {entry.group(2)} lines; "
                             f"they are {panelLines}")
 
-    rows = [row for row in provenance.splitlines() if row.startswith("|")]
-    scripts = "\n".join(path.read_text(encoding="utf-8") for path in example.glob("*.js"))
-    for asset in sorted(set(kAssetName.findall(scripts))):
-        if not any(asset in row and f"`{name}`" in row for row in rows):
-            problems.append(f"ASSET_PROVENANCE.md has no row for {asset} used by `{name}`")
+    problems += ProvenanceProblems(example, provenance)
     return problems
 
 
@@ -109,7 +121,10 @@ def LibraryProblems(library: Path) -> list[str]:
     provenance = (library / "examples" / "ASSET_PROVENANCE.md").read_text(encoding="utf-8")
     problems = [] if examples else ["no examples found"]
     for example in examples:
-        problems += ExampleProblems(example, gallery, provenance)
+        if IsThreeDemo(example):
+            problems += ProvenanceProblems(example, provenance)
+        else:
+            problems += ExampleProblems(example, gallery, provenance)
     # The code every page imports from examples/shared/ is counted once, in the gallery's footer.
     sharedLines = sum(LineCount(path) for path in (library / "examples" / "shared").glob("*.js"))
     shared = re.search(r'data-shared-lines="(\d+)"', gallery)
@@ -224,6 +239,35 @@ class WebExamplesTests(unittest.TestCase):
         shared = self.library / "examples" / "shared" / "page-status.js"
         shared.write_text(shared.read_text(encoding="utf-8") + "\n", encoding="utf-8")
         self.assertReported("the gallery says the shared page code is")
+
+
+class WorkerSmokeAndBrowserGateTests(unittest.TestCase):
+    def test_worker_compile_smoke_keeps_runtime_alive_for_raf_loop(self):
+        repo = kLibraryDir.parents[1]
+        cmake = (repo / "Tests" / "Wasm" / "CMakeLists.txt").read_text(encoding="utf-8")
+        block = re.search(r"add_executable\(WebLibraryWorkerCompileSmoke.*?endif\(\)", cmake, re.DOTALL)
+        self.assertIsNotNone(block)
+        self.assertNotIn("EXIT_RUNTIME=1", block.group(0))
+
+        html = (repo / "Tests" / "Wasm" / "WebLibraryWorkerCompileSmoke.html").read_text(encoding="utf-8")
+        self.assertIn('<script src="WebLibraryWorkerCompileSmoke.js"></script>', html)
+        self.assertNotIn('<script type="module" src="WebLibraryWorkerCompileSmoke.js"></script>', html)
+
+    def test_browser_gate_falls_back_to_brave_on_macos(self):
+        import os
+        from unittest import mock
+        toolsDir = str(Path(__file__).resolve().parent)
+        if toolsDir not in sys.path:
+            sys.path.insert(0, toolsDir)
+        import browser_gate
+
+        brave = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+        env = {k: v for k, v in os.environ.items() if k != "GE_CHROME"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(browser_gate.sys, "platform", "darwin"), \
+             mock.patch.object(browser_gate.shutil, "which", return_value=None), \
+             mock.patch.object(browser_gate.Path, "is_file", lambda self: str(self) == brave):
+            self.assertEqual(browser_gate.FindChrome(), brave)
 
 
 if __name__ == "__main__":

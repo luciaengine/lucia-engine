@@ -1,0 +1,12 @@
+# Foil UV Unwrapper (`codepawl/foil`)
+
+Upstream repository: https://github.com/codepawl/foil
+Pinned commit: `0ab1d816331d7870a829746404ef6e0852ccd86e`
+
+Included component:
+
+- `Packages/foil/Rust/foil-core`: Unmodified `foil-core` crate from `crates/foil-core`.
+
+License: MIT; see `Foil-MIT.txt`.
+
+Integration: `Packages/foil/Rust/foil-ffi` wraps `foil_core::unwrap_and_pack` in a C ABI static library built by Cargo and exposed through the `Packages/foil/Native` engine plugin as the runtime UV unwrap provider.

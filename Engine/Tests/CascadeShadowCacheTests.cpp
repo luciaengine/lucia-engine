@@ -1090,6 +1090,7 @@ TEST(DepthUnderDrawTracker, CountsCascadeReasonsPerViewAndCascadeUntilConsumed)
     const auto cascade = static_cast<uint8_t>(DepthPassType::ShadowCascade);
     const auto prepass = static_cast<uint8_t>(DepthPassType::Prepass);
     tracker.Mark(1, cascade, 0, DepthUnderDrawReason::TexturesPending);
+    EXPECT_EQ(tracker.Consume(1, cascade, 0), DepthUnderDrawKind::MissedDraws);
     tracker.Mark(1, cascade, 0, DepthUnderDrawReason::TexturesPending);
     tracker.Mark(1, cascade, 2, DepthUnderDrawReason::EmptySlice);
     tracker.Mark(1, prepass, 0, DepthUnderDrawReason::MaterialPending);
@@ -1102,6 +1103,46 @@ TEST(DepthUnderDrawTracker, CountsCascadeReasonsPerViewAndCascadeUntilConsumed)
     EXPECT_EQ(FormatDepthUnderDrawReasons(tracker.ConsumeCascadeReasons(1, 2)), "empty-slice 1");
     EXPECT_EQ(FormatDepthUnderDrawReasons(tracker.ConsumeCascadeReasons(2, 0)), "mesh 1");
     EXPECT_EQ(tracker.Consume(1, cascade, 2), DepthUnderDrawKind::EmptySlice) << "the reason does not change the mark";
+}
+
+TEST(DepthUnderDrawTracker, DeduplicatesCascadeReasonsWithinOneFrame)
+{
+    using namespace GameEngine::Engine::Renderer;
+    DepthUnderDrawTracker tracker;
+    const auto cascade = static_cast<uint8_t>(DepthPassType::ShadowCascade);
+    tracker.Mark(1, cascade, 0, DepthUnderDrawReason::MaterialPending);
+    tracker.Mark(1, cascade, 0, DepthUnderDrawReason::MeshPending);
+    EXPECT_EQ(FormatDepthUnderDrawReasons(tracker.ConsumeCascadeReasons(1, 0)), "material 1");
+
+    EXPECT_EQ(tracker.Consume(1, cascade, 0), DepthUnderDrawKind::MissedDraws);
+    tracker.Mark(1, cascade, 0, DepthUnderDrawReason::MeshPending);
+    EXPECT_EQ(FormatDepthUnderDrawReasons(tracker.ConsumeCascadeReasons(1, 0)), "mesh 1");
+}
+
+TEST(DepthUnderDrawTracker, RecordsTransmittanceCascadeReasons)
+{
+    using namespace GameEngine::Engine::Renderer;
+    DepthUnderDrawTracker tracker;
+    const auto tint = static_cast<uint8_t>(DepthPassType::TransmittanceCascade);
+    tracker.Mark(1, tint, 0, DepthUnderDrawReason::MaterialPending);
+    EXPECT_EQ(FormatDepthUnderDrawReasons(tracker.ConsumeCascadeReasons(1, 0)), "material 1");
+}
+
+TEST(CascadeCacheLogFormat, EvaluateCascadeCacheStormWindowsChecksEachCascadeAgainstItsOwnReasons)
+{
+    using namespace GameEngine::Engine::Renderer;
+    CascadeShadowCache::StatsWindow windows{};
+    for (uint32_t cascade : {0u, 1u})
+    {
+        windows.Cascades[cascade].Evaluated = 300;
+        windows.Cascades[cascade].CauseCounts[static_cast<size_t>(CascadeCacheDirtyCause::ExecUnderDraw)] = 300;
+    }
+    std::array<DepthUnderDrawReasonCounts, CascadeShadowCache::kMaxCascadesPerView> cascadeReasons{};
+    cascadeReasons[0][static_cast<size_t>(DepthUnderDrawReason::MeshPending)] = 300;
+
+    const auto storm = EvaluateCascadeCacheStormWindows(windows, cascadeReasons, /*enabled=*/true, 300u);
+    EXPECT_FALSE(storm[0]);
+    EXPECT_TRUE(storm[1]);
 }
 
 // One frame's caster changes reach a cascade as one advance that keeps every

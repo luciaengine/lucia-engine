@@ -1,6 +1,7 @@
 #include "Assets/HlodBaker.h"
 
 #include "Assets/HlodMeshMerge.h"
+#include "Assets/MeshUVUnwrap.h"
 #include "Assets/ModelAsset.h"
 #include "Logger/Logger.h"
 #include "Types/Fnv1a.h"
@@ -68,7 +69,7 @@ HlodBakedScene BakeScene(std::span<const MemberInput> members,
             }
         }
 
-        const MergedProxy merged = MergeClusterMembers(mergeMembers);
+        MergedProxy merged = MergeClusterMembers(mergeMembers);
         if (merged.Submeshes.empty()) {
             // A refused merge must keep the originals resident. Publishing a
             // members-only cluster would let EnterProxy evict them with no
@@ -76,6 +77,18 @@ HlodBakedScene BakeScene(std::span<const MemberInput> members,
             Logger::Log::Warning("HLOD: cluster merge produced no proxy geometry; retaining original members.");
             ++stats.SkippedEmptyMerge;
             continue;
+        }
+        if (HasMeshUVUnwrapProvider()) {
+            uint64 updatedVertexBytes = 0;
+            for (Mesh& submesh : merged.Submeshes) {
+                if (!MeshHasAuthoredUV0(submesh)) {
+                    UnwrapMeshUVs(submesh, {.Channel = UVUnwrapChannel::UV0});
+                } else if (submesh.HasTexCoords1() && cluster.MemberIndices.size() > 1u) {
+                    UnwrapMeshUVs(submesh, {.Channel = UVUnwrapChannel::UV1});
+                }
+                updatedVertexBytes += static_cast<uint64>(submesh.Vertices.size()) * sizeof(Vertex);
+            }
+            merged.CoreVertexBytes = updatedVertexBytes;
         }
 
         baked.ClusterSourceHash = ComputeClusterSourceHash(baked.AnchorSector, baked.Members);

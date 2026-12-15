@@ -1,6 +1,7 @@
 #include "Rendering/Passes/OutlineRenderer.h"
 
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Core/RenderGraph/RGFullscreen.h"
@@ -312,6 +313,31 @@ void OutlineRenderer::RequestMaskPipelines(IDevice& device, TextureFormat format
             device.RequestGraphicsPipeline(id, key);
 }
 
+void OutlineRenderer::RequestPipelines(IDevice& device, const OutlineStyle& style, uint32_t samples,
+                                       TextureFormat depthFormat, const PipelineFormatKey& compositeTargetKey)
+{
+    const bool testsOcclusion = style.TestsOcclusion() && depthFormat != TextureFormat{};
+    const TextureFormat maskFormat = testsOcclusion ? TextureFormat::R8G8_UNORM : TextureFormat::R8_UNORM;
+    const uint32_t maskSamples = std::max(samples, 1u);
+    const std::array<RenderGraph::RGAttachmentKeyInput, 2> attachments = {{
+        {0u, false, maskFormat, maskSamples},
+        {0u, true, depthFormat, maskSamples},
+    }};
+    const PipelineFormatKey maskKey =
+        RenderGraph::DeriveFormatKey(attachments.data(), testsOcclusion ? 2u : 1u, TextureFormat{});
+    const MaskWrite coverageWrite = testsOcclusion ? MaskWrite::CoverageWithVisible : MaskWrite::Coverage;
+    for (const MaskMesh mesh : {MaskMesh::Static, MaskMesh::Skinned, MaskMesh::AlphaTested})
+    {
+        if (const GraphicsPipelineId id = MaskPipeline(device, mesh, coverageWrite); id.IsValid())
+            device.RequestGraphicsPipeline(id, maskKey);
+        if (testsOcclusion)
+            if (const GraphicsPipelineId id = MaskPipeline(device, mesh, MaskWrite::Visible); id.IsValid())
+                device.RequestGraphicsPipeline(id, maskKey);
+    }
+    if (const GraphicsPipelineId composite = CompositePipeline(device); composite.IsValid())
+        device.RequestGraphicsPipeline(composite, compositeTargetKey);
+}
+
 bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMaskTargets& targets,
                                   std::vector<OutlineMaskDraw> draws, const OutlinePalette& palette,
                                   SamplerHandle alphaSampler, const char* passName, int32_t phase)
@@ -464,8 +490,8 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
     push.Radius = std::max(style.Thickness, kMinThickness);
     if (maskWidth != width)
         push.Radius *= static_cast<float>(maskWidth) / static_cast<float>(width);
-    push.VisibleStrength = std::clamp(style.VisibleStrength, 0.0f, 1.0f);
-    push.HiddenStrength = std::clamp(style.HiddenStrength, 0.0f, 1.0f);
+    push.VisibleStrength = Math::Clamp01(style.VisibleStrength);
+    push.HiddenStrength = Math::Clamp01(style.HiddenStrength);
 
     const RenderGraph::RGPass pass = frame.AddPass(
         passName, phase,

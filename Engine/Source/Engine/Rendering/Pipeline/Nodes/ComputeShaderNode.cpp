@@ -1,7 +1,5 @@
 #include "Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h"
 
-#include "Engine/Rendering/Pipeline/Nodes/ComputeDescriptorScratch.h"
-
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/Pipeline/ExpressionEvaluator.h"

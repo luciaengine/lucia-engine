@@ -82,9 +82,9 @@ if(GE_WEB_SHADER_COMPILER_DIR)
     add_executable(WebLibraryWorkerCompileSmoke WebLibraryWorkerCompileSmoke.cpp)
     target_link_libraries(WebLibraryWorkerCompileSmoke PRIVATE Engine)
     set_target_properties(WebLibraryWorkerCompileSmoke PROPERTIES SUFFIX ".js")
+    # main() returns after scheduling a non-blocking rAF loop, so the runtime must stay alive after main() returns.
     target_link_options(WebLibraryWorkerCompileSmoke PRIVATE
         "SHELL:-s ENVIRONMENT=web,worker"
-        "SHELL:-s EXIT_RUNTIME=1"
         "SHELL:-s WASMFS"
         "SHELL:-s FORCE_FILESYSTEM"
         "SHELL:-s INITIAL_MEMORY=256MB")

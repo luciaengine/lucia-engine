@@ -7313,7 +7313,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             return Editor::RefuseRequest("Element not found: " + elementId);
         ScrollView* sv = ResolveScrollTarget(el);
         if (!sv)
-            return Editor::RefuseRequest("No ScrollView at or below target");
+            return Editor::RefuseRequest("No ScrollView at, below, or enclosing target");
         if (ctx.params.contains("x"))
             sv->SetScrollX(ctx.params.value("x", 0.0f));
         if (ctx.params.contains("y"))

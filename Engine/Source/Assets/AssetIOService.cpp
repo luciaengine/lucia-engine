@@ -657,13 +657,15 @@ void AssetIOService::SubmitChainBatch(const std::shared_ptr<Admission>& admissio
             chain->Batch.push_back({.Path = &chain->ReadPath(),
                                     .Offset = chain->RangeOffset,
                                     .Bytes = chain->RangeBytes,
-                                    .Retry = FileSystem::ReadRetry::None});
+                                    .Retry = FileSystem::ReadRetry::None,
+                                    .MaximumBytes = chain->MaximumBytes});
         }
         else
         {
             chain->Batch.push_back({.Path = &chain->ReadPath(),
                                     .Bytes = FileSystem::FileRead::kToEnd,
-                                    .Retry = FileSystem::ReadRetry::SaveWindow});
+                                    .Retry = FileSystem::ReadRetry::SaveWindow,
+                                    .MaximumBytes = chain->MaximumBytes});
         }
     }
     for (AssetLoadFile& file : chain->BatchFiles)

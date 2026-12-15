@@ -21,6 +21,7 @@ std::string ExpandPlayerCMakeTemplate(std::string_view source, const PlayerCMake
 {
     using Marker = std::pair<std::string_view, std::string_view>;
     const std::array markers{
+        Marker{"@GE_FILE_SAFE_GAME_NAME@", values.FileSafeGameName},
         Marker{"@GE_GAME_NAME@", values.GameName},
         Marker{"@GE_SDK_CMAKE_DIR@", values.SdkCMakeDir},
         Marker{"@GE_DISCOVERED_SOURCES@", values.DiscoveredSources},

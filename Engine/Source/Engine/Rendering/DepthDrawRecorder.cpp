@@ -66,6 +66,24 @@ void DepthUnderDrawTracker::Mark(uint32_t viewId, uint8_t passType, uint32_t sli
     marked = std::max(marked, kind);
 }
 
+void DepthUnderDrawTracker::Mark(uint32_t viewId, uint8_t passType, uint32_t sliceIndex, DepthUnderDrawReason reason)
+{
+    const DepthUnderDrawKind kind =
+        reason == DepthUnderDrawReason::EmptySlice ? DepthUnderDrawKind::EmptySlice
+                                                   : DepthUnderDrawKind::MissedDraws;
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    DepthUnderDrawKind& marked = m_Marks.GetOrInsert(Key(viewId, passType, sliceIndex));
+    const bool firstMarkThisFrame = (marked == DepthUnderDrawKind::None);
+    marked = std::max(marked, kind);
+    const bool isCascadePass = passType == static_cast<uint8_t>(DepthPassType::ShadowCascade) ||
+                               passType == static_cast<uint8_t>(DepthPassType::TransmittanceCascade);
+    if (firstMarkThisFrame && isCascadePass && reason < DepthUnderDrawReason::Count)
+    {
+        const uint64_t cascadeKey = Key(viewId, static_cast<uint8_t>(DepthPassType::ShadowCascade), sliceIndex);
+        ++m_CascadeReasons.GetOrInsert(cascadeKey)[static_cast<size_t>(reason)];
+    }
+}
+
 DepthUnderDrawKind DepthUnderDrawTracker::Consume(uint32_t viewId, uint8_t passType, uint32_t sliceIndex)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);

@@ -10,6 +10,7 @@
 #include "Assets/ModelAssetSettings.h"
 #include "Assets/MeshLODGenerator.h"
 #include "Assets/MeshLODGeometry.h"
+#include "Assets/MeshUVUnwrap.h"
 #include "AssetCore/AssetEvents.h"
 #include "Core/Engine.h"
 #include "Editor/Settings/FbxImportSettings.h"
@@ -1076,6 +1077,27 @@ void BuildModelTab(UIElement* root,
         },
         "Reimport eligible static, alpha-masked foliage as opaque geometry shaped by its texture. "
         "This can add many triangles. Skinned meshes and authored LOD chains keep their original geometry.");
+    if (HasMeshUVUnwrapProvider() || settings.UnwrapUVs != ModelUVUnwrapMode::Off)
+    {
+        constexpr EnumEntry<ModelUVUnwrapMode> kUnwrapModes[] = {
+            {ModelUVUnwrapMode::Off,  "Off"},
+            {ModelUVUnwrapMode::Auto, "Auto (UV0 if missing, else UV1)"},
+            {ModelUVUnwrapMode::UV0,  "UV0"},
+            {ModelUVUnwrapMode::UV1,  "UV1"},
+        };
+        auto* unwrapField = InspectorUI::AddEnumRow(
+            root, "UV Unwrap", kUnwrapModes, settings.UnwrapUVs,
+            "Generate packed UV coordinates during model import using the active unwrap package.");
+        unwrapField->SetOnValueChanged([assetPath, requestInspectorRefresh](ModelUVUnwrapMode mode) {
+            auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+            if (registry.SetMetaValue(assetPath, kModelUnwrapUVsMetaKey, ModelAssetSettings::UnwrapModeToMeta(mode)))
+            {
+                ReloadModel(assetPath);
+                if (requestInspectorRefresh)
+                    requestInspectorRefresh();
+            }
+        });
+    }
     if (format == ModelFormat::FBX)
         BuildImportSettingsSection(root, assetPath, requestInspectorRefresh);
     else if (ModelAsset::UsesAxisImportOptions(format))

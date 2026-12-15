@@ -1207,34 +1207,19 @@ PlayerCMakeListsGenerationResult GeneratePlayerCMakeLists(std::string_view templ
 
     // The template writes the quotes around the game name and the SDK folder. The Visual Studio generator names the
     // solution file after project(), so project() takes the game name made safe as a file name.
-    const std::pair<std::string_view, std::string> placeholders[] = {
-        {"@GE_FILE_SAFE_GAME_NAME@", EscapeCMakeText(ApplicationPaths::SanitizeForFolderName(gameName))},
-        {"@GE_GAME_NAME@", EscapeCMakeText(gameName)},
-        {"@GE_SDK_CMAKE_DIR@", EscapeCMakeText(PathToUtf8(sdkCMakeDir))},
-        {"@GE_DISCOVERED_SOURCES@", std::move(sourcesList)},
-        {"@GE_USER_INCLUDE_DIRS@", std::move(includeDirsList)},
-        {"@GE_APP_ICON_SECTION@", std::string(appIconSection)},
-    };
-    std::size_t at = 0;
-    while (at < templateText.size())
-    {
-        const std::size_t marker = std::min(templateText.find('@', at), templateText.size());
-        result.Text.append(templateText.substr(at, marker - at));
-        at = marker;
-        if (at == templateText.size())
-            break;
-        const std::string_view rest = templateText.substr(at);
-        const auto placeholder = std::ranges::find_if(
-            placeholders, [rest](const auto& entry) { return rest.starts_with(entry.first); });
-        if (placeholder == std::end(placeholders))
-        {
-            result.Text += '@';
-            ++at;
-            continue;
-        }
-        result.Text += placeholder->second;
-        at += placeholder->first.size();
-    }
+    const std::string fileSafeGameName = EscapeCMakeText(ApplicationPaths::SanitizeForFolderName(gameName));
+    const std::string escapedGameName = EscapeCMakeText(gameName);
+    const std::string escapedSdkCMakeDir = EscapeCMakeText(PathToUtf8(sdkCMakeDir));
+    result.Text = ExpandPlayerCMakeTemplate(
+        templateText,
+        PlayerCMakeTemplateValues{
+            .FileSafeGameName = fileSafeGameName,
+            .GameName = escapedGameName,
+            .SdkCMakeDir = escapedSdkCMakeDir,
+            .DiscoveredSources = sourcesList,
+            .UserIncludeDirs = includeDirsList,
+            .AppIconSection = appIconSection,
+        });
     return result;
 }
 
