@@ -745,3 +745,12 @@ TEST_F(OceanSurfaceCompose, NativeProfileVariantSamplesTheSunShadowOnce)
     ASSERT_NE(fragment, built.package->stageBytes.end());
     EXPECT_EQ(SpirvCallsOf(fragment->second, "GE_SampleShadow"), 1u);
 }
+
+// Planar sky reflection texels skip depth-mask ray tests and single-slice FFT normal reads avoid redundant cascade searches.
+TEST_F(OceanSurfaceCompose, FastPathsSkipSkyReflectionDepthTestsAndRedundantCombineWalks)
+{
+    const std::string ocean = ReadStagedOceanSource("ocean_surface.glsl");
+    ASSERT_FALSE(ocean.empty());
+    EXPECT_NE(ocean.find("textureGather(uOceanReflection, gatherUV, 3)"), std::string::npos);
+    EXPECT_NE(ocean.find("bool sampledFast = false;"), std::string::npos);
+}
