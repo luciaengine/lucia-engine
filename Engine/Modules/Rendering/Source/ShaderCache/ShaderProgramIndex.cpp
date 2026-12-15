@@ -266,6 +266,7 @@ std::shared_ptr<const ShaderProgramIndex> ShaderProgramIndex::Load(const std::fi
     index->m_CacheRoot = path.parent_path();
     index->m_CookedDeviceInputs = cookedDeviceInputs;
     index->m_Entries.reserve(static_cast<size_t>(count));
+    index->m_ProgramKeys.reserve(static_cast<size_t>(count));
     for (uint64_t i = 0; i < count; ++i)
     {
         LoadedEntry entry;
@@ -279,10 +280,15 @@ std::shared_ptr<const ShaderProgramIndex> ShaderProgramIndex::Load(const std::fi
             return refuse(PathToUtf8(path) + " is corrupt: an entry names '" + std::string(entry.PackagePath) + "'");
         if (!index->m_Entries.empty() && index->m_Entries.back().InputKey >= entry.InputKey)
             return refuse(PathToUtf8(path) + " is corrupt: its entries are not sorted by input key");
+        if (const size_t slash = entry.PackagePath.find('/'); slash != std::string_view::npos && slash > 0)
+            index->m_ProgramKeys.push_back(entry.PackagePath.substr(0, slash));
         index->m_Entries.push_back(entry);
     }
     if (!reader.AtEnd())
         return refuse(PathToUtf8(path) + " is corrupt: bytes follow its last entry");
+    std::sort(index->m_ProgramKeys.begin(), index->m_ProgramKeys.end());
+    index->m_ProgramKeys.erase(std::unique(index->m_ProgramKeys.begin(), index->m_ProgramKeys.end()),
+                               index->m_ProgramKeys.end());
     return index;
 }
 
@@ -293,6 +299,11 @@ std::filesystem::path ShaderProgramIndex::Find(uint64_t inputKey) const
     if (it == m_Entries.end() || it->InputKey != inputKey)
         return {};
     return m_CacheRoot / PathFromUtf8(it->PackagePath);
+}
+
+bool ShaderProgramIndex::ContainsProgramKey(std::string_view programKey) const
+{
+    return std::binary_search(m_ProgramKeys.begin(), m_ProgramKeys.end(), programKey);
 }
 
 size_t ShaderProgramIndex::ServedOnThisDevice() const

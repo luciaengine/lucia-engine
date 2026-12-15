@@ -303,6 +303,7 @@ MaterialBuildResult BuildMaterialToShaderPackage(const GameEngine::MaterialDocum
         creq.baseDirectory = materialPath.parent_path();
         creq.readOnlyCacheRoots = context.ReadOnlyCacheRoots;
         creq.cacheRoot = cacheRoot;
+        creq.programIndex = context.ProgramIndex.get();
 
         ShaderVariantKey variantKey =
             DeriveBuildVariantKey(doc, materialPath, context, pipelineKeywords, meshVertexFlags, target);

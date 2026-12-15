@@ -11,6 +11,7 @@
 #include "Rendering/Materials/Shader/ShaderReflection.h"
 #include "../../ShaderCache/ShaderCacheArchivePrivate.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Rendering/ShaderCache/ShaderProgramIndex.h"
 #include "ShaderIncludeClosure.h"
 #include "ShaderSourceCache.h"
 #include "StockShaderSources.h"
@@ -1154,12 +1155,20 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // offline cook must have produced.
     if (!IsCompilerAvailable())
     {
+        const bool cookedProgramIndexed = req.programIndex && req.programIndex->ContainsProgramKey(key);
+        if (cookedProgramIndexed && RequestCookedProgram(out.shaderPkgPath))
+        {
+            out.pending = true;
+            SetCompileError(outError, "ShaderCompileService: the cooked program for '" + req.debugName + "' (" + key
+                                          + ") is still being fetched.");
+            return false;
+        }
         if (const DeferredShaderCompiler deferred = g_DeferredCompiler.load(std::memory_order_acquire))
         {
             StartDeferredCompile(deferred, req, key, out, outError);
             return false;
         }
-        if (RequestCookedProgram(out.shaderPkgPath))
+        if (!cookedProgramIndexed && RequestCookedProgram(out.shaderPkgPath))
         {
             out.pending = true;
             SetCompileError(outError, "ShaderCompileService: the cooked program for '" + req.debugName + "' (" + key

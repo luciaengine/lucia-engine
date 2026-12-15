@@ -72,7 +72,7 @@ vec3 BrightPass(vec3 c, float expScale)
 // The bloom input at uv: the scene color with the sub-pixel brightness the weighted resolve removed.
 vec3 BloomInput(vec2 uv)
 {
-    return SafeHDR(texture(uHDR, uv).rgb + texture(uSampleDelta, uv).rgb);
+    return SafeHDR(textureLod(uHDR, uv, 0.0).rgb + textureLod(uSampleDelta, uv, 0.0).rgb);
 }
 
 vec3 ModernSource(vec2 uv, vec2 d, float expScale)
