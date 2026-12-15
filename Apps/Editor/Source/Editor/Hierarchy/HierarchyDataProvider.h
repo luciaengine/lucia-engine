@@ -219,7 +219,7 @@ class HierarchyDataProvider final : public TreeChangeTrackingProvider
 
     World* m_World = nullptr; // not owned
     std::vector<EntityHandle> m_Roots;
-    FastHashMap<uint32_t, std::vector<EntityHandle>> m_Children; // key = parent id
+    FastHashMap<TreeId, std::vector<EntityHandle>> m_Children; // key = parent TreeId
     mutable FastHashMap<TreeId, std::string> m_Labels;
     FastHashMap<TreeId, std::vector<TreeId>> m_GhostChildren;
     FastHashMap<TreeId, std::string> m_GhostLabels;
@@ -234,9 +234,9 @@ class HierarchyDataProvider final : public TreeChangeTrackingProvider
         std::uint32_t SeenAtDiff = 0; // the last identity diff that found the entity alive
         bool Listed = true;
     };
-    // Tracked entity key (Encode as uint32) → its TrackedRow: the identity diff's membership set and
-    // the O(1) position lookup of the per-entity ops. Kept in lockstep with m_Roots/m_Children.
-    FastHashMap<uint32_t, TrackedRow> m_TrackedRows;
+    // Tracked entity key (full 64-bit EncodeHierarchyTreeId) → its TrackedRow: the identity diff's
+    // membership set and O(1) position lookup of the per-entity ops. Kept in lockstep with m_Roots/m_Children.
+    FastHashMap<TreeId, TrackedRow> m_TrackedRows;
     std::uint32_t m_DiffNumber = 0; // counts identity diffs; TrackedRow::SeenAtDiff holds one
     // RowComponentsOf per archetype signature. The sum depends on the signature only.
     FastHashMap<ECS::ComponentSignature, std::uint64_t, ECS::ComponentSignatureHash> m_RowComponentsBySignature;

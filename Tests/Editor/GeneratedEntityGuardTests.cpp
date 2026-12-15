@@ -342,3 +342,54 @@ TEST(GeneratedEntityGuard, HierarchyMultiPickSelectsTheOwnerOnce)
     EXPECT_EQ(std::count(ids.begin(), ids.end(), road), 1);
     EXPECT_EQ(std::count(ids.begin(), ids.end(), bed), 1);
 }
+
+// Reusing a destroyed entity's slot bumps Version while keeping the 32-bit Index.
+// The Hierarchy row model must key tracked entities by the full 64-bit TreeId so
+// recycled handles replace the destroyed handle instead of leaving a stale Version=1
+// handle whose Inspector view reports "Entity is not valid".
+TEST(GeneratedEntityGuard, RecycledEntitySlotUpdatesFull64BitTreeIdInIdentityDiff)
+{
+    World world;
+    const EntityHandle e1 = world.CreateHandle(MakeName("OldCamera"));
+    HierarchyDataProvider provider(&world);
+    provider.Rebuild();
+
+    ASSERT_EQ(provider.GetChildCount(HierarchyDataProvider::kRootId), 1);
+    EXPECT_EQ(provider.GetChildId(HierarchyDataProvider::kRootId, 0), EncodeHierarchyTreeId(e1));
+
+    world.DestroyEntityImmediate(e1);
+    const EntityHandle e2 = world.CreateHandle(MakeName("NewCamera"));
+    ASSERT_EQ(e1.Index, e2.Index);
+    ASSERT_NE(e1.Version, e2.Version);
+
+    const auto diff = provider.ApplyIdentityDiff();
+    EXPECT_TRUE(diff.AnyMembershipChange);
+    ASSERT_EQ(provider.GetChildCount(HierarchyDataProvider::kRootId), 1);
+    const TreeId shownId = provider.GetChildId(HierarchyDataProvider::kRootId, 0);
+    EXPECT_EQ(shownId, EncodeHierarchyTreeId(e2));
+    EXPECT_TRUE(world.IsValid(GameEngine::Editor::DecodeHierarchyTreeId(shownId)));
+}
+
+TEST(GeneratedEntityGuard, RecycledParentSlotUpdatesChildTreeHierarchyCleanly)
+{
+    World world;
+    const EntityHandle oldParent = world.CreateHandle(MakeName("OldParent"));
+    const EntityHandle child = world.CreateHandle(MakeName("Child"), Parent{oldParent});
+    HierarchyDataProvider provider(&world);
+    provider.Rebuild();
+    ASSERT_EQ(provider.GetChildCount(EncodeHierarchyTreeId(oldParent)), 1);
+
+    world.DestroyEntityImmediate(oldParent);
+    const EntityHandle newParent = world.CreateHandle(MakeName("NewParent"));
+    ASSERT_EQ(oldParent.Index, newParent.Index);
+    ASSERT_NE(oldParent.Version, newParent.Version);
+    Parent updatedParent{};
+    updatedParent.Entity = newParent;
+    world.AddComponentImmediate(child, updatedParent);
+
+    (void)provider.ApplyIdentityDiff();
+    EXPECT_EQ(provider.GetChildCount(EncodeHierarchyTreeId(oldParent)), 0);
+    EXPECT_TRUE(provider.ApplyReparented(child));
+    ASSERT_EQ(provider.GetChildCount(EncodeHierarchyTreeId(newParent)), 1);
+    EXPECT_EQ(provider.GetChildId(EncodeHierarchyTreeId(newParent), 0), EncodeHierarchyTreeId(child));
+}
