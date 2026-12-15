@@ -388,3 +388,60 @@ TEST(EditorPluginRegistry, HierarchyCommandForKeyComesFromTheFirstEnabledPluginT
         << "a disabled plugin answers nothing";
     registry.SetEnabledResolver(nullptr);
 }
+
+TEST(EditorPluginRegistry, PlayModeNotificationsDefaultToInvalidateAndRespectOverrides)
+{
+    class DefaultPlayPlugin final : public ed::IEditorPlugin
+    {
+    public:
+        const GameEngine::Plugins::PluginDescriptor& GetDescriptor() const override { return Descriptor; }
+        void OnSceneInvalidated() override { ++Invalidated; }
+        GameEngine::Plugins::PluginDescriptor Descriptor{"sdkTest.playModeDefault", "Default Play", "1", true};
+        int Invalidated = 0;
+    };
+
+    class AwarePlayPlugin final : public ed::IEditorPlugin
+    {
+    public:
+        const GameEngine::Plugins::PluginDescriptor& GetDescriptor() const override { return Descriptor; }
+        void OnSceneInvalidated() override { ++Invalidated; }
+        void OnPlayModeStateChanged(ed::EditorPlayModePhase phase) override { Phases.push_back(phase); }
+        GameEngine::Plugins::PluginDescriptor Descriptor{"sdkTest.playModeAware", "Aware Play", "1", true};
+        int Invalidated = 0;
+        std::vector<ed::EditorPlayModePhase> Phases;
+    };
+
+    auto& registry = ed::EditorPluginRegistry::Get();
+    registry.Shutdown();
+    static DefaultPlayPlugin defaultPlugin;
+    static AwarePlayPlugin awarePlugin;
+    defaultPlugin.Invalidated = 0;
+    awarePlugin.Invalidated = 0;
+    awarePlugin.Phases.clear();
+
+    registry.SetEnabledResolver([](std::string_view id, bool) {
+        return id == "sdkTest.playModeDefault" || id == "sdkTest.playModeAware";
+    });
+    registry.RegisterPlugin(defaultPlugin);
+    registry.RegisterPlugin(awarePlugin);
+    registry.AttachHost({});
+    registry.Update();
+
+    registry.NotifyPlayModeStateChanged(ed::EditorPlayModePhase::EnteringPlay);
+    registry.NotifyPlayModeStateChanged(ed::EditorPlayModePhase::Play);
+    registry.NotifyPlayModeStateChanged(ed::EditorPlayModePhase::Paused);
+    registry.NotifyPlayModeStateChanged(ed::EditorPlayModePhase::ExitingPlay);
+    registry.NotifyPlayModeStateChanged(ed::EditorPlayModePhase::Edit);
+
+    EXPECT_EQ(defaultPlugin.Invalidated, 2);
+    EXPECT_EQ(awarePlugin.Invalidated, 0);
+    ASSERT_EQ(awarePlugin.Phases.size(), 5u);
+    EXPECT_EQ(awarePlugin.Phases[0], ed::EditorPlayModePhase::EnteringPlay);
+    EXPECT_EQ(awarePlugin.Phases[1], ed::EditorPlayModePhase::Play);
+    EXPECT_EQ(awarePlugin.Phases[2], ed::EditorPlayModePhase::Paused);
+    EXPECT_EQ(awarePlugin.Phases[3], ed::EditorPlayModePhase::ExitingPlay);
+    EXPECT_EQ(awarePlugin.Phases[4], ed::EditorPlayModePhase::Edit);
+
+    registry.Shutdown();
+    registry.SetEnabledResolver(nullptr);
+}

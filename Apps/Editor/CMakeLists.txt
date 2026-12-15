@@ -2061,6 +2061,15 @@ if(TARGET ThreeJsRuntimeCore)
 		PREBUILT_SUBDIR Binaries/Editor)
 	target_link_libraries(GePkgModule_ThreeJsEditor PRIVATE ThreeJsRuntimeCore)
 	target_compile_definitions(GePkgModule_ThreeJsEditor PRIVATE GE_THREEJS_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	if(TARGET ThreeJsRuntimeTests)
+		target_sources(ThreeJsRuntimeTests PRIVATE
+			${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Editor/ThreeJsEditorPlugin.cpp)
+		target_include_directories(ThreeJsRuntimeTests PRIVATE
+			${CMAKE_SOURCE_DIR}/Apps/Editor/Include)
+		target_compile_definitions(ThreeJsRuntimeTests PRIVATE
+			GE_THREEJS_HAS_EDITOR_SDK=1)
+		target_link_libraries(ThreeJsRuntimeTests PRIVATE EditorSDK)
+	endif()
 endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE

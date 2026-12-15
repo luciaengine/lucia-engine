@@ -3106,9 +3106,11 @@ void SceneViewController::UpdateDolly(float deltaY)
         m_OrbitPivot = Editor::CameraRig::OrbitPivotFromCamera(m_CamPos, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
 
     // At the minimum distance the pivot moves forward with the camera, so the camera can pass it.
+    const float minDist = GetSceneViewMinOrbitDistance();
+    const double distanceDelta =
+        Editor::CameraRig::PerspectiveDollyDistanceDelta(m_CamDistance, deltaY, minDist, kDollySpeed);
     const Editor::CameraRig::PerspectiveDollyPose pose = Editor::CameraRig::DollyPerspective(
-        m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance,
-        static_cast<double>(deltaY) * kDollySpeed * dollyScale, GetSceneViewMinOrbitDistance(),
+        m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance, distanceDelta, minDist,
         Editor::SceneViewSettings::Get().GetMaxDistance());
     m_CamDistance = pose.Distance;
     m_OrbitPivot = pose.Pivot;

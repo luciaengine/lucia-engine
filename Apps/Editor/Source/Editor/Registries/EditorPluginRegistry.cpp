@@ -102,6 +102,14 @@ void EditorPluginRegistry::InvalidateScene()
             entry.Plugin->OnSceneInvalidated();
 }
 
+void EditorPluginRegistry::NotifyPlayModeStateChanged(EditorPlayModePhase phase)
+{
+    const auto entries = m_Plugins;
+    for (const Entry& entry : entries)
+        if (entry.Attached)
+            entry.Plugin->OnPlayModeStateChanged(phase);
+}
+
 void EditorPluginRegistry::Shutdown()
 {
     std::vector<IEditorPlugin*> attached;
