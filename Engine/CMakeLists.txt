@@ -552,6 +552,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/SceneProbeWorldEpochs.cpp
 	Source/Engine/Rendering/MirrorCaptureView.cpp
 	Source/Engine/Rendering/ProbeCaptureWorldPass.cpp
+	Source/Engine/Rendering/ContactShadowMap.cpp
 	Source/Engine/Rendering/PlanarReflectionMath.cpp
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
@@ -2634,6 +2635,7 @@ endif()
             # color grade's white balance and the vignette in their shaders.
             ge_add_render_services_test(EnginePostProcessTests
                 Tests/ColorGradeShaderTests.cpp
+                Tests/ContactShadowMapTests.cpp
                 Tests/TemporalAAJitterTests.cpp
                 Tests/PlanarReflectionTests.cpp
                 Tests/PlanarCompositeComputeTests.cpp
