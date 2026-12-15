@@ -3,10 +3,11 @@
 
 #include "AbiErrors.h"
 #include "AbiLifecycle.h"
-#include "PageReflection.h"
+#include "Engine/PageResources/PageReflection.h"
 
 #include <emscripten/emscripten.h>
 
+using namespace GameEngine::PageResources;
 using namespace GameEngine::WebLibrary;
 
 extern "C"

@@ -210,28 +210,28 @@ vec3 FoamShapeDisplacement(vec2 worldXZ, uint count, vec2 origin, float texel, u
 void main()
 {
     const ivec3 id = ivec3(gl_GlobalInvocationID);
-    // The layer is the same for the whole group, so this return comes before the barrier for all of it.
-    if (uint(id.z) >= uLodCount)
-        return;
-
-    const vec4 layer = uCascadeOriginScale[id.z];
+    const uint lod = uint(id.z);
+    const bool validLayer = lod < uLodCount;
+    const vec4 layer = validLayer ? uCascadeOriginScale[lod] : vec4(0.0);
     const vec2 origin = layer.xy;
     const float texel = layer.z;
-    const uint lod = uint(id.z);
 
-    // Fill the block and its ring. The ring texels are one texel step from the block's edge
-    // texels, so they are the central-difference taps of those texels.
-    const ivec2 apronBase = ivec2(gl_WorkGroupID.xy) * kFoamTile - ivec2(1);
-    const int localIndex = int(gl_LocalInvocationIndex);
-    for (int i = localIndex; i < kFoamApron * kFoamApron; i += kFoamTile * kFoamTile)
+    // Fill the block and its ring. Keep barrier() outside any guard on id.z so
+    // naga->WGSL uniformity analysis sees the workgroupBarrier in uniform control flow.
+    if (validLayer)
     {
-        const ivec2 apronTexel = apronBase + ivec2(i % kFoamApron, i / kFoamApron);
-        sFoamDisplacement[i] = FoamShapeDisplacement(OceanCascadeTexelToWorld(apronTexel, origin, texel),
-                                                     uFFTCascadeCount, origin, texel, lod);
+        const ivec2 apronBase = ivec2(gl_WorkGroupID.xy) * kFoamTile - ivec2(1);
+        const int localIndex = int(gl_LocalInvocationIndex);
+        for (int i = localIndex; i < kFoamApron * kFoamApron; i += kFoamTile * kFoamTile)
+        {
+            const ivec2 apronTexel = apronBase + ivec2(i % kFoamApron, i / kFoamApron);
+            sFoamDisplacement[i] = FoamShapeDisplacement(OceanCascadeTexelToWorld(apronTexel, origin, texel),
+                                                         uFFTCascadeCount, origin, texel, lod);
+        }
     }
     barrier();
 
-    if (uint(id.x) >= uResolution || uint(id.y) >= uResolution)
+    if (!validLayer || uint(id.x) >= uResolution || uint(id.y) >= uResolution)
         return;
 
     const vec2 worldXZ = OceanCascadeTexelToWorld(id.xy, origin, texel);

@@ -2,7 +2,7 @@
 // engine's real field tables. One component's entry is pinned as text: the field kinds, the
 // offsets, the sizes and the element counts a page indexes the component's bytes with.
 
-#include "PageReflection.h"
+#include "Engine/PageResources/PageReflection.h"
 
 #include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Component/ComponentRegistry.h"
@@ -70,7 +70,7 @@ const nlohmann::ordered_json* FindComponentPage(const nlohmann::ordered_json& do
 TEST(PageReflection, TheLightComponentPageIsPinned)
 {
     const nlohmann::ordered_json document =
-        nlohmann::ordered_json::parse(GameEngine::WebLibrary::BuildReflectionJson());
+        nlohmann::ordered_json::parse(GameEngine::PageResources::BuildReflectionJson());
     const nlohmann::ordered_json* light = FindComponentPage(document, "Light");
     ASSERT_NE(light, nullptr);
     EXPECT_EQ(light->dump(), std::string(kLightPage));
@@ -79,7 +79,7 @@ TEST(PageReflection, TheLightComponentPageIsPinned)
 TEST(PageReflection, TransformReflectsDoublePositionAndFloatBasis)
 {
     const nlohmann::ordered_json document =
-        nlohmann::ordered_json::parse(GameEngine::WebLibrary::BuildReflectionJson());
+        nlohmann::ordered_json::parse(GameEngine::PageResources::BuildReflectionJson());
     const nlohmann::ordered_json* transform = FindComponentPage(document, "Transform");
     ASSERT_NE(transform, nullptr);
     EXPECT_EQ(transform->at("fields").dump(),
@@ -104,7 +104,7 @@ TEST(PageReflection, AnOpaqueFieldCountsItsBytes)
     ComponentFieldRegistry::RegisterOwned(typeId, fields, "S1aOpaqueProbe");
 
     const nlohmann::ordered_json document =
-        nlohmann::ordered_json::parse(GameEngine::WebLibrary::BuildReflectionJson());
+        nlohmann::ordered_json::parse(GameEngine::PageResources::BuildReflectionJson());
     const nlohmann::ordered_json* probe = FindComponentPage(document, "S1aOpaqueProbe");
     ComponentFieldRegistry::UnregisterForTests(typeId);
     ComponentRegistry::UnregisterComponentForTests(typeId);
@@ -117,7 +117,7 @@ TEST(PageReflection, AnOpaqueFieldCountsItsBytes)
 TEST(PageReflection, TransformGivesItsPositionAsAWorldPositionAndItsBasisAsFloats)
 {
     const nlohmann::ordered_json document =
-        nlohmann::ordered_json::parse(GameEngine::WebLibrary::BuildReflectionJson());
+        nlohmann::ordered_json::parse(GameEngine::PageResources::BuildReflectionJson());
     const nlohmann::ordered_json* transform = FindComponentPage(document, "Transform");
     ASSERT_NE(transform, nullptr);
     EXPECT_EQ(transform->at("fields").dump(),

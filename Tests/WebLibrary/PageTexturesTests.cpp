@@ -1,12 +1,12 @@
 // The web library's page textures on the desktop: a render target's texture exists before a frame writes it,
 // and a resize the device refuses leaves no handle that names the freed texture.
 
-#include "PageTextures.h"
+#include "Engine/PageResources/PageTextures.h"
 
+#include "Engine/PageResources/PageRenderResources.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
-#include "PageRenderResources.h"
 #include "Rendering/Core/Device.h"
 #include "SharedHeadlessDevice.h"
 
@@ -17,7 +17,7 @@
 namespace
 {
 using namespace GameEngine;
-using namespace GameEngine::WebLibrary;
+using namespace GameEngine::PageResources;
 using Engine::Renderer::RenderServices;
 using Engine::Renderer::RenderTargetTextures;
 using Engine::Renderer::RenderTargetTextureHandle;

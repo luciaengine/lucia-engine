@@ -10,8 +10,8 @@
 #include "AbiErrors.h"
 #include "AbiLifecycle.h"
 #include "AbiQuery.h"
-#include "PageRenderResources.h"
-#include "PageTextures.h"
+#include "Engine/PageResources/PageRenderResources.h"
+#include "Engine/PageResources/PageTextures.h"
 #include "WebLibraryApplication.h"
 
 #include "Components/Rendering/LocalBounds.h"
@@ -28,6 +28,8 @@
 
 namespace GameEngine::WebLibrary
 {
+
+using namespace GameEngine::PageResources;
 
 namespace
 {

@@ -5,12 +5,13 @@
 // own, because the page computes the skin matrices, so skins of one joint count share one
 // skeleton.
 
+#include "Core/EngineAPI.h"
 #include "Types/FlatMap.h"
 
 #include <cstdint>
 #include <string_view>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::PageResources
 {
 
 /// The skeleton and the runtime of one page skin. The runtime holds one reference for the handle.
@@ -22,7 +23,7 @@ struct PageSkin
 };
 
 /// Every call checks its arguments and handle first and fails with the last error naming `call`.
-class PageSkins
+class GE_API PageSkins
 {
 public:
     /// A skin of `jointCount` joints, in its bind pose until SetPose; 0 on failure.
@@ -48,4 +49,4 @@ private:
     uint32_t m_NextHandle = 1;
 };
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::PageResources

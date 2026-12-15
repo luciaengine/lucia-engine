@@ -19,7 +19,9 @@
 
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/HotReloadIntegration.h"
+#include "Rendering/Materials/MaterialBuildContext.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Rendering/ShaderCache/ShaderProgramIndex.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
 #include "Logger/CallbackSink.h"
 #include "Logger/Logger.h"
@@ -1529,4 +1531,56 @@ TEST(ShaderCompileCacheKey, AMissWithADeferredCompilerCompilesInTheBackgroundAnd
     EXPECT_FALSE(failed.pending);
     EXPECT_NE(failedErr.find("'undeclared' : undeclared identifier"), std::string::npos) << failedErr;
     EXPECT_EQ(g_FetchProbe.Requests, 0);
+}
+
+TEST(ShaderCompileCacheKey, AMissNamedByProgramIndexFetchesBeforeCallingTheDeferredCompiler)
+{
+    TempTree tree("ge_cachekey_indexed_deferred");
+    fs::create_directories(tree.Root / "Includes");
+    std::ofstream(tree.Root / "Includes" / "probe_color.glsl") << "vec4 ProbeColor() { return vec4(0.5); }\n";
+
+    ShaderProgramCompileResult reference{};
+    COMPILE_OR_SKIP(MakeIncludingFragmentRequest(tree, tree.Root / "Reference"), reference);
+    const std::string key = reference.outputDir.filename().string();
+
+    const MaterialBuildContext context{};
+    const fs::path indexPath = tree.Root / kShaderProgramIndexFileName;
+    std::string error;
+    ASSERT_TRUE(ShaderProgramIndex::Write(indexPath, {{999999ull, key + "/program.shaderpkg", 0}}, {}, context, &error))
+        << error;
+    std::string reason;
+    const std::shared_ptr<const ShaderProgramIndex> index = ShaderProgramIndex::Load(indexPath, context, &reason);
+    ASSERT_NE(index, nullptr) << reason;
+
+    CompilerOffWithDeferredCompiler deferred;
+    auto request = MakeIncludingFragmentRequest(tree, tree.Root / "User");
+    request.programIndex = index.get();
+
+    // Indexed key misses cache -> fetches from cooked programs first instead of compiling in Worker.
+    ShaderProgramCompileResult pending{};
+    std::string err;
+    EXPECT_FALSE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::Wgsl, pending, &err));
+    EXPECT_TRUE(pending.pending) << err;
+    EXPECT_EQ(g_FetchProbe.Requests, 1);
+    EXPECT_EQ(g_FetchProbe.Key, key);
+    EXPECT_EQ(g_DeferredProbe.Requests, 0);
+
+    // If the fetcher reports the program unavailable, fall back to the deferred Worker compiler.
+    g_FetchProbe.Answer = CookedProgramFetch::Unavailable;
+    ShaderProgramCompileResult fallback{};
+    EXPECT_FALSE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::Wgsl, fallback, &err));
+    EXPECT_TRUE(fallback.pending) << err;
+    EXPECT_EQ(g_FetchProbe.Requests, 2);
+    EXPECT_EQ(g_DeferredProbe.Requests, 1);
+
+    // An un-indexed key (e.g. a custom ShaderMaterial) skips the fetcher cleanly and goes straight to Worker.
+    auto unindexed = MakeInlineRequest(tree.Root / "User", tree.Root / "custom.frag", "custom",
+                                       "#version 450\nlayout(location = 0) out vec4 c; void main() { c = vec4(1.0); }\n",
+                                       "fs");
+    unindexed.programIndex = index.get();
+    ShaderProgramCompileResult customPending{};
+    EXPECT_FALSE(ShaderCompileService::CompileProgramToCache(unindexed, ShaderSourceKind::Wgsl, customPending, &err));
+    EXPECT_TRUE(customPending.pending) << err;
+    EXPECT_EQ(g_DeferredProbe.Requests, 2);
+    EXPECT_EQ(g_FetchProbe.Requests, 2);
 }

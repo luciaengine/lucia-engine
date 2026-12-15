@@ -5,7 +5,7 @@
 #include "AbiEntities.h"
 #include "AbiErrors.h"
 #include "AbiQuery.h"
-#include "PageReflection.h"
+#include "Engine/PageResources/PageReflection.h"
 
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
@@ -15,6 +15,9 @@
 
 #include <cstring>
 #include <vector>
+
+using GameEngine::PageResources::FindPageComponent;
+using GameEngine::PageResources::PageComponent;
 
 namespace GameEngine::WebLibrary
 {

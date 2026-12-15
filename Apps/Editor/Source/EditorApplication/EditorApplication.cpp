@@ -4028,7 +4028,11 @@ bool EditorApplication::Initialize()
                             if (!entity.IsValid())
                                 inspectorPanel->ShowSelectedAssets({});
                             else
-                                inspectorPanel->ShowEntity(world, entity, /*force=*/false, /*keepMultiSelection=*/false);
+                            {
+                                ECS::World* activeWorld = EngineCore::GetInstance().EnsurePrimaryWorld();
+                                inspectorPanel->ShowEntity(activeWorld ? activeWorld : world, entity, /*force=*/false,
+                                                           /*keepMultiSelection=*/false);
+                            }
                         });
                     // Multi-entity selection from scene view (marquee/lasso) -> hierarchy
                     // multi-select + inspector multi-edit. Empty list means the marquee

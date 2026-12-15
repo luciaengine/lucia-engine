@@ -31,14 +31,6 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiRenderResources.cpp
     Source/AbiRenderResources.h
     Source/AbiViews.cpp
-    Source/PageReflection.cpp
-    Source/PageReflection.h
-    Source/PageRenderResources.cpp
-    Source/PageRenderResources.h
-    Source/PageSkins.cpp
-    Source/PageSkins.h
-    Source/PageTextures.cpp
-    Source/PageTextures.h
     Source/UrlAssetLoads.cpp
     Source/UrlAssetLoads.h
     Source/WebLibraryApplication.cpp

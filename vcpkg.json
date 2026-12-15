@@ -102,6 +102,10 @@
       "name": "curl",
       "platform": "!wasm32"
     },
+    {
+      "name": "quickjs-ng",
+      "platform": "!wasm32"
+    },
     "utf8proc",
     "unordered-dense",
     { "name": "webview2-sdk", "platform": "windows" },

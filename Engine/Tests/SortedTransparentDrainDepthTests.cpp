@@ -54,6 +54,7 @@ struct DrainDepthDecl
     uint32_t DrainPassesAttachingDepth = 0; // positive control: the drain declared its pass
     bool ReadOnly = false;
     bool WritesDepth = false;
+    bool ReadsIndirect = false;
 };
 
 // Builds the view's sorted set for one device frame and declares its drain into a frame that never executes.
@@ -93,8 +94,12 @@ DrainDepthDecl DeclareDrain(Rendering::IDevice& device, ExtractionHarness& h)
             ++out.DrainPassesAttachingDepth;
             out.ReadOnly = att.ReadOnly;
             for (const RenderGraph::RGAccessRecord& a : frame.Graph().Accesses())
+            {
                 out.WritesDepth = out.WritesDepth || (a.Pass == att.Pass && a.Resource == targets.Depth.Id &&
                                                       RenderGraph::IsWrite(a.Access));
+                out.ReadsIndirect = out.ReadsIndirect ||
+                                    (a.Pass == att.Pass && a.Access == RenderGraph::RGAccess::IndirectRead);
+            }
         }
         frame.DiscardRecordedPasses();
     }
@@ -145,6 +150,25 @@ TEST_F(SortedTransparentDrainDepthTest, ADrainWithAMaterialThatSetsZWriteWritesT
     ASSERT_EQ(decl.DrainPassesAttachingDepth, 1u) << "the drain declared no pass";
     EXPECT_FALSE(decl.ReadOnly);
     EXPECT_TRUE(decl.WritesDepth) << "the zWrite material's depth would be lost";
+}
+
+TEST_F(SortedTransparentDrainDepthTest, ADrainWithIndirectRunsDeclaresAnIndirectBufferRead)
+{
+    ExtractionHarness h;
+    ASSERT_TRUE(h.Initialize(m_Device.get(), /*fastPath=*/true));
+    if (!m_Device->GetCapabilities().supportsBufferDeviceAddress)
+        GTEST_SKIP() << "the sorted transparent path needs buffer device addresses";
+
+    const GUID glass = FixedGuid(0x54);
+    ASSERT_NE(RegisterBlendMaterial(h, glass, "Glass", 1u, std::nullopt), nullptr);
+    h.materialGuid = glass;
+    h.SpawnRenderable(-0.2f, 0.0f, 0.5f);
+    h.SpawnRenderable(0.2f, 0.0f, 0.5f);
+
+    const DrainDepthDecl decl = DeclareDrain(*m_Device, h);
+    ASSERT_EQ(decl.DrainPassesAttachingDepth, 1u) << "the drain declared no pass";
+    EXPECT_TRUE(decl.ReadsIndirect)
+        << "indirect drain runs require RGBufferRead::Indirect so Metal passes enable indirect draws";
 }
 
 } // namespace
