@@ -1689,9 +1689,17 @@
     },
     {
       "enabled": true,
+      "id": "MotionBlur",
+      "input": "HDRPhysicalDoF",
+      "depth": "View.DepthResolved",
+      "output": "HDRMotionBlur",
+      "type": "MotionBlur"
+    },
+    {
+      "enabled": true,
       "id": "Tonemap",
       "inputs": {
-        "uHDRColor": "HDRPhysicalDoF"
+        "uHDRColor": "HDRMotionBlur"
       },
       "buffers": {
         "uExposure": "ExposureHistory"
@@ -2738,6 +2746,21 @@
       ]
     },
     "HDRPhysicalDoF": {
+      "preExposed": true,
+      "extent": { "basis": "resolve" },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRMotionBlur": {
       "preExposed": true,
       "extent": { "basis": "resolve" },
       "format": "R16G16B16A16_FLOAT",

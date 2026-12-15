@@ -312,6 +312,11 @@ bool PostProcessSettings::IsDofActive(float32 epsilon) const
     return (DofIntensity > epsilon && DofMaxRadius > epsilon) || DofDebugMode != 0;
 }
 
+bool PostProcessSettings::IsMotionBlurActive(float32 epsilon) const
+{
+    return MotionBlurIntensity > epsilon && MotionBlurMaxVelocityPixels > epsilon;
+}
+
 bool PostProcessSettings::IsFastBlurActive(float32 epsilon) const
 {
     return FastBlurIntensity > epsilon && FastBlurMaxRadius > epsilon && FastBlurFocusRange > epsilon;

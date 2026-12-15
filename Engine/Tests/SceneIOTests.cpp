@@ -14,6 +14,7 @@
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Animation/ValueCurve.h"
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
+#include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
 #include "Components/Rendering/WindVolume.h"
 #include "PhysicsECS/Components/MovingPlatform.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
@@ -6591,6 +6592,28 @@ TEST(SceneIO, PostProcessSchemaCollapse_FastBlurEffectReflectionParity)
                                      EXPECT_FLOAT_EQ(a.MaxRadius, b.MaxRadius);
                                      EXPECT_EQ(a.NearBlur, b.NearBlur);
                                  });
+}
+
+TEST(SceneIO, PostProcessSchemaCollapse_MotionBlurEffectReflectionParity)
+{
+    Components::MotionBlurEffect mb{};
+    mb.Enabled = false;
+    mb.Intensity = 0.65f;
+    mb.MaxVelocityPixels = 42.0f;
+    mb.SampleCount = 16;
+    mb.VelocityThreshold = 0.85f;
+    mb.DepthWeight = 0.75f;
+    ExpectReflectionSchemaParity(
+        "MotionBlurEffect", mb,
+        [](const Components::MotionBlurEffect& a, const Components::MotionBlurEffect& b)
+        {
+            EXPECT_EQ(a.Enabled, b.Enabled);
+            EXPECT_FLOAT_EQ(a.Intensity, b.Intensity);
+            EXPECT_FLOAT_EQ(a.MaxVelocityPixels, b.MaxVelocityPixels);
+            EXPECT_EQ(a.SampleCount, b.SampleCount);
+            EXPECT_FLOAT_EQ(a.VelocityThreshold, b.VelocityThreshold);
+            EXPECT_FLOAT_EQ(a.DepthWeight, b.DepthWeight);
+        });
 }
 
 TEST(SceneIO, PostProcessSchemaCollapse_HeatDistortionEffectReflectionParity)

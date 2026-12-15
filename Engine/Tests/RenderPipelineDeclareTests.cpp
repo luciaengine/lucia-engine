@@ -57,6 +57,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/HZBBuildNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/IBLGenNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/MotionBlurNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
@@ -38781,4 +38782,75 @@ TEST(RenderPipelineDeclareTests, AWarmFrameBuildsAPassResourceTableWithoutAlloca
             GTEST_SKIP() << Memory::Testing::kEngineAllocationsNotCounted;
         EXPECT_EQ(warmAllocations, 0u) << "the table builds of two warm frames";
     }
+}
+
+TEST(RenderPipelineDeclareTests, MotionBlurDeclaresOrSkipsByActivity)
+{
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        ASSERT_TRUE(f.Registry.Register(
+            "MotionBlur", [] { return std::make_unique<Nodes::MotionBlurNode>(); }, true));
+
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "MotionBlurDeclareTest";
+        RenderPipelineBlueprint::Pass mb;
+        mb.id = "MotionBlur";
+        mb.type = "MotionBlur";
+        mb.enabled = true;
+        mb.perView = true;
+        mb.passJson = R"({"id":"MotionBlur","type":"MotionBlur","input":"View.Color","depth":"View.Depth","output":"HDRMotionBlur"})";
+        bp.passes.push_back(mb);
+        bp.resources.push_back(
+            {"HDRMotionBlur",
+             R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"scale":[1,1]},"usage":["unorderedAccess","shaderResource"]})"});
+        bp.outputs.push_back({"FinalColor", "HDRMotionBlur"});
+
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(bp);
+        FramePools pools(f.Device);
+
+        PostProcessSettings active{};
+        active.MotionBlurIntensity = 0.75f;
+        active.MotionBlurSampleCount = 12;
+        f.Rs->Views().SetViewPostProcessOverride(f.View, active);
+
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        TextureDesc colorDesc = ColorTargetDesc();
+        colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        colorDesc.usage |= static_cast<uint32_t>(TextureUsage::ShaderResource);
+        const RenderGraph::RGTexture color = frame.ImportPersistentTexture("MB.Color", colorDesc);
+        const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("MB.Depth", DepthTargetDesc());
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{f.View, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(),
+                                                     f.Rs->Views().GetViews().end());
+        instance.Declare(frame, targets, views);
+
+        EXPECT_EQ(RGQuery::CountDeclared(frame.Graph(), RGQuery::Family{"MotionBlur"}), 2u);
+        const RenderGraph::RGTexture activeOut = instance.GetOutputRG(f.View, "FinalColor");
+        ASSERT_TRUE(activeOut.IsValid());
+        EXPECT_NE(activeOut.Id, color.Id);
+        frame.MarkOutput(activeOut);
+        frame.Execute();
+        f.Device->WaitForIdle();
+
+        PostProcessSettings inactive{};
+        inactive.MotionBlurIntensity = 0.0f;
+        f.Rs->Views().SetViewPostProcessOverride(f.View, inactive);
+
+        frame.BeginFrame(1);
+        const RenderGraph::RGTexture offColor = frame.ImportPersistentTexture("MB.OffColor", colorDesc);
+        const RenderGraph::RGTexture offDepth = frame.ImportPersistentTexture("MB.OffDepth", DepthTargetDesc());
+        const std::vector<ViewTargetsRG> offTargets = {ViewTargetsRG{f.View, offColor, offDepth, {}}};
+        instance.Declare(frame, offTargets, views);
+
+        EXPECT_EQ(RGQuery::CountDeclared(frame.Graph(), RGQuery::Family{"MotionBlur"}), 0u);
+        EXPECT_EQ(instance.GetOutputRG(f.View, "FinalColor").Id, offColor.Id);
+        frame.MarkOutput(offColor);
+        frame.Execute();
+        f.Device->WaitForIdle();
+    }
+    f.Down();
 }

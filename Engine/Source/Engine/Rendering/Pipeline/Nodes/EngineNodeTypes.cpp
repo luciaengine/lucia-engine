@@ -9,6 +9,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/DepthPrepassNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/MotionBlurNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FullscreenShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/HeightFogParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/HZBBuildNode.h"
@@ -141,6 +142,14 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output", "exposureBuffer"},
                                          .PublishKeys = {{"output", ""}}});
+
+    (void)registry.Register(
+        "MotionBlur",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<MotionBlurNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output"},
+                                         .PublishKeys = {{"output", "HDRMotionBlur"}}});
 
     (void)registry.Register(
         "AutoExposure",
