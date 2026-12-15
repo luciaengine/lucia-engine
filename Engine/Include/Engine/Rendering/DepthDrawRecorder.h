@@ -28,6 +28,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace GameEngine
 {
@@ -495,6 +496,12 @@ inline uint32_t DepthPassInstanceIndex(const DepthOnlyPassParamsRG& params)
     return (static_cast<uint32_t>(params.PassType) << 16) | params.SliceIndex;
 }
 
+// Impostor cards write gl_FragDepth, which layout(early_fragment_tests) in; would ignore.
+inline bool SurfaceWritesImpostorDepth(std::string_view surfaceShaderPath)
+{
+    return surfaceShaderPath == "Surfaces/impostor.glsl";
+}
+
 // Whether a Mask head's color draw may test Equal against the prepass's depth: a prepass ran for
 // this target (the world pass either attaches it read-only or keeps it writable for later forward
 // contributors via DrainForwardOpaqueFirst, which draws all prepassed entities before any
@@ -503,11 +510,11 @@ inline uint32_t DepthPassInstanceIndex(const DepthOnlyPassParamsRG& params)
 // writes and hardware Equal testing uses only the depth attachment (never samples ge_prepassDepthTex).
 // The draw also needs PrepassDrawsMaskHead this frame; every other draw tests nearer-or-equal.
 inline bool ColorTestsPrepassCoverage(Rendering::MaterialKeyword materialKeywords, MaterialAlphaMode alphaMode,
-                                      ReliefDepthSource source, bool depthTested)
+                                      ReliefDepthSource source, bool depthTested, bool writesCustomDepth = false)
 {
     using Rendering::MaterialKeyword;
     const bool hasPrepassDepth = source != ReliefDepthSource::NoPrepass;
-    if (!hasPrepassDepth || !depthTested || alphaMode != MaterialAlphaMode::Mask ||
+    if (!hasPrepassDepth || !depthTested || writesCustomDepth || alphaMode != MaterialAlphaMode::Mask ||
         !Rendering::HasKeyword(materialKeywords, MaterialKeyword::AlphaTest) || Rendering::IsCompatShaderProfile())
         return false;
     const bool transmissive = Rendering::HasKeyword(materialKeywords, MaterialKeyword::Transmission);

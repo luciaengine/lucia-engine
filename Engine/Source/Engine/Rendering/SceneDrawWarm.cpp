@@ -20,7 +20,8 @@ std::vector<SceneColorDrawKey> EnumerateSceneColorDrawKeys(const Material& mater
         worldPassKeywords, material.GetVariantKey().materialKeywords, material.GetAlphaMode(), relief);
     std::vector<SceneColorDrawKey> keys{{boundVertexFlags, head, ColorDepthTest::Material}};
     if (ColorTestsPrepassCoverage(material.GetVariantKey().materialKeywords, material.GetAlphaMode(), relief,
-                                  material.GetDepthTestOverride().value_or(true)))
+                                  material.GetDepthTestOverride().value_or(true),
+                                  SurfaceWritesImpostorDepth(material.GetCompileSpec().surfaceShaderPath)))
         keys.push_back({boundVertexFlags, head, ColorDepthTest::EqualToPrepass});
     if (fades)
         keys.push_back({boundVertexFlags, head | Rendering::MaterialKeyword::LodCrossfade, ColorDepthTest::Material});
