@@ -864,11 +864,15 @@ TEST(FarMatchCheck, TheLightingMeasureSeesALightFromTheEye)
 }
 
 #ifdef GE_RENDERER_REPO_ROOT
-TEST(FarMatchCheck, FarImpostorStochasticTaaUsesUniformAnalyticDerivatives)
+namespace
+{
+
+std::string LoadStrippedFarImpostorShader()
 {
     const std::filesystem::path root{GE_RENDERER_REPO_ROOT};
     std::ifstream shaderStream(root / "Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl", std::ios::binary);
-    ASSERT_TRUE(shaderStream.is_open());
+    if (!shaderStream.is_open())
+        return {};
     const std::string raw((std::istreambuf_iterator<char>(shaderStream)), std::istreambuf_iterator<char>());
     std::string code;
     code.reserve(raw.size());
@@ -890,6 +894,15 @@ TEST(FarMatchCheck, FarImpostorStochasticTaaUsesUniformAnalyticDerivatives)
         code.push_back('\n');
         pos = lineEnd + 1;
     }
+    return code;
+}
+
+} // namespace
+
+TEST(FarMatchCheck, FarImpostorStochasticTaaUsesUniformAnalyticDerivatives)
+{
+    const std::string code = LoadStrippedFarImpostorShader();
+    ASSERT_FALSE(code.empty());
 
     EXPECT_EQ(code.find("dFdx(startUv)"), std::string::npos);
     EXPECT_EQ(code.find("dFdy(startUv)"), std::string::npos);
@@ -899,5 +912,17 @@ TEST(FarMatchCheck, FarImpostorStochasticTaaUsesUniformAnalyticDerivatives)
     EXPECT_NE(code.find("dot(offsetDy, axes.up)"), std::string::npos);
     EXPECT_NE(code.find("0x9E3779B9u"), std::string::npos);
     EXPECT_NE(code.find("any(notEqual(ge_taaJitter, vec4(0.0)))"), std::string::npos);
+}
+
+TEST(FarMatchCheck, FarImpostorTightCardCropUsesProjectedHalfExtents)
+{
+    const std::string code = LoadStrippedFarImpostorShader();
+    ASSERT_FALSE(code.empty());
+
+    EXPECT_NE(code.find("Props.farHalfExtents"), std::string::npos);
+    EXPECT_NE(code.find("dot(abs(card[0]), halfExt)"), std::string::npos);
+    EXPECT_NE(code.find("dot(abs(card[1]), halfExt)"), std::string::npos);
+    EXPECT_NE(code.find("dot(abs(card[2]), halfExt)"), std::string::npos);
+    EXPECT_NE(code.find("eyeDist > radius"), std::string::npos);
 }
 #endif

@@ -72,6 +72,7 @@ bool FitSphere(const ModelAsset& model, const FarCombination& combination, FarFo
     if (box.IsEmpty())
         return false;
     layout.SphereCenter = (box.min + box.max) * 0.5f;
+    layout.HalfExtents = (box.max - box.min) * 0.5f;
     float radius = 0.0f;
     ForEachDrawnVertex(model, combination,
                        [&radius, center = layout.SphereCenter](const Mathematics::Vector3& point)

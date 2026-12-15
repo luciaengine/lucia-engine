@@ -46,7 +46,7 @@ The `threejs-runtime` package embeds [QuickJS-NG](https://github.com/quickjs-ng/
 
 ## SmartImposter (`SamG-Coder/SmartImposter`)
 
-Lucia Engine's stochastic single-frame far impostor sampling in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl` includes adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
+Lucia Engine's stochastic single-frame far impostor sampling and tight projected card cropping in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl` include adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
 
 ```text
 MIT License
