@@ -561,3 +561,105 @@ TEST(ShadowLightmapBaker, MidBakeGpuFailurePreservesCompletedRaysAndContinuesOnC
     EXPECT_EQ(mixed.Visibility,cpu.Visibility); EXPECT_EQ(mixed.IndirectRGB,cpu.IndirectRGB);
     EXPECT_EQ(mixed.TracedRays,cpu.TracedRays);
 }
+
+TEST(ShadowLightmapBaker, ResponseLayersDecomposeAndRelightLinearlyWithoutExtraRays)
+{
+    auto floor = Quad(-1.0f, 1.0f, 0.0f);
+    // Vertical wall at z = 1 facing the floor, receiving both sun bounce, emissive glow, and circuit lamps.
+    Mesh wall{};
+    for (auto p : {glm::vec3(-1.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 1.0f),
+                   glm::vec3(1.0f, 2.0f, 1.0f), glm::vec3(-1.0f, 2.0f, 1.0f)})
+    {
+        Vertex v{};
+        v.Position[0] = p.x; v.Position[1] = p.y; v.Position[2] = p.z;
+        v.Normal[2] = -1.0f;
+        wall.Vertices.push_back(v);
+    }
+    wall.Indices = {0, 1, 2, 0, 2, 3};
+    wall.TexCoords1 = {0, 0, 1, 0, 1, 1, 0, 1};
+
+    ShadowLightmapMesh floorMesh{&floor};
+    floorMesh.Surface = {{0.8f, 0.8f, 0.8f}, {0.0f, 0.0f, 0.0f}};
+    ShadowLightmapMesh wallMesh{&wall};
+    wallMesh.Surface = {{0.9f, 0.9f, 0.9f}, {0.0f, 0.4f, 0.0f}};
+    std::array occluders{floorMesh, wallMesh};
+
+    auto options = Options();
+    options.Width = options.Height = 8;
+    options.IndirectSamples = 32;
+    options.IndirectBounces = 2;
+    options.Denoise = false;
+    options.DirectionToLight = glm::normalize(glm::vec3(0.0f, 0.5f, -1.0f));
+    options.LightRadiance = {2.0f, 0.0f, 0.0f};        // red sun bounce
+    options.EnvironmentRadiance = {0.0f, 0.0f, 0.6f};  // blue sky
+
+    LightmapBounceLight warmLamp{};
+    warmLamp.Kind = LightmapBounceLight::Type::Point;
+    warmLamp.Position = {-0.5f, 1.0f, 0.4f};
+    warmLamp.Radiance = {3.0f, 1.5f, 0.0f};
+    warmLamp.Range = 6.0f;
+    warmLamp.CircuitIndex = 1;
+
+    LightmapBounceLight coolLamp{};
+    coolLamp.Kind = LightmapBounceLight::Type::Point;
+    coolLamp.Position = {0.5f, 1.0f, 0.4f};
+    coolLamp.Radiance = {0.0f, 1.5f, 3.0f};
+    coolLamp.Range = 6.0f;
+    coolLamp.CircuitIndex = 2;
+    options.BounceLights = {warmLamp, coolLamp};
+
+    ShadowLightmapBakeResult baseline{};
+    std::string error;
+    ASSERT_TRUE(BakeShadowLightmap(floorMesh, occluders, options, baseline, error)) << error;
+    EXPECT_TRUE(baseline.SkyBounceRGB.empty());
+    EXPECT_TRUE(baseline.CircuitResponses.empty());
+
+    std::vector<float> composed;
+    EXPECT_FALSE(ComposeLightmapResponses(baseline, {}, composed));
+
+    options.BakeResponseLayers = true;
+    ShadowLightmapBakeResult layered{};
+    ASSERT_TRUE(BakeShadowLightmap(floorMesh, occluders, options, layered, error)) << error;
+
+    // Decomposing into response layers must trace the exact same number of rays as a flat bake.
+    EXPECT_EQ(layered.TracedRays, baseline.TracedRays);
+    EXPECT_EQ(layered.Visibility, baseline.Visibility);
+    ASSERT_EQ(layered.SkyVisibility.size(), 64u);
+    ASSERT_EQ(layered.CircuitResponses.size(), 2u);
+    EXPECT_EQ(layered.CircuitResponses[0].CircuitIndex, 1u);
+    EXPECT_EQ(layered.CircuitResponses[1].CircuitIndex, 2u);
+
+    // Every basis layer must carry non-zero energy from its own light source.
+    auto sumChannel = [](const std::vector<float>& buf, int ch) {
+        double s = 0.0;
+        for (size_t i = ch; i < buf.size(); i += 3) s += buf[i];
+        return s;
+    };
+    EXPECT_GT(sumChannel(layered.SkyBounceRGB, 2), 1.0);
+    EXPECT_GT(sumChannel(layered.DirectionalBounceRGB, 0), 0.1);
+    EXPECT_GT(sumChannel(layered.EmissiveRGB, 1), 0.1);
+    EXPECT_GT(sumChannel(layered.CircuitResponses[0].IndirectRGB, 0), 0.1);
+    EXPECT_GT(sumChannel(layered.CircuitResponses[1].IndirectRGB, 2), 0.1);
+
+    // Exact linear superposition: unit weights reproduce IndirectRGB to floating-point precision.
+    ASSERT_TRUE(ComposeLightmapResponses(layered, LightmapRelightWeights{}, composed));
+    ASSERT_EQ(composed.size(), layered.IndirectRGB.size());
+    for (size_t i = 0; i < composed.size(); ++i)
+        EXPECT_NEAR(composed[i], layered.IndirectRGB[i], 1e-4f);
+
+    // Switching off everything except Circuit 1 isolates Circuit 1's exact scaled bounce contribution.
+    LightmapRelightWeights circuitOneOnly{};
+    circuitOneOnly.SkyTint = {0.0f, 0.0f, 0.0f};
+    circuitOneOnly.DirectionalTint = {0.0f, 0.0f, 0.0f};
+    circuitOneOnly.EmissiveTint = {0.0f, 0.0f, 0.0f};
+    circuitOneOnly.DefaultCircuitTint = {0.0f, 0.0f, 0.0f};
+    circuitOneOnly.CircuitTints = {{1u, glm::vec3(0.5f, 0.5f, 0.5f)}};
+    ASSERT_TRUE(ComposeLightmapResponses(layered, circuitOneOnly, composed));
+    for (size_t i = 0; i < composed.size(); ++i)
+        EXPECT_NEAR(composed[i], layered.CircuitResponses[0].IndirectRGB[i] * 0.5f, 1e-5f);
+
+    // Non-finite weights are cleanly rejected.
+    LightmapRelightWeights bad{};
+    bad.SkyTint.x = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(ComposeLightmapResponses(layered, bad, composed));
+}
