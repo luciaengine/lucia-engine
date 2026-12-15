@@ -22,6 +22,7 @@
 #include "ModelImageReference.h"
 #include "Assets/MeshLODCache.h"
 #include "Assets/MeshLODGenerator.h"
+#include "Assets/MeshUVUnwrap.h"
 #include "Logger/Logger.h"
 #include "Types/Fnv1a.h"
 #include "Types/FormatNumber.h"
@@ -986,6 +987,58 @@ void ModelAsset::PostLoad()
         // A changed mask (including a referenced image) can change the generated LOD base.
         for (const Mesh& mesh : m_Meshes)
             m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, ComputeMeshContentHash(mesh));
+    }
+
+    if (modelSettings.UnwrapUVs != ModelUVUnwrapMode::Off && HasMeshUVUnwrapProvider())
+    {
+        m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, static_cast<uint64>(modelSettings.UnwrapUVs));
+        m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, modelSettings.UnwrapResolution);
+        m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, modelSettings.UnwrapMarginPixels);
+
+        bool anyUnwrapped = false;
+        for (Mesh& mesh : m_Meshes)
+        {
+            if (mesh.PrimitiveTopology != MeshPrimitiveTopology::Triangles || mesh.Vertices.empty() ||
+                mesh.Indices.empty())
+            {
+                continue;
+            }
+            UVUnwrapChannel targetChannel = UVUnwrapChannel::UV0;
+            if (modelSettings.UnwrapUVs == ModelUVUnwrapMode::Auto)
+            {
+                if (!MeshHasAuthoredUV0(mesh))
+                    targetChannel = UVUnwrapChannel::UV0;
+                else if (!mesh.HasTexCoords1())
+                    targetChannel = UVUnwrapChannel::UV1;
+                else
+                    continue;
+            }
+            else if (modelSettings.UnwrapUVs == ModelUVUnwrapMode::UV1)
+            {
+                targetChannel = UVUnwrapChannel::UV1;
+            }
+
+            UVUnwrapOptions unwrapOptions{};
+            unwrapOptions.Channel = targetChannel;
+            unwrapOptions.Resolution = modelSettings.UnwrapResolution;
+            unwrapOptions.MarginPixels = modelSettings.UnwrapMarginPixels;
+            UVUnwrapResult unwrapResult;
+            if (UnwrapMeshUVs(mesh, unwrapOptions, &unwrapResult))
+            {
+                anyUnwrapped = true;
+            }
+            else
+            {
+                Logger::Log::Warning("ModelAsset[{}]: UV unwrap failed on submesh '{}': {}",
+                                     GetName(), mesh.Name, unwrapResult.Error);
+            }
+        }
+        if (anyUnwrapped)
+        {
+            CalculateCounts();
+            for (const Mesh& mesh : m_Meshes)
+                m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, ComputeMeshContentHash(mesh));
+        }
     }
 
     const ResolvedLodSettings lod = ResolveLodSettings(assetMgr, GetPath());

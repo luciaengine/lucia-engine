@@ -1,0 +1,19 @@
+{
+  "name": "foil",
+  "version": "0.1.0",
+  "displayName": "Foil UV Unwrapper",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Automatic UV unwrapping and atlas packing powered by codepawl/foil. Hides seams along creases, flattens charts with low stretch, and populates UV0 or UV1 for generated models, lightmaps, and HLOD proxies.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "foil-runtime",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    }
+  ]
+}

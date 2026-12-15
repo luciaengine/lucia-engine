@@ -1,0 +1,12 @@
+[package]
+name = "foil-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "C ABI static library wrapper around foil-core for Lucia Engine"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+foil-core = { path = "../foil-core" }

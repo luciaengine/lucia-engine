@@ -70,6 +70,7 @@ set(ENGINE_SOURCES
     Source/Assets/LodAssetSettings.cpp
     Source/Assets/ProjectLodReimport.cpp
     Source/Assets/ModelAssetSettings.cpp
+    Source/Assets/MeshUVUnwrap.cpp
     Source/Assets/BoneLOD/BoneLODAssetSettings.cpp
     Source/Assets/BoneLOD/ModelBoneLOD.cpp
     Source/Assets/BoneLOD/ModelAssetBoneLOD.cpp
