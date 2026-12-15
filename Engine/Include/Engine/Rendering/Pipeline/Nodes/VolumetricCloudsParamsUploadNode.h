@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Rendering/Sky/ProgressiveSkyRefine.h"
+#include "Types/FlatMap.h"
 
+#include <cstdint>
 #include <string>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
@@ -22,6 +25,7 @@ private:
     std::string m_Id;
     std::string m_Json;
     std::string m_BufferRef = "CloudParams";
+    FlatMap<uint32_t, Rendering::ProgressiveSkyRefineState> m_ViewRefine;
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes
