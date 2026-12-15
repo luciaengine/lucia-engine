@@ -564,6 +564,13 @@ void RenderServices::AddSortedTransparentDrainForView(Rendering::RenderGraph::RG
         Logger::Log::Debug("SortedTransparent: view {} issued {} mesh runs over {} records.",
                            static_cast<uint32_t>(viewId), runCount, liveCount);
 
+    // Import the CPU drain indirect buffer as an indirect read so the RenderGraph enables
+    // DrawIndexedIndirectCount inside this pass (required by Metal/Metal4 render passes).
+    const RenderGraph::RGBuffer indirectStream =
+        frame.ImportExternalBuffer("SortedTransparent.CpuDrain", stream);
+    if (indirectStream.IsValid())
+        contributorBuffers.push_back({indirectStream, RenderGraph::RGBufferRead::Indirect});
+
     // Every record of a run has its representative's depth write (the run key holds it). A pass that writes no
     // depth attaches it read-only, so a later copy of the view depth can reuse a copy taken ahead of the drain.
     const bool runsWriteDepth =
