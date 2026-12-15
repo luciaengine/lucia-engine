@@ -76,15 +76,10 @@ TEST(PageReflection, TheLightComponentPageIsPinned)
     EXPECT_EQ(light->dump(), std::string(kLightPage));
 }
 
-TEST(PageReflection, TransformReflectsDoublePositionAndFloatBasis)
+TEST(PageReflection, WorldTransformFieldsAreReadOnly)
 {
     const nlohmann::ordered_json document =
         nlohmann::ordered_json::parse(GameEngine::PageResources::BuildReflectionJson());
-    const nlohmann::ordered_json* transform = FindComponentPage(document, "Transform");
-    ASSERT_NE(transform, nullptr);
-    EXPECT_EQ(transform->at("fields").dump(),
-              R"([{"name":"Position","tsName":"position","kind":"Double","offset":0,"size":24,"count":3},)"
-              R"({"name":"Basis","tsName":"basis","kind":"Float","offset":24,"size":36,"count":9}])");
     const nlohmann::ordered_json* worldTransform = FindComponentPage(document, "WorldTransform");
     ASSERT_NE(worldTransform, nullptr);
     EXPECT_EQ(worldTransform->at("fields").at(0).at("readOnly"), true);

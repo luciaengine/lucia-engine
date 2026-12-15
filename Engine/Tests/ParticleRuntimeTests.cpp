@@ -566,7 +566,7 @@ TEST(ParticleRuntime, APerParticleScrollWrapsTheFieldClockAsASharedOneDoes)
     ParticleRuntime shared;
     shared.Bind(cloud(ParticleValue{kScroll}), kCloud);
     ParticleRuntime perParticle;
-    perParticle.Bind(cloud(ParticleValue::MakeCurve({{0, kScroll}, {1, kScroll}})), kCloud);
+    perParticle.Bind(cloud(ParticleValue::MakeCurve({{0.0f, kScroll}, {1.0f, kScroll}})), kCloud);
     float widest = 0.0f;
     Vector3 start{};
     for (int tick = 0; tick < kTicks; ++tick)
