@@ -209,6 +209,9 @@ set(ENGINE_SOURCES
     Source/Engine/Audio/Systems/AudioEmitterSystem.cpp
     Source/Engine/Audio/Systems/RegisterAudioSystems.cpp
 
+    # LevelDesign runtime conversion bridge
+    Source/Engine/LevelDesign/LevelMeshConversion.cpp
+
     # Engine-level UI integration helpers
     Source/Engine/UI/FontResolver.cpp
 
@@ -379,6 +382,7 @@ set(ENGINE_HEADERS
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
     Include/Engine/Audio/PhysicsAudioBridge.h
+    Include/Engine/LevelDesign/LevelMeshConversion.h
 
 	# ECS System Headers - Now using ECS library
 	# (ECS header files moved to ECS library)
@@ -1402,7 +1406,7 @@ set(GE_ENGINE_MODULES
     Pathfinding PathfindingECS AI AIECS SpatialGrid SpatialGridECS Wind WindECS Terrain PageStreaming TerrainECS TerrainGrass CBTTerrain CBTTerrainECS Ocean Spline SplineGeometry SplineLayout SplineECS SplineRecipes MarkupECS Graph
     Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
     Sprite2D TileMap TileMapECS Localization
-    Networking ProceduralMaterial PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
+    Networking ProceduralMaterial LevelDesign PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
 target_link_libraries(Engine
     PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )

@@ -1292,6 +1292,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/Wind)
     add_subdirectory(Engine/Modules/WindECS)
     add_subdirectory(Engine/Modules/MeshPicking)
+    add_subdirectory(Engine/Modules/LevelDesign)
     # This list must cover every entry of Engine/CMakeLists.txt's
     # GE_ENGINE_MODULES: Engine splices each one's objects in, so a module
     # added there but not added here fails at generate time with only
@@ -1389,6 +1390,7 @@ add_subdirectory(Engine/Modules/WindECS)
 # CPU mesh picking primitives (BVH, ray-triangle). The scene raycast over them
 # (asset lookup, terrain raymarch, scene walk) is Engine/Source/Scene/SceneRaycast.cpp.
 add_subdirectory(Engine/Modules/MeshPicking)
+add_subdirectory(Engine/Modules/LevelDesign)
 
 # Scene-level CPU spatial index (TLAS over per-entity AABBs). Shared by
 # picking, marquee select, AI line-of-sight, audio occlusion, streaming.
