@@ -1235,6 +1235,7 @@ void SettingsPanel::CreateContentPane(UIElement* parent)
     // Content body (scrollable area for settings)
     auto contentBody = std::make_unique<ScrollView>();
     m_ContentBody = contentBody.get();
+    contentBody->SetId("settings-content-body");
     contentBody->AddClass("settings-content-body");
     contentPane->AddChild(std::move(contentBody));
     
