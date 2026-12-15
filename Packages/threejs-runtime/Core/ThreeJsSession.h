@@ -2,12 +2,17 @@
 
 #include "BrowserShims.h"
 #include "NativeAbiBridge.h"
+#include "NativeWebGLBridge.h"
+#include "NativeWebGLRenderer.h"
 #include "QuickJsRuntime.h"
+#include "ThreeJsSceneMirror.h"
 
 #include "Engine/PageResources/PageResourceContext.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace GameEngine
@@ -16,6 +21,10 @@ class HostViews;
 namespace ECS
 {
 class World;
+}
+namespace Rendering
+{
+class IDevice;
 }
 namespace Engine::Renderer
 {
@@ -32,7 +41,14 @@ struct ThreeJsSessionConfig
     std::filesystem::path ThreeRoot;
     std::filesystem::path WebLibraryRoot;
     std::filesystem::path ProjectRoot;
+    std::filesystem::path ShaderCacheRoot;
+    Rendering::IDevice* DeviceOverride = nullptr;
+    bool AutoExecuteStandaloneWebGL = true;
+    bool StartPaused = false;
     VirtualViewportConfig Viewport;
+    ECS::EntityHandle MirrorRootEntity{};
+    std::function<void()> OnWorldStructureChanged;
+    std::function<void(ECS::EntityHandle)> OnRootComponentEdited;
 };
 
 struct ThreeJsSessionStatus
@@ -45,6 +61,17 @@ struct ThreeJsSessionStatus
     size_t MeshCount = 0;
     size_t MaterialCount = 0;
     size_t TextureCount = 0;
+    bool WebGLActive = false;
+    bool ClockPaused = false;
+    uint32_t OutputWidth = 0;
+    uint32_t OutputHeight = 0;
+    bool AudioRunning = false;
+    float AudioRms = 0.0f;
+    size_t AudioActiveNodes = 0;
+    double LastJsStepMs = 0.0;
+    double LastGpuRecordMs = 0.0;
+    double LastFrameMs = 0.0;
+    double SmoothedFps = 0.0;
     std::string LastError;
 };
 
@@ -68,17 +95,33 @@ public:
     PageResources::PageResourceContext& PageContext() { return m_PageContext; }
     BrowserShims& Shims() { return m_Shims; }
     QuickJsRuntime& JsRuntime() { return m_Runtime; }
+    NativeWebGLRenderer& WebGLRenderer() { return m_WebGLRenderer; }
+    const NativeWebGLRenderer& WebGLRenderer() const { return m_WebGLRenderer; }
+    NativeWebGLBridge& WebGLBridge() { return m_WebGLBridge; }
+    const NativeWebGLBridge& WebGLBridge() const { return m_WebGLBridge; }
+    ThreeJsSceneMirror& SceneMirror() { return m_SceneMirror; }
+    const ThreeJsSceneMirror& SceneMirror() const { return m_SceneMirror; }
+    void RecordGpuTimingSample(double gpuMs);
 
 private:
     PageResources::PageResourceContext m_PageContext{0};
+    ThreeJsSceneMirror m_SceneMirror;
     QuickJsRuntime m_Runtime;
     BrowserShims m_Shims;
     NativeAbiBridge m_Bridge;
+    NativeWebGLRenderer m_WebGLRenderer;
+    NativeWebGLBridge m_WebGLBridge;
+    bool m_AutoExecuteStandaloneWebGL = true;
 
     bool m_Running = false;
     std::string m_EntryScript;
     std::string m_LastError;
     uint64_t m_FrameCount = 0;
+    double m_EmaJsStepMs = 0.0;
+    double m_EmaGpuRecordMs = 0.0;
+    double m_EmaFrameMs = 0.0;
+    bool m_HasPrevTickWall = false;
+    std::chrono::steady_clock::time_point m_PrevTickWall{};
 };
 
 } // namespace GameEngine::ThreeJsRuntime

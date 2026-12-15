@@ -22,6 +22,10 @@ struct RuntimeOnlyEntity
     // reflection scanner reflects (and thus DoNotSerialize-marks) a component only when it
     // has at least one field.
     bool Active = true;
+
+    // Opt-in for live runtime mirrors (e.g. Three.js scene mirror proxies) that should appear in
+    // Hierarchy, be directly pickable, and edit normally while staying excluded from .scene saves.
+    bool VisibleInHierarchy = false;
 };
 
 } // namespace GameEngine::Components

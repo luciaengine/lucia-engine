@@ -337,6 +337,7 @@ class EditorApplication : public Application
         // BeginFrame site.
         uint64_t deviceFrameStamp = 0;
         uint64_t rg2LastBeginDeviceStamp = 0;
+        bool externalViewportOverride = false;
     };
     std::vector<std::unique_ptr<EditorWindowContext>> m_Windows;
     // Cancels the windows' pending readbacks on each device rebuild. Declared after m_Windows,

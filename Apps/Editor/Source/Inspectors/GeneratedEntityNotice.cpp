@@ -15,7 +15,8 @@ namespace GameEngine::Editor
 void AddGeneratedEntityNotice(UIElement* parent, ECS::World& world, ECS::EntityHandle entity,
                               const std::function<void(ECS::EntityHandle)>& selectEntity)
 {
-    if (!parent || !world.HasComponent<Components::RuntimeOnlyEntity>(entity))
+    const auto* rt = parent ? world.GetComponent<Components::RuntimeOnlyEntity>(entity) : nullptr;
+    if (!rt || rt->VisibleInHierarchy)
         return;
 
     std::string text;
