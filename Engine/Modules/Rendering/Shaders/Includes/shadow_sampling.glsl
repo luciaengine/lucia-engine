@@ -68,7 +68,7 @@ float ge_ShadowReceiverDrawLevel = 0.0;
 
 #ifdef HAS_SHADOWS
 
-#if defined(GE_COMPAT_PROFILE) || defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_LIT_ALONG_RAY)
+#if defined(GE_COMPAT_PROFILE) || defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS) || defined(GE_LIT_ALONG_RAY)
 // The receiver plane, taken before control flow diverges (WebGPU needs uniform derivatives). A surface lit
 // along the view ray takes its polygon's plane: its shaded point jumps at depth edges. The normal offset
 // still biases the center lookup; it does not change this plane's slope.
@@ -1009,7 +1009,7 @@ float GE_SampleShadow(vec3 posWS, vec3 normalWS, float linearDepth, vec3 lightDi
     if (GE_ResolveForwardShadowFilter() <= 1 ||
         (ge_shadowPcss.w > 0.5 && GE_ResolveForwardShadowFilter() == 3))
     {
-      #ifdef GE_FORWARD_EARLY_ALPHA_TEST
+      #if defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)
         receiverDx = ge_shadowReceiverDx;
         receiverDy = ge_shadowReceiverDy;
       #else

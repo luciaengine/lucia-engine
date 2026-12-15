@@ -1,19 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
   <defs>
     <linearGradient id="preview-bg" x1="0" x2="1" y1="0" y2="1">
       <stop stop-color="#131a26"/>
       <stop offset="1" stop-color="#202d43"/>
     </linearGradient>
   </defs>
-  <rect width="640" height="360" fill="url(#preview-bg)"/>
-  <g fill="none" stroke="#f79761">
+  <rect width="640" height="400" fill="url(#preview-bg)"/>
+  <g transform="translate(0 20)" fill="none" stroke="#f79761">
     <path d="M-50 325 205 70h430M8 370 229 149h430M104 390 315 179h370" opacity=".14"/>
     <path d="M30 265 122 173h52m292 14h63l91-91" stroke-width="2" opacity=".45"/>
     <circle cx="174" cy="173" r="4" fill="#f79761" opacity=".65"/>
     <circle cx="466" cy="187" r="4" fill="#f79761" opacity=".65"/>
     <rect x="208" y="68" width="224" height="224" rx="58" opacity=".23"/>
   </g>
-  <g transform="translate(224 84) scale(3)">
+  <g transform="translate(224 104) scale(3)">
 <title>FidelityFX Depth of Field</title>
   <defs>
     <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">

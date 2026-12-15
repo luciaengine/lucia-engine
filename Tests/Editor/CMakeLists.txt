@@ -543,6 +543,10 @@ set(EDITOR_TEST_SOURCES
 	# over the real editor stylesheets.
 	MonitorsPanelTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/MonitorsPanel.cpp
+	# The Package Manager's detail screenshot covers its 16:10 frame via CSS (no inline Contain override),
+	# clamps cleanly to 480x300 at wide widths, and every bundled screenshot matches 16:10.
+	PackageManagerPreviewTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/PackageManagerPanel.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/SceneDegradedReport.cpp
 	# get_job_system's reply shape: field names and units an agent reads (the
 	# thread names, runningForMs only where the pool has a start time). Leaf TU

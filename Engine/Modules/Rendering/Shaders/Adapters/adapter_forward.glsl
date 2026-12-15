@@ -35,6 +35,14 @@ layout(early_fragment_tests) in;
 #define GE_FORWARD_EARLY_ALPHA_TEST
 #endif
 
+// Forward colour passes sample single-mip shadow maps and lighting LUTs with explicit level 0 so
+// per-pixel light and backface branches never depend on fragment-quad derivatives.
+#if !defined(LIGHTING_MODEL_SHADOW_ONLY) && !defined(GE_DEPTH_ONLY_FRAGMENT) \
+    && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) \
+    && !defined(GE_GLASS_SHADOW_COLOR) && !defined(GE_SURFACE_CAPTURE)
+#define GE_FORWARD_EXPLICIT_LIGHT_TAPS
+#endif
+
 // --- Varyings from vertex shader ---
 // Shade at a covered location on MSAA boundary pixels. Pixel-center
 // interpolation can extrapolate UVs/normals outside thin triangles; centroid
@@ -802,7 +810,7 @@ void main()
 #ifdef GE_LIT_ALONG_RAY
     vPosRel = vPolygonPosRel;
 #endif
-#if defined(HAS_SHADOWS) && (defined(GE_COMPAT_PROFILE) || defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_LIT_ALONG_RAY))
+#if defined(HAS_SHADOWS) && (defined(GE_COMPAT_PROFILE) || defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS) || defined(GE_LIT_ALONG_RAY))
     ge_shadowReceiverDx = dFdx(vPosRel);
     ge_shadowReceiverDy = dFdy(vPosRel);
 #endif
@@ -1256,6 +1264,17 @@ void main()
         discard;
 #endif
 
+#if defined(GE_LOD_CROSSFADE) && !defined(GE_EARLY_Z_PREPASS_COVERAGE)
+    #ifdef HAS_SHADOWS
+    const bool deferCrossfade = GE_ShadowDebugMode() != 0;
+    #else
+    const bool deferCrossfade = false;
+    #endif
+    const bool crossfadeKeep = GE_LodCrossfadeKeep(GE_LodFadeCodeOf(vInstanceFlags), gl_FragCoord.xy);
+    if (!deferCrossfade && !crossfadeKeep)
+        discard;
+#endif
+
     // --- Evaluate lighting ---
 
     vec3 finalColor = vec3(0.0);
@@ -1471,7 +1490,7 @@ void main()
     // the order does not matter. The depth-only form of this shader runs the
     // identical test, so this discard never removes a fragment whose depth the
     // prepass wrote (elided under GE_EARLY_Z_PREPASS_COVERAGE when early-Z enforces it).
-    if (!GE_LodCrossfadeKeep(GE_LodFadeCodeOf(vInstanceFlags), gl_FragCoord.xy))
+    if (deferCrossfade && !crossfadeKeep)
         discard;
   #endif
 #endif

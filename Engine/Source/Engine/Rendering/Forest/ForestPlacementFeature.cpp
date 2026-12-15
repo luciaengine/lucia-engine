@@ -417,7 +417,7 @@ bool WarmNearParts(RenderServices& services, const ForwardEmitContext& context,
         warm = services.Materials().Variants().WarmColorVariant(*part.Surface, part.Attributes,
             part.Mesh->topology, pass | meshKeywords, services.GetFrontFace(), format,
             PipelineVariantCache::VariantRequestKind::Draw) && warm;
-        if (warmEqual && part.Surface->GetCompileSpec().surfaceShaderPath != "Surfaces/impostor.glsl")
+        if (warmEqual && !SurfaceWritesImpostorDepth(part.Surface->GetCompileSpec().surfaceShaderPath))
             services.Materials().Variants().WarmColorVariant(*part.Surface, part.Attributes,
                 part.Mesh->topology, pass | meshKeywords, services.GetFrontFace(),
                 ColorDepthTest::EqualToPrepass, format);

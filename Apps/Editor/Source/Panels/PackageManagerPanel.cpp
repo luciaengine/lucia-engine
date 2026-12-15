@@ -17,6 +17,7 @@
 #include "UI/Controls/Toggle.h"
 #include "UI/Controls/WeightedPane.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
+#include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 
@@ -583,11 +584,12 @@ void PackageManagerPanel::RebuildDetail(const std::vector<PackageManagerEntry>& 
         screenshot->SetId("PackageDetailScreenshot");
         screenshot->AddClass("pkg-screenshot");
         screenshot->SetTooltip(entry.Name + " screenshot");
-        if (screenshot)
-        {
-            UI::Layout::SetBackgroundPath(*screenshot, entry.ScreenshotPath);
-            m_DetailContainer->AddChild(std::move(screenshot));
-        }
+        BackgroundImageSource source{};
+        source.Kind = BackgroundImageSource::SourceKind::Path;
+        source.Value = entry.ScreenshotPath;
+        screenshot->Style().Set(Style::BackgroundImage, std::move(source));
+        screenshot->MarkDirty(UIElement::VisualDirty);
+        m_DetailContainer->AddChild(std::move(screenshot));
     }
 
     if (entry.Name == Editor::kOpenPencilPackageId && entry.SourceKind == "engine" &&

@@ -213,8 +213,7 @@ ColorDepthTest ContributorColorDepthTest(const DrawCommand& command, bool hasDep
     if (!material.GetDepthTestOverride().value_or(true))
         return ColorDepthTest::Material;
     const auto& compileSpec = material.GetCompileSpec();
-    // Impostor cards write gl_FragDepth, which layout(early_fragment_tests) in; would ignore.
-    if (compileSpec.surfaceShaderPath == "Surfaces/impostor.glsl")
+    if (SurfaceWritesImpostorDepth(compileSpec.surfaceShaderPath))
         return ColorDepthTest::Material;
     const MaterialKeyword materialKeywords = material.GetVariantKey().materialKeywords;
     if (WritesReliefDepth(materialKeywords) ||
@@ -335,7 +334,8 @@ FlatSet<uint64_t> MaskHeadsTestingPrepassCoverage(std::span<const WorldDrawBuild
         const Material* material = key.material;
         if (!material ||
             !ColorTestsPrepassCoverage(material->GetVariantKey().materialKeywords, material->GetAlphaMode(), source,
-                                       material->GetDepthTestOverride().value_or(true)))
+                                       material->GetDepthTestOverride().value_or(true),
+                                       SurfaceWritesImpostorDepth(material->GetCompileSpec().surfaceShaderPath)))
             continue;
         const Rendering::MeshGPUEntry* entry = meshes.Find(key.mesh);
         Rendering::MeshGPUEntryBindings bindings{};

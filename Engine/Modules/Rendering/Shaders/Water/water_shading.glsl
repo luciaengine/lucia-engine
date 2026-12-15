@@ -86,6 +86,9 @@ const uint kWaterFoamBubblesTextured = 5u;
 // source's id of a frame with normals and foam scales of its own. Only WaterReadPatterns sets it.
 const uint kWaterViewPatternFrame = 0xffffffffu;
 uint waterPatternFrame = kWaterViewPatternFrame;
+// Gates read by WaterReadPatterns inside WaterShade so unused foam/contact Worley loops are skipped.
+bool waterReadContactFoam = true;
+bool waterReadFoam = true;
 
 // What one foam read adds to its pre-scaled point to read the pattern of the world point: Texture in UV,
 // modulo 1; Macro and Micro for the two cell layers of WaterProceduralFoam, xy whole cells, zw the fraction.
@@ -347,7 +350,7 @@ WaterPatternReads WaterReadPatterns(WaterInputs inputs, uint frame, float normal
 
     reads.ContactClumps = 0.0;
     reads.ContactBubbles = 0.0;
-    if (inputs.IntersectionFoam.y > 0.0)
+    if (waterReadContactFoam && inputs.IntersectionFoam.y > 0.0)
     {
         vec2 contactUV = foamSampleXZ / max(foamScale, 0.01);
         reads.ContactClumps =
@@ -358,28 +361,33 @@ WaterPatternReads WaterReadPatterns(WaterInputs inputs, uint frame, float normal
                              WaterFoamPatternOffset(kWaterFoamContactBubbles), inputs.Time);
     }
 
-    if (texturedFoam)
+    reads.Coverage = 0.0;
+    reads.Bubbles = 0.0;
+    if (waterReadFoam)
     {
-        float foamTile = max(foamScale, 0.01) / 1.25;
-        vec2 foamDrift = vec2(inputs.Time * 0.1);
-        reads.Coverage = WaterFlowFoam(foamSampleXZ, flowVel, inputs.FlowAvailable, foamTile, foamDrift,
-                                       WaterFoamPatternOffset(kWaterFoamCoverageTextured), inputs.Time);
-        float bubbleTile = max(foamScale, 0.01) / 0.74;
-        // Bounded parallax suggests bubbles below the surface without a grazing-angle
-        // singularity. Use the geometric normal to avoid sparkle in this broad layer.
-        vec2 parallax = -inputs.Look.Bubbles.y * V.xz / max(abs(dot(Nmacro, V)), 0.25);
-        vec2 bubbleOffset = 0.5 * inputs.Time * kFoamWindDirection / bubbleTile +
-                            0.125 * Nmacro.xz + parallax;
-        reads.Bubbles = WaterFlowFoam(foamSampleXZ, flowVel, inputs.FlowAvailable, bubbleTile, bubbleOffset,
-                                      WaterFoamPatternOffset(kWaterFoamBubblesTextured), inputs.Time);
-    }
-    else
-    {
-        vec2 foamUV = 1.25 * foamSampleXZ / max(foamScale, 0.01) + vec2(inputs.Time * 0.1);
-        reads.Coverage = WaterFoamPattern(foamUV, WaterFoamPatternOffset(kWaterFoamCoverage), inputs.Time);
-        vec2 bubbleUV = (foamSampleXZ + 0.5 * inputs.Time * kFoamWindDirection) * (0.74 / max(foamScale, 0.01)) +
-                        0.125 * Nmacro.xz;
-        reads.Bubbles = WaterFoamPattern(bubbleUV, WaterFoamPatternOffset(kWaterFoamBubbles), inputs.Time);
+        if (texturedFoam)
+        {
+            float foamTile = max(foamScale, 0.01) / 1.25;
+            vec2 foamDrift = vec2(inputs.Time * 0.1);
+            reads.Coverage = WaterFlowFoam(foamSampleXZ, flowVel, inputs.FlowAvailable, foamTile, foamDrift,
+                                           WaterFoamPatternOffset(kWaterFoamCoverageTextured), inputs.Time);
+            float bubbleTile = max(foamScale, 0.01) / 0.74;
+            // Bounded parallax suggests bubbles below the surface without a grazing-angle
+            // singularity. Use the geometric normal to avoid sparkle in this broad layer.
+            vec2 parallax = -inputs.Look.Bubbles.y * V.xz / max(abs(dot(Nmacro, V)), 0.25);
+            vec2 bubbleOffset = 0.5 * inputs.Time * kFoamWindDirection / bubbleTile +
+                                0.125 * Nmacro.xz + parallax;
+            reads.Bubbles = WaterFlowFoam(foamSampleXZ, flowVel, inputs.FlowAvailable, bubbleTile, bubbleOffset,
+                                          WaterFoamPatternOffset(kWaterFoamBubblesTextured), inputs.Time);
+        }
+        else
+        {
+            vec2 foamUV = 1.25 * foamSampleXZ / max(foamScale, 0.01) + vec2(inputs.Time * 0.1);
+            reads.Coverage = WaterFoamPattern(foamUV, WaterFoamPatternOffset(kWaterFoamCoverage), inputs.Time);
+            vec2 bubbleUV = (foamSampleXZ + 0.5 * inputs.Time * kFoamWindDirection) * (0.74 / max(foamScale, 0.01)) +
+                            0.125 * Nmacro.xz;
+            reads.Bubbles = WaterFoamPattern(bubbleUV, WaterFoamPatternOffset(kWaterFoamBubbles), inputs.Time);
+        }
     }
     return reads;
 }
@@ -474,6 +482,41 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     vec3 NmacroTop = normalize(macroN);
     vec3 Nmacro = mix(NmacroTop, -NmacroTop, underBelow);
     bool texturedFoam = detailedSurface && inputs.FoamTextureAssigned;
+
+    // Evaluate foam coverage bounds before pattern reads so open-water quads without breaking,
+    // shoreline, intersection or steep-crest foam skip all 4 Worley/texture foam pattern fetches.
+    float waveHeight = inputs.WaveHeight;
+    float breaking = inputs.WaveFoam;
+    float shoreFoam = inputs.SimShoreFoam;
+    float foamFresh = inputs.FoamFreshness;
+    float foamDepositDebug = inputs.FoamDeposit;
+    float crest = clamp(1.0 - macroN.y, 0.0, 1.0);
+    float seabedDepth = inputs.BedDepth;
+    float shoreline = max(shoreFoam, smoothstep(inputs.ShorelineFoam.x, 0.0, seabedDepth) * inputs.ShorelineFoam.y);
+    float intersectionLine = 0.0;
+    float intersectionWash = 0.0;
+    bool needContactFoam = false;
+    if (inputs.IntersectionFoam.y > 0.0)
+    {
+        float ifFragEye  = GE_EyeDepthFromRaw(gl_FragCoord.z, sIn.screenUV);
+        ivec2 ifTexel = GE_ScreenTexel(gl_FragCoord.xy * ge_screenSize.zw);
+        float ifSceneEye = GE_EyeDepthFromRaw(texelFetch(ge_sceneDepth, ifTexel, 0).r, sIn.screenUV);
+        float ifGap = ifSceneEye - ifFragEye;
+        vec2 ifGapDerivatives = WaterIntersectionGapDerivatives(ifGap, ifFragEye, ifTexel, sIn.screenUV);
+        vec2 ifProfile = WaterIntersectionFoamProfile(ifGap, ifGapDerivatives, inputs.IntersectionFoam.x);
+        intersectionLine = ifProfile.x;
+        intersectionWash = ifProfile.y;
+        needContactFoam = GE_QuadAny(intersectionWash > 0.0);
+    }
+    float steepCrest = smoothstep(0.74, 0.98, crest) * smoothstep(0.0, 0.6, waveHeight);
+    float maxIntersection = inputs.IntersectionFoam.y > 0.0
+        ? clamp((intersectionLine + intersectionWash * 0.75) * inputs.IntersectionFoam.y, 0.0, 1.0)
+        : 0.0;
+    float maxCoverage = max(max(max(breaking, shoreline), maxIntersection), steepCrest) * inputs.Look.FoamDetail.x;
+    bool needFoam = GE_QuadAny(maxCoverage > 0.0);
+    waterReadContactFoam = needContactFoam;
+    waterReadFoam = needFoam;
+
     // The current scrolls the detail ripples downstream; zero flow leaves them in place. The detail
     // texture advects in two overlapping phases, so it never stretches; the analytic detail scrolls.
     WaterPatternReads patterns = WaterReadFragmentPatterns(inputs, normalsScale, foamScale, Nmacro, V, texturedFoam);
@@ -498,7 +541,6 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     vec3 Nreflect = detailedSurface ? N : Nmacro;
     float ndv = max(dot(Nreflect, V), 0.0);
 
-    float waveHeight = inputs.WaveHeight;
     float crestMask = clamp(0.4 + waveHeight * 0.7, 0.0, 1.0); // raised crests
 
     // Diffuse scatter: the grazing tint to the up-look tint by |view.y|, the shadow tint in shadow,
@@ -520,7 +562,6 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
         scatter = mix(inputs.Look.Shadow.rgb, scatter, shadow);
     shadow = WaterAccumulatedShadow(inputs.WorldXZ, shadow);
     // Without a bed depth (1e6) the shallow factor is 0 and the scatter stays deep.
-    float seabedDepth = inputs.BedDepth;
     float shallow = pow(1.0 - clamp(seabedDepth / max(inputs.SubsurfaceDepth.x, 1e-3), 0.0, 1.0),
                         inputs.SubsurfaceDepth.y);
     scatter = mix(scatter, inputs.Look.Shallow.rgb, shallow);
@@ -608,29 +649,37 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
         // over; sky (rawDepth ~0 → huge sceneEye) reads as fully deep water.
         vec3 fogAlpha = WaterDepthFogAlpha(inputs.Look.Fog.rgb, waterDist, inputs.DepthFogFalloff);
         fogAlpha *= WaterShallowFogScale(waterDist, underBelow, inputs.ShallowClarity.x, inputs.ShallowClarity.y);
-        // The grab is scene colour, stored at the pre-exposure P; the water shades in absolute
-        // units and the adapter stores its output at P.
-        vec3 sceneColour = WaterSampleRefraction(grabUV, sceneRaw) / GE_PreExposure();
+        vec3 clampedFogAlpha = clamp(fogAlpha, 0.0, 1.0);
+        // When every channel has extinguished the refracted scene, mix(sceneColour, waterBody, 1.0)
+        // equals waterBody and causticVisibility is 0. Gate on the 2x2 quad because WaterCaustics
+        // reads its distortion normal with implicit screen derivatives.
+        bool refractionVisible = any(lessThan(clampedFogAlpha, vec3(0.999)));
+        if (GE_QuadAny(refractionVisible))
+        {
+            // The grab is scene colour, stored at the pre-exposure P; the water shades in absolute
+            // units and the adapter stores its output at P.
+            vec3 sceneColour = WaterSampleRefraction(grabUV, sceneRaw) / GE_PreExposure();
 #ifdef GE_FORWARD_FOG
-        // The grab holds the bed fogged at its own distance; that fog comes off here, and the adapter
-        // fogs the water colour once at the surface's distance. The sky (raw depth 0) reads as deep water.
-        if (underBelow == 0.0 && sceneRaw > 0.0)
-            sceneColour = GE_RemoveForwardFog(sceneColour, GE_RelativePositionFromRaw(sceneRaw, grabUV),
-                                              grabUV);
+            // The grab holds the bed fogged at its own distance; that fog comes off here, and the adapter
+            // fogs the water colour once at the surface's distance. The sky (raw depth 0) reads as deep water.
+            if (underBelow == 0.0 && sceneRaw > 0.0)
+                sceneColour = GE_RemoveForwardFog(sceneColour, GE_RelativePositionFromRaw(sceneRaw, grabUV),
+                                                  grabUV);
 #endif
-        // Underwater caustics: refracted-sunlight focusing modulates whatever the
-        // water refracts, before the depth fog blends it toward the water body.
-        // Driven by the path length to the bed (waterDist) for the focal blur.
-        vec3 throughCaustics = WaterCaustics(inputs.WorldXZ, waterDist, sunDir);
-        throughCaustics = WaterTintPositiveHighlights(
-            throughCaustics, mix(sunTint, inputs.Look.Shallow.rgb, 0.45));
-        sceneColour *= throughCaustics;
-        body = mix(sceneColour, waterBody, clamp(fogAlpha, 0.0, 1.0));
-        float causticVisibility = (1.0 - max(max(fogAlpha.r, fogAlpha.g), fogAlpha.b))
-                                * (1.0 - underBelow);
-        refractionClarity = causticVisibility;
-        // Leave caustics single-pass: re-multiplying after fog turns bright shallow
-        // highlights on pale beds into flat gray-white plates.
+            // Underwater caustics: refracted-sunlight focusing modulates whatever the
+            // water refracts, before the depth fog blends it toward the water body.
+            // Driven by the path length to the bed (waterDist) for the focal blur.
+            vec3 throughCaustics = WaterCaustics(inputs.WorldXZ, waterDist, sunDir);
+            throughCaustics = WaterTintPositiveHighlights(
+                throughCaustics, mix(sunTint, inputs.Look.Shallow.rgb, 0.45));
+            sceneColour *= throughCaustics;
+            body = mix(sceneColour, waterBody, clampedFogAlpha);
+            float causticVisibility = (1.0 - max(max(clampedFogAlpha.r, clampedFogAlpha.g), clampedFogAlpha.b))
+                                    * (1.0 - underBelow);
+            refractionClarity = causticVisibility;
+            // Leave caustics single-pass: re-multiplying after fog turns bright shallow
+            // highlights on pale beds into flat gray-white plates.
+        }
     }
 
     // Seen from below, the surface is a mirror at grazing angles and clear at near-normal angles.
@@ -648,37 +697,17 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // the adapter's environment term.
     body = body * (1.0 - reflectionWeight) + emittedSky * reflectionWeight;
 
-    // Foam coverage: the wave foam, the shore band, the intersection line and the steepest crests.
-    // A bubble pattern cuts into the coverage.
-    float waveFoam = inputs.WaveFoam;
-    float shoreFoam = inputs.SimShoreFoam;
-    float foamFresh = inputs.FoamFreshness;
-    float foamDepositDebug = inputs.FoamDeposit;
-    float breaking = waveFoam;
-    float crest = clamp(1.0 - macroN.y, 0.0, 1.0);
-    // Shoreline foam: a band of whitecaps where the water thins to the bed, beside
-    // the shore foam a simulation deposits. Zero with no bed depth (1e6).
-    float shoreline = max(shoreFoam, smoothstep(inputs.ShorelineFoam.x, 0.0, seabedDepth) * inputs.ShorelineFoam.y);
-    // Intersection foam: a waterline from the eye-depth gap to the scene, which foam noise breaks into bubbles
-    // and streaks (the approach follows Wicked Engine's waterline foam). The line and the wash are averages over the
-    // pixel (Includes/contact_line.glsl). The branch tests one value per draw, so it adds no divergence.
+    // Foam coverage: finalize intersection foam from the earlier depth-gap profile, then gate
+    // dissolve/bubble shading on the quad-wide coverage flag.
+    float waveFoam = breaking;
     float intersection = 0.0;
     if (inputs.IntersectionFoam.y > 0.0)
     {
-        float ifFragEye  = GE_EyeDepthFromRaw(gl_FragCoord.z, sIn.screenUV);
-        ivec2 ifTexel = GE_ScreenTexel(gl_FragCoord.xy * ge_screenSize.zw);
-        float ifSceneEye = GE_EyeDepthFromRaw(texelFetch(ge_sceneDepth, ifTexel, 0).r, sIn.screenUV);
-        float ifGap = ifSceneEye - ifFragEye;
-        vec2 ifGapDerivatives = WaterIntersectionGapDerivatives(ifGap, ifFragEye, ifTexel, sIn.screenUV);
-        vec2 ifProfile = WaterIntersectionFoamProfile(ifGap, ifGapDerivatives, inputs.IntersectionFoam.x);
-        float line = ifProfile.x;
-        float wash = ifProfile.y;
-
-        float breakup = smoothstep(0.18, 0.82, patterns.ContactClumps * 0.65 + patterns.ContactBubbles * 0.45);
-
-        intersection = clamp((line + wash * breakup * 0.75) * inputs.IntersectionFoam.y, 0.0, 1.0);
+        float breakup = needContactFoam
+            ? smoothstep(0.18, 0.82, patterns.ContactClumps * 0.65 + patterns.ContactBubbles * 0.45)
+            : 0.0;
+        intersection = clamp((intersectionLine + intersectionWash * breakup * 0.75) * inputs.IntersectionFoam.y, 0.0, 1.0);
     }
-    float steepCrest = smoothstep(0.74, 0.98, crest) * smoothstep(0.0, 0.6, waveHeight);
     float coverage = max(max(max(breaking, shoreline), intersection), steepCrest) * inputs.Look.FoamDetail.x;
     if (inputs.FoamDebugMode != 0u)
     {
@@ -719,50 +748,53 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // foam = smoothstep(1 - coverage, 1 - coverage + feather, pattern): the edges dissolve into bubbles.
     float blackPoint = clamp(1.0 - coverage, 0.0, 1.0);
     float foamTex;
-    float foam;
-    vec3 foamCol;
+    float foam = 0.0;
+    vec3 foamCol = vec3(0.0);
     vec3 foamNormal = NmacroTop;
-    foamTex = patterns.Coverage;
-    if (texturedFoam)
+    if (needFoam)
     {
-        float foamTile = max(foamScale, 0.01) / 1.25;
-        float feather = mix(max(foamFeather, 0.001) * 1.35,
-                            max(foamFeather, 0.001) * 0.65, foamFresh);
-        // Antialias the dissolve so thin bubble rims survive subpixel footprints.
-        feather = max(feather, fwidth(foamTex));
-        foam = smoothstep(blackPoint, blackPoint + feather, foamTex);
-        foam *= clamp(coverage * 8.0, 0.0, 1.0);
-        // Brightness follows how far the pattern clears the threshold, so a
-        // whitecap is densest in its core and thins to grey lace at its rim.
-        float foamDensity = smoothstep(blackPoint, 1.0, foamTex);
-        foamCol = inputs.Look.Foam.rgb * mix(0.82, 1.0, foamFresh) * mix(0.72, 1.0, foamDensity);
-
-        // The pattern's world gradient from its screen derivatives, with no extra sample. An edge-on
-        // projection (determinant near 0) gets no relief.
-        vec2 px = dFdx(foamSampleXZ), py = dFdy(foamSampleXZ);
-        vec2 df = vec2(dFdx(foamTex), dFdy(foamTex));
-        float determinant = px.x * py.y - px.y * py.x;
-        if (abs(determinant) > 1.0e-10)
+        foamTex = patterns.Coverage;
+        if (texturedFoam)
         {
-            vec2 slope = vec2(df.x * py.y - df.y * px.y,
-                              df.y * px.x - df.x * py.x) / determinant;
-            slope = clamp(slope * foamTile * 0.05, vec2(-1.0), vec2(1.0));
-            // Relief fades with distance and with thin coverage: sparse foam is a
-            // film of bubbles, not a crumpled sheet.
-            float reliefFade = (1.0 - smoothstep(0.02, 0.15, surfaceFootprint / foamTile)) *
-                               smoothstep(0.0, 0.6, coverage);
-            foamNormal = normalize(NmacroTop - vec3(slope.x, 0.0, slope.y) *
-                                   inputs.Look.FoamDetail.w * reliefFade);
+            float foamTile = max(foamScale, 0.01) / 1.25;
+            float feather = mix(max(foamFeather, 0.001) * 1.35,
+                                max(foamFeather, 0.001) * 0.65, foamFresh);
+            // Antialias the dissolve so thin bubble rims survive subpixel footprints.
+            feather = max(feather, fwidth(foamTex));
+            foam = smoothstep(blackPoint, blackPoint + feather, foamTex);
+            foam *= clamp(coverage * 8.0, 0.0, 1.0);
+            // Brightness follows how far the pattern clears the threshold, so a
+            // whitecap is densest in its core and thins to grey lace at its rim.
+            float foamDensity = smoothstep(blackPoint, 1.0, foamTex);
+            foamCol = inputs.Look.Foam.rgb * mix(0.82, 1.0, foamFresh) * mix(0.72, 1.0, foamDensity);
+
+            // The pattern's world gradient from its screen derivatives, with no extra sample. An edge-on
+            // projection (determinant near 0) gets no relief.
+            vec2 px = dFdx(foamSampleXZ), py = dFdy(foamSampleXZ);
+            vec2 df = vec2(dFdx(foamTex), dFdy(foamTex));
+            float determinant = px.x * py.y - px.y * py.x;
+            if (abs(determinant) > 1.0e-10)
+            {
+                vec2 slope = vec2(df.x * py.y - df.y * px.y,
+                                  df.y * px.x - df.x * py.x) / determinant;
+                slope = clamp(slope * foamTile * 0.05, vec2(-1.0), vec2(1.0));
+                // Relief fades with distance and with thin coverage: sparse foam is a
+                // film of bubbles, not a crumpled sheet.
+                float reliefFade = (1.0 - smoothstep(0.02, 0.15, surfaceFootprint / foamTile)) *
+                                   smoothstep(0.0, 0.6, coverage);
+                foamNormal = normalize(NmacroTop - vec3(slope.x, 0.0, slope.y) *
+                                       inputs.Look.FoamDetail.w * reliefFade);
+            }
         }
-    }
-    else
-    {
-        float feather = mix(max(foamFeather, 0.001) * 1.35,
-                            max(foamFeather, 0.001) * 0.65,
-                            foamFresh);
-        foam = smoothstep(blackPoint, blackPoint + feather, foamTex);
-        foamCol = inputs.Look.Foam.rgb * (0.70 + 0.35 * foamTex);
-        foamCol *= mix(0.82, 1.12, foamFresh);
+        else
+        {
+            float feather = mix(max(foamFeather, 0.001) * 1.35,
+                                max(foamFeather, 0.001) * 0.65,
+                                foamFresh);
+            foam = smoothstep(blackPoint, blackPoint + feather, foamTex);
+            foamCol = inputs.Look.Foam.rgb * (0.70 + 0.35 * foamTex);
+            foamCol *= mix(0.82, 1.12, foamFresh);
+        }
     }
     // baseColor is reflectance only: foam and paint. The water's own upwelling is in the body.
     vec3 paintAlbedo = albedoPaint.rgb * albedoPaint.a;
@@ -770,23 +802,26 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
 
     // The bubble underlayer (after Crest's BubbleFoamTexture): a faint tint below the whitecaps that
     // scrolls with the wind and bends with the world-locked normal, so it does not slide with the camera.
-    float albedoCoverage;
-    if (texturedFoam)
+    float albedoCoverage = clamp(albedoPaint.a, 0.0, 1.0);
+    if (needFoam)
     {
-        float bubbleLayer = patterns.Bubbles * clamp(coverage, 0.0, 1.0) * (1.0 - foam) * inputs.Look.Bubbles.x;
-        // Submerged bubbles receive water's ambient illumination and absorption tint;
-        // they do not acquire the dry foam's direct surface specular lobe.
-        vec3 bubbleTint = mix(inputs.Look.Foam.rgb, inputs.Look.Shallow.rgb, 0.35);
-        body = mix(body, bubbleTint * WaterApplyIblAmbient(vec3(0.12), sIn.positionWS, NmacroTop), bubbleLayer);
-        albedoCoverage = clamp(max(foam, albedoPaint.a), 0.0, 1.0);
-    }
-    else
-    {
-        float bubbleLayer = patterns.Bubbles * clamp(coverage, 0.0, 1.0) * (1.0 - foam);
-        baseColor = mix(baseColor, inputs.Look.Foam.rgb * 0.55, bubbleLayer * 0.35);
-        // How much reflectance now covers this fragment: the radiometric body is
-        // occluded underneath it.
-        albedoCoverage = clamp(max(foam, max(albedoPaint.a, bubbleLayer * 0.35)), 0.0, 1.0);
+        if (texturedFoam)
+        {
+            float bubbleLayer = patterns.Bubbles * clamp(coverage, 0.0, 1.0) * (1.0 - foam) * inputs.Look.Bubbles.x;
+            // Submerged bubbles receive water's ambient illumination and absorption tint;
+            // they do not acquire the dry foam's direct surface specular lobe.
+            vec3 bubbleTint = mix(inputs.Look.Foam.rgb, inputs.Look.Shallow.rgb, 0.35);
+            body = mix(body, bubbleTint * WaterApplyIblAmbient(vec3(0.12), sIn.positionWS, NmacroTop), bubbleLayer);
+            albedoCoverage = clamp(max(foam, albedoPaint.a), 0.0, 1.0);
+        }
+        else
+        {
+            float bubbleLayer = patterns.Bubbles * clamp(coverage, 0.0, 1.0) * (1.0 - foam);
+            baseColor = mix(baseColor, inputs.Look.Foam.rgb * 0.55, bubbleLayer * 0.35);
+            // How much reflectance now covers this fragment: the radiometric body is
+            // occluded underneath it.
+            albedoCoverage = clamp(max(foam, max(albedoPaint.a, bubbleLayer * 0.35)), 0.0, 1.0);
+        }
     }
     o.baseColor = baseColor;
     // The topside normal: the adapter flips it for back faces. With a detail normal it carries the

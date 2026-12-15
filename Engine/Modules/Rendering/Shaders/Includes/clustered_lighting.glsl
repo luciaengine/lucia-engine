@@ -504,7 +504,7 @@ vec3 GE_AccumulateClusteredLighting(
 {
     vec3 totalLight = vec3(0.0);
 #if defined(HAS_SHADOWS) && defined(GE_VIRTUAL_SHADOW_MAPS)
-    #if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_COMPAT_PROFILE)
+    #if (defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)) && !defined(GE_COMPAT_PROFILE)
     vec3 virtualReceiverDx = ge_shadowReceiverDx;
     vec3 virtualReceiverDy = ge_shadowReceiverDy;
     #else
@@ -533,13 +533,13 @@ vec3 GE_AccumulateClusteredLighting(
 #endif
         float dirAtten = 1.0;
         vec3 dirTint = vec3(1.0); // glass transmittance between the light and this surface
-#if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
+#if (defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
     && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_USER_CUSTOM_LIGHTING)
         const bool reflectsPrimary = dot(so.normalWS, dirL) > 0.0;
 #endif
 #ifdef HAS_SHADOWS
         bool sampleShadow = Light.uLightColorWorld.w > 0.5;
-  #if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
+  #if (defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
       && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_USER_CUSTOM_LIGHTING)
         sampleShadow = sampleShadow && (reflectsPrimary || GE_ShadowDebugMode() != 0);
   #endif
@@ -560,7 +560,7 @@ vec3 GE_AccumulateClusteredLighting(
         // turns the sun off through its colour.
         if (dirI * max(dirCol.r, max(dirCol.g, dirCol.b)) > 0.0)
         {
-#if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
+#if (defined(GE_FORWARD_EARLY_ALPHA_TEST) || defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
     && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_USER_CUSTOM_LIGHTING)
             // Reflection contributes only where both the normal and the shadow admit the light.
             // Accumulate subsurface transmission independently of this test.
@@ -684,6 +684,8 @@ vec3 GE_AccumulateClusteredLighting(
             float cosOuter = lp.spotParams.x;
             attenuation *= clamp((cosAngle - cosOuter) / max(cosInner - cosOuter, 1e-4), 0.0, 1.0);
         }
+        if (attenuation <= 0.0)
+            continue;
 
 #ifdef GE_PROJECT_LIGHT_FUNCTIONS
         if (lp.shadowSlots.z > 0 && attenuation > 0.0 && (lightType == 1u || lightType == 2u))
