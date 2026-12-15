@@ -1,4 +1,4 @@
-#include "PageReflection.h"
+#include "Engine/PageResources/PageReflection.h"
 
 #include "Core/EngineVersion.h"
 #include "ECS/Component/ComponentFactory.h"
@@ -14,7 +14,7 @@
 #include <string>
 #include <utility>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::PageResources
 {
 
 namespace
@@ -121,9 +121,6 @@ const PageComponent* FindPageComponent(std::uint64_t typeId)
 
 std::vector<PageComponent> ListPageComponents()
 {
-    // Every reflected component records its default bytes when it registers; a hand-written
-    // registration may record none but has a handler. A handler alone is not enough: the ECS
-    // registers one on a component's first use, so it misses components no entity has held.
     std::vector<std::uint64_t> typeIds = ECS::ComponentFactory::DefaultByteTypes();
     for (const auto& [typeId, handler] : ECS::ComponentRegistry::GetAllHandlers())
         typeIds.push_back(typeId);
@@ -163,4 +160,4 @@ std::string BuildReflectionJson()
     return document.dump();
 }
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::PageResources

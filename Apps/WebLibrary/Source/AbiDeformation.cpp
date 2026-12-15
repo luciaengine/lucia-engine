@@ -9,7 +9,7 @@
 #include "AbiLifecycle.h"
 #include "AbiQuery.h"
 #include "AbiRenderResources.h"
-#include "PageSkins.h"
+#include "Engine/PageResources/PageSkins.h"
 
 #include "Assets/ModelAsset.h"
 #include "Components/Animation/SkeletonRef.h"
@@ -34,6 +34,9 @@ namespace GameEngine::WebLibrary
 
 namespace
 {
+
+using GameEngine::PageResources::PageSkin;
+using GameEngine::PageResources::PageSkins;
 
 PageSkins g_Skins;
 

@@ -1,6 +1,6 @@
-#include "PageRenderResources.h"
+#include "Engine/PageResources/PageRenderResources.h"
 
-#include "AbiErrors.h"
+#include "Engine/PageResources/PageErrors.h"
 
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/LightPhotometry.h"
@@ -24,7 +24,7 @@
 #include <optional>
 #include <span>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::PageResources
 {
 
 namespace
@@ -387,10 +387,12 @@ std::string RejectMaterialParams(const PageMaterialParams& params)
 
 } // namespace
 
-GUID PageResourceGuid(PageHandleSpace space, uint32_t handle)
+GUID PageResourceGuid(PageHandleSpace space, uint32_t handle, uint32_t namespaceId)
 {
     const std::string_view name = space == PageHandleSpace::Texture ? "page-texture" : "page-resource";
-    return GUID::Derive(GUID::Null(), String(std::format("web/{}/{}", name, handle).c_str()));
+    if (namespaceId == 0)
+        return GUID::Derive(GUID::Null(), String(std::format("web/{}/{}", name, handle).c_str()));
+    return GUID::Derive(GUID::Null(), String(std::format("page-{}/{}/{}", namespaceId, name, handle).c_str()));
 }
 
 uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices* renderServices, const PageMeshData& data,
@@ -404,12 +406,12 @@ uint32_t PageRenderResources::CreateMesh(Engine::Renderer::RenderServices* rende
     if (!RequireRenderer(renderServices, call))
         return 0;
     const uint32_t handle = m_NextHandle++;
-    const GUID guid = PageResourceGuid(PageHandleSpace::RenderResource, handle);
+    const GUID guid = PageResourceGuid(PageHandleSpace::RenderResource, handle, m_NamespaceId);
     const Rendering::MeshGPUHandle gpu = renderServices->GetMeshGPURegistry().RegisterSubmesh(
         Rendering::MeshGPUKey{guid, 0}, BuildMesh(data), /*retainCpuMesh=*/true);
     if (!gpu.IsValid())
     {
-        SetLastError("{}: the renderer could not register the mesh; the browser console has its log.", call);
+        SetLastError("{}: the renderer could not register the mesh; the host log has the details.", call);
         return 0;
     }
     m_Meshes.InsertOrAssign(handle, guid);
@@ -458,12 +460,12 @@ uint32_t PageRenderResources::CreateMaterial(Engine::Renderer::RenderServices* r
             return handle;
         }
     }
-    const GUID guid = PageResourceGuid(PageHandleSpace::RenderResource, handle);
+    const GUID guid = PageResourceGuid(PageHandleSpace::RenderResource, handle, m_NamespaceId);
     Engine::Renderer::Material* material =
         renderServices->RegisterAndPrewarmMaterial(guid, BuildMaterialDocument(guid, params));
     if (!material)
     {
-        SetLastError("{}: the renderer could not register the material; the browser console has its log.", call);
+        SetLastError("{}: the renderer could not register the material; the host log has the details.", call);
         return 0;
     }
     // The declared base color slot of a Mask material waits for a texture that has no asset.
@@ -617,6 +619,24 @@ void PageRenderResources::ClearSlot(Engine::Renderer::RenderServices& renderServ
     engineMaterial->SetSlotSamplerOverride(kSlotNames[slot], std::nullopt);
 }
 
+void PageRenderResources::DestroyAll(Engine::Renderer::RenderServices* renderServices)
+{
+    if (renderServices)
+    {
+        auto& gpuRegistry = renderServices->GetMeshGPURegistry();
+        for (const auto& [handle, guid] : m_Meshes)
+            gpuRegistry.UnregisterSubmesh(Rendering::MeshGPUKey{guid, 0});
+        for (auto& [handle, entry] : m_Materials)
+        {
+            for (uint32_t slot = 0; slot < kPageTextureSlotCount; ++slot)
+                ClearSlot(*renderServices, entry, slot);
+            m_FreeMaterials.GetOrInsert(ShaderKey(entry.Params)).push_back(entry.Guid);
+        }
+    }
+    m_Meshes.Clear();
+    m_Materials.Clear();
+}
+
 void PageRenderResources::Clear()
 {
     m_Meshes.Clear();
@@ -625,4 +645,4 @@ void PageRenderResources::Clear()
     m_NextHandle = 1;
 }
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::PageResources

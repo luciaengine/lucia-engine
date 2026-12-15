@@ -12,7 +12,7 @@
 
 #include "AbiEntities.h"
 #include "AbiErrors.h"
-#include "PageReflection.h"
+#include "Engine/PageResources/PageReflection.h"
 
 #include "ECS/CachedQuery.h"
 #include "ECS/Component/ComponentRegistry.h"
@@ -31,6 +31,9 @@
 
 namespace GameEngine::WebLibrary
 {
+
+using GameEngine::PageResources::FindPageComponent;
+using GameEngine::PageResources::PageComponent;
 
 namespace
 {

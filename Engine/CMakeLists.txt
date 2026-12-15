@@ -366,6 +366,14 @@ set(ENGINE_HEADERS
     Include/Engine/Rendering/ClipChannelBonesTable.h
     Include/Engine/Rendering/ProjectMaterialPrewarmService.h
 
+	# Shared page resource runtime (WebLibrary and native JS hosts)
+	Include/Engine/PageResources/PageErrors.h
+	Include/Engine/PageResources/PageReflection.h
+	Include/Engine/PageResources/PageRenderResources.h
+	Include/Engine/PageResources/PageResourceContext.h
+	Include/Engine/PageResources/PageSkins.h
+	Include/Engine/PageResources/PageTextures.h
+
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
 
@@ -383,6 +391,12 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/StagingViewPool.cpp
 	Source/Engine/Rendering/RenderTargetTextures.cpp
 	Source/Engine/Rendering/RenderServices.cpp
+	Source/Engine/PageResources/PageErrors.cpp
+	Source/Engine/PageResources/PageReflection.cpp
+	Source/Engine/PageResources/PageRenderResources.cpp
+	Source/Engine/PageResources/PageResourceContext.cpp
+	Source/Engine/PageResources/PageSkins.cpp
+	Source/Engine/PageResources/PageTextures.cpp
 	Source/Engine/Rendering/AntiAliasingEnvOverrides.cpp
 	Source/Engine/Rendering/CameraAntiAliasing.cpp
 	Source/Engine/Rendering/AntiAliasingProjectSettings.cpp
@@ -628,6 +642,8 @@ target_include_directories(RenderServices
 		$<TARGET_PROPERTY:SceneBvh,INTERFACE_INCLUDE_DIRECTORIES>
 		# Forest placements use the directory and slot pool linked into Engine.dll.
 		$<TARGET_PROPERTY:PageStreaming,INTERFACE_INCLUDE_DIRECTORIES>
+		# PageReflection reads the generated Core/EngineVersion.h header.
+		"${CMAKE_BINARY_DIR}/generated"
 )
 
 target_link_libraries(RenderServices

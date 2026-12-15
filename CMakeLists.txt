@@ -1456,6 +1456,10 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     add_subdirectory(Packages/foil)
 endif()
 
+if(NOT EMSCRIPTEN)
+    add_subdirectory(Packages/threejs-runtime)
+endif()
+
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because
 # a consumer configured first sees if(TARGET SomeAssembly) as false and silently
