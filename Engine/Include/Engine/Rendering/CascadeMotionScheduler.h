@@ -113,6 +113,18 @@ struct CascadeMotionBudget
 /// A disabled budget (cap 0) stays disabled.
 CascadeMotionBudget FallbackCascadeMotionBudget(CascadeMotionBudget configured);
 
+/// Bitmask deferring all settled Motion-class cascades (those already holding committed content)
+/// while leaving kStalenessUnknown, Cached, and Correctness cascades active.
+uint32_t DeferSettledMotionCascades(uint32_t numCascades,
+                                    const std::array<CascadeUpdateClass, 4>& classes,
+                                    const std::array<uint64_t, 4>& staleness);
+
+/// Rebases `staleness` by subtracting frames deferred while virtual shadows stayed resident,
+/// keeping unknown staleness untouched so fallback scheduling resumes without a multi-cascade spike.
+void RebaseDeformationStaleness(uint32_t numCascades,
+                                const std::array<uint64_t, 4>& residentDeferFrames,
+                                std::array<uint64_t, 4>& staleness);
+
 class CascadeMotionScheduler
 {
   public:

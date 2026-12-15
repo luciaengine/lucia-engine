@@ -353,4 +353,55 @@ TEST(CascadeMotionScheduler, TintPairLockstepGate)
     EXPECT_EQ(ClassifyCascadePair(under, nullptr, false), CascadeUpdateClass::Correctness);
 }
 
+TEST(CascadeMotionScheduler, DeferSettledMotionCascadesDefersOnlySettledMotionSlots)
+{
+    using GameEngine::Engine::Renderer::DeferSettledMotionCascades;
+
+    const std::array<CascadeUpdateClass, kN> classes = {
+        CascadeUpdateClass::Motion,      // settled -> deferred
+        CascadeUpdateClass::Motion,      // unknown staleness -> keep active
+        CascadeUpdateClass::Correctness, // correctness -> keep active
+        CascadeUpdateClass::Cached,      // cached -> do not set defer bit
+    };
+    const std::array<uint64_t, kN> staleness = {
+        4u,
+        CascadeMotionScheduler::kStalenessUnknown,
+        10u,
+        0u,
+    };
+    EXPECT_EQ(DeferSettledMotionCascades(kN, classes, staleness), 0b0001u);
+
+    const std::array<CascadeUpdateClass, kN> allSettledMotion = AllMotion();
+    const std::array<uint64_t, kN> settledStaleness = {1u, 2u, 3u, 4u};
+    EXPECT_EQ(DeferSettledMotionCascades(kN, allSettledMotion, settledStaleness), 0b1111u);
+    EXPECT_EQ(DeferSettledMotionCascades(2u, allSettledMotion, settledStaleness), 0b0011u);
+}
+
+TEST(CascadeMotionScheduler, RebaseDeformationStalenessPreventsMultiCascadeSpikeOnResume)
+{
+    using GameEngine::Engine::Renderer::RebaseDeformationStaleness;
+
+    // After 20 frames of virtual-shadow deferral, resuming fallback scheduling with raw staleness 21
+    // would otherwise force all 4 cascades past maxAge on one frame.
+    const std::array<uint64_t, kN> residentDeferFrames = {20u, 20u, 20u, 20u};
+    Staleness staleness = {21u, 21u, 21u, CascadeMotionScheduler::kStalenessUnknown};
+    RebaseDeformationStaleness(kN, residentDeferFrames, staleness);
+    EXPECT_EQ(staleness[0], 1u);
+    EXPECT_EQ(staleness[1], 1u);
+    EXPECT_EQ(staleness[2], 1u);
+    EXPECT_EQ(staleness[3], CascadeMotionScheduler::kStalenessUnknown);
+
+    Staleness resumed = {21u, 21u, 21u, 21u};
+    RebaseDeformationStaleness(kN, residentDeferFrames, resumed);
+    CascadeMotionScheduler scheduler;
+    const auto fallbackBudget = FallbackCascadeMotionBudget({2u, 2u});
+    const auto plan = scheduler.PlanFrame(kView, kN, AllMotion(), resumed, fallbackBudget.Cap,
+                                          fallbackBudget.MaxAge, CascadeMotionSource::CasterDeformation);
+    EXPECT_EQ(plan.DeferMask, 0b1110u);
+
+    const auto cameraResume = scheduler.PlanFrame(kView, kN, AllMotion(), resumed, fallbackBudget.Cap,
+                                                  fallbackBudget.MaxAge, CascadeMotionSource::Camera);
+    EXPECT_EQ(cameraResume.DeferMask, 0b1110u);
+}
+
 } // namespace

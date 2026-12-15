@@ -18,6 +18,7 @@
 #include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
 #include "Mathematics/Matrix4x4.h"
@@ -411,6 +412,7 @@ void ShadowMapRenderFeature::PlanCascadeMotionFrame(Rendering::RenderGraph::RGFr
     if (budget.Cap == 0 || !IsStaticShadowCacheEnabled() || !ctx.ViewNeedsCascades || !IsInitialized())
     {
         m_MotionPlanByView[viewId] = plan; // empty plan: nothing defers
+        m_VirtualResidentDeferFrames.erase(viewId);
         return;
     }
 
@@ -423,6 +425,7 @@ void ShadowMapRenderFeature::PlanCascadeMotionFrame(Rendering::RenderGraph::RGFr
     if (!shadowArr.IsValid() || !frameData)
     {
         m_MotionPlanByView[viewId] = plan;
+        m_VirtualResidentDeferFrames.erase(viewId);
         return;
     }
     RenderGraph::RGTexture tintArr{};
@@ -456,6 +459,7 @@ void ShadowMapRenderFeature::PlanCascadeMotionFrame(Rendering::RenderGraph::RGFr
     std::array<uint64_t, CascadeMotionScheduler::kMaxCascades> staleness{};
     staleness.fill(CascadeMotionScheduler::kStalenessUnknown);
     CascadeMotionSource source = CascadeMotionSource::CasterDeformation;
+    bool hasCameraChanged = false;
     constexpr uint32_t kNearCascadePair = 0b11u;
     const bool nearExtentsChanged = budget.Cap == 1u && numCascades >= 2u && fits &&
         (*fits)[0].Valid && (*fits)[1].Valid &&
@@ -500,6 +504,11 @@ void ShadowMapRenderFeature::PlanCascadeMotionFrame(Rendering::RenderGraph::RGFr
             source = CascadeMotionSource::Camera;
             cameraMotionMask |= 1u << c;
         }
+        if (depthCause == CascadeCacheDirtyCause::CameraChanged ||
+            (pairTintCause && *pairTintCause == CascadeCacheDirtyCause::CameraChanged))
+        {
+            hasCameraChanged = true;
+        }
         if (fits && (*fits)[c].Valid)
             staleness[c] = frame.FrameIndex() - (*fits)[c].FrameStamp;
     }
@@ -507,10 +516,46 @@ void ShadowMapRenderFeature::PlanCascadeMotionFrame(Rendering::RenderGraph::RGFr
     // The two near grids share a transition band. Refresh them together when both texel scales change.
     const uint32_t protectedFitMask = nearExtentsChanged && (cameraMotionMask & kNearCascadePair) == kNearCascadePair
         ? kNearCascadePair : 0u;
-    plan.DeferMask = m_MotionScheduler
-                         .PlanFrame(static_cast<uint32_t>(viewId), numCascades, classes, staleness,
-                                    budget.Cap, budget.MaxAge, source, protectedFitMask)
-                         .DeferMask;
+    const auto* virtualShadows = rs.GetFeature<VirtualShadowRenderFeature>();
+    const Rendering::ViewDesc* viewDesc = rs.Views().FindViewDesc(viewId);
+    const bool residentVirtualSun =
+        !hasCameraChanged &&
+        SunReadsVirtualPages(rs, viewId) &&
+        virtualShadows && viewDesc &&
+        virtualShadows->DirectionalPagesResident(viewId, viewDesc->worldId,
+                                                 viewDesc->ActiveRenderLayerMask().Bits);
+    auto& deferFrames = m_VirtualResidentDeferFrames[viewId];
+    for (uint32_t cascade = 0; cascade < numCascades; ++cascade)
+    {
+        if (classes[cascade] != CascadeUpdateClass::Motion ||
+            staleness[cascade] == CascadeMotionScheduler::kStalenessUnknown ||
+            staleness[cascade] < deferFrames[cascade])
+        {
+            deferFrames[cascade] = 0u;
+        }
+    }
+    if (residentVirtualSun)
+    {
+        plan.DeferMask = DeferSettledMotionCascades(numCascades, classes, staleness);
+        for (uint32_t cascade = 0; cascade < numCascades; ++cascade)
+        {
+            deferFrames[cascade] = ((plan.DeferMask >> cascade) & 1u) != 0u ? (deferFrames[cascade] + 1u) : 0u;
+        }
+    }
+    else
+    {
+        if (SunReadsVirtualPages(rs, viewId))
+            RebaseDeformationStaleness(numCascades, deferFrames, staleness);
+        plan.DeferMask = m_MotionScheduler
+                             .PlanFrame(static_cast<uint32_t>(viewId), numCascades, classes, staleness,
+                                        budget.Cap, budget.MaxAge, source, protectedFitMask)
+                             .DeferMask;
+        for (uint32_t cascade = 0; cascade < numCascades; ++cascade)
+        {
+            if (((plan.DeferMask >> cascade) & 1u) == 0u)
+                deferFrames[cascade] = 0u;
+        }
+    }
     m_MotionPlanByView[viewId] = plan;
 }
 

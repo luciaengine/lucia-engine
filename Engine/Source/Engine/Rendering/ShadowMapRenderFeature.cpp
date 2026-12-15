@@ -408,6 +408,7 @@ void ShadowMapRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     m_CascadeContentFit.clear();
     m_TintContentFit.clear();
     m_MotionPlanByView.clear();
+    m_VirtualResidentDeferFrames.clear();
     m_MotionScheduler.Reset();
     // Frozen fits are inputs, not content — but a device rebuild is a hard
     // reset everywhere else, and one refit per cascade is the cheapest way to
@@ -1883,6 +1884,7 @@ void ShadowMapRenderFeature::ReleaseView(ViewId viewId, RenderServices& rs)
     m_CascadeContentFit.erase(viewId);
     m_TintContentFit.erase(viewId);
     m_MotionPlanByView.erase(viewId);
+    m_VirtualResidentDeferFrames.erase(viewId);
     m_MotionScheduler.ReleaseView(viewId);
     m_CascadeCacheLogCounter.erase(viewId);
     m_PrevSnappedHalfExtent.erase(viewId);
@@ -1998,6 +2000,7 @@ void ShadowMapRenderFeature::AdoptPooledShadowMap(Rendering::ViewId viewId,
         m_CascadeContentFit.erase(viewId);
         m_TintContentFit.erase(viewId);
         m_MotionPlanByView.erase(viewId);
+        m_VirtualResidentDeferFrames.erase(viewId);
     }
 
     if (physical.IsValid())
