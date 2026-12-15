@@ -1,6 +1,6 @@
 // The far form of a mesh, drawn as one card that faces the eye (designs/rendering/far-representation.md, 4c).
-// Stochastic single-frame TAA view selection adapted from SamG-Coder/SmartImposter (MIT License; see
-// THIRD_PARTY_NOTICES.md).
+// Stochastic single-frame TAA view selection and tight projected card cropping adapted from
+// SamG-Coder/SmartImposter (MIT License; see THIRD_PARTY_NOTICES.md).
 // Only the engine registers a material on this surface (FarFormMaterial). The file is both the material's
 // surface and its vertex modifier; the stage defines choose the half that each stage compiles.
 //
@@ -23,6 +23,7 @@
 // @property int farFrameSize default=128 hidden
 // @property int farMipCount default=6 hidden
 // @property vec4 farSphere default=0,0,0,1 hidden
+// @property vec4 farHalfExtents default=0,0,0,0 hidden
 // @property int farTransmission default=0 hidden
 
 #include "Includes/octahedral_frames.glsl"
@@ -97,6 +98,10 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
 {
     vec3 center = Props.farSphere.xyz;
     float radius = Props.farSphere.w;
+    bool hasTightBounds = Props.farHalfExtents.w > 0.5;
+    vec3 halfExt = hasTightBounds ? min(max(Props.farHalfExtents.xyz, vec3(0.0)), vec3(radius)) : vec3(radius);
+    float pad = 2.0 * radius / float(Props.farFrameSize);
+    vec2 cardExtent = vec2(radius);
     // The normal matrix is transpose(inverse(M)), so its transpose takes a world direction into the
     // model's frame for any scale.
     mat3 toModel = transpose(inst.normalMatrix);
@@ -110,7 +115,9 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     vec3 lightUp = GE_SafeUnit(toModel * vec3(lightVP[0][1], lightVP[1][1], lightVP[2][1]), vec3(0.0, 1.0, 0.0));
     vec3 towardSun = GE_SafeUnit(toModel * vec3(lightVP[0][2], lightVP[1][2], lightVP[2][2]), vec3(0.0, 0.0, -1.0));
     mat3 card = GE_EyeFacingBasis(towardSun, mat3(lightRight, lightUp, towardSun));
-    vec3 point = center + (card[2] + card[0] * corner.x + card[1] * corner.y) * radius;
+    if (hasTightBounds)
+        cardExtent = min(vec2(dot(abs(card[0]), halfExt), dot(abs(card[1]), halfExt)) + pad, vec2(radius));
+    vec3 point = center + card[2] * radius + card[0] * (corner.x * cardExtent.x) + card[1] * (corner.y * cardExtent.y);
     // Every ray runs along the light from the plane through the sphere's center; vFarEye holds its step toward the sun,
     // one radius long, because the light's eye lies at infinity.
     vFarRayStart = point - card[2] * radius;
@@ -128,14 +135,24 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     vec3 towardViewer = GE_SafeUnit(toModel * -vec3(view[0][2], view[1][2], view[2][2]), vec3(0.0, 0.0, -1.0));
     mat3 card = GE_EyeFacingBasis(eye - center, mat3(cameraRight, cameraUp, towardViewer));
 
+    float eyeDist = length(eye - center);
+    if (hasTightBounds && eyeDist > radius)
+    {
+        float eX = dot(abs(card[0]), halfExt);
+        float eY = dot(abs(card[1]), halfExt);
+        float eZ = min(dot(abs(card[2]), halfExt), radius);
+        float projScale = (eyeDist - radius) / max(eyeDist - eZ, 1e-4 * radius);
+        cardExtent = min(vec2(eX, eY) * projScale + pad, vec2(radius));
+    }
+
     // The quad's +Y normal maps to the card's toward-eye axis with the orientation kept, so the card's
     // front faces the eye.
-    vec3 point = center + (card[2] + card[0] * corner.x + card[1] * corner.y) * radius;
+    vec3 point = center + card[2] * radius + card[0] * (corner.x * cardExtent.x) + card[1] * (corner.y * cardExtent.y);
 
     // The depth move of each fragment starts where its view ray crosses the plane through the sphere's
     // center, parallel to the card. That plane is a scale of the card about the eye, so the point
     // interpolates exactly; a start at the card's own plane moves the UV farther and misses more.
-    vFarRayStart = eye + (point - eye) * FarCenterPlaneScale(length(eye - center), radius);
+    vFarRayStart = eye + (point - eye) * FarCenterPlaneScale(eyeDist, radius);
     vFarEye = eye;
 #endif
 

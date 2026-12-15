@@ -576,6 +576,7 @@ inline void FitBenchSphere(const Vector<Mesh>& meshes, FarFormLayout& layout)
             box.Expand(node.TransformPoint(VertexPosition(vertex)));
     }
     layout.SphereCenter = (box.min + box.max) * 0.5f;
+    layout.HalfExtents = (box.max - box.min) * 0.5f;
     layout.SphereRadius = 0.0f;
     for (const Mesh& mesh : meshes)
     {

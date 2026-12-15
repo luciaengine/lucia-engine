@@ -122,8 +122,8 @@ std::string WithFrameCountAndNoMaps(const fs::path& file, uint32 frameCount, uin
     std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     // Magic, version, model, material count, two materials, four key rows: FrameCount follows.
     constexpr std::size_t kFrameCountOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8;
-    // FrameCount, FrameSize, MipCount, the sphere's center and radius, then a match record with no size.
-    constexpr std::size_t kLayoutEnd = kFrameCountOffset + 3 * 4 + 4 * 4;
+    // FrameCount, FrameSize, MipCount, the sphere's center, radius and half-extents, then a match record with no size.
+    constexpr std::size_t kLayoutEnd = kFrameCountOffset + 3 * 4 + 7 * 4;
     constexpr std::size_t kEmptyMatchRecordBytes = 6 * 4;
     bytes.resize(kLayoutEnd + kEmptyMatchRecordBytes);
     std::memcpy(bytes.data() + kFrameCountOffset, &frameCount, sizeof(frameCount));
@@ -400,7 +400,7 @@ TEST(FarFormCache, TheHeaderReadReadsNoMap)
     std::ifstream in(path, std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    constexpr std::size_t kHeaderBytes = 28 + 60 + 24;
+    constexpr std::size_t kHeaderBytes = 28 + 72 + 24;
     const std::size_t length = kHeaderBytes + written.Combination.Materials.size() * GUID::kSize;
     ASSERT_LT(length, bytes.size());
     const fs::path cut = dir.Path() / "header.gefar";
@@ -677,7 +677,7 @@ TEST(FarFormCache, ATruncatedMatchRecordIsCorrupt)
     in.close();
     // Magic, version, model, material count, two materials, four key rows, the layout: the record follows, with
     // five fields before its size count and 32 bytes per size.
-    constexpr std::size_t kRecordOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8 + 3 * 4 + 4 * 4;
+    constexpr std::size_t kRecordOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8 + 3 * 4 + 7 * 4;
     constexpr std::size_t kSizeCountOffset = kRecordOffset + 5 * 4;
     constexpr std::size_t kRecordEnd = kSizeCountOffset + 4 + 2 * 32;
     ASSERT_LT(kRecordEnd, bytes.size());
@@ -1394,4 +1394,54 @@ TEST(FarFormFinish, ATexelJustOutsideTheCoverageHoldsItsNeighboursColor)
     ASSERT_GE(rgba[inside + 3], 128u) << "the neighbour is not covered";
     EXPECT_LT(rgba[outside + 3], 128u) << "the texel outside the disc is covered";
     EXPECT_NEAR(rgba[outside + 1], rgba[inside + 1], 12) << "the uncovered texel does not hold its neighbour's color";
+}
+
+TEST(FarRepresentationCache, RoundTripsTightHalfExtentsAndReadsVersionEightFallback)
+{
+    TestUtils::ScopedTempDir dir(TestUtils::MakeUniqueTempDirectory("ge-far-cache-half-extents"));
+    FarFormFile written = SampleFile();
+    written.Layout.HalfExtents = Mathematics::Vector3(0.25f, 0.9f, 0.3f);
+    ASSERT_TRUE(written.Layout.HasTightHalfExtents());
+
+    const fs::path path = dir.Path() / "v9.gefar";
+    ASSERT_TRUE(WriteFarFormFile(path, written));
+
+    FarFormFile read;
+    ASSERT_EQ(ReadFarFormFile(path, written.Model, written.Combination, &written.Key, read), FarFormStatus::Hit);
+    EXPECT_FLOAT_EQ(read.Layout.HalfExtents.x, 0.25f);
+    EXPECT_FLOAT_EQ(read.Layout.HalfExtents.y, 0.9f);
+    EXPECT_FLOAT_EQ(read.Layout.HalfExtents.z, 0.3f);
+    EXPECT_TRUE(read.Layout.HasTightHalfExtents());
+
+    std::ifstream in(path, std::ios::binary);
+    std::string legacy((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const uint32 version8 = 8u;
+    std::memcpy(legacy.data() + sizeof(uint32), &version8, sizeof(version8));
+    constexpr std::size_t kHalfExtentsOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8 + 3 * 4 + 4 * 4;
+    legacy.erase(kHalfExtentsOffset, 3 * sizeof(float));
+    const fs::path v8Path = dir.Path() / "v8.gefar";
+    WriteBytes(v8Path, legacy);
+
+    FarFormFile readV8;
+    ASSERT_EQ(ReadFarFormFile(v8Path, written.Model, written.Combination, &written.Key, readV8), FarFormStatus::Hit);
+    EXPECT_FLOAT_EQ(readV8.Layout.HalfExtents.x, 0.0f);
+    EXPECT_FLOAT_EQ(readV8.Layout.HalfExtents.y, 0.0f);
+    EXPECT_FLOAT_EQ(readV8.Layout.HalfExtents.z, 0.0f);
+    EXPECT_FALSE(readV8.Layout.HasTightHalfExtents());
+
+    FarFormLayout invalid = written.Layout;
+    invalid.HalfExtents.x = -0.1f;
+    EXPECT_FALSE(IsValidFarFormLayout(invalid));
+    EXPECT_FALSE(invalid.HasTightHalfExtents());
+
+    invalid = written.Layout;
+    invalid.HalfExtents.y = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(IsValidFarFormLayout(invalid));
+    EXPECT_FALSE(invalid.HasTightHalfExtents());
+
+    invalid = written.Layout;
+    invalid.HalfExtents.z = invalid.SphereRadius * 1.05f;
+    EXPECT_FALSE(IsValidFarFormLayout(invalid));
+    EXPECT_FALSE(invalid.HasTightHalfExtents());
 }

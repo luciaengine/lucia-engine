@@ -116,6 +116,10 @@ MaterialDocument FarMaterialDocument(const GUID& model, const FarFormLayout& lay
     doc.properties["farMipCount"] = static_cast<int32_t>(layout.MipCount);
     doc.properties["farSphere"] = std::vector<float>{layout.SphereCenter.x, layout.SphereCenter.y,
                                                      layout.SphereCenter.z, layout.SphereRadius};
+    doc.properties["farHalfExtents"] =
+        layout.HasTightHalfExtents()
+            ? std::vector<float>{layout.HalfExtents.x, layout.HalfExtents.y, layout.HalfExtents.z, 1.0f}
+            : std::vector<float>{0.0f, 0.0f, 0.0f, 0.0f};
     doc.properties["farTransmission"] = static_cast<int32_t>(transmission ? 1 : 0);
     return doc;
 }
