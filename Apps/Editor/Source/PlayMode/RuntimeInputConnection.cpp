@@ -1,7 +1,9 @@
 #include "PlayMode/RuntimeInputConnection.h"
 
+#include "EditorPanelIds.h"
 #include "Input/InputSystem.h"
 #include "UI/UIElement.h"
+#include "UI/UIManager.h"
 
 namespace GameEngine::Editor
 {
@@ -25,6 +27,11 @@ void DisconnectRuntimeInput(Input::InputSystem& runtimeInput)
 void PublishPlaySurfaceSize(Input::InputSystem& runtimeInput, const UIElement& gameViewport, float uiContentScale)
 {
     runtimeInput.SetPlaySurface({gameViewport.GetLayoutWidth(), gameViewport.GetLayoutHeight()}, uiContentScale);
+}
+
+bool ShouldSuppressPlaySurfaceForCapture(const UIManager* ui)
+{
+    return ui && ui->IsMouseCaptured() && ui->GetCaptureId() != EditorPanelIds::GameViewViewport;
 }
 
 } // namespace GameEngine::Editor

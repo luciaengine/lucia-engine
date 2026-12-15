@@ -34,6 +34,7 @@ public:
     void OnEditorAttach(const Editor::EditorHostServices& host) override;
     void OnEditorUpdate() override;
     void OnSceneInvalidated() override;
+    void OnPlayModeStateChanged(Editor::EditorPlayModePhase phase) override;
     void OnEditorShutdown() override;
     bool TryInvokeCommand(std::string_view method, const nlohmann::json& params, nlohmann::json& outResult) override;
     bool ContributesSelectionMask() const override { return true; }
@@ -51,9 +52,11 @@ private:
     void NotifyRootComponentEdited(ECS::EntityHandle rootEntity);
     void TickRenderGraph(uint64_t windowId, UIManager* ui, Rendering::RenderGraph::RGFrame& frame);
     void ForwardInputToSession();
+    void ReleaseForwardedInputs();
     void ClearExternalViewportOverride();
     void AttachSceneMirrorIfNeeded();
     void SyncEditCameraToSession();
+    bool ShouldUseSceneViewCameraInPlayMode(const Editor::EditorViewportState& vpState, bool cameraChanged);
 
     Editor::EditorHostServices m_Host{};
     std::unique_ptr<ThreeJsSession> m_Session;
@@ -64,6 +67,15 @@ private:
     bool m_SeededSceneViewCamera = false;
     bool m_WasInPlayMode = false;
     bool m_NeedsPausedRedraw = false;
+    bool m_PausedByPlayMode = false;
+    bool m_InPlayModePhase = false;
+    bool m_RunningBeforePlay = false;
+    bool m_ResumeAfterEnterPlay = false;
+    bool m_ResumeAfterExitPlay = false;
+    bool m_PlayModeSceneViewActive = false;
+    bool m_LastUsedSceneViewCamera = false;
+    bool m_HasLastSceneViewCamera = false;
+    Editor::EditorSceneViewCameraSnapshot m_LastSceneViewCamera{};
     std::shared_ptr<bool> m_Alive;
     ScopedSubscription m_RunDemoMenuItem;
     ScopedSubscription m_StopMenuItem;

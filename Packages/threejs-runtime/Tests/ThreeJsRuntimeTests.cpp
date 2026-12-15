@@ -6,6 +6,11 @@
 #include "Core/ThreeJsSceneSchema.h"
 #include "Core/ThreeJsSession.h"
 #include "Core/WebAudioEngine.h"
+#ifdef GE_THREEJS_HAS_EDITOR_SDK
+#include "Core/Engine.h"
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "Editor/ThreeJsEditorPlugin.h"
+#endif
 
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
@@ -2864,5 +2869,319 @@ void _f;
     session.Stop();
     std::filesystem::remove_all(tempDir, ec);
 }
+
+#ifdef GE_THREEJS_HAS_EDITOR_SDK
+TEST(ThreeJsRuntimeTests, EditorPluginKeepsSessionRunningAcrossPlayModeAndPausesOnPause)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path entryScript =
+        std::filesystem::temp_directory_path() / "lucia_threejs_playmode_test.mjs";
+    {
+        std::ofstream out(entryScript);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+(async () => {
+    const abi = await globalThis.__luciaNativeHost.loadCore();
+    const label = new TextEncoder().encode("#playmode");
+    const ptr = abi._malloc(label.length + 1);
+    abi.HEAPU8.set(label, ptr);
+    abi.HEAPU8[ptr + label.length] = 0;
+    await abi.ge_create(ptr, 0);
+    abi._free(ptr);
+    abi.ge_entity_create();
+    let ticks = 0;
+    function loop() {
+        ++ticks;
+        abi.ge_tick(0);
+        requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+})();
+)JS";
+    }
+
+    auto& engine = EngineCore::GetInstance();
+    ThreeJsEditorPlugin plugin;
+    struct EngineCleanupGuard
+    {
+        ThreeJsEditorPlugin& Plugin;
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Script;
+        bool EngineInitialized = false;
+        bool LoopEnabled = false;
+        ~EngineCleanupGuard()
+        {
+            Plugin.OnEditorShutdown();
+            std::error_code ec;
+            std::filesystem::remove(Script, ec);
+            if (LoopEnabled)
+                Engine.DisableRenderingLoop();
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+        }
+    } guard{plugin, engine, renderServices, entryScript};
+
+    ASSERT_TRUE(engine.Initialize(ApplicationConfig{}));
+    guard.EngineInitialized = true;
+    ASSERT_TRUE(engine.EnableRenderingLoop(&renderServices));
+    guard.LoopEnabled = true;
+
+    plugin.OnEditorAttach({});
+
+    nlohmann::json runResult;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", entryScript.string()}}, runResult));
+    ASSERT_TRUE(runResult.value("running", false)) << runResult.dump();
+    EXPECT_GE(runResult.value("entities", 0u), 1u);
+
+    // Entering Play Mode clears transient Three.js entities before PlayModeManager snapshots the world.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::EnteringPlay);
+    nlohmann::json status;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+
+    // Once Play starts, the Three.js session restarts cleanly inside Play Mode and keeps ticking.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("running", false)) << "Three.js session must resume running in Play Mode";
+    EXPECT_GE(status.value("entities", 0u), 1u);
+
+    const uint64_t framesAfterPlayStart = status.value("frameCount", 0ull);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_GT(status.value("frameCount", 0ull), framesAfterPlayStart);
+
+    // Pausing Play Mode freezes Three.js ticking while keeping its entities alive for Scene View navigation.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Paused);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    const uint64_t framesAtPause = status.value("frameCount", 0ull);
+    EXPECT_TRUE(status.value("running", false));
+    plugin.OnEditorUpdate();
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause);
+
+    // Resuming Play Mode continues ticking from the paused frame without restarting.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause + 1);
+
+    // Exiting Play Mode tears down play entities before snapshot restore, then restores the Edit session.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::ExitingPlay);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Edit);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("running", false));
+    EXPECT_GE(status.value("entities", 0u), 1u);
+
+    // A real scene invalidation (opening another scene) stops permanently and does not resurrect on Play.
+    plugin.OnSceneInvalidated();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::EnteringPlay);
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+}
+
+TEST(ThreeJsRuntimeTests, EditorPluginUsesSceneViewCameraDuringPlayModeForWebGLSession)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path entryScript =
+        std::filesystem::temp_directory_path() / "lucia_threejs_playmode_webgl_nav_test.mjs";
+    {
+        std::ofstream out(entryScript);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+const viewScratch = new Float32Array(16);
+const projScratch = new Float32Array(16);
+const camPosScratch = new Float32Array(4);
+globalThis.__lastEditOverride = false;
+globalThis.__lastCamX = 0;
+function loop() {
+    __luciaPullMirrorEdits();
+    __luciaGlSubmitPass({
+        rtId: 0,
+        width: 128,
+        height: 128,
+        clearColor: true,
+        clearDepth: false,
+        clearRgba: [0, 0, 0, 1],
+        draws: []
+    });
+    const hasEdit = Boolean(__luciaFillEditCamera(viewScratch, projScratch, camPosScratch));
+    globalThis.__lastEditOverride = hasEdit;
+    if (hasEdit)
+        globalThis.__lastCamX = camPosScratch[0];
+    requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+)JS";
+    }
+
+    auto& engine = EngineCore::GetInstance();
+    ThreeJsEditorPlugin plugin;
+    struct EngineCleanupGuard
+    {
+        ThreeJsEditorPlugin& Plugin;
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Script;
+        bool EngineInitialized = false;
+        bool LoopEnabled = false;
+        ~EngineCleanupGuard()
+        {
+            Plugin.OnEditorShutdown();
+            std::error_code ec;
+            std::filesystem::remove(Script, ec);
+            if (LoopEnabled)
+                Engine.DisableRenderingLoop();
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+        }
+    } guard{plugin, engine, renderServices, entryScript};
+
+    ASSERT_TRUE(engine.Initialize(ApplicationConfig{}));
+    guard.EngineInitialized = true;
+    ASSERT_TRUE(engine.EnableRenderingLoop(&renderServices));
+    guard.LoopEnabled = true;
+
+    bool isPlaying = false;
+    bool isPaused = false;
+    Editor::EditorViewportState vpState{};
+    vpState.SceneViewVisible = true;
+    vpState.GameViewVisible = false;
+
+    Editor::EditorSceneViewCameraSnapshot camSnap{};
+    camSnap.Eye[0] = 1.0;
+    camSnap.Eye[1] = 2.0;
+    camSnap.Eye[2] = -5.0;
+    camSnap.Forward[0] = 0.0;
+    camSnap.Forward[1] = 0.0;
+    camSnap.Forward[2] = 1.0;
+
+    Editor::EditorHostServices host{};
+    host.IsPlayingOrPaused = [&] { return isPlaying; };
+    host.IsPaused = [&] { return isPaused; };
+    host.GetViewportState = [&](uint64_t, Editor::EditorViewportState& outState) {
+        outState = vpState;
+        return true;
+    };
+    host.GetSceneViewCamera = [&](uint64_t, Editor::EditorSceneViewCameraSnapshot& outCam) {
+        outCam = camSnap;
+        return true;
+    };
+
+    plugin.OnEditorAttach(host);
+
+    nlohmann::json status;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", entryScript.string()}}, status));
+    ASSERT_TRUE(status.value("running", false)) << status.dump();
+    EXPECT_TRUE(status.value("webglActive", false));
+
+    // Edit Mode always drives the WebGL session from the Scene View camera.
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+
+    // Entering Play Mode with the Game View tab active yields camera control to the Three.js app.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::EnteringPlay);
+    isPlaying = true;
+    isPaused = false;
+    vpState.SceneViewVisible = false;
+    vpState.GameViewVisible = true;
+    vpState.GameViewHasInputFocus = true;
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("running", false));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+
+    // Switching to the Scene View tab during Play Mode restores Scene View camera override while keeping Play live.
+    vpState.SceneViewVisible = true;
+    vpState.GameViewVisible = false;
+    vpState.GameViewHasInputFocus = false;
+    const uint64_t framesBeforeSceneTab = status.value("frameCount", 0ull);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+    EXPECT_GT(status.value("frameCount", 0ull), framesBeforeSceneTab);
+
+    // Pausing Play Mode on the Scene View tab freezes ticks while stationary and redraws immediately when navigating.
+    isPaused = true;
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Paused);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    const uint64_t framesAtPause = status.value("frameCount", 0ull);
+    EXPECT_TRUE(status.value("paused", false));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause);
+
+    camSnap.Eye[0] = 6.5;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause + 1);
+    EXPECT_TRUE(status.value("clockPaused", false));
+
+    // Switching back to the Game View tab while paused triggers one redraw back to the Game camera.
+    vpState.SceneViewVisible = false;
+    vpState.GameViewVisible = true;
+    vpState.GameViewHasInputFocus = true;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause + 2);
+
+    // Side-by-side layout: follow Scene View capture or camera motion, and return to Game View on Game View focus.
+    isPaused = false;
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    vpState.SceneViewVisible = true;
+    vpState.GameViewVisible = true;
+    vpState.GameViewHasInputFocus = true;
+    vpState.SceneViewMouseCaptured = false;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+
+    vpState.SceneViewMouseCaptured = true;
+    vpState.GameViewHasInputFocus = false;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+
+    vpState.SceneViewMouseCaptured = false;
+    vpState.GameViewHasInputFocus = true;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+
+    camSnap.Eye[2] = -12.0;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+}
+#endif
 
 } // namespace

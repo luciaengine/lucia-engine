@@ -39,10 +39,12 @@ namespace GameEngine::ThreeJsRuntime
 namespace
 {
 
-nlohmann::json StatusJson(const ThreeJsSessionStatus& status)
+nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool usingSceneViewCamera)
 {
     return nlohmann::json{
         {"running", status.Running},
+        {"paused", paused},
+        {"usingSceneViewCamera", usingSceneViewCamera},
         {"entry", status.EntryScript},
         {"frameCount", status.FrameCount},
         {"abiTickCount", status.AbiTickCount},
@@ -63,6 +65,21 @@ nlohmann::json StatusJson(const ThreeJsSessionStatus& status)
         {"smoothedFps", status.SmoothedFps},
         {"lastError", status.LastError},
     };
+}
+
+bool CameraSnapshotChanged(const Editor::EditorSceneViewCameraSnapshot& a,
+                           const Editor::EditorSceneViewCameraSnapshot& b)
+{
+    constexpr double kEps = 1.0e-5;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (std::abs(a.Eye[i] - b.Eye[i]) > kEps || std::abs(a.Forward[i] - b.Forward[i]) > kEps ||
+            std::abs(a.Up[i] - b.Up[i]) > kEps)
+            return true;
+    }
+    return std::abs(a.FovYDeg - b.FovYDeg) > 1.0e-4f ||
+           std::abs(a.OrthoHalfHeight - b.OrthoHalfHeight) > 1.0e-4f || a.Orthographic != b.Orthographic ||
+           a.ViewportWidth != b.ViewportWidth || a.ViewportHeight != b.ViewportHeight;
 }
 
 constexpr ECS::ComponentTypeId kThreeJsProxyPickTypeId = 0x544A5350524F5859ull;
@@ -679,6 +696,8 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
         ResolveThreeJsMotionBlur(world, !(inPlayMode && !activelyPlaying)));
     m_WasInPlayMode = inPlayMode;
     m_NeedsPausedRedraw = false;
+    m_LastUsedSceneViewCamera = !inPlayMode;
+    m_HasLastSceneViewCamera = false;
 
     m_LastUpdate = std::chrono::steady_clock::now();
     m_HasLastUpdate = true;
@@ -687,6 +706,7 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
 
 void ThreeJsEditorPlugin::StopSession(bool userInitiated)
 {
+    ReleaseForwardedInputs();
     ClearExternalViewportOverride();
     if (userInitiated && m_MirrorRootEntity.IsValid())
     {
@@ -705,6 +725,17 @@ void ThreeJsEditorPlugin::StopSession(bool userInitiated)
         }
     }
     m_MirrorRootEntity = {};
+    m_PausedByPlayMode = false;
+    m_InPlayModePhase = false;
+    m_RunningBeforePlay = false;
+    m_ResumeAfterEnterPlay = false;
+    m_ResumeAfterExitPlay = false;
+    m_PendingPlayModeRestart = false;
+    m_PlayModeSceneViewActive = false;
+    m_LastUsedSceneViewCamera = false;
+    m_HasLastSceneViewCamera = false;
+    m_HasLastStart = false;
+    m_HasLastUpdate = false;
     if (m_Session)
         m_Session->Stop();
     NotifyMirrorStructureChanged();
@@ -857,7 +888,15 @@ void ThreeJsEditorPlugin::TickRenderGraph(uint64_t windowId, UIManager* ui, Rend
     }
 
     const bool playing = m_Host.IsPlayingOrPaused && m_Host.IsPlayingOrPaused();
-    if (!playing && m_Host.DeclareExternalSceneOverlaysRG)
+    bool drawSceneOverlays = !playing;
+    if (playing && m_LastUsedSceneViewCamera)
+    {
+        Editor::EditorViewportState vpState{};
+        const bool gameViewVisible =
+            m_Host.GetViewportState && m_Host.GetViewportState(windowId, vpState) && vpState.GameViewVisible;
+        drawSceneOverlays = !gameViewVisible;
+    }
+    if (drawSceneOverlays && m_Host.DeclareExternalSceneOverlaysRG)
         m_Host.DeclareExternalSceneOverlaysRG(windowId, frame, rgTex);
 
     ui->SetExternalTextureRG("scene_main", outW, outH, UI::UITextureSpace::SdrFinalized(),
@@ -962,6 +1001,59 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
     }
 }
 
+void ThreeJsEditorPlugin::ReleaseForwardedInputs()
+{
+    const bool canDispatch = m_Session && m_Session->IsRunning() && m_Session->WebGLRenderer().HasUsedWebGL();
+    if (canDispatch)
+    {
+        for (size_t i = 0; i < kTrackedKeys.size(); ++i)
+        {
+            if (!m_PrevKeyDown[i])
+                continue;
+            const nlohmann::json evJson = {{"type", "keyup"}, {"code", kTrackedKeys[i].DomCode}};
+            const std::string js = "(() => { const e = " + evJson.dump() +
+                                   "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.repeat=false; "
+                                   "e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
+            std::string err;
+            m_Session->JsRuntime().EvaluateScript(js, "<threejs-input-key-release>", err);
+        }
+        if (m_PrevMouseLeft)
+        {
+            const std::string js = nlohmann::json{{"x", m_PrevMouseX}, {"y", m_PrevMouseY}}.dump();
+            std::string err;
+            m_Session->JsRuntime().EvaluateScript(
+                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
+                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: 0, buttons: 0, clientX: p.x, "
+                    "clientY: p.y, preventDefault(){} }); })();",
+                "<threejs-input-pup-release>", err);
+        }
+    }
+    m_PrevKeyDown.fill(false);
+    m_PrevMouseLeft = false;
+    m_HasPrevMousePos = false;
+}
+
+bool ThreeJsEditorPlugin::ShouldUseSceneViewCameraInPlayMode(const Editor::EditorViewportState& vpState,
+                                                             bool cameraChanged)
+{
+    if (vpState.SceneViewVisible && !vpState.GameViewVisible)
+    {
+        m_PlayModeSceneViewActive = true;
+        return true;
+    }
+    if (!vpState.SceneViewVisible)
+    {
+        m_PlayModeSceneViewActive = false;
+        return false;
+    }
+    // Both Scene View and Game View are visible side-by-side: follow whichever view the user interacts with.
+    if (vpState.SceneViewMouseCaptured || cameraChanged)
+        m_PlayModeSceneViewActive = true;
+    else if (vpState.GameViewHasInputFocus)
+        m_PlayModeSceneViewActive = false;
+    return m_PlayModeSceneViewActive;
+}
+
 void ThreeJsEditorPlugin::AttachSceneMirrorIfNeeded()
 {
     if (!m_Session || !m_Session->IsRunning() || !m_Session->WebGLRenderer().HasUsedWebGL())
@@ -1054,8 +1146,8 @@ void ThreeJsEditorPlugin::SyncEditCameraToSession()
 
 void ThreeJsEditorPlugin::OnEditorUpdate()
 {
-    const bool inPlayMode = m_Host.IsPlayingOrPaused && m_Host.IsPlayingOrPaused();
-    const bool isPaused = m_Host.IsPaused && m_Host.IsPaused();
+    const bool inPlayMode = (m_Host.IsPlayingOrPaused && m_Host.IsPlayingOrPaused()) || m_InPlayModePhase;
+    const bool isPaused = (m_Host.IsPaused && m_Host.IsPaused()) || m_PausedByPlayMode;
     const bool activelyPlaying = inPlayMode && !isPaused;
 
     if (m_PendingPlayModeRestart && m_HasLastStart)
@@ -1073,6 +1165,8 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
         m_SeededSceneViewCamera = false;
         m_WasInPlayMode = inPlayMode;
         m_NeedsPausedRedraw = false;
+        m_LastUsedSceneViewCamera = false;
+        m_HasLastSceneViewCamera = false;
         ClearExternalViewportOverride();
         TryAutoStartFromWorld();
         if (!m_Session || !m_Session->IsRunning())
@@ -1115,33 +1209,64 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
         m_Session->WebGLRenderer().ResetMotionHistory();
     m_Session->WebGLRenderer().SetMotionBlurSettings(
         ResolveThreeJsMotionBlur(EngineCore::GetInstance().GetPrimaryWorld(), !(inPlayMode && isPaused)));
-    if (activelyPlaying)
+
+    Editor::EditorSceneViewCameraSnapshot currentSnap{};
+    const bool hasCurrentSnap = m_Host.GetSceneViewCamera && m_Host.GetSceneViewCamera(0, currentSnap);
+    const bool cameraChanged =
+        hasCurrentSnap && m_HasLastSceneViewCamera && CameraSnapshotChanged(m_LastSceneViewCamera, currentSnap);
+
+    bool useSceneViewCamera = !inPlayMode;
+    Editor::EditorViewportState vpState{};
+    const bool hasViewportState = m_Host.GetViewportState && m_Host.GetViewportState(0, vpState);
+    if (inPlayMode && hasViewportState)
+        useSceneViewCamera = ShouldUseSceneViewCameraInPlayMode(vpState, cameraChanged);
+
+    if (useSceneViewCamera != m_LastUsedSceneViewCamera)
     {
-        m_Session->WebGLBridge().ClearEditCameraOverride();
-        ForwardInputToSession();
+        m_Session->WebGLRenderer().ResetMotionHistory();
+        if (inPlayMode && isPaused)
+            m_NeedsPausedRedraw = true;
+        m_LastUsedSceneViewCamera = useSceneViewCamera;
+    }
+
+    if (useSceneViewCamera)
+    {
+        ReleaseForwardedInputs();
+        SyncEditCameraToSession();
+        if (inPlayMode && isPaused && cameraChanged)
+            m_NeedsPausedRedraw = true;
     }
     else
     {
-        m_PrevKeyDown.fill(false);
-        m_PrevMouseLeft = false;
-        m_HasPrevMousePos = false;
-        if (inPlayMode)
-            m_Session->WebGLBridge().ClearEditCameraOverride();
+        m_Session->WebGLBridge().ClearEditCameraOverride();
+        if (activelyPlaying && !vpState.SceneViewMouseCaptured)
+            ForwardInputToSession();
         else
-            SyncEditCameraToSession();
+            ReleaseForwardedInputs();
+    }
+
+    if (hasCurrentSnap)
+    {
+        if (useSceneViewCamera && m_Host.GetSceneViewCamera)
+            m_Host.GetSceneViewCamera(0, currentSnap);
+        m_LastSceneViewCamera = currentSnap;
+        m_HasLastSceneViewCamera = true;
     }
 
     if (inPlayMode && isPaused)
     {
         m_HasLastUpdate = false;
-        if (m_NeedsPausedRedraw || m_Session->SceneMirror().HasPendingReplayOverrides())
+        const bool needsWebGlPausedRedraw =
+            m_Session->WebGLRenderer().HasUsedWebGL() &&
+            (m_NeedsPausedRedraw || m_Session->SceneMirror().HasPendingReplayOverrides());
+        if (needsWebGlPausedRedraw)
         {
             m_NeedsPausedRedraw = false;
             std::string err;
             if (!m_Session->Tick(0.0f, err))
             {
                 Logger::Log::Error("[ThreeJsEditorPlugin] Stopping session after error: {}", err);
-                m_Session->Stop();
+                StopSession(/*userInitiated=*/false);
             }
         }
         return;
@@ -1166,31 +1291,119 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
     if (!m_Session->Tick(dt, err))
     {
         Logger::Log::Error("[ThreeJsEditorPlugin] Stopping session after error: {}", err);
-        m_Session->Stop();
+        StopSession(/*userInitiated=*/false);
     }
 }
 
 void ThreeJsEditorPlugin::OnSceneInvalidated()
 {
-    if (!m_Session || !m_Session->IsRunning())
-        return;
+    StopSession(/*userInitiated=*/false);
+}
 
-    if (m_Session->WebGLRenderer().HasUsedWebGL())
+void ThreeJsEditorPlugin::OnPlayModeStateChanged(Editor::EditorPlayModePhase phase)
+{
+    switch (phase)
     {
-        // Tear down mirror proxies before the world invalidation completes so Play Mode
-        // snapshot/restore never inherits stale runtime-only handles; OnEditorUpdate re-attaches.
-        m_Session->SceneMirror().Shutdown();
-        return;
+    case Editor::EditorPlayModePhase::EnteringPlay:
+        m_PausedByPlayMode = false;
+        m_InPlayModePhase = false;
+        m_ResumeAfterExitPlay = false;
+        m_PlayModeSceneViewActive = false;
+        ReleaseForwardedInputs();
+        if (m_Session && m_Session->IsRunning())
+        {
+            m_RunningBeforePlay = m_HasLastStart;
+            if (m_Session->WebGLRenderer().HasUsedWebGL())
+            {
+                // Tear down mirror proxies before PlayModeManager snapshots the world; OnEditorUpdate re-attaches.
+                m_Session->SceneMirror().Shutdown();
+                m_ResumeAfterEnterPlay = false;
+            }
+            else
+            {
+                // Tear down transient ECS-bridged Three.js entities before snapshot capture, then restart on Play.
+                m_ResumeAfterEnterPlay = m_HasLastStart;
+                m_Session->Stop();
+                m_HasLastUpdate = false;
+            }
+        }
+        else
+        {
+            m_RunningBeforePlay = false;
+            m_ResumeAfterEnterPlay = false;
+        }
+        break;
+    case Editor::EditorPlayModePhase::Play:
+        m_PausedByPlayMode = false;
+        m_InPlayModePhase = true;
+        if (m_ResumeAfterEnterPlay && m_HasLastStart)
+        {
+            m_ResumeAfterEnterPlay = false;
+            std::string err;
+            if (!StartSession(m_LastEntry, m_LastThreeRoot, m_LastWebRoot, m_LastWidth, m_LastHeight, m_LastDpr, err))
+                Logger::Log::Error("[ThreeJsEditorPlugin] Failed to resume session in Play Mode: {}", err);
+        }
+        break;
+    case Editor::EditorPlayModePhase::Paused:
+        m_PausedByPlayMode = true;
+        m_InPlayModePhase = true;
+        m_HasLastUpdate = false;
+        ReleaseForwardedInputs();
+        break;
+    case Editor::EditorPlayModePhase::ExitingPlay:
+        m_PausedByPlayMode = false;
+        m_InPlayModePhase = false;
+        m_ResumeAfterEnterPlay = false;
+        m_PlayModeSceneViewActive = false;
+        ReleaseForwardedInputs();
+        m_ResumeAfterExitPlay = m_RunningBeforePlay && m_HasLastStart;
+        if (m_Session && m_Session->IsRunning())
+        {
+            if (m_Session->WebGLRenderer().HasUsedWebGL())
+            {
+                m_Session->SceneMirror().Shutdown();
+            }
+            else
+            {
+                m_Session->Stop();
+                m_HasLastUpdate = false;
+            }
+        }
+        break;
+    case Editor::EditorPlayModePhase::Edit:
+    case Editor::EditorPlayModePhase::ChangeReview:
+        m_PausedByPlayMode = false;
+        m_InPlayModePhase = false;
+        m_PlayModeSceneViewActive = false;
+        if (m_ResumeAfterEnterPlay || m_ResumeAfterExitPlay)
+        {
+            m_ResumeAfterEnterPlay = false;
+            m_ResumeAfterExitPlay = false;
+            m_RunningBeforePlay = false;
+            if (m_HasLastStart)
+            {
+                ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
+                const ECS::EntityHandle restoredRoot = world ? FindThreeJsSceneEntity(*world) : ECS::EntityHandle{};
+                const bool isWebGL = m_Session && m_Session->WebGLRenderer().HasUsedWebGL();
+                if (!isWebGL || restoredRoot.IsValid())
+                {
+                    std::string err;
+                    if (!StartSession(m_LastEntry, m_LastThreeRoot, m_LastWebRoot, m_LastWidth, m_LastHeight,
+                                      m_LastDpr, err, restoredRoot, /*fromAutoBoot=*/true))
+                        Logger::Log::Error("[ThreeJsEditorPlugin] Failed to restore session after Play Mode: {}", err);
+                }
+                else
+                {
+                    StopSession(/*userInitiated=*/false);
+                }
+            }
+        }
+        else
+        {
+            m_RunningBeforePlay = false;
+        }
+        break;
     }
-
-    if (m_Host.IsPlayingOrPaused && m_Host.IsPlayingOrPaused() && m_HasLastStart)
-    {
-        m_Session->Stop();
-        m_PendingPlayModeRestart = true;
-        return;
-    }
-
-    m_Session->Stop();
 }
 
 void ThreeJsEditorPlugin::OnEditorShutdown()
@@ -1206,23 +1419,23 @@ void ThreeJsEditorPlugin::OnEditorShutdown()
     m_Host = {};
     m_RunDemoMenuItem.Reset();
     m_StopMenuItem.Reset();
-    if (m_Session)
-        m_Session->Stop();
+    StopSession(/*userInitiated=*/false);
 }
 
 bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohmann::json& params,
                                            nlohmann::json& outResult)
 {
+    const bool isPaused = (m_Host.IsPaused && m_Host.IsPaused()) || m_PausedByPlayMode;
     if (method == "threejs_status")
     {
-        outResult = StatusJson(m_Session->GetStatus());
+        outResult = StatusJson(m_Session->GetStatus(), isPaused, m_LastUsedSceneViewCamera);
         return true;
     }
 
     if (method == "threejs_stop")
     {
         StopSession(/*userInitiated=*/true);
-        outResult = StatusJson(m_Session->GetStatus());
+        outResult = StatusJson(m_Session->GetStatus(), false, false);
         outResult["stopped"] = true;
         return true;
     }
@@ -1248,7 +1461,7 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
             return true;
         }
 
-        outResult = StatusJson(m_Session->GetStatus());
+        outResult = StatusJson(m_Session->GetStatus(), isPaused, m_LastUsedSceneViewCamera);
         return true;
     }
 
@@ -1267,7 +1480,8 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
                                "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.repeat=false; "
                                "e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
         const bool ok = m_Session->JsRuntime().EvaluateScript(js, "<threejs-debug-key>", err);
-        outResult = ok ? StatusJson(m_Session->GetStatus()) : nlohmann::json{{"error", err}};
+        outResult = ok ? StatusJson(m_Session->GetStatus(), isPaused, m_LastUsedSceneViewCamera)
+                       : nlohmann::json{{"error", err}};
         return true;
     }
 

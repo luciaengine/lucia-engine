@@ -6,12 +6,14 @@
 #include <gtest/gtest.h>
 
 #include "Core/WindowInputRouter.h"
+#include "EditorPanelIds.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "IsolatedUIFixture.h"
 #include "Mathematics/Vector2.h"
 #include "Platform/Window.h"
 #include "PlayMode/RuntimeInputConnection.h"
+#include "UI/UIEvents.h"
 
 #include <cmath>
 
@@ -97,4 +99,43 @@ TEST(RuntimeInputConnectionTests, ThePublishedSurfaceIsTheViewportInThePointersU
     EXPECT_FLOAT_EQ(runtimeInput.GetPlaySurfacePixelsPerUnit(), kUiScale);
     EXPECT_EQ(std::lround(size.x * runtimeInput.GetPlaySurfacePixelsPerUnit()),
               std::lround(viewport->GetLayoutWidth() * fx.Manager().GetContentScale()));
+}
+
+TEST(RuntimeInputConnectionTests, SceneViewCaptureSuppressesPlaySurfaceButGameViewCaptureDoesNot)
+{
+    UITesting::IsolatedUIFixture fx;
+    const std::string layout =
+        std::string(R"(<uielement id="root"><uielement id="SceneViewViewport"/><uielement id=")") +
+        EditorPanelIds::GameViewViewport + R"("/></uielement>)";
+    const bool built = fx.Build(1.0f, layout,
+                                R"(#root { width: 100%; height: 100%; }
+#SceneViewViewport { position: absolute; left: 0px; top: 0px; width: 200px; height: 200px; }
+#GameViewViewport { position: absolute; left: 220px; top: 0px; width: 200px; height: 200px; })");
+    if (!fx.DeviceAvailable())
+        GTEST_SKIP() << fx.Diagnostic();
+    ASSERT_TRUE(built) << fx.Diagnostic();
+
+    UIElement* sceneViewport = fx.Element("SceneViewViewport");
+    UIElement* gameViewport = fx.Element(EditorPanelIds::GameViewViewport);
+    ASSERT_NE(sceneViewport, nullptr);
+    ASSERT_NE(gameViewport, nullptr);
+    sceneViewport->RegisterEventHandler(kEventMouseDown, [sceneViewport](UIEvent& ev) { ev.Capture(sceneViewport); });
+    gameViewport->RegisterEventHandler(kEventMouseDown, [gameViewport](UIEvent& ev) { ev.Capture(gameViewport); });
+
+    EXPECT_FALSE(Editor::ShouldSuppressPlaySurfaceForCapture(&fx.Manager()));
+
+    // Right-click capture on SceneViewViewport suppresses gameplay routing so WASD/mouse stay with Scene View.
+    fx.Manager().OnMouseMove(50.0f, 50.0f);
+    fx.Manager().OnMouseButton(Input::kMouseButton_Right, true);
+    ASSERT_TRUE(fx.Manager().IsMouseCaptured());
+    EXPECT_TRUE(Editor::ShouldSuppressPlaySurfaceForCapture(&fx.Manager()));
+    fx.Manager().OnMouseButton(Input::kMouseButton_Right, false);
+    EXPECT_FALSE(Editor::ShouldSuppressPlaySurfaceForCapture(&fx.Manager()));
+
+    // Capturing GameViewViewport keeps gameplay routing active.
+    fx.Manager().OnMouseMove(260.0f, 50.0f);
+    fx.Manager().OnMouseButton(Input::kMouseButton_Left, true);
+    ASSERT_TRUE(fx.Manager().IsMouseCaptured());
+    EXPECT_FALSE(Editor::ShouldSuppressPlaySurfaceForCapture(&fx.Manager()));
+    fx.Manager().OnMouseButton(Input::kMouseButton_Left, false);
 }

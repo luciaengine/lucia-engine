@@ -50,6 +50,14 @@ struct EditorSceneViewCameraSnapshot
     bool Orthographic = false;
 };
 
+struct EditorViewportState
+{
+    bool SceneViewVisible = false;
+    bool GameViewVisible = false;
+    bool GameViewHasInputFocus = false;
+    bool SceneViewMouseCaptured = false;
+};
+
 struct HierarchyContextMenuContext
 {
     ECS::World* World = nullptr;
@@ -120,6 +128,7 @@ struct EditorHostServices
     std::function<bool()> IsPlayingOrPaused;
     std::function<bool()> IsPaused;
     std::function<bool(uint64_t windowId, uint32_t& outW, uint32_t& outH)> GetViewportSize;
+    std::function<bool(uint64_t windowId, EditorViewportState& outState)> GetViewportState;
     std::function<void(uint64_t windowId, bool active)> SetExternalGameViewActive;
     std::function<void(uint64_t windowId, bool active)> SetExternalViewportOverride;
     std::function<bool(uint64_t windowId, EditorSceneViewCameraSnapshot& outCamera)> GetSceneViewCamera;
@@ -139,6 +148,16 @@ struct EditorHostServices
 /// in `result`. The work ends on its own deadline: the server does not time it out.
 using DeferredCommandPoll = std::function<bool(nlohmann::json& result)>;
 
+enum class EditorPlayModePhase : uint8_t
+{
+    Edit = 0,
+    EnteringPlay,
+    Play,
+    Paused,
+    ExitingPlay,
+    ChangeReview,
+};
+
 class IEditorPlugin
 {
 public:
@@ -150,6 +169,11 @@ public:
     virtual void OnEditorAttach(const EditorHostServices&) {}
     virtual void OnEditorUpdate() {}
     virtual void OnSceneInvalidated() {}
+    virtual void OnPlayModeStateChanged(EditorPlayModePhase phase)
+    {
+        if (phase == EditorPlayModePhase::EnteringPlay || phase == EditorPlayModePhase::ExitingPlay)
+            OnSceneInvalidated();
+    }
     virtual void OnEditorShutdown() {}
     virtual bool TryInvokeCommand(std::string_view, const nlohmann::json&, nlohmann::json&) { return false; }
     /// Starts a command that answers later: sets `poll` and returns true for a method the plugin
@@ -195,6 +219,7 @@ public:
     void AttachHost(EditorHostServices services);
     void Update();
     void InvalidateScene();
+    void NotifyPlayModeStateChanged(EditorPlayModePhase phase);
     void Shutdown();
     bool TryInvokeCommand(std::string_view method, const nlohmann::json& parameters,
                           nlohmann::json& result);

@@ -1397,6 +1397,39 @@ void EditorApplication::AttachEditorPluginHost()
         }
         return false;
     };
+    services.GetViewportState = [this](uint64_t windowId, Editor::EditorViewportState& outState) -> bool {
+        outState = {};
+        if (m_IsShuttingDown)
+            return false;
+        for (const auto& context : m_Windows)
+        {
+            if (!context || !context->ui)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
+                continue;
+            uint32_t w = 0;
+            uint32_t h = 0;
+            if (SceneViewPanel* svPanel = context->mountedViewPanels.SceneView(context->ui.get()))
+            {
+                outState.SceneViewVisible =
+                    Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                        context->ui.get(), svPanel->GetViewportElement(), w, h) &&
+                    w >= 2 && h >= 2;
+            }
+            if (GameViewPanel* gvPanel = context->mountedViewPanels.GameView(context->ui.get()))
+            {
+                outState.GameViewVisible =
+                    Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                        context->ui.get(), gvPanel->GetViewportElement(), w, h) &&
+                    w >= 2 && h >= 2;
+                outState.GameViewHasInputFocus = outState.GameViewVisible && gvPanel->HoldsKeyboard();
+            }
+            outState.SceneViewMouseCaptured =
+                outState.SceneViewVisible && Editor::ShouldSuppressPlaySurfaceForCapture(context->ui.get());
+            return true;
+        }
+        return false;
+    };
     services.SetExternalGameViewActive = [this](uint64_t windowId, bool active) {
         if (m_IsShuttingDown || !active)
             return;
@@ -1493,6 +1526,11 @@ void EditorApplication::AttachEditorPluginHost()
             pose.Distance = std::max(0.25f, distance);
             pose.Is2D = false;
             context->scene->SetCameraPose(pose);
+            if (context->ui)
+            {
+                if (SceneViewPanel* svPanel = context->mountedViewPanels.SceneView(context->ui.get()))
+                    svPanel->SetYawPitch(pose.YawDeg, pose.PitchDeg);
+            }
             return;
         }
     };
@@ -1552,8 +1590,19 @@ void EditorApplication::AttachEditorPluginHost()
 void EditorApplication::OnPlayModeStateChanged(Editor::PlayModeState state)
 {
     UpdatePlayModeToolbar(state);
-    if (state == Editor::PlayModeState::EnteringPlay || state == Editor::PlayModeState::ExitingPlay)
-        Editor::EditorPluginRegistry::Get().InvalidateScene();
+    auto toPluginPhase = [](Editor::PlayModeState s) {
+        switch (s)
+        {
+        case Editor::PlayModeState::Edit:         return Editor::EditorPlayModePhase::Edit;
+        case Editor::PlayModeState::EnteringPlay: return Editor::EditorPlayModePhase::EnteringPlay;
+        case Editor::PlayModeState::Play:         return Editor::EditorPlayModePhase::Play;
+        case Editor::PlayModeState::Paused:       return Editor::EditorPlayModePhase::Paused;
+        case Editor::PlayModeState::ExitingPlay:  return Editor::EditorPlayModePhase::ExitingPlay;
+        case Editor::PlayModeState::ChangeReview: return Editor::EditorPlayModePhase::ChangeReview;
+        }
+        return Editor::EditorPlayModePhase::Edit;
+    };
+    Editor::EditorPluginRegistry::Get().NotifyPlayModeStateChanged(toPluginPhase(state));
     if (m_PlayModeGameViewFocus)
         m_PlayModeGameViewFocus->OnPlayModeStateChanged(state);
 
@@ -8236,6 +8285,8 @@ WindowInputRouterConfig::PlaySurface EditorApplication::GetPlaySurface(Platform:
         if (!win || win->window.get() != window || !win->docking)
             continue;
         if (!win->docking->IsPanelActiveTab(EditorPanelIds::GameView))
+            return surface;
+        if (Editor::ShouldSuppressPlaySurfaceForCapture(win->ui.get()))
             return surface;
         surface.gameplaySink = m_RuntimeInput.get();
         surface.gameUi = win->gameView ? win->gameView->GetGameUI() : nullptr;
