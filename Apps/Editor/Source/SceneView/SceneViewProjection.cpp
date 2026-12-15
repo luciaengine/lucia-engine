@@ -37,7 +37,8 @@ ViewBasis MakeViewBasis(const ScenePointerCamera& camera)
     ViewBasis basis;
     basis.Forward = Vector3(std::cos(pitR) * std::cos(yawR), std::sin(pitR), std::cos(pitR) * std::sin(yawR))
                         .NormalizeOrZero();
-    basis.Right = Vector3::Cross(Vector3(0.0f, 1.0f, 0.0f), basis.Forward).NormalizeOrZero();
+    const Vector3 rawRight = Vector3::Cross(Vector3(0.0f, 1.0f, 0.0f), basis.Forward);
+    basis.Right = rawRight.LengthSquared() > 1e-12f ? rawRight.NormalizeOrZero() : Vector3(1.0f, 0.0f, 0.0f);
     basis.Up = Vector3::Cross(basis.Forward, basis.Right).NormalizeOrZero();
     return basis;
 }

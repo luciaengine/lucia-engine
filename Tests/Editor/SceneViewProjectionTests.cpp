@@ -333,3 +333,31 @@ TEST(SceneViewProjectionTests, ANearPointerMeetsTheViewPlaneWithTheWorldOriginBi
                                                            event.CameraForward, t, hit));
     EXPECT_EQ(point, GameEngine::Mathematics::WorldPosition::FromVector3(hit));
 }
+
+TEST(SceneViewProjectionTests, TopDownCameraSweepsRayDirectionAcrossViewport)
+{
+    using namespace GameEngine::Editor::SceneTools;
+    for (float yawDeg : {0.0f, 90.0f})
+    {
+        for (float pitchDeg : {-90.0f, 90.0f})
+        {
+            ScenePointerCamera camera{};
+            camera.Eye = GameEngine::Mathematics::WorldPosition{0.0, 10.0, 0.0};
+            camera.YawDeg = yawDeg;
+            camera.PitchDeg = pitchDeg;
+            camera.FieldOfViewDeg = 60.0f;
+
+            const auto leftRay = MakeScenePointerRay(camera, 100.0f, 300.0f, 800.0f, 600.0f);
+            const auto rightRay = MakeScenePointerRay(camera, 700.0f, 300.0f, 800.0f, 600.0f);
+            const auto topRay = MakeScenePointerRay(camera, 400.0f, 100.0f, 800.0f, 600.0f);
+            const auto bottomRay = MakeScenePointerRay(camera, 400.0f, 500.0f, 800.0f, 600.0f);
+
+            EXPECT_GT(rightRay.Direction.x, leftRay.Direction.x + 0.2f)
+                << "yaw=" << yawDeg << " pitch=" << pitchDeg;
+            EXPECT_NEAR(rightRay.Direction.x + leftRay.Direction.x, 0.0f, 1e-4f);
+            EXPECT_NEAR(leftRay.Direction.Length(), 1.0f, 1e-4f);
+            EXPECT_NEAR(rightRay.Direction.Length(), 1.0f, 1e-4f);
+            EXPECT_GT(std::abs(topRay.Direction.z - bottomRay.Direction.z), 0.2f);
+        }
+    }
+}

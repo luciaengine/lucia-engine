@@ -88,3 +88,22 @@ TEST(ScrollTargetResolution, AScrollViewUnderAMountNodeResolvesToIt)
     mount->AddChild(std::move(scroll));
     EXPECT_EQ(ResolveScrollTarget(mount.get()), scrollPtr);
 }
+
+TEST(ScrollTargetResolution, AnElementInsideAScrollViewResolvesToItsEnclosingScrollView)
+{
+    auto root = std::make_unique<UIElement>();
+    auto scroll = std::make_unique<ScrollView>();
+    ScrollView* scrollPtr = scroll.get();
+    auto content = std::make_unique<UIElement>();
+    auto row = std::make_unique<UIElement>();
+    UIElement* rowPtr = row.get();
+    content->AddChild(std::move(row));
+    scroll->AddChild(std::move(content));
+    auto sibling = std::make_unique<UIElement>();
+    UIElement* siblingPtr = sibling.get();
+    root->AddChild(std::move(scroll));
+    root->AddChild(std::move(sibling));
+
+    EXPECT_EQ(ResolveScrollTarget(rowPtr), scrollPtr);
+    EXPECT_EQ(ResolveScrollTarget(siblingPtr), nullptr);
+}
