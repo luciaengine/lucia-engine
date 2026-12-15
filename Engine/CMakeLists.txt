@@ -383,6 +383,7 @@ set(ENGINE_HEADERS
     Include/Engine/UI/FontResolver.h
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
 
 	# ECS System Headers - Now using ECS library
 	# (ECS header files moved to ECS library)
@@ -530,6 +531,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowPageRequests.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowWorldPass.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowSunMask.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
@@ -2619,6 +2621,13 @@ endif()
                 Tests/VirtualShadows/VirtualShadowSurfaceComposeTests.cpp)
             # Engine/Tests: TestDeviceHelper.h and StagedTestPaths.h.
             target_include_directories(EngineVirtualShadowTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Tests")
+
+            # Virtual material textures: GPU physical pools, page-table ring upload & shader lookup.
+            ge_add_render_services_test(EngineVirtualMaterialTests
+                Tests/VirtualMaterialGpuTests.cpp)
+            target_include_directories(EngineVirtualMaterialTests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
+                "${CMAKE_SOURCE_DIR}/Engine/Modules/PageStreaming/Include")
 
             # Cluster LOD at run time: fine page residency, selection, graph leases and retirement.
             ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)

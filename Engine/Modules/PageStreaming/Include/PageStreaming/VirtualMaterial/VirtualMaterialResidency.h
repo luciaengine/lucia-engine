@@ -77,6 +77,14 @@ class VirtualMaterialPageTableRing
         uint32 bundleId, float32 u, float32 v, float32 mipLod,
         std::optional<uint64> versionFrame = std::nullopt) const;
 
+    /// Packs a bundle's mip metadata and page-table entries into a flat uint32 array matching
+    /// `Engine/Modules/Rendering/Shaders/Includes/virtual_material_lookup.glsl`:
+    ///   [0..3]: MipCount, TailStartMip, LogicalPageSize (128), GutterTexels (4)
+    ///   [4 + m*4 .. +3]: Width, Height, PagesX, EntryBaseWord (for each mip m)
+    ///   [EntryBaseWord ..]: PagesX * PagesY packed PackPageEntry(layer, mip) words (or kNoPage)
+    bool PackBundleTableWords(uint32 bundleId, std::vector<uint32>& outWords,
+                              std::optional<uint64> versionFrame = std::nullopt) const;
+
     uint64 LatestPublishedFrame() const { return m_LatestPublishedFrame; }
     uint64 TableByteSize() const;
 

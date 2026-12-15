@@ -292,6 +292,41 @@ VirtualMaterialTrilinearSample VirtualMaterialPageTableRing::ResolveTrilinearPai
     return out;
 }
 
+bool VirtualMaterialPageTableRing::PackBundleTableWords(uint32 bundleId,
+                                                        std::vector<uint32>& outWords,
+                                                        std::optional<uint64> versionFrame) const
+{
+    const auto* bundles = FindSnapshot(versionFrame);
+    if (!bundles)
+        return false;
+    const BundleTable* bundle = bundles->Find(bundleId);
+    if (!bundle || bundle->Mips.empty())
+        return false;
+
+    const uint32 mipCount = static_cast<uint32>(bundle->Mips.size());
+    const uint32 headerWords = 4u + mipCount * 4u;
+    outWords.resize(headerWords + bundle->Entries.size());
+
+    outWords[0] = mipCount;
+    outWords[1] = static_cast<uint32>(bundle->TailStartMip);
+    outWords[2] = kVirtualPageLogicalSize;
+    outWords[3] = kVirtualPageGutter;
+
+    for (uint32 m = 0u; m < mipCount; ++m)
+    {
+        const MipLayout& layout = bundle->Mips[m];
+        const size_t base = 4u + static_cast<size_t>(m) * 4u;
+        outWords[base + 0u] = layout.Width;
+        outWords[base + 1u] = layout.Height;
+        outWords[base + 2u] = layout.PagesX;
+        outWords[base + 3u] = headerWords + layout.Offset;
+    }
+
+    std::copy(bundle->Entries.begin(), bundle->Entries.end(),
+              outWords.begin() + static_cast<std::ptrdiff_t>(headerWords));
+    return true;
+}
+
 uint64 VirtualMaterialPageTableRing::TableByteSize() const
 {
     uint64 bytes = 0u;
