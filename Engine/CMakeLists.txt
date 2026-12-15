@@ -301,6 +301,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/PostProcessVolume.h
     Include/Components/Rendering/WindVolume.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
+    Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
     Include/Components/Rendering/PostProcessEffects/CrtEffect.h
     Include/Components/Rendering/PostProcessEffects/VhsEffect.h
@@ -574,6 +575,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/AONode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AutoExposureNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/TemporalAANode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SmaaNode.cpp

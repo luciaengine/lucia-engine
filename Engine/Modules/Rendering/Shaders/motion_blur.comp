@@ -1,0 +1,94 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D uOutColor;
+layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 2) uniform sampler2D uDepth;
+layout(set = 0, binding = 3) uniform sampler2D uMV;
+
+layout(std140, set = 0, binding = 4) uniform MotionBlurParams
+{
+    mat4 uInvViewProj;
+    mat4 uPrevViewProj;
+    vec4 uExtent;  // xy = size, zw = 1 / size
+    vec4 uParams0; // x = intensity, y = maxVelocityPx, z = sampleCount, w = velocityThresholdPx
+    vec4 uParams1; // x = depthWeight, y = prevValid, z = 0, w = 0
+} Mb;
+
+#include "Includes/screen_position.glsl"
+#include "Includes/camera_motion.glsl"
+
+float InterleavedGradientNoise(vec2 px)
+{
+    return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+}
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(Mb.uExtent.xy);
+    if (px.x >= size.x || px.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(px) + 0.5) * Mb.uExtent.zw;
+    vec4 c0 = textureLod(uSceneColor, uv, 0.0);
+    float d0 = textureLod(uDepth, uv, 0.0).r;
+
+    float intensity = Mb.uParams0.x;
+    float maxVelocityPx = max(Mb.uParams0.y, 0.0);
+    int sampleCount = clamp(int(Mb.uParams0.z + 0.5), 4, 32);
+    float thresholdPx = max(Mb.uParams0.w, 0.0);
+    float depthWeight = clamp(Mb.uParams1.x, 0.0, 1.0);
+    bool prevValid = Mb.uParams1.y > 0.5;
+
+    if (intensity <= 1e-4 || maxVelocityPx <= 1e-4)
+    {
+        imageStore(uOutColor, px, c0);
+        return;
+    }
+
+    vec4 mv = textureLod(uMV, uv, 0.0);
+    vec2 velUv = vec2(0.0);
+    if (mv.a > 0.5 && abs(mv.x) < 50.0 && abs(mv.y) < 50.0)
+    {
+        velUv = mv.rg;
+    }
+    else if (prevValid)
+    {
+        float expectedPrevDepth = 0.0;
+        velUv = GE_CameraMotion(uv, d0, Mb.uInvViewProj, Mb.uPrevViewProj, expectedPrevDepth);
+    }
+
+    vec2 velPx = velUv * Mb.uExtent.xy * intensity;
+    float speedPx = length(velPx);
+    if (speedPx <= thresholdPx || speedPx <= 1e-4)
+    {
+        imageStore(uOutColor, px, c0);
+        return;
+    }
+
+    if (speedPx > maxVelocityPx)
+        velPx *= maxVelocityPx / speedPx;
+
+    vec2 spanUv = velPx * Mb.uExtent.zw;
+    float jitter = InterleavedGradientNoise(vec2(px)) - 0.5;
+
+    vec3 accum = c0.rgb;
+    float totalWeight = 1.0;
+
+    for (int i = 0; i < sampleCount; ++i)
+    {
+        float t = ((float(i) + 0.5 + jitter) / float(sampleCount)) - 0.5;
+        vec2 sampleUv = clamp(uv + spanUv * t, vec2(0.5) * Mb.uExtent.zw, vec2(1.0) - vec2(0.5) * Mb.uExtent.zw);
+        vec3 cS = textureLod(uSceneColor, sampleUv, 0.0).rgb;
+        float dS = textureLod(uDepth, sampleUv, 0.0).r;
+
+        float relDiff = abs(dS - d0) / max(max(d0, dS), 1e-4);
+        float wDepth = mix(1.0, 1.0 / (1.0 + relDiff * 12.0), depthWeight);
+        accum += cS * wDepth;
+        totalWeight += wDepth;
+    }
+
+    imageStore(uOutColor, px, vec4(accum / max(totalWeight, 1e-4), c0.a));
+}

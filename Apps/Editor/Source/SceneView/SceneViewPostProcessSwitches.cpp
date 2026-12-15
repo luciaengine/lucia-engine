@@ -43,6 +43,7 @@ void ApplySceneViewPostProcessSwitches(const SceneViewPostProcessSwitches& switc
         settings.CrtIntensity = 0.0f;
         settings.CrtExposureCompensation = 0.0f;
         settings.VhsIntensity = 0.0f;
+        settings.MotionBlurIntensity = 0.0f;
         SwitchFogOff(settings, localFogVolumes);
         SwitchTonemappingOff(hdrOutputActive, settings);
         return;

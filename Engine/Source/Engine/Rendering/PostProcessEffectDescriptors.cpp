@@ -55,6 +55,7 @@
 #include "Components/Rendering/PostProcessEffects/DepthOfFieldEffect.h"
 #include "Components/Rendering/PostProcessEffects/ExposureAdjustmentEffect.h"
 #include "Components/Rendering/PostProcessEffects/FastBlurEffect.h"
+#include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeatDistortionEffect.h"
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
@@ -353,6 +354,14 @@ constexpr EffectFieldIO kFastBlurIO[]{
     {.FieldName = "FocusDistance", .HasClamp = true, .ClampMin = 0.01f, .ClampMax = kNoMax},
     {.FieldName = "FocusRange", .HasClamp = true, .ClampMin = 0.01f, .ClampMax = kNoMax},
     {.FieldName = "MaxRadius", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 24.0f},
+};
+
+constexpr EffectFieldIO kMotionBlurIO[]{
+    {.FieldName = "Intensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::MotionBlurEffect::kIntensityMax},
+    {.FieldName = "MaxVelocityPixels", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::MotionBlurEffect::kMaxVelocityMax},
+    {.FieldName = "SampleCount", .HasClamp = true, .ClampMin = static_cast<float>(Components::MotionBlurEffect::kSampleCountMin), .ClampMax = static_cast<float>(Components::MotionBlurEffect::kSampleCountMax)},
+    {.FieldName = "VelocityThreshold", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::MotionBlurEffect::kVelocityThresholdMax},
+    {.FieldName = "DepthWeight", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
 };
 
 constexpr EffectFieldIO kRainSettingsIO[]{
@@ -832,6 +841,15 @@ constexpr EffectSettingsField kFastBlurSettings[]{
     PP_SETTING("fastBlurNearBlur", FastBlurNearBlur),
 };
 
+constexpr EffectSettingsField kMotionBlurSettings[]{
+    PP_SETTING("motionBlurIntensity", MotionBlurIntensity),
+    PP_SETTING("motionBlurMaxVelocityPixels", MotionBlurMaxVelocityPixels),
+    PP_FIELD("motionBlurSampleCount", MotionBlurSampleCount,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+    PP_SETTING("motionBlurVelocityThreshold", MotionBlurVelocityThreshold),
+    PP_SETTING("motionBlurDepthWeight", MotionBlurDepthWeight),
+};
+
 constexpr EffectSettingsField kHeatDistortionSettings[]{
     PP_SETTING("heatDistortionStrength", HeatDistortionStrength),
     PP_SETTING("heatDistortionSpeed", HeatDistortionSpeed),
@@ -1137,6 +1155,9 @@ constexpr EffectSettingsGate kContrastAdaptiveSharpenGates[]{
 };
 constexpr EffectSettingsGate kFastBlurGates[]{
     {"fastBlurActive", [](const PPS& s) { return s.IsFastBlurActive(); }},
+};
+constexpr EffectSettingsGate kMotionBlurGates[]{
+    {"motionBlurActive", [](const PPS& s) { return s.IsMotionBlurActive(); }},
 };
 constexpr EffectSettingsGate kHeatDistortionGates[]{
     {"heatDistortionActive", [](const PPS& s) { return s.IsHeatDistortionActive(); }},
@@ -1575,6 +1596,40 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.FastBlurFocusRange = std::max(fastBlur->FocusRange, 0.01f);
                 out.Settings.FastBlurMaxRadius = std::clamp(fastBlur->MaxRadius, 0.0f, 24.0f);
                 out.Settings.FastBlurNearBlur = fastBlur->NearBlur ? 1 : 0;
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<MotionBlurEffect>(),
+        .ComponentName = "MotionBlurEffect",
+        .DisplayName = "Motion Blur",
+        .Description = "Per-pixel camera and object motion blur using velocity and depth",
+        .IconPath = "Icons/PostFX/MotionBlur.svg",
+        .FieldIO = kMotionBlurIO,
+        .SettingsFields = kMotionBlurSettings,
+        .Gates = kMotionBlurGates,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* mb = world.GetComponent<GameEngine::Components::MotionBlurEffect>(entity);
+                mb && mb->Enabled)
+            {
+                out.Settings.MotionBlurIntensity =
+                    std::clamp(mb->Intensity, 0.0f, GameEngine::Components::MotionBlurEffect::kIntensityMax);
+                out.Settings.MotionBlurMaxVelocityPixels =
+                    std::clamp(mb->MaxVelocityPixels, 0.0f,
+                               GameEngine::Components::MotionBlurEffect::kMaxVelocityMax);
+                out.Settings.MotionBlurSampleCount =
+                    std::clamp(mb->SampleCount,
+                               GameEngine::Components::MotionBlurEffect::kSampleCountMin,
+                               GameEngine::Components::MotionBlurEffect::kSampleCountMax);
+                out.Settings.MotionBlurVelocityThreshold =
+                    std::clamp(mb->VelocityThreshold, 0.0f,
+                               GameEngine::Components::MotionBlurEffect::kVelocityThresholdMax);
+                out.Settings.MotionBlurDepthWeight = Math::Clamp01(mb->DepthWeight);
             }
         },
     });
