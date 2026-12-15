@@ -3,7 +3,10 @@
 #include "Components/Rendering/PlanarReflection.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include <glm/glm.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -41,4 +44,12 @@ glm::mat4 PlanarReflectionMatrix(const glm::vec4& unitPlane);
 bool MakePlanarReflectionCamera(const Rendering::CameraData& main,
                                 const PlanarReflectionPlane& plane,
                                 Rendering::CameraData& reflected);
+float PlanarReflectionDistanceToCamera(const Rendering::CameraData& camera,
+                                       const PlanarReflectionPlane& plane);
+bool IsPlanarReflectionWithinVisibilityRegion(const Rendering::CameraData& camera,
+                                              const PlanarReflectionPlane& plane);
+std::vector<PlanarReflectionPlane> SelectVisiblePlanarReflections(
+    const Rendering::CameraData& camera,
+    std::span<const PlanarReflectionPlane> planes,
+    size_t maxCaptures = 4);
 } // namespace GameEngine::Engine::Renderer

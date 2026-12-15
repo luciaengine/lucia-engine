@@ -59,8 +59,14 @@ void PlanarReflectionFeature::SyncWorld(RenderServices& services, uint64_t world
             const auto* camera = services.Views().FindCameraData(mainView->cameraId);
             CameraData reflected{};
             if (camera && p != planes.end() && MakePlanarReflectionCamera(*camera, *p, reflected))
-                services.Views().SetCameraData(it->second.Camera, reflected,
-                    services.Views().FindCameraRanges(mainView->cameraId));
+            {
+                auto ranges = services.Views().FindCameraRanges(mainView->cameraId);
+                if (p->Settings.MaxRenderFar > 0.0f && p->Settings.MaxRenderFar > ranges.Near + 1e-3f)
+                    ranges.CullingRange = (ranges.CullingRange > 0.0f)
+                        ? std::min(ranges.CullingRange, p->Settings.MaxRenderFar)
+                        : p->Settings.MaxRenderFar;
+                services.Views().SetCameraData(it->second.Camera, reflected, ranges);
+            }
             services.Views().SetViewRenderLayerMask(it->second.View,
                 Rendering::RenderLayerMask{mainView->renderLayerMask.Bits & p->Settings.CullMask});
         }
@@ -80,26 +86,9 @@ std::vector<PlanarReflectionPlane> PlanarReflectionFeature::GetPlanes(const View
     if (!camera) return {};
 
     // Renderer resource policy: bound captures per view, never authored planes
-    // per world. Highest priority wins among visible, front-facing surfaces.
+    // per world. Highest priority and nearest visible mirrors win among front-facing surfaces.
     constexpr size_t kMaxCapturesPerView = 4;
-    std::vector<PlanarReflectionPlane> selected;
-    selected.reserve(kMaxCapturesPerView);
-    for (const auto& plane : it->second)
-    {
-        CameraData reflected{};
-        if (!MakePlanarReflectionCamera(*camera, plane, reflected)) continue;
-        // Test the finite unit rectangle in its own space, preserving rotation,
-        // scale and shear. The shared frustum test is conservative at corners.
-        const Mathematics::Matrix4x4 localToClip(
-            camera->proj.GetGLM() * camera->view.GetGLM() *
-            glm::inverse(plane.WorldToLocal));
-        Mathematics::Vector4 frustum[6];
-        ExtractFrustumPlanes(localToClip, frustum);
-        if (!TestAabbFrustum({-.5f, 0, -.5f}, {.5f, 0, .5f}, frustum)) continue;
-        selected.push_back(plane);
-        if (selected.size() == kMaxCapturesPerView) break;
-    }
-    return selected;
+    return SelectVisiblePlanarReflections(*camera, it->second, kMaxCapturesPerView);
 }
 bool PlanarReflectionFeature::HasPlanes(const ViewDesc& view) const
 {

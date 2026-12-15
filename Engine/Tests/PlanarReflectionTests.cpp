@@ -558,3 +558,96 @@ TEST(PlanarReflectionOwnership, ShaderSetupUsesANamedOwnerFunction)
     EXPECT_EQ(source.find("auto load ="), std::string::npos);
     EXPECT_NE(source.find("void LoadPlanarShader("), std::string::npos);
 }
+
+TEST(PlanarReflectionSelection, SelectsNearestVisibleVerticalMirrorsAndRespectsBoundsAndDistance)
+{
+    Rendering::CameraData camera{};
+    const auto view = glm::lookAtLH(glm::vec3(0.0f, 1.5f, 0.0f), glm::vec3(0.0f, 1.5f, 10.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const auto proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(glm::radians(60.0f), 1.5f, 0.1f, 200.0f).GetGLM();
+    camera.view = Mathematics::Matrix4x4(view);
+    camera.proj = Mathematics::Matrix4x4(proj);
+    camera.viewProj = Mathematics::Matrix4x4(proj * view);
+    SetCameraEye(camera, Mathematics::WorldPosition{0.0, 1.5, 0.0});
+
+    // Vertical mirrors facing -Z (toward the camera at origin): rotate local +Y to -Z (-90 deg around X).
+    auto makeVerticalMirror = [](uint32_t id, glm::vec3 pos, Components::PlanarReflection settings) {
+        glm::mat4 world = glm::translate(glm::mat4(1.0f), pos);
+        world = glm::rotate(world, glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        world = glm::scale(world, glm::vec3(2.0f, 1.0f, 2.0f));
+        PlanarReflectionPlane plane{};
+        EXPECT_TRUE(ResolvePlanarReflectionPlane(glm::value_ptr(world), id, settings, plane));
+        return plane;
+    };
+
+    std::vector<PlanarReflectionPlane> planes;
+    // Farther mirror with lower EntityId (would have won under EntityId-only tie-breaking).
+    planes.push_back(makeVerticalMirror(1, glm::vec3(0.0f, 1.5f, 18.0f), {}));
+    // Nearest mirror with higher EntityId.
+    planes.push_back(makeVerticalMirror(50, glm::vec3(0.0f, 1.5f, 4.0f), {}));
+    // Mid-distance mirror capped out by MaxDistance.
+    Components::PlanarReflection tooFar{};
+    tooFar.MaxDistance = 5.0f;
+    planes.push_back(makeVerticalMirror(2, glm::vec3(0.0f, 1.5f, 9.0f), tooFar));
+    // Close mirror whose VisibilityBounds exclude the camera at origin.
+    Components::PlanarReflection otherRoom{};
+    otherRoom.UseVisibilityBounds = true;
+    otherRoom.VisibilityBoundsMin = {5.0f, 0.0f, 0.0f};
+    otherRoom.VisibilityBoundsMax = {10.0f, 4.0f, 10.0f};
+    planes.push_back(makeVerticalMirror(3, glm::vec3(0.0f, 1.5f, 2.0f), otherRoom));
+    // Close mirror whose VisibilityBounds include the camera.
+    Components::PlanarReflection inRoom{};
+    inRoom.UseVisibilityBounds = true;
+    inRoom.VisibilityBoundsMin = {-3.0f, 0.0f, -3.0f};
+    inRoom.VisibilityBoundsMax = {3.0f, 4.0f, 5.0f};
+    planes.push_back(makeVerticalMirror(40, glm::vec3(0.5f, 1.5f, 6.0f), inRoom));
+
+    const auto nearestOne = SelectVisiblePlanarReflections(camera, planes, 1);
+    ASSERT_EQ(nearestOne.size(), 1u);
+    EXPECT_EQ(nearestOne[0].EntityId, 50u);
+
+    const auto allVisible = SelectVisiblePlanarReflections(camera, planes, 4);
+    ASSERT_EQ(allVisible.size(), 3u);
+    EXPECT_EQ(allVisible[0].EntityId, 50u);
+    EXPECT_EQ(allVisible[1].EntityId, 40u);
+    EXPECT_EQ(allVisible[2].EntityId, 1u);
+}
+
+TEST(PlanarReflectionMath, MaxRenderFarClampsReflectedProjectionFarPlane)
+{
+    Rendering::CameraData main{};
+    const auto view = glm::lookAtLH(glm::vec3(0.0f, 1.5f, 0.0f), glm::vec3(0.0f, 1.5f, 10.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const auto proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(glm::radians(60.0f), 1.5f, 0.1f, 200.0f).GetGLM();
+    main.view = Mathematics::Matrix4x4(view);
+    main.proj = Mathematics::Matrix4x4(proj);
+    main.viewProj = Mathematics::Matrix4x4(proj * view);
+    SetCameraEye(main, Mathematics::WorldPosition{0.0, 1.5, 0.0});
+
+    // Vertical mirror at z = 4 facing -Z (toward the camera at origin); reflected camera is at z = 8 looking toward -Z.
+    glm::mat4 world = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.5f, 4.0f));
+    world = glm::rotate(world, glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+
+    PlanarReflectionPlane unclampedPlane{};
+    ASSERT_TRUE(ResolvePlanarReflectionPlane(glm::value_ptr(world), 8, {}, unclampedPlane));
+    Components::PlanarReflection clampedSettings{};
+    clampedSettings.MaxRenderFar = 25.0f;
+    PlanarReflectionPlane clampedPlane{};
+    ASSERT_TRUE(ResolvePlanarReflectionPlane(glm::value_ptr(world), 9, clampedSettings, clampedPlane));
+
+    Rendering::CameraData unclamped{}, clamped{};
+    ASSERT_TRUE(MakePlanarReflectionCamera(main, unclampedPlane, unclamped));
+    ASSERT_TRUE(MakePlanarReflectionCamera(main, clampedPlane, clamped));
+
+    // Point at z = -4 is 12m in front of the reflected camera (inside both 25m and 200m far planes).
+    const auto inside = clamped.viewProj.GetGLM() * glm::vec4(0.0f, 1.5f, -4.0f, 1.0f);
+    EXPECT_GT(inside.w, 0.0f);
+    EXPECT_GT(inside.z, 0.0f);
+    EXPECT_LT(inside.z, inside.w);
+
+    // Point at z = -40 is 48m in front of the reflected camera: visible in unclamped (200m) but clipped past far (z < 0) when clamped to 25m.
+    const auto unclampedFar = unclamped.viewProj.GetGLM() * glm::vec4(0.0f, 1.5f, -40.0f, 1.0f);
+    const auto clampedFar = clamped.viewProj.GetGLM() * glm::vec4(0.0f, 1.5f, -40.0f, 1.0f);
+    EXPECT_GT(unclampedFar.w, 0.0f);
+    EXPECT_GT(unclampedFar.z, 0.0f);
+    EXPECT_GT(clampedFar.w, 0.0f);
+    EXPECT_LT(clampedFar.z, 0.0f);
+}

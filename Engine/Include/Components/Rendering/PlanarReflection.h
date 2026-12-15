@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Mathematics/Vector3.h"
 #include "Types/Types.h"
 
 namespace GameEngine::Components
@@ -14,5 +15,10 @@ struct PlanarReflection
     float32 MaxRoughness = 0.35f; // @ge-range 0 1
     uint32 Priority = 0;
     uint32 CullMask = 0xFFFFFFFFu;
+    float32 MaxDistance = 0.0f; // @ge-range 0 10000
+    float32 MaxRenderFar = 0.0f; // @ge-range 0 10000
+    bool UseVisibilityBounds = false;
+    Mathematics::Vector3 VisibilityBoundsMin{0.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 VisibilityBoundsMax{0.0f, 0.0f, 0.0f};
 };
 } // namespace GameEngine::Components
