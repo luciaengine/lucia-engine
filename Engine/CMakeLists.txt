@@ -2044,6 +2044,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         Tests/OceanPresetOverrideTests.cpp
         Tests/OceanScheduleTests.cpp
         Tests/OceanPlanarReflectionKeywordsTests.cpp
+        Tests/WaterRippleSimulationTests.cpp
         )
     target_link_libraries(OceanQueryTests PRIVATE Engine GTest::gtest GTest::gtest_main)
     target_include_directories(OceanQueryTests PRIVATE

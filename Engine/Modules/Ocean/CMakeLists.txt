@@ -40,6 +40,7 @@ add_library(Ocean OBJECT
     Source/OceanWaveMaskSim.cpp
     Source/OceanDynWaves.cpp
     Source/OceanDynWavesReadback.cpp
+    Source/WaterRippleSimulation.cpp
     Source/OceanClipSim.cpp
     Source/OceanAlbedoSim.cpp
     Source/OceanCaustics.cpp
