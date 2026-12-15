@@ -1403,6 +1403,11 @@ target_link_libraries(Engine
     PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )
 foreach(_ge_mod IN LISTS GE_ENGINE_MODULES)
+    # OBJECT libraries spliced into Engine.dll compile with Engine's export macro
+    # so GE_API symbols resolve as dllexport rather than dllimport on Windows.
+    if(NOT GE_WASM AND NOT GE_MOBILE)
+        target_compile_definitions(${_ge_mod} PRIVATE GAMEENGINE_BUILD_DLL)
+    endif()
     # Splice each OBJECT module's .obj files into Engine via TARGET_OBJECTS so
     # the linker sees them at link time. (NOTE: CMake's __create_def for
     # WINDOWS_EXPORT_ALL_SYMBOLS still does NOT walk these on the VS generator —

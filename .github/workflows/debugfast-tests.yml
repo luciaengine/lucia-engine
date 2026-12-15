@@ -27,6 +27,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /usr/local/lib/node_modules
+          df -h /
+
       # The package list mirrors BUILD.md, Linux prerequisites, plus the
       # WebKitGTK and GTK packages the Linux Editor build needs.
       - name: Install build and runtime packages
@@ -89,12 +95,14 @@ jobs:
           restore-keys: linux-ccache-${{ runner.os }}-
 
       - name: Configure
-        run: >
-          cmake --preset linux-x64-local
-          -DCMAKE_BUILD_TYPE=DebugFast
-          -DBUILD_TESTING=ON
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        run: |
+          cmake --preset linux-x64-local \
+            -DCMAKE_BUILD_TYPE=DebugFast \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          rm -rf dependencies/vcpkg/buildtrees dependencies/vcpkg/packages
+          df -h /
 
       # Builds the whole tree with the tests on, the way the Linux test runner
       # does. Parallelism stays at 4: one large DebugFast compile needs about
@@ -132,6 +140,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /usr/local/lib/node_modules
+          df -h /
 
       # The repo prefers the vs2026 presets and accepts vs2022; pick by what
       # the image holds, so the job follows the preset the owner builds with.
@@ -207,6 +221,7 @@ jobs:
             $launcher = @('-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
           }
           cmake --preset $env:PRESET -DBUILD_TESTING=ON @launcher
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue dependencies\vcpkg\buildtrees, dependencies\vcpkg\packages
 
       # Builds the whole tree with the tests on. The build preset pins the
       # DebugFast configuration; parallelism stays at 4 for the runner's

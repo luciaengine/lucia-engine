@@ -23,22 +23,22 @@ struct PageSkin
 };
 
 /// Every call checks its arguments and handle first and fails with the last error naming `call`.
-class GE_API PageSkins
+class PageSkins
 {
 public:
     /// A skin of `jointCount` joints, in its bind pose until SetPose; 0 on failure.
-    uint32_t Create(uint32_t jointCount, std::string_view call);
+    GE_API uint32_t Create(uint32_t jointCount, std::string_view call);
     /// Ends the handle. An entity bound to the skin keeps its runtime until it loses its SkeletonRef.
-    bool Destroy(uint32_t handle, std::string_view call);
+    GE_API bool Destroy(uint32_t handle, std::string_view call);
     /// Writes the skin matrices of every joint: `jointCount` column-major 4x4 matrices in the
     /// mesh's own space, each the joint's world matrix times its inverse bind matrix, made
     /// relative to the mesh.
-    bool SetPose(uint32_t handle, const float* matrices, uint32_t jointCount, std::string_view call);
+    GE_API bool SetPose(uint32_t handle, const float* matrices, uint32_t jointCount, std::string_view call);
     /// The skin of a live handle; null, with the last error naming `call`, otherwise.
-    const PageSkin* Find(uint32_t handle, std::string_view call) const;
+    GE_API const PageSkin* Find(uint32_t handle, std::string_view call) const;
 
     /// Ends every handle (at shutdown).
-    void Clear();
+    GE_API void Clear();
 
 private:
     uint32_t SkeletonFor(uint32_t jointCount);
