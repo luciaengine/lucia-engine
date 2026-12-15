@@ -35,7 +35,8 @@ namespace
 // "GEFR": GameEngine far representation, so a hex dump reads G-E-F-R.
 constexpr uint32 kFarFormMagic = 0x47454652u;
 // Bump when the byte layout changes; the bake's output version is kFarBakeVersion.
-constexpr uint32 kFarFormFormatVersion = 8u;
+constexpr uint32 kFarFormFormatVersion = 9u;
+constexpr uint32 kFarFormCompatFormatVersion = 8u;
 // The 26 directions from a cube's center to its faces, edges and corners. They are not normalized: a vertex's reach
 // along one direction is compared only with the reach of other vertices along the same direction.
 constexpr std::array<Mathematics::Vector3, kFarFormReachPointCount> kFarFormReachAxes = {{
@@ -290,10 +291,16 @@ bool IsValidFarFormLayout(const FarFormLayout& layout)
 {
     const bool finiteSphere = std::isfinite(layout.SphereCenter.x) && std::isfinite(layout.SphereCenter.y) &&
                               std::isfinite(layout.SphereCenter.z) && std::isfinite(layout.SphereRadius);
+    const float extentLimit = layout.SphereRadius * 1.001f;
+    const bool validHalfExtents =
+        std::isfinite(layout.HalfExtents.x) && std::isfinite(layout.HalfExtents.y) &&
+        std::isfinite(layout.HalfExtents.z) && layout.HalfExtents.x >= 0.0f && layout.HalfExtents.y >= 0.0f &&
+        layout.HalfExtents.z >= 0.0f && layout.HalfExtents.x <= extentLimit && layout.HalfExtents.y <= extentLimit &&
+        layout.HalfExtents.z <= extentLimit;
     return layout.FrameCount >= 2u && layout.FrameCount <= kFarFormFrameCount &&
            layout.FrameSize >= kFarFormSmallestFrameSize && layout.FrameSize <= kFarFormLargestFrameSize &&
            std::has_single_bit(layout.FrameSize) && layout.MipCount == FarFormMipCount(layout.FrameSize) &&
-           finiteSphere && layout.SphereRadius > 0.0f;
+           finiteSphere && layout.SphereRadius > 0.0f && validHalfExtents;
 }
 
 uint64 ComputeFarIdentityHash(const GUID& model, const FarCombination& combination)
@@ -533,6 +540,9 @@ bool WriteFarFormFile(const std::filesystem::path& path, const FarFormFile& file
         WriteScalar(os, file.Layout.SphereCenter.y);
         WriteScalar(os, file.Layout.SphereCenter.z);
         WriteScalar(os, file.Layout.SphereRadius);
+        WriteScalar(os, file.Layout.HalfExtents.x);
+        WriteScalar(os, file.Layout.HalfExtents.y);
+        WriteScalar(os, file.Layout.HalfExtents.z);
         WriteMatchRecord(os, file.Match);
         WriteMaps(os, file.Maps.Map0);
         WriteMaps(os, file.Maps.Map1);
@@ -562,7 +572,8 @@ FarFormStatus ParseFarFormHeader(const uint8* data, std::size_t size, std::size_
     uint32 magic = 0;
     uint32 version = 0;
     if (!ReadScalar(data, size, cursor, magic) || magic != kFarFormMagic ||
-        !ReadScalar(data, size, cursor, version) || version != kFarFormFormatVersion)
+        !ReadScalar(data, size, cursor, version) ||
+        (version != kFarFormFormatVersion && version != kFarFormCompatFormatVersion))
         return FarFormStatus::FormatMismatch;
 
     uint32 materialCount = 0;
@@ -587,8 +598,20 @@ FarFormStatus ParseFarFormHeader(const uint8* data, std::size_t size, std::size_
         !ReadScalar(data, size, cursor, file.Layout.SphereCenter.x) ||
         !ReadScalar(data, size, cursor, file.Layout.SphereCenter.y) ||
         !ReadScalar(data, size, cursor, file.Layout.SphereCenter.z) ||
-        !ReadScalar(data, size, cursor, file.Layout.SphereRadius) || !IsValidFarFormLayout(file.Layout) ||
-        !ReadMatchRecord(data, size, cursor, file.Match))
+        !ReadScalar(data, size, cursor, file.Layout.SphereRadius))
+        return FarFormStatus::Corrupt;
+    if (version == kFarFormFormatVersion)
+    {
+        if (!ReadScalar(data, size, cursor, file.Layout.HalfExtents.x) ||
+            !ReadScalar(data, size, cursor, file.Layout.HalfExtents.y) ||
+            !ReadScalar(data, size, cursor, file.Layout.HalfExtents.z))
+            return FarFormStatus::Corrupt;
+    }
+    else
+    {
+        file.Layout.HalfExtents = {};
+    }
+    if (!IsValidFarFormLayout(file.Layout) || !ReadMatchRecord(data, size, cursor, file.Match))
         return FarFormStatus::Corrupt;
     return FarFormStatus::Hit;
 }
@@ -596,7 +619,7 @@ FarFormStatus ParseFarFormHeader(const uint8* data, std::size_t size, std::size_
 // The most bytes of a header: the fixed fields, the combination's materials, the key and the layout, then the
 // match record with its largest ladder.
 constexpr std::size_t kFarFormHeadBytes = 2 * sizeof(uint32) + GUID::kSize + sizeof(uint32);
-constexpr std::size_t kFarFormTailBytes = 4 * sizeof(uint64) + 3 * sizeof(uint32) + 4 * sizeof(float);
+constexpr std::size_t kFarFormTailBytes = 4 * sizeof(uint64) + 3 * sizeof(uint32) + 7 * sizeof(float);
 constexpr std::size_t kFarMatchRecordBytes =
     3 * sizeof(float) + 3 * sizeof(uint32) + kFarMatchMaxSizes * (4 * sizeof(float) + 4 * sizeof(uint32));
 

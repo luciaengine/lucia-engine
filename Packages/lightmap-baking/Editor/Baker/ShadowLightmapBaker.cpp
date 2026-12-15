@@ -58,27 +58,28 @@ std::vector<uint32_t> FindCharts(const std::vector<Triangle>& triangles)
     return parent;
 }
 
-bool DenoiseDiffuse(ShadowLightmapBakeResult& result, const std::vector<uint8_t>& coverage,
-                    const std::vector<DenoiseGuide>& guides, std::vector<float> variance,
-                    const std::function<bool()>& keepGoing, const std::function<void(float)>& progress)
+bool DenoiseRgbBuffer(std::vector<float>& buffer, uint32_t width, uint32_t height,
+                      const std::vector<uint8_t>& coverage, const std::vector<DenoiseGuide>& guides,
+                      std::vector<float> variance, const std::function<bool()>& keepGoing,
+                      const std::function<void(float)>& progress)
 {
     // A-trous filtering in irradiance space (before material albedo and before
     // dilation). Sample variance controls colour rejection; geometry prevents
     // light from bleeding across folds, unrelated charts or empty atlas texels.
     constexpr float kernel[5]={1,4,6,4,1};
-    auto rgb = [&](size_t i) { return glm::vec3(result.IndirectRGB[i*3],result.IndirectRGB[i*3+1],result.IndirectRGB[i*3+2]); };
+    auto rgb = [&](size_t i) { return glm::vec3(buffer[i*3],buffer[i*3+1],buffer[i*3+2]); };
     for (int pass=0; pass<3; ++pass)
     {
         const int step=1<<pass;
-        auto next=result.IndirectRGB;
+        auto next=buffer;
         auto nextVariance=variance;
-        for (uint32_t y=0; y<result.Height; ++y)
+        for (uint32_t y=0; y<height; ++y)
         {
             if (keepGoing && !keepGoing()) return false;
-            if (progress) progress(0.9f + 0.08f*(pass+float(y)/result.Height)/3.0f);
-            for (uint32_t x=0; x<result.Width; ++x)
+            if (progress) progress(0.9f + 0.08f*(pass+float(y)/height)/3.0f);
+            for (uint32_t x=0; x<width; ++x)
             {
-                const size_t i=size_t(y)*result.Width+x;
+                const size_t i=size_t(y)*width+x;
                 if (!coverage[i]) continue;
                 const auto& a=guides[i];
                 if (a.Chart==UINT32_MAX) continue;
@@ -89,8 +90,8 @@ bool DenoiseDiffuse(ShadowLightmapBakeResult& result, const std::vector<uint8_t>
                 for (int kx=-2; kx<=2; ++kx)
                 {
                     const int nx=int(x)+kx*step, ny=int(y)+ky*step;
-                    if (nx<0 || ny<0 || nx>=int(result.Width) || ny>=int(result.Height)) continue;
-                    const size_t j=size_t(ny)*result.Width+nx;
+                    if (nx<0 || ny<0 || nx>=int(width) || ny>=int(height)) continue;
+                    const size_t j=size_t(ny)*width+nx;
                     const auto& b=guides[j];
                     if (!coverage[j] || a.Chart!=b.Chart) continue;
                     const float alignment=std::max(0.0f,glm::dot(a.Normal,b.Normal));
@@ -114,7 +115,36 @@ bool DenoiseDiffuse(ShadowLightmapBakeResult& result, const std::vector<uint8_t>
                 }
             }
         }
-        result.IndirectRGB.swap(next); variance.swap(nextVariance);
+        buffer.swap(next); variance.swap(nextVariance);
+    }
+    return true;
+}
+
+bool DenoiseDiffuse(ShadowLightmapBakeResult& result, const std::vector<uint8_t>& coverage,
+                    const std::vector<DenoiseGuide>& guides, std::vector<float> variance,
+                    const std::function<bool()>& keepGoing, const std::function<void(float)>& progress)
+{
+    const auto baseVariance = variance;
+    if (!DenoiseRgbBuffer(result.IndirectRGB, result.Width, result.Height, coverage, guides, std::move(variance),
+                          keepGoing, progress))
+        return false;
+    if (!result.SkyBounceRGB.empty())
+    {
+        if (!DenoiseRgbBuffer(result.SkyBounceRGB, result.Width, result.Height, coverage, guides, baseVariance,
+                              keepGoing, {}))
+            return false;
+        if (!DenoiseRgbBuffer(result.DirectionalBounceRGB, result.Width, result.Height, coverage, guides, baseVariance,
+                              keepGoing, {}))
+            return false;
+        if (!DenoiseRgbBuffer(result.EmissiveRGB, result.Width, result.Height, coverage, guides, baseVariance,
+                              keepGoing, {}))
+            return false;
+        for (auto& circuit : result.CircuitResponses)
+        {
+            if (!DenoiseRgbBuffer(circuit.IndirectRGB, result.Width, result.Height, coverage, guides, baseVariance,
+                                  keepGoing, {}))
+                return false;
+        }
     }
     return true;
 }
@@ -257,7 +287,8 @@ struct BakeSample
 bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Triangle>& casters,
     const std::vector<size_t>& materials, std::span<const ShadowLightmapMesh> occluders,
     const ShadowLightmapBakeOptions& options, const LightmapRayBatch& trace,
-    ShadowLightmapBakeResult& result, std::vector<float>& sums, std::vector<double>& moments,
+    ShadowLightmapBakeResult& result, std::vector<float>& sums, std::vector<float>& skyVisibilitySums,
+    std::span<const size_t> lampCircuitSlots, std::vector<double>& moments,
     std::string& error)
 {
     const auto light=glm::normalize(options.DirectionToLight);
@@ -291,11 +322,15 @@ bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Tri
         sums[samples[i].Pixel]+=float(lit)/shadowSamples;
     }
     if (!options.IndirectSamples) return true;
+    const bool bakeLayers = options.BakeResponseLayers;
+    const size_t circuitCount = bakeLayers ? result.CircuitResponses.size() : 0u;
     struct Path
     {
         glm::vec3 Origin, Direction, Throughput{1}, Radiance{0};
+        glm::vec3 SkyBounce{0}, DirectionalBounce{0}, Emissive{0};
         uint32_t Seed;
         bool Active=true;
+        bool DirectSkyHit=false;
     };
     std::vector<Path> paths;
     paths.reserve(samples.size()*options.IndirectSamples);
@@ -312,7 +347,9 @@ bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Tri
             path.Active=glm::dot(path.Direction,s.Face)>0;
             paths.push_back(path);
         }
-    std::vector<size_t> active, visibilityPaths;
+    std::vector<glm::vec3> pathCircuitRadiance(bakeLayers ? paths.size() * circuitCount : 0u, glm::vec3(0.0f));
+    constexpr size_t kDirectionalChannel = SIZE_MAX;
+    std::vector<size_t> active, visibilityPaths, visibilityChannels;
     std::vector<glm::vec3> contributions;
     std::vector<LightmapRay> visibilityRays;
     for (uint32_t bounce=0; bounce<options.IndirectBounces; ++bounce)
@@ -326,15 +363,27 @@ bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Tri
             }
         if (rays.empty()) break;
         if (!intersect()) return false;
-        visibilityRays.clear(); visibilityPaths.clear(); contributions.clear();
+        visibilityRays.clear(); visibilityPaths.clear(); visibilityChannels.clear(); contributions.clear();
         // Bound shadow-ray memory even when the scene contains many lights.
         // Flush separately from primary hit storage, which shading still reads.
         auto flushVisibility=[&]() {
             std::vector<LightmapRayHit> blockers(visibilityRays.size());
             if (!trace(visibilityRays,blockers)) { error="Shadow lightmap bake cancelled."; return false; }
             for (size_t i=0; i<blockers.size(); ++i)
-                if (blockers[i].Triangle==UINT32_MAX) paths[visibilityPaths[i]].Radiance+=contributions[i];
-            visibilityRays.clear(); visibilityPaths.clear(); contributions.clear();
+            {
+                if (blockers[i].Triangle!=UINT32_MAX) continue;
+                const size_t pathIdx = visibilityPaths[i];
+                paths[pathIdx].Radiance+=contributions[i];
+                if (bakeLayers)
+                {
+                    const size_t channel = visibilityChannels[i];
+                    if (channel == kDirectionalChannel)
+                        paths[pathIdx].DirectionalBounce += contributions[i];
+                    else if (channel < circuitCount)
+                        pathCircuitRadiance[pathIdx * circuitCount + channel] += contributions[i];
+                }
+            }
+            visibilityRays.clear(); visibilityPaths.clear(); visibilityChannels.clear(); contributions.clear();
             return true;
         };
         for (size_t i=0; i<active.size(); ++i)
@@ -348,7 +397,15 @@ bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Tri
                 const auto environment=options.SampleEnvironment ? options.SampleEnvironment(path.Direction) : options.EnvironmentRadiance;
                 if (!Finite(environment) || glm::any(glm::lessThan(environment,glm::vec3(0))))
                 { error="Environment sampler returned invalid radiance."; return false; }
-                path.Radiance+=path.Throughput*environment; path.Active=false;
+                const auto contrib = path.Throughput * environment;
+                path.Radiance += contrib;
+                if (bakeLayers)
+                {
+                    path.SkyBounce += contrib;
+                    if (bounce == 0)
+                        path.DirectSkyHit = true;
+                }
+                path.Active=false;
                 continue;
             }
             const auto& triangle=casters[hit.Triangle];
@@ -365,18 +422,23 @@ bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Tri
             if (glm::dot(face,path.Direction)>0) face=-face;
             if (glm::dot(n,face)<0) n=-n;
             const auto point=triangle.P[0]*bary.x+triangle.P[1]*bary.y+triangle.P[2]*bary.z;
-            path.Radiance+=path.Throughput*glm::max(surface.Emission,glm::vec3(0));
-            auto addLight=[&](glm::vec3 direction, float distance, glm::vec3 radiance) {
+            const auto emissionContrib = path.Throughput * glm::max(surface.Emission, glm::vec3(0));
+            path.Radiance += emissionContrib;
+            if (bakeLayers)
+                path.Emissive += emissionContrib;
+            auto addLight=[&](glm::vec3 direction, float distance, glm::vec3 radiance, size_t channel) {
                 const float cosine=std::max(0.0f,glm::dot(n,direction));
                 if (cosine==0 || !glm::any(glm::greaterThan(radiance,glm::vec3(0)))) return true;
                 visibilityRays.push_back({point+face*options.Bias,distance,direction});
                 visibilityPaths.push_back(active[i]);
+                visibilityChannels.push_back(channel);
                 contributions.push_back(path.Throughput*surface.Albedo*radiance*(cosine/3.14159265359f));
                 return visibilityRays.size()<65536 || flushVisibility();
             };
-            if (!addLight(light,std::numeric_limits<float>::max(),options.LightRadiance)) return false;
-            for (const auto& lamp : options.BounceLights)
+            if (!addLight(light,std::numeric_limits<float>::max(),options.LightRadiance,kDirectionalChannel)) return false;
+            for (size_t li = 0; li < options.BounceLights.size(); ++li)
             {
+                const auto& lamp = options.BounceLights[li];
                 glm::vec3 toLight=-glm::normalize(lamp.Direction);
                 float attenuation=1, distance=std::numeric_limits<float>::max();
                 if (lamp.Kind!=LightmapBounceLight::Type::Directional)
@@ -392,7 +454,8 @@ bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Tri
                         attenuation*=std::clamp((glm::dot(-toLight,glm::normalize(lamp.Direction))-std::cos(lamp.OuterAngle))/
                             (std::cos(lamp.InnerAngle)-std::cos(lamp.OuterAngle)),0.0f,1.0f);
                 }
-                if (!addLight(toLight,distance-options.Bias,lamp.Radiance*attenuation)) return false;
+                const size_t channel = (bakeLayers && li < lampCircuitSlots.size()) ? lampCircuitSlots[li] : SIZE_MAX - 1;
+                if (!addLight(toLight,distance-options.Bias,lamp.Radiance*attenuation,channel)) return false;
             }
             path.Throughput*=surface.Albedo;
             path.Active=!glm::all(glm::lessThan(path.Throughput,glm::vec3(1e-5f)));
@@ -405,18 +468,55 @@ bool IntegrateSamples(std::span<const BakeSample> samples, const std::vector<Tri
         }
         if (!flushVisibility()) return false;
     }
+    const float invSamples = 1.0f / float(options.IndirectSamples);
+    std::vector<glm::vec3> circuitAccum(circuitCount, glm::vec3(0.0f));
     for (size_t i=0; i<samples.size(); ++i)
     {
         glm::vec3 irradiance(0);
+        glm::vec3 skyIrradiance(0), dirIrradiance(0), emissiveIrradiance(0);
+        uint32_t skyHits = 0;
+        if (bakeLayers)
+            std::fill(circuitAccum.begin(), circuitAccum.end(), glm::vec3(0.0f));
         for (uint32_t p=0; p<options.IndirectSamples; ++p)
         {
-            const auto radiance=paths[i*options.IndirectSamples+p].Radiance;
+            const size_t pathIdx = i * options.IndirectSamples + p;
+            const auto& path = paths[pathIdx];
+            const auto radiance = path.Radiance;
             irradiance+=radiance;
+            if (bakeLayers)
+            {
+                skyIrradiance += path.SkyBounce;
+                dirIrradiance += path.DirectionalBounce;
+                emissiveIrradiance += path.Emissive;
+                if (path.DirectSkyHit) ++skyHits;
+                for (size_t cIdx = 0; cIdx < circuitCount; ++cIdx)
+                    circuitAccum[cIdx] += pathCircuitRadiance[pathIdx * circuitCount + cIdx];
+            }
             if (!moments.empty()) { const double l=Luminance(radiance); moments[samples[i].Pixel]+=l*l; }
         }
-        irradiance/=float(options.IndirectSamples);
+        irradiance *= invSamples;
         if (!Finite(irradiance)) { error="GI radiance overflow; reduce light/emission intensities."; return false; }
-        for (int c=0; c<3; ++c) result.IndirectRGB[samples[i].Pixel*3+c]+=irradiance[c];
+        const size_t pixel = samples[i].Pixel;
+        for (int c=0; c<3; ++c) result.IndirectRGB[pixel*3+c]+=irradiance[c];
+        if (bakeLayers)
+        {
+            skyVisibilitySums[pixel] += float(skyHits) * invSamples;
+            skyIrradiance *= invSamples;
+            dirIrradiance *= invSamples;
+            emissiveIrradiance *= invSamples;
+            for (int c=0; c<3; ++c)
+            {
+                result.SkyBounceRGB[pixel*3+c] += skyIrradiance[c];
+                result.DirectionalBounceRGB[pixel*3+c] += dirIrradiance[c];
+                result.EmissiveRGB[pixel*3+c] += emissiveIrradiance[c];
+            }
+            for (size_t cIdx = 0; cIdx < circuitCount; ++cIdx)
+            {
+                const glm::vec3 circuitIrr = circuitAccum[cIdx] * invSamples;
+                for (int c=0; c<3; ++c)
+                    result.CircuitResponses[cIdx].IndirectRGB[pixel*3+c] += circuitIrr[c];
+            }
+        }
     }
     return true;
 }
@@ -485,7 +585,37 @@ bool BakeShadowLightmap(const ShadowLightmapMesh& receiver, std::span<const Shad
     const size_t pixels = size_t(options.Width) * options.Height;
     result.Visibility.assign(pixels, 255);
     std::vector<float> sums(pixels, 0);
+    std::vector<float> skyVisibilitySums;
+    std::vector<size_t> lampCircuitSlots;
+    const bool bakeLayers = options.BakeResponseLayers && options.IndirectSamples > 0;
     if (options.IndirectSamples) result.IndirectRGB.assign(pixels * 3, 0);
+    if (bakeLayers)
+    {
+        result.SkyVisibility.assign(pixels, 255);
+        skyVisibilitySums.assign(pixels, 0.0f);
+        result.SkyBounceRGB.assign(pixels * 3, 0.0f);
+        result.DirectionalBounceRGB.assign(pixels * 3, 0.0f);
+        result.EmissiveRGB.assign(pixels * 3, 0.0f);
+        std::vector<uint32_t> uniqueCircuits;
+        uniqueCircuits.reserve(options.BounceLights.size());
+        for (const auto& lamp : options.BounceLights)
+            uniqueCircuits.push_back(lamp.CircuitIndex);
+        std::sort(uniqueCircuits.begin(), uniqueCircuits.end());
+        uniqueCircuits.erase(std::unique(uniqueCircuits.begin(), uniqueCircuits.end()), uniqueCircuits.end());
+        result.CircuitResponses.resize(uniqueCircuits.size());
+        for (size_t cIdx = 0; cIdx < uniqueCircuits.size(); ++cIdx)
+        {
+            result.CircuitResponses[cIdx].CircuitIndex = uniqueCircuits[cIdx];
+            result.CircuitResponses[cIdx].IndirectRGB.assign(pixels * 3, 0.0f);
+        }
+        lampCircuitSlots.resize(options.BounceLights.size(), 0u);
+        for (size_t li = 0; li < options.BounceLights.size(); ++li)
+        {
+            const auto it = std::lower_bound(uniqueCircuits.begin(), uniqueCircuits.end(),
+                                             options.BounceLights[li].CircuitIndex);
+            lampCircuitSlots[li] = static_cast<size_t>(it - uniqueCircuits.begin());
+        }
+    }
     std::vector<uint8_t> coverage(pixels, 0);
     const bool denoise=options.IndirectSamples && options.Denoise;
     const auto charts=denoise ? FindCharts(receivers) : std::vector<uint32_t>{};
@@ -531,7 +661,8 @@ bool BakeShadowLightmap(const ShadowLightmapMesh& receiver, std::span<const Shad
         options.AngularRadiusRadians==0 ? 1u : options.RaysPerSample}));
     auto flushSamples=[&]() {
         if (samples.empty()) return true;
-        const bool ok=IntegrateSamples(samples,casters,materials,occluders,options,trace,result,sums,moments,error);
+        const bool ok=IntegrateSamples(samples,casters,materials,occluders,options,trace,result,sums,
+            skyVisibilitySums,lampCircuitSlots,moments,error);
         samples.clear();
         return ok;
     };
@@ -598,9 +729,22 @@ bool BakeShadowLightmap(const ShadowLightmapMesh& receiver, std::span<const Shad
     for (size_t i = 0; i < pixels; ++i)
         if (coverage[i])
         {
-            result.Visibility[i] = uint8_t(std::lround(255 * sums[i] / coverage[i]));
+            const float invCov = 1.0f / float(coverage[i]);
+            result.Visibility[i] = uint8_t(std::lround(255 * sums[i] * invCov));
             if (options.IndirectSamples)
-                for (int c=0; c<3; ++c) result.IndirectRGB[i*3+c] /= coverage[i];
+                for (int c=0; c<3; ++c) result.IndirectRGB[i*3+c] *= invCov;
+            if (bakeLayers)
+            {
+                result.SkyVisibility[i] = uint8_t(std::lround(255 * skyVisibilitySums[i] * invCov));
+                for (int c=0; c<3; ++c)
+                {
+                    result.SkyBounceRGB[i*3+c] *= invCov;
+                    result.DirectionalBounceRGB[i*3+c] *= invCov;
+                    result.EmissiveRGB[i*3+c] *= invCov;
+                }
+                for (auto& circuit : result.CircuitResponses)
+                    for (int c=0; c<3; ++c) circuit.IndirectRGB[i*3+c] *= invCov;
+            }
             ++result.CoveredTexels;
         }
     if (!result.CoveredTexels) return fail("No receiver texels covered; increase bake resolution.");
@@ -628,35 +772,140 @@ bool BakeShadowLightmap(const ShadowLightmapMesh& receiver, std::span<const Shad
         auto nextCoverage = coverage;
         auto nextVisibility = result.Visibility;
         auto nextIndirect = result.IndirectRGB;
+        auto nextSkyVis = result.SkyVisibility;
+        auto nextSkyBounce = result.SkyBounceRGB;
+        auto nextDirBounce = result.DirectionalBounceRGB;
+        auto nextEmissive = result.EmissiveRGB;
+        std::vector<std::vector<float>> nextCircuits;
+        if (bakeLayers)
+        {
+            nextCircuits.reserve(result.CircuitResponses.size());
+            for (const auto& circuit : result.CircuitResponses)
+                nextCircuits.push_back(circuit.IndirectRGB);
+        }
+        std::vector<glm::vec3> circuitSum(bakeLayers ? result.CircuitResponses.size() : 0u, glm::vec3(0.0f));
         for (uint32_t y = 0; y < options.Height; ++y)
         for (uint32_t x = 0; x < options.Width; ++x)
         {
             const size_t i = size_t(y) * options.Width + x;
             if (coverage[i]) continue;
-            unsigned sum = 0, count = 0;
-            glm::vec3 indirect(0);
+            unsigned sum = 0, skyVisSum = 0, count = 0;
+            glm::vec3 indirect(0), skyBounce(0), dirBounce(0), emissive(0);
+            if (bakeLayers)
+                std::fill(circuitSum.begin(), circuitSum.end(), glm::vec3(0.0f));
             auto add = [&](size_t j) {
                 if (coverage[j])
                 {
                     sum += result.Visibility[j]; ++count;
                     if (options.IndirectSamples)
                         for (int c=0; c<3; ++c) indirect[c] += result.IndirectRGB[j*3+c];
+                    if (bakeLayers)
+                    {
+                        skyVisSum += result.SkyVisibility[j];
+                        for (int c=0; c<3; ++c)
+                        {
+                            skyBounce[c] += result.SkyBounceRGB[j*3+c];
+                            dirBounce[c] += result.DirectionalBounceRGB[j*3+c];
+                            emissive[c] += result.EmissiveRGB[j*3+c];
+                        }
+                        for (size_t cIdx = 0; cIdx < result.CircuitResponses.size(); ++cIdx)
+                            for (int c=0; c<3; ++c)
+                                circuitSum[cIdx][c] += result.CircuitResponses[cIdx].IndirectRGB[j*3+c];
+                    }
                 }
             };
             if (x) add(i-1); if (x+1 < options.Width) add(i+1);
             if (y) add(i-options.Width); if (y+1 < options.Height) add(i+options.Width);
             if (count)
             {
+                const float invCount = 1.0f / float(count);
                 nextCoverage[i] = 1; nextVisibility[i] = uint8_t((sum + count/2) / count);
                 if (options.IndirectSamples)
-                    for (int c=0; c<3; ++c) nextIndirect[i*3+c] = indirect[c]/count;
+                    for (int c=0; c<3; ++c) nextIndirect[i*3+c] = indirect[c] * invCount;
+                if (bakeLayers)
+                {
+                    nextSkyVis[i] = uint8_t((skyVisSum + count/2) / count);
+                    for (int c=0; c<3; ++c)
+                    {
+                        nextSkyBounce[i*3+c] = skyBounce[c] * invCount;
+                        nextDirBounce[i*3+c] = dirBounce[c] * invCount;
+                        nextEmissive[i*3+c] = emissive[c] * invCount;
+                    }
+                    for (size_t cIdx = 0; cIdx < nextCircuits.size(); ++cIdx)
+                        for (int c=0; c<3; ++c)
+                            nextCircuits[cIdx][i*3+c] = circuitSum[cIdx][c] * invCount;
+                }
             }
         }
         coverage.swap(nextCoverage); result.Visibility.swap(nextVisibility); result.IndirectRGB.swap(nextIndirect);
+        if (bakeLayers)
+        {
+            result.SkyVisibility.swap(nextSkyVis);
+            result.SkyBounceRGB.swap(nextSkyBounce);
+            result.DirectionalBounceRGB.swap(nextDirBounce);
+            result.EmissiveRGB.swap(nextEmissive);
+            for (size_t cIdx = 0; cIdx < nextCircuits.size(); ++cIdx)
+                result.CircuitResponses[cIdx].IndirectRGB.swap(nextCircuits[cIdx]);
+        }
     }
     if (options.Continue && !options.Continue()) return fail("Shadow lightmap bake cancelled.");
     output = std::move(result);
     if (options.Progress) options.Progress(1);
+    return true;
+}
+
+bool ComposeLightmapResponses(const ShadowLightmapBakeResult& bake,
+                              const LightmapRelightWeights& weights,
+                              std::vector<float>& outIndirectRGB)
+{
+    const size_t pixels = static_cast<size_t>(bake.Width) * bake.Height;
+    const size_t expectedSize = pixels * 3u;
+    if (pixels == 0 || bake.SkyBounceRGB.size() != expectedSize ||
+        bake.DirectionalBounceRGB.size() != expectedSize || bake.EmissiveRGB.size() != expectedSize)
+        return false;
+    if (!Finite(weights.SkyTint) || !Finite(weights.DirectionalTint) ||
+        !Finite(weights.EmissiveTint) || !Finite(weights.DefaultCircuitTint))
+        return false;
+    std::vector<glm::vec3> resolvedCircuitTints(bake.CircuitResponses.size(), glm::max(weights.DefaultCircuitTint, glm::vec3(0.0f)));
+    for (size_t cIdx = 0; cIdx < bake.CircuitResponses.size(); ++cIdx)
+    {
+        if (bake.CircuitResponses[cIdx].IndirectRGB.size() != expectedSize)
+            return false;
+        const uint32_t circuitId = bake.CircuitResponses[cIdx].CircuitIndex;
+        for (const auto& [id, tint] : weights.CircuitTints)
+        {
+            if (id == circuitId)
+            {
+                if (!Finite(tint)) return false;
+                resolvedCircuitTints[cIdx] = glm::max(tint, glm::vec3(0.0f));
+                break;
+            }
+        }
+    }
+    const glm::vec3 skyTint = glm::max(weights.SkyTint, glm::vec3(0.0f));
+    const glm::vec3 dirTint = glm::max(weights.DirectionalTint, glm::vec3(0.0f));
+    const glm::vec3 emissiveTint = glm::max(weights.EmissiveTint, glm::vec3(0.0f));
+    outIndirectRGB.assign(expectedSize, 0.0f);
+    for (size_t i = 0; i < pixels; ++i)
+    {
+        const size_t base = i * 3u;
+        glm::vec3 total(0.0f);
+        for (int c = 0; c < 3; ++c)
+        {
+            total[c] += skyTint[c] * bake.SkyBounceRGB[base + c];
+            total[c] += dirTint[c] * bake.DirectionalBounceRGB[base + c];
+            total[c] += emissiveTint[c] * bake.EmissiveRGB[base + c];
+        }
+        for (size_t cIdx = 0; cIdx < bake.CircuitResponses.size(); ++cIdx)
+        {
+            const glm::vec3& ct = resolvedCircuitTints[cIdx];
+            const auto& buf = bake.CircuitResponses[cIdx].IndirectRGB;
+            for (int c = 0; c < 3; ++c)
+                total[c] += ct[c] * buf[base + c];
+        }
+        for (int c = 0; c < 3; ++c)
+            outIndirectRGB[base + c] = total[c];
+    }
     return true;
 }
 }

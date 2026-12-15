@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
+#include "Rendering/Sky/ProgressiveSkyRefine.h"
 
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector3.h"
@@ -163,4 +164,65 @@ TEST(VolumetricCloudsNoiseOrigin, TheMarchBlockHasTheLayoutOfTheStruct)
         ASSERT_NE(member, block->Members.end()) << name;
         EXPECT_EQ(member->Offset, offset) << name;
     }
+}
+
+TEST(ProgressiveSkyRefine, TransitionsThroughPreviewRefiningAndConvergedOnLightingChange)
+{
+    using namespace GameEngine::Rendering;
+    ProgressiveSkyRefineState state;
+
+    const uint64_t noonDigest = MixQuantizedSkyDigest(14695981039346656037ull, 0.9f, 1e-3f);
+    const uint64_t sunsetDigest = MixQuantizedSkyDigest(14695981039346656037ull, 0.15f, 1e-3f);
+
+    // Initial observation renders at full quality immediately (no preview artifact on first frame).
+    const auto first = state.Advance(noonDigest);
+    EXPECT_EQ(first.Stage, SkyRefineStage::Converged);
+    EXPECT_FLOAT_EQ(first.StepSizeScale, 1.0f);
+    EXPECT_FLOAT_EQ(first.HistoryWeightScale, 1.0f);
+    EXPECT_FLOAT_EQ(first.ResolutionScale, 1.0f);
+
+    // Camera motion keeps the same lighting digest -> stays Converged.
+    const auto steady = state.Advance(noonDigest);
+    EXPECT_EQ(steady.Stage, SkyRefineStage::Converged);
+
+    // Sun/weather change drops into fast Preview mode.
+    const auto preview = state.Advance(sunsetDigest);
+    EXPECT_EQ(preview.Stage, SkyRefineStage::Preview);
+    EXPECT_GT(preview.StepSizeScale, 1.0f);
+    EXPECT_LT(preview.HistoryWeightScale, 1.0f);
+    EXPECT_LT(preview.ResolutionScale, 1.0f);
+
+    float stepSize = 11.0f;
+    float historyWeight = 0.85f;
+    int32_t lightSteps = 8;
+    ApplyProgressiveRefineToCloudParams(preview, stepSize, historyWeight, lightSteps);
+    EXPECT_GT(stepSize, 11.0f);
+    EXPECT_LT(historyWeight, 0.5f);
+    EXPECT_EQ(lightSteps, 4);
+
+    // Three stable frames progressively refine back to full quality.
+    float prevStepScale = preview.StepSizeScale;
+    float prevHistoryScale = preview.HistoryWeightScale;
+    for (uint32_t frame = 1; frame <= ProgressiveSkyRefineState::kDefaultRefineFrames; ++frame)
+    {
+        const auto refining = state.Advance(sunsetDigest);
+        EXPECT_EQ(refining.Stage, SkyRefineStage::Refining);
+        EXPECT_EQ(refining.StableFrames, frame);
+        EXPECT_FLOAT_EQ(refining.ResolutionScale, 1.0f);
+        EXPECT_LT(refining.StepSizeScale, prevStepScale);
+        EXPECT_GT(refining.HistoryWeightScale, prevHistoryScale);
+        prevStepScale = refining.StepSizeScale;
+        prevHistoryScale = refining.HistoryWeightScale;
+    }
+
+    // Fourth stable frame reaches full Converged quality and leaves authored parameters untouched.
+    const auto converged = state.Advance(sunsetDigest);
+    EXPECT_EQ(converged.Stage, SkyRefineStage::Converged);
+    stepSize = 11.0f;
+    historyWeight = 0.85f;
+    lightSteps = 8;
+    ApplyProgressiveRefineToCloudParams(converged, stepSize, historyWeight, lightSteps);
+    EXPECT_FLOAT_EQ(stepSize, 11.0f);
+    EXPECT_FLOAT_EQ(historyWeight, 0.85f);
+    EXPECT_EQ(lightSteps, 8);
 }
