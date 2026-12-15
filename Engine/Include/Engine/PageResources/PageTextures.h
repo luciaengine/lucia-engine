@@ -6,6 +6,7 @@
 // from the handle (PageResourceGuid), which the TextureService resolves to the current GPU texture,
 // so a Skybox can name it.
 
+#include "Core/EngineAPI.h"
 #include "Engine/Rendering/RenderTargetTextures.h"
 #include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
@@ -18,7 +19,7 @@ namespace GameEngine::Engine::Renderer
 class RenderServices;
 }
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::PageResources
 {
 
 /// What a page texture's pixels hold. The values are the ABI's.
@@ -52,9 +53,11 @@ static_assert(sizeof(PageTextureDesc) == 32, "PageTextureDesc is the ABI's 32-by
 
 /// Every call checks its arguments and handles first, then that `renderServices` is not null (the
 /// renderer ge_create brings up), and fails with the last error naming `call`.
-class PageTextures
+class GE_API PageTextures
 {
 public:
+    explicit PageTextures(uint32_t namespaceId = 0) : m_NamespaceId(namespaceId) {}
+
     /// Uploads `pixels` as a new texture; 0, with the last error naming `call`, on failure.
     uint32_t Create(Engine::Renderer::RenderServices* renderServices, const PageTextureDesc& desc, const uint8_t* pixels,
                     uint32_t byteCount, std::string_view call);
@@ -79,6 +82,10 @@ public:
     /// The render target of a live render-target handle; an invalid handle, with the last error naming `call`,
     /// otherwise.
     Engine::Renderer::RenderTargetTextureHandle RenderTarget(uint32_t handle, std::string_view call) const;
+    size_t TextureCount() const { return m_Textures.Size(); }
+
+    /// Releases every live texture and render target while the renderer is still alive.
+    void DestroyAll(Engine::Renderer::RenderServices* renderServices, Engine::Renderer::RenderTargetTextures* targets);
 
     /// Forgets every handle. The renderer that owned the textures is already gone.
     void Clear();
@@ -94,8 +101,9 @@ private:
 
     uint32_t Publish(Engine::Renderer::RenderServices& renderServices, uint32_t handle, const Entry& entry);
 
+    uint32_t m_NamespaceId = 0;
     FlatMap<uint32_t, Entry> m_Textures;
     uint32_t m_NextHandle = 1;
 };
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::PageResources

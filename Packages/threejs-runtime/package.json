@@ -1,0 +1,26 @@
+{
+  "name": "threejs-runtime",
+  "version": "0.1.0",
+  "displayName": "Three.js Native Runtime",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "description": "Runs Three.js modules directly on Lucia Engine's native Vulkan/Metal renderer via an embedded QuickJS-NG JavaScript runtime, DOM/Web API shims, and shared PageResources bindings.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "threejs-runtime",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "threejs-editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

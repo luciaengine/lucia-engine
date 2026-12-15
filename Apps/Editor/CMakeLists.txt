@@ -2051,6 +2051,16 @@ ge_add_engine_package_module(GePkgModule_TripoStudioEditor
 	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor
 	KIND editor
 	PREBUILT_SUBDIR Binaries/Editor)
+if(TARGET ThreeJsRuntimeCore)
+	ge_add_engine_package_module(GePkgModule_ThreeJsEditor
+		PACKAGE threejs-runtime
+		MODULE_NAME ThreeJsRuntime.Editor
+		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Editor
+		KIND editor
+		PREBUILT_SUBDIR Binaries/Editor)
+	target_link_libraries(GePkgModule_ThreeJsEditor PRIVATE ThreeJsRuntimeCore)
+	target_compile_definitions(GePkgModule_ThreeJsEditor PRIVATE GE_THREEJS_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE
         Source/MediaWorkspaces/MediaWorkspacePanel.cpp

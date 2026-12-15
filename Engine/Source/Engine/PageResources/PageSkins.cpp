@@ -1,6 +1,6 @@
-#include "PageSkins.h"
+#include "Engine/PageResources/PageSkins.h"
 
-#include "AbiErrors.h"
+#include "Engine/PageResources/PageErrors.h"
 
 #include "ECSModules/Rendering/SkeletonStore.h"
 
@@ -10,7 +10,7 @@
 #include <numeric>
 #include <vector>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::PageResources
 {
 
 namespace
@@ -129,4 +129,4 @@ void PageSkins::Clear()
     m_Skins.Clear();
 }
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::PageResources

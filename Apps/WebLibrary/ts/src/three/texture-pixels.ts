@@ -168,6 +168,13 @@ function dataPixelsOf(image: ImageData, format: number, type: number, flip: bool
 function drawablePixelsOf(image: unknown, flip: boolean): TexturePixelsResult {
     const size = drawableSize(image);
     if (!size) return { pixels: null, reason: 'its image has not loaded' };
+    const nativeRgba = (image as { __luciaRgba?: unknown } | null)?.__luciaRgba;
+    const expectedBytes = size.width * size.height * 4;
+    if (nativeRgba instanceof Uint8Array && nativeRgba.byteLength >= expectedBytes) {
+        const rgba = nativeRgba.slice(0, expectedBytes);
+        if (flip) flipRows(rgba, size.height);
+        return { pixels: { ...size, format: PixelFormat.Rgba8, rgba }, reason: null };
+    }
     const rgba = readDrawable(image as CanvasImageSource, size.width, size.height, flip);
     return { pixels: { ...size, format: PixelFormat.Rgba8, rgba }, reason: null };
 }

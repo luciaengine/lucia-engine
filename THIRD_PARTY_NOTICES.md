@@ -40,4 +40,8 @@ Godot Engine is licensed under the MIT License. Its [copyright and license notic
 
 The `foil` package bundles `foil-core` from [codepawl/foil](https://github.com/codepawl/foil) for automatic UV unwrapping and atlas packing. It is licensed under the MIT License; see [Foil-MIT.txt](Packages/foil/Licenses/Foil-MIT.txt) and [NOTICE.txt](Packages/foil/Licenses/NOTICE.txt).
 
+## QuickJS-NG (`quickjs-ng/quickjs`)
+
+The `threejs-runtime` package embeds [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (0.16.2) for native ECMAScript execution. It is licensed under the MIT and Unicode-3.0 licenses.
+
 Other third-party components retain their respective licenses and notices included with their source.

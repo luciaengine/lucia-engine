@@ -6,6 +6,7 @@
 // asset.
 
 #include "AssetCore/GUID.h"
+#include "Core/EngineAPI.h"
 #include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
 
@@ -24,7 +25,7 @@ namespace GameEngine::Engine::Renderer
 class RenderServices;
 }
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::PageResources
 {
 
 /// The engine-space vertex data of one page mesh, as ge_mesh_create reads it from module memory.
@@ -145,19 +146,22 @@ enum class PageHandleSpace : uint8_t
 };
 
 /// The GUID that names `handle` of `space`. The renderer keys it like an asset GUID.
-GUID PageResourceGuid(PageHandleSpace space, uint32_t handle);
+GE_API GUID PageResourceGuid(PageHandleSpace space, uint32_t handle, uint32_t namespaceId = 0);
 
 /// Every call checks its arguments and handles first, then that `renderServices` is not null (the
 /// renderer ge_create brings up), and fails with the last error naming `call`.
-class PageRenderResources
+class GE_API PageRenderResources
 {
 public:
+    explicit PageRenderResources(uint32_t namespaceId = 0) : m_NamespaceId(namespaceId) {}
+
     /// Registers a GPU mesh from `data`; 0, with the last error naming `call`, on bad data.
     uint32_t CreateMesh(Engine::Renderer::RenderServices* renderServices, const PageMeshData& data,
                         std::string_view call);
     bool DestroyMesh(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
     /// The GUID of a live mesh handle; the null GUID, with the last error naming `call`, otherwise.
     GUID MeshGuid(uint32_t handle, std::string_view call) const;
+    size_t MeshCount() const { return m_Meshes.Size(); }
 
     /// Registers a material from `params`; 0, with the last error naming `call`, on failure.
     uint32_t CreateMaterial(Engine::Renderer::RenderServices* renderServices, const PageMaterialParams& params,
@@ -171,6 +175,7 @@ public:
     bool DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
     /// The GUID of a live material handle; the null GUID, with the last error naming `call`, otherwise.
     GUID MaterialGuid(uint32_t handle, std::string_view call) const;
+    size_t MaterialCount() const { return m_Materials.Size(); }
 
     /// Binds page texture `texture` (its GPU texture `gpuTexture`) to `slot` of a live material, sampled
     /// as `sampling` says. Texture 0 clears the slot to its default.
@@ -182,6 +187,10 @@ public:
                        Rendering::TextureHandle gpuTexture);
     /// Clears every slot that binds page texture `texture`.
     void UnbindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture);
+
+    /// Unregisters every live mesh and recycles every live material into the free pool while the
+    /// renderer is still alive (e.g., on script reload / stop in Editor).
+    void DestroyAll(Engine::Renderer::RenderServices* renderServices);
 
     /// Forgets every handle. The renderer that owned the resources is already gone.
     void Clear();
@@ -197,11 +206,12 @@ private:
 
     void ClearSlot(Engine::Renderer::RenderServices& renderServices, MaterialEntry& entry, uint32_t slot);
 
+    uint32_t m_NamespaceId = 0;
     FlatMap<uint32_t, GUID> m_Meshes;
     FlatMap<uint32_t, MaterialEntry> m_Materials;
-    /// Registered materials no handle names, by shader key (PageMaterialShaderKey), for reuse.
+    /// Registered materials no handle names, by shader key, for reuse.
     FlatMap<uint64_t, std::vector<GUID>> m_FreeMaterials;
     uint32_t m_NextHandle = 1;
 };
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::PageResources

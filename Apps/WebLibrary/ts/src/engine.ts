@@ -292,6 +292,17 @@ function bindingLoader(coreUrl: string): CoreLoader {
 
 export const Engine: EngineStatic = {
     create(options: EngineOptions): Promise<EngineApi> {
+        const native = (globalThis as {
+            __luciaNativeHost?: { host: Host; loadCore: CoreLoader; stamp?: ReleaseStamp };
+        }).__luciaNativeHost;
+        if (native) {
+            return createEngine(
+                options,
+                native.host,
+                native.loadCore,
+                native.stamp ?? { version: kPackageVersion, fingerprint: null },
+            );
+        }
         const coreUrl = options.coreUrl ?? defaultCoreUrl();
         return createEngine(options, browserHost(), bindingLoader(coreUrl), { version: kPackageVersion, fingerprint: kReflectionFingerprint });
     },

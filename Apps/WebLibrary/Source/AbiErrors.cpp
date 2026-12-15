@@ -4,25 +4,16 @@
 #include <emscripten/emscripten.h>
 #endif
 
-#include <utility>
-
 namespace GameEngine::WebLibrary
 {
 
 namespace
 {
 
-std::string g_LastError;
-std::string g_ReturnedString;
 // The export in progress (the one a suspension holds), or empty.
 std::string_view g_CallInProgress;
 
 } // namespace
-
-void SetLastError(std::string message)
-{
-    g_LastError = std::move(message);
-}
 
 AbiCallScope::AbiCallScope(std::string_view call)
 {
@@ -43,19 +34,6 @@ AbiCallScope::~AbiCallScope()
         g_CallInProgress = {};
 }
 
-const char* ReturnString(std::string text)
-{
-    g_ReturnedString = std::move(text);
-    return g_ReturnedString.c_str();
-}
-
-bool RequireRenderer(const Engine::Renderer::RenderServices* renderServices, std::string_view call)
-{
-    if (!renderServices)
-        SetLastError("{} needs the renderer that ge_create brings up.", call);
-    return renderServices != nullptr;
-}
-
 } // namespace GameEngine::WebLibrary
 
 extern "C"
@@ -67,7 +45,7 @@ EMSCRIPTEN_KEEPALIVE
 #endif
 const char* ge_last_error()
 {
-    return GameEngine::WebLibrary::g_LastError.c_str();
+    return GameEngine::PageResources::GetLastError().c_str();
 }
 
 } // extern "C"

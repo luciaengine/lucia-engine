@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/EngineAPI.h"
 #include "ECS/Reflection.h"
 
 #include <cstdint>
@@ -7,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace GameEngine::WebLibrary
+namespace GameEngine::PageResources
 {
 
 /// A reflected component as a page sees it: what ge_reflection_json lists and what the
@@ -26,12 +27,12 @@ struct PageComponent
 /// The component `typeId` names, or null when it is not a page component. Built on a type's first
 /// lookup and kept, so the per-frame field calls allocate nothing; rebuilt when the registry
 /// re-points the type's field table. Valid until the next call. Main thread only, as every ABI call.
-const PageComponent* FindPageComponent(std::uint64_t typeId);
+GE_API const PageComponent* FindPageComponent(std::uint64_t typeId);
 
 /// Every page component, sorted by name.
-std::vector<PageComponent> ListPageComponents();
+GE_API std::vector<PageComponent> ListPageComponents();
 
 /// The page components as abi.ts's ReflectionJson document.
-std::string BuildReflectionJson();
+GE_API std::string BuildReflectionJson();
 
-} // namespace GameEngine::WebLibrary
+} // namespace GameEngine::PageResources
