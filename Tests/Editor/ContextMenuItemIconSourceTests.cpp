@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include "EditorContextMenu/ContextMenuBackendPolicy.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "InspectorLayoutFixture.h"
 #include "Types/StringId.h"
@@ -86,6 +87,11 @@ TEST(ContextMenuItemIconSource, AnAliasPathNamesItsSource)
     EXPECT_EQ(source.Kind, BackgroundImageSource::SourceKind::Path);
     EXPECT_EQ(source.SourceAlias, "editor");
     EXPECT_EQ(source.Value, "Icons/menulist.svg");
+}
+
+TEST(ContextMenuItemIconSource, ColoredIconsAreEnabledByDefault)
+{
+    EXPECT_TRUE(GameEngine::GetColoredContextMenuIcons());
 }
 
 TEST(ContextMenuItemIconSource, ColoredStyleTintsMonochromeCommandsAndPreservesAuthoredColors)
