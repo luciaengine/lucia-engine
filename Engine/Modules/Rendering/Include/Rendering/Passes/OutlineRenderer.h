@@ -119,6 +119,11 @@ class OutlineRenderer
     /// depth, so the first frame that outlines waits on no pipeline build.
     void RequestMaskPipelines(IDevice& device, TextureFormat format, uint32_t samples);
 
+    /// Asks the device for the mask pipelines (static, skinned, alpha-tested, plus visible when testing occlusion)
+    /// and the composite pipeline for `style`, `samples`, `depthFormat`, and `compositeTargetKey`.
+    void RequestPipelines(IDevice& device, const OutlineStyle& style, uint32_t samples, TextureFormat depthFormat,
+                          const PipelineFormatKey& compositeTargetKey);
+
   private:
     enum class MaskMesh : uint8_t
     {
