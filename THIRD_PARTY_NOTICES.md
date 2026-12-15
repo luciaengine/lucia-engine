@@ -36,4 +36,8 @@ Lucia Engine's visual shader and lightmap-baking work includes adaptations and r
 
 Godot Engine is licensed under the MIT License. Its [copyright and license notice](Packages/lightmap-baking/Licenses/Godot-MIT.txt) is included with the lightmap-baking package. See the [lightmap-baking adaptation notice](Packages/lightmap-baking/Licenses/NOTICE.txt) and [visual shader license metadata](cmake/ports/godot-visual-shader-upstream/portfile.cmake) for component-specific references.
 
+## Foil (`codepawl/foil`)
+
+The `foil` package bundles `foil-core` from [codepawl/foil](https://github.com/codepawl/foil) for automatic UV unwrapping and atlas packing. It is licensed under the MIT License; see [Foil-MIT.txt](Packages/foil/Licenses/Foil-MIT.txt) and [NOTICE.txt](Packages/foil/Licenses/NOTICE.txt).
+
 Other third-party components retain their respective licenses and notices included with their source.

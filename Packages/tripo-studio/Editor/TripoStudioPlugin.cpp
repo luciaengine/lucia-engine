@@ -4,6 +4,9 @@
 #include "TripoToolRequests.h"
 
 #include "Assets/AssetManager.h"
+#include "Assets/MeshUVUnwrap.h"
+#include "Assets/ModelAssetSettings.h"
+#include "Assets/RuntimeAssetMetadata.h"
 #include "Core/Engine.h"
 #include "DebugServer/DebugServerReply.h"
 #include "Logger/Logger.h"
@@ -51,8 +54,14 @@ void RegisterImportedModel(const nlohmann::json& result)
         return;
     EngineCore& engine = EngineCore::GetInstance();
     const std::filesystem::path path = engine.GetResolvedAssetRoot() / result["path"].get<std::string>();
-    if (!engine.GetAssetManager().GetRegistry().RegisterAsset(path))
+    AssetRegistry& registry = engine.GetAssetManager().GetRegistry();
+    if (!registry.RegisterAsset(path))
+    {
         Logger::Log::Warning("Tripo Studio: the asset database did not register {}.", path.generic_string());
+        return;
+    }
+    if (HasMeshUVUnwrapProvider())
+        registry.SetMetaValue(path, kModelUnwrapUVsMetaKey, ModelAssetSettings::UnwrapModeToMeta(ModelUVUnwrapMode::Auto));
 }
 } // namespace
 

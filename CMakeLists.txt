@@ -1445,7 +1445,7 @@ add_subdirectory(Engine/Modules/Graph) # Graph model and asset module
 option(BUILD_EDITOR "Build the Editor application" ON)
 option(BUILD_PLAYER "Build the standalone Player runtime" ON)
 
-# The desktop Editor and Player both stage the EZTree runtime package.
+# The desktop Editor and Player both stage the EZTree and Foil runtime packages.
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_Eztree
         PACKAGE eztree
@@ -1453,6 +1453,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/eztree/Native
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime)
+    add_subdirectory(Packages/foil)
 endif()
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory

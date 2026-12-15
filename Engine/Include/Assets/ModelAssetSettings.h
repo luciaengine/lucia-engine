@@ -27,6 +27,14 @@ enum class ModelRigKind : uint8
     NotHumanoid = 2,
 };
 
+enum class ModelUVUnwrapMode : uint8
+{
+    Off = 0,
+    Auto = 1,
+    UV0 = 2,
+    UV1 = 3,
+};
+
 struct ModelAssetSettings
 {
     ModelRigKind RigKind = ModelRigKind::Auto;
@@ -34,6 +42,12 @@ struct ModelAssetSettings
     // large foliage and props seen from far; off for everything else.
     bool Impostor = false;
     bool CutLeafGeometry = false;
+    ModelUVUnwrapMode UnwrapUVs = ModelUVUnwrapMode::Off;
+    uint32 UnwrapResolution = 1024;
+    uint32 UnwrapMarginPixels = 4;
+    static constexpr uint32 kMinUnwrapResolution = 64;
+    static constexpr uint32 kMaxUnwrapResolution = 8192;
+    static constexpr uint32 kMaxUnwrapMarginPixels = 64;
     // 0 uses the default for the view. Other values bound the card's screen height.
     uint32 ImpostorScreenHeightPercent = 0;
     static constexpr uint32 kMaxImpostorScreenHeightPercent = 100;
@@ -48,11 +62,16 @@ struct ModelAssetSettings
     static constexpr const char* kRigKindKey = kModelRigKindMetaKey;
     static constexpr const char* kImpostorKey = kModelImpostorMetaKey;
     static constexpr const char* kHumanoidRigKey = kModelHumanoidRigMetaKey;
+    static constexpr const char* kUnwrapUVsKey = kModelUnwrapUVsMetaKey;
+    static constexpr const char* kUnwrapResolutionKey = kModelUnwrapResolutionMetaKey;
+    static constexpr const char* kUnwrapMarginPixelsKey = kModelUnwrapMarginPixelsMetaKey;
 
     static ModelAssetSettings Load(const AssetRegistry& registry,
                                    const std::filesystem::path& assetPath);
     static const char* RigKindToMeta(ModelRigKind kind);
     static bool ParseRigKindMeta(const std::string& value, ModelRigKind& out);
+    static const char* UnwrapModeToMeta(ModelUVUnwrapMode mode);
+    static bool ParseUnwrapModeMeta(const std::string& value, ModelUVUnwrapMode& out);
 };
 
 ModelAssetSettings LoadModelAssetSettings(AssetManager* assetManager,
