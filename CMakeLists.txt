@@ -1252,6 +1252,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/Text)
     add_subdirectory(Engine/Modules/Rendering)
     add_subdirectory(Engine/Modules/Graph)
+    add_subdirectory(Engine/Modules/ProceduralMaterial)
     add_subdirectory(Engine/Modules/UI)
     # Phase 6 (web Player): the Engine umbrella and the world modules it
     # splices. Scripting compiles its stub path (no nethost on wasm;
@@ -1331,6 +1332,7 @@ add_subdirectory(Engine/Modules/Serialization)
 add_subdirectory(Engine/Modules/Sprite2D)      # Sprite frame assets and 2D playback
 # Noise depends on Types: shared CPU noise primitives for terrain and any other sampler
 add_subdirectory(Engine/Modules/Noise)
+add_subdirectory(Engine/Modules/ProceduralMaterial)
 # BlockCompression depends on Types: the engine's own BC7 and BC4 block codecs (owns bc7e)
 add_subdirectory(Engine/Modules/BlockCompression)
 add_subdirectory(Engine/Modules/Animation)     # Animation pose, graph nodes, retargeting primitives
