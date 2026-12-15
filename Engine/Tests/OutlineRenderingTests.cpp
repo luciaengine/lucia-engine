@@ -40,6 +40,7 @@
 #include "TestDeviceHelper.h"
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <cstdint>
 #include <cstdlib>
@@ -620,4 +621,65 @@ TEST(OutlineRenderingTests, TheOutlineEffectExtractsWithClampsAndGatesTheSetting
     EXPECT_TRUE(off.IsOutlineActive());
     off.OutlineColorA = 0.0f;
     EXPECT_FALSE(off.IsOutlineActive()) << "an alpha of zero hides the outline";
+}
+
+TEST(OutlineRenderingTests, TheOutlineNodeRequestsItsMaskAndCompositePipelinesAhead)
+{
+    OutlineFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+
+    std::atomic<uint32_t> dispatched{0};
+    f.Device->SetPipelineBuildDispatcher(
+        {.Dispatch = [&dispatched](std::function<void()>, PipelineBuildPriority)
+         { dispatched.fetch_add(1u, std::memory_order_relaxed); }});
+
+    PostProcessSettings settings{};
+    settings.OutlineColorA = 1.0f;
+    settings.OutlineVisibleStrength = 1.0f;
+    settings.OutlineHiddenStrength = 0.3f;
+    f.Rs.Views().SetViewPostProcessOverride(f.View, settings);
+
+    {
+        RenderPipelineNodeRegistry registry;
+        PipelineNodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "OutlineWarmTest";
+        RenderPipelineBlueprint::Pass outline;
+        outline.id = "outline";
+        outline.type = "Outline";
+        outline.enabled = true;
+        outline.perView = true;
+        outline.passJson = "{}";
+        outline.phase = Rendering::PassPhase::kPostProcess;
+        bp.passes.push_back(outline);
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+
+        RenderPipelineInstance instance(f.Rs, registry);
+        instance.SetBlueprint(bp);
+
+        FramePools pools(f.Device.get());
+        RenderGraph::RGFrame frame(f.Device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        const RenderGraph::RGTexture color =
+            frame.ImportPersistentTexture("OutlineWarm.Color", TargetDesc(TextureFormat::RGBA8_UNORM));
+        const RenderGraph::RGTexture depth =
+            frame.ImportPersistentTexture("OutlineWarm.Depth", TargetDesc(TextureFormat::D32_FLOAT));
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{f.View, color, depth, color}};
+        ViewDesc vd{};
+        vd.id = f.View;
+        vd.cameraId = f.Cam;
+        const std::vector<ViewDesc> views = {vd};
+        instance.Declare(frame, targets, views);
+
+        if (f.Device->BuildsPipelineRequestsOffCallingThread())
+            EXPECT_GE(dispatched.load(), 5u) << "OutlineNode must request its mask and composite pipelines ahead";
+
+        frame.MarkOutput(color);
+        frame.Execute();
+        f.Device->WaitForIdle();
+    }
+
+    f.Device->SetPipelineBuildDispatcher({});
+    f.Down();
 }

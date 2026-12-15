@@ -25,6 +25,7 @@ class OutlineNode final : public IRenderPipelineNode
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
     // The entities whose meshes the mask draws: each enabled Outlined entity and, when it asks, its descendants,

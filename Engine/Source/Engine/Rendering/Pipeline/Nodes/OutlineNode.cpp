@@ -100,6 +100,25 @@ void OutlineNode::CollectOutlinedEntities(ECS::World& world)
                   [&](ECS::EntityHandle entity) { return !ECS::Entity(&world, entity).IsEnabledInHierarchy(); });
 }
 
+void OutlineNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    if (ahead.View.worldPaused || !ahead.View.ActiveRenderLayerMask().Bits)
+        return;
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    const PostProcessSettings& settings =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsOutlineActive())
+        return;
+    const std::optional<Rendering::PipelineFormatKey> compositeKey = ahead.SingleColorTargetKey(m_OutputRef);
+    if (!compositeKey)
+        return;
+    const Passes::OutlineStyle style = StyleOf(settings);
+    const TextureFormat depthFormat = style.TestsOcclusion() ? TextureFormat::D32_FLOAT : TextureFormat{};
+    m_Renderer.RequestPipelines(*device, style, ahead.DepthSampleCount(), depthFormat, *compositeKey);
+}
+
 void OutlineNode::DeclareForView(ViewDeclare& d)
 {
     if (d.View.worldPaused || !d.View.ActiveRenderLayerMask().Bits)
