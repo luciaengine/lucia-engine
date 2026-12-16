@@ -296,3 +296,67 @@ TEST(TexturePaintGpuTest, GpuSeamDilationFillsEmptyGutterFromIslandEdge)
     device->DestroyBuffer(srcColBuf);
     device->Shutdown();
 }
+
+TEST(TexturePaintGpuTest, TexturePaintFeatureAppliesGpuStrokeAndUndoesRedoesCleanly)
+{
+    std::unique_ptr<IDevice> device = CreateHeadlessDevice();
+    ASSERT_NE(device, nullptr);
+
+    constexpr uint32 kW = 16u;
+    constexpr uint32 kH = 16u;
+    const Mathematics::Vector4 baseColor(0.1f, 0.1f, 0.1f, 1.0f);
+
+    TexturePaintFeature feature;
+    ASSERT_TRUE(feature.BeginSession(*device, kW, kH, 8u, 16u, baseColor));
+
+    std::vector<Mathematics::Vector4> posMask(kW * kH, Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+    std::vector<Mathematics::Vector4> normals(kW * kH, Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f));
+    // Two UV-distant seam texels at the same 3D coordinate (1, 0, 0), plus a back-facing texel at (8, 8).
+    posMask[2u * kW + 2u] = Mathematics::Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    posMask[13u * kW + 13u] = Mathematics::Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    posMask[8u * kW + 8u] = Mathematics::Vector4(1.0f, 0.0f, 0.0f, 1.0f);
+    normals[8u * kW + 8u] = Mathematics::Vector4(0.0f, -1.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(feature.SetMeshProjectionBuffers(posMask, normals));
+
+    TexturePaintBrushStroke stroke{};
+    stroke.projection = TexturePaintProjectionMode::WorldSpace3D;
+    stroke.blend = TexturePaintBlendMode::AlphaOver;
+    stroke.strokeStart = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+    stroke.strokeEnd = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+    stroke.strokeNormal = Mathematics::Vector3(0.0f, 1.0f, 0.0f);
+    stroke.radius = 0.5f;
+    stroke.hardness = 1.0f;
+    stroke.normalFalloffExponent = 1.0f;
+    stroke.color = Mathematics::Vector4(0.9f, 0.2f, 0.1f, 1.0f);
+
+    ASSERT_TRUE(feature.ApplyStroke(*device, stroke, {}, 1u));
+
+    const TexturePaintSessionStatus afterStroke = feature.GetStatus();
+    EXPECT_TRUE(afterStroke.active);
+    EXPECT_EQ(afterStroke.undoCount, 1u);
+    EXPECT_EQ(afterStroke.redoCount, 0u);
+    EXPECT_EQ(afterStroke.strokesApplied, 1u);
+    EXPECT_EQ(afterStroke.seamDilationPasses, 1u);
+
+    // Painted seam texels, dilated adjacent gutter texel (3, 2), and protected back-facing (8, 8).
+    EXPECT_NEAR(feature.SampleTexel(2u, 2u).x, 0.9f, 1e-3f);
+    EXPECT_NEAR(feature.SampleTexel(13u, 13u).x, 0.9f, 1e-3f);
+    EXPECT_GT(feature.SampleTexel(3u, 2u).x, 0.5f);
+    EXPECT_NEAR(feature.SampleTexel(8u, 8u).x, 0.1f, 1e-3f);
+
+    ASSERT_TRUE(feature.Undo());
+    EXPECT_EQ(feature.GetStatus().undoCount, 0u);
+    EXPECT_EQ(feature.GetStatus().redoCount, 1u);
+    EXPECT_NEAR(feature.SampleTexel(2u, 2u).x, 0.1f, 1e-3f);
+    EXPECT_NEAR(feature.SampleTexel(13u, 13u).x, 0.1f, 1e-3f);
+
+    ASSERT_TRUE(feature.Redo());
+    EXPECT_EQ(feature.GetStatus().undoCount, 1u);
+    EXPECT_EQ(feature.GetStatus().redoCount, 0u);
+    EXPECT_NEAR(feature.SampleTexel(2u, 2u).x, 0.9f, 1e-3f);
+    EXPECT_NEAR(feature.SampleTexel(13u, 13u).x, 0.9f, 1e-3f);
+
+    feature.EndSession();
+    EXPECT_FALSE(feature.GetStatus().active);
+    device->Shutdown();
+}
