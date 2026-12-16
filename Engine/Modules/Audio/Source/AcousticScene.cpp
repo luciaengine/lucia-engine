@@ -222,6 +222,67 @@ DirectAcousticPath AcousticScene::EvaluateDirectPath(const Mathematics::Vector3&
     return path;
 }
 
+RoomReverbEstimate AcousticScene::EvaluateRoomReverb(const Mathematics::Vector3& listenerPosition,
+                                                       uint32 rayCount,
+                                                       float32 maxRayDistance) const
+{
+    RoomReverbEstimate est{};
+    if (m_Triangles.empty() || rayCount == 0u || maxRayDistance <= 0.0f)
+        return est;
+
+    const uint32 samples = std::clamp(rayCount, 4u, 64u);
+    constexpr float32 kGoldenAngle = 2.39996323f;
+
+    uint32 hitCount = 0u;
+    float32 distanceSum = 0.0f;
+    float32 absorptionSum = 0.0f;
+
+    for (uint32 i = 0; i < samples; ++i)
+    {
+        const float32 y = 1.0f - (2.0f * (static_cast<float32>(i) + 0.5f) / static_cast<float32>(samples));
+        const float32 radiusAtY = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        const float32 theta = kGoldenAngle * static_cast<float32>(i);
+        const Mathematics::Vector3 dir{
+            std::cos(theta) * radiusAtY,
+            y,
+            std::sin(theta) * radiusAtY,
+        };
+
+        float32 bestT = maxRayDistance;
+        int32 hitMat = -1;
+        for (const Triangle& tri : m_Triangles)
+        {
+            float32 t = 0.0f;
+            if (RayTriangleAnyHit(listenerPosition, dir, bestT, tri.V0, tri.V1, tri.V2, t))
+            {
+                bestT = t;
+                hitMat = static_cast<int32>(tri.MaterialIndex);
+            }
+        }
+
+        if (hitMat >= 0)
+        {
+            ++hitCount;
+            distanceSum += bestT;
+            const AcousticMaterial& mat = m_Materials[static_cast<size_t>(hitMat)];
+            absorptionSum += Math::Clamp01(mat.Absorption);
+        }
+    }
+
+    if (hitCount == 0u)
+        return est;
+
+    est.EnclosureRatio = static_cast<float32>(hitCount) / static_cast<float32>(samples);
+    est.MeanFreePathMeters = distanceSum / static_cast<float32>(hitCount);
+    const float32 meanAbsorption = absorptionSum / static_cast<float32>(hitCount);
+
+    const float32 sizeNorm = Math::Clamp01(est.MeanFreePathMeters / std::max(4.0f, maxRayDistance * 0.75f));
+    est.RoomSize = 0.15f + 0.80f * sizeNorm;
+    est.Damping = std::clamp(0.15f + meanAbsorption * 0.75f, 0.10f, 0.90f);
+    est.WetMix = Math::Clamp01(est.EnclosureRatio * (0.18f + 0.37f * (1.0f - meanAbsorption * 0.5f)));
+    return est;
+}
+
 bool AcousticScene::TryLoadSteamAudio(const std::filesystem::path& libraryOverride)
 {
     UnloadSteamAudio();

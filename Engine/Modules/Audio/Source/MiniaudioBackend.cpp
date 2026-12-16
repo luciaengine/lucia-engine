@@ -4,9 +4,12 @@
 
 #include "Audio/SpatializerHandedness.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <utility>
 
 namespace GameEngine::Audio
@@ -267,6 +270,15 @@ bool AudioSystem::MiniaudioBackend::Initialize(const AudioSystemConfig& config)
     Logger::Log::Info(
         "Audio: miniaudio listeners are left-handed (engine +Z; world +X pans right)");
 
+    {
+        const ma_uint32 sr = ma_engine_get_sample_rate(&m_Engine);
+        m_Reverb = ReverbProcessor(sr > 0u ? sr : 48000u);
+        m_Reverb.SetParameters(m_AppliedReverbRoomSize, m_AppliedReverbDamping, 1.0f);
+        m_ReverbMonoIn.assign(4096u, 0.0f);
+        m_ReverbWetL.assign(4096u, 0.0f);
+        m_ReverbWetR.assign(4096u, 0.0f);
+    }
+
     // MVP bus graph: master -> (music/sfx/ui/vo)
     {
         ma_result br = ma_sound_group_init(&m_Engine, 0, nullptr, &m_BusMaster);
@@ -481,6 +493,46 @@ void AudioSystem::MiniaudioBackend::OnDeviceDataCallback(ma_device* pDevice, voi
     const ma_uint32 channels = pDevice->playback.channels;
     if (channels == 0)
         return;
+
+    const float wetMix = m_ReverbWetMix.load(std::memory_order_relaxed);
+    if (wetMix > 1.0e-4f && channels >= 2u && !m_ReverbMonoIn.empty())
+    {
+        const float targetRoom = m_ReverbRoomSize.load(std::memory_order_relaxed);
+        const float targetDamp = m_ReverbDamping.load(std::memory_order_relaxed);
+        if (targetRoom != m_AppliedReverbRoomSize || targetDamp != m_AppliedReverbDamping)
+        {
+            m_AppliedReverbRoomSize = targetRoom;
+            m_AppliedReverbDamping = targetDamp;
+            m_Reverb.SetParameters(targetRoom, targetDamp, 1.0f);
+        }
+
+        float* samples = static_cast<float*>(pOutput);
+        const float dryPreserve = 1.0f - 0.35f * wetMix;
+        ma_uint32 remaining = frameCount;
+        ma_uint32 offset = 0u;
+        while (remaining > 0u)
+        {
+            const ma_uint32 chunk = std::min<ma_uint32>(remaining, static_cast<ma_uint32>(m_ReverbMonoIn.size()));
+            for (ma_uint32 f = 0u; f < chunk; ++f)
+            {
+                const size_t base = static_cast<size_t>(offset + f) * channels;
+                m_ReverbMonoIn[f] = 0.5f * (samples[base] + samples[base + 1u]);
+            }
+            m_Reverb.ProcessStereoBlock(
+                std::span<const float>(m_ReverbMonoIn.data(), chunk),
+                std::span<float>(m_ReverbWetL.data(), chunk),
+                std::span<float>(m_ReverbWetR.data(), chunk));
+            for (ma_uint32 f = 0u; f < chunk; ++f)
+            {
+                const size_t base = static_cast<size_t>(offset + f) * channels;
+                samples[base] = samples[base] * dryPreserve + m_ReverbWetL[f] * wetMix;
+                samples[base + 1u] = samples[base + 1u] * dryPreserve + m_ReverbWetR[f] * wetMix;
+            }
+            offset += chunk;
+            remaining -= chunk;
+        }
+    }
+
     OutputCaptureCallback capture;
     {
         std::lock_guard<std::mutex> lock(m_OutputCaptureMutex);
@@ -495,6 +547,23 @@ void AudioSystem::MiniaudioBackend::SetOutputCaptureCallback(OutputCaptureCallba
 {
     std::lock_guard<std::mutex> lock(m_OutputCaptureMutex);
     m_OutputCaptureCallback = std::move(callback);
+}
+
+void AudioSystem::MiniaudioBackend::SetReverbParameters(float roomSize, float damping, float wetMix)
+{
+    const float safeRoom = std::isfinite(roomSize) ? Math::Clamp01(roomSize) : 0.55f;
+    const float safeDamp = std::isfinite(damping) ? std::clamp(damping, 0.0f, 0.95f) : 0.35f;
+    const float safeWet = std::isfinite(wetMix) ? Math::Clamp01(wetMix) : 0.0f;
+    m_ReverbRoomSize.store(safeRoom, std::memory_order_relaxed);
+    m_ReverbDamping.store(safeDamp, std::memory_order_relaxed);
+    m_ReverbWetMix.store(safeWet, std::memory_order_relaxed);
+}
+
+void AudioSystem::MiniaudioBackend::GetReverbParameters(float& roomSize, float& damping, float& wetMix) const
+{
+    roomSize = m_ReverbRoomSize.load(std::memory_order_relaxed);
+    damping = m_ReverbDamping.load(std::memory_order_relaxed);
+    wetMix = m_ReverbWetMix.load(std::memory_order_relaxed);
 }
 
 void AudioSystem::MiniaudioBackend::ApplyListenerHandedness()

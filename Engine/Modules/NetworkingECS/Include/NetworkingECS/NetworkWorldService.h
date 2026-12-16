@@ -8,6 +8,7 @@
 namespace GameEngine::ECS
 {
 class SystemManager;
+class SystemScheduleBuilder;
 class World;
 }
 
@@ -38,5 +39,8 @@ class NetworkWorldService
     static NetworkPieSettings& GetPieSettings();
     static void SetPieSettings(const NetworkPieSettings& settings);
 };
+
+// Registers networking ECS systems into a world-level execution schedule.
+void AddNetworkingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule);
 
 } // namespace GameEngine::NetworkingECS

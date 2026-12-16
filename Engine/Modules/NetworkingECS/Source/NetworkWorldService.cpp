@@ -1,10 +1,13 @@
 #include "NetworkingECS/NetworkWorldService.h"
 
+#include "ECS/SystemScheduling.h"
 #include "ECS/Systems.h"
 #include "ECS/World.h"
-#include "NetworkingECS/Systems/RegisterNetworkingSystems.h"
+#include "NetworkingECS/Systems/NetworkReplicationSystem.h"
 #include "Types/FlatMap.h"
 
+#include <cstring>
+#include <memory>
 #include <mutex>
 
 namespace GameEngine::NetworkingECS
@@ -57,7 +60,21 @@ Networking::NetworkSession* NetworkWorldService::FindSession(const ECS::World& w
 
 bool NetworkWorldService::EnsureNetworkingSystemsRegistered(ECS::SystemManager& systems)
 {
-    return RegisterNetworkingSystems(systems);
+    const size_t count = systems.GetSequentialSystemCount();
+    for (size_t i = 0; i < count; ++i)
+    {
+        const char* name = systems.GetSequentialSystemName(i);
+        if (name && std::strcmp(name, "NetworkReplication") == 0)
+            return false;
+    }
+
+    systems.InstallSystem(
+        std::make_unique<NetworkReplicationSystem>(),
+        ECS::SystemManager::kAppendSystem,
+        NetworkReplicationSystem::Cadence,
+        NetworkReplicationSystem::Time,
+        NetworkReplicationSystem::RunsIn);
+    return true;
 }
 
 NetworkPieSettings& NetworkWorldService::GetPieSettings()
@@ -68,6 +85,16 @@ NetworkPieSettings& NetworkWorldService::GetPieSettings()
 void NetworkWorldService::SetPieSettings(const NetworkPieSettings& settings)
 {
     MutablePieSettings() = settings;
+}
+
+void AddNetworkingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule)
+{
+    using namespace ECS;
+    schedule.Add<NetworkReplicationSystem>(
+        "NetworkReplication",
+        SystemPhase::Extraction,
+        10,
+        {OptionalDependency("PhysicsWriteback")});
 }
 
 } // namespace GameEngine::NetworkingECS

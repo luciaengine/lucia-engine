@@ -6,6 +6,7 @@
 #include "Mathematics/Vector3.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <filesystem>
 #include <span>
 #include <vector>
@@ -27,6 +28,15 @@ struct DirectAcousticPath
     float32 Occlusion = 1.0f;                   // 1.0 = unoccluded, 0.0 = fully blocked
     Mathematics::Vector3 Transmission{1.0f, 1.0f, 1.0f};
     Mathematics::Vector3 AirAbsorption{1.0f, 1.0f, 1.0f};
+};
+
+struct RoomReverbEstimate
+{
+    float32 RoomSize = 0.25f;
+    float32 Damping = 0.45f;
+    float32 WetMix = 0.0f;
+    float32 MeanFreePathMeters = 0.0f;
+    float32 EnclosureRatio = 0.0f;
 };
 
 // Static acoustic geometry registry with change fingerprinting, optional runtime
@@ -51,6 +61,10 @@ class AcousticScene
                                             const Mathematics::Vector3& listener,
                                             float32 sourceRadius = 0.35f,
                                             uint32 rayCount = 16u) const;
+
+    RoomReverbEstimate EvaluateRoomReverb(const Mathematics::Vector3& listenerPosition,
+                                            uint32 rayCount = 24u,
+                                            float32 maxRayDistance = 40.0f) const;
 
     // Optional Steam Audio (libphonon) dynamic loader; returns false cleanly
     // when phonon is absent so callers fall back to the built-in path.

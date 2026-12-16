@@ -218,9 +218,11 @@ set(ENGINE_SOURCES
     Source/Engine/Rendering/Systems/DDGIVolumeSystem.cpp
 
     # Audio ECS integration sources (engine-owned, ECS-dependent)
+    Source/Engine/Audio/AcousticWorldService.cpp
     Source/Engine/Audio/PhysicsAudioBridge.cpp
     Source/Engine/Audio/Systems/AudioListenerSystem.cpp
     Source/Engine/Audio/Systems/AudioEmitterSystem.cpp
+    Source/Engine/Audio/Systems/PhysicsAudioSystem.cpp
     Source/Engine/Audio/Systems/RegisterAudioSystems.cpp
 
     # LevelDesign runtime conversion bridge
@@ -400,6 +402,7 @@ set(ENGINE_HEADERS
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
     Include/Engine/Weather/LightningFeature.h
+    Include/Engine/Audio/AcousticWorldService.h
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h

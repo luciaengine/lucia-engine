@@ -6,7 +6,6 @@ add_library(NetworkingECS OBJECT
     Source/NetworkingECSComponentInstantiations.cpp
     Source/NetworkWorldService.cpp
     Source/Systems/NetworkReplicationSystem.cpp
-    Source/Systems/RegisterNetworkingSystems.cpp
     Source/NetworkPhysicsRollbackBridge.cpp
 )
 

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Audio/AudioSystem.h"
+#include "Audio/AcousticScene.h"
 
 #include <miniaudio.h>
 #include <atomic>
 #include <cstddef>
 #include <mutex>
+#include <vector>
 
 namespace GameEngine::Audio
 {
@@ -53,6 +55,8 @@ public:
     /** Called from device data callback (audio thread): update master meter peak from mixed PCM. */
     void OnDeviceDataCallback(ma_device* pDevice, void* pOutput, ma_uint32 frameCount);
     void SetOutputCaptureCallback(OutputCaptureCallback callback);
+    void SetReverbParameters(float roomSize, float damping, float wetMix);
+    void GetReverbParameters(float& roomSize, float& damping, float& wetMix) const;
 
     /** Static device callback for miniaudio (needs to be callable with backend as pUserData). */
     static void DataCallback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
@@ -95,6 +99,17 @@ private:
     std::atomic<float> m_MasterMeterPeak{0.0f};  // written in device callback, read in Update()
     std::mutex m_OutputCaptureMutex;
     OutputCaptureCallback m_OutputCaptureCallback;
+
+    // Live stereo room reverb applied on the device audio thread before final metering/capture.
+    ReverbProcessor m_Reverb{48000u};
+    std::vector<float> m_ReverbMonoIn;
+    std::vector<float> m_ReverbWetL;
+    std::vector<float> m_ReverbWetR;
+    std::atomic<float> m_ReverbRoomSize{0.55f};
+    std::atomic<float> m_ReverbDamping{0.35f};
+    std::atomic<float> m_ReverbWetMix{0.0f};
+    float m_AppliedReverbRoomSize = 0.55f;
+    float m_AppliedReverbDamping = 0.35f;
 
     // Per-bus PCM metering: one passthrough node per bus 1..5, each writes peak to an atomic.
     static constexpr unsigned kNumChildBuses = 5;

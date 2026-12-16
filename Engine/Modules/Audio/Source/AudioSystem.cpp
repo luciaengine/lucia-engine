@@ -242,6 +242,7 @@ struct AudioSystem::Impl
 
         AudioClipHandle clip{};
         PlayOptions opts{};
+        float lowPassCutoffHz = 20000.0f;
         bool is3D = false;
         AudioWorldId world = 0;
         Mathematics::WorldPosition position;
@@ -253,12 +254,91 @@ struct AudioSystem::Impl
         ma_sound sound{};
         bool soundInit = false;
 
+        std::unique_ptr<ma_lpf_node> lpfNode;
+        bool lpfNodeInit = false;
+
         ma_audio_buffer_ref bufferRef{};
         bool bufferRefInit = false;
 
         ma_decoder decoder{};
         bool decoderInit = false;
     };
+
+    static void UninitVoiceResources(VoiceSlot& v)
+    {
+        if (v.soundInit)
+        {
+            ma_sound_stop(&v.sound);
+            ma_sound_uninit(&v.sound);
+            v.soundInit = false;
+        }
+        if (v.lpfNodeInit && v.lpfNode)
+        {
+            ma_lpf_node_uninit(v.lpfNode.get(), nullptr);
+            v.lpfNodeInit = false;
+        }
+        if (v.decoderInit)
+        {
+            ma_decoder_uninit(&v.decoder);
+            v.decoderInit = false;
+        }
+        if (v.bufferRefInit)
+        {
+            ma_audio_buffer_ref_uninit(&v.bufferRef);
+            v.bufferRefInit = false;
+        }
+    }
+
+    static void ApplyVoiceLowPass(MiniaudioBackend& backend, VoiceSlot& v)
+    {
+        if (!v.soundInit)
+            return;
+        ma_engine* eng = backend.GetEngine();
+        if (!eng)
+            return;
+        ma_uint32 sampleRate = ma_engine_get_sample_rate(eng);
+        if (sampleRate == 0u)
+            sampleRate = 48000u;
+        ma_uint32 channels = ma_engine_get_channels(eng);
+        if (channels == 0u)
+            channels = 2u;
+
+        const double maxSafeCutoff = std::min(19999.0, 0.45 * static_cast<double>(sampleRate));
+        const double cutoff = std::clamp(static_cast<double>(v.lowPassCutoffHz), 150.0, maxSafeCutoff);
+
+        if (!v.lpfNodeInit && v.lowPassCutoffHz >= 19500.0f)
+            return;
+
+        ma_lpf_node_config cfg = ma_lpf_node_config_init(channels, sampleRate, cutoff, 2u);
+        if (!v.lpfNodeInit)
+        {
+            if (!v.lpfNode)
+                v.lpfNode = std::make_unique<ma_lpf_node>();
+            ma_node_graph* graph = ma_engine_get_node_graph(eng);
+            if (!graph || ma_lpf_node_init(graph, &cfg, nullptr, v.lpfNode.get()) != MA_SUCCESS)
+                return;
+
+            ma_sound_group* group = backend.GetBusGroup(v.opts.bus);
+            ma_node* target = group ? reinterpret_cast<ma_node*>(group)
+                                    : reinterpret_cast<ma_node*>(ma_engine_get_endpoint(eng));
+            ma_node* soundNode = reinterpret_cast<ma_node*>(&v.sound);
+            ma_node* filterNode = reinterpret_cast<ma_node*>(v.lpfNode.get());
+            (void)ma_node_detach_output_bus(soundNode, 0u);
+            if (ma_node_attach_output_bus(soundNode, 0u, filterNode, 0u) != MA_SUCCESS ||
+                ma_node_attach_output_bus(filterNode, 0u, target, 0u) != MA_SUCCESS)
+            {
+                if (target)
+                    (void)ma_node_attach_output_bus(soundNode, 0u, target, 0u);
+                ma_lpf_node_uninit(v.lpfNode.get(), nullptr);
+                return;
+            }
+            v.lpfNodeInit = true;
+        }
+        else if (v.lpfNode)
+        {
+            (void)ma_lpf_node_reinit(&cfg.lpf, v.lpfNode.get());
+        }
+    }
 
     // The live slot a handle names, or nullptr for an invalid or stale handle.
     VoiceSlot* FindVoice(AudioEmitterHandle emitter)
@@ -407,22 +487,7 @@ void AudioSystem::Shutdown()
             {
                 if (!v.alive)
                     continue;
-                if (v.soundInit)
-                {
-                    ma_sound_stop(&v.sound);
-                    ma_sound_uninit(&v.sound);
-                    v.soundInit = false;
-                }
-                if (v.decoderInit)
-                {
-                    ma_decoder_uninit(&v.decoder);
-                    v.decoderInit = false;
-                }
-                if (v.bufferRefInit)
-                {
-                    ma_audio_buffer_ref_uninit(&v.bufferRef);
-                    v.bufferRefInit = false;
-                }
+                Impl::UninitVoiceResources(v);
                 v.alive = false;
                 v.state = Impl::VoiceState::Empty;
                 v.startSeq = 0;
@@ -746,6 +811,7 @@ void AudioSystem::Update(float dt)
         ma_sound_set_pitch(&v.sound, v.opts.pitch);
         if (!Impl::IsSpatialized(v))
             ma_sound_set_pan(&v.sound, v.opts.pan);
+        Impl::ApplyVoiceLowPass(*m_Backend, v);
 
         if (v.is3D || v.opts.spatialized)
         {
@@ -797,21 +863,7 @@ void AudioSystem::Update(float dt)
 
         if (!v.opts.loop && ma_sound_at_end(&v.sound))
         {
-            ma_sound_stop(&v.sound);
-            ma_sound_uninit(&v.sound);
-            v.soundInit = false;
-
-            if (v.decoderInit)
-            {
-                ma_decoder_uninit(&v.decoder);
-                v.decoderInit = false;
-            }
-            if (v.bufferRefInit)
-            {
-                ma_audio_buffer_ref_uninit(&v.bufferRef);
-                v.bufferRefInit = false;
-            }
-
+            Impl::UninitVoiceResources(v);
             v.alive = false;
             v.state = Impl::VoiceState::Empty;
             v.startSeq = 0;
@@ -1029,6 +1081,7 @@ AudioEmitterHandle AudioSystem::Play2D(AudioClipHandle clip, const PlayOptions& 
     v.startSeq = 0;
     v.clip = clip;
     v.opts = SanitizePlayOptions(opts, opts.spatialized, *slotIndex);
+    v.lowPassCutoffHz = 20000.0f;
     v.is3D = false;
     v.world = 0;
     v.position = Mathematics::WorldPosition{};
@@ -1126,6 +1179,7 @@ AudioEmitterHandle AudioSystem::Play3D(AudioClipHandle clip,
     v.startSeq = 0;
     v.clip = clip;
     v.opts = SanitizePlayOptions(opts, /*spatialized*/ true, *slotIndex);
+    v.lowPassCutoffHz = 20000.0f;
     v.is3D = true;
     v.world = world;
     v.position = position;
@@ -1215,22 +1269,7 @@ void AudioSystem::Stop(AudioEmitterHandle emitter)
     if (!v.alive || v.version != emitter.Version())
         return;
 
-    if (v.soundInit)
-    {
-        ma_sound_stop(&v.sound);
-        ma_sound_uninit(&v.sound);
-        v.soundInit = false;
-    }
-    if (v.decoderInit)
-    {
-        ma_decoder_uninit(&v.decoder);
-        v.decoderInit = false;
-    }
-    if (v.bufferRefInit)
-    {
-        ma_audio_buffer_ref_uninit(&v.bufferRef);
-        v.bufferRefInit = false;
-    }
+    Impl::UninitVoiceResources(v);
 
     v.alive = false;
     v.state = Impl::VoiceState::Empty;
@@ -1452,6 +1491,110 @@ void AudioSystem::SetOutputCaptureCallback(OutputCaptureCallback callback)
     if (!m_Backend || !m_Initialized)
         return;
     m_Backend->SetOutputCaptureCallback(std::move(callback));
+}
+
+AudioClipHandle AudioSystem::CreatePcmClip(std::span<const float> samples,
+                                           std::uint32_t sampleRate,
+                                           std::uint32_t channels)
+{
+    if (!m_Impl || samples.empty() || sampleRate == 0u || channels == 0u)
+        return AudioClipHandle{};
+    if (samples.size() % channels != 0u)
+        return AudioClipHandle{};
+
+    std::uint32_t slotIndex = static_cast<std::uint32_t>(m_Impl->clips.size());
+    for (std::uint32_t i = 0; i < m_Impl->clips.size(); ++i)
+    {
+        if (!m_Impl->clips[i].alive)
+        {
+            slotIndex = i;
+            break;
+        }
+    }
+    if (slotIndex == m_Impl->clips.size())
+        m_Impl->clips.emplace_back();
+
+    auto& slot = m_Impl->clips[slotIndex];
+    slot.alive = true;
+    slot.guid = GUID{};
+    slot.error.clear();
+    slot.future.reset();
+    slot.encodedBytes.clear();
+    slot.pcmFormat = ma_format_f32;
+    slot.channels = static_cast<ma_uint32>(channels);
+    slot.sampleRate = static_cast<ma_uint32>(sampleRate);
+    slot.frameCount = static_cast<ma_uint64>(samples.size() / channels);
+    slot.pcmF32.assign(samples.begin(), samples.end());
+    slot.state = Impl::ClipState::ReadyPcm;
+
+    return AudioClipHandle(slotIndex, slot.version);
+}
+
+void AudioSystem::ReleaseClip(AudioClipHandle clip)
+{
+    if (!m_Impl || !clip.IsValid() || clip.Index() >= m_Impl->clips.size())
+        return;
+
+    auto& slot = m_Impl->clips[clip.Index()];
+    if (!slot.alive || slot.version != clip.Version())
+        return;
+
+    StopVoicesForClip(clip);
+    if (!slot.guid.IsNull())
+        m_Impl->guidToClip.Erase(slot.guid);
+
+    slot.alive = false;
+    slot.guid = GUID{};
+    slot.future.reset();
+    slot.pcmF32.clear();
+    slot.encodedBytes.clear();
+    slot.pcmFormat = ma_format_unknown;
+    slot.channels = 0;
+    slot.sampleRate = 0;
+    slot.frameCount = 0;
+    slot.state = Impl::ClipState::Empty;
+    slot.version = NextSlotVersion(slot.version);
+}
+
+void AudioSystem::SetLowPassCutoffHz(AudioEmitterHandle emitter, float cutoffHz)
+{
+    Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
+    if (!v || !IsFiniteVoiceValue(cutoffHz, "lowPassCutoffHz", emitter.Index()))
+        return;
+    v->lowPassCutoffHz = std::clamp(cutoffHz, 150.0f, 20000.0f);
+    if (v->soundInit && m_Backend)
+        Impl::ApplyVoiceLowPass(*m_Backend, *v);
+}
+
+float AudioSystem::GetLowPassCutoffHz(AudioEmitterHandle emitter) const
+{
+    const Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
+    return v ? v->lowPassCutoffHz : 20000.0f;
+}
+
+void AudioSystem::SetReverbParameters(float roomSize, float damping, float wetMix)
+{
+    if (m_Backend && m_Initialized)
+        m_Backend->SetReverbParameters(roomSize, damping, wetMix);
+}
+
+void AudioSystem::GetReverbParameters(float& roomSize, float& damping, float& wetMix) const
+{
+    if (!m_Backend || !m_Initialized)
+    {
+        roomSize = 0.55f;
+        damping = 0.35f;
+        wetMix = 0.0f;
+        return;
+    }
+    m_Backend->GetReverbParameters(roomSize, damping, wetMix);
+}
+
+Mathematics::WorldPosition AudioSystem::GetListenerPosition(std::uint32_t listenerIndex) const
+{
+    if (!m_Impl || listenerIndex >= m_Impl->listeners.size())
+        return Mathematics::WorldPosition{};
+    return m_Impl->listeners[listenerIndex].Position;
 }
 
 } // namespace GameEngine::Audio

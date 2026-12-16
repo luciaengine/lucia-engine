@@ -10,6 +10,7 @@ set(AUDIO_SOURCES
     Source/AudioDecoderConfig.cpp
     Source/AudioSystem.cpp
     Source/MiniaudioBackend.cpp
+    Source/ProceduralAudioCache.cpp
     Source/ProceduralAudioSynth.cpp
     Source/PhysicsAudioRouter.cpp
     Source/AcousticScene.cpp

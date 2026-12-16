@@ -29,14 +29,6 @@ Mathematics::Vector3 ToVec3(const Mathematics::WorldPosition& pos)
                                 static_cast<float32>(pos.Z));
 }
 
-float32 DistanceSq(const Mathematics::Vector3& a, const Mathematics::Vector3& b)
-{
-    const float32 dx = a.x - b.x;
-    const float32 dy = a.y - b.y;
-    const float32 dz = a.z - b.z;
-    return dx * dx + dy * dy + dz * dz;
-}
-
 } // namespace
 
 void NetworkReplicationSystem::Update(ECS::World& world, float32 deltaTime)
@@ -176,7 +168,7 @@ void NetworkReplicationSystem::StepClient(ECS::World& world, Networking::Network
             const Mathematics::Vector3 currentPos = ToVec3(transform->Position);
             const float32 alpha =
                 (replTransform->InterpolationSpeed > 0.0f && deltaTime > 0.0f &&
-                 DistanceSq(currentPos, rec.Position) <= 100.0f)
+                 (currentPos - rec.Position).LengthSquared() <= 100.0f)
                     ? Math::Clamp01(deltaTime * replTransform->InterpolationSpeed)
                     : 1.0f;
 

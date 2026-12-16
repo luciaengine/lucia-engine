@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace GameEngine
 {
@@ -44,6 +45,12 @@ public:
     // Resolve/cache API
     AudioClipHandle ResolveClip(const GUID& guid);
     AudioClipHandle ResolveClip(const GameEngine::AudioAsset& asset);
+
+    // Register an in-memory mono/interleaved float32 PCM clip (for procedural audio or runtime synth).
+    AudioClipHandle CreatePcmClip(std::span<const float> samples,
+                                  std::uint32_t sampleRate,
+                                  std::uint32_t channels = 1u);
+    void ReleaseClip(AudioClipHandle clip);
 
     // Play APIs (overloads)
     AudioEmitterHandle Play2D(const GUID& guid, const PlayOptions& opts = {});
@@ -110,6 +117,10 @@ public:
     float GetPitch(AudioEmitterHandle emitter) const;
     float GetPan(AudioEmitterHandle emitter) const;
 
+    // Per-voice acoustic occlusion low-pass cutoff in Hz (clamped to [150, 20000], default 20000).
+    void SetLowPassCutoffHz(AudioEmitterHandle emitter, float cutoffHz);
+    float GetLowPassCutoffHz(AudioEmitterHandle emitter) const;
+
     // Pause keeps the playback position and the voice (IsAlive stays true;
     // IsPlaying reports false; a paused voice is never reclaimed as finished,
     // though it still holds its voice and is taken as the oldest when a new
@@ -160,6 +171,13 @@ public:
 
     /** Approximate hardware output buffer latency in milliseconds (period frames / sample rate). 0 if unavailable. */
     float GetOutputLatencyMs() const;
+
+    /** Controls live master stereo reverb parameters (wetMix <= 1e-4 bypasses reverb). */
+    void SetReverbParameters(float roomSize, float damping, float wetMix);
+    void GetReverbParameters(float& roomSize, float& damping, float& wetMix) const;
+
+    /** Returns the latest position registered for `listenerIndex` (world origin if unset). */
+    Mathematics::WorldPosition GetListenerPosition(std::uint32_t listenerIndex = 0u) const;
 
     /** Capture final mixed output PCM from the audio device callback. Pass nullptr to disable. */
     void SetOutputCaptureCallback(OutputCaptureCallback callback);

@@ -239,3 +239,33 @@ TEST(PhysicsAudioBridgeTest, TranslatesBeginAndPersistContactsAndAcousticAttenua
     EXPECT_LT(blockedAttn.LowPassCutoffHz, openAttn.LowPassCutoffHz * 0.25f);
     EXPECT_GT(blockedAttn.ReverbSend, openAttn.ReverbSend);
 }
+
+TEST(AcousticSceneTest, RoomReverbEstimatesEnclosedVsOpenSpace)
+{
+    AcousticScene scene;
+    const Mathematics::Vector3 listener(0.0f, 1.5f, 0.0f);
+    const RoomReverbEstimate openEst = scene.EvaluateRoomReverb(listener, 24u, 30.0f);
+    EXPECT_FLOAT_EQ(0.0f, openEst.EnclosureRatio);
+    EXPECT_FLOAT_EQ(0.0f, openEst.WetMix);
+
+    // Enclose the listener inside a reflective box [-6, 6] x [0, 5] x [-6, 6].
+    const std::vector<Mathematics::Vector3> roomVerts{
+        {-6.0f, 0.0f, -6.0f}, {6.0f, 0.0f, -6.0f}, {6.0f, 0.0f, 6.0f}, {-6.0f, 0.0f, 6.0f},
+        {-6.0f, 5.0f, -6.0f}, {6.0f, 5.0f, -6.0f}, {6.0f, 5.0f, 6.0f}, {-6.0f, 5.0f, 6.0f},
+    };
+    const std::vector<uint32> roomIdx{
+        0, 1, 2, 0, 2, 3, // floor
+        4, 6, 5, 4, 7, 6, // ceiling
+        0, 4, 5, 0, 5, 1, // -Z wall
+        2, 6, 7, 2, 7, 3, // +Z wall
+        0, 3, 7, 0, 7, 4, // -X wall
+        1, 5, 6, 1, 6, 2, // +X wall
+    };
+    scene.AddMesh(roomVerts, roomIdx, AcousticMaterial{0.10f, 0.05f, 0.02f, 0.15f});
+
+    const RoomReverbEstimate closedEst = scene.EvaluateRoomReverb(listener, 24u, 30.0f);
+    EXPECT_GT(closedEst.EnclosureRatio, 0.9f);
+    EXPECT_GT(closedEst.WetMix, 0.3f);
+    EXPECT_GT(closedEst.MeanFreePathMeters, 1.0f);
+    EXPECT_GT(closedEst.RoomSize, 0.15f);
+}
