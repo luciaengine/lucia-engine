@@ -52,6 +52,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/TransmissivePassNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsVolumeNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsWorldCouplingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
@@ -356,16 +357,35 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         RenderPipelineNodeResourceFields{.RefKeys = {"buffer"}, .PublishKeys = {{"buffer", Names::Res::CloudParams}}});
 
     (void)registry.Register(
+        "VolumetricCloudsVolume",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<VolumetricCloudsVolumeNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {{"cloudParams", RenderGraph::RGResourceKind::Buffer},
+                        "shapeNoise",
+                        "detailNoise",
+                        "weatherMap",
+                        "blueNoise",
+                        "nearField",
+                        "nearLight",
+                        "farField",
+                        "farLight"},
+            .StaticPublishNames = {"CloudShapeNoise", "CloudDetailNoise", "CloudWeatherMap",
+                                   "CloudBlueNoise", "CloudNearField", "CloudNearLight",
+                                   "CloudFarField", "CloudFarLight"}});
+
+    (void)registry.Register(
         "VolumetricCloudsWorldCoupling",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<VolumetricCloudsWorldCouplingNode>(); },
         /*perView*/ true,
         RenderPipelineNodeResourceFields{
             .RefKeys = {{"cloudParams", RenderGraph::RGResourceKind::Buffer},
-                        "shapeNoise",
-                        "detailNoise",
-                        {"shapeMinMax", RenderGraph::RGResourceKind::Buffer},
-                        {"detailMinMax", RenderGraph::RGResourceKind::Buffer}}});
+                        "nearField",
+                        "nearLight",
+                        "farField",
+                        "farLight"}});
 
     (void)registry.Register(
         "ColorGradeParamsUpload",

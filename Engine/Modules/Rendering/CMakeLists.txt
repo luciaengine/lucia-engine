@@ -382,6 +382,7 @@ if(GLSLC_EXECUTABLE)
         minimal_test.comp
         pc_compute.comp
         compute_write_image.comp
+        compute_rw_target.comp
         spec_constants.comp
         brdf_lut.comp
         ubo_copy.comp
@@ -1695,14 +1696,15 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(volumetric_fog_integrate volumetric_fog_integrate.comp)
     _ge_add_shaderpkg_compute(volumetric_fog_temporal volumetric_fog_temporal.comp)
     _ge_add_shaderpkg_graphics(volumetric_fog_composite fullscreen_noinput.vert volumetric_fog_composite.frag)
-    _ge_add_shaderpkg_compute(volumetric_clouds_shape_noise volumetric_clouds_shape_noise.comp)
-    _ge_add_shaderpkg_compute(volumetric_clouds_detail_noise volumetric_clouds_detail_noise.comp)
-    _ge_add_shaderpkg_compute(volumetric_clouds_noise_normalize volumetric_clouds_noise_normalize.comp)
+    _ge_add_shaderpkg_compute(volumetric_clouds_field_bake volumetric_clouds_field_bake.comp)
+    _ge_add_shaderpkg_compute(volumetric_clouds_light_bake volumetric_clouds_light_bake.comp)
+    _ge_add_shaderpkg_graphics(volumetric_clouds_front_mask fullscreen_noinput.vert volumetric_clouds_front_mask.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_march fullscreen_noinput.vert volumetric_clouds_march.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_resolve fullscreen_noinput.vert volumetric_clouds_resolve.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_composite fullscreen_noinput.vert volumetric_clouds_composite.frag)
     _ge_add_shaderpkg_compute(volumetric_clouds_shadow volumetric_clouds_shadow.comp)
     _ge_add_shaderpkg_compute(volumetric_clouds_panorama volumetric_clouds_panorama.comp)
+    _ge_add_shaderpkg_compute(compute_rw_target compute_rw_target.comp)
 
     # RT shadow-mask lane (DirectionalShadowMode::RayTraced): ray-query mask pass
     # plus its plane-aware spatial denoise (plain compute, generic glob rule).

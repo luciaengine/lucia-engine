@@ -1,13 +1,18 @@
+// Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
+
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.h"
 
 #include "Engine/Rendering/FogSunLightingResolver.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TailfinCloudNoise.h"
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
 #include "Engine/Weather/LightningFeature.h"
 #include "Mathematics/WorldPosition.h"
 
+#include <algorithm>
+#include <cmath>
 #include <nlohmann/json.hpp>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
@@ -76,9 +81,10 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
 
     VolumetricCloudsParamsUBO ubo{};
     FillVolumetricCloudsParamsUBO(pp, ubo);
-    // The march works relative to the view's render origin, the sector of the view parameters' relative frame.
+
     Mathematics::Vector3Int renderOriginSector{};
-    if (const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId))
+    const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId);
+    if (camera)
     {
         renderOriginSector = CameraRenderOriginSector(*camera);
         FillVolumetricCloudsNoiseOrigin(renderOriginSector, ubo);
@@ -99,11 +105,11 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
         ubo.lightningColorG = 0.88f;
         ubo.lightningColorB = 1.0f;
         ubo.lightningIntensity = std::clamp(lightning.Flash.IlluminanceLux / 8000.0f, 0.0f, 4.0f);
+        ubo.lightningAxisX = 0.0f;
+        ubo.lightningAxisY = -1.0f;
+        ubo.lightningAxisZ = 0.0f;
     }
 
-    // The cloud sun always tracks the primary directional light, with the sky
-    // sun as fallback (ResolveFogSunLighting's chain). The resolved
-    // direction points TOWARD the sun — the shader's light-march direction.
     const ResolvedFogSun fallback{Mathematics::Vector3(ubo.sunDirX, ubo.sunDirY, ubo.sunDirZ),
                                   ColorLinear(ubo.sunColorR, ubo.sunColorG, ubo.sunColorB), ubo.sunIntensity};
     const ResolvedFogSun sun = ResolveFogSunLighting(
@@ -111,12 +117,109 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     ubo.sunDirX = sun.Direction.x;
     ubo.sunDirY = sun.Direction.y;
     ubo.sunDirZ = sun.Direction.z;
+
+    const float animTime = d.Services.GetShaderAnimationTimeSeconds();
+    ubo.shaderAnimationTime = animTime;
+
+    // Wind drift in world meters: Tailfin base speed mapped from CloudsBaseSpeed * TimeScale.
+    // Default CloudsBaseSpeed = 0.25 -> ~20 m/s horizontal drift.
+    const float effectiveSpeed = pp.CloudsTimeScale * pp.CloudsBaseSpeed;
+    const double windMetersX = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * 80.0;
+    const double windMetersZ = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * -56.0;
+
+    const double sectorSize = Mathematics::kWorldSectorSize;
+    const double originX = static_cast<double>(renderOriginSector.X) * sectorSize;
+    const double originZ = static_cast<double>(renderOriginSector.Z) * sectorSize;
+    const double camWorldX = camera ? camera->Eye.X : 0.0;
+    const double camWorldY = camera ? camera->Eye.Y : 0.0;
+    const double camWorldZ = camera ? camera->Eye.Z : 0.0;
+
+    // Convert Lucia's relative world positions into Tailfin weather coordinates:
+    // pWeather.xz = rayPosRel.xz + windOffsetRelXZ == worldPos.xz + windMetersXZ.
+    ubo.windOffsetRelX = static_cast<float>(originX + windMetersX);
+    ubo.windOffsetRelZ = static_cast<float>(originZ + windMetersZ);
+
+    // Snap cascade centers in weather world space so overlapping regions keep identical texel centers.
+    constexpr double kNearSnap = static_cast<double>(kTailfinNearCascadeSpacing) * 16.0;
+    constexpr double kFarSnap = static_cast<double>(kTailfinFarCascadeSpacing) * 16.0;
+    const double camWeatherX = camWorldX + windMetersX;
+    const double camWeatherZ = camWorldZ + windMetersZ;
+    ubo.nearCenterRelX = static_cast<float>(std::round(camWeatherX / kNearSnap) * kNearSnap);
+    ubo.nearCenterRelZ = static_cast<float>(std::round(camWeatherZ / kNearSnap) * kNearSnap);
+    ubo.farCenterRelX = static_cast<float>(std::round(camWeatherX / kFarSnap) * kFarSnap);
+    ubo.farCenterRelZ = static_cast<float>(std::round(camWeatherZ / kFarSnap) * kFarSnap);
+
+    const float altMeters = static_cast<float>(std::max(0.0, camWorldY));
+    ubo.earthHorizonDip =
+        std::sqrt(static_cast<float>(2.0 * static_cast<double>(altMeters) / kTailfinEarthRadiusM));
+
+    // Temporal frame / subpixel jitter / angular motion / per-frame wind delta.
+    const uint32_t viewKey = static_cast<uint32_t>(d.View.id);
+    ViewTemporalState& ts = m_ViewTemporal.GetOrInsert(viewKey);
+    const uint32_t frameIdx = ts.FrameIndex;
+    ts.FrameIndex = (frameIdx + 1u) % 4096u;
+    ubo.temporalFrame = static_cast<float>(frameIdx);
+    GetTailfinCloudSubpixel(frameIdx, ubo.subpixelX, ubo.subpixelY);
+
+    if (ts.HasLastWind)
+    {
+        ubo.windAdvectStepX = static_cast<float>(windMetersX) - ts.LastWindX;
+        ubo.windAdvectStepZ = static_cast<float>(windMetersZ) - ts.LastWindZ;
+    }
+    ts.LastWindX = static_cast<float>(windMetersX);
+    ts.LastWindZ = static_cast<float>(windMetersZ);
+    ts.HasLastWind = true;
+
+    if (camera)
+    {
+        const auto& m = camera->viewRel.GetGLM();
+        const Mathematics::Vector3 fwd =
+            Mathematics::Vector3(m[0][2], m[1][2], m[2][2]).NormalizeOrZero();
+        if (ts.HasLastForward && fwd.LengthSquared() > 1e-6f && ts.LastForward.LengthSquared() > 1e-6f)
+        {
+            const float cosAngle = std::clamp(Mathematics::Vector3::Dot(fwd, ts.LastForward), -1.0f, 1.0f);
+            const float turn = std::acos(cosAngle);
+            ubo.motionFactor = std::clamp(turn / 0.09f, 0.0f, 1.0f);
+        }
+        ts.LastForward = fwd;
+        ts.HasLastForward = true;
+    }
+
+    // Update Tailfin sky/cloud palette in Lucia's scene-linear radiance units.
+    static constexpr float kRadToDeg = 180.0f / 3.14159265359f;
+    static constexpr float kCloudSunRadianceScale = 0.35f;
+    const float sunElevationDeg = std::asin(std::clamp(sun.Direction.y, -1.0f, 1.0f)) * kRadToDeg;
+    TailfinSkyPalette palette{};
+    UpdateTailfinSkyPalette(palette, sunElevationDeg, altMeters, ubo.overcastMix, ubo.stormDarkening, 1.0f, 1.0f);
+
+    const float radianceScale = std::max(sun.Intensity, 0.15f) * kCloudSunRadianceScale;
     ubo.sunColorR = sun.Color.r;
     ubo.sunColorG = sun.Color.g;
     ubo.sunColorB = sun.Color.b;
-    ubo.sunIntensity = sun.Intensity;
+    ubo.sunIntensity = sun.Intensity * kCloudSunRadianceScale;
 
-    const uint32_t viewKey = static_cast<uint32_t>(d.View.id);
+    ubo.zenithColorR = palette.ZenithColor.r * radianceScale;
+    ubo.zenithColorG = palette.ZenithColor.g * radianceScale;
+    ubo.zenithColorB = palette.ZenithColor.b * radianceScale;
+    ubo.midSkyColorR = palette.MidSkyColor.r * radianceScale;
+    ubo.midSkyColorG = palette.MidSkyColor.g * radianceScale;
+    ubo.midSkyColorB = palette.MidSkyColor.b * radianceScale;
+    ubo.horizonColorR = palette.HorizonColor.r * radianceScale;
+    ubo.horizonColorG = palette.HorizonColor.g * radianceScale;
+    ubo.horizonColorB = palette.HorizonColor.b * radianceScale;
+    ubo.horizonWarmColorR = palette.HorizonWarmColor.r * radianceScale;
+    ubo.horizonWarmColorG = palette.HorizonWarmColor.g * radianceScale;
+    ubo.horizonWarmColorB = palette.HorizonWarmColor.b * radianceScale;
+    ubo.cloudTopAmbientR = palette.CloudTopAmbient.r * radianceScale;
+    ubo.cloudTopAmbientG = palette.CloudTopAmbient.g * radianceScale;
+    ubo.cloudTopAmbientB = palette.CloudTopAmbient.b * radianceScale;
+    ubo.cloudBaseAmbientR = palette.CloudBaseAmbient.r * radianceScale;
+    ubo.cloudBaseAmbientG = palette.CloudBaseAmbient.g * radianceScale;
+    ubo.cloudBaseAmbientB = palette.CloudBaseAmbient.b * radianceScale;
+    ubo.groundBounceColorR = palette.GroundBounceColor.r * radianceScale;
+    ubo.groundBounceColorG = palette.GroundBounceColor.g * radianceScale;
+    ubo.groundBounceColorB = palette.GroundBounceColor.b * radianceScale;
+
     const ProgressiveSkyRefineDecision refine =
         m_ViewRefine.GetOrInsert(viewKey).Advance(HashCloudLightingDigest(ubo));
     ApplyProgressiveRefineToCloudParams(refine, ubo.stepSize, ubo.historyWeight, ubo.numStepsLight);

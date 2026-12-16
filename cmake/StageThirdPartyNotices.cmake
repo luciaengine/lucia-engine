@@ -224,11 +224,11 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Engine/Source/ThirdParty/miniz/VENDORED.md"
     "${GE_NOTICES_DEST}/miniz/VENDORED.md")
 _ge_notice_copy(
-    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/LICENSE"
-    "${GE_NOTICES_DEST}/SebLague-Clouds/LICENSE")
+    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE"
+    "${GE_NOTICES_DEST}/Tailfin-Clouds/LICENSE")
 _ge_notice_copy(
-    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/UPSTREAM.md"
-    "${GE_NOTICES_DEST}/SebLague-Clouds/UPSTREAM.md")
+    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md"
+    "${GE_NOTICES_DEST}/Tailfin-Clouds/UPSTREAM.md")
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/ThirdParty/GTAO/LICENSE.txt"
     "${GE_NOTICES_DEST}/GTAO/LICENSE.txt")

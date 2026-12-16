@@ -884,14 +884,14 @@ TEST(NodeDispatchSet, AComputeDispatchAsksNoMemoryOfItsOwn)
     ExpectTheNodeAsksWhatItsTwinAsks(ShadowResolveStage(false), MakeStage("Shadows", "ComputeDispatchTwin", "{}"),
                                      false);
 
-    ComputeDispatchTwin::s_Recipe = {"Shaders/volumetric_clouds_noise_normalize.shaderpkg",
-                                     {{"NoiseMinMax", kStorageBuffer, Role::BufferInput},
+    ComputeDispatchTwin::s_Recipe = {"Shaders/compute_rw_target.shaderpkg",
+                                     {{"RWParams", kStorageBuffer, Role::BufferInput},
                                       {"TargetTexture", kVolumeTarget, Role::ReadWriteTarget}}};
     ExpectTheNodeAsksWhatItsTwinAsks(
         MakeStage("Normalize", "ComputeShader",
                   std::string(R"({"id":"Normalize","type":"ComputeShader",)"
-                              R"("shaderPkg":"Shaders/volumetric_clouds_noise_normalize.shaderpkg",)"
-                              R"("buffers":{"NoiseMinMax":")") +
+                              R"("shaderPkg":"Shaders/compute_rw_target.shaderpkg",)"
+                              R"("buffers":{"RWParams":")") +
                       kStorageBuffer + R"("},"targetTexture":")" + kVolumeTarget +
                       R"(","targetTextureReadWrite":true,"dispatch":{"x":1,"y":1,"z":1}})"),
         MakeStage("Normalize", "ComputeDispatchTwin", "{}"), false);

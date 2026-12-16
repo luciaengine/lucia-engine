@@ -19136,7 +19136,7 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithParticleMediaAsksForItsDrawPipelin
     EXPECT_EQ(active->Blocking, 0u) << "ParticleMedia record waited on a pipeline that was not asked for";
 }
 
-// A live view with volumetric clouds active asks for the shadow and panorama coupling compute pipelines during declare.
+// A live view with volumetric clouds active asks for the field/light bake, shadow, and panorama compute pipelines during declare.
 TEST(RenderPipelineDeclareTests,
      ALiveViewWithVolumetricCloudsWorldCouplingAsksForItsComputePipelinesBeforeTheirFirstRecord)
 {
@@ -19146,25 +19146,16 @@ TEST(RenderPipelineDeclareTests,
     setup.SubmitLight = true;
     setup.Resources.push_back(
         {"CloudParams",
-         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":256}})"});
-    setup.Resources.push_back(
-        {"CloudShapeNoise",
-         R"({"kind":"texture","scope":"frame","format":"R16G16B16A16_FLOAT","extent":{"width":4,"height":4,"depth":4},"usage":["storage","shaderResource"]})"});
-    setup.Resources.push_back(
-        {"CloudDetailNoise",
-         R"({"kind":"texture","scope":"frame","format":"R16G16B16A16_FLOAT","extent":{"width":4,"height":4,"depth":4},"usage":["storage","shaderResource"]})"});
-    setup.Resources.push_back(
-        {"CloudShapeNoiseMinMax",
-         R"({"kind":"buffer","scope":"frame","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":32},"zeroOnCreate":true})"});
-    setup.Resources.push_back(
-        {"CloudDetailNoiseMinMax",
-         R"({"kind":"buffer","scope":"frame","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":32},"zeroOnCreate":true})"});
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":448}})"});
     setup.Passes.push_back(
         {"VolumetricCloudsParamsUpload", "VolumetricCloudsParamsUpload",
          R"({"id":"VolumetricCloudsParamsUpload","type":"VolumetricCloudsParamsUpload","buffer":"CloudParams"})"});
     setup.Passes.push_back(
+        {"VolumetricCloudsVolume", "VolumetricCloudsVolume",
+         R"({"id":"VolumetricCloudsVolume","type":"VolumetricCloudsVolume","cloudParams":"CloudParams"})"});
+    setup.Passes.push_back(
         {"VolumetricCloudsWorldCoupling", "VolumetricCloudsWorldCoupling",
-         R"({"id":"VolumetricCloudsWorldCoupling","type":"VolumetricCloudsWorldCoupling","cloudParams":"CloudParams","shapeNoise":"CloudShapeNoise","detailNoise":"CloudDetailNoise","shapeMinMax":"CloudShapeNoiseMinMax","detailMinMax":"CloudDetailNoiseMinMax"})"});
+         R"({"id":"VolumetricCloudsWorldCoupling","type":"VolumetricCloudsWorldCoupling","cloudParams":"CloudParams","nearField":"CloudNearField","nearLight":"CloudNearLight","farField":"CloudFarField","farLight":"CloudFarLight"})"});
 
     const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
     if (!off)
@@ -19181,14 +19172,18 @@ TEST(RenderPipelineDeclareTests,
     const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
     ASSERT_TRUE(active);
     RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
-    EXPECT_GE(active->HeldAtDeclare, 2u)
-        << "VolumetricCloudsWorldCoupling must ask for shadow and panorama compute pipelines at declare";
+    EXPECT_GE(active->HeldAtDeclare, 4u)
+        << "VolumetricCloudsVolume and VolumetricCloudsWorldCoupling must ask for their compute pipelines at declare";
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsFieldBake_Pipe"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsLightBake_Pipe"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsShadow_Pipe"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsPanorama_Pipe"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_EQ(active->Blocking, 0u)
-        << "VolumetricCloudsWorldCoupling record waited on a pipeline that was not asked for";
+        << "VolumetricCloudsVolume or VolumetricCloudsWorldCoupling record waited on a pipeline that was not asked for";
 }
 
 // A live view with PathTracing enabled asks for its trace (and denoise when active) compute pipelines during declare.

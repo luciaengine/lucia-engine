@@ -5,7 +5,7 @@
 namespace GameEngine {
 namespace Components {
 
-// Raymarched volumetric clouds (SebLague/Clouds port). Attach to the same
+// Raymarched volumetric clouds (felixpy/tailfin port). Attach to the same
 // entity as a PostProcessVolume. The cloud volume is a disc centered on the
 // viewer — Radius wide, spanning [Altitude, Altitude + Thickness] — so the
 // layer has no corners to look at and no edge to walk to. Cloud shapes are

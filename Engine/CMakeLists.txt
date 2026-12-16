@@ -650,11 +650,13 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/CpuTextureSource.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/CpuTextureInputNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsVolumeNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsWorldCouplingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.cpp
 	Source/Engine/Rendering/FogSunLightingResolver.cpp
 	Source/Engine/Rendering/HeightFogParamsUBO.cpp
 	Source/Engine/Rendering/SkyBackdrop.cpp
+	Source/Engine/Rendering/TailfinCloudNoise.cpp
 	Source/Engine/Rendering/VolumetricCloudsParamsUBO.cpp
 	Source/Engine/Rendering/ColorGradeParamsUBO.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FullscreenShaderNode.cpp

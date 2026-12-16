@@ -1,5 +1,7 @@
 #pragma once
 
+// Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
+
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Rendering/Core/Handle.h"
@@ -44,10 +46,10 @@ class VolumetricCloudsWorldCouplingNode final : public IRenderPipelineNode
 
     std::string m_Id;
     std::string m_CloudParamsRef = Names::Res::CloudParams;
-    std::string m_ShapeNoiseRef = "CloudShapeNoise";
-    std::string m_DetailNoiseRef = "CloudDetailNoise";
-    std::string m_ShapeMinMaxRef = "CloudShapeNoiseMinMax";
-    std::string m_DetailMinMaxRef = "CloudDetailNoiseMinMax";
+    std::string m_NearFieldRef = "CloudNearField";
+    std::string m_NearLightRef = "CloudNearLight";
+    std::string m_FarFieldRef = "CloudFarField";
+    std::string m_FarLightRef = "CloudFarLight";
 
     uint32_t m_ShadowResolution = 256u;
     float m_ShadowExtentMeters = 4000.0f;
@@ -60,7 +62,6 @@ class VolumetricCloudsWorldCouplingNode final : public IRenderPipelineNode
     Rendering::ComputePipelineId m_PanoramaPipelineId{};
     Rendering::DescriptorSetLayoutDesc m_ShadowSet0Layout{};
     Rendering::DescriptorSetLayoutDesc m_PanoramaSet0Layout{};
-    bool m_HasMinMaxBindings = false;
     bool m_PipelinesAttempted = false;
     bool m_PipelinesReady = false;
 

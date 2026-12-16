@@ -13,6 +13,7 @@
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/SkyEnvironmentSource.h"
+#include "Engine/Rendering/TailfinCloudNoise.h"
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Core/CommandList.h"
@@ -100,7 +101,7 @@ class VolumetricCloudsWorldCouplingTest : public ::testing::Test
                                           uint32_t componentsPerPixel,
                                           const CloudDispatchParamsBlock& extraParams,
                                           const VolumetricCloudsParamsUBO& cloudUbo,
-                                          TextureHandle shapeNoise, TextureHandle detailNoise)
+                                          TextureHandle fieldVolume, TextureHandle lightVolume)
     {
         ShaderPackage package{};
         std::string err;
@@ -113,14 +114,17 @@ class VolumetricCloudsWorldCouplingTest : public ::testing::Test
             {0u, DescriptorType::StorageImage, 1u, kShaderStageCompute},
             {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
             {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
-            {3u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
-            {4u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+            {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+            {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+            {5u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+            {6u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
         };
         dsdLayout.bindings[0].storageTexelFormat = static_cast<uint32_t>(outputFormat);
-        dsdLayout.bindings[1].imageDim = 3; // 3D
-        dsdLayout.bindings[1].imageFilterableFloat = true;
-        dsdLayout.bindings[2].imageDim = 3; // 3D
-        dsdLayout.bindings[2].imageFilterableFloat = true;
+        for (uint32_t b = 1u; b <= 4u; ++b)
+        {
+            dsdLayout.bindings[b].imageDim = 3; // 3D
+            dsdLayout.bindings[b].imageFilterableFloat = true;
+        }
 
         PipelineDesc pipeDesc{};
         pipeDesc.type = PipelineType::Compute;
@@ -164,10 +168,12 @@ class VolumetricCloudsWorldCouplingTest : public ::testing::Test
         dsd.transient = true;
         const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
         m_Device->UpdateStorageImageBinding(ds, 0u, outTex);
-        m_Device->UpdateCombinedImageSamplerBinding(ds, 1u, shapeNoise, m_LinearSampler);
-        m_Device->UpdateCombinedImageSamplerBinding(ds, 2u, detailNoise, m_LinearSampler);
-        m_Device->UpdateBufferBinding(ds, 3u, extraBuf, 0u, sizeof(extraParams));
-        m_Device->UpdateBufferBinding(ds, 4u, cloudBuf, 0u, sizeof(cloudUbo));
+        m_Device->UpdateCombinedImageSamplerBinding(ds, 1u, fieldVolume, m_LinearSampler);
+        m_Device->UpdateCombinedImageSamplerBinding(ds, 2u, lightVolume, m_LinearSampler);
+        m_Device->UpdateCombinedImageSamplerBinding(ds, 3u, fieldVolume, m_LinearSampler);
+        m_Device->UpdateCombinedImageSamplerBinding(ds, 4u, lightVolume, m_LinearSampler);
+        m_Device->UpdateBufferBinding(ds, 5u, extraBuf, 0u, sizeof(extraParams));
+        m_Device->UpdateBufferBinding(ds, 6u, cloudBuf, 0u, sizeof(cloudUbo));
 
         auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
         cl->Begin();
@@ -376,12 +382,14 @@ TEST(VolumetricCloudsWorldCouplingUnitTest, ForwardPlusWiresCloudCouplingLightni
     EXPECT_TRUE(heatReadsRainStreaks);
     const char* expectedOrder[] = {
         "VolumetricCloudsParamsUpload",
+        "VolumetricCloudsVolume",
         "VolumetricCloudsWorldCoupling",
         "CascadedShadowMap",
         "IBLGen",
         "World",
         "VolumetricCloudsMarch",
         "VolumetricCloudsResolve",
+        "VolumetricCloudsFrontMask",
         "VolumetricCloudsComposite",
         "LateTransparent",
         "LightningBolt",
@@ -397,6 +405,62 @@ TEST(VolumetricCloudsWorldCouplingUnitTest, ForwardPlusWiresCloudCouplingLightni
         EXPECT_LT(indexById[expectedOrder[i]], indexById[expectedOrder[i + 1]])
             << expectedOrder[i] << " must precede " << expectedOrder[i + 1];
     }
+}
+
+TEST(TailfinCloudNoiseTests, ProceduralVolumesAndBlueNoiseHaveExpectedDimensionsAndRange)
+{
+    const auto& shape = GetTailfinShapeNoise3D();
+    ASSERT_EQ(shape.size(), static_cast<size_t>(kTailfinShapeNoiseSize) * kTailfinShapeNoiseSize *
+                                kTailfinShapeNoiseSize * 4u);
+
+    const auto& detail = GetTailfinDetailNoise3D();
+    ASSERT_EQ(detail.size(), static_cast<size_t>(kTailfinDetailNoiseSize) * kTailfinDetailNoiseSize *
+                                 kTailfinDetailNoiseSize * 4u);
+
+    const auto& weather = GetTailfinWeatherMap2D();
+    ASSERT_EQ(weather.size(), static_cast<size_t>(kTailfinWeatherMapSize) * kTailfinWeatherMapSize * 4u);
+
+    const auto& blue = GetTailfinBlueNoise2D();
+    ASSERT_EQ(blue.size(), static_cast<size_t>(kTailfinBlueNoiseSize) * kTailfinBlueNoiseSize * 4u);
+
+    auto checkNonDegenerate = [](const std::vector<uint8_t>& buf) {
+        auto [mn, mx] = std::minmax_element(buf.begin(), buf.end());
+        EXPECT_LT(*mn, 40u);
+        EXPECT_GT(*mx, 200u);
+    };
+    checkNonDegenerate(shape);
+    checkNonDegenerate(detail);
+    checkNonDegenerate(weather);
+    checkNonDegenerate(blue);
+}
+
+TEST(TailfinCloudNoiseTests, SubpixelSequenceAndSkyPaletteRespondToSunAndWeather)
+{
+    for (uint32_t frame = 0; frame < 16u; ++frame)
+    {
+        float sx = -1.0f;
+        float sy = -1.0f;
+        GetTailfinCloudSubpixel(frame, sx, sy);
+        EXPECT_GE(sx, -0.5f);
+        EXPECT_LE(sx, 0.5f);
+        EXPECT_GE(sy, -0.5f);
+        EXPECT_LE(sy, 0.5f);
+    }
+
+    TailfinSkyPalette noon{};
+    UpdateTailfinSkyPalette(noon, 65.0f, 10.0f, 0.0f, 0.0f);
+    TailfinSkyPalette sunset{};
+    UpdateTailfinSkyPalette(sunset, 4.0f, 10.0f, 0.0f, 0.0f);
+    TailfinSkyPalette storm{};
+    UpdateTailfinSkyPalette(storm, 45.0f, 10.0f, 0.9f, 0.9f);
+    TailfinSkyPalette night{};
+    UpdateTailfinSkyPalette(night, -15.0f, 10.0f, 0.0f, 0.0f);
+
+    EXPECT_GT(noon.SunLightIntensity, sunset.SunLightIntensity);
+    EXPECT_GT(sunset.SunColor.r, sunset.SunColor.b);
+    EXPECT_LT(storm.SunLightIntensity, noon.SunLightIntensity);
+    EXPECT_LT(night.SunLightIntensity, sunset.SunLightIntensity);
+    EXPECT_LT(night.CloudTopAmbient.b, noon.CloudTopAmbient.b);
 }
 
 } // namespace

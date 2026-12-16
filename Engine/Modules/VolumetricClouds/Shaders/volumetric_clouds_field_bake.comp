@@ -1,0 +1,58 @@
+#version 450
+
+// Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
+// Bakes Tailfin's 3D cloud macro field cascade (near 256x256x56 @ 160 m,
+// far 208x208x32 @ 1200 m) into an RGBA8 storage volume when weather or snapped
+// cascade origin changes.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+
+#include "Includes/volumetric_clouds_common.glsl"
+
+layout(set = 0, binding = 0, rgba8) uniform writeonly image3D uFieldOut;
+layout(set = 0, binding = 1) uniform sampler3D uShapeNoise;
+layout(set = 0, binding = 2) uniform sampler2D uWeatherMap;
+
+layout(set = 0, binding = 3, std140) uniform BakeParamsBlock
+{
+    uint side;
+    uint layers;
+    float spacing;
+    float isFar;
+} BakeParams;
+
+layout(set = 0, binding = 4, std140) uniform CloudParamsBlock
+{
+    GE_CLOUD_PARAMS_FIELDS
+} CloudParams;
+
+void main()
+{
+    uvec3 id = gl_GlobalInvocationID.xyz;
+    if (id.x >= BakeParams.side || id.y >= BakeParams.side || id.z >= BakeParams.layers)
+        return;
+
+    vec3 uv = (vec3(id) + 0.5) / vec3(float(BakeParams.side), float(BakeParams.side), float(BakeParams.layers));
+    float span = float(BakeParams.side) * BakeParams.spacing;
+    vec2 center = BakeParams.isFar > 0.5
+                      ? vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ)
+                      : vec2(CloudParams.nearCenterRelX, CloudParams.nearCenterRelZ);
+    vec2 xz = (uv.xy - 0.5) * span + center;
+    vec3 pos = vec3(xz.x, uv.z * CloudParams.cascadeHeightY + CloudParams.cascadeBaseY, xz.y);
+
+    vec4 fieldVal = TailfinEvalCloudField(
+        pos,
+        uShapeNoise,
+        uWeatherMap,
+        CloudParams.cloudBase,
+        CloudParams.cloudTop,
+        CloudParams.cloudCoverage,
+        CloudParams.cloudScale,
+        CloudParams.overcastMix,
+        CloudParams.stormDarkening,
+        CloudParams.heroClearance,
+        vec2(CloudParams.heroClearPosX, CloudParams.heroClearPosZ),
+        CloudParams.imcCoreStrength);
+
+    imageStore(uFieldOut, ivec3(id), fieldVal);
+}

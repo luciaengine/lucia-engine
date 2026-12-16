@@ -135,3 +135,9 @@ SOFTWARE.
 ```
 
 Other third-party components retain their respective licenses and notices included with their source.
+
+## Tailfin (`felixpy/tailfin`)
+
+Lucia Engine's volumetric clouds (procedural 3D Worley/Perlin-Worley/curl detail and 2D weather textures, void-and-cluster blue-noise sampling, two-cascade field and optical-path light baking, sky/cloud lighting palette curves, volumetric raymarch with crepuscular shafts and rain curtains, Catmull-Rom YCoCg temporal resolve, cloud shadow map, and reflection panorama) in `Engine/Source/Engine/Rendering/TailfinCloudNoise.{h,cpp}`, `Engine/Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsVolumeNode.cpp`, `Engine/Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.cpp`, and `Engine/Modules/VolumetricClouds/` include adaptations from [felixpy/tailfin](https://github.com/felixpy/tailfin) (commit `e2657eb5ff35d0496da327ee2622bd157b9dbe47`).
+
+Tailfin is licensed under the MIT License (`Copyright (c) 2026 Felix Yang`). See [Tailfin-MIT.txt](Licenses/Tailfin-MIT.txt) and [Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md](Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md) for the full license notice and adaptation notes.

@@ -1411,21 +1411,27 @@ TEST(PostProcessFogGlowControls, ExtractsFogRadianceWithoutSceneSilhouettes)
     EXPECT_NE(glowPass.find("\"HeightFogParams\": \"HeightFogParams\""), std::string::npos);
 }
 
-// The SebLague/Clouds port: pins the ported density/lighting math, the MIT
-// provenance pointer, the temporal march wiring, and the runOnce noise bakes.
-TEST(PostProcessVolumetricClouds, PortsLagueMarchWithTemporalHistoryAndBakedNoise)
+// The felixpy/tailfin port: pins the cascade field/light bakes, temporal march
+// wiring, bilateral resolve, front-mask, composite, and MIT provenance pointer.
+TEST(PostProcessVolumetricClouds, PortsTailfinCloudsWithCascadesAndTemporalResolve)
 {
     const std::filesystem::path root = std::filesystem::path(GE_RENDERER_REPO_ROOT);
+    const std::filesystem::path commonShader = root /
+        "Engine/Modules/VolumetricClouds/Shaders/Includes/volumetric_clouds_common.glsl";
+    const std::filesystem::path fieldBake = root /
+        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_field_bake.comp";
+    const std::filesystem::path lightBake = root /
+        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_light_bake.comp";
     const std::filesystem::path marchShader = root /
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_march.frag";
     const std::filesystem::path resolveShader = root /
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_resolve.frag";
+    const std::filesystem::path frontMaskShader = root /
+        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_front_mask.frag";
     const std::filesystem::path compositeShader = root /
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_composite.frag";
-    const std::filesystem::path shapeBake = root /
-        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_shape_noise.comp";
     const std::filesystem::path upstream = root /
-        "Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/UPSTREAM.md";
+        "Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md";
     const std::filesystem::path graph = root / "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph";
 
     auto readText = [](const std::filesystem::path& path) {
@@ -1435,69 +1441,76 @@ TEST(PostProcessVolumetricClouds, PortsLagueMarchWithTemporalHistoryAndBakedNois
                            std::istreambuf_iterator<char>());
     };
 
-    const std::string marchSource = readText(marchShader);
-    // Ported upstream math: Beer's law extinction, two-lobe HG phase, detail
-    // erosion weighted by (1-shape)^3, and the depth-limited march.
-    EXPECT_NE(marchSource.find("exp(-density * stepSize * CloudParams.lightAbsorptionThroughCloud)"),
-              std::string::npos);
-    EXPECT_NE(marchSource.find("HenyeyGreenstein(a, -CloudParams.phaseBack)"), std::string::npos);
-    EXPECT_NE(marchSource.find("oneMinusShape * oneMinusShape * oneMinusShape"), std::string::npos);
-    EXPECT_NE(marchSource.find("min(sceneDst - dstToVolume, dstInsideVolume)"), std::string::npos);
-    // The volume is a viewer-centered disc, not a box: no corners, no edge to reach.
-    EXPECT_NE(marchSource.find("RayCloudVolumeDst"), std::string::npos);
-    EXPECT_NE(marchSource.find("ge_cameraPosRel.xz"), std::string::npos);
+    const std::string commonSource = readText(commonShader);
+    EXPECT_NE(commonSource.find("TailfinEvalCloudField"), std::string::npos);
+    EXPECT_NE(commonSource.find("TailfinMoisture"), std::string::npos);
+    EXPECT_NE(commonSource.find("TailfinCloudPhase"), std::string::npos);
+    EXPECT_NE(commonSource.find("TailfinSampleCascade"), std::string::npos);
 
-    // Temporal additions live in the resolve pass: reprojection through the
-    // previous view-proj at the march's mean cloud distance, and neighborhood
-    // variance clamping of the history.
+    const std::string fieldSource = readText(fieldBake);
+    EXPECT_NE(fieldSource.find("TailfinEvalCloudField"), std::string::npos);
+    EXPECT_NE(fieldSource.find("uFieldOut"), std::string::npos);
+
+    const std::string lightSource = readText(lightBake);
+    EXPECT_NE(lightSource.find("uLightOut"), std::string::npos);
+    EXPECT_NE(lightSource.find("sunPath"), std::string::npos);
+
+    const std::string marchSource = readText(marchShader);
+    EXPECT_NE(marchSource.find("ViewParams.ge_cameraPosRel"), std::string::npos);
+    EXPECT_NE(marchSource.find("kBaseScale"), std::string::npos);
+    EXPECT_NE(marchSource.find("TailfinCloudPhase"), std::string::npos);
+    EXPECT_NE(marchSource.find("EvalCloudShafts"), std::string::npos);
+
     const std::string resolveSource = readText(resolveShader);
     EXPECT_NE(resolveSource.find("ViewParams.ge_prevViewProjRel"), std::string::npos);
     EXPECT_NE(resolveSource.find("cloudsHistoryValid"), std::string::npos);
-    EXPECT_NE(resolveSource.find("SampleCatmullRom"), std::string::npos);
-    EXPECT_NE(resolveSource.find("minLumT"), std::string::npos);
+    EXPECT_NE(resolveSource.find("SampleCatmullRom5"), std::string::npos);
+    EXPECT_NE(resolveSource.find("ClipHistoryToAABB"), std::string::npos);
+
+    const std::string frontMaskSource = readText(frontMaskShader);
+    EXPECT_NE(frontMaskSource.find("TailfinIntersectLayer"), std::string::npos);
 
     const std::string compositeSource = readText(compositeShader);
-    EXPECT_NE(compositeSource.find("float cloudTransmittance = clamp(clouds.g, 0.0, 1.0);"), std::string::npos);
-    EXPECT_NE(compositeSource.find("vec3 cloudRadiance = clouds.r * sunColor;"), std::string::npos);
-    // The cloud stands in front of what the pixel shows and takes the fog in front of that.
+    EXPECT_NE(compositeSource.find("float cloudTransmittance = mix(1.0, clamp(clouds.a, 0.0, 1.0), cloudMask);"),
+              std::string::npos);
     EXPECT_NE(compositeSource.find("(cloudRadiance * fogTransmittance + fogScattering * (1.0 - cloudTransmittance)) * GE_PreExposure()"),
               std::string::npos);
 
-    const std::string shapeSource = readText(shapeBake);
-    EXPECT_NE(shapeSource.find("VcLayeredWorley"), std::string::npos);
-    EXPECT_NE(shapeSource.find("NoiseMinMax"), std::string::npos);
-
     const std::string upstreamSource = readText(upstream);
-    EXPECT_NE(upstreamSource.find("https://github.com/SebLague/Clouds"), std::string::npos);
+    EXPECT_NE(upstreamSource.find("https://github.com/felixpy/tailfin"), std::string::npos);
     EXPECT_NE(upstreamSource.find("MIT"), std::string::npos);
 
     const std::string graphSource = readText(graph);
-    // Bakes run once into the persistent 3D noise textures.
-    EXPECT_NE(graphSource.find("\"id\": \"CloudShapeNoiseBake\""), std::string::npos);
-    EXPECT_NE(graphSource.find("\"targetTexture\": \"CloudShapeNoise\""), std::string::npos);
-    EXPECT_NE(graphSource.find("\"id\": \"CloudDetailNoiseBake\""), std::string::npos);
-    // The march feeds a temporal resolve; both gate on the resolved settings.
+    const size_t volumePos = graphSource.find("\"id\": \"VolumetricCloudsVolume\"");
     const size_t marchPos = graphSource.find("\"id\": \"VolumetricCloudsMarch\"");
+    ASSERT_NE(volumePos, std::string::npos);
     ASSERT_NE(marchPos, std::string::npos);
     const size_t marchEnd = graphSource.find("\"id\":", marchPos + 6);
     const std::string marchPass = graphSource.substr(marchPos, marchEnd - marchPos);
     EXPECT_NE(marchPass.find("\"uDepth\": \"View.DepthResolved\""), std::string::npos);
+    EXPECT_NE(marchPass.find("\"uNearField\": \"CloudNearField\""), std::string::npos);
     EXPECT_NE(marchPass.find("\"CloudParams\": \"CloudParams\""), std::string::npos);
     EXPECT_NE(marchPass.find("\"volumetricCloudsActive\": 0.0"), std::string::npos);
+
     const size_t resolvePos = graphSource.find("\"id\": \"VolumetricCloudsResolve\"");
     ASSERT_NE(resolvePos, std::string::npos);
     const size_t resolveEnd = graphSource.find("\"id\":", resolvePos + 6);
     const std::string resolvePass = graphSource.substr(resolvePos, resolveEnd - resolvePos);
     EXPECT_NE(resolvePass.find("\"uMarch\": \"CloudMarch\""), std::string::npos);
+    EXPECT_NE(resolvePass.find("\"uDepth\": \"View.DepthResolved\""), std::string::npos);
     EXPECT_NE(resolvePass.find("\"binding\": \"uHistory\""), std::string::npos);
     EXPECT_NE(resolvePass.find("TemporalFullscreenShader"), std::string::npos);
-    // Composite sits between the atmospheric layer and the fog chain.
+
+    const size_t frontMaskPos = graphSource.find("\"id\": \"VolumetricCloudsFrontMask\"");
     const size_t compositePos = graphSource.find("\"id\": \"VolumetricCloudsComposite\"");
     const size_t volumetricFogPos = graphSource.find("\"id\": \"VolumetricFog\"");
+    ASSERT_NE(frontMaskPos, std::string::npos);
     ASSERT_NE(compositePos, std::string::npos);
     ASSERT_NE(volumetricFogPos, std::string::npos);
+    EXPECT_LT(volumePos, marchPos);
     EXPECT_LT(marchPos, resolvePos);
-    EXPECT_LT(resolvePos, compositePos);
+    EXPECT_LT(resolvePos, frontMaskPos);
+    EXPECT_LT(frontMaskPos, compositePos);
     EXPECT_LT(compositePos, volumetricFogPos);
 }
 

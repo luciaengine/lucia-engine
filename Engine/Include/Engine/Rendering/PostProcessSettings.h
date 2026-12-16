@@ -585,7 +585,7 @@ struct PostProcessSettings
     float32 AtmosphericCloudHistoryWeight = 0.90f;
     float32 AtmosphericCloudPixelScale = 0.75f;
 
-    // Raymarched volumetric clouds (VolumetricClouds module, SebLague/Clouds
+    // Raymarched volumetric clouds (VolumetricClouds module, felixpy/tailfin
     // port). The volume is a viewer-centered disc: Radius wide, spanning
     // [Altitude, Altitude + Thickness]. DensityMultiplier 0 is the authored-off
     // state (NeutralizeSettings zeroes it for volumes without the effect).

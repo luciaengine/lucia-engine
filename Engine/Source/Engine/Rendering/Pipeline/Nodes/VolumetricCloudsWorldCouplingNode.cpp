@@ -1,3 +1,5 @@
+// Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
+
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsWorldCouplingNode.h"
 
 #include "Engine/Rendering/FogSunLightingResolver.h"
@@ -22,10 +24,7 @@
 #include "Rendering/Sky/ProgressiveSkyRefine.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <memory>
 #include <nlohmann/json.hpp>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
@@ -100,30 +99,23 @@ uint64_t ComputeCloudPanoramaDigest(const PostProcessSettings& pp, const Resolve
     return h != 0 ? h : 1ull;
 }
 
-DescriptorSetLayoutDesc BuildCouplingSet0Layout(TextureFormat outFormat, bool includeMinMax,
-                                                const char* debugName)
+DescriptorSetLayoutDesc BuildCouplingSet0Layout(TextureFormat outFormat, const char* debugName)
 {
     DescriptorSetLayoutDesc layout{};
     layout.bindings = {
         {0u, DescriptorType::StorageImage, 1u, kShaderStageCompute},
         {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
         {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
-        {3u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
-        {4u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+        {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute},
+        {5u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
+        {6u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
     };
     layout.bindings[0].storageTexelFormat = static_cast<uint32_t>(outFormat);
-    layout.bindings[1].imageDim = 3; // sampler3D
-    layout.bindings[1].imageFilterableFloat = true;
-    layout.bindings[2].imageDim = 3; // sampler3D
-    layout.bindings[2].imageFilterableFloat = true;
-    if (includeMinMax)
+    for (uint32_t b = 1u; b <= 4u; ++b)
     {
-        DescriptorBinding b5{5u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute};
-        b5.storageReadOnly = true;
-        DescriptorBinding b6{6u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute};
-        b6.storageReadOnly = true;
-        layout.bindings.push_back(b5);
-        layout.bindings.push_back(b6);
+        layout.bindings[b].imageDim = 3; // sampler3D
+        layout.bindings[b].imageFilterableFloat = true;
     }
     layout.debugName = debugName;
     return layout;
@@ -135,10 +127,10 @@ bool VolumetricCloudsWorldCouplingNode::Initialize(std::string nodeId, std::stri
 {
     m_Id = std::move(nodeId);
     m_CloudParamsRef = Names::Res::CloudParams;
-    m_ShapeNoiseRef = "CloudShapeNoise";
-    m_DetailNoiseRef = "CloudDetailNoise";
-    m_ShapeMinMaxRef = "CloudShapeNoiseMinMax";
-    m_DetailMinMaxRef = "CloudDetailNoiseMinMax";
+    m_NearFieldRef = "CloudNearField";
+    m_NearLightRef = "CloudNearLight";
+    m_FarFieldRef = "CloudFarField";
+    m_FarLightRef = "CloudFarLight";
 
     if (!nodeJson.empty())
     {
@@ -153,14 +145,14 @@ bool VolumetricCloudsWorldCouplingNode::Initialize(std::string nodeId, std::stri
             }
             if (j.contains("cloudParams") && j["cloudParams"].is_string())
                 m_CloudParamsRef = j["cloudParams"].get<std::string>();
-            if (j.contains("shapeNoise") && j["shapeNoise"].is_string())
-                m_ShapeNoiseRef = j["shapeNoise"].get<std::string>();
-            if (j.contains("detailNoise") && j["detailNoise"].is_string())
-                m_DetailNoiseRef = j["detailNoise"].get<std::string>();
-            if (j.contains("shapeMinMax") && j["shapeMinMax"].is_string())
-                m_ShapeMinMaxRef = j["shapeMinMax"].get<std::string>();
-            if (j.contains("detailMinMax") && j["detailMinMax"].is_string())
-                m_DetailMinMaxRef = j["detailMinMax"].get<std::string>();
+            if (j.contains("nearField") && j["nearField"].is_string())
+                m_NearFieldRef = j["nearField"].get<std::string>();
+            if (j.contains("nearLight") && j["nearLight"].is_string())
+                m_NearLightRef = j["nearLight"].get<std::string>();
+            if (j.contains("farField") && j["farField"].is_string())
+                m_FarFieldRef = j["farField"].get<std::string>();
+            if (j.contains("farLight") && j["farLight"].is_string())
+                m_FarLightRef = j["farLight"].get<std::string>();
             if (j.contains("shadowResolution") && j["shadowResolution"].is_number_unsigned())
                 m_ShadowResolution = std::clamp(j["shadowResolution"].get<uint32_t>(), 64u, 1024u);
             if (j.contains("shadowExtentMeters") && j["shadowExtentMeters"].is_number())
@@ -198,7 +190,6 @@ bool VolumetricCloudsWorldCouplingNode::EnsurePipelines(IDevice& device)
     m_PipelinesAttempted = true;
 
     const ShaderSourceKind sourceKind = device.PreferredShaderSource();
-    m_HasMinMaxBindings = (sourceKind == ShaderSourceKind::Wgsl);
 
     auto buildCompute = [&](const char* pkgPath, TextureFormat outFormat, const char* layoutName,
                             const char* pipeName, DescriptorSetLayoutDesc& outLayout) -> ComputePipelineId
@@ -216,7 +207,7 @@ bool VolumetricCloudsWorldCouplingNode::EnsurePipelines(IDevice& device)
             Logger::Log::Warning("VolumetricCloudsWorldCouplingNode: {} missing cs stage", pkgPath);
             return {};
         }
-        outLayout = BuildCouplingSet0Layout(outFormat, m_HasMinMaxBindings, layoutName);
+        outLayout = BuildCouplingSet0Layout(outFormat, layoutName);
         ComputePipelineDesc cd{};
         cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(itCs->second);
         cd.DescriptorSetLayouts.push_back(device.InternDescriptorSetLayout(outLayout));
@@ -263,27 +254,16 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
     }
 
     const PipelineBufferBindingRG cloudParams = d.ResolveBuffer(m_CloudParamsRef);
-    const RenderGraph::RGTexture shapeNoise = d.ResolveTexture(m_ShapeNoiseRef);
-    const RenderGraph::RGTexture detailNoise = d.ResolveTexture(m_DetailNoiseRef);
+    const RenderGraph::RGTexture nearField = d.ResolveTexture(m_NearFieldRef);
+    const RenderGraph::RGTexture nearLight = d.ResolveTexture(m_NearLightRef);
+    const RenderGraph::RGTexture farField = d.ResolveTexture(m_FarFieldRef);
+    const RenderGraph::RGTexture farLight = d.ResolveTexture(m_FarLightRef);
     const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
-    if (!cloudParams.IsValid() || !shapeNoise.IsValid() || !detailNoise.IsValid() || !camera ||
-        !EnsurePipelines(*device))
+    if (!cloudParams.IsValid() || !nearField.IsValid() || !nearLight.IsValid() ||
+        !farField.IsValid() || !farLight.IsValid() || !camera || !EnsurePipelines(*device))
     {
         ClearCloudPanoramaIfOwned(rs, d.View);
         return;
-    }
-
-    PipelineBufferBindingRG shapeMinMax{};
-    PipelineBufferBindingRG detailMinMax{};
-    if (m_HasMinMaxBindings)
-    {
-        shapeMinMax = d.ResolveBuffer(m_ShapeMinMaxRef);
-        detailMinMax = d.ResolveBuffer(m_DetailMinMaxRef);
-        if (!shapeMinMax.IsValid() || !detailMinMax.IsValid())
-        {
-            ClearCloudPanoramaIfOwned(rs, d.View);
-            return;
-        }
     }
 
     auto makePersistentTexDesc = [](uint32_t w, uint32_t h, TextureFormat fmt, const char* name)
@@ -321,9 +301,9 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
     const double originX = static_cast<double>(originSector.X) * Mathematics::kWorldSectorSize;
     const double originY = static_cast<double>(originSector.Y) * Mathematics::kWorldSectorSize;
     const double originZ = static_cast<double>(originSector.Z) * Mathematics::kWorldSectorSize;
-    const float camRelX = static_cast<float>(static_cast<double>(camera->cameraPos.x) - originX);
-    const float camRelY = static_cast<float>(static_cast<double>(camera->cameraPos.y) - originY);
-    const float camRelZ = static_cast<float>(static_cast<double>(camera->cameraPos.z) - originZ);
+    const float camRelX = static_cast<float>(camera->Eye.X - originX);
+    const float camRelY = static_cast<float>(camera->Eye.Y - originY);
+    const float camRelZ = static_cast<float>(camera->Eye.Z - originZ);
     const float animTime = rs.GetShaderAnimationTimeSeconds();
 
     auto shadowParamsUpload = d.Frame.AllocUpload<CloudShadowParamsBlock>();
@@ -350,8 +330,7 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
         *panoParamsUpload.Ptr = ppBlock;
     }
 
-    const SamplerHandle linearRepeat = rs.Textures().GetSampler(SamplerPreset::LinearRepeat);
-    const bool hasMinMax = m_HasMinMaxBindings;
+    const SamplerHandle linearClamp = rs.Textures().GetSampler(SamplerPreset::LinearClamp);
     const DescriptorSetLayoutDesc shadowLayout = m_ShadowSet0Layout;
     const DescriptorSetLayoutDesc panoLayout = m_PanoramaSet0Layout;
     const ComputePipelineId shadowPipeId = m_ShadowPipelineId;
@@ -367,18 +346,16 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
         {
             p.UsePipeline(shadowPipeId);
             p.Write(shadowTex, RenderGraph::RGTextureWrite::Storage);
-            p.Read(shapeNoise, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(detailNoise, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(nearField, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(nearLight, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(farField, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(farLight, RenderGraph::RGTextureRead::SampledCompute);
             if (cloudParams.Graph.IsValid())
                 p.Read(cloudParams.Graph, RenderGraph::RGBufferRead::Uniform);
-            if (shapeMinMax.Graph.IsValid())
-                p.Read(shapeMinMax.Graph, RenderGraph::RGBufferRead::Storage);
-            if (detailMinMax.Graph.IsValid())
-                p.Read(detailMinMax.Graph, RenderGraph::RGBufferRead::Storage);
             p.PreventCulling();
         },
-        [shadowPipeId, shadowLayout, shadowTex, shapeNoise, detailNoise, shadowParamsUpload,
-         cloudParams, shapeMinMax, detailMinMax, linearRepeat, hasMinMax, shadowGroupsX,
+        [shadowPipeId, shadowLayout, shadowTex, nearField, nearLight, farField, farLight,
+         shadowParamsUpload, cloudParams, linearClamp, shadowGroupsX,
          shadowGroupsY](RenderGraph::RGContext& ctx)
         {
             CommandList* cl = ctx.Cmd;
@@ -395,18 +372,13 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
             dsDesc.debugName = "VolumetricCloudsShadow.DS";
             DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
             dev->UpdateStorageImageBinding(ds, 0u, ctx.GetTexture(shadowTex));
-            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(shapeNoise), linearRepeat);
-            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(detailNoise), linearRepeat);
-            dev->UpdateBufferBinding(ds, 3u, shadowParamsUpload.Buffer, shadowParamsUpload.Offset,
+            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(nearField), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(nearLight), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 3u, ctx.GetTexture(farField), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 4u, ctx.GetTexture(farLight), linearClamp);
+            dev->UpdateBufferBinding(ds, 5u, shadowParamsUpload.Buffer, shadowParamsUpload.Offset,
                                      sizeof(CloudShadowParamsBlock));
-            dev->UpdateBufferBinding(ds, 4u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);
-            if (hasMinMax)
-            {
-                dev->UpdateStorageBufferBinding(ds, 5u, shapeMinMax.Buffer, shapeMinMax.Offset,
-                                                shapeMinMax.Size);
-                dev->UpdateStorageBufferBinding(ds, 6u, detailMinMax.Buffer, detailMinMax.Offset,
-                                                detailMinMax.Size);
-            }
+            dev->UpdateBufferBinding(ds, 6u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);
             cl->SetPipeline(pipe);
             cl->BindDescriptorSet(0u, ds, pipe);
             cl->Dispatch(shadowGroupsX, shadowGroupsY, 1u);
@@ -448,19 +420,16 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
         {
             p.UsePipeline(panoPipeId);
             p.Write(panoTex, RenderGraph::RGTextureWrite::Storage);
-            p.Read(shapeNoise, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(detailNoise, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(nearField, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(nearLight, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(farField, RenderGraph::RGTextureRead::SampledCompute);
+            p.Read(farLight, RenderGraph::RGTextureRead::SampledCompute);
             if (cloudParams.Graph.IsValid())
                 p.Read(cloudParams.Graph, RenderGraph::RGBufferRead::Uniform);
-            if (shapeMinMax.Graph.IsValid())
-                p.Read(shapeMinMax.Graph, RenderGraph::RGBufferRead::Storage);
-            if (detailMinMax.Graph.IsValid())
-                p.Read(detailMinMax.Graph, RenderGraph::RGBufferRead::Storage);
             p.PreventCulling();
         },
-        [panoPipeId, panoLayout, panoTex, shapeNoise, detailNoise, panoParamsUpload, cloudParams,
-         shapeMinMax, detailMinMax, linearRepeat, hasMinMax, panoGroupsX,
-         panoGroupsY](RenderGraph::RGContext& ctx)
+        [panoPipeId, panoLayout, panoTex, nearField, nearLight, farField, farLight,
+         panoParamsUpload, cloudParams, linearClamp, panoGroupsX, panoGroupsY](RenderGraph::RGContext& ctx)
         {
             CommandList* cl = ctx.Cmd;
             IDevice* dev = ctx.GetDevice();
@@ -476,18 +445,13 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
             dsDesc.debugName = "VolumetricCloudsPanorama.DS";
             DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
             dev->UpdateStorageImageBinding(ds, 0u, ctx.GetTexture(panoTex));
-            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(shapeNoise), linearRepeat);
-            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(detailNoise), linearRepeat);
-            dev->UpdateBufferBinding(ds, 3u, panoParamsUpload.Buffer, panoParamsUpload.Offset,
+            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(nearField), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(nearLight), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 3u, ctx.GetTexture(farField), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 4u, ctx.GetTexture(farLight), linearClamp);
+            dev->UpdateBufferBinding(ds, 5u, panoParamsUpload.Buffer, panoParamsUpload.Offset,
                                      sizeof(CloudPanoramaParamsBlock));
-            dev->UpdateBufferBinding(ds, 4u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);
-            if (hasMinMax)
-            {
-                dev->UpdateStorageBufferBinding(ds, 5u, shapeMinMax.Buffer, shapeMinMax.Offset,
-                                                shapeMinMax.Size);
-                dev->UpdateStorageBufferBinding(ds, 6u, detailMinMax.Buffer, detailMinMax.Offset,
-                                                detailMinMax.Size);
-            }
+            dev->UpdateBufferBinding(ds, 6u, cloudParams.Buffer, cloudParams.Offset, cloudParams.Size);
             cl->SetPipeline(pipe);
             cl->BindDescriptorSet(0u, ds, pipe);
             cl->Dispatch(panoGroupsX, panoGroupsY, 1u);
