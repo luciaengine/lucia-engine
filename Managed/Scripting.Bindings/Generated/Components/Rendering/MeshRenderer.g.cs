@@ -66,5 +66,8 @@ namespace GameEngine.Scripting
 
         [FieldOffset(62)]
         public bool MotionVectors;
+
+        [FieldOffset(63)]
+        public byte MaterialVariant;
     }
 }

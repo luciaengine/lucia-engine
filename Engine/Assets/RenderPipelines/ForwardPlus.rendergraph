@@ -619,10 +619,16 @@
       "type": "GaussianSplatting"
     },
     {
-      "enabled": false,
+      "enabled": true,
       "id": "ParticleMedia",
       "output": "VolumetricClouds",
       "type": "ParticleMedia"
+    },
+    {
+      "enabled": true,
+      "id": "WorldSpaceUI",
+      "output": "VolumetricClouds",
+      "type": "WorldSpaceUI"
     },
     {
       "bufferUsages": { "uExposure": "Storage", "ViewParams": "ConstantBuffer", "HeightFogParams": "ConstantBuffer" },

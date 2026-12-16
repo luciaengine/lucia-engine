@@ -12,6 +12,7 @@ namespace GameEngine::Components
 struct WheeledVehicle
 {
     bool enabled = true;
+    bool tracked = false;  // Differential tracked skid-steer drive mode
     uint32 wheelCount = 4u; // Clamped to [2, 8] (default 4-wheel layout)
 
     float32 chassisHalfWidth = 0.9f;
@@ -38,6 +39,8 @@ struct WheeledVehicle
     float32 engineRpm = 0.0f;
     int32 currentGear = 0;
     float32 speedMps = 0.0f;
+    uint32 groundedWheelCount = 0u;
+    float32 averageWheelRotation = 0.0f;
 
     bool initialized = false;
     Physics::VehicleHandle handle{}; // @ge-hidden

@@ -29,6 +29,33 @@ std::vector<GUID> BuildModelFollowMaterials(const ModelAsset& model, std::span<c
     return followMaterials;
 }
 
+std::vector<std::vector<GUID>> BuildModelVariantMaterials(const ModelAsset& model,
+                                                          const GUID& modelGuid,
+                                                          std::span<const GUID> slotMaterials)
+{
+    const auto& variants = model.GetMaterialVariants();
+    std::vector<std::vector<GUID>> out(model.GetMeshCount());
+    if (variants.empty())
+        return out;
+
+    for (uint32 submesh = 0; submesh < model.GetMeshCount(); ++submesh)
+        out[submesh].resize(variants.size(), GUID::Null());
+
+    for (size_t vi = 0; vi < variants.size(); ++vi)
+    {
+        for (const auto& [meshIdx, matIdx] : variants[vi].MeshMaterialOverrides)
+        {
+            if (meshIdx >= model.GetMeshCount())
+                continue;
+            const GUID resolved = (matIdx < slotMaterials.size() && !slotMaterials[matIdx].IsNull())
+                                      ? slotMaterials[matIdx]
+                                      : ModelMaterialBridge::DeriveMaterialGuid(modelGuid, matIdx);
+            out[meshIdx][vi] = resolved;
+        }
+    }
+    return out;
+}
+
 std::shared_ptr<const Rendering::ModelMaterialState> KeepModelMaterialState(RenderServices& renderServices,
                                                                             const GUID& modelGuid,
                                                                             const ModelAsset& model)
@@ -38,6 +65,7 @@ std::shared_ptr<const Rendering::ModelMaterialState> KeepModelMaterialState(Rend
         ModelMaterialBridge::ConvertAll(modelGuid, model.GetMaterials()));
     state->SlotMaterials = ResolveModelSlotMaterials(modelGuid, model);
     state->FollowMaterials = BuildModelFollowMaterials(model, state->SlotMaterials);
+    state->VariantMaterials = BuildModelVariantMaterials(model, modelGuid, state->SlotMaterials);
     renderServices.GetMeshGPURegistry().KeepModelMaterials(modelGuid, state);
     return state;
 }

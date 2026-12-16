@@ -152,6 +152,10 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_RtReflSet0{.debugName = "RTReflections.Set0", .transient = true};
     Rendering::TlasSlotHandle m_RtReflTlasSlot{};
     RenderServices* m_RtReflServices = nullptr;
+    Rendering::BufferHandle m_RtReflInstanceBuf{};
+    size_t m_RtReflInstanceCap = 0u;
+    Rendering::BufferHandle m_RtReflMatBuf{};
+    size_t m_RtReflMatCap = 0u;
     FlatMap<uint32_t, ViewHistory> m_ViewHistory;
 };
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

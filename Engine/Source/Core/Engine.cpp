@@ -118,7 +118,9 @@
 #include "Scene/SceneSchemaRegistry.h" // built-in schema registration, C12 load-abort purge
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
+#include "Engine/World/ProceduralWorldSystems.h"
 #include "Engine/Rendering/2D/Systems/SpriteAnimationSystem.h"
 #include "Engine/Rendering/RenderWorldHooks.h"
 #include "Engine/Video/VideoTextureSystem.h"
@@ -1532,6 +1534,9 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
         "SpriteAnimation", ECS::SystemPhase::Extraction, 7,
         {"TransformHierarchy"}, renderServices);
     // After the late hierarchy pass: a flare on a lamp under a moved body follows the lamp in the frame.
+    schedule.Add<Engine::Renderer::GaussianSplatExtractionSystem>(
+        "GaussianSplatExtraction", ECS::SystemPhase::Extraction, 7,
+        {"TransformHierarchyLate"}, renderServices);
     schedule.Add<Engine::Renderer::LensFlareExtractionSystem>(
         "LensFlareExtraction", ECS::SystemPhase::Extraction, 7,
         {"TransformHierarchyLate", "Camera"}, renderServices);
@@ -1547,6 +1552,14 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
     PathfindingECS::AddPathfindingSystemsToSchedule(schedule);
     SpatialGridECS::AddSpatialGridSystemsToSchedule(schedule);
     WindECS::AddWindSystemsToSchedule(schedule);
+    schedule.Add<Engine::WorldSystems::FlockUpdateSystem>(
+        "FlockUpdate", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<Engine::WorldSystems::DownwashUpdateSystem>(
+        "DownwashUpdate", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
+    schedule.Add<Engine::WorldSystems::VesselWakeSystem>(
+        "VesselWake", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
+    schedule.Add<Engine::WorldSystems::ConveyorBeltSystem>(
+        "ConveyorBelt", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
     AIECS::AiRegistry::Get().AddSystemsToSchedule(schedule);
 }
 

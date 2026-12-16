@@ -154,6 +154,42 @@ void ParticleMediaNode::DeclareForView(ViewDeclare& d)
     if (!m_Enabled || !m_Pipeline.IsValid() || !m_LinearSampler.IsValid() || !m_PointSampler.IsValid())
         return;
 
+    const auto worldStamps = d.Services.GetWorldParticleMediaStamps(d.View.worldId);
+    if (!worldStamps.empty())
+    {
+        Rendering::ParticleMediaParams params = m_Grid.Params();
+        const float r0 = std::max(worldStamps[0].RadiusMeters, 0.25f);
+        Mathematics::Vector3 bMin = worldStamps[0].PositionWS - Mathematics::Vector3{r0, r0, r0};
+        Mathematics::Vector3 bMax = worldStamps[0].PositionWS + Mathematics::Vector3{r0, r0, r0};
+        for (size_t i = 1; i < worldStamps.size(); ++i)
+        {
+            const float ri = std::max(worldStamps[i].RadiusMeters, 0.25f);
+            bMin.x = std::min(bMin.x, worldStamps[i].PositionWS.x - ri);
+            bMin.y = std::min(bMin.y, worldStamps[i].PositionWS.y - ri);
+            bMin.z = std::min(bMin.z, worldStamps[i].PositionWS.z - ri);
+            bMax.x = std::max(bMax.x, worldStamps[i].PositionWS.x + ri);
+            bMax.y = std::max(bMax.y, worldStamps[i].PositionWS.y + ri);
+            bMax.z = std::max(bMax.z, worldStamps[i].PositionWS.z + ri);
+        }
+        params.BoundsMin = bMin - Mathematics::Vector3{0.25f, 0.25f, 0.25f};
+        params.BoundsMax = bMax + Mathematics::Vector3{0.25f, 0.25f, 0.25f};
+        m_Grid.Configure(params);
+        for (const auto& stamp : worldStamps)
+        {
+            m_Grid.SplatParticle(stamp.PositionWS, stamp.RadiusMeters, stamp.Density,
+                                 stamp.ScatteringAlbedo, stamp.TemperatureKelvin);
+        }
+        m_UsedWorldStamps = true;
+    }
+    else if (m_UsedWorldStamps)
+    {
+        m_Grid.Clear();
+        m_UsedWorldStamps = false;
+    }
+
+    if (m_Grid.TotalDensity() <= 1.0e-6f)
+        return;
+
     const ParticleMediaParams& mp = m_Grid.Params();
     if (mp.ResX < 2u || mp.ResY < 2u || mp.ResZ < 2u)
         return;

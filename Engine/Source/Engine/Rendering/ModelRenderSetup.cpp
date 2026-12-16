@@ -272,6 +272,26 @@ std::vector<GUID> ResolveModelSlotMaterials(const GUID& modelGuid, const ModelAs
     return slotMaterials;
 }
 
+GUID ResolveModelMaterialVariantOverride(const ModelAsset& model,
+                                         const GUID& modelGuid,
+                                         uint32 meshIndex,
+                                         uint8 materialVariant)
+{
+    if (materialVariant == 0u)
+        return GUID::Null();
+    const auto& variants = model.GetMaterialVariants();
+    const size_t variantIndex = static_cast<size_t>(materialVariant - 1u);
+    if (variantIndex >= variants.size())
+        return GUID::Null();
+
+    for (const auto& [ovMeshIndex, matIndex] : variants[variantIndex].MeshMaterialOverrides)
+    {
+        if (ovMeshIndex == meshIndex)
+            return ModelMaterialBridge::DeriveMaterialGuid(modelGuid, matIndex);
+    }
+    return GUID::Null();
+}
+
 std::optional<ModelRenderResources> RegisterModelRenderResources(
     RenderServices& rs, const GUID& modelGuid)
 {

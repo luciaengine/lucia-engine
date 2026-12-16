@@ -2,14 +2,20 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
 
+#include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUScene.h"
+#include "Rendering/Core/PassPhase.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
+#include "Types/StringId.h"
 
 namespace GameEngine::Engine::Renderer
 {
@@ -647,6 +653,203 @@ void SceneAccelerationStructureService::ReleaseTlasChannel(Rendering::TlasSlotHa
     assert(m_HeldChannelCount > 0 && "ReleaseTlasChannel: channel released twice or never acquired");
     m_Backend->ReleaseTlasSlot(channel);
     --m_HeldChannelCount;
+}
+
+void SceneAccelerationStructureService::RetireBufferDeferred(Rendering::BufferHandle& buffer)
+{
+    if (!buffer.IsValid())
+        return;
+    m_RetiredMeshGeometryBuffers.push_back(RetiredBuffer{buffer, m_FrameClock});
+    buffer = {};
+}
+
+SceneAccelerationStructureService::SceneTlasBuildResult
+SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
+    Rendering::RenderGraph::RGFrame& frame,
+    Rendering::TlasSlotHandle slot,
+    Rendering::BufferHandle& ioInstanceBuffer,
+    size_t& ioInstanceCapacity,
+    Rendering::BufferHandle& ioMaterialBuffer,
+    size_t& ioMaterialCapacity,
+    const char* passName,
+    const MaterialSystem* materials)
+{
+    SceneTlasBuildResult result{};
+    if (!m_Device || !m_Backend || !m_GpuScene || !slot.IsValid())
+        return result;
+
+    std::shared_ptr<BuildConfirmToken> blasConfirmToken;
+    std::vector<PendingBlasBuild> pendingBuilds = CollectPendingBuilds(blasConfirmToken);
+    const std::vector<uint32_t> pendingRefits = CollectPendingDynamicRefits();
+
+    auto batch = std::make_shared<std::vector<Rendering::BlasBuildRequest>>();
+    batch->reserve(pendingBuilds.size() + pendingRefits.size());
+    for (const PendingBlasBuild& b : pendingBuilds)
+        batch->push_back(Rendering::BlasBuildRequest{b.Handle, b.Geometry, false});
+    for (uint32_t dynMeshIdx : pendingRefits)
+    {
+        auto it = m_BlasByMeshIndex.find(dynMeshIdx);
+        if (it != m_BlasByMeshIndex.end() && it->second.Ready && it->second.Handle.IsValid() &&
+            m_Backend->ReserveBlasScratch(it->second.Handle))
+        {
+            batch->push_back(Rendering::BlasBuildRequest{it->second.Handle, it->second.Geometry, true});
+        }
+    }
+
+    const std::vector<Rendering::GPUInstance>& instances = m_GpuScene->GetInstances();
+    std::vector<Rendering::TlasInstanceData> tlasInstances;
+    std::vector<RtInstanceMaterialGPU> rtMaterials;
+    tlasInstances.reserve(instances.size());
+    rtMaterials.reserve(instances.size());
+
+    constexpr float kMaxSaneWorldUnits = 1.0e6f;
+    const StringId kBaseColorId = HashStringId("baseColor");
+    const StringId kRoughnessId = HashStringId("roughness");
+    const StringId kMetallicId = HashStringId("metallic");
+    const StringId kEmissiveId = HashStringId("emissive");
+
+    for (const Rendering::GPUInstance& inst : instances)
+    {
+        if (inst.meshIndex == Rendering::kTombstoneIndex)
+            continue;
+        const uint64_t blasAddress = GetBlasAddress(inst.meshIndex);
+        if (blasAddress == 0u)
+            continue;
+
+        const Mathematics::Matrix4x4 worldMatrix =
+            ComposeWorldModelMatrix(inst.transform, inst.sectorPacked[0], inst.sectorPacked[1]);
+        const float* elem = worldMatrix.Data();
+        bool sane = std::isfinite(inst.boundingRadius) && inst.boundingRadius < kMaxSaneWorldUnits;
+        for (int f = 0; f < 16 && sane; ++f)
+            sane = std::isfinite(elem[f]) && std::fabs(elem[f]) < kMaxSaneWorldUnits;
+        if (!sane)
+            continue;
+
+        const uint32_t rowIdx = static_cast<uint32_t>(tlasInstances.size());
+        Rendering::TlasInstanceData dst{};
+        for (uint32_t r = 0u; r < 3u; ++r)
+            for (uint32_t c = 0u; c < 4u; ++c)
+                dst.Transform[r * 4u + c] = elem[c * 4u + r];
+        dst.CustomIndexAndMask = (rowIdx & 0x00FFFFFFu) | (0xFFu << 24);
+        dst.SbtOffsetAndFlags =
+            (Rendering::kTlasInstanceFlagTriangleFacingCullDisable | Rendering::kTlasInstanceFlagForceOpaque) << 24;
+        dst.BlasAddress = blasAddress;
+        tlasInstances.push_back(dst);
+
+        RtInstanceMaterialGPU matRow{};
+        Mathematics::Vector4 baseColor(0.65f, 0.65f, 0.65f, 1.0f);
+        Mathematics::Vector3 emissive(0.0f, 0.0f, 0.0f);
+        float roughness = 0.5f;
+        float metallic = 0.0f;
+        if (materials && inst.materialIndex != Rendering::kTombstoneIndex)
+        {
+            if (const Material* mat = materials->FindMaterialByGpuIndex(inst.materialIndex))
+            {
+                Mathematics::Vector4 fetchedColor;
+                if (mat->GetVector(kBaseColorId, &fetchedColor.x, 4))
+                    baseColor = fetchedColor;
+                Mathematics::Vector3 fetchedEmissive;
+                if (mat->GetVector(kEmissiveId, &fetchedEmissive.x, 3))
+                    emissive = fetchedEmissive;
+                roughness = mat->GetFloat(kRoughnessId, roughness);
+                metallic = mat->GetFloat(kMetallicId, metallic);
+            }
+        }
+        matRow.AlbedoRoughness = Mathematics::Vector4{
+            std::max(0.0f, baseColor.x * inst.custom0.x),
+            std::max(0.0f, baseColor.y * inst.custom0.y),
+            std::max(0.0f, baseColor.z * inst.custom0.z),
+            std::clamp(roughness, 0.04f, 1.0f),
+        };
+        matRow.EmissiveMetallic = Mathematics::Vector4{
+            std::max(0.0f, emissive.x),
+            std::max(0.0f, emissive.y),
+            std::max(0.0f, emissive.z),
+            std::clamp(metallic, 0.0f, 1.0f),
+        };
+        rtMaterials.push_back(matRow);
+    }
+
+    const uint32_t instanceCount = static_cast<uint32_t>(tlasInstances.size());
+    bool doTlasBuild = false;
+    if (instanceCount > 0u)
+    {
+        if (instanceCount > ioInstanceCapacity || !ioInstanceBuffer.IsValid())
+        {
+            RetireBufferDeferred(ioInstanceBuffer);
+            const size_t newCap = std::max<size_t>(instanceCount, 64u);
+            Rendering::BufferDesc idesc{};
+            idesc.size = newCap * sizeof(Rendering::TlasInstanceData);
+            idesc.usage = static_cast<uint32_t>(Rendering::BufferUsage::AccelerationStructureBuildInput |
+                                                Rendering::BufferUsage::ShaderDeviceAddress);
+            idesc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+            idesc.flags = Rendering::BufferCreateFlags::PersistentlyMapped;
+            idesc.debugName = "SceneAS.ConsumerInstances";
+            ioInstanceBuffer = m_Device->CreateBuffer(idesc);
+            ioInstanceCapacity = ioInstanceBuffer.IsValid() ? newCap : 0u;
+        }
+        if (instanceCount > ioMaterialCapacity || !ioMaterialBuffer.IsValid())
+        {
+            RetireBufferDeferred(ioMaterialBuffer);
+            const size_t newCap = std::max<size_t>(instanceCount, 64u);
+            Rendering::BufferDesc mdesc{};
+            mdesc.size = newCap * sizeof(RtInstanceMaterialGPU);
+            mdesc.stride = sizeof(RtInstanceMaterialGPU);
+            mdesc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
+            mdesc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+            mdesc.flags = Rendering::BufferCreateFlags::PersistentlyMapped;
+            mdesc.debugName = "SceneAS.ConsumerMaterials";
+            ioMaterialBuffer = m_Device->CreateBuffer(mdesc);
+            ioMaterialCapacity = ioMaterialBuffer.IsValid() ? newCap : 0u;
+        }
+
+        if (ioInstanceBuffer.IsValid() && ioMaterialBuffer.IsValid() && m_Backend->PrepareTlas(slot, instanceCount))
+        {
+            m_Device->UpdateBuffer(ioInstanceBuffer, 0u, instanceCount * sizeof(Rendering::TlasInstanceData),
+                                   tlasInstances.data());
+            m_Device->UpdateBuffer(ioMaterialBuffer, 0u, instanceCount * sizeof(RtInstanceMaterialGPU),
+                                   rtMaterials.data());
+            doTlasBuild = true;
+        }
+    }
+
+    if (!doTlasBuild && batch->empty())
+        return result;
+
+    Rendering::IAccelerationStructureBackend* backend = m_Backend;
+    const Rendering::RenderGraph::RGAccelerationStructure tlasRG =
+        doTlasBuild ? frame.ImportAccelerationStructure(passName ? passName : "SceneAS.TLAS", slot)
+                    : Rendering::RenderGraph::RGAccelerationStructure{};
+    const Rendering::BufferHandle instanceBuffer = ioInstanceBuffer;
+
+    frame.AddPass(
+        passName ? passName : "SceneAS.ConsumerBuild", Rendering::PassPhase::kEarlySetup,
+        [tlasRG](Rendering::RenderGraph::RGPassBuilder& p)
+        {
+            p.PreventCulling();
+            if (tlasRG.IsValid())
+                p.Write(tlasRG);
+        },
+        [backend, batch, blasConfirmToken, slot, instanceBuffer, instanceCount, doTlasBuild](
+            Rendering::RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            backend->RecordPreBuildBarrier(*ctx.Cmd);
+            if (!batch->empty())
+                backend->RecordBlasBuildBatch(*ctx.Cmd, *batch);
+            if (doTlasBuild)
+                backend->RecordTlasBuild(*ctx.Cmd, slot, instanceBuffer, 0u, instanceCount);
+            if (blasConfirmToken)
+                blasConfirmToken->MarkExecuted();
+        });
+
+    result.InstanceCount = doTlasBuild ? instanceCount : 0u;
+    result.MaterialTableBuffer = doTlasBuild ? ioMaterialBuffer : Rendering::BufferHandle{};
+    result.MaterialTableBytes = doTlasBuild ? static_cast<size_t>(instanceCount) * sizeof(RtInstanceMaterialGPU) : 0u;
+    result.TlasRG = tlasRG;
+    result.TlasBuilt = doTlasBuild;
+    return result;
 }
 
 }  // namespace GameEngine::Engine::Renderer

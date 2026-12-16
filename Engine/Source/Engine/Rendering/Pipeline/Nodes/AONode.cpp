@@ -3,6 +3,7 @@
 #include "Engine/Rendering/ContactShadowFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -125,11 +126,18 @@ bool AONode::Initialize(std::string nodeId, std::string nodeJson, std::string* o
 
 AONode::~AONode()
 {
-    if (m_RtaoServices && m_RtaoTlasSlot.IsValid())
+    if (m_RtaoServices)
     {
         if (auto* sceneAS = m_RtaoServices->EnsureSceneAccelerationStructureService())
-            sceneAS->ReleaseTlasChannel(m_RtaoTlasSlot);
+        {
+            if (m_RtaoTlasSlot.IsValid())
+                sceneAS->ReleaseTlasChannel(m_RtaoTlasSlot);
+            sceneAS->RetireBufferDeferred(m_RtaoInstanceBuf);
+            sceneAS->RetireBufferDeferred(m_RtaoMatBuf);
+        }
     }
+    m_RtaoInstanceCap = 0u;
+    m_RtaoMatCap = 0u;
 }
 
 EffectiveAOMode AONode::SelectMode(const PostProcessSettings& settings, const IDevice* device)
@@ -369,19 +377,24 @@ void AONode::DeclareForView(ViewDeclare& d)
     bool dispatchedRtao = false;
     if (wantsRtao)
     {
+        SceneAccelerationStructureService::SceneTlasBuildResult tlasRes{};
         if (auto* sceneAS = d.Services.EnsureSceneAccelerationStructureService();
-            sceneAS && sceneAS->GetBackend() && sceneAS->GetBlasCount() > 0u)
+            sceneAS && sceneAS->GetBackend())
         {
             if (!m_RtaoTlasSlot.IsValid())
             {
                 m_RtaoTlasSlot = sceneAS->AcquireTlasChannel("RTAO");
                 m_RtaoServices = &d.Services;
             }
+            if (m_RtaoTlasSlot.IsValid())
+            {
+                tlasRes = sceneAS->DeclareSceneTlasAndMaterialsRG(
+                    d.Frame, m_RtaoTlasSlot, m_RtaoInstanceBuf, m_RtaoInstanceCap, m_RtaoMatBuf, m_RtaoMatCap,
+                    "RTAO.ASBuild", &d.Services.Materials());
+            }
         }
-        // Trace only when a consumer (DDGI/PathTracing/RTShadowMask) has already populated the TLAS slot
-        // on this service; otherwise fall through cleanly to GTAO Sweep so an empty TLAS is never traced.
         const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId);
-        if (m_RtaoTlasSlot.IsValid() && cam)
+        if (m_RtaoTlasSlot.IsValid() && tlasRes.TlasBuilt && tlasRes.InstanceCount > 0u && cam)
         {
             RtaoPushConstantsCPU pc{};
             pc.InvViewProj = Mathematics::Matrix4x4(glm::inverse(cam->viewProjRel.GetGLM()));
@@ -396,6 +409,7 @@ void AONode::DeclareForView(ViewDeclare& d)
             pc.FrameIndex = static_cast<uint32_t>(frame);
 
             const TlasSlotHandle tlas = m_RtaoTlasSlot;
+            const RenderGraph::RGAccelerationStructure tlasRG = tlasRes.TlasRG;
             const ComputePipelineId rtaoPipeId = m_RtaoPipeline;
             const DescriptorSetDesc rtaoSet0 = m_RtaoSet0;
             const SamplerHandle sampler = m_Sampler;
@@ -404,6 +418,8 @@ void AONode::DeclareForView(ViewDeclare& d)
                 [&](RenderGraph::RGPassBuilder& p)
                 {
                     p.UsePipeline(rtaoPipeId);
+                    if (tlasRG.IsValid())
+                        p.Read(tlasRG);
                     p.Read(depth, RenderGraph::RGTextureRead::Sampled);
                     p.Read(guide, RenderGraph::RGTextureRead::Sampled);
                     p.Write(rawAO, RenderGraph::RGTextureWrite::Storage);

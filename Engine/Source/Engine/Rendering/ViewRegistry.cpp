@@ -3,7 +3,11 @@
 
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Angle.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/MatrixOps.h"
+#include <glm/gtc/quaternion.hpp>
+#include "Rendering/Camera/CameraOptics.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CullingStrategy.h"
 #include "Rendering/Core/Device.h"
@@ -115,6 +119,92 @@ const CameraData* ViewRegistry::FindCameraData(CameraId id) const
         }
     }
     return nullptr;
+}
+
+void ViewRegistry::SetCameraOptics(CameraId id,
+                                 const LensDistortionParams& lensDistortion,
+                                 const StereoCameraParams& stereo)
+{
+    for (auto& cam : m_Cameras)
+    {
+        if (cam.id == id)
+        {
+            cam.lensDistortion = lensDistortion;
+            cam.stereo = stereo;
+            return;
+        }
+    }
+}
+
+const LensDistortionParams* ViewRegistry::FindCameraLensDistortion(CameraId id) const
+{
+    for (const auto& cam : m_Cameras)
+    {
+        if (cam.id == id)
+            return &cam.lensDistortion;
+    }
+    return nullptr;
+}
+
+const StereoCameraParams* ViewRegistry::FindCameraStereo(CameraId id) const
+{
+    for (const auto& cam : m_Cameras)
+    {
+        if (cam.id == id)
+            return &cam.stereo;
+    }
+    return nullptr;
+}
+
+bool ViewRegistry::ComputeStereoEyeCameraData(CameraId id, StereoEye eye, CameraData& outCam) const
+{
+    const CameraInfo* info = nullptr;
+    for (const auto& cam : m_Cameras)
+    {
+        if (cam.id == id)
+        {
+            info = &cam;
+            break;
+        }
+    }
+    if (!info)
+        return false;
+
+    const float p00 = std::abs(info->data.proj[0][0]);
+    const float p11 = std::abs(info->data.proj[1][1]);
+    if (p00 <= 1.0e-6f || p11 <= 1.0e-6f)
+        return false;
+
+    const Mathematics::Matrix4x4 invView = Mathematics::Inverse(info->data.viewRel);
+    const Mathematics::Vector3 eyeRel{invView[3][0], invView[3][1], invView[3][2]};
+    const Mathematics::Quaternion rot(glm::quat_cast(glm::mat3(invView.GetGLM())));
+
+    const float fovYDeg = Mathematics::ToDegrees(2.0f * std::atan(1.0f / p11));
+    const float aspectRatio = p11 / p00;
+    const float nearZ = std::max(info->ranges.Near, 1.0e-4f);
+    const float rawFar = info->ranges.CullingRange > 0.0f ? info->ranges.CullingRange : 500.0f;
+    const float farZ = std::max(rawFar, nearZ + 1.0f);
+
+    const StereoRigViews stereoRes =
+        DeriveStereoViews(eyeRel, rot, fovYDeg, aspectRatio, nearZ, farZ, info->stereo);
+    const StereoEyeView& eyeData = (eye == StereoEye::Left) ? stereoRes.Left : stereoRes.Right;
+
+    const Mathematics::Vector3 deltaRel = eyeData.EyePosition - eyeRel;
+    const Mathematics::WorldPosition eyeWorld = info->data.Eye + deltaRel;
+
+    outCam = info->data;
+    outCam.proj = eyeData.ProjMatrix;
+    outCam.view = eyeData.ViewMatrix;
+    const glm::vec3 eyeWorldF(static_cast<float>(eyeWorld.X), static_cast<float>(eyeWorld.Y),
+                              static_cast<float>(eyeWorld.Z));
+    const glm::mat3 r3(outCam.view.GetGLM());
+    const glm::vec3 tWorld = -(r3 * eyeWorldF);
+    outCam.view[3][0] = tWorld.x;
+    outCam.view[3][1] = tWorld.y;
+    outCam.view[3][2] = tWorld.z;
+    outCam.viewProj = outCam.proj * outCam.view;
+    SetCameraEye(outCam, eyeWorld);
+    return true;
 }
 
 const CameraData* ViewRegistry::FindMainCameraData(uint64 worldId) const

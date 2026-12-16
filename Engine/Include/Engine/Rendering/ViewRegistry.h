@@ -342,6 +342,15 @@ public:
     void SetCameraExposure(Rendering::CameraId id, const CameraExposure& exposure);
     const CameraExposure* FindCameraExposure(Rendering::CameraId id) const;
 
+    void SetCameraOptics(Rendering::CameraId id,
+                         const Rendering::LensDistortionParams& lensDistortion,
+                         const Rendering::StereoCameraParams& stereo);
+    const Rendering::LensDistortionParams* FindCameraLensDistortion(Rendering::CameraId id) const;
+    const Rendering::StereoCameraParams* FindCameraStereo(Rendering::CameraId id) const;
+    bool ComputeStereoEyeCameraData(Rendering::CameraId id,
+                                    Rendering::StereoEye eye,
+                                    Rendering::CameraData& outCam) const;
+
     // — view registry (names unchanged from RenderServices) —
     /// The registry copies `debugName` (may be null); the caller's string can change or go after the call.
     Rendering::ViewId AllocateView(const char* debugName, Rendering::CameraId cameraId,

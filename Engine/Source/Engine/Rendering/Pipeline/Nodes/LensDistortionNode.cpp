@@ -140,7 +140,14 @@ void LensDistortionNode::DeclareForView(ViewDeclare& d)
     if (!source.IsValid())
         return;
 
-    if (!HasNonTrivialDistortion(m_Params) || !m_Pipeline.IsValid() || !m_Sampler.IsValid())
+    LensDistortionParams activeParams = m_Params;
+    if (const auto* camLens = d.Services.Views().FindCameraLensDistortion(d.View.cameraId);
+        camLens && camLens->Enabled)
+    {
+        activeParams = *camLens;
+    }
+
+    if (!HasNonTrivialDistortion(activeParams) || !m_Pipeline.IsValid() || !m_Sampler.IsValid())
     {
         d.PublishTexture(m_OutputKey, source);
         return;
@@ -163,13 +170,13 @@ void LensDistortionNode::DeclareForView(ViewDeclare& d)
     }
 
     LensDistortionPushConstantsCPU pc{};
-    pc.K1 = m_Params.K1;
-    pc.K2 = m_Params.K2;
-    pc.K3 = m_Params.K3;
-    pc.P1 = m_Params.P1;
-    pc.P2 = m_Params.P2;
-    pc.PrincipalOffsetX = m_Params.PrincipalOffsetX;
-    pc.PrincipalOffsetY = m_Params.PrincipalOffsetY;
+    pc.K1 = activeParams.K1;
+    pc.K2 = activeParams.K2;
+    pc.K3 = activeParams.K3;
+    pc.P1 = activeParams.P1;
+    pc.P2 = activeParams.P2;
+    pc.PrincipalOffsetX = activeParams.PrincipalOffsetX;
+    pc.PrincipalOffsetY = activeParams.PrincipalOffsetY;
     pc.AspectRatio = static_cast<float>(width) / static_cast<float>(height);
     pc.TanHalfFovY = m_DefaultTanHalfFovY;
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
@@ -225,7 +232,15 @@ void LensDistortionNode::DeclareForView(ViewDeclare& d)
 void LensDistortionNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
 {
     IDevice* device = ahead.Services.GetDevice();
-    if (!device || ahead.View.worldPaused || !HasNonTrivialDistortion(m_Params))
+    if (!device || ahead.View.worldPaused)
+        return;
+    LensDistortionParams activeParams = m_Params;
+    if (const auto* camLens = ahead.Services.Views().FindCameraLensDistortion(ahead.View.cameraId);
+        camLens && camLens->Enabled)
+    {
+        activeParams = *camLens;
+    }
+    if (!HasNonTrivialDistortion(activeParams))
         return;
     EnsureResources(device);
     if (!m_Pipeline.IsValid())

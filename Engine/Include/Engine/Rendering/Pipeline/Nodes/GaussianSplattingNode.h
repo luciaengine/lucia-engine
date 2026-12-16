@@ -19,6 +19,7 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 class GaussianSplattingNode final : public IRenderPipelineNode
 {
   public:
+    ~GaussianSplattingNode() override;
     const char* GetTypeName() const override { return "GaussianSplatting"; }
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
@@ -28,7 +29,10 @@ class GaussianSplattingNode final : public IRenderPipelineNode
     void SetCloud(GaussianSplatting::SplatCloud cloud) { m_Cloud = std::move(cloud); }
     const GaussianSplatting::SplatCloud& GetCloud() const { return m_Cloud; }
     const std::vector<GaussianSplatting::ProjectedSplat2D>& LastSortedSplats() const { return m_SortedSplats; }
-    bool HasGpuPipelines() const { return m_ProjectPipeline.IsValid() && m_RenderPipeline.IsValid(); }
+    bool HasGpuPipelines() const
+    {
+        return m_ProjectPipeline.IsValid() && m_SortPipeline.IsValid() && m_RenderPipeline.IsValid();
+    }
 
   private:
     void EnsureResources(Rendering::IDevice* device);
@@ -40,9 +44,13 @@ class GaussianSplattingNode final : public IRenderPipelineNode
     std::vector<GaussianSplatting::ProjectedSplat2D> m_SortedSplats;
 
     bool m_LoadAttempted = false;
+    Rendering::IDevice* m_Device = nullptr;
     Rendering::ComputePipelineId m_ProjectPipeline{};
+    Rendering::ComputePipelineId m_SortPipeline{};
     Rendering::GraphicsPipelineId m_RenderPipeline{};
+    Rendering::SamplerHandle m_PointSampler{};
     Rendering::DescriptorSetDesc m_ProjectSet0{.debugName = "GaussianSplat.Project.Set0", .transient = true};
+    Rendering::DescriptorSetDesc m_SortSet0{.debugName = "GaussianSplat.Sort.Set0", .transient = true};
     Rendering::DescriptorSetDesc m_RenderSet0{.debugName = "GaussianSplat.Render.Set0", .transient = true};
 };
 

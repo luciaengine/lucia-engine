@@ -4,6 +4,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LensDistortionNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.h"
@@ -455,6 +456,14 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "ParticleMedia",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<ParticleMediaNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"output"},
+                                         .PublishKeys = {{"output", Names::View::Color}}});
+
+    (void)registry.Register(
+        "WorldSpaceUI",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<WorldSpaceUINode>(); },
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"output"},
                                          .PublishKeys = {{"output", Names::View::Color}}});

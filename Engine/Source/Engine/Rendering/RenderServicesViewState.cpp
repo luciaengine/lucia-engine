@@ -466,6 +466,93 @@ std::span<const VolumetricFogLocalVolume> RenderServices::GetEffectiveVolumetric
     return GetWorldVolumetricFogVolumes(worldId);
 }
 
+void RenderServices::SetWorldSpaceUIQuads(uint64 worldId,
+                                          uint64 ownerToken,
+                                          std::vector<WorldSpaceUIQuadSubmission> quads)
+{
+    std::vector<WorldSpaceUIQuadSubmission>* bucket = m_WorldSpaceUIQuads.Find(worldId);
+    if (!bucket)
+    {
+        if (quads.empty())
+            return;
+        m_WorldSpaceUIQuads.InsertOrAssign(worldId, std::move(quads));
+        return;
+    }
+    std::erase_if(*bucket, [ownerToken](const WorldSpaceUIQuadSubmission& q)
+                  { return q.OwnerToken == ownerToken; });
+    for (auto& q : quads)
+        bucket->push_back(std::move(q));
+}
+
+void RenderServices::ClearWorldSpaceUIQuadsForOwner(uint64 ownerToken)
+{
+    for (auto& kv : m_WorldSpaceUIQuads)
+    {
+        std::erase_if(kv.second, [ownerToken](const WorldSpaceUIQuadSubmission& q)
+                      { return q.OwnerToken == ownerToken; });
+    }
+}
+
+std::vector<WorldSpaceUIQuadSubmission> RenderServices::GetWorldSpaceUIQuads(uint64 worldId) const
+{
+    std::vector<WorldSpaceUIQuadSubmission> out;
+    auto appendWorld = [&out](const std::vector<WorldSpaceUIQuadSubmission>& src)
+    { out.insert(out.end(), src.begin(), src.end()); };
+    if (worldId == 0)
+    {
+        for (const auto& kv : m_WorldSpaceUIQuads)
+            appendWorld(kv.second);
+        return out;
+    }
+    if (const auto* bucket = m_WorldSpaceUIQuads.Find(worldId))
+        appendWorld(*bucket);
+    return out;
+}
+
+void RenderServices::SubmitGaussianSplats(uint64 worldId, GaussianSplatSubmission submission)
+{
+    if (!submission.Cloud)
+        return;
+    std::vector<GaussianSplatSubmission>* bucket = m_WorldGaussianSplats.Find(worldId);
+    if (!bucket)
+    {
+        std::vector<GaussianSplatSubmission> init;
+        init.push_back(std::move(submission));
+        m_WorldGaussianSplats.InsertOrAssign(worldId, std::move(init));
+        return;
+    }
+    bucket->push_back(std::move(submission));
+}
+
+std::span<const GaussianSplatSubmission> RenderServices::GetWorldGaussianSplats(uint64 worldId) const
+{
+    const std::vector<GaussianSplatSubmission>* bucket = m_WorldGaussianSplats.Find(worldId);
+    if (!bucket)
+        return {};
+    return *bucket;
+}
+
+void RenderServices::SubmitParticleMediaStamp(uint64 worldId, const ParticleMediaStamp& stamp)
+{
+    std::vector<ParticleMediaStamp>* bucket = m_WorldParticleMediaStamps.Find(worldId);
+    if (!bucket)
+    {
+        std::vector<ParticleMediaStamp> init;
+        init.push_back(stamp);
+        m_WorldParticleMediaStamps.InsertOrAssign(worldId, std::move(init));
+        return;
+    }
+    bucket->push_back(stamp);
+}
+
+std::span<const ParticleMediaStamp> RenderServices::GetWorldParticleMediaStamps(uint64 worldId) const
+{
+    const std::vector<ParticleMediaStamp>* bucket = m_WorldParticleMediaStamps.Find(worldId);
+    if (!bucket)
+        return {};
+    return *bucket;
+}
+
 void RenderServices::PackViewMaterialGlobals(ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const
 {
     const auto& settings = GetEffectivePostProcessSettings(viewId, worldId);

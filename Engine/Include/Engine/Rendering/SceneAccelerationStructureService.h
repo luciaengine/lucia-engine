@@ -9,6 +9,7 @@
 #include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 
@@ -24,6 +25,7 @@ class RGFrame;
 
 namespace GameEngine::Engine::Renderer
 {
+class MaterialSystem;
 
 // Shared BLAS pool + multi-slot TLAS plumbing for every ray-query consumer
 // (the DirectionalShadowMode::RayTraced shadow-mask lane, GI probe tracing).
@@ -213,6 +215,36 @@ class SceneAccelerationStructureService
     void MarkDynamicBlasDirty(uint32_t gpuMeshIndex);
     std::vector<uint32_t> CollectPendingDynamicRefits();
     uint32_t GetDynamicBlasSourceCount() const { return static_cast<uint32_t>(m_DynamicBlasSources.Size()); }
+
+    struct RtInstanceMaterialGPU
+    {
+        Mathematics::Vector4 AlbedoRoughness{0.65f, 0.65f, 0.65f, 0.5f};
+        Mathematics::Vector4 EmissiveMetallic{0.0f, 0.0f, 0.0f, 0.0f};
+    };
+    static_assert(sizeof(RtInstanceMaterialGPU) == 32u,
+                  "RtInstanceMaterialGPU must match std430 layout in rt_reflections_trace.comp");
+
+    struct SceneTlasBuildResult
+    {
+        uint32_t InstanceCount = 0u;
+        Rendering::BufferHandle MaterialTableBuffer{};
+        size_t MaterialTableBytes = 0u;
+        Rendering::RenderGraph::RGAccelerationStructure TlasRG{};
+        bool TlasBuilt = false;
+    };
+
+    /// Builds/updates a caller's TLAS slot plus a parallel per-instance RT material SSBO,
+    /// recording any pending BLAS builds and dirty dynamic BLAS refits into `frame`.
+    SceneTlasBuildResult DeclareSceneTlasAndMaterialsRG(Rendering::RenderGraph::RGFrame& frame,
+                                                        Rendering::TlasSlotHandle slot,
+                                                        Rendering::BufferHandle& ioInstanceBuffer,
+                                                        size_t& ioInstanceCapacity,
+                                                        Rendering::BufferHandle& ioMaterialBuffer,
+                                                        size_t& ioMaterialCapacity,
+                                                        const char* passName,
+                                                        const MaterialSystem* materials = nullptr);
+
+    void RetireBufferDeferred(Rendering::BufferHandle& buffer);
 
   private:
     // Identity of the registry entry a BLAS was derived from — see

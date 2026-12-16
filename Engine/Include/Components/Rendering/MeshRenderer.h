@@ -68,6 +68,7 @@ struct MeshRenderer
     ShadowCasting shadowCasting = ShadowCasting::On;
     bool receiveShadows = true;
     bool motionVectors = true;
+    uint8 materialVariant = 0; // 0 = default material, 1..N = 1-based KHR_materials_variants index
 };
 
 static_assert(std::is_trivially_copyable_v<MeshRenderer>, "MeshRenderer must be trivially copyable for ECS");

@@ -611,6 +611,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/LensDistortionNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AutoExposureNode.cpp
@@ -783,7 +784,9 @@ target_include_directories(Engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 
 # Model-to-entity factory, render setup utilities, and primitive generator (depends on ECS + RenderServices).
 target_sources(Engine PRIVATE
+    Source/Engine/Rendering/Systems/GaussianSplatExtractionSystem.cpp
     Source/Engine/Rendering/Systems/LensFlareExtractionSystem.cpp
+    Source/Engine/World/ProceduralWorldSystems.cpp
     Source/Engine/Rendering/ModelEntityFactory.cpp
     Source/Engine/Rendering/MeshNameRegistry.cpp
     Source/Engine/Rendering/ModelRenderSetup.cpp

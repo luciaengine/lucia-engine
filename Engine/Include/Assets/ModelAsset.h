@@ -526,6 +526,7 @@ public:
     const Vector<Mesh>& GetMeshes() const { return m_Meshes; }
     Vector<Mesh>& GetMeshesMutable() { return m_Meshes; }
     const Vector<MaterialVariant>& GetMaterialVariants() const { return m_MaterialVariants; }
+    Vector<MaterialVariant>& GetMaterialVariantsMutable() { return m_MaterialVariants; }
     friend bool UnwrapModelUVs(ModelAsset& model, const UVUnwrapOptions& options, std::string* outError);
 
     /// Immutable fine-page directory; coarse meshes remain ordinary model submeshes.

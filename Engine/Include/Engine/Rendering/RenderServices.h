@@ -103,9 +103,48 @@
 
 namespace JobSystem { class WorkStealingThreadPool; }
 
+namespace GameEngine::GaussianSplatting
+{
+struct SplatCloud;
+}
+
 // Explicit imports from the Rendering module (CodingStyle: no namespace-scope using-directives in headers).
 namespace GameEngine::Engine::Renderer
 {
+
+struct WorldSpaceUIQuadSubmission
+{
+    uint64 EntityBits = 0;
+    uint64 OwnerToken = 0;
+    Mathematics::WorldPosition CenterWS{};
+    Mathematics::Vector3 RightDirWS{1.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 UpDirWS{0.0f, 1.0f, 0.0f};
+    float WidthMeters = 1.0f;
+    float HeightMeters = 1.0f;
+    uint32 PixelWidth = 512u;
+    uint32 PixelHeight = 512u;
+    bool DoubleSided = true;
+    bool Lit = false;
+    Mathematics::Vector4 TintOpacity{1.0f, 1.0f, 1.0f, 1.0f};
+    Rendering::TextureHandle PanelTexture{};
+    std::function<bool(Rendering::RenderGraph::RGFrame&, Rendering::RenderGraph::RGTexture)> RenderPanelFn{};
+};
+
+struct GaussianSplatSubmission
+{
+    std::shared_ptr<const GaussianSplatting::SplatCloud> Cloud;
+    Mathematics::Matrix4x4 WorldMatrix{glm::mat4(1.0f)};
+    float OpacityScale = 1.0f;
+};
+
+struct ParticleMediaStamp
+{
+    Mathematics::Vector3 PositionWS{0.0f, 0.0f, 0.0f};
+    float RadiusMeters = 1.0f;
+    float Density = 1.0f;
+    float TemperatureKelvin = 0.0f;
+    Mathematics::Vector3 ScatteringAlbedo{1.0f, 1.0f, 1.0f};
+};
 using ::GameEngine::Rendering::GPUDrawStreamBuilder;
 namespace RenderGraph = ::GameEngine::Rendering::RenderGraph;
 using ::GameEngine::Rendering::BindlessResourceManager;
@@ -1649,6 +1688,16 @@ class RenderServices
     std::span<const VolumetricFogLocalVolume> GetWorldVolumetricFogVolumes(uint64 worldId) const;
     std::span<const VolumetricFogLocalVolume> GetEffectiveVolumetricFogVolumes(Rendering::ViewId viewId, uint64 worldId) const;
 
+    void SetWorldSpaceUIQuads(uint64 worldId, uint64 ownerToken, std::vector<WorldSpaceUIQuadSubmission> quads);
+    void ClearWorldSpaceUIQuadsForOwner(uint64 ownerToken);
+    std::vector<WorldSpaceUIQuadSubmission> GetWorldSpaceUIQuads(uint64 worldId) const;
+
+    void SubmitGaussianSplats(uint64 worldId, GaussianSplatSubmission submission);
+    std::span<const GaussianSplatSubmission> GetWorldGaussianSplats(uint64 worldId) const;
+
+    void SubmitParticleMediaStamp(uint64 worldId, const ParticleMediaStamp& stamp);
+    std::span<const ParticleMediaStamp> GetWorldParticleMediaStamps(uint64 worldId) const;
+
     // Write a per-view light buffer from the view's world light list, allocating
     // the buffer on first call. The buffer is bound as LightUBO for that view's
     // draw pass instead of the global fallback, so non-Forward+ views (e.g.
@@ -2285,6 +2334,9 @@ class RenderServices
     std::unordered_map<Rendering::ViewId, DepthPixelationViews> m_DepthPixelationViews;
     std::unordered_map<uint64, PostProcessSettings> m_WorldPostProcess;
     FlatMap<uint64, std::vector<VolumetricFogLocalVolume>> m_WorldVolumetricFogVolumes;
+    FlatMap<uint64, std::vector<WorldSpaceUIQuadSubmission>> m_WorldSpaceUIQuads;
+    FlatMap<uint64, std::vector<GaussianSplatSubmission>> m_WorldGaussianSplats;
+    FlatMap<uint64, std::vector<ParticleMediaStamp>> m_WorldParticleMediaStamps;
     static const PostProcessSettings kDefaultPostProcess;
     // Per-world resolved directional-shadow overrides (cleared at start of each frame).
     std::unordered_map<uint64, ResolvedShadowSettings> m_WorldShadowSettings;

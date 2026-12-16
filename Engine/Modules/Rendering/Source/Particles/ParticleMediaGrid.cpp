@@ -53,7 +53,8 @@ size_t ParticleMediaGrid::VoxelIndex(uint32 x, uint32 y, uint32 z) const
 void ParticleMediaGrid::SplatParticle(const Mathematics::Vector3& worldPos,
                                       float32 radiusMeters,
                                       float32 density,
-                                      const Mathematics::Vector3& albedo)
+                                      const Mathematics::Vector3& albedo,
+                                      float32 temperatureKelvin)
 {
     if (radiusMeters <= 1.0e-4f || density <= 0.0f || m_Density.empty())
     {
@@ -92,6 +93,14 @@ void ParticleMediaGrid::SplatParticle(const Mathematics::Vector3& worldPos,
         return;
     }
 
+    Mathematics::Vector3 effectiveColor = albedo;
+    if (temperatureKelvin >= 800.0f)
+    {
+        const Mathematics::Vector3 bb = BlackbodyColorKelvin(temperatureKelvin);
+        const float32 tempNorm = std::clamp((temperatureKelvin - 800.0f) / 1500.0f, 0.25f, 4.0f);
+        effectiveColor = albedo + bb * tempNorm;
+    }
+
     const float32 invRadSq = 1.0f / (radiusMeters * radiusMeters);
     for (uint32 z = z0; z <= z1; ++z)
     {
@@ -110,11 +119,46 @@ void ParticleMediaGrid::SplatParticle(const Mathematics::Vector3& worldPos,
                     const float32 contrib = density * falloff;
                     const size_t idx = VoxelIndex(x, y, z);
                     m_Density[idx] += contrib;
-                    m_WeightedAlbedo[idx] = m_WeightedAlbedo[idx] + albedo * contrib;
+                    m_WeightedAlbedo[idx] = m_WeightedAlbedo[idx] + effectiveColor * contrib;
                 }
             }
         }
     }
+}
+
+Mathematics::Vector3 ParticleMediaGrid::BlackbodyColorKelvin(float32 kelvin)
+{
+    // Tanner Helland analytic Planckian fit converted from sRGB to approx linear RGB.
+    const float32 t = std::clamp(kelvin, 1000.0f, 12000.0f) * 0.01f;
+    float32 r = 255.0f;
+    float32 g = 0.0f;
+    float32 b = 0.0f;
+    if (t <= 66.0f)
+    {
+        r = 255.0f;
+        g = 99.4708025861f * std::log(std::max(t, 1.0f)) - 161.1195681661f;
+        b = (t <= 19.0f) ? 0.0f : (138.5177312231f * std::log(std::max(t - 10.0f, 1.0f)) - 305.0447927307f);
+    }
+    else
+    {
+        r = 329.698727446f * std::pow(t - 60.0f, -0.1332047592f);
+        g = 288.1221695283f * std::pow(t - 60.0f, -0.0755148492f);
+        b = 255.0f;
+    }
+    auto srgbToLin = [](float32 c)
+    {
+        const float32 s = std::clamp(c / 255.0f, 0.0f, 1.0f);
+        return std::pow(s, 2.2f);
+    };
+    return Mathematics::Vector3{srgbToLin(r), srgbToLin(g), srgbToLin(b)};
+}
+
+float32 ParticleMediaGrid::TotalDensity() const
+{
+    float32 sum = 0.0f;
+    for (float32 d : m_Density)
+        sum += d;
+    return sum;
 }
 
 float32 ParticleMediaGrid::SampleDensity(const Mathematics::Vector3& worldPos) const

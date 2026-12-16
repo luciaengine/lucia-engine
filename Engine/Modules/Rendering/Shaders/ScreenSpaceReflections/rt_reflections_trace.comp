@@ -16,6 +16,14 @@ layout(set = 0, binding = 3) uniform sampler2D uEnvFallback;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uRadianceOut;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uHitDataOut;
 
+struct RtInstanceMaterialGPU {
+    vec4 albedoRoughness;  // rgb = albedo, a = roughness
+    vec4 emissiveMetallic; // rgb = emissive, a = metallic
+};
+layout(std430, set = 0, binding = 6) readonly buffer RtMaterialTable {
+    RtInstanceMaterialGPU materials[];
+};
+
 layout(push_constant) uniform RtReflectPC {
     mat4 invViewProj;
     vec4 cameraPosRoughCutoff; // xyz, w = roughness cutoff
@@ -75,7 +83,22 @@ void main()
         float hitT = rayQueryGetIntersectionTEXT(rq, true);
         vec3 hitPos = origin + L * hitT;
         vec3 sunDir = normalize(pc.sunDirMaxDist.xyz);
-        vec3 lit = GE_RtEvaluateDirectPBR(N, -L, sunDir, vec3(0.65), 0.1, 0.5, pc.sunColorRayBias.rgb);
+        uint customIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true));
+        vec3 hitAlbedo = vec3(0.65);
+        float hitRoughness = 0.5;
+        vec3 hitEmissive = vec3(0.0);
+        float hitMetallic = 0.0;
+        if (customIdx < materials.length())
+        {
+            RtInstanceMaterialGPU mat = materials[customIdx];
+            hitAlbedo = max(mat.albedoRoughness.rgb, vec3(0.0));
+            hitRoughness = clamp(mat.albedoRoughness.a, 0.04, 1.0);
+            hitEmissive = max(mat.emissiveMetallic.rgb, vec3(0.0));
+            hitMetallic = clamp(mat.emissiveMetallic.a, 0.0, 1.0);
+        }
+        vec3 lit = GE_RtEvaluateDirectPBR(N, -L, sunDir, hitAlbedo, hitMetallic, hitRoughness, pc.sunColorRayBias.rgb)
+                 + hitEmissive
+                 + hitAlbedo * 0.08 * texelFetch(uEnvFallback, px, 0).rgb;
         imageStore(uRadianceOut, px, vec4(lit, 1.0));
         imageStore(uHitDataOut, px, vec4(hitPos, hitT));
     }

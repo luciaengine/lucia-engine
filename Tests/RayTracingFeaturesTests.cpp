@@ -197,6 +197,10 @@ TEST(RayTracingFeaturesTests, RtaoAndRtReflectionsPipelinesCompileOnRayQueryDevi
     {
         Rendering::DescriptorSetLayoutDesc set0{};
         set0.debugName = "RTReflections.Set0";
+        auto makeStorage = [&](uint32_t slot, const char* name)
+        {
+            return MakeBinding(slot, Rendering::DescriptorType::StorageBuffer, name);
+        };
         set0.bindings = {
             MakeBinding(0u, Rendering::DescriptorType::AccelerationStructure, "uTlas"),
             MakeBinding(1u, Rendering::DescriptorType::CombinedImageSampler, "uDepth"),
@@ -204,6 +208,7 @@ TEST(RayTracingFeaturesTests, RtaoAndRtReflectionsPipelinesCompileOnRayQueryDevi
             MakeBinding(3u, Rendering::DescriptorType::CombinedImageSampler, "uEnvFallback"),
             MakeBinding(4u, Rendering::DescriptorType::StorageImage, "uRadianceOut"),
             MakeBinding(5u, Rendering::DescriptorType::StorageImage, "uHitDataOut"),
+            makeStorage(6u, "RtMaterialTable"),
         };
 
         Rendering::ComputePipelineDesc cd{};

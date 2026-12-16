@@ -103,6 +103,10 @@ class AONode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_RtaoSet0{.debugName = "RTAO.Set0", .transient = true};
     Rendering::TlasSlotHandle m_RtaoTlasSlot{};
     RenderServices* m_RtaoServices = nullptr;
+    Rendering::BufferHandle m_RtaoInstanceBuf{};
+    size_t m_RtaoInstanceCap = 0u;
+    Rendering::BufferHandle m_RtaoMatBuf{};
+    size_t m_RtaoMatCap = 0u;
     std::unordered_map<uint32_t, ViewState> m_Views;
     Rendering::SamplerHandle m_Sampler{};
 };

@@ -5,6 +5,7 @@
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
+#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -103,11 +104,18 @@ ReflectionMode ScreenSpaceReflectionsNode::SelectReflectionMode(
 
 ScreenSpaceReflectionsNode::~ScreenSpaceReflectionsNode()
 {
-    if (m_RtReflServices && m_RtReflTlasSlot.IsValid())
+    if (m_RtReflServices)
     {
         if (auto* sceneAS = m_RtReflServices->EnsureSceneAccelerationStructureService())
-            sceneAS->ReleaseTlasChannel(m_RtReflTlasSlot);
+        {
+            if (m_RtReflTlasSlot.IsValid())
+                sceneAS->ReleaseTlasChannel(m_RtReflTlasSlot);
+            sceneAS->RetireBufferDeferred(m_RtReflInstanceBuf);
+            sceneAS->RetireBufferDeferred(m_RtReflMatBuf);
+        }
     }
+    m_RtReflInstanceCap = 0u;
+    m_RtReflMatCap = 0u;
     if (!m_Device)
         return;
     if (m_BlueNoiseTexture.IsValid())
@@ -673,17 +681,25 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
     bool dispatchedRtRefl = false;
     if (wantsRtRefl)
     {
+        SceneAccelerationStructureService::SceneTlasBuildResult tlasRes{};
         if (auto* sceneAS = d.Services.EnsureSceneAccelerationStructureService();
-            sceneAS && sceneAS->GetBackend() && sceneAS->GetBlasCount() > 0u)
+            sceneAS && sceneAS->GetBackend())
         {
             if (!m_RtReflTlasSlot.IsValid())
             {
                 m_RtReflTlasSlot = sceneAS->AcquireTlasChannel("RTReflections");
                 m_RtReflServices = &d.Services;
             }
+            if (m_RtReflTlasSlot.IsValid())
+            {
+                tlasRes = sceneAS->DeclareSceneTlasAndMaterialsRG(
+                    d.Frame, m_RtReflTlasSlot, m_RtReflInstanceBuf, m_RtReflInstanceCap, m_RtReflMatBuf,
+                    m_RtReflMatCap, "RTReflections.ASBuild", &d.Services.Materials());
+            }
         }
 
-        if (m_RtReflTlasSlot.IsValid())
+        if (m_RtReflTlasSlot.IsValid() && tlasRes.TlasBuilt && tlasRes.InstanceCount > 0u &&
+            tlasRes.MaterialTableBuffer.IsValid())
         {
             Mathematics::Vector3 sunToLight{0.4f, 0.8f, 0.4f};
             Mathematics::Vector3 sunColor{1.0f, 0.96f, 0.90f};
@@ -712,18 +728,23 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
             rtPc.FrameIndex = frameIndex;
 
             const TlasSlotHandle tlasSlot = m_RtReflTlasSlot;
+            const RenderGraph::RGAccelerationStructure tlasRG = tlasRes.TlasRG;
+            const BufferHandle matBuf = tlasRes.MaterialTableBuffer;
+            const size_t matBytes = tlasRes.MaterialTableBytes;
             d.Frame.AddComputePass(
                 d.PassName("RTReflections").c_str(), PassPhase::kDefault,
                 [&](RenderGraph::RGPassBuilder& p)
                 {
                     p.UsePipeline(m_RtReflPipeline);
+                    if (tlasRG.IsValid())
+                        p.Read(tlasRG);
                     p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
                     p.Read(normalRoughness, RenderGraph::RGTextureRead::SampledCompute);
                     p.Read(input, RenderGraph::RGTextureRead::SampledCompute);
                     p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
                     p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
                 },
-                [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, rtPc, gx, gy](
+                [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, matBuf, matBytes, rtPc, gx, gy](
                     RenderGraph::RGContext& ctx)
                 {
                     auto* device = ctx.GetDevice();
@@ -760,6 +781,7 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                         std::vector<Rendering::SamplerHandle>{m_LinearSampler});
                     device->UpdateStorageImageBinding(set, 4u, radTex);
                     device->UpdateStorageImageBinding(set, 5u, hitTex);
+                    device->UpdateStorageBufferBinding(set, 6u, matBuf, 0u, matBytes);
 
                     ctx.Cmd->SetPipeline(pipe);
                     ctx.Cmd->SetPushConstants(rtPc);
@@ -1167,6 +1189,7 @@ void ScreenSpaceReflectionsNode::LoadShaders(IDevice* device)
                 mk(3u, DescriptorType::CombinedImageSampler, "uEnvFallback"),
                 mk(4u, DescriptorType::StorageImage, "uRadianceOut"),
                 mk(5u, DescriptorType::StorageImage, "uHitDataOut"),
+                mk(6u, DescriptorType::StorageBuffer, "RtMaterialTable"),
             };
             m_RtReflSet0.layout = set0;
             ComputePipelineDesc rtDesc{};

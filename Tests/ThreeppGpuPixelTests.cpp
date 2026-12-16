@@ -128,11 +128,40 @@ struct SplatProjectParamsUBO
 };
 static_assert(sizeof(SplatProjectParamsUBO) == 144u, "Must match SplatProjectParams in splat_project.comp");
 
+struct SplatSortPC
+{
+    uint32_t j = 1u;
+    uint32_t k = 2u;
+    uint32_t paddedCount = 2u;
+    uint32_t rawCount = 0u;
+};
+static_assert(sizeof(SplatSortPC) == 16u, "Must match SplatSortPC in splat_sort.comp");
+
 struct SplatRenderPC
 {
     Mathematics::Vector2 ViewportSize;
 };
-static_assert(sizeof(SplatRenderPC) == 8u, "Must match SplatRenderPC in splat_render.vert");
+static_assert(sizeof(SplatRenderPC) == 8u, "Must match SplatRenderPC in splat_render.vert/.frag");
+
+struct WorldSpaceUIParamsUBO
+{
+    Mathematics::Matrix4x4 ViewProjRel;
+    Mathematics::Vector4 CenterRelWidth;
+    Mathematics::Vector4 RightHeight;
+    Mathematics::Vector4 UpLit;
+    Mathematics::Vector4 TintOpacity;
+    Mathematics::Vector4 ViewportSizePad;
+};
+static_assert(sizeof(WorldSpaceUIParamsUBO) == 144u,
+              "Must match WorldSpaceUIParams in world_space_ui.vert/.frag");
+
+struct RtInstanceMaterialGPU
+{
+    Mathematics::Vector4 BaseColorMetallic;
+    Mathematics::Vector4 EmissiveRoughness;
+};
+static_assert(sizeof(RtInstanceMaterialGPU) == 32u,
+              "Must match RtInstanceMaterialGPU in rt_reflections_trace.comp");
 
 struct LensDistortionPC
 {
@@ -237,16 +266,41 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
         GTEST_SKIP() << "No Vulkan device available";
 
     const std::vector<uint8_t> compSpv = ReadSpirvFile("splat_project.comp.spv");
+    const std::vector<uint8_t> sortSpv = ReadSpirvFile("splat_sort.comp.spv");
     const std::vector<uint8_t> vertSpv = ReadSpirvFile("splat_render.vert.spv");
     const std::vector<uint8_t> fragSpv = ReadSpirvFile("splat_render.frag.spv");
     ASSERT_FALSE(compSpv.empty());
+    ASSERT_FALSE(sortSpv.empty());
     ASSERT_FALSE(vertSpv.empty());
     ASSERT_FALSE(fragSpv.empty());
 
     constexpr uint32_t kSize = 64u;
+    constexpr uint32_t kRawCount = 3u;
+    constexpr uint32_t kPaddedCount = 4u;
+
     const Rendering::BufferHandle readback =
         device->CreateReadbackBuffer(static_cast<size_t>(kSize) * kSize * sizeof(Mathematics::Vector4), "Splat.Read");
     ASSERT_TRUE(readback.IsValid());
+
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3{0.0f, 0.0f, 0.0f}, Mathematics::Vector3{0.0f, 0.0f, 1.0f},
+        Mathematics::Vector3{0.0f, 1.0f, 0.0f});
+    const Mathematics::Matrix4x4 proj =
+        Mathematics::Matrix4x4::PerspectiveReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+
+    // Reverse-Z depth map: left/center = far (0.0), right half (x >= 44) = near occluder (0.95).
+    std::vector<float> sceneDepthPixels(static_cast<size_t>(kSize) * kSize, 0.0f);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 44u; x < kSize; ++x)
+            sceneDepthPixels[static_cast<size_t>(y) * kSize + x] = 0.95f;
+    }
+    const Rendering::TextureHandle depthTex = UploadTexture2D(
+        *device, kSize, kSize, Rendering::TextureFormat::R32_FLOAT, sceneDepthPixels.data(),
+        sceneDepthPixels.size() * sizeof(float), "Splat.SceneDepth");
+    const Rendering::SamplerHandle pointClamp =
+        device->CreateSampler(Rendering::SamplerDesc::PointClamp("Splat.PointClamp"));
+    ASSERT_TRUE(depthTex.IsValid() && pointClamp.IsValid());
 
     {
         FramePools pools(device.get());
@@ -267,11 +321,28 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
         cpd.DebugName = "SplatTest.Project";
         const Rendering::ComputePipelineId projPipeId = device->InternComputePipeline(std::move(cpd));
 
+        Rendering::DescriptorSetLayoutDesc sortLayout{};
+        sortLayout.debugName = "SplatTest.Sort.Set0";
+        sortLayout.bindings = {
+            MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute,
+                        "ProjectedSplats"),
+            MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "SortedIndices"),
+        };
+        Rendering::ComputePipelineDesc spd{};
+        spd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(sortSpv);
+        spd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(sortLayout));
+        spd.PushConstants.Size = sizeof(SplatSortPC);
+        spd.PushConstants.StageMask = Rendering::kShaderStageCompute;
+        spd.DebugName = "SplatTest.Sort";
+        const Rendering::ComputePipelineId sortPipeId = device->InternComputePipeline(std::move(spd));
+
         Rendering::DescriptorSetLayoutDesc renderLayout{};
         renderLayout.debugName = "SplatTest.Render.Set0";
         renderLayout.bindings = {
             MakeBinding(0u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageVertex, "ProjectedSplats"),
             MakeBinding(1u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageVertex, "SortedIndices"),
+            MakeBinding(2u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageFragment,
+                        "uSceneDepth", true),
         };
         Rendering::GraphicsPipelineDesc gpd{};
         gpd.Kind = Rendering::GraphicsPipelineKind::VertexFragment;
@@ -292,22 +363,40 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
         blend.alphaBlendOp = Rendering::BlendOp::Add;
         gpd.ColorBlend.attachments = {blend};
         gpd.PushConstants.Size = sizeof(SplatRenderPC);
-        gpd.PushConstants.StageMask = Rendering::kShaderStageVertex;
+        gpd.PushConstants.StageMask = Rendering::kShaderStageVertex | Rendering::kShaderStageFragment;
         gpd.DebugName = "SplatTest.Render";
         const Rendering::GraphicsPipelineId renderPipeId = device->InternGraphicsPipeline(std::move(gpd));
 
-        const auto rawUpload = frame.AllocUpload(sizeof(GaussianRawGPU), 16u);
-        const auto sortUpload = frame.AllocUpload(sizeof(uint32_t), 16u);
+        const size_t rawBytes = kRawCount * sizeof(GaussianRawGPU);
+        const size_t projBytes = kRawCount * sizeof(ProjectedSplatGPU);
+        const size_t sortBytes = kPaddedCount * sizeof(uint32_t);
+        const auto rawUpload = frame.AllocUpload(rawBytes, 16u);
+        const auto sortUpload = frame.AllocUpload(sortBytes, 16u);
         ASSERT_TRUE(rawUpload.Valid());
         ASSERT_TRUE(sortUpload.Valid());
 
-        auto* splat = static_cast<GaussianRawGPU*>(rawUpload.Ptr);
-        splat->PosOpacity = Mathematics::Vector4{0.0f, 0.0f, 5.0f, 0.92f};
-        splat->ScalePad = Mathematics::Vector4{0.45f, 0.45f, 0.45f, 0.0f};
-        splat->RotQuat = Mathematics::Vector4{1.0f, 0.0f, 0.0f, 0.0f};
-        // SH DC for pure red (rgb = 0.5 + shDc * 0.28209479 -> 1, 0, 0)
-        splat->ShDcPad = Mathematics::Vector4{1.77245385f, -1.77245385f, -1.77245385f, 0.0f};
-        *static_cast<uint32_t*>(sortUpload.Ptr) = 0u;
+        auto* splats = static_cast<GaussianRawGPU*>(rawUpload.Ptr);
+        // Intentionally reversed input order: index 0 is NEAR RED (z = 4), index 1 is FAR GREEN (z = 8).
+        // Without GPU bitonic sort, far green would paint OVER near red; sorted back-to-front gives RED.
+        splats[0].PosOpacity = Mathematics::Vector4{0.0f, 0.0f, 4.0f, 0.92f};
+        splats[0].ScalePad = Mathematics::Vector4{0.35f, 0.35f, 0.35f, 0.0f};
+        splats[0].RotQuat = Mathematics::Vector4{1.0f, 0.0f, 0.0f, 0.0f};
+        splats[0].ShDcPad = Mathematics::Vector4{1.77245385f, -1.77245385f, -1.77245385f, 0.0f};
+
+        splats[1].PosOpacity = Mathematics::Vector4{0.0f, 0.0f, 8.0f, 0.92f};
+        splats[1].ScalePad = Mathematics::Vector4{0.70f, 0.70f, 0.70f, 0.0f};
+        splats[1].RotQuat = Mathematics::Vector4{1.0f, 0.0f, 0.0f, 0.0f};
+        splats[1].ShDcPad = Mathematics::Vector4{-1.77245385f, 1.77245385f, -1.77245385f, 0.0f};
+
+        // Index 2: right-side BLUE splat at z = 6 (Reverse-Z ~ 0.015), occluded by foreground scene depth 0.95.
+        splats[2].PosOpacity = Mathematics::Vector4{2.2f, 0.0f, 6.0f, 0.95f};
+        splats[2].ScalePad = Mathematics::Vector4{0.45f, 0.45f, 0.45f, 0.0f};
+        splats[2].RotQuat = Mathematics::Vector4{1.0f, 0.0f, 0.0f, 0.0f};
+        splats[2].ShDcPad = Mathematics::Vector4{-1.77245385f, -1.77245385f, 1.77245385f, 0.0f};
+
+        auto* sortInit = static_cast<uint32_t*>(sortUpload.Ptr);
+        for (uint32_t i = 0u; i < kPaddedCount; ++i)
+            sortInit[i] = i;
 
         auto makeStorageDesc = [](size_t size, size_t stride, uint32_t extra, const char* name)
         {
@@ -321,14 +410,17 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
         };
         const auto rawBuf = frame.CreateBuffer(
             "Splat.Raw",
-            makeStorageDesc(sizeof(GaussianRawGPU), sizeof(GaussianRawGPU),
+            makeStorageDesc(rawBytes, sizeof(GaussianRawGPU),
                             static_cast<uint32_t>(Rendering::BufferUsage::TransferDst), "Splat.Raw"));
         const auto projBuf = frame.CreateBuffer(
-            "Splat.Proj", makeStorageDesc(sizeof(ProjectedSplatGPU), sizeof(ProjectedSplatGPU), 0u, "Splat.Proj"));
+            "Splat.Proj", makeStorageDesc(projBytes, sizeof(ProjectedSplatGPU), 0u, "Splat.Proj"));
         const auto sortBuf = frame.CreateBuffer(
             "Splat.Sort",
-            makeStorageDesc(sizeof(uint32_t), sizeof(uint32_t),
+            makeStorageDesc(sortBytes, sizeof(uint32_t),
                             static_cast<uint32_t>(Rendering::BufferUsage::TransferDst), "Splat.Sort"));
+
+        const RG::RGTexture rgDepth = frame.ImportExternalTexture(
+            "Splat.SceneDepth", depthTex, Rendering::ResourceState::ShaderResource, Rendering::TextureFormat::R32_FLOAT);
 
         Rendering::TextureDesc td{};
         td.width = kSize;
@@ -351,22 +443,20 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
                 p.Write(rawBuf, RG::RGBufferWrite::CopyDst);
                 p.Write(sortBuf, RG::RGBufferWrite::CopyDst);
             },
-            [rawUpload, sortUpload, rawBuf, sortBuf](RG::RGContext& ctx)
+            [rawUpload, sortUpload, rawBuf, sortBuf, rawBytes, sortBytes](RG::RGContext& ctx)
             {
-                ctx.Cmd->CopyBuffer(rawUpload.Buffer, ctx.GetBuffer(rawBuf), sizeof(GaussianRawGPU), rawUpload.Offset, 0u);
-                ctx.Cmd->CopyBuffer(sortUpload.Buffer, ctx.GetBuffer(sortBuf), sizeof(uint32_t), sortUpload.Offset, 0u);
+                ctx.Cmd->CopyBuffer(rawUpload.Buffer, ctx.GetBuffer(rawBuf), rawBytes, rawUpload.Offset, 0u);
+                ctx.Cmd->CopyBuffer(sortUpload.Buffer, ctx.GetBuffer(sortBuf), sortBytes, sortUpload.Offset, 0u);
             });
 
         const auto paramsUpload = frame.AllocUpload(sizeof(SplatProjectParamsUBO), 256u);
         ASSERT_TRUE(paramsUpload.Valid());
         auto* projPc = static_cast<SplatProjectParamsUBO*>(paramsUpload.Ptr);
-        projPc->ViewMatrix = Mathematics::MakeLookAtLH(
-            Mathematics::Vector3{0.0f, 0.0f, 0.0f}, Mathematics::Vector3{0.0f, 0.0f, 1.0f},
-            Mathematics::Vector3{0.0f, 1.0f, 0.0f});
-        projPc->ProjMatrix = Mathematics::Matrix4x4::PerspectiveReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+        projPc->ViewMatrix = view;
+        projPc->ProjMatrix = proj;
         projPc->ViewportSize = Mathematics::Vector2{static_cast<float>(kSize), static_cast<float>(kSize)};
         projPc->NearZ = 0.1f;
-        projPc->SplatCount = 1u;
+        projPc->SplatCount = kRawCount;
 
         Rendering::DescriptorSetDesc projSetDesc{};
         projSetDesc.layout = projLayout;
@@ -379,20 +469,57 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
                 p.Read(rawBuf, RG::RGBufferRead::Storage);
                 p.Write(projBuf, RG::RGBufferWrite::Storage);
             },
-            [rawBuf, projBuf, projPipeId, projSetDesc, paramsUpload](RG::RGContext& ctx)
+            [rawBuf, projBuf, rawBytes, projBytes, projPipeId, projSetDesc, paramsUpload](RG::RGContext& ctx)
             {
                 auto* dev = ctx.GetDevice();
                 const auto pipe = ctx.GetOrCreatePipelineVariant(projPipeId);
                 ASSERT_TRUE(pipe.IsValid()) << "Splat.Project pipeline invalid";
                 auto ds = dev->CreateDescriptorSet(projSetDesc);
                 ASSERT_TRUE(ds.IsValid()) << "Splat.Project ds invalid";
-                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(rawBuf), 0u, sizeof(GaussianRawGPU));
-                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(projBuf), 0u, sizeof(ProjectedSplatGPU));
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(rawBuf), 0u, rawBytes);
+                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(projBuf), 0u, projBytes);
                 dev->UpdateBufferBinding(ds, 2u, paramsUpload.Buffer, paramsUpload.Offset,
                                          sizeof(SplatProjectParamsUBO));
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
                 ctx.Cmd->Dispatch(1u, 1u, 1u);
+            });
+
+        Rendering::DescriptorSetDesc sortSetDesc{};
+        sortSetDesc.layout = sortLayout;
+        sortSetDesc.transient = true;
+        frame.AddComputePass(
+            "Splat.Sort", Rendering::PassPhase::kDefault,
+            [&](RG::RGPassBuilder& p)
+            {
+                p.UsePipeline(sortPipeId);
+                p.Read(projBuf, RG::RGBufferRead::Storage);
+                p.Write(sortBuf, RG::RGBufferWrite::Storage);
+            },
+            [projBuf, sortBuf, projBytes, sortBytes, sortPipeId, sortSetDesc](RG::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                const auto pipe = ctx.GetOrCreatePipelineVariant(sortPipeId);
+                ASSERT_TRUE(pipe.IsValid()) << "Splat.Sort pipeline invalid";
+                auto ds = dev->CreateDescriptorSet(sortSetDesc);
+                ASSERT_TRUE(ds.IsValid()) << "Splat.Sort ds invalid";
+                const Rendering::BufferHandle sortHw = ctx.GetBuffer(sortBuf);
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(projBuf), 0u, projBytes);
+                dev->UpdateStorageBufferBinding(ds, 1u, sortHw, 0u, sortBytes);
+                ctx.Cmd->SetPipeline(pipe);
+                ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+                for (uint32_t k = 2u; k <= kPaddedCount; k <<= 1u)
+                {
+                    for (uint32_t j = k >> 1u; j >= 1u; j >>= 1u)
+                    {
+                        const SplatSortPC spc{j, k, kPaddedCount, kRawCount};
+                        ctx.Cmd->SetPushConstants(spc);
+                        ctx.Cmd->Dispatch(1u, 1u, 1u);
+                        ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+                            sortHw, Rendering::ResourceState::UnorderedAccess,
+                            Rendering::ResourceState::UnorderedAccess));
+                    }
+                }
             });
 
         Rendering::DescriptorSetDesc renderSetDesc{};
@@ -406,27 +533,31 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
                 p.UsePipeline(renderPipeId);
                 p.Read(projBuf, RG::RGBufferRead::Storage);
                 p.Read(sortBuf, RG::RGBufferRead::Storage);
+                p.Read(rgDepth, RG::RGTextureRead::Sampled);
                 RG::RGAttachmentOps ops{};
                 ops.Load = RG::RGLoadOp::Clear;
                 ops.Store = RG::RGStoreOp::Store;
                 ops.Clear = RG::RGClearValue{ColorLinear{0.0f, 0.0f, 0.0f, 0.0f}};
                 p.AttachColor(0u, target, ops);
             },
-            [projBuf, sortBuf, renderPipeId, renderSetDesc, renderPc](RG::RGContext& ctx)
+            [projBuf, sortBuf, rgDepth, projBytes, sortBytes, renderPipeId, renderSetDesc, pointClamp, renderPc](
+                RG::RGContext& ctx)
             {
                 auto* dev = ctx.GetDevice();
                 const auto pipe = ctx.GetOrCreatePipelineVariant(renderPipeId);
                 ASSERT_TRUE(pipe.IsValid()) << "Splat.Draw pipeline invalid";
                 auto ds = dev->CreateDescriptorSet(renderSetDesc);
                 ASSERT_TRUE(ds.IsValid()) << "Splat.Draw ds invalid";
-                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(projBuf), 0u, sizeof(ProjectedSplatGPU));
-                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(sortBuf), 0u, sizeof(uint32_t));
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(projBuf), 0u, projBytes);
+                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(sortBuf), 0u, sortBytes);
+                dev->UpdateCombinedImageSamplers(ds, 2u, std::vector<Rendering::TextureHandle>{ctx.GetTexture(rgDepth)},
+                                                 std::vector<Rendering::SamplerHandle>{pointClamp});
                 ctx.Cmd->SetViewport(0.0f, 0.0f, static_cast<float>(kSize), static_cast<float>(kSize));
                 ctx.Cmd->SetScissor(0, 0, kSize, kSize);
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->SetPushConstants(renderPc);
                 ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
-                ctx.Cmd->Draw(4u, 1u, 0u, 0u);
+                ctx.Cmd->Draw(4u, kRawCount, 0u, 0u);
             });
 
         frame.AddPass(
@@ -445,17 +576,21 @@ TEST(ThreeppGpuPixelTests, GaussianSplattingProjectsAndDrawsVisiblePixels)
         const auto* pixels = static_cast<const Mathematics::Vector4*>(device->MapBuffer(readback));
         ASSERT_NE(pixels, nullptr);
         const Mathematics::Vector4 center = pixels[32u * kSize + 32u];
+        const Mathematics::Vector4 occludedRight = pixels[32u * kSize + 54u];
         const Mathematics::Vector4 corner = pixels[0u];
-        EXPECT_GT(center.x, 0.5f);
-        EXPECT_LT(center.y, 0.1f);
-        EXPECT_LT(center.z, 0.1f);
-        EXPECT_GT(center.w, 0.5f);
-        EXPECT_LT(corner.x, 0.05f);
+        // Center pixel: near red splat (drawn after far green thanks to bitonic sort) dominates green!
+        EXPECT_GT(center.x, 0.65f);
+        EXPECT_LT(center.y, 0.15f);
+        EXPECT_GT(center.w, 0.80f);
+        // Right pixel: blue splat discarded by Reverse-Z scene depth occluder (0.95).
+        EXPECT_LT(occludedRight.w, 0.05f);
         EXPECT_LT(corner.w, 0.05f);
         device->UnmapBuffer(readback);
     }
 
     EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u);
+    device->DestroySampler(pointClamp);
+    device->DestroyTexture(depthTex);
     device->DestroyBuffer(readback);
     device->Shutdown();
 }
@@ -1183,6 +1318,8 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
                         "uEnvFallback", true),
             MakeBinding(4u, Rendering::DescriptorType::StorageImage, Rendering::kShaderStageCompute, "uRadianceOut"),
             MakeBinding(5u, Rendering::DescriptorType::StorageImage, Rendering::kShaderStageCompute, "uHitDataOut"),
+            MakeBinding(6u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute,
+                        "RtMaterialTable"),
         };
         Rendering::ComputePipelineDesc cpd{};
         cpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(compSpv);
@@ -1191,6 +1328,28 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         cpd.PushConstants.StageMask = Rendering::kShaderStageCompute;
         cpd.DebugName = "RtReflTest.Trace";
         const Rendering::ComputePipelineId pipeId = device->InternComputePipeline(std::move(cpd));
+
+        const auto matUpload = frame.AllocUpload(sizeof(RtInstanceMaterialGPU), 16u);
+        ASSERT_TRUE(matUpload.Valid());
+        auto* matRow = static_cast<RtInstanceMaterialGPU*>(matUpload.Ptr);
+        matRow->BaseColorMetallic = Mathematics::Vector4{0.10f, 0.92f, 0.18f, 0.0f};
+        matRow->EmissiveRoughness = Mathematics::Vector4{0.25f, 0.90f, 0.10f, 0.25f};
+        Rendering::BufferDesc matBd{};
+        matBd.size = sizeof(RtInstanceMaterialGPU);
+        matBd.stride = sizeof(RtInstanceMaterialGPU);
+        matBd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage | Rendering::BufferUsage::TransferDst);
+        matBd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+        matBd.debugName = "RtRefl.MatTable";
+        const auto matBuf = frame.CreateBuffer("RtRefl.MatTable", matBd);
+
+        frame.AddPass(
+            "RtRefl.MatUpload", Rendering::PassPhase::kDefault,
+            [&](RG::RGPassBuilder& p) { p.Write(matBuf, RG::RGBufferWrite::CopyDst); },
+            [matUpload, matBuf](RG::RGContext& ctx)
+            {
+                ctx.Cmd->CopyBuffer(matUpload.Buffer, ctx.GetBuffer(matBuf), sizeof(RtInstanceMaterialGPU),
+                                    matUpload.Offset, 0u);
+            });
 
         const RG::RGTexture rgDepth = frame.ImportExternalTexture(
             "RtRefl.Depth", depthTex, Rendering::ResourceState::ShaderResource, Rendering::TextureFormat::R32_FLOAT);
@@ -1236,10 +1395,11 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
                 p.Read(rgDepth, RG::RGTextureRead::SampledCompute);
                 p.Read(rgNr, RG::RGTextureRead::SampledCompute);
                 p.Read(rgEnv, RG::RGTextureRead::SampledCompute);
+                p.Read(matBuf, RG::RGBufferRead::Storage);
                 p.Write(rgRad, RG::RGTextureWrite::Storage);
                 p.Write(rgHit, RG::RGTextureWrite::Storage);
             },
-            [rgDepth, rgNr, rgEnv, rgRad, rgHit, tlas, pipeId, dsDesc, pointClamp, linearClamp, pc](
+            [rgDepth, rgNr, rgEnv, rgRad, rgHit, matBuf, tlas, pipeId, dsDesc, pointClamp, linearClamp, pc](
                 RG::RGContext& ctx)
             {
                 auto* dev = ctx.GetDevice();
@@ -1260,6 +1420,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
                                                  std::vector<Rendering::SamplerHandle>{linearClamp});
                 dev->UpdateStorageImageBinding(ds, 4u, ctx.GetTexture(rgRad));
                 dev->UpdateStorageImageBinding(ds, 5u, ctx.GetTexture(rgHit));
+                dev->UpdateStorageBufferBinding(ds, 6u, ctx.GetBuffer(matBuf), 0u, sizeof(RtInstanceMaterialGPU));
 
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->SetPushConstants(pc);
@@ -1293,7 +1454,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         const Mathematics::Vector4 mirrorHit = UnpackHalf4At(hitPacked, kSize, 8u, 8u);
         const Mathematics::Vector4 fallbackRad = UnpackHalf4At(radPacked, kSize, 0u, 0u);
         EXPECT_NEAR(mirrorRad.w, 1.0f, 0.05f);
-        EXPECT_TRUE(std::isfinite(mirrorRad.x) && mirrorRad.x > 0.01f);
+        EXPECT_TRUE(std::isfinite(mirrorRad.y) && mirrorRad.y > mirrorRad.x && mirrorRad.y > mirrorRad.z);
         EXPECT_GT(mirrorHit.w, 1.0f);
         EXPECT_NEAR(mirrorHit.y, 2.0f, 0.25f);
         EXPECT_NEAR(fallbackRad.w, 0.4f, 0.05f);
@@ -1315,6 +1476,183 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
     device->DestroyBuffer(instBuf);
     device->DestroyBuffer(ibDev);
     device->DestroyBuffer(vbDev);
+    device->Shutdown();
+}
+
+TEST(ThreeppGpuPixelTests, WorldSpaceUiQuadRendersAndOccludesWithReverseZDepth)
+{
+    std::unique_ptr<Rendering::IDevice> device = CreateHeadlessVulkanDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    const std::vector<uint8_t> vertSpv = ReadSpirvFile("world_space_ui.vert.spv");
+    const std::vector<uint8_t> fragSpv = ReadSpirvFile("world_space_ui.frag.spv");
+    ASSERT_FALSE(vertSpv.empty());
+    ASSERT_FALSE(fragSpv.empty());
+
+    constexpr uint32_t kSize = 64u;
+    std::vector<uint32_t> panelPixels(16u * 16u, 0xFFFFFF00u); // RGBA8 little-endian: R=0, G=255, B=255, A=255 (cyan)
+    std::vector<float> sceneDepthPixels(static_cast<size_t>(kSize) * kSize, 0.0f);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = kSize / 2u; x < kSize; ++x)
+            sceneDepthPixels[static_cast<size_t>(y) * kSize + x] = 0.95f;
+    }
+
+    const Rendering::TextureHandle panelTex = UploadTexture2D(
+        *device, 16u, 16u, Rendering::TextureFormat::RGBA8_UNORM, panelPixels.data(),
+        panelPixels.size() * sizeof(uint32_t), "WorldUI.Panel");
+    const Rendering::TextureHandle depthTex = UploadTexture2D(
+        *device, kSize, kSize, Rendering::TextureFormat::R32_FLOAT, sceneDepthPixels.data(),
+        sceneDepthPixels.size() * sizeof(float), "WorldUI.Depth");
+    const Rendering::SamplerHandle linearClamp =
+        device->CreateSampler(Rendering::SamplerDesc::MaterialLinearClamp("WorldUI.Linear"));
+    const Rendering::SamplerHandle pointClamp =
+        device->CreateSampler(Rendering::SamplerDesc::PointClamp("WorldUI.Point"));
+    const Rendering::BufferHandle readback =
+        device->CreateReadbackBuffer(static_cast<size_t>(kSize) * kSize * sizeof(Mathematics::Vector4), "WorldUI.Read");
+    ASSERT_TRUE(panelTex.IsValid() && depthTex.IsValid() && linearClamp.IsValid() && pointClamp.IsValid() &&
+                readback.IsValid());
+
+    {
+        FramePools pools(device.get());
+        RG::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+
+        Rendering::DescriptorSetLayoutDesc setLayout{};
+        setLayout.debugName = "WorldUITest.Set0";
+        setLayout.bindings = {
+            MakeBinding(0u, Rendering::DescriptorType::UniformBuffer,
+                        Rendering::kShaderStageVertex | Rendering::kShaderStageFragment, "WorldSpaceUIParams"),
+            MakeBinding(1u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageFragment,
+                        "uPanelTex", true),
+            MakeBinding(2u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageFragment,
+                        "uSceneDepth", true),
+        };
+        Rendering::GraphicsPipelineDesc gp{};
+        gp.Kind = Rendering::GraphicsPipelineKind::VertexFragment;
+        gp.VertexShader = std::make_shared<const std::vector<uint8_t>>(vertSpv);
+        gp.PixelShader = std::make_shared<const std::vector<uint8_t>>(fragSpv);
+        gp.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(setLayout));
+        gp.Topology = Rendering::PrimitiveTopology::TriangleStrip;
+        gp.Rasterization.cullMode = Rendering::CullModeFlagBits::None;
+        gp.DepthStencil.depthTestEnable = false;
+        gp.DepthStencil.depthWriteEnable = false;
+        Rendering::ColorBlendAttachmentState blend{};
+        blend.blendEnable = true;
+        blend.srcColorBlendFactor = Rendering::BlendFactor::SrcAlpha;
+        blend.dstColorBlendFactor = Rendering::BlendFactor::OneMinusSrcAlpha;
+        blend.colorBlendOp = Rendering::BlendOp::Add;
+        blend.srcAlphaBlendFactor = Rendering::BlendFactor::One;
+        blend.dstAlphaBlendFactor = Rendering::BlendFactor::OneMinusSrcAlpha;
+        blend.alphaBlendOp = Rendering::BlendOp::Add;
+        gp.ColorBlend.attachments = {blend};
+        gp.DebugName = "WorldUITest.Draw";
+        const Rendering::GraphicsPipelineId pipeId = device->InternGraphicsPipeline(std::move(gp));
+
+        const RG::RGTexture rgPanel = frame.ImportExternalTexture(
+            "WorldUI.Panel", panelTex, Rendering::ResourceState::ShaderResource,
+            Rendering::TextureFormat::RGBA8_UNORM);
+        const RG::RGTexture rgDepth = frame.ImportExternalTexture(
+            "WorldUI.Depth", depthTex, Rendering::ResourceState::ShaderResource, Rendering::TextureFormat::R32_FLOAT);
+
+        Rendering::TextureDesc outDesc{};
+        outDesc.width = kSize;
+        outDesc.height = kSize;
+        outDesc.depth = 1u;
+        outDesc.mipLevels = 1u;
+        outDesc.arrayLayers = 1u;
+        outDesc.sampleCount = 1u;
+        outDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R32G32B32A32_FLOAT);
+        outDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
+                                              Rendering::TextureUsage::ShaderResource |
+                                              Rendering::TextureUsage::TransferSrc);
+        outDesc.debugName = "WorldUI.Color";
+        const RG::RGTexture target = frame.CreateTexture("WorldUI.Color", outDesc);
+
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3{0.0f, 0.0f, 0.0f}, Mathematics::Vector3{0.0f, 0.0f, 1.0f},
+            Mathematics::Vector3{0.0f, 1.0f, 0.0f});
+        const Mathematics::Matrix4x4 proj =
+            Mathematics::Matrix4x4::PerspectiveReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+
+        const auto uboUpload = frame.AllocUpload(sizeof(WorldSpaceUIParamsUBO), 256u);
+        ASSERT_TRUE(uboUpload.Valid());
+        auto* ubo = static_cast<WorldSpaceUIParamsUBO*>(uboUpload.Ptr);
+        ubo->ViewProjRel = proj * view;
+        ubo->CenterRelWidth = Mathematics::Vector4{0.0f, 0.0f, 4.0f, 3.0f};
+        ubo->RightHeight = Mathematics::Vector4{1.0f, 0.0f, 0.0f, 2.0f};
+        ubo->UpLit = Mathematics::Vector4{0.0f, 1.0f, 0.0f, 0.0f};
+        ubo->TintOpacity = Mathematics::Vector4{1.0f, 1.0f, 1.0f, 1.0f};
+        ubo->ViewportSizePad =
+            Mathematics::Vector4{static_cast<float>(kSize), static_cast<float>(kSize), 0.0f, 0.0f};
+
+        Rendering::DescriptorSetDesc dsDesc{};
+        dsDesc.layout = setLayout;
+        dsDesc.transient = true;
+        frame.AddPass(
+            "WorldUI.Draw", Rendering::PassPhase::kDefault,
+            [&](RG::RGPassBuilder& p)
+            {
+                p.UsePipeline(pipeId);
+                p.Read(rgPanel, RG::RGTextureRead::Sampled);
+                p.Read(rgDepth, RG::RGTextureRead::Sampled);
+                RG::RGAttachmentOps ops{};
+                ops.Load = RG::RGLoadOp::Clear;
+                ops.Store = RG::RGStoreOp::Store;
+                ops.Clear = RG::RGClearValue{ColorLinear{0.0f, 0.0f, 0.0f, 0.0f}};
+                p.AttachColor(0u, target, ops);
+            },
+            [rgPanel, rgDepth, uboUpload, pipeId, dsDesc, linearClamp, pointClamp](RG::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                const auto pipe = ctx.GetOrCreatePipelineVariant(pipeId);
+                ASSERT_TRUE(pipe.IsValid()) << "WorldUI.Draw pipeline invalid";
+                auto ds = dev->CreateDescriptorSet(dsDesc);
+                ASSERT_TRUE(ds.IsValid()) << "WorldUI.Draw ds invalid";
+                dev->UpdateBufferBinding(ds, 0u, uboUpload.Buffer, uboUpload.Offset, sizeof(WorldSpaceUIParamsUBO));
+                dev->UpdateCombinedImageSamplers(ds, 1u, std::vector<Rendering::TextureHandle>{ctx.GetTexture(rgPanel)},
+                                                 std::vector<Rendering::SamplerHandle>{linearClamp});
+                dev->UpdateCombinedImageSamplers(ds, 2u, std::vector<Rendering::TextureHandle>{ctx.GetTexture(rgDepth)},
+                                                 std::vector<Rendering::SamplerHandle>{pointClamp});
+                ctx.Cmd->SetViewport(0.0f, 0.0f, static_cast<float>(kSize), static_cast<float>(kSize));
+                ctx.Cmd->SetScissor(0, 0, kSize, kSize);
+                ctx.Cmd->SetPipeline(pipe);
+                ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+                ctx.Cmd->Draw(4u, 1u, 0u, 0u);
+            });
+
+        frame.AddPass(
+            "WorldUI.Readback", Rendering::PassPhase::kFinalize,
+            [&](RG::RGPassBuilder& p)
+            {
+                p.Read(target, RG::RGTextureRead::CopySrc);
+                p.PreventCulling();
+            },
+            [target, readback](RG::RGContext& ctx)
+            { ctx.Cmd->CopyTextureSubresourceToBuffer(ctx.GetTexture(target), 0u, 0u, readback, kSize, kSize); });
+
+        frame.Execute();
+        device->WaitForIdle();
+
+        const auto* pixels = static_cast<const Mathematics::Vector4*>(device->MapBuffer(readback));
+        ASSERT_NE(pixels, nullptr);
+        const Mathematics::Vector4 leftHit = pixels[32u * kSize + 24u];
+        const Mathematics::Vector4 rightOccluded = pixels[32u * kSize + 40u];
+        EXPECT_LT(leftHit.x, 0.05f);
+        EXPECT_GT(leftHit.y, 0.90f);
+        EXPECT_GT(leftHit.z, 0.90f);
+        EXPECT_GT(leftHit.w, 0.90f);
+        EXPECT_LT(rightOccluded.w, 0.05f);
+        device->UnmapBuffer(readback);
+    }
+
+    EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u);
+    device->DestroyBuffer(readback);
+    device->DestroySampler(pointClamp);
+    device->DestroySampler(linearClamp);
+    device->DestroyTexture(depthTex);
+    device->DestroyTexture(panelTex);
     device->Shutdown();
 }
 

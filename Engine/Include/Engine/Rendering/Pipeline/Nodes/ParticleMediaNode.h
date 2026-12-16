@@ -35,6 +35,7 @@ class ParticleMediaNode final : public IRenderPipelineNode
     std::string m_Id;
     std::string m_OutputKey = "VolumetricClouds";
     bool m_Enabled = false;
+    bool m_UsedWorldStamps = false;
     Rendering::ParticleMediaGrid m_Grid;
 
     bool m_LoadAttempted = false;

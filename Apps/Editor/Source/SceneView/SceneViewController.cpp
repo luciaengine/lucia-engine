@@ -3275,6 +3275,14 @@ Editor::SceneTools::ScenePointerCamera SceneViewController::PointerCamera() cons
     camera.FieldOfViewDeg = GetSceneViewFieldOfViewDeg();
     camera.OrthoHeight = GetGizmoOrthoHeightOrZero();
     camera.IsEditor2D = m_Is2DMode;
+    if (m_RenderServices && m_CameraId != 0)
+    {
+        if (const auto* lens = m_RenderServices->Views().FindCameraLensDistortion(m_CameraId);
+            lens && lens->Enabled)
+        {
+            camera.LensDistortion = *lens;
+        }
+    }
     return camera;
 }
 
