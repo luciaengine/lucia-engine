@@ -1,11 +1,13 @@
 #pragma once
 
+#include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <cstddef>
@@ -154,6 +156,75 @@ private:
     Rendering::ComputePipelineId m_SplashPipe{};
     Rendering::ComputePipelineId m_DripPipe{};
     bool m_Initialized = false;
+};
+
+struct WeatherContactWorldConfig
+{
+    uint32 gridRes = 64u;
+    float cellSize = 0.25f;
+    float waveSpeed = 2.0f;
+    float waveDamping = 0.96f;
+    float spongeCells = 4.0f;
+    float trailDecay = 0.05f;
+    float foamDecay = 0.2f;
+    float rainWetRate = 0.1f;
+    float maxHeight = 1.0f;
+    uint32 maxSplashes = 64u;
+    uint32 maxDrips = 32u;
+    float groundY = 0.0f;
+    Mathematics::Vector3 windVel{0.0f, 0.0f, 0.0f};
+};
+
+/// Per-world weather surface contact field, rain splash, and overhang drip simulation feature.
+class WeatherContactFeature final : public IRenderFeature
+{
+public:
+    ~WeatherContactFeature() override;
+
+    void OnDeviceRebuilt(Rendering::IDevice* device) override;
+
+    void SetWorldConfig(uint64_t worldId, const WeatherContactWorldConfig& config);
+    void SetWorldStamps(uint64_t worldId, std::vector<WeatherContactStampGPU> stamps);
+    void SetWorldDripEmitters(uint64_t worldId, std::vector<WeatherDripEmitterGPU> emitters);
+    void ClearWorld(uint64_t worldId);
+    bool HasWorldData(uint64_t worldId) const;
+
+    bool DeclareFrame(Rendering::RenderGraph::RGFrame& frame,
+                      Rendering::IDevice& device,
+                      uint64_t worldId,
+                      uint32_t viewId,
+                      const Mathematics::Vector3& focusPos,
+                      const Mathematics::Matrix4x4& invViewProj,
+                      Rendering::RenderGraph::RGTexture depthTex,
+                      Rendering::RenderGraph::RGTexture normalTex,
+                      float rainIntensity,
+                      float deltaTime);
+
+    uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
+    void Shutdown();
+
+private:
+    struct WorldEntry
+    {
+        WeatherContactWorldConfig config{};
+        std::vector<WeatherContactStampGPU> stamps;
+        std::vector<WeatherDripEmitterGPU> dripEmitters;
+        bool configured = false;
+    };
+
+    struct WorldRuntime
+    {
+        Mathematics::Vector2 prevMinXZ{};
+        bool hasPrevWindow = false;
+        uint32 pingPong = 0u;
+        uint32 frameIndex = 0u;
+    };
+
+    Rendering::IDevice* m_Device = nullptr;
+    WeatherContactFieldPass m_Pass;
+    FlatMap<uint64_t, WorldEntry> m_Worlds;
+    FlatMap<uint64_t, WorldRuntime> m_Runtime;
+    uint64_t m_DispatchedFrameCount = 0u;
 };
 
 } // namespace GameEngine::Engine::Renderer

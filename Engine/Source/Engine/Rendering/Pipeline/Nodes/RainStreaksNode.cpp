@@ -6,8 +6,10 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Engine/Rendering/WeatherContactField.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -175,6 +177,19 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     IDevice* device = rs.GetDevice();
     const RenderGraph::RGTexture inputTex = d.ResolveTexture(m_InputRef);
     const PostProcessSettings& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+
+    if (auto* wc = rs.GetFeature<WeatherContactFeature>(); wc && wc->HasWorldData(d.View.worldId))
+    {
+        const RenderGraph::RGTexture depthTex = d.ResolveTexture(m_DepthRef);
+        const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
+        if (device && camera)
+        {
+            const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
+            const float rainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
+            wc->DeclareFrame(d.Frame, *device, d.View.worldId, static_cast<uint32_t>(d.View.id), focus,
+                             Mathematics::Inverse(camera->viewProj), depthTex, {}, rainIntensity, 1.0f / 60.0f);
+        }
+    }
 
     auto passthrough = [&]()
     {

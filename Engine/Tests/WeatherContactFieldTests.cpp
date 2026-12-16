@@ -352,3 +352,54 @@ TEST(WeatherContactFieldTest, GpuOverhangDripsFormDetachFallUnderGravityAndImpac
     device->DestroyBuffer(dripBuf);
     device->Shutdown();
 }
+
+TEST(WeatherContactFieldTest, WeatherContactFeatureDeclaresFieldSplashesAndDrips)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    constexpr uint64_t kWorldId = 19u;
+
+    const std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    ASSERT_TRUE(depthTex.IsValid());
+
+    WeatherContactFeature feature;
+    WeatherContactWorldConfig cfg{};
+    cfg.gridRes = 32u;
+    cfg.cellSize = 0.25f;
+    cfg.maxSplashes = 16u;
+    cfg.maxDrips = 16u;
+    cfg.windVel = {1.5f, 0.0f, 0.0f};
+    feature.SetWorldConfig(kWorldId, cfg);
+    feature.SetWorldStamps(kWorldId, {MakeWeatherRippleStamp({0.0f, 0.0f}, 1.0f, 2.0f)});
+    feature.SetWorldDripEmitters(kWorldId, {
+        {Mathematics::Vector4(1.0f, 3.0f, -1.0f, 0.0f), Mathematics::Vector4(4.0f, 0.0f, 0.0f, 0.0f)},
+    });
+    EXPECT_TRUE(feature.HasWorldData(kWorldId));
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    for (uint32 step = 0u; step < 2u; ++step)
+    {
+        frame.BeginFrame(step);
+        const RG::RGTexture depthRG = frame.ImportExternalTexture(
+            "WeatherFeat.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        ASSERT_TRUE(feature.DeclareFrame(frame, *device, kWorldId, 0u, {0.0f, 5.0f, 0.0f},
+                                         MakePlanarOrthoInverseViewProj(4.0f), depthRG, {}, 0.9f, 0.05f));
+        frame.Execute();
+        device->WaitForIdle();
+    }
+    EXPECT_EQ(feature.GetDispatchedFrameCount(), 2u);
+
+    feature.Shutdown();
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
