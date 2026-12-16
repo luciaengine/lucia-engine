@@ -165,6 +165,20 @@ private:
     JSAtom m_AtomOrthoSize = JS_ATOM_NULL;
     JSAtom m_AtomPerspective = JS_ATOM_NULL;
     JSAtom m_AtomOutlineGeoId = JS_ATOM_NULL;
+    JSAtom m_AtomHasMaterial = JS_ATOM_NULL;
+    JSAtom m_AtomBaseColor = JS_ATOM_NULL;
+    JSAtom m_AtomRoughness = JS_ATOM_NULL;
+    JSAtom m_AtomMetallic = JS_ATOM_NULL;
+    JSAtom m_AtomEmissive = JS_ATOM_NULL;
+    JSAtom m_AtomEmissiveIntensity = JS_ATOM_NULL;
+    JSAtom m_AtomDoubleSided = JS_ATOM_NULL;
+    JSAtom m_AtomLightKind = JS_ATOM_NULL;
+    JSAtom m_AtomLightColor = JS_ATOM_NULL;
+    JSAtom m_AtomLightIntensity = JS_ATOM_NULL;
+    JSAtom m_AtomLightRange = JS_ATOM_NULL;
+    JSAtom m_AtomLightInnerAngle = JS_ATOM_NULL;
+    JSAtom m_AtomLightOuterAngle = JS_ATOM_NULL;
+    JSAtom m_AtomLightCastShadow = JS_ATOM_NULL;
 
     std::unordered_map<uint32_t, CachedProgramBridgeMeta> m_ProgramMetaCache;
 };

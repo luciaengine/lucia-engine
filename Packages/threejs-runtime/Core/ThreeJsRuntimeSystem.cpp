@@ -92,21 +92,6 @@ std::filesystem::path ResolveRuntimeScriptPath(std::string_view stored, const st
     return p.lexically_normal();
 }
 
-WebGLPathTracingSettings PathTracingFromComponent(const Components::ThreeJsScene& comp)
-{
-    WebGLPathTracingSettings s{};
-    s.Enabled = comp.PathTracingEnabled;
-    s.MaxBounces = std::clamp(comp.PathTracingMaxBounces, 1u, 12u);
-    s.SamplesPerPixel = std::clamp(comp.PathTracingSamplesPerPixel, 1u, 16u);
-    s.Accumulate = comp.PathTracingAccumulate;
-    s.Exposure = std::max(0.05f, comp.PathTracingExposure);
-    s.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
-    s.Denoise = comp.PathTracingDenoise;
-    s.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
-    s.DenoiseIterations = std::clamp(comp.PathTracingDenoiseIterations, 0u, 8u);
-    return s;
-}
-
 } // namespace
 
 ThreeJsRuntimeSystem::ThreeJsRuntimeSystem(Engine::Renderer::RenderServices* renderServices)
@@ -226,9 +211,6 @@ void ThreeJsRuntimeSystem::Update(ECS::World& world, float32 deltaTime)
             return;
         }
 
-        if (activeComp.PathTracingEnabled)
-            m_Session->WebGLRenderer().SetPathTracingSettings(PathTracingFromComponent(activeComp));
-
         m_CurrentEntity = activeEntity;
         m_CurrentEntryKey = desiredKey;
         m_FailedKey.clear();
@@ -239,6 +221,7 @@ void ThreeJsRuntimeSystem::Update(ECS::World& world, float32 deltaTime)
             });
     }
 
+    m_Session->SyncNativePathTracingFromComponent(activeComp);
     m_InputForwarder.ForwardInput(*m_Session, EngineCore::GetInstance().GetInputSystem());
 
     std::string tickErr;
@@ -255,6 +238,9 @@ ThreeJsRuntimeSystem::HandleExternalPresent(Rendering::RenderGraph::RGFrame& fra
 {
     Engine::Renderer::RenderServices::ExternalRuntimePresentResult result{};
     if (!m_Session || !m_Session->IsRunning())
+        return result;
+
+    if (m_Session->SceneMirror().IsNativePathTracingActive())
         return result;
 
     NativeWebGLRenderer& gl = m_Session->WebGLRenderer();

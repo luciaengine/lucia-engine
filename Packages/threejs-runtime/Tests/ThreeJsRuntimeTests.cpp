@@ -43,6 +43,8 @@
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
+#include "Components/Rendering/PostProcessVolume.h"
 #include "Components/RuntimeOnlyEntity.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
@@ -50,6 +52,8 @@
 #include "Engine/Build/AssetCollector.h"
 #include "Engine/PageResources/PageReflection.h"
 #include "Engine/PageResources/PageResourceContext.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
@@ -7586,21 +7590,29 @@ gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
     auto& engine = EngineCore::GetInstance();
+    std::error_code cwdEc;
+    const std::filesystem::path savedCwd = std::filesystem::current_path(cwdEc);
     struct Cleanup
     {
         EngineCore& Engine;
         Engine::Renderer::RenderServices& Rs;
         const std::filesystem::path& Dir;
+        std::filesystem::path PrevCwd;
         bool EngineInitialized = false;
         ~Cleanup()
         {
             if (EngineInitialized)
                 Engine.Shutdown();
             Rs.Shutdown();
+            if (!PrevCwd.empty())
+            {
+                std::error_code restoreEc;
+                std::filesystem::current_path(PrevCwd, restoreEc);
+            }
             std::error_code rmEc;
             std::filesystem::remove_all(Dir, rmEc);
         }
-    } guard{engine, renderServices, tempDir};
+    } guard{engine, renderServices, tempDir, savedCwd};
 
     ApplicationConfig appCfg{};
     appCfg.AssetDirectory = (tempDir / "Assets").string();
@@ -8035,6 +8047,395 @@ canvas.addEventListener('touchend', (e) => {
     EXPECT_EQ(snap["events"][3].value("type", ""), "touchend");
     EXPECT_EQ(snap["events"][3].value("len", 0), 1);
     EXPECT_EQ(snap["events"][3].value("changed", 0), 1);
+}
+
+TEST(ThreeJsRuntimeTests, RealWebGpuRendererMeshStandardNodeMaterialAndComputeWgsl)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    if (!std::filesystem::exists(sourceRoot / "Apps/WebLibrary/ts/node_modules/three/build/three.webgpu.js"))
+        GTEST_SKIP() << "three.webgpu.js not present";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_webgpu_pbr_compute_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.mjs";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as THREE from 'three/webgpu';
+import { Fn, instanceIndex, storage, vec4, ambientLight } from 'three/tsl';
+
+const canvas = document.createElement('canvas');
+canvas.width = 64;
+canvas.height = 64;
+
+const renderer = new THREE.WebGPURenderer({ canvas, antialias: false });
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1.0, 0.1, 50);
+camera.position.set(0, 0, 3.2);
+camera.lookAt(0, 0, 0);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 3.0);
+dirLight.position.set(1.5, 2.0, 3.0);
+scene.add(dirLight);
+
+const ptLight = new THREE.PointLight(0xffffff, 2.5, 20);
+ptLight.position.set(-1.0, 1.0, 2.5);
+scene.add(ptLight);
+
+const ambLight = new THREE.AmbientLight(0xffffff, 0.8);
+scene.add(ambLight);
+
+const storageAttr = new THREE.StorageBufferAttribute(4, 4);
+const storageNode = storage(storageAttr, 'vec4', 4);
+const computeWrite = Fn(() => {
+    storageNode.element(instanceIndex).assign(vec4(0.12, 0.92, 0.30, 1.0));
+})().compute(4);
+
+const pbrMat = new THREE.MeshStandardNodeMaterial({
+    roughness: 0.4,
+    metalness: 0.05,
+});
+pbrMat.colorNode = storageNode.element(0).xyz;
+
+const mesh = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, 1.0), pbrMat);
+scene.add(mesh);
+
+globalThis.__pbrComputeState = { ok: false, err: '', computeRan: false };
+
+(async () => {
+    try {
+        await renderer.init();
+        renderer.setSize(64, 64, false);
+        await renderer.computeAsync(computeWrite);
+        globalThis.__pbrComputeState.computeRan = true;
+        await renderer.renderAsync(scene, camera);
+        globalThis.__pbrComputeState.ok = true;
+    } catch (e) {
+        globalThis.__pbrComputeState.err = String(e && (e.message || e)) + '\n' + (e && e.stack ? e.stack : '');
+    }
+})();
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    bool done = false;
+    bool computeRan = false;
+    for (int i = 0; i < 60 && !done; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue st = JS_GetPropertyStr(ctx, g, "__pbrComputeState");
+        JSValue okv = JS_GetPropertyStr(ctx, st, "ok");
+        JSValue compv = JS_GetPropertyStr(ctx, st, "computeRan");
+        JSValue errv = JS_GetPropertyStr(ctx, st, "err");
+        done = (JS_ToBool(ctx, okv) > 0);
+        computeRan = (JS_ToBool(ctx, compv) > 0);
+        if (const char* es = JS_ToCString(ctx, errv))
+        {
+            if (*es)
+            {
+                FAIL() << "Real WebGPURenderer MeshStandardNodeMaterial + computeAsync failed: " << es;
+            }
+            JS_FreeCString(ctx, es);
+        }
+        JS_FreeValue(ctx, errv);
+        JS_FreeValue(ctx, compv);
+        JS_FreeValue(ctx, okv);
+        JS_FreeValue(ctx, st);
+        JS_FreeValue(ctx, g);
+    }
+    EXPECT_TRUE(done);
+    EXPECT_TRUE(computeRan);
+    EXPECT_TRUE(session.WebGpuBridge().IsActive());
+    EXPECT_GT(session.WebGpuBridge().CompiledShaderModuleCount(), 0u);
+    EXPECT_GT(session.SceneMirror().OwnedEntityCount(), 0u);
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 64u);
+    ASSERT_EQ(outH, 64u);
+
+    const size_t midIdx = (32u * 64u + 32u) * 4u;
+    EXPECT_GT(rgba[midIdx + 1u], 60u);
+    EXPECT_GT(rgba[midIdx + 1u], rgba[midIdx + 0u]);
+    EXPECT_GT(rgba[midIdx + 1u], rgba[midIdx + 2u]);
+
+    // Verify Real WebGPU + PathTracingEnabled automatically selects unified native PathTracing mode
+    Components::ThreeJsScene ptComp{};
+    ptComp.PathTracingEnabled = true;
+    ptComp.UseNativePathTracer = false;
+    session.SyncNativePathTracingFromComponent(ptComp);
+    EXPECT_TRUE(session.SceneMirror().IsNativePathTracingActive());
+    EXPECT_TRUE(session.GetStatus().NativePathTracingActive);
+    EXPECT_FALSE(session.WebGLRenderer().PathTracingSettings().Enabled);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsSceneMirrorUnifiesMeshesMaterialsLightsWithNativePathTracingService)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    RegisterThreeJsSceneComponentAndSchema();
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_unified_mirror_pt_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.mjs";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(64, 64);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1.0, 0.1, 100);
+camera.position.set(0, 1.5, 5);
+camera.lookAt(0, 0, 0);
+
+const mat = new THREE.MeshStandardMaterial({
+    color: 0xcc4422,
+    roughness: 0.25,
+    metalness: 0.75,
+    emissive: 0x112233,
+    emissiveIntensity: 2.0,
+    side: THREE.DoubleSide,
+});
+const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 8), mat);
+sphere.name = 'HeroSphere';
+scene.add(sphere);
+
+// Geometry intentionally without normals to exercise computed fallback vertex normals
+const noNormGeo = new THREE.BufferGeometry();
+noNormGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+    -1, -1, 0,
+     1, -1, 0,
+     0,  1, 0,
+]), 3));
+const tri = new THREE.Mesh(noNormGeo, new THREE.MeshStandardMaterial({ color: 0x22cc44 }));
+tri.name = 'NoNormalTri';
+scene.add(tri);
+
+const sun = new THREE.DirectionalLight(0xfff0d0, 2.5);
+sun.name = 'KeySun';
+sun.castShadow = true;
+sun.position.set(3, 4, 2);
+sun.target.position.set(0, 0, 0);
+scene.add(sun);
+scene.add(sun.target);
+
+const bulb = new THREE.PointLight(0x88ccff, 3.5, 12);
+bulb.name = 'FillBulb';
+bulb.position.set(-2, 1.5, 1);
+scene.add(bulb);
+
+renderer.render(scene, camera);
+)JS";
+    }
+
+    Engine::Renderer::RenderServices renderServices;
+    ASSERT_TRUE(renderServices.Initialize(device));
+    struct RsCleanup
+    {
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Dir;
+        ~RsCleanup()
+        {
+            Rs.Shutdown();
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+        }
+    } cleanup{renderServices, tempDir};
+
+    ECS::World world;
+    const ECS::EntityHandle rootEntity = world.CreateEntity();
+    Components::ThreeJsScene sceneComp{};
+    SetEntryScript(sceneComp, entryJs.string());
+    sceneComp.PathTracingEnabled = false;
+    sceneComp.UseNativePathTracer = false;
+    world.AddComponentImmediate<Components::ThreeJsScene>(rootEntity, sceneComp);
+
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, false};
+    config.MirrorRootEntity = rootEntity;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, &renderServices, nullptr, error)) << error;
+
+    // Schema round-trip persistence for UseNativePathTracer
+    {
+        ECS::World schemaWorldA;
+        const ECS::EntityHandle sRootA = schemaWorldA.CreateEntity();
+        schemaWorldA.AddComponentImmediate(sRootA, Components::Name{Components::MakeName("Three.js Scene")});
+        Components::ThreeJsScene src{};
+        SetEntryScript(src, "Scripts/unified.mjs");
+        src.PathTracingEnabled = true;
+        src.UseNativePathTracer = true;
+        schemaWorldA.AddComponentImmediate(sRootA, src);
+
+        const std::filesystem::path schemaScenePath = tempDir / "UnifiedPt.scene";
+        Scene::SceneWriteOptions writeOpts{};
+        writeOpts.ensureSceneEntityTags = true;
+        const auto writeRes = Scene::WriteSceneFile(schemaWorldA, schemaScenePath, writeOpts);
+        ASSERT_TRUE(static_cast<bool>(writeRes)) << (writeRes.Error ? writeRes.Error->message : "write error");
+
+        ECS::World schemaWorldB;
+        const auto readRes = Scene::ReadSceneInto(schemaWorldB, schemaScenePath);
+        ASSERT_TRUE(static_cast<bool>(readRes)) << (readRes.Error ? readRes.Error->message : "read error");
+        bool checked = false;
+        schemaWorldB.Query<ECS::Read<Components::ThreeJsScene>>().Each(
+            [&](ECS::EntityHandle, const Components::ThreeJsScene& loaded) {
+                EXPECT_TRUE(loaded.PathTracingEnabled);
+                EXPECT_TRUE(loaded.UseNativePathTracer);
+                checked = true;
+            });
+        EXPECT_TRUE(checked);
+    }
+
+    // Before enabling unified mode: no native MeshRenderer, Light, or PathTracingEffect volume
+    int mrCount = 0, lightCount = 0, ptVolCount = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>>().Each([&](ECS::EntityHandle, const Components::MeshRenderer&) {
+        ++mrCount;
+    });
+    world.Query<ECS::Read<Components::Light>>().Each([&](ECS::EntityHandle, const Components::Light&) {
+        ++lightCount;
+    });
+    world.Query<ECS::Read<Components::PathTracingEffect>>().Each(
+        [&](ECS::EntityHandle, const Components::PathTracingEffect&) { ++ptVolCount; });
+    EXPECT_EQ(mrCount, 0);
+    EXPECT_EQ(lightCount, 0);
+    EXPECT_EQ(ptVolCount, 0);
+
+    // Enable unified native path tracer mode
+    sceneComp.PathTracingEnabled = true;
+    sceneComp.UseNativePathTracer = true;
+    sceneComp.PathTracingMaxBounces = 6;
+    sceneComp.PathTracingSamplesPerPixel = 4;
+    session.SyncNativePathTracingFromComponent(sceneComp);
+
+    EXPECT_TRUE(session.SceneMirror().IsNativePathTracingActive());
+    EXPECT_TRUE(session.GetStatus().NativePathTracingActive);
+    EXPECT_FALSE(session.WebGLRenderer().PathTracingSettings().Enabled);
+
+    int sphereCount = 0, triCount = 0, dirLightCount = 0, ptLightCount = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::Name>>().Each(
+        [&](ECS::EntityHandle, const Components::MeshRenderer& mr, const Components::Name& nm) {
+            const std::string_view nameStr = nm.View();
+            if (nameStr == "HeroSphere" || nameStr == "NoNormalTri")
+            {
+                EXPECT_NE(mr.meshGpuHandleId, 0u);
+                EXPECT_FALSE(mr.materialAssetGuid.IsNull());
+                EXPECT_EQ(mr.shadowCasting, Components::ShadowCasting::On);
+                const auto* mat = renderServices.Materials().Registry().Find(mr.materialAssetGuid.ToGuid());
+                EXPECT_NE(mat, nullptr);
+                if (nameStr == "HeroSphere")
+                    ++sphereCount;
+                else
+                    ++triCount;
+            }
+        });
+    EXPECT_EQ(sphereCount, 1);
+    EXPECT_EQ(triCount, 1);
+
+    world.Query<ECS::Read<Components::Light>, ECS::Read<Components::Name>, ECS::Read<Components::Transform>>().Each(
+        [&](ECS::EntityHandle, const Components::Light& l, const Components::Name& nm, const Components::Transform& tf) {
+            const std::string_view nameStr = nm.View();
+            if (nameStr == "KeySun")
+            {
+                EXPECT_EQ(l.Type, Components::LightType::Directional);
+                EXPECT_TRUE(l.CastsShadows);
+                EXPECT_FLOAT_EQ(l.Intensity, 2.5f);
+                // Lucia +Z forward column should point toward target (negative of sun position (3, 4, -2) in LH)
+                const float* b = tf.Basis.Data();
+                EXPECT_LT(b[6], -0.1f);
+                EXPECT_LT(b[7], -0.1f);
+                EXPECT_GT(b[8], 0.1f);
+                ++dirLightCount;
+            }
+            else if (nameStr == "FillBulb")
+            {
+                EXPECT_EQ(l.Type, Components::LightType::Point);
+                EXPECT_FLOAT_EQ(l.Intensity, 3.5f);
+                EXPECT_FLOAT_EQ(l.Range, 12.0f);
+                ++ptLightCount;
+            }
+        });
+    EXPECT_EQ(dirLightCount, 1);
+    EXPECT_EQ(ptLightCount, 1);
+
+    int activePtVolumes = 0;
+    world.Query<ECS::Read<Components::PostProcessVolume>, ECS::Read<Components::PathTracingEffect>>().Each(
+        [&](ECS::EntityHandle, const Components::PostProcessVolume& vol, const Components::PathTracingEffect& pt) {
+            EXPECT_TRUE(vol.IsGlobal);
+            EXPECT_TRUE(pt.Enabled);
+            EXPECT_EQ(pt.MaxBounces, 6);
+            EXPECT_EQ(pt.SamplesPerPixel, 4);
+            EXPECT_TRUE(pt.AdaptiveResolution);
+            ++activePtVolumes;
+        });
+    EXPECT_EQ(activePtVolumes, 1);
+
+    // Turning off PathTracing cleanly removes MeshRenderer, Light, and PathTracingEffect volume
+    sceneComp.PathTracingEnabled = false;
+    session.SyncNativePathTracingFromComponent(sceneComp);
+    EXPECT_FALSE(session.SceneMirror().IsNativePathTracingActive());
+
+    mrCount = 0;
+    lightCount = 0;
+    ptVolCount = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>>().Each([&](ECS::EntityHandle, const Components::MeshRenderer&) {
+        ++mrCount;
+    });
+    world.Query<ECS::Read<Components::Light>>().Each([&](ECS::EntityHandle, const Components::Light&) {
+        ++lightCount;
+    });
+    world.Query<ECS::Read<Components::PathTracingEffect>>().Each(
+        [&](ECS::EntityHandle, const Components::PathTracingEffect&) { ++ptVolCount; });
+    EXPECT_EQ(mrCount, 0);
+    EXPECT_EQ(lightCount, 0);
+    EXPECT_EQ(ptVolCount, 0);
+
+    session.Stop();
 }
 
 } // namespace

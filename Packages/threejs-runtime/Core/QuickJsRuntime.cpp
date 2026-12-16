@@ -1054,7 +1054,42 @@ const char* BuildVirtualModuleSource(std::string_view virtualSpec)
     {
         return "import * as _threeRaw from 'three/__raw__';\n"
                "export * from 'three/__raw__';\n"
-               "export const WebGLRenderer = globalThis.__LuciaNativeWebGLRenderer || _threeRaw.WebGLRenderer;\n";
+               "class _FallbackWebGLRendererSync extends _threeRaw.WebGLRenderer {\n"
+               "    render(scene, camera) {\n"
+               "        if (scene && scene.isScene && typeof globalThis.__luciaSyncMirrorFromScene === 'function') {\n"
+               "            globalThis.__luciaSyncMirrorFromScene(scene, camera);\n"
+               "        }\n"
+               "        return super.render(scene, camera);\n"
+               "    }\n"
+               "}\n"
+               "export const WebGLRenderer = globalThis.__LuciaNativeWebGLRenderer || _FallbackWebGLRendererSync;\n";
+    }
+    if (virtualSpec == "__lucia_three_webgpu_real__")
+    {
+        return "import * as _webgpuRaw from 'three/webgpu/__raw__';\n"
+               "export * from 'three/webgpu/__raw__';\n"
+               "const _WebGPURendererCtor = _webgpuRaw.WebGPURenderer;\n"
+               "if (_WebGPURendererCtor && _WebGPURendererCtor.prototype && !_WebGPURendererCtor.prototype.__luciaMirrorWrapped) {\n"
+               "    _WebGPURendererCtor.prototype.__luciaMirrorWrapped = true;\n"
+               "    const _origRender = _WebGPURendererCtor.prototype.render;\n"
+               "    const _origRenderAsync = _WebGPURendererCtor.prototype.renderAsync;\n"
+               "    if (typeof _origRender === 'function') {\n"
+               "        _WebGPURendererCtor.prototype.render = function(scene, camera) {\n"
+               "            if (scene && scene.isScene && typeof globalThis.__luciaSyncMirrorFromScene === 'function') {\n"
+               "                globalThis.__luciaSyncMirrorFromScene(scene, camera);\n"
+               "            }\n"
+               "            return _origRender.call(this, scene, camera);\n"
+               "        };\n"
+               "    }\n"
+               "    if (typeof _origRenderAsync === 'function') {\n"
+               "        _WebGPURendererCtor.prototype.renderAsync = function(scene, camera) {\n"
+               "            if (scene && scene.isScene && typeof globalThis.__luciaSyncMirrorFromScene === 'function') {\n"
+               "                globalThis.__luciaSyncMirrorFromScene(scene, camera);\n"
+               "            }\n"
+               "            return _origRenderAsync.call(this, scene, camera);\n"
+               "        };\n"
+               "    }\n"
+               "}\n";
     }
     if (virtualSpec == "__lucia_three_webgpu__")
     {
@@ -2612,12 +2647,21 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
         return "__lucia_threert_three__";
     if (clean == "@threert/scene" && !m_Config.ThreeRoot.empty())
         return "__lucia_threert_scene__";
-    if (clean == "three/webgpu" && !m_Config.ThreeRoot.empty())
+    if (clean == "three/webgpu/__raw__" && !m_Config.ThreeRoot.empty())
     {
 #ifdef GE_THREEJS_HAS_WGPU
         const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
         if (std::filesystem::exists(realWebGpu))
             return realWebGpu.string();
+#endif
+        return "__lucia_three_webgpu__";
+    }
+    if (clean == "three/webgpu" && !m_Config.ThreeRoot.empty())
+    {
+#ifdef GE_THREEJS_HAS_WGPU
+        const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
+        if (std::filesystem::exists(realWebGpu))
+            return "__lucia_three_webgpu_real__";
 #endif
         return "__lucia_three_webgpu__";
     }

@@ -20,6 +20,10 @@
 namespace GameEngine
 {
 class HostViews;
+namespace Components
+{
+struct ThreeJsScene;
+}
 namespace ECS
 {
 class World;
@@ -72,6 +76,7 @@ struct ThreeJsSessionStatus
     uint64_t WebGpuCpuReadbackFrames = 0;
     bool PathTracingSupported = false;
     bool PathTracingEnabled = false;
+    bool NativePathTracingActive = false;
     bool PathTracingDenoise = true;
     uint32_t PathTracingSamples = 0;
     bool ClockPaused = false;
@@ -117,6 +122,7 @@ public:
     const NativeWebGpuBridge& WebGpuBridge() const { return m_WebGpuBridge; }
     ThreeJsSceneMirror& SceneMirror() { return m_SceneMirror; }
     const ThreeJsSceneMirror& SceneMirror() const { return m_SceneMirror; }
+    void SyncNativePathTracingFromComponent(const Components::ThreeJsScene& comp);
     void RecordGpuTimingSample(double gpuMs);
 
 private:

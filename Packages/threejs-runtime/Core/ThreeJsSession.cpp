@@ -1,4 +1,5 @@
 #include "ThreeJsSession.h"
+#include "ThreeJsSceneComponent.h"
 #include "ThreeJsSceneSchema.h"
 
 #include "Engine/Rendering/RenderServices.h"
@@ -250,6 +251,35 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
     return true;
 }
 
+void ThreeJsSession::SyncNativePathTracingFromComponent(const Components::ThreeJsScene& comp)
+{
+    const bool externalActive = m_WebGL2Context.IsActive() || m_WebGpuBridge.IsActive();
+    const bool useUnified = comp.PathTracingEnabled && (comp.UseNativePathTracer || externalActive);
+
+    NativePathTracingSyncConfig ptCfg{};
+    ptCfg.PathTracingEnabled = useUnified;
+    ptCfg.MaxBounces = static_cast<int32_t>(std::clamp(comp.PathTracingMaxBounces, 1u, 12u));
+    ptCfg.SamplesPerPixel = static_cast<int32_t>(std::clamp(comp.PathTracingSamplesPerPixel, 1u, 16u));
+    ptCfg.Accumulate = comp.PathTracingAccumulate;
+    ptCfg.Denoise = comp.PathTracingDenoise;
+    ptCfg.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
+    ptCfg.DenoiseIterations = static_cast<int32_t>(std::clamp(comp.PathTracingDenoiseIterations, 1u, 5u));
+    ptCfg.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
+    m_SceneMirror.SetNativePathTracingMode(useUnified, ptCfg);
+
+    WebGLPathTracingSettings glPt{};
+    glPt.Enabled = comp.PathTracingEnabled && !useUnified;
+    glPt.MaxBounces = std::clamp(comp.PathTracingMaxBounces, 1u, 12u);
+    glPt.SamplesPerPixel = std::clamp(comp.PathTracingSamplesPerPixel, 1u, 16u);
+    glPt.Accumulate = comp.PathTracingAccumulate;
+    glPt.Exposure = std::max(0.05f, comp.PathTracingExposure);
+    glPt.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
+    glPt.Denoise = comp.PathTracingDenoise;
+    glPt.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
+    glPt.DenoiseIterations = std::clamp(comp.PathTracingDenoiseIterations, 1u, 5u);
+    m_WebGLRenderer.SetPathTracingSettings(glPt);
+}
+
 void ThreeJsSession::RecordGpuTimingSample(double gpuMs)
 {
     m_EmaGpuRecordMs = (m_EmaGpuRecordMs <= 0.0) ? gpuMs : (m_EmaGpuRecordMs * 0.85 + gpuMs * 0.15);
@@ -292,8 +322,9 @@ ThreeJsSessionStatus ThreeJsSession::GetStatus() const
     status.WebGpuZeroCopyActive = m_WebGpuBridge.IsZeroCopyActive();
     status.WebGpuZeroCopyFrames = m_WebGpuBridge.ZeroCopyFrameCount();
     status.WebGpuCpuReadbackFrames = m_WebGpuBridge.CpuReadbackFrameCount();
-    status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported();
-    status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled;
+    status.NativePathTracingActive = m_SceneMirror.IsNativePathTracingActive();
+    status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported() || status.NativePathTracingActive;
+    status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled || status.NativePathTracingActive;
     status.PathTracingDenoise = m_WebGLRenderer.PathTracingSettings().Denoise;
     status.PathTracingSamples = m_WebGLRenderer.PathTracingAccumulatedSamples();
     status.ClockPaused = m_Shims.IsClockPaused();

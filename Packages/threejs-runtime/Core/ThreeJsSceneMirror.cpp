@@ -5,12 +5,18 @@
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
+#include "Components/Rendering/Light.h"
 #include "Components/Rendering/LocalBounds.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
+#include "Components/Rendering/PostProcessVolume.h"
 #include "Components/RuntimeOnlyEntity.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Materials/MaterialDocument.h"
 
 #include <algorithm>
 #include <atomic>
@@ -213,6 +219,7 @@ void ThreeJsSceneMirror::Shutdown()
 
     if (m_World)
     {
+        DestroyNativePathTracingVolume();
         for (const auto& [mirrorId, tracked] : m_Nodes)
         {
             if (tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
@@ -226,7 +233,10 @@ void ThreeJsSceneMirror::Shutdown()
     m_AppliedSavedOverrideIds.clear();
     m_PendingReplayOverrides.clear();
     m_RootEntity = {};
+    m_NativePtVolumeEntity = {};
     m_OwnsRootEntity = false;
+    m_NativePathTracingActive = false;
+    m_NativePtConfig = {};
     m_PendingResetJsOverrides = false;
     if (hadEntities && m_OnStructureChanged)
         m_OnStructureChanged();
@@ -237,7 +247,8 @@ void ThreeJsSceneMirror::Shutdown()
 }
 
 void ThreeJsSceneMirror::RegisterOutlineGeometry(uint32_t geoId, const float* positions, uint32_t vertexCount,
-                                                 const uint32_t* indices, uint32_t indexCount)
+                                                 const uint32_t* indices, uint32_t indexCount,
+                                                 const float* normals, const float* uvs)
 {
     if (!m_RenderServices || geoId == 0 || !positions || vertexCount < 3)
         return;
@@ -254,12 +265,38 @@ void ThreeJsSceneMirror::RegisterOutlineGeometry(uint32_t geoId, const float* po
         v.Position[0] = positions[i * 3u + 0u];
         v.Position[1] = positions[i * 3u + 1u];
         v.Position[2] = -positions[i * 3u + 2u];
-        v.Normal[0] = 0.0f;
-        v.Normal[1] = 1.0f;
-        v.Normal[2] = 0.0f;
-        v.TexCoords[0] = 0.0f;
-        v.TexCoords[1] = 0.0f;
-        v.Tangent[0] = 0.0f;
+        if (normals)
+        {
+            float nx = normals[i * 3u + 0u];
+            float ny = normals[i * 3u + 1u];
+            float nz = -normals[i * 3u + 2u];
+            const float nLenSq = nx * nx + ny * ny + nz * nz;
+            if (nLenSq > 1e-12f && std::isfinite(nLenSq))
+            {
+                const float invL = 1.0f / std::sqrt(nLenSq);
+                nx *= invL;
+                ny *= invL;
+                nz *= invL;
+            }
+            else
+            {
+                nx = 0.0f;
+                ny = 1.0f;
+                nz = 0.0f;
+            }
+            v.Normal[0] = nx;
+            v.Normal[1] = ny;
+            v.Normal[2] = nz;
+        }
+        else
+        {
+            v.Normal[0] = 0.0f;
+            v.Normal[1] = 0.0f;
+            v.Normal[2] = 0.0f;
+        }
+        v.TexCoords[0] = uvs ? uvs[i * 2u + 0u] : 0.0f;
+        v.TexCoords[1] = uvs ? uvs[i * 2u + 1u] : 0.0f;
+        v.Tangent[0] = 1.0f;
         v.Tangent[1] = 0.0f;
         v.Tangent[2] = 0.0f;
         v.Tangent[3] = 1.0f;
@@ -285,6 +322,51 @@ void ThreeJsSceneMirror::RegisterOutlineGeometry(uint32_t geoId, const float* po
     }
     if (mesh.Indices.size() < 3u)
         return;
+
+    if (!normals)
+    {
+        for (size_t k = 0; k + 2 < mesh.Indices.size(); k += 3)
+        {
+            Vertex& v0 = mesh.Vertices[mesh.Indices[k + 0]];
+            Vertex& v1 = mesh.Vertices[mesh.Indices[k + 1]];
+            Vertex& v2 = mesh.Vertices[mesh.Indices[k + 2]];
+            const float e1x = v1.Position[0] - v0.Position[0];
+            const float e1y = v1.Position[1] - v0.Position[1];
+            const float e1z = v1.Position[2] - v0.Position[2];
+            const float e2x = v2.Position[0] - v0.Position[0];
+            const float e2y = v2.Position[1] - v0.Position[1];
+            const float e2z = v2.Position[2] - v0.Position[2];
+            const float fx = e1y * e2z - e1z * e2y;
+            const float fy = e1z * e2x - e1x * e2z;
+            const float fz = e1x * e2y - e1y * e2x;
+            v0.Normal[0] += fx;
+            v0.Normal[1] += fy;
+            v0.Normal[2] += fz;
+            v1.Normal[0] += fx;
+            v1.Normal[1] += fy;
+            v1.Normal[2] += fz;
+            v2.Normal[0] += fx;
+            v2.Normal[1] += fy;
+            v2.Normal[2] += fz;
+        }
+        for (Vertex& v : mesh.Vertices)
+        {
+            const float lenSq = v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2];
+            if (lenSq > 1e-12f && std::isfinite(lenSq))
+            {
+                const float invL = 1.0f / std::sqrt(lenSq);
+                v.Normal[0] *= invL;
+                v.Normal[1] *= invL;
+                v.Normal[2] *= invL;
+            }
+            else
+            {
+                v.Normal[0] = 0.0f;
+                v.Normal[1] = 1.0f;
+                v.Normal[2] = 0.0f;
+            }
+        }
+    }
 
     GUID::Data bytes{};
     std::memcpy(bytes.data(), &m_GuidSalt, sizeof(uint64_t));
@@ -621,11 +703,16 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
                 lb.Box.halfExtents = Mathematics::Vector3(std::max(half.x, 0.05f), std::max(half.y, 0.05f),
                                                           std::max(half.z, 0.05f));
                 lb.DynamicObject = true;
-                lb.CastShadows = false;
+                lb.CastShadows = m_NativePathTracingActive;
                 m_World->AddComponentImmediate(tracked.Entity, lb);
                 std::memcpy(tracked.BoundsMin, desc.BoundsMin, sizeof(tracked.BoundsMin));
                 std::memcpy(tracked.BoundsMax, desc.BoundsMax, sizeof(tracked.BoundsMax));
                 tracked.HasBounds = true;
+            }
+            else if (auto* existingLb = m_World->GetComponentForWrite<Components::LocalBounds>(tracked.Entity);
+                     existingLb && existingLb->CastShadows != m_NativePathTracingActive)
+            {
+                existingLb->CastShadows = m_NativePathTracingActive;
             }
         }
         else if (tracked.HasBounds)
@@ -654,6 +741,56 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
                 m_World->AddComponentImmediate(tracked.Entity, cam);
             }
         }
+
+        const bool matChanged =
+            (tracked.HasMaterialDesc != desc.HasMaterial) ||
+            std::abs(tracked.LastBaseColor[0] - desc.BaseColor[0]) > 1e-4f ||
+            std::abs(tracked.LastBaseColor[1] - desc.BaseColor[1]) > 1e-4f ||
+            std::abs(tracked.LastBaseColor[2] - desc.BaseColor[2]) > 1e-4f ||
+            std::abs(tracked.LastBaseColor[3] - desc.BaseColor[3]) > 1e-4f ||
+            std::abs(tracked.LastRoughness - desc.Roughness) > 1e-4f ||
+            std::abs(tracked.LastMetallic - desc.Metallic) > 1e-4f ||
+            std::abs(tracked.LastEmissive[0] - desc.Emissive[0]) > 1e-4f ||
+            std::abs(tracked.LastEmissive[1] - desc.Emissive[1]) > 1e-4f ||
+            std::abs(tracked.LastEmissive[2] - desc.Emissive[2]) > 1e-4f ||
+            std::abs(tracked.LastEmissiveIntensity - desc.EmissiveIntensity) > 1e-4f ||
+            (tracked.LastDoubleSided != desc.DoubleSided);
+        if (matChanged)
+        {
+            tracked.HasMaterialDesc = desc.HasMaterial;
+            std::memcpy(tracked.LastBaseColor, desc.BaseColor, sizeof(tracked.LastBaseColor));
+            tracked.LastRoughness = desc.Roughness;
+            tracked.LastMetallic = desc.Metallic;
+            std::memcpy(tracked.LastEmissive, desc.Emissive, sizeof(tracked.LastEmissive));
+            tracked.LastEmissiveIntensity = desc.EmissiveIntensity;
+            tracked.LastDoubleSided = desc.DoubleSided;
+            tracked.MaterialDocDirty = true;
+        }
+
+        const bool lightChanged =
+            (tracked.LastLightKind != desc.LightKind) ||
+            std::abs(tracked.LastLightColor[0] - desc.LightColor[0]) > 1e-4f ||
+            std::abs(tracked.LastLightColor[1] - desc.LightColor[1]) > 1e-4f ||
+            std::abs(tracked.LastLightColor[2] - desc.LightColor[2]) > 1e-4f ||
+            std::abs(tracked.LastLightIntensity - desc.LightIntensity) > 1e-4f ||
+            std::abs(tracked.LastLightRange - desc.LightRange) > 1e-3f ||
+            std::abs(tracked.LastLightInnerAngle - desc.LightInnerAngle) > 1e-4f ||
+            std::abs(tracked.LastLightOuterAngle - desc.LightOuterAngle) > 1e-4f ||
+            (tracked.LastLightCastShadow != desc.LightCastShadow);
+        if (lightChanged)
+        {
+            tracked.LastLightKind = desc.LightKind;
+            std::memcpy(tracked.LastLightColor, desc.LightColor, sizeof(tracked.LastLightColor));
+            tracked.LastLightIntensity = desc.LightIntensity;
+            tracked.LastLightRange = desc.LightRange;
+            tracked.LastLightInnerAngle = desc.LightInnerAngle;
+            tracked.LastLightOuterAngle = desc.LightOuterAngle;
+            tracked.LastLightCastShadow = desc.LightCastShadow;
+            tracked.LightDirty = true;
+        }
+
+        if (m_NativePathTracingActive)
+            SyncTrackedNodeNativeRenderables(desc.MirrorId, tracked);
     }
 
     // Pass 2: assign Parent & HierarchyOrder now that every mirrorId exists
@@ -688,8 +825,239 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
             m_World->AddComponentImmediate(tracked.Entity, Components::HierarchyOrder{desc.SiblingOrder});
     }
 
+    if (m_NativePathTracingActive)
+        SyncNativePathTracingVolume();
+
     if (structureChanged && m_OnStructureChanged)
         m_OnStructureChanged();
+}
+
+void ThreeJsSceneMirror::SetNativePathTracingMode(bool active, const NativePathTracingSyncConfig& ptConfig)
+{
+    const bool configChanged =
+        (active != m_NativePathTracingActive) ||
+        (m_NativePtConfig.PathTracingEnabled != ptConfig.PathTracingEnabled) ||
+        (m_NativePtConfig.MaxBounces != ptConfig.MaxBounces) ||
+        (m_NativePtConfig.SamplesPerPixel != ptConfig.SamplesPerPixel) ||
+        (m_NativePtConfig.Accumulate != ptConfig.Accumulate) ||
+        (m_NativePtConfig.Denoise != ptConfig.Denoise) ||
+        (std::abs(m_NativePtConfig.DenoiseStrength - ptConfig.DenoiseStrength) > 1e-4f) ||
+        (m_NativePtConfig.DenoiseIterations != ptConfig.DenoiseIterations) ||
+        (std::abs(m_NativePtConfig.SkyIntensity - ptConfig.SkyIntensity) > 1e-4f);
+
+    m_NativePathTracingActive = active;
+    m_NativePtConfig = ptConfig;
+
+    if (!m_World || !configChanged)
+        return;
+
+    if (active)
+    {
+        EnsureRootEntity();
+        SyncNativePathTracingVolume();
+        for (auto& [mirrorId, tracked] : m_Nodes)
+        {
+            if (auto* lb = m_World->GetComponentForWrite<Components::LocalBounds>(tracked.Entity))
+                lb->CastShadows = true;
+            SyncTrackedNodeNativeRenderables(mirrorId, tracked);
+        }
+    }
+    else
+    {
+        DestroyNativePathTracingVolume();
+        for (auto& [mirrorId, tracked] : m_Nodes)
+        {
+            (void)mirrorId;
+            ClearTrackedNodeNativeRenderables(tracked);
+        }
+    }
+
+    if (m_OnStructureChanged)
+        m_OnStructureChanged();
+}
+
+void ThreeJsSceneMirror::SyncNativePathTracingVolume()
+{
+    if (!m_World || !m_NativePathTracingActive)
+        return;
+
+    if (!m_NativePtVolumeEntity.IsValid() || !m_World->IsValid(m_NativePtVolumeEntity))
+    {
+        m_NativePtVolumeEntity = m_World->CreateEntity();
+        if (!m_NativePtVolumeEntity.IsValid())
+            return;
+        m_World->AddComponentImmediate(m_NativePtVolumeEntity, Components::Transform{});
+        m_World->AddComponentImmediate(m_NativePtVolumeEntity,
+                                       Components::Name{Components::MakeName("ThreeJs.NativePathTracingVolume")});
+        m_World->AddComponentImmediate(m_NativePtVolumeEntity,
+                                       Components::RuntimeOnlyEntity{.Active = true, .VisibleInHierarchy = false});
+        if (m_RootEntity.IsValid() && m_World->IsValid(m_RootEntity))
+            m_World->AddComponentImmediate(m_NativePtVolumeEntity, Components::Parent{m_RootEntity});
+    }
+
+    Components::PostProcessVolume vol{};
+    vol.Weight = 1.0f;
+    vol.Priority = 10000;
+    vol.VolumeLayers = Rendering::RenderLayerMask::All();
+    vol.IsGlobal = true;
+    m_World->AddComponentImmediate(m_NativePtVolumeEntity, vol);
+
+    Components::PathTracingEffect pt{};
+    pt.Enabled = m_NativePtConfig.PathTracingEnabled;
+    pt.MaxBounces = std::clamp(m_NativePtConfig.MaxBounces, Components::PathTracingEffect::kMaxBouncesMin,
+                               Components::PathTracingEffect::kMaxBouncesMax);
+    pt.SamplesPerPixel = std::clamp(m_NativePtConfig.SamplesPerPixel,
+                                    Components::PathTracingEffect::kSamplesPerPixelMin,
+                                    Components::PathTracingEffect::kSamplesPerPixelMax);
+    pt.Accumulate = m_NativePtConfig.Accumulate;
+    pt.Denoise = m_NativePtConfig.Denoise;
+    pt.DenoiseStrength =
+        std::clamp(m_NativePtConfig.DenoiseStrength, 0.0f, Components::PathTracingEffect::kDenoiseStrengthMax);
+    pt.DenoiseIterations = std::clamp(m_NativePtConfig.DenoiseIterations,
+                                      Components::PathTracingEffect::kDenoiseIterationsMin,
+                                      Components::PathTracingEffect::kDenoiseIterationsMax);
+    pt.SkyIntensity =
+        std::clamp(m_NativePtConfig.SkyIntensity, 0.0f, Components::PathTracingEffect::kSkyIntensityMax);
+    pt.AdaptiveResolution = true;
+    pt.InteractiveResolutionScale = 0.65f;
+    m_World->AddComponentImmediate(m_NativePtVolumeEntity, pt);
+}
+
+void ThreeJsSceneMirror::DestroyNativePathTracingVolume()
+{
+    if (m_World && m_NativePtVolumeEntity.IsValid() && m_World->IsValid(m_NativePtVolumeEntity))
+        m_World->DestroyEntityImmediate(m_NativePtVolumeEntity);
+    m_NativePtVolumeEntity = {};
+}
+
+void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, TrackedNode& tracked)
+{
+    if (!m_World || !tracked.Entity.IsValid() || !m_World->IsValid(tracked.Entity))
+        return;
+
+    const auto meshIt = (tracked.OutlineGeoId != 0) ? m_RegisteredMeshes.find(tracked.OutlineGeoId)
+                                                    : m_RegisteredMeshes.end();
+    if (meshIt != m_RegisteredMeshes.end() && meshIt->second.GpuHandleId != 0)
+    {
+        if (m_RenderServices && (!tracked.HasNativeMaterial || tracked.MaterialDocDirty))
+        {
+            if (tracked.NativeMaterialGuid.IsNull())
+            {
+                GUID::Data bytes{};
+                std::memcpy(bytes.data(), &m_GuidSalt, sizeof(uint64_t));
+                const uint64_t hi = 0x544A534D41540000ull ^ static_cast<uint64_t>(mirrorId);
+                std::memcpy(bytes.data() + sizeof(uint64_t), &hi, sizeof(uint64_t));
+                tracked.NativeMaterialGuid = GUID(bytes);
+            }
+
+            MaterialDocument doc = MaterialDocument::CreateDefaultPBR(
+                tracked.LastName.empty() ? ("ThreeJsMat_" + std::to_string(mirrorId)) : tracked.LastName);
+            doc.doubleSided = tracked.LastDoubleSided;
+            if (tracked.HasMaterialDesc)
+            {
+                doc.properties["baseColor"] = std::vector<float>{
+                    std::clamp(tracked.LastBaseColor[0], 0.0f, 1.0f),
+                    std::clamp(tracked.LastBaseColor[1], 0.0f, 1.0f),
+                    std::clamp(tracked.LastBaseColor[2], 0.0f, 1.0f),
+                    std::clamp(tracked.LastBaseColor[3], 0.0f, 1.0f),
+                };
+                doc.properties["roughness"] = std::clamp(tracked.LastRoughness, 0.02f, 1.0f);
+                doc.properties["metallic"] = std::clamp(tracked.LastMetallic, 0.0f, 1.0f);
+                doc.properties["opacity"] = std::clamp(tracked.LastBaseColor[3], 0.0f, 1.0f);
+                const float maxEmit = std::max({tracked.LastEmissive[0], tracked.LastEmissive[1], tracked.LastEmissive[2]});
+                if (maxEmit > 1e-4f && tracked.LastEmissiveIntensity > 1e-4f)
+                {
+                    doc.properties["emissive"] = std::vector<float>{
+                        std::max(0.0f, tracked.LastEmissive[0]),
+                        std::max(0.0f, tracked.LastEmissive[1]),
+                        std::max(0.0f, tracked.LastEmissive[2]),
+                    };
+                    doc.properties["emissionLuminance"] = std::max(0.0f, tracked.LastEmissiveIntensity) * 203.0f;
+                }
+                else
+                {
+                    doc.properties["emissionLuminance"] = 0.0f;
+                }
+            }
+            m_RenderServices->Materials().RegisterMaterialFromDocument(tracked.NativeMaterialGuid, doc);
+            tracked.HasNativeMaterial = true;
+            tracked.MaterialDocDirty = false;
+            tracked.MeshRendererDirty = true;
+        }
+
+        if (!tracked.HasNativeMeshRenderer || tracked.LastRegisteredMeshGpuId != meshIt->second.GpuHandleId ||
+            tracked.MeshRendererDirty)
+        {
+            Components::MeshRenderer mr{};
+            mr.meshGpuHandleId = meshIt->second.GpuHandleId;
+            mr.materialAssetGuid = Components::MaterialRef{tracked.NativeMaterialGuid};
+            mr.RenderLayers = Rendering::RenderLayerMask::Default();
+            mr.shadowCasting = Components::ShadowCasting::On;
+            m_World->AddComponentImmediate(tracked.Entity, mr);
+            tracked.HasNativeMeshRenderer = true;
+            tracked.LastRegisteredMeshGpuId = meshIt->second.GpuHandleId;
+            tracked.MeshRendererDirty = false;
+        }
+    }
+    else if (tracked.HasNativeMeshRenderer)
+    {
+        if (m_World->HasComponent<Components::MeshRenderer>(tracked.Entity))
+            m_World->RemoveComponentImmediate<Components::MeshRenderer>(tracked.Entity);
+        tracked.HasNativeMeshRenderer = false;
+        tracked.LastRegisteredMeshGpuId = 0;
+    }
+
+    if (tracked.LastLightKind != 0)
+    {
+        if (!tracked.HasNativeLight || tracked.LightDirty)
+        {
+            Components::Light light{};
+            switch (tracked.LastLightKind)
+            {
+            case 1: light.Type = Components::LightType::Directional; break;
+            case 2: light.Type = Components::LightType::Point; break;
+            case 3: light.Type = Components::LightType::Spot; break;
+            case 4: light.Type = Components::LightType::Ambient; break;
+            default: light.Type = Components::LightType::Point; break;
+            }
+            light.Color[0] = std::max(0.0f, tracked.LastLightColor[0]);
+            light.Color[1] = std::max(0.0f, tracked.LastLightColor[1]);
+            light.Color[2] = std::max(0.0f, tracked.LastLightColor[2]);
+            light.Intensity = std::max(0.0f, tracked.LastLightIntensity);
+            light.Range = std::max(0.1f, tracked.LastLightRange);
+            light.InnerAngle = std::clamp(tracked.LastLightInnerAngle, 0.01f, 1.56f);
+            light.OuterAngle = std::clamp(std::max(tracked.LastLightInnerAngle, tracked.LastLightOuterAngle), 0.02f, 1.57f);
+            light.CastsLight = true;
+            light.CastsShadows = tracked.LastLightCastShadow;
+            m_World->AddComponentImmediate(tracked.Entity, light);
+            tracked.HasNativeLight = true;
+            tracked.LightDirty = false;
+        }
+    }
+    else if (tracked.HasNativeLight)
+    {
+        if (m_World->HasComponent<Components::Light>(tracked.Entity))
+            m_World->RemoveComponentImmediate<Components::Light>(tracked.Entity);
+        tracked.HasNativeLight = false;
+    }
+}
+
+void ThreeJsSceneMirror::ClearTrackedNodeNativeRenderables(TrackedNode& tracked)
+{
+    if (m_World && tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
+    {
+        if (m_World->HasComponent<Components::MeshRenderer>(tracked.Entity))
+            m_World->RemoveComponentImmediate<Components::MeshRenderer>(tracked.Entity);
+        if (m_World->HasComponent<Components::Light>(tracked.Entity))
+            m_World->RemoveComponentImmediate<Components::Light>(tracked.Entity);
+        if (auto* lb = m_World->GetComponentForWrite<Components::LocalBounds>(tracked.Entity))
+            lb->CastShadows = false;
+    }
+    tracked.HasNativeMeshRenderer = false;
+    tracked.LastRegisteredMeshGpuId = 0;
+    tracked.MeshRendererDirty = true;
+    tracked.HasNativeLight = false;
+    tracked.LightDirty = true;
 }
 
 void ThreeJsSceneMirror::EnumeratePickableEntities(const std::function<void(ECS::EntityHandle)>& emit) const
@@ -731,7 +1099,7 @@ uint64_t ThreeJsSceneMirror::GetMeshGpuHandleId(ECS::EntityHandle entity) const
 
 size_t ThreeJsSceneMirror::OwnedEntityCount() const
 {
-    return m_Nodes.size() + (m_RootEntity.IsValid() ? 1u : 0u);
+    return m_Nodes.size() + (m_RootEntity.IsValid() ? 1u : 0u) + (m_NativePtVolumeEntity.IsValid() ? 1u : 0u);
 }
 
 } // namespace GameEngine::ThreeJsRuntime

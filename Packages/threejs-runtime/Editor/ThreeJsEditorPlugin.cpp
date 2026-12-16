@@ -82,6 +82,7 @@ nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool 
         {"webgpuCpuReadbackFrames", status.WebGpuCpuReadbackFrames},
         {"pathTracingSupported", status.PathTracingSupported},
         {"pathTracingEnabled", status.PathTracingEnabled},
+        {"nativePathTracingActive", status.NativePathTracingActive},
         {"pathTracingDenoise", status.PathTracingDenoise},
         {"pathTracingSamples", status.PathTracingSamples},
         {"clockPaused", status.ClockPaused},
@@ -612,7 +613,9 @@ private:
 
         const ThreeJsSessionStatus st = m_Session->GetStatus();
         std::string backend = "Idle";
-        if (st.PathTracingEnabled && st.PathTracingSupported)
+        if (st.NativePathTracingActive)
+            backend = st.PathTracingDenoise ? "Lucia Native Path Tracer (Unified)" : "Lucia Native Path Tracer";
+        else if (st.PathTracingEnabled && st.PathTracingSupported)
             backend = st.PathTracingDenoise ? "Hardware Path Tracer (Denoised)" : "Hardware Path Tracer";
         else if (st.WebGpuActive)
             backend = "WebGPU (wgpu-native)";
@@ -629,9 +632,9 @@ private:
             const int fpsRounded = static_cast<int>(std::lround(st.SmoothedFps));
             line += "  |  " + std::to_string(fpsRounded) + " FPS";
         }
-        if (st.PathTracingEnabled && st.PathTracingSupported)
+        if (st.PathTracingEnabled && st.PathTracingSupported && !st.NativePathTracingActive)
             line += "  |  " + std::to_string(st.PathTracingSamples) + " spp";
-        else if (st.WebGpuActive)
+        else if (st.WebGpuActive && !st.NativePathTracingActive)
             line += "  |  " + std::to_string(st.WebGpuShaderModules) + " WGSL";
 
         SetText(line);
@@ -983,7 +986,7 @@ void ThreeJsEditorPlugin::ApplyPathTracingSettingsFromComponent(const Components
 {
     if (!m_Session || !m_Session->IsRunning())
         return;
-    m_Session->WebGLRenderer().SetPathTracingSettings(PathTracingSettingsFromComponent(comp));
+    m_Session->SyncNativePathTracingFromComponent(comp);
     m_NeedsPausedRedraw = true;
 }
 
@@ -1231,15 +1234,18 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                         ? m_Session->WebGLRenderer().PathTracingSettings()
                         : PathTracingSettingsFromComponent(initialComp);
                 const bool initialPtEnabled =
-                    (m_Session && m_Session->IsRunning()) ? livePt.Enabled : initialComp.PathTracingEnabled;
-                const uint32_t initialBounces = std::clamp(livePt.MaxBounces, 1u, 12u);
-                const uint32_t initialSpp = std::clamp(livePt.SamplesPerPixel, 1u, 16u);
-                const bool initialAccum = livePt.Accumulate;
-                const float initialExposure = std::clamp(livePt.Exposure, 0.05f, 4.0f);
-                const float initialSky = std::clamp(livePt.SkyIntensity, 0.05f, 4.0f);
-                const bool initialDenoise = livePt.Denoise;
-                const float initialDenoiseStrength = std::clamp(livePt.DenoiseStrength, 0.0f, 2.0f);
-                const uint32_t initialDenoiseIters = std::clamp(livePt.DenoiseIterations, 1u, 5u);
+                    (m_Session && m_Session->IsRunning())
+                        ? (livePt.Enabled || m_Session->SceneMirror().IsNativePathTracingActive())
+                        : initialComp.PathTracingEnabled;
+                const bool initialUseNativePt = initialComp.UseNativePathTracer;
+                const uint32_t initialBounces = std::clamp(initialComp.PathTracingMaxBounces, 1u, 12u);
+                const uint32_t initialSpp = std::clamp(initialComp.PathTracingSamplesPerPixel, 1u, 16u);
+                const bool initialAccum = initialComp.PathTracingAccumulate;
+                const float initialExposure = std::clamp(initialComp.PathTracingExposure, 0.05f, 4.0f);
+                const float initialSky = std::clamp(initialComp.PathTracingSkyIntensity, 0.05f, 4.0f);
+                const bool initialDenoise = initialComp.PathTracingDenoise;
+                const float initialDenoiseStrength = std::clamp(initialComp.PathTracingDenoiseStrength, 0.0f, 2.0f);
+                const uint32_t initialDenoiseIters = std::clamp(initialComp.PathTracingDenoiseIterations, 1u, 5u);
 
                 std::vector<UIElement*> dependentControls;
                 std::vector<UIElement*> denoiseControls;
@@ -1267,6 +1273,18 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                             (*setDependentEnabled)();
                     },
                     "Render Three.js meshes with hardware ray-traced shadows, reflections, and indirect light");
+
+                {
+                    Toggle* nativePtToggle = InspectorDrag::AddToggleRow(
+                        ptPtr, "Use Lucia Native Path Tracer", initialUseNativePt,
+                        [mutateComp, applyLiveFromWorld](bool v) {
+                            mutateComp([v](Components::ThreeJsScene& c) { c.UseNativePathTracer = v; }, /*dirty=*/true);
+                            applyLiveFromWorld();
+                        },
+                        "Route Three.js meshes, materials, and lights into Lucia's native PathTracingService "
+                        "(HDRI MIS, spatial ReSTIR, SSS, adaptive resolution); automatically used for WebGL2/WebGPU scenes");
+                    dependentControls.push_back(nativePtToggle);
+                }
 
                 // Max Bounces (int slider + field)
                 {
@@ -2058,6 +2076,17 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
         const auto lock = alive.lock();
         if (!lock || !*lock || !m_Attached || !m_Session || !m_Session->IsRunning())
             return;
+        ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
+        if (world && m_MirrorRootEntity.IsValid() && world->IsValid(m_MirrorRootEntity))
+        {
+            if (auto* sceneComp = world->GetComponentForWrite<Components::ThreeJsScene>(m_MirrorRootEntity))
+            {
+                sceneComp->PathTracingEnabled = !sceneComp->PathTracingEnabled;
+                ApplyPathTracingSettingsFromComponent(*sceneComp);
+                NotifyRootComponentEdited(m_MirrorRootEntity);
+                return;
+            }
+        }
         WebGLPathTracingSettings s = m_Session->WebGLRenderer().PathTracingSettings();
         s.Enabled = !s.Enabled;
         m_Session->WebGLRenderer().SetPathTracingSettings(s);
@@ -2297,7 +2326,12 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     m_ManuallyStoppedRoot = {};
     m_FailedAutoStartKey.clear();
 
-    if (hasComponentPtSettings)
+    if (rootEntity.IsValid() && world->IsValid(rootEntity))
+    {
+        if (const auto* sceneComp = world->GetComponent<Components::ThreeJsScene>(rootEntity))
+            m_Session->SyncNativePathTracingFromComponent(*sceneComp);
+    }
+    if (hasComponentPtSettings && !rootEntity.IsValid())
     {
         m_Session->WebGLRenderer().SetPathTracingSettings(componentPtSettings);
     }
@@ -2305,8 +2339,11 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     {
         if (auto* sceneComp = world->GetComponentForWrite<Components::ThreeJsScene>(rootEntity))
         {
-            WritePathTracingSettingsToComponent(m_Session->WebGLRenderer().PathTracingSettings(), *sceneComp);
-            updatedRootComponent = true;
+            if (!sceneComp->PathTracingEnabled)
+            {
+                WritePathTracingSettingsToComponent(m_Session->WebGLRenderer().PathTracingSettings(), *sceneComp);
+                updatedRootComponent = true;
+            }
         }
     }
 
@@ -2486,6 +2523,14 @@ void ThreeJsEditorPlugin::TickRenderGraph(uint64_t windowId, UIManager* ui, Rend
                                               resizeErr);
     }
 
+    if (m_Session->SceneMirror().IsNativePathTracingActive())
+    {
+        ClearExternalViewportOverride();
+        if (m_Host.SetExternalGameViewActive)
+            m_Host.SetExternalGameViewActive(windowId, false);
+        return;
+    }
+
     const Rendering::TextureHandle outTex = gl.EnsureAndGetOutputTexture();
     if (!outTex.IsValid())
         return;
@@ -2638,7 +2683,11 @@ bool ThreeJsEditorPlugin::ShouldUseSceneViewCameraInPlayMode(const Editor::Edito
 
 void ThreeJsEditorPlugin::AttachSceneMirrorIfNeeded()
 {
-    if (!m_Session || !m_Session->IsRunning() || !m_Session->WebGLRenderer().HasUsedWebGL())
+    if (!m_Session || !m_Session->IsRunning())
+        return;
+    const bool hasActiveRenderer = m_Session->WebGLRenderer().HasUsedWebGL() || m_Session->WebGL2Context().IsActive() ||
+                                   m_Session->WebGpuBridge().IsActive();
+    if (!hasActiveRenderer)
         return;
 
     ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
@@ -2696,7 +2745,11 @@ void ThreeJsEditorPlugin::AttachSceneMirrorIfNeeded()
 
 void ThreeJsEditorPlugin::SyncEditCameraToSession()
 {
-    if (!m_Session || !m_Session->IsRunning() || !m_Session->WebGLRenderer().HasUsedWebGL())
+    if (!m_Session || !m_Session->IsRunning())
+        return;
+    const bool hasActiveRenderer = m_Session->WebGLRenderer().HasUsedWebGL() || m_Session->WebGL2Context().IsActive() ||
+                                   m_Session->WebGpuBridge().IsActive();
+    if (!hasActiveRenderer)
         return;
 
     NativeWebGLBridge& bridge = m_Session->WebGLBridge();
@@ -2787,6 +2840,13 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
     if (!m_Session || !m_Session->IsRunning())
         return;
 
+    if (ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
+        world && m_MirrorRootEntity.IsValid() && world->IsValid(m_MirrorRootEntity))
+    {
+        if (const auto* sceneComp = world->GetComponent<Components::ThreeJsScene>(m_MirrorRootEntity))
+            m_Session->SyncNativePathTracingFromComponent(*sceneComp);
+    }
+
     const bool prevInPlayMode = m_WasInPlayMode;
     m_WasInPlayMode = inPlayMode;
     if (prevInPlayMode && !inPlayMode && m_HasLastStart)
@@ -2866,9 +2926,10 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
     if (inPlayMode && isPaused)
     {
         m_HasLastUpdate = false;
+        const bool hasActiveRenderer = m_Session->WebGLRenderer().HasUsedWebGL() ||
+                                       m_Session->WebGL2Context().IsActive() || m_Session->WebGpuBridge().IsActive();
         const bool needsWebGlPausedRedraw =
-            m_Session->WebGLRenderer().HasUsedWebGL() &&
-            (m_NeedsPausedRedraw || m_Session->SceneMirror().HasPendingReplayOverrides());
+            hasActiveRenderer && (m_NeedsPausedRedraw || m_Session->SceneMirror().HasPendingReplayOverrides());
         if (needsWebGlPausedRedraw)
         {
             m_NeedsPausedRedraw = false;
@@ -3106,6 +3167,33 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
         {
             outResult = nlohmann::json{{"error", "No running Three.js session"}};
             return true;
+        }
+        ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
+        if (world && m_MirrorRootEntity.IsValid() && world->IsValid(m_MirrorRootEntity))
+        {
+            if (auto* sceneComp = world->GetComponentForWrite<Components::ThreeJsScene>(m_MirrorRootEntity))
+            {
+                sceneComp->PathTracingEnabled = params.value("enabled", !sceneComp->PathTracingEnabled);
+                sceneComp->UseNativePathTracer =
+                    params.value("useNativePathTracer", sceneComp->UseNativePathTracer);
+                sceneComp->PathTracingMaxBounces =
+                    std::clamp(params.value("maxBounces", sceneComp->PathTracingMaxBounces), 1u, 12u);
+                sceneComp->PathTracingSamplesPerPixel =
+                    std::clamp(params.value("samplesPerPixel", sceneComp->PathTracingSamplesPerPixel), 1u, 16u);
+                sceneComp->PathTracingAccumulate = params.value("accumulate", sceneComp->PathTracingAccumulate);
+                sceneComp->PathTracingExposure = std::max(0.05f, params.value("exposure", sceneComp->PathTracingExposure));
+                sceneComp->PathTracingSkyIntensity =
+                    std::max(0.05f, params.value("skyIntensity", sceneComp->PathTracingSkyIntensity));
+                sceneComp->PathTracingDenoise = params.value("denoise", sceneComp->PathTracingDenoise);
+                sceneComp->PathTracingDenoiseStrength =
+                    std::clamp(params.value("denoiseStrength", sceneComp->PathTracingDenoiseStrength), 0.0f, 2.0f);
+                sceneComp->PathTracingDenoiseIterations =
+                    std::clamp(params.value("denoiseIterations", sceneComp->PathTracingDenoiseIterations), 1u, 5u);
+                ApplyPathTracingSettingsFromComponent(*sceneComp);
+                NotifyRootComponentEdited(m_MirrorRootEntity);
+                outResult = StatusJson(m_Session->GetStatus(), isPaused, m_LastUsedSceneViewCamera);
+                return true;
+            }
         }
         WebGLPathTracingSettings s = m_Session->WebGLRenderer().PathTracingSettings();
         s.Enabled = params.value("enabled", !s.Enabled);

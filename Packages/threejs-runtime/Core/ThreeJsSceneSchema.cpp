@@ -95,7 +95,8 @@ public:
             outLines.push_back("ThreeJsScene.resolutionScale = " +
                                Scene::FormatFloat(std::clamp(comp->ResolutionScale, 0.25f, 2.0f)));
         }
-        const bool customPathTracing = comp->PathTracingEnabled || comp->PathTracingMaxBounces != 4u ||
+        const bool customPathTracing = comp->PathTracingEnabled || comp->UseNativePathTracer ||
+                                       comp->PathTracingMaxBounces != 4u ||
                                        comp->PathTracingSamplesPerPixel != 1u || !comp->PathTracingAccumulate ||
                                        std::fabs(comp->PathTracingExposure - 1.0f) > 1e-4f ||
                                        std::fabs(comp->PathTracingSkyIntensity - 1.0f) > 1e-4f ||
@@ -106,6 +107,8 @@ public:
         {
             outLines.push_back(std::string("ThreeJsScene.pathTracingEnabled = ") +
                                (comp->PathTracingEnabled ? "true" : "false"));
+            outLines.push_back(std::string("ThreeJsScene.useNativePathTracer = ") +
+                               (comp->UseNativePathTracer ? "true" : "false"));
             outLines.push_back("ThreeJsScene.pathTracingMaxBounces = " +
                                std::to_string(std::clamp(comp->PathTracingMaxBounces, 1u, 12u)));
             outLines.push_back("ThreeJsScene.pathTracingSamplesPerPixel = " +
@@ -200,6 +203,10 @@ public:
         else if (key == "pathtracingenabled")
         {
             ok = ParseBoolValue(value, comp.PathTracingEnabled, outError);
+        }
+        else if (key == "usenativepathtracer")
+        {
+            ok = ParseBoolValue(value, comp.UseNativePathTracer, outError);
         }
         else if (key == "pathtracingmaxbounces")
         {

@@ -45,6 +45,36 @@ struct MirrorNodeDesc
     float CameraNear = 0.1f;
     float CameraFar = 1000.0f;
     float CameraOrthoSize = 10.0f;
+
+    // Optional PBR material parameters extracted from Three.js Material for Lucia's unified renderer / PathTracingService
+    bool HasMaterial = false;
+    float BaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
+    float Roughness = 0.5f;
+    float Metallic = 0.0f;
+    float Emissive[3] = {0.0f, 0.0f, 0.0f};
+    float EmissiveIntensity = 1.0f;
+    bool DoubleSided = false;
+
+    // Optional Three.js Light mirror (0=None, 1=Directional, 2=Point, 3=Spot, 4=Ambient)
+    uint8_t LightKind = 0;
+    float LightColor[3] = {1.0f, 1.0f, 1.0f};
+    float LightIntensity = 1.0f;
+    float LightRange = 10.0f;
+    float LightInnerAngle = 0.0f;
+    float LightOuterAngle = 0.785398f;
+    bool LightCastShadow = false;
+};
+
+struct NativePathTracingSyncConfig
+{
+    bool PathTracingEnabled = false;
+    int32_t MaxBounces = 4;
+    int32_t SamplesPerPixel = 2;
+    bool Accumulate = true;
+    bool Denoise = true;
+    float DenoiseStrength = 1.0f;
+    int32_t DenoiseIterations = 3;
+    float SkyIntensity = 0.45f;
 };
 
 struct UserNodeOverride
@@ -76,7 +106,10 @@ public:
     void Shutdown();
 
     void RegisterOutlineGeometry(uint32_t geoId, const float* positions, uint32_t vertexCount,
-                                 const uint32_t* indices, uint32_t indexCount);
+                                 const uint32_t* indices, uint32_t indexCount,
+                                 const float* normals = nullptr, const float* uvs = nullptr);
+    void SetNativePathTracingMode(bool active, const NativePathTracingSyncConfig& ptConfig);
+    bool IsNativePathTracingActive() const { return m_NativePathTracingActive; }
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides);
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides);
     void SyncFromScene(const std::vector<MirrorNodeDesc>& nodes);
@@ -112,9 +145,38 @@ private:
         float BoundsMax[3] = {0.0f, 0.0f, 0.0f};
         std::string LastName;
         std::string NodePath;
+
+        // Native rendering / PathTracingService sync cache
+        bool HasNativeMeshRenderer = false;
+        uint64_t LastRegisteredMeshGpuId = 0;
+        bool MeshRendererDirty = true;
+        bool HasMaterialDesc = false;
+        bool HasNativeMaterial = false;
+        bool MaterialDocDirty = true;
+        GUID NativeMaterialGuid{};
+        float LastBaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
+        float LastRoughness = 0.5f;
+        float LastMetallic = 0.0f;
+        float LastEmissive[3] = {0.0f, 0.0f, 0.0f};
+        float LastEmissiveIntensity = 1.0f;
+        bool LastDoubleSided = false;
+
+        bool HasNativeLight = false;
+        bool LightDirty = true;
+        uint8_t LastLightKind = 0;
+        float LastLightColor[3] = {1.0f, 1.0f, 1.0f};
+        float LastLightIntensity = 1.0f;
+        float LastLightRange = 10.0f;
+        float LastLightInnerAngle = 0.0f;
+        float LastLightOuterAngle = 0.785398f;
+        bool LastLightCastShadow = false;
     };
 
     void EnsureRootEntity();
+    void SyncNativePathTracingVolume();
+    void SyncTrackedNodeNativeRenderables(uint32_t mirrorId, TrackedNode& tracked);
+    void ClearTrackedNodeNativeRenderables(TrackedNode& tracked);
+    void DestroyNativePathTracingVolume();
 
     ECS::World* m_World = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
@@ -122,7 +184,10 @@ private:
     std::function<void()> m_OnStructureChanged;
     std::function<void(ECS::EntityHandle)> m_OnRootComponentEdited;
     ECS::EntityHandle m_RootEntity{};
+    ECS::EntityHandle m_NativePtVolumeEntity{};
     bool m_OwnsRootEntity = false;
+    bool m_NativePathTracingActive = false;
+    NativePathTracingSyncConfig m_NativePtConfig{};
     bool m_PendingResetJsOverrides = false;
     std::unordered_set<uint32_t> m_AppliedSavedOverrideIds;
     std::vector<UserNodeOverride> m_PendingReplayOverrides;
