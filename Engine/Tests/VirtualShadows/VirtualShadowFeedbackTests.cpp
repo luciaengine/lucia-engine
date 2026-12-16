@@ -387,12 +387,45 @@ TEST(VirtualShadowFeedbackTests, FoliageSwaySphereMarksOnlyIntersectingDirection
         return VirtualShadowPageTouchedByCasters(projection, page, swayBounds);
     });
 
-    const auto rows = cache.Plan(pages, 10, 9);
+    const uint64_t readyFrame = 1 + (kVirtualShadowDeformedMaxAgeFrames << 3);
+    const auto rows = cache.Plan(pages, readyFrame, readyFrame - 1);
     ASSERT_EQ(rows.size(), 2u);
     EXPECT_TRUE(rows[0].NeedsRender);
     EXPECT_TRUE(rows[0].Refresh);
     EXPECT_FALSE(rows[1].NeedsRender);
     EXPECT_FALSE(rows[1].Refresh);
+}
+
+TEST(VirtualShadowFeedbackTests, StaticFoliageShadowSkipsDeformedMarkingAndInvalidatesReuseOnToggle)
+{
+    const auto window = BuildVirtualShadowDirectionalWindow(
+        8, 3, 4, 4, 16.0f, Mathematics::Matrix4x4::Identity(), Mathematics::WorldPosition{0.5, 0.5, 0.0}, {});
+    ASSERT_TRUE(window);
+    VirtualShadowFeedbackProjection dynamicProjection{
+        window->Origin, window->WorldToLight, 0u, 4u, 0u, window->Grid};
+    VirtualShadowFeedbackProjection staticProjection = dynamicProjection;
+    staticProjection.StaticFoliageShadow = true;
+    EXPECT_FALSE(SameVirtualShadowProjection(dynamicProjection, staticProjection));
+
+    VirtualShadowPage centerPage = window->Origin;
+    centerPage.X += 2;
+    centerPage.Y += 2;
+    const std::array pages{centerPage};
+    const std::array swayBounds{ShadowCasterChangeSphere{Mathematics::WorldPosition{0.5, 0.5, 0.0}, 1.0f}};
+
+    VirtualShadowPageCache cache(1);
+    for (const auto& row : cache.Plan(pages, 1, 0))
+        ASSERT_TRUE(cache.MarkRendered(row));
+
+    cache.MarkDeformedPages([&staticProjection, &swayBounds](const VirtualShadowPage& page) {
+        return !staticProjection.StaticFoliageShadow &&
+               VirtualShadowPageTouchedByCasters(staticProjection, page, swayBounds);
+    });
+
+    const uint64_t readyFrame = 1 + (kVirtualShadowDeformedMaxAgeFrames << 3);
+    const auto rows = cache.Plan(pages, readyFrame, readyFrame - 1);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_FALSE(rows[0].NeedsRender);
 }
 
 } // namespace

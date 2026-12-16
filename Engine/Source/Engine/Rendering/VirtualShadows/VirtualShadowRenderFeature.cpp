@@ -500,6 +500,8 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
             {
                 return std::ranges::any_of(layout.Projections, [&page, spheres](const auto& projection)
                 {
+                    if (projection.StaticFoliageShadow)
+                        return false;
                     return VirtualShadowPageTouchedByCasters(projection, page, spheres);
                 });
             });
