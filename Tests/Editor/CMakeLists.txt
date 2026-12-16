@@ -1144,6 +1144,7 @@ set(EDITOR_TEST_SOURCES
 	# as one undo step.
 	TerrainGrassPresetRowTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainGrass/TerrainGrassPresetRow.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainGrass/TerrainGrassRecipeRow.cpp
 	# Option pictures: every declared class has a rule naming an existing file, and back.
 	OptionPicturesTests.cpp
 	# The sky inspector's sun readout: its wording and the info card it is shown in.

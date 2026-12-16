@@ -4,6 +4,7 @@
 // presets' values.
 
 #include "Terrain/TerrainGrass/TerrainGrassPresetRow.h"
+#include "Terrain/TerrainGrass/TerrainGrassRecipeRow.h"
 
 #include "Components/Terrain/TerrainGrass.h"
 #include "ECS/ECSTemplates.h"
@@ -11,8 +12,11 @@
 #include "EditorChangeNotifications.h"
 #include "FileSystem/SharedFileRead.h"
 #include "TerrainGrass/TerrainGrassPresets.h"
+#include "TerrainGrass/TerrainGrassRecipe.h"
+#include "TestTempDir.h"
 #include "Types/ParseNumber.h"
 #include "Types/StringUtils.h"
+#include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/UIElement.h"
@@ -23,6 +27,7 @@
 
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -264,4 +269,129 @@ TEST(TerrainGrassPresetRow, ThePicturesWereTakenWithThePresetsValues)
         for (const auto dial : TerrainGrass::Detail::kTerrainGrassPresetFloatDials)
             ExpectRecordedNumber(line, RecordKey(kRecordedFloatDials, dial), preset.*dial);
     }
+}
+
+namespace
+{
+
+Button* FindButtonByText(UIElement& root, std::string_view text)
+{
+    if (auto* btn = dynamic_cast<Button*>(&root); btn && btn->GetText() == text)
+        return btn;
+    for (const auto& child : root.GetChildren())
+    {
+        if (auto* found = FindButtonByText(*child, text))
+            return found;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST(TerrainGrassRecipeRow, LoadAppliesGrassRecipeAsOneUndoStepAndRefreshes)
+{
+    TestUtils::ScopedTempDir tempDir(TestUtils::MakeUniqueTempDirectory("grass-recipe-row-load"));
+    const std::filesystem::path recipePath = tempDir.Path() / "CoastalTest.grass";
+    {
+        std::ofstream out(recipePath);
+        ASSERT_TRUE(out.is_open());
+        out << R"({"name":"CoastalTest","basePreset":"Steppe","blade":{"bladeHeight":1.15},"density":{"bladesPerSquareMeter":44.0},"color":{"tipColor":"#445522"}})";
+    }
+
+    ECS::World world;
+    Editor::EditorChangeNotifications notifications;
+    Editor::UndoRedoService undo;
+    UIElement parent;
+    const ECS::EntityHandle terrain = world.CreateEntity();
+    Components::TerrainGrass initial{};
+    initial.BladeHeight = 0.55f;
+    world.AddComponentImmediate(terrain, initial);
+
+    int refreshes = 0;
+    AddTerrainGrassRecipeRow(
+        &parent, &world, terrain, &notifications, &undo, [&refreshes]() { ++refreshes; },
+        GrassRecipeDialogs{.SelectFile = [&recipePath](const std::filesystem::path&) { return recipePath; }});
+
+    Button* loadBtn = FindButtonByText(parent, "Load Recipe...");
+    ASSERT_NE(loadBtn, nullptr);
+    loadBtn->TriggerClick();
+
+    const auto* updated = world.GetComponent<Components::TerrainGrass>(terrain);
+    ASSERT_NE(updated, nullptr);
+    EXPECT_FLOAT_EQ(updated->BladeHeight, 1.15f);
+    EXPECT_FLOAT_EQ(updated->BladesPerSquareMeter, 44.0f);
+    EXPECT_EQ(updated->TipColor, 0xFF445522u);
+    EXPECT_EQ(refreshes, 1);
+    EXPECT_EQ(undo.GetUndoCount(), 1u);
+
+    undo.Undo();
+    const auto* reverted = world.GetComponent<Components::TerrainGrass>(terrain);
+    ASSERT_NE(reverted, nullptr);
+    EXPECT_FLOAT_EQ(reverted->BladeHeight, 0.55f);
+}
+
+TEST(TerrainGrassRecipeRow, SaveWritesRoundTrippableGrassRecipeFile)
+{
+    TestUtils::ScopedTempDir tempDir(TestUtils::MakeUniqueTempDirectory("grass-recipe-row-save"));
+    const std::filesystem::path saveTarget = tempDir.Path() / "SavedLook";
+
+    ECS::World world;
+    Editor::EditorChangeNotifications notifications;
+    Editor::UndoRedoService undo;
+    UIElement parent;
+    const ECS::EntityHandle terrain = world.CreateEntity();
+    Components::TerrainGrass authored{};
+    authored.BladesPerSquareMeter = 72.0f;
+    authored.BladeHeight = 0.42f;
+    authored.TipColor = 0xFF337722u;
+    world.AddComponentImmediate(terrain, authored);
+
+    AddTerrainGrassRecipeRow(
+        &parent, &world, terrain, &notifications, &undo, {},
+        GrassRecipeDialogs{.SaveFile = [&saveTarget](const std::filesystem::path&) { return saveTarget; }});
+
+    Button* saveBtn = FindButtonByText(parent, "Save Recipe...");
+    ASSERT_NE(saveBtn, nullptr);
+    saveBtn->TriggerClick();
+
+    const std::filesystem::path expectedPath = tempDir.Path() / "SavedLook.grass";
+    ASSERT_TRUE(std::filesystem::exists(expectedPath));
+
+    Components::TerrainGrass loaded{};
+    TerrainGrass::GrassRecipeMetadata meta{};
+    std::string error;
+    ASSERT_TRUE(TerrainGrass::LoadTerrainGrassRecipeFile(expectedPath, loaded, &meta, &error)) << error;
+    EXPECT_EQ(meta.Name, "SavedLook");
+    EXPECT_FLOAT_EQ(loaded.BladesPerSquareMeter, 72.0f);
+    EXPECT_FLOAT_EQ(loaded.BladeHeight, 0.42f);
+    EXPECT_EQ(loaded.TipColor, 0xFF337722u);
+}
+
+TEST(TerrainGrassRecipeRow, CancelledDialogsLeaveComponentUnchanged)
+{
+    ECS::World world;
+    Editor::EditorChangeNotifications notifications;
+    Editor::UndoRedoService undo;
+    UIElement parent;
+    const ECS::EntityHandle terrain = world.CreateEntity();
+    Components::TerrainGrass authored{};
+    authored.BladeHeight = 0.61f;
+    world.AddComponentImmediate(terrain, authored);
+
+    int refreshes = 0;
+    AddTerrainGrassRecipeRow(
+        &parent, &world, terrain, &notifications, &undo, [&refreshes]() { ++refreshes; },
+        GrassRecipeDialogs{
+            .SelectFile = [](const std::filesystem::path&) { return std::filesystem::path{}; },
+            .SaveFile = [](const std::filesystem::path&) { return std::filesystem::path{}; },
+        });
+
+    ASSERT_NE(FindButtonByText(parent, "Load Recipe..."), nullptr);
+    ASSERT_NE(FindButtonByText(parent, "Save Recipe..."), nullptr);
+    FindButtonByText(parent, "Load Recipe...")->TriggerClick();
+    FindButtonByText(parent, "Save Recipe...")->TriggerClick();
+
+    EXPECT_EQ(refreshes, 0);
+    EXPECT_EQ(undo.GetUndoCount(), 0u);
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->BladeHeight, 0.61f);
 }

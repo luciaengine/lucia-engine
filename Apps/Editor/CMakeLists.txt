@@ -500,6 +500,7 @@ set(EDITOR_SOURCES
 	Source/Terrain/TerrainModifier/TerrainModifierInspectors.cpp
 	Source/Terrain/TerrainVolumeNotices.cpp
 	Source/Terrain/TerrainGrass/TerrainGrassPresetRow.cpp
+	Source/Terrain/TerrainGrass/TerrainGrassRecipeRow.cpp
 	Source/Terrain/TerrainGrass/TerrainGrassRegionRows.cpp
 	Source/Terrain/TerrainColorZoneInspector.cpp
 	Source/Terrain/TerrainMaterialLibraryMint.cpp

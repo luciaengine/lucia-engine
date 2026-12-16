@@ -4,3 +4,4 @@
 // Resolved through the sibling Runtime module's root, which the editor build
 // wiring puts on this module's include path.
 #include "EZTree/EZTreeOptions.cpp"
+#include "EZTree/EZTreePresets.cpp"

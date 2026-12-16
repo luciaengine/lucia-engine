@@ -13,6 +13,7 @@
 #include "Components/Transform.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
@@ -31,7 +32,9 @@
 #include "EZTreeECS/EZTreeDefaultTextures.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Logger/Logger.h"
 #include "Picking/EditorPickProviders.h"
+#include "Platform/Shell.h"
 #include "PluginAPI/EnginePlugin.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Foldout.h"
@@ -47,6 +50,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <random>
@@ -777,6 +781,107 @@ public:
                         });
                     });
                     row->AddChild(std::move(randomize));
+                    ctx.Parent->AddChild(std::move(row));
+                }
+
+                {
+                    auto recipeDir = []() -> std::filesystem::path
+                    {
+                        std::error_code ec;
+                        auto firstExisting = [&ec](const std::filesystem::path& candidate) -> std::filesystem::path
+                        {
+                            if (!candidate.empty() && std::filesystem::is_directory(candidate, ec))
+                                return candidate;
+                            return {};
+                        };
+                        auto& engine = EngineCore::GetInstance();
+                        if (engine.IsInitialized())
+                        {
+                            const std::filesystem::path projectRoot = engine.GetResolvedAssetRoot();
+                            if (auto d = firstExisting(projectRoot / "Foliage"); !d.empty())
+                                return d;
+                            if (auto d = firstExisting(projectRoot / "Examples" / "Foliage"); !d.empty())
+                                return d;
+                        }
+                        const std::filesystem::path installAssets = ApplicationPaths::GetInstallAssetsRoot();
+                        if (auto d = firstExisting(installAssets / "Examples" / "Foliage"); !d.empty())
+                            return d;
+                        return firstExisting(installAssets);
+                    };
+
+                    auto row = std::make_unique<UIElement>();
+                    row->AddClass("inspector-row");
+
+                    auto loadSpecies = std::make_unique<Button>();
+                    loadSpecies->AddClass("small");
+                    loadSpecies->AddClass("secondary");
+                    loadSpecies->SetText("Load Recipe...");
+                    loadSpecies->SetTooltip("Load a procedural .species recipe file and apply it in one undo step.");
+                    loadSpecies->RegisterEventHandler(kEventButtonClick, [ctx, recipeDir](UIEvent&) {
+                        auto* live = ctx.World ? ctx.World->GetComponentForWrite<Components::EZTree>(ctx.Entity) : nullptr;
+                        if (!live)
+                            return;
+                        const std::filesystem::path picked =
+                            Platform::SelectFile(recipeDir(), "Tree Species Recipe", "*.species");
+                        if (picked.empty())
+                            return;
+
+                        EZTree::TreeOptions loadedOptions{};
+                        EZTree::SpeciesRecipeMetadata meta{};
+                        std::string error;
+                        const bool ok = EZTree::LoadSpeciesRecipeFile(picked, loadedOptions, &meta, &error);
+                        Platform::ReleaseTransientFiles({picked});
+                        if (!ok)
+                        {
+                            Logger::Log::Error("EZTree: failed to load species recipe '{}': {}",
+                                               picked.string(), error);
+                            return;
+                        }
+
+                        const std::string label = meta.displayName.empty() ? picked.stem().string() : meta.displayName;
+                        ApplyInspectorCommit(ctx, *live, "Load Species " + label, [&loadedOptions](Components::EZTree& t)
+                        {
+                            t.Options = loadedOptions;
+                            (void)ApplyDefaultTreeAssets(t);
+                        });
+                        if (ctx.RequestInspectorRefresh)
+                            ctx.RequestInspectorRefresh();
+                    });
+                    row->AddChild(std::move(loadSpecies));
+
+                    auto saveSpecies = std::make_unique<Button>();
+                    saveSpecies->AddClass("small");
+                    saveSpecies->AddClass("secondary");
+                    saveSpecies->SetText("Save Recipe...");
+                    saveSpecies->SetTooltip("Save current tree species parameters to a reusable .species recipe file.");
+                    saveSpecies->RegisterEventHandler(kEventButtonClick, [ctx, recipeDir](UIEvent&) {
+                        const auto* live = ctx.World ? ctx.World->GetComponent<Components::EZTree>(ctx.Entity) : nullptr;
+                        if (!live)
+                            return;
+                        std::filesystem::path target =
+                            Platform::SaveFile(recipeDir(), "Tree Species Recipe", "*.species");
+                        if (target.empty())
+                            return;
+                        if (!target.has_extension())
+                            target.replace_extension(".species");
+
+                        EZTree::SpeciesRecipeMetadata meta{};
+                        meta.name = target.stem().string();
+                        meta.displayName = meta.name;
+                        const std::string content = EZTree::SerializeSpeciesRecipe(live->Options, meta);
+
+                        std::error_code ec;
+                        if (target.has_parent_path())
+                            std::filesystem::create_directories(target.parent_path(), ec);
+                        std::ofstream out(target, std::ios::binary);
+                        if (!out)
+                        {
+                            Logger::Log::Error("EZTree: failed to write species recipe '{}'", target.string());
+                            return;
+                        }
+                        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+                    });
+                    row->AddChild(std::move(saveSpecies));
                     ctx.Parent->AddChild(std::move(row));
                 }
 

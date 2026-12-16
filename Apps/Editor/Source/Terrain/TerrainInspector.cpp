@@ -22,6 +22,7 @@
 #include "Terrain/Planet/PlanetEditsNotice.h"
 #include "Terrain/TerrainDrawnNotice.h"
 #include "Terrain/TerrainGrass/TerrainGrassPresetRow.h"
+#include "Terrain/TerrainGrass/TerrainGrassRecipeRow.h"
 #include "Terrain/TerrainGrass/TerrainGrassVocabulary.h"
 #include "Terrain/TerrainInteractiveModifierEdit.h"
 #include "Terrain/TerrainLayers.h"
@@ -1355,6 +1356,7 @@ void RegisterTerrainInspector()
         // The kind of field: picking one writes its whole look, which stays editable below; editing
         // a look dial away from it shows Custom.
         AddTerrainGrassPresetRow(grassSection, w, e, n, ctx.Undo, ctx.RequestInspectorRefresh);
+        AddTerrainGrassRecipeRow(grassSection, w, e, n, ctx.Undo, ctx.RequestInspectorRefresh);
 
         static const std::string kDensityTooltip =
             "Blade count per square meter at the camera, independent of terrain size. Up to " +
