@@ -374,6 +374,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     const uint32_t wordCount = (set.PageCount + 31) / 32;
     set.Layout.WordCount = wordCount;
     const uint32_t projectionCount = static_cast<uint32_t>(set.Rows.size());
+    const uint32_t dispatchZ = ComputeVirtualShadowMarkDispatchZ(set.Rows, directionalProjectionCount, wordCount);
     std::memcpy(projectionUpload.Ptr, set.Rows.data(), projectionBytes);
     *params.Ptr = {width, height, projectionCount, wordCount, x, y, directionalProjectionCount, directionalMaxDistance, {}, {}};
     for (uint32_t axis = 0; axis < 4; ++axis)
@@ -502,7 +503,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
                 context.Cmd->SetPipeline(pipeline);
                 context.Cmd->BindDescriptorSet(0, descriptorSet, pipeline);
                 context.Cmd->Dispatch((width + kWorkgroupSide - 1) / kWorkgroupSide,
-                                      (height + kWorkgroupSide - 1) / kWorkgroupSide, projectionCount);
+                                      (height + kWorkgroupSide - 1) / kWorkgroupSide, dispatchZ);
                 *marked = true;
             });
     }
