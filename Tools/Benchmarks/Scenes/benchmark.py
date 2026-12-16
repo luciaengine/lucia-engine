@@ -55,6 +55,9 @@ NOISE_SIGMAS = 3.0
 # A scene is not valid when the 1-minute load average is above this when it ends. The Player's own
 # threads raise the load, so this limit is above --max-load; other work on the machine passes it.
 MAX_LOAD_AFTER_SCENE = 6.0
+# Compositor/background presentation stalls show up as frameMs.median sitting well above both CPU and GPU work.
+MAX_STALL_MS = 3.0
+MAX_STALL_RATIO = 0.15
 
 
 # ---------------------------------------------------------------- statistics
@@ -91,6 +94,23 @@ def reduce_pose(raw_pose, required_passes):
             "cpuMs": summarize(raw_pose["cpuMs"]), "waitMs": summarize(raw_pose["waitMs"]),
             "gpuMs": summarize([f["distinctGpuMs"] for f in profiled]), "passes": passes,
             "missingPasses": missing, "monitorPeaks": raw_pose.get("monitorPeaks", {})}
+
+
+def pose_stall_problem(pose):
+    """Return a problem string when frameMs.median exceeds active CPU/GPU work by more than the stall margin."""
+    frame, cpu, gpu = pose.get("frameMs"), pose.get("cpuMs"), pose.get("gpuMs")
+    if not frame or not cpu:
+        return None
+    active = max(cpu["median"], gpu["median"] if gpu else 0.0)
+    stall = frame["median"] - active
+    limit = max(MAX_STALL_MS, MAX_STALL_RATIO * active)
+    if stall <= limit:
+        return None
+    wait = pose.get("waitMs")
+    wait_note = f", wait {wait['median']:.3f} ms" if wait else ""
+    return (f"pose '{pose['name']}' stalled outside CPU/GPU work: "
+            f"frame {frame['median']:.3f} ms vs max(cpu {cpu['median']:.3f}, gpu "
+            f"{gpu['median'] if gpu else 0.0:.3f}) ms ({stall:.3f} ms idle gap > {limit:.3f} ms{wait_note})")
 
 
 # ---------------------------------------------------------------- content
@@ -349,6 +369,9 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
                 problems.append(f"pose '{pose['name']}' ran without the passes {pose['missingPasses']}")
             if not pose["gpuMs"]:
                 problems.append(f"pose '{pose['name']}' has no resolved GPU timings")
+            stall_problem = pose_stall_problem(pose)
+            if stall_problem:
+                problems.append(stall_problem)
             result["poses"].append(pose)
         missing = [name for name in required_monitors
                    if not any(pose["monitorPeaks"].get(name, 0) > 0 for pose in result["poses"])]
@@ -447,6 +470,11 @@ def command_noise(args):
     shas = {r["buildSha"] for r in results}
     if len(shas) != 1:
         sys.exit(f"benchmark: noise needs results of one build; these have {sorted(shas)}.")
+    for path, r in zip(args.results, results):
+        invalid = [(name, scene.get("problems", [])) for name, scene in r["scenes"].items() if not scene.get("valid")]
+        if invalid:
+            details = "; ".join(f"{name}: {', '.join(probs) or 'invalid'}" for name, probs in invalid)
+            sys.exit(f"benchmark: {path} has invalid scene(s) ({details}); cannot compute noise.")
     per_run = [metrics(r) for r in results]
     keys = set.intersection(*(set(m) for m in per_run))
     thresholds = {}
