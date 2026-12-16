@@ -1,0 +1,117 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room 2D unified weather surface contact field simulation.
+// Evolves ripple height/velocity wave equation, persistent footprint/wheel trails,
+// and edge-splash foam over a world-snapped sliding grid:
+//   cell = vec4(rippleHeight, rippleVel, trailDepth, foam)
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const uint kStampRipple = 0u;
+const uint kStampTrail = 1u;
+const uint kStampFoam = 2u;
+
+struct WeatherContactStamp {
+    vec4 posRadius;      // xy = worldXZ, z = radius, w = falloff
+    vec4 strengthAndTag; // x = amount, y = rimStrength, z = foamAmount, w = uintBitsToFloat(type)
+    vec4 dirAndPad;      // xy = motionDirXZ
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer PrevContactFieldSSBO {
+    vec4 cells[];
+} prevField;
+
+layout(set = 0, binding = 1, std430) restrict GE_STORAGE_WRITEONLY buffer NextContactFieldSSBO {
+    vec4 cells[];
+} nextField;
+
+layout(set = 0, binding = 2, std430) restrict readonly buffer WeatherContactStampsSSBO {
+    WeatherContactStamp stamps[];
+} stampBuffer;
+
+layout(set = 0, binding = 3, std430) restrict readonly buffer WeatherContactParamsSSBO {
+    vec4 gridOriginCellRes; // xy = minXZ, z = cellSize, w = gridRes
+    vec4 waveParams;        // x = dt, y = waveSpeed, z = waveDamping, w = spongeCells
+    vec4 decayParams;       // x = trailDecay, y = foamDecay, z = rainWetRate
+    vec4 scrollAndCounts;   // xy = scrollCells, z = stampCount, w = maxHeight
+} params;
+
+vec4 readPrevCell(int gx, int gz, int res) {
+    if (gx < 0 || gz < 0 || gx >= res || gz >= res)
+        return vec4(0.0);
+    return prevField.cells[uint(gz) * uint(res) + uint(gx)];
+}
+
+void main() {
+    uint resU = uint(params.gridOriginCellRes.w);
+    if (resU == 0u || gl_GlobalInvocationID.x >= resU || gl_GlobalInvocationID.y >= resU)
+        return;
+
+    int res = int(resU);
+    int gx = int(gl_GlobalInvocationID.x);
+    int gz = int(gl_GlobalInvocationID.y);
+
+    float cellSize = max(params.gridOriginCellRes.z, 0.05);
+    float dt = clamp(params.waveParams.x, 0.0, 0.05);
+    float waveSpeed = clamp(params.waveParams.y, 0.0, 0.45 * cellSize / max(dt, 1e-4));
+    float waveDamping = max(params.waveParams.z, 0.0);
+    float spongeCells = max(params.waveParams.w, 1.0);
+    float trailDecay = max(params.decayParams.x, 0.0);
+    float foamDecay = max(params.decayParams.y, 0.0);
+    ivec2 scrollCells = ivec2(round(params.scrollAndCounts.xy));
+    uint stampCount = uint(params.scrollAndCounts.z);
+    float maxH = max(params.scrollAndCounts.w, 0.05);
+
+    ivec2 src = ivec2(gx, gz) + scrollCells;
+    vec4 cC = readPrevCell(src.x, src.y, res);
+    float hL = readPrevCell(src.x - 1, src.y,     res).x;
+    float hR = readPrevCell(src.x + 1, src.y,     res).x;
+    float hD = readPrevCell(src.x,     src.y - 1, res).x;
+    float hU = readPrevCell(src.x,     src.y + 1, res).x;
+
+    float laplacian = (hL + hR + hD + hU - 4.0 * cC.x) / (cellSize * cellSize);
+    float acc = (waveSpeed * waveSpeed) * laplacian;
+    float vel = (cC.y + acc * dt) * exp(-waveDamping * dt);
+    float h = cC.x + vel * dt;
+
+    float trail = cC.z * exp(-trailDecay * dt);
+    float foam = cC.w * exp(-foamDecay * dt);
+
+    vec2 worldXZ = params.gridOriginCellRes.xy + (vec2(float(gx), float(gz)) + 0.5) * cellSize;
+
+    for (uint si = 0u; si < stampCount; ++si) {
+        WeatherContactStamp st = stampBuffer.stamps[si];
+        float radius = max(st.posRadius.z, 1e-3);
+        float dist = length(worldXZ - st.posRadius.xy);
+        if (dist >= radius)
+            continue;
+
+        uint sType = floatBitsToUint(st.strengthAndTag.w);
+        float u = clamp(1.0 - dist / radius, 0.0, 1.0);
+        float w = u * u;
+
+        if (sType == kStampRipple) {
+            vel += st.strengthAndTag.x * w;
+            h += st.strengthAndTag.y * w;
+            foam = clamp(foam + st.strengthAndTag.z * w, 0.0, 1.0);
+        } else if (sType == kStampTrail) {
+            trail = max(trail, st.strengthAndTag.x * w);
+            vel += st.strengthAndTag.y * (1.0 - u) * u * 4.0;
+            foam = clamp(foam + st.strengthAndTag.z * w, 0.0, 1.0);
+        } else if (sType == kStampFoam) {
+            foam = clamp(foam + st.strengthAndTag.z * w, 0.0, 1.0);
+            vel += st.strengthAndTag.x * w;
+        }
+    }
+
+    float edgeCells = min(min(float(gx), float(res - 1 - gx)),
+                          min(float(gz), float(res - 1 - gz)));
+    float sponge = clamp(edgeCells / spongeCells, 0.0, 1.0);
+    h *= sponge;
+    vel *= sponge;
+
+    h = clamp(h, -maxH, maxH);
+    nextField.cells[uint(gz) * resU + uint(gx)] = vec4(h, vel, clamp(trail, 0.0, 1.0), clamp(foam, 0.0, 1.0));
+}

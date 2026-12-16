@@ -1,0 +1,110 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room GPU raindrop splash crown simulation over depth/normal surfaces.
+// Updates ballistic splash arcs and respawns expired particles on upward-facing
+// world surfaces sampled from Reverse-Z depth + normal buffers.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct WeatherSplashParticle {
+    vec4 posAndAge;      // xyz = worldPos, w = age (seconds)
+    vec4 velAndMaxAge;   // xyz = vel, w = maxAge (<= 0 means inactive)
+    vec4 normalAndScale; // xyz = surfaceNormal, w = visualScale
+};
+
+layout(set = 0, binding = 0, std430) buffer WeatherSplashParticlesSSBO {
+    WeatherSplashParticle particles[];
+} splashBuf;
+
+layout(set = 0, binding = 1) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 2) uniform sampler2D uNormalTex;
+
+layout(set = 0, binding = 3, std430) restrict readonly buffer RainSplashParamsSSBO {
+    mat4 invViewProj;
+    vec4 simParams;      // x = dt, y = gravity, z = rainIntensity, w = minUpNormal
+    vec4 countsAndSeed;  // x = maxSplashes, y = frameIndex, z = maxLifeSec, w = baseScale
+} params;
+
+layout(set = 0, binding = 4, std430) buffer WeatherCounterSSBO {
+    uint activeCount;
+    uint spawnedCount;
+    uint impactedCount;
+    uint _pad;
+} counters;
+
+uint wangHash(uint s) {
+    s = (s ^ 61u) ^ (s >> 16u);
+    s *= 9u;
+    s = s ^ (s >> 4u);
+    s *= 0x27d4eb2du;
+    s = s ^ (s >> 15u);
+    return s;
+}
+
+float hashFloat(inout uint state) {
+    state = wangHash(state);
+    return float(state & 0x00FFFFFFu) / float(0x01000000u);
+}
+
+vec3 reconstructWorldPos(vec2 uv, float reverseZDepth) {
+    vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, reverseZDepth, 1.0);
+    vec4 wp = params.invViewProj * clip;
+    return wp.xyz / wp.w;
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint maxCount = uint(params.countsAndSeed.x);
+    if (idx >= maxCount)
+        return;
+
+    float dt = clamp(params.simParams.x, 0.0, 0.1);
+    float gravity = max(params.simParams.y, 0.0);
+    float rain = clamp(params.simParams.z, 0.0, 1.0);
+    float minUp = params.simParams.w;
+    uint frameIdx = uint(params.countsAndSeed.y);
+    float maxLife = max(params.countsAndSeed.z, 0.05);
+    float baseScale = max(params.countsAndSeed.w, 0.01);
+
+    WeatherSplashParticle p = splashBuf.particles[idx];
+    bool alive = (p.velAndMaxAge.w > 0.0) && (p.posAndAge.w < p.velAndMaxAge.w);
+
+    if (alive) {
+        p.posAndAge.w += dt;
+        p.velAndMaxAge.y -= gravity * dt;
+        p.posAndAge.xyz += p.velAndMaxAge.xyz * dt;
+        if (p.posAndAge.w >= p.velAndMaxAge.w)
+            alive = false;
+    }
+
+    if (!alive && rain > 0.01) {
+        uint rng = idx * 747796405u + frameIdx * 2891336453u + 1u;
+        if (hashFloat(rng) <= rain) {
+            vec2 uv = vec2(hashFloat(rng), hashFloat(rng));
+            float depth = textureLod(uDepthTex, uv, 0.0).r;
+            if (depth > 1e-6) {
+                vec3 normal = normalize(textureLod(uNormalTex, uv, 0.0).xyz);
+                if (normal.y >= minUp) {
+                    vec3 worldPos = reconstructWorldPos(uv, depth);
+                    float ang = hashFloat(rng) * 6.2831853;
+                    float radialSpeed = 0.6 + 0.8 * hashFloat(rng);
+                    float upSpeed = 1.2 + 0.8 * hashFloat(rng);
+                    p.posAndAge = vec4(worldPos, 0.0);
+                    p.velAndMaxAge = vec4(cos(ang) * radialSpeed, upSpeed, sin(ang) * radialSpeed, maxLife);
+                    p.normalAndScale = vec4(normal, baseScale * (0.75 + 0.5 * rain));
+                    alive = true;
+                    atomicAdd(counters.spawnedCount, 1u);
+                }
+            }
+        }
+    }
+
+    if (!alive)
+        p.velAndMaxAge.w = 0.0;
+    else
+        atomicAdd(counters.activeCount, 1u);
+
+    splashBuf.particles[idx] = p;
+}
