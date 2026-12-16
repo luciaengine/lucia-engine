@@ -1,4 +1,13 @@
 #include "Ocean/WaterRippleSimulation.h"
+#include "Ocean/WaterRippleFeature.h"
+#include "Ocean/Systems/RegisterOceanSystems.h"
+#include "Ocean/Systems/WaterRippleSystem.h"
+#include "Components/Rendering/WaterRipplePool.h"
+#include "Components/Transform.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/SystemScheduling.h"
+#include "ECS/World.h"
+#include "Engine/Rendering/RenderServices.h"
 
 #include <gtest/gtest.h>
 
@@ -114,4 +123,78 @@ TEST(WaterRippleSimulationTests, LargeDeltaTimeRemainsCflStableAndFootstepTrailP
     invalid.WaveSpeed = std::numeric_limits<float>::quiet_NaN();
     WaterRippleSimulation bad;
     EXPECT_FALSE(bad.Configure(invalid));
+}
+
+TEST(WaterRippleSystemTests, SplasherTrailPerturbsPoolWithinHeightBandAndSkipsQuiescentRevisions)
+{
+    ECS::World world;
+    Engine::Renderer::RenderServices services;
+    WaterRippleSystem system(&services);
+
+    const ECS::EntityHandle poolEntity = world.CreateEntity();
+    Components::WaterRipplePool pool{};
+    pool.HalfExtents = {3.0f, 3.0f};
+    pool.Resolution = 64u;
+    pool.InteractionHeightBand = 0.75f;
+    Components::WorldTransform poolXf{};
+    poolXf.Position = {0.0, 2.0, 0.0};
+    world.AddComponentImmediate(poolEntity, pool);
+    world.AddComponentImmediate(poolEntity, poolXf);
+
+    const ECS::EntityHandle splasher = world.CreateEntity();
+    Components::WaterRippleSplasher sp{};
+    sp.SplashRadius = 0.35f;
+    sp.SplashStrength = 0.12f;
+    sp.MinMoveDistance = 0.05f;
+    Components::WorldTransform spXf{};
+    spXf.Position = {-1.0, 2.1, 0.0};
+    world.AddComponentImmediate(splasher, sp);
+    world.AddComponentImmediate(splasher, spXf);
+
+    // First frame configures the pool and seeds splasher previous position (quiescent).
+    system.Update(world, 1.0f / 60.0f);
+    auto* feature = services.GetFeature<WaterRippleFeature>();
+    ASSERT_NE(feature, nullptr);
+    ASSERT_TRUE(feature->HasPool(world.GetWorldId(), poolEntity.Bits()));
+    const uint64_t revInitial = feature->GetRevision(world.GetWorldId(), poolEntity.Bits());
+    EXPECT_GT(revInitial, 0u);
+
+    // Another frame with no motion keeps the pool quiescent without advancing revision.
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(feature->GetRevision(world.GetWorldId(), poolEntity.Bits()), revInitial);
+
+    // Moving outside the interaction height band does not perturb the water surface.
+    spXf.Position = {0.5, 5.0, 0.0};
+    *world.GetComponentForWrite<Components::WorldTransform>(splasher) = spXf;
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(feature->GetRevision(world.GetWorldId(), poolEntity.Bits()), revInitial);
+
+    // Moving back inside the height band injects a wake trail and advances revision.
+    spXf.Position = {-0.5, 2.05, 0.0};
+    *world.GetComponentForWrite<Components::WorldTransform>(splasher) = spXf;
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_GT(feature->GetRevision(world.GetWorldId(), poolEntity.Bits()), revInitial);
+    EXPECT_GT(std::abs(feature->SampleHeightWorld(world.GetWorldId(), poolEntity.Bits(), -0.5f, 0.0f)), 1e-3f);
+}
+
+TEST(WaterRippleSystemTests, RegisteredInOceanSchedule)
+{
+    ECS::SystemScheduleBuilder builder;
+    AddOceanSystemsToSchedule(builder, nullptr);
+    ECS::SystemManager manager;
+    builder.BuildAndRegisterWithWaves(manager, ECS::ScheduleCompleteness::Partial);
+    ASSERT_TRUE(manager.GetExecutionPlan().IsValid());
+
+    bool found = false;
+    const auto& plan = manager.GetExecutionPlan();
+    for (const auto& wave : plan.Waves)
+    {
+        for (size_t idx : wave.SystemIndices)
+        {
+            const char* name = manager.GetSequentialSystemName(idx);
+            if (name && std::string_view(name) == "WaterRipple")
+                found = true;
+        }
+    }
+    EXPECT_TRUE(found);
 }

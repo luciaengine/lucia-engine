@@ -167,6 +167,8 @@ VideoTextureComponent: game data, a full mirror
 VignetteEffect: game data, a full mirror
 VolumetricClouds: game data, a full mirror
 VolumetricFogEffect: game data, a full mirror
+WaterRipplePool: game data, a full mirror
+WaterRippleSplasher: game data, a full mirror
 WeatherManager: game data, a full mirror
 WeatherReceiver: game data, a full mirror
 WindVolume: game data, a full mirror
