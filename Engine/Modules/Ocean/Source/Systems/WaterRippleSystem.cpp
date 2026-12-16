@@ -5,21 +5,21 @@
 #include "ECS/ECSTemplates.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Ocean/WaterRippleFeature.h"
+#include "Types/FlatSet.h"
 
 #include <cmath>
-#include <set>
 #include <vector>
 
 namespace GameEngine::Ocean
 {
 namespace
 {
-Mathematics::Vector3 ExtractBasisScale(const Components::WorldTransform& transform)
+Mathematics::Vector3 ResolvePoolScale(const Components::WorldTransform& transform)
 {
-    const float* b = transform.Basis.Data();
-    const float sx = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
-    const float sy = std::sqrt(b[3] * b[3] + b[4] * b[4] + b[5] * b[5]);
-    const float sz = std::sqrt(b[6] * b[6] + b[7] * b[7] + b[8] * b[8]);
+    const glm::mat3& m = transform.Basis.GetGLM();
+    const float sx = glm::length(m[0]);
+    const float sy = glm::length(m[1]);
+    const float sz = glm::length(m[2]);
     return {sx > 1e-6f ? sx : 1.0f, sy > 1e-6f ? sy : 1.0f, sz > 1e-6f ? sz : 1.0f};
 }
 } // namespace
@@ -34,7 +34,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
         .Without<ECS::Disabled>()
         .Each([&](ECS::EntityHandle entity, const Components::WaterRipplePool& pool,
                   const Components::WorldTransform& transform) {
-            const Mathematics::Vector3 scale = ExtractBasisScale(transform);
+            const Mathematics::Vector3 scale = ResolvePoolScale(transform);
             const float cx = static_cast<float>(transform.Position.X);
             const float cy = static_cast<float>(transform.Position.Y);
             const float cz = static_cast<float>(transform.Position.Z);
@@ -63,7 +63,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
         feature = &m_Services->EnsureFeature<WaterRippleFeature>();
 
     std::vector<WaterRippleImpulse> impulses;
-    std::set<uint64_t> seenSplashers;
+    FlatSet<uint64_t> seenSplashers;
     if (!pools.empty())
     {
         world.Query<ECS::Read<Components::WaterRippleSplasher>, ECS::Read<Components::WorldTransform>>()
@@ -71,7 +71,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
             .Each([&](ECS::EntityHandle entity, const Components::WaterRippleSplasher& splasher,
                       const Components::WorldTransform& transform) {
                 const uint64_t key = entity.Bits();
-                seenSplashers.insert(key);
+                seenSplashers.Insert(key);
                 const Mathematics::Vector3 pos{static_cast<float>(transform.Position.X),
                                                static_cast<float>(transform.Position.Y),
                                                static_cast<float>(transform.Position.Z)};
@@ -104,7 +104,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
     }
 
     m_PrevSplasherPos.EraseIf([&seenSplashers](uint64_t key, const Mathematics::Vector3&) {
-        return !seenSplashers.contains(key);
+        return !seenSplashers.Contains(key);
     });
 
     feature->SyncPools(*m_Services, world.GetWorldId(), pools, impulses, deltaTime);
