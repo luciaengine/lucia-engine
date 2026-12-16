@@ -1796,9 +1796,10 @@ if(EMSCRIPTEN)
 		# LoadPreset is exe-anchored under Assets/EZTree/Presets (same path
 		# StageEditorAssets writes on desktop).
 		"SHELL:--preload-file ${GE_EZTREE_PRESETS_SOURCE_DIR}@/Assets/EZTree/Presets"
-		# The cooked variant cache, at the root the no-project fallback
-		# workspace probes (<workspace>/.Cache/Shaders with workspace = "/").
-		"SHELL:--preload-file ${GE_WEB_EDITOR_MATERIAL_CACHE}@/.Cache/Shaders"
+		# Only the program index and cook record ship in startup WasmFS; individual cooked programs
+		# fetch on demand via CookedProgramFetches from shader-programs/<key>.shaderpkg.
+		"SHELL:--preload-file ${GE_WEB_EDITOR_MATERIAL_CACHE}/program-index.bin@/.Cache/Shaders/program-index.bin"
+		"SHELL:--preload-file ${GE_WEB_EDITOR_MATERIAL_CACHE}/cook-record.txt@/.Cache/Shaders/cook-record.txt"
 		# A project to open on a browser that has never run this editor. Unlike
 		# the chrome above this is not a mount: WebMain copies it into the OPFS
 		# projects tree once, and the copy is what the user edits. EngineCore
@@ -1964,7 +1965,9 @@ if(EMSCRIPTEN)
 		add_custom_command(TARGET WebEditor POST_BUILD
 			COMMAND ${GE_PYTHON3} ${CMAKE_SOURCE_DIR}/Tools/Web/patch_check_mailbox.py
 				$<TARGET_FILE_DIR:WebEditor>/WebEditor.js
-			COMMENT "Patching checkMailbox against the asyncify rewind race")
+			COMMAND ${GE_PYTHON3} ${CMAKE_SOURCE_DIR}/Tools/Web/link_managed_editor.py
+				--stage-shader-programs ${GE_WEB_EDITOR_MATERIAL_CACHE} $<TARGET_FILE_DIR:WebEditor>/shader-programs
+			COMMENT "Patching checkMailbox and staging on-demand shader programs")
 	endif()
 	if(NOT GE_WASM_SINGLE_THREAD)
 		# Match the root wasm pool. Each worker maps the whole wasm

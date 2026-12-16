@@ -1,6 +1,8 @@
 # Every Monday: build main for Windows, Linux, macOS and SteamOS, move the `release` branch to the
 # built commit, and publish the packages as a GitHub release. A week with no new commit publishes
 # nothing. A manual run builds the current main and publishes only when `publish` is set.
+# The same run builds the managed Web Editor as the `web-editor` workflow artifact, which the
+# website repository deploys to luciaengine.com/editor; it is never a release asset.
 name: Weekly release
 on:
   schedule:
@@ -9,6 +11,10 @@ on:
     inputs:
       publish:
         description: Publish the release and move the release branch
+        type: boolean
+        default: false
+      web_editor_only:
+        description: Build only the managed Web Editor artifact
         type: boolean
         default: false
 permissions:
@@ -52,7 +58,7 @@ jobs:
 
   windows:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: needs.prepare.outputs.skip != 'true' && inputs.web_editor_only != true
     runs-on: windows-2025-vs2026
     timeout-minutes: 300
     steps:
@@ -130,7 +136,7 @@ jobs:
 
   linux:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: needs.prepare.outputs.skip != 'true' && inputs.web_editor_only != true
     runs-on: ubuntu-24.04
     container: mcr.microsoft.com/dotnet/sdk:10.0
     timeout-minutes: 330
@@ -182,7 +188,7 @@ jobs:
 
   macos:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: needs.prepare.outputs.skip != 'true' && inputs.web_editor_only != true
     strategy:
       fail-fast: false
       matrix:
@@ -249,7 +255,7 @@ jobs:
 
   steamos:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: needs.prepare.outputs.skip != 'true' && inputs.web_editor_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -284,9 +290,98 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # The managed Web Editor that luciaengine.com/editor serves. It is a workflow artifact only, never
+  # a release asset: the website's workflow downloads it and deploys it. The release does not wait
+  # for this job, and this job does not wait for the desktop builds.
+  web-editor:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: macos-26
+    timeout-minutes: 330
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      VCPKG_MAX_CONCURRENCY: '3'
+      VCPKG_INSTALL_OPTIONS: --clean-packages-after-build;--clean-buildtrees-after-build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Install build dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install ninja pkgconf autoconf autoconf-archive automake libtool
+          dotnet workload install wasm-tools
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: web-editor-macos-arm64-vcpkg-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**', 'Tools/emsdk/setup.sh') }}
+          restore-keys: web-editor-macos-arm64-vcpkg-v1-
+      - name: Build the host tools and the desktop shader packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --preset macos-arm64-ninja -B build/web-host -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DBUILD_TOOLS=ON -DBUILD_EDITOR=OFF -DBUILD_PLAYER=OFF \
+            -DENABLE_SCRIPTING=OFF -DVCPKG_MANIFEST_FEATURES=web-validation-tools \
+            "-DVCPKG_INSTALL_OPTIONS=$VCPKG_INSTALL_OPTIONS"
+          cmake --build build/web-host --target ComponentScanner CompileShaderPkgs MaterialVariantCook
+      - name: Build the managed Web Editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$PWD/build/web-host/vcpkg_installed/arm64-osx/tools"
+          export PATH="$tools/shaderc:$tools/spirv-tools:$PATH"
+          python3 Tools/ShaderCook/toolchain/setup.py
+          # Activating the SDK exports the compiler and its tools into this shell.
+          source Tools/emsdk/setup.sh
+          test "$_ge_emsdk_status" -eq 0
+          cmake --preset wasm-release -B build/web-editor -DGE_WEB_MANAGED_EDITOR=ON \
+            -DGE_COMPONENT_SCANNER_EXECUTABLE="$PWD/build/web-host/bin/Release/Tools/ComponentScanner" \
+            -DGE_WEB_SHADERPKG_DIR="$PWD/build/web-host/Shaders" \
+            -DGE_WEB_MATERIAL_COOK="$PWD/build/web-host/bin/Release/Tools/MaterialVariantCook" \
+            "-DVCPKG_INSTALL_OPTIONS=$VCPKG_INSTALL_OPTIONS"
+          cmake --build build/web-editor --target WebEditor
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Stage and inspect
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/web-editor"
+          python3 Tools/Web/stage_web_editor.py --bin build/web-editor/bin --out "$site" --revision "$SOURCE_COMMIT"
+          module=$(ls -d "$site"/managed-*)
+          node Tools/Web/test_editor_shader_download.mjs "$module/WebEditorManaged.mjs"
+          {
+            echo "### Web Editor at \`$SOURCE_COMMIT\`"
+            echo
+            echo '| File | Bytes |'
+            echo '| --- | --- |'
+            (cd "$site" && find . -type f -size +1M -exec stat -f '| %N | %z |' {} + | sort)
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-editor
+          path: ${{ runner.temp }}/web-editor
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     needs: [prepare, windows, linux, macos, steamos]
-    if: needs.prepare.outputs.skip != 'true' && (github.event_name == 'schedule' || inputs.publish)
+    if: needs.prepare.outputs.skip != 'true' && inputs.web_editor_only != true && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -20,6 +20,7 @@
 #include "Core/DeferredActionQueue.h"
 #include "Editor/WebEditorFrame.h"
 #include "Engine/Build/GameConfig.h"
+#include "Engine/Rendering/Web/CookedProgramFetches.h"
 #include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"
 #include "Platform/WebEnvironment.h"
@@ -174,6 +175,7 @@ std::filesystem::path ResolveRequestedProject()
 }
 
 GameEngine::EditorApplication* g_App = nullptr;
+GameEngine::Engine::Renderer::CookedProgramFetches g_CookedPrograms{"shader-programs"};
 int g_Frame = 0;
 double g_LastHeartbeatMs = 0.0;
 constexpr int kHeartbeatFrames = 300;
@@ -248,6 +250,7 @@ bool TickFrame()
     }
 
     g_TickInProgress = true;
+    g_CookedPrograms.Advance();
     const bool keepRunning = g_App->PollEventsAndTick();
     g_TickInProgress = false;
     if (!keepRunning)
@@ -579,6 +582,7 @@ int main()
 
     static GameEngine::EditorApplication app(config);
     g_App = &app;
+    g_CookedPrograms.Install();
 
     if (!app.Initialize())
     {

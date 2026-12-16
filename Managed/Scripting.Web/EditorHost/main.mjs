@@ -2,10 +2,11 @@ import { dotnet } from './_framework/dotnet.js';
 
 const pageModule = globalThis.Module;
 const { canvas, print, printErr } = pageModule;
+const isWebKit = navigator.vendor === 'Apple Computer, Inc.';
 try {
     // Reserve loaded workers for Mono, the engine job pool, asset IO, and OPFS at startup.
     const { Module, getAssemblyExports, getConfig, runMain } = await dotnet
-        .withConfig({ pthreadPoolInitialSize: 16, pthreadPoolUnusedSize: 4 })
+        .withConfig({ pthreadPoolInitialSize: isWebKit ? 10 : 16, pthreadPoolUnusedSize: isWebKit ? 2 : 4 })
         .withModuleConfig({ canvas, print, printErr }).create();
     await runMain(getConfig().mainAssemblyName, []);
     globalThis.geInstallEditorInput?.();
@@ -15,16 +16,9 @@ try {
     const installEditorAssets = globalThis.geInstallEditorAssets;
     delete globalThis.geInstallEditorAssets;
     await installEditorAssets(Module);
-    const prepareEditorShaders = globalThis.gePrepareEditorShaders;
-    delete globalThis.gePrepareEditorShaders;
-    const prepareShaders = () => prepareEditorShaders(Module);
-    const shaders = createShaderDownload(prepareShaders);
-    Module.webEditorShaders = shaders;
-    if (new URLSearchParams(location.search).get('project'))
-        shaders.mount(await prepareShaders());
     const prepareScripts = async () => {
         const assets = getConfig().luciaScriptCompiler;
-        const images = await Promise.all(assets.map(downloadCompilerAssembly));
+        const images = await downloadAssemblies(assets);
         return async () => {
             const exports = await getAssemblyExports('Lucia.Web.Editor.dll');
             const { Program, BrowserPlayMode } = exports.Lucia.Web.Editor;
@@ -45,12 +39,11 @@ try {
 
     // WebKit forwards WebGPU commands and bind-group destruction to its GPU process.
     // Yield to that process between frames so a costly view cannot fill the IPC buffer.
-    const webKitContext = navigator.vendor === 'Apple Computer, Inc.' ? canvas.getContext('webgpu') : null;
+    const webKitContext = isWebKit ? canvas.getContext('webgpu') : null;
     async function frame() {
         try {
             deliverWebKitInput?.();
             const keepRunning = await Module.ccall('GeTickEditor', 'boolean', [], [], { async: true });
-            shaders.mountReady();
             await scriptSession.runPending();
             if (keepRunning) {
                 const queue = webKitContext?.getConfiguration?.()?.device.queue;
@@ -74,54 +67,27 @@ try {
     report(error);
 }
 
-function createShaderDownload(prepare) {
-    let state = 0;
-    let downloading = false;
-    let ready;
-
-    function mount(install) {
-        install();
-        state = 1;
-    }
-
-    function fail(error) {
-        console.error('Could not load the editor shader cache', error);
-        downloading = false;
-        state = -1;
-    }
-
-    return {
-        mount,
-        mountReady() {
-            if (!ready)
-                return;
-            const install = ready;
-            ready = undefined;
-            try {
-                mount(install);
-            } catch (error) {
-                fail(error);
-            }
-        },
-        poll() {
-            if (state < 0) {
-                state = 0;
-                return -1;
-            }
-            if (!state && !downloading) {
-                downloading = true;
-                void prepare().then(install => {
-                    ready = install;
-                }, fail);
-            }
-            return state;
-        },
+async function downloadAssemblies(assets, concurrency = 6) {
+    const images = new Array(assets.length);
+    let next = 0;
+    const worker = async () => {
+        while (next < assets.length) {
+            const index = next++;
+            images[index] = await downloadCompilerAssembly(assets[index]);
+        }
     };
+    await Promise.all(Array.from({ length: Math.min(concurrency, assets.length) }, worker));
+    return images;
 }
 
 async function downloadCompilerAssembly(asset) {
     const url = new URL(`./_framework/${asset.name}`, import.meta.url);
-    const response = await fetch(url, { integrity: asset.hash });
+    let response;
+    try {
+        response = await fetch(url, { integrity: asset.hash });
+    } catch {
+        response = await fetch(url, { integrity: asset.hash });
+    }
     if (!response.ok)
         throw new Error(`Could not download ${asset.virtualPath} (HTTP ${response.status}).`);
     return new Uint8Array(await response.arrayBuffer());

@@ -1147,6 +1147,15 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
         }
     }
 
+    const bool cookedProgramIndexed = req.programIndex && req.programIndex->ContainsProgramKey(key);
+    if (cookedProgramIndexed && RequestCookedProgram(out.shaderPkgPath))
+    {
+        out.pending = true;
+        SetCompileError(outError, "ShaderCompileService: the cooked program for '" + req.debugName + "' (" + key
+                                      + ") is still being fetched.");
+        return false;
+    }
+
     // Genuine miss, compiled into the writable root (out.outputDir, the last root
     // probed). Only now does a compiler become a requirement: a runtime built
     // without one (wasm) serves cooked entries perfectly well, and gating on the
@@ -1155,14 +1164,6 @@ bool ShaderCompileService::CompileProgramToCache(const ShaderProgramCompileReque
     // offline cook must have produced.
     if (!IsCompilerAvailable())
     {
-        const bool cookedProgramIndexed = req.programIndex && req.programIndex->ContainsProgramKey(key);
-        if (cookedProgramIndexed && RequestCookedProgram(out.shaderPkgPath))
-        {
-            out.pending = true;
-            SetCompileError(outError, "ShaderCompileService: the cooked program for '" + req.debugName + "' (" + key
-                                          + ") is still being fetched.");
-            return false;
-        }
         if (const DeferredShaderCompiler deferred = g_DeferredCompiler.load(std::memory_order_acquire))
         {
             StartDeferredCompile(deferred, req, key, out, outError);

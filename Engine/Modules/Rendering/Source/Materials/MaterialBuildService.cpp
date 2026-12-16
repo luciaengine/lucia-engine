@@ -121,8 +121,8 @@ bool TryServeFromProgramIndex(const ShaderProgramIndex& index, const std::string
     // A runtime that fetches its cooked programs asks for the one the index names: composing the
     // variant would only find the same key missing.
     std::error_code existsError;
-    if (!packagePath.empty() && !ShaderCompileService::IsCompilerAvailable()
-        && !std::filesystem::exists(packagePath, existsError) && ShaderCompileService::RequestCookedProgram(packagePath))
+    if (!packagePath.empty() && !std::filesystem::exists(packagePath, existsError)
+        && ShaderCompileService::RequestCookedProgram(packagePath))
     {
         out.pending = true;
         return true;

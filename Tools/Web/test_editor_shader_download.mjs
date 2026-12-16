@@ -3,58 +3,27 @@ import { readFile } from 'node:fs/promises';
 
 const host = new URL('../../Managed/Scripting.Web/EditorHost/main.mjs', import.meta.url);
 const source = await readFile(process.argv[2] ?? host, 'utf8');
-const begin = source.indexOf('function createShaderDownload(');
+assert.ok(!source.includes('gePrepareEditorShaders'), 'main.mjs should not wait on a bulk shader preload');
+const begin = source.indexOf('async function downloadAssemblies(');
 const end = source.indexOf('async function downloadCompilerAssembly(', begin);
 assert.ok(begin >= 0 && end > begin);
-const create = new Function(source.slice(begin, end) + ';return createShaderDownload;')();
-const flush = () => new Promise(resolve => setImmediate(resolve));
-let downloads = 0;
-let installs = 0;
-let complete;
-let reject;
-const prep = () => {
-    downloads++;
-    return new Promise((resolve, fail) => {
-        complete = resolve;
-        reject = fail;
-    });
-};
-const shader = create(prep);
-assert.equal(shader.poll(), 0);
-assert.equal(shader.poll(), 0);
-assert.equal(downloads, 1);
-const former = console.error;
-console.error = () => {};
-try {
-    reject(new Error('Injected transfer failure'));
-    await flush();
-    assert.equal(shader.poll(), -1);
-    assert.equal(shader.poll(), 0);
-    assert.equal(downloads, 2);
-    complete(() => { throw new Error('Injected mount failure'); });
-    await flush();
-    assert.equal(shader.poll(), 0);
-    shader.mountReady();
-    assert.equal(shader.poll(), -1);
-    assert.equal(shader.poll(), 0);
-    assert.equal(downloads, 3);
-} finally {
-    console.error = former;
-}
-complete(() => { installs++; });
-await flush();
-assert.equal(installs, 0);
-assert.equal(shader.poll(), 0);
-shader.mountReady();
-assert.equal(installs, 1);
-assert.equal(shader.poll(), 1);
-shader.mountReady();
-assert.equal(installs, 1);
-assert.equal(downloads, 3);
 
-const direct = create(prep);
-direct.mount(() => { installs++; });
-assert.equal(direct.poll(), 1);
-assert.equal(installs, 2);
-assert.equal(downloads, 3);
-console.log('Deferred mounting, single transfer, retry and direct project passed');
+let inFlight = 0;
+let maxInFlight = 0;
+const downloadCompilerAssembly = async asset => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise(resolve => setTimeout(resolve, (asset.id % 3) + 1));
+    inFlight--;
+    return asset.id * 10;
+};
+const downloadAssemblies = new Function(
+    'downloadCompilerAssembly',
+    source.slice(begin, end) + ';return downloadAssemblies;'
+)(downloadCompilerAssembly);
+
+const assets = Array.from({ length: 30 }, (_, id) => ({ id }));
+const result = await downloadAssemblies(assets, 6);
+assert.deepEqual(result, assets.map(a => a.id * 10));
+assert.ok(maxInFlight > 1 && maxInFlight <= 6, `expected bounded concurrency <= 6, got ${maxInFlight}`);
+console.log('Bounded assembly download ordering and concurrency passed');
