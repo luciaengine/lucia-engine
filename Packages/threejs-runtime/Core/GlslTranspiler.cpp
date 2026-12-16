@@ -115,16 +115,40 @@ bool IsSamplerType(std::string_view type)
 
 struct ParsedDecl
 {
-    std::string Qualifier; // "attribute", "varying", "uniform", "in", "out"
+    std::string Qualifier;     // "attribute", "varying", "uniform", "in", "out"
+    std::string Interpolation; // "", "flat", "smooth", "noperspective"
     std::string Type;
     std::vector<std::pair<std::string, uint32_t>> Names; // (name, arrayCount)
 };
 
-// Splits a top-level `qualifier [prec] type name1[N], name2;` statement if it matches.
+// Splits a top-level `[layout(...)] [interp] qualifier [prec] type name1[N], name2;` statement.
 bool TryParseTopLevelDecl(std::string_view stmt, ParsedDecl& out)
 {
-    std::vector<std::string_view> tokens;
+    out = {};
     size_t i = 0;
+    while (i < stmt.size() && std::isspace(static_cast<unsigned char>(stmt[i])))
+        ++i;
+
+    // Skip optional leading `layout(...)` block (e.g., GLSL ES 3.00 `layout(location = 0) in vec3 position;`).
+    if (i < stmt.size() && stmt.substr(i).starts_with("layout"))
+    {
+        size_t p = i + 6;
+        while (p < stmt.size() && std::isspace(static_cast<unsigned char>(stmt[p])))
+            ++p;
+        if (p < stmt.size() && stmt[p] == '(')
+        {
+            const size_t close = stmt.find(')', p + 1);
+            if (close == std::string_view::npos)
+                return false;
+            i = close + 1;
+        }
+    }
+
+    auto isDeclQual = [](std::string_view tok) {
+        return tok == "attribute" || tok == "varying" || tok == "uniform" || tok == "in" || tok == "out";
+    };
+
+    std::vector<std::string_view> tokens;
     while (i < stmt.size() && tokens.size() < 4)
     {
         while (i < stmt.size() && std::isspace(static_cast<unsigned char>(stmt[i])))
@@ -139,11 +163,9 @@ bool TryParseTopLevelDecl(std::string_view stmt, ParsedDecl& out)
             !(tokens.back() == "highp" || tokens.back() == "mediump" || tokens.back() == "lowp" ||
               tokens.back() == "flat" || tokens.back() == "smooth" || tokens.back() == "noperspective"))
         {
-            // Qualifier + type resolved unless qualifier was interpolation modifier
-            if (tokens.size() == 2 && (tokens[0] == "attribute" || tokens[0] == "varying" || tokens[0] == "uniform"))
+            if (tokens.size() == 2 && isDeclQual(tokens[0]))
                 break;
-            if (tokens.size() == 3 &&
-                (tokens[1] == "attribute" || tokens[1] == "varying" || tokens[1] == "uniform"))
+            if (tokens.size() == 3 && isDeclQual(tokens[1]))
                 break;
         }
     }
@@ -153,12 +175,15 @@ bool TryParseTopLevelDecl(std::string_view stmt, ParsedDecl& out)
 
     size_t qIdx = 0;
     if (tokens[0] == "flat" || tokens[0] == "smooth" || tokens[0] == "noperspective")
+    {
+        out.Interpolation = std::string(tokens[0]);
         qIdx = 1;
+    }
     if (qIdx >= tokens.size())
         return false;
 
     const std::string_view qual = tokens[qIdx];
-    if (qual != "attribute" && qual != "varying" && qual != "uniform")
+    if (!isDeclQual(qual))
         return false;
 
     // Advance after optional precision qualifier
@@ -170,13 +195,16 @@ bool TryParseTopLevelDecl(std::string_view stmt, ParsedDecl& out)
         return false;
 
     const std::string_view typeToken = tokens[tIdx];
-    // Find where the remainder (name list) starts right after `typeToken` in `stmt`.
     const char* typeEndPtr = typeToken.data() + typeToken.size();
     const size_t restOffset = static_cast<size_t>(typeEndPtr - stmt.data());
     if (restOffset >= stmt.size())
         return false;
 
     std::string_view rest = stmt.substr(restOffset);
+    // Reject function prototypes or initialized expressions accidentally matched at top level.
+    if (rest.find('(') != std::string_view::npos || rest.find('=') != std::string_view::npos)
+        return false;
+
     out.Qualifier = std::string(qual);
     out.Type = std::string(typeToken);
     out.Names.clear();
@@ -357,14 +385,19 @@ void AddUniqueAttr(std::vector<GlslAttributeDesc>& list, const std::string& name
     list.push_back({name, type, 0});
 }
 
-void AddUniqueVarying(std::vector<GlslVaryingDesc>& list, const std::string& name, const std::string& type)
+void AddUniqueVarying(std::vector<GlslVaryingDesc>& list, const std::string& name, const std::string& type,
+                      const std::string& interpolation = {})
 {
-    for (const auto& existing : list)
+    for (auto& existing : list)
     {
         if (existing.Name == name)
+        {
+            if (existing.Interpolation.empty() && !interpolation.empty())
+                existing.Interpolation = interpolation;
             return;
+        }
     }
-    list.push_back({name, type, 0});
+    list.push_back({name, type, 0, interpolation});
 }
 
 void AddUniqueUniform(std::vector<GlslUniformDesc>& list, const std::string& name, const std::string& type,
@@ -456,7 +489,7 @@ StageExtract ExtractStageDeclarations(std::string_view sourceWithoutComments, bo
                 ParsedDecl decl;
                 if (TryParseTopLevelDecl(stmt, decl))
                 {
-                    if (decl.Qualifier == "attribute" && isVertex)
+                    if ((decl.Qualifier == "attribute" || decl.Qualifier == "in") && isVertex)
                     {
                         for (const auto& [name, _] : decl.Names)
                         {
@@ -466,10 +499,11 @@ StageExtract ExtractStageDeclarations(std::string_view sourceWithoutComments, bo
                         i = scan + 1;
                         continue;
                     }
-                    if (decl.Qualifier == "varying")
+                    if (decl.Qualifier == "varying" || (decl.Qualifier == "out" && isVertex) ||
+                        (decl.Qualifier == "in" && !isVertex))
                     {
                         for (const auto& [name, _] : decl.Names)
-                            AddUniqueVarying(out.Varyings, name, decl.Type);
+                            AddUniqueVarying(out.Varyings, name, decl.Type, decl.Interpolation);
                         i = scan + 1;
                         continue;
                     }
@@ -486,6 +520,16 @@ StageExtract ExtractStageDeclarations(std::string_view sourceWithoutComments, bo
                         }
                         i = scan + 1;
                         continue;
+                    }
+                    if (decl.Qualifier == "out" && !isVertex)
+                    {
+                        FragmentOutputDecl fragOut;
+                        if (TryParseFragmentOutputDecl(stmt, fragOut))
+                        {
+                            out.FragmentOutputs.push_back(std::move(fragOut));
+                            i = scan + 1;
+                            continue;
+                        }
                     }
                 }
                 else if (!isVertex)
@@ -684,7 +728,7 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
     // Merge varyings across VS & FS so locations match identically
     res.Varyings = vsEx.Varyings;
     for (const auto& v : fsEx.Varyings)
-        AddUniqueVarying(res.Varyings, v.Name, v.GlslType);
+        AddUniqueVarying(res.Varyings, v.Name, v.GlslType, v.Interpolation);
     for (uint32_t loc = 0; loc < res.Varyings.size(); ++loc)
         res.Varyings[loc].Location = loc;
 
@@ -699,12 +743,14 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
     for (uint32_t i = 0; i < res.Samplers.size(); ++i)
         res.Samplers[i].Binding = 2u + i;
 
-    // Rewrite WebGL texture builtins -> Vulkan GLSL 450 with Y-flip to match OpenGL UV origin
+    // Rewrite WebGL1 & GLSL ES 3.00 texture builtins -> Vulkan GLSL 450 with Y-flip on sampler2D.
     auto rewriteTextures = [](std::string s) {
         s = ReplaceFunctionCalls(std::move(s), "texture2D", "_ge_tex2D");
         s = ReplaceFunctionCalls(std::move(s), "texture2DLodEXT", "_ge_tex2DLod");
-        s = ReplaceFunctionCalls(std::move(s), "textureCube", "texture");
-        s = ReplaceFunctionCalls(std::move(s), "textureCubeLodEXT", "textureLod");
+        s = ReplaceFunctionCalls(std::move(s), "textureCube", "_ge_tex");
+        s = ReplaceFunctionCalls(std::move(s), "textureCubeLodEXT", "_ge_texLod");
+        s = ReplaceFunctionCalls(std::move(s), "texture", "_ge_tex");
+        s = ReplaceFunctionCalls(std::move(s), "textureLod", "_ge_texLod");
         return s;
     };
 
@@ -718,11 +764,27 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
         return res;
     }
 
+    auto emitTexHelpers = [](std::ostringstream& oss, bool withBias) {
+        oss << "vec4 _ge_tex2D(sampler2D s, vec2 uv) { return texture(s, vec2(uv.x, 1.0 - uv.y)); }\n";
+        if (withBias)
+            oss << "vec4 _ge_tex2D(sampler2D s, vec2 uv, float bias) { return texture(s, vec2(uv.x, 1.0 - uv.y), bias); }\n";
+        oss << "vec4 _ge_tex2DLod(sampler2D s, vec2 uv, float lod) { return textureLod(s, vec2(uv.x, 1.0 - uv.y), lod); }\n"
+            << "vec4 _ge_tex(sampler2D s, vec2 uv) { return texture(s, vec2(uv.x, 1.0 - uv.y)); }\n";
+        if (withBias)
+            oss << "vec4 _ge_tex(sampler2D s, vec2 uv, float bias) { return texture(s, vec2(uv.x, 1.0 - uv.y), bias); }\n";
+        oss << "vec4 _ge_tex(samplerCube s, vec3 dir) { return texture(s, dir); }\n"
+            << "vec4 _ge_tex(sampler3D s, vec3 uvw) { return texture(s, uvw); }\n"
+            << "vec4 _ge_tex(sampler2DArray s, vec3 uvw) { return texture(s, uvw); }\n"
+            << "vec4 _ge_texLod(sampler2D s, vec2 uv, float lod) { return textureLod(s, vec2(uv.x, 1.0 - uv.y), lod); }\n"
+            << "vec4 _ge_texLod(samplerCube s, vec3 dir, float lod) { return textureLod(s, dir, lod); }\n"
+            << "vec4 _ge_texLod(sampler3D s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n"
+            << "vec4 _ge_texLod(sampler2DArray s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n\n";
+    };
+
     // Assemble Vertex GLSL 450
     std::ostringstream vsOut;
     EmitBuiltinAndUserUbos(vsOut, res.Uniforms, res.Samplers, options.Defines);
-    vsOut << "vec4 _ge_tex2D(sampler2D s, vec2 uv) { return texture(s, vec2(uv.x, 1.0 - uv.y)); }\n"
-          << "vec4 _ge_tex2DLod(sampler2D s, vec2 uv, float lod) { return textureLod(s, vec2(uv.x, 1.0 - uv.y), lod); }\n\n";
+    emitTexHelpers(vsOut, /*withBias=*/false);
     for (const auto& a : res.Attributes)
         vsOut << "layout(location = " << a.Location << ") in " << a.GlslType << " " << a.Name << ";\n";
     if (res.UsesInstanceMatrix)
@@ -733,7 +795,12 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
     if (!res.Attributes.empty())
         vsOut << "\n";
     for (const auto& v : res.Varyings)
-        vsOut << "layout(location = " << v.Location << ") out " << v.GlslType << " " << v.Name << ";\n";
+    {
+        vsOut << "layout(location = " << v.Location << ") ";
+        if (!v.Interpolation.empty())
+            vsOut << v.Interpolation << " ";
+        vsOut << "out " << v.GlslType << " " << v.Name << ";\n";
+    }
     if (!res.Varyings.empty())
         vsOut << "\n";
     vsOut << vsBody << "\n\nvoid main() {\n    _ge_three_main();\n"
@@ -747,11 +814,14 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
     // Assemble Fragment GLSL 450
     std::ostringstream fsOut;
     EmitBuiltinAndUserUbos(fsOut, res.Uniforms, res.Samplers, options.Defines);
-    fsOut << "vec4 _ge_tex2D(sampler2D s, vec2 uv) { return texture(s, vec2(uv.x, 1.0 - uv.y)); }\n"
-          << "vec4 _ge_tex2D(sampler2D s, vec2 uv, float bias) { return texture(s, vec2(uv.x, 1.0 - uv.y), bias); }\n"
-          << "vec4 _ge_tex2DLod(sampler2D s, vec2 uv, float lod) { return textureLod(s, vec2(uv.x, 1.0 - uv.y), lod); }\n\n";
+    emitTexHelpers(fsOut, /*withBias=*/true);
     for (const auto& v : res.Varyings)
-        fsOut << "layout(location = " << v.Location << ") in " << v.GlslType << " " << v.Name << ";\n";
+    {
+        fsOut << "layout(location = " << v.Location << ") ";
+        if (!v.Interpolation.empty())
+            fsOut << v.Interpolation << " ";
+        fsOut << "in " << v.GlslType << " " << v.Name << ";\n";
+    }
     if (!res.Varyings.empty())
         fsOut << "\n";
     if (!fsEx.FragmentOutputs.empty())

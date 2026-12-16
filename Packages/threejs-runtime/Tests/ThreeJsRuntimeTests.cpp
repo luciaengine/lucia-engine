@@ -5326,4 +5326,256 @@ TEST(ThreeJsRuntimeTests, ThreeJsEditorPluginReflectsHtmlPageControlsAndHotReloa
 }
 #endif
 
+TEST(ThreeJsRuntimeTests, GlslTranspilerCompilesGlsl300EsWithFlatVaryingsAndTextureCalls)
+{
+    static constexpr const char* kVs300 = R"GLSL(
+        #version 300 es
+        precision highp float;
+        layout(location = 0) in vec3 position;
+        in vec2 uv;
+        in vec4 aTint;
+        uniform mat4 uCustomXform;
+        out vec2 vUv;
+        out vec4 vTint;
+        flat out int vLayerId;
+        void main() {
+            vUv = uv;
+            vTint = aTint;
+            vLayerId = 2;
+            gl_Position = projectionMatrix * modelViewMatrix * uCustomXform * vec4(position, 1.0);
+        }
+    )GLSL";
+
+    static constexpr const char* kFs300 = R"GLSL(
+        #version 300 es
+        precision highp float;
+        in vec2 vUv;
+        in vec4 vTint;
+        flat in int vLayerId;
+        uniform sampler2D uAlbedo;
+        uniform samplerCube uEnv;
+        layout(location = 0) out vec4 fragColor;
+        void main() {
+            vec4 tex = texture(uAlbedo, vUv);
+            vec4 env = textureLod(uEnv, vec3(0.0, 1.0, 0.0), 0.0);
+            float scale = (vLayerId == 2) ? 1.0 : 0.25;
+            fragColor = vec4((tex.rgb + env.rgb * 0.1) * vTint.rgb * scale, 1.0);
+        }
+    )GLSL";
+
+    const TranspiledProgram prog = GlslTranspiler::Transpile(kVs300, kFs300);
+    ASSERT_TRUE(prog.Success) << prog.Error;
+    EXPECT_EQ(prog.ColorOutputCount, 1u);
+    EXPECT_NE(prog.VertexGlsl450.find("flat out int vLayerId"), std::string::npos) << prog.VertexGlsl450;
+    EXPECT_NE(prog.FragmentGlsl450.find("flat in int vLayerId"), std::string::npos) << prog.FragmentGlsl450;
+    EXPECT_NE(prog.FragmentGlsl450.find("_ge_tex(uAlbedo"), std::string::npos) << prog.FragmentGlsl450;
+
+    if (Rendering::ShaderCompileService::IsCompilerAvailable())
+    {
+        const std::filesystem::path cacheRoot =
+            std::filesystem::temp_directory_path() / "lucia_threejs_glsl300_cache";
+        std::error_code ec;
+        std::filesystem::remove_all(cacheRoot, ec);
+        std::filesystem::create_directories(cacheRoot, ec);
+        CompileTranspiledPairToSpirV("ThreeJs.Glsl300EsFlatVarying", prog, cacheRoot);
+        std::filesystem::remove_all(cacheRoot, ec);
+    }
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGL2MultiPassFloatTargetsFlipYAndJsArrayUniforms)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_webgl2_multipass_gaps_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+const canvas = document.createElement('canvas');
+const gl = canvas.getContext('webgl2');
+if (!(gl instanceof WebGL2RenderingContext)) {
+    throw new Error('Expected native WebGL2RenderingContext');
+}
+
+// 1. Verify getInternalformatParameter + samplerParameterf exist and succeed.
+if (typeof gl.getInternalformatParameter !== 'function') {
+    throw new Error('Missing gl.getInternalformatParameter');
+}
+if (typeof gl.samplerParameterf !== 'function') {
+    throw new Error('Missing gl.samplerParameterf');
+}
+const sampleCounts = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES);
+if (!sampleCounts || sampleCounts.length === 0) {
+    throw new Error('Expected non-empty MSAA sample counts for RGBA8');
+}
+const smp = gl.createSampler();
+gl.samplerParameterf(smp, gl.TEXTURE_MIN_LOD, 0.0);
+gl.samplerParameterf(smp, gl.TEXTURE_MAX_LOD, 4.0);
+gl.deleteSampler(smp);
+
+// 2. Verify clearBufferfv accepts a plain JS Array on an offscreen RGBA16F FBO.
+const fbo = gl.createFramebuffer();
+const fboTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, fboTex);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, 4, 4);
+gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+gl.clearBufferfv(gl.COLOR, 0, [0.1, 0.9, 0.2, 1.0]);
+const cleared = new Float32Array(4);
+gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.FLOAT, cleared);
+if (cleared[1] < 0.8 || cleared[0] > 0.25) {
+    throw new Error('clearBufferfv with plain JS Array failed: ' + Array.from(cleared).join(','));
+}
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+gl.deleteFramebuffer(fbo);
+gl.deleteTexture(fboTex);
+
+// 3. Verify uniformMatrix4fv accepts a plain JS Array AND FloatType texImage2D honors UNPACK_FLIP_Y_WEBGL
+//    across a 2-pass RGBA16F render target -> default FBO GLSL 300 es shader pipeline.
+canvas.width = 64;
+canvas.height = 64;
+gl.viewport(0, 0, 64, 64);
+
+const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error('Shader compile failed: ' + gl.getShaderInfoLog(s));
+    }
+    return s;
+};
+const link = (vsSrc, fsSrc) => {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error('Program link failed: ' + gl.getProgramInfoLog(p));
+    }
+    return p;
+};
+
+const prog = link(
+`#version 300 es
+in vec2 aPos;
+in vec2 aUv;
+uniform mat4 uMat;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = uMat * vec4(aPos, 0.0, 1.0);
+}`,
+`#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+out vec4 fragColor;
+void main() {
+    fragColor = texture(uTex, vUv);
+}`);
+
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+    -1, -1, 0, 0,
+     1, -1, 1, 0,
+    -1,  1, 0, 1,
+     1,  1, 1, 1,
+]), gl.STATIC_DRAW);
+const posLoc = gl.getAttribLocation(prog, 'aPos');
+const uvLoc = gl.getAttribLocation(prog, 'aUv');
+gl.enableVertexAttribArray(posLoc);
+gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
+gl.enableVertexAttribArray(uvLoc);
+gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
+
+// Upload RGBA32F texture with UNPACK_FLIP_Y_WEBGL = true:
+// Row 0 = RED (1,0,0,1), Row 1 = GREEN (0,1,0,1).
+// With UNPACK_FLIP_Y_WEBGL = true, row 0 flips to top (UV y=1) and row 1 flips to bottom (UV y=0).
+const floatTex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D, floatTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 2, 2, 0, gl.RGBA, gl.FLOAT, new Float32Array([
+    1, 0, 0, 1,   1, 0, 0, 1,
+    0, 1, 0, 1,   0, 1, 0, 1,
+]));
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+
+// Pass 1: render into RGBA16F offscreen FBO using uniformMatrix4fv with plain JS Array identity.
+const rtTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, rtTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, 64, 64);
+const rtFbo = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, rtFbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rtTex, 0);
+
+gl.useProgram(prog);
+const matLoc = gl.getUniformLocation(prog, 'uMat');
+gl.uniformMatrix4fv(matLoc, false, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0);
+gl.bindTexture(gl.TEXTURE_2D, floatTex);
+gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+// Pass 2: sample RGBA16F render target into default framebuffer.
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+gl.bindTexture(gl.TEXTURE_2D, rtTex);
+gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+const err = gl.getError();
+if (err !== 0) {
+    throw new Error('GL error after multi-pass FloatType+HalfFloatType+GLSL3 render: 0x' + err.toString(16));
+}
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 64u);
+    ASSERT_EQ(outH, 64u);
+
+    // Top row (y = 8) should be RED (row 0 of input after flipY=true).
+    const size_t topIdx = (8u * 64u + 32u) * 4u;
+    EXPECT_GT(rgba[topIdx + 0], 200u);
+    EXPECT_LT(rgba[topIdx + 1], 40u);
+
+    // Bottom row (y = 56) should be GREEN (row 1 of input after flipY=true).
+    const size_t botIdx = (56u * 64u + 32u) * 4u;
+    EXPECT_GT(rgba[botIdx + 1], 200u);
+    EXPECT_LT(rgba[botIdx + 0], 40u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
 } // namespace
