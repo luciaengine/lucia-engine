@@ -116,7 +116,7 @@ jobs:
           df -h /
 
       - name: Save vcpkg binary cache
-        if: steps.configure.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: "!cancelled() && steps.vcpkg-cache.outputs.cache-hit != 'true'"
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/vcpkg/archives
@@ -146,6 +146,7 @@ jobs:
           ctest --test-dir build/linux-x64-local
           --output-on-failure
           --output-junit "$RUNNER_TEMP/ctest-report.xml"
+          --timeout 300
           -j 2
 
       - name: Upload the test report
@@ -257,7 +258,7 @@ jobs:
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue dependencies\vcpkg\buildtrees, dependencies\vcpkg\packages
 
       - name: Save vcpkg binary cache
-        if: steps.configure.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: "!cancelled() && steps.vcpkg-cache.outputs.cache-hit != 'true'"
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}\vcpkg-archives
@@ -291,6 +292,7 @@ jobs:
           -C DebugFast
           --output-on-failure
           --output-junit "$env:RUNNER_TEMP\ctest-report.xml"
+          --timeout 300
           -j 2
 
       - name: Upload the test report
