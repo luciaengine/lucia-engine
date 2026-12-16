@@ -40,6 +40,16 @@ struct CompositePush
 };
 static_assert(sizeof(CompositePush) == 48, "CompositePush layout must match outline_composite.frag");
 
+struct TileClassifyPush
+{
+    uint32_t MaskSize[2];
+    uint32_t TargetSize[2];
+    uint32_t TargetTiles[2];
+    uint32_t MaskReachTexels;
+    uint32_t Pad0;
+};
+static_assert(sizeof(TileClassifyPush) == 32, "TileClassifyPush layout must match outline_tile_classify.comp");
+
 constexpr uint32_t kBonePaletteAtlasBinding = 12;
 constexpr uint32_t kAlphaTextureBinding = 0;
 constexpr uint32_t kMaskBinding = 0;
@@ -76,6 +86,28 @@ DescriptorSetLayoutDesc CompositeSetLayout()
     DescriptorSetLayoutDesc layout{};
     layout.debugName = "Outline_Composite_Set0";
     layout.bindings.push_back({kMaskBinding, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment});
+    return layout;
+}
+
+DescriptorSetLayoutDesc TileClassifySetLayout()
+{
+    DescriptorSetLayoutDesc layout{};
+    layout.debugName = "Outline_TileClassify_Set0";
+    layout.bindings.push_back({0u, DescriptorType::CombinedImageSampler, 1u, kShaderStageCompute});
+    layout.bindings.push_back({1u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute});
+    layout.bindings.push_back({2u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute});
+    layout.bindings.push_back({3u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute});
+    return layout;
+}
+
+DescriptorSetLayoutDesc TileCompositeSetLayout()
+{
+    DescriptorSetLayoutDesc layout{};
+    layout.debugName = "Outline_TileComposite_Set0";
+    layout.bindings.push_back({kMaskBinding, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment});
+    DescriptorBinding tileListBinding{1u, DescriptorType::StorageBuffer, 1u, kShaderStageVertex};
+    tileListBinding.storageReadOnly = true;
+    layout.bindings.push_back(tileListBinding);
     return layout;
 }
 
@@ -227,6 +259,19 @@ bool OutlineRenderer::LoadPrograms(IDevice& device)
         LoadStages("Shaders/outline_mask_alpha.shaderpkg", device,
                    &m_MaskVertex[static_cast<size_t>(MaskMesh::AlphaTested)], &m_MaskAlphaFragment) &&
         LoadStages("Shaders/outline_composite.shaderpkg", device, &m_CompositeVertex, &m_CompositeFragment);
+    if (m_ProgramsLoaded)
+    {
+        ShaderPackage classifyPkg{};
+        std::string ignoredError;
+        if (LoadShaderPkg("Shaders/outline_tile_classify.shaderpkg", device.PreferredShaderSource(), classifyPkg,
+                          &ignoredError))
+        {
+            const auto cs = classifyPkg.stageBytes.find("cs");
+            if (cs != classifyPkg.stageBytes.end())
+                m_TileClassifyCompute = cs->second;
+        }
+        LoadStages("Shaders/outline_tile_composite.shaderpkg", device, &m_TileCompositeVertex, nullptr);
+    }
     return m_ProgramsLoaded;
 }
 
@@ -304,6 +349,40 @@ GraphicsPipelineId OutlineRenderer::CompositePipeline(IDevice& device)
     return m_CompositePipeline;
 }
 
+ComputePipelineId OutlineRenderer::TileClassifyPipeline(IDevice& device)
+{
+    if (!LoadPrograms(device) || m_TileClassifyCompute.empty())
+        return {};
+    if (m_TileClassifyPipeline.IsValid())
+        return m_TileClassifyPipeline;
+    PipelineDesc pd{};
+    pd.type = PipelineType::Compute;
+    pd.computeShader = m_TileClassifyCompute;
+    pd.descriptorSetLayouts.push_back(TileClassifySetLayout());
+    pd.pushConstantSize = static_cast<uint32_t>(sizeof(TileClassifyPush));
+    pd.pushConstantStagesMask = kShaderStageCompute;
+    pd.debugName = "Outline_TileClassify";
+    m_TileClassifyPipeline = PipelineDescTranslator::InternCompute(device, pd);
+    return m_TileClassifyPipeline;
+}
+
+GraphicsPipelineId OutlineRenderer::TileCompositePipeline(IDevice& device)
+{
+    if (!LoadPrograms(device) || m_TileCompositeVertex.empty())
+        return {};
+    if (m_TileCompositePipeline.IsValid())
+        return m_TileCompositePipeline;
+    PipelineDesc pd = RenderGraph::MakeFullscreenPipelineDesc("Outline_TileComposite");
+    pd.vertexShader = m_TileCompositeVertex;
+    pd.pixelShader = m_CompositeFragment;
+    pd.EnableBlending(true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
+    pd.descriptorSetLayouts.push_back(TileCompositeSetLayout());
+    pd.pushConstantRanges = {{.size = static_cast<uint32_t>(sizeof(CompositePush)),
+                              .stagesMask = kShaderStageVertex | kShaderStageFragment}};
+    m_TileCompositePipeline = PipelineDescTranslator::InternGraphics(device, pd);
+    return m_TileCompositePipeline;
+}
+
 void OutlineRenderer::RequestMaskPipelines(IDevice& device, TextureFormat format, uint32_t samples)
 {
     const RenderGraph::RGAttachmentKeyInput mask{0u, false, format, samples};
@@ -336,6 +415,10 @@ void OutlineRenderer::RequestPipelines(IDevice& device, const OutlineStyle& styl
     }
     if (const GraphicsPipelineId composite = CompositePipeline(device); composite.IsValid())
         device.RequestGraphicsPipeline(composite, compositeTargetKey);
+    if (const ComputePipelineId classify = TileClassifyPipeline(device); classify.IsValid())
+        device.RequestComputePipeline(classify);
+    if (const GraphicsPipelineId tileComposite = TileCompositePipeline(device); tileComposite.IsValid())
+        device.RequestGraphicsPipeline(tileComposite, compositeTargetKey);
 }
 
 bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMaskTargets& targets,
@@ -463,13 +546,13 @@ bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMask
 
 bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph::RGTexture target,
                                        RenderGraph::RGTexture mask, const OutlineStyle& style,
-                                       SamplerHandle linearClamp, const char* passName, int32_t phase)
+                                       SamplerHandle linearClamp, const char* passName, int32_t phase,
+                                       RenderGraph::RGBuffer* outIndirectDrawArgs, bool forceFullscreen)
 {
+    if (outIndirectDrawArgs)
+        *outIndirectDrawArgs = {};
     IDevice* device = frame.Device();
     if (!device || !target.IsValid() || !mask.IsValid() || !linearClamp.IsValid())
-        return false;
-    const GraphicsPipelineId pipeline = CompositePipeline(*device);
-    if (!pipeline.IsValid())
         return false;
 
     const RenderGraph::RGResourceDesc& targetDesc = frame.Graph().ResourceDesc(target.Id);
@@ -492,6 +575,201 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
         push.Radius *= static_cast<float>(maskWidth) / static_cast<float>(width);
     push.VisibleStrength = Math::Clamp01(style.VisibleStrength);
     push.HiddenStrength = Math::Clamp01(style.HiddenStrength);
+
+    const ComputePipelineId classifyPipeline = forceFullscreen ? ComputePipelineId{} : TileClassifyPipeline(*device);
+    const GraphicsPipelineId tileCompositePipeline =
+        forceFullscreen ? GraphicsPipelineId{} : TileCompositePipeline(*device);
+    if (classifyPipeline.IsValid() && tileCompositePipeline.IsValid())
+    {
+        const uint32_t tilesX = (width + 7u) / 8u;
+        const uint32_t tilesY = (height + 7u) / 8u;
+        const uint32_t tileCount = tilesX * tilesY;
+        const uint32_t maskTilesX = (maskWidth + 7u) / 8u;
+        const uint32_t maskTilesY = (maskHeight + 7u) / 8u;
+        const size_t tileBufferBytes = static_cast<size_t>(tileCount) * sizeof(uint32_t);
+        constexpr size_t kDrawArgsBytes = 4u * sizeof(uint32_t);
+
+        const std::string claimedName = std::string(passName) + ".TileClaimed";
+        BufferDesc claimedDesc{};
+        claimedDesc.size = tileBufferBytes;
+        claimedDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        claimedDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        claimedDesc.debugName = claimedName.c_str();
+        const RenderGraph::RGBuffer tileClaimed = frame.CreateBuffer(claimedName.c_str(), claimedDesc);
+
+        const std::string listName = std::string(passName) + ".TileList";
+        BufferDesc listDesc{};
+        listDesc.size = tileBufferBytes;
+        listDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+        listDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        listDesc.debugName = listName.c_str();
+        const RenderGraph::RGBuffer tileList = frame.CreateBuffer(listName.c_str(), listDesc);
+
+        const std::string argsName = std::string(passName) + ".DrawArgs";
+        BufferDesc argsDesc{};
+        argsDesc.size = kDrawArgsBytes;
+        argsDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::Indirect |
+                                               BufferUsage::TransferDst | BufferUsage::TransferSrc);
+        argsDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        argsDesc.debugName = argsName.c_str();
+        const RenderGraph::RGBuffer drawArgs = frame.CreateBuffer(argsName.c_str(), argsDesc);
+
+        const RenderGraph::RGUploadRing::Alloc initUpload = frame.AllocUpload(kDrawArgsBytes);
+        if (tileClaimed.IsValid() && tileList.IsValid() && drawArgs.IsValid() && initUpload.Valid())
+        {
+            const std::array<uint32_t, 4> initDraw{6u, 0u, 0u, 0u};
+            std::memcpy(initUpload.Ptr, initDraw.data(), kDrawArgsBytes);
+
+            const std::string prepareName = std::string(passName) + ".PrepareTiles";
+            const RenderGraph::RGPass preparePass = frame.AddPass(
+                prepareName.c_str(), phase,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    p.Write(tileClaimed, RenderGraph::RGBufferWrite::CopyDst);
+                    p.Write(drawArgs, RenderGraph::RGBufferWrite::CopyDst);
+                },
+                [tileClaimed, drawArgs, tileBufferBytes, initUpload](RenderGraph::RGContext& ctx)
+                {
+                    if (!ctx.Cmd)
+                        return;
+                    const BufferHandle claimedBuf = ctx.GetBuffer(tileClaimed);
+                    const BufferHandle argsBuf = ctx.GetBuffer(drawArgs);
+                    if (!claimedBuf.IsValid() || !argsBuf.IsValid())
+                        return;
+                    ctx.Cmd->FillBuffer(claimedBuf, 0u, tileBufferBytes, 0u);
+                    ctx.Cmd->CopyBuffer(initUpload.Buffer, argsBuf, 16u, initUpload.Offset, 0u);
+                });
+
+            TileClassifyPush classifyPush{};
+            classifyPush.MaskSize[0] = maskWidth;
+            classifyPush.MaskSize[1] = maskHeight;
+            classifyPush.TargetSize[0] = width;
+            classifyPush.TargetSize[1] = height;
+            classifyPush.TargetTiles[0] = tilesX;
+            classifyPush.TargetTiles[1] = tilesY;
+            classifyPush.MaskReachTexels =
+                static_cast<uint32_t>(std::min(std::ceil(std::max(push.Radius + 1.0f, 2.0f)), 16.0f)) + 1u;
+
+            const std::string classifyName = std::string(passName) + ".ClassifyTiles";
+            const RenderGraph::RGPass classifyPass = frame.AddComputePass(
+                classifyName.c_str(), phase,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    p.UsePipeline(classifyPipeline);
+                    p.Read(mask, RenderGraph::RGTextureRead::Sampled);
+                    p.Write(tileClaimed, RenderGraph::RGBufferWrite::Storage);
+                    p.Write(tileList, RenderGraph::RGBufferWrite::Storage);
+                    p.Write(drawArgs, RenderGraph::RGBufferWrite::Storage);
+                },
+                [classifyPipeline, mask, tileClaimed, tileList, drawArgs, linearClamp, classifyPush, tileBufferBytes,
+                 maskTilesX, maskTilesY](RenderGraph::RGContext& ctx)
+                {
+                    CommandList* cl = ctx.Cmd;
+                    IDevice* dev = ctx.GetDevice();
+                    if (!cl || !dev)
+                        return;
+                    const TextureHandle maskTexture = ctx.GetTexture(mask);
+                    const BufferHandle claimedBuf = ctx.GetBuffer(tileClaimed);
+                    const BufferHandle listBuf = ctx.GetBuffer(tileList);
+                    const BufferHandle argsBuf = ctx.GetBuffer(drawArgs);
+                    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(classifyPipeline);
+                    if (!maskTexture.IsValid() || !claimedBuf.IsValid() || !listBuf.IsValid() ||
+                        !argsBuf.IsValid() || !pipe.IsValid())
+                        return;
+                    const std::array<DescriptorWrite, 4> writes{{
+                        {.Binding = 0u,
+                         .Type = DescriptorType::CombinedImageSampler,
+                         .Texture = maskTexture,
+                         .Sampler = linearClamp},
+                        {.Binding = 1u,
+                         .Type = DescriptorType::StorageBuffer,
+                         .Buffer = claimedBuf,
+                         .Offset = 0u,
+                         .Range = tileBufferBytes},
+                        {.Binding = 2u,
+                         .Type = DescriptorType::StorageBuffer,
+                         .Buffer = listBuf,
+                         .Offset = 0u,
+                         .Range = tileBufferBytes},
+                        {.Binding = 3u,
+                         .Type = DescriptorType::StorageBuffer,
+                         .Buffer = argsBuf,
+                         .Offset = 0u,
+                         .Range = 16u},
+                    }};
+                    const DescriptorSetHandle set = dev->GetOrCreateDescriptorSet(
+                        TileClassifySetLayout(), writes, "Outline_TileClassify_Set");
+                    if (!set.IsValid())
+                        return;
+                    cl->SetPipeline(pipe);
+                    cl->BindDescriptorSet(0, set, pipe);
+                    cl->SetPushConstants(classifyPush);
+                    cl->Dispatch(maskTilesX, maskTilesY, 1u);
+                });
+
+            push.Pad[0] = static_cast<float>(width);
+            push.Pad[1] = static_cast<float>(height);
+            const RenderGraph::RGPass pass = frame.AddPass(
+                passName, phase,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    RenderGraph::RGAttachmentOps ops{};
+                    ops.Load = RenderGraph::RGLoadOp::Load;
+                    ops.Store = RenderGraph::RGStoreOp::Store;
+                    p.UsePipeline(tileCompositePipeline);
+                    p.AttachColor(0, target, ops);
+                    p.Read(mask, RenderGraph::RGTextureRead::Sampled);
+                    p.Read(tileList, RenderGraph::RGBufferRead::Storage);
+                    p.Read(drawArgs, RenderGraph::RGBufferRead::Indirect);
+                },
+                [tileCompositePipeline, mask, tileList, drawArgs, push, linearClamp, width, height,
+                 tileBufferBytes](RenderGraph::RGContext& ctx)
+                {
+                    CommandList* cl = ctx.Cmd;
+                    IDevice* dev = ctx.GetDevice();
+                    if (!cl || !dev)
+                        return;
+                    const TextureHandle maskTexture = ctx.GetTexture(mask);
+                    const BufferHandle listBuf = ctx.GetBuffer(tileList);
+                    const BufferHandle argsBuf = ctx.GetBuffer(drawArgs);
+                    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(tileCompositePipeline);
+                    if (!maskTexture.IsValid() || !listBuf.IsValid() || !argsBuf.IsValid() || !pipe.IsValid())
+                        return;
+                    const std::array<DescriptorWrite, 2> writes{{
+                        {.Binding = 0u,
+                         .Type = DescriptorType::CombinedImageSampler,
+                         .Texture = maskTexture,
+                         .Sampler = linearClamp},
+                        {.Binding = 1u,
+                         .Type = DescriptorType::StorageBuffer,
+                         .Buffer = listBuf,
+                         .Offset = 0u,
+                         .Range = tileBufferBytes},
+                    }};
+                    const DescriptorSetHandle set = dev->GetOrCreateDescriptorSet(
+                        TileCompositeSetLayout(), writes, "Outline_TileComposite_Set");
+                    if (!set.IsValid())
+                        return;
+                    cl->SetPipeline(pipe);
+                    cl->BindDescriptorSet(0, set, pipe);
+                    cl->SetPushConstants(push);
+                    cl->SetViewport(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
+                    cl->SetScissor(0, 0, static_cast<int>(width), static_cast<int>(height));
+                    cl->DrawIndirect(argsBuf, 1u, 16u);
+                });
+
+            if (preparePass.IsValid() && classifyPass.IsValid() && pass.IsValid())
+            {
+                if (outIndirectDrawArgs)
+                    *outIndirectDrawArgs = drawArgs;
+                return true;
+            }
+        }
+    }
+
+    const GraphicsPipelineId pipeline = CompositePipeline(*device);
+    if (!pipeline.IsValid())
+        return false;
 
     const RenderGraph::RGPass pass = frame.AddPass(
         passName, phase,
