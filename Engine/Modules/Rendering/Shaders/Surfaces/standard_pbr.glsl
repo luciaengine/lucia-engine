@@ -256,7 +256,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         vmSample = GE_VirtualMaterialSampleByBundleId(
             Mat.VirtualMaterialBundleId,
-            fract(vmUv),
+            vmUv,
             vmUvDx,
             vmUvDy,
             GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(),
@@ -305,7 +305,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         if (vmDebugMode != 0u)
         {
             const uint vmBaseWord = GE_VirtualMaterialFindBundleBaseWord(Mat.VirtualMaterialBundleId);
-            o.baseColor = GE_VirtualMaterialApplyDebugOverlay(vmSample, vmResolved, vmBaseWord, fract(vmUv), o.baseColor);
+            o.baseColor = GE_VirtualMaterialApplyDebugOverlay(vmSample, vmResolved, vmBaseWord, vmUv, o.baseColor);
         }
     }
 #endif
@@ -314,6 +314,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Coverage stays on the polygon in every pass (see GE_PARALLAX_MARCH): the cutout is read at
     // the undisplaced UV, exactly where the depth prepass and the cascades read it.
     o.opacity = GE_StandardSampleAt(albedoMap, sIn.textureST[0], sIn.textureST2[0], sIn.uv0, sIn.uvFootprint).a
+              * Mat.uBaseColor.a * sIn.vertexColor.a;
+#elif defined(GE_VIRTUAL_MATERIAL_TEXTURES) && (defined(ALPHA_TEST) || defined(GE_MASK_COVERAGE_SEED))
+    // Keep alpha-cutout silhouette identical across shadow, depth prepass, and forward passes by
+    // reading alpha from the conventional albedoMap rather than quantized BC7 virtual page alpha.
+    o.opacity = GE_StandardSampleHex(albedoMap, sIn.uv0, sIn.textureST[0], sIn.textureST2[0]).a
               * Mat.uBaseColor.a * sIn.vertexColor.a;
 #elif defined(GE_STANDARD_UV1_CROSSFADE)
     o.opacity = albedo.a * Mat.uBaseColor.a;

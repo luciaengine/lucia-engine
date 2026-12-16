@@ -93,6 +93,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE AND (GTest_FOUND OR TARGET
     )
     target_link_libraries(VirtualMaterialTextureTests PRIVATE
         BlockCompression
+        JobSystem
         Types
         Mathematics
         Memory

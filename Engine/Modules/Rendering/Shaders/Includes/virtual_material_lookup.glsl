@@ -15,6 +15,7 @@ const uint kGE_VirtualMaterialNoPage = 0xffffffffu;
 const uint kGE_VirtualMaterialSlotMask = 0x00ffffffu;
 const uint kGE_VirtualMaterialLevelShift = 24u;
 const uint kGE_VirtualMaterialDirectoryMagic = 0x564D5444u;
+const uint kGE_VirtualMaterialDirectoryMagicV2 = 0x564D5445u;
 
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BUFFER_DEFINED
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BINDING
@@ -73,12 +74,47 @@ uint GE_VirtualMaterialClampU32(uint v, uint lo, uint hi)
 
 uint GE_VirtualMaterialFindBundleBaseWord(uint bundleId)
 {
-    if (bundleId == 0u || ge_virtualMaterialTable[0u] != kGE_VirtualMaterialDirectoryMagic)
+    if (bundleId == 0u || ge_virtualMaterialTable.length() < 4u)
         return kGE_VirtualMaterialNoPage;
 
+    const uint magic = ge_virtualMaterialTable[0u];
     const uint bundleCount = ge_virtualMaterialTable[1u];
     if (bundleCount == 0u)
         return kGE_VirtualMaterialNoPage;
+
+    if (magic == kGE_VirtualMaterialDirectoryMagicV2)
+    {
+        if (ge_virtualMaterialTable.length() < 5u)
+            return kGE_VirtualMaterialNoPage;
+        const uint directLutSize = ge_virtualMaterialTable[4u];
+        if (ge_virtualMaterialTable.length() < 5u + directLutSize + bundleCount * 2u)
+            return kGE_VirtualMaterialNoPage;
+        if (bundleId < directLutSize)
+            return ge_virtualMaterialTable[5u + bundleId];
+
+        const uint pairBase = 5u + directLutSize;
+        uint lo = 0u;
+        uint hi = bundleCount;
+        while (lo < hi)
+        {
+            const uint mid = lo + (hi - lo) / 2u;
+            const uint dirWord = pairBase + mid * 2u;
+            const uint entryId = ge_virtualMaterialTable[dirWord + 0u];
+            if (entryId == bundleId)
+                return ge_virtualMaterialTable[dirWord + 1u];
+            if (entryId < bundleId)
+                lo = mid + 1u;
+            else
+                hi = mid;
+        }
+        return kGE_VirtualMaterialNoPage;
+    }
+
+    if (magic != kGE_VirtualMaterialDirectoryMagic ||
+        ge_virtualMaterialTable.length() < 4u + bundleCount * 2u)
+    {
+        return kGE_VirtualMaterialNoPage;
+    }
 
     uint lo = 0u;
     uint hi = bundleCount;
@@ -97,18 +133,31 @@ uint GE_VirtualMaterialFindBundleBaseWord(uint bundleId)
     return kGE_VirtualMaterialNoPage;
 }
 
+bool GE_VirtualMaterialIsValidDirectoryHeader()
+{
+    if (ge_virtualMaterialTable.length() < 4u)
+        return false;
+    const uint magic = ge_virtualMaterialTable[0u];
+    return magic == kGE_VirtualMaterialDirectoryMagic ||
+           magic == kGE_VirtualMaterialDirectoryMagicV2;
+}
+
 uint GE_VirtualMaterialGetDirectoryDebugMode()
 {
-    return ge_virtualMaterialTable[0u] == kGE_VirtualMaterialDirectoryMagic
-               ? ge_virtualMaterialTable[2u]
-               : 0u;
+    return GE_VirtualMaterialIsValidDirectoryHeader() ? ge_virtualMaterialTable[2u] : 0u;
 }
 
 float GE_VirtualMaterialGetDirectoryMipBias()
 {
-    return ge_virtualMaterialTable[0u] == kGE_VirtualMaterialDirectoryMagic
+    return GE_VirtualMaterialIsValidDirectoryHeader()
                ? uintBitsToFloat(ge_virtualMaterialTable[3u])
                : 0.0;
+}
+
+vec2 GE_VirtualMaterialWrapUV(uint baseWord, vec2 uv)
+{
+    const bool isRepeat = (ge_virtualMaterialTable[baseWord + 3u] >> 16u) != 0u;
+    return isRepeat ? fract(uv) : clamp(uv, vec2(0.0), vec2(1.0));
 }
 
 vec3 GE_VirtualMaterialApplyDebugOverlay(GE_VirtualMaterialSample s, bool resolved, uint baseWord,
@@ -148,7 +197,8 @@ vec3 GE_VirtualMaterialApplyDebugOverlay(GE_VirtualMaterialSample s, bool resolv
                 const uint mipH = ge_virtualMaterialTable[descWord + 1u];
                 const uint pagesX = max(1u, ge_virtualMaterialTable[descWord + 2u]);
                 const uint pagesY = max(1u, (mipH + logicalSize - 1u) / logicalSize);
-                const vec2 pageUv = fract(clamp(uv, vec2(0.0), vec2(1.0)) * vec2(float(pagesX), float(pagesY)));
+                const vec2 wrappedUv = GE_VirtualMaterialWrapUV(baseWord, uv);
+                const vec2 pageUv = fract(wrappedUv * vec2(float(pagesX), float(pagesY)));
                 const float edge = min(min(pageUv.x, 1.0 - pageUv.x), min(pageUv.y, 1.0 - pageUv.y));
                 if (edge < 0.03)
                     return vec3(0.1, 0.95, 0.95);
@@ -189,8 +239,14 @@ float GE_VirtualMaterialComputeMipLod(uint baseWord, vec2 uvDx, vec2 uvDy, float
     const float topHeight = float(max(1u, ge_virtualMaterialTable[baseWord + 5u]));
     const vec2 dxTexels = uvDx * vec2(topWidth, topHeight);
     const vec2 dyTexels = uvDy * vec2(topWidth, topHeight);
-    const float rhoSq = max(dot(dxTexels, dxTexels), dot(dyTexels, dyTexels));
-    return max(0.0, 0.5 * log2(max(rhoSq, 1.0e-8)) + mipBias);
+    const float pxSq = dot(dxTexels, dxTexels);
+    const float pySq = dot(dyTexels, dyTexels);
+    const float maxLen = sqrt(max(max(pxSq, pySq), 1.0e-10));
+    const float minLen = sqrt(max(min(pxSq, pySq), 1.0e-10));
+    // Bounded 4x anisotropic footprint matching maxAnisotropy <= 4.0f on pool samplers.
+    const float aniso = min(maxLen / max(minLen, 1.0e-5), 4.0);
+    const float footprint = maxLen / max(aniso, 1.0);
+    return max(0.0, log2(max(footprint, 1.0e-4)) + mipBias);
 }
 
 GE_VirtualMaterialResolved GE_VirtualMaterialResolvePage(uint baseWord, uint requestedMip, uvec2 page)
@@ -246,7 +302,9 @@ vec2 GE_VirtualMaterialPhysicalUV(uint baseWord, vec2 uv, uint residentMip)
         return vec2(0.0);
 
     const uint logicalSize = max(1u, ge_virtualMaterialTable[baseWord + 2u]);
-    const uint gutter = ge_virtualMaterialTable[baseWord + 3u];
+    const uint packedGutter = ge_virtualMaterialTable[baseWord + 3u];
+    const uint gutter = packedGutter & 0xffffu;
+    const bool isRepeat = (packedGutter >> 16u) != 0u;
     const uint physSize = logicalSize + 2u * gutter;
 
     const uint mip = min(residentMip, mipCount - 1u);
@@ -256,7 +314,7 @@ vec2 GE_VirtualMaterialPhysicalUV(uint baseWord, vec2 uv, uint residentMip)
     const uint pagesX = max(1u, ge_virtualMaterialTable[descWord + 2u]);
     const uint pagesY = max(1u, (mipH + logicalSize - 1u) / logicalSize);
 
-    const vec2 uvc = clamp(uv, vec2(0.0), vec2(1.0));
+    const vec2 uvc = isRepeat ? fract(uv) : clamp(uv, vec2(0.0), vec2(1.0));
     const vec2 resTex = uvc * vec2(float(mipW), float(mipH));
     const uint px = GE_VirtualMaterialClampU32(uint(floor(resTex.x)) / logicalSize, 0u, pagesX - 1u);
     const uint py = GE_VirtualMaterialClampU32(uint(floor(resTex.y)) / logicalSize, 0u, pagesY - 1u);
@@ -266,20 +324,39 @@ vec2 GE_VirtualMaterialPhysicalUV(uint baseWord, vec2 uv, uint residentMip)
     const float validW = float(min(logicalSize, mipW - px * logicalSize));
     const float validH = float(min(logicalSize, mipH - py * logicalSize));
 
-    const float localX = clamp(resTex.x - startX, 0.5, max(0.5, validW - 0.5));
-    const float localY = clamp(resTex.y - startY, 0.5, max(0.5, validH - 0.5));
+    const float edgePad = isRepeat ? 0.0 : 0.5;
+    const float localX = clamp(resTex.x - startX, edgePad, max(edgePad, validW - edgePad));
+    const float localY = clamp(resTex.y - startY, edgePad, max(edgePad, validH - edgePad));
 
     const float invPhys = 1.0 / float(physSize);
     return vec2(float(gutter) + localX, float(gutter) + localY) * invPhys;
 }
 
-GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinear(
+vec2 GE_VirtualMaterialGradientScale(uint baseWord, uint residentMip)
+{
+    const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
+    if (mipCount == 0u)
+        return vec2(0.0);
+
+    const uint logicalSize = max(1u, ge_virtualMaterialTable[baseWord + 2u]);
+    const uint gutter = ge_virtualMaterialTable[baseWord + 3u] & 0xffffu;
+    const float physSize = max(1.0, float(logicalSize + 2u * gutter));
+    const uint mip = min(residentMip, mipCount - 1u);
+    const uint descWord = baseWord + 4u + mip * 4u;
+    const float mipW = float(max(1u, ge_virtualMaterialTable[descWord + 0u]));
+    const float mipH = float(max(1u, ge_virtualMaterialTable[descWord + 1u]));
+    return vec2(mipW, mipH) / physSize;
+}
+
+GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinearGrad(
     texture2DArray colorPool,
     texture2DArray normalPool,
     texture2DArray ormPool,
     sampler poolSampler,
     uint baseWord,
     vec2 uv,
+    vec2 uvDx,
+    vec2 uvDy,
     float mipLod)
 {
     GE_VirtualMaterialSample result;
@@ -303,7 +380,7 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinear(
     const uint coarseReqMip = min(fineReqMip + 1u, mipCount - 1u);
     const float blend = clampedLod - float(fineReqMip);
 
-    const vec2 uvc = clamp(uv, vec2(0.0), vec2(1.0));
+    const vec2 uvc = GE_VirtualMaterialWrapUV(baseWord, uv);
 
     // Resolve fine page coordinate and walk up to resident ancestor if missing.
     const uint fineDesc = baseWord + 4u + fineReqMip * 4u;
@@ -340,9 +417,12 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinear(
     result.CoarseMip = effCoarse.ResidentMip;
 
     const vec2 finePhysUV = GE_VirtualMaterialPhysicalUV(baseWord, uvc, effFine.ResidentMip);
-    const vec4 c0 = textureLod(sampler2DArray(colorPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), 0.0);
-    const vec4 n0 = textureLod(sampler2DArray(normalPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), 0.0);
-    const vec4 o0 = textureLod(sampler2DArray(ormPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), 0.0);
+    const vec2 fineScale = GE_VirtualMaterialGradientScale(baseWord, effFine.ResidentMip);
+    const vec2 fineDx = uvDx * fineScale;
+    const vec2 fineDy = uvDy * fineScale;
+    const vec4 c0 = textureGrad(sampler2DArray(colorPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
+    const vec4 n0 = textureGrad(sampler2DArray(normalPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
+    const vec4 o0 = textureGrad(sampler2DArray(ormPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
 
     if (effFine.PhysicalLayer == effCoarse.PhysicalLayer &&
         effFine.ResidentMip == effCoarse.ResidentMip)
@@ -355,9 +435,12 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinear(
     }
 
     const vec2 coarsePhysUV = GE_VirtualMaterialPhysicalUV(baseWord, uvc, effCoarse.ResidentMip);
-    const vec4 c1 = textureLod(sampler2DArray(colorPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), 0.0);
-    const vec4 n1 = textureLod(sampler2DArray(normalPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), 0.0);
-    const vec4 o1 = textureLod(sampler2DArray(ormPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), 0.0);
+    const vec2 coarseScale = GE_VirtualMaterialGradientScale(baseWord, effCoarse.ResidentMip);
+    const vec2 coarseDx = uvDx * coarseScale;
+    const vec2 coarseDy = uvDy * coarseScale;
+    const vec4 c1 = textureGrad(sampler2DArray(colorPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
+    const vec4 n1 = textureGrad(sampler2DArray(normalPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
+    const vec4 o1 = textureGrad(sampler2DArray(ormPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
 
     result.Color = mix(c0, c1, blend);
     result.Normal = mix(n0, n1, blend);
@@ -365,17 +448,38 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinear(
     return result;
 }
 
-#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_VIRTUAL_MATERIAL_POOL_TEXTURES_DEFINED)
-GE_VirtualMaterialSample GE_VirtualMaterialSampleBound(uint baseWord, vec2 uv, float mipLod)
+GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinear(
+    texture2DArray colorPool,
+    texture2DArray normalPool,
+    texture2DArray ormPool,
+    sampler poolSampler,
+    uint baseWord,
+    vec2 uv,
+    float mipLod)
 {
-    return GE_VirtualMaterialSampleTrilinear(
+    return GE_VirtualMaterialSampleTrilinearGrad(
+        colorPool, normalPool, ormPool, poolSampler, baseWord, uv, vec2(0.0), vec2(0.0), mipLod);
+}
+
+#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_VIRTUAL_MATERIAL_POOL_TEXTURES_DEFINED)
+GE_VirtualMaterialSample GE_VirtualMaterialSampleBoundGrad(uint baseWord, vec2 uv, vec2 uvDx,
+                                                            vec2 uvDy, float mipLod)
+{
+    return GE_VirtualMaterialSampleTrilinearGrad(
         ge_virtualMaterialColorPoolTex,
         ge_virtualMaterialNormalPoolTex,
         ge_virtualMaterialOrmPoolTex,
         ge_virtualMaterialSampler,
         baseWord,
         uv,
+        uvDx,
+        uvDy,
         mipLod);
+}
+
+GE_VirtualMaterialSample GE_VirtualMaterialSampleBound(uint baseWord, vec2 uv, float mipLod)
+{
+    return GE_VirtualMaterialSampleBoundGrad(baseWord, uv, vec2(0.0), vec2(0.0), mipLod);
 }
 
 GE_VirtualMaterialSample GE_VirtualMaterialSampleByBundleId(uint bundleId, vec2 uv, vec2 uvDx,
@@ -398,7 +502,8 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleByBundleId(uint bundleId, vec2 
         return emptySample;
 
     const float mipLod = GE_VirtualMaterialComputeMipLod(baseWord, uvDx, uvDy, mipBias);
-    const GE_VirtualMaterialSample sampled = GE_VirtualMaterialSampleBound(baseWord, uv, mipLod);
+    const GE_VirtualMaterialSample sampled =
+        GE_VirtualMaterialSampleBoundGrad(baseWord, uv, uvDx, uvDy, mipLod);
     resolved = (sampled.FineLayer != kGE_VirtualMaterialNoPage);
     return sampled;
 }

@@ -31,7 +31,8 @@ bool CreatePoolTextureArray(Rendering::IDevice& device, Rendering::TextureFormat
     textureDesc.sampleCount = 1u;
     textureDesc.format = static_cast<uint32_t>(format);
     textureDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource |
-                                              Rendering::TextureUsage::TransferDst);
+                                              Rendering::TextureUsage::TransferDst |
+                                              Rendering::TextureUsage::TransferSrc);
     textureDesc.debugName = debugName;
     outTexture = device.CreateTexture(textureDesc);
     if (!outTexture.IsValid())
@@ -78,8 +79,11 @@ bool VirtualMaterialGpuPool::Initialize(Rendering::IDevice& device,
         return false;
     }
 
-    m_Sampler = device.CreateSampler(
-        Rendering::SamplerDesc::MaterialLinearClamp("VirtualMaterial.LinearClamp"));
+    Rendering::SamplerDesc samplerDesc =
+        Rendering::SamplerDesc::MaterialLinearClamp("VirtualMaterial.LinearClamp");
+    samplerDesc.maxAnisotropy =
+        std::clamp(device.GetCapabilities().maxSamplerAnisotropy, 1.0f, 4.0f);
+    m_Sampler = device.CreateSampler(samplerDesc);
     if (!m_Sampler.IsValid())
     {
         Release(&device);
@@ -373,6 +377,51 @@ bool VirtualMaterialGpuPool::SyncFrameTables(
         outBundleRanges.push_back(VirtualMaterialGpuBundleTableRange{
             range.BundleId, range.FirstWord, range.WordCount});
     }
+    return true;
+}
+
+bool VirtualMaterialGpuPool::RecordLayerMigrationFrom(Rendering::CommandList& cmd,
+                                                      const VirtualMaterialGpuPool& source,
+                                                      std::span<const uint32_t> layersToCopy) const
+{
+    if (!m_Initialized || !source.m_Initialized || m_Format != source.m_Format)
+        return false;
+    if (layersToCopy.empty())
+        return true;
+
+    for (const uint32_t layer : layersToCopy)
+    {
+        if (layer >= source.m_PhysicalLayers || layer >= m_PhysicalLayers)
+            return false;
+    }
+
+    const Rendering::TextureHandle srcTex[3] = {
+        source.m_ColorTexture, source.m_NormalTexture, source.m_OrmTexture};
+    const Rendering::TextureHandle dstTex[3] = {
+        m_ColorTexture, m_NormalTexture, m_OrmTexture};
+
+    for (const uint32_t layer : layersToCopy)
+    {
+        for (int p = 0; p < 3; ++p)
+        {
+            cmd.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
+                srcTex[p], Rendering::ResourceState::ShaderResource,
+                Rendering::ResourceState::CopySource, 0u, 1u, layer, 1u));
+            cmd.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
+                dstTex[p], Rendering::ResourceState::ShaderResource,
+                Rendering::ResourceState::CopyDest, 0u, 1u, layer, 1u));
+
+            cmd.CopyTextureLayer(srcTex[p], layer, dstTex[p], layer);
+
+            cmd.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
+                srcTex[p], Rendering::ResourceState::CopySource,
+                Rendering::ResourceState::ShaderResource, 0u, 1u, layer, 1u));
+            cmd.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
+                dstTex[p], Rendering::ResourceState::CopyDest,
+                Rendering::ResourceState::ShaderResource, 0u, 1u, layer, 1u));
+        }
+    }
+
     return true;
 }
 

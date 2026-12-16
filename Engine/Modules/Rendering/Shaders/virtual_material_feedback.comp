@@ -116,15 +116,14 @@ void main()
     const vec2 approxUv = clamp((posRel.xz - inst.CenterAndRadius.xz) / (2.0 * radius) + 0.5,
                                 vec2(0.0), vec2(0.999999));
 
-    const float camDist = max(0.05, length(posRel));
+    const float camDist = max(0.05, length(posRel) - radius);
     const float projScale = max(0.5, uCameraProjScaleAndPad.x);
-    const float coverage = clamp((radius * projScale) / camDist, 1.0e-4, 1.0);
-    uint desiredMip = 0u;
-    if (coverage < 0.25)
-    {
-        const float mipEst = max(0.0, log2(max(1.0, 0.25 / coverage)));
-        desiredMip = min(mipCount - 1u, uint(mipEst));
-    }
+    const float focalPx = projScale * 0.5 * float(height);
+    const float screenDiameterPx = (2.0 * radius * focalPx) / camDist;
+    const float topDim = float(max(max(1u, ge_virtualMaterialTable[baseWord + 4u]),
+                                   max(1u, ge_virtualMaterialTable[baseWord + 5u])));
+    const float texelRatio = topDim / max(screenDiameterPx, 1.0);
+    uint desiredMip = min(mipCount - 1u, uint(max(0.0, floor(log2(max(1.0, texelRatio))))));
     desiredMip = min(desiredMip, inst.BundleInfo.y);
 
     const uint descWord = baseWord + 4u + desiredMip * 4u;

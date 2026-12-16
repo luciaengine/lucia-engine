@@ -80,6 +80,13 @@ class VirtualMaterialGpuPool
                     std::span<const uint8> pagePayload,
                     Rendering::BufferHandle& outStagingBuffer) const;
 
+    /// Reserves space in `outStagingBuffer` and records uploads for a page.
+    /// Returns false if not initialized or buffer creation fails.
+    /// (Legacy helper above/existing StagePageUpload remains unchanged.)
+    bool RecordLayerMigrationFrom(Rendering::CommandList& cmd,
+                                  const VirtualMaterialGpuPool& source,
+                                  std::span<const uint32> layersToCopy) const;
+
     /// Ensures the page-table ring buffer can fit `requiredWords` per frame slot. When non-null,
     /// replaced buffers are appended to `outRetiredBuffers` for deferred destruction after GPU retirement.
     bool ReserveTableRingCapacity(Rendering::IDevice& device, uint32 requiredWords,

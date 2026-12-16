@@ -32,6 +32,35 @@ enum class VirtualMaterialEncoding : uint8
     Bc7Bc5 = 1,
 };
 
+enum class VirtualMaterialWrapMode : uint8
+{
+    Clamp = 0,
+    Repeat = 1,
+};
+
+inline constexpr uint32 kVirtualMaterialDirectoryMagicV2 = 0x564D5445u; // 'VMTE'
+inline constexpr uint32 kVirtualMaterialDirectLutCap = 1024u;
+inline constexpr uint32 kVirtualMaterialGutterMask = 0xFFFFu;
+inline constexpr uint32 kVirtualMaterialWrapRepeatFlag = (1u << 16u);
+
+constexpr uint32 PackVirtualMaterialGutterAndFlags(uint32 gutter, VirtualMaterialWrapMode wrap)
+{
+    return (gutter & kVirtualMaterialGutterMask) |
+           (wrap == VirtualMaterialWrapMode::Repeat ? kVirtualMaterialWrapRepeatFlag : 0u);
+}
+
+constexpr uint32 UnpackVirtualMaterialGutter(uint32 packedWord3)
+{
+    return packedWord3 & kVirtualMaterialGutterMask;
+}
+
+constexpr VirtualMaterialWrapMode UnpackVirtualMaterialWrapMode(uint32 packedWord3)
+{
+    return (packedWord3 & kVirtualMaterialWrapRepeatFlag) != 0u
+               ? VirtualMaterialWrapMode::Repeat
+               : VirtualMaterialWrapMode::Clamp;
+}
+
 struct VirtualMaterialMipDesc
 {
     uint32 Width = 0;
@@ -58,6 +87,7 @@ struct VirtualMaterialBundleHeader
 {
     uint32 Version = kVirtualMaterialVersion;
     VirtualMaterialEncoding Encoding = VirtualMaterialEncoding::Rgba8;
+    VirtualMaterialWrapMode WrapMode = VirtualMaterialWrapMode::Clamp;
     uint32 BundleId = 0;
     uint32 BaseWidth = 0;
     uint32 BaseHeight = 0;

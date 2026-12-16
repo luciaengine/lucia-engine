@@ -8,7 +8,10 @@
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/FlatMap.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -16,6 +19,8 @@
 #include <optional>
 #include <span>
 #include <vector>
+
+namespace JobSystem { class WorkStealingThreadPool; }
 
 namespace GameEngine::Rendering
 {
@@ -39,7 +44,9 @@ struct VirtualMaterialBundleRegistration
     uint64_t ConventionalDuplicateBytes = 0;
     /// Optional contiguous cooked payload bytes when all bundle pages reside in memory.
     std::vector<uint8_t> PayloadBytes{};
-    /// Optional callback for streaming or procedural page payload lookup when `PayloadBytes` is empty.
+    /// Preferred zero-copy shared payload bytes when bundle pages live in memory.
+    std::shared_ptr<const std::vector<uint8_t>> SharedPayloadBytes{};
+    /// Optional callback for streaming or procedural page payload lookup when payload bytes are empty.
     VirtualMaterialPayloadProviderFn PayloadProvider{};
 };
 
@@ -86,6 +93,9 @@ struct VirtualMaterialViewDiagnostics
     size_t PendingRetiredTableBuffers = 0;
     uint64_t TotalPagesUploaded = 0;
     uint64_t TotalFeedbackRequestsProcessed = 0;
+    uint64_t SkippedUnchangedTableUploads = 0;
+    uint64_t PoolMigrationCount = 0;
+    size_t AsyncFetchesInFlight = 0;
     uint64_t ActiveUploadRingBytes = 0;
     uint64_t EstimatedPoolVramBytes = 0;
     std::vector<uint32_t> ResidentBundleIds{};
@@ -123,7 +133,13 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     /// Sets the pool budget and reserved tail-layer capacity for `viewId`.
     bool ConfigureView(Rendering::ViewId viewId, const PageStreaming::VirtualMaterialPoolBudget& budget,
-                       uint32_t reservedTailLayers = 8u, uint64_t worldId = 0);
+                       uint32_t reservedTailLayers = 64u, uint64_t worldId = 0);
+
+    /// Configures an optional worker pool for asynchronous background page fetches.
+    void SetJobSystem(JobSystem::WorkStealingThreadPool* pool);
+    void SetAsyncPageFetchEnabled(bool enabled);
+    bool IsAsyncPageFetchEnabled() const;
+    void WaitForPendingFetches();
 
     /// Enables or disables sharing a single physical pool across all views attached to `worldId`.
     void SetWorldPoolSharing(uint64_t worldId, bool enabled);
@@ -241,6 +257,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
         uint32_t TailSlot = 0;
         uint32_t TailLayer = PageStreaming::kNoPage;
         bool TailUploaded = false;
+        bool TailFetchInFlight = false;
     };
 
     struct StagedTailUpload
@@ -278,8 +295,22 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
         std::vector<Rendering::BufferHandle> StagingBuffers{};
         std::vector<Rendering::BufferHandle> RetiredTableBuffers{};
         std::vector<RetiredPoolHandles> RetiredPools{};
+        std::unique_ptr<VirtualMaterialGpuPool> MigrationSource{};
+        std::vector<uint32_t> MigrationLayers{};
+        bool SkipTableUpload = false;
     };
 
+    struct CompletedPageFetch
+    {
+        uint64_t PoolGeneration = 0;
+        bool IsTail = false;
+        uint32_t BundleId = 0;
+        PageStreaming::VirtualMaterialPageKey Key{};
+        uint32_t SlotGeneration = 0;
+        uint32_t PhysicalLayer = PageStreaming::kNoPage;
+        std::vector<uint8_t> Payload{};
+        bool Succeeded = false;
+    };
     struct PoolContext;
     struct ViewState;
 
@@ -309,6 +340,8 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     mutable std::mutex m_Mutex;
     Rendering::IDevice* m_Device = nullptr;
+    JobSystem::WorkStealingThreadPool* m_JobPool = nullptr;
+    bool m_AsyncPageFetchEnabled = true;
     uint64_t m_NextPoolGeneration = 1;
     uint64_t m_NextBatchId = 1;
     uint64_t m_DestroyedBufferCount = 0;
@@ -324,6 +357,10 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     FlatMap<uint64_t, bool> m_SharedWorldIds;
     FlatMap<uint64_t, std::shared_ptr<PoolContext>> m_SharedWorldPools;
     std::vector<std::shared_ptr<PoolContext>> m_RetiredPools;
+    mutable std::mutex m_FetchMutex;
+    std::condition_variable m_FetchCv;
+    size_t m_FetchesInFlight = 0;
+    std::deque<CompletedPageFetch> m_CompletedFetches;
 };
 
 } // namespace GameEngine::Engine::Renderer
