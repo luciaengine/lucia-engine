@@ -314,8 +314,41 @@ std::vector<VirtualShadowPage> DecodeVirtualShadowFeedback(
         }
         if (active.DirectionalGrid)
             OrderByDistanceFromWindowCenter(detail[i], active, orderKeys, orderScratch);
-        maxDetailCount = std::max(maxDetailCount, detail[i].size());
     }
+
+    // Coarsest demanded directional clip level must be admitted ahead of finer levels so
+    // finite physical tile pools and render budgets keep the fallback-free coarsest level resident.
+    std::vector<uint8_t> promote(current.Projections.size(), 0);
+    for (size_t i = 0; i < current.Projections.size(); ++i)
+    {
+        const auto& active = current.Projections[i];
+        if (!active.DirectionalGrid || detail[i].empty())
+            continue;
+        bool hasCoarser = false;
+        for (size_t other = 0; other < current.Projections.size(); ++other)
+        {
+            const auto& candidate = current.Projections[other];
+            if (candidate.DirectionalGrid && !detail[other].empty() &&
+                candidate.BasePage.LightId == active.BasePage.LightId &&
+                candidate.BasePage.Projection > active.BasePage.Projection)
+            {
+                hasCoarser = true;
+                break;
+            }
+        }
+        if (!hasCoarser)
+            promote[i] = 1;
+    }
+    for (size_t i = 0; i < current.Projections.size(); ++i)
+    {
+        if (!promote[i])
+            continue;
+        result.insert(result.end(), detail[i].begin(), detail[i].end());
+        detail[i].clear();
+    }
+    maxDetailCount = 0;
+    for (const auto& pages : detail)
+        maxDetailCount = std::max(maxDetailCount, pages.size());
 
     for (size_t rank = 0; rank < maxDetailCount; ++rank)
         for (const auto& pages : detail)

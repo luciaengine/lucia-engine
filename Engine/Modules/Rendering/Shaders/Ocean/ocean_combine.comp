@@ -19,24 +19,46 @@ layout(std140, set = 0, binding = 0) uniform OceanCombineParams
     uint  uResolution;
     uint  uLodCount;
     uint  uFFTCascadeCount;
-    uint  uPad0;
+    uint  uFlowAvailable;
 
     float uPatternOffsetX;  // the anchor origin modulo the FFT pattern period (meters)
     float uPatternOffsetZ;
-    float uPad1;
-    float uPad2;
+    float uFlowScale;
+    float uTime;
 
     // Embedded OceanCascadeLayoutGPU: per-LOD vec4 (xy=origin, z=texel, w=scale)
     // then a padded uint lane (LodCount + 3 pad).
     vec4  uCascadeOriginScale[GE_OCEAN_LOD_CASCADES];
     uvec4 uCascadeMeta; // x = LodCount
+
+    vec4  uFlowCascadeOriginScale[GE_OCEAN_LOD_CASCADES];
+    uvec4 uFlowCascadeMeta; // x = LodCount
 };
 
 layout(set = 0, binding = 1) uniform sampler2DArray uOceanDisplacement; // FFT (tileable)
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2DArray uCombineOut;
+layout(set = 0, binding = 3) uniform sampler2DArray uFlow; // optional current velocity (m/s)
 
 // FFT cascade tileable patch count (mirror of ocean_common.glsl).
 const int GE_COMBINE_FFT_CASCADES = 16;
+
+vec2 SampleFlowVelocity(vec2 worldXZ)
+{
+    if (uFlowAvailable == 0u)
+        return vec2(0.0);
+    uint flowCount = min(uFlowCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
+    if (flowCount == 0u)
+        return vec2(0.0);
+    float flowRes = float(textureSize(uFlow, 0).x);
+    for (uint fl = 0u; fl < flowCount; ++fl)
+    {
+        vec4 fLayer = uFlowCascadeOriginScale[fl];
+        vec2 fUV = OceanCascadeUV(worldXZ, fLayer.xy, fLayer.z, flowRes);
+        if (all(greaterThanEqual(fUV, vec2(0.02))) && all(lessThanEqual(fUV, vec2(0.98))))
+            return textureLod(uFlow, vec3(clamp(fUV, 0.0, 1.0), float(fl)), 0.0).xy * uFlowScale;
+    }
+    return vec2(0.0);
+}
 
 void main()
 {
@@ -50,21 +72,53 @@ void main()
     // Relative to the anchor origin; the anchor's pattern offset is added last.
     const vec2 anchorXZ = OceanCascadeTexelToWorld(id.xy, origin, texel);
     const vec2 patternOffset = vec2(uPatternOffsetX, uPatternOffsetZ);
+    const vec2 flow = SampleFlowVelocity(anchorXZ);
+    const bool hasFlow = uFlowAvailable != 0u && dot(flow, flow) > 1e-6;
 
-    // Only sum cascades whose tileable patch (0.5*2^c m) is resolvable at this
-    // layer's texel (patch >= 2 texels), so coarse layers don't alias the fine
-    // octaves. The finest layer (smallest texel) admits every cascade.
-    const float minPatch = 2.0 * texel;
+    // Smooth band weighting across [2 * texel, 4 * texel] in maxWavelength
+    // (matching OceanFFTMaxWavelength = worldSize * 0.25) plus sub-texel slope
+    // variance in .w so coarser cascades transition cleanly without aliasing.
+    const float minSkipWavelength = 0.5 * texel;
     vec3 disp = vec3(0.0);
+    float slopeVariance = 0.0;
     uint n = min(uFFTCascadeCount, uint(GE_COMBINE_FFT_CASCADES));
     for (uint c = 0u; c < n; ++c)
     {
         float worldSize = 0.5 * float(1u << c);
-        if (worldSize < minPatch)
+        float maxWavelength = (c + 1u == n) ? worldSize : worldSize * 0.25;
+        if (maxWavelength < minSkipWavelength)
             continue;
-        vec2 uv = anchorXZ / worldSize + fract(patternOffset / worldSize);
-        disp += textureLod(uOceanDisplacement, vec3(uv, float(c)), 0.0).xyz;
+
+        float bandWeight = smoothstep(2.0 * texel, 4.0 * texel, maxWavelength);
+        float flowMask = smoothstep(32.0, 8.0, worldSize);
+        vec3 sampleDisp;
+        if (hasFlow && flowMask > 1e-4)
+        {
+            float period = clamp(worldSize * 0.25, 2.0, 6.0);
+            float p0 = fract(uTime / period);
+            float p1 = fract(p0 + 0.5);
+            float blend = abs(2.0 * p0 - 1.0);
+            vec2 flowAdvect = flow * (flowMask * 0.35);
+            vec2 patFrac = fract(patternOffset / worldSize);
+            vec2 uv0 = (anchorXZ - flowAdvect * (p0 * period)) / worldSize + patFrac;
+            vec2 uv1 = (anchorXZ - flowAdvect * (p1 * period)) / worldSize + patFrac;
+            vec3 d0 = textureLod(uOceanDisplacement, vec3(uv0, float(c)), 0.0).xyz;
+            vec3 d1 = textureLod(uOceanDisplacement, vec3(uv1, float(c)), 0.0).xyz;
+            sampleDisp = mix(d0, d1, blend);
+        }
+        else
+        {
+            vec2 uv = anchorXZ / worldSize + fract(patternOffset / worldSize);
+            sampleDisp = textureLod(uOceanDisplacement, vec3(uv, float(c)), 0.0).xyz;
+        }
+
+        disp += bandWeight * sampleDisp;
+        if (bandWeight < 1.0)
+        {
+            float s = abs(sampleDisp.y) / max(worldSize * 0.25, 0.125);
+            slopeVariance += (1.0 - bandWeight) * (s * s);
+        }
     }
 
-    imageStore(uCombineOut, id, vec4(disp, 0.0));
+    imageStore(uCombineOut, id, vec4(disp, clamp(slopeVariance, 0.0, 2.0)));
 }

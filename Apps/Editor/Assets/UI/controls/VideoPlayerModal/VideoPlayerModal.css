@@ -156,3 +156,8 @@
 .vpm-controls-right-spacer {
 	flex: 1;
 }
+
+/* The identity movie is a flame on black; the letterbox area matches it. */
+.engine-info-video-area {
+	background-color: #000000;
+}

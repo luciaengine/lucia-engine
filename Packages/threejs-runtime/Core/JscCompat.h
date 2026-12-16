@@ -77,17 +77,12 @@ JSGlobalContextRef JscGetNativeContext(JSContext* ctx);
 bool JS_IsUndefined(JSValueConst v);
 bool JS_IsNull(JSValueConst v);
 bool JS_IsException(JSValueConst v);
-bool JS_IsBool(JSContext* ctx, JSValueConst v);
-bool JS_IsNumber(JSContext* ctx, JSValueConst v);
+bool JS_IsBool(JSValueConst v);
+bool JS_IsNumber(JSValueConst v);
 bool JS_IsObject(JSValueConst v);
 bool JS_IsFunction(JSContext* ctx, JSValueConst v);
 bool JS_IsArrayCtx(JSContext* ctx, JSValueConst v);
 bool JS_IsStringCtx(JSContext* ctx, JSValueConst v);
-
-// Overload helper for callers without ctx where QuickJS uses 1-arg JS_IsBool/JS_IsNumber/JS_IsObject:
-// Keep exact 1-arg QuickJS signatures where existing code omits ctx by packing kind bits in tag or checking via active ctx.
-bool JS_IsBool(JSValueConst v);
-bool JS_IsNumber(JSValueConst v);
 
 JSValue JS_DupValue(JSContext* ctx, JSValueConst v);
 void JS_FreeValue(JSContext* ctx, JSValue v);

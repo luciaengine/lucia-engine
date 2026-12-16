@@ -671,7 +671,8 @@ struct OceanFoamParamsGPU
     // here, so the CPU's closed-form catch-up (OceanFoamSim::FillParams) and the
     // shader's per-step decay share one value.
     float32 ShorelineFadeRateScale = 0.65f;
-    float32 ShorelinePad[3] = {0.0f, 0.0f, 0.0f}; // mirrors uShorelinePad0..2 in ocean_foam_sim.comp
+    uint32 Prewarm = 0u;
+    float32 ShorelinePad[2] = {0.0f, 0.0f}; // mirrors uPrewarm, uShorelinePad1..2 in ocean_foam_sim.comp
 
     OceanCascadeLayoutGPU Cascade;
     OceanCascadeLayoutGPU PrevCascade;
@@ -695,18 +696,19 @@ struct OceanCombineParamsGPU
     uint32 Resolution = 0;
     uint32 LodCount = 0;
     uint32 FFTCascadeCount = 0;
-    uint32 _Pad0 = 0;
+    uint32 FlowAvailable = 0;
 
     // The FFT pattern offset of the cascade's anchor (OceanFFTPatternOffset).
     float32 PatternOffsetX = 0.0f;
     float32 PatternOffsetZ = 0.0f;
-    float32 _Pad1 = 0.0f;
-    float32 _Pad2 = 0.0f;
+    float32 FlowScale = 1.0f;
+    float32 Time = 0.0f;
 
     OceanCascadeLayoutGPU Cascade;
+    OceanCascadeLayoutGPU FlowCascade;
 };
-static_assert(sizeof(OceanCombineParamsGPU) == 32 + sizeof(OceanCascadeLayoutGPU),
-              "OceanCombineParamsGPU must be std140 (two scalar lanes + embedded cascade layout)");
+static_assert(sizeof(OceanCombineParamsGPU) == 32 + 2u * sizeof(OceanCascadeLayoutGPU),
+              "OceanCombineParamsGPU must be std140 (two scalar lanes + two embedded cascade layouts)");
 
 // Maximum analytic seabeds baked into the sea-floor depth cascade in one frame.
 // Each is a sloped rectangular plane; the bake takes the shallowest (largest
@@ -999,7 +1001,7 @@ static_assert(sizeof(OceanWaveMaskParamsGPU) ==
 // Maximum dynamic-wave impulses injected into the sim in one frame. Each is a
 // circular footprint depositing a vertical displacement. The cap keeps the std140
 // UBO bounded; extra impulses are ignored.
-inline constexpr uint32 kMaxOceanWaveImpulses = 16;
+inline constexpr uint32 kMaxOceanWaveImpulses = 128;
 
 // One dynamic-wave impulse (std140 vec4):
 //   x,y = impact center (world XZ)
@@ -1038,14 +1040,19 @@ struct OceanDynWavesParamsGPU
     float32 ShallowDepthScale = 4.0f;
     uint32 ResetHistory = 0u;
 
+    uint32 FlowAvailable = 0u;
+    float32 FlowScale = 1.0f;
+    float32 _DynPad0 = 0.0f;
+    float32 _DynPad1 = 0.0f;
+
     OceanCascadeLayoutGPU Cascade;
     OceanCascadeLayoutGPU PrevCascade;
     OceanWaveImpulseGPU Impulses[kMaxOceanWaveImpulses];
 };
 static_assert(sizeof(OceanDynWavesParamsGPU) ==
-                  64 + sizeof(OceanCascadeLayoutGPU) * 2 +
+                  80 + sizeof(OceanCascadeLayoutGPU) * 2 +
                       kMaxOceanWaveImpulses * sizeof(OceanWaveImpulseGPU),
-              "OceanDynWavesParamsGPU must be std140 (four scalar lanes + two cascades + impulse list)");
+              "OceanDynWavesParamsGPU must be std140 (five scalar lanes + two cascades + impulse list)");
 
 // Maximum clip sources composited into the clip cascade in one frame. Each is a
 // rectangular footprint that sets the surface clip state (cut a hole / restore

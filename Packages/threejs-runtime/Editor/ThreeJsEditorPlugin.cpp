@@ -5,6 +5,7 @@
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
+#include "Core/NativePathTracer.h"
 #include "Core/NativeWebGLRenderer.h"
 #include "Core/ThreeJsSceneComponent.h"
 #include "Core/ThreeJsSceneSchema.h"
@@ -14,14 +15,21 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "EditorChangeNotifications.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
+#include "InspectorRegistry.h"
+#include "Inspectors/InspectorDragHelpers.h"
 #include "Picking/EditorPickProviders.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Foldout.h"
+#include "UI/Controls/Label.h"
 #include "UI/EditorIcons.h"
 #include "UI/UIManager.h"
+#include "UI/UIManagerRef.h"
 #include "UI/UITextureSpace.h"
 
 #include <nlohmann/json.hpp>
@@ -53,6 +61,9 @@ nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool 
         {"materials", status.MaterialCount},
         {"textures", status.TextureCount},
         {"webglActive", status.WebGLActive},
+        {"webgl2Active", status.WebGL2Active},
+        {"webgpuActive", status.WebGpuActive},
+        {"webgpuShaderModules", status.WebGpuShaderModules},
         {"pathTracingSupported", status.PathTracingSupported},
         {"pathTracingEnabled", status.PathTracingEnabled},
         {"pathTracingSamples", status.PathTracingSamples},
@@ -422,6 +433,101 @@ WebGLMotionBlurSettings ResolveThreeJsMotionBlur(ECS::World* world, bool allowMo
     return out;
 }
 
+WebGLPathTracingSettings PathTracingSettingsFromComponent(const Components::ThreeJsScene& comp)
+{
+    WebGLPathTracingSettings s{};
+    s.Enabled = comp.PathTracingEnabled;
+    s.MaxBounces = std::clamp(comp.PathTracingMaxBounces, 1u, 12u);
+    s.SamplesPerPixel = std::clamp(comp.PathTracingSamplesPerPixel, 1u, 16u);
+    s.Accumulate = comp.PathTracingAccumulate;
+    s.Exposure = std::max(0.05f, comp.PathTracingExposure);
+    s.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
+    return s;
+}
+
+void WritePathTracingSettingsToComponent(const WebGLPathTracingSettings& s, Components::ThreeJsScene& comp)
+{
+    comp.PathTracingEnabled = s.Enabled;
+    comp.PathTracingMaxBounces = std::clamp(s.MaxBounces, 1u, 12u);
+    comp.PathTracingSamplesPerPixel = std::clamp(s.SamplesPerPixel, 1u, 16u);
+    comp.PathTracingAccumulate = s.Accumulate;
+    comp.PathTracingExposure = std::max(0.05f, s.Exposure);
+    comp.PathTracingSkyIntensity = std::max(0.05f, s.SkyIntensity);
+}
+
+class ThreeJsLiveStatusLabel final : public Label
+{
+public:
+    ThreeJsLiveStatusLabel(std::weak_ptr<bool> pluginAlive, ThreeJsSession* session)
+        : m_PluginAlive(std::move(pluginAlive))
+        , m_Session(session)
+    {
+        AddClass("inspector-text");
+        RefreshText();
+    }
+
+    ~ThreeJsLiveStatusLabel() override
+    {
+        if (UIManager* manager = m_RefreshManager.Get(); manager && m_RefreshToken != 0)
+            manager->UnregisterPeriodicRefresh(m_RefreshToken);
+    }
+
+private:
+    void OnPostLayout() override
+    {
+        Label::OnPostLayout();
+        if (m_RefreshToken == 0)
+        {
+            if (UIManager* manager = GetOwnerManager())
+            {
+                m_RefreshManager = UIManagerRef(manager);
+                m_RefreshToken = manager->RegisterPeriodicRefresh([this]() { RefreshText(); });
+            }
+        }
+    }
+
+    void RefreshText()
+    {
+        const auto lock = m_PluginAlive.lock();
+        if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+        {
+            SetText("Session: Stopped");
+            return;
+        }
+
+        const ThreeJsSessionStatus st = m_Session->GetStatus();
+        std::string backend = "Idle";
+        if (st.PathTracingEnabled && st.PathTracingSupported)
+            backend = "Hardware Path Tracer";
+        else if (st.WebGpuActive)
+            backend = "WebGPU (wgpu-native)";
+        else if (st.WebGL2Active)
+            backend = "WebGL2";
+        else if (st.WebGLActive)
+            backend = "Native WebGL";
+
+        std::string line = backend;
+        if (st.OutputWidth > 0 && st.OutputHeight > 0)
+            line += "  |  " + std::to_string(st.OutputWidth) + "x" + std::to_string(st.OutputHeight);
+        if (st.SmoothedFps > 0.1)
+        {
+            const int fpsRounded = static_cast<int>(std::lround(st.SmoothedFps));
+            line += "  |  " + std::to_string(fpsRounded) + " FPS";
+        }
+        if (st.PathTracingEnabled && st.PathTracingSupported)
+            line += "  |  " + std::to_string(st.PathTracingSamples) + " spp";
+        else if (st.WebGpuActive)
+            line += "  |  " + std::to_string(st.WebGpuShaderModules) + " WGSL";
+
+        SetText(line);
+    }
+
+    std::weak_ptr<bool> m_PluginAlive;
+    ThreeJsSession* m_Session = nullptr;
+    UIManagerRef m_RefreshManager;
+    uint64_t m_RefreshToken = 0;
+};
+
 } // namespace
 
 ThreeJsEditorPlugin::ThreeJsEditorPlugin()
@@ -441,6 +547,429 @@ const Plugins::PluginDescriptor& ThreeJsEditorPlugin::GetDescriptor() const
     static const Plugins::PluginDescriptor descriptor{"threejs-runtime.editor", "Three.js Native Runtime", "0.1.0",
                                                       true};
     return descriptor;
+}
+
+void ThreeJsEditorPlugin::ApplyPathTracingSettingsFromComponent(const Components::ThreeJsScene& comp)
+{
+    if (!m_Session || !m_Session->IsRunning())
+        return;
+    m_Session->WebGLRenderer().SetPathTracingSettings(PathTracingSettingsFromComponent(comp));
+    m_NeedsPausedRedraw = true;
+}
+
+void ThreeJsEditorPlugin::SyncPathTracingSettingsToRootComponent(const WebGLPathTracingSettings& settings)
+{
+    ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
+    if (!world || !m_MirrorRootEntity.IsValid() || !world->IsValid(m_MirrorRootEntity))
+        return;
+    if (auto* sceneComp = world->GetComponentForWrite<Components::ThreeJsScene>(m_MirrorRootEntity))
+    {
+        WritePathTracingSettingsToComponent(settings, *sceneComp);
+        NotifyRootComponentEdited(m_MirrorRootEntity);
+    }
+}
+
+void ThreeJsEditorPlugin::RegisterInspectors()
+{
+    RegisterThreeJsSceneComponentAndSchema();
+
+    const ECS::ComponentTypeId sceneTypeId = ECS::GetComponentTypeId<Components::ThreeJsScene>();
+    Editor::EditorComponentTraits traits;
+    traits.DisplayName = "Three.js Scene";
+    traits.InspectorCategory = "Rendering";
+    traits.InspectorTooltip = "Native Three.js runtime script, WebGL2/WebGPU output, and hardware ray-traced path tracer";
+    Editor::EditorComponentTraitsRegistry::Get().Register(sceneTypeId, std::move(traits));
+
+    std::weak_ptr<bool> alive = m_Alive;
+    InspectorRegistry::Get().RegisterComponentInspector<Components::ThreeJsScene>(
+        [this, alive](const InspectorContext& ctx) {
+            ECS::World* initWorld = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!initWorld || !initWorld->IsValid(ctx.Entity))
+                return;
+            const auto* compPtr = initWorld->GetComponent<Components::ThreeJsScene>(ctx.Entity);
+            if (!compPtr)
+                return;
+            const Components::ThreeJsScene initialComp = *compPtr;
+            const ECS::EntityHandle entity = ctx.Entity;
+            auto getWorld = ctx.GetWorld;
+            auto fallbackWorld = ctx.World;
+            auto changeNotifications = ctx.ChangeNotifications;
+
+            auto resolveWorld = [getWorld, fallbackWorld]() -> ECS::World* {
+                return getWorld ? getWorld() : fallbackWorld;
+            };
+
+            auto mutateComp = [resolveWorld, entity, changeNotifications](auto&& mutator, bool dirty) {
+                ECS::World* w = resolveWorld();
+                if (!w || !w->IsValid(entity))
+                    return;
+                auto* comp = w->GetComponentForWrite<Components::ThreeJsScene>(entity);
+                if (!comp)
+                    return;
+                mutator(*comp);
+                if (changeNotifications)
+                {
+                    Editor::EditorChangeNotifications::ComponentChangedEvent ev{};
+                    ev.world = w;
+                    ev.entity = entity;
+                    ev.componentType = ECS::GetComponentTypeId<Components::ThreeJsScene>();
+                    ev.kind = Editor::EditorChangeNotifications::ChangeKind::Commit;
+                    ev.Untracked = !dirty;
+                    changeNotifications->NotifyComponentChanged(ev);
+                }
+            };
+
+            // Live session status + error notice
+            const ThreeJsSessionStatus status = m_Session ? m_Session->GetStatus() : ThreeJsSessionStatus{};
+            ctx.Parent->AddChild(std::make_unique<ThreeJsLiveStatusLabel>(alive, m_Session.get()));
+            if (!status.LastError.empty())
+                InspectorUI::AddNotice(ctx.Parent, status.LastError, EditorUI::InspectorNotice::Kind::Error);
+
+            // Session controls row
+            {
+                auto row = std::make_unique<UIElement>();
+                row->AddClass("inspector-row");
+
+                auto runBtn = std::make_unique<Button>();
+                runBtn->AddClass("small");
+                runBtn->AddClass("secondary");
+                runBtn->SetText(status.Running ? "Reload" : "Run");
+                runBtn->SetTooltip("Start or reload the Three.js entry script");
+                runBtn->SetOnClick([this, alive, resolveWorld, entity](UIEvent&) {
+                    const auto lock = alive.lock();
+                    if (!lock || !*lock || !m_Attached)
+                        return;
+                    ECS::World* w = resolveWorld();
+                    if (!w || !w->IsValid(entity))
+                        return;
+                    const auto* comp = w->GetComponent<Components::ThreeJsScene>(entity);
+                    if (!comp)
+                        return;
+                    const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+                    const std::filesystem::path entry = ResolveStoredPath(
+                        ViewFixedString(comp->EntryScript, Components::ThreeJsScene::kPathCapacity), projectRoot);
+                    const std::filesystem::path threeRoot = ResolveStoredPath(
+                        ViewFixedString(comp->ThreeRoot, Components::ThreeJsScene::kPathCapacity), projectRoot);
+                    const std::filesystem::path webRoot = ResolveStoredPath(
+                        ViewFixedString(comp->WebLibraryRoot, Components::ThreeJsScene::kPathCapacity), projectRoot);
+                    if (entry.empty())
+                    {
+                        Logger::Log::Warning("[ThreeJsEditorPlugin] Set an Entry Script before starting.");
+                        return;
+                    }
+                    std::string err;
+                    if (!StartSession(entry, threeRoot, webRoot, 1280, 720, 1.0, err, entity))
+                        Logger::Log::Error("[ThreeJsEditorPlugin] Failed to start '{}': {}", entry.string(), err);
+                });
+                row->AddChild(std::move(runBtn));
+
+                auto stopBtn = std::make_unique<Button>();
+                stopBtn->AddClass("small");
+                stopBtn->AddClass("secondary");
+                stopBtn->SetText("Stop");
+                stopBtn->SetTooltip("Stop the active Three.js session");
+                stopBtn->SetEnabled(status.Running);
+                stopBtn->SetOnClick([this, alive](UIEvent&) {
+                    const auto lock = alive.lock();
+                    if (!lock || !*lock || !m_Attached)
+                        return;
+                    StopSession(/*userInitiated=*/true);
+                });
+                row->AddChild(std::move(stopBtn));
+                ctx.Parent->AddChild(std::move(row));
+            }
+
+            // Script configuration
+            {
+                const std::string entryStr(
+                    ViewFixedString(initialComp.EntryScript, Components::ThreeJsScene::kPathCapacity));
+                TextField* entryField = InspectorUI::AddTextRow(
+                    ctx.Parent, "Entry Script", entryStr, "JavaScript (.js / .mjs) entry point for this Three.js scene");
+                entryField->SetOnValueChanged([mutateComp](const std::string& v) {
+                    mutateComp(
+                        [&v](Components::ThreeJsScene& c) {
+                            CopyFixedString(c.EntryScript, Components::ThreeJsScene::kPathCapacity, v);
+                        },
+                        /*dirty=*/true);
+                });
+
+                Toggle* autoStartToggle = InspectorDrag::AddToggleRow(
+                    ctx.Parent, "Auto Start", initialComp.AutoStart,
+                    [mutateComp](bool v) {
+                        mutateComp([v](Components::ThreeJsScene& c) { c.AutoStart = v; }, /*dirty=*/true);
+                    },
+                    "Automatically launch the Three.js script when the scene opens");
+                (void)autoStartToggle;
+
+                auto pathsFoldout = std::make_unique<Foldout>();
+                pathsFoldout->SetTitle("Module Paths");
+                pathsFoldout->AddClass("rp-foldout");
+                pathsFoldout->SetExpanded(false);
+                Foldout* pathsPtr = pathsFoldout.get();
+                ctx.Parent->AddChild(std::move(pathsFoldout));
+
+                const std::string threeStr(
+                    ViewFixedString(initialComp.ThreeRoot, Components::ThreeJsScene::kPathCapacity));
+                TextField* threeField = InspectorUI::AddTextRow(
+                    pathsPtr, "Three.js Root", threeStr, "Optional custom path to the three package directory");
+                threeField->SetOnValueChanged([mutateComp](const std::string& v) {
+                    mutateComp(
+                        [&v](Components::ThreeJsScene& c) {
+                            CopyFixedString(c.ThreeRoot, Components::ThreeJsScene::kPathCapacity, v);
+                        },
+                        /*dirty=*/true);
+                });
+
+                const std::string webStr(
+                    ViewFixedString(initialComp.WebLibraryRoot, Components::ThreeJsScene::kPathCapacity));
+                TextField* webField = InspectorUI::AddTextRow(
+                    pathsPtr, "WebLibrary Root", webStr, "Optional custom WebLibrary modules path");
+                webField->SetOnValueChanged([mutateComp](const std::string& v) {
+                    mutateComp(
+                        [&v](Components::ThreeJsScene& c) {
+                            CopyFixedString(c.WebLibraryRoot, Components::ThreeJsScene::kPathCapacity, v);
+                        },
+                        /*dirty=*/true);
+                });
+            }
+
+            // Hardware Ray-Traced Path Tracer section
+            {
+                auto ptFoldout = std::make_unique<Foldout>();
+                ptFoldout->SetTitle("Hardware Path Tracing");
+                ptFoldout->AddClass("rp-foldout");
+                ptFoldout->SetExpanded(true);
+                Foldout* ptPtr = ptFoldout.get();
+                ctx.Parent->AddChild(std::move(ptFoldout));
+
+                if (status.Running && !status.PathTracingSupported)
+                {
+                    InspectorUI::AddNotice(
+                        ptPtr, "Hardware ray queries are unavailable on this GPU; using native rasterization.",
+                        EditorUI::InspectorNotice::Kind::Information);
+                }
+
+                const WebGLPathTracingSettings livePt =
+                    (m_Session && m_Session->IsRunning())
+                        ? m_Session->WebGLRenderer().PathTracingSettings()
+                        : PathTracingSettingsFromComponent(initialComp);
+                const bool initialPtEnabled =
+                    (m_Session && m_Session->IsRunning()) ? livePt.Enabled : initialComp.PathTracingEnabled;
+                const uint32_t initialBounces = std::clamp(livePt.MaxBounces, 1u, 12u);
+                const uint32_t initialSpp = std::clamp(livePt.SamplesPerPixel, 1u, 16u);
+                const bool initialAccum = livePt.Accumulate;
+                const float initialExposure = std::clamp(livePt.Exposure, 0.05f, 4.0f);
+                const float initialSky = std::clamp(livePt.SkyIntensity, 0.05f, 4.0f);
+
+                std::vector<UIElement*> dependentControls;
+                auto setDependentEnabled = std::make_shared<std::function<void(bool)>>();
+
+                auto applyLiveFromWorld = [this, alive, resolveWorld, entity]() {
+                    const auto lock = alive.lock();
+                    if (!lock || !*lock || !m_Attached)
+                        return;
+                    ECS::World* w = resolveWorld();
+                    if (!w || !w->IsValid(entity))
+                        return;
+                    if (const auto* comp = w->GetComponent<Components::ThreeJsScene>(entity))
+                        ApplyPathTracingSettingsFromComponent(*comp);
+                };
+
+                InspectorDrag::AddToggleRow(
+                    ptPtr, "Enable Path Tracing", initialPtEnabled,
+                    [mutateComp, applyLiveFromWorld, setDependentEnabled](bool v) {
+                        mutateComp([v](Components::ThreeJsScene& c) { c.PathTracingEnabled = v; }, /*dirty=*/true);
+                        applyLiveFromWorld();
+                        if (*setDependentEnabled)
+                            (*setDependentEnabled)(v);
+                    },
+                    "Render Three.js meshes with hardware ray-traced shadows, reflections, and indirect light");
+
+                // Max Bounces (int slider + field)
+                {
+                    auto row = InspectorDrag::AddSliderWithIntValueRow(
+                        ptPtr, "Max Bounces", static_cast<int>(initialBounces), 1, 12,
+                        "Maximum path-tracing ray bounces per pixel (1..12)");
+                    dependentControls.push_back(row.Slider);
+                    Slider* sl = row.Slider;
+                    IntField* vf = row.ValueField;
+                    auto commitBounces = [mutateComp, applyLiveFromWorld, sl, vf](int rawVal) {
+                        const uint32_t clamped = static_cast<uint32_t>(std::clamp(rawVal, 1, 12));
+                        if (sl) sl->SetValueWithoutNotify(static_cast<float>(clamped));
+                        if (vf) vf->SetValueWithoutNotify(static_cast<int>(clamped));
+                        mutateComp([clamped](Components::ThreeJsScene& c) { c.PathTracingMaxBounces = clamped; },
+                                   /*dirty=*/true);
+                        applyLiveFromWorld();
+                    };
+                    if (sl)
+                    {
+                        sl->SetStep(1.0f);
+                        sl->SetShowValueBubble(false);
+                        sl->SetOnValueChanging([commitBounces](const float& v) {
+                            commitBounces(static_cast<int>(std::lround(v)));
+                        });
+                        sl->SetOnValueChanged([commitBounces](const float& v) {
+                            commitBounces(static_cast<int>(std::lround(v)));
+                        });
+                    }
+                    if (vf)
+                    {
+                        vf->SetOnValueChanged([commitBounces](const int& v) { commitBounces(v); });
+                    }
+                }
+
+                // Samples / Pixel (int slider + field)
+                {
+                    auto row = InspectorDrag::AddSliderWithIntValueRow(
+                        ptPtr, "Samples / Pixel", static_cast<int>(initialSpp), 1, 16,
+                        "Hardware path-traced rays launched per pixel each frame (1..16)");
+                    dependentControls.push_back(row.Slider);
+                    Slider* sl = row.Slider;
+                    IntField* vf = row.ValueField;
+                    auto commitSpp = [mutateComp, applyLiveFromWorld, sl, vf](int rawVal) {
+                        const uint32_t clamped = static_cast<uint32_t>(std::clamp(rawVal, 1, 16));
+                        if (sl) sl->SetValueWithoutNotify(static_cast<float>(clamped));
+                        if (vf) vf->SetValueWithoutNotify(static_cast<int>(clamped));
+                        mutateComp(
+                            [clamped](Components::ThreeJsScene& c) { c.PathTracingSamplesPerPixel = clamped; },
+                            /*dirty=*/true);
+                        applyLiveFromWorld();
+                    };
+                    if (sl)
+                    {
+                        sl->SetStep(1.0f);
+                        sl->SetShowValueBubble(false);
+                        sl->SetOnValueChanging([commitSpp](const float& v) {
+                            commitSpp(static_cast<int>(std::lround(v)));
+                        });
+                        sl->SetOnValueChanged([commitSpp](const float& v) {
+                            commitSpp(static_cast<int>(std::lround(v)));
+                        });
+                    }
+                    if (vf)
+                    {
+                        vf->SetOnValueChanged([commitSpp](const int& v) { commitSpp(v); });
+                    }
+                }
+
+                // Progressive accumulation
+                {
+                    Toggle* accumToggle = InspectorDrag::AddToggleRow(
+                        ptPtr, "Accumulate", initialAccum,
+                        [mutateComp, applyLiveFromWorld](bool v) {
+                            mutateComp([v](Components::ThreeJsScene& c) { c.PathTracingAccumulate = v; },
+                                       /*dirty=*/true);
+                            applyLiveFromWorld();
+                        },
+                        "Progressively converge samples when camera and scene remain static");
+                    dependentControls.push_back(accumToggle);
+                }
+
+                // Exposure
+                {
+                    auto applyExposure = [mutateComp, applyLiveFromWorld](float v) {
+                        const float clamped = std::clamp(v, 0.05f, 4.0f);
+                        mutateComp([clamped](Components::ThreeJsScene& c) { c.PathTracingExposure = clamped; },
+                                   /*dirty=*/true);
+                        applyLiveFromWorld();
+                    };
+                    auto row = InspectorDrag::AddFloatSliderRow(
+                        ptPtr, "Exposure", initialExposure, 0.05f, 4.0f, applyExposure, applyExposure,
+                        "Tone-mapped path-tracer exposure multiplier");
+                    dependentControls.push_back(row.Slider);
+                }
+
+                // Sky Intensity
+                {
+                    auto applySky = [mutateComp, applyLiveFromWorld](float v) {
+                        const float clamped = std::clamp(v, 0.05f, 4.0f);
+                        mutateComp([clamped](Components::ThreeJsScene& c) { c.PathTracingSkyIntensity = clamped; },
+                                   /*dirty=*/true);
+                        applyLiveFromWorld();
+                    };
+                    auto row = InspectorDrag::AddFloatSliderRow(
+                        ptPtr, "Sky Intensity", initialSky, 0.05f, 4.0f, applySky, applySky,
+                        "Procedural sky and background contribution scale");
+                    dependentControls.push_back(row.Slider);
+                }
+
+                // Reset Accumulation action row
+                {
+                    UIElement* actionCell = InspectorUI::AddActionRow(ptPtr, "threejs-pt-reset-row");
+                    auto resetBtn = std::make_unique<Button>();
+                    resetBtn->AddClass("small");
+                    resetBtn->AddClass("secondary");
+                    resetBtn->SetText("Reset Accumulation");
+                    resetBtn->SetTooltip("Clear accumulated path-tracer frames and restart convergence");
+                    Button* resetBtnPtr = resetBtn.get();
+                    resetBtn->SetOnClick([this, alive](UIEvent&) {
+                        const auto lock = alive.lock();
+                        if (!lock || !*lock || !m_Attached || !m_Session || !m_Session->IsRunning())
+                            return;
+                        m_Session->WebGLRenderer().ResetPathTracingAccumulation();
+                        m_NeedsPausedRedraw = true;
+                    });
+                    actionCell->AddChild(std::move(resetBtn));
+                    dependentControls.push_back(resetBtnPtr);
+                }
+
+                *setDependentEnabled = [dependentControls](bool enabled) {
+                    for (UIElement* ctrl : dependentControls)
+                        InspectorUI::SetRowOfControlEnabled(ctrl, enabled);
+                };
+                (*setDependentEnabled)(initialPtEnabled);
+            }
+
+            // Runtime diagnostics & authored scene overrides
+            {
+                auto infoFoldout = std::make_unique<Foldout>();
+                infoFoldout->SetTitle("Runtime Info");
+                infoFoldout->AddClass("rp-foldout");
+                infoFoldout->SetExpanded(false);
+                Foldout* infoPtr = infoFoldout.get();
+                ctx.Parent->AddChild(std::move(infoFoldout));
+
+                InspectorUI::AddReadoutRow(
+                    infoPtr, "Ray Queries", "Hardware BLAS/TLAS compute ray-query support on active GPU",
+                    status.PathTracingSupported ? "Supported" : (status.Running ? "Unavailable" : "Pending Session"),
+                    nullptr);
+                InspectorUI::AddReadoutRow(
+                    infoPtr, "WebGPU", "Native navigator.gpu / wgpu-native TSL pipeline status",
+                    status.WebGpuActive ? ("Active (" + std::to_string(status.WebGpuShaderModules) + " WGSL modules)")
+                                        : "Ready (three/webgpu)",
+                    nullptr);
+                InspectorUI::AddReadoutRow(
+                    infoPtr, "Audio", "Embedded WebAudio synthesis status",
+                    status.AudioRunning ? ("Running (" + std::to_string(status.AudioActiveNodes) + " nodes)")
+                                        : "Idle",
+                    nullptr);
+                InspectorUI::AddReadoutRow(
+                    infoPtr, "Scene Overrides", "Persisted transform/visibility overrides applied on scene load",
+                    std::to_string(initialComp.OverrideCount), nullptr);
+
+                if (initialComp.OverrideCount > 0)
+                {
+                    UIElement* clearCell = InspectorUI::AddActionRow(infoPtr, "threejs-clear-overrides-row");
+                    auto clearBtn = std::make_unique<Button>();
+                    clearBtn->AddClass("small");
+                    clearBtn->AddClass("secondary");
+                    clearBtn->SetText("Clear Overrides");
+                    clearBtn->SetTooltip("Remove saved node transform and visibility overrides");
+                    auto refreshInspector = ctx.RequestInspectorRefresh;
+                    clearBtn->SetOnClick([mutateComp, refreshInspector](UIEvent&) {
+                        mutateComp(
+                            [](Components::ThreeJsScene& c) {
+                                c.OverrideCount = 0;
+                                c.Overrides = {};
+                            },
+                            /*dirty=*/true);
+                        if (refreshInspector)
+                            refreshInspector();
+                    });
+                    clearCell->AddChild(std::move(clearBtn));
+                }
+            }
+        });
 }
 
 void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
@@ -496,6 +1025,17 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
         if (!lock || !*lock || !m_Attached)
             return;
         StopSession(/*userInitiated=*/true);
+    }});
+
+    m_TogglePathTracingMenuItem = menuRegistry.RegisterMenuItem({"Tools/Three.js/Toggle Path Tracing", 20, [this, alive] {
+        const auto lock = alive.lock();
+        if (!lock || !*lock || !m_Attached || !m_Session || !m_Session->IsRunning())
+            return;
+        WebGLPathTracingSettings s = m_Session->WebGLRenderer().PathTracingSettings();
+        s.Enabled = !s.Enabled;
+        m_Session->WebGLRenderer().SetPathTracingSettings(s);
+        SyncPathTracingSettingsToRootComponent(s);
+        m_NeedsPausedRedraw = true;
     }});
 
     menuRegistry.RegisterAssetFileMenuItem(
@@ -599,11 +1139,16 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
         }
     }
 
+    bool hasComponentPtSettings = false;
+    WebGLPathTracingSettings componentPtSettings{};
     bool updatedRootComponent = false;
     if (rootEntity.IsValid())
     {
         if (auto* sceneComp = world->GetComponentForWrite<Components::ThreeJsScene>(rootEntity))
         {
+            hasComponentPtSettings = sceneComp->PathTracingEnabled;
+            componentPtSettings = PathTracingSettingsFromComponent(*sceneComp);
+
             const std::filesystem::path prevResolved =
                 ResolveStoredPath(ViewFixedString(sceneComp->EntryScript, Components::ThreeJsScene::kPathCapacity),
                                   projectRoot);
@@ -683,6 +1228,19 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     m_MirrorRootEntity = rootEntity;
     m_ManuallyStoppedRoot = {};
     m_FailedAutoStartKey.clear();
+
+    if (hasComponentPtSettings)
+    {
+        m_Session->WebGLRenderer().SetPathTracingSettings(componentPtSettings);
+    }
+    else if (m_Session->WebGLRenderer().PathTracingSettings().Enabled && rootEntity.IsValid())
+    {
+        if (auto* sceneComp = world->GetComponentForWrite<Components::ThreeJsScene>(rootEntity))
+        {
+            WritePathTracingSettingsToComponent(m_Session->WebGLRenderer().PathTracingSettings(), *sceneComp);
+            updatedRootComponent = true;
+        }
+    }
 
     if (!fromAutoBoot)
     {
@@ -1424,6 +1982,7 @@ void ThreeJsEditorPlugin::OnEditorShutdown()
     m_Host = {};
     m_RunDemoMenuItem.Reset();
     m_StopMenuItem.Reset();
+    m_TogglePathTracingMenuItem.Reset();
     StopSession(/*userInitiated=*/false);
 }
 
@@ -1505,6 +2064,8 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
         s.Exposure = std::max(0.05f, params.value("exposure", s.Exposure));
         s.SkyIntensity = std::max(0.05f, params.value("skyIntensity", s.SkyIntensity));
         m_Session->WebGLRenderer().SetPathTracingSettings(s);
+        SyncPathTracingSettingsToRootComponent(s);
+        m_NeedsPausedRedraw = true;
         outResult = StatusJson(m_Session->GetStatus(), isPaused, m_LastUsedSceneViewCamera);
         return true;
     }

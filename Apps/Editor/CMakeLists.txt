@@ -169,7 +169,6 @@ set(EDITOR_SOURCES
     Source/Editor/Hierarchy/HierarchyEntity/HierarchyEntityCommands.cpp
     Source/Editor/Hierarchy/HierarchyEntity/HierarchyEntityDelete.cpp
     Source/Editor/Hierarchy/HierarchyEntity/HierarchyEntityRename.cpp
-    Source/Inspectors/EntityHeader/InspectorEntityNameField.cpp
     Source/Editor/Hierarchy/HierarchyReparent.cpp
     Source/Panels/InspectorPanel.cpp
     Source/Inspectors/EntityHeader/InspectorEntityTagsRow.cpp
@@ -1208,9 +1207,6 @@ set(EDITOR_SDK_SOURCES
 	# Controls that the editor packages use as well as the editor panels.
 	Source/UI/InspectorSection.cpp
 	Source/Panels/ConfirmActionModal.cpp
-    Source/UndoRedo/History/HistoryComponentTargets.cpp
-    Source/UndoRedo/History/HistoryGraph.cpp
-    Source/UndoRedo/History/HistoryValueFormatter.cpp
 	Source/Editor/Registries/AssetOpenerRegistry.cpp
 	Source/UndoRedo/History/HistoryComponentTargets.cpp
 	Source/UndoRedo/History/HistoryGraph.cpp

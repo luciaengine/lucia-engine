@@ -50,23 +50,36 @@ Name.value = "Ocean - shadows, materials and GPU spray"
 Transform.position = (0, 0, 0)
 OceanSurface.Enabled = true
 OceanSurface.Albedo = true
-OceanSurface.FoamTexture = [path="Examples/Materials/Ocean/crest_foam.png"]
+OceanSurface.FoamTexture = [path="Examples/Materials/Ocean/storm_foam.png"]
 OceanSurface.NormalTexture = [path="Examples/Materials/Ocean/crest_wave_normals.png"]
-OceanSurface.FoamScale = 5
-OceanSurface.FoamBubbleCoverage = 0.4
+OceanSurface.SprayTexture = [path="Examples/Materials/Ocean/storm_spray.png"]
+OceanSurface.FoamScale = 9
+OceanSurface.FoamBubbleCoverage = 0.5
 OceanSurface.FoamBubbleParallax = 0.1
 OceanSurface.FoamRoughness = 0.65
-OceanSurface.FoamColor = (0.92, 0.96, 0.95, 1)
-OceanSurface.FoamAmount = 1
-OceanSurface.FoamFadeRate = 0.4
+OceanSurface.FoamColor = (0.94, 0.97, 0.98, 1)
+OceanSurface.FoamAmount = 0.90
+OceanSurface.FoamFadeRate = 0.60
+OceanSurface.WaveFoamCoverage = 0.26
+OceanSurface.WaveFoamStrength = 0.75
 OceanSurface.NormalsStrength = 0.75
 OceanSurface.NormalsScale = 1
-OceanSurface.Roughness = 0.12
+OceanSurface.Roughness = 0.07
 OceanSurface.DeepColor = (0.015, 0.045, 0.06, 1)
 OceanSurface.Diffuse = (0.005, 0.025, 0.04, 1)
 OceanSurface.DiffuseGrazing = (0.01, 0.04, 0.055, 1)
 OceanSurface.DiffuseShadow = (0.002, 0.01, 0.016, 1)
+OceanSurface.SubSurfaceBase = 0.14
+OceanSurface.SubSurfaceSun = 2.2
+OceanSurface.SubsurfaceStrength = 1.25
 OceanSurface.Spray = true
+OceanSurface.SpraySpawnRadius = 65
+OceanSurface.SpraySpawnRate = 1200
+OceanSurface.SprayEmissionThreshold = 0.22
+OceanSurface.SprayStartSize = 0.06
+OceanSurface.SprayEndSize = 0.15
+OceanSurface.SprayLifetime = 1.25
+OceanSurface.SprayOpacity = 0.88
 OceanSurface.Underwater = true
 OceanSurface.PlanarReflections = true
 OceanSurface.ShorelineFoamMaxDepth = 0.7
@@ -78,8 +91,8 @@ OceanRenderer.GlobalWindSpeed = 16
 OceanRenderer.ShadowSettings = [path="Examples/Materials/Ocean/temporal_shadows.oceansettings"]
 OceanRenderer.GlobalWindDirection = 25
 OceanRenderer.GlobalWindTurbulence = 0.22
-OceanWaveSpectrum.Multiplier = 0.8
-OceanWaveSpectrum.Chop = 1.5
+OceanWaveSpectrum.Multiplier = 0.95
+OceanWaveSpectrum.Chop = 1.50
 
 [entity id="lagoon"]
 Name.value = "Green lagoon material"

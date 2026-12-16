@@ -58,13 +58,12 @@ enum class SettingsCategory : uint64_t {
     VersionControl = 104,  // Parent category for VCS settings
     Rendering = 108,       // Project rendering settings (pipeline, quality, etc.)
     Tags = 109,            // Project tags (name + color for asset labeling)
-    Scene = 117,           // Scene auto-save backup (Project Settings)
-    Physics = 118,         // Physics world settings (gravity, stepping, etc.)
     HDROutput = 120,       // Project HDR output settings and display diagnostics
     AssetImport = 121,      // Project asset import defaults
     // 110 is reserved: the Build page and its platform pages register through EditorSettingsRegistry
     // (Editor/Settings/BuildSettingsPage.h).
     // 117 is reserved: the Scene page registers through EditorSettingsRegistry (Scene/SceneAutoSaveSettings.h).
+    // 118 is reserved: the Physics page registers through EditorSettingsRegistry (Editor/Settings/Physics/PhysicsSettingsPage.h).
     // User Settings subcategories
     Script = 200,
     UI = 201,

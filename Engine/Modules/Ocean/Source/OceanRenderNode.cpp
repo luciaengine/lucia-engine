@@ -329,6 +329,22 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
     if (m_UnderwaterMode)
     {
         const OceanParamsGPU viewParams = feature.GetParamsForView(d.View.id);
+        if (const auto* shadowCam = rs.Views().FindCameraData(d.View.cameraId))
+        {
+            const OceanAnchor shadowAnchor = OceanCameraSector(*shadowCam);
+            const bool haveSeabed =
+                feature.IsSeabedDepthReady() && feature.GetSeabedDepth().HasSeabeds();
+            feature.GetShadows().SetSurfaceInputs(
+                feature.IsFFTReady() ? feature.GetDisplacementTexture() : Rendering::TextureHandle{},
+                feature.IsFFTReady() ? feature.GetDisplacementSampler() : Rendering::SamplerHandle{},
+                feature.IsFFTReady() ? feature.GetFFT().ImportDisplacementRG(d.Frame) : RenderGraph::RGTexture{},
+                viewParams.Weight, viewParams.MaxVerticalDisplacement, viewParams.FFTCascadeCount,
+                haveSeabed ? feature.GetSeabedDepthTexture() : Rendering::TextureHandle{},
+                haveSeabed ? feature.GetSeabedDepthSampler() : Rendering::SamplerHandle{},
+                haveSeabed ? feature.GetSeabedDepth().ImportRG(d.Frame) : RenderGraph::RGTexture{},
+                haveSeabed ? feature.GetSeabedDepth().LayoutInAnchor(shadowAnchor) : OceanCascadeLayoutGPU{},
+                haveSeabed);
+        }
         feature.GetShadows().DeclareForView(d, viewParams, feature.GetAnchor());
         // The surface and the scene grab it refracts only when this view can
         // see water: from below (the overlay is active) or within the frustum.
@@ -399,6 +415,7 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         OceanShapeSampleInputs shape{};
         // Underwater and the light shafts read the mask at positions in the view's ocean frame.
         OceanCascadeLayoutGPU viewMaskLayout{};
+        OceanCascadeLayoutGPU viewCombineLayout{};
         shape.Displacement = feature.GetDisplacementTexture();
         shape.DisplacementSampler = feature.GetDisplacementSampler();
         shape.DisplacementRG = feature.GetFFT().ImportDisplacementRG(d.Frame);
@@ -424,6 +441,19 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             }
             viewMaskLayout = feature.GetWaveMaskLayoutForView(*viewCamera);
             shape.LocalFFTMaskLayout = &viewMaskLayout;
+        }
+        if (feature.IsCombineReadyForFrame(frameIndex) &&
+            !(feature.IsWaveMaskReady() && feature.GetWaveMask().HasSources()) &&
+            shape.LocalFFTReadyMask == 0u)
+        {
+            shape.CombinedDisplacement = feature.GetCombineSim().GetTexture();
+            shape.CombinedDisplacementSampler = feature.GetCombineSim().GetSampler();
+            shape.CombinedDisplacementRG = feature.GetCombineSim().ImportRG(d.Frame);
+            viewCombineLayout =
+                feature.GetCombineSim().LayoutInAnchor(OceanCameraSector(*viewCamera));
+            shape.CombinedLayout = &viewCombineLayout;
+            shape.CombinedAvailable =
+                shape.CombinedDisplacement.IsValid() && shape.CombinedDisplacementSampler.IsValid();
         }
         const float submergedDepth = feature.GetSubmergedDepthForView(d.View.id);
         const bool overlayActive = uwParams.Underwater != 0u;
@@ -516,6 +546,8 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
     {
         snapEye = OceanEyeInAnchor(*cam, snapEye.Anchor);
         haveCamera = true;
+        feature.SetCameraAltitudeOverSea(
+            std::max(0.0f, static_cast<float>(cam->cameraPos.y) - feature.GetParams().SeaLevel));
     }
 
     // Apply the authored cascade resolution controls (OceanRenderer.MinScale /
@@ -723,6 +755,9 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             const RenderGraph::RGTexture dynSeabedRG =
                 feature.IsSeabedDepthReady() ? feature.GetSeabedDepth().ImportRG(d.Frame)
                                              : RenderGraph::RGTexture{};
+            const RenderGraph::RGTexture dynFlowRG =
+                feature.IsFlowReady() ? feature.GetFlow().ImportRG(d.Frame)
+                                      : RenderGraph::RGTexture{};
 
             const auto dynParams = d.Frame.AllocUpload<OceanDynWavesParamsGPU>();
             if (dynParams.Valid())
@@ -736,6 +771,8 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                         p.Read(dynPrevRG, RenderGraph::RGTextureRead::SampledCompute);
                     if (dynSeabedRG.IsValid())
                         p.Read(dynSeabedRG, RenderGraph::RGTextureRead::SampledCompute);
+                    if (dynFlowRG.IsValid())
+                        p.Read(dynFlowRG, RenderGraph::RGTextureRead::SampledCompute);
                     p.Write(dynWriteRG, RenderGraph::RGTextureWrite::Storage);
                     p.Prepare([featurePtrDyn, prepared, ownerPlan = &plan, substep,
                                buffer = dynParams.Buffer, offset = dynParams.Offset](RenderGraph::RGPrepareContext& ctx)
@@ -1084,11 +1121,21 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         feature.TryClaimCombineDispatch(frameIndex))
     {
         feature.GetCombineSim().BeginFrame(snapEye);
+        const bool combineFlowReady =
+            feature.IsFlowReady() && feature.IsFlowEnabled() && feature.GetFlow().HasSources();
+        feature.GetCombineSim().SetFlowInputs(
+            combineFlowReady ? feature.GetFlowTexture() : Rendering::TextureHandle{},
+            combineFlowReady ? feature.GetFlowSampler() : Rendering::SamplerHandle{},
+            combineFlowReady ? feature.GetFlow().LayoutInAnchor(snapEye.Anchor)
+                             : OceanCascadeLayoutGPU{},
+            1.0f, feature.GetParams().Time, combineFlowReady);
         auto* featurePtrCombine = &feature;
         const auto combineParams = d.Frame.AllocUpload<OceanCombineParamsGPU>();
         if (combineParams.Valid())
             feature.GetCombineSim().FillParams(*combineParams.Ptr);
         const RenderGraph::RGTexture fftReadRG = feature.GetFFT().ImportDisplacementRG(d.Frame);
+        const RenderGraph::RGTexture combineFlowRG =
+            combineFlowReady ? feature.GetFlow().ImportRG(d.Frame) : RenderGraph::RGTexture{};
         combineRG = feature.GetCombineSim().ImportRG(d.Frame);
         auto* preparedCombine = d.Frame.AllocatePassData<OceanPreparedDispatch>();
         d.Frame.AddPass(
@@ -1104,6 +1151,8 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                 });
                 if (fftReadRG.IsValid())
                     p.Read(fftReadRG, RenderGraph::RGTextureRead::SampledCompute);
+                if (combineFlowRG.IsValid())
+                    p.Read(combineFlowRG, RenderGraph::RGTextureRead::SampledCompute);
                 p.Write(combineRG, RenderGraph::RGTextureWrite::Storage);
             },
             [featurePtrCombine, preparedCombine](RenderGraph::RGContext& ctx)
@@ -1130,17 +1179,54 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         if (feature.GetGPUQuery().HasPending() && feature.IsFFTReady() &&
             feature.TryClaimGPUQueryDispatch(rs.Spine().WorldFrameEpoch()))
         {
+            const bool queryDynWavesReady =
+                feature.IsDynWavesReady() && feature.IsDynWavesEnabled() &&
+                feature.GetDynWavesTexture(d.Frame).IsValid();
+            const bool queryWaveMaskReady =
+                feature.IsWaveMaskReady() && feature.GetWaveMask().HasSources() &&
+                feature.GetWaveMaskTexture().IsValid();
+            const bool querySeabedReady =
+                feature.IsSeabedDepthReady() && feature.GetSeabedDepth().HasSeabeds() &&
+                feature.GetSeabedDepthTexture().IsValid();
             feature.GetGPUQuery().SetFrameInputs(
                 feature.GetDisplacementTexture(), feature.GetDisplacementSampler(),
                 combineAvailable ? feature.GetCombineSim().GetTexture()
                                  : Rendering::TextureHandle{},
                 combineAvailable ? feature.GetCombineSim().GetSampler()
+                                 : Rendering::SamplerHandle{},
+                queryDynWavesReady ? feature.GetDynWavesTexture(d.Frame)
+                                   : Rendering::TextureHandle{},
+                queryDynWavesReady ? feature.GetDynWavesSampler()
+                                   : Rendering::SamplerHandle{},
+                queryWaveMaskReady ? feature.GetWaveMaskTexture()
+                                   : Rendering::TextureHandle{},
+                queryWaveMaskReady ? feature.GetWaveMaskSampler()
+                                   : Rendering::SamplerHandle{},
+                querySeabedReady ? feature.GetSeabedDepthTexture()
+                                 : Rendering::TextureHandle{},
+                querySeabedReady ? feature.GetSeabedDepthSampler()
                                  : Rendering::SamplerHandle{});
             const OceanCascadeLayoutGPU combinedLayout =
                 combineAvailable ? feature.GetCombineSim().GetLayout()
                                  : OceanCascadeLayoutGPU{};
+            OceanGPUQueryExtraInputs extraQueryInputs{};
+            extraQueryInputs.DynWavesAvailable = queryDynWavesReady;
+            extraQueryInputs.WaveMaskAvailable = queryWaveMaskReady;
+            extraQueryInputs.SeabedAvailable = querySeabedReady;
+            extraQueryInputs.DynWavesAmplitude = feature.GetParams().DynWavesAmplitude;
+            extraQueryInputs.Anchor = feature.GetAnchor();
+            if (queryDynWavesReady)
+                extraQueryInputs.DynWavesCascade =
+                    feature.GetDynWaves().LayoutInAnchor(d.Frame, feature.GetAnchor());
+            if (queryWaveMaskReady)
+                extraQueryInputs.WaveMaskCascade =
+                    feature.GetWaveMask().LayoutInAnchor(feature.GetAnchor());
+            if (querySeabedReady)
+                extraQueryInputs.SeabedCascade =
+                    feature.GetSeabedDepth().LayoutInAnchor(feature.GetAnchor());
             const auto queryToken = feature.GetGPUQuery().PrepareNext(
-                feature.GetParams(), combinedLayout, feature.GetCombineSim().GetAnchor(), combineAvailable);
+                feature.GetParams(), combinedLayout, feature.GetCombineSim().GetAnchor(),
+                combineAvailable && !queryWaveMaskReady, extraQueryInputs);
             if (queryToken != 0u)
             {
                 const auto queryParams = d.Frame.AllocUpload<OceanGPUQueryParamsGPU>();
@@ -1148,6 +1234,15 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                     feature.GetGPUQuery().FillParams(*queryParams.Ptr);
                 const RenderGraph::RGTexture queryFFTRG =
                     feature.GetFFT().ImportDisplacementRG(d.Frame);
+                const RenderGraph::RGTexture queryDynWavesRG =
+                    queryDynWavesReady ? feature.GetDynWaves().ImportWriteRG(d.Frame)
+                                       : RenderGraph::RGTexture{};
+                const RenderGraph::RGTexture queryWaveMaskRG =
+                    queryWaveMaskReady ? feature.GetWaveMask().ImportMaskRG(d.Frame)
+                                       : RenderGraph::RGTexture{};
+                const RenderGraph::RGTexture querySeabedRG =
+                    querySeabedReady ? feature.GetSeabedDepth().ImportRG(d.Frame)
+                                     : RenderGraph::RGTexture{};
                 auto* featurePtrQuery = &feature;
                 auto* queryPrepared = d.Frame.AllocatePassData<OceanPreparedQueryDispatch>();
                 d.Frame.AddPass(
@@ -1159,6 +1254,12 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                             p.Read(queryFFTRG, RenderGraph::RGTextureRead::SampledCompute);
                         if (combineAvailable && combineRG.IsValid())
                             p.Read(combineRG, RenderGraph::RGTextureRead::SampledCompute);
+                        if (queryDynWavesRG.IsValid())
+                            p.Read(queryDynWavesRG, RenderGraph::RGTextureRead::SampledCompute);
+                        if (queryWaveMaskRG.IsValid())
+                            p.Read(queryWaveMaskRG, RenderGraph::RGTextureRead::SampledCompute);
+                        if (querySeabedRG.IsValid())
+                            p.Read(querySeabedRG, RenderGraph::RGTextureRead::SampledCompute);
                         p.PreventCulling();
                         p.Prepare([featurePtrQuery, prepared = queryPrepared, frame = &d.Frame,
                                    queryToken, buffer = queryParams.Buffer,
@@ -1176,15 +1277,18 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         }
     }
 
+    // FoamSim sums full-resolution FFT displacement so breaking crests and whitecaps
+    // retain sub-cascade detail even if CombineCascade is enabled for the surface.
+    const bool foamUseCombine = false;
     if (feature.IsFoamReady())
         feature.GetFoamSim().SetCombinedInputs(
-            combineAvailable ? feature.GetCombineSim().GetTexture()
-                             : Rendering::TextureHandle{},
-            combineAvailable ? feature.GetCombineSim().GetSampler()
-                             : Rendering::SamplerHandle{},
-            combineAvailable ? feature.GetCombineSim().GetLayout()
-                             : OceanCascadeLayoutGPU{},
-            combineAvailable);
+            foamUseCombine ? feature.GetCombineSim().GetTexture()
+                           : Rendering::TextureHandle{},
+            foamUseCombine ? feature.GetCombineSim().GetSampler()
+                           : Rendering::SamplerHandle{},
+            foamUseCombine ? feature.GetCombineSim().GetLayout()
+                           : OceanCascadeLayoutGPU{},
+            foamUseCombine);
 
     // Foam simulation: runs once per frame after any scheduled FFT pass in source
     // order. The foam controls + dt are stashed by OceanExtractionSystem via
@@ -1198,7 +1302,7 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         // This declare consumes the pending substeps, so the hook that runs after it finds none: ask here.
         (void)device->RequestComputePipeline(feature.GetFoamSim().GetPipelineId());
         auto* featurePtrFoam = &feature;
-        const RenderGraph::RGTexture foamDispRG = combineAvailable
+        const RenderGraph::RGTexture foamDispRG = foamUseCombine
                                                      ? combineRG
                                                      : (feature.IsFFTReady()
                                                             ? feature.GetFFT().ImportDisplacementRG(d.Frame)

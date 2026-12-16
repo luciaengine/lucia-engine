@@ -1430,6 +1430,32 @@ TEST_F(MaterialRegistryTest, DrawnStateGenerationMovesOnlyForAMaterialThatRecord
     EXPECT_GT(materials.DrawnStateGeneration(), generation) << "a reset";
 }
 
+TEST_F(MaterialRegistryTest, DrawnStateGenerationMovesWhenRigidReflectionBoundsChanges)
+{
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(m_device.get()));
+    MaterialSystem& materials = rs.Materials();
+    const GUID guid = GUID::Generate();
+    MaterialDocument doc = MakeTestPBRDocument();
+
+    Material* mat = materials.RegisterMaterialFromDocument(guid, doc);
+    ASSERT_NE(mat, nullptr);
+    ASSERT_TRUE(HasRigidReflectionBounds(*mat));
+
+    const uint64_t generation = materials.DrawnStateGeneration();
+    const MaterialDepthClass depthClass =
+        materials.GetMaterialDepthClass(mat->GetGpuSceneMaterialIndex());
+
+    doc.zTest = false;
+    ASSERT_EQ(materials.RegisterMaterialFromDocument(guid, doc), mat);
+    EXPECT_FALSE(HasRigidReflectionBounds(*mat));
+    EXPECT_EQ(materials.GetMaterialDepthClass(mat->GetGpuSceneMaterialIndex()), depthClass);
+    EXPECT_GT(materials.DrawnStateGeneration(), generation)
+        << "flipping HasRigidReflectionBounds must invalidate retained instance flags";
+
+    rs.Shutdown();
+}
+
 // A registration of an existing GUID takes the new property values of the document,
 // so a hot reload of a .material file keeps its edits.
 TEST_F(MaterialRegistryTest, Register_ExistingGuid_RefreshesPropertiesFromDocument)

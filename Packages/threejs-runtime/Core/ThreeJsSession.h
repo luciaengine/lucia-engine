@@ -64,6 +64,9 @@ struct ThreeJsSessionStatus
     size_t MaterialCount = 0;
     size_t TextureCount = 0;
     bool WebGLActive = false;
+    bool WebGL2Active = false;
+    bool WebGpuActive = false;
+    size_t WebGpuShaderModules = 0;
     bool PathTracingSupported = false;
     bool PathTracingEnabled = false;
     uint32_t PathTracingSamples = 0;

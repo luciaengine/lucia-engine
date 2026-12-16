@@ -29,9 +29,9 @@ struct OceanFFTTestAccess
     // Cascades that the last RecordDispatch updated and transformed.
     static uint32 GetDispatchedCascadeCount(const OceanFFT& fft) { return fft.m_DispatchedCascades; }
     // Every texture that RecordDispatch writes, the displacement last.
-    static std::array<TextureHandle, 8> GetWrittenTextures(const OceanFFT& fft)
+    static std::array<TextureHandle, 6> GetWrittenTextures(const OceanFFT& fft)
     {
-        return {fft.m_H0, fft.m_SpecH, fft.m_SpecX, fft.m_SpecZ, fft.m_TmpH, fft.m_TmpX, fft.m_TmpZ, fft.m_Displacement};
+        return {fft.m_H0, fft.m_SpecHX, fft.m_SpecZ, fft.m_TmpHX, fft.m_TmpZ, fft.m_Displacement};
     }
     static ComputePipelineId GetInitPipeline(const OceanFFT& fft) { return fft.m_InitPipe; }
     // An invalid id stands in for an init pipeline whose build failed: the device gives no pipeline for it.
@@ -49,7 +49,7 @@ namespace
 constexpr uint32 kTexelCount = kOceanFFTResolution * kOceanFFTResolution;
 constexpr size_t kLayerBytesFloat = size_t(kTexelCount) * 16u; // rgba32f
 constexpr size_t kLayerBytesHalf = size_t(kTexelCount) * 8u;   // rgba16f (the displacement)
-constexpr uint32 kDisplacementIndex = 7u;                       // last of OceanFFTTestAccess::GetWrittenTextures
+constexpr uint32 kDisplacementIndex = 5u;                       // last of OceanFFTTestAccess::GetWrittenTextures
 
 OceanFFTParamsGPU MakeParams(float windSpeed, uint32 frame)
 {
@@ -340,4 +340,44 @@ TEST_F(OceanFFTCascadeEnergyTest, AFailedLocalFFTInitIsTriedOnce)
     }
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "OceanFFT: FFT compute shaders not found"), 1u) << "init attempts";
     EXPECT_EQ(TestLog::CountLinesContaining(lines, "local FFT init failed"), 1u) << "warnings";
+}
+
+// Configurable FFT resolutions (64, 128, 256) initialize, dispatch, and populate energy.
+TEST_F(OceanFFTCascadeEnergyTest, ConfigurableFFTResolutionsProduceDisplacementEnergy)
+{
+    for (const uint32 resolution : {64u, 128u, 256u})
+    {
+        SCOPED_TRACE(::testing::Message() << "resolution=" << resolution);
+        OceanFFT fft;
+        ASSERT_TRUE(fft.SetResolution(m_Device.get(), resolution));
+        ASSERT_TRUE(InitializeForReadback(fft));
+        EXPECT_EQ(fft.GetResolution(), resolution);
+
+        const OceanFFTParamsGPU params = MakeParams(12.0f, 0u);
+        RunFrame(fft, params, true);
+        EXPECT_GT(OceanFFTTestAccess::GetDispatchedCascadeCount(fft), 0u);
+
+        const TextureHandle displacement = fft.GetDisplacementTexture();
+        const size_t texelCount = static_cast<size_t>(resolution) * resolution;
+        const size_t layerBytes = texelCount * 8u; // rgba16f
+        auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(displacement, ResourceState::ShaderResource,
+                                                          ResourceState::CopySource, 0, 1, 0, kOceanFFTCascades));
+        for (uint32 layer = 0; layer < kOceanFFTCascades; ++layer)
+            cl->CopyTextureSubresourceToBuffer(displacement, 0, layer, m_Readback, resolution, resolution, 0, 0,
+                                               layer * layerBytes);
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(displacement, ResourceState::CopySource,
+                                                          ResourceState::ShaderResource, 0, 1, 0, kOceanFFTCascades));
+        cl->End();
+        m_Device->ExecuteCommandLists({cl.get()});
+        m_Device->WaitForIdle();
+
+        const uint16_t* halfs = reinterpret_cast<const uint16_t*>(m_Device->MapBuffer(m_Readback));
+        ASSERT_NE(halfs, nullptr);
+        const bool anyNonZero = std::any_of(halfs, halfs + texelCount * 4u * kOceanFFTCascades,
+                                            [](uint16_t h) { return (h & 0x7fffu) != 0u; });
+        m_Device->UnmapBuffer(m_Readback);
+        EXPECT_TRUE(anyNonZero);
+    }
 }

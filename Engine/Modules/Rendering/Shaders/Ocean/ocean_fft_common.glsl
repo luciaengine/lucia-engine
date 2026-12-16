@@ -21,9 +21,13 @@ const float GE_FFT_INVPI2 = 0.63661977236; // 2/pi   (cos^2 lobe)
 const float GE_FFT_PI4    = 0.33661977236; // the reference PI4 (isotropic floor)
 
 // FFT working resolution. Must match the cascade texture size and
-// kOceanFFTResolution in C++. 256 -> 8 butterfly passes.
-const int GE_FFT_SIZE   = 256;
-const int GE_FFT_PASSES = 8; // log2(GE_FFT_SIZE)
+// OceanFFT::GetResolution() in C++. 256 -> 8 butterfly passes.
+#ifndef GE_FFT_SIZE
+#define GE_FFT_SIZE 256
+#endif
+#ifndef GE_FFT_PASSES
+#define GE_FFT_PASSES 8
+#endif
 
 // Must match CASCADE_COUNT in C++ and the cascade-array layer count.
 const int GE_FFT_CASCADES = 16;

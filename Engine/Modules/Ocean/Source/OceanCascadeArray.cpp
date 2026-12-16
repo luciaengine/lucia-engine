@@ -294,4 +294,15 @@ bool OceanCascadeArray::Resize(IDevice* device, uint32 resolution)
     return Initialize(device, resolution, lodCount, format, baseScale, debugName.c_str());
 }
 
+float OceanAltitudeBaseScale(float minScale, float maxScale, float cameraAltitudeOverSea)
+{
+    const float safeMin = (minScale > 0.0f) ? minScale : 64.0f;
+    if (cameraAltitudeOverSea <= 20.0f)
+        return safeMin;
+    const float ceiling = (maxScale > safeMin) ? maxScale : safeMin * 16.0f;
+    const float ratio = cameraAltitudeOverSea / 20.0f;
+    const float step = std::exp2(std::floor(std::log2(ratio)));
+    return std::clamp(safeMin * step, safeMin, ceiling);
+}
+
 } // namespace GameEngine::Ocean

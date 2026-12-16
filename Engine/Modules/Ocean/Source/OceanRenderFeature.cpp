@@ -831,6 +831,9 @@ void OceanRenderFeature::SetLocalFFTParams(uint32 streamIndex, const OceanFFTPar
         if (m_LocalFFTInitAttempted[streamIndex])
             return;
         m_LocalFFTInitAttempted[streamIndex] = true;
+        const uint32 fftRes = m_RequestedFFTResolution.load(std::memory_order_acquire);
+        if (fftRes > 0u)
+            m_LocalFFT[streamIndex].SetResolution(m_Device, fftRes);
         m_LocalFFTReady[streamIndex] = m_LocalFFT[streamIndex].Initialize(m_Device);
         if (!m_LocalFFTReady[streamIndex])
         {
@@ -947,29 +950,49 @@ void OceanRenderFeature::ApplyCascadeConfig(::GameEngine::Rendering::IDevice* de
         return;
 
     const float baseScale = m_CascadeBaseScale.load(std::memory_order_acquire);
+    const float maxScale = m_CascadeMaxScale.load(std::memory_order_acquire);
+    const float altitude = m_CameraAltitudeOverSea.load(std::memory_order_acquire);
+    const float effectiveBaseScale = (altitude > 20.0f)
+        ? OceanAltitudeBaseScale(baseScale > 0.0f ? baseScale : 64.0f, maxScale, altitude)
+        : baseScale;
     const uint32 resolution = m_CascadeResolution.load(std::memory_order_acquire);
+    const uint32 fftResolution = m_RequestedFFTResolution.load(std::memory_order_acquire);
+
+    if (fftResolution > 0u)
+    {
+        if (m_FFTReady && m_FFT.GetResolution() != OceanFFT::SanitizeResolution(fftResolution))
+            m_FFTReady = m_FFT.SetResolution(device, fftResolution);
+        for (uint32 stream = 0u; stream < kMaxOceanLocalFFTStreams; ++stream)
+        {
+            if (m_LocalFFTReady[stream] &&
+                m_LocalFFT[stream].GetResolution() != OceanFFT::SanitizeResolution(fftResolution))
+            {
+                m_LocalFFTReady[stream] = m_LocalFFT[stream].SetResolution(device, fftResolution);
+            }
+        }
+    }
 
     // Base scale takes effect on each sim's next snap (cheap, applied every frame);
     // a resolution change resizes the cascade textures. ConfigureCascades early-
     // returns when the resolution already matches, so steady frames are no-ops.
-    if (baseScale > 0.0f || resolution > 0u)
+    if (effectiveBaseScale > 0.0f || resolution > 0u)
     {
         if (m_FoamReady)
-            m_FoamSim.ConfigureCascades(device, baseScale, resolution);
+            m_FoamSim.ConfigureCascades(device, effectiveBaseScale, resolution);
         if (m_SeabedDepthReady)
-            m_SeabedDepth.ConfigureCascades(device, baseScale, resolution);
+            m_SeabedDepth.ConfigureCascades(device, effectiveBaseScale, resolution);
         if (m_FlowReady)
-            m_Flow.ConfigureCascades(device, baseScale, resolution);
+            m_Flow.ConfigureCascades(device, effectiveBaseScale, resolution);
         if (m_DynWavesReady)
-            m_DynWaves.ConfigureCascades(device, baseScale, resolution);
+            m_DynWaves.ConfigureCascades(device, effectiveBaseScale, resolution);
         if (m_WaveMaskReady)
-            m_WaveMask.ConfigureCascades(device, baseScale, resolution);
+            m_WaveMask.ConfigureCascades(device, effectiveBaseScale, resolution);
         if (m_ClipReady)
-            m_Clip.ConfigureCascades(device, baseScale, resolution);
+            m_Clip.ConfigureCascades(device, effectiveBaseScale, resolution);
         if (m_AlbedoReady)
-            m_Albedo.ConfigureCascades(device, baseScale, resolution);
+            m_Albedo.ConfigureCascades(device, effectiveBaseScale, resolution);
         if (m_CombineReady)
-            m_CombineSim.ConfigureCascades(device, baseScale, resolution);
+            m_CombineSim.ConfigureCascades(device, effectiveBaseScale, resolution);
     }
 
     // Grid geometry density: rebuild only when the effective cell count changes.

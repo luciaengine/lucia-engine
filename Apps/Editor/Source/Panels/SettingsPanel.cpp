@@ -1129,7 +1129,7 @@ void SettingsPanel::CreateTreeView(UIElement* parent)
             "camera-row", "animation-row", "input-row", "asset-import-row", "rendering-row", "hdr-row",
             "tags-row",
             "version-control-row", "svn-row", "git-row", "diversion-row", "lore-row",
-            "physics-row", "script-row", "ui-row", "ui-appearance-row", "ui-font-rendering-row", "ui-trees-row",
+            "script-row", "ui-row", "ui-appearance-row", "ui-font-rendering-row", "ui-trees-row",
             "ui-assets-row", "ui-inspector-row", "ui-hidpi-row",
             "shortcuts-row", "gizmo-row", "grid-snapping-row", "performance-row"
         };
@@ -11447,15 +11447,6 @@ void SettingsPanel::RegisterSearchableItems()
     m_SearchableItems.push_back({"FBX Tangents", "fbx import generate missing tangents normal maps", SettingsCategory::AssetImport, nullptr});
     m_SearchableItems.push_back({"FBX Skin Weights", "fbx import clean skin weights bones influences", SettingsCategory::AssetImport, nullptr});
     m_SearchableItems.push_back({"FBX Pivots", "fbx import pivots geometry transforms embedded textures", SettingsCategory::AssetImport, nullptr});
-
-    // Scene (auto-save backup)
-    m_SearchableItems.push_back({"Scene auto-save", "auto save backup scene interval seconds", SettingsCategory::Scene, nullptr});
-
-    // Physics Settings
-    m_SearchableItems.push_back({"Gravity", "physics gravity simulation world", SettingsCategory::Physics, nullptr});
-    m_SearchableItems.push_back({"Fixed Time Step", "physics time step simulation stepping", SettingsCategory::Physics, nullptr});
-    m_SearchableItems.push_back({"Max Sub Steps", "physics substeps simulation", SettingsCategory::Physics, nullptr});
-    m_SearchableItems.push_back({"Collision Steps", "physics collision iterations", SettingsCategory::Physics, nullptr});
 
     // Rendering Settings
     m_SearchableItems.push_back({"Active Render Pipeline", "render pipeline rendergraph passes forward clustered", SettingsCategory::Rendering, nullptr});

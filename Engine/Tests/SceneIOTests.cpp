@@ -58,6 +58,7 @@
 #include "Components/Animation/HumanoidRetargeterComponent.h"
 #include "Components/Animation/ValueCurve.h"
 #include "Components/Rendering/Camera.h"
+#include "Components/Rendering/DDGIVolume.h"
 #include "Components/Rendering/LODGroup.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/Light.h"
@@ -121,6 +122,8 @@
 #include "Components/Terrain/TerrainPlanetRelief.h"
 #include "Components/Transform.h"
 #include "Components/Video/VideoTextureComponent.h"
+#include "Components/Weather/WeatherManager.h"
+#include "Engine/Weather/WeatherSystem.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Components.h"
@@ -17850,4 +17853,92 @@ TEST(SceneIO, ASlugKeepsAsciiLettersAndDigitsLoweredAndJoinsRunsWithOneUnderscor
     EXPECT_EQ(Scene::SlugifyDisplayNameForSceneEntityId("Caf\xC3\xA9 Bar"), "caf_bar");
     EXPECT_EQ(Scene::SlugifyDisplayNameForSceneEntityId("a_b!c\td"), "abcd");
     EXPECT_EQ(Scene::SlugifyDisplayNameForSceneEntityId(""), "");
+}
+
+TEST(SceneIO, SkyEnvironmentMilkyWayIntensityAndDDGIContactGIRoundTrip)
+{
+    const auto scenePath = MakeTempPath("sky_milky_way_ddgi_contact_gi.scene");
+
+    ECS::World w1;
+    const ECS::EntityHandle skyEnt = w1.CreateEntity();
+    ASSERT_TRUE(skyEnt.IsValid());
+    w1.AddComponentImmediate(skyEnt, Components::SceneEntityTag{{'s', 'k', 'y', '\0'}});
+    Components::SkyEnvironment sky{};
+    sky.MilkyWayIntensity = 1.85f;
+    w1.AddComponentImmediate(skyEnt, sky);
+
+    const ECS::EntityHandle ddgiEnt = w1.CreateEntity();
+    ASSERT_TRUE(ddgiEnt.IsValid());
+    w1.AddComponentImmediate(ddgiEnt, Components::SceneEntityTag{{'d', 'd', 'g', 'i', '\0'}});
+    Components::DDGIVolume ddgi{};
+    ddgi.ContactGIEnabled = true;
+    ddgi.ContactGIIntensity = 1.25f;
+    ddgi.ContactGIMaxDistance = 2.5f;
+    w1.AddComponentImmediate(ddgiEnt, ddgi);
+
+    ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
+
+    ECS::World w2;
+    const auto loadRes = Scene::ReadSceneInto(w2, scenePath, Scene::SceneReadOptions{});
+    ASSERT_TRUE(loadRes);
+    const auto* sky2 = w2.GetComponent<Components::SkyEnvironment>(FindByTag(w2, "sky"));
+    ASSERT_NE(sky2, nullptr);
+    EXPECT_FLOAT_EQ(sky2->MilkyWayIntensity, 1.85f);
+
+    const auto* ddgi2 = w2.GetComponent<Components::DDGIVolume>(FindByTag(w2, "ddgi"));
+    ASSERT_NE(ddgi2, nullptr);
+    EXPECT_TRUE(ddgi2->ContactGIEnabled);
+    EXPECT_FLOAT_EQ(ddgi2->ContactGIIntensity, 1.25f);
+    EXPECT_FLOAT_EQ(ddgi2->ContactGIMaxDistance, 2.5f);
+}
+
+TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
+{
+    const std::filesystem::path repo(GE_REPO_SOURCE_DIR);
+    {
+        ECS::World stormWorld;
+        const auto res = ReadCommittedScene(stormWorld, repo / "Apps/Editor/Assets/Examples/Scenes/StormCoastWeatherDemo.scene", repo);
+        ASSERT_TRUE(res);
+        EXPECT_TRUE(res.Degradation.skips.empty());
+
+        const auto sky = FindByTag(stormWorld, "sky");
+        const auto post = FindByTag(stormWorld, "post");
+        const auto weather = FindByTag(stormWorld, "weather");
+        const auto ddgi = FindByTag(stormWorld, "ddgi");
+        const auto terrain = FindByTag(stormWorld, "terrain");
+        const auto ocean = FindByTag(stormWorld, "ocean");
+        ASSERT_TRUE(sky.IsValid() && post.IsValid() && weather.IsValid() && ddgi.IsValid() && terrain.IsValid() && ocean.IsValid());
+
+        EXPECT_TRUE(stormWorld.GetComponent<Components::VolumetricClouds>(post)->Enabled);
+        EXPECT_TRUE(stormWorld.GetComponent<Components::ContrastAdaptiveSharpenEffect>(post)->Enabled);
+        EXPECT_TRUE(stormWorld.GetComponent<Components::ScreenSpaceReflectionsEffect>(post)->Enabled);
+        EXPECT_TRUE(stormWorld.GetComponent<Components::DDGIVolume>(ddgi)->ContactGIEnabled);
+        EXPECT_EQ(stormWorld.GetComponent<Components::WeatherManager>(weather)->Condition, Components::WeatherCondition::Storm);
+        EXPECT_TRUE(stormWorld.IsComponentEnabled(terrain, ECS::GetComponentTypeId<Components::Terrain>()));
+        EXPECT_TRUE(stormWorld.IsComponentEnabled(ocean, ECS::GetComponentTypeId<Components::OceanRenderer>()));
+
+        Engine::WeatherSystem weatherSystem;
+        weatherSystem.Update(stormWorld, 1.0f);
+        EXPECT_GT(stormWorld.GetComponent<Components::OceanRenderer>(ocean)->GlobalWindSpeed, 10.0f);
+        EXPECT_GT(stormWorld.GetComponent<Components::VolumetricClouds>(post)->DensityMultiplier, 0.9f);
+        EXPECT_GT(stormWorld.GetComponent<Components::VolumetricClouds>(post)->Thickness, 2500.0f);
+    }
+
+    {
+        ECS::World nightWorld;
+        const auto res = ReadCommittedScene(nightWorld, repo / "Apps/Editor/Assets/Examples/Scenes/NightSkyMilkyWayDemo.scene", repo);
+        ASSERT_TRUE(res);
+        EXPECT_TRUE(res.Degradation.skips.empty());
+
+        const auto sky = FindByTag(nightWorld, "sky");
+        const auto post = FindByTag(nightWorld, "post");
+        const auto ddgi = FindByTag(nightWorld, "ddgi");
+        ASSERT_TRUE(sky.IsValid() && post.IsValid() && ddgi.IsValid());
+
+        EXPECT_FLOAT_EQ(nightWorld.GetComponent<Components::SkyEnvironment>(sky)->MilkyWayIntensity, 1.5f);
+        EXPECT_TRUE(nightWorld.GetComponent<Components::VolumetricClouds>(post)->Enabled);
+        EXPECT_TRUE(nightWorld.GetComponent<Components::ContrastAdaptiveSharpenEffect>(post)->Enabled);
+        EXPECT_TRUE(nightWorld.GetComponent<Components::ScreenSpaceReflectionsEffect>(post)->Enabled);
+        EXPECT_TRUE(nightWorld.GetComponent<Components::DDGIVolume>(ddgi)->ContactGIEnabled);
+    }
 }

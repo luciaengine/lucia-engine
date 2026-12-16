@@ -79,7 +79,7 @@ bool OceanCombineSim::Initialize(IDevice* device)
     }
     auto shaderBytes = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
 
-    // Layout: UBO(0), FFT-displacement sampler(1), output combined cascade(2).
+    // Layout: UBO(0), FFT-displacement sampler(1), output combined cascade(2), optional flow sampler(3).
     m_Layout = DescriptorSetLayoutDesc{};
     m_Layout.debugName = "OceanCombine_Set0";
     auto addBinding = [&](uint32 binding, DescriptorType type) {
@@ -93,6 +93,7 @@ bool OceanCombineSim::Initialize(IDevice* device)
     addBinding(0, DescriptorType::UniformBuffer);
     addBinding(1, DescriptorType::CombinedImageSampler);
     addBinding(2, DescriptorType::StorageImage);
+    addBinding(3, DescriptorType::CombinedImageSampler);
 
     ComputePipelineDesc cd{};
     cd.ComputeShader = shaderBytes;
@@ -119,6 +120,19 @@ void OceanCombineSim::SetFrameInputs(TextureHandle fftDisplacement, SamplerHandl
     m_FFTDisplacement = fftDisplacement;
     m_FFTSampler = fftSampler;
     m_Params.FFTCascadeCount = fftCascadeCount;
+}
+
+void OceanCombineSim::SetFlowInputs(TextureHandle flowTexture, SamplerHandle flowSampler,
+                                    const OceanCascadeLayoutGPU& flowLayout, float flowScale,
+                                    float time, bool available)
+{
+    m_FlowTexture = flowTexture;
+    m_FlowSampler = flowSampler;
+    m_Params.FlowCascade = flowLayout;
+    m_Params.FlowScale = flowScale;
+    m_Params.Time = time;
+    m_Params.FlowAvailable =
+        (available && flowTexture.IsValid() && flowSampler.IsValid()) ? 1u : 0u;
 }
 
 void OceanCombineSim::FillParams(OceanCombineParamsGPU& out)
@@ -162,6 +176,11 @@ OceanPreparedDispatch OceanCombineSim::PrepareDispatch(
     device->UpdateBufferBinding(ds, 0, paramsBuffer, paramsOffset, sizeof(OceanCombineParamsGPU));
     device->UpdateCombinedImageSamplerBinding(ds, 1, m_FFTDisplacement, m_FFTSampler);
     device->UpdateStorageImageBinding(ds, 2, combineTex);
+    const bool bindFlow =
+        m_Params.FlowAvailable != 0u && m_FlowTexture.IsValid() && m_FlowSampler.IsValid();
+    device->UpdateCombinedImageSamplerBinding(
+        ds, 3, bindFlow ? m_FlowTexture : m_FFTDisplacement,
+        bindFlow ? m_FlowSampler : m_FFTSampler);
 
     const uint32 g8 = (m_Resolution + 7u) / 8u;
     return {pipe, ds, g8, g8, layers, combineTex};

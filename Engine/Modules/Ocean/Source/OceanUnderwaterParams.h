@@ -101,8 +101,13 @@ struct alignas(16) OceanUnderwaterParamsGPU
     Mathematics::Vector4 CausticsDistortionPhase; // the sector origin's distortion phase: x of Z (sin), y of X (cos)
     Mathematics::Vector4 GodRayCells[3]; // per god-ray noise octave: the sector origin's whole cells xy, fraction zw
     Mathematics::Vector4 GodRayBandPhase; // x the god-ray band's phase at the sector origin
+    uint32_t CombineAvailable = 0;
+    uint32_t _CombinePad0 = 0;
+    uint32_t _CombinePad1 = 0;
+    uint32_t _CombinePad2 = 0;
+    OceanCascadeLayoutGPU CombineCascade;
 };
-static_assert(sizeof(OceanUnderwaterParamsGPU) == 2480,
+static_assert(sizeof(OceanUnderwaterParamsGPU) == 2624,
               "OceanUnderwaterParamsGPU must match the std140 UBO in ocean_underwater.frag");
 static_assert(offsetof(OceanUnderwaterParamsGPU, View) == 64);
 static_assert(offsetof(OceanUnderwaterParamsGPU, CameraPos) == 128);
@@ -138,6 +143,8 @@ static_assert(offsetof(OceanUnderwaterParamsGPU, CausticsOffset) == 2384);
 static_assert(offsetof(OceanUnderwaterParamsGPU, CausticsDistortionPhase) == 2400);
 static_assert(offsetof(OceanUnderwaterParamsGPU, GodRayCells) == 2416);
 static_assert(offsetof(OceanUnderwaterParamsGPU, GodRayBandPhase) == 2464);
+static_assert(offsetof(OceanUnderwaterParamsGPU, CombineAvailable) == 2480);
+static_assert(offsetof(OceanUnderwaterParamsGPU, CombineCascade) == 2496);
 
 /// The terms of the view's sector that both passes add last, +0 in the frame of sector (0,0): the FFT pattern
 /// offset, each Gerstner wave's phase, and the offsets of the two caustics layers at `causticsPerMeter` (the
@@ -172,13 +179,17 @@ void FillUnderwaterParams(OceanUnderwaterParamsGPU& out, const OceanParamsGPU& p
                           const Mathematics::Vector3& cameraPos,
                           bool causticsAvailable, const OceanUnderwaterSettings& settings,
                           uint32_t localFFTReadyMask, const OceanCascadeLayoutGPU* localFFTMaskLayout,
-                          const OceanUnderwaterPortalData* portalData);
+                          const OceanUnderwaterPortalData* portalData,
+                          bool combineAvailable = false,
+                          const OceanCascadeLayoutGPU* combinedLayout = nullptr);
 
 /// The underwater block for a view of `camera` with the view's parameters `params`, in the view's ocean frame.
 void BuildUnderwaterParams(OceanUnderwaterParamsGPU& out, const Rendering::CameraData& camera,
                            const OceanParamsGPU& params, float submergedDepth, bool causticsAvailable,
                            const OceanUnderwaterSettings& settings, uint32_t localFFTReadyMask,
                            const OceanCascadeLayoutGPU* localFFTMaskLayout,
-                           const OceanUnderwaterPortalData* portalData);
+                           const OceanUnderwaterPortalData* portalData,
+                           bool combineAvailable = false,
+                           const OceanCascadeLayoutGPU* combinedLayout = nullptr);
 
 } // namespace GameEngine::Ocean

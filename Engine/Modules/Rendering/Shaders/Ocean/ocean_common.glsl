@@ -718,7 +718,15 @@ vec2 OceanSampleFlow(vec2 worldXZ)
         vec4 layer = uOceanCascades[GE_OCEAN_CASCADE_FLOW].OriginScale[lod];
         vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, res);
         if (all(greaterThanEqual(uv, vec2(0.04))) && all(lessThanEqual(uv, vec2(0.96))))
-            return textureLod(uOceanFlow, vec3(uv, float(lod)), 0.0).rg;
+        {
+            vec2 fine = textureLod(uOceanFlow, vec3(uv, float(lod)), 0.0).rg;
+            if (lod + 1u >= lodCount)
+                return fine;
+            vec4 next = uOceanCascades[GE_OCEAN_CASCADE_FLOW].OriginScale[lod + 1u];
+            vec2 nextUV = OceanCascadeUV(worldXZ, next.xy, next.z, res);
+            vec2 coarse = textureLod(uOceanFlow, vec3(clamp(nextUV, 0.0, 1.0), float(lod + 1u)), 0.0).rg;
+            return mix(coarse, fine, OceanCascadeFineWeight(uv));
+        }
     }
     vec4 coarse = uOceanCascades[GE_OCEAN_CASCADE_FLOW].OriginScale[lodCount - 1u];
     vec2 uv = OceanCascadeUV(worldXZ, coarse.xy, coarse.z, res);
@@ -747,7 +755,15 @@ float OceanSampleDynWaveHeight(vec2 worldXZ)
         vec4 layer = uOceanCascades[GE_OCEAN_CASCADE_DYN_WAVES].OriginScale[lod];
         vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, res);
         if (all(greaterThanEqual(uv, vec2(0.04))) && all(lessThanEqual(uv, vec2(0.96))))
-            return textureLod(uOceanDynWaves, vec3(uv, float(lod)), 0.0).r;
+        {
+            float fine = textureLod(uOceanDynWaves, vec3(uv, float(lod)), 0.0).r;
+            if (lod + 1u >= lodCount)
+                return fine;
+            vec4 next = uOceanCascades[GE_OCEAN_CASCADE_DYN_WAVES].OriginScale[lod + 1u];
+            vec2 nextUV = OceanCascadeUV(worldXZ, next.xy, next.z, res);
+            float coarse = textureLod(uOceanDynWaves, vec3(clamp(nextUV, 0.0, 1.0), float(lod + 1u)), 0.0).r;
+            return mix(coarse, fine, OceanCascadeFineWeight(uv));
+        }
     }
     vec4 coarse = uOceanCascades[GE_OCEAN_CASCADE_DYN_WAVES].OriginScale[lodCount - 1u];
     vec2 uv = OceanCascadeUV(worldXZ, coarse.xy, coarse.z, res);
@@ -817,7 +833,15 @@ vec4 OceanSampleAlbedo(vec2 worldXZ)
         vec4 layer = uOceanCascades[GE_OCEAN_CASCADE_ALBEDO].OriginScale[lod];
         vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, res);
         if (all(greaterThanEqual(uv, vec2(0.04))) && all(lessThanEqual(uv, vec2(0.96))))
-            return textureLod(uOceanAlbedo, vec3(uv, float(lod)), 0.0);
+        {
+            vec4 fine = textureLod(uOceanAlbedo, vec3(uv, float(lod)), 0.0);
+            if (lod + 1u >= lodCount)
+                return fine;
+            vec4 next = uOceanCascades[GE_OCEAN_CASCADE_ALBEDO].OriginScale[lod + 1u];
+            vec2 nextUV = OceanCascadeUV(worldXZ, next.xy, next.z, res);
+            vec4 coarse = textureLod(uOceanAlbedo, vec3(clamp(nextUV, 0.0, 1.0), float(lod + 1u)), 0.0);
+            return mix(coarse, fine, OceanCascadeFineWeight(uv));
+        }
     }
     vec4 coarse = uOceanCascades[GE_OCEAN_CASCADE_ALBEDO].OriginScale[lodCount - 1u];
     vec2 uv = OceanCascadeUV(worldXZ, coarse.xy, coarse.z, res);
@@ -908,21 +932,16 @@ vec3 OceanSampleDisplacement(vec2 worldXZ)
     return OceanSampleDisplacementFiltered(worldXZ, 0.0);
 }
 
-vec3 OceanSampleCombinedDisplacementFilteredAniso(vec2 worldXZ,
-                                                  float minHorizontalWorldSize,
-                                                  float minVerticalWorldSize)
+#if !defined(GE_COMPAT_PROFILE)
+vec4 OceanSampleCombinedSlice(vec2 worldXZ, float minWorldSize, out float validWeight)
 {
-#if defined(GE_COMPAT_PROFILE)
-    return OceanSampleDisplacementFilteredAniso(worldXZ, minHorizontalWorldSize,
-                                                minVerticalWorldSize);
-#else
+    validWeight = 0.0;
     uint lodCount = min(uCombineCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
     if (uCombineWavesAvailable == 0u || lodCount == 0u)
-        return OceanSampleDisplacementFilteredAniso(worldXZ, minHorizontalWorldSize,
-                                                    minVerticalWorldSize);
+        return vec4(0.0);
 
     float res = float(textureSize(uOceanCombinedDisplacement, 0).x);
-    float desiredTexel = 0.5 * min(minHorizontalWorldSize, minVerticalWorldSize);
+    float desiredTexel = 0.5 * max(minWorldSize, 0.0);
     uint chosen = 0u;
     bool found = false;
     for (uint lod = 0u; lod < lodCount; ++lod)
@@ -934,15 +953,80 @@ vec3 OceanSampleCombinedDisplacementFilteredAniso(vec2 worldXZ,
             continue;
         chosen = lod;
         found = true;
-        if (layer.z >= desiredTexel)
+        if (layer.z >= desiredTexel * 0.5)
             break;
     }
     if (!found)
-        chosen = lodCount - 1u;
+        return vec4(0.0);
+
     vec4 layer = uCombineCascadeOriginScale[chosen];
     vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, res);
-    return textureLod(uOceanCombinedDisplacement,
-                      vec3(clamp(uv, 0.0, 1.0), float(chosen)), 0.0).xyz;
+    vec4 fineSample = textureLod(uOceanCombinedDisplacement,
+                                 vec3(clamp(uv, 0.0, 1.0), float(chosen)), 0.0);
+    float lodT = (chosen + 1u < lodCount && layer.z < desiredTexel)
+        ? clamp(log2(max(desiredTexel, 1e-4) / max(layer.z, 1e-4)), 0.0, 1.0)
+        : 0.0;
+    float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    float edgeW = smoothstep(0.04, 0.20, edge);
+    float coarseT = max(lodT, 1.0 - edgeW);
+    if (coarseT > 1e-3 && chosen + 1u < lodCount)
+    {
+        vec4 coarseLayer = uCombineCascadeOriginScale[chosen + 1u];
+        vec2 coarseUV = OceanCascadeUV(worldXZ, coarseLayer.xy, coarseLayer.z, res);
+        if (all(greaterThanEqual(coarseUV, vec2(0.0))) &&
+            all(lessThanEqual(coarseUV, vec2(1.0))))
+        {
+            vec4 coarseSample = textureLod(uOceanCombinedDisplacement,
+                                           vec3(clamp(coarseUV, 0.0, 1.0), float(chosen + 1u)),
+                                           0.0);
+            validWeight = 1.0;
+            return mix(fineSample, coarseSample, coarseT);
+        }
+    }
+    validWeight = (chosen + 1u == lodCount && desiredTexel > layer.z * 2.0) ? 0.0 : edgeW;
+    return fineSample;
+}
+#endif // GE_COMPAT_PROFILE
+
+vec3 OceanSampleCombinedDisplacementFilteredAniso(vec2 worldXZ,
+                                                  float minHorizontalWorldSize,
+                                                  float minVerticalWorldSize)
+{
+#if defined(GE_COMPAT_PROFILE)
+    return OceanSampleDisplacementFilteredAniso(worldXZ, minHorizontalWorldSize,
+                                                minVerticalWorldSize);
+#else
+    if (uCombineWavesAvailable == 0u || uCombineCascadeMeta.x == 0u)
+        return OceanSampleDisplacementFilteredAniso(worldXZ, minHorizontalWorldSize,
+                                                    minVerticalWorldSize);
+
+    float vWeight = 0.0;
+    vec3 vDisp = OceanSampleCombinedSlice(worldXZ, minVerticalWorldSize, vWeight).xyz;
+    vec3 hDisp = vDisp;
+    float hWeight = vWeight;
+    if (abs(minHorizontalWorldSize - minVerticalWorldSize) > 1e-3)
+        hDisp = OceanSampleCombinedSlice(worldXZ, minHorizontalWorldSize, hWeight).xyz;
+
+    vec3 disp = vec3(hDisp.x, vDisp.y, hDisp.z);
+    if (hWeight < 0.999 || vWeight < 0.999)
+    {
+        vec3 fftDisp = OceanSampleDisplacementFilteredAniso(worldXZ, minHorizontalWorldSize,
+                                                            minVerticalWorldSize);
+        disp.xz = mix(fftDisp.xz, disp.xz, hWeight);
+        disp.y = mix(fftDisp.y, disp.y, vWeight);
+    }
+    return disp;
+#endif // GE_COMPAT_PROFILE
+}
+
+float OceanSampleCombinedSlopeVariance(vec2 worldXZ, float minWorldSize)
+{
+#if defined(GE_COMPAT_PROFILE)
+    return 0.0;
+#else
+    float validWeight = 0.0;
+    float variance = OceanSampleCombinedSlice(worldXZ, minWorldSize, validWeight).w;
+    return variance * validWeight;
 #endif // GE_COMPAT_PROFILE
 }
 

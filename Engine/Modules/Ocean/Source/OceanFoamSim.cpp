@@ -346,6 +346,7 @@ void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, uint32 writeIndex,
     out.LodCount = m_LodCount;
     out.DeltaTime = m_SubstepDelta;
     out.ResetHistory = m_ResetHistory && substepIndex == 0u ? 1u : 0u;
+    out.Prewarm = m_PrewarmPending && substepIndex == 0u ? 1u : 0u;
     // Catch-up: the first step after skipped frames covers them too. The shader
     // decays by exp(-k dt), exact over any dt; its deposits are linear in dt, so
     // they are scaled to the exponential integral over the whole step.
@@ -376,6 +377,7 @@ void OceanFoamSim::FillParams(OceanFoamParamsGPU& out, const OceanCascadeStep& s
     out.LodCount = m_LodCount;
     out.DeltaTime = m_SubstepDelta;
     out.ResetHistory = m_ResetHistory && substepIndex == 0u ? 1u : 0u;
+    out.Prewarm = m_PrewarmPending && substepIndex == 0u ? 1u : 0u;
     // Catch-up: the first step after skipped frames covers them too. The shader
     // decays by exp(-k dt), exact over any dt; its deposits are linear in dt, so
     // they are scaled to the exponential integral over the whole step.

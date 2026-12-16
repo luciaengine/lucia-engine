@@ -1,0 +1,311 @@
+[scene name="StormCoastWeatherDemo" version=1]
+; Daytime stormy coastal overlook showcasing WeatherManager cloud/ocean coupling,
+; CBT terrain rain shelter puddles & ripples, OpenPBR normal-variance Specular AA,
+; SSSR with interior firefly ceiling, HZB Contact GI + DDGI, and anti-ringing CAS.
+
+[entity id="sun"]
+HierarchyOrder.order = 10
+Name.value = "Sun"
+Light.enabled = true
+Light.type = 0
+Light.intensityUnit = Lux
+Light.castsLight = true
+Light.castsShadows = true
+Light.cascadeCount = 4
+Light.shadowResolutionTier = 0
+Light.shadowAngularDiameter = 1.2
+Transform.position = (0, 20, 0)
+Transform.scale = (1, 1, 1)
+
+[entity id="sky"]
+HierarchyOrder.order = 20
+Name.value = "Storm Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 0
+SkyEnvironment.TimeOfDayHours = 15.5
+SkyEnvironment.Latitude = 45
+SkyEnvironment.DayOfYear = 172
+SkyEnvironment.NorthHeading = 0
+SkyEnvironment.AutoSunMoon = true
+SkyEnvironment.TimeOfDayDrivesSunLight = true
+SkyEnvironment.SunLight = "sun"
+SkyEnvironment.IblIntensity = 1
+SkyEnvironment.ShowSun = true
+SkyEnvironment.MilkyWayIntensity = 1
+WeatherReceiver.Particles = Rain
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="camera"]
+HierarchyOrder.order = 30
+Name.value = "Main Camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 55
+Camera.nearZ = 0.05
+Camera.farZ = 4000
+Camera.exposureControl = 0
+Camera.autoExposureMinEv = 4
+Camera.autoExposureMaxEv = 18
+Transform.position = (-3.5, 4.4, -14.5)
+Transform.rotation = (0.095, 0.145, -0.014, 0.985)
+Transform.scale = (1, 1, 1)
+
+[entity id="post"]
+HierarchyOrder.order = 40
+Name.value = "Storm Post & Clouds"
+WeatherReceiver.Particles = Rain
+PostProcessVolume.enabled = true
+PostProcessVolume.weight = 1
+PostProcessVolume.isGlobal = true
+PostProcessVolume.look = Filmic
+VolumetricClouds.enabled = true
+VolumetricClouds.preset = 4
+VolumetricClouds.radius = 12000
+VolumetricClouds.altitude = 750
+VolumetricClouds.thickness = 1800
+VolumetricClouds.historyWeight = 0.85
+ContrastAdaptiveSharpenEffect.enabled = true
+ContrastAdaptiveSharpenEffect.strength = 0.25
+ScreenSpaceReflectionsEffect.enabled = true
+ScreenSpaceReflectionsEffect.intensity = 0.85
+ScreenSpaceReflectionsEffect.maxDistance = 80
+ScreenSpaceReflectionsEffect.thickness = 0.2
+ScreenSpaceReflectionsEffect.edgeFade = 0.08
+ScreenSpaceReflectionsEffect.maxSteps = 64
+ScreenSpaceReflectionsEffect.sampleQuality = 1
+ScreenSpaceReflectionsEffect.multiBounce = false
+RainSettingsEffect.enabled = true
+RainSettingsEffect.lensRainIntensity = 0.65
+RainSettingsEffect.waterDropSize = 1
+RainSettingsEffect.waterRippleSpeed = 1
+BloomEffect.enabled = true
+BloomEffect.threshold = 1.1
+BloomEffect.intensity = 0.35
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="weather"]
+HierarchyOrder.order = 50
+Name.value = "Weather Manager"
+WeatherManager.Condition = Storm
+WeatherManager.Surface = Automatic
+WeatherManager.TransitionSeconds = 0
+WeatherManager.DryingSeconds = 6
+WeatherManager.TimeOfDayHours = 15.5
+WeatherManager.DayOfYear = 172
+WeatherReceiver.Particles = Rain
+WindVolume.isGlobal = true
+WindVolume.shape = 0
+WindVolume.weight = 1
+WindVolume.direction = (0.85, 0, 0.52)
+WindVolume.speed = 16
+WindVolume.rainAmount = 1
+WindVolume.turbulence = 0.4
+Transform.position = (0, 2, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="ddgi"]
+HierarchyOrder.order = 60
+Name.value = "Contact GI & DDGI Volume"
+DDGIVolume.Enabled = true
+DDGIVolume.Fit = FollowCamera
+DDGIVolume.FollowRange = 36
+DDGIVolume.FollowHeightFraction = 0.6
+DDGIVolume.Divisions = 10
+DDGIVolume.RaysPerProbe = 48
+DDGIVolume.EnableGlossy = true
+DDGIVolume.ContactGIEnabled = true
+DDGIVolume.ContactGIIntensity = 1.15
+DDGIVolume.ContactGIMaxDistance = 2.5
+Transform.position = (0, 4, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="terrain"]
+HierarchyOrder.order = 70
+Name.value = "Coastal CBT Terrain"
+Terrain.baseSource = 2
+Terrain.enabled = true
+Terrain.sizeX = 1024
+Terrain.sizeZ = 1024
+Terrain.heightScale = 40
+Terrain.samplesPerMeter = 1
+Terrain.renderLayers = [0]
+Terrain.castShadows = true
+Terrain.receiveShadows = true
+Transform.position = (0, 1.8, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="coast_drop"]
+HierarchyOrder.order = 75
+Name.value = "Coastal Dropoff"
+Transform.position = (0, 0, 270)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+TerrainModifierVolume.shape = 0
+TerrainModifierVolume.rectHalfX = 512
+TerrainModifierVolume.rectHalfZ = 242
+TerrainModifierVolume.falloff = 18
+TerrainModifierVolume.falloffInward = 0
+TerrainModifierVolume.weight = 1
+TerrainModifierVolume.priority = 5
+TerrainModifierVolume.enabled = true
+TerrainHeightOffsetEffect.stackOrder = 0
+TerrainHeightOffsetEffect.enabled = true
+TerrainHeightOffsetEffect.offset = -6
+TerrainHeightOffsetEffect.blend = 1
+
+[entity id="ocean"]
+HierarchyOrder.order = 80
+Name.value = "Stormy Ocean"
+WeatherReceiver.Particles = Rain
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+OceanSurface.Enabled = true
+OceanSurface.Albedo = true
+OceanSurface.FoamTexture = [path="Examples/Materials/Ocean/crest_foam.png"]
+OceanSurface.NormalTexture = [path="Examples/Materials/Ocean/crest_wave_normals.png"]
+OceanSurface.FoamScale = 5
+OceanSurface.FoamBubbleCoverage = 0.45
+OceanSurface.FoamColor = (0.92, 0.96, 0.95, 1)
+OceanSurface.FoamAmount = 1
+OceanSurface.NormalsStrength = 0.8
+OceanSurface.NormalsScale = 1
+OceanSurface.Roughness = 0.12
+OceanSurface.DeepColor = (0.015, 0.045, 0.06, 1)
+OceanSurface.Diffuse = (0.005, 0.025, 0.04, 1)
+OceanSurface.DiffuseGrazing = (0.01, 0.04, 0.055, 1)
+OceanSurface.DiffuseShadow = (0.002, 0.01, 0.016, 1)
+OceanSurface.Spray = true
+OceanSurface.Underwater = true
+OceanSurface.PlanarReflections = true
+OceanRenderer.Enabled = true
+OceanRenderer.GlobalWindSpeed = 6
+OceanRenderer.ShadowSettings = [path="Examples/Materials/Ocean/temporal_shadows.oceansettings"]
+OceanRenderer.GlobalWindDirection = 30
+OceanRenderer.GlobalWindTurbulence = 0.28
+OceanWaveSpectrum.Multiplier = 0.85
+OceanWaveSpectrum.Chop = 1.5
+
+[entity id="canopy_roof"]
+HierarchyOrder.order = 90
+Name.value = "Pavilion Rain Canopy"
+Transform.position = (3.5, 4.9, 1.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (6.0, 0.25, 5.5)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]
+
+[entity id="canopy_post_nw"]
+HierarchyOrder.order = 91
+Name.value = "Pavilion Post NW"
+Transform.position = (0.8, 3.3, -0.9)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.28, 3.1, 0.28)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="canopy_post_ne"]
+HierarchyOrder.order = 92
+Name.value = "Pavilion Post NE"
+Transform.position = (6.2, 3.3, -0.9)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.28, 3.1, 0.28)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="canopy_post_sw"]
+HierarchyOrder.order = 93
+Name.value = "Pavilion Post SW"
+Transform.position = (0.8, 3.3, 3.9)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.28, 3.1, 0.28)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="canopy_post_se"]
+HierarchyOrder.order = 94
+Name.value = "Pavilion Post SE"
+Transform.position = (6.2, 3.3, 3.9)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.28, 3.1, 0.28)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="sheltered_pedestal"]
+HierarchyOrder.order = 100
+Name.value = "Sheltered Pedestal"
+Transform.position = (3.5, 2.3, 1.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.1, 1.0, 1.1)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="sheltered_aniso_capsule"]
+HierarchyOrder.order = 101
+Name.value = "Sheltered Brushed Steel Capsule"
+Transform.position = (3.5, 3.35, 1.5)
+Transform.rotation = (0, 0.3827, 0, 0.9239)
+Transform.scale = (0.7, 0.7, 0.7)
+MeshRenderer.meshPrimitive = Capsule
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/anisotropy_brushed.material"]
+
+[entity id="exposed_pedestal_wet"]
+HierarchyOrder.order = 110
+Name.value = "Exposed Plinth - Wet Coat"
+Transform.position = (-2.6, 2.3, -1.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.0, 1.0, 1.0)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="exposed_wet_sphere"]
+HierarchyOrder.order = 111
+Name.value = "Exposed Wet Coat Sphere"
+Transform.position = (-2.6, 3.3, -1.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.0, 1.0, 1.0)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/coat_wet_paint.material"]
+
+[entity id="exposed_pedestal_gold"]
+HierarchyOrder.order = 112
+Name.value = "Exposed Plinth - Gold"
+Transform.position = (-0.6, 2.3, 1.2)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.0, 1.0, 1.0)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="exposed_gold_sphere"]
+HierarchyOrder.order = 113
+Name.value = "Exposed Gold Sphere"
+Transform.position = (-0.6, 3.3, 1.2)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.0, 1.0, 1.0)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/f82_gold.material"]
+
+[entity id="exposed_pedestal_titanium"]
+HierarchyOrder.order = 114
+Name.value = "Exposed Plinth - Titanium"
+Transform.position = (-4.5, 2.3, 1.8)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.0, 1.0, 1.0)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="exposed_titanium_sphere"]
+HierarchyOrder.order = 115
+Name.value = "Exposed Iridescent Titanium Sphere"
+Transform.position = (-4.5, 3.3, 1.8)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.0, 1.0, 1.0)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/iridescent_metal_titanium.material"]

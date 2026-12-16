@@ -81,6 +81,12 @@ layout(std140, set = 0, binding = 2) uniform OceanUnderwaterParams
     vec4 uCausticsDistortionPhase; // the sector origin's caustics distortion phase: x of Z (sin), y of X (cos)
     vec4 uGodRayCells[3];         // per god-ray noise octave: the sector origin's whole cells xy, fraction zw
     vec4 uGodRayBandPhase;        // x = the god-ray band's phase at the sector origin
+    uint  uCombineAvailable;
+    uint  uCombinePad0;
+    uint  uCombinePad1;
+    uint  uCombinePad2;
+    vec4  uCombineCascadeOriginScale[GE_OCEAN_LOD_CASCADES];
+    uvec4 uCombineCascadeMeta;
 };
 
 // FFT displacement cascades (height in .y). Tileable: layer c is a 0.5*2^c m patch,
@@ -106,6 +112,7 @@ layout(set = 0, binding = 13) uniform sampler2DArray uOceanLocalDisplacement5;
 layout(set = 0, binding = 14) uniform sampler2DArray uOceanLocalDisplacement6;
 layout(set = 0, binding = 15) uniform sampler2DArray uOceanLocalDisplacement7;
 layout(set = 0, binding = 16) uniform sampler2DArray uOceanLocalFFTMask1;
+layout(set = 0, binding = 21) uniform sampler2DArray uOceanCombinedDisplacement;
 
 #ifdef OCEAN_UNDERWATER_SHADOWS
 #define GE_VIEW_PARAMS_BINDING 20
@@ -259,8 +266,65 @@ float OceanHeightAt(vec2 worldXZ, float viewDist)
     if (uFFTParams.x < 0.5 || uFFTParams.y < 0.5)
         return GerstnerHeight(worldXZ);
 
-    float h = OceanFFTHeightAt(uOceanDisplacement, worldXZ, viewDist);
     uint localMask = UnderwaterLocalFFTMaskBits();
+    if (uCombineAvailable != 0u && localMask == 0u)
+    {
+        uint combineLodCount = min(uCombineCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
+        if (combineLodCount > 0u)
+        {
+            float combineRes = float(textureSize(uOceanCombinedDisplacement, 0).x);
+            float desiredTexel = viewDist / 120.0;
+            uint chosen = 0u;
+            bool found = false;
+            for (uint lod = 0u; lod < combineLodCount; ++lod)
+            {
+                vec4 layer = uCombineCascadeOriginScale[lod];
+                vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, combineRes);
+                if (!all(greaterThanEqual(uv, vec2(0.04))) ||
+                    !all(lessThanEqual(uv, vec2(0.96))))
+                    continue;
+                chosen = lod;
+                found = true;
+                if (layer.z >= desiredTexel)
+                    break;
+            }
+            if (found)
+            {
+                vec4 layer = uCombineCascadeOriginScale[chosen];
+                vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, combineRes);
+                float hComb = textureLod(uOceanCombinedDisplacement,
+                                         vec3(clamp(uv, 0.0, 1.0), float(chosen)), 0.0).y;
+                float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+                float fineW = smoothstep(0.04, 0.20, edge);
+                if (fineW < 0.999)
+                {
+                    if (chosen + 1u < combineLodCount)
+                    {
+                        vec4 cLayer = uCombineCascadeOriginScale[chosen + 1u];
+                        vec2 cUV = OceanCascadeUV(worldXZ, cLayer.xy, cLayer.z, combineRes);
+                        if (all(greaterThanEqual(cUV, vec2(0.0))) &&
+                            all(lessThanEqual(cUV, vec2(1.0))))
+                        {
+                            float hCoarse = textureLod(uOceanCombinedDisplacement,
+                                                       vec3(clamp(cUV, 0.0, 1.0), float(chosen + 1u)),
+                                                       0.0).y;
+                            hComb = mix(hCoarse, hComb, fineW);
+                        }
+                    }
+                    else
+                    {
+                        float hFFT = OceanFFTHeightAt(uOceanDisplacement, worldXZ, viewDist);
+                        hComb = mix(hFFT, hComb, fineW);
+                    }
+                }
+                hComb *= uFFTParams.z;
+                hComb = clamp(hComb, -uFFTParams.w, uFFTParams.w);
+                return seaLevel + hComb;
+            }
+        }
+    }
+
+    float h = OceanFFTHeightAt(uOceanDisplacement, worldXZ, viewDist);
     if (localMask != 0u)
     {
         vec4 localWeights0 = UnderwaterSampleLocalFFTMask(worldXZ, 0u);

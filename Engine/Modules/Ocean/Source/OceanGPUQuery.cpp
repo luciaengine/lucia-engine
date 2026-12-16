@@ -63,6 +63,9 @@ bool OceanGPUQuery::Initialize(IDevice* device)
     binding(1u, DescriptorType::CombinedImageSampler);
     binding(2u, DescriptorType::CombinedImageSampler);
     binding(3u, DescriptorType::StorageBuffer);
+    binding(4u, DescriptorType::CombinedImageSampler);
+    binding(5u, DescriptorType::CombinedImageSampler);
+    binding(6u, DescriptorType::CombinedImageSampler);
 
     ComputePipelineDesc pipeline{};
     pipeline.ComputeShader = shaderBytes;
@@ -117,7 +120,8 @@ bool OceanGPUQuery::HasPending() const
 OceanGPUQueryToken OceanGPUQuery::PrepareNext(const OceanParamsGPU& ocean,
                                 const OceanCascadeLayoutGPU& combinedLayout,
                                 const OceanAnchor& combinedAnchor,
-                                bool combinedAvailable)
+                                bool combinedAvailable,
+                                const OceanGPUQueryExtraInputs& extra)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (m_Active.Token == 0u)
@@ -137,6 +141,12 @@ OceanGPUQueryToken OceanGPUQuery::PrepareNext(const OceanParamsGPU& ocean,
     m_Params.MaxHorizontal = ocean.MaxHorizontalDisplacement;
     m_Params.MaxVertical = ocean.MaxVerticalDisplacement;
     m_Params.MinimumSpatialLength = m_Active.MinimumSpatialLength;
+    m_Params.DynWavesAvailable = extra.DynWavesAvailable ? 1u : 0u;
+    m_Params.WaveMaskAvailable = extra.WaveMaskAvailable ? 1u : 0u;
+    m_Params.SeabedAvailable = extra.SeabedAvailable ? 1u : 0u;
+    m_Params.DynWavesAmplitude = extra.DynWavesAmplitude;
+    m_Params.RespectShallowAttenuation = ocean.RespectShallowAttenuation;
+    m_Params.SubSurfaceDepthMax = ocean.SubSurfaceDepthMax;
     // A point's result does not depend on the other points of its request: its pattern offset comes from its
     // own sector, and the combined layout is read in the sector of the layout's own origin, near every point
     // that the layout covers. With no combined layout the reference is the first point's sector. A sector
@@ -153,15 +163,25 @@ OceanGPUQueryToken OceanGPUQuery::PrepareNext(const OceanParamsGPU& ocean,
     const OceanAnchor referenceFrame{
         static_cast<int32>(reference.SectorOriginX / Mathematics::kWorldSectorSize),
         static_cast<int32>(reference.SectorOriginZ / Mathematics::kWorldSectorSize)};
-    m_Params.CombinedCascade = combinedLayout;
-    for (uint32 lod = 0u; lod < std::min(combinedLayout.LodCount, kMaxOceanLodCascades); ++lod)
-    {
-        Mathematics::Vector4& layer = m_Params.CombinedCascade.CascadeOriginScale[lod];
-        const Mathematics::Vector3 origin =
-            OceanPointInAnchor(Mathematics::Vector3(layer[0], 0.0f, layer[1]), combinedAnchor, referenceFrame);
-        layer[0] = origin.x;
-        layer[1] = origin.z;
-    }
+    auto rebaseLayout = [&](const OceanCascadeLayoutGPU& src, const OceanAnchor& srcAnchor) {
+        OceanCascadeLayoutGPU dst = src;
+        for (uint32 lod = 0u; lod < std::min(dst.LodCount, kMaxOceanLodCascades); ++lod)
+        {
+            Mathematics::Vector4& layer = dst.CascadeOriginScale[lod];
+            const Mathematics::Vector3 origin =
+                OceanPointInAnchor(Mathematics::Vector3(layer[0], 0.0f, layer[1]), srcAnchor, referenceFrame);
+            layer[0] = origin.x;
+            layer[1] = origin.z;
+        }
+        return dst;
+    };
+    m_Params.CombinedCascade = rebaseLayout(combinedLayout, combinedAnchor);
+    if (extra.DynWavesAvailable)
+        m_Params.DynWavesCascade = rebaseLayout(extra.DynWavesCascade, extra.Anchor);
+    if (extra.WaveMaskAvailable)
+        m_Params.WaveMaskCascade = rebaseLayout(extra.WaveMaskCascade, extra.Anchor);
+    if (extra.SeabedAvailable)
+        m_Params.SeabedCascade = rebaseLayout(extra.SeabedCascade, extra.Anchor);
     for (uint32 i = 0u; i < m_Params.PointCount; ++i)
     {
         const OceanQuerySectorPoint point = SplitOceanQueryPoint(m_Active.Points[i]);
@@ -176,12 +196,21 @@ OceanGPUQueryToken OceanGPUQuery::PrepareNext(const OceanParamsGPU& ocean,
 }
 
 void OceanGPUQuery::SetFrameInputs(TextureHandle fft, SamplerHandle fftSampler,
-                                   TextureHandle combined, SamplerHandle combinedSampler)
+                                   TextureHandle combined, SamplerHandle combinedSampler,
+                                   TextureHandle dynWaves, SamplerHandle dynWavesSampler,
+                                   TextureHandle waveMask, SamplerHandle waveMaskSampler,
+                                   TextureHandle seabedDepth, SamplerHandle seabedDepthSampler)
 {
     m_FFT = fft;
     m_FFTSampler = fftSampler;
     m_Combined = combined;
     m_CombinedSampler = combinedSampler;
+    m_DynWaves = dynWaves;
+    m_DynWavesSampler = dynWavesSampler;
+    m_WaveMask = waveMask;
+    m_WaveMaskSampler = waveMaskSampler;
+    m_SeabedDepth = seabedDepth;
+    m_SeabedDepthSampler = seabedDepthSampler;
 }
 
 bool OceanGPUQuery::PrepareDispatch(IDevice* device, RenderGraph::RGFrame& frame,
@@ -233,6 +262,15 @@ bool OceanGPUQuery::PrepareDispatch(IDevice* device, RenderGraph::RGFrame& frame
         m_CombinedSampler.IsValid() ? m_CombinedSampler : m_FFTSampler);
     device->UpdateStorageBufferBinding(set, 3u, readback.Output, 0u,
                                        sizeof(ResultGPU) * kMaxOceanGPUQueryPointsPerDispatch);
+    device->UpdateCombinedImageSamplerBinding(set, 4u,
+        m_DynWaves.IsValid() ? m_DynWaves : m_FFT,
+        m_DynWavesSampler.IsValid() ? m_DynWavesSampler : m_FFTSampler);
+    device->UpdateCombinedImageSamplerBinding(set, 5u,
+        m_WaveMask.IsValid() ? m_WaveMask : m_FFT,
+        m_WaveMaskSampler.IsValid() ? m_WaveMaskSampler : m_FFTSampler);
+    device->UpdateCombinedImageSamplerBinding(set, 6u,
+        m_SeabedDepth.IsValid() ? m_SeabedDepth : m_FFT,
+        m_SeabedDepthSampler.IsValid() ? m_SeabedDepthSampler : m_FFTSampler);
     readback.Owner.Stamp(frame);
     readback.Commands = {pipeline, set, (params.PointCount + 63u) / 64u, 1u, 1u, {}};
     return true;

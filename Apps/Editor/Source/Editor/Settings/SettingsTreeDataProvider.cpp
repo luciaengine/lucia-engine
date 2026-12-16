@@ -21,7 +21,6 @@ SettingsTreeDataProvider::SettingsTreeDataProvider()
             static_cast<TreeId>(SettingsCategory::Camera),
             static_cast<TreeId>(SettingsCategory::Animation),
             static_cast<TreeId>(SettingsCategory::Input),
-            static_cast<TreeId>(SettingsCategory::Physics),
             static_cast<TreeId>(SettingsCategory::AssetImport),
             static_cast<TreeId>(SettingsCategory::Rendering),
             static_cast<TreeId>(SettingsCategory::HDROutput),
@@ -57,7 +56,6 @@ SettingsTreeDataProvider::SettingsTreeDataProvider()
 
     // Project Settings children (leaf nodes)
     m_Nodes[static_cast<TreeId>(SettingsCategory::AudioSettings)] = {"Audio Settings", {}, false};
-    m_Nodes[static_cast<TreeId>(SettingsCategory::Physics)] = {"Physics", {}, false};
     m_Nodes[static_cast<TreeId>(SettingsCategory::Camera)] = {"Scene View", {}, false};
     m_Nodes[static_cast<TreeId>(SettingsCategory::Animation)] = {"Animation", {}, false};
     m_Nodes[static_cast<TreeId>(SettingsCategory::Input)] = {"Input", {}, false};

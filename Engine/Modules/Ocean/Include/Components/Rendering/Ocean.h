@@ -552,6 +552,11 @@ struct OceanSurface
     // Empty retains analytic ripples. NormalsScale multiplies the texture frequency.
     // @ge-tooltip Optional detail normal map for small ripples. Assigning it turns on the detailed surface shading. Empty keeps the analytic ripples.
     TextureRef NormalTexture;
+
+    // Optional wind-blown spray plume texture. When assigned, mist plumes sample its
+    // red channel for spindrift filaments; empty uses the procedural mist fallback.
+    // @ge-tooltip Optional texture sampled for wind-blown sea spray plumes. Empty uses procedural mist.
+    TextureRef SprayTexture;
 };
 
 // Renderer-level configuration for the ocean. Separate from OceanSurface (the
@@ -709,12 +714,15 @@ struct OceanRenderer
     OceanSettingsRef FoamSettings;
     OceanSettingsRef ShadowSettings;
 
-    // Performance reserve: combine the 16 tileable FFT displacement cascades into a
-    // single cascade once per frame. The current viewer-centered implementation is
-    // bypassed for visible waves/foam until it can be made world-stable; the direct
-    // 16-cascade path remains authoritative.
-    // @ge-tooltip Experimental path that combines FFT displacement cascades once per frame.
+    // Combine the 16 tileable FFT displacement cascades into a single world-stable
+    // anti-aliased LOD cascade once per frame with sub-texel slope variance.
+    // @ge-tooltip Combines FFT displacement cascades into a cached LOD pyramid once per frame.
     bool CombineCascade = false;
+
+    // FFT displacement resolution per cascade axis (0 = automatic by QualityOverride:
+    // Low = 64, Medium = 128, High = 256; explicit 64, 128, or 256 overrides it).
+    // @ge-tooltip FFT grid resolution per cascade axis (0 = auto by quality, or 64 / 128 / 256).
+    uint32 FFTResolution = 0u;
 };
 
 // Identifies one scene-authored field by its full preset path, including the

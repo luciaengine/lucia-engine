@@ -2,16 +2,15 @@
 // Ocean FFT: time-evolve H0 into the spectral height + horizontal displacement
 // for the current time. Ported from Crest's FFTSpectrum.compute::SpectrumUpdate
 // at db0658ff (MIT, see Engine/Modules/Ocean/NOTICE). Runs every frame. Outputs
-// complex H, X, Z (still in frequency domain).
+// packed complex (H.xy, X.xy) into uSpecHX and complex Z into uSpecZ.
 
 #include "Ocean/ocean_fft_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 1, rgba32f) uniform readonly  image2DArray uH0;
-layout(set = 0, binding = 2, rgba32f)   uniform writeonly image2DArray uHeight;
-layout(set = 0, binding = 3, rgba32f)   uniform writeonly image2DArray uDisplaceX;
-layout(set = 0, binding = 4, rgba32f)   uniform writeonly image2DArray uDisplaceZ;
+layout(set = 0, binding = 2, rgba32f) uniform writeonly image2DArray uSpecHX;
+layout(set = 0, binding = 3, rgba32f) uniform writeonly image2DArray uSpecZ;
 
 void main()
 {
@@ -28,9 +27,8 @@ void main()
     const float kMag = length(k);
     if (kMag < 1.0e-6)
     {
-        imageStore(uHeight, id, vec4(0.0));
-        imageStore(uDisplaceX, id, vec4(0.0));
-        imageStore(uDisplaceZ, id, vec4(0.0));
+        imageStore(uSpecHX, id, vec4(0.0));
+        imageStore(uSpecZ, id, vec4(0.0));
         return;
     }
 
@@ -53,7 +51,8 @@ void main()
 
     const float chop = OceanSampleChop(octaveIndex);
     const float kInv = 1.0 / kMag;
-    imageStore(uHeight, id, vec4(h, 0.0, 0.0));
-    imageStore(uDisplaceX, id, vec4(chop * vec2(-h.y * k.x, h.x * k.x) * kInv, 0.0, 0.0));
-    imageStore(uDisplaceZ, id, vec4(chop * vec2(-h.y * k.y, h.x * k.y) * kInv, 0.0, 0.0));
+    const vec2 dx = chop * vec2(-h.y * k.x, h.x * k.x) * kInv;
+    const vec2 dz = chop * vec2(-h.y * k.y, h.x * k.y) * kInv;
+    imageStore(uSpecHX, id, vec4(h, dx));
+    imageStore(uSpecZ, id, vec4(dz, 0.0, 0.0));
 }

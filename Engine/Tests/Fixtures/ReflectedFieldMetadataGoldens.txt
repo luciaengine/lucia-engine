@@ -230,7 +230,8 @@ GameEngine::Components::OceanRenderer addable=1 doNotSerialize=0
   DynamicWaveSettings type=18 offset=176 size=16 category=27 flags=0
   FoamSettings type=18 offset=192 size=16 category=27 flags=0
   ShadowSettings type=18 offset=208 size=16 category=27 flags=0
-  CombineCascade type=1 offset=224 size=1 category=0 flags=0 tooltip=Experimental path that combines FFT displacement cascades once per frame.
+  CombineCascade type=1 offset=224 size=1 category=0 flags=0 tooltip=Combines FFT displacement cascades into a cached LOD pyramid once per frame.
+  FFTResolution type=8 offset=228 size=4 category=0 flags=0 tooltip=FFT grid resolution per cascade axis (0 = auto by quality, or 64 / 128 / 256).
 GameEngine::Components::OceanSeabed addable=1 doNotSerialize=0
   ExtentX type=10 offset=0 size=4 category=0 flags=0 range=0..2000
   ExtentZ type=10 offset=4 size=4 category=0 flags=0 range=0..2000
@@ -356,6 +357,7 @@ GameEngine::Components::OceanSurface addable=1 doNotSerialize=0
   FoamBubbleParallax type=10 offset=540 size=4 category=0 flags=0 range=0..0.5 tooltip=Apparent depth of the submerged bubble layer as the view angle changes.
   FoamRoughness type=10 offset=544 size=4 category=0 flags=0 range=0.04..1 tooltip=Surface roughness where textured foam covers the water.
   NormalTexture type=18 offset=548 size=16 category=1 flags=0 tooltip=Optional detail normal map for small ripples. Assigning it turns on the detailed surface shading. Empty keeps the analytic ripples.
+  SprayTexture type=18 offset=564 size=16 category=1 flags=0 tooltip=Optional texture sampled for wind-blown sea spray plumes. Empty uses procedural mist.
 GameEngine::Components::OceanUnderwaterExclusionVolume addable=1 doNotSerialize=0
   ExtentX type=10 offset=0 size=4 category=0 flags=0 range=0..500
   ExtentY type=10 offset=4 size=4 category=0 flags=0 range=0..500

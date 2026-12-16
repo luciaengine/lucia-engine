@@ -1519,6 +1519,7 @@ set(EDITOR_TEST_SOURCES
     PlacementGroundGapTests.cpp
     PolyhavenThumbnailTests.cpp
     ElementInstanceLedgerTests.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/Animation/ElementInstanceLedger.cpp
     InspectorComponentSectionTests.cpp
     InspectorColorSwatchRowTests.cpp
     MarkupsPanelHeaderTests.cpp

@@ -37,6 +37,12 @@ struct ThreeJsScene
     char ThreeRoot[kPathCapacity]{};
     char WebLibraryRoot[kPathCapacity]{};
     bool AutoStart = true;
+    bool PathTracingEnabled = false;
+    std::uint32_t PathTracingMaxBounces = 4;
+    std::uint32_t PathTracingSamplesPerPixel = 1;
+    bool PathTracingAccumulate = true;
+    float PathTracingExposure = 1.0f;
+    float PathTracingSkyIntensity = 1.0f;
     std::uint32_t OverrideCount = 0;
     std::array<ThreeJsNodeOverrideEntry, kMaxNodeOverrides> Overrides{};
 };
