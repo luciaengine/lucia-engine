@@ -32,6 +32,7 @@ add_library(ThreeJsRuntimeCore STATIC
     Core/JsEngineApi.h
     Core/NativeAbiBridge.cpp
     Core/NativeAbiBridge.h
+    Core/NativeGlLoader.h
     Core/NativePathTracer.cpp
     Core/NativePathTracer.h
     Core/NativeWebGL2Context.cpp
@@ -102,6 +103,12 @@ if(APPLE)
         ${GE_IMAGEIO_FRAMEWORK}
         ${GE_COREGRAPHICS_FRAMEWORK}
         ${GE_COREFOUNDATION_FRAMEWORK})
+elseif(WIN32 OR UNIX)
+    find_package(glfw3 CONFIG QUIET)
+    if(TARGET glfw)
+        target_compile_definitions(ThreeJsRuntimeCore PUBLIC GE_THREEJS_HAS_GLFW_GL=1)
+        target_link_libraries(ThreeJsRuntimeCore PUBLIC glfw)
+    endif()
 endif()
 
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))

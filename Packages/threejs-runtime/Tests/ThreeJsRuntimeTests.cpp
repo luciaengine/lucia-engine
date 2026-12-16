@@ -1,6 +1,7 @@
 #include "Core/BrowserShims.h"
 #include "Core/GlslTranspiler.h"
 #include "Core/NativeAbiBridge.h"
+#include "Core/NativeGlLoader.h"
 #include "Core/NativeWebGpuBridge.h"
 #include "Core/QuickJsRuntime.h"
 #include "Core/ThreeJsInputForwarder.h"
@@ -6386,7 +6387,15 @@ if (err !== 0) {
 
     ThreeJsSession session;
     std::string error;
-    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    if (!session.Start(config, world, nullptr, nullptr, error))
+    {
+        if (error.find("Expected native WebGL2RenderingContext") != std::string::npos)
+        {
+            std::filesystem::remove_all(tempDir, ec);
+            GTEST_SKIP() << "Offscreen OpenGL 4.1 Core context unavailable on this runner";
+        }
+        FAIL() << error;
+    }
 
     std::vector<uint8_t> rgba;
     uint32_t outW = 0, outH = 0;
@@ -8587,6 +8596,48 @@ renderer.render(scene, camera);
     EXPECT_EQ(ptVolCount, 0);
 
     session.Stop();
+}
+
+TEST(ThreeJsRuntimeTests, NativeGlLoaderResolvesAllRequiredOpenGl410Symbols)
+{
+    static std::vector<std::string> s_Lookups;
+    static std::string s_DenyName;
+    s_Lookups.clear();
+    s_DenyName.clear();
+
+    auto mockLookup = [](const char* name) -> GlLoader::GlProcAddressFn {
+        if (!name)
+            return nullptr;
+        if (!s_DenyName.empty() && s_DenyName == name)
+            return nullptr;
+        s_Lookups.emplace_back(name);
+        return reinterpret_cast<GlLoader::GlProcAddressFn>(+[]() {});
+    };
+
+    GlLoader::NativeGlProcs procs{};
+    const char* missing = nullptr;
+    ASSERT_TRUE(GlLoader::LoadNativeGlProcs(mockLookup, procs, &missing))
+        << "Missing symbol: " << (missing ? missing : "<none>");
+    EXPECT_EQ(missing, nullptr);
+    EXPECT_EQ(s_Lookups.size(), GlLoader::kRequiredGlProcCount);
+    EXPECT_NE(procs.glGenFramebuffers, nullptr);
+    EXPECT_NE(procs.glTexSubImage3D, nullptr);
+    EXPECT_NE(procs.glDrawElementsInstanced, nullptr);
+    EXPECT_NE(procs.glVertexAttribDivisor, nullptr);
+    EXPECT_NE(procs.glReadPixels, nullptr);
+
+    for (const std::string& sym : s_Lookups)
+        EXPECT_TRUE(sym.starts_with("gl")) << sym;
+
+    // Verify failure path reports the exact missing OpenGL 4.1 Core entry point name.
+    s_Lookups.clear();
+    s_DenyName = "glDrawElementsInstanced";
+    EXPECT_FALSE(GlLoader::LoadNativeGlProcs(mockLookup, procs, &missing));
+    ASSERT_NE(missing, nullptr);
+    EXPECT_STREQ(missing, "glDrawElementsInstanced");
+
+    // Null lookup fails cleanly without dereferencing.
+    EXPECT_FALSE(GlLoader::LoadNativeGlProcs(nullptr, procs, &missing));
 }
 
 } // namespace

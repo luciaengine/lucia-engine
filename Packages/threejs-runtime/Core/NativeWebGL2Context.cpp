@@ -8,6 +8,15 @@
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
 #include <OpenGL/gl3ext.h>
+#include "NativeGlLoader.h"
+#define GE_THREEJS_HAS_NATIVE_GL 1
+#elif defined(GE_THREEJS_HAS_GLFW_GL)
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include "NativeGlLoader.h"
+#define GE_THREEJS_HAS_NATIVE_GL 1
+#else
+#define GE_THREEJS_HAS_NATIVE_GL 0
 #endif
 
 #include <algorithm>
@@ -276,7 +285,7 @@ bool ExtractNumericValues(JSContext* ctx, JSValueConst val, size_t elemOffsetArg
     return false;
 }
 
-#if defined(__APPLE__)
+#if GE_THREEJS_HAS_NATIVE_GL
 void MapSizedInternalFormatToBaseAndType(GLenum internalFmt, GLenum& outFormat, GLenum& outType)
 {
     switch (internalFmt)
@@ -457,6 +466,14 @@ struct NativeWebGL2Context::GlState
 {
 #if defined(__APPLE__)
     CGLContextObj CglContext = nullptr;
+    bool HasContext() const { return CglContext != nullptr; }
+#elif defined(GE_THREEJS_HAS_GLFW_GL)
+    GLFWwindow* GlfwWindow = nullptr;
+    bool HasContext() const { return GlfwWindow != nullptr; }
+#else
+    bool HasContext() const { return false; }
+#endif
+#if GE_THREEJS_HAS_NATIVE_GL
     GLuint DefaultFbo = 0;
     GLuint DefaultColorRbo = 0;
     GLuint DefaultDepthStencilRbo = 0;
@@ -580,13 +597,14 @@ bool NativeWebGL2Context::EnsureGlContext(uint32_t width, uint32_t height, std::
     if (!m_Gl)
         m_Gl = new GlState();
 
-#if defined(__APPLE__)
-    if (m_Gl->CglContext)
+#if GE_THREEJS_HAS_NATIVE_GL
+    if (m_Gl->HasContext())
     {
         ResizeDefaultFboIfNeeded(width, height);
         return true;
     }
 
+#if defined(__APPLE__)
     CGLPixelFormatAttribute attrs[] = {
         kCGLPFAOpenGLProfile, static_cast<CGLPixelFormatAttribute>(kCGLOGLPVersion_3_2_Core),
         kCGLPFAAccelerated,
@@ -623,6 +641,46 @@ bool NativeWebGL2Context::EnsureGlContext(uint32_t width, uint32_t height, std::
         outError = "CGLCreateContext failed for OpenGL 4.1 Core";
         return false;
     }
+#elif defined(GE_THREEJS_HAS_GLFW_GL)
+    if (!glfwInit())
+    {
+        outError = "GLFW initialization failed for offscreen OpenGL 4.1 Core context";
+        return false;
+    }
+    glfwDefaultWindowHints();
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+    m_Gl->GlfwWindow = glfwCreateWindow(1, 1, "", nullptr, nullptr);
+    glfwDefaultWindowHints();
+    if (!m_Gl->GlfwWindow)
+    {
+        outError = "GLFW failed to create offscreen OpenGL 4.1 Core context";
+        return false;
+    }
+    glfwMakeContextCurrent(m_Gl->GlfwWindow);
+    static std::mutex s_GlLoadMutex;
+    static bool s_GlProcsLoaded = false;
+    {
+        std::lock_guard<std::mutex> lock(s_GlLoadMutex);
+        if (!s_GlProcsLoaded)
+        {
+            const char* missing = nullptr;
+            if (!GlLoader::LoadNativeGlProcs(glfwGetProcAddress, GlLoader::ActiveProcs(), &missing))
+            {
+                glfwMakeContextCurrent(nullptr);
+                glfwDestroyWindow(m_Gl->GlfwWindow);
+                m_Gl->GlfwWindow = nullptr;
+                outError = std::string("OpenGL 4.1 Core symbol missing: ") + (missing ? missing : "<unknown>");
+                return false;
+            }
+            s_GlProcsLoaded = true;
+        }
+    }
+#endif
 
     MakeCurrent();
     glGenFramebuffers(1, &m_Gl->DefaultFbo);
@@ -642,7 +700,7 @@ bool NativeWebGL2Context::EnsureGlContext(uint32_t width, uint32_t height, std::
 #else
     (void)width;
     (void)height;
-    outError = "NativeWebGL2Context requires macOS OpenGL 4.1 Core CGL backend";
+    outError = "NativeWebGL2Context requires OpenGL 4.1 Core (macOS CGL or Windows/Linux GLFW)";
     return false;
 #endif
 }
@@ -651,8 +709,8 @@ bool NativeWebGL2Context::ResizeDefaultFboIfNeeded(uint32_t width, uint32_t heig
 {
     const uint32_t w = std::max(1u, width);
     const uint32_t h = std::max(1u, height);
-#if defined(__APPLE__)
-    if (!m_Gl || !m_Gl->CglContext)
+#if GE_THREEJS_HAS_NATIVE_GL
+    if (!m_Gl || !m_Gl->HasContext())
         return false;
     MakeCurrent();
     if (m_Gl->DefaultFboAllocated && m_Width == w && m_Height == h && m_Gl->DefaultFbo != 0u)
@@ -698,6 +756,9 @@ void NativeWebGL2Context::MakeCurrent() const
 #if defined(__APPLE__)
     if (m_Gl && m_Gl->CglContext && CGLGetCurrentContext() != m_Gl->CglContext)
         CGLSetCurrentContext(m_Gl->CglContext);
+#elif defined(GE_THREEJS_HAS_GLFW_GL)
+    if (m_Gl && m_Gl->GlfwWindow && glfwGetCurrentContext() != m_Gl->GlfwWindow)
+        glfwMakeContextCurrent(m_Gl->GlfwWindow);
 #endif
 }
 
@@ -737,8 +798,8 @@ bool NativeWebGL2Context::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint3
 {
     if (!m_HasContextCreated || !m_FrameDirty || !m_Gl)
         return false;
-#if defined(__APPLE__)
-    if (!m_Gl->CglContext || !m_Gl->DefaultFbo)
+#if GE_THREEJS_HAS_NATIVE_GL
+    if (!m_Gl->HasContext() || !m_Gl->DefaultFbo)
         return false;
     MakeCurrent();
     SyncCanvasDimensionsFromJs();
@@ -804,12 +865,12 @@ void NativeWebGL2Context::Shutdown()
             m_JsCtxObj = JS_UNDEFINED;
         }
     }
-#if defined(__APPLE__)
+#if GE_THREEJS_HAS_NATIVE_GL
     if (m_Gl)
     {
-        if (m_Gl->CglContext)
+        if (m_Gl->HasContext())
         {
-            CGLSetCurrentContext(m_Gl->CglContext);
+            MakeCurrent();
             if (m_Gl->FallbackVao)
                 glDeleteVertexArrays(1, &m_Gl->FallbackVao);
             if (m_Gl->DefaultDepthStencilRbo)
@@ -818,8 +879,13 @@ void NativeWebGL2Context::Shutdown()
                 glDeleteRenderbuffers(1, &m_Gl->DefaultColorRbo);
             if (m_Gl->DefaultFbo)
                 glDeleteFramebuffers(1, &m_Gl->DefaultFbo);
+#if defined(__APPLE__)
             CGLSetCurrentContext(nullptr);
             CGLDestroyContext(m_Gl->CglContext);
+#elif defined(GE_THREEJS_HAS_GLFW_GL)
+            glfwMakeContextCurrent(nullptr);
+            glfwDestroyWindow(m_Gl->GlfwWindow);
+#endif
         }
         delete m_Gl;
         m_Gl = nullptr;
@@ -841,10 +907,10 @@ void NativeWebGL2Context::Shutdown()
     m_Runtime = nullptr;
 }
 
-#if defined(__APPLE__)
+#if GE_THREEJS_HAS_NATIVE_GL
 #define GL2_SELF()                                                                                                     \
     NativeWebGL2Context* self = NativeWebGL2Context::FromJsContext(ctx);                                               \
-    if (!self || !self->m_Gl || !self->m_Gl->CglContext)                                                               \
+    if (!self || !self->m_Gl || !self->m_Gl->HasContext())                                                             \
         return JS_UNDEFINED;                                                                                           \
     self->MakeCurrent()
 #endif
@@ -893,7 +959,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         JS_SetPropertyStr(ctx, glObj, name, JS_NewCFunction(ctx, fn, name, nArgs));
     };
 
-#if defined(__APPLE__)
+#if GE_THREEJS_HAS_NATIVE_GL
     // Context & capability queries
     addFn("getContextAttributes", [](JSContext* c, JSValueConst, int, JSValueConst*) -> JSValue {
         JSValue o = JS_NewObject(c);
@@ -1495,7 +1561,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
             uint32_t idx = 0, type = GL_FLOAT; int32_t size = 4, stride = 0; int64_t offset = 0;
             JS_ToUint32(ctx, &idx, argv[0]); JS_ToInt32(ctx, &size, argv[1]); JS_ToUint32(ctx, &type, argv[2]);
             const bool norm = JS_ToBool(ctx, argv[3]) > 0; JS_ToInt32(ctx, &stride, argv[4]); JS_ToInt64(ctx, &offset, argv[5]);
-            glVertexAttribPointer(idx, size, NormalizeGlType(type), norm ? GL_TRUE : GL_FALSE, stride, reinterpret_cast<const void*>(offset));
+            glVertexAttribPointer(idx, size, NormalizeGlType(type), norm ? GL_TRUE : GL_FALSE, stride, reinterpret_cast<const void*>(static_cast<uintptr_t>(std::max<int64_t>(0, offset))));
         }
         return JS_UNDEFINED;
     }, 6);
@@ -1505,7 +1571,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
             uint32_t idx = 0, type = GL_INT; int32_t size = 4, stride = 0; int64_t offset = 0;
             JS_ToUint32(ctx, &idx, argv[0]); JS_ToInt32(ctx, &size, argv[1]); JS_ToUint32(ctx, &type, argv[2]);
             JS_ToInt32(ctx, &stride, argv[3]); JS_ToInt64(ctx, &offset, argv[4]);
-            glVertexAttribIPointer(idx, size, type, stride, reinterpret_cast<const void*>(offset));
+            glVertexAttribIPointer(idx, size, type, stride, reinterpret_cast<const void*>(static_cast<uintptr_t>(std::max<int64_t>(0, offset))));
         }
         return JS_UNDEFINED;
     }, 5);
@@ -2553,7 +2619,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         if (JS_IsNumber(argv[6])) {
             int64_t pboOffset = 0;
             JS_ToInt64(ctx, &pboOffset, argv[6]);
-            glReadPixels(x, y, w, h, fmt, NormalizeGlType(type), reinterpret_cast<void*>(std::max<int64_t>(0, pboOffset)));
+            glReadPixels(x, y, w, h, fmt, NormalizeGlType(type), reinterpret_cast<void*>(static_cast<uintptr_t>(std::max<int64_t>(0, pboOffset))));
             return JS_UNDEFINED;
         }
         size_t dstElemOffset = 0;
@@ -2597,7 +2663,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
             uint32_t mode = GL_TRIANGLES, type = GL_UNSIGNED_SHORT; int32_t count = 0; int64_t offset = 0;
             JS_ToUint32(ctx, &mode, argv[0]); JS_ToInt32(ctx, &count, argv[1]); JS_ToUint32(ctx, &type, argv[2]); JS_ToInt64(ctx, &offset, argv[3]);
             if (self->m_BoundDrawFbo == 0u) self->SyncCanvasDimensionsFromJs();
-            glDrawElements(mode, count, type, reinterpret_cast<const void*>(offset));
+            glDrawElements(mode, count, type, reinterpret_cast<const void*>(static_cast<uintptr_t>(std::max<int64_t>(0, offset))));
             self->MarkDirtyIfDefaultDrawFbo();
         }
         return JS_UNDEFINED;
@@ -2620,7 +2686,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
             JS_ToUint32(ctx, &mode, argv[0]); JS_ToInt32(ctx, &count, argv[1]); JS_ToUint32(ctx, &type, argv[2]);
             JS_ToInt64(ctx, &offset, argv[3]); JS_ToInt32(ctx, &primCount, argv[4]);
             if (self->m_BoundDrawFbo == 0u) self->SyncCanvasDimensionsFromJs();
-            glDrawElementsInstanced(mode, count, type, reinterpret_cast<const void*>(offset), primCount);
+            glDrawElementsInstanced(mode, count, type, reinterpret_cast<const void*>(static_cast<uintptr_t>(std::max<int64_t>(0, offset))), primCount);
             self->MarkDirtyIfDefaultDrawFbo();
         }
         return JS_UNDEFINED;
@@ -2632,7 +2698,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
             JS_ToUint32(ctx, &mode, argv[0]); JS_ToUint32(ctx, &s, argv[1]); JS_ToUint32(ctx, &e, argv[2]);
             JS_ToInt32(ctx, &count, argv[3]); JS_ToUint32(ctx, &type, argv[4]); JS_ToInt64(ctx, &offset, argv[5]);
             if (self->m_BoundDrawFbo == 0u) self->SyncCanvasDimensionsFromJs();
-            glDrawRangeElements(mode, s, e, count, type, reinterpret_cast<const void*>(offset));
+            glDrawRangeElements(mode, s, e, count, type, reinterpret_cast<const void*>(static_cast<uintptr_t>(std::max<int64_t>(0, offset))));
             self->MarkDirtyIfDefaultDrawFbo();
         }
         return JS_UNDEFINED;
@@ -2678,7 +2744,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
     addFn("deleteSync", [](JSContext*, JSValueConst, int, JSValueConst*) -> JSValue { return JS_UNDEFINED; }, 1);
     addFn("clientWaitSync", [](JSContext* c, JSValueConst, int, JSValueConst*) -> JSValue { return JS_NewUint32(c, GL_ALREADY_SIGNALED); }, 3);
     addFn("waitSync", [](JSContext*, JSValueConst, int, JSValueConst*) -> JSValue { return JS_UNDEFINED; }, 3);
-#endif // __APPLE__
+#endif // GE_THREEJS_HAS_NATIVE_GL
 
     // Store JS ctx object, attach dynamic drawingBufferWidth/Height + WebGL2 prototype + ~350 GL constants
     if (!JS_IsUndefined(self->m_JsCtxObj))
