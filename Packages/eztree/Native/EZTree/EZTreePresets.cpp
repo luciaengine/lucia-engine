@@ -640,4 +640,12 @@ std::vector<SpeciesRecipeInfo> ListSpeciesRecipes(const std::filesystem::path& d
     return out;
 }
 
+MeshClusterLODConfig BuildClusterLODConfig(const SpeciesRecipeMetadata& meta)
+{
+    MeshClusterLODConfig config{};
+    config.PreserveThinPieceArea = meta.clusterLodThinning;
+    config.ThinPieceAreaScale = std::clamp(meta.clusterLodThinningAreaScale, 0.25f, 4.0f);
+    return config;
+}
+
 } // namespace GameEngine::EZTree

@@ -1340,6 +1340,29 @@ TEST(EZTreeNativeTests, CommittedExampleSpeciesRecipesDiscoverAndLoad)
     EXPECT_TRUE(foundOak);
 }
 
+TEST(EZTreeNativeTests, BuildClusterLODConfigMapsAndClampsRecipeThinning)
+{
+    EZTree::SpeciesRecipeMetadata defaultMeta{};
+    const MeshClusterLODConfig defaultCfg = EZTree::BuildClusterLODConfig(defaultMeta);
+    EXPECT_TRUE(defaultCfg.PreserveThinPieceArea);
+    EXPECT_FLOAT_EQ(defaultCfg.ThinPieceAreaScale, 1.15f);
+
+    EZTree::SpeciesRecipeMetadata disabledMeta{};
+    disabledMeta.clusterLodThinning = false;
+    disabledMeta.clusterLodThinningAreaScale = 2.5f;
+    const MeshClusterLODConfig disabledCfg = EZTree::BuildClusterLODConfig(disabledMeta);
+    EXPECT_FALSE(disabledCfg.PreserveThinPieceArea);
+    EXPECT_FLOAT_EQ(disabledCfg.ThinPieceAreaScale, 2.5f);
+
+    EZTree::SpeciesRecipeMetadata lowMeta{};
+    lowMeta.clusterLodThinningAreaScale = 0.05f;
+    EXPECT_FLOAT_EQ(EZTree::BuildClusterLODConfig(lowMeta).ThinPieceAreaScale, 0.25f);
+
+    EZTree::SpeciesRecipeMetadata highMeta{};
+    highMeta.clusterLodThinningAreaScale = 10.0f;
+    EXPECT_FLOAT_EQ(EZTree::BuildClusterLODConfig(highMeta).ThinPieceAreaScale, 4.0f);
+}
+
 TEST(EZTreeShaderContract, WindModifierFastPathsZeroWeatherVolumes)
 {
     const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};

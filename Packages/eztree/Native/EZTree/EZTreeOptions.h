@@ -5,6 +5,7 @@
 // Copyright (c) 2024 Daniel Greenheck.
 
 #include "AssetCore/GUID.h"
+#include "Assets/ClusterLOD/MeshClusterLODGenerator.h"
 #include "Mathematics/Vector3.h"
 #include "Types/Types.h"
 
@@ -209,6 +210,7 @@ bool LoadSpeciesRecipeFile(const std::filesystem::path& path,
                            std::string* outError = nullptr);
 std::string SerializeSpeciesRecipe(const TreeOptions& options, const SpeciesRecipeMetadata& meta = {});
 std::vector<SpeciesRecipeInfo> ListSpeciesRecipes(const std::filesystem::path& directory);
+MeshClusterLODConfig BuildClusterLODConfig(const SpeciesRecipeMetadata& meta);
 std::string ToString(TreeType v);
 std::string ToString(BarkType v);
 std::string ToString(LeafType v);
