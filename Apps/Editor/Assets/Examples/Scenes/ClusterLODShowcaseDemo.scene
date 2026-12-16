@@ -1,0 +1,170 @@
+[scene name="ClusterLODShowcaseDemo" version=1]
+; Multi-distance geometric showcase designed for ClusterLOD streaming, error-threshold
+; LOD cuts, GPU DAG traversal, and visibility-buffer software/hardware rasterization.
+
+[entity id="sun"]
+HierarchyOrder.order = 10
+Name.value = "Sun"
+Light.enabled = true
+Light.type = 0
+Light.intensityUnit = Lux
+Light.castsLight = true
+Light.castsShadows = true
+Light.cascadeCount = 4
+Light.shadowResolutionTier = 0
+Light.shadowAngularDiameter = 0.8
+Transform.position = (0, 30, 0)
+Transform.scale = (1, 1, 1)
+
+[entity id="sky"]
+HierarchyOrder.order = 20
+Name.value = "Afternoon Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 0
+SkyEnvironment.TimeOfDayHours = 14.5
+SkyEnvironment.Latitude = 42
+SkyEnvironment.DayOfYear = 185
+SkyEnvironment.NorthHeading = 25
+SkyEnvironment.AutoSunMoon = true
+SkyEnvironment.TimeOfDayDrivesSunLight = true
+SkyEnvironment.SunLight = "sun"
+SkyEnvironment.IblIntensity = 1
+SkyEnvironment.ShowSun = true
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="camera"]
+HierarchyOrder.order = 30
+Name.value = "Hero Showcase Camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 50
+Camera.nearZ = 0.1
+Camera.farZ = 4000
+Camera.exposureControl = 0
+Camera.autoExposureMinEv = 4
+Camera.autoExposureMaxEv = 18
+Transform.position = (0, 5.5, -18.0)
+Transform.rotation = (0.087, 0.0, 0.0, 0.996)
+Transform.scale = (1, 1, 1)
+
+[entity id="post"]
+HierarchyOrder.order = 40
+Name.value = "Post Process & Sky Clouds"
+PostProcessVolume.enabled = true
+PostProcessVolume.weight = 1
+PostProcessVolume.isGlobal = true
+PostProcessVolume.look = Filmic
+VolumetricClouds.enabled = true
+VolumetricClouds.preset = 1
+VolumetricClouds.radius = 12000
+VolumetricClouds.altitude = 950
+VolumetricClouds.thickness = 1400
+ContrastAdaptiveSharpenEffect.enabled = true
+ContrastAdaptiveSharpenEffect.strength = 0.25
+ScreenSpaceReflectionsEffect.enabled = true
+ScreenSpaceReflectionsEffect.intensity = 0.75
+ScreenSpaceReflectionsEffect.maxDistance = 120
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="plaza_floor"]
+HierarchyOrder.order = 50
+Name.value = "Courtyard Plaza"
+Transform.position = (0, -0.5, 40)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (160, 1.0, 220)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_ground.material"]
+
+[entity id="near_pedestal_center"]
+HierarchyOrder.order = 60
+Name.value = "Near Hero Plinth"
+Transform.position = (0, 0.75, -6)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (2.4, 1.5, 2.4)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+
+[entity id="near_sphere_gold"]
+HierarchyOrder.order = 61
+Name.value = "Near Gold Sphere"
+Transform.position = (0, 2.4, -6)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.6, 1.6, 1.6)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/f82_gold.material"]
+
+[entity id="near_capsule_left"]
+HierarchyOrder.order = 62
+Name.value = "Near Brushed Steel Capsule"
+Transform.position = (-4.5, 1.6, -4)
+Transform.rotation = (0, 0.35, 0, 0.937)
+Transform.scale = (1.3, 1.8, 1.3)
+MeshRenderer.meshPrimitive = Capsule
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/anisotropy_brushed.material"]
+
+[entity id="near_sphere_right"]
+HierarchyOrder.order = 63
+Name.value = "Near Titanium Sphere"
+Transform.position = (4.5, 1.5, -4)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.5, 1.5, 1.5)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/iridescent_metal_titanium.material"]
+
+[entity id="mid_monolith_1"]
+HierarchyOrder.order = 70
+Name.value = "Mid Range Pylon West"
+Transform.position = (-12, 4.5, 18)
+Transform.rotation = (0, 0.25, 0, 0.968)
+Transform.scale = (3.5, 9.0, 3.5)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/oren_nayar_clay.material"]
+
+[entity id="mid_monolith_2"]
+HierarchyOrder.order = 71
+Name.value = "Mid Range Dome Center"
+Transform.position = (0, 3.5, 22)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (5.0, 5.0, 5.0)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/car_paint_coated_metallic.material"]
+
+[entity id="mid_monolith_3"]
+HierarchyOrder.order = 72
+Name.value = "Mid Range Pylon East"
+Transform.position = (12, 4.5, 18)
+Transform.rotation = (0, -0.25, 0, 0.968)
+Transform.scale = (3.5, 9.0, 3.5)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/oren_nayar_clay.material"]
+
+[entity id="far_spire_west"]
+HierarchyOrder.order = 80
+Name.value = "Far Basalt Spire West"
+Transform.position = (-28, 11.0, 75)
+Transform.rotation = (0, 0.18, 0, 0.984)
+Transform.scale = (7.0, 22.0, 7.0)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]
+
+[entity id="far_arch_center"]
+HierarchyOrder.order = 81
+Name.value = "Far Metallic Torus"
+Transform.position = (0, 9.0, 88)
+Transform.rotation = (0, 0.4, 0, 0.916)
+Transform.scale = (9.0, 9.0, 9.0)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/f82_gold.material"]
+
+[entity id="far_spire_east"]
+HierarchyOrder.order = 82
+Name.value = "Far Basalt Spire East"
+Transform.position = (28, 11.0, 75)
+Transform.rotation = (0, -0.18, 0, 0.984)
+Transform.scale = (7.0, 22.0, 7.0)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]

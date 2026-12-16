@@ -34,6 +34,14 @@ class ClusterLODSoftwareRasterNode final : public IRenderPipelineNode
     std::string m_HzbRef = Names::View::HZB;
     std::string m_DepthOutRef = "ClusterLODDepth";
     std::string m_NormalUvOutRef = "ClusterLODNormalUv";
+    std::string m_ViewOutRef = "ClusterLODView";
+    std::string m_InstancesOutRef = "ClusterLODInstances";
+    std::string m_ClustersOutRef = "ClusterLODClusters";
+    std::string m_CandidatesOutRef = "ClusterLODCandidates";
+    std::string m_VerticesOutRef = "ClusterLODVertices";
+    std::string m_IndicesOutRef = "ClusterLODIndices";
+    std::string m_MaterialsOutRef = "ClusterLODMaterials";
+    std::string m_CullStateOutRef = "ClusterLODCullState";
     float m_ErrorThresholdPx = 1.5f;
     float m_SwMaxDiameterPx = kClusterLODSoftwareMaxDiameterPx;
 

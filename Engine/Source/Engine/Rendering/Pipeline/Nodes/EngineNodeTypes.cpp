@@ -223,7 +223,8 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
                         {"candidates", RenderGraph::RGResourceKind::Buffer},
                         {"vertices", RenderGraph::RGResourceKind::Buffer},
                         {"indices", RenderGraph::RGResourceKind::Buffer},
-                        {"materials", RenderGraph::RGResourceKind::Buffer}},
+                        {"materials", RenderGraph::RGResourceKind::Buffer},
+                        {"cullState", RenderGraph::RGResourceKind::Buffer}},
             .PublishKeys = {{"output", "ClusterLODShadedColor"}}});
 
     (void)registry.RegisterNode<TemporalSuperResolutionNode>(
@@ -449,9 +450,28 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
     (void)registry.RegisterNode<ClusterLODSoftwareRasterNode>(
         "ClusterLODSoftwareRaster",
         /*perView*/ true,
-        RenderPipelineNodeResourceFields{.RefKeys = {{"hzb", RenderGraph::RGResourceKind::Texture},
-                                                     {"depthOut", RenderGraph::RGResourceKind::Texture},
-                                                     {"normalUvOut", RenderGraph::RGResourceKind::Texture}}});
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {{"hzb", RenderGraph::RGResourceKind::Texture},
+                        {"depthOut", RenderGraph::RGResourceKind::Texture},
+                        {"normalUvOut", RenderGraph::RGResourceKind::Texture},
+                        {"viewOut", RenderGraph::RGResourceKind::Buffer},
+                        {"instancesOut", RenderGraph::RGResourceKind::Buffer},
+                        {"clustersOut", RenderGraph::RGResourceKind::Buffer},
+                        {"candidatesOut", RenderGraph::RGResourceKind::Buffer},
+                        {"verticesOut", RenderGraph::RGResourceKind::Buffer},
+                        {"indicesOut", RenderGraph::RGResourceKind::Buffer},
+                        {"materialsOut", RenderGraph::RGResourceKind::Buffer},
+                        {"cullStateOut", RenderGraph::RGResourceKind::Buffer}},
+            .PublishKeys = {{"depthOut", "ClusterLODDepth"},
+                            {"normalUvOut", "ClusterLODNormalUv"},
+                            {"viewOut", "ClusterLODView"},
+                            {"instancesOut", "ClusterLODInstances"},
+                            {"clustersOut", "ClusterLODClusters"},
+                            {"candidatesOut", "ClusterLODCandidates"},
+                            {"verticesOut", "ClusterLODVertices"},
+                            {"indicesOut", "ClusterLODIndices"},
+                            {"materialsOut", "ClusterLODMaterials"},
+                            {"cullStateOut", "ClusterLODCullState"}}});
 
     (void)registry.RegisterNode<LensDistortionNode>(
         "LensDistortion",

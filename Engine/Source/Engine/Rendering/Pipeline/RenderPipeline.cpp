@@ -3777,7 +3777,7 @@ PipelineBufferBindingRG ViewDeclare::ResolveBuffer(std::string_view ref) const
 {
     if (!m_Instance)
         return {};
-    if (auto b = m_Instance->TableBuffer(View.id, ref); b.IsValid())
+    if (auto b = m_Instance->TableBuffer(View.id, ref); b.Buffer.IsValid() || b.Graph.IsValid())
         return b;
     return m_Instance->MaterializeBuffer(Frame, View.id, ref, RenderWidth, RenderHeight);
 }

@@ -1,6 +1,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.h"
 
 #include "Engine/Rendering/ClusterLOD/ClusterLODFeature.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShade.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -48,6 +49,22 @@ bool ClusterLODSoftwareRasterNode::Initialize(std::string nodeId, std::string no
                 m_DepthOutRef = j["depthOut"].get<std::string>();
             if (j.contains("normalUvOut") && j["normalUvOut"].is_string())
                 m_NormalUvOutRef = j["normalUvOut"].get<std::string>();
+            if (j.contains("viewOut") && j["viewOut"].is_string())
+                m_ViewOutRef = j["viewOut"].get<std::string>();
+            if (j.contains("instancesOut") && j["instancesOut"].is_string())
+                m_InstancesOutRef = j["instancesOut"].get<std::string>();
+            if (j.contains("clustersOut") && j["clustersOut"].is_string())
+                m_ClustersOutRef = j["clustersOut"].get<std::string>();
+            if (j.contains("candidatesOut") && j["candidatesOut"].is_string())
+                m_CandidatesOutRef = j["candidatesOut"].get<std::string>();
+            if (j.contains("verticesOut") && j["verticesOut"].is_string())
+                m_VerticesOutRef = j["verticesOut"].get<std::string>();
+            if (j.contains("indicesOut") && j["indicesOut"].is_string())
+                m_IndicesOutRef = j["indicesOut"].get<std::string>();
+            if (j.contains("materialsOut") && j["materialsOut"].is_string())
+                m_MaterialsOutRef = j["materialsOut"].get<std::string>();
+            if (j.contains("cullStateOut") && j["cullStateOut"].is_string())
+                m_CullStateOutRef = j["cullStateOut"].get<std::string>();
             if (j.contains("errorThresholdPx") && j["errorThresholdPx"].is_number())
                 m_ErrorThresholdPx = std::max(j["errorThresholdPx"].get<float>(), 0.1f);
             if (j.contains("swMaxDiameterPx") && j["swMaxDiameterPx"].is_number())
@@ -167,7 +184,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         BufferDesc bd{};
         bd.size = std::max<uint64>(bytes, 16ull);
         bd.stride = sizeof(uint32);
-        bd.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst |
+        bd.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst | BufferUsage::TransferSrc |
                                        (indirect ? BufferUsage::Indirect : BufferUsage::None));
         bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
         bd.debugName = suffix;
@@ -199,6 +216,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     const uint64 candBytes = static_cast<uint64>(maxCandCap) * sizeof(ClusterLODVisibleClusterGPU);
     const uint64 visEntryBytes = static_cast<uint64>(visCap) * sizeof(ClusterLODVisibleClusterGPU);
     const uint64 hwDrawBytes = static_cast<uint64>(visCap) * sizeof(ClusterLODDrawIndexedIndirectGPU);
+    const uint64 matBytes = static_cast<uint64>(std::max<uint32>(1u, instCount)) * sizeof(ClusterLODVisMaterialGPU);
     const uint64 pageBytes = static_cast<uint64>(pageSlots) * sizeof(uint32);
     const uint64 visitedBytes = static_cast<uint64>(visitedSlots) * sizeof(uint32);
     const uint64 visBufBytes = std::max<uint64>(visPixelWords * sizeof(uint32), 16ull);
@@ -218,6 +236,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     const auto visBufferBuf = makeStorageBuf("CLOD.VisBuffer", visBufBytes);
     const auto dagStateBuf = makeStorageBuf("CLOD.DagState", sizeof(ClusterLODDagStateGPU));
     const auto cullStateBuf = makeStorageBuf("CLOD.CullState", sizeof(ClusterLODCullStateGPU));
+    const auto materialsBuf = makeStorageBuf("CLOD.Materials", matBytes);
     const auto indirectBuf = makeStorageBuf("CLOD.IndirectArgs", sizeof(ClusterLODIndirectArgsGPU), true);
     const auto hwDrawsBuf = makeStorageBuf("CLOD.HwDraws", hwDrawBytes, true);
 
@@ -231,9 +250,10 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     const auto rootUp = d.Frame.AllocUpload(rootSeedBytes, 16u);
     const auto dagStateUp = d.Frame.AllocUpload(sizeof(ClusterLODDagStateGPU), 16u);
     const auto cullStateUp = d.Frame.AllocUpload(sizeof(ClusterLODCullStateGPU), 16u);
+    const auto matUp = d.Frame.AllocUpload(matBytes, 16u);
     const auto indInitUp = d.Frame.AllocUpload(sizeof(ClusterLODIndirectArgsGPU), 16u);
     if (!viewUp.Ptr || !instUp.Ptr || !nodeUp.Ptr || !clusterUp.Ptr || !vertUp.Ptr || !idxUp.Ptr ||
-        !rootUp.Ptr || !dagStateUp.Ptr || !cullStateUp.Ptr || !indInitUp.Ptr)
+        !rootUp.Ptr || !dagStateUp.Ptr || !cullStateUp.Ptr || !matUp.Ptr || !indInitUp.Ptr)
         return;
 
     std::memcpy(viewUp.Ptr, &viewGpu, sizeof(ClusterLODCullViewGPU));
@@ -275,6 +295,18 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     initCull.visibleCapacity = visCap;
     std::memcpy(cullStateUp.Ptr, &initCull, sizeof(initCull));
 
+    {
+        const uint32 matCount = std::max<uint32>(1u, instCount);
+        auto* outMats = static_cast<ClusterLODVisMaterialGPU*>(matUp.Ptr);
+        for (uint32 m = 0u; m < matCount; ++m)
+        {
+            outMats[m] = ClusterLODVisMaterialGPU{};
+            outMats[m].BaseColorAndAlpha = Mathematics::Vector4{0.78f, 0.78f, 0.80f, 1.0f};
+            outMats[m].EmissiveAndRoughness = Mathematics::Vector4{0.0f, 0.0f, 0.0f, 0.55f};
+            outMats[m].MetallicAoAndFlags = Mathematics::Vector4{0.0f, 1.0f, 1.0f, 0.0f};
+        }
+    }
+
     ClusterLODIndirectArgsGPU initInd{};
     std::memcpy(indInitUp.Ptr, &initInd, sizeof(initInd));
 
@@ -291,6 +323,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
             p.Write(queueABuf, RenderGraph::RGBufferWrite::CopyDst);
             p.Write(dagStateBuf, RenderGraph::RGBufferWrite::CopyDst);
             p.Write(cullStateBuf, RenderGraph::RGBufferWrite::CopyDst);
+            p.Write(materialsBuf, RenderGraph::RGBufferWrite::CopyDst);
             p.Write(indirectBuf, RenderGraph::RGBufferWrite::CopyDst);
             p.Write(pageReqBuf, RenderGraph::RGBufferWrite::CopyDst);
             p.Write(visitedBuf, RenderGraph::RGBufferWrite::CopyDst);
@@ -313,6 +346,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                            dagStateUp.Offset, 0u);
             cl->CopyBuffer(cullStateUp.Buffer, ctx.GetBuffer(cullStateBuf), sizeof(ClusterLODCullStateGPU),
                            cullStateUp.Offset, 0u);
+            cl->CopyBuffer(matUp.Buffer, ctx.GetBuffer(materialsBuf), matBytes, matUp.Offset, 0u);
             cl->CopyBuffer(indInitUp.Buffer, ctx.GetBuffer(indirectBuf), sizeof(ClusterLODIndirectArgsGPU),
                            indInitUp.Offset, 0u);
             cl->FillBuffer(ctx.GetBuffer(pageReqBuf), 0u, pageBytes, 0u);
@@ -582,6 +616,20 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         d.PublishTexture(m_DepthOutRef, outDepth);
     if (!m_NormalUvOutRef.empty())
         d.PublishTexture(m_NormalUvOutRef, outNormalUv);
+
+    auto publishRgBuf = [&d](const std::string& key, RenderGraph::RGBuffer buf, uint64 bytes)
+    {
+        if (!key.empty() && buf.IsValid())
+            d.PublishBuffer(key, PipelineBufferBindingRG{{}, 0u, bytes, buf});
+    };
+    publishRgBuf(m_ViewOutRef, viewUniformBuf, sizeof(ClusterLODCullViewGPU));
+    publishRgBuf(m_InstancesOutRef, instancesBuf, instBytes);
+    publishRgBuf(m_ClustersOutRef, clustersBuf, clusterBytes);
+    publishRgBuf(m_CandidatesOutRef, candBuf, candBytes);
+    publishRgBuf(m_VerticesOutRef, verticesBuf, vertBytes);
+    publishRgBuf(m_IndicesOutRef, indicesBuf, idxBytes);
+    publishRgBuf(m_MaterialsOutRef, materialsBuf, matBytes);
+    publishRgBuf(m_CullStateOutRef, cullStateBuf, sizeof(ClusterLODCullStateGPU));
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

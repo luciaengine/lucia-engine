@@ -190,18 +190,21 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     const uint64_t verticesBytes = inputs.VerticesBytes;
     const RenderGraph::RGBuffer indicesBuf = inputs.IndicesBuffer;
     const uint64_t indicesBytes = inputs.IndicesBytes;
+    const RenderGraph::RGBuffer srcCullStateBuf = inputs.CullStateBuffer;
 
-    // 0. Clear VisBuffer & Retry/PageReq and initialize CullState.visibleCapacity
+    // 0. Clear VisBuffer & Retry/PageReq and initialize CullState.visibleCapacity (plus upstream gpuCandidateCount)
     frame.AddPass(
         "CLODPipe.ClearAndInit", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
         {
+            if (srcCullStateBuf.IsValid())
+                builder.Read(srcCullStateBuf, RenderGraph::RGBufferRead::CopySrc);
             builder.Write(visBuf, RenderGraph::RGBufferWrite::CopyDst);
             builder.Write(cullState, RenderGraph::RGBufferWrite::CopyDst);
             builder.Write(pageReqBuf, RenderGraph::RGBufferWrite::CopyDst);
         },
-        [visBuf, visBufferBytes, cullState, pageReqBuf, stateInitBuf,
-         stateInitOffset](RenderGraph::RGContext& ctx)
+        [visBuf, visBufferBytes, cullState, pageReqBuf, stateInitBuf, stateInitOffset,
+         srcCullStateBuf](RenderGraph::RGContext& ctx)
         {
             if (!ctx.Cmd)
                 return;
@@ -209,6 +212,12 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
             ctx.Cmd->FillBuffer(ctx.GetBuffer(pageReqBuf), 0u, 256u * sizeof(uint32_t), 0u);
             ctx.Cmd->CopyBuffer(stateInitBuf, ctx.GetBuffer(cullState), sizeof(ClusterLODCullStateGPU), stateInitOffset,
                                 0u);
+            if (srcCullStateBuf.IsValid())
+            {
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(srcCullStateBuf), ctx.GetBuffer(cullState), sizeof(uint32_t),
+                                    offsetof(ClusterLODCullStateGPU, gpuCandidateCount),
+                                    offsetof(ClusterLODCullStateGPU, gpuCandidateCount));
+            }
         });
 
     // 1. GPU ClusterLOD Frustum + LOD Error Cull + Dual-Ended SW/HW Split
