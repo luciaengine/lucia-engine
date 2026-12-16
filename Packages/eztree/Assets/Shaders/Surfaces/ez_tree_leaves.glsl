@@ -51,6 +51,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // (TextureCook) needs neither: skip derivatives/tail math and read the mip-filtered alpha directly.
     float tailWeight = 0.0;
     vec4 shapeSample;
+    float leafAlpha;
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
     vec2 uvDx = vec2(0.0);
     vec2 uvDy = vec2(0.0);
@@ -59,6 +60,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (Mat.AlbedoCoverageKept != 0u)
     {
         shapeSample = texture(albedoMap, uvAlbedo);
+        leafAlpha = GE_EZTreeLeafAlpha(shapeSample);
+        o.opacity = leafAlpha * Mat.uBaseColor.a;
     }
     else
     {
@@ -77,15 +80,17 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         vec2 shapeDx = boundShape ? vec2(shapeGradient, 0.0) : uvDx;
         vec2 shapeDy = boundShape ? vec2(0.0, shapeGradient) : uvDy;
         shapeSample = textureGrad(albedoMap, uvAlbedo, shapeDx, shapeDy);
+        leafAlpha = GE_EZTreeLeafAlpha(shapeSample);
+        o.opacity = GE_MaskCoverageLeafOpacity(leafAlpha, Mat.uBaseColor.a,
+                                               clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, sIn.uv1.x);
     }
-    o.opacity = GE_MaskCoverageLeafOpacity(GE_EZTreeLeafAlpha(shapeSample), Mat.uBaseColor.a,
-                                              clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, sIn.uv1.x);
 
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
     vec2 uvMR = GE_TransformUV(sIn.uv0, sIn.textureST[2], sIn.textureST2[2]);
     vec2 uvNormal = GE_TransformUV(sIn.uv0, sIn.textureST[1], sIn.textureST2[1]);
     vec4 albedo = boundShape ? textureGrad(albedoMap, uvAlbedo, uvDx, uvDy) : shapeSample;
-    float colorTrust = max(smoothstep(0.45, 0.95, GE_EZTreeLeafAlpha(albedo)), tailWeight);
+    float colorAlpha = boundShape ? GE_EZTreeLeafAlpha(albedo) : leafAlpha;
+    float colorTrust = max(smoothstep(0.45, 0.95, colorAlpha), tailWeight);
     vec3 leafColor = mix(Mat.uBaseColor.rgb, albedo.rgb, colorTrust);
     o.baseColor = leafColor * Mat.uBaseColor.rgb;
 

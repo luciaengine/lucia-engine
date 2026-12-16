@@ -1351,3 +1351,24 @@ TEST(EZTreeShaderContract, WindModifierFastPathsZeroWeatherVolumes)
     ASSERT_NE(resolvePos, std::string::npos);
     EXPECT_LT(fastPathPos, resolvePos);
 }
+
+TEST(EZTreeShaderContract, LeavesFastPathSkipsStochasticCoverageWhenBaked)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string leaves =
+        ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/Surfaces/ez_tree_leaves.glsl");
+    ASSERT_FALSE(leaves.empty());
+
+    const size_t fastBranchPos = leaves.find("if (Mat.AlbedoCoverageKept != 0u)");
+    const size_t bakedOpacityPos = leaves.find("o.opacity = leafAlpha * Mat.uBaseColor.a;");
+    const size_t elsePos = leaves.find("else", fastBranchPos);
+    const size_t stochasticPos = leaves.find("GE_MaskCoverageLeafOpacity");
+    ASSERT_NE(fastBranchPos, std::string::npos);
+    ASSERT_NE(bakedOpacityPos, std::string::npos);
+    ASSERT_NE(elsePos, std::string::npos);
+    ASSERT_NE(stochasticPos, std::string::npos);
+    EXPECT_LT(fastBranchPos, bakedOpacityPos);
+    EXPECT_LT(bakedOpacityPos, elsePos);
+    EXPECT_LT(elsePos, stochasticPos);
+    EXPECT_NE(leaves.find("boundShape ? GE_EZTreeLeafAlpha(albedo) : leafAlpha"), std::string::npos);
+}
