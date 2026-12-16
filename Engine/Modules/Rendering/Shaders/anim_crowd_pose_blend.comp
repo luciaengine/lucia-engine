@@ -1,0 +1,412 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room multi-clip crowd pose blend compute pass.
+// One workgroup evaluates and blends up to 4 weighted animation clips for a single
+// instance on the shared skeleton/clip buffers, applies optional root-motion locks,
+// walks the skeleton hierarchy in level order, and stores affine 3x4 skinning
+// matrices directly into BonePaletteAtlas via bone_palette.glsl.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+const uint kMaxBones = 256u;
+const uint kMaxHierarchyLevels = 64u;
+const uint kMaxBlendClips = 4u;
+const uint kFlagLockRootXZ = 1u;
+const uint kFlagLockRootY = 2u;
+
+struct SkeletonHeader {
+    uint boneCount;
+    uint skinJointCount;
+    uint levelCount;
+    uint parentsOffset;
+    uint restTRSOffset;
+    uint restLocalMatOffset;
+    uint inverseBindOffset;
+    uint jointBonesOffset;
+    uint levelOffsetsOffset;
+    uint boneNodesOffset;
+    uint _pad0[2];
+    mat4 meshRootInverse;
+    uint _pad1[4];
+};
+
+struct ClipHeader {
+    float duration;
+    uint channelCount;
+    uint channelDescOffset;
+    uint keyframeDataOffset;
+    uint boneChannelStartOffset;
+    uint boneChannelCountOffset;
+    uint boneCount;
+    uint _pad[9];
+};
+
+struct CrowdBlendClipSample {
+    uint clipGPUIndex;
+    float time;
+    float weight;
+    uint _pad;
+};
+
+struct CrowdBlendInstance {
+    uint skeletonGPUIndex;
+    uint atlasOutputOffset;
+    uint runtimeId;
+    uint flags; // bits 0..1: lock flags, bits 8..11: clipCount (0..4)
+    CrowdBlendClipSample clips[4];
+    uint rootBoneIndex;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer SkeletonHeaders {
+    SkeletonHeader headers[];
+} skelHeaders;
+
+layout(set = 0, binding = 1, std430) restrict readonly buffer SkeletonData {
+    uint data[];
+} skelData;
+
+layout(set = 0, binding = 2, std430) restrict readonly buffer ClipHeaders {
+    ClipHeader headers[];
+} clipHeaders;
+
+layout(set = 0, binding = 3, std430) restrict readonly buffer ClipData {
+    uint data[];
+} clipData;
+
+layout(set = 0, binding = 4, std430) restrict readonly buffer CrowdBlendInstances {
+    CrowdBlendInstance instances[];
+} crowdInstances;
+
+layout(set = 0, binding = 5, std430) restrict GE_STORAGE_WRITEONLY buffer BonePaletteAtlasSSBO {
+    vec4 rows[];
+} BonePaletteAtlas;
+
+layout(set = 0, binding = 6, std430) restrict readonly buffer RuntimeVisibleSSBO {
+    uint runtimeVisible[];
+} RuntimeVisible;
+
+#define GE_BONE_PALETTE_WRITABLE
+#include "Includes/bone_palette.glsl"
+
+layout(push_constant) uniform PushConstants {
+    uint instanceCount;
+    uint gateEnabled;
+    uint runtimeVisibleCap;
+    uint _pad;
+};
+
+shared vec4 s_world[3u * kMaxBones];
+
+float readSkelFloat(uint bufferOffset) {
+    return uintBitsToFloat(skelData.data[bufferOffset]);
+}
+
+float readClipFloat(uint bufferOffset) {
+    return uintBitsToFloat(clipData.data[bufferOffset]);
+}
+
+mat4 readMat4(uint baseOffset) {
+    return mat4(
+        readSkelFloat(baseOffset +  0u), readSkelFloat(baseOffset +  1u), readSkelFloat(baseOffset +  2u), readSkelFloat(baseOffset +  3u),
+        readSkelFloat(baseOffset +  4u), readSkelFloat(baseOffset +  5u), readSkelFloat(baseOffset +  6u), readSkelFloat(baseOffset +  7u),
+        readSkelFloat(baseOffset +  8u), readSkelFloat(baseOffset +  9u), readSkelFloat(baseOffset + 10u), readSkelFloat(baseOffset + 11u),
+        readSkelFloat(baseOffset + 12u), readSkelFloat(baseOffset + 13u), readSkelFloat(baseOffset + 14u), readSkelFloat(baseOffset + 15u)
+    );
+}
+
+void storeBoneRows(uint bone, mat4 m) {
+    uint base = 3u * bone;
+    s_world[base + 0u] = vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
+    s_world[base + 1u] = vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
+    s_world[base + 2u] = vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+}
+
+mat4 loadBoneMatrix(uint bone) {
+    uint base = 3u * bone;
+    vec4 row0 = s_world[base + 0u];
+    vec4 row1 = s_world[base + 1u];
+    vec4 row2 = s_world[base + 2u];
+    return mat4(row0.x, row1.x, row2.x, 0.0,
+                row0.y, row1.y, row2.y, 0.0,
+                row0.z, row1.z, row2.z, 0.0,
+                row0.w, row1.w, row2.w, 1.0);
+}
+
+mat3 quatToMat3(vec4 q) {
+    float w = q.w, x = q.x, y = q.y, z = q.z;
+    float x2 = x + x, y2 = y + y, z2 = z + z;
+    float xx = x * x2, xy = x * y2, xz = x * z2;
+    float yy = y * y2, yz = y * z2, zz = z * z2;
+    float wx = w * x2, wy = w * y2, wz = w * z2;
+    return mat3(
+        1.0 - (yy + zz), xy + wz,         xz - wy,
+        xy - wz,          1.0 - (xx + zz), yz + wx,
+        xz + wy,          yz - wx,          1.0 - (xx + yy)
+    );
+}
+
+mat4 buildLocalTRS(vec3 t, vec4 r_xyzw, vec3 s) {
+    mat3 R = quatToMat3(r_xyzw);
+    mat4 m;
+    m[0] = vec4(R[0] * s.x, 0.0);
+    m[1] = vec4(R[1] * s.y, 0.0);
+    m[2] = vec4(R[2] * s.z, 0.0);
+    m[3] = vec4(t, 1.0);
+    return m;
+}
+
+vec4 qslerp(vec4 q0, vec4 q1, float t) {
+    float d = dot(q0, q1);
+    if (d < 0.0) { q1 = -q1; d = -d; }
+    if (d > 0.9995) return normalize(mix(q0, q1, t));
+    float theta = acos(clamp(d, -1.0, 1.0));
+    float sinTheta = sin(theta);
+    float w0 = sin((1.0 - t) * theta) / sinTheta;
+    float w1 = sin(t * theta) / sinTheta;
+    return w0 * q0 + w1 * q1;
+}
+
+float evalCubicHermite(float v0, float outTan, float outWt,
+                       float v1, float inTan, float inWt,
+                       float dt, float alpha) {
+    float c0dt = dt * clamp(outWt, 0.05, 0.49);
+    float c1dt = dt * clamp(inWt, 0.05, 0.49);
+    float c0 = v0 + outTan * c0dt;
+    float c1 = v1 - inTan * c1dt;
+    float u2 = alpha * alpha;
+    float u3 = u2 * alpha;
+    float inv = 1.0 - alpha;
+    float inv2 = inv * inv;
+    float inv3 = inv2 * inv;
+    return inv3 * v0 + 3.0 * inv2 * alpha * c0 + 3.0 * inv * u2 * c1 + u3 * v1;
+}
+
+void sampleChannel(uint clipDataBase, uint channelDescBase, float time,
+                   inout vec3 translation, inout vec4 rotation, inout vec3 scale, inout bool moved) {
+    uint descBase = channelDescBase;
+    uint pathInterp = clipData.data[descBase + 1u];
+    uint kfOffset   = clipData.data[descBase + 2u];
+    uint kfCount    = clipData.data[descBase + 3u];
+
+    if (kfCount == 0u) return;
+
+    uint path = pathInterp & 3u;
+    uint interp = (pathInterp >> 2u) & 3u;
+    uint stride = pathInterp >> 8u;
+    uint components = path == 1u ? 4u : 3u;
+    uint keyBase = clipDataBase + kfOffset;
+    uint lower = 0u;
+    uint upper = kfCount;
+    while (lower < upper) {
+        uint middle = lower + (upper - lower) / 2u;
+        if (readClipFloat(keyBase + middle * stride) < time)
+            lower = middle + 1u;
+        else
+            upper = middle;
+    }
+    uint first = lower == 0u ? 0u : lower - 1u;
+    uint second = min(lower, kfCount - 1u);
+    uint firstBase = keyBase + first * stride;
+    uint secondBase = keyBase + second * stride;
+    float start = readClipFloat(firstBase);
+    float duration = readClipFloat(secondBase) - start;
+    float alpha = duration > 0.0 ? clamp((time - start) / duration, 0.0, 1.0) : 0.0;
+    uint flags = clipData.data[firstBase + 1u];
+    if ((flags & 4u) != 0u)
+        interp = flags & 3u;
+    vec4 firstValue = vec4(0.0);
+    vec4 secondValue = vec4(0.0);
+    for (uint component = 0u; component < components; ++component) {
+        firstValue[component] = readClipFloat(firstBase + 2u + component);
+        secondValue[component] = readClipFloat(secondBase + 2u + component);
+    }
+    vec4 value;
+    if (interp == 1u || duration <= 0.0) {
+        value = firstValue;
+    } else if (interp == 2u) {
+        value = vec4(0.0);
+        for (uint component = 0u; component < components; ++component) {
+            value[component] = evalCubicHermite(firstValue[component],
+                readClipFloat(firstBase + 2u + components * 2u + component),
+                readClipFloat(firstBase + 2u + components * 4u + component), secondValue[component],
+                readClipFloat(secondBase + 2u + components + component),
+                readClipFloat(secondBase + 2u + components * 3u + component), duration, alpha);
+        }
+        if (path == 1u)
+            value = normalize(value);
+    } else if (path == 1u) {
+        value = qslerp(firstValue, secondValue, alpha);
+    } else {
+        value = mix(firstValue, secondValue, alpha);
+    }
+    if (path == 0u)
+        translation = value.xyz;
+    else if (path == 1u)
+        rotation = value;
+    else
+        scale = value.xyz;
+    moved = true;
+}
+
+void composeLevel(uint levelOffsetsOffset, uint parentsOffset, uint level, uint boneCount, uint tid) {
+    uint levelStart = skelData.data[levelOffsetsOffset + level];
+    uint levelEnd   = min(skelData.data[levelOffsetsOffset + level + 1u], boneCount);
+    for (uint bone = levelStart + tid; bone < levelEnd; bone += 64u) {
+        uint parent = skelData.data[parentsOffset + bone];
+        if (parent < bone) {
+            uint parentBase = 3u * parent;
+            uint base = 3u * bone;
+            vec4 parent0 = s_world[parentBase + 0u];
+            vec4 parent1 = s_world[parentBase + 1u];
+            vec4 parent2 = s_world[parentBase + 2u];
+            vec4 local0 = s_world[base + 0u];
+            vec4 local1 = s_world[base + 1u];
+            vec4 local2 = s_world[base + 2u];
+            s_world[base + 0u] = parent0.x * local0 + parent0.y * local1 + parent0.z * local2 + vec4(0.0, 0.0, 0.0, parent0.w);
+            s_world[base + 1u] = parent1.x * local0 + parent1.y * local1 + parent1.z * local2 + vec4(0.0, 0.0, 0.0, parent1.w);
+            s_world[base + 2u] = parent2.x * local0 + parent2.y * local1 + parent2.z * local2 + vec4(0.0, 0.0, 0.0, parent2.w);
+        }
+    }
+}
+
+void main() {
+    uint instanceIdx = gl_WorkGroupID.x;
+    if (instanceIdx >= instanceCount)
+        return;
+
+    CrowdBlendInstance inst = crowdInstances.instances[instanceIdx];
+    if (gateEnabled != 0u && inst.runtimeId != 0u && inst.runtimeId < runtimeVisibleCap) {
+        if (RuntimeVisible.runtimeVisible[inst.runtimeId] == 0u)
+            return;
+    }
+
+    SkeletonHeader skel = skelHeaders.headers[inst.skeletonGPUIndex];
+    uint boneCount = min(skel.boneCount, kMaxBones);
+    uint clipCount = min((inst.flags >> 8u) & 0xFu, kMaxBlendClips);
+    uint tid = gl_LocalInvocationIndex;
+
+    // Phase 1: sample active clips for each bone and blend into local TRS.
+    for (uint bone = tid; bone < boneCount; bone += 64u) {
+        uint trsBase = skel.restTRSOffset + bone * 10u;
+        vec3 restT = vec3(readSkelFloat(trsBase), readSkelFloat(trsBase + 1u), readSkelFloat(trsBase + 2u));
+        vec4 restR = normalize(vec4(readSkelFloat(trsBase + 3u), readSkelFloat(trsBase + 4u),
+                                    readSkelFloat(trsBase + 5u), readSkelFloat(trsBase + 6u)));
+        vec3 restS = vec3(readSkelFloat(trsBase + 7u), readSkelFloat(trsBase + 8u), readSkelFloat(trsBase + 9u));
+        uint node = skelData.data[skel.boneNodesOffset + bone];
+
+        vec3 tSamples[4];
+        vec4 rSamples[4];
+        vec3 sSamples[4];
+        float wSamples[4];
+        uint activeCount = 0u;
+        float weightSum = 0.0;
+        bool anyMoved = false;
+
+        for (uint ci = 0u; ci < clipCount; ++ci) {
+            CrowdBlendClipSample cs = inst.clips[ci];
+            if (cs.weight <= 0.0)
+                continue;
+
+            vec3 translation = restT;
+            vec4 rotation = restR;
+            vec3 scale = restS;
+            bool moved = false;
+
+            ClipHeader clip = clipHeaders.headers[cs.clipGPUIndex];
+            if (clip.channelCount > 0u && node < clip.boneCount) {
+                uint chStart = clipData.data[clip.boneChannelStartOffset + node];
+                uint chCount = clipData.data[clip.boneChannelCountOffset + node];
+                for (uint c = 0u; c < chCount; ++c) {
+                    uint channelBase = clip.channelDescOffset + (chStart + c) * 4u;
+                    sampleChannel(clip.keyframeDataOffset, channelBase, cs.time,
+                                  translation, rotation, scale, moved);
+                }
+            }
+
+            tSamples[activeCount] = translation;
+            rSamples[activeCount] = normalize(rotation);
+            sSamples[activeCount] = scale;
+            wSamples[activeCount] = cs.weight;
+            weightSum += cs.weight;
+            anyMoved = anyMoved || moved;
+            ++activeCount;
+        }
+
+        vec3 finalT = restT;
+        vec4 finalR = restR;
+        vec3 finalS = restS;
+        bool writeTRS = anyMoved;
+
+        if (activeCount > 0u && weightSum > 0.0) {
+            if (activeCount == 1u) {
+                finalT = tSamples[0];
+                finalR = rSamples[0];
+                finalS = sSamples[0];
+            } else if (activeCount == 2u) {
+                float alpha = clamp(wSamples[1] / weightSum, 0.0, 1.0);
+                finalT = mix(tSamples[0], tSamples[1], alpha);
+                finalR = qslerp(rSamples[0], rSamples[1], alpha);
+                finalS = mix(sSamples[0], sSamples[1], alpha);
+            } else {
+                vec3 tAcc = vec3(0.0);
+                vec4 rAcc = vec4(0.0);
+                vec3 sAcc = vec3(0.0);
+                vec4 qRef = rSamples[0];
+                float invSum = 1.0 / weightSum;
+                for (uint k = 0u; k < activeCount; ++k) {
+                    float w = wSamples[k] * invSum;
+                    vec4 q = rSamples[k];
+                    if (dot(qRef, q) < 0.0)
+                        q = -q;
+                    tAcc += tSamples[k] * w;
+                    rAcc += q * w;
+                    sAcc += sSamples[k] * w;
+                }
+                finalT = tAcc;
+                float lenQ = length(rAcc);
+                finalR = (lenQ > 1e-6) ? (rAcc / lenQ) : qRef;
+                finalS = sAcc;
+            }
+        }
+
+        if (bone == inst.rootBoneIndex) {
+            if ((inst.flags & kFlagLockRootXZ) != 0u) {
+                finalT.x = restT.x;
+                finalT.z = restT.z;
+                writeTRS = true;
+            }
+            if ((inst.flags & kFlagLockRootY) != 0u) {
+                finalT.y = restT.y;
+                writeTRS = true;
+            }
+        }
+
+        mat4 local = writeTRS ? buildLocalTRS(finalT, finalR, finalS)
+                              : readMat4(skel.restLocalMatOffset + bone * 16u);
+        storeBoneRows(bone, local);
+    }
+    barrier();
+
+    // Phase 2: hierarchy composition in topological level order.
+    for (uint level = 1u; level < skel.levelCount; ++level) {
+        composeLevel(skel.levelOffsetsOffset, skel.parentsOffset, level, boneCount, tid);
+        barrier();
+    }
+
+    // Phase 3: write skinning matrices to BonePaletteAtlas.
+    uint jointCount = skel.skinJointCount;
+    mat4 meshRootInv = skel.meshRootInverse;
+    for (uint joint = tid; joint < jointCount; joint += 64u) {
+        uint bone = skelData.data[skel.jointBonesOffset + joint];
+        if (bone < boneCount) {
+            mat4 inverseBind = readMat4(skel.inverseBindOffset + joint * 16u);
+            mat4 skinMat = meshRootInv * loadBoneMatrix(bone) * inverseBind;
+            ge_StoreBonePalette(inst.atlasOutputOffset, joint, skinMat);
+        }
+    }
+}

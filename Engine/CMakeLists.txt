@@ -182,6 +182,8 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/AnimationEventDispatch.cpp
 	Source/Engine/Rendering/GPUAnimationDataStore.cpp
 	Source/Engine/Rendering/AnimationComputePass.cpp
+	Source/Engine/Rendering/CrowdPoseBlendPass.cpp
+	Source/Engine/Rendering/SkinnedMeshletBoundsPass.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
 	Source/Engine/Rendering/RetargetFullPass.cpp
 	Source/Engine/Rendering/RetargetSubmission.cpp
@@ -3024,6 +3026,23 @@ endif()
 			    ge_set_output_tests(RetainedTransformStreamTests)
 			    ge_stage_runtime_dependencies(RetainedTransformStreamTests)
 			    add_test(NAME RetainedTransformStreamTests COMMAND $<TARGET_FILE:RetainedTransformStreamTests>)
+
+			    # Clean-room GPU multi-clip crowd pose blend + GPU skinned meshlet bounds.
+			    add_executable(CrowdPoseAndSkinnedBoundsTests
+			        Tests/CrowdPoseAndSkinnedBoundsTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(CrowdPoseAndSkinnedBoundsTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(CrowdPoseAndSkinnedBoundsTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(CrowdPoseAndSkinnedBoundsTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(CrowdPoseAndSkinnedBoundsTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(CrowdPoseAndSkinnedBoundsTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(CrowdPoseAndSkinnedBoundsTests)
+			    ge_stage_runtime_dependencies(CrowdPoseAndSkinnedBoundsTests)
+			    add_test(NAME CrowdPoseAndSkinnedBoundsTests COMMAND $<TARGET_FILE:CrowdPoseAndSkinnedBoundsTests>)
 
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.

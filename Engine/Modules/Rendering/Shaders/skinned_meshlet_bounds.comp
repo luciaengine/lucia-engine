@@ -1,0 +1,160 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room GPU skinned meshlet world bounds update.
+// Evaluates conservative convex-hull world AABB and bounding sphere per skinned
+// meshlet by transforming each meshlet's rest-pose AABB through up to 4 top-weighted
+// bone skinning matrices read from BonePaletteAtlas + the instance worldMatrix.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct SkinnedMeshletDesc {
+    float restMinX;
+    float restMinY;
+    float restMinZ;
+    uint boneCount;
+    float restMaxX;
+    float restMaxY;
+    float restMaxZ;
+    float paddingRadius;
+    uvec4 boneIndices;
+};
+
+struct SkinnedMeshletWorkItem {
+    mat4 worldMatrix;
+    uint atlasBoneOffset;
+    uint firstMeshlet;
+    uint meshletCount;
+    uint outputOffset;
+    uint prefixStart;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+};
+
+struct SkinnedMeshletBounds {
+    vec4 worldSphere; // xyz = center, w = radius
+    float worldMinX;
+    float worldMinY;
+    float worldMinZ;
+    uint flags;
+    float worldMaxX;
+    float worldMaxY;
+    float worldMaxZ;
+    float _pad;
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer SkinnedMeshletDescs {
+    SkinnedMeshletDesc descs[];
+} meshletDescs;
+
+layout(set = 0, binding = 1, std430) restrict readonly buffer SkinnedMeshletWorkItems {
+    SkinnedMeshletWorkItem items[];
+} workItems;
+
+layout(set = 0, binding = 2, std430) restrict readonly buffer BonePaletteAtlasSSBO {
+    vec4 rows[];
+} BonePaletteAtlas;
+
+layout(set = 0, binding = 3, std430) restrict GE_STORAGE_WRITEONLY buffer SkinnedMeshletBoundsOut {
+    SkinnedMeshletBounds bounds[];
+} outBounds;
+
+#define GE_BONE_PALETTE_READABLE
+#include "Includes/bone_palette.glsl"
+
+layout(push_constant) uniform PushConstants {
+    uint totalMeshlets;
+    uint workItemCount;
+    uint _pad0;
+    uint _pad1;
+};
+
+mat4 loadSkinMatrix(uint atlasBoneOffset, uint localBoneIdx) {
+    vec4 r0, r1, r2;
+    ge_LoadBoneRows(atlasBoneOffset, localBoneIdx, r0, r1, r2);
+    return mat4(
+        vec4(r0.x, r1.x, r2.x, 0.0),
+        vec4(r0.y, r1.y, r2.y, 0.0),
+        vec4(r0.z, r1.z, r2.z, 0.0),
+        vec4(r0.w, r1.w, r2.w, 1.0)
+    );
+}
+
+void accumulateAffineBox(mat4 m, vec3 cRest, vec3 eRest, inout vec3 bMin, inout vec3 bMax) {
+    vec3 wc = (m * vec4(cRest, 1.0)).xyz;
+    vec3 we = abs(m[0].xyz) * eRest.x + abs(m[1].xyz) * eRest.y + abs(m[2].xyz) * eRest.z;
+    bMin = min(bMin, wc - we);
+    bMax = max(bMax, wc + we);
+}
+
+uint findWorkItem(uint globalMeshletTid) {
+    uint lo = 0u;
+    uint hi = workItemCount;
+    while (lo < hi) {
+        uint mid = lo + (hi - lo) / 2u;
+        SkinnedMeshletWorkItem it = workItems.items[mid];
+        if (globalMeshletTid < it.prefixStart) {
+            hi = mid;
+        } else if (globalMeshletTid >= it.prefixStart + it.meshletCount) {
+            lo = mid + 1u;
+        } else {
+            return mid;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
+void main() {
+    uint tid = gl_GlobalInvocationID.x;
+    if (tid >= totalMeshlets || workItemCount == 0u)
+        return;
+
+    uint itemIdx = findWorkItem(tid);
+    if (itemIdx >= workItemCount)
+        return;
+
+    SkinnedMeshletWorkItem item = workItems.items[itemIdx];
+    uint localMeshlet = tid - item.prefixStart;
+    uint descIdx = item.firstMeshlet + localMeshlet;
+    SkinnedMeshletDesc desc = meshletDescs.descs[descIdx];
+
+    vec3 restMin = vec3(desc.restMinX, desc.restMinY, desc.restMinZ);
+    vec3 restMax = vec3(desc.restMaxX, desc.restMaxY, desc.restMaxZ);
+    vec3 cRest = 0.5 * (restMin + restMax);
+    vec3 eRest = 0.5 * (restMax - restMin);
+
+    vec3 wMin = vec3(1e30);
+    vec3 wMax = vec3(-1e30);
+
+    uint boneCount = min(desc.boneCount, 4u);
+    if (boneCount == 0u) {
+        accumulateAffineBox(item.worldMatrix, cRest, eRest, wMin, wMax);
+    } else {
+        for (uint k = 0u; k < boneCount; ++k) {
+            uint boneIdx = desc.boneIndices[k];
+            mat4 m = item.worldMatrix * loadSkinMatrix(item.atlasBoneOffset, boneIdx);
+            accumulateAffineBox(m, cRest, eRest, wMin, wMax);
+        }
+    }
+
+    vec3 pad = vec3(max(desc.paddingRadius, 0.0));
+    vec3 paddedMin = wMin - pad;
+    vec3 paddedMax = wMax + pad;
+    vec3 center = 0.5 * (paddedMin + paddedMax);
+    float radius = length(0.5 * (wMax - wMin)) + max(desc.paddingRadius, 0.0);
+
+    uint outIdx = item.outputOffset + localMeshlet;
+    SkinnedMeshletBounds result;
+    result.worldSphere = vec4(center, radius);
+    result.worldMinX = paddedMin.x;
+    result.worldMinY = paddedMin.y;
+    result.worldMinZ = paddedMin.z;
+    result.flags = 1u;
+    result.worldMaxX = paddedMax.x;
+    result.worldMaxY = paddedMax.y;
+    result.worldMaxZ = paddedMax.z;
+    result._pad = 0.0;
+    outBounds.bounds[outIdx] = result;
+}
