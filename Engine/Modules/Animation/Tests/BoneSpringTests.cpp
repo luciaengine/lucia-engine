@@ -1,14 +1,19 @@
 #include <gtest/gtest.h>
 
 #include "Animation/AnimGraphNode.h"
+#include "Animation/AnimationGraph/AnimationGraphPlayer.h"
+#include "Animation/AnimationGraph/AnimationGraphSerializer.h"
 #include "Animation/AnimationPose.h"
 #include "Animation/BoneSpringSolver.h"
 #include "Animation/EvaluationContext.h"
 #include "Animation/Nodes/BoneSpringNode.h"
+#include "Animation/Nodes/ClipPlayerNode.h"
 #include "Animation/PoseUtilities.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Memory/AllocationCountScope.h"
+
+#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -305,4 +310,76 @@ TEST(BoneSpringTests, BoneSpringNodeZeroSteadyStateAllocations)
     EXPECT_EQ(allocationsObserved, 0u);
     const WorldSpacePose world = PoseUtilities::ComputeWorldSpace(outPose, parents);
     EXPECT_GT(world.Rotations[1].Rotate(Vector3(0.0f, -1.0f, 0.0f)).x, 0.05f);
+}
+
+TEST(BoneSpringTests, BoneSpringNodeRoundTripsThroughAnimationGraphSerializer)
+{
+    auto springNode = std::make_unique<BoneSpringNode>();
+    springNode->SetSource(std::make_unique<ClipPlayerNode>());
+    springNode->SetParentIndices({-1, 0, 1});
+    springNode->SetWeight(0.85f);
+
+    BoneSpringEnvironment env{};
+    env.Gravity = Vector3(0.0f, -12.0f, 0.0f);
+    env.WindVelocity = Vector3(3.5f, 0.0f, -1.0f);
+    env.MaxStepDeltaTime = 1.0f / 120.0f;
+    env.MaxSubsteps = 6u;
+    env.TeleportDistanceThreshold = 8.0f;
+    springNode->SetEnvironment(env);
+
+    BoneSpringConfig cfg1{};
+    cfg1.BoneIndex = 1u;
+    cfg1.TipOffset = Vector3(0.0f, -0.35f, 0.0f);
+    cfg1.Stiffness = 45.0f;
+    cfg1.Damping = 7.0f;
+    cfg1.WindScale = 1.8f;
+    cfg1.MaxAngleRadians = 0.75f;
+    BoneSpringConfig cfg2 = cfg1;
+    cfg2.BoneIndex = 2u;
+    const BoneSpringConfig configs[2] = {cfg1, cfg2};
+    springNode->SetConfigs(configs);
+
+    BoneSpringCollider colSphere{};
+    colSphere.Type = BoneSpringCollider::Shape::Sphere;
+    colSphere.AttachBoneIndex = 0;
+    colSphere.PointA = Vector3(0.1f, -0.2f, 0.0f);
+    colSphere.Radius = 0.15f;
+    BoneSpringCollider colCapsule{};
+    colCapsule.Type = BoneSpringCollider::Shape::Capsule;
+    colCapsule.AttachBoneIndex = 1;
+    colCapsule.PointA = Vector3(0.0f, 0.0f, 0.0f);
+    colCapsule.PointB = Vector3(0.0f, -0.3f, 0.0f);
+    colCapsule.Radius = 0.08f;
+    const BoneSpringCollider colliders[2] = {colSphere, colCapsule};
+    springNode->SetColliders(colliders);
+
+    AnimationGraphPlayer player;
+    player.RootNode = std::move(springNode);
+
+    const nlohmann::json serialized = AnimationGraphSerializer::Serialize(player);
+    ASSERT_TRUE(serialized.contains("rootNode"));
+    EXPECT_EQ(serialized["rootNode"].value("type", ""), "BoneSpring");
+
+    std::unique_ptr<AnimationGraphPlayer> roundTripped = AnimationGraphSerializer::Deserialize(serialized);
+    ASSERT_NE(roundTripped, nullptr);
+    auto* rtSpring = dynamic_cast<BoneSpringNode*>(roundTripped->RootNode.get());
+    ASSERT_NE(rtSpring, nullptr);
+    EXPECT_NE(dynamic_cast<const ClipPlayerNode*>(rtSpring->GetSource()), nullptr);
+
+    EXPECT_FLOAT_EQ(rtSpring->GetWeight(), 0.85f);
+    ASSERT_EQ(rtSpring->GetParentIndices().size(), 3u);
+    EXPECT_EQ(rtSpring->GetParentIndices()[2], 1);
+    EXPECT_FLOAT_EQ(rtSpring->GetEnvironment().Gravity.y, -12.0f);
+    EXPECT_FLOAT_EQ(rtSpring->GetEnvironment().WindVelocity.x, 3.5f);
+    EXPECT_EQ(rtSpring->GetEnvironment().MaxSubsteps, 6u);
+
+    ASSERT_EQ(rtSpring->GetSolver().GetConfigs().size(), 2u);
+    EXPECT_EQ(rtSpring->GetSolver().GetConfigs()[0].BoneIndex, 1u);
+    EXPECT_FLOAT_EQ(rtSpring->GetSolver().GetConfigs()[0].Stiffness, 45.0f);
+    EXPECT_FLOAT_EQ(rtSpring->GetSolver().GetConfigs()[1].MaxAngleRadians, 0.75f);
+
+    ASSERT_EQ(rtSpring->GetSolver().GetColliders().size(), 2u);
+    EXPECT_EQ(rtSpring->GetSolver().GetColliders()[0].Type, BoneSpringCollider::Shape::Sphere);
+    EXPECT_EQ(rtSpring->GetSolver().GetColliders()[1].Type, BoneSpringCollider::Shape::Capsule);
+    EXPECT_FLOAT_EQ(rtSpring->GetSolver().GetColliders()[1].Radius, 0.08f);
 }

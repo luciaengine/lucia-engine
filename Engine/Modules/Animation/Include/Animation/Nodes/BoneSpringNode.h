@@ -24,6 +24,8 @@ public:
     void Reset();
 
     const AnimGraphNode* GetSource() const;
+    const std::vector<int32_t>& GetParentIndices() const { return m_ParentIndices; }
+    const BoneSpringEnvironment& GetEnvironment() const { return m_Environment; }
     float GetWeight() const;
     const BoneSpringSolver& GetSolver() const;
 
