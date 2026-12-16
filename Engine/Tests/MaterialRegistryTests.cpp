@@ -2442,7 +2442,7 @@ TEST(MaterialPrewarmVariantsTest, MakeShaderCacheKeyAddsPrepassCoverageEqualForL
     Material::TestFactory::SetAlphaMode(masked, MaterialAlphaMode::Mask);
     Material::TestFactory::SetVariantKey(masked, {.materialKeywords = MaterialKeyword::AlphaTest});
 
-    const PipelineVariantCache& variants = services.Materials().Variants();
+    PipelineVariantCache variants(services.Materials());
     PipelineVariantCache::InstancedVariantKey equalFadeKey{};
     equalFadeKey.PassKeywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::LodCrossfade;
     equalFadeKey.DepthTest = ColorDepthTest::EqualToPrepass;

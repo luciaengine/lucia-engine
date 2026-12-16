@@ -18,7 +18,7 @@ jobs:
   linux:
     name: linux-x64-local DebugFast build and ctest
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
       VCPKG_MAX_CONCURRENCY: '4'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -30,7 +30,7 @@ jobs:
       - name: Free runner disk space
         run: |
           df -h /
-          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/share/chromium /usr/local/lib/node_modules
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/share/chromium
           df -h /
 
       # The package list mirrors BUILD.md, Linux prerequisites, plus the
@@ -81,20 +81,27 @@ jobs:
 
       # The vcpkg binary cache, keyed the way the WebAssembly Release workflow
       # keys it, with the Linux port folders in place of the macOS ones.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/vcpkg/archives
           key: linux-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/linux-ports/**', 'cmake/triplets/**') }}
           restore-keys: linux-archives-${{ runner.os }}-${{ runner.arch }}-
 
       # ccache keeps repeat builds incremental across runs.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.ccache
-          key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}
-          restore-keys: linux-ccache-${{ runner.os }}-
+          key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
+            linux-ccache-${{ runner.os }}-
 
       - name: Configure
+        id: configure
         run: |
           cmake --preset linux-x64-local \
             -DCMAKE_BUILD_TYPE=DebugFast \
@@ -104,12 +111,29 @@ jobs:
           rm -rf dependencies/vcpkg/buildtrees dependencies/vcpkg/packages
           df -h /
 
+      - name: Save vcpkg binary cache
+        if: steps.configure.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: linux-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/linux-ports/**', 'cmake/triplets/**') }}
+
       # Builds the whole tree with the tests on, the way the Linux test runner
       # does. Parallelism stays at 4: one large DebugFast compile needs about
       # 2 GB and the runner has 16 GB
       # (docs/development/linux-test-runner.mdx, Memory).
       - name: Build the whole tree
-        run: cmake --build --preset linux-x64-local --parallel 4
+        id: build
+        run: |
+          cmake --build --preset linux-x64-local --parallel 4
+          ccache -s || true
+
+      - name: Save ccache
+        if: "!cancelled() && steps.configure.outcome == 'success'"
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.ccache
+          key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run ctest
         run: >
@@ -191,20 +215,27 @@ jobs:
       # VCPKG_DEFAULT_BINARY_CACHE as the "default" source the presets enable;
       # the runner context exists in steps, not in job env, so the path lives
       # here and in the steps that run vcpkg.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}\vcpkg-archives
           key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
           restore-keys: windows-archives-${{ runner.os }}-${{ runner.arch }}-
 
       # ccache when the image holds it; the Configure step checks for it.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}\ccache
-          key: windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}
-          restore-keys: windows-ccache-${{ runner.os }}-
+          key: windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
+            windows-ccache-${{ runner.os }}-
 
       - name: Configure
+        id: configure
         shell: pwsh
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
@@ -217,14 +248,33 @@ jobs:
           cmake --preset $env:PRESET -DBUILD_TESTING=ON @launcher
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue dependencies\vcpkg\buildtrees, dependencies\vcpkg\packages
 
+      - name: Save vcpkg binary cache
+        if: steps.configure.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
+
       # Builds the whole tree with the tests on. The build preset pins the
       # DebugFast configuration; parallelism stays at 4 for the runner's
       # 16 GB of memory.
       - name: Build the whole tree
+        id: build
         shell: pwsh
         env:
           CCACHE_DIR: ${{ runner.temp }}\ccache
-        run: cmake --build --preset $env:PRESET --parallel 4
+        run: |
+          cmake --build --preset $env:PRESET --parallel 4
+          $buildExit = $LASTEXITCODE
+          if (Get-Command ccache -ErrorAction SilentlyContinue) { ccache -s }
+          exit $buildExit
+
+      - name: Save ccache
+        if: "!cancelled() && steps.configure.outcome == 'success'"
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run ctest
         shell: pwsh

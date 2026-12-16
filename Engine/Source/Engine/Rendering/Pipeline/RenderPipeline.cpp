@@ -1167,8 +1167,9 @@ FlatSet<std::string> SharedPublishTargets(const RenderPipelineBlueprint& bp)
     return targets;
 }
 
-// An enabled occlusion HZBBuild pass (default "reduce": "farthest") builds a pyramid that only
-// OcclusionCullP2 reads. Warn when no enabled OcclusionCullP2 pass after it reads that pyramid.
+// An enabled occlusion HZBBuild pass (default "reduce": "farthest") builds a pyramid that
+// OcclusionCullP2 reads, or that ScatterB reads for View.MeshletOcclusionHZB. Warn when no
+// enabled reader pass after it consumes that pyramid.
 void WarnUnreadOcclusionHzbBuilds(RenderPipelineBlueprint& bp, const std::vector<nlohmann::json>& passJson)
 {
     for (size_t buildIndex = 0; buildIndex < bp.passes.size(); ++buildIndex)
@@ -1184,19 +1185,25 @@ void WarnUnreadOcclusionHzbBuilds(RenderPipelineBlueprint& bp, const std::vector
             JsonTryGetString(passJson[buildIndex], "output", authoredOutput) && !authoredOutput.empty())
             output = std::move(authoredOutput);
 
+        const bool meshletPyramid = output == Names::View::MeshletOcclusionHZB;
+        const char* const expectedReader = meshletPyramid ? "ScatterB" : "OcclusionCullP2";
+
         bool readAfter = false;
         std::string readerBeforeId;
         for (size_t otherIndex = 0; otherIndex < bp.passes.size(); ++otherIndex)
         {
             const auto& other = bp.passes[otherIndex];
-            if (!other.enabled || other.type != "OcclusionCullP2")
+            if (!other.enabled || other.type != expectedReader)
                 continue;
-            std::string input = Names::View::HZB;
-            if (std::string authoredInput;
-                JsonTryGetString(passJson[otherIndex], "input", authoredInput) && !authoredInput.empty())
-                input = std::move(authoredInput);
-            if (input != output)
-                continue;
+            if (!meshletPyramid)
+            {
+                std::string input = Names::View::HZB;
+                if (std::string authoredInput;
+                    JsonTryGetString(passJson[otherIndex], "input", authoredInput) && !authoredInput.empty())
+                    input = std::move(authoredInput);
+                if (input != output)
+                    continue;
+            }
             if (otherIndex > buildIndex)
             {
                 readAfter = true;
@@ -1213,12 +1220,12 @@ void WarnUnreadOcclusionHzbBuilds(RenderPipelineBlueprint& bp, const std::vector
         issue.nodeId = pass.id;
         if (!readerBeforeId.empty())
             issue.message = "pass '" + pass.id + "' builds the occlusion pyramid '" + output +
-                            "' after OcclusionCullP2 '" + readerBeforeId + "', which cannot read it; move '" +
+                            "' after " + expectedReader + " '" + readerBeforeId + "', which cannot read it; move '" +
                             pass.id + "' above '" + readerBeforeId + "'";
         else
             issue.message = "pass '" + pass.id + "' builds the occlusion pyramid '" + output +
-                            "' with no enabled OcclusionCullP2 pass after it to read it; add an OcclusionCullP2 pass "
-                            "after '" +
+                            "' with no enabled " + expectedReader + " pass after it to read it; add a " +
+                            expectedReader + " pass after '" +
                             pass.id + "' or remove '" + pass.id + "'";
         bp.issues.push_back(std::move(issue));
     }
