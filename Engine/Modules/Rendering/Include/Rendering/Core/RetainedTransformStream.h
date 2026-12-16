@@ -2,6 +2,7 @@
 
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -27,10 +28,10 @@ inline constexpr uint32 kRetainedTransformMaxHeadSlot = 0x00FFFFFFu;
 
 struct alignas(16) RetainedTransformRecordGPU
 {
-    float row0[4] = {1.0f, 0.0f, 0.0f, 0.0f};
-    float row1[4] = {0.0f, 1.0f, 0.0f, 0.0f};
-    float row2[4] = {0.0f, 0.0f, 1.0f, 0.0f};
-    float boundingSphere[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    Mathematics::Vector4 row0{1.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 row1{0.0f, 1.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 row2{0.0f, 0.0f, 1.0f, 0.0f};
+    Mathematics::Vector4 boundingSphere{0.0f, 0.0f, 0.0f, 1.0f};
     uint32 sectorPacked0 = 0u;
     uint32 sectorPacked1 = 0u;
     uint32 slotAndSpan = 0u; // [0..23] head slot, [24..31] spanCount - 1

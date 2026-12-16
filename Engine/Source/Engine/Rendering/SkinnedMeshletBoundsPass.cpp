@@ -17,27 +17,23 @@ using namespace GameEngine::Rendering;
 
 std::vector<SkinnedMeshletDescGPU> BuildSkinnedMeshletDescs(
     const MeshletGeometry& geometry,
-    const uint32* vertexJointIndices4,
-    const float* vertexJointWeights4,
-    const uint32 vertexCount,
+    const std::span<const std::array<uint32, 4>> vertexJointIndices,
+    const std::span<const Mathematics::Vector4> vertexJointWeights,
     const float paddingRadius)
 {
     std::vector<SkinnedMeshletDescGPU> result;
     result.reserve(geometry.Ranges.size());
 
+    const size_t vertexCount = std::min(vertexJointIndices.size(), vertexJointWeights.size());
     std::vector<std::pair<uint32, float>> jointWeights;
     for (const MeshletGeometry::Range& range : geometry.Ranges)
     {
         SkinnedMeshletDescGPU desc{};
-        desc.restMin[0] = range.MinBounds.x;
-        desc.restMin[1] = range.MinBounds.y;
-        desc.restMin[2] = range.MinBounds.z;
-        desc.restMax[0] = range.MaxBounds.x;
-        desc.restMax[1] = range.MaxBounds.y;
-        desc.restMax[2] = range.MaxBounds.z;
+        desc.restMin = range.MinBounds;
+        desc.restMax = range.MaxBounds;
         desc.paddingRadius = paddingRadius;
 
-        if (vertexJointIndices4 && vertexJointWeights4 && vertexCount > 0u && range.VertexCount > 0u)
+        if (vertexCount > 0u && range.VertexCount > 0u)
         {
             jointWeights.clear();
             const uint32 vEnd = std::min<uint32>(
@@ -49,15 +45,15 @@ std::vector<SkinnedMeshletDescGPU> BuildSkinnedMeshletDescs(
                 if (vertIdx >= vertexCount)
                     continue;
 
-                const uint32* jPtr = vertexJointIndices4 + static_cast<size_t>(vertIdx) * 4u;
-                const float* wPtr = vertexJointWeights4 + static_cast<size_t>(vertIdx) * 4u;
+                const std::array<uint32, 4>& jSet = vertexJointIndices[vertIdx];
+                const Mathematics::Vector4& wVec = vertexJointWeights[vertIdx];
                 for (uint32 lane = 0u; lane < 4u; ++lane)
                 {
-                    const float w = wPtr[lane];
+                    const float w = wVec[lane];
                     if (w <= 0.0f)
                         continue;
 
-                    const uint32 j = jPtr[lane];
+                    const uint32 j = jSet[lane];
                     auto it = std::find_if(jointWeights.begin(), jointWeights.end(),
                                            [j](const auto& kv) { return kv.first == j; });
                     if (it != jointWeights.end())

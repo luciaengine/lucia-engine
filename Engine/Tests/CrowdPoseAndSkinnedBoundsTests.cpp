@@ -480,10 +480,13 @@ TEST(SkinnedMeshletBoundsTest, BuildSkinnedMeshletDescsSelectsTopFourBones)
     geom.Vertices = {0u, 1u};
 
     // Vertex 0 & 1 weights reference 5 bones: 4(0.8), 2(0.5), 1(0.35), 3(0.25), 0(0.1).
-    const std::array<uint32, 8> jIdx{4u, 2u, 1u, 0u, 4u, 2u, 3u, 0u};
-    const std::array<float, 8> jWt{0.4f, 0.25f, 0.35f, 0.0f, 0.4f, 0.25f, 0.25f, 0.1f};
+    const std::array<std::array<uint32, 4>, 2> jIdx{{{4u, 2u, 1u, 0u}, {4u, 2u, 3u, 0u}}};
+    const std::array<Mathematics::Vector4, 2> jWt{
+        Mathematics::Vector4(0.4f, 0.25f, 0.35f, 0.0f),
+        Mathematics::Vector4(0.4f, 0.25f, 0.25f, 0.1f),
+    };
 
-    const auto descs = BuildSkinnedMeshletDescs(geom, jIdx.data(), jWt.data(), 2u, 0.15f);
+    const auto descs = BuildSkinnedMeshletDescs(geom, jIdx, jWt, 0.15f);
     ASSERT_EQ(descs.size(), 1u);
     EXPECT_EQ(descs[0].boneCount, 4u);
     EXPECT_EQ(descs[0].boneIndices[0], 4u);
