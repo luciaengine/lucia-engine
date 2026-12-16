@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Ocean/WaterRippleSimulation.h"
 #include "Rendering/Core/Device.h"
@@ -56,6 +57,7 @@ struct WaterRippleGpuBinding
     Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
     /// (waterY, maxAmplitude, normalStrength, peakAmplitude)
     Mathematics::Vector4 WaterParams{0.0f, 0.25f, 2.0f, 0.0f};
+    float InteractionHeightBand = 1.0f;
     uint64_t Revision = 0u;
     bool UploadedThisFrame = false;
 };
@@ -85,6 +87,8 @@ public:
                          uint64_t poolEntityBits, WaterRippleGpuBinding& outBinding);
     bool DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                              std::vector<WaterRippleGpuBinding>& outBindings);
+    bool DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                     const Mathematics::Vector3& focusPosWS, WaterRippleGpuBinding& outBinding);
 
     /// Pre-warms the shallow-water pool graphics pipeline for `formats`.
     void RequestPoolRenderPipeline(Rendering::IDevice& device, const Rendering::PipelineFormatKey& formats);

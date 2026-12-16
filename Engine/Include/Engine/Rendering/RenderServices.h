@@ -2424,6 +2424,13 @@ class RenderServices
         Rendering::RenderGraph::RGFrame::TypedUpload<DeformationMotionParamsGPU>
             DeformationMotion{};
         Rendering::RenderGraph::RGFrame::TypedUpload<SpotShadowDataGPU> SpotShadowData{};
+        struct WaterRipplePoolGPU
+        {
+            Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
+            Mathematics::Vector4 WaterParams{0.0f, 1.0f, 2.0f, 0.0f};
+        };
+        Rendering::RenderGraph::RGTexture WaterRipplePoolTex{};
+        Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).
         struct UploadedBuffer

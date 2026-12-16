@@ -588,6 +588,7 @@ vec3 CBT_MaterialNormal(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplan
 #define GE_WEATHER_LIGHT Light
 #endif
 #include "Includes/water_weather.glsl"
+#include "Includes/water_ripple_pool.glsl"
 
 // The terrain's color map at a terrain UV (TerrainColorMap.h): the ground's final color times its
 // weight (rgb, decoded from sRGB by the sampler) and the weight (a). The ground becomes
@@ -1100,8 +1101,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                 baseColor = mix(baseColor, baseColor * 0.78, puddle * 0.5);
                 roughness = mix(roughness, 0.04, puddle);
                 specularIor = mix(specularIor, 1.333, puddle);
+                vec2 poolSlope = GE_SampleWaterRipplePoolSlope(sIn.positionWS);
                 vec3 rippleNormal = vec3(-puddleRippleDelta.x, 0.0, -puddleRippleDelta.y) *
-                                    (0.04 * clamp(Light.uClimate.x, 0.0, 1.0));
+                                    (0.04 * clamp(Light.uClimate.x, 0.0, 1.0)) +
+                                    vec3(poolSlope.x, 0.0, poolSlope.y);
                 vec3 puddleUp = normalize(vec3(0.0, 1.0, 0.0) + rippleNormal);
                 surfaceNormalWS = normalize(mix(surfaceNormalWS, puddleUp, puddle));
             }
@@ -1150,8 +1153,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                         vec3 tipSrgb = vec3(float((tp.GrassTipColor >> 16u) & 0xFFu),
                                             float((tp.GrassTipColor >> 8u) & 0xFFu),
                                             float(tp.GrassTipColor & 0xFFu)) * (1.0 / 255.0);
-                        vec3 rootCol = ((tp.GrassEnabled & 2u) != 0u) ? baseColor : GE_SrgbToLinear(rootSrgb);
-                        vec3 tipCol = GE_SrgbToLinear(tipSrgb);
+                        vec3 rootCol = ((tp.GrassEnabled & 2u) != 0u) ? baseColor : SRGBToLinear(rootSrgb);
+                        vec3 tipCol = SRGBToLinear(tipSrgb);
                         vec3 bladeCol = mix(rootCol, tipCol, smoothstep(0.05, 0.85, lawn.Map0.r)) *
                                         tp.GrassBrightness * lawn.Map0.g * mix(0.88, 1.12, lawn.Map0.b);
                         if (wetness > 0.0)

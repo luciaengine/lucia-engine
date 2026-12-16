@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace GameEngine::Ocean
 {
@@ -177,7 +178,6 @@ bool WaterRippleFeature::DeclarePoolUploadLocked(Rendering::RenderGraph::RGFrame
     outBinding = {};
     if (!state.Sim.IsConfigured())
         return false;
-
     const uint32_t w = state.Sim.Width();
     const uint32_t h = state.Sim.Height();
     Rendering::TextureDesc desc{};
@@ -206,6 +206,7 @@ bool WaterRippleFeature::DeclarePoolUploadLocked(Rendering::RenderGraph::RGFrame
     outBinding.Handle = physical;
     outBinding.BoundsXZ = {d.BoundsMinXZ.x, d.BoundsMinXZ.y, 1.0f / spanX, 1.0f / spanZ};
     outBinding.WaterParams = {state.WaterY, d.MaxAmplitude, state.NormalStrength, state.Sim.PeakAmplitude()};
+    outBinding.InteractionHeightBand = state.InteractionHeightBand;
     outBinding.Revision = state.Revision;
 
     const size_t expectedBytes = size_t(w) * size_t(h) * 4u;
@@ -284,6 +285,55 @@ bool WaterRippleFeature::DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& fr
             outBindings.push_back(binding);
     }
     return !outBindings.empty();
+}
+
+bool WaterRippleFeature::DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                                     const Mathematics::Vector3& focusPosWS,
+                                                     WaterRippleGpuBinding& outBinding)
+{
+    outBinding = {};
+    std::lock_guard lock(m_Mutex);
+    if (!m_Services)
+        return false;
+    auto* device = m_Services->GetDevice();
+    if (!device)
+        return false;
+
+    PoolState* best = nullptr;
+    float bestDistSq = std::numeric_limits<float>::max();
+    float bestPeak = -1.0f;
+    float bestCenterDistSq = std::numeric_limits<float>::max();
+
+    for (auto& [key, state] : m_Pools)
+    {
+        if (key.WorldId != worldId || !state.Sim.IsConfigured())
+            continue;
+        const auto& d = state.Sim.Desc();
+        const float cx = std::clamp(focusPosWS.x, d.BoundsMinXZ.x, d.BoundsMaxXZ.x);
+        const float cz = std::clamp(focusPosWS.z, d.BoundsMinXZ.y, d.BoundsMaxXZ.y);
+        const float dx = focusPosWS.x - cx;
+        const float dz = focusPosWS.z - cz;
+        const float distSq = dx * dx + dz * dz;
+        const float peak = state.Sim.PeakAmplitude();
+        const float midX = 0.5f * (d.BoundsMinXZ.x + d.BoundsMaxXZ.x);
+        const float midZ = 0.5f * (d.BoundsMinXZ.y + d.BoundsMaxXZ.y);
+        const float centerDistSq =
+            (focusPosWS.x - midX) * (focusPosWS.x - midX) + (focusPosWS.z - midZ) * (focusPosWS.z - midZ);
+
+        const bool closer = distSq + 1e-4f < bestDistSq;
+        const bool sameDistHigherPeak = std::abs(distSq - bestDistSq) <= 1e-4f && peak > bestPeak + 1e-5f;
+        const bool sameDistSamePeakCloserCenter = std::abs(distSq - bestDistSq) <= 1e-4f &&
+                                                  std::abs(peak - bestPeak) <= 1e-5f && centerDistSq < bestCenterDistSq;
+        if (!best || closer || sameDistHigherPeak || sameDistSamePeakCloserCenter)
+        {
+            best = &state;
+            bestDistSq = distSq;
+            bestPeak = peak;
+            bestCenterDistSq = centerDistSq;
+        }
+    }
+
+    return best ? DeclarePoolUploadLocked(frame, *device, *best, outBinding) : false;
 }
 
 bool WaterRippleFeature::EnsureRenderPipeline(Rendering::IDevice& device)

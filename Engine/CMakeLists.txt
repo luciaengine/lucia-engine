@@ -688,6 +688,8 @@ target_include_directories(RenderServices
 		$<TARGET_PROPERTY:SceneBvh,INTERFACE_INCLUDE_DIRECTORIES>
 		# Forest placements use the directory and slot pool linked into Engine.dll.
 		$<TARGET_PROPERTY:PageStreaming,INTERFACE_INCLUDE_DIRECTORIES>
+		# WaterRippleFeature is queried per view in RenderServicesWorldPass.cpp; Ocean links into Engine alongside these objects.
+		$<TARGET_PROPERTY:Ocean,INTERFACE_INCLUDE_DIRECTORIES>
 		# PageReflection reads the generated Core/EngineVersion.h header.
 		"${CMAKE_BINARY_DIR}/generated"
 )

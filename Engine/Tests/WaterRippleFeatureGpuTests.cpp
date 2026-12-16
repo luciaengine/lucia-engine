@@ -11,6 +11,7 @@
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
+#include "RenderServicesTestAccess.h"
 #include "TestCameraEye.h"
 #include "TestDeviceHelper.h"
 
@@ -270,6 +271,93 @@ TEST(WaterRippleFeatureGpuTests, OceanRenderNodeDrawsStandalonePerturbedRipplePo
         EXPECT_GT(maxDiff, 0.05f) << "Ripple splash should visibly perturb rendered pool shading";
         EXPECT_GE(changedPixels, 16u) << "Expanding ripple wavefront should affect multiple interior pixels";
     }
+    services.Shutdown();
+    device->Shutdown();
+}
+
+TEST(WaterRippleFeatureGpuTests, DeclareActivePoolForWorldSelectsEnclosingOrNearestAndBindsFallback)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    auto& feature = services.EnsureFeature<WaterRippleFeature>();
+
+    WaterRipplePoolSnapshot poolA{};
+    poolA.EntityBits = 11u;
+    poolA.Desc.BoundsMinXZ = {-2.0f, -2.0f};
+    poolA.Desc.BoundsMaxXZ = {2.0f, 2.0f};
+    poolA.Desc.Width = 32u;
+    poolA.Desc.Height = 32u;
+    poolA.WaterY = 1.8f;
+    poolA.NormalStrength = 2.5f;
+    poolA.InteractionHeightBand = 0.9f;
+
+    WaterRipplePoolSnapshot poolB{};
+    poolB.EntityBits = 22u;
+    poolB.Desc.BoundsMinXZ = {38.0f, -2.0f};
+    poolB.Desc.BoundsMaxXZ = {42.0f, 2.0f};
+    poolB.Desc.Width = 32u;
+    poolB.Desc.Height = 32u;
+    poolB.WaterY = 2.4f;
+    poolB.NormalStrength = 3.0f;
+    poolB.InteractionHeightBand = 1.2f;
+
+    const WaterRipplePoolSnapshot pools[] = {poolA, poolB};
+    feature.SyncPools(services, 7u, pools, {}, 1.0f / 60.0f);
+    ASSERT_TRUE(feature.InjectSplash(7u, 0.0f, 1.8f, 0.0f, 0.35f, 0.15f));
+    ASSERT_TRUE(feature.InjectSplash(7u, 40.0f, 2.4f, 0.0f, 0.35f, 0.15f));
+
+    namespace RG = Rendering::RenderGraph;
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2, 256 * 1024);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    frame.BeginFrame(1u);
+    WaterRippleGpuBinding emptyBinding{};
+    EXPECT_FALSE(feature.DeclareActivePoolForWorldRG(frame, 999u, {0.0f, 1.8f, 0.0f}, emptyBinding));
+
+    WaterRippleGpuBinding selectedA{};
+    ASSERT_TRUE(feature.DeclareActivePoolForWorldRG(frame, 7u, {0.5f, 1.8f, 0.5f}, selectedA));
+    EXPECT_NEAR(selectedA.BoundsXZ.x, -2.0f, 1e-5f);
+    EXPECT_NEAR(selectedA.WaterParams.x, 1.8f, 1e-5f);
+    EXPECT_NEAR(selectedA.InteractionHeightBand, 0.9f, 1e-5f);
+
+    WaterRippleGpuBinding selectedB{};
+    ASSERT_TRUE(feature.DeclareActivePoolForWorldRG(frame, 7u, {40.5f, 2.4f, 0.0f}, selectedB));
+    EXPECT_NEAR(selectedB.BoundsXZ.x, 38.0f, 1e-5f);
+    EXPECT_NEAR(selectedB.WaterParams.x, 2.4f, 1e-5f);
+    EXPECT_NEAR(selectedB.InteractionHeightBand, 1.2f, 1e-5f);
+
+    // Nearest pool outside all bounds (x = 15 is 13m from poolA vs 23m from poolB).
+    WaterRippleGpuBinding selectedNearest{};
+    ASSERT_TRUE(feature.DeclareActivePoolForWorldRG(frame, 7u, {15.0f, 2.0f, 0.0f}, selectedNearest));
+    EXPECT_NEAR(selectedNearest.BoundsXZ.x, -2.0f, 1e-5f);
+
+    // BuildPassResourcesRG binds fallback WaterRipplePoolUBO and ge_waterRipplePoolTex when inactive.
+    const auto resources = Engine::Renderer::RenderServicesTestAccess::BuildPassResources(
+        services, frame, 0u,
+        Rendering::MaterialKeyword::Instanced | Rendering::MaterialKeyword::ForwardPlus,
+        Rendering::BufferHandle{}, 0u);
+    bool hasTex = false;
+    for (const auto& t : resources.Textures)
+    {
+        if (t.Name == HashStringId("ge_waterRipplePoolTex") && t.Texture.IsValid())
+            hasTex = true;
+    }
+    EXPECT_TRUE(hasTex);
+
+    bool hasPoolUbo = false;
+    for (const auto& b : resources.Buffers)
+    {
+        if (b.Name == HashStringId("WaterRipplePoolUBO") && b.Buffer.IsValid())
+            hasPoolUbo = true;
+    }
+    EXPECT_TRUE(hasPoolUbo);
+
     services.Shutdown();
     device->Shutdown();
 }

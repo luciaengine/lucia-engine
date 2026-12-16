@@ -612,6 +612,14 @@ void RenderServices::CreateFallbackBuffers()
                              localProbesFallback);
             m_FallbackBuffers[HashStringId("LocalProbesUBO")] = m_FallbackBuffers[HashStringId("LocalProbes")];
         }
+        {
+            const ViewFrameRG::WaterRipplePoolGPU waterRippleFallback{};
+            registerFallback("WaterRipplePool", Rendering::BufferUsage::Uniform,
+                             sizeof(waterRippleFallback), "RenderServices.Fallback.WaterRipplePool",
+                             &waterRippleFallback);
+            m_FallbackBuffers[HashStringId("WaterRipplePoolUBO")] =
+                m_FallbackBuffers[HashStringId("WaterRipplePool")];
+        }
 
         // MaterialParamsSSBO fallback: persistent zero-filled buffer so binding 13
         // is always valid, even on frames before PackMaterialSSBO first runs.

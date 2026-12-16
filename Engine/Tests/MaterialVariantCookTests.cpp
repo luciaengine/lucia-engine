@@ -1068,9 +1068,15 @@ TEST_F(WebMaterialVariantCook, AllShippedEngineSurfacesTranslateToValidWgsl)
     TempTree cookDir("ge_web_all_shipped_surfaces_wgsl");
 
     const fs::path shaders = cookDir.Root / "Assets" / "Shaders";
+    const fs::path gpuFogShaders =
+        fs::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "GPUFogParticles" / "Shaders";
     std::error_code copyEc;
     fs::create_directories(shaders);
     fs::copy(m_EngineShaderDir, shaders,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+    fs::create_directories(cookDir.Root / "Assets" / "GPUFogParticles");
+    fs::copy(gpuFogShaders, cookDir.Root / "Assets" / "GPUFogParticles",
              fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
     ASSERT_FALSE(copyEc) << copyEc.message();
 
@@ -1140,6 +1146,9 @@ TEST_F(WebMaterialVariantCook, AllShippedEngineSurfacesTranslateToValidWgsl)
          MaterialAlphaMode::Blend, true,
          kStd | MaterialKeyword::AlphaBlend | MaterialKeyword::HasVertexOutputMod,
          VertexAttributeFlags::StandardMesh, {"PARTICLE_BUFFER", "PARTICLE_LIT"}},
+        {"gpu_fog_particles", "Surfaces/gpu_fog_particles.glsl", "StandardPBR", "",
+         MaterialAlphaMode::Blend, false, kStd | MaterialKeyword::AlphaBlend,
+         VertexAttributeFlags::StandardMesh},
     };
 
     for (const SurfaceCase& sc : kCases)
@@ -1502,6 +1511,78 @@ TEST_F(MaterialVariantCook, ParticlesWithoutATextureFetchNoSheet)
     const size_t withTexture = fragmentSamples(textured, "textured particles");
     EXPECT_EQ(withTexture - withoutTexture, 2u) << "the untextured program still samples the sheet: " << withoutTexture
                                                 << " samples without a texture, " << withTexture << " with one";
+}
+
+TEST_F(MaterialVariantCook, PuddleAndCbtSurfacesReflectWaterRipplePoolBindings)
+{
+    TempTree dir("ge_variant_cook_water_ripple_pool");
+    const fs::path shaders = dir.Root / "Assets" / "Shaders";
+    const fs::path cbtShaders =
+        fs::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "CBTTerrain" / "Shaders" / "CBT";
+    std::error_code copyEc;
+    fs::create_directories(shaders);
+    fs::copy(m_EngineShaderDir, shaders,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+    fs::create_directories(shaders / "CBT");
+    fs::copy(cbtShaders, shaders / "CBT",
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+
+    MaterialBuildContext ctx{};
+    ctx.AdapterShaderDir = shaders;
+    ctx.CacheRoot = dir.Root / ".Cache" / "Shaders";
+    ctx.IncludeDirs = {shaders.parent_path()};
+    AppendStagedModuleShaderDirs(shaders, ctx.PackageShaderDirs);
+
+    auto verifyBindings = [&](const char* label, MaterialDocument doc, MaterialKeyword keywords,
+                              VertexAttributeFlags vertexFlags) {
+        const fs::path matPath = dir.Root / "Synthetic" / (std::string(label) + ".material");
+        fs::create_directories(matPath.parent_path());
+        MaterialBuildContext localCtx = ctx;
+        std::vector<std::string> prepErrors;
+        ASSERT_TRUE(Engine::Renderer::PrepareMaterialDocumentForShaderPackage(doc, matPath, localCtx, prepErrors))
+            << label << ": " << (prepErrors.empty() ? std::string{} : prepErrors.front());
+        const MaterialBuildResult built = BuildMaterialToShaderPackage(
+            doc, matPath, label, localCtx, ShaderSourceKind::SpirV, keywords, vertexFlags);
+        ASSERT_TRUE(built.success)
+            << label << ": " << (built.errors.empty() ? std::string{} : built.errors.front());
+        ASSERT_NE(built.package, nullptr);
+        const DescriptorBindingMeta* poolTex = FindSetZeroBinding(built.package->meta, "ge_waterRipplePoolTex");
+        ASSERT_NE(poolTex, nullptr) << label << " missing ge_waterRipplePoolTex binding";
+        EXPECT_EQ(poolTex->Binding, 79u) << label;
+        EXPECT_NE(poolTex->StagesMask & kFragmentStageBit, 0u) << label;
+        const DescriptorBindingMeta* poolUbo = FindSetZeroBinding(built.package->meta, "WaterRipplePool");
+        if (!poolUbo)
+            poolUbo = FindSetZeroBinding(built.package->meta, "WaterRipplePoolUBO");
+        ASSERT_NE(poolUbo, nullptr) << label << " missing WaterRipplePool UBO binding";
+        EXPECT_EQ(poolUbo->Binding, 80u) << label;
+        EXPECT_NE(poolUbo->StagesMask & kFragmentStageBit, 0u) << label;
+    };
+
+    {
+        MaterialDocument puddle{};
+        puddle.materialName = "WaterRipplePuddle";
+        puddle.lightingModel = "StandardPBR";
+        puddle.surfaceShader = "Surfaces/puddle_ground.glsl";
+        verifyBindings("puddle_ground_ripple_pool", puddle, kColorVariant | MaterialKeyword::IBL,
+                       VertexAttributeFlags::StandardMesh);
+    }
+
+    {
+        MaterialDocument cbt{};
+        cbt.materialName = "WaterRippleCbt";
+        cbt.lightingModel = "StandardPBR";
+        cbt.surfaceShader = "CBT/cbt_surface.glsl";
+        cbt.vertexModifier = "CBT/cbt_vertex_modifier.glsl";
+        cbt.customVertexShader = true;
+        verifyBindings("cbt_surface_ripple_pool", cbt,
+                       MaterialKeyword::CustomVertexShader | MaterialKeyword::HasVertexOutputMod |
+                           MaterialKeyword::Instanced | MaterialKeyword::ForwardPlus |
+                           MaterialKeyword::Shadows | MaterialKeyword::IBL |
+                           MaterialKeyword::SurfaceInputsAtPixelCenter,
+                       VertexAttributeFlags::None);
+    }
 }
 
 TEST_F(MaterialVariantCook, EZTreeLeafRuntimeShapeInternsFromPackageAndStagedModuleRoot)

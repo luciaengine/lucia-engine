@@ -44,5 +44,15 @@ struct RenderServicesTestAccess
     {
         return renderServices.FindViewFrameRGFor(frame, viewId) != nullptr;
     }
+    // Resolves pass bindings for `viewId` without world-pass targets.
+    static ResolvedPassResources BuildPassResources(RenderServices& renderServices,
+                                                    Rendering::RenderGraph::RGFrame& frame,
+                                                    Rendering::ViewId viewId,
+                                                    Rendering::MaterialKeyword passKeywords,
+                                                    Rendering::BufferHandle camBuf,
+                                                    uint64_t camOffset)
+    {
+        return renderServices.BuildPassResourcesRG(frame, viewId, passKeywords, nullptr, camBuf, camOffset);
+    }
 };
 } // namespace GameEngine::Engine::Renderer
