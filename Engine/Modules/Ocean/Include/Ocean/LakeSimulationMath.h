@@ -4,6 +4,7 @@
 // commit f154e614c21097bb628c3a3f6ab4616e44db8ed8) under the MIT License
 // (Copyright (c) 2026 Rehan and Sierra Water contributors).
 
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector3.h"
 
 #include <algorithm>
@@ -53,18 +54,17 @@ inline float EvaluateLakeFresnel(float ndotv, bool polarizingFilter, float pathM
 {
     constexpr float kN = 1.333f;
     constexpr float kEta2 = 0.56278f; // (1 / 1.333)^2
-    const float v = std::clamp(ndotv, 0.0f, 1.0f);
+    const float v = Math::Clamp01(ndotv);
     const float t = std::sqrt((1.0f - kEta2) + kEta2 * v * v);
     const float rs = (v - kN * t) / std::max(1e-5f, v + kN * t);
     const float rp = (t - kN * v) / std::max(1e-5f, t + kN * v);
     float f = 0.5f * (rs * rs + rp * rp);
     if (polarizingFilter)
     {
-        const float pol = rp * rp + (rs * rs - rp * rp) * std::clamp(s2, 0.0f, 1.0f);
+        const float pol = rp * rp + (rs * rs - rp * rp) * Math::Clamp01(s2);
         f = f + 0.94f * (pol - f);
     }
-    const float edge = std::clamp(pathMeters / 0.13f, 0.0f, 1.0f);
-    const float shoreFade = 0.43f + 0.57f * (edge * edge * (3.0f - 2.0f * edge));
+    const float shoreFade = 0.43f + 0.57f * Math::SmoothStep(0.0f, 0.13f, pathMeters);
     return f * shoreFade;
 }
 
@@ -82,8 +82,7 @@ inline float EvaluateLakeWhirlpoolDrop(float distMeters,
     const float d2 = r * r;
     const float v = d2 / 2.43f;
     const float profile = 0.67f / (1.0f + d2 / 12.25f) + 0.33f / (1.0f + v * v * v);
-    const float rimT = std::clamp((r - 11.0f) / 9.0f, 0.0f, 1.0f);
-    const float rim = 1.0f - rimT * rimT * (3.0f - 2.0f * rimT);
+    const float rim = 1.0f - Math::SmoothStep(11.0f, 20.0f, r);
     return -rim * profile * depthMeters * std::clamp(strength, 0.0f, 2.0f);
 }
 
@@ -124,7 +123,7 @@ inline float EvaluateLakeSwellHeight(float localX,
         const float a = m.kx * rx + m.kz * rz + m.phase - omega * timeSeconds;
         h += m.amp * std::cos(a);
     }
-    return h * std::max(0.0f, windForce) * std::max(0.0f, swellAmplitude) * std::clamp(shoreFade, 0.0f, 1.0f);
+    return h * std::max(0.0f, windForce) * std::max(0.0f, swellAmplitude) * Math::Clamp01(shoreFade);
 }
 
 } // namespace GameEngine::Ocean

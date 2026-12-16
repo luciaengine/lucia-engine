@@ -4,6 +4,9 @@
 
 #include "Ocean/LakeSimulationMath.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -17,12 +20,10 @@ std::vector<uint8_t> GenerateLakeSurfaceAtlas(uint32_t size)
     const uint32_t n = std::max(16u, size);
     const uint32_t total = n * n;
 
-    // Linear congruential generator matching Sierra Water's deterministic seed.
-    uint32_t seed = 0x719cadaU;
-    auto rng = [&seed]() -> float
+    uint32_t drawIndex = 0x719cadaU;
+    auto rng = [&drawIndex]() -> float
     {
-        seed = 1664525U * seed + 1013904223U;
-        return static_cast<float>(seed) / 4294967296.0f;
+        return Hashing::PcgHashUnit(drawIndex++);
     };
 
     std::vector<float> random(total);
@@ -49,8 +50,8 @@ std::vector<uint8_t> GenerateLakeSurfaceAtlas(uint32_t size)
         const int32_t j = static_cast<int32_t>(std::floor(y));
         const float fx = x - static_cast<float>(i);
         const float fy = y - static_cast<float>(j);
-        const float sx = fx * fx * (3.0f - 2.0f * fx);
-        const float sy = fy * fy * (3.0f - 2.0f * fy);
+        const float sx = Math::SmoothStep(0.0f, 1.0f, fx);
+        const float sy = Math::SmoothStep(0.0f, 1.0f, fy);
 
         const uint32_t a = (wrapCoord(i, cells) + static_cast<uint32_t>(offset)) % n;
         const uint32_t b = (wrapCoord(i + 1, cells) + static_cast<uint32_t>(offset)) % n;

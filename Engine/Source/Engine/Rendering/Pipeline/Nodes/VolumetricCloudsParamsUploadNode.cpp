@@ -9,6 +9,7 @@
 #include "Engine/Rendering/TailfinCloudNoise.h"
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
 #include "Engine/Weather/LightningFeature.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/WorldPosition.h"
 
 #include <algorithm>
@@ -179,7 +180,7 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
         {
             const float cosAngle = std::clamp(Mathematics::Vector3::Dot(fwd, ts.LastForward), -1.0f, 1.0f);
             const float turn = std::acos(cosAngle);
-            ubo.motionFactor = std::clamp(turn / 0.09f, 0.0f, 1.0f);
+            ubo.motionFactor = Math::Clamp01(turn / 0.09f);
         }
         ts.LastForward = fwd;
         ts.HasLastForward = true;

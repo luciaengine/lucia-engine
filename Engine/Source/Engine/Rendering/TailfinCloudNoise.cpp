@@ -2,6 +2,9 @@
 
 #include "Engine/Rendering/TailfinCloudNoise.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -33,20 +36,6 @@ class Mulberry32
     uint32_t m_State = 0u;
 };
 
-float Clamp01(float v)
-{
-    return std::clamp(v, 0.0f, 1.0f);
-}
-
-float Smoothstep(float edge0, float edge1, float x)
-{
-    const float denom = edge1 - edge0;
-    if (std::abs(denom) < 1e-12f)
-        return x >= edge1 ? 1.0f : 0.0f;
-    const float t = Clamp01((x - edge0) / denom);
-    return t * t * (3.0f - 2.0f * t);
-}
-
 float SrgbChannelToLinear(float c)
 {
     return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
@@ -77,7 +66,7 @@ ColorLinear ScaleColor(const ColorLinear& c, float s)
 
 uint8_t FloatToByte(float v)
 {
-    return static_cast<uint8_t>(std::lround(Clamp01(v) * 255.0f));
+    return static_cast<uint8_t>(std::lround(Math::Clamp01(v) * 255.0f));
 }
 
 float Wrap01(float x)
@@ -166,7 +155,7 @@ std::vector<float> SamplePeriodicWorley3DGrid(uint32_t size, uint32_t period, co
 
                 const float dist = std::sqrt(minDistSq);
                 const float inv = 1.0f - std::min(1.0f, dist * 1.04f);
-                out[yzOff + x] = inv * inv * (3.0f - 2.0f * inv);
+                out[yzOff + x] = Math::SmoothStep(0.0f, 1.0f, inv);
             }
         }
     }
@@ -188,9 +177,9 @@ float SamplePeriodicValue3D(float x, float y, float z, uint32_t period, const st
     const float tx = fx - std::floor(fx);
     const float ty = fy - std::floor(fy);
     const float tz = fz - std::floor(fz);
-    const float sx = tx * tx * (3.0f - 2.0f * tx);
-    const float sy = ty * ty * (3.0f - 2.0f * ty);
-    const float sz = tz * tz * (3.0f - 2.0f * tz);
+    const float sx = Math::SmoothStep(0.0f, 1.0f, tx);
+    const float sy = Math::SmoothStep(0.0f, 1.0f, ty);
+    const float sz = Math::SmoothStep(0.0f, 1.0f, tz);
 
     const uint32_t p2 = period * period;
     const float c000 = grid[z0 * p2 + y0 * period + x0];
@@ -202,13 +191,13 @@ float SamplePeriodicValue3D(float x, float y, float z, uint32_t period, const st
     const float c011 = grid[z1 * p2 + y1 * period + x0];
     const float c111 = grid[z1 * p2 + y1 * period + x1];
 
-    const float c00 = c000 + (c100 - c000) * sx;
-    const float c10 = c010 + (c110 - c010) * sx;
-    const float c01 = c001 + (c101 - c001) * sx;
-    const float c11 = c011 + (c111 - c011) * sx;
-    const float c0 = c00 + (c10 - c00) * sy;
-    const float c1 = c01 + (c11 - c01) * sy;
-    return c0 + (c1 - c0) * sz;
+    const float c00 = Math::Lerp(c000, c100, sx);
+    const float c10 = Math::Lerp(c010, c110, sx);
+    const float c01 = Math::Lerp(c001, c101, sx);
+    const float c11 = Math::Lerp(c011, c111, sx);
+    const float c0 = Math::Lerp(c00, c10, sy);
+    const float c1 = Math::Lerp(c01, c11, sy);
+    return Math::Lerp(c0, c1, sz);
 }
 
 float TrilinearSample3D(const std::vector<float>& field, uint32_t size, float u, float v, float w)
@@ -237,13 +226,13 @@ float TrilinearSample3D(const std::vector<float>& field, uint32_t size, float u,
     const float c011 = field[z1 * s2 + y1 * size + x0];
     const float c111 = field[z1 * s2 + y1 * size + x1];
 
-    const float c00 = c000 + (c100 - c000) * tx;
-    const float c10 = c010 + (c110 - c010) * tx;
-    const float c01 = c001 + (c101 - c001) * tx;
-    const float c11 = c011 + (c111 - c011) * tx;
-    const float c0 = c00 + (c10 - c00) * ty;
-    const float c1 = c01 + (c11 - c01) * ty;
-    return c0 + (c1 - c0) * tz;
+    const float c00 = Math::Lerp(c000, c100, tx);
+    const float c10 = Math::Lerp(c010, c110, tx);
+    const float c01 = Math::Lerp(c001, c101, tx);
+    const float c11 = Math::Lerp(c011, c111, tx);
+    const float c0 = Math::Lerp(c00, c10, ty);
+    const float c1 = Math::Lerp(c01, c11, ty);
+    return Math::Lerp(c0, c1, tz);
 }
 
 float SamplePeriodicValue2D(float u, float v, uint32_t period, const std::vector<float>& grid)
@@ -256,16 +245,16 @@ float SamplePeriodicValue2D(float u, float v, uint32_t period, const std::vector
     const uint32_t y1 = (y0 + 1u) % period;
     const float tx = fx - std::floor(fx);
     const float ty = fy - std::floor(fy);
-    const float sx = tx * tx * (3.0f - 2.0f * tx);
-    const float sy = ty * ty * (3.0f - 2.0f * ty);
+    const float sx = Math::SmoothStep(0.0f, 1.0f, tx);
+    const float sy = Math::SmoothStep(0.0f, 1.0f, ty);
 
     const float c00 = grid[y0 * period + x0];
     const float c10 = grid[y0 * period + x1];
     const float c01 = grid[y1 * period + x0];
     const float c11 = grid[y1 * period + x1];
-    const float c0 = c00 + (c10 - c00) * sx;
-    const float c1 = c01 + (c11 - c01) * sx;
-    return c0 + (c1 - c0) * sy;
+    const float c0 = Math::Lerp(c00, c10, sx);
+    const float c1 = Math::Lerp(c01, c11, sx);
+    return Math::Lerp(c0, c1, sy);
 }
 
 std::vector<float> BuildPeriodicGrid2D(uint32_t period, uint32_t seed)
@@ -324,8 +313,8 @@ std::vector<uint8_t> BuildShapeNoiseBytes()
 
                 const float worleyMacro = w4 * 0.6f + w6 * 0.4f;
                 const float lowBound = (1.0f - worleyMacro) * 0.72f;
-                const float perlinWorley = Clamp01((pFbm - lowBound) / (1.0f - lowBound + 1e-4f));
-                const float baseShape = Clamp01(perlinWorley * 0.62f + worleyMacro * 0.38f);
+                const float perlinWorley = Math::Clamp01((pFbm - lowBound) / (1.0f - lowBound + 1e-4f));
+                const float baseShape = Math::Clamp01(perlinWorley * 0.62f + worleyMacro * 0.38f);
 
                 const size_t outIdx = voxelIdx * 4u;
                 data[outIdx + 0u] = FloatToByte(baseShape);
@@ -463,21 +452,21 @@ std::vector<uint8_t> BuildWeatherMapBytes()
             const float n32 = SamplePeriodicValue2D(wu + 0.73f, wv + 0.37f, 32u, g32);
 
             const float synopticFront = n2 * 0.52f + n3 * 0.48f;
-            const float dryBreakMask = Smoothstep(0.26f, 0.64f, synopticFront);
+            const float dryBreakMask = Math::SmoothStep(0.26f, 0.64f, synopticFront);
             const float clusterField = n4 * 0.5f + n8 * 0.34f + n16 * 0.16f;
 
             const float rawCov = clusterField * (0.38f + 0.62f * dryBreakMask) + synopticFront * 0.25f;
-            const float cov = Clamp01((rawCov - 0.17f) / 0.54f);
+            const float cov = Math::Clamp01((rawCov - 0.17f) / 0.54f);
 
             const float towerNoise =
                 SamplePeriodicValue2D(wu, wv, 5u, gTower) * 0.56f +
                 SamplePeriodicValue2D(wu + 0.19f, wv + 0.31f, 16u, g16) * 0.28f +
                 dryBreakMask * 0.16f;
-            const float tower = Clamp01((towerNoise - 0.28f) / 0.48f);
+            const float tower = Math::Clamp01((towerNoise - 0.28f) / 0.48f);
 
             const float topRaw =
                 SamplePeriodicValue2D(wu, wv, 7u, gTop) * 0.42f + tower * 0.42f + dryBreakMask * 0.16f;
-            const float topHeight = 0.24f + 0.76f * std::pow(Clamp01(topRaw), 1.28f);
+            const float topHeight = 0.24f + 0.76f * std::pow(Math::Clamp01(topRaw), 1.28f);
             const float fineMod = 0.5f + 0.5f * (n8 * 0.32f + n16 * 0.42f + n32 * 0.26f);
 
             const size_t idx = (rowBase + x) * 4u;
@@ -547,8 +536,8 @@ std::vector<uint8_t> BuildBlueNoiseBytes()
     constexpr uint32_t kInitial = kCount >> 3u;
     while (count < kInitial)
     {
-        seed = seed * 1664525u + 1013904223u;
-        const uint32_t index = seed >> (32u - 2u * kSideBits);
+        const uint32_t h = Hashing::PcgHash32(++seed);
+        const uint32_t index = h >> (32u - 2u * kSideBits);
         if (!occupied[index])
         {
             toggle(index, 1u);
@@ -716,14 +705,14 @@ void UpdateTailfinSkyPalette(TailfinSkyPalette& out,
                                            -1.0f, 1.0f)) *
                       kRadToDeg;
     const float el = sunElevationDeg;
-    const float solarDisc = Smoothstep(-0.4f, 0.8f, el + dip);
-    const float airMass = Smoothstep(-0.5f, 6.0f, el + dip);
-    const float twilight = Smoothstep(-10.5f, -3.0f, el);
-    const float day = Smoothstep(-3.0f, 5.0f, el);
-    const float goldenT = Smoothstep(2.0f, 16.0f, el);
-    const float noonT = Smoothstep(16.0f, 48.0f, el);
+    const float solarDisc = Math::SmoothStep(-0.4f, 0.8f, el + dip);
+    const float airMass = Math::SmoothStep(-0.5f, 6.0f, el + dip);
+    const float twilight = Math::SmoothStep(-10.5f, -3.0f, el);
+    const float day = Math::SmoothStep(-3.0f, 5.0f, el);
+    const float goldenT = Math::SmoothStep(2.0f, 16.0f, el);
+    const float noonT = Math::SmoothStep(16.0f, 48.0f, el);
 
-    const float highAltT = Clamp01((altClamped - 2500.0f) / 9500.0f);
+    const float highAltT = Math::Clamp01((altClamped - 2500.0f) / 9500.0f);
     const float altRayleighScale = std::exp(-altClamped / 14500.0f);
     const float stormBlend = std::clamp(overcastMix * 0.65f + stormDarkening * 0.55f, 0.0f, 0.96f);
 
@@ -758,9 +747,9 @@ void UpdateTailfinSkyPalette(TailfinSkyPalette& out,
 
     out.GroundBounceColor = LerpColor(LerpColor(cGroundGolden, cGroundClear, noonT), cGroundStorm, stormBlend);
 
-    const float ceiling = Smoothstep(0.22f, 0.88f, overcastMix);
+    const float ceiling = Math::SmoothStep(0.22f, 0.88f, overcastMix);
     const float diffuse = ceiling * (1.0f - stormDarkening * 0.51f);
-    const float greyLight = diffuse * (0.4f + 0.6f * Smoothstep(-3.0f, 20.0f, el));
+    const float greyLight = diffuse * (0.4f + 0.6f * Math::SmoothStep(-3.0f, 20.0f, el));
 
     out.ZenithColor = LerpColor(out.ZenithColor, diffuseGrey, greyLight * 0.82f);
     out.MidSkyColor = LerpColor(out.MidSkyColor, diffuseGrey, greyLight * 0.91f);

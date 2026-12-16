@@ -7,10 +7,10 @@
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Types/FlatMap.h"
 
 #include <cstdint>
 #include <string>
-#include <unordered_map>
 
 namespace GameEngine::Rendering
 {
@@ -65,7 +65,7 @@ class VolumetricCloudsWorldCouplingNode final : public IRenderPipelineNode
     bool m_PipelinesAttempted = false;
     bool m_PipelinesReady = false;
 
-    std::unordered_map<Rendering::ViewId, ViewBindlessShadow> m_ShadowBindlessByView;
+    FlatMap<Rendering::ViewId, ViewBindlessShadow> m_ShadowBindlessByView;
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

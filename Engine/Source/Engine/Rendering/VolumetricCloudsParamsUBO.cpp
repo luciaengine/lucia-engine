@@ -3,6 +3,7 @@
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
 
 #include "Engine/Rendering/PostProcessSettings.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector3Int.h"
 #include "Mathematics/WorldPosition.h"
 
@@ -11,19 +12,6 @@
 
 namespace GameEngine::Engine::Renderer
 {
-namespace
-{
-
-float SmoothstepScalar(float edge0, float edge1, float x)
-{
-    const float denom = edge1 - edge0;
-    if (std::abs(denom) < 1e-6f)
-        return x >= edge1 ? 1.0f : 0.0f;
-    const float t = std::clamp((x - edge0) / denom, 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-
-} // namespace
 
 void FillVolumetricCloudsParamsUBO(const PostProcessSettings& settings,
                                    VolumetricCloudsParamsUBO& out)
@@ -78,18 +66,18 @@ void FillVolumetricCloudsParamsUBO(const PostProcessSettings& settings,
     out.cloudDensityMult = 0.0235f * std::max(settings.CloudsDensityMultiplier, 0.0f);
     out.cloudSigma = std::max(0.1f, settings.CloudsAbsorptionThroughCloud * 1.22f);
 
-    const float sunAbsStorm = SmoothstepScalar(1.05f, 1.85f, settings.CloudsAbsorptionTowardSun);
-    const float darkFloorStorm = 1.0f - SmoothstepScalar(0.14f, 0.34f, settings.CloudsDarknessThreshold);
-    out.stormDarkening = std::clamp(sunAbsStorm * 0.7f + darkFloorStorm * 0.45f, 0.0f, 1.0f);
+    const float sunAbsStorm = Math::SmoothStep(1.05f, 1.85f, settings.CloudsAbsorptionTowardSun);
+    const float darkFloorStorm = 1.0f - Math::SmoothStep(0.14f, 0.34f, settings.CloudsDarknessThreshold);
+    out.stormDarkening = Math::Clamp01(sunAbsStorm * 0.7f + darkFloorStorm * 0.45f);
 
-    const float highCover = SmoothstepScalar(0.58f, 0.90f, out.cloudCoverage);
+    const float highCover = Math::SmoothStep(0.58f, 0.90f, out.cloudCoverage);
     const float stratusHint = (settings.CloudsDensityOffset > -3.8f && settings.CloudsAbsorptionTowardSun < 1.5f)
                                   ? 0.90f
                                   : 0.22f;
     out.overcastMix = std::clamp(highCover * stratusHint, 0.0f, 0.98f);
     out.skyCover = out.overcastMix;
     out.sunVisibility = std::clamp(1.0f - out.overcastMix * 0.75f - out.stormDarkening * 0.15f, 0.05f, 1.0f);
-    out.rainColumn = std::clamp(settings.LensRainIntensity, 0.0f, 1.0f);
+    out.rainColumn = Math::Clamp01(settings.LensRainIntensity);
     out.aerialExtinction = 0.0000068f + (0.000022f - 0.0000068f) * std::max(out.overcastMix, out.stormDarkening * 0.7f);
     out.heroClearance = 0.0f;
     out.imcCoreStrength = 0.0f;

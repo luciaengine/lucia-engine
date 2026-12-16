@@ -14,6 +14,7 @@
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
 #include "Engine/Weather/LightningFeature.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
@@ -158,7 +159,7 @@ bool VolumetricCloudsWorldCouplingNode::Initialize(std::string nodeId, std::stri
             if (j.contains("shadowExtentMeters") && j["shadowExtentMeters"].is_number())
                 m_ShadowExtentMeters = std::clamp(j["shadowExtentMeters"].get<float>(), 100.0f, 50000.0f);
             if (j.contains("shadowStrength") && j["shadowStrength"].is_number())
-                m_ShadowStrength = std::clamp(j["shadowStrength"].get<float>(), 0.0f, 1.0f);
+                m_ShadowStrength = Math::Clamp01(j["shadowStrength"].get<float>());
             if (j.contains("panoramaWidth") && j["panoramaWidth"].is_number_unsigned())
                 m_PanoramaWidth = std::clamp(j["panoramaWidth"].get<uint32_t>(), 64u, 1024u);
             if (j.contains("panoramaHeight") && j["panoramaHeight"].is_number_unsigned())
@@ -183,7 +184,7 @@ bool VolumetricCloudsWorldCouplingNode::EnsurePipelines(IDevice& device)
         m_PanoramaPipelineId = {};
         m_PipelinesAttempted = false;
         m_PipelinesReady = false;
-        m_ShadowBindlessByView.clear();
+        m_ShadowBindlessByView.Clear();
     }
     if (m_PipelinesAttempted)
         return m_PipelinesReady;
@@ -388,7 +389,7 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
     const TextureHandle physShadow = d.Frame.PhysicalTexture(shadowTex);
     if (rs.Textures().IsBindlessEnabled() && physShadow.IsValid())
     {
-        ViewBindlessShadow& cached = m_ShadowBindlessByView[d.View.id];
+        ViewBindlessShadow& cached = m_ShadowBindlessByView.GetOrInsert(d.View.id);
         if (cached.Physical != physShadow)
         {
             if (cached.Physical.IsValid())

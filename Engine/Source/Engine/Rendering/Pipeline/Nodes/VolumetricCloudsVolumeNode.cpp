@@ -161,7 +161,7 @@ bool VolumetricCloudsVolumeNode::EnsurePipelines(IDevice& device)
         m_LightBakePipelineId = {};
         m_PipelinesAttempted = false;
         m_PipelinesReady = false;
-        m_DirtyByView.clear();
+        m_DirtyByView.Clear();
     }
     if (m_PipelinesAttempted)
         return m_PipelinesReady;
@@ -356,7 +356,7 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
     const ResolvedFogSun sun = ResolveFogSunLighting(rs, d.View.id, true, 1.0f, fallback);
 
     const float sigmaProduct = uboPreview.cloudDensityMult * uboPreview.cloudSigma;
-    ViewCascadeDirtyState& state = m_DirtyByView[d.View.id];
+    ViewCascadeDirtyState& state = m_DirtyByView.GetOrInsert(d.View.id);
 
     const bool shapeChanged =
         !state.Initialized ||

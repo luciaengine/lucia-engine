@@ -8,10 +8,10 @@
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Types/FlatMap.h"
 
 #include <cstdint>
 #include <string>
-#include <unordered_map>
 
 namespace GameEngine::Rendering
 {
@@ -82,7 +82,7 @@ class VolumetricCloudsVolumeNode final : public IRenderPipelineNode
     Rendering::TextureHandle m_WeatherMapTex{};
     Rendering::TextureHandle m_BlueNoiseTex{};
 
-    std::unordered_map<Rendering::ViewId, ViewCascadeDirtyState> m_DirtyByView;
+    FlatMap<Rendering::ViewId, ViewCascadeDirtyState> m_DirtyByView;
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes
