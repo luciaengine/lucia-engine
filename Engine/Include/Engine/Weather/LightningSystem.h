@@ -6,6 +6,7 @@
 // distance-attenuated thunder cues.
 
 #include "Mathematics/Vector3.h"
+#include "Types/Fnv1a.h"
 #include "Types/Types.h"
 
 #include <cstddef>
@@ -118,7 +119,7 @@ class LightningSystem
                          float width, float brightness, int subdivisions, int branchDepth,
                          std::vector<LightningSegment>& outSegments);
 
-    uint64 m_RngState = 0x9E3779B97F4A7C15ull;
+    uint64 m_RngState = Hashing::kGoldenRatio64;
     std::vector<ActiveStrike> m_Strikes;
     std::vector<PendingThunder> m_PendingThunder;
     LightningFlashState m_FlashState{};

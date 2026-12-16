@@ -261,15 +261,7 @@ SceneAssetParser::AssetReferenceText MakeReference(std::string_view guid, std::s
 bool HasWebScriptExtension(std::string_view value)
 {
     auto endsWithCaseInsensitive = [value](std::string_view suffix) {
-        if (value.size() <= suffix.size())
-            return false;
-        const std::string_view tail = value.substr(value.size() - suffix.size());
-        for (size_t i = 0; i < suffix.size(); ++i)
-        {
-            if (static_cast<char>(std::tolower(static_cast<unsigned char>(tail[i]))) != suffix[i])
-                return false;
-        }
-        return true;
+        return value.size() > suffix.size() && EndsWithIgnoreCase(value, suffix);
     };
     return endsWithCaseInsensitive(".html") || endsWithCaseInsensitive(".htm") ||
            endsWithCaseInsensitive(".js") || endsWithCaseInsensitive(".mjs");
@@ -288,18 +280,13 @@ SceneAssetParser::AssetReferenceText ReadReferenceValue(std::string_view value)
         const std::string_view refBody = value.substr(1, value.size() - 2);
         return MakeReference(FindBracketAttr(refBody, "guid"), FindBracketAttr(refBody, "path"));
     }
-    if (value.find('/') != std::string_view::npos || value.find('\\') != std::string_view::npos ||
+    if (value.find('/') != std::string_view::npos || value.find(kWindowsPathSeparator) != std::string_view::npos ||
         HasWebScriptExtension(value))
     {
         if (HasWebScriptExtension(value) && value.size() > 7)
         {
-            const std::string_view prefix = value.substr(0, 7);
-            const bool hasAssetsPrefix =
-                (prefix[0] == 'A' || prefix[0] == 'a') && (prefix[1] == 's' || prefix[1] == 'S') &&
-                (prefix[2] == 's' || prefix[2] == 'S') && (prefix[3] == 'e' || prefix[3] == 'E') &&
-                (prefix[4] == 't' || prefix[4] == 'T') && (prefix[5] == 's' || prefix[5] == 'S') &&
-                (prefix[6] == '/' || prefix[6] == '\\');
-            if (hasAssetsPrefix)
+            if (StartsWithIgnoreCase(value, "Assets") &&
+                (value[6] == '/' || value[6] == kWindowsPathSeparator))
                 return MakeReference({}, value.substr(7));
         }
         return MakeReference({}, value);

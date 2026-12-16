@@ -5,6 +5,8 @@
 #include "Assets/ClusterLOD/MeshClusterLODGenerator.h"
 #include "Mathematics/Vector3F64.h"
 
+#include <glm/mat3x3.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -65,13 +67,9 @@ Vector3F64 NormalizeOr(const Vector3F64& v, const Vector3F64& fallback)
 
 // Finds the unit eigenvector corresponding to the largest eigenvalue of a symmetric 3x3 matrix
 // via Jacobi rotations (deterministic and independent of starting-vector alignment).
-Vector3F64 DominantEigenvector(double a[3][3])
+Vector3F64 DominantEigenvector(glm::dmat3 a)
 {
-    double v[3][3] = {
-        {1.0, 0.0, 0.0},
-        {0.0, 1.0, 0.0},
-        {0.0, 0.0, 1.0},
-    };
+    glm::dmat3 v(1.0);
     for (int iter = 0; iter < 16; ++iter)
     {
         int p = 0;
@@ -120,10 +118,10 @@ Vector3F64 DominantEigenvector(double a[3][3])
         }
         for (int r = 0; r < 3; ++r)
         {
-            const double vrp = v[r][p];
-            const double vrq = v[r][q];
-            v[r][p] = c * vrp - s * vrq;
-            v[r][q] = s * vrp + c * vrq;
+            const double vrp = v[p][r];
+            const double vrq = v[q][r];
+            v[p][r] = c * vrp - s * vrq;
+            v[q][r] = s * vrp + c * vrq;
         }
     }
     int best = 0;
@@ -131,7 +129,7 @@ Vector3F64 DominantEigenvector(double a[3][3])
         best = 1;
     if (a[2][2] > a[best][best])
         best = 2;
-    return NormalizeOr(Vector3F64(v[0][best], v[1][best], v[2][best]), Vector3F64(1.0, 0.0, 0.0));
+    return NormalizeOr(Vector3F64(v[best].x, v[best].y, v[best].z), Vector3F64(1.0, 0.0, 0.0));
 }
 
 Vector3F64 AnyOrthonormal(const Vector3F64& unitNormal)
@@ -195,7 +193,7 @@ PieceShape ComputePieceShape(std::span<const uint32> mergedIndices, std::span<co
     }
     const Vector3F64 normal = NormalizeOr(normalSum, Vector3F64(0.0, 1.0, 0.0));
 
-    double cov[3][3] = {};
+    glm::dmat3 cov(0.0);
     for (const auto& entry : points)
     {
         Vector3F64 d = entry.Point - center;
@@ -255,7 +253,7 @@ bool ComputeTubeRadius(std::span<const uint32> mergedIndices, std::span<const Ve
     if (!points.empty())
         center = center / static_cast<double>(points.size());
 
-    double cov[3][3] = {};
+    glm::dmat3 cov(0.0);
     for (const auto& entry : points)
     {
         const Vector3F64 d = entry.Point - center;

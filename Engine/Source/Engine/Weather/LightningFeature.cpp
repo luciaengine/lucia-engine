@@ -2,6 +2,8 @@
 
 #include "Engine/Weather/LightningFeature.h"
 
+#include "Types/Fnv1a.h"
+
 namespace GameEngine::Engine
 {
 
@@ -9,6 +11,15 @@ LightningFeature& LightningFeature::Get()
 {
     static LightningFeature instance;
     return instance;
+}
+
+LightningSystem& LightningFeature::EnsureWorldLocked(uint64 worldId)
+{
+    if (LightningSystem* existing = m_Worlds.Find(worldId))
+        return *existing;
+    LightningSystem& system = m_Worlds.GetOrInsert(worldId);
+    system.Seed(worldId ^ Hashing::kGoldenRatio64);
+    return system;
 }
 
 void LightningFeature::UpdateWorld(uint64 worldId, float dtSeconds, float stormIntensity01,
@@ -19,13 +30,11 @@ void LightningFeature::UpdateWorld(uint64 worldId, float dtSeconds, float stormI
     ThunderCueSink sink;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        auto [it, inserted] = m_Worlds.try_emplace(worldId);
-        if (inserted)
-            it->second.Seed(worldId ^ 0x9E3779B97F4A7C15ull);
-        it->second.Update(dtSeconds, stormIntensity01, cameraPosWS, cloudBaseAltitudeY, groundAltitudeY);
+        LightningSystem& system = EnsureWorldLocked(worldId);
+        system.Update(dtSeconds, stormIntensity01, cameraPosWS, cloudBaseAltitudeY, groundAltitudeY);
         if (m_ThunderSink)
         {
-            ready = it->second.ConsumeReadyThunderCues();
+            ready = system.ConsumeReadyThunderCues();
             sink = m_ThunderSink;
         }
     }
@@ -41,22 +50,20 @@ void LightningFeature::TriggerStrike(uint64 worldId, LightningKind kind,
                                      float cloudBaseAltitudeY, float groundAltitudeY)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    auto [it, inserted] = m_Worlds.try_emplace(worldId);
-    if (inserted)
-        it->second.Seed(worldId ^ 0x9E3779B97F4A7C15ull);
-    it->second.TriggerStrike(kind, cameraPosWS, cloudBaseAltitudeY, groundAltitudeY);
-    it->second.Update(0.005f, 0.0f, cameraPosWS, cloudBaseAltitudeY, groundAltitudeY);
+    LightningSystem& system = EnsureWorldLocked(worldId);
+    system.TriggerStrike(kind, cameraPosWS, cloudBaseAltitudeY, groundAltitudeY);
+    system.Update(0.005f, 0.0f, cameraPosWS, cloudBaseAltitudeY, groundAltitudeY);
 }
 
 ActiveWorldLightning LightningFeature::GetActiveState(uint64 worldId) const
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Worlds.find(worldId);
-    if (it == m_Worlds.end())
+    const LightningSystem* system = m_Worlds.Find(worldId);
+    if (!system)
         return {};
     ActiveWorldLightning out{};
-    out.Flash = it->second.GetFlashState();
-    out.Segments = it->second.GetActiveBoltSegments();
+    out.Flash = system->GetFlashState();
+    out.Segments = system->GetActiveBoltSegments();
     return out;
 }
 
@@ -64,11 +71,11 @@ ActiveWorldLightningGpu LightningFeature::PackActiveSegmentsForGpu(
     uint64 worldId, const Mathematics::Vector3& renderOriginOffsetWS) const
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Worlds.find(worldId);
-    if (it == m_Worlds.end())
+    const LightningSystem* system = m_Worlds.Find(worldId);
+    if (!system)
         return {};
-    const LightningFlashState& flash = it->second.GetFlashState();
-    const auto& segments = it->second.GetActiveBoltSegments();
+    const LightningFlashState& flash = system->GetFlashState();
+    const auto& segments = system->GetActiveBoltSegments();
     if (!flash.Active || segments.empty())
         return {};
 
@@ -92,17 +99,17 @@ ActiveWorldLightningGpu LightningFeature::PackActiveSegmentsForGpu(
 bool LightningFeature::IsExposureHoldActive(uint64 worldId) const
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Worlds.find(worldId);
-    return it != m_Worlds.end() && it->second.GetFlashState().HoldExposure;
+    const LightningSystem* system = m_Worlds.Find(worldId);
+    return system && system->GetFlashState().HoldExposure;
 }
 
 std::vector<ThunderCue> LightningFeature::ConsumeReadyThunderCues(uint64 worldId)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Worlds.find(worldId);
-    if (it == m_Worlds.end())
+    LightningSystem* system = m_Worlds.Find(worldId);
+    if (!system)
         return {};
-    return it->second.ConsumeReadyThunderCues();
+    return system->ConsumeReadyThunderCues();
 }
 
 void LightningFeature::SetThunderCueSink(ThunderCueSink sink)
@@ -114,13 +121,13 @@ void LightningFeature::SetThunderCueSink(ThunderCueSink sink)
 void LightningFeature::ClearWorld(uint64 worldId)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    m_Worlds.erase(worldId);
+    m_Worlds.Erase(worldId);
 }
 
 void LightningFeature::ClearAll()
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    m_Worlds.clear();
+    m_Worlds.Clear();
     m_ThunderSink = {};
 }
 

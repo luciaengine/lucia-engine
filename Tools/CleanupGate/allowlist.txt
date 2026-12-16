@@ -64,6 +64,11 @@ Apps/Editor/Source/main.cpp:debug_output:1  # crash handler: writes to the debug
 Apps/Editor/Source/main.cpp:printf_output:13  # crash handler: writes to stderr after the logger may be gone
 Engine/Include/Components/Weather/SurfaceWeathering.h:named_for_a_function:1                 # SurfaceWeathering is the reflected component struct that the file defines.
 Engine/Include/Engine/Build/ExportRequirements.h:named_for_a_function:1  # the struct ExportRequirement; the rule ignores the classes a file defines (#5208)
+Engine/Include/Engine/PageResources/PageRenderResources.h:float_ptr:7  # WebLibrary C ABI boundary: raw vertex/morph attribute float arrays in PageMeshData
+Engine/Include/Engine/PageResources/PageRenderResources.h:raw_array:5  # WebLibrary C ABI boundary: POD color/viewport/scissor float/int arrays in PageMaterialParams and frame params
+Engine/Include/Engine/PageResources/PageResourceContext.h:float_ptr:2  # WebLibrary C ABI boundary: raw float pointers passed to AddMesh positions and CreateSkin pose matrices
+Engine/Include/Engine/PageResources/PageResourceContext.h:raw_array:1  # WebLibrary C ABI boundary: viewport[4], scissor[4], and clear[4] C ABI arrays in RecordFrameView
+Engine/Include/Engine/PageResources/PageSkins.h:float_ptr:1  # WebLibrary C ABI boundary: raw float matrix pointer passed to SetPose from C ABI
 Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1  # per-world gameplay writes and extraction are callable before a MaterialSystem exists
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1  # a thread-affinity check: the one off-pool submitter
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1  # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
@@ -149,11 +154,16 @@ Engine/Modules/UI/Source/Controls/Foldout.cpp:control_creations:6  # the header'
 Engine/Modules/UI/Source/Controls/ProgressBar.cpp:files_assembling_ui:1  # the track's one fill, built in code as Slider and Toggle build their parts; the move to .uxml is #6568
 Engine/Modules/UI/Source/Controls/ProgressBar.cpp:imperative_no_asset:1  # the track's one fill, built in code as Slider and Toggle build their parts; the move to .uxml is #6568
 Engine/Source/Assets/ModelAssetLoadGltf.cpp:float_ptr:6  # importer: a pointer into the glTF file's own attribute arrays
+Engine/Source/Assets/Parsers/WebScriptAssetParser.cpp:path_sep_literal_backslash:1  # JavaScript string literal escape character, not a path separator
 Engine/Source/Assets/TextureCook.cpp:malloc_free:1  # releases the buffer allocated by libktx's ktxTexture_WriteToMemory
 Engine/Source/Core/Application.cpp:sleep_poll:2  # the frame pacer's tail yield
 Engine/Source/Engine/Build/CancellableShellProcess.cpp:atomic_spin:1  # a process host (pipes block)
 Engine/Source/Engine/Build/CancellableShellProcess.cpp:std_thread:1  # a process host (pipes block)
 Engine/Source/Engine/Build/ExportRequirements.cpp:named_for_a_function:1  # the struct ExportRequirement; the rule ignores the classes a file defines (#5208)
+Engine/Source/Engine/PageResources/PageRenderResources.cpp:float_ptr:4  # WebLibrary C ABI boundary: spans built from raw float arrays inside PageMeshData validation
+Engine/Source/Engine/PageResources/PageResourceContext.cpp:float_ptr:2  # WebLibrary C ABI boundary: float* forwarding into PageRenderResources and PageSkins
+Engine/Source/Engine/PageResources/PageResourceContext.cpp:raw_array:1  # WebLibrary C ABI boundary: viewport[4], scissor[4], and clear[4] C ABI arrays in RecordFrameView
+Engine/Source/Engine/PageResources/PageSkins.cpp:float_ptr:1  # WebLibrary C ABI boundary: raw float matrix pointer validated in SetPose
 Engine/Source/Engine/Rendering/DepthDrawRecorder.cpp:manual_barrier:2  # compute dispatches share scratch within the owner pass; cascade clear reopens one depth layer within its pass
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:create_buffer:2  # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:destroy_resource:1  # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction

@@ -6,12 +6,12 @@
 
 #include "Engine/Weather/LightningSystem.h"
 #include "Mathematics/Vector3.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <cstdint>
 #include <functional>
 #include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Engine
@@ -55,9 +55,10 @@ class LightningFeature
 
   private:
     LightningFeature() = default;
+    LightningSystem& EnsureWorldLocked(uint64 worldId);
 
     mutable std::mutex m_Mutex;
-    std::unordered_map<uint64, LightningSystem> m_Worlds;
+    FlatMap<uint64, LightningSystem> m_Worlds;
     ThunderCueSink m_ThunderSink;
 };
 

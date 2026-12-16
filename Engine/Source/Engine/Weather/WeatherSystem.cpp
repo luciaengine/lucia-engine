@@ -17,6 +17,7 @@
 #include "Components/Weather/WeatherManager.h"
 #include "Components/Weather/WeatherReceiver.h"
 #include "ECS/ECSTemplates.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,8 +106,8 @@ void Drive(ECS::World& world, ECS::EntityHandle entity, const WeatherManager& we
     SetField(world, entity, &RainSettingsEffect::LensRainIntensity, weather.Rain);
     SetField(world, entity, &VolumetricClouds::DensityMultiplier, weather.CloudCover);
     // Morph the volumetric cloud deck from fair-weather cumulus to thick low dark storm clouds.
-    const float cover = std::clamp(weather.CloudCover, 0.0f, 1.0f);
-    const float storminess = std::clamp(weather.Rain * 0.75f + weather.Hail + weather.Snow * 0.6f, 0.0f, 1.0f);
+    const float cover = Math::Clamp01(weather.CloudCover);
+    const float storminess = Math::Clamp01(weather.Rain * 0.75f + weather.Hail + weather.Snow * 0.6f);
     SetField(world, entity, &VolumetricClouds::DensityOffset,
              -5.2f + cover * 4.7f + storminess * 0.35f);
     SetField(world, entity, &VolumetricClouds::Thickness,

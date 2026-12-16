@@ -4,18 +4,17 @@
 #include "Assets/AssetManager.h"
 #include "Assets/ScriptAsset.h"
 #include "FileSystem/SharedFileRead.h"
+#include "Types/FlatSet.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 
 namespace GameEngine
@@ -24,28 +23,22 @@ namespace GameEngine
 namespace
 {
 
-std::string ToLowerCopy(std::string_view text)
+constexpr bool IsAsciiSpace(char c) noexcept
 {
-    std::string out(text);
-    std::transform(out.begin(), out.end(), out.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return out;
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
 }
 
-std::string_view TrimWs(std::string_view text)
+void SkipAsciiSpace(std::string_view text, size_t& pos) noexcept
 {
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
-        text.remove_prefix(1);
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
-        text.remove_suffix(1);
-    return text;
+    while (pos < text.size() && IsAsciiSpace(text[pos]))
+        ++pos;
 }
 
 bool IsRemoteOrVirtualSpecifier(std::string_view raw)
 {
     if (raw.empty() || raw.front() == '#')
         return true;
-    const std::string lower = ToLowerCopy(raw);
+    const std::string lower = ToLowerAscii(raw);
     return lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("//") ||
            lower.starts_with("data:") || lower.starts_with("blob:") || lower.starts_with("mailto:") ||
            lower.starts_with("javascript:") || lower.starts_with("about:");
@@ -66,7 +59,7 @@ bool IsRelativeOrFilePath(std::string_view spec)
     if (slash != std::string_view::npos || dot != std::string_view::npos)
     {
         // Reject bare "three/webgpu" style module names that carry no file extension and aren't ./ or ../.
-        const std::string lower = ToLowerCopy(spec);
+        const std::string lower = ToLowerAscii(spec);
         if (lower == "three" || lower.starts_with("three/"))
             return false;
         return true;
@@ -76,7 +69,7 @@ bool IsRelativeOrFilePath(std::string_view spec)
 
 std::string CleanSpecifierPath(std::string_view raw)
 {
-    raw = TrimWs(raw);
+    raw = TrimWhitespaceView(raw);
     if (raw.starts_with("file://"))
         raw.remove_prefix(7);
     const size_t q = raw.find_first_of("?#");
@@ -88,7 +81,7 @@ std::string CleanSpecifierPath(std::string_view raw)
 void EmitResolvedTarget(const GUID& referrer,
                         const std::filesystem::path& baseDir,
                         std::string_view rawSpecifier,
-                        std::unordered_set<std::string>& seenPaths,
+                        FlatSet<std::string>& seenPaths,
                         uint32_t& ordinal,
                         DepEdgeSink& sink)
 {
@@ -117,7 +110,7 @@ void EmitResolvedTarget(const GUID& referrer,
                 if (!entry.is_regular_file(ec))
                     continue;
                 const std::string norm = PathToUtf8(entry.path().lexically_normal());
-                if (seenPaths.insert(norm).second)
+                if (seenPaths.Insert(norm))
                 {
                     DepEdge edge;
                     edge.Referrer = referrer;
@@ -147,7 +140,7 @@ void EmitResolvedTarget(const GUID& referrer,
     }
 
     const std::string norm = PathToUtf8(candidate.lexically_normal());
-    if (norm.empty() || !seenPaths.insert(norm).second)
+    if (norm.empty() || !seenPaths.Insert(norm))
         return;
 
     DepEdge edge;
@@ -162,23 +155,21 @@ void EmitResolvedTarget(const GUID& referrer,
 
 std::string FindHtmlAttr(std::string_view tagBody, std::string_view attrName)
 {
-    const std::string lowerBody = ToLowerCopy(tagBody);
-    const std::string lowerAttr = ToLowerCopy(attrName);
+    const std::string lowerBody = ToLowerAscii(tagBody);
+    const std::string lowerAttr = ToLowerAscii(attrName);
     size_t pos = 0;
     while ((pos = lowerBody.find(lowerAttr, pos)) != std::string::npos)
     {
-        const bool boundary = (pos == 0) || std::isspace(static_cast<unsigned char>(lowerBody[pos - 1]));
+        const bool boundary = (pos == 0) || IsAsciiSpace(lowerBody[pos - 1]);
         size_t cur = pos + lowerAttr.size();
-        while (cur < lowerBody.size() && std::isspace(static_cast<unsigned char>(lowerBody[cur])))
-            ++cur;
+        SkipAsciiSpace(lowerBody, cur);
         if (!boundary || cur >= lowerBody.size() || lowerBody[cur] != '=')
         {
             pos += lowerAttr.size();
             continue;
         }
         ++cur;
-        while (cur < tagBody.size() && std::isspace(static_cast<unsigned char>(tagBody[cur])))
-            ++cur;
+        SkipAsciiSpace(tagBody, cur);
         if (cur >= tagBody.size())
             return {};
         const char q = tagBody[cur];
@@ -190,8 +181,7 @@ std::string FindHtmlAttr(std::string_view tagBody, std::string_view attrName)
             return {};
         }
         size_t end = cur;
-        while (end < tagBody.size() && !std::isspace(static_cast<unsigned char>(tagBody[end])) &&
-               tagBody[end] != '>')
+        while (end < tagBody.size() && !IsAsciiSpace(tagBody[end]) && tagBody[end] != '>')
         {
             ++end;
         }
@@ -202,8 +192,7 @@ std::string FindHtmlAttr(std::string_view tagBody, std::string_view attrName)
 
 bool ReadQuotedString(std::string_view code, size_t& ioPos, std::string& outValue)
 {
-    while (ioPos < code.size() && std::isspace(static_cast<unsigned char>(code[ioPos])))
-        ++ioPos;
+    SkipAsciiSpace(code, ioPos);
     if (ioPos >= code.size())
         return false;
     const char quote = code[ioPos];
@@ -234,11 +223,14 @@ bool ReadQuotedString(std::string_view code, size_t& ioPos, std::string& outValu
 void ExtractJsDependencies(const GUID& referrer,
                            const std::filesystem::path& baseDir,
                            std::string_view code,
-                           std::unordered_set<std::string>& seenPaths,
+                           FlatSet<std::string>& seenPaths,
                            uint32_t& ordinal,
                            DepEdgeSink& sink)
 {
-    auto isIdentChar = [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '$'; };
+    auto isIdentChar = [](char c)
+    {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$';
+    };
 
     for (size_t i = 0; i < code.size();)
     {
@@ -268,9 +260,9 @@ void ExtractJsDependencies(const GUID& referrer,
         auto matchKeyword = [&](std::string_view kw) -> bool {
             if (i + kw.size() > code.size() || code.substr(i, kw.size()) != kw)
                 return false;
-            const bool leftOk = (i == 0) || !isIdentChar(static_cast<unsigned char>(code[i - 1]));
+            const bool leftOk = (i == 0) || !isIdentChar(code[i - 1]);
             const bool rightOk =
-                (i + kw.size() == code.size()) || !isIdentChar(static_cast<unsigned char>(code[i + kw.size()]));
+                (i + kw.size() == code.size()) || !isIdentChar(code[i + kw.size()]);
             return leftOk && rightOk;
         };
 
@@ -288,8 +280,7 @@ void ExtractJsDependencies(const GUID& referrer,
         else if (matchKeyword("import"))
         {
             size_t j = i + 6;
-            while (j < code.size() && std::isspace(static_cast<unsigned char>(code[j])))
-                ++j;
+            SkipAsciiSpace(code, j);
             if (j < code.size() && code[j] == '(')
             {
                 ++j;
@@ -309,8 +300,7 @@ void ExtractJsDependencies(const GUID& referrer,
         else if (matchKeyword("fetch"))
         {
             size_t j = i + 5;
-            while (j < code.size() && std::isspace(static_cast<unsigned char>(code[j])))
-                ++j;
+            SkipAsciiSpace(code, j);
             if (j < code.size() && code[j] == '(')
             {
                 ++j;
@@ -324,8 +314,7 @@ void ExtractJsDependencies(const GUID& referrer,
         else if (matchKeyword("URL"))
         {
             size_t j = i + 3;
-            while (j < code.size() && std::isspace(static_cast<unsigned char>(code[j])))
-                ++j;
+            SkipAsciiSpace(code, j);
             if (j < code.size() && code[j] == '(')
             {
                 ++j;
@@ -344,11 +333,11 @@ void ExtractJsDependencies(const GUID& referrer,
 void ExtractHtmlDependencies(const GUID& referrer,
                              const std::filesystem::path& baseDir,
                              std::string_view html,
-                             std::unordered_set<std::string>& seenPaths,
+                             FlatSet<std::string>& seenPaths,
                              uint32_t& ordinal,
                              DepEdgeSink& sink)
 {
-    const std::string lower = ToLowerCopy(html);
+    const std::string lower = ToLowerAscii(html);
     size_t pos = 0;
     while (pos < html.size())
     {
@@ -362,8 +351,7 @@ void ExtractHtmlDependencies(const GUID& referrer,
         const std::string_view lowerTag(lower.data() + lt, gt - lt + 1);
         const std::string_view rawTag = html.substr(lt, gt - lt + 1);
 
-        if (lowerTag.starts_with("<link") &&
-            (lowerTag.size() == 5 || std::isspace(static_cast<unsigned char>(lowerTag[5]))))
+        if (lowerTag.starts_with("<link") && (lowerTag.size() == 5 || IsAsciiSpace(lowerTag[5])))
         {
             const std::string href = FindHtmlAttr(rawTag, "href");
             if (!href.empty())
@@ -373,13 +361,13 @@ void ExtractHtmlDependencies(const GUID& referrer,
         }
 
         if (lowerTag.starts_with("<script") &&
-            (lowerTag.size() == 7 || std::isspace(static_cast<unsigned char>(lowerTag[7])) || lowerTag[7] == '>'))
+            (lowerTag.size() == 7 || IsAsciiSpace(lowerTag[7]) || lowerTag[7] == '>'))
         {
             const std::string src = FindHtmlAttr(rawTag, "src");
             if (!src.empty())
                 EmitResolvedTarget(referrer, baseDir, src, seenPaths, ordinal, sink);
 
-            const std::string type = ToLowerCopy(FindHtmlAttr(rawTag, "type"));
+            const std::string type = ToLowerAscii(FindHtmlAttr(rawTag, "type"));
             const size_t closeTag = lower.find("</script>", gt + 1);
             if (closeTag != std::string::npos)
             {
@@ -433,7 +421,7 @@ bool WebScriptAssetParser::ExtractDependencies(const GUID& referrer,
 
     const std::string ext = LowerCaseExtension(metadata.Path);
     const std::filesystem::path baseDir = metadata.Path.parent_path();
-    std::unordered_set<std::string> seenPaths;
+    FlatSet<std::string> seenPaths;
     uint32_t ordinal = 0;
 
     if (ext == ".html" || ext == ".htm")

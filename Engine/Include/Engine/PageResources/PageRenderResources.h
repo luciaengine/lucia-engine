@@ -28,15 +28,9 @@ class RenderServices;
 namespace GameEngine::PageResources
 {
 
-/// The engine-space vertex data of one page mesh, as ge_mesh_create reads it from module memory.
-/// Every array holds `VertexCount` entries of its width: Positions and Normals 3, TexCoords 2,
-/// Tangents 4 (handedness in w), Colors 4 (linear RGBA), Joints 4 and Weights 4. TexCoords,
-/// Tangents, Colors, Joints and Weights are optional (null); Joints and Weights come together.
-/// MorphPositions holds `MorphCount` targets of `VertexCount` position deltas (3 each), target by
-/// target; MorphNormals, optional, holds their normal deltas in the same layout. Indices is
-/// optional: null draws the vertices in order. Topology is the engine's MeshPrimitiveTopology:
-/// triangles take 3 corners each, lines 2, points 1. The triangle winding is the engine's
-/// (clockwise seen from the front, after the page's conversion from a right-handed source).
+/// Engine-space vertex data for one page mesh (`ge_mesh_create`). Positions/Normals have 3 floats per
+/// vertex, TexCoords 2, Tangents/Colors/Joints/Weights 4 (optional except Positions); MorphPositions/MorphNormals
+/// store `MorphCount` targets sequentially; clockwise triangle winding is expected on the engine side.
 struct PageMeshData
 {
     const float* Positions = nullptr;

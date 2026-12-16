@@ -4,6 +4,9 @@
 
 #include "Engine/Weather/LightningSystem.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -27,18 +30,14 @@ constexpr float kMaxStrikesPerMinuteAtFullStorm = 8.0f;
 
 void LightningSystem::Seed(uint64 seed)
 {
-    m_RngState = seed != 0ull ? seed : 0x9E3779B97F4A7C15ull;
+    m_RngState = seed != 0ull ? seed : Hashing::kGoldenRatio64;
 }
 
 float LightningSystem::NextRandom01()
 {
-    // SplitMix64 generator for reproducible cross-platform sequences.
-    m_RngState += 0x9E3779B97F4A7C15ull;
-    uint64 z = m_RngState;
-    z = (z ^ (z >> 30u)) * 0xBF58476D1CE4E5B9ull;
-    z = (z ^ (z >> 27u)) * 0x94D049BB133111EBull;
-    z = z ^ (z >> 31u);
-    return static_cast<float>(z >> 40u) / 16777216.0f;
+    const uint64 z = Hashing::SplitMix64(m_RngState);
+    m_RngState += Hashing::kGoldenRatio64;
+    return static_cast<float>(z >> Hashing::kUnitDrawDiscardedBits) * Hashing::kUnitDrawScale;
 }
 
 float LightningSystem::EvaluateStrikeEnvelope(const ActiveStrike& strike) const
@@ -194,7 +193,7 @@ void LightningSystem::Update(float dtSeconds, float stormIntensity01, const Math
                              float cloudBaseAltitudeY, float groundAltitudeY)
 {
     const float dt = std::max(0.0f, dtSeconds);
-    const float storm = std::clamp(stormIntensity01, 0.0f, 1.0f);
+    const float storm = Math::Clamp01(stormIntensity01);
 
     if (dt > 0.0f)
     {

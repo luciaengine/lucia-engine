@@ -57,7 +57,9 @@
 #include "Rendering/ShaderCache/MetalPipelineArchive.h"
 #include "Rendering/ShaderCache/ShaderStageRecord.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
 
 // Rendering hot-reload bridge (Engine side)
 #include "Engine/RenderingHotReloadBridge.h"
@@ -644,11 +646,9 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
     bool numThreadsFromEnv = false;
     if (const char* env = std::getenv("GE_JOB_THREADS"))
     {
-        char* end = nullptr;
-        const unsigned long v = std::strtoul(env, &end, 10);
-        if (end != env && v > 0)
+        if (const auto parsed = ParseUnsigned(TrimWhitespaceView(env)); parsed && *parsed > 0)
         {
-            numThreads = static_cast<size_t>(v);
+            numThreads = static_cast<size_t>(*parsed);
             numThreadsFromEnv = true;
         }
     }
@@ -692,11 +692,10 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
             const char* raw = std::getenv(name);
             if (!raw || raw[0] == '\0')
                 return fallback;
-            char* end = nullptr;
-            const unsigned long long parsed = std::strtoull(raw, &end, 10);
-            if (end == raw || *end != '\0')
+            const auto parsed = ParseUnsigned(raw);
+            if (!parsed)
                 return fallback;
-            return std::clamp<uint64>(static_cast<uint64>(parsed), lo, hi);
+            return std::clamp<uint64>(static_cast<uint64>(*parsed), lo, hi);
         };
         const uint64 cacheMb = parseEnvU64("GE_HTTP_RANGE_CACHE_MB", 16ull, 1ull, 256ull);
         const uint64 readaheadKb = parseEnvU64("GE_HTTP_RANGE_READAHEAD_KB", 64ull, 0ull, 1024ull);
