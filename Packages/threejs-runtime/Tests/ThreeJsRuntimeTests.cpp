@@ -2034,7 +2034,7 @@ animate();
     worldA.AddComponentImmediate(rootA, Components::Transform{});
     worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
     Components::ThreeJsScene sceneCompA{};
-    CopyFixedString(sceneCompA.EntryScript, Components::ThreeJsScene::kPathCapacity, mainPath.string());
+    SetEntryScript(sceneCompA, mainPath.string());
     sceneCompA.AutoStart = true;
     worldA.AddComponentImmediate(rootA, sceneCompA);
 
@@ -2090,7 +2090,7 @@ animate();
 
     const auto* savedCompA = worldA.GetComponent<Components::ThreeJsScene>(rootA);
     ASSERT_NE(savedCompA, nullptr);
-    EXPECT_EQ(savedCompA->OverrideCount, 3u);
+    EXPECT_EQ(GetOverrideCount(*savedCompA), 3u);
 
     // Save worldA to .scene and verify proxy entities are NOT serialized into the file.
     Scene::SceneWriteOptions writeOpts{};
@@ -2127,9 +2127,9 @@ animate();
 
     const auto* loadedCompB = worldB.GetComponent<Components::ThreeJsScene>(rootB);
     ASSERT_NE(loadedCompB, nullptr);
-    EXPECT_EQ(ViewFixedString(loadedCompB->EntryScript, Components::ThreeJsScene::kPathCapacity), mainPath.string());
+    EXPECT_EQ(GetEntryScript(*loadedCompB), mainPath.string());
     EXPECT_TRUE(loadedCompB->AutoStart);
-    EXPECT_EQ(loadedCompB->OverrideCount, 3u);
+    EXPECT_EQ(GetOverrideCount(*loadedCompB), 3u);
 
     // 3. Boot sessionB against loaded rootB: overrides replay immediately with zero 1-frame flash.
     ThreeJsSessionConfig configB = configA;
@@ -3826,7 +3826,7 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
     ASSERT_TRUE(worldA.IsValid(rootA));
     worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
     Components::ThreeJsScene src{};
-    CopyFixedString(src.EntryScript, Components::ThreeJsScene::kPathCapacity, "Scripts/pathtrace.mjs");
+    SetEntryScript(src, "Scripts/pathtrace.mjs");
     src.AutoStart = false;
     src.PathTracingEnabled = true;
     src.PathTracingMaxBounces = 6u;
@@ -3858,7 +3858,7 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
 
     const auto* loaded = worldB.GetComponent<Components::ThreeJsScene>(rootB);
     ASSERT_NE(loaded, nullptr);
-    EXPECT_EQ(ViewFixedString(loaded->EntryScript, Components::ThreeJsScene::kPathCapacity), "Scripts/pathtrace.mjs");
+    EXPECT_EQ(GetEntryScript(*loaded), "Scripts/pathtrace.mjs");
     EXPECT_FALSE(loaded->AutoStart);
     EXPECT_TRUE(loaded->PathTracingEnabled);
     EXPECT_EQ(loaded->PathTracingMaxBounces, 6u);
@@ -5837,7 +5837,7 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsResolutionScale)
     ASSERT_TRUE(worldA.IsValid(rootA));
     worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
     Components::ThreeJsScene src{};
-    CopyFixedString(src.EntryScript, Components::ThreeJsScene::kPathCapacity, "Scripts/res.mjs");
+    SetEntryScript(src, "Scripts/res.mjs");
     src.ResolutionScale = 0.65f;
     worldA.AddComponentImmediate(rootA, src);
 
@@ -6049,5 +6049,92 @@ TEST(ThreeJsRuntimeTests, ThreeJsEditorPluginReflectsSelectColorNumberOutputAndP
     EXPECT_TRUE(refs2.ModeBtn->HasClass("secondary"));
 }
 #endif
+
+TEST(ThreeJsRuntimeTests, ThreeJsSceneComponentRemainsCompactAndRoundTripsOutOfLineData)
+{
+    static_assert(std::is_trivially_copyable_v<Components::ThreeJsScene>);
+    static_assert(sizeof(Components::ThreeJsScene) <= 256);
+    EXPECT_LE(sizeof(Components::ThreeJsScene), 256u);
+
+    RegisterThreeJsSceneComponent();
+    RegisterThreeJsSceneSchema();
+
+    const ECS::ComponentRegistry::ComponentInfo* info =
+        ECS::ComponentRegistry::GetComponentInfo(ECS::GetComponentTypeId<Components::ThreeJsScene>());
+    ASSERT_NE(info, nullptr);
+    EXPECT_LE(info->Size, 256u);
+
+    Components::ThreeJsScene comp{};
+    EXPECT_TRUE(GetEntryScript(comp).empty());
+    EXPECT_EQ(GetOverrideCount(comp), 0u);
+
+    SetEntryScript(comp, "Scripts/custom/entry.mjs");
+    SetThreeRoot(comp, "Vendor/three");
+    SetWebLibraryRoot(comp, "Vendor/weblibrary");
+    UpsertNodeOverride(comp, "Scene/HeroMesh", [](Components::ThreeJsNodeOverrideEntry& ov) {
+        ov.HasVisibilityOverride = true;
+        ov.Visible = false;
+        const float dpos[3] = {1.5f, -0.5f, 2.0f};
+        const float dquat[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        const float dscale[3] = {1.25f, 1.25f, 1.25f};
+        ComposeTransformOverride(ov, dpos, dquat, dscale);
+    });
+
+    EXPECT_EQ(GetEntryScript(comp), "Scripts/custom/entry.mjs");
+    EXPECT_EQ(GetThreeRoot(comp), "Vendor/three");
+    EXPECT_EQ(GetWebLibraryRoot(comp), "Vendor/weblibrary");
+    EXPECT_EQ(GetOverrideCount(comp), 1u);
+    const auto ov = FindNodeOverride(comp, "Scene/HeroMesh");
+    ASSERT_TRUE(ov.has_value());
+    EXPECT_TRUE(ov->HasVisibilityOverride);
+    EXPECT_FALSE(ov->Visible);
+    EXPECT_TRUE(ov->HasTransformDelta);
+    EXPECT_NEAR(ov->DeltaPos[0], 1.5f, 1e-4f);
+    EXPECT_NEAR(ov->ScaleMult[0], 1.25f, 1e-4f);
+
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "ge_threejs_compact_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path scenePath = tempDir / "compact_roundtrip.scene";
+
+    ECS::World worldA;
+    const ECS::EntityHandle rootA = worldA.CreateEntity();
+    ASSERT_TRUE(worldA.IsValid(rootA));
+    worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("ThreeJsCompact")});
+    worldA.AddComponentImmediate(rootA, comp);
+
+    Scene::SceneWriteOptions writeOpts{};
+    writeOpts.ensureSceneEntityTags = true;
+    const Scene::SceneIOResult writeRes = Scene::WriteSceneFile(worldA, scenePath, writeOpts);
+    ASSERT_TRUE(static_cast<bool>(writeRes)) << (writeRes.Error ? writeRes.Error->message : "unknown save error");
+
+    ECS::World worldB;
+    const Scene::SceneInstantiateResult readRes = Scene::ReadSceneInto(worldB, scenePath);
+    ASSERT_TRUE(static_cast<bool>(readRes)) << (readRes.Error ? readRes.Error->message : "unknown read error");
+
+    ECS::EntityHandle rootB{};
+    worldB.Query<ECS::Read<Components::ThreeJsScene>>().Each(
+        [&rootB](ECS::EntityHandle e, const Components::ThreeJsScene&) {
+            if (!rootB.IsValid())
+                rootB = e;
+        });
+    ASSERT_TRUE(worldB.IsValid(rootB));
+    const auto* loaded = worldB.GetComponent<Components::ThreeJsScene>(rootB);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_NE(loaded->DataId, 0u);
+    EXPECT_NE(loaded->DataId, comp.DataId);
+    EXPECT_EQ(GetEntryScript(*loaded), "Scripts/custom/entry.mjs");
+    EXPECT_EQ(GetThreeRoot(*loaded), "Vendor/three");
+    EXPECT_EQ(GetWebLibraryRoot(*loaded), "Vendor/weblibrary");
+    EXPECT_EQ(GetOverrideCount(*loaded), 1u);
+    const auto loadedOv = FindNodeOverride(*loaded, "Scene/HeroMesh");
+    ASSERT_TRUE(loadedOv.has_value());
+    EXPECT_TRUE(loadedOv->HasVisibilityOverride);
+    EXPECT_FALSE(loadedOv->Visible);
+    EXPECT_NEAR(loadedOv->DeltaPos[0], 1.5f, 1e-4f);
+
+    std::filesystem::remove_all(tempDir, ec);
+}
 
 } // namespace

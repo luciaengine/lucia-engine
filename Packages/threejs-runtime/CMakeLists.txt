@@ -47,6 +47,7 @@ add_library(ThreeJsRuntimeCore STATIC
     Core/QuickJsRuntime.cpp
     Core/QuickJsRuntime.h
     Core/ThreeJsSceneComponent.h
+    Core/ThreeJsSceneDataStore.cpp
     Core/ThreeJsSceneMirror.cpp
     Core/ThreeJsSceneMirror.h
     Core/ThreeJsSceneSchema.cpp

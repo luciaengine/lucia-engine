@@ -80,10 +80,9 @@ public:
         if (!comp)
             return;
 
-        const std::string_view entryScript = ViewFixedString(comp->EntryScript, Components::ThreeJsScene::kPathCapacity);
-        const std::string_view threeRoot = ViewFixedString(comp->ThreeRoot, Components::ThreeJsScene::kPathCapacity);
-        const std::string_view webRoot =
-            ViewFixedString(comp->WebLibraryRoot, Components::ThreeJsScene::kPathCapacity);
+        const std::string entryScript = GetEntryScript(*comp);
+        const std::string threeRoot = GetThreeRoot(*comp);
+        const std::string webRoot = GetWebLibraryRoot(*comp);
 
         outLines.push_back("ThreeJsScene.entryScript = " + Scene::FormatQuoted(entryScript));
         if (!threeRoot.empty())
@@ -125,15 +124,16 @@ public:
                                std::to_string(std::clamp(comp->PathTracingDenoiseIterations, 1u, 5u)));
         }
 
-        const std::uint32_t count =
-            std::min(comp->OverrideCount, Components::ThreeJsScene::kMaxNodeOverrides);
+        const auto overrides = GetNodeOverrides(*comp);
+        const std::uint32_t count = std::min(static_cast<std::uint32_t>(overrides.size()),
+                                             Components::ThreeJsScene::kMaxNodeOverrides);
         if (count == 0)
             return;
 
         outLines.push_back("ThreeJsScene.overrides.count = " + std::to_string(count));
         for (std::uint32_t i = 0; i < count; ++i)
         {
-            const auto& ov = comp->Overrides[i];
+            const auto& ov = overrides[i];
             const std::string prefix = "ThreeJsScene.overrides." + std::to_string(i) + ".";
             const std::string_view path =
                 ViewFixedString(ov.NodePath, Components::ThreeJsNodeOverrideEntry::kPathCapacity);
@@ -173,21 +173,21 @@ public:
             std::string str;
             ok = ParseStringValue(value, str, outError);
             if (ok)
-                CopyFixedString(comp.EntryScript, Components::ThreeJsScene::kPathCapacity, str);
+                SetEntryScript(comp, str);
         }
         else if (key == "threeroot")
         {
             std::string str;
             ok = ParseStringValue(value, str, outError);
             if (ok)
-                CopyFixedString(comp.ThreeRoot, Components::ThreeJsScene::kPathCapacity, str);
+                SetThreeRoot(comp, str);
         }
         else if (key == "weblibraryroot")
         {
             std::string str;
             ok = ParseStringValue(value, str, outError);
             if (ok)
-                CopyFixedString(comp.WebLibraryRoot, Components::ThreeJsScene::kPathCapacity, str);
+                SetWebLibraryRoot(comp, str);
         }
         else if (key == "autostart")
         {
@@ -247,7 +247,7 @@ public:
             std::uint32_t count = 0;
             ok = Scene::ParseInteger(value, count, outError);
             if (ok)
-                comp.OverrideCount = std::min(count, Components::ThreeJsScene::kMaxNodeOverrides);
+                ReserveNodeOverrides(comp, count);
         }
         else if (key.starts_with("overrides."))
         {
@@ -269,19 +269,30 @@ public:
                 return false;
             }
 
-            comp.OverrideCount = std::max(comp.OverrideCount, idx + 1u);
-            auto& ov = comp.Overrides[idx];
             const std::string_view field = rest.substr(dot + 1u);
+            bool recognizedField = true;
+            std::string fieldError;
             if (field == "path")
             {
                 std::string str;
                 ok = ParseStringValue(value, str, outError);
                 if (ok)
-                    CopyFixedString(ov.NodePath, Components::ThreeJsNodeOverrideEntry::kPathCapacity, str);
+                {
+                    SetIndexedNodeOverride(comp, idx, [&str](Components::ThreeJsNodeOverrideEntry& ov) {
+                        CopyFixedString(ov.NodePath, Components::ThreeJsNodeOverrideEntry::kPathCapacity, str);
+                    });
+                }
             }
             else if (field == "deleted")
             {
-                ok = ParseBoolValue(value, ov.Deleted, outError);
+                bool deleted = false;
+                ok = ParseBoolValue(value, deleted, outError);
+                if (ok)
+                {
+                    SetIndexedNodeOverride(comp, idx, [deleted](Components::ThreeJsNodeOverrideEntry& ov) {
+                        ov.Deleted = deleted;
+                    });
+                }
             }
             else if (field == "visible")
             {
@@ -289,8 +300,10 @@ public:
                 ok = ParseBoolValue(value, vis, outError);
                 if (ok)
                 {
-                    ov.HasVisibilityOverride = true;
-                    ov.Visible = vis;
+                    SetIndexedNodeOverride(comp, idx, [vis](Components::ThreeJsNodeOverrideEntry& ov) {
+                        ov.HasVisibilityOverride = true;
+                        ov.Visible = vis;
+                    });
                 }
             }
             else if (field == "deltapos")
@@ -302,10 +315,12 @@ public:
                         *outError = "Expected (x, y, z) float3";
                     return false;
                 }
-                ov.DeltaPos[0] = v.X;
-                ov.DeltaPos[1] = v.Y;
-                ov.DeltaPos[2] = v.Z;
-                ov.HasTransformDelta = true;
+                SetIndexedNodeOverride(comp, idx, [v](Components::ThreeJsNodeOverrideEntry& ov) {
+                    ov.DeltaPos[0] = v.X;
+                    ov.DeltaPos[1] = v.Y;
+                    ov.DeltaPos[2] = v.Z;
+                    ov.HasTransformDelta = true;
+                });
             }
             else if (field == "deltaquat")
             {
@@ -316,16 +331,18 @@ public:
                         *outError = "Expected (x, y, z, w) float4";
                     return false;
                 }
-                const float len = std::sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z + v.W * v.W);
-                if (len > 1.0e-6f)
-                {
-                    const float inv = 1.0f / len;
-                    ov.DeltaQuat[0] = v.X * inv;
-                    ov.DeltaQuat[1] = v.Y * inv;
-                    ov.DeltaQuat[2] = v.Z * inv;
-                    ov.DeltaQuat[3] = v.W * inv;
-                }
-                ov.HasTransformDelta = true;
+                SetIndexedNodeOverride(comp, idx, [v](Components::ThreeJsNodeOverrideEntry& ov) {
+                    const float len = std::sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z + v.W * v.W);
+                    if (len > 1.0e-6f)
+                    {
+                        const float inv = 1.0f / len;
+                        ov.DeltaQuat[0] = v.X * inv;
+                        ov.DeltaQuat[1] = v.Y * inv;
+                        ov.DeltaQuat[2] = v.Z * inv;
+                        ov.DeltaQuat[3] = v.W * inv;
+                    }
+                    ov.HasTransformDelta = true;
+                });
             }
             else if (field == "scalemult")
             {
@@ -336,15 +353,20 @@ public:
                         *outError = "Expected (x, y, z) float3";
                     return false;
                 }
-                ov.ScaleMult[0] = v.X;
-                ov.ScaleMult[1] = v.Y;
-                ov.ScaleMult[2] = v.Z;
-                ov.HasTransformDelta = true;
+                SetIndexedNodeOverride(comp, idx, [v](Components::ThreeJsNodeOverrideEntry& ov) {
+                    ov.ScaleMult[0] = v.X;
+                    ov.ScaleMult[1] = v.Y;
+                    ov.ScaleMult[2] = v.Z;
+                    ov.HasTransformDelta = true;
+                });
             }
             else
             {
-                return Scene::ReportUnknownField(ctx, GetComponentName(), property, outError);
+                recognizedField = false;
             }
+            (void)fieldError;
+            if (!recognizedField)
+                return Scene::ReportUnknownField(ctx, GetComponentName(), property, outError);
         }
         else
         {

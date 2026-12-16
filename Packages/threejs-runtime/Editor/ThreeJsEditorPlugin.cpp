@@ -386,7 +386,7 @@ ECS::EntityHandle FindThreeJsSceneEntity(ECS::World& world)
     ECS::EntityHandle firstFallback{};
     world.Query<ECS::Read<Components::ThreeJsScene>>().IncludeDisabled().Each(
         [&world, &firstEnabled, &firstFallback](ECS::EntityHandle e, const Components::ThreeJsScene& comp) {
-            const bool hasScript = comp.EntryScript[0] != '\0';
+            const bool hasScript = !GetEntryScript(comp).empty();
             if (ECS::Entity(&world, e).IsEnabled())
             {
                 if (!firstEnabled.IsValid() || (hasScript && firstEnabled.IsValid()))
@@ -396,7 +396,7 @@ ECS::EntityHandle FindThreeJsSceneEntity(ECS::World& world)
                     else if (hasScript)
                     {
                         const auto* prev = world.GetComponent<Components::ThreeJsScene>(firstEnabled);
-                        if (!prev || prev->EntryScript[0] == '\0')
+                        if (!prev || GetEntryScript(*prev).empty())
                             firstEnabled = e;
                     }
                 }
@@ -1017,12 +1017,9 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     if (!comp)
                         return;
                     const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
-                    const std::filesystem::path entry = ResolveStoredPath(
-                        ViewFixedString(comp->EntryScript, Components::ThreeJsScene::kPathCapacity), projectRoot);
-                    const std::filesystem::path threeRoot = ResolveStoredPath(
-                        ViewFixedString(comp->ThreeRoot, Components::ThreeJsScene::kPathCapacity), projectRoot);
-                    const std::filesystem::path webRoot = ResolveStoredPath(
-                        ViewFixedString(comp->WebLibraryRoot, Components::ThreeJsScene::kPathCapacity), projectRoot);
+                    const std::filesystem::path entry = ResolveStoredPath(GetEntryScript(*comp), projectRoot);
+                    const std::filesystem::path threeRoot = ResolveStoredPath(GetThreeRoot(*comp), projectRoot);
+                    const std::filesystem::path webRoot = ResolveStoredPath(GetWebLibraryRoot(*comp), projectRoot);
                     if (entry.empty())
                     {
                         Logger::Log::Warning("[ThreeJsEditorPlugin] Set an Entry Script before starting.");
@@ -1052,15 +1049,14 @@ void ThreeJsEditorPlugin::RegisterInspectors()
 
             // Script configuration
             {
-                const std::string entryStr(
-                    ViewFixedString(initialComp.EntryScript, Components::ThreeJsScene::kPathCapacity));
+                const std::string entryStr = GetEntryScript(initialComp);
                 TextField* entryField = InspectorUI::AddTextRow(
                     ctx.Parent, "Entry Script", entryStr,
                     "JavaScript (.js / .mjs) or HTML (.html / .htm) entry point for this Three.js / WebGPU scene");
                 entryField->SetOnValueChanged([mutateComp](const std::string& v) {
                     mutateComp(
                         [&v](Components::ThreeJsScene& c) {
-                            CopyFixedString(c.EntryScript, Components::ThreeJsScene::kPathCapacity, v);
+                            SetEntryScript(c, v);
                         },
                         /*dirty=*/true);
                 });
@@ -1102,26 +1098,24 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                 Foldout* pathsPtr = pathsFoldout.get();
                 ctx.Parent->AddChild(std::move(pathsFoldout));
 
-                const std::string threeStr(
-                    ViewFixedString(initialComp.ThreeRoot, Components::ThreeJsScene::kPathCapacity));
+                const std::string threeStr = GetThreeRoot(initialComp);
                 TextField* threeField = InspectorUI::AddTextRow(
                     pathsPtr, "Three.js Root", threeStr, "Optional custom path to the three package directory");
                 threeField->SetOnValueChanged([mutateComp](const std::string& v) {
                     mutateComp(
                         [&v](Components::ThreeJsScene& c) {
-                            CopyFixedString(c.ThreeRoot, Components::ThreeJsScene::kPathCapacity, v);
+                            SetThreeRoot(c, v);
                         },
                         /*dirty=*/true);
                 });
 
-                const std::string webStr(
-                    ViewFixedString(initialComp.WebLibraryRoot, Components::ThreeJsScene::kPathCapacity));
+                const std::string webStr = GetWebLibraryRoot(initialComp);
                 TextField* webField = InspectorUI::AddTextRow(
                     pathsPtr, "WebLibrary Root", webStr, "Optional custom WebLibrary modules path");
                 webField->SetOnValueChanged([mutateComp](const std::string& v) {
                     mutateComp(
                         [&v](Components::ThreeJsScene& c) {
-                            CopyFixedString(c.WebLibraryRoot, Components::ThreeJsScene::kPathCapacity, v);
+                            SetWebLibraryRoot(c, v);
                         },
                         /*dirty=*/true);
                 });
@@ -1411,11 +1405,12 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     status.AudioRunning ? ("Running (" + std::to_string(status.AudioActiveNodes) + " nodes)")
                                         : "Idle",
                     nullptr);
+                const std::uint32_t overrideCount = GetOverrideCount(initialComp);
                 InspectorUI::AddReadoutRow(
                     infoPtr, "Scene Overrides", "Persisted transform/visibility overrides applied on scene load",
-                    std::to_string(initialComp.OverrideCount), nullptr);
+                    std::to_string(overrideCount), nullptr);
 
-                if (initialComp.OverrideCount > 0)
+                if (overrideCount > 0)
                 {
                     UIElement* clearCell = InspectorUI::AddActionRow(infoPtr, "threejs-clear-overrides-row");
                     auto clearBtn = std::make_unique<Button>();
@@ -1427,8 +1422,7 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     clearBtn->SetOnClick([mutateComp, refreshInspector](UIEvent&) {
                         mutateComp(
                             [](Components::ThreeJsScene& c) {
-                                c.OverrideCount = 0;
-                                c.Overrides = {};
+                                ClearNodeOverrides(c);
                             },
                             /*dirty=*/true);
                         if (refreshInspector)
@@ -1840,33 +1834,30 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
             componentPtSettings = PathTracingSettingsFromComponent(*sceneComp);
             m_ResolutionScale = std::clamp(sceneComp->ResolutionScale, 0.25f, 2.0f);
 
-            const std::filesystem::path prevResolved =
-                ResolveStoredPath(ViewFixedString(sceneComp->EntryScript, Components::ThreeJsScene::kPathCapacity),
-                                  projectRoot);
+            const std::filesystem::path prevResolved = ResolveStoredPath(GetEntryScript(*sceneComp), projectRoot);
             const bool sameScript = !prevResolved.empty() && prevResolved == config.EntryScript;
             if (!sameScript)
             {
-                sceneComp->OverrideCount = 0;
-                sceneComp->Overrides = {};
+                ClearNodeOverrides(*sceneComp);
                 updatedRootComponent = true;
             }
 
             const std::string storedEntry = MakeStoredPath(config.EntryScript, projectRoot);
             const std::string storedThree = MakeStoredPath(explicitThree, projectRoot);
             const std::string storedWeb = MakeStoredPath(explicitWeb, projectRoot);
-            if (ViewFixedString(sceneComp->EntryScript, Components::ThreeJsScene::kPathCapacity) != storedEntry)
+            if (GetEntryScript(*sceneComp) != storedEntry)
             {
-                CopyFixedString(sceneComp->EntryScript, Components::ThreeJsScene::kPathCapacity, storedEntry);
+                SetEntryScript(*sceneComp, storedEntry);
                 updatedRootComponent = true;
             }
-            if (ViewFixedString(sceneComp->ThreeRoot, Components::ThreeJsScene::kPathCapacity) != storedThree)
+            if (GetThreeRoot(*sceneComp) != storedThree)
             {
-                CopyFixedString(sceneComp->ThreeRoot, Components::ThreeJsScene::kPathCapacity, storedThree);
+                SetThreeRoot(*sceneComp, storedThree);
                 updatedRootComponent = true;
             }
-            if (ViewFixedString(sceneComp->WebLibraryRoot, Components::ThreeJsScene::kPathCapacity) != storedWeb)
+            if (GetWebLibraryRoot(*sceneComp) != storedWeb)
             {
-                CopyFixedString(sceneComp->WebLibraryRoot, Components::ThreeJsScene::kPathCapacity, storedWeb);
+                SetWebLibraryRoot(*sceneComp, storedWeb);
                 updatedRootComponent = true;
             }
             if (!sceneComp->AutoStart)
@@ -2059,7 +2050,7 @@ void ThreeJsEditorPlugin::TryAutoStartFromWorld()
     ECS::EntityHandle candidate{};
     world->Query<ECS::Read<Components::ThreeJsScene>>().Each(
         [&candidate](ECS::EntityHandle e, const Components::ThreeJsScene& comp) {
-            if (!candidate.IsValid() && comp.AutoStart && comp.EntryScript[0] != '\0')
+            if (!candidate.IsValid() && comp.AutoStart && !GetEntryScript(comp).empty())
                 candidate = e;
         });
     if (!candidate.IsValid())
@@ -2071,18 +2062,15 @@ void ThreeJsEditorPlugin::TryAutoStartFromWorld()
     if (!comp)
         return;
     const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
-    const std::filesystem::path entry =
-        ResolveStoredPath(ViewFixedString(comp->EntryScript, Components::ThreeJsScene::kPathCapacity), projectRoot);
+    const std::filesystem::path entry = ResolveStoredPath(GetEntryScript(*comp), projectRoot);
     if (entry.empty())
         return;
     const std::string key = AutoStartKey(candidate, entry);
     if (key == m_FailedAutoStartKey)
         return;
 
-    const std::filesystem::path explicitThree =
-        ResolveStoredPath(ViewFixedString(comp->ThreeRoot, Components::ThreeJsScene::kPathCapacity), projectRoot);
-    const std::filesystem::path explicitWeb =
-        ResolveStoredPath(ViewFixedString(comp->WebLibraryRoot, Components::ThreeJsScene::kPathCapacity), projectRoot);
+    const std::filesystem::path explicitThree = ResolveStoredPath(GetThreeRoot(*comp), projectRoot);
+    const std::filesystem::path explicitWeb = ResolveStoredPath(GetWebLibraryRoot(*comp), projectRoot);
 
     std::string err;
     if (!StartSession(entry, explicitThree, explicitWeb, 1280, 720, 1.0, err, candidate, /*fromAutoBoot=*/true))
@@ -2566,9 +2554,7 @@ void ThreeJsEditorPlugin::AttachSceneMirrorIfNeeded()
     const auto* sceneComp = world->GetComponent<Components::ThreeJsScene>(foundRoot);
     const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
     const std::filesystem::path foundEntry =
-        sceneComp ? ResolveStoredPath(
-                        ViewFixedString(sceneComp->EntryScript, Components::ThreeJsScene::kPathCapacity),
-                        projectRoot)
+        sceneComp ? ResolveStoredPath(GetEntryScript(*sceneComp), projectRoot)
                   : std::filesystem::path{};
     if (!foundEntry.empty() && !m_LastEntry.empty() && foundEntry != m_LastEntry)
     {
