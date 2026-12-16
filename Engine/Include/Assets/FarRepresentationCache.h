@@ -28,7 +28,7 @@ class ModelAsset;
 
 /// Bump when the bake changes what it writes for the same inputs: the capture shape, the frame grid,
 /// the finish, the encoder settings, the match check. Folded into the config hash, so every older file misses.
-inline constexpr uint32 kFarBakeVersion = 9u;
+inline constexpr uint32 kFarBakeVersion = 10u;
 
 /// The inputs of the match check's ladder of sizes (designs/rendering/far-representation.md, 2f). Size k is
 /// SwitchSizePx * 2^(k / StepsPerOctave), from k = TopStep down to the last size at or above FloorPx.
@@ -145,12 +145,15 @@ struct FarFormPartReach
     std::array<Mathematics::Vector3, kFarFormReachPointCount> Points{};
 };
 
-/// The frame layout of a far form's atlas: FrameCount x FrameCount frames of FrameSize texels over the
-/// full sphere of directions (octahedral_frames.glsl), each frame's chain stopping at 4 texels.
+/// The frame layout of a far form's atlas: FrameCount x FrameCount frames of FrameWidth x FrameHeight texels
+/// (both <= FrameSize, where FrameSize sets the shared orthographic texel density over SphereRadius) over
+/// the full sphere of directions (octahedral_frames.glsl), each frame's chain stopping at 4 texels.
 struct FarFormLayout
 {
     uint32 FrameCount = kFarFormFrameCount;
     uint32 FrameSize = 128;
+    uint32 FrameWidth = 0;  ///< Cropped frame width in texels (power of two in [4, FrameSize]); 0 means FrameSize.
+    uint32 FrameHeight = 0; ///< Cropped frame height in texels (power of two in [4, FrameSize]); 0 means FrameSize.
     uint32 MipCount = 0;
     /// The sphere that every frame is fitted to, in the model's own frame.
     Mathematics::Vector3 SphereCenter;
@@ -160,6 +163,30 @@ struct FarFormLayout
     /// Per drawn submesh with vertices, in submesh order, its extreme LOD0 vertices. The file stores them after the
     /// maps, so a read of the header alone leaves this empty.
     Vector<FarFormPartReach> Parts;
+
+    /// Effective cropped frame width in texels (FrameWidth if set, else FrameSize).
+    uint32 EffectiveFrameWidth() const { return FrameWidth != 0u ? FrameWidth : FrameSize; }
+
+    /// Effective cropped frame height in texels (FrameHeight if set, else FrameSize).
+    uint32 EffectiveFrameHeight() const { return FrameHeight != 0u ? FrameHeight : FrameSize; }
+
+    /// Model-space orthographic half-extent along a frame's right axis, preserving FrameSize's texel size.
+    float FrameHalfExtentX() const
+    {
+        return SphereRadius * (static_cast<float>(EffectiveFrameWidth()) / static_cast<float>(FrameSize));
+    }
+
+    /// Model-space orthographic half-extent along a frame's up axis, preserving FrameSize's texel size.
+    float FrameHalfExtentY() const
+    {
+        return SphereRadius * (static_cast<float>(EffectiveFrameHeight()) / static_cast<float>(FrameSize));
+    }
+
+    /// True when either frame dimension is cropped tighter than FrameSize.
+    bool HasCroppedFrame() const
+    {
+        return EffectiveFrameWidth() < FrameSize || EffectiveFrameHeight() < FrameSize;
+    }
 
     /// True when finite positive tight half-extents (bounded by SphereRadius) are set.
     bool HasTightHalfExtents() const
@@ -171,7 +198,25 @@ struct FarFormLayout
     }
 };
 
-/// Levels of one frame's chain from frameSize down to 4 texels, so no BC7 block straddles two frames.
+/// Power-of-two cropped frame dimensions returned by ComputeFarCroppedFrameDimensions.
+/// Rectangular frame cropping adapted from SamG-Coder/SmartImposter (MIT License; see THIRD_PARTY_NOTICES.md).
+struct FarCroppedFrameDimensions
+{
+    uint32 Width = 0;
+    uint32 Height = 0;
+};
+
+/// Computes power-of-two cropped frame dimensions (Width, Height) in [min(frameSize, 16), frameSize] centered
+/// on SphereCenter, guaranteed to enclose every point within horizontal radius `maxHorizRadius` and vertical
+/// half-extent `maxVertExtent` across every FrameCount x FrameCount octahedral view, plus a 2-texel filter gutter
+/// on every side.
+FarCroppedFrameDimensions ComputeFarCroppedFrameDimensions(uint32 frameSize, uint32 frameCount, float sphereRadius,
+                                                           float maxHorizRadius, float maxVertExtent);
+
+/// Levels of one frame's chain from min(frameWidth, frameHeight) down to 4 texels, so no BC block straddles frames.
+uint32 FarFormMipCount(uint32 frameWidth, uint32 frameHeight);
+
+/// Levels of one square frame's chain from frameSize down to 4 texels, so no BC7 block straddles two frames.
 /// frameSize is a power of two >= 4.
 uint32 FarFormMipCount(uint32 frameSize);
 

@@ -78,10 +78,13 @@ bool ReadRequest(const json& params, GUID& model, std::vector<GUID>& materials, 
 // layout is valid (ReadFarFormFile checks it), so the atlas side fits in 32 bits.
 json DumpMaps(const FarFormFile& file, const std::filesystem::path& directory)
 {
-    const uint64 atlasSide = static_cast<uint64>(file.Layout.FrameCount) * file.Layout.FrameSize;
-    if (atlasSide > static_cast<uint64>(kFarFormFrameCount) * kFarFormLargestFrameSize)
+    const uint64 maxAtlasSide = static_cast<uint64>(kFarFormFrameCount) * kFarFormLargestFrameSize;
+    const uint64 atlasWidth = static_cast<uint64>(file.Layout.FrameCount) * file.Layout.EffectiveFrameWidth();
+    const uint64 atlasHeight = static_cast<uint64>(file.Layout.FrameCount) * file.Layout.EffectiveFrameHeight();
+    if (atlasWidth > maxAtlasSide || atlasHeight > maxAtlasSide)
         return json::array();
-    const uint32 side = static_cast<uint32>(atlasSide);
+    const uint32 width = static_cast<uint32>(atlasWidth);
+    const uint32 height = static_cast<uint32>(atlasHeight);
     json written = json::array();
     const struct
     {
@@ -96,10 +99,10 @@ json DumpMaps(const FarFormFile& file, const std::filesystem::path& directory)
     for (const auto& map : maps)
     {
         std::vector<uint8> rgba;
-        if (!DecodeBlockPayloadRGBA8(map.Format, side, side, map.Bytes.data(), map.Bytes.size(), rgba))
+        if (!DecodeBlockPayloadRGBA8(map.Format, width, height, map.Bytes.data(), map.Bytes.size(), rgba))
             continue;
         const std::filesystem::path path = directory / map.Name;
-        if (Image::WritePngFile(path, rgba, side, side))
+        if (Image::WritePngFile(path, rgba, width, height))
             written.push_back(path.generic_string());
     }
     return written;
