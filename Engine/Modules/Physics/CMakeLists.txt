@@ -4,6 +4,7 @@ project(Physics LANGUAGES CXX)
 
 add_library(Physics OBJECT
     Source/ClothSimulation.cpp
+    Source/GeometryCollection.cpp
     Source/GranularSimulation.cpp
     Source/PhysicsBackend.cpp
     Source/PhysicsWorld.cpp
