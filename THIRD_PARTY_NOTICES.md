@@ -162,10 +162,23 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Other third-party components retain their respective licenses and notices included with their source.
-
 ## Tailfin (`felixpy/tailfin`)
 
 Lucia Engine's volumetric clouds (procedural 3D Worley/Perlin-Worley/curl detail and 2D weather textures, void-and-cluster blue-noise sampling, two-cascade field and optical-path light baking, sky/cloud lighting palette curves, volumetric raymarch with crepuscular shafts and rain curtains, Catmull-Rom YCoCg temporal resolve, cloud shadow map, and reflection panorama) in `Engine/Source/Engine/Rendering/TailfinCloudNoise.{h,cpp}`, `Engine/Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsVolumeNode.cpp`, `Engine/Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.cpp`, and `Engine/Modules/VolumetricClouds/` include adaptations from [felixpy/tailfin](https://github.com/felixpy/tailfin) (commit `e2657eb5ff35d0496da327ee2622bd157b9dbe47`).
 
 Tailfin is licensed under the MIT License (`Copyright (c) 2026 Felix Yang`). See [Tailfin-MIT.txt](Licenses/Tailfin-MIT.txt) and [Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md](Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md) for the full license notice and adaptation notes.
+
+## tinyNeDO (`wrong-nebula/tinyNeDO`)
+
+The `tinynedo` package includes adaptations of [wrong-nebula/tinyNeDO](Packages/tinynedo/NOTICE), based on [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo) by Jingyu Zhou et al., under the Apache License, Version 2.0 (`Copyright 2026 wrong-nebula`). See [LICENSE](Packages/tinynedo/LICENSE) and [NOTICE](Packages/tinynedo/NOTICE).
+
+## FFmpeg
+
+Lucia Engine optionally integrates [FFmpeg](https://ffmpeg.org/) under the GNU Lesser General Public License, Version 2.1 (LGPL-2.1), configured without GPL or nonfree components:
+
+- **Windows & Linux builds (`video` feature):** Dynamically link LGPL-2.1 FFmpeg shared libraries (`avcodec`, `avformat`, `swscale`; Linux additionally links BSD-2 `openh264`, Windows uses Media Foundation) from the pinned dependency manifest (`vcpkg.json` and `vcpkg-configuration.json`).
+- **macOS Apple Silicon Editor builds (`editor-workspaces` feature):** When bundling the Editroom workspace, an LGPL-2.1 `ffmpeg` command-line binary is distributed as an external helper executable invoked as a separate process.
+
+In accordance with LGPL-2.1 Section 6, the corresponding FFmpeg source reference, pinned dependency manifest (`vcpkg.json`, `vcpkg-configuration.json`), and build scripts (`cmake/`) are available at `https://github.com/luciaengine/lucia-engine`, and upstream FFmpeg source archives are available at `https://ffmpeg.org/download.html`, enabling users to inspect, modify, or replace the dynamically linked LGPL-2.1 shared libraries.
+
+Other third-party components retain their respective licenses and notices included with their source.

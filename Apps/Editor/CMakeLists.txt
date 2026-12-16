@@ -2289,10 +2289,11 @@ if(APPLE)
 	    MACOSX_BUNDLE TRUE
 	    MACOSX_BUNDLE_BUNDLE_NAME "Lucia Engine"
 	    MACOSX_BUNDLE_ICON_FILE AppIcon.icns
-	    MACOSX_BUNDLE_GUI_IDENTIFIER "com.gameengine.editor"
+	    MACOSX_BUNDLE_GUI_IDENTIFIER "com.luciaengine.editor"
 	    MACOSX_BUNDLE_BUNDLE_VERSION "${GE_ENGINE_VERSION_NUMERIC}"
 	    MACOSX_BUNDLE_SHORT_VERSION_STRING "${GE_ENGINE_VERSION_NUMERIC}"
 	    MACOSX_BUNDLE_INFO_STRING "Lucia Engine ${GE_ENGINE_VERSION}"
+	    MACOSX_BUNDLE_COPYRIGHT "Copyright (c) 2026 Lucia Engine contributors (MIT License)"
 	    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/EditorInfo.plist.in"
 	)
 
@@ -2309,7 +2310,7 @@ if(APPLE)
 	# (CMake sets the Info.plist key via MACOSX_BUNDLE_GUI_IDENTIFIER, but Xcode also expects
 	# PRODUCT_BUNDLE_IDENTIFIER to be set.)
 	set_target_properties(Editor PROPERTIES
-	    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.gameengine.editor"
+	    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.luciaengine.editor"
 	)
 
 	# macOS signing ordering:
