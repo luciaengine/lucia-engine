@@ -621,8 +621,9 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 ma
         const uint64 known = KnownTotalSize();
         const uint64 askBytes =
             (known > 0 && known > cursor) ? std::min(step, known - cursor) : step;
-        const uint64 probeBytes =
-            maxBytes == std::numeric_limits<uint64>::max() ? askBytes : std::min(askBytes, remainingBudget + 1ull);
+        const uint64 probeBytes = maxBytes == std::numeric_limits<uint64>::max()
+                                      ? askBytes
+                                      : std::min<uint64>(askBytes, AddSaturating(remainingBudget, uint64{1}));
 
         HttpRangeResponse part = ReadRange(cursor, std::max<uint64>(1ull, probeBytes));
         if (part.Status == HttpRangeResultStatus::OutOfRange)
