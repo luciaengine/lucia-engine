@@ -38,6 +38,40 @@ TexturePaintTileRect ResolveTileRect(
     return TexturePaintTileRect{minX, minY, maxX - minX, maxY - minY};
 }
 
+bool UploadTexelSpanToBuffer(
+    RenderGraph::RGFrame& frame,
+    const RenderGraph::RGBuffer dstRG,
+    const std::span<const Mathematics::Vector4> src,
+    const char* passName)
+{
+    if (!dstRG.IsValid() || src.empty())
+        return false;
+
+    const size_t bytes = src.size() * sizeof(Mathematics::Vector4);
+    const RenderGraph::RGUploadRing::Alloc upload = frame.AllocUpload(bytes, 16u);
+    if (!upload.Valid())
+        return false;
+    std::memcpy(upload.Ptr, src.data(), bytes);
+
+    const RenderGraph::RGPass pass = frame.AddPass(
+        passName,
+        static_cast<int32_t>(PassPhase::kEarlySetup),
+        [dstRG](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.Write(dstRG, RenderGraph::RGBufferWrite::CopyDst);
+        },
+        [dstRG, upload, bytes](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            const BufferHandle dstH = ctx.GetBuffer(dstRG);
+            if (!dstH.IsValid())
+                return;
+            ctx.Cmd->CopyBuffer(upload.Buffer, dstH, bytes, upload.Offset, 0u);
+        });
+    return pass.IsValid();
+}
+
 } // namespace
 
 TexturePaintBrushParamsGPU BuildTexturePaintBrushParams(
@@ -500,6 +534,301 @@ bool TexturePaintPass::DeclareSeamDilate(
             ctx.Cmd->Dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1u);
         });
     return pass.IsValid();
+}
+
+TexturePaintFeature::~TexturePaintFeature()
+{
+    EndSession();
+}
+
+void TexturePaintFeature::OnDeviceRebuilt(IDevice* const device)
+{
+    m_UploadRing.reset();
+    m_TransientPool.reset();
+    m_PersistentPool.reset();
+    m_Pass.Shutdown();
+    m_Device = device;
+    if (m_Active)
+    {
+        m_CanvasDirty = true;
+        m_GeomDirty = true;
+    }
+}
+
+bool TexturePaintFeature::EnsureGpuResources(IDevice& device)
+{
+    if (m_Device != &device)
+        OnDeviceRebuilt(&device);
+
+    if (!m_Pass.IsInitialized() && !m_Pass.Initialize(device))
+        return false;
+
+    if (!m_PersistentPool)
+        m_PersistentPool = std::make_unique<RenderGraph::RGResourcePool>(&device);
+    if (!m_TransientPool)
+        m_TransientPool = std::make_unique<RenderGraph::RGTransientPool>(&device);
+    if (!m_UploadRing)
+    {
+        const size_t texelCount = static_cast<size_t>(std::max(m_Width, 1u)) * std::max(m_Height, 1u);
+        const size_t canvasBytes = texelCount * sizeof(Mathematics::Vector4);
+        const size_t ringBytes = std::max<size_t>(512u * 1024u, canvasBytes * 4u + 128u * 1024u);
+        m_UploadRing = std::make_unique<RenderGraph::RGUploadRing>(&device, 2u, ringBytes);
+    }
+
+    m_Device = &device;
+    return true;
+}
+
+bool TexturePaintFeature::BeginSession(
+    IDevice& device,
+    const uint32 width,
+    const uint32 height,
+    const uint32 tileSize,
+    const uint32 maxHistory,
+    const Mathematics::Vector4 clearColor)
+{
+    if (width == 0u || height == 0u || width > 2048u || height > 2048u)
+        return false;
+
+    EndSession();
+
+    m_Width = width;
+    m_Height = height;
+    m_TileSize = std::max(tileSize, 1u);
+
+    if (!EnsureGpuResources(device))
+    {
+        m_Width = 0u;
+        m_Height = 0u;
+        return false;
+    }
+
+    const size_t texelCount = static_cast<size_t>(m_Width) * m_Height;
+    m_CpuCanvas.assign(texelCount, clearColor);
+    m_WorldPosMask.resize(texelCount);
+    for (uint32 y = 0u; y < m_Height; ++y)
+    {
+        for (uint32 x = 0u; x < m_Width; ++x)
+        {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(m_Width);
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(m_Height);
+            m_WorldPosMask[static_cast<size_t>(y) * m_Width + x] = Mathematics::Vector4(u, v, 0.0f, 1.0f);
+        }
+    }
+    m_WorldNormals.assign(texelCount, Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f));
+
+    m_UndoStack.Configure(m_Width, m_Height, m_TileSize, maxHistory);
+    ++m_SessionGeneration;
+    m_FrameIndex = 0u;
+    m_ActivePingPong = 0u;
+    m_StrokesApplied = 0u;
+    m_SeamDilationPasses = 0u;
+    m_CanvasDirty = true;
+    m_GeomDirty = true;
+    m_Active = true;
+    return true;
+}
+
+bool TexturePaintFeature::SetMeshProjectionBuffers(
+    const std::span<const Mathematics::Vector4> worldPosMask,
+    const std::span<const Mathematics::Vector4> worldNormals)
+{
+    const size_t required = static_cast<size_t>(m_Width) * m_Height;
+    if (!m_Active || required == 0u || worldPosMask.size() != required || worldNormals.size() != required)
+        return false;
+
+    m_WorldPosMask.assign(worldPosMask.begin(), worldPosMask.end());
+    m_WorldNormals.assign(worldNormals.begin(), worldNormals.end());
+    m_GeomDirty = true;
+    return true;
+}
+
+bool TexturePaintFeature::ApplyStroke(
+    IDevice& device,
+    const TexturePaintBrushStroke& stroke,
+    const TexturePaintTileRect tile,
+    const uint32 seamDilationIterations)
+{
+    if (!m_Active || m_Width == 0u || m_Height == 0u)
+        return false;
+
+    if (!EnsureGpuResources(device))
+        return false;
+
+    const TexturePaintTileRect resolvedTile = ResolveTileRect(m_Width, m_Height, tile);
+    if (resolvedTile.width == 0u || resolvedTile.height == 0u)
+        return false;
+
+    const uint32 minTileX = resolvedTile.minX / m_TileSize;
+    const uint32 minTileY = resolvedTile.minY / m_TileSize;
+    const uint32 maxTileX = (resolvedTile.minX + resolvedTile.width - 1u) / m_TileSize;
+    const uint32 maxTileY = (resolvedTile.minY + resolvedTile.height - 1u) / m_TileSize;
+
+    m_UndoStack.BeginStroke();
+    for (uint32 ty = minTileY; ty <= maxTileY; ++ty)
+    {
+        for (uint32 tx = minTileX; tx <= maxTileX; ++tx)
+            m_UndoStack.CaptureTileBeforeWrite(tx, ty, m_CpuCanvas);
+    }
+
+    const size_t texelCount = static_cast<size_t>(m_Width) * m_Height;
+    const size_t canvasBytes = texelCount * sizeof(Mathematics::Vector4);
+
+    BufferDesc persistDesc{
+        canvasBytes,
+        static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst),
+        BufferMemoryUsage::Readback};
+    persistDesc.flags = BufferCreateFlags::PersistentlyMapped;
+
+    const std::string genPrefix = "TP.G" + std::to_string(m_SessionGeneration) + ".";
+    const std::string posName = genPrefix + "Pos";
+    const std::string normName = genPrefix + "Norm";
+    const std::string canvas0Name = genPrefix + "Canvas0";
+    const std::string canvas1Name = genPrefix + "Canvas1";
+
+    RenderGraph::RGFrame frame(m_Device, m_PersistentPool.get(), m_TransientPool.get(), m_UploadRing.get());
+    frame.BeginFrame(m_FrameIndex++);
+
+    bool needInitPos = false;
+    bool needInitNorm = false;
+    bool needInitC0 = false;
+    bool needInitC1 = false;
+    const RenderGraph::RGBuffer posRG = frame.ImportPersistentBuffer(posName.c_str(), persistDesc, &needInitPos);
+    const RenderGraph::RGBuffer normRG = frame.ImportPersistentBuffer(normName.c_str(), persistDesc, &needInitNorm);
+    const RenderGraph::RGBuffer canvas0RG =
+        frame.ImportPersistentBuffer(canvas0Name.c_str(), persistDesc, &needInitC0);
+    const RenderGraph::RGBuffer canvas1RG =
+        frame.ImportPersistentBuffer(canvas1Name.c_str(), persistDesc, &needInitC1);
+    if (!posRG.IsValid() || !normRG.IsValid() || !canvas0RG.IsValid() || !canvas1RG.IsValid())
+        return false;
+
+    if ((needInitPos || m_GeomDirty) &&
+        !UploadTexelSpanToBuffer(frame, posRG, m_WorldPosMask, "TexturePaintUploadPos"))
+        return false;
+    if ((needInitNorm || m_GeomDirty) &&
+        !UploadTexelSpanToBuffer(frame, normRG, m_WorldNormals, "TexturePaintUploadNorm"))
+        return false;
+
+    const RenderGraph::RGBuffer srcCanvasRG = (m_ActivePingPong == 0u) ? canvas0RG : canvas1RG;
+    const RenderGraph::RGBuffer dstCanvasRG = (m_ActivePingPong == 0u) ? canvas1RG : canvas0RG;
+    if ((needInitC0 || needInitC1 || m_CanvasDirty) &&
+        !UploadTexelSpanToBuffer(frame, srcCanvasRG, m_CpuCanvas, "TexturePaintUploadCanvas"))
+        return false;
+
+    const TexturePaintBrushParamsGPU brushParams = BuildTexturePaintBrushParams(stroke, m_Width, m_Height, resolvedTile);
+    if (!m_Pass.DeclareBrushStroke(frame, posRG, normRG, srcCanvasRG, dstCanvasRG, brushParams))
+        return false;
+
+    RenderGraph::RGBuffer currentColorRG = dstCanvasRG;
+    uint32 currentPingPong = 1u - m_ActivePingPong;
+
+    const uint32 dilateIters = std::min(seamDilationIterations, 16u);
+    if (dilateIters > 0u)
+    {
+        const TexturePaintSeamParamsGPU seamParams = BuildTexturePaintSeamParams(m_Width, m_Height, resolvedTile);
+        const BufferDesc maskDesc{
+            canvasBytes,
+            static_cast<uint32>(BufferUsage::Storage),
+            BufferMemoryUsage::DeviceLocal};
+        RenderGraph::RGBuffer currentMaskRG = posRG;
+        for (uint32 iter = 0u; iter < dilateIters; ++iter)
+        {
+            const RenderGraph::RGBuffer nextColorRG = (currentPingPong == 0u) ? canvas1RG : canvas0RG;
+            const std::string maskName = genPrefix + "DilMask." + std::to_string(iter);
+            const RenderGraph::RGBuffer nextMaskRG = frame.CreateBuffer(maskName.c_str(), maskDesc);
+            if (!nextMaskRG.IsValid() ||
+                !m_Pass.DeclareSeamDilate(frame, currentColorRG, currentMaskRG, nextColorRG, nextMaskRG, seamParams))
+                return false;
+            currentColorRG = nextColorRG;
+            currentMaskRG = nextMaskRG;
+            currentPingPong = 1u - currentPingPong;
+        }
+    }
+
+    frame.MarkOutput(currentColorRG);
+    frame.Execute();
+    device.WaitForIdle();
+
+    const BufferHandle outHandle = frame.PhysicalBuffer(currentColorRG);
+    if (!outHandle.IsValid())
+        return false;
+
+    void* const mapped = device.MapBuffer(outHandle);
+    if (!mapped)
+        return false;
+    std::memcpy(m_CpuCanvas.data(), mapped, canvasBytes);
+    device.UnmapBuffer(outHandle);
+
+    m_UndoStack.CommitStroke(m_CpuCanvas);
+    m_ActivePingPong = currentPingPong;
+    m_CanvasDirty = false;
+    m_GeomDirty = false;
+    ++m_StrokesApplied;
+    m_SeamDilationPasses += dilateIters;
+    return true;
+}
+
+bool TexturePaintFeature::Undo()
+{
+    if (!m_Active || !m_UndoStack.Undo(m_CpuCanvas))
+        return false;
+    m_CanvasDirty = true;
+    return true;
+}
+
+bool TexturePaintFeature::Redo()
+{
+    if (!m_Active || !m_UndoStack.Redo(m_CpuCanvas))
+        return false;
+    m_CanvasDirty = true;
+    return true;
+}
+
+void TexturePaintFeature::EndSession()
+{
+    m_Active = false;
+    m_Width = 0u;
+    m_Height = 0u;
+    m_ActivePingPong = 0u;
+    m_StrokesApplied = 0u;
+    m_SeamDilationPasses = 0u;
+    m_CanvasDirty = true;
+    m_GeomDirty = true;
+    m_CpuCanvas.clear();
+    m_WorldPosMask.clear();
+    m_WorldNormals.clear();
+    m_UndoStack.Clear();
+    m_UploadRing.reset();
+    m_TransientPool.reset();
+    m_PersistentPool.reset();
+    m_Pass.Shutdown();
+    m_Device = nullptr;
+}
+
+TexturePaintSessionStatus TexturePaintFeature::GetStatus() const
+{
+    TexturePaintSessionStatus status{};
+    status.active = m_Active;
+    status.width = m_Width;
+    status.height = m_Height;
+    status.tileSize = m_TileSize;
+    status.undoCount = m_UndoStack.UndoCount();
+    status.redoCount = m_UndoStack.RedoCount();
+    status.strokesApplied = m_StrokesApplied;
+    status.seamDilationPasses = m_SeamDilationPasses;
+    return status;
+}
+
+std::span<const Mathematics::Vector4> TexturePaintFeature::GetCanvasTexels() const
+{
+    return m_CpuCanvas;
+}
+
+Mathematics::Vector4 TexturePaintFeature::SampleTexel(const uint32 x, const uint32 y) const
+{
+    if (!m_Active || x >= m_Width || y >= m_Height)
+        return Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+    return m_CpuCanvas[static_cast<size_t>(y) * m_Width + x];
 }
 
 } // namespace GameEngine::Engine::Renderer
