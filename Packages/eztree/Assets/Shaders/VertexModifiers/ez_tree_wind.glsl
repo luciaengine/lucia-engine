@@ -12,9 +12,12 @@
 #include "Includes/weather_wind_resolve.glsl"
 #include "Includes/foliage_shadow_sway.glsl"
 
-float EZTreeWindHash(vec3 p)
+float EZTreeWindSeed(uint index)
 {
-    return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    uint x = index * 747796405u + 2891336453u;
+    x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+    x = (x >> 22u) ^ x;
+    return float(x & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
 vec3 ModifyVertex(vec3 position, InstanceData inst)
@@ -35,7 +38,7 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     if (height01 <= 0.0)
         return position;
     float trunkWeight = height01 * height01 * (3.0 - 2.0 * height01);
-    float branchWeight = pow(height01, 1.35);
+    float branchWeight = height01 * (0.48 + 0.52 * height01);
 
     // The authored wind turns and scales with the tree; the volumes blend over it in
     // world space, as WindVolumeResolver::ResolveAt does on the CPU.
@@ -62,7 +65,7 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     // The tree's seed phases the branch-scale sway (slowGust, secondaryWave) of the bark and of every leaf, so a
     // leaf sways with the twig it hangs from. The leaf's own seed, the same at every vertex of its cards (UV1.x,
     // written by the generator), phases only its fine ripple; bark carries no UV1 and ripples with the tree's seed.
-    float treeSeed = EZTreeWindHash(vec3(float(inst.instanceIndex) * 0.031));
+    float treeSeed = EZTreeWindSeed(inst.instanceIndex);
 #ifdef HAS_UV1
     float leafSeed = fract(aUV1.x + float(inst.instanceIndex) * 0.031);
 #else
