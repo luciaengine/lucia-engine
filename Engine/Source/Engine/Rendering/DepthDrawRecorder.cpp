@@ -376,6 +376,7 @@ struct PreparedDepthOnlyPass
         uint32_t MaxDrawCount = 0;
         size_t RangeCount = 0;
         Rendering::GraphicsPipelineId ConcretePipeline{};
+        MaterialAlphaMode AlphaMode = MaterialAlphaMode::Opaque;
     };
     explicit PreparedDepthOnlyPass(DepthOnlyPassParamsRG params) : Params(std::move(params))
     {
@@ -685,32 +686,19 @@ class DepthPassPreparation
              m_Data.Params.PassType == DepthPassType::SpotShadow ||
              m_Data.Params.PassType == DepthPassType::PointShadow);
 
-        if (runEntityDraws && !collapseEligibleCasters)
+        const auto isMaskMaterial = [](const Material* material) {
+            return material != nullptr && material->GetAlphaMode() == MaterialAlphaMode::Mask;
+        };
+        std::unordered_set<uint64_t> drawnEligible; // (meshIndex << 1) | doubleSidedBit
+        const auto emitEntities = [&](bool wantMask)
         {
+            if (!runEntityDraws)
+                return;
             for (const auto& key : entityKeys)
             {
-                // The prepass never remaps to sentinels (cascadeIdx None); the
-                // TransmittanceCascade walk resolves the class like the cascades.
-                const DrawStreamLookupKey lookup = Lookup(
-                    key, m_CascadeIndex == Rendering::GPUDrawStreamBuilder::kCascadeIndexNone
-                             ? Rendering::MaterialDepthClass::MaterialDependent
-                             : m_Services.Materials.GetMaterialDepthClass(key.materialIndex));
-                if (!m_Services.MeshPoolGroups.empty() && lookup.meshKey == Rendering::MeshPoolGroupPlan::kAbsentGroup)
-                {
-                    MarkUnderDraw(DepthUnderDrawReason::MissingGeometryGroup, m_Services.Meshes.Find(key.mesh));
+                if (isMaskMaterial(key.material) != wantMask)
                     continue;
-                }
-                if (!ClaimStreamRange(lookup))
-                    continue;
-                PrepareEntityBatch(key, lookup);
-            }
-        }
-        else if (runEntityDraws)
-        {
-            std::unordered_set<uint64_t> drawnEligible; // (meshIndex << 1) | doubleSidedBit
-            for (const auto& key : entityKeys)
-            {
-                if (m_Data.Params.Casters != CascadeCasters::All)
+                if (collapseEligibleCasters && m_Data.Params.Casters != CascadeCasters::All)
                 {
                     // Consolidated ranges share the mesh stream layout, so
                     // skinned and rigid batches never claim the same range.
@@ -721,14 +709,19 @@ class DepthPassPreparation
                             continue;
                     }
                 }
-                const Rendering::MaterialDepthClass depthClass = m_Services.Materials.GetMaterialDepthClass(key.materialIndex);
+                // The prepass never remaps to sentinels (cascadeIdx None); the
+                // TransmittanceCascade walk resolves the class like the cascades.
+                const Rendering::MaterialDepthClass depthClass =
+                    collapseEligibleCasters || m_CascadeIndex != Rendering::GPUDrawStreamBuilder::kCascadeIndexNone
+                        ? m_Services.Materials.GetMaterialDepthClass(key.materialIndex)
+                        : Rendering::MaterialDepthClass::MaterialDependent;
                 const DrawStreamLookupKey lookup = Lookup(key, depthClass);
                 if (!m_Services.MeshPoolGroups.empty() && lookup.meshKey == Rendering::MeshPoolGroupPlan::kAbsentGroup)
                 {
                     MarkUnderDraw(DepthUnderDrawReason::MissingGeometryGroup, m_Services.Meshes.Find(key.mesh));
                     continue;
                 }
-                if (depthClass == Rendering::MaterialDepthClass::MaterialDependent)
+                if (!collapseEligibleCasters || depthClass == Rendering::MaterialDepthClass::MaterialDependent)
                 {
                     if (!ClaimStreamRange(lookup))
                         continue;
@@ -746,11 +739,21 @@ class DepthPassPreparation
                     continue;
                 PrepareEntityBatch(key, lookup);
             }
-        }
-        for (const auto& command : depthCommands)
-            PrepareContributor(command);
-        for (const auto& command : cascadeCommands)
-            PrepareContributor(command);
+        };
+        const auto emitContributors = [&](bool wantMask)
+        {
+            for (const auto& command : depthCommands)
+                if (isMaskMaterial(command.Material) == wantMask)
+                    PrepareContributor(command);
+            for (const auto& command : cascadeCommands)
+                if (isMaskMaterial(command.Material) == wantMask)
+                    PrepareContributor(command);
+        };
+        // Emit opaque occluders before alpha-tested cutouts so Early-Z / Hi-Z rejects occluded cutout fragments.
+        emitContributors(false);
+        emitEntities(false);
+        emitEntities(true);
+        emitContributors(true);
         for (const auto& command : fallbackHeads)
             PrepareContributor(command);
 
@@ -969,6 +972,7 @@ class DepthPassPreparation
             entryBindings.indexType = entry->indexType;
             Append(command, preparedBindings, entryBindings, drawVertexFlags, resolved.ServedVersion,
                    material->GetGpuSceneMaterialIndex(), key.materialIndex, true, key.meshIndex, 1u, 0u);
+            m_Data.Draws.back().AlphaMode = material->GetAlphaMode();
             return;
         }
 
@@ -1166,6 +1170,7 @@ class DepthPassPreparation
                batch.Material->GetGpuSceneMaterialIndex(), batch.Key.materialIndex, true, batch.Key.meshIndex, maxDrawCount,
                m_Services.Streams->GetRangeCount());
         m_Data.Draws.back().ConcretePipeline = resolved.ConcreteId;
+        m_Data.Draws.back().AlphaMode = batch.Material->GetAlphaMode();
         if (IndexedDepthReuseEnabled(*m_Services.Device) && batch.TexturesReady &&
             m_Data.Params.PassType == DepthPassType::Prepass &&
             m_Data.Params.Phase == Rendering::GPUDrawStreamBuilder::SlicePhase::A &&
@@ -1228,6 +1233,8 @@ class DepthPassPreparation
         geometry.indexType = static_cast<uint32_t>(command.Geometry.AltGeom.IndexType);
         Append(command, bindings, geometry, Rendering::VertexAttributeFlags::None);
         m_Data.Draws.back().ConcretePipeline = m_Context.ResolveGraphicsPipelineId(command.InternedPipeline);
+        m_Data.Draws.back().AlphaMode =
+            command.Material ? command.Material->GetAlphaMode() : MaterialAlphaMode::Opaque;
     }
 
     // A producer draw that names its material and its keywords (DrawCommand::PassKeywords) and no
@@ -1313,6 +1320,7 @@ class DepthPassPreparation
         }
         Append(draw, bindings, geometry, vertexFlags, variant->MaterialVersion, material.GetGpuSceneMaterialIndex());
         m_Data.Draws.back().ConcretePipeline = concreteId;
+        m_Data.Draws.back().AlphaMode = material.GetAlphaMode();
     }
 
     DrawStreamLookupKey Lookup(const WorldDrawBuilder::BatchKey& key,
@@ -1412,6 +1420,15 @@ DepthProducerState GetPreparedDepthProducerState(const PreparedDepthOnlyPass& da
     if (casters == CascadeCasters::Rigid)
         return data.RigidProducer;
     return casters == CascadeCasters::All ? data.AllProducer : DepthProducerState{};
+}
+
+std::vector<PreparedDepthDrawSummary> SummarizePreparedDepthDraws(const PreparedDepthOnlyPass& data)
+{
+    std::vector<PreparedDepthDrawSummary> summary;
+    summary.reserve(data.Draws.size());
+    for (const auto& draw : data.Draws)
+        summary.push_back({draw.AlphaMode, draw.Entity});
+    return summary;
 }
 
 namespace

@@ -600,6 +600,13 @@ bool PrepareDepthOnlyPass(Rendering::RenderGraph::RGPrepareContext& c,
 /** Read the current prepared producer; unsupported producers remain incomplete. */
 DepthProducerState GetPreparedDepthProducerState(const PreparedDepthOnlyPass& data,
                                                 CascadeCasters casters);
+struct PreparedDepthDrawSummary
+{
+    MaterialAlphaMode AlphaMode = MaterialAlphaMode::Opaque;
+    bool Entity = false;
+};
+/** Read the alpha mode and source kind of each prepared draw in emission order. */
+std::vector<PreparedDepthDrawSummary> SummarizePreparedDepthDraws(const PreparedDepthOnlyPass& data);
 void RecordPreparedDepthOnlyPass(Rendering::RenderGraph::RGContext& c,
                                   const PreparedDepthOnlyPass& data);
 struct IndexedOwnerReplay
