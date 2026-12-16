@@ -293,8 +293,13 @@ VirtualShadowSoftwareRasterizer* VirtualShadowRenderFeature::EnsureSoftwareRaste
         return nullptr;
     if (!m_SoftwareRaster)
         m_SoftwareRaster = std::make_unique<VirtualShadowSoftwareRasterizer>();
-    if (!m_SoftwareRaster->IsInitialized() && !m_SoftwareRaster->Initialize(*m_Device))
-        return nullptr;
+    if (!m_SoftwareRaster->IsInitialized())
+    {
+        if (!m_SoftwareRaster->Initialize(*m_Device))
+            return nullptr;
+        if (m_Device->BuildsPipelineRequestsOffCallingThread())
+            m_SoftwareRaster->RequestPipelinesAhead();
+    }
     return m_SoftwareRaster.get();
 }
 

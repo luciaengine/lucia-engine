@@ -49,6 +49,7 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     ~VirtualShadowRenderFeature() override;
 
     void Initialize(Rendering::IDevice* device);
+    void RequestPipelinesAhead();
     bool Configure(const VirtualShadowOptions& options);
     bool IsEnabled() const;
     const VirtualShadowOptions& GetOptions() const { return m_Options; }

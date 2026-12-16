@@ -774,7 +774,7 @@ void ShadowMapNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     Rendering::IDevice* device = ahead.Services.GetDevice();
     if (!device)
         return;
-    const auto* feature = ahead.Services.GetFeature<ShadowMapRenderFeature>();
+    auto* feature = ahead.Services.GetFeature<ShadowMapRenderFeature>();
     if (!feature || !feature->IsInitialized())
         return;
 
@@ -790,6 +790,10 @@ void ShadowMapNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
             if (ShadowMapRenderFeature::SupportsSdsm(device) &&
                 ahead.Services.ViewNeedsShadowCascadePasses(ahead.View.id))
                 m_ReceiverReduce.RequestPipelineAhead(*device, ahead.DepthSampleCount() > 1u);
+
+            if (ahead.Services.ViewNeedsShadowCascadePasses(ahead.View.id) &&
+                feature->ResolveEffectiveFilterQuality(ahead.Services, ahead.View.id) == ShadowFilterQuality::PCSS)
+                feature->RequestMinMaxPyramidPipelineAhead(device);
 
             if (feature->ResolveRequestedFilterQuality(ahead.Services, ahead.View.id) == ShadowFilterQuality::MSM4 &&
                 m_MsmCascadeComputePipelineId.IsValid())
@@ -807,13 +811,15 @@ void ShadowMapNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         }
     }
 
-    const auto* virtualShadows = ahead.Services.GetFeature<VirtualShadowRenderFeature>();
+    auto* virtualShadows = ahead.Services.GetFeature<VirtualShadowRenderFeature>();
     if (virtualShadows && virtualShadows->IsEnabled() && !ahead.Services.GetProfile().IsCompat() &&
         device->GetAPI() != Rendering::GraphicsAPI::WebGPU &&
         (ahead.View.purpose == Rendering::ViewPurpose::Game ||
          ahead.View.purpose == Rendering::ViewPurpose::EditorScene))
     {
         m_VirtualPageRequests.RequestPipelineAhead(*device);
+        virtualShadows->Initialize(device);
+        virtualShadows->RequestPipelinesAhead();
     }
 }
 

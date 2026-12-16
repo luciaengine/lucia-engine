@@ -1134,6 +1134,9 @@ class ShadowMapRenderFeature : public IRenderFeature
     // the receivers that no resident page covers.
     bool SunReadsVirtualPages(RenderServices& rs, Rendering::ViewId viewId) const;
 
+    // Interns and pre-warms the PCSS min/max depth pyramid compute pipeline ahead of record.
+    void RequestMinMaxPyramidPipelineAhead(Rendering::IDevice* device) { m_MinMaxPyramid.RequestPipelineAhead(device); }
+
     // Legacy boolean accessor kept as a compat shim for existing callers
     // (LightInspector pre-migration, DebugServer's pcss_set/get IPC). Maps
     // to/from FilterQuality::PCSS. New code should use GetFilterQuality.

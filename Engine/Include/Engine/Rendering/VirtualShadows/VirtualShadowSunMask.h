@@ -48,6 +48,9 @@ class VirtualShadowSunMask
     /// After a device rebuild the sampler died with the old device: forget it.
     void OnDeviceRebuilt(Rendering::IDevice* device);
 
+    /// Intern and pre-warm the sun mask compute pipeline ahead of record.
+    void RequestPipelineAhead();
+
     /// Declares the mask pass and returns the mask, or an invalid texture when the
     /// pass cannot run this frame (the world pass then keeps the lookup in the shader).
     Rendering::RenderGraph::RGTexture Declare(Rendering::RenderGraph::RGFrame& frame,

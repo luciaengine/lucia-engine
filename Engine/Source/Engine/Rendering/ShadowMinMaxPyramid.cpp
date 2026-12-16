@@ -192,6 +192,15 @@ ShadowMinMaxPyramid::FrameState ShadowMinMaxPyramid::StateFor(
     return entry->State;
 }
 
+void ShadowMinMaxPyramid::RequestPipelineAhead(IDevice* device)
+{
+    if (!device)
+        return;
+    LoadShader(device);
+    if (m_PipelineId.IsValid())
+        device->RequestComputePipeline(m_PipelineId);
+}
+
 void ShadowMinMaxPyramid::OnDeviceRebuilt()
 {
     m_PyramidByView.Clear();

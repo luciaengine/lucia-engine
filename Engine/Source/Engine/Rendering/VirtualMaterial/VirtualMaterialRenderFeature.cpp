@@ -1671,6 +1671,21 @@ bool VirtualMaterialRenderFeature::EnsureFeedbackPipelineLocked(Rendering::IDevi
     return m_FeedbackPipeline.IsValid() && m_FeedbackMeta && m_FeedbackDepthSampler.IsValid();
 }
 
+void VirtualMaterialRenderFeature::RequestFeedbackPipelineAhead(Rendering::IDevice* device)
+{
+    if (!device)
+        return;
+    Rendering::ComputePipelineId pipelineId{};
+    {
+        std::lock_guard lock(m_Mutex);
+        if (!EnsureFeedbackPipelineLocked(device))
+            return;
+        pipelineId = m_FeedbackPipeline;
+    }
+    if (pipelineId.IsValid())
+        device->RequestComputePipeline(pipelineId);
+}
+
 bool VirtualMaterialRenderFeature::RecordTileFeedbackPass(
     RenderGraph::RGFrame& frame, Rendering::ViewId viewId, const RenderServices& services,
     RenderGraph::RGTexture depthTexture, uint32_t tileSize, uint32_t maxEntries)

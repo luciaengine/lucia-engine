@@ -7,6 +7,7 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSunMask.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/ReverseZ.h"
@@ -181,11 +182,30 @@ bool VirtualShadowRenderFeature::EnsureMinMaxPipeline()
         }
         m_MinMax->Pipeline = m_Device->InternComputePipeline(std::move(desc));
     }
-    if (!m_MinMax->Pipeline.IsValid() || !m_Device->GetOrCreateComputePipeline(m_MinMax->Pipeline).IsValid())
+    if (!m_MinMax->Pipeline.IsValid())
         return false;
     if (!m_MinMax->Sampler.IsValid())
         m_MinMax->Sampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("VirtualShadowDepthMinMax"));
     return m_MinMax->Sampler.IsValid();
+}
+
+void VirtualShadowRenderFeature::RequestPipelinesAhead()
+{
+    if (!m_Device || !IsEnabled())
+        return;
+    if (EnsureMinMaxPipeline() && m_MinMax && m_MinMax->Pipeline.IsValid())
+        m_Device->RequestComputePipeline(m_MinMax->Pipeline);
+    constexpr uint32_t kMaskUsage =
+        static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess) |
+        static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource);
+    if (m_Device->IsTextureFormatSupported(Rendering::TextureFormat::R32_UINT, kMaskUsage))
+    {
+        if (!m_SunMask)
+            m_SunMask = std::make_unique<VirtualShadowSunMask>(m_Device);
+        m_SunMask->RequestPipelineAhead();
+    }
+    if (m_SoftwareRaster && m_SoftwareRaster->IsInitialized())
+        m_SoftwareRaster->RequestPipelinesAhead();
 }
 
 void VirtualShadowRenderFeature::ResetMinMax(bool destroyDeviceResources)

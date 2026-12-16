@@ -345,6 +345,11 @@ void WorldRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
                     m_ContactGIPyramid.RequestBuildPipelines(*device, ahead.RenderWidth, ahead.RenderHeight);
         }
     }
+    if (auto* virtualMaterials = ahead.Services.GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
+        virtualMaterials && virtualMaterials->HasAdmittedBundles(ahead.View.id))
+    {
+        virtualMaterials->RequestFeedbackPipelineAhead(ahead.Services.GetDevice());
+    }
     // The world pass resolves a multisampled View.Color after its pass. A live view's world pass adds no
     // pass when it has nothing to draw or clear, and then the node publishes no View.EffectiveColor.
     // A paused view asks for its first live frame.

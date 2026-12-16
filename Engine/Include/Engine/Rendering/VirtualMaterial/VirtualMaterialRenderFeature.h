@@ -221,6 +221,9 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
                                 Rendering::RenderGraph::RGTexture depthTexture,
                                 uint32_t tileSize = 16u, uint32_t maxEntries = 256u);
 
+    /// Interns and pre-warms the compute tile-feedback pipeline ahead of record.
+    void RequestFeedbackPipelineAhead(Rendering::IDevice* device);
+
     /// Reserves a rotating GPU feedback buffer for a compute pass on `frame` and schedules header clear.
     VirtualMaterialFeedbackWriteInfo BeginFeedbackWrite(Rendering::RenderGraph::RGFrame& frame,
                                                         Rendering::ViewId viewId,

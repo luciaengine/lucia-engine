@@ -55,6 +55,9 @@
 #include "Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowPasses.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
 #include "ECS/World.h"
 #include "ECS/ECSTemplates.h"
@@ -49411,6 +49414,300 @@ TEST(RenderPipelineDeclareTests, StandaloneRenderingPassesPrewarmMipChainSRGBEnc
             device->DestroyTextureView(vh);
         device->DestroyTexture(dstTex);
         device->DestroyTexture(srcTex);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, ShadowMapNodePrewarmsShadowMinMaxPyramidPipelineForPcssWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& shadowFeature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig shadowCfg{};
+        shadowCfg.NumCascades = 2;
+        shadowCfg.Resolution = 128u;
+        ASSERT_TRUE(shadowFeature.Initialize(device.get(), shadowCfg));
+        shadowFeature.SetFilterQuality(ShadowFilterQuality::PCSS);
+
+        const CameraId camId = rs.Views().AllocateCamera("PcssPrewarmCam");
+        CameraData cd{};
+        cd.proj[0][0] = 1.0f;
+        cd.proj[1][1] = 1.0f;
+        cd.proj[2][2] = 0.001f;
+        cd.proj[2][3] = 1.0f;
+        cd.proj[3][2] = 0.1f;
+        cd.view = Mathematics::Matrix4x4::Identity();
+        cd.viewProj = Mathematics::Matrix4x4::Identity();
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(cd), kTestCameraRanges);
+        const ViewId viewId = rs.Views().AllocateView("PcssPrewarmView", camId);
+        rs.Views().SetViewWorldId(viewId, 0u);
+        rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+
+        const auto depHandle = rs.RegisterDepthEmit(
+            [viewId](DepthEmitContext& ctx, DepthPassType passType)
+            {
+                if (ctx.ViewId == viewId && passType == DepthPassType::ShadowCascade)
+                    ctx.Services->EmitDepthCommand(ctx.ViewId, passType, DrawCommand{});
+            });
+        (void)depHandle;
+
+        if (shadowFeature.ResolveEffectiveFilterQuality(rs, viewId) != ShadowFilterQuality::PCSS)
+        {
+            rs.Shutdown();
+            device->Shutdown();
+            GTEST_SKIP() << "Device demoted PCSS shadow filter (bindless or backend constraint)";
+        }
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "ShadowMinMaxPyramidPrewarmTest";
+        bp.resources.push_back(
+            {"ShadowData",
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":4096}})"});
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "DepthResolve";
+            p.type = "DepthResolve";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"DepthResolve","type":"DepthResolve"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "Params";
+            p.type = "ViewParamsUpload";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"buffer":"ViewParams"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "CSM";
+            p.type = "ShadowMap";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"CSM","type":"ShadowMap","buffer":"ShadowData","cascades":2,"resolution":128})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "World";
+            p.type = "WorldRender";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"World","type":"WorldRender","keywords":["Shadows"]})";
+            bp.passes.push_back(std::move(p));
+        }
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto color = frame.ImportPersistentTexture("PcssPre.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("PcssPre.Depth", DepthTargetDesc());
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.castsLight = 1;
+        sun.castsShadows = 1;
+        sun.directionWS[1] = -1.0f;
+        sun.cascadeCount = 2;
+        rs.SubmitLight(0u, sun);
+        rs.FinalizeWorldLights(0u);
+
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                     rs.Views().GetViews().end());
+        (void)held.TakeBlockingCount();
+        instance.Declare(frame, targets, views);
+        const size_t scheduled = held.RunAll();
+        frame.MarkOutput(color);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduled, 2u);
+        EXPECT_TRUE(warmAfter.contains("ShadowMinMaxPyramid"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, ShadowMapNodePrewarmsVirtualShadowMinMaxSunMaskAndSoftwareRasterPipelinesWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& shadowFeature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig shadowCfg{};
+        shadowCfg.NumCascades = 2;
+        shadowCfg.Resolution = 128u;
+        ASSERT_TRUE(shadowFeature.Initialize(device.get(), shadowCfg));
+        auto& vsm = rs.EnsureFeature<VirtualShadowRenderFeature>();
+        ASSERT_TRUE(vsm.Configure(VirtualShadowOptions{.Enabled = true}));
+
+        const CameraId camId = rs.Views().AllocateCamera("VsmPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("VsmPrewarmView", camId, ViewPurpose::Game);
+        rs.Views().SetViewWorldId(viewId, 0u);
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "VsmPrewarmTest";
+        bp.resources.push_back(
+            {"ShadowData",
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":4096}})"});
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "DepthResolve";
+            p.type = "DepthResolve";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"DepthResolve","type":"DepthResolve"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "Params";
+            p.type = "ViewParamsUpload";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"buffer":"ViewParams"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "CSM";
+            p.type = "ShadowMap";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"CSM","type":"ShadowMap","buffer":"ShadowData","cascades":2,"resolution":128,"virtualShadows":true})";
+            bp.passes.push_back(std::move(p));
+        }
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto color = frame.ImportPersistentTexture("VsmPre.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("VsmPre.Depth", DepthTargetDesc());
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                     rs.Views().GetViews().end());
+        (void)held.TakeBlockingCount();
+        instance.Declare(frame, targets, views);
+        const size_t scheduledAtDeclare = held.RunAll();
+        frame.MarkOutput(color);
+        frame.Execute();
+        device->WaitForIdle();
+
+        EXPECT_NE(vsm.EnsureSoftwareRasterizer(), nullptr);
+        const size_t scheduledSw = held.RunAll();
+
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduledAtDeclare, 3u);
+        EXPECT_GE(scheduledSw, 2u);
+        EXPECT_TRUE(warmAfter.contains("VirtualShadowPageRequests"));
+        EXPECT_TRUE(warmAfter.contains("VirtualShadowDepthMinMax"));
+        EXPECT_TRUE(warmAfter.contains("VirtualShadow_SwRaster"));
+        constexpr uint32_t kMaskUsage =
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess) |
+            static_cast<uint32_t>(TextureUsage::ShaderResource);
+        if (device->IsTextureFormatSupported(TextureFormat::R32_UINT, kMaskUsage))
+            EXPECT_TRUE(warmAfter.contains("VirtualShadowSunMask"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, WorldRenderNodePrewarmsVirtualMaterialFeedbackPipelineWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& vm = rs.EnsureFeature<VirtualMaterialRenderFeature>();
+
+        const CameraId camId = rs.Views().AllocateCamera("VmPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("VmPrewarmView", camId, ViewPurpose::Game);
+        rs.Views().SetViewWorldId(viewId, 0u);
+
+        VirtualMaterialBundleRegistration reg{};
+        reg.Header.BundleId = 1u;
+        reg.Header.BaseWidth = 128u;
+        reg.Header.BaseHeight = 128u;
+        reg.Header.MipCount = 1u;
+        reg.Header.TailStartMip = 0u;
+        reg.Header.Mips.push_back(PageStreaming::VirtualMaterialMipDesc{128u, 128u, 1u, 1u, 0u, 1u});
+        ASSERT_TRUE(vm.AdmitBundle(viewId, reg));
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "VmFeedbackPrewarmTest";
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "World";
+            p.type = "WorldRender";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"World","type":"WorldRender"})";
+            bp.passes.push_back(std::move(p));
+        }
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto color = frame.ImportPersistentTexture("VmPre.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("VmPre.Depth", DepthTargetDesc());
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                     rs.Views().GetViews().end());
+        (void)held.TakeBlockingCount();
+        instance.Declare(frame, targets, views);
+        const size_t scheduled = held.RunAll();
+        frame.MarkOutput(color);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduled, 1u);
+        EXPECT_TRUE(warmAfter.contains("VirtualMaterial.Feedback"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
         rs.Shutdown();
     }
     device->Shutdown();
