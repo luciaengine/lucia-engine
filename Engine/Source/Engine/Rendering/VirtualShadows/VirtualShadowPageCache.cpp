@@ -51,6 +51,14 @@ std::optional<Mathematics::Matrix4x4> CropVirtualShadowProjection(
     return crop * lightProjection;
 }
 
+uint32_t VirtualShadowRetirementReserve(uint32_t tileCount, uint32_t framesInFlight)
+{
+    if (tileCount < 2 || framesInFlight == 0)
+        return 0;
+    const uint64_t desired = static_cast<uint64_t>(framesInFlight + 1u) * kVirtualShadowPageRenderBudget;
+    return static_cast<uint32_t>(std::min<uint64_t>(desired, tileCount / 4u));
+}
+
 VirtualShadowPageCache::VirtualShadowPageCache(uint32_t tileCount)
     : m_Tiles(tileCount)
 {
@@ -58,7 +66,8 @@ VirtualShadowPageCache::VirtualShadowPageCache(uint32_t tileCount)
 }
 
 std::vector<VirtualShadowPageWork> VirtualShadowPageCache::Plan(
-    std::span<const VirtualShadowPage> requests, uint64_t frame, uint64_t completedFrame)
+    std::span<const VirtualShadowPage> requests, uint64_t frame, uint64_t completedFrame,
+    uint32_t retirementReserve)
 {
     const uint64_t stamp = ++m_PlanStamp;
     std::vector<VirtualShadowPageWork> work;
@@ -83,7 +92,8 @@ std::vector<VirtualShadowPageWork> VirtualShadowPageCache::Plan(
     RemoveRepeatedNewPages(work);
 
     // A tile keeps the stamp only while a row in the resident part names its page.
-    const auto residentCount = std::min(work.size(), m_Tiles.size());
+    const std::size_t reserve = m_Tiles.empty() ? 0 : std::min<std::size_t>(retirementReserve, m_Tiles.size() - 1);
+    const auto residentCount = std::min(work.size(), m_Tiles.size() - reserve);
     for (auto& row : std::span(work).subspan(residentCount))
     {
         if (row.Tile == kUnmappedShadowPage)
@@ -92,7 +102,7 @@ std::vector<VirtualShadowPageWork> VirtualShadowPageCache::Plan(
         row.Tile = kUnmappedShadowPage;
     }
     const auto resident = std::span(work).first(residentCount);
-    MapNewPages(resident, stamp, completedFrame);
+    MapNewPages(resident, stamp, completedFrame, reserve > 0);
 
     for (auto& row : resident)
     {
@@ -129,7 +139,8 @@ void VirtualShadowPageCache::RemoveRepeatedNewPages(std::vector<VirtualShadowPag
         std::erase_if(work, [](const VirtualShadowPageWork& row) { return row.Tile == kRepeatedRow; });
 }
 
-void VirtualShadowPageCache::MapNewPages(std::span<VirtualShadowPageWork> rows, uint64_t stamp, uint64_t completedFrame)
+void VirtualShadowPageCache::MapNewPages(
+    std::span<VirtualShadowPageWork> rows, uint64_t stamp, uint64_t completedFrame, bool capToRenderBudget)
 {
     if (std::ranges::none_of(rows, [](const auto& row) { return row.Tile == kUnmappedShadowPage; }))
         return;
@@ -147,11 +158,16 @@ void VirtualShadowPageCache::MapNewPages(std::span<VirtualShadowPageWork> rows, 
     });
 
     std::size_t next = 0;
+    uint32_t pendingRender = 0;
     for (auto& row : rows)
     {
         if (row.Tile != kUnmappedShadowPage)
+        {
+            if (capToRenderBudget && !m_Tiles[row.Tile].Rendered)
+                ++pendingRender;
             continue;
-        if (next == available.size())
+        }
+        if ((capToRenderBudget && pendingRender >= kVirtualShadowPageRenderBudget) || next == available.size())
             return;
         row.Tile = available[next++];
         auto& tile = m_Tiles[row.Tile];
@@ -161,6 +177,7 @@ void VirtualShadowPageCache::MapNewPages(std::span<VirtualShadowPageWork> rows, 
         tile.PlanStamp = stamp;
         Invalidate(tile);
         m_Mappings.InsertOrAssign(row.Page, row.Tile);
+        ++pendingRender;
     }
 }
 

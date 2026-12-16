@@ -31,8 +31,8 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     {
         // Work belongs to this graph incarnation, not the next declaration's view state.
         std::span<const VirtualShadowPageWork> Work;
-        /// The atlas layers of this view's pool; rows of Work from this index on have no tile.
-        uint32_t PhysicalPages = 0;
+        /// Active resident row limit of this plan; rows of Work from this index on are outside the resident slice and have no tile.
+        uint32_t ResidentPages = 0;
         Rendering::RenderGraph::RGTexture Atlas;
         Rendering::TextureHandle PhysicalAtlas;
         uint64_t ViewGeneration = 0;

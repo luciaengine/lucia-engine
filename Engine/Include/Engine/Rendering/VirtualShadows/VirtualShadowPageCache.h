@@ -66,6 +66,10 @@ inline constexpr uint64_t kVirtualShadowDeformedMaxAgeFrames = 2;
 /// interleave in the rows, so 64 rows are about 16 pages of each of 4 levels.
 inline constexpr double kVirtualShadowDeformedRefreshRowScale = 64.0;
 
+/// Number of physical tiles kept outside the resident slice so newly demanded pages can map
+/// without waiting for in-flight lower-priority tiles to retire.
+uint32_t VirtualShadowRetirementReserve(uint32_t tileCount, uint32_t framesInFlight);
+
 // CPU reference for a per-view page table backed by a bounded depth atlas.
 class VirtualShadowPageCache
 {
@@ -74,13 +78,17 @@ public:
 
     // The caller supplies visible pages in priority order, including coarse
     // fallback pages it will publish. Distinct, valid requests each get a row.
-    // The first tileCount rows are eligible for residency. An in-flight lower
-    // priority tile may delay a new mapping until completedFrame advances.
+    // The first tileCount - reserve rows are eligible for residency (when
+    // retirementReserve > 0, reserve tiles stay unpinned so up to
+    // kVirtualShadowPageRenderBudget newly mapped pages per frame never starve
+    // behind in-flight lower-priority tiles). Without reserve, an in-flight
+    // lower priority tile may delay a new mapping until completedFrame advances.
     // Deformed pages refresh in the render budget that missing pages leave, the pages with the
     // highest wait over limit first. The limit grows with the level and with the row, so near fine
     // pages refresh most often and no page waits forever.
     std::vector<VirtualShadowPageWork> Plan(
-        std::span<const VirtualShadowPage> requests, uint64_t frame, uint64_t completedFrame);
+        std::span<const VirtualShadowPage> requests, uint64_t frame, uint64_t completedFrame,
+        uint32_t retirementReserve = 0);
 
     // Record that the depth pass of a page submitted. A missing page publishes only after this.
     // A refreshed page stays published while it draws: the render graph orders its atlas write before the reads.
@@ -119,7 +127,8 @@ private:
     void Invalidate(Tile& tile);
     void RefreshDeformed(std::span<VirtualShadowPageWork> rows, uint64_t frame);
     void RemoveRepeatedNewPages(std::vector<VirtualShadowPageWork>& work);
-    void MapNewPages(std::span<VirtualShadowPageWork> rows, uint64_t stamp, uint64_t completedFrame);
+    void MapNewPages(std::span<VirtualShadowPageWork> rows, uint64_t stamp, uint64_t completedFrame,
+                     bool capToRenderBudget);
 
     std::vector<Tile> m_Tiles;
     FlatMap<VirtualShadowPage, uint32_t> m_Mappings;
