@@ -185,6 +185,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/CrowdPoseBlendPass.cpp
 	Source/Engine/Rendering/SkinnedMeshletBoundsPass.cpp
 	Source/Engine/Rendering/WorldDistanceField.cpp
+	Source/Engine/Rendering/GroundFogSimulation.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
 	Source/Engine/Rendering/RetargetFullPass.cpp
 	Source/Engine/Rendering/RetargetSubmission.cpp
@@ -3063,6 +3064,23 @@ endif()
 			    ge_set_output_tests(WorldDistanceFieldTests)
 			    ge_stage_runtime_dependencies(WorldDistanceFieldTests)
 			    add_test(NAME WorldDistanceFieldTests COMMAND $<TARGET_FILE:WorldDistanceFieldTests>)
+
+			    # Clean-room shallow-layer interactive ground fog simulation, march, and bilateral filter.
+			    add_executable(GroundFogSimulationTests
+			        Tests/GroundFogSimulationTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(GroundFogSimulationTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(GroundFogSimulationTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(GroundFogSimulationTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(GroundFogSimulationTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(GroundFogSimulationTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(GroundFogSimulationTests)
+			    ge_stage_runtime_dependencies(GroundFogSimulationTests)
+			    add_test(NAME GroundFogSimulationTests COMMAND $<TARGET_FILE:GroundFogSimulationTests>)
 
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.
