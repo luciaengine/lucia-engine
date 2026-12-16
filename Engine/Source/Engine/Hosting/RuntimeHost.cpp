@@ -617,6 +617,25 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     const float debandLsb = Engine::Renderer::ResolveViewDebandThresholdLsb(&rs);
     const Rendering::TextureFormat presentedFormat =
         device.GetWindowTargetSwapchainFormat(m_RenderCtx->GetWindowTarget());
+    if (device.BuildsPipelineRequestsOffCallingThread())
+    {
+        Engine::Renderer::RequestViewFinalizePipelineAhead(&device, Rendering::TextureFormat::R16G16B16A16_FLOAT);
+        if (backbuffer.IsValid())
+        {
+            const Rendering::TextureFormat bbFormat =
+                presentedFormat != Rendering::TextureFormat::Unknown
+                    ? presentedFormat
+                    : device.GetSwapchainTextureFormat();
+            if (bbFormat != Rendering::TextureFormat::Unknown)
+            {
+                Rendering::PipelineFormatKey bbFormats{};
+                bbFormats.ColorFormats[0] = bbFormat;
+                bbFormats.ColorCount = 1u;
+                bbFormats.RasterizationSamples = 1u;
+                Rendering::Passes::RequestSRGBEncodePipeline(device, bbFormats);
+            }
+        }
+    }
 
     RenderGraph::RGTexture presentSrc{};
     auto finalizeInput = Rendering::Passes::FinalizeInputSpace::Linear;

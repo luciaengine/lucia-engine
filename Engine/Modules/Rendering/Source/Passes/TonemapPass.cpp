@@ -422,6 +422,12 @@ GraphicsPipelineId GetOrCreateTonemapPipeline(IDevice& device)
 	return pipelineId;
 }
 
+void RequestTonemapPipeline(IDevice& device, const PipelineFormatKey& formats)
+{
+	if (const GraphicsPipelineId pipelineId = GetOrCreateTonemapPipeline(device); pipelineId.IsValid())
+		device.RequestGraphicsPipeline(pipelineId, formats);
+}
+
 DescriptorSetHandle GetOrCreateTonemapDescriptorSet(IDevice& device, TextureHandle source, const CubeLutGpuBindingState& lut)
 {
 	const TonemapDeviceResources* res = GetOrCreateTonemapResources(&device);

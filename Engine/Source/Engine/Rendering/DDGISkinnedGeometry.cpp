@@ -158,6 +158,14 @@ bool DDGISkinnedGeometry::LoadKernelIfNeeded()
     return m_SkinPipeline.IsValid();
 }
 
+void DDGISkinnedGeometry::RequestPipelineAhead()
+{
+    if (!m_Device || !LoadKernelIfNeeded())
+        return;
+    if (m_SkinPipeline.IsValid())
+        m_Device->RequestComputePipeline(m_SkinPipeline);
+}
+
 void DDGISkinnedGeometry::RetireEntry(Entry& entry)
 {
     if (Rendering::IAccelerationStructureBackend* backend =

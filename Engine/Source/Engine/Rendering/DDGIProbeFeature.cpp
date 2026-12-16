@@ -3255,6 +3255,8 @@ void DDGIProbeFeature::RequestProbePipelinesAhead()
         if (m_SwRefit.PipelineId.IsValid())
             m_Device->RequestComputePipeline(m_SwRefit.PipelineId);
     }
+    if (m_SkinnedGeometry)
+        m_SkinnedGeometry->RequestPipelineAhead();
 }
 
 void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,

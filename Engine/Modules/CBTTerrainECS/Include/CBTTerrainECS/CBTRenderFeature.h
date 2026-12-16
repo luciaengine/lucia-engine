@@ -364,6 +364,9 @@ class CBTRenderFeature final : public Engine::Renderer::IRenderFeature
                                std::optional<Rendering::MaterialKeyword> worldPassKeywords,
                                const std::optional<Rendering::PipelineFormatKey>& worldColorFormats);
 
+    // Pre-warms the planar terrain shadow clearance bake and lit-field compute pipelines ahead of record.
+    void RequestShadowBakePipelinesAhead(Engine::Renderer::RenderServices& rs);
+
     // Whether the loaded kernels carry the narrow (u32) heap, which caps the decode depth
     // at the heap's own range (TerrainProvisioning). False until the kernels are loaded.
     bool UsesNarrowHeap() const { return m_KernelSet.IsNarrowHeap(); }

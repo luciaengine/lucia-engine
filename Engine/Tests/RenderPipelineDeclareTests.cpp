@@ -198,12 +198,16 @@
 #include "Engine/Rendering/WorldDrawTypes.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MeshPoolGroupPlan.h"
+#include "Engine/Rendering/StagingViewPool.h"
+#include "Engine/Rendering/ViewFinalize.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Assets/RenderPipelineAsset.h"
 #include "Assets/ModelAsset.h" // Mesh/Vertex — the tint-activation test registers a resident mesh
+#include "Rendering/Passes/MipChainPass.h"
 #include "Rendering/Passes/PixelPerfectUpscalePass.h"
 #include "Rendering/Passes/SRGBEncodePass.h"
 #include "Rendering/Passes/TonemapPass.h"
+#include "Rendering/Passes/ViewCompositePass.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/Device.h"
@@ -48577,6 +48581,376 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         ptService.SetOutdoorOverride(nullptr);
         ptService.SetExtraInstances({});
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, RTShadowMaskServicePrewarmsMaskAndDenoisePipelinesWithoutBlocking)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+            ASSERT_NE(scene, nullptr);
+            const MeshGPUHandle triangle = RegisterTestTriangle(rs, true);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(triangle);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance caster{};
+            caster.transform = Mathematics::Matrix4x4::Identity();
+            caster.transform.Data()[14] = 5.0f;
+            caster.boundingRadius = 1.0f;
+            caster.meshIndex = entry->gpuMeshIndex;
+            caster.flags = 1u;
+            rs.GetGPUScene()->AddInstance(caster);
+
+            RTShadowMaskService service(scene, rs.GetGPUScene());
+            HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+            const std::set<std::string> warmBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+
+            FramePools pools(device.get());
+            bool maskRan = false;
+            size_t scheduledAhead = 0u;
+            uint32_t blocking = 0u;
+            for (uint64_t frameIndex = 0u; frameIndex < 8u && !maskRan; ++frameIndex)
+            {
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex);
+                scene->BeginFrame();
+                service.Schedule(frame, 1u);
+                if (service.CanDeclareMaskPass())
+                {
+                    const auto depth = frame.CreateTexture("RTShadow.Prewarm.Depth", DepthTargetDesc());
+                    frame.AddPass(
+                        "RTShadow.Prewarm.DepthClear", 0,
+                        [depth](RenderGraph::RGPassBuilder& p)
+                        {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Clear.Depth = 0.5f;
+                            p.AttachDepth(depth, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+                    const auto mask = service.DeclareMaskPass(
+                        frame, 1u, depth, RebuildTestCamera(), Mathematics::Vector3(0.3f, 1.0f, -0.2f), 100.0f,
+                        0.1f, 0.5f, false, Components::RayTracedShadowQuality::Performance, nullptr);
+                    maskRan = mask.IsValid();
+                    if (maskRan)
+                        frame.MarkOutput(mask);
+                }
+                scheduledAhead += held.RunAll();
+                frame.Execute();
+                device->WaitForIdle();
+                scheduledAhead += held.RunAll();
+                blocking += held.TakeBlockingCount();
+            }
+
+            const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+            EXPECT_TRUE(maskRan);
+            EXPECT_GE(scheduledAhead, 2u);
+            EXPECT_FALSE(warmBefore.contains("RTShadowMask.Mask"));
+            EXPECT_TRUE(warmAfter.contains("RTShadowMask.Mask"));
+            EXPECT_TRUE(warmAfter.contains("RTShadowMask.Denoise"));
+            EXPECT_EQ(blocking, 0u);
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, CBTRenderNodePrewarmsTerrainShadowBakeAndFieldLitPipelinesWithoutBlocking)
+{
+    TerrainFixture f;
+    if (!f.Up(TerrainFixtureDevice::Own))
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        auto& terrain = f.Rs->EnsureFeature<TerrainECS::TerrainRenderFeature>();
+        const ViewId v = f.AddView("TerrainShadowPrewarmView", 1u);
+        if (!ActivateCbtTerrain(f, terrain))
+        {
+            f.Down();
+            GTEST_SKIP() << "staged shader sources or CBT kernels unavailable";
+        }
+        TextureHandle heights{};
+        const uint32 heightIndex = UploadRidgeHeightTexture(f, heights);
+        if (heightIndex == 0u || !f.Rs->Textures().IsBindlessEnabled())
+        {
+            if (heights.IsValid())
+                f.Device->DestroyTexture(heights);
+            f.Down();
+            GTEST_SKIP() << "the device has no bindless textures";
+        }
+        SetShadowTestTerrain(terrain, heights, heightIndex, true);
+        const RenderPipelineBlueprint bp = CompileTestBlueprint(f, R"json({
+          "schemaVersion": 2, "pipelineName": "TerrainShadowPrewarmTest",
+          "passes": [
+            { "id": "Upload", "type": "TerrainUpload" },
+            { "id": "Terrain", "type": "CBTRender" },
+            { "id": "Prepass", "type": "DepthPrepass", "clearDepthValue": 0.0 },
+            { "id": "World", "type": "WorldRender" }
+          ]
+        })json", "terrain_shadow_prewarm.rendergraph");
+        EXPECT_FALSE(bp.HasErrors());
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*f.Device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        (void)f.Rs->EnsureFeature<ShadowMapRenderFeature>();
+        FramePools pools(f.Device);
+        bool baked = false;
+        uint32_t blocking = 0u;
+        for (uint32 frameIndex = 0u; frameIndex < 16u && !baked; ++frameIndex)
+        {
+            UploadCbtTerrainParams(terrain, frameIndex);
+            RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex);
+            const RenderGraph::RGTexture color = frame.ImportPersistentTexture("TSPre.Color", ColorTargetDesc());
+            const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("TSPre.Depth", DepthTargetDesc());
+            f.Rs->BeginWorldDrawFrame();
+            f.Rs->BuildWorldBatchKeys();
+            ExtractedLight sun{};
+            sun.type = GameEngine::Components::LightType::Directional;
+            sun.castsShadows = 1;
+            sun.castsLight = 1;
+            const float elev = 15.0f * GameEngine::Mathematics::Pi / 180.0f;
+            sun.directionWS[0] = -std::cos(elev);
+            sun.directionWS[1] = -std::sin(elev);
+            sun.directionWS[2] = 0.0f;
+            sun.shadowAngularDiameter = kTerrainShadowSunDiameterDeg;
+            f.Rs->SubmitLight(0u, sun);
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{v, color, depth, {}}};
+            const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(),
+                                                         f.Rs->Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            instance.Declare(frame, targets, views);
+            held.RunAll();
+            frame.MarkOutput(color);
+            frame.Execute();
+            for (const RenderGraph::RGPassId passId : frame.Graph().ScheduledOrder())
+            {
+                const char* name = frame.Graph().PassName(passId);
+                if (name && std::string_view(name) == "TerrainShadow.Bake")
+                    baked = true;
+            }
+            f.Device->WaitForIdle();
+            held.RunAll();
+            blocking += held.TakeBlockingCount();
+        }
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*f.Device);
+        EXPECT_TRUE(baked);
+        EXPECT_TRUE(warmAfter.contains("TerrainShadow.Bake"));
+        EXPECT_TRUE(warmAfter.contains("TerrainShadow.FieldLit"));
+        EXPECT_EQ(blocking, 0u);
+        f.Device->DestroyTexture(heights);
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, IBLGenNodePrewarmsSceneReflectionProbeBakePipelinesWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& ibl = rs.EnsureFeature<ImageBasedLightingFeature>();
+        ASSERT_TRUE(ibl.Initialize(device.get()));
+
+        SceneReflectionProbeEnvironmentDesc localDesc{};
+        localDesc.SourceKey = 77u;
+        localDesc.CaptureResolution = 64u;
+        localDesc.UpdateMode = SceneReflectionProbeUpdateMode::Once;
+        ibl.UpdateLocalProbes(rs, 0u, std::span<const SceneReflectionProbeEnvironmentDesc>(&localDesc, 1));
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "IBLProbePrewarmTest";
+        RenderPipelineBlueprint::Pass iblPass;
+        iblPass.id = "IBLGen";
+        iblPass.type = "IBLGen";
+        iblPass.enabled = true;
+        iblPass.perView = false;
+        iblPass.passJson = R"({"id":"IBLGen","type":"IBLGen"})";
+        bp.passes.push_back(std::move(iblPass));
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        const CameraId camId = rs.Views().AllocateCamera("IBLPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("IBLPrewarmView", camId);
+        rs.Views().SetViewWorldId(viewId, 0u);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        size_t heldAtDeclare = 0u;
+        uint32_t blocking = 0u;
+        for (uint64_t frameIndex = 0u; frameIndex < 16u; ++frameIndex)
+        {
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex);
+            const auto color = frame.ImportPersistentTexture("IBLPre.Color", ColorTargetDesc());
+            const auto depth = frame.ImportPersistentTexture("IBLPre.Depth", DepthTargetDesc());
+            rs.BeginWorldDrawFrame();
+            rs.BuildWorldBatchKeys();
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+            const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                         rs.Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            instance.Declare(frame, targets, views);
+            if (frameIndex == 0u)
+                heldAtDeclare = held.RunAll();
+            else
+                held.RunAll();
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            held.RunAll();
+            blocking += held.TakeBlockingCount();
+        }
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(heldAtDeclare, 4u);
+        EXPECT_TRUE(warmAfter.contains("IBL_BrdfLut"));
+        EXPECT_TRUE(warmAfter.contains("IBL_SceneProbeEnvMipDownsample") ||
+                    warmAfter.contains("IBL_EnvMipDownsample"));
+        EXPECT_TRUE(warmAfter.contains("IBL_SceneProbeDiffuseConvolve"));
+        EXPECT_TRUE(warmAfter.contains("IBL_SceneProbeSpecularPrefilter"));
+        EXPECT_EQ(blocking, 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, DDGISkinnedGeometryPrewarmsSkinComputePipelineWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& ddgi = rs.EnsureFeature<DDGIProbeFeature>();
+        ASSERT_TRUE(ddgi.Initialize(device.get(), rs.EnsureSceneAccelerationStructureService(), rs.GetGPUScene(),
+                                    &rs.GetMeshGPURegistry(), &rs.Materials()));
+        DDGIVolumeDesc volume{};
+        volume.Enabled = true;
+        volume.WorldId = 0u;
+        ddgi.SetActiveVolume(volume);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        ddgi.RequestProbePipelinesAhead();
+        const size_t scheduled = held.RunAll();
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduled, 1u);
+        EXPECT_TRUE(warmAfter.contains("DDGI.SkinPositions"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneRenderingPassesPrewarmMipChainSRGBEncodeTonemapAndViewCompositeWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        FramePools pools(device.get());
+
+        auto makeTex = [&device](uint32_t mips, const char* dbg)
+        {
+            TextureDesc td{};
+            td.width = 4u;
+            td.height = 4u;
+            td.depth = 1u;
+            td.mipLevels = mips;
+            td.arrayLayers = 1u;
+            td.sampleCount = 1u;
+            td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                             TextureUsage::TransferSrc);
+            td.debugName = dbg;
+            return device->CreateTexture(td);
+        };
+        const TextureHandle srcTex = makeTex(1u, "Prewarm.Src");
+        const TextureHandle dstTex = makeTex(3u, "Prewarm.DstMips");
+        ASSERT_TRUE(srcTex.IsValid() && dstTex.IsValid());
+        std::vector<TextureViewHandle> mipViews;
+        for (uint32_t mip = 0u; mip < 3u; ++mip)
+        {
+            TextureViewDesc vd{};
+            vd.baseMip = mip;
+            vd.levelCount = 1u;
+            vd.debugName = "Prewarm.DstMipView";
+            const TextureViewHandle vh = device->CreateTextureView(dstTex, vd);
+            ASSERT_TRUE(vh.IsValid());
+            mipViews.push_back(vh);
+        }
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        PipelineFormatKey rgba16f{};
+        rgba16f.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+        rgba16f.ColorCount = 1u;
+        rgba16f.RasterizationSamples = 1u;
+        Passes::RequestMipChainPipeline(*device, rgba16f);
+        Passes::RequestViewCompositePipelines(*device, rgba16f, Passes::ViewCompositeBlend::PremultipliedOver, true);
+        Engine::Renderer::RequestViewFinalizePipelineAhead(device.get(), TextureFormat::R16G16B16A16_FLOAT);
+        Engine::Renderer::StagingViewPool pool(rs);
+        Engine::Renderer::StagingView staging = pool.Acquire({4u, 4u, "Prewarm.Staging"});
+        const size_t scheduled = held.RunAll();
+        EXPECT_GE(scheduled, 5u);
+        (void)held.TakeBlockingCount();
+
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto srcRG = frame.ImportExternalTexture("Prewarm.Src", srcTex, ResourceState::Undefined,
+                                                       TextureFormat::R16G16B16A16_FLOAT, 1u, 1u);
+        const auto dstRG = frame.ImportExternalTexture("Prewarm.Dst", dstTex, ResourceState::Undefined,
+                                                       TextureFormat::R16G16B16A16_FLOAT, 3u, 1u);
+        frame.AddPass(
+            "Prewarm.ClearSrc", 0,
+            [srcRG](RenderGraph::RGPassBuilder& p)
+            {
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Clear;
+                ops.Store = RenderGraph::RGStoreOp::Store;
+                p.AttachColor(0, srcRG, ops);
+            },
+            [](RenderGraph::RGContext&) {});
+
+        Passes::ViewCompositeParamsRG vc{};
+        vc.Source = srcRG;
+        vc.Destination = dstRG;
+        vc.Viewport = {0, 0, 4, 4};
+        vc.Scissor = {0, 0, 2, 2};
+        vc.Blend = Passes::ViewCompositeBlend::PremultipliedOver;
+        vc.Clear = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+        EXPECT_TRUE(Passes::AddViewCompositePassRG(frame, vc, "Prewarm.ViewComposite").IsValid());
+        EXPECT_TRUE(Passes::AddMipChainPassesRG(frame, {dstRG, mipViews}, "Prewarm.MipChain"));
+        const auto finalize = Engine::Renderer::DeclareViewFinalize(
+            frame, srcRG, srcRG, UI::UITextureSpace::DisplayLinearSdr(), "Prewarm.Finalize", 0.0f,
+            TextureFormat::RGBA8_SRGB, false);
+        EXPECT_TRUE(finalize.Step.has_value());
+        EXPECT_TRUE(staging.DeclareOutput(frame, srcRG, Passes::TonemapParams{}));
+        frame.MarkOutput(dstRG);
+        frame.MarkOutput(finalize.Image);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+
+        staging = {};
+        for (const TextureViewHandle vh : mipViews)
+            device->DestroyTextureView(vh);
+        device->DestroyTexture(dstTex);
+        device->DestroyTexture(srcTex);
         rs.Shutdown();
     }
     device->Shutdown();

@@ -524,6 +524,12 @@ GraphicsPipelineId GetOrCreateSRGBEncodePipeline(IDevice& device)
 	return pipelineId;
 }
 
+void RequestSRGBEncodePipeline(IDevice& device, const PipelineFormatKey& formats)
+{
+	if (const GraphicsPipelineId pipelineId = GetOrCreateSRGBEncodePipeline(device); pipelineId.IsValid())
+		device.RequestGraphicsPipeline(pipelineId, formats);
+}
+
 RenderGraph::RGPass AddSRGBEncodePassRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture source, RenderGraph::RGTexture destination,
                                 const FinalizeParams& params, const char* passName)
 {

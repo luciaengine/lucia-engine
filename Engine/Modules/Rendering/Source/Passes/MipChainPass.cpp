@@ -110,6 +110,13 @@ bool RefuseMipChain(const char* passName, const char* reason)
 }
 } // namespace
 
+void RequestMipChainPipeline(IDevice& device, const PipelineFormatKey& formats)
+{
+    if (const MipChainDeviceState* state = EnsureMipChainState(device);
+        state && state->PipelineId.IsValid())
+        device.RequestGraphicsPipeline(state->PipelineId, formats);
+}
+
 void CleanupMipChainPassForDevice(IDevice* device)
 {
     if (!device)

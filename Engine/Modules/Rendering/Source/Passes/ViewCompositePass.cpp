@@ -252,6 +252,25 @@ bool AcceptsCompositeParams(const RenderGraph::RGFrame& frame, const ViewComposi
 }
 } // namespace
 
+void RequestViewCompositePipelines(IDevice& device, const PipelineFormatKey& formats, ViewCompositeBlend blend,
+                                   bool includeReplace)
+{
+    const CompositeShaders& shaders = LoadCompositeShaders(device);
+    if (!shaders.Loaded)
+        return;
+    if (includeReplace || blend == ViewCompositeBlend::Replace)
+    {
+        if (const CompositePipeline* p = CompositePipelineFor(device, shaders, ViewCompositeBlend::Replace);
+            p && p->Id.IsValid())
+            device.RequestGraphicsPipeline(p->Id, formats);
+    }
+    if (blend != ViewCompositeBlend::Replace)
+    {
+        if (const CompositePipeline* p = CompositePipelineFor(device, shaders, blend); p && p->Id.IsValid())
+            device.RequestGraphicsPipeline(p->Id, formats);
+    }
+}
+
 void CleanupViewCompositePassForDevice(IDevice* device)
 {
     if (!device)

@@ -316,6 +316,25 @@ bool SceneReflectionProbeEnvironmentSource::EnsurePipelines(IDevice& device,
     return m_PipelinesReady;
 }
 
+void SceneReflectionProbeEnvironmentSource::RequestBakePipelinesAhead(IDevice& device,
+                                                                      const ImageBasedLightingFeature& feature)
+{
+    if (!HasActiveContent())
+        return;
+    const ImageBasedLightingFeature& target = (m_Staging && m_Staging->IsInitialized()) ? *m_Staging : feature;
+    if (EnsurePipelines(device, target))
+    {
+        if (m_MipDownsamplePipelineId.IsValid())
+            device.RequestComputePipeline(m_MipDownsamplePipelineId);
+        if (m_DiffusePipelineId.IsValid())
+            device.RequestComputePipeline(m_DiffusePipelineId);
+        if (m_SpecularPipelineId.IsValid())
+            device.RequestComputePipeline(m_SpecularPipelineId);
+    }
+    if (m_Capture.Sky().HasActiveContent())
+        m_Capture.Sky().RequestBakePipelinesAhead(device, target);
+}
+
 CameraRanges SceneReflectionProbeEnvironmentSource::MakeFaceRanges() const
 {
     using GameEngine::Mathematics::Vector3;

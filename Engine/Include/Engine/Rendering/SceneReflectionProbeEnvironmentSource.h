@@ -89,6 +89,8 @@ class SceneReflectionProbeEnvironmentSource final : public IEnvironmentSource
     float IblIntensity() const override { return m_Desc.Intensity; }
     float LowerHemisphereDarkness() const override { return m_Desc.LowerHemisphereDarkness; }
     EnvironmentLocalReflectionData LocalReflectionData() const override;
+    void RequestBakePipelinesAhead(GameEngine::Rendering::IDevice& device,
+                                   const ImageBasedLightingFeature& feature) override;
     void ScheduleBake(const EnvironmentBakeContext& ctx) override;
 
     void TickPending(float deltaTimeSeconds);
