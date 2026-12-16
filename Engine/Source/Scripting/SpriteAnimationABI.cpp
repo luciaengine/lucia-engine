@@ -20,7 +20,7 @@ GE_API GE_Result GE_CDECL GE_SpriteAnimation_PollEvents(GE_Handle worldHandle, u
     if (!outEvents)
         return GE_Result_InvalidArg;
     *outEvents = {};
-    if (!worldHandle || entityId > UINT32_MAX)
+    if (!worldHandle)
         return GE_Result_InvalidArg;
     if (!GameEngine::ScriptingAbi::OnEngineMainThread())
         return GE_Result_Fail;
