@@ -13,6 +13,7 @@
 #elif defined(GE_THREEJS_HAS_GLFW_GL)
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#define GE_THREEJS_DEFINE_GL_MACROS
 #include "NativeGlLoader.h"
 #define GE_THREEJS_HAS_NATIVE_GL 1
 #else
