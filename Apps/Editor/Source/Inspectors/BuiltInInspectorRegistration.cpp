@@ -8,6 +8,7 @@
 #include "Inspectors/AnimatorInspector.h"
 #include "Inspectors/AtmosphericCloudLayerInspector.h"
 #include "Inspectors/VolumetricCloudsInspector.h"
+#include "Inspectors/ContactShadowReceiverInspector.h"
 #include "Inspectors/AudioEmitterInspector.h"
 #include "Inspectors/AudioInspector.h"
 #include "Inspectors/PostProcessEffects/BloomEffectInspector.h"
@@ -145,6 +146,7 @@ void RegisterBuiltInInspectors()
     RegisterPathTracingEffectInspector();
     RegisterAtmosphericCloudLayerInspector();
     RegisterVolumetricCloudsInspector();
+    RegisterContactShadowReceiverInspector();
     RegisterVolumetricFogEffectInspector();
     RegisterPhysicsBodyInspector();
     RegisterPhysicsAdvancedInspectors();

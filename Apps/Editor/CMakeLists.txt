@@ -470,6 +470,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/ShadowSettingsEffectInspector.cpp
 	Source/Inspectors/AtmosphericCloudLayerInspector.cpp
 	Source/Inspectors/VolumetricCloudsInspector.cpp
+	Source/Inspectors/ContactShadowReceiverInspector.cpp
 	Source/Inspectors/PostProcessEffects/VolumetricFogEffectInspector.cpp
 	Source/Inspectors/AudioInspector.cpp
 	Source/Inspectors/ShipRules/SetShipRuleCommand.cpp
