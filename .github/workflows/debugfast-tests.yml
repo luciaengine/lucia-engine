@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          # Temporary while iterating PR #1020 to freeze base against moving main; remove before landing.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Free runner disk space
@@ -94,7 +96,7 @@ jobs:
         id: ccache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.ccache
+          path: ${{ runner.temp }}/ccache
           key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
@@ -102,6 +104,8 @@ jobs:
 
       - name: Configure
         id: configure
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           cmake --preset linux-x64-local \
             -DCMAKE_BUILD_TYPE=DebugFast \
@@ -124,6 +128,8 @@ jobs:
       # (docs/development/linux-test-runner.mdx, Memory).
       - name: Build the whole tree
         id: build
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           cmake --build --preset linux-x64-local --parallel 4
           ccache -s || true
@@ -132,7 +138,7 @@ jobs:
         if: "!cancelled() && steps.configure.outcome == 'success'"
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.ccache
+          path: ${{ runner.temp }}/ccache
           key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run ctest
@@ -163,6 +169,8 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          # Temporary while iterating PR #1020 to freeze base against moving main; remove before landing.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       # The repo prefers the vs2026 presets and accepts vs2022; pick by what
