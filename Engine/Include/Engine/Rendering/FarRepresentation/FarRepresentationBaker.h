@@ -36,6 +36,7 @@ namespace GameEngine::Engine::Renderer
 {
 
 class RenderServices;
+class FarFormGpuFinish;
 struct FarBakeJob;
 struct ModelRenderResources;
 
@@ -112,6 +113,7 @@ struct FarBakeTimings
     double HandOffMs = 0.0;  ///< the waits of the finish and write jobs for a worker, and for the frames that see them
     double TotalMs = 0.0;    ///< from the latest request's acceptance to the frame that records the result
     uint64 FileBytes = 0;
+    bool UsedGpuFinish = false; ///< true when the GPU compute finish produced the encoded maps
 };
 
 /// Bakes the far forms asked for. Request, GetState and DeclareFrame run on the thread that builds the
@@ -160,6 +162,11 @@ class FarRepresentationBaker
     /// declares the frame.
     bool ComputeImpostorProgramKey(const GUID& model, uint64 identity, std::string& key, std::string& error);
 
+    /// Enables or disables GPU compute strip resolve, dilation, mip generation, and block encoding. Enabled by
+    /// default when the device supports compute finish; falls back automatically to CPU FarFormFinish otherwise.
+    void SetGpuFinishEnabled(bool enabled) { m_GpuFinishEnabled = enabled; }
+    bool IsGpuFinishEnabled() const { return m_GpuFinishEnabled; }
+
     /// Render thread, while the frame is declared: collects finished readbacks, starts the CPU finish of a
     /// complete bake, runs the match check of a finished one (one pass per frame), writes a checked one on a job,
     /// and declares at most one strip pass of the bake at the head of the queue once its readiness gate (3e)
@@ -176,7 +183,8 @@ class FarRepresentationBaker
     FarBakeState CheckReadiness(FarBakeJob& job, std::string& failure);
     bool DeclareStrip(Rendering::RenderGraph::RGFrame& frame, FarBakeJob& job);
     void CollectReadbacks(FarBakeJob& job);
-    void StartFinish();
+    void StartFinish(Rendering::RenderGraph::RGFrame& frame);
+    void CollectGpuFinish();
     void CompleteFinish();
     void AdvanceCheck(Rendering::RenderGraph::RGFrame& frame);
     void CompleteWrite();
@@ -184,9 +192,12 @@ class FarRepresentationBaker
     bool RequeueIfSuperseded();
     void Fail(const std::string& failure);
     void EnsureView();
+    bool EnsureGpuFinish();
 
     RenderServices& m_Services;
     TextureCookWorkers* m_Workers = nullptr;
+    bool m_GpuFinishEnabled = true;
+    std::unique_ptr<FarFormGpuFinish> m_GpuFinish;
     FlatMap<uint64, std::unique_ptr<Entry>> m_Entries;
     Vector<uint64> m_Queue;
     std::unique_ptr<FarBakeJob> m_Active;

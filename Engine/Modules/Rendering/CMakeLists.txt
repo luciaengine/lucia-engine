@@ -376,6 +376,11 @@ if(GLSLC_EXECUTABLE)
         texture_upload_readback.comp
         msm_cascade.comp
         runtime_array_stride.comp
+        far_resolve.comp
+        far_dilate_jfa.comp
+        far_dilate_apply.comp
+        far_mip.comp
+        far_bcenc.comp
     )
 
     # One rule shape for every shader this module compiles, so the flag policy is
@@ -1559,6 +1564,11 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(cluster_lod_cull cluster_lod_cull.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_sw cluster_lod_raster_sw.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_resolve cluster_lod_vis_resolve.comp)
+    _ge_add_shaderpkg_compute(far_resolve far_resolve.comp)
+    _ge_add_shaderpkg_compute(far_dilate_jfa far_dilate_jfa.comp)
+    _ge_add_shaderpkg_compute(far_dilate_apply far_dilate_apply.comp)
+    _ge_add_shaderpkg_compute(far_mip far_mip.comp)
+    _ge_add_shaderpkg_compute(far_bcenc far_bcenc.comp)
     # Ocean. The module asks ShaderCompileService for these by name; without a
     # cooked package the request falls through to a runtime GLSL compile, which
     # only a developer desktop can serve.

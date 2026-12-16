@@ -88,6 +88,7 @@ FarCaptureTargets CreateFarCaptureTargets(RG::RGFrame& frame, const std::string&
     desc.arrayLayers = 1;
     desc.sampleCount = 1;
     desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget) |
+                 static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource) |
                  static_cast<uint32_t>(Rendering::TextureUsage::TransferSrc);
     FarCaptureTargets targets;
     desc.format = static_cast<uint32_t>(kFarCaptureColorFormat);

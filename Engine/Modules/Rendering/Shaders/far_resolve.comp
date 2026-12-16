@@ -1,0 +1,112 @@
+#version 450
+
+// Resolves a 2x2 supersampled far-impostor capture strip into texel-rate atlas textures and per-frame status flags
+// on the GPU, matching ResolveFarCapture and FoldFarNormalVariance in FarMatchMeasures.cpp.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uCapColor;
+layout(set = 0, binding = 1) uniform sampler2D uCapNormalDepth;
+layout(set = 0, binding = 2) uniform sampler2D uCapSurface;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uRawA;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uRawB;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uRawC;
+layout(set = 0, binding = 6, r32ui) uniform writeonly uimage2D uSeed;
+layout(set = 0, binding = 7, std430) buffer FrameFlags
+{
+    uint flags[];
+};
+
+layout(push_constant) uniform PushConstants
+{
+    uint frameCount;
+    uint frameW;
+    uint frameH;
+    uint row;
+};
+
+float FoldNormalVariance(float roughness, float meanLength)
+{
+    if (meanLength <= 1.0e-4)
+        return 1.0;
+    float variance = max(0.0, (1.0 - meanLength) / meanLength);
+    return min(1.0, sqrt(roughness * roughness + variance));
+}
+
+void main()
+{
+    uint gx = gl_GlobalInvocationID.x;
+    uint gy = gl_GlobalInvocationID.y;
+    uint stripW = frameCount * frameW;
+    if (gx >= stripW || gy >= frameH)
+        return;
+
+    vec3 linearColor = vec3(0.0);
+    vec3 normalSum = vec3(0.0);
+    float depthSum = 0.0;
+    float roughSum = 0.0;
+    float occSum = 0.0;
+    float transSum = 0.0;
+    float covered = 0.0;
+
+    ivec2 sampleBase = ivec2(int(gx * 2u), int(gy * 2u));
+    for (uint sy = 0u; sy < 2u; ++sy)
+    {
+        for (uint sx = 0u; sx < 2u; ++sx)
+        {
+            ivec2 sc = sampleBase + ivec2(int(sx), int(sy));
+            vec4 c = texelFetch(uCapColor, sc, 0);
+            float alpha = c.a;
+            if (alpha <= 0.0)
+                continue;
+            covered += alpha;
+            linearColor += c.rgb * alpha;
+
+            vec4 nd = texelFetch(uCapNormalDepth, sc, 0);
+            vec4 surf = texelFetch(uCapSurface, sc, 0);
+            vec3 nFrame = vec3(nd.x, nd.y, -nd.z);
+            float nLen = length(nFrame);
+            vec3 unitN = nLen > 1.0e-4 ? (nFrame / nLen) : vec3(0.0, 0.0, 1.0);
+            normalSum += unitN * alpha;
+            depthSum += alpha * nd.w;
+            roughSum += alpha * surf.r;
+            occSum += alpha * surf.b;
+            transSum += alpha * surf.a;
+        }
+    }
+
+    ivec2 dstCoord = ivec2(int(gx), int(row * frameH + gy));
+    if (covered <= 0.0)
+    {
+        imageStore(uRawA, dstCoord, vec4(0.0));
+        imageStore(uRawB, dstCoord, vec4(0.0, 0.0, 1.0, 1.0));
+        imageStore(uRawC, dstCoord, vec4(1.0, 1.0, 0.0, 0.0));
+        imageStore(uSeed, dstCoord, uvec4(0xFFFFFFFFu));
+        return;
+    }
+
+    float invCovered = 1.0 / covered;
+    float cov = covered * 0.25;
+    vec3 rgb = linearColor * invCovered;
+    vec3 meanNormal = normalSum * invCovered;
+    float depth = depthSum * invCovered;
+    float roughness = FoldNormalVariance(roughSum * invCovered, length(meanNormal));
+    float occlusion = occSum * invCovered;
+    float transmission = transSum * invCovered;
+
+    imageStore(uRawA, dstCoord, vec4(rgb, cov));
+    imageStore(uRawB, dstCoord, vec4(meanNormal, depth));
+    imageStore(uRawC, dstCoord, vec4(roughness, occlusion, transmission, 0.0));
+
+    uint col = gx / frameW;
+    uint localX = gx - col * frameW;
+    uint localY = gy;
+    uint packedSeed = (localX & 0xFFFFu) | ((localY & 0xFFFFu) << 16u);
+    imageStore(uSeed, dstCoord, uvec4(packedSeed));
+
+    uint frameIdx = row * frameCount + col;
+    uint mask = 1u;
+    if (uint(round(clamp(transmission, 0.0, 1.0) * 255.0)) > 0u)
+        mask |= 2u;
+    atomicOr(flags[frameIdx], mask);
+}

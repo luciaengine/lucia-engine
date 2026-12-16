@@ -1,0 +1,82 @@
+#version 450
+
+// Coverage-weighted 2x2 mip downsample for far-impostor atlas pyramids, adapted from SamG-Coder/SmartImposter
+// mip.comp (MIT License; see THIRD_PARTY_NOTICES.md). Empty texels never pull color or depth toward zero while
+// preserving mean coverage and folding normal variance into roughness.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D uSrcA;
+layout(set = 0, binding = 1, rgba16f) uniform readonly image2D uSrcB;
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D uSrcC;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uDstA;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uDstB;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uDstC;
+
+layout(push_constant) uniform PushConstants
+{
+    uint dstW;
+    uint dstH;
+};
+
+float FoldNormalVariance(float roughness, float meanLength)
+{
+    if (meanLength <= 1.0e-4)
+        return 1.0;
+    float variance = max(0.0, (1.0 - meanLength) / meanLength);
+    return min(1.0, sqrt(roughness * roughness + variance));
+}
+
+void main()
+{
+    uint dx = gl_GlobalInvocationID.x;
+    uint dy = gl_GlobalInvocationID.y;
+    if (dx >= dstW || dy >= dstH)
+        return;
+
+    ivec2 dstCoord = ivec2(int(dx), int(dy));
+    ivec2 base = dstCoord * 2;
+
+    vec3 avgRgb = vec3(0.0);
+    vec3 covRgb = vec3(0.0);
+    vec3 meanN = vec3(0.0);
+    vec3 unitSum = vec3(0.0);
+    float avgDepth = 0.0;
+    float covDepth = 0.0;
+    float covSum = 0.0;
+    float roughSum = 0.0;
+    float occSum = 0.0;
+    float transSum = 0.0;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        ivec2 q = base + ivec2(i & 1, i >> 1);
+        vec4 a = imageLoad(uSrcA, q);
+        vec4 b = imageLoad(uSrcB, q);
+        vec4 c = imageLoad(uSrcC, q);
+        float w = a.a;
+
+        covSum += w;
+        avgRgb += a.rgb;
+        covRgb += a.rgb * w;
+        meanN += b.xyz;
+        float mLen = length(b.xyz);
+        unitSum += (mLen > 1.0e-4) ? (b.xyz / mLen) : vec3(0.0, 0.0, 1.0);
+        avgDepth += b.w;
+        covDepth += b.w * w;
+        roughSum += c.r;
+        occSum += c.g;
+        transSum += c.b;
+    }
+
+    float invCov = covSum > 0.0 ? (1.0 / covSum) : 0.0;
+    vec3 outRgb = covSum > 0.0 ? (covRgb * invCov) : (avgRgb * 0.25);
+    float outDepth = covSum > 0.0 ? (covDepth * invCov) : (avgDepth * 0.25);
+    vec3 outMeanN = meanN * 0.25;
+    vec3 unitAvg = unitSum * 0.25;
+    float outRough = FoldNormalVariance(roughSum * 0.25, length(unitAvg));
+
+    imageStore(uDstA, dstCoord, vec4(outRgb, covSum * 0.25));
+    imageStore(uDstB, dstCoord, vec4(outMeanN, outDepth));
+    imageStore(uDstC, dstCoord, vec4(outRough, occSum * 0.25, transSum * 0.25, 0.0));
+}

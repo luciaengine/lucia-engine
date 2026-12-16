@@ -180,6 +180,45 @@ struct CanopySetting;
 struct CanopyStates;
 struct BenchForestTree;
 
+// A shader that the build stages beside the test executable, by its name under the build directory; empty when the
+// build holds none.
+inline fs::path StagedShaderPath(const fs::path& relativePath)
+{
+    std::error_code error;
+    const fs::path path = TestPaths::StagedRoot() / relativePath;
+    return fs::exists(path, error) ? path : fs::path{};
+}
+
+inline std::vector<uint8_t> StagedShaderBytes(const char* name)
+{
+    const fs::path path = name != nullptr ? StagedShaderPath(name) : fs::path{};
+    return path.empty() ? std::vector<uint8_t>{} : Utils::ReadFile(path.string());
+}
+
+// The frame's culling, scatter and cascade kernels load by name. EngineCore resolves engine shaders through the
+// editor's asset mount, which this suite does not make, so for its scope the loads read the build's staged shaders,
+// as EngineTestShaderSetup.cpp does for the suites without EngineCore.
+class ScopedStagedShaderLoads
+{
+  public:
+    ScopedStagedShaderLoads() : m_Loader(Utils::GetShaderFileLoader()), m_Resolver(Utils::GetShaderPathResolver())
+    {
+        Utils::SetShaderFileLoader(&StagedShaderBytes);
+        Utils::SetShaderPathResolver(&StagedShaderPath);
+    }
+    ~ScopedStagedShaderLoads()
+    {
+        Utils::SetShaderFileLoader(m_Loader);
+        Utils::SetShaderPathResolver(m_Resolver);
+    }
+    ScopedStagedShaderLoads(const ScopedStagedShaderLoads&) = delete;
+    ScopedStagedShaderLoads& operator=(const ScopedStagedShaderLoads&) = delete;
+
+  private:
+    Utils::ShaderFileLoaderFunc m_Loader;
+    Utils::ShaderPathResolverFunc m_Resolver;
+};
+
 class FarRepresentationGpu : public testing::Test
 {
   protected:
@@ -328,7 +367,10 @@ class FarRepresentationGpu : public testing::Test
             m_Services->BeginWorldDrawFrame();
             m_Services->GetPerFrameWritePool().BeginFrame(static_cast<uint32_t>(index));
             m_Services->Materials().FinalizeFrameBuffers();
-            declare(frame);
+            {
+                const ScopedStagedShaderLoads stagedShaders;
+                declare(frame);
+            }
             frame.Execute();
             OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
             device->WaitForIdle();
@@ -769,45 +811,6 @@ inline float LitQuadDepthAt(const ViewReadbackResult& depth, uint32 column, uint
                 sizeof(float));
     return value;
 }
-
-// A shader that the build stages beside the test executable, by its name under the build directory; empty when the
-// build holds none.
-inline fs::path StagedShaderPath(const fs::path& relativePath)
-{
-    std::error_code error;
-    const fs::path path = TestPaths::StagedRoot() / relativePath;
-    return fs::exists(path, error) ? path : fs::path{};
-}
-
-inline std::vector<uint8_t> StagedShaderBytes(const char* name)
-{
-    const fs::path path = name != nullptr ? StagedShaderPath(name) : fs::path{};
-    return path.empty() ? std::vector<uint8_t>{} : Utils::ReadFile(path.string());
-}
-
-// The frame's culling, scatter and cascade kernels load by name. EngineCore resolves engine shaders through the
-// editor's asset mount, which this suite does not make, so for its scope the loads read the build's staged shaders,
-// as EngineTestShaderSetup.cpp does for the suites without EngineCore.
-class ScopedStagedShaderLoads
-{
-  public:
-    ScopedStagedShaderLoads() : m_Loader(Utils::GetShaderFileLoader()), m_Resolver(Utils::GetShaderPathResolver())
-    {
-        Utils::SetShaderFileLoader(&StagedShaderBytes);
-        Utils::SetShaderPathResolver(&StagedShaderPath);
-    }
-    ~ScopedStagedShaderLoads()
-    {
-        Utils::SetShaderFileLoader(m_Loader);
-        Utils::SetShaderPathResolver(m_Resolver);
-    }
-    ScopedStagedShaderLoads(const ScopedStagedShaderLoads&) = delete;
-    ScopedStagedShaderLoads& operator=(const ScopedStagedShaderLoads&) = delete;
-
-  private:
-    Utils::ShaderFileLoaderFunc m_Loader;
-    Utils::ShaderPathResolverFunc m_Resolver;
-};
 
 // The views that draw `world`, as EmitSubmissions takes them.
 inline std::vector<const Rendering::ViewDesc*> ViewsOfWorld(RenderServices& services, uint64 world)

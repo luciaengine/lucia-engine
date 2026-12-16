@@ -281,6 +281,7 @@ TEST_F(FarRepresentationGpu, TheFinishEncodesOnTheBakersWorkersAndWritesTheSameB
     request.Key.Config = ComputeFarConfigHash(request.Layout, 0u, 0u, kFarMatchLadder, FarLevelReference{});
     {
         FarRepresentationBaker baker(*m_Services, nullptr);
+        baker.SetGpuFinishEnabled(false);
         baker.Request(request);
         RunFrames(baker, material);
         ASSERT_EQ(baker.GetState(m_Model, request.Combination), FarBakeState::Baked)
@@ -291,6 +292,7 @@ TEST_F(FarRepresentationGpu, TheFinishEncodesOnTheBakersWorkersAndWritesTheSameB
     spread.Output = s_Workspace / "wide-spread.gefar";
     {
         FarRepresentationBaker baker(*m_Services, &workers);
+        baker.SetGpuFinishEnabled(false);
         baker.Request(spread);
         RunFrames(baker, material);
         ASSERT_EQ(baker.GetState(m_Model, spread.Combination), FarBakeState::Baked)
@@ -3985,4 +3987,158 @@ TEST_F(FarRepresentationGpu, ThinShellParallaxMarchPreservesMultiClumpSilhouette
         << " overlap=" << file.Match.Sizes.front().Overlap;
     EXPECT_LE(std::fabs(file.Match.Sizes.front().Luminance), 0.15f)
         << "dir=" << file.Match.Sizes.front().LuminanceDirection;
+}
+
+TEST_F(FarRepresentationGpu, GpuComputeFinishProducesMatchedFarFormAndMatchesCpuQuality)
+{
+    const Mesh trunk = PrimitiveGenerator::GenerateCapsule(0.12f, 0.35f);
+    const Mesh crown = PrimitiveGenerator::GenerateSphere(0.42f, 16u, 12u);
+
+    MeshGPURegistry& meshes = m_Services->GetMeshGPURegistry();
+    ASSERT_TRUE(meshes.UnregisterSubmesh({m_Model, 0u}));
+    ASSERT_TRUE(meshes.RegisterSubmesh({m_Model, 0u}, trunk).IsValid());
+    ASSERT_TRUE(meshes.RegisterSubmesh({m_Model, 1u}, crown).IsValid());
+
+    const GUID bark = RegisterCardMaterial(1.0f);
+    const GUID leaves = RegisterCardMaterial(0.75f);
+    const Mathematics::Matrix4x4 trunkTx = Mathematics::MakeTranslation(Mathematics::Vector3(0.0f, -0.35f, 0.0f));
+    const Mathematics::Matrix4x4 crownTx = Mathematics::MakeTranslation(Mathematics::Vector3(0.08f, 0.35f, 0.12f));
+
+    auto makeMultiClumpRequest = [&](const fs::path& outPath) {
+        FarBakeRequest req = MakeRequest(bark, outPath, trunkTx);
+        req.Combination.Materials = {bark, leaves};
+        req.Parts = {FarBakePart{0u, bark, trunkTx}, FarBakePart{1u, leaves, crownTx}};
+        req.SwitchSizePx = 32.0f;
+        req.Layout.FrameCount = 8u;
+        req.Layout.FrameSize = 64u;
+        req.Layout.SphereCenter = Mathematics::Vector3(0.0f, 0.0f, 0.0f);
+        req.Layout.SphereRadius = 0.95f;
+        req.Layout.HalfExtents = Mathematics::Vector3(0.55f, 0.85f, 0.55f);
+        req.Layout.MipCount = FarFormMipCount(req.Layout.FrameSize);
+        req.Key.Identity = ComputeFarIdentityHash(m_Model, req.Combination);
+        req.Key.Config = ComputeFarConfigHash(req.Layout, 0u, 0u, kFarMatchLadder, FarLevelReference{});
+        return req;
+    };
+
+    const FarBakeRequest gpuReq = makeMultiClumpRequest(s_Workspace / "gpu_finish_tree.gefar");
+    FarBakeTimings gpuTimings;
+    {
+        FarRepresentationBaker baker(*m_Services, nullptr);
+        ASSERT_TRUE(baker.IsGpuFinishEnabled());
+        baker.Request(gpuReq);
+        RunFramesWhile([&] { return !IsSettled(baker.GetState(m_Model, gpuReq.Combination)); },
+                       [&](RenderGraph::RGFrame& frame) { baker.DeclareFrame(frame); }, kFullBakeBudget);
+        ASSERT_EQ(baker.GetState(m_Model, gpuReq.Combination), FarBakeState::Baked)
+            << baker.GetFailure(m_Model, gpuReq.Combination);
+        gpuTimings = baker.GetTimings(m_Model, gpuReq.Combination);
+        EXPECT_TRUE(gpuTimings.UsedGpuFinish);
+    }
+
+    const FarBakeRequest cpuReq = makeMultiClumpRequest(s_Workspace / "cpu_finish_tree.gefar");
+    FarBakeTimings cpuTimings;
+    {
+        FarRepresentationBaker baker(*m_Services, nullptr);
+        baker.SetGpuFinishEnabled(false);
+        ASSERT_FALSE(baker.IsGpuFinishEnabled());
+        baker.Request(cpuReq);
+        RunFramesWhile([&] { return !IsSettled(baker.GetState(m_Model, cpuReq.Combination)); },
+                       [&](RenderGraph::RGFrame& frame) { baker.DeclareFrame(frame); }, kFullBakeBudget);
+        ASSERT_EQ(baker.GetState(m_Model, cpuReq.Combination), FarBakeState::Baked)
+            << baker.GetFailure(m_Model, cpuReq.Combination);
+        cpuTimings = baker.GetTimings(m_Model, cpuReq.Combination);
+        EXPECT_FALSE(cpuTimings.UsedGpuFinish);
+    }
+
+    RecordProperty("GpuFinishMs", std::format("{:.3f}", gpuTimings.FinishMs));
+    RecordProperty("GpuEncodeMs", std::format("{:.3f}", gpuTimings.EncodeMs));
+    RecordProperty("CpuFinishMs", std::format("{:.3f}", cpuTimings.FinishMs));
+    RecordProperty("CpuEncodeMs", std::format("{:.3f}", cpuTimings.EncodeMs));
+
+    FarFormFile gpuFile;
+    FarFormFile cpuFile;
+    ASSERT_EQ(ReadFarFormFile(gpuReq.Output, m_Model, gpuReq.Combination, &gpuReq.Key, gpuFile), FarFormStatus::Hit);
+    ASSERT_EQ(ReadFarFormFile(cpuReq.Output, m_Model, cpuReq.Combination, &cpuReq.Key, cpuFile), FarFormStatus::Hit);
+    ASSERT_FALSE(gpuFile.Match.Sizes.empty());
+    EXPECT_GE(gpuFile.Match.Sizes.front().TolerantOverlap, 0.85f);
+    EXPECT_LE(std::fabs(gpuFile.Match.Sizes.front().Luminance), 0.15f);
+
+    const uint32 side = gpuFile.Layout.FrameCount * gpuFile.Layout.FrameSize;
+    std::vector<uint8> gpuRgba;
+    std::vector<uint8> cpuRgba;
+    ASSERT_TRUE(DecodeBlockPayloadRGBA8(::GameEngine::TextureFormat::BC7, side, side, gpuFile.Maps.Map0[0].data(),
+                                        gpuFile.Maps.Map0[0].size(), gpuRgba));
+    ASSERT_TRUE(DecodeBlockPayloadRGBA8(::GameEngine::TextureFormat::BC7, side, side, cpuFile.Maps.Map0[0].data(),
+                                        cpuFile.Maps.Map0[0].size(), cpuRgba));
+
+    double gpuAlphaSum = 0.0;
+    double cpuAlphaSum = 0.0;
+    double gpuLumaSum = 0.0;
+    double cpuLumaSum = 0.0;
+    const std::size_t texelCount = static_cast<std::size_t>(side) * side;
+    for (std::size_t i = 0; i < texelCount; ++i)
+    {
+        const double ga = static_cast<double>(gpuRgba[i * 4u + 3u]) / 255.0;
+        const double ca = static_cast<double>(cpuRgba[i * 4u + 3u]) / 255.0;
+        gpuAlphaSum += ga;
+        cpuAlphaSum += ca;
+        const double gl = (0.2126 * gpuRgba[i * 4u + 0u] + 0.7152 * gpuRgba[i * 4u + 1u] +
+                           0.0722 * gpuRgba[i * 4u + 2u]) /
+                          255.0;
+        const double cl = (0.2126 * cpuRgba[i * 4u + 0u] + 0.7152 * cpuRgba[i * 4u + 1u] +
+                           0.0722 * cpuRgba[i * 4u + 2u]) /
+                          255.0;
+        gpuLumaSum += gl * ga;
+        cpuLumaSum += cl * ca;
+    }
+    const double meanGpuAlpha = gpuAlphaSum / static_cast<double>(texelCount);
+    const double meanCpuAlpha = cpuAlphaSum / static_cast<double>(texelCount);
+    const double meanGpuLuma = gpuAlphaSum > 0.0 ? gpuLumaSum / gpuAlphaSum : 0.0;
+    const double meanCpuLuma = cpuAlphaSum > 0.0 ? cpuLumaSum / cpuAlphaSum : 0.0;
+    EXPECT_NEAR(meanGpuAlpha, meanCpuAlpha, 0.03);
+    EXPECT_NEAR(meanGpuLuma, meanCpuLuma, 0.05);
+}
+
+TEST_F(FarRepresentationGpu, GpuComputeFinishEncodesTransmissionMapAndDetectsEmptyFrames)
+{
+    constexpr float kThickness = 0.6f;
+    constexpr int kShareTolerance = 3;
+    MaterialDocument transDoc = CardDocument(1.0f);
+    transDoc.properties["enableSubsurface"] = true;
+    transDoc.properties["thickness"] = kThickness;
+    const GUID transMaterial = RegisterMaterial(transDoc);
+    const GUID opaqueMaterial = RegisterCardMaterial(1.0f);
+    const GUID emptyMaterial = RegisterCardMaterial(0.0f);
+
+    FarRepresentationBaker baker(*m_Services, nullptr);
+    ASSERT_TRUE(baker.IsGpuFinishEnabled());
+
+    const FarBakeRequest transReq = MakeRequest(transMaterial, s_Workspace / "gpu-transmissive-leaf.gefar");
+    baker.Request(transReq);
+    RunFrames(baker, transMaterial);
+    ASSERT_EQ(baker.GetState(m_Model, transReq.Combination), FarBakeState::Baked)
+        << baker.GetFailure(m_Model, transReq.Combination);
+    EXPECT_TRUE(baker.GetTimings(m_Model, transReq.Combination).UsedGpuFinish);
+    FarFormFile transFile;
+    ASSERT_EQ(ReadFarFormFile(transReq.Output, m_Model, transReq.Combination, &transReq.Key, transFile),
+              FarFormStatus::Hit);
+    ASSERT_FALSE(transFile.Maps.Map3.empty());
+    EXPECT_NEAR(TransmissionAtFrontCenter(transFile), std::lround(kThickness * 255.0f), kShareTolerance);
+
+    const FarBakeRequest opaqueReq = MakeRequest(opaqueMaterial, s_Workspace / "gpu-opaque-leaf.gefar");
+    baker.Request(opaqueReq);
+    RunFrames(baker, opaqueMaterial);
+    ASSERT_EQ(baker.GetState(m_Model, opaqueReq.Combination), FarBakeState::Baked)
+        << baker.GetFailure(m_Model, opaqueReq.Combination);
+    FarFormFile opaqueFile;
+    ASSERT_EQ(ReadFarFormFile(opaqueReq.Output, m_Model, opaqueReq.Combination, &opaqueReq.Key, opaqueFile),
+              FarFormStatus::Hit);
+    EXPECT_TRUE(opaqueFile.Maps.Map3.empty());
+
+    const fs::path emptyOut = s_Workspace / "gpu-empty-leaf.gefar";
+    const FarBakeRequest emptyReq = MakeRequest(emptyMaterial, emptyOut);
+    baker.Request(emptyReq);
+    RunFrames(baker, emptyMaterial);
+    EXPECT_EQ(baker.GetState(m_Model, emptyReq.Combination), FarBakeState::Failed);
+    EXPECT_NE(baker.GetFailure(m_Model, emptyReq.Combination).find("drew nothing"), std::string::npos);
+    EXPECT_FALSE(fs::exists(emptyOut));
 }
