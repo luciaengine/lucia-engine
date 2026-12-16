@@ -93,6 +93,8 @@ public:
             result = m_Service->Start(parameters);
         else if (method == "get_lightmap_bake")
             result = m_Service->Poll();
+        else if (method == "relight_lightmaps")
+            result = m_Service->Relight(parameters);
         else if (method == "cancel_lightmap_bake")
         {
             m_Service->Cancel();
