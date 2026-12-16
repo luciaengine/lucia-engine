@@ -100,6 +100,14 @@ bool VariableRateShadingFeature::EnsureResources(IDevice& device)
     return m_ShaderLoaded;
 }
 
+void VariableRateShadingFeature::RequestPipelinesAhead(IDevice& device)
+{
+    if (!EnsureResources(device))
+        return;
+    if (m_Pipeline.IsValid())
+        device.RequestComputePipeline(m_Pipeline);
+}
+
 RenderGraph::RGTexture VariableRateShadingFeature::DeclareGeneratePass(
     RenderGraph::RGFrame& frame,
     IDevice& device,

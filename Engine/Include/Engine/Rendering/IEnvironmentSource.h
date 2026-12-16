@@ -154,6 +154,10 @@ class IEnvironmentSource
     // Invoked by the IBL generation node only when the digest changed or on first
     // use; the feature then convolves the capture cube into the IBLSet.
     virtual void ScheduleBake(const EnvironmentBakeContext& ctx) = 0;
+
+    // Requests bake pipelines on @p device ahead of record when this source has active content.
+    virtual void RequestBakePipelinesAhead(GameEngine::Rendering::IDevice& /*device*/,
+                                           const ImageBasedLightingFeature& /*feature*/) {}
 };
 
 } // namespace Engine::Renderer

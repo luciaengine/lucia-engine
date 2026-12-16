@@ -52,6 +52,14 @@ bool ClusterLODVisPipelineNode::Initialize(std::string nodeId, std::string nodeJ
     return true;
 }
 
+void ClusterLODVisPipelineNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    ahead.Services.EnsureFeature<ClusterLODVisPipelineFeature>().RequestPipelinesAhead(*device);
+}
+
 void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
 {
     IDevice* device = d.Services.GetDevice();

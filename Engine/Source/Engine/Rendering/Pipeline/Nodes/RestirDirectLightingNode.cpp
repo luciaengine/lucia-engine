@@ -52,6 +52,21 @@ bool RestirDirectLightingNode::Initialize(std::string nodeId, std::string nodeJs
     return true;
 }
 
+void RestirDirectLightingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetDirectLightingMode() ==
+            ::GameEngine::Rendering::Passes::DirectLightingMode::RestirDI;
+    if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    const bool enableRayQuery =
+        ahead.Services.GetRTShadowTlasSlot().IsValid() && device->GetCapabilities().supportsRayQuery;
+    ahead.Services.EnsureFeature<RestirDirectLightingFeature>().RequestPipelinesAhead(
+        *device, enableRayQuery, m_EnableDenoise);
+}
+
 void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
 {
     auto stitchPassthrough = [&]()

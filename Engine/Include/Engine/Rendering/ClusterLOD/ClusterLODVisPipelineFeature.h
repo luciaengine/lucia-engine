@@ -62,6 +62,7 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
     ~ClusterLODVisPipelineFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device);
 
     ClusterLODVisPipelineOutputs DeclarePasses(
         Rendering::RenderGraph::RGFrame& frame,

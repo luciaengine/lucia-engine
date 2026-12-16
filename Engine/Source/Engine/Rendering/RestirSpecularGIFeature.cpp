@@ -116,6 +116,18 @@ bool RestirSpecularGIFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void RestirSpecularGIFeature::RequestPipelinesAhead(IDevice& device, bool enableSpatial)
+{
+    if (!EnsureResources(device))
+        return;
+    if (m_Programs[Trace].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Trace].Pipeline);
+    if (enableSpatial && m_Programs[Reuse].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Reuse].Pipeline);
+    if (m_Programs[Resolve].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Resolve].Pipeline);
+}
+
 RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

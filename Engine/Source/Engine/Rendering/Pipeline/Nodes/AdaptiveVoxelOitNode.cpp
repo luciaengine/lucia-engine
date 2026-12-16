@@ -46,6 +46,18 @@ bool AdaptiveVoxelOitNode::Initialize(std::string nodeId, std::string nodeJson, 
     return true;
 }
 
+void AdaptiveVoxelOitNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetTransparencyMode() ==
+            ::GameEngine::Rendering::Passes::TransparencyMode::AdaptiveVoxelOit;
+    if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    ahead.Services.EnsureFeature<AdaptiveVoxelOitFeature>().RequestPipelinesAhead(*device);
+}
+
 void AdaptiveVoxelOitNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture opaqueColor = d.ResolveTexture(m_InputKey);

@@ -46,6 +46,18 @@ bool TemporalSuperResolutionNode::Initialize(std::string nodeId, std::string nod
     return true;
 }
 
+void TemporalSuperResolutionNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u ||
+        ahead.OutputWidth == 0u || ahead.OutputHeight == 0u)
+    {
+        return;
+    }
+    const bool doRcas = m_EnableRcas && m_Sharpness > 1e-3f;
+    ahead.Services.EnsureFeature<TemporalSuperResolutionFeature>().RequestPipelinesAhead(*device, doRcas);
+}
+
 void TemporalSuperResolutionNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture colorIn = d.ResolveTexture(m_InputKey);

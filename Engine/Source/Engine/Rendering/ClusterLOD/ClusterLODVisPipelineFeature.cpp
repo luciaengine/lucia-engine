@@ -116,6 +116,18 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void ClusterLODVisPipelineFeature::RequestPipelinesAhead(IDevice& device)
+{
+    if (!EnsureResources(device))
+        return;
+    for (const ComputeProgram& prog : m_Programs)
+    {
+        if (prog.Pipeline.IsValid())
+            device.RequestComputePipeline(prog.Pipeline);
+    }
+    m_MaterialShade.RequestPipelinesAhead(device);
+}
+
 ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

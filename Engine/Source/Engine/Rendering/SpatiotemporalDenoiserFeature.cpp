@@ -113,6 +113,16 @@ bool SpatiotemporalDenoiserFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void SpatiotemporalDenoiserFeature::RequestPipelinesAhead(IDevice& device, uint32_t atrousIterations)
+{
+    if (!EnsureResources(device))
+        return;
+    if (m_Programs[Temporal].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Temporal].Pipeline);
+    if (atrousIterations > 0u && m_Programs[Atrous].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Atrous].Pipeline);
+}
+
 SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

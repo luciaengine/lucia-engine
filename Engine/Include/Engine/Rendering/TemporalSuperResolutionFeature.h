@@ -51,6 +51,7 @@ class TemporalSuperResolutionFeature : public IRenderFeature
     ~TemporalSuperResolutionFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device, bool enableRcas);
 
     /// Declares TSR.Resolve -> optional TSR.RCAS passes.
     TemporalSuperResolutionOutputs DeclarePasses(

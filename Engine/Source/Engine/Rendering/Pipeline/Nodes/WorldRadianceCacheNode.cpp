@@ -55,6 +55,18 @@ bool WorldRadianceCacheNode::Initialize(std::string nodeId, std::string nodeJson
     return true;
 }
 
+void WorldRadianceCacheNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetGiMode() ==
+            ::GameEngine::Rendering::Passes::GiMode::WorldRadianceCache;
+    if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    ahead.Services.EnsureFeature<WorldRadianceCacheFeature>().RequestPipelinesAhead(*device);
+}
+
 void WorldRadianceCacheNode::DeclareForView(ViewDeclare& d)
 {
     auto resolvePassthrough = [&]()

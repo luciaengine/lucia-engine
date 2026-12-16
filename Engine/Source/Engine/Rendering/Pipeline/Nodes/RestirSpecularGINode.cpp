@@ -50,6 +50,18 @@ bool RestirSpecularGINode::Initialize(std::string nodeId, std::string nodeJson, 
     return true;
 }
 
+void RestirSpecularGINode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetSpecularGiMode() ==
+            ::GameEngine::Rendering::Passes::SpecularGiMode::RestirSpecularGI;
+    if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    ahead.Services.EnsureFeature<RestirSpecularGIFeature>().RequestPipelinesAhead(*device, m_SpatialNeighbors > 0u);
+}
+
 void RestirSpecularGINode::DeclareForView(ViewDeclare& d)
 {
     auto stitchPassthrough = [&]()

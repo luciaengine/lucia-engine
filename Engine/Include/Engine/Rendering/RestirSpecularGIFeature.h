@@ -50,6 +50,7 @@ class RestirSpecularGIFeature : public IRenderFeature
     ~RestirSpecularGIFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device, bool enableSpatial);
 
     /// Declares ReSTIRSpec.Trace -> optional ReSTIRSpec.Reuse -> ReSTIRSpec.Resolve.
     RestirSpecularGIOutputs DeclarePasses(

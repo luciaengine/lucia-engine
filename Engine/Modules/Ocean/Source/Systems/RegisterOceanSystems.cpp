@@ -42,11 +42,8 @@ void AddOceanSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
 
 void RegisterOceanPipelineNodes(Engine::Renderer::Pipeline::RenderPipelineNodeRegistry& registry)
 {
-    registry.Register(
-        "OceanRender",
-        []() -> std::unique_ptr<Engine::Renderer::Pipeline::IRenderPipelineNode>
-        { return std::make_unique<OceanRenderNode>(); },
-        /*perView*/ true,
+    registry.RegisterNode<OceanRenderNode>(
+        "OceanRender", /*perView*/ true,
         Engine::Renderer::Pipeline::RenderPipelineNodeResourceFields{
             .StaticPublishNames = {Engine::Renderer::Pipeline::Names::View::DepthResolvedPostOcean}});
 }

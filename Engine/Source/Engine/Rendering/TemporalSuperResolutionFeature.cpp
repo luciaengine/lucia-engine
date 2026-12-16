@@ -117,6 +117,16 @@ bool TemporalSuperResolutionFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void TemporalSuperResolutionFeature::RequestPipelinesAhead(IDevice& device, bool enableRcas)
+{
+    if (!EnsureResources(device))
+        return;
+    if (m_Programs[Resolve].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Resolve].Pipeline);
+    if (enableRcas && m_Programs[Rcas].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Rcas].Pipeline);
+}
+
 TemporalSuperResolutionOutputs TemporalSuperResolutionFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

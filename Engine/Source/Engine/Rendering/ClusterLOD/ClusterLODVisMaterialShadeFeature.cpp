@@ -135,6 +135,18 @@ bool ClusterLODVisMaterialShadeFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void ClusterLODVisMaterialShadeFeature::RequestPipelinesAhead(IDevice& device)
+{
+    if (!EnsureResources(device))
+        return;
+    const bool useBindless = device.GetCapabilities().supportsBindlessResources && m_BindlessShadeReady;
+    const Program shadeProg = useBindless ? ShadeBindless : Shade;
+    if (m_Programs[Classify].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Classify].Pipeline);
+    if (m_Programs[shadeProg].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[shadeProg].Pipeline);
+}
+
 ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

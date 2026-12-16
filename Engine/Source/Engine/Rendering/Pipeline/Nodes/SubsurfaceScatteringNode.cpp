@@ -43,6 +43,18 @@ bool SubsurfaceScatteringNode::Initialize(std::string nodeId, std::string nodeJs
     return true;
 }
 
+void SubsurfaceScatteringNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    const PostProcessSettings pp =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!m_ForceEnabled && !pp.IsSubsurfaceScatteringActive())
+        return;
+    ahead.Services.EnsureFeature<SubsurfaceScatteringFeature>().RequestPipelinesAhead(*device);
+}
+
 void SubsurfaceScatteringNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture source = d.ResolveTexture(m_InputKey);

@@ -26,6 +26,7 @@ class AdaptiveVoxelOitFeature : public IRenderFeature
     ~AdaptiveVoxelOitFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device);
 
     /// Declares Clear -> Bounds -> Accumulate -> Resolve over @p fragmentBuffer and
     /// returns the composited RGBA16F output (or @p opaqueColor when disabled/empty).

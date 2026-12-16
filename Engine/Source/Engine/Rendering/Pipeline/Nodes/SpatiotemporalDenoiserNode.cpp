@@ -46,6 +46,18 @@ bool SpatiotemporalDenoiserNode::Initialize(std::string nodeId, std::string node
     return true;
 }
 
+void SpatiotemporalDenoiserNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetDenoiserMode() ==
+            ::GameEngine::Rendering::Passes::DenoiserMode::SpatiotemporalSVGF;
+    if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    ahead.Services.EnsureFeature<SpatiotemporalDenoiserFeature>().RequestPipelinesAhead(*device, m_AtrousIterations);
+}
+
 void SpatiotemporalDenoiserNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture noisy = d.ResolveTexture(m_InputKey);

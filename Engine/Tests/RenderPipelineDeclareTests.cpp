@@ -19565,6 +19565,459 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithWorldSpaceUIAsksForItsDrawPipeline
     EXPECT_EQ(active->Blocking, 0u) << "WorldSpaceUI record waited on a pipeline that was not asked for";
 }
 
+// Automated coverage guard: every registered runtime pipeline node that owns or delegates to
+// GPU pipelines overrides IRenderPipelineNode::RequestPipelinesAhead. Adding a new GPU node
+// without pre-warming breaks this contract immediately instead of silently regressing to
+// record-time stalls.
+TEST(RenderPipelineDeclareTests, EveryRegisteredGpuPipelineNodeOverridesRequestPipelinesAhead)
+{
+    RenderPipelineNodeRegistry registry;
+    Nodes::RegisterEngineNodeTypes(registry);
+    GameEngine::CBTTerrainECS::RegisterCBTPipelineNodes(registry);
+    GameEngine::Ocean::RegisterOceanPipelineNodes(registry);
+    GameEngine::TerrainECS::RegisterTerrainPipelineNodes(registry);
+    GameEngine::TerrainGrass::RegisterTerrainGrassPipelineNodes(registry);
+
+    std::vector<std::string> nonOverriding;
+    const std::vector<std::string> types = registry.GetRegisteredTypes();
+    EXPECT_GE(types.size(), 62u);
+    for (const std::string& type : types)
+    {
+        const RenderPipelineNodeTypeInfo* info = registry.Find(type);
+        ASSERT_NE(info, nullptr) << type;
+        if (!info->OverridesRequestPipelinesAhead)
+            nonOverriding.push_back(type);
+    }
+    std::ranges::sort(nonOverriding);
+
+    const std::vector<std::string> expectedCpuOrWorldDrawOnlyNodes = {
+        "ColorGradeParamsUpload",
+        "CpuTextureInput",
+        "DepthPrepass",
+        "HeightFogParamsUpload",
+        "LightUpload",
+        "SortedTransparent",
+        "TerrainUpload",
+        "TransmissiveRender",
+        "ViewParamsUpload",
+        "VolumetricCloudsParamsUpload",
+    };
+    EXPECT_EQ(nonOverriding, expectedCpuOrWorldDrawOnlyNodes);
+}
+
+// A live view running the shipped ForwardPlus.rendergraph asks ahead for all active pipelines
+// across declare so frame preparation never hits a blocking pipeline build.
+TEST(RenderPipelineDeclareTests, ShippedForwardPlusRendergraphPrewarmsAllActivePipelinesWithoutBlocking)
+{
+    const std::filesystem::path graphPath =
+        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph";
+    std::ifstream stream(graphPath, std::ios::binary);
+    ASSERT_TRUE(stream.is_open()) << graphPath;
+    const std::string jsonText((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    ASSERT_FALSE(jsonText.empty());
+
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        GameEngine::CBTTerrainECS::RegisterCBTPipelineNodes(registry);
+        GameEngine::Ocean::RegisterOceanPipelineNodes(registry);
+        GameEngine::TerrainECS::RegisterTerrainPipelineNodes(registry);
+        GameEngine::TerrainGrass::RegisterTerrainGrassPipelineNodes(registry);
+
+        RenderPipelineAsset asset(GUID::Null(), graphPath);
+        Vector<uint8> data(jsonText.begin(), jsonText.end());
+        ASSERT_TRUE(asset.LoadFromData(data));
+        RenderPipelineCompiler compiler;
+        RenderPipelineBlueprint bp = compiler.Compile(asset, registry);
+        ASSERT_FALSE(bp.HasErrors()) << "ForwardPlus.rendergraph failed to compile";
+
+        const CameraId camId = rs.Views().AllocateCamera("ShippedFPPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("ShippedFPPrewarmView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+        rs.Views().SetViewWorldPaused(viewId, false);
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::Identity();
+        camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+        camera.viewProj = camera.proj;
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), kTestCameraRanges);
+
+        auto& sky = rs.EnsureFeature<SkyRenderFeature>();
+        EXPECT_TRUE(sky.Initialize(device.get()));
+        sky.SetSettings(Rendering::SkySettings{}, Rendering::SkySunState{});
+
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(std::move(bp));
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+
+        TextureDesc colorDesc = ColorTargetDesc();
+        TextureDesc depthDesc = DepthTargetDesc();
+        TextureDesc resolveDesc = ColorTargetDesc();
+        resolveDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+
+        size_t totalRequested = 0;
+        uint32_t totalBlocking = 0;
+        for (uint64_t frameIndex = 0; frameIndex < 2; ++frameIndex)
+        {
+            frame.BeginFrame(frameIndex);
+            const RenderGraph::RGTexture color = frame.ImportPersistentTexture("SFP.Color", colorDesc);
+            const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("SFP.Depth", depthDesc);
+            const RenderGraph::RGTexture resolve = frame.ImportPersistentTexture("SFP.Resolve", resolveDesc);
+            rs.BeginWorldDrawFrame();
+            ExtractedLight sun{};
+            sun.type = GameEngine::Components::LightType::Directional;
+            sun.castsLight = 1;
+            sun.castsShadows = 1;
+            sun.directionWS[1] = -1.0f;
+            sun.cascadeCount = 2;
+            rs.SubmitLight(0u, sun);
+            rs.FinalizeWorldLights(0u);
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, resolve}};
+            const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            const std::set<std::string> warmComputeBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+            instance.Declare(frame, targets, views);
+            totalRequested += held.RunAll();
+            const uint32_t declareBlocking = held.TakeBlockingCount();
+            if (const RenderGraph::RGTexture finalOut = instance.GetOutputRG(viewId, "FinalColor"); finalOut.IsValid())
+                frame.MarkOutput(finalOut);
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            rs.Materials().FlushAsyncMaterialCompiles();
+            totalRequested += held.RunAll();
+            const uint32_t execBlocking = held.TakeBlockingCount();
+            const uint32_t frameBlocking = declareBlocking + execBlocking;
+            if (frameBlocking > 0u)
+            {
+                std::vector<std::string> warmDiff;
+                for (const std::string& n : HeldPipelineBuilds::WarmComputePipelineNames(*device))
+                    if (!warmComputeBefore.contains(n))
+                        warmDiff.push_back(n);
+                ADD_FAILURE() << "Frame " << frameIndex << " declareBlocking=" << declareBlocking
+                              << " execBlocking=" << execBlocking << " newWarmCompute=" << Joined(warmDiff);
+            }
+            totalBlocking += frameBlocking;
+        }
+        RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(totalBlocking));
+        EXPECT_GT(totalRequested, 0u);
+        EXPECT_EQ(totalBlocking, 0u) << "Shipped ForwardPlus.rendergraph had a blocking build not requested ahead";
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+// A live view with LocalExposure enabled asks for Grid/Blur/Apply compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithLocalExposureAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Resources.push_back(
+        {"ExposureHistory",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":16},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"HDRLocalExposure",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back(
+        {"LocalExposure", "LocalExposure",
+         R"({"id":"LocalExposure","type":"LocalExposure","input":"View.Color","exposureBuffer":"ExposureHistory","output":"HDRLocalExposure"})"});
+    setup.OutputRefs.push_back("HDRLocalExposure");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    PostProcessSettings pp{};
+    pp.LocalExposureHighlightContrast = 0.5f;
+    pp.LocalExposureShadowContrast = 0.5f;
+    ASSERT_TRUE(pp.IsLocalExposureActive());
+    setup.PostProcess = pp;
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 3u) << "LocalExposure must ask for Grid/Blur/Apply at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "LocalExposure record waited on a pipeline that was not asked for";
+}
+
+// A live view with AdaptiveVoxelOit enabled asks for Bounds/Accumulate/Resolve compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithAdaptiveVoxelOitAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    const auto prevMode = Rendering::Passes::GetTransparencyMode();
+    Rendering::Passes::SetTransparencyMode(Rendering::Passes::TransparencyMode::Sorted);
+
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"AvboitFragments",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":256},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"HDROit",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back(
+        {"AdaptiveVoxelOit", "AdaptiveVoxelOit",
+         R"({"id":"AdaptiveVoxelOit","type":"AdaptiveVoxelOit","input":"View.Color","depth":"View.Depth","fragments":"AvboitFragments","output":"HDROit"})"});
+    setup.OutputRefs.push_back("HDROit");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+    {
+        Rendering::Passes::SetTransparencyMode(prevMode);
+        GTEST_SKIP() << "No Vulkan device available";
+    }
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    Rendering::Passes::SetTransparencyMode(Rendering::Passes::TransparencyMode::AdaptiveVoxelOit);
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    Rendering::Passes::SetTransparencyMode(prevMode);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 3u) << "AdaptiveVoxelOit must ask for Bounds/Accumulate/Resolve at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "AdaptiveVoxelOit record waited on a pipeline that was not asked for";
+}
+
+// A live view with ClusterLODVisPipeline asks for Cull, RasterSW/HW, and MaterialShade compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithClusterLODVisPipelineAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    for (const char* bufName : {"ClusterLODView", "ClusterLODInstances", "ClusterLODClusters",
+                                "ClusterLODCandidates", "ClusterLODVertices", "ClusterLODIndices",
+                                "ClusterLODMaterials"})
+    {
+        setup.Resources.push_back(
+            {bufName,
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage","uniform"],"size":{"bytes":256},"zeroOnCreate":true})"});
+    }
+    setup.Resources.push_back(
+        {"ClusterLODShadedColor",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back(
+        {"ClusterLODVisPipeline", "ClusterLODVisPipeline",
+         R"({"id":"ClusterLODVisPipeline","type":"ClusterLODVisPipeline","viewBuffer":"ClusterLODView","instances":"ClusterLODInstances","clusters":"ClusterLODClusters","candidates":"ClusterLODCandidates","vertices":"ClusterLODVertices","indices":"ClusterLODIndices","materials":"ClusterLODMaterials","output":"ClusterLODShadedColor"})"});
+    setup.OutputRefs.push_back("ClusterLODShadedColor");
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    if (!active)
+        GTEST_SKIP() << "No Vulkan device available";
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 5u)
+        << "ClusterLODVisPipeline must ask for Cull, RasterSW, RasterHW, Classify, and Shade at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "ClusterLODVisPipeline record waited on a pipeline that was not asked for";
+}
+
+// A live view with RestirDirectLighting, WorldRadianceCache, RestirSpecularGI, and SpatiotemporalDenoiser enabled
+// asks for all next-gen lighting/GI/denoiser compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithNextGenLightingAndGiNodesAsksForAllComputePipelinesBeforeTheirFirstRecord)
+{
+    const auto prevDl = Rendering::Passes::GetDirectLightingMode();
+    const auto prevGi = Rendering::Passes::GetGiMode();
+    const auto prevSpec = Rendering::Passes::GetSpecularGiMode();
+    const auto prevDen = Rendering::Passes::GetDenoiserMode();
+    Rendering::Passes::SetDirectLightingMode(Rendering::Passes::DirectLightingMode::Clustered);
+    Rendering::Passes::SetGiMode(Rendering::Passes::GiMode::DDGI);
+    Rendering::Passes::SetSpecularGiMode(Rendering::Passes::SpecularGiMode::SSSR);
+    Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::Off);
+
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"LightBuffer",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":256},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"GBufferNormal",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    for (const char* texName : {"ReSTIRDirectLight", "IndirectGI", "SpecularGI", "DenoisedRadiance"})
+    {
+        setup.Resources.push_back(
+            {texName,
+             R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    }
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"RestirDirectLighting", "RestirDirectLighting",
+         R"({"id":"RestirDirectLighting","type":"RestirDirectLighting","passthrough":"View.Color","worldPos":"View.DepthResolved","normalRoughness":"GBufferNormal","albedoMetallic":"View.Color","lightBuffer":"LightBuffer","output":"ReSTIRDirectLight"})"});
+    setup.Passes.push_back(
+        {"WorldRadianceCache", "WorldRadianceCache",
+         R"({"id":"WorldRadianceCache","type":"WorldRadianceCache","worldPos":"View.DepthResolved","worldNormal":"GBufferNormal","albedoMetallic":"View.Color","directLight":"ReSTIRDirectLight","sceneColor":"ReSTIRDirectLight","output":"IndirectGI"})"});
+    setup.Passes.push_back(
+        {"RestirSpecularGI", "RestirSpecularGI",
+         R"({"id":"RestirSpecularGI","type":"RestirSpecularGI","worldPos":"View.DepthResolved","normalRoughness":"GBufferNormal","albedoMetallic":"View.Color","sceneColor":"IndirectGI","output":"SpecularGI"})"});
+    setup.Passes.push_back(
+        {"SpatiotemporalDenoiser", "SpatiotemporalDenoiser",
+         R"({"id":"SpatiotemporalDenoiser","type":"SpatiotemporalDenoiser","input":"SpecularGI","worldPos":"View.DepthResolved","normalRoughness":"GBufferNormal","output":"DenoisedRadiance"})"});
+    setup.OutputRefs.push_back("DenoisedRadiance");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+    {
+        Rendering::Passes::SetDirectLightingMode(prevDl);
+        Rendering::Passes::SetGiMode(prevGi);
+        Rendering::Passes::SetSpecularGiMode(prevSpec);
+        Rendering::Passes::SetDenoiserMode(prevDen);
+        GTEST_SKIP() << "No Vulkan device available";
+    }
+    // DepthResolve asks for 1 compute pipeline even when next-gen modes are off.
+    EXPECT_EQ(off->HeldAtDeclare, 1u);
+
+    Rendering::Passes::SetDirectLightingMode(Rendering::Passes::DirectLightingMode::RestirDI);
+    Rendering::Passes::SetGiMode(Rendering::Passes::GiMode::WorldRadianceCache);
+    Rendering::Passes::SetSpecularGiMode(Rendering::Passes::SpecularGiMode::RestirSpecularGI);
+    Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::SpatiotemporalSVGF);
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    Rendering::Passes::SetDirectLightingMode(prevDl);
+    Rendering::Passes::SetGiMode(prevGi);
+    Rendering::Passes::SetSpecularGiMode(prevSpec);
+    Rendering::Passes::SetDenoiserMode(prevDen);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    // DepthResolve (1) + ReSTIR DI (4: Initial, Spatial, Resolve, Denoise) + WRC (4) + ReSTIR SpecGI (3) + SVGF (2) = 14.
+    EXPECT_GE(active->HeldAtDeclare, 14u) << "built at declare: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "ReSTIR_DI_Initial"), active->BuiltAtDeclare.end());
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GI_HashGrid_Inject"), active->BuiltAtDeclare.end());
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "ReSTIRSpec_Trace"), active->BuiltAtDeclare.end());
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "SVGF_Temporal"), active->BuiltAtDeclare.end());
+    EXPECT_EQ(active->Blocking, 0u) << "Next-gen lighting/GI/denoiser record waited on a pipeline that was not asked for";
+}
+
+// A live view with SubsurfaceScattering active asks for its separable blur compute pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithSubsurfaceScatteringAsksForItsComputePipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"HDRSubsurface",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"SubsurfaceScattering", "SubsurfaceScattering",
+         R"({"id":"SubsurfaceScattering","type":"SubsurfaceScattering","input":"View.Color","depth":"View.DepthResolved","output":"HDRSubsurface"})"});
+    setup.OutputRefs.push_back("HDRSubsurface");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    // DepthResolve asks for 1 compute pipeline even when SubsurfaceScattering is off.
+    EXPECT_EQ(off->HeldAtDeclare, 1u);
+
+    PostProcessSettings pp{};
+    pp.SubsurfaceScatterScale = 1.0f;
+    ASSERT_TRUE(pp.IsSubsurfaceScatteringActive());
+    setup.PostProcess = pp;
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 2u) << "DepthResolve + SubsurfaceScattering must ask for compute pipelines at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "SubsurfaceScattering record waited on a pipeline that was not asked for";
+}
+
+// A live view with TemporalSuperResolution asks for Resolve and RCAS compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithTemporalSuperResolutionAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Resources.push_back(
+        {"UpscaledColor",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"TemporalSuperResolution", "TemporalSuperResolution",
+         R"({"id":"TemporalSuperResolution","type":"TemporalSuperResolution","input":"View.Color","depth":"View.DepthResolved","output":"UpscaledColor","enableRcas":true,"sharpness":0.35})"});
+    setup.OutputRefs.push_back("UpscaledColor");
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    if (!active)
+        GTEST_SKIP() << "No Vulkan device available";
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 2u) << "TemporalSuperResolution must ask for Resolve and RCAS at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "TemporalSuperResolution record waited on a pipeline that was not asked for";
+}
+
+// A live view with VariableRateShading active asks for its classification compute pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithVariableRateShadingAsksForItsComputePipelineBeforeItsFirstRecord)
+{
+    const auto prevVrs = Rendering::Passes::GetVrsMode();
+    Rendering::Passes::SetVrsMode(Rendering::Passes::VrsMode::Off);
+
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back(
+        {"VariableRateShading", "VariableRateShading",
+         R"({"id":"VariableRateShading","type":"VariableRateShading","input":"View.Color","output":"View.VRSRateImage"})"});
+    setup.OutputRefs.push_back("View.VRSRateImage");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+    {
+        Rendering::Passes::SetVrsMode(prevVrs);
+        GTEST_SKIP() << "No Vulkan device available";
+    }
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    Rendering::Passes::SetVrsMode(Rendering::Passes::VrsMode::Adaptive);
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    Rendering::Passes::SetVrsMode(prevVrs);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 1u) << "VariableRateShading must ask for its compute pipeline at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "VariableRateShading record waited on a pipeline that was not asked for";
+}
+
+// A live view with an active pixel-perfect crossing asks for the PixelPerfectUpscale graphics pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithPixelPerfectUpscaleAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Width = 34u;
+    setup.Height = 34u;
+    setup.Resources.push_back(
+        {"HDRPixelPerfect",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"basis":"output"},"usage":["renderTarget","shaderResource"]})"});
+    setup.Passes.push_back(
+        {"PixelPerfectUpscale", "PixelPerfectUpscale",
+         R"({"id":"PixelPerfectUpscale","type":"PixelPerfectUpscale","input":"View.Color","output":"HDRPixelPerfect"})"});
+    setup.OutputRefs.push_back("HDRPixelPerfect");
+    setup.OutputRefs.push_back("View.Resolve");
+
+    const std::optional<PausedViewBuilds> inactive = RunPausedNodeView(setup);
+    if (!inactive)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(inactive->HeldAtDeclare, 0u);
+
+    setup.ConfigureBeforeDeclare =
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId viewId, CameraId)
+    {
+        PixelPerfectViewState pp{};
+        pp.Active = true;
+        pp.ReferenceWidth = 32u;
+        pp.ReferenceHeight = 32u;
+        pp.PaddedWidth = 34u;
+        pp.PaddedHeight = 34u;
+        pp.DisplayWidth = 64u;
+        pp.DisplayHeight = 64u;
+        pp.Zoom = 2u;
+        rs.Views().SetViewPixelPerfect(viewId, pp);
+    };
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 1u) << "PixelPerfectUpscale must ask for its draw pipeline at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "PixelPerfectUpscale record waited on a pipeline that was not asked for";
+}
+
 // A live sky view with its height fog on: the declare asks for the draw variant that the record picks,
 // the plain draw when the view's graph publishes no fog parameters and the fog draw when it does. A
 // paused 4x view asks before its nodes publish the fog parameters, so it asks for no draw. On a device

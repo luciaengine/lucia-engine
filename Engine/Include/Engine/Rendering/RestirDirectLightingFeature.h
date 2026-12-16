@@ -52,6 +52,7 @@ class RestirDirectLightingFeature : public IRenderFeature
     ~RestirDirectLightingFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device, bool enableRayQuery, bool enableDenoise);
 
     /// Declares Initial (+ Temporal) -> optional Spatial -> Resolve -> optional 2-step Denoise.
     RestirDiOutputs DeclarePasses(

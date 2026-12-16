@@ -117,6 +117,17 @@ bool WorldRadianceCacheFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void WorldRadianceCacheFeature::RequestPipelinesAhead(IDevice& device)
+{
+    if (!EnsureResources(device))
+        return;
+    for (const ComputeProgram& prog : m_Programs)
+    {
+        if (prog.Pipeline.IsValid())
+            device.RequestComputePipeline(prog.Pipeline);
+    }
+}
+
 WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

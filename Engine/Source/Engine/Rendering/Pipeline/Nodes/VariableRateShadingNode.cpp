@@ -42,6 +42,17 @@ bool VariableRateShadingNode::Initialize(std::string nodeId, std::string nodeJso
     return true;
 }
 
+void VariableRateShadingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    const auto mode = ::GameEngine::Rendering::Passes::GetVrsMode();
+    if (!m_ForceEnabled && mode == ::GameEngine::Rendering::Passes::VrsMode::Off)
+        return;
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    ahead.Services.EnsureFeature<VariableRateShadingFeature>().RequestPipelinesAhead(*device);
+}
+
 void VariableRateShadingNode::DeclareForView(ViewDeclare& d)
 {
     const auto mode = ::GameEngine::Rendering::Passes::GetVrsMode();

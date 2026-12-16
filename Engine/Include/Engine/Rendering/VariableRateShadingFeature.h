@@ -39,6 +39,7 @@ class VariableRateShadingFeature : public IRenderFeature
     ~VariableRateShadingFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device);
 
     /// Declares the compute pass that classifies @p prevColor and optional
     /// @p motionVectors into an R8_UINT Khronos-encoded shading-rate image.

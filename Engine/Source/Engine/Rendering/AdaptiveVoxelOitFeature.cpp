@@ -115,6 +115,17 @@ bool AdaptiveVoxelOitFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void AdaptiveVoxelOitFeature::RequestPipelinesAhead(IDevice& device)
+{
+    if (!EnsureResources(device))
+        return;
+    for (const ComputeProgram& prog : m_Programs)
+    {
+        if (prog.Pipeline.IsValid())
+            device.RequestComputePipeline(prog.Pipeline);
+    }
+}
+
 RenderGraph::RGTexture AdaptiveVoxelOitFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

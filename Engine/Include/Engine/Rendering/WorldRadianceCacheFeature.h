@@ -52,6 +52,7 @@ class WorldRadianceCacheFeature : public IRenderFeature
     ~WorldRadianceCacheFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device);
 
     /// Declares optional GI.HashGridClear -> GI.HashGridInject -> GI.HashGridResolve
     /// -> GI.ScreenProbesTrace -> GI.ScreenProbesInterpolate.

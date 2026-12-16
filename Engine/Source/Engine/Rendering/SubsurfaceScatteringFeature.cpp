@@ -90,6 +90,14 @@ bool SubsurfaceScatteringFeature::EnsureResources(IDevice& device)
     return m_ShaderLoaded;
 }
 
+void SubsurfaceScatteringFeature::RequestPipelinesAhead(IDevice& device)
+{
+    if (!EnsureResources(device))
+        return;
+    if (m_Pipeline.IsValid())
+        device.RequestComputePipeline(m_Pipeline);
+}
+
 RenderGraph::RGTexture SubsurfaceScatteringFeature::DeclareSeparablePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,

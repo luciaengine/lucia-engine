@@ -49,6 +49,7 @@ class SpatiotemporalDenoiserFeature : public IRenderFeature
     ~SpatiotemporalDenoiserFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device, uint32_t atrousIterations);
 
     /// Declares SVGF.Temporal -> N x SVGF.Atrous passes (N = AtrousIterations).
     SpatiotemporalDenoiserOutputs DeclarePasses(

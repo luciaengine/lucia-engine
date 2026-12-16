@@ -145,6 +145,23 @@ bool RestirDirectLightingFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void RestirDirectLightingFeature::RequestPipelinesAhead(IDevice& device, bool enableRayQuery, bool enableDenoise)
+{
+    if (!EnsureResources(device))
+        return;
+    const bool useRayQuery = enableRayQuery && device.GetCapabilities().supportsRayQuery && m_RtShadersReady;
+    const Program initialProg = useRayQuery ? InitialRT : Initial;
+    const Program resolveProg = useRayQuery ? ResolveRT : Resolve;
+    const Program selected[] = {initialProg, Spatial, resolveProg};
+    for (Program prog : selected)
+    {
+        if (m_Programs[prog].Pipeline.IsValid())
+            device.RequestComputePipeline(m_Programs[prog].Pipeline);
+    }
+    if (enableDenoise && m_Programs[Denoise].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Denoise].Pipeline);
+}
+
 RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,
