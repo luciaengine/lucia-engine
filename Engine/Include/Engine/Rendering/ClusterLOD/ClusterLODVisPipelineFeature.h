@@ -35,6 +35,8 @@ struct ClusterLODVisPipelineInputs
     uint64_t IndicesBytes = 0u;
     Rendering::RenderGraph::RGBuffer MaterialsBuffer{};
     uint64_t MaterialsBytes = 0u;
+    /// Optional upstream GPU cull state carrying `gpuCandidateCount` from DAG traversal.
+    Rendering::RenderGraph::RGBuffer CullStateBuffer{};
     Rendering::RenderGraph::RGTexture VirtualShadowMask{};
     Rendering::DescriptorSetHandle BindlessSet{};
     uint32_t CandidateCount = 0u;

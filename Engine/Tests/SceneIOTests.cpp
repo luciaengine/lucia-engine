@@ -18003,4 +18003,18 @@ TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
         EXPECT_TRUE(nightWorld.GetComponent<Components::ScreenSpaceReflectionsEffect>(post)->Enabled);
         EXPECT_TRUE(nightWorld.GetComponent<Components::DDGIVolume>(ddgi)->ContactGIEnabled);
     }
+
+    {
+        ECS::World lodWorld;
+        const auto res = ReadCommittedScene(lodWorld, repo / "Apps/Editor/Assets/Examples/Scenes/ClusterLODShowcaseDemo.scene", repo);
+        ASSERT_TRUE(res);
+        EXPECT_TRUE(res.Degradation.skips.empty());
+
+        const auto sky = FindByTag(lodWorld, "sky");
+        const auto post = FindByTag(lodWorld, "post");
+        const auto farArch = FindByTag(lodWorld, "far_arch_center");
+        ASSERT_TRUE(sky.IsValid() && post.IsValid() && farArch.IsValid());
+        EXPECT_TRUE(lodWorld.GetComponent<Components::VolumetricClouds>(post)->Enabled);
+        EXPECT_TRUE(lodWorld.GetComponent<Components::ScreenSpaceReflectionsEffect>(post)->Enabled);
+    }
 }

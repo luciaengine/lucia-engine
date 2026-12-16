@@ -257,6 +257,29 @@
       "id": "ScatterB",
       "type": "ScatterB"
     },
+    {
+      "enabled": true,
+      "id": "ClusterLODSoftwareRaster",
+      "type": "ClusterLODSoftwareRaster",
+      "hzb": "View.HZB",
+      "depthOut": "ClusterLODDepth",
+      "normalUvOut": "ClusterLODNormalUv"
+    },
+    {
+      "enabled": true,
+      "id": "ClusterLODVisPipeline",
+      "type": "ClusterLODVisPipeline",
+      "viewBuffer": "ClusterLODView",
+      "instances": "ClusterLODInstances",
+      "clusters": "ClusterLODClusters",
+      "candidates": "ClusterLODCandidates",
+      "vertices": "ClusterLODVertices",
+      "indices": "ClusterLODIndices",
+      "materials": "ClusterLODMaterials",
+      "cullState": "ClusterLODCullState",
+      "output": "ClusterLODShadedColor",
+      "visibleCapacity": 65536
+    },
     { "id": "DecalProjector", "type": "DecalProjector", "enabled": true },
     {
       "enabled": true,

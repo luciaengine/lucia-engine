@@ -36,6 +36,8 @@ bool ClusterLODVisPipelineNode::Initialize(std::string nodeId, std::string nodeJ
             m_IndicesBufferKey = j["indices"].get<std::string>();
         if (j.contains("materials") && j["materials"].is_string())
             m_MaterialsBufferKey = j["materials"].get<std::string>();
+        if (j.contains("cullState") && j["cullState"].is_string())
+            m_CullStateBufferKey = j["cullState"].get<std::string>();
         if (j.contains("virtualShadowMask") && j["virtualShadowMask"].is_string())
             m_VirtualShadowMaskKey = j["virtualShadowMask"].get<std::string>();
         if (j.contains("output") && j["output"].is_string())
@@ -95,6 +97,8 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
     inputs.IndicesBytes = idxBuf.Size;
     inputs.MaterialsBuffer = matBuf.Graph;
     inputs.MaterialsBytes = matBuf.Size;
+    if (!m_CullStateBufferKey.empty())
+        inputs.CullStateBuffer = d.ResolveBuffer(m_CullStateBufferKey).Graph;
     inputs.CandidateCount = static_cast<uint32_t>(candBuf.Size / sizeof(ClusterLODVisibleClusterGPU));
     inputs.MaterialCount = std::max(1u, static_cast<uint32_t>(matBuf.Size / sizeof(ClusterLODVisMaterialGPU)));
     inputs.VisibleCapacity = m_VisibleCapacity;

@@ -1481,7 +1481,7 @@ set(GE_ENGINE_MODULES
     Pathfinding PathfindingECS AI AIECS SpatialGrid SpatialGridECS Wind WindECS Terrain PageStreaming TerrainECS TerrainGrass CBTTerrain CBTTerrainECS Ocean Spline SplineGeometry SplineLayout SplineECS SplineRecipes MarkupECS Graph
     Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
     Sprite2D TileMap TileMapECS Localization
-    Networking ProceduralMaterial LevelDesign GaussianSplatting PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
+    Networking NetworkingECS ProceduralMaterial LevelDesign GaussianSplatting PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
 target_link_libraries(Engine
     PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )
@@ -1810,6 +1810,7 @@ set(_ge_script_abi_sources
       Source/Scripting/UIElementValueABI.cpp
       Source/Scripting/UIElementTypeABI.cpp
       Source/Scripting/PlatformServicesABI.cpp
+      Source/Scripting/NetworkingABI.cpp
 )
 if(GE_MOBILE AND GE_MOBILE_MANAGED_LINK_INPUTS)
     target_sources(Engine PRIVATE ${_ge_script_abi_sources})

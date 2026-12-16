@@ -23,6 +23,8 @@
 #include "Engine/Rendering/HlodRuntime.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MeshLODThresholds.h"
+#include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "FileSystem/FileReadQueue.h"
@@ -1601,6 +1603,106 @@ TEST_F(ClusterLODRuntimeTest, StreamsFinePageOverMountedHttpRangeTransportWhenLo
     EXPECT_GE(stats.TransportFetches, 1u);
     EXPECT_GT(stats.CachedBytes, 0u);
     m_ReadQueue->ClearHttpRangeMounts();
+}
+
+TEST_F(ClusterLODRuntimeTest, SoftwareRasterAndVisPipelineNodesChainEndToEndAndElideWhenDisabled)
+{
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+
+    Pipeline::RenderPipelineNodeRegistry registry;
+    Pipeline::Nodes::RegisterEngineNodeTypes(registry);
+
+    Pipeline::RenderPipelineBlueprint bp;
+    bp.pipelineName = "ClusterLODVisChainTest";
+    {
+        Pipeline::RenderPipelineBlueprint::Pass p;
+        p.id = "ClusterLODSoftwareRaster";
+        p.type = "ClusterLODSoftwareRaster";
+        p.enabled = true;
+        p.perView = true;
+        p.passJson = R"({"id":"ClusterLODSoftwareRaster","type":"ClusterLODSoftwareRaster"})";
+        bp.passes.push_back(p);
+    }
+    {
+        Pipeline::RenderPipelineBlueprint::Pass p;
+        p.id = "ClusterLODVisPipeline";
+        p.type = "ClusterLODVisPipeline";
+        p.enabled = true;
+        p.perView = true;
+        p.passJson = R"({"id":"ClusterLODVisPipeline","type":"ClusterLODVisPipeline","output":"ClusterLODShadedColor","visibleCapacity":1024})";
+        bp.passes.push_back(p);
+    }
+    bp.outputs.push_back({"Shaded", "ClusterLODShadedColor"});
+    bp.outputs.push_back({"Depth", "ClusterLODDepth"});
+
+    Pipeline::RenderPipelineInstance instance(m_Services, registry);
+    instance.SetBlueprint(bp);
+
+    TextureDesc td{};
+    td.width = 64u;
+    td.height = 64u;
+    td.depth = 1u;
+    td.mipLevels = 1u;
+    td.arrayLayers = 1u;
+    td.sampleCount = 1u;
+    td.format = static_cast<uint32>(TextureFormat::R16G16B16A16_FLOAT);
+    td.usage = static_cast<uint32>(TextureUsage::RenderTarget | TextureUsage::ShaderResource | TextureUsage::TransferSrc);
+
+    TextureDesc dd = td;
+    dd.format = static_cast<uint32>(TextureFormat::D32_FLOAT);
+    dd.usage = static_cast<uint32>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2u, 1024u * 1024u);
+
+    auto declareWith = [&](bool enabled)
+    {
+        m_Feature->SetGpuSoftwareRasterEnabled(enabled);
+        m_Services.BeginWorldDrawFrame();
+        Prepare();
+
+        RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(enabled ? 2ull : 1ull);
+
+        const Pipeline::ViewTargetsRG vt{
+            m_View,
+            frame.ImportPersistentTexture("Test.Color", td),
+            frame.ImportPersistentTexture("Test.Depth", dd),
+            {},
+        };
+        const std::vector<Rendering::ViewDesc> views(
+            m_Services.Views().GetViews().begin(),
+            m_Services.Views().GetViews().end());
+
+        instance.Declare(frame, std::span(&vt, 1), views, 0.016f);
+
+        const auto* res = instance.FrameResourcesFor(&frame);
+        const bool hasView = res && res->FindBufferBinding(m_View, "ClusterLODView").Graph.IsValid();
+        const bool hasMat = res && res->FindBufferBinding(m_View, "ClusterLODMaterials").Graph.IsValid();
+        const bool hasCull = res && res->FindBufferBinding(m_View, "ClusterLODCullState").Graph.IsValid();
+        const bool hasShaded = instance.GetOutputRG(m_View, "Shaded").IsValid();
+        const bool hasDepth = instance.GetOutputRG(m_View, "Depth").IsValid();
+
+        frame.DiscardRecordedPasses();
+        return std::tuple{hasView, hasMat, hasCull, hasShaded, hasDepth};
+    };
+
+    const auto [offView, offMat, offCull, offShaded, offDepth] = declareWith(false);
+    EXPECT_FALSE(offView);
+    EXPECT_FALSE(offMat);
+    EXPECT_FALSE(offCull);
+    EXPECT_FALSE(offShaded);
+    EXPECT_FALSE(offDepth);
+
+    const auto [onView, onMat, onCull, onShaded, onDepth] = declareWith(true);
+    EXPECT_TRUE(onView);
+    EXPECT_TRUE(onMat);
+    EXPECT_TRUE(onCull);
+    EXPECT_TRUE(onShaded);
+    EXPECT_TRUE(onDepth);
+
+    m_Feature->SetGpuSoftwareRasterEnabled(false);
 }
 
 } // namespace

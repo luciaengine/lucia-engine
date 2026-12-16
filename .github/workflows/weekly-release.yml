@@ -296,7 +296,7 @@ jobs:
   web-editor:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 330
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
