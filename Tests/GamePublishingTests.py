@@ -496,14 +496,14 @@ class PublishingTests(unittest.TestCase):
     def test_deck_install_takes_a_folder_under_the_deck_users_home(self):
         deck, result = self.install_on_stand_in_deck("--remote-dir", "~/game")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue(os.access(deck / "home/game/Open Engine Player", os.X_OK))
+        self.assertTrue(os.access(deck / "home/game/GameEngine Player", os.X_OK))
         entry = (deck / "home/.local/share/applications/gameengine-player.desktop").read_text(encoding="utf-8")
         self.assertIn("\nPath=" + str(deck / "home/game") + "\n", entry)
 
     @unittest.skipIf(os.name == "nt", "The Deck install script runs from macOS and Linux hosts")
     def test_deck_install_keeps_a_placeholder_word_inside_a_name_or_folder(self):
         for args, folder, name in ((("--app-name", "a__INSTALL_DIR__b"), "game", "a__INSTALL_DIR__b"),
-                                   (("--remote-dir", "~/g__APP_NAME__"), "home/g__APP_NAME__", "Open Engine Player")):
+                                   (("--remote-dir", "~/g__APP_NAME__"), "home/g__APP_NAME__", "GameEngine Player")):
             with self.subTest(args=args):
                 deck, result = self.install_on_stand_in_deck(*args)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

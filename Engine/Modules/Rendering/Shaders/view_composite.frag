@@ -17,6 +17,9 @@ layout(push_constant) uniform ViewCompositePC
     // Written in place of the source when fill is not 0: the clear of a rect.
     vec4 fillColor;
     int fill;
+    int pad0;
+    int pad1;
+    int pad2;
 } pc;
 
 void main()

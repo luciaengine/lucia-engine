@@ -25,6 +25,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -1224,9 +1225,11 @@ void AnimationClip::CopyFrom(const AnimationClip& other)
     m_SourceAnimationIndex = other.m_SourceAnimationIndex;
     m_Duration = other.m_Duration;
     std::vector<AnimChannel>().swap(m_Channels);
-    LockRuntimeData();
-    m_RuntimeData = other.GetRuntimeData();
-    UnlockRuntimeData();
+    {
+        auto incomingRuntime = other.GetRuntimeData();
+        std::lock_guard<std::mutex> dataLock(m_RuntimeDataMutex);
+        m_RuntimeData = std::move(incomingRuntime);
+    }
     m_PublishedDuration = m_Duration;
     ChannelsWritten();
     m_Settings = {};
@@ -1241,9 +1244,10 @@ void AnimationClip::SetChannelsAndDurationForTest(const std::vector<AnimChannel>
         return;
     std::lock_guard lock(m_AuthoringMutex);
     std::vector<AnimChannel>().swap(m_Channels);
-    LockRuntimeData();
-    m_RuntimeData = std::move(runtime);
-    UnlockRuntimeData();
+    {
+        std::lock_guard<std::mutex> dataLock(m_RuntimeDataMutex);
+        m_RuntimeData = std::move(runtime);
+    }
     ChannelsWritten();
     m_Duration = duration;
     m_PublishedDuration = duration;
@@ -1748,9 +1752,10 @@ void AnimationClip::Unload()
 {
     std::lock_guard lock(m_AuthoringMutex);
     std::vector<AnimChannel>().swap(m_Channels);
-    LockRuntimeData();
-    m_RuntimeData = SharedPtr<const AnimationClipData>{};
-    UnlockRuntimeData();
+    {
+        std::lock_guard<std::mutex> dataLock(m_RuntimeDataMutex);
+        m_RuntimeData = SharedPtr<const AnimationClipData>{};
+    }
     ChannelsWritten();
     m_Duration = 0.0f;
     m_PublishedDuration = 0.0f;

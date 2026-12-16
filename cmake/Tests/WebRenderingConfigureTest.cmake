@@ -64,6 +64,13 @@ set(_fakeGlslc "${WORK}/fake-glslc")
 file(WRITE "${_hostShaderReflect}" "stub\n")
 file(WRITE "${_fakeGlslc}" "stub\n")
 file(WRITE "${_source}/stub.cpp" "int geWebRenderingConfigureStub = 0;\n")
+file(MAKE_DIRECTORY
+    "${_source}/Engine/Modules/Rendering/Shaders/Graph/Nodes"
+    "${_source}/Tests/EditorHarness/mesh-field/Assets/Materials"
+    "${_source}/cmake")
+file(WRITE "${_source}/Engine/Modules/Rendering/Shaders/Graph/Nodes/StubNode.glsl" "// stub\n")
+file(WRITE "${_source}/Tests/EditorHarness/mesh-field/Assets/Materials/Wax.glsl" "// stub\n")
+file(WRITE "${_source}/cmake/PruneStagedMirrorOrphans.cmake" "# stub\n")
 
 file(WRITE "${_source}/CMakeLists.txt" [=[
 cmake_minimum_required(VERSION 3.25)

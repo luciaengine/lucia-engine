@@ -2006,7 +2006,9 @@ TEST(DeviceLossRouting, ScannerFlagsUnroutedSitesAndOnlyThose)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_selftest");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream routed(dir / "Routed.cpp");
@@ -2049,7 +2051,9 @@ TEST(DeviceLossRouting, ScannerDoesNotLetOneSiteBorrowTheNextSitesRouting)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_shadowtest");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream shadowed(dir / "Shadowed.cpp");
@@ -2083,7 +2087,9 @@ TEST(DeviceLossRouting, ScannerAcceptsACheckAndObserverOnOneLine)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_onelinetest");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream compact(dir / "Compact.cpp");
@@ -2109,7 +2115,9 @@ TEST(DeviceLossRouting, ScannerAcceptsTheWorkerThreadHandoffAsRouting)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_handofftest");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream handoff(dir / "Handoff.cpp");
@@ -2139,7 +2147,9 @@ TEST(DeviceLossRouting, ScannerFlagsALossCapableResultTestedOnlyAgainstVkSuccess
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_successtest");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         // The SubmitTextureUploads shape: named result, tested for failure, dropped.
@@ -2181,7 +2191,9 @@ TEST(DeviceLossRouting, ScannerAcceptsASuccessBranchWhoseResultIsRoutedElsewhere
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_bothbranches");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream routed(dir / "BothBranches.cpp");
@@ -2218,7 +2230,9 @@ TEST(DeviceLossRouting, ScannerJudgesAReusedResultNameAgainstItsNearestBinding)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_reusetest");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream reused(dir / "Reused.cpp");
@@ -2265,7 +2279,9 @@ TEST(DeviceLossRouting, ScannerDoesNotLetARebindingsRoutingAnswerTheEarlierCall)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_rebindtest");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream rebound(dir / "Rebound.cpp");
@@ -2307,7 +2323,9 @@ TEST(DeviceLossRouting, ScannerSeesASubmitProducedInsideABoundLambda)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_lambdabind");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream bound(dir / "Bound.cpp");
@@ -2345,7 +2363,9 @@ TEST(DeviceLossRouting, ScannerJudgesAYieldedResultAtItsCallSitesNotItsOwnCheck)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_yield");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream yielded(dir / "Yielded.cpp");
@@ -2393,7 +2413,9 @@ TEST(DeviceLossRouting, ScannerAcceptsRoutingAtTheCallSiteOfAYieldedResult)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_yieldrouted");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream routed(dir / "YieldRouted.cpp");
@@ -2438,7 +2460,9 @@ TEST(DeviceLossRouting, ScannerDoesNotTreatABoolReturnAsHandingTheResultOn)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_boolreturn");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream reduced(dir / "Reduced.cpp");
@@ -2467,7 +2491,9 @@ TEST(DeviceLossRouting, ScannerDoesNotAcceptAnEscapeThatHoldsOnlyOnTheSuccessPat
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_partialescape");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream partial(dir / "PartialEscape.cpp");
@@ -2509,7 +2535,9 @@ TEST(DeviceLossRouting, ScannerCountsADiscardedCallToAYieldingHelperAsACallSite)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_discardedyield");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream discarded(dir / "Discarded.cpp");
@@ -2555,7 +2583,9 @@ TEST(DeviceLossRouting, ScannerDoesNotAcceptACommentAsRouting)
     namespace fs = std::filesystem;
     const fs::path dir = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_devloss_routing_lint_blockcomment");
     std::error_code ec;
-    ASSERT_TRUE(fs::create_directories(dir, ec)) << ec.message();
+    fs::create_directories(dir, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(fs::is_directory(dir));
 
     {
         std::ofstream masked(dir / "Masked.cpp");

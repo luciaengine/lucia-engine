@@ -255,9 +255,6 @@ class AnimationClip : public ::GameEngine::Asset
     void RecomputeDuration();
     // Sets a new channels stamp from the process counter. Call after the write of the channel list.
     void ChannelsWritten();
-    // Guards the runtime-data swap and copy; see the member's comment.
-    void LockRuntimeData() const noexcept;
-    void UnlockRuntimeData() const noexcept;
 
     uint32 m_SelectedAnimation = 0u;
     ::GameEngine::AssetReference m_SourceModel;
@@ -266,11 +263,10 @@ class AnimationClip : public ::GameEngine::Asset
     float32 m_Duration = 0.0f;
     mutable std::vector<AnimChannel> m_Channels;
     mutable std::mutex m_AuthoringMutex;
-    // The load thread swaps runtime data while playback threads copy it. A
-    // spinlock guards the swap and the copy because libc++ has no
-    // std::atomic<std::shared_ptr>, the same reason as UI::UiPostTarget.
+    // The load thread swaps runtime data while playback threads copy it; a mutex
+    // guards the swap and copy because libc++ lacks std::atomic<std::shared_ptr>.
     SharedPtr<const AnimationClipData> m_RuntimeData;
-    mutable std::atomic_flag m_RuntimeDataLock;
+    mutable std::mutex m_RuntimeDataMutex;
     float32 m_PublishedDuration = 0.0f;
     std::atomic<uint64> m_ChannelsStamp{0}; // set with release order by ChannelsWritten
     AnimationClipSettings m_Settings;

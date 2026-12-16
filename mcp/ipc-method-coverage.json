@@ -64,6 +64,8 @@
     "terrain_sculpt_dab": "Applies one terrain sculpt stroke; on a planet whose sculpt is refused it applies no dab and replies with the refusal; no typed tool yet.",
     "planet_page_overlay": "Places a test bump in a planet's height-page overlay; a terrain-debugging primitive for capture pairs, not a workflow.",
     "set_terrain_brush": "Configures the terrain sculpt brush; pairs with terrain_sculpt_dab, promote together.",
+    "get_virtual_material_stats": "Reads internal virtual material mip-streaming counters; diagnostic telemetry, not an authoring workflow.",
+    "set_virtual_material_config": "Tunes virtual material mip-streaming debug thresholds at runtime; diagnostic knob, not an authoring workflow.",
     "graph_set_viewport": "B1 spike zoom-ladder harness: SetPanZoom on the live GraphCanvas. Measurement-only, not a user workflow.",
     "graph_get_nodes": "Scripting/verification helper: lists the active graph's node ids/types/positions; too niche for a typed tool.",
     "graph_delete_node": "Scripting/verification helper: deletes one node by id through the canvas's undo-scoped delete path; too niche for a typed tool.",

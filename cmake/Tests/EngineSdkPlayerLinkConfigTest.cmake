@@ -148,6 +148,7 @@ namespace SdkStubLog { template <typename... Args> inline void Consume(const Arg
         "#else\n"
         "int main() { return SdkProbeCurrentSymbol() == 42 ? 0 : 1; }\n"
         "#endif\n")
+    file(WRITE "${sdk_dir}/templates/Player/DesktopSources.txt" "main.cpp\n")
 endfunction()
 
 function(stage_stub_lib sdk_dir config_name stub_subdir)

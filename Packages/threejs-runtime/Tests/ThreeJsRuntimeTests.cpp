@@ -8422,6 +8422,11 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneMirrorUnifiesMeshesMaterialsLightsWithNati
     RegisterThreeJsSceneComponentAndSchema();
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path threeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    std::error_code threeEc;
+    if (!std::filesystem::is_regular_file(threeRoot / "build/three.module.js", threeEc))
+        GTEST_SKIP() << "three.js npm package not installed at " << threeRoot.string();
+
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() / "lucia_threejs_unified_mirror_pt_test";
     std::error_code ec;
@@ -8506,7 +8511,7 @@ renderer.render(scene, camera);
 
     ThreeJsSessionConfig config;
     config.EntryScript = entryJs;
-    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.ThreeRoot = threeRoot;
     config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
     config.ProjectRoot = tempDir;
     config.DeviceOverride = device;

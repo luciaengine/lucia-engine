@@ -1013,7 +1013,7 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
     }
 
     // m_CascadeContentFit commits at exec inside DeclareCascadeDepthPass so an aborted preparation preserves
-    // the previously rendered content fit. ScheduledDepthMask records this frame's scheduled cascades now so
+    // the last rendered content fit. ScheduledDepthMask records this frame's scheduled cascades now so
     // BuildShadowDataGPU uploads `cascadeFrame`'s fit for same-frame receivers.
     if (pass.IsValid())
         m_MotionPlanByView[viewId].ScheduledDepthMask |= 1u << cascadeIndex;
