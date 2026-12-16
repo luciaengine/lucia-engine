@@ -14,6 +14,7 @@
 const uint kGE_VirtualMaterialNoPage = 0xffffffffu;
 const uint kGE_VirtualMaterialSlotMask = 0x00ffffffu;
 const uint kGE_VirtualMaterialLevelShift = 24u;
+const uint kGE_VirtualMaterialDirectoryMagic = 0x564D5444u;
 
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BUFFER_DEFINED
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BINDING
@@ -68,6 +69,46 @@ struct GE_VirtualMaterialSample
 uint GE_VirtualMaterialClampU32(uint v, uint lo, uint hi)
 {
     return min(max(v, lo), hi);
+}
+
+uint GE_VirtualMaterialFindBundleBaseWord(uint bundleId)
+{
+    if (bundleId == 0u || ge_virtualMaterialTable[0u] != kGE_VirtualMaterialDirectoryMagic)
+        return kGE_VirtualMaterialNoPage;
+
+    const uint bundleCount = ge_virtualMaterialTable[1u];
+    if (bundleCount == 0u)
+        return kGE_VirtualMaterialNoPage;
+
+    uint lo = 0u;
+    uint hi = bundleCount;
+    while (lo < hi)
+    {
+        const uint mid = lo + (hi - lo) / 2u;
+        const uint dirWord = 2u + mid * 2u;
+        const uint entryId = ge_virtualMaterialTable[dirWord + 0u];
+        if (entryId == bundleId)
+            return ge_virtualMaterialTable[dirWord + 1u];
+        if (entryId < bundleId)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    return kGE_VirtualMaterialNoPage;
+}
+
+float GE_VirtualMaterialComputeMipLod(uint baseWord, vec2 uvDx, vec2 uvDy, float mipBias)
+{
+    const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
+    if (mipCount == 0u)
+        return 0.0;
+
+    const float topWidth = float(max(1u, ge_virtualMaterialTable[baseWord + 4u]));
+    const float topHeight = float(max(1u, ge_virtualMaterialTable[baseWord + 5u]));
+    const vec2 dxTexels = uvDx * vec2(topWidth, topHeight);
+    const vec2 dyTexels = uvDy * vec2(topWidth, topHeight);
+    const float rhoSq = max(dot(dxTexels, dxTexels), dot(dyTexels, dyTexels));
+    return max(0.0, 0.5 * log2(max(rhoSq, 1.0e-8)) + mipBias);
 }
 
 GE_VirtualMaterialResolved GE_VirtualMaterialResolvePage(uint baseWord, uint requestedMip, uvec2 page)
@@ -253,6 +294,56 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleBound(uint baseWord, vec2 uv, f
         baseWord,
         uv,
         mipLod);
+}
+
+GE_VirtualMaterialSample GE_VirtualMaterialSampleByBundleId(uint bundleId, vec2 uv, vec2 uvDx,
+                                                            vec2 uvDy, float mipBias,
+                                                            out bool resolved)
+{
+    resolved = false;
+    GE_VirtualMaterialSample emptySample;
+    emptySample.Color = vec4(1.0);
+    emptySample.Normal = vec4(0.5, 0.5, 1.0, 1.0);
+    emptySample.Orm = vec4(1.0, 1.0, 0.0, 1.0);
+    emptySample.FineLayer = kGE_VirtualMaterialNoPage;
+    emptySample.CoarseLayer = kGE_VirtualMaterialNoPage;
+    emptySample.FineMip = 0xffu;
+    emptySample.CoarseMip = 0xffu;
+    emptySample.CollapsedSingleSample = false;
+
+    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(bundleId);
+    if (baseWord == kGE_VirtualMaterialNoPage)
+        return emptySample;
+
+    const float mipLod = GE_VirtualMaterialComputeMipLod(baseWord, uvDx, uvDy, mipBias);
+    const GE_VirtualMaterialSample sampled = GE_VirtualMaterialSampleBound(baseWord, uv, mipLod);
+    resolved = (sampled.FineLayer != kGE_VirtualMaterialNoPage);
+    return sampled;
+}
+#endif
+
+// Compute-only feedback write helper (never include in fragment stages because
+// fragmentStoresAndAtomics is not enabled on the device).
+#ifdef GE_VIRTUAL_MATERIAL_FEEDBACK_WRITE
+#ifndef GE_VIRTUAL_MATERIAL_FEEDBACK_BINDING
+#define GE_VIRTUAL_MATERIAL_FEEDBACK_BINDING 78
+#endif
+layout(std430, set = 0, binding = GE_VIRTUAL_MATERIAL_FEEDBACK_BINDING) buffer VirtualMaterialFeedbackBuffer
+{
+    uint ge_virtualMaterialFeedbackCount;
+    uint ge_virtualMaterialFeedbackCapacity;
+    uint ge_virtualMaterialFeedbackPad0;
+    uint ge_virtualMaterialFeedbackPad1;
+    uvec4 ge_virtualMaterialFeedbackEntries[];
+};
+
+void GE_VirtualMaterialRecordFeedback(uint bundleId, uint mipLevel, uint pageX, uint pageY)
+{
+    if (bundleId == 0u)
+        return;
+    const uint slot = atomicAdd(ge_virtualMaterialFeedbackCount, 1u);
+    if (slot < ge_virtualMaterialFeedbackCapacity)
+        ge_virtualMaterialFeedbackEntries[slot] = uvec4(bundleId, mipLevel, pageX, pageY);
 }
 #endif
 

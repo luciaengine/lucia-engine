@@ -187,7 +187,8 @@ bool VirtualMaterialGpuPool::RecordStagedPageUpload(Rendering::CommandList& cl,
                                                     uint32 physicalLayer,
                                                     Rendering::BufferHandle stagingBuffer,
                                                     Rendering::ResourceState currentState,
-                                                    bool transitionToShaderResource) const
+                                                    bool transitionToShaderResource,
+                                                    size_t stagingBaseOffset) const
 {
     if (!m_Initialized || physicalLayer >= m_PhysicalLayers || !stagingBuffer.IsValid())
         return false;
@@ -205,12 +206,15 @@ bool VirtualMaterialGpuPool::RecordStagedPageUpload(Rendering::CommandList& cl,
             : static_cast<size_t>(kDim) * 4u;
 
     cl.CopyBufferToTextureSubresource(stagingBuffer, m_ColorTexture, 0u, physicalLayer, kDim,
-                                      kDim, 0u, rowPitch, 1u, 0u, 0u, 0u, currentState);
+                                      kDim, stagingBaseOffset, rowPitch, 1u, 0u, 0u, 0u,
+                                      currentState);
     cl.CopyBufferToTextureSubresource(stagingBuffer, m_NormalTexture, 0u, physicalLayer, kDim,
-                                      kDim, planeBytes, rowPitch, 1u, 0u, 0u, 0u, currentState);
-    cl.CopyBufferToTextureSubresource(stagingBuffer, m_OrmTexture, 0u, physicalLayer, kDim,
-                                      kDim, static_cast<size_t>(planeBytes) * 2u, rowPitch,
-                                      1u, 0u, 0u, 0u, currentState);
+                                      kDim, stagingBaseOffset + planeBytes, rowPitch, 1u, 0u,
+                                      0u, 0u, currentState);
+    cl.CopyBufferToTextureSubresource(
+        stagingBuffer, m_OrmTexture, 0u, physicalLayer, kDim, kDim,
+        stagingBaseOffset + static_cast<size_t>(planeBytes) * 2u, rowPitch, 1u, 0u, 0u, 0u,
+        currentState);
 
     if (transitionToShaderResource)
     {

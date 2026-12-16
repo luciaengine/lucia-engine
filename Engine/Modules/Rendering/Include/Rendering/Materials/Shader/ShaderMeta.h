@@ -388,7 +388,7 @@ inline bool TryGetSet0BindingByName(const ShaderMeta& meta, std::string_view nam
             if (binding.Name == name)
             {
                 outBinding = binding.Binding;
-                outType = static_cast<DescriptorType>(binding.Type);
+                outType = MapShaderMetaBindingType(binding.Type);
                 return true;
             }
         }

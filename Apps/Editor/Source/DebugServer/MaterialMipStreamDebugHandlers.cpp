@@ -6,6 +6,7 @@
 #include "DebugServer/EditorDebugServer.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 
 #include <nlohmann/json.hpp>
 
@@ -80,6 +81,62 @@ json HandleMaterialMipStreams()
                 {"streams", std::move(streams)}};
 }
 
+json HandleVirtualMaterialStats()
+{
+    auto* renderServices = EngineCore::GetInstance().GetRenderServices();
+    if (!renderServices)
+        return Editor::RefuseRequest("No render services: the renderer has not started");
+
+    const auto* feature =
+        renderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
+    if (!feature)
+    {
+        return json{{"available", false},
+                    {"activeViewCount", 0u},
+                    {"retiredViewCount", 0u},
+                    {"destroyedBufferCount", 0u},
+                    {"totalPoolVramBytes", 0u},
+                    {"views", json::array()}};
+    }
+
+    const Engine::Renderer::VirtualMaterialDiagnosticsReport report = feature->ReportDiagnostics();
+    json viewsJson = json::array();
+    for (const auto& view : report.Views)
+    {
+        viewsJson.push_back(json{
+            {"viewId", static_cast<uint32_t>(view.ViewId)},
+            {"worldId", view.WorldId},
+            {"sharedPool", view.SharedPool},
+            {"poolInitialized", view.PoolInitialized},
+            {"useConventionalFallback", view.UseConventionalFallback},
+            {"physicalLayers", view.PhysicalLayers},
+            {"fineLayers", view.FineLayers},
+            {"tailLayers", view.TailLayers},
+            {"bundleCount", view.BundleCount},
+            {"residentFinePages", view.ResidentFinePages},
+            {"quarantinedSlots", view.QuarantinedSlots},
+            {"pendingLoadCount", view.PendingLoadCount},
+            {"pendingPageUploads", view.PendingPageUploads},
+            {"pendingStagingBuffers", view.PendingStagingBuffers},
+            {"pendingRetiredTableBuffers", view.PendingRetiredTableBuffers},
+            {"totalPagesUploaded", view.TotalPagesUploaded},
+            {"totalFeedbackRequestsProcessed", view.TotalFeedbackRequestsProcessed},
+            {"activeUploadRingBytes", view.ActiveUploadRingBytes},
+            {"estimatedPoolVramBytes", view.EstimatedPoolVramBytes},
+            {"residentBundleIds", view.ResidentBundleIds},
+        });
+    }
+
+    return json{
+        {"available", true},
+        {"activeViewCount", report.ActiveViewCount},
+        {"retiredViewCount", report.RetiredViewCount},
+        {"destroyedBufferCount", report.DestroyedBufferCount},
+        {"totalPoolVramBytes", report.TotalPoolVramBytes},
+        {"views", std::move(viewsJson)},
+    };
+}
+
 } // namespace
 
 void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
@@ -87,6 +144,9 @@ void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
     // get_material_mip_streams — every material mip stream now, most need first. No parameters.
     server.RegisterHandler("get_material_mip_streams",
                            [](const EditorDebugServer::RequestContext&) -> json { return HandleMaterialMipStreams(); });
+    // get_virtual_material_stats — live virtual material pool, residency, and feedback metrics.
+    server.RegisterHandler("get_virtual_material_stats",
+                           [](const EditorDebugServer::RequestContext&) -> json { return HandleVirtualMaterialStats(); });
 }
 
 } // namespace GameEngine

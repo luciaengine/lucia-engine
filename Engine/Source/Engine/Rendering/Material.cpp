@@ -563,6 +563,14 @@ void Material::SetAlbedoCoverageKept(bool kept)
     MarkDirty();
 }
 
+void Material::SetVirtualMaterialBundleId(uint32_t bundleId)
+{
+    if (m_VirtualMaterialBundleId == bundleId)
+        return;
+    m_VirtualMaterialBundleId = bundleId;
+    MarkDirty();
+}
+
 void Material::SetTextureTransform(TextureSlot slot, float scaleX, float scaleY, float offsetX, float offsetY)
 {
     const uint32_t idx = static_cast<uint32_t>(slot);
