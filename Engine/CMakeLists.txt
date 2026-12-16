@@ -724,6 +724,9 @@ target_include_directories(RenderServices
 		$<TARGET_PROPERTY:PageStreaming,INTERFACE_INCLUDE_DIRECTORIES>
 		# WaterRippleFeature is queried per view in RenderServicesWorldPass.cpp; Ocean links into Engine alongside these objects.
 		$<TARGET_PROPERTY:Ocean,INTERFACE_INCLUDE_DIRECTORIES>
+		# TerrainRenderFeature & CBTRenderFeature are queried read-only by PathTracingNode.cpp; both modules link into Engine alongside these objects.
+		$<TARGET_PROPERTY:TerrainECS,INTERFACE_INCLUDE_DIRECTORIES>
+		$<TARGET_PROPERTY:CBTTerrainECS,INTERFACE_INCLUDE_DIRECTORIES>
 		# PageReflection reads the generated Core/EngineVersion.h header.
 		"${CMAKE_BINARY_DIR}/generated"
 )

@@ -40,6 +40,35 @@ class DDGISkinnedGeometry;
 class MaterialSystem;
 class RenderServices;
 
+// Outdoor terrain + water configuration passed into PathTracingService per view.
+struct PathTracingOutdoorDesc
+{
+    bool HasTerrain = false;
+    float TerrainCornerX = 0.0f;
+    float TerrainCornerZ = 0.0f;
+    float TerrainSizeX = 0.0f;
+    float TerrainSizeZ = 0.0f;
+    float TerrainOriginY = 0.0f;
+    float TerrainHeightScale = 1.0f;
+    float TerrainMinY = 0.0f;
+    float TerrainMaxY = 0.0f;
+    uint32_t TerrainHeightBindless = 0u;
+    uint32_t TerrainNormalBindless = 0u;
+    uint32_t TerrainColorBindless = 0u;
+    bool TerrainHeightNormalized = true;
+
+    bool HasWater = false;
+    float WaterY = 0.0f;
+    float WaterRoughness = 0.03f;
+    float WaterIor = 1.333f;
+    Mathematics::Vector3 WaterScatter{0.08f, 0.36f, 0.38f};
+    float WaterAbsorption = 0.25f;
+    float WaterTime = 0.0f;
+    float WaterWaveAmplitude = 0.06f;
+    float WaterWaveFreq = 0.35f;
+    float WaterFoamStrength = 0.15f;
+};
+
 // Native Lucia hardware ray-traced path tracer + edge-avoiding A-Trous denoiser.
 // Shares SceneAccelerationStructureService's BLAS pool, DDGISkinnedGeometry posed
 // buffers, GPUScene instances, MaterialSystem params & bindless textures, world
@@ -71,6 +100,8 @@ class PathTracingService
 
     bool CanDeclarePass() const;
     void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings);
+    void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
+    void SetOutdoorOverride(const PathTracingOutdoorDesc* outdoorDesc);
 
     Rendering::RenderGraph::RGTexture DeclareViewPass(
         RenderServices& services,
@@ -85,7 +116,10 @@ class PathTracingService
         Rendering::RenderGraph::RGTexture sceneDepth = {},
         Rendering::RenderGraph::RGTexture motionVectors = {},
         Rendering::RenderGraph::RGTexture normalRoughness = {},
-        Rendering::RenderGraph::RGTexture* outReactiveMask = nullptr);
+        Rendering::RenderGraph::RGTexture* outReactiveMask = nullptr,
+        Pipeline::PipelineBufferBindingRG heightFogParams = {},
+        Rendering::RenderGraph::RGTexture skyBackdrop = {},
+        const PathTracingOutdoorDesc* outdoorDesc = nullptr);
 
   private:
     struct RetiredInstanceBuffer
@@ -112,6 +146,14 @@ class PathTracingService
         size_t ReservoirBytes[2]{};
         Rendering::BufferHandle GiReservoirBuf[2]{};
         size_t GiReservoirBytes[2]{};
+        Rendering::BufferHandle WfCountersBuf{};
+        size_t WfCountersBytes = 0;
+        Rendering::BufferHandle WfStateBuf{};
+        size_t WfStateBytes = 0;
+        Rendering::BufferHandle WfRayPoolBuf{};
+        size_t WfRayPoolBytes = 0;
+        Rendering::BufferHandle WfQueuesBuf{};
+        size_t WfQueuesBytes = 0;
         uint32_t HistoryIndex = 0;
         Mathematics::Matrix4x4 PrevViewProj{};
         Mathematics::Vector3 PrevCameraPos{};
@@ -154,6 +196,8 @@ class PathTracingService
                                   const MaterialSystem* materials);
     void RebuildMaterialFlags(const MaterialSystem* materials);
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
+    bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
+    bool AllWavefrontPipelinesReady() const;
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;
     Rendering::GPUScene* m_GpuScene = nullptr;
@@ -189,6 +233,30 @@ class PathTracingService
     Rendering::ComputePipelineId m_CacheDecayPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_CacheDecayMeta;
     Rendering::DescriptorSetLayoutDesc m_CacheDecaySet0Layout{};
+    Rendering::ComputePipelineId m_WfRayGenPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfRayGenMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfRayGenSet0Layout{};
+    Rendering::ComputePipelineId m_WfPrepPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfPrepMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfPrepSet0Layout{};
+    Rendering::ComputePipelineId m_WfDiffusePipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfDiffuseMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfDiffuseSet0Layout{};
+    Rendering::ComputePipelineId m_WfGlossyPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfGlossyMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfGlossySet0Layout{};
+    Rendering::ComputePipelineId m_WfDeltaPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfDeltaMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfDeltaSet0Layout{};
+    Rendering::ComputePipelineId m_WfResolvePipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfResolveMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfResolveSet0Layout{};
+    std::vector<Rendering::GPUInstance> m_ExtraInstances;
+    Rendering::BufferHandle m_ActiveInstanceBuffer{};
+    size_t m_ActiveInstanceBytes = 0;
+    bool m_HasOutdoorOverride = false;
+    PathTracingOutdoorDesc m_OutdoorOverride{};
+    bool m_OutdoorActive = false;
     Rendering::BufferHandle m_EnvCdfBuf{};
     size_t m_EnvCdfBytes = 0;
     Rendering::BufferHandle m_RadianceCacheBuf{};

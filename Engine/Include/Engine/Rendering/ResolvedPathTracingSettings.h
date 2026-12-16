@@ -26,6 +26,7 @@ struct ResolvedPathTracingSettings {
     bool    RestirGi                   = true;
     bool    CheckerboardTracing        = false;
     bool    HybridGBufferPrimary       = true;
+    bool    WavefrontSorting           = true;
 };
 
 } // namespace Renderer

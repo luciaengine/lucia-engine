@@ -1,0 +1,41 @@
+#version 460
+
+// Wavefront indirect dispatch preparation kernel:
+// - When BounceIndex == 0: clears queue counters for both banks (0 and 1).
+// - When BounceIndex > 0: computes DispatchIndirect group counts (ceil(rayCount / 32), 1, 1)
+//   for read bank queues 0..2 and zeros ray counts in write bank queues 0..2.
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform PTWfPush
+{
+    uint SampleIndex;
+    uint BounceIndex;
+    uint ReadBank;
+    uint WriteBank;
+} uWfPush;
+
+layout(std430, set = 0, binding = 0) buffer PTWfCountersBuffer
+{
+    uvec4 ge_wfCounters[]; // [bank * 4u + queueId] = (groupCountX, 1, 1, rayCount)
+};
+
+void main()
+{
+    if (uWfPush.BounceIndex == 0u)
+    {
+        for (uint q = 0u; q < 8u; ++q)
+            ge_wfCounters[q] = uvec4(0u, 1u, 1u, 0u);
+        return;
+    }
+
+    uint rBase = uWfPush.ReadBank * 4u;
+    uint wBase = uWfPush.WriteBank * 4u;
+    for (uint q = 0u; q < 3u; ++q)
+    {
+        uint count = ge_wfCounters[rBase + q].w;
+        uint groups = (count + 31u) >> 5u;
+        ge_wfCounters[rBase + q] = uvec4(groups, 1u, 1u, count);
+        ge_wfCounters[wBase + q] = uvec4(0u, 1u, 1u, 0u);
+    }
+}

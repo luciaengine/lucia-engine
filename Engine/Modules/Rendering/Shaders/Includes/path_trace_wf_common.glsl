@@ -1,0 +1,93 @@
+// Shared Wavefront buffers, flags, and helpers for split-kernel path tracing:
+// Requires Includes/path_trace_core.glsl included first.
+#ifndef GE_PATH_TRACE_WF_COMMON_GLSL
+#define GE_PATH_TRACE_WF_COMMON_GLSL
+
+const uint kWfQueueDiffuse = 0u;
+const uint kWfQueueGlossy  = 1u;
+const uint kWfQueueDelta   = 2u;
+
+const uint kWfStateTracePixel     = 1u << 0;
+const uint kWfStateIsGlass        = 1u << 1;
+const uint kWfStateGbufferProxy   = 1u << 2;
+const uint kWfStatePrimaryOpaque  = 1u << 3;
+const uint kWfStateB1Valid        = 1u << 4;
+const uint kWfStateHasB1Cache     = 1u << 5;
+const uint kWfStateTermByCache    = 1u << 6;
+const uint kWfStatePrimarySpSpec  = 1u << 7;
+const uint kWfStateSampleUsedGi   = 1u << 8;
+
+const uint kWfRayPrimarySpec      = 1u << 0;
+const uint kWfRayPrevWasDelta     = 1u << 1;
+const uint kWfRayInWater          = 1u << 2;
+
+struct GE_PTWfState
+{
+    vec4 SampleDiff;      // rgb = sampleDiff, w = gBounce1Dist
+    vec4 SampleSpec;      // rgb = sampleSpec, w = 0
+    vec4 FrameDiff;       // rgb = frameDiff, w = outReservoirM
+    vec4 FrameSpec;       // rgb = frameSpec, w = 0
+    vec4 PrevHitAndFlags; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
+    vec4 B0StartDiff;     // xyz = b0StartDiff, w = 0
+    vec4 B0AfterTp;       // xyz = b0AfterTp, w = 0
+    vec4 B1Pos;           // xyz = b1FirstPos, w = 0
+    vec4 B1Norm;          // xyz = b1FirstNorm, w = 0
+    vec4 CachePos;        // xyz = b1CachePos, w = 0
+    vec4 CacheNorm;       // xyz = b1CacheNorm, w = 0
+    vec4 CacheTp;         // xyz = b1CacheTp, w = 0
+    vec4 CacheStart;      // xyz = b1CacheStartSum, w = 0
+};
+
+struct GE_PTWfRay
+{
+    vec4 OrigAndTMin;      // xyz = ro, w = tMin
+    vec4 DirAndPrevPdf;    // xyz = rd, w = prevBsdfPdf
+    vec4 ThroughputAndRng; // rgb = throughput, w = uintBitsToFloat(seed)
+    uvec4 Meta;            // x = pxIdx, y = bounceIdx, z = rayFlags, w = floatBitsToUint(prevLobeRoughness)
+};
+
+layout(push_constant) uniform PTWfPush
+{
+    uint SampleIndex;
+    uint BounceIndex;
+    uint ReadBank;
+    uint WriteBank;
+} uWfPush;
+
+layout(std430, set = 0, binding = 32) buffer PTWfCountersBuffer
+{
+    uvec4 ge_wfCounters[]; // [bank * 4u + queueId] = (groupCountX, 1, 1, rayCount)
+};
+
+layout(std430, set = 0, binding = 33) buffer PTWfStateBuffer
+{
+    GE_PTWfState ge_wfState[];
+};
+
+layout(std430, set = 0, binding = 34) buffer PTWfRayPoolBuffer
+{
+    GE_PTWfRay ge_wfRays[];
+};
+
+layout(std430, set = 0, binding = 35) buffer PTWfIndexQueuesBuffer
+{
+    uint ge_wfQueues[]; // [bank * 3u * totalPx + queueId * totalPx + idx]
+};
+
+void WfEnqueueRay(uint bank, uint queueId, uint pxIdx, uint totalPx)
+{
+    uint slot = atomicAdd(ge_wfCounters[bank * 4u + queueId].w, 1u);
+    if (slot < totalPx)
+        ge_wfQueues[bank * 3u * totalPx + queueId * totalPx + slot] = pxIdx;
+}
+
+uint WfClassifyHitQueue(GE_HitSurface hs, bool isWater)
+{
+    if (isWater || hs.TransWeight > 0.01 || hs.HasSss)
+        return kWfQueueDelta;
+    if (hs.Surf.Metalness > 0.4 || hs.Surf.Roughness < 0.25 || hs.Surf.ClearCoat > 0.25)
+        return kWfQueueGlossy;
+    return kWfQueueDiffuse;
+}
+
+#endif // GE_PATH_TRACE_WF_COMMON_GLSL

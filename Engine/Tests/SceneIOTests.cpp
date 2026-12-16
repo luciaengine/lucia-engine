@@ -4612,6 +4612,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     pt.RestirGi = false;
     pt.CheckerboardTracing = true;
     pt.HybridGBufferPrimary = false;
+    pt.WavefrontSorting = false;
     pt.InternalResolutionScale = 0.70f;
     pt.TemporalUpscale = false;
     w1.AddComponentImmediate(e, pt);
@@ -4636,6 +4637,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     EXPECT_FALSE(pt2->RestirGi);
     EXPECT_TRUE(pt2->CheckerboardTracing);
     EXPECT_FALSE(pt2->HybridGBufferPrimary);
+    EXPECT_FALSE(pt2->WavefrontSorting);
     EXPECT_FLOAT_EQ(pt2->InternalResolutionScale, 0.70f);
     EXPECT_FALSE(pt2->TemporalUpscale);
 }
