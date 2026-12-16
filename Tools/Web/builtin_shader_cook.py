@@ -162,6 +162,8 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "gtao_upsample": {"cs": "AmbientOcclusion/gtao_upsample.comp"},
     "gtao_temporal": {"cs": "AmbientOcclusion/gtao_temporal.comp"},
     "lens_flare": {"vs": "lens_flare.vert", "fs": "lens_flare.frag"},
+    "lake_surface": {"vs": "lake_surface.vert", "fs": "lake_surface.frag"},
+    "lake_underwater": {"vs": "fullscreen_noinput.vert", "fs": "lake_underwater.frag"},
     "sun_glare": {"vs": "sun_glare.vert", "fs": "sun_glare.frag"},
     "sun_glare_ms": {"vs": "sun_glare_ms.vert", "fs": "sun_glare.frag"},
     "sun_glare_casters": {"cs": "sun_glare_casters.comp"},

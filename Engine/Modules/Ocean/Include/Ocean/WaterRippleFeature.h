@@ -81,6 +81,7 @@ public:
     bool InjectSplash(uint64_t worldId, float worldX, float worldY, float worldZ,
                       float radiusMeters, float strength);
     float SampleHeightWorld(uint64_t worldId, uint64_t poolEntityBits, float worldX, float worldZ) const;
+    float SampleAnyHeightWorld(uint64_t worldId, float worldX, float worldY, float worldZ) const;
     uint64_t GetRevision(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPool(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPoolsInWorld(uint64_t worldId) const;

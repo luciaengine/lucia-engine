@@ -24,6 +24,7 @@ class PhysicsWorld;
 namespace GameEngine::Ocean
 {
 
+class LakeRenderFeature;
 class OceanRenderFeature;
 
 // Lifts each OceanBuoyancy + PhysicsBody entity at its submerged probes of four, and adds water drag.
@@ -42,8 +43,9 @@ public:
 private:
     // Samples the water at the four probes of one body at its current pose, and adds the lift and the drag.
     void ApplyBuoyancy(ECS::EntityHandle entity, const Components::OceanBuoyancy& buoyancy,
-                       const Components::PhysicsBody& body, OceanRenderFeature& feature,
-                       IOceanCollisionProvider& collision, Physics::PhysicsWorld& physics);
+                       const Components::PhysicsBody& body, OceanRenderFeature* feature,
+                       IOceanCollisionProvider* collision, LakeRenderFeature* lakeFeature,
+                       uint64 worldId, Physics::PhysicsWorld& physics);
     // Cancels and forgets the query of every body that this step did not visit.
     void CancelUnseenQueries(IOceanCollisionProvider& collision);
 

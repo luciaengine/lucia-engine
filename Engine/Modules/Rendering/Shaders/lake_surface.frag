@@ -15,28 +15,47 @@ layout(set = 0, binding = 0) uniform sampler2D uSurfaceAtlas;
 layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 2) uniform sampler2D uSceneDepth;
 layout(set = 0, binding = 3) uniform sampler2D uPlanarReflection;
-layout(set = 0, binding = 4) uniform sampler2D uRippleMap;
+layout(set = 0, binding = 4) uniform sampler2DArrayShadow shadowMap;
+layout(set = 0, binding = 5) uniform sampler2D uSkyBackdrop;
+layout(set = 0, binding = 6) uniform sampler2D uWaterRipplePool;
 
 layout(set = 0, binding = 8, std140) uniform LakeParams
 {
     vec4 CenterYaw;              // xyz = world center, w = cos(yaw)
     vec4 ExtentsSin;             // xy = halfExtents (m), z = sin(yaw), w = edgeFeather
-    vec4 GridShapeWind;          // x = divs, y = shape (0=ellipse,1=rect), z = windSpeed, w = windRad
+    vec4 GridShapeWind;          // x = divs, y = shape (0=ellipse,1=rect,2=spline), z = windSpeed, w = windRad
     vec4 TimeClarity;            // x = timeSec, y = clarity, z = swellAmp, w = rippleStrength
     vec4 AbsorptionRefr;         // rgb = absorption/m, a = refractionStrength
     vec4 BasinTintPolar;         // rgb = basin scatter tint, w = polarizingFilter (0/1)
     vec4 SkyReturnTintCaustics;  // rgb = deep sky return scatter, w = causticsStrength
     vec4 ShoreReflect;           // x = shoreFoamWidth, y = shoreFoamStrength, z = planarReflStrength, w = planarReflAvail
-    vec4 GlitterMisc;            // x = sunGlitterStrength, y = atlasMaxMip, zw = reserved
+    vec4 GlitterMisc;            // x = sunGlitterStrength, y = wetShoreHeight, z = hasSunShadows, w = hasHeightFog
     vec4 SunDir;                 // xyz = normalized toward sun, w = 1
     vec4 SunColor;               // rgb = linear sun irradiance
     vec4 SkyHorizon;             // rgb = sky horizon radiance
     vec4 SkyZenith;              // rgb = sky zenith radiance
     vec4 WhirlpoolPose;          // xy = local offset XZ (m), z = radius (m), w = depth (m)
     vec4 WhirlpoolCtrl;          // x = enabled (0/1), y = strength, zw = reserved
-    vec4 RippleBoundsXZ;         // xy = minXZ, zw = invSpanXZ
-    vec4 RippleParams;           // x = waterY, y = maxAmplitude, z = normalStrength, w = active (0/1)
+    vec4 RippleBoundsXZ;         // (minX, minZ, 1/spanX, 1/spanZ)
+    vec4 RippleParams;           // (waterY, heightBand, normalStrength, peakAmplitude)
+    vec4 PolygonInfo;            // x = pointCount, y = localOffsetX, z = localOffsetZ, w = featherMeters
+    vec4 PolygonPts[16];         // packed polygon vertices (xy = pt 2i, zw = pt 2i+1)
 } uLake;
+
+layout(set = 0, binding = 10, std140) uniform LakeShadowData
+{
+    mat4 shadowVP[4];
+    vec4 shadowSplits;
+    vec4 shadowParams;
+};
+#include "Ocean/ocean_sun_shadow.glsl"
+
+layout(set = 0, binding = 11, std140) uniform LakeHeightFogParamsBlock
+{
+#include "Includes/height_fog_params_fields.glsl"
+} HeightFogParams;
+#define GE_HEIGHT_FOG_BACKDROP uSkyBackdrop
+#include "Includes/height_fog_term.glsl"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 1) in vec3 vPosRel;
@@ -47,6 +66,38 @@ layout(location = 4) in float vShoreFade;
 layout(location = 0) out vec4 oColor;
 
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
+
+vec2 PolygonPoint(int idx)
+{
+    vec4 packedPt = uLake.PolygonPts[idx >> 1];
+    return ((idx & 1) == 0) ? packedPt.xy : packedPt.zw;
+}
+
+float LakePolygonSignedDistance(vec2 p, int n)
+{
+    float minDistSq = 1.0e12;
+    bool inside = false;
+    vec2 prev = PolygonPoint(n - 1);
+    for (int i = 0; i < n; ++i)
+    {
+        vec2 curr = PolygonPoint(i);
+        vec2 e = curr - prev;
+        vec2 w = p - prev;
+        float denom = dot(e, e);
+        float t = (denom > 1e-8) ? clamp(dot(w, e) / denom, 0.0, 1.0) : 0.0;
+        vec2 d = w - e * t;
+        minDistSq = min(minDistSq, dot(d, d));
+        if ((prev.y > p.y) != (curr.y > p.y))
+        {
+            float xInt = prev.x + (p.y - prev.y) * e.x / (curr.y - prev.y);
+            if (p.x < xInt)
+                inside = !inside;
+        }
+        prev = curr;
+    }
+    float dist = sqrt(minDistSq);
+    return inside ? -dist : dist;
+}
 
 float LakeEyeDepthFromRaw(float rawDepth, vec2 screenUV)
 {
@@ -145,7 +196,7 @@ float FilmFresnel(vec3 V, vec3 N, float pathMeters)
     return f * (0.43 + 0.57 * smoothstep(0.0, 0.13, pathMeters));
 }
 
-// Wind-aligned anisotropic GGX solar glint + low-sun arc adapted from Sierra Water's optics.js.
+// Wind-aligned anisotropic GGX solar glint adapted from Sierra Water's optics.js.
 vec3 DirectSunGlint(vec3 V, vec3 N, vec3 sunDir, vec3 sunColor, vec2 windDir, float windForce, float viewDist, float glitterGain)
 {
     if (glitterGain <= 1e-4)
@@ -190,23 +241,61 @@ vec2 TurnParcel(vec2 p, float d)
     return mat2(sc.y, -sc.x, sc.x, sc.y) * p * (1.0 + 0.303 * a);
 }
 
+vec2 SampleWaterRipplePoolSlope(vec3 worldPos, out float rippleFoam)
+{
+    rippleFoam = 0.0;
+    if (uLake.RippleBoundsXZ.z <= 0.0 || uLake.RippleBoundsXZ.w <= 0.0 || uLake.RippleParams.w <= 1e-5)
+        return vec2(0.0);
+    vec2 ruv = (worldPos.xz - uLake.RippleBoundsXZ.xy) * uLake.RippleBoundsXZ.zw;
+    if (any(lessThan(ruv, vec2(0.0))) || any(greaterThan(ruv, vec2(1.0))))
+        return vec2(0.0);
+    float dy = abs(worldPos.y - uLake.RippleParams.x);
+    float band = max(uLake.RippleParams.y, 0.05);
+    if (dy > band)
+        return vec2(0.0);
+    vec3 n = textureLod(uWaterRipplePool, ruv, 0.0).xyz * 2.0 - 1.0;
+    float rLen = length(n);
+    if (rLen <= 1e-4)
+        return vec2(0.0);
+    n /= rLen;
+    vec2 edge = min(ruv, 1.0 - ruv);
+    float edgeFade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+    float bandFade = 1.0 - smoothstep(band * 0.65, band, dy);
+    float mask = edgeFade * bandFade;
+    rippleFoam = smoothstep(0.10, 0.55, length(n.xz)) * mask;
+    return (-n.xz / max(abs(n.y), 0.15)) * mask;
+}
+
 void main()
 {
-    vec2 centered = vUv * 2.0 - 1.0;
-    float bd = (uLake.GridShapeWind.y > 0.5)
-        ? max(abs(centered.x), abs(centered.y))
-        : length(centered);
-    if (bd >= 1.0)
-        discard;
-
-    float feather = max(0.002, uLake.ExtentsSin.w);
-    float edgeMask = 1.0 - smoothstep(max(0.0, 1.0 - feather), 1.0, bd);
+    float edgeMask = 1.0;
+    int polyN = int(uLake.PolygonInfo.x + 0.5);
+    if (uLake.GridShapeWind.y > 1.5 && polyN >= 3)
+    {
+        float sdf = LakePolygonSignedDistance(vLocalXZ, min(polyN, 32));
+        if (sdf >= 0.0)
+            discard;
+        float featherM = max(0.08, uLake.PolygonInfo.w);
+        edgeMask = smoothstep(0.0, featherM, -sdf);
+    }
+    else
+    {
+        vec2 centered = vUv * 2.0 - 1.0;
+        float bd = (uLake.GridShapeWind.y > 0.5 && uLake.GridShapeWind.y < 1.5)
+            ? max(abs(centered.x), abs(centered.y))
+            : length(centered);
+        if (bd >= 1.0)
+            discard;
+        float feather = max(0.002, uLake.ExtentsSin.w);
+        edgeMask = 1.0 - smoothstep(max(0.0, 1.0 - feather), 1.0, bd);
+    }
     if (edgeMask <= 0.001)
         discard;
 
     vec3 eyeToFrag = vPosRel - ge_cameraPosRel.xyz;
     float viewDist = length(eyeToFrag);
-    vec3 V = -eyeToFrag / max(viewDist, 1e-4);
+    vec3 viewDir = eyeToFrag / max(viewDist, 1e-4);
+    vec3 V = -viewDir;
 
     float time = uLake.TimeClarity.x;
     float windForce = uLake.GridShapeWind.z;
@@ -234,7 +323,7 @@ void main()
 
     vec2 localSlope = ((sMacro.rg - 0.5) * 0.55 + (sMicro.rg - 0.5) * 0.38 + (sFine.rg - 0.5) * 0.26) * waveAmp;
 
-    // Whirlpool spiral slope & foam accumulation (from Sierra Water vortex-shader.js).
+    // Whirlpool spiral slope & upgraded dual-octave micro-bubble lace.
     float vortexAirWell = 0.0;
     float vortexFoam = 0.0;
     float vortexWash = 0.0;
@@ -258,26 +347,32 @@ void main()
             float k = smoothstep(0.0, 1.0, abs(2.0 * beat - 1.0));
             vec2 u = TurnParcel(p, (beat - 0.5) * 0.862);
             vec2 v = TurnParcel(p, (fract(beat + 0.5) - 0.5) * 0.862);
-            vec4 belt = mix(texture(uSurfaceAtlas, 0.14 * u), texture(uSurfaceAtlas, 0.14 * v), k);
-            vec4 film = mix(texture(uSurfaceAtlas, 0.52 * u), texture(uSurfaceAtlas, 0.52 * v), k);
+
+            vec4 belt = mix(texture(uSurfaceAtlas, 0.22 * u), texture(uSurfaceAtlas, 0.22 * v), k);
+            vec4 film = mix(texture(uSurfaceAtlas, 0.85 * u + (belt.rg - 0.5) * 0.14),
+                            texture(uSurfaceAtlas, 0.85 * v + (belt.rg - 0.5) * 0.14), k);
+            vec4 microFoam = mix(texture(uSurfaceAtlas, 2.35 * u + (film.rg - 0.5) * 0.10),
+                                 texture(uSurfaceAtlas, 2.35 * v + (film.rg - 0.5) * 0.10), k);
 
             float roll = theta + 2.42 * log(0.65 + r) - 0.75 * t;
-            float rough = (belt.b - 0.5) * 1.09 + (film.b - 0.5) * 0.64;
+            float rough = (belt.b - 0.5) * 0.92 + (film.b - 0.5) * 0.62 + (microFoam.b - 0.5) * 0.36;
             float a = roll + 0.24 * rough + 0.22 * sin(roll + 0.4 * t);
             float comb = 0.50 * sin(3.0 * a + 0.72 * sin(2.0 * a + 1.4 * t)) +
                          0.27 * sin(6.0 * a - 0.48 * t + 0.53 * sin(r * 0.81 - t)) +
                          0.19 * sin(11.0 * a + 0.81 * r - 2.1 * t) +
                          0.14 * cos(2.0 * a - 1.2 * t);
             float draw = 1.0 - smoothstep(1.8, 10.3, r);
-            float strap = smoothstep(0.17, 0.79, comb + 0.69 * rough);
-            float flecks = (belt.a - 0.45) * 1.4 + (film.a - 0.45) * 1.1;
-            float bands = 0.31 * strap + 0.24 * comb + 0.34 * draw + 0.45 * rough;
-            float bubbles = smoothstep(0.46, 1.08, bands + 0.55 * flecks);
+            float strap = smoothstep(0.19, 0.82, comb + 0.65 * rough);
+            float cellEdge = mix(film.a, microFoam.a, 0.55);
+            float flecks = smoothstep(0.42, 0.86, cellEdge) * 1.45 + (belt.a - 0.46) * 0.55;
+            float bands = 0.28 * strap + 0.22 * comb + 0.30 * draw + 0.40 * rough;
+            float bubbles = smoothstep(0.50, 1.12, bands + 0.58 * flecks) *
+                            (0.45 + 0.55 * smoothstep(0.28, 0.78, microFoam.a));
             float inner = r + (0.27 * comb + 0.28 * rough) * smoothstep(0.12, 1.28, r);
             vortexAirWell = smoothstep(0.13, 0.92, strength) * (1.0 - smoothstep(1.12, 3.24, inner));
-            vortexRimLight = clamp(0.59 + 0.43 * flecks + 0.38 * rough + 0.15 * comb, 0.14, 1.08);
+            vortexRimLight = clamp(0.62 + 0.40 * flecks + 0.34 * rough + 0.14 * comb, 0.16, 1.08);
             localSlope += wet * (0.58 + 0.94 * draw) *
-                          ((belt.rg - 0.5) * 0.42 + (film.rg - 0.5) * 0.30 +
+                          ((belt.rg - 0.5) * 0.38 + (film.rg - 0.5) * 0.28 +
                            e * (0.08 * sin(15.0 * a + 2.15 * r + 0.7 * t) + 0.12 * rough) +
                            side * (0.056 * comb));
             vortexFoam = bubbles * wet * smoothstep(0.55, 1.65, inner);
@@ -289,31 +384,49 @@ void main()
     float sYaw = uLake.ExtentsSin.z;
     vec2 worldSlopeXZ = vec2(cYaw * localSlope.x - sYaw * localSlope.y,
                              sYaw * localSlope.x + cYaw * localSlope.y);
+    vec3 worldPos = vPosRel + GE_ViewOrigin();
     float rippleFoam = 0.0;
-    if (uLake.RippleParams.w > 0.5 && uLake.RippleBoundsXZ.z > 0.0 && uLake.RippleBoundsXZ.w > 0.0)
-    {
-        vec3 worldPos = GE_ViewAbsolutePoint(vPosRel);
-        vec2 rUv = (worldPos.xz - uLake.RippleBoundsXZ.xy) * uLake.RippleBoundsXZ.zw;
-        if (rUv.x >= 0.0 && rUv.x <= 1.0 && rUv.y >= 0.0 && rUv.y <= 1.0)
-        {
-            vec2 rEdge = smoothstep(vec2(0.0), vec2(0.08), rUv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - rUv);
-            float rMask = rEdge.x * rEdge.y;
-            vec3 rNorm = texture(uRippleMap, rUv).rgb * 2.0 - 1.0;
-            float rLen = length(rNorm);
-            if (rLen > 1e-4)
-            {
-                rNorm /= rLen;
-                vec2 rSlope = -rNorm.xz / max(abs(rNorm.y), 0.15);
-                worldSlopeXZ += rSlope * rMask;
-                rippleFoam = smoothstep(0.10, 0.55, length(rNorm.xz)) * rMask;
-            }
-        }
-    }
+    worldSlopeXZ += SampleWaterRipplePoolSlope(worldPos, rippleFoam) * vShoreFade;
+
+    bool underwaterSide = (dot(V, vBaseNormal) < 0.0);
     vec3 N = normalize(vBaseNormal + vec3(-worldSlopeXZ.x, 0.0, -worldSlopeXZ.y));
+    if (underwaterSide)
+        N = -N;
     if (dot(N, V) < 0.0)
-        N = normalize(vec3(N.x, abs(N.y), N.z));
+        N = normalize(vec3(N.x, abs(N.y) * (underwaterSide ? -1.0 : 1.0), N.z));
 
     vec2 screenUV = clamp(gl_FragCoord.xy * ge_screenSize.zw, vec2(0.0), vec2(1.0));
+    float preExp = max(GE_PreExposure(), 1.0e-6);
+    vec3 sunDir = normalize(uLake.SunDir.xyz);
+    vec3 sunRad = uLake.SunColor.rgb;
+    vec3 skyAmb = 0.55 * uLake.SkyHorizon.rgb + 0.45 * uLake.SkyZenith.rgb;
+
+    float sunVis = (uLake.GlitterMisc.z > 0.5) ? saturate(OceanSunVisibility(vPosRel)) : 1.0;
+
+    // Viewed from beneath the surface: Snell's window into sky + total internal reflection outside critical angle.
+    if (underwaterSide)
+    {
+        float cosTheta = saturate(dot(V, N));
+        vec3 refrAir = refract(-V, N, 1.333);
+        float tirMask = (dot(refrAir, refrAir) < 1e-4) ? 1.0 : smoothstep(0.60, 0.72, 1.0 - cosTheta * cosTheta);
+        vec3 airDir = (dot(refrAir, refrAir) > 1e-4) ? refrAir : reflect(-V, N);
+        vec3 skyThrough = mix(uLake.SkyHorizon.rgb, uLake.SkyZenith.rgb, pow(saturate(abs(airDir.y)), 0.65));
+        float sunDisk = pow(saturate(dot(normalize(airDir), sunDir)), 48.0) * sunVis;
+        skyThrough += sunRad * sunDisk * 0.45;
+        vec3 tirDeep = (uLake.BasinTintPolar.rgb * 0.85 + uLake.SkyReturnTintCaustics.rgb * 0.35) *
+                       (sunRad * 0.28 * sunVis + skyAmb * 0.65);
+        vec3 underCol = mix(skyThrough, tirDeep, saturate(tirMask));
+        if (uLake.GlitterMisc.w > 0.5)
+        {
+            vec3 fogS = vec3(0.0);
+            float fogT = 1.0;
+            GE_HeightFogSurface(ge_cameraPosRel.xyz, viewDir, viewDist, screenUV, fogS, fogT);
+            underCol = underCol * fogT + fogS;
+        }
+        oColor = vec4(underCol * preExp, edgeMask * 0.92);
+        return;
+    }
+
     float fragEyeZ = LakeEyeDepthFromRaw(gl_FragCoord.z, screenUV);
     float baseRaw = texture(uSceneDepth, screenUV).r;
     float baseSceneEye = LakeEyeDepthFromRaw(baseRaw, screenUV);
@@ -342,25 +455,21 @@ void main()
     float rayPath = verticalDrop / max(0.45, -ray.y);
     float downPath = verticalDrop * 1.193;
 
-    float preExp = max(GE_PreExposure(), 1.0e-6);
-    vec3 sunDir = normalize(uLake.SunDir.xyz);
-    vec3 sunRad = uLake.SunColor.rgb;
-    vec3 skyAmb = 0.55 * uLake.SkyHorizon.rgb + 0.45 * uLake.SkyZenith.rgb;
-
     float nl = saturate(dot(N, sunDir));
-    vec3 sceneIrradiance = (sunRad / 3.14159265) * (0.28 + 0.72 * nl) + skyAmb * 0.85;
+    vec3 directIr = (sunRad / 3.14159265) * (0.28 + 0.72 * nl) * sunVis;
+    vec3 sceneIrradiance = directIr + skyAmb * 0.85;
 
-    // Sample refracted seabed and apply Sierra Water bed caustics.
+    // Sample refracted seabed and apply shadow-gated Sierra Water bed caustics.
     vec3 bottom = (refrRaw > 1.0e-6)
         ? (texture(uSceneColor, grabUV).rgb / preExp)
         : (uLake.BasinTintPolar.rgb * 0.35 * sceneIrradiance);
 
-    if (refrRaw > 1.0e-6 && uLake.SkyReturnTintCaustics.a > 0.01)
+    if (refrRaw > 1.0e-6 && uLake.SkyReturnTintCaustics.a > 0.01 && sunVis > 0.01)
     {
         float caustics = LakeBedCaustics(vLocalXZ, verticalDrop,
                                          max(0.35, windForce), sunDir,
                                          time, windDir, viewDist);
-        bottom *= caustics;
+        bottom *= mix(1.0, caustics, sunVis);
     }
 
     // Sierra Water 3-band spectral clear-water absorption + volumetric emerald/sky-return scatter.
@@ -379,10 +488,17 @@ void main()
                  uLake.SkyReturnTintCaustics.rgb * clearBasin * aperture;
     vec3 scatterRadiance = basin * sceneIrradiance;
 
-    // 0.56278 = (n_air / n_water)^2 emergence radiance scaling.
     vec3 waterBody = scatterRadiance * veil + bottom * transmission * 0.56278;
 
-    // Planar reflection (world pass has pre-exposure = 1) + physical sky gradient fallback.
+    // Wet shore darkening + sheen in the shallow shore zone.
+    float wetBand = uLake.GlitterMisc.y;
+    if (haveBed && wetBand > 1e-3 && basePath < wetBand)
+    {
+        float bankWet = 1.0 - smoothstep(0.0, wetBand, basePath);
+        waterBody *= 1.0 - 0.30 * bankWet;
+    }
+
+    // Planar reflection + physical sky gradient fallback.
     vec3 R = reflect(-V, N);
     R.y = max(R.y, 0.004);
     vec3 skyFallback = mix(uLake.SkyHorizon.rgb, uLake.SkyZenith.rgb, pow(saturate(R.y), 0.65));
@@ -403,18 +519,18 @@ void main()
     float fresnel = FilmFresnel(V, N, rayPath);
     vec3 color = mix(waterBody, reflected, fresnel);
 
-    // Wind-aligned anisotropic solar glitter.
+    // Shadow-gated wind-aligned anisotropic solar glitter.
     color += DirectSunGlint(V, N, sunDir, sunRad * 0.0085, windDir, windForce, viewDist, uLake.GlitterMisc.x) *
-             (0.35 + 0.65 * (1.0 - fresnel));
+             (0.35 + 0.65 * (1.0 - fresnel)) * sunVis;
 
-    // Shoreline swash flecks & shallow contact meniscus (from Sierra Water swashLine).
+    // Shoreline swash flecks & shallow contact meniscus.
     float foamWidth = uLake.ShoreReflect.x;
     float foamStrength = uLake.ShoreReflect.y;
     if (haveBed && foamWidth > 1e-3 && foamStrength > 1e-3 && basePath < foamWidth)
     {
         float shallowMask = 1.0 - smoothstep(0.015, foamWidth, basePath);
-        float bankWet = 1.0 - smoothstep(0.0, 0.12 * foamWidth + 0.03, basePath);
-        color *= 1.0 - 0.28 * bankWet;
+        float bankWet = 1.0 - smoothstep(0.0, 0.14 * foamWidth + 0.03, basePath);
+        color *= 1.0 - 0.24 * bankWet;
 
         float waveCrest = smoothstep(-0.01, 0.03, sMicro.b - 0.5);
         float flecks = smoothstep(0.50, 0.84, sFine.a + 0.55 * (sMicro.r - 0.5) + 0.35 * (sMacro.b - 0.5));
@@ -424,7 +540,7 @@ void main()
         color = mix(color, bubbleColor, saturate(foam));
     }
 
-    // Whirlpool intake shading: aerated teal collar, dark central cavity, spiraling bubble lace.
+    // Whirlpool intake shading: aerated teal collar, dark central cavity, micro-bubble lace.
     if (vortexWash > 0.001 || vortexAirWell > 0.001 || vortexFoam > 0.001)
     {
         vec3 suspended = vec3(0.046, 0.234, 0.232) * sceneIrradiance;
@@ -439,6 +555,15 @@ void main()
     {
         vec3 splashFoam = vec3(0.82, 0.90, 0.92) * sceneIrradiance;
         color = mix(color, splashFoam, saturate(rippleFoam * 0.45));
+    }
+
+    // Height fog matching the scene forward pass.
+    if (uLake.GlitterMisc.w > 0.5)
+    {
+        vec3 fogScatter = vec3(0.0);
+        float fogTransmittance = 1.0;
+        GE_HeightFogSurface(ge_cameraPosRel.xyz, viewDir, viewDist, screenUV, fogScatter, fogTransmittance);
+        color = color * fogTransmittance + fogScatter;
     }
 
     float waterContactAlpha = haveBed ? smoothstep(0.0, 0.035, basePath) : 1.0;

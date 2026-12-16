@@ -428,6 +428,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/SkyboxInspector.cpp
 	Source/Inspectors/OceanWaveSpectrumInspector.cpp
 	Source/Inspectors/OceanDepthCacheSourceInspector.cpp
+	Source/Inspectors/LakeSurfaceInspector.cpp
 	Source/Ocean/OceanDepthCacheSave.cpp
 	Source/Inspectors/Particles/ParticleInspector.cpp
 	Source/Inspectors/Particles/Controls/ParticlePreviewControls.cpp

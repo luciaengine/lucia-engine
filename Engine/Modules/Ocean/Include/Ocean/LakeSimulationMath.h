@@ -5,12 +5,15 @@
 // (Copyright (c) 2026 Rehan and Sierra Water contributors).
 
 #include "Mathematics/Interpolation.h"
+#include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <vector>
 
 namespace GameEngine::Ocean
@@ -124,6 +127,84 @@ inline float EvaluateLakeSwellHeight(float localX,
         h += m.amp * std::cos(a);
     }
     return h * std::max(0.0f, windForce) * std::max(0.0f, swellAmplitude) * Math::Clamp01(shoreFade);
+}
+
+inline constexpr uint32_t kMaxLakeSplinePolygonPoints = 32u;
+
+struct LakeSurfaceSample
+{
+    bool Valid = false;
+    float Height = 0.0f;
+    Mathematics::Vector3 Normal{0.0f, 1.0f, 0.0f};
+    Mathematics::Vector3 VelocityWS{0.0f, 0.0f, 0.0f};
+    float DistanceToShore = 0.0f;
+    uint64_t LakeEntityBits = 0u;
+};
+
+// Signed 2D distance to a closed polygon in XZ (negative inside, positive outside).
+inline float EvaluatePolygonSignedDistance2D(float px, float pz, std::span<const Mathematics::Vector2> poly)
+{
+    const size_t n = poly.size();
+    if (n < 3u)
+        return std::numeric_limits<float>::max();
+
+    float minDistSq = std::numeric_limits<float>::max();
+    bool inside = false;
+    for (size_t i = 0, j = n - 1; i < n; j = i++)
+    {
+        const float ax = poly[j].x;
+        const float az = poly[j].y;
+        const float bx = poly[i].x;
+        const float bz = poly[i].y;
+
+        const float ex = bx - ax;
+        const float ez = bz - az;
+        const float wx = px - ax;
+        const float wz = pz - az;
+        const float denom = ex * ex + ez * ez;
+        const float t = (denom > 1e-10f) ? Math::Clamp01((wx * ex + wz * ez) / denom) : 0.0f;
+        const float dx = wx - ex * t;
+        const float dz = wz - ez * t;
+        minDistSq = std::min(minDistSq, dx * dx + dz * dz);
+
+        const bool crosses = ((az > pz) != (bz > pz));
+        if (crosses)
+        {
+            const float xIntersect = ax + (pz - az) * ex / (bz - az);
+            if (px < xIntersect)
+                inside = !inside;
+        }
+    }
+    const float dist = std::sqrt(minDistSq);
+    return inside ? -dist : dist;
+}
+
+// Analytical tangential swirl + inward pull velocity (m/s) in lake-local XZ around a whirlpool core.
+inline Mathematics::Vector2 EvaluateLakeWhirlpoolVelocityXZ(float dx,
+                                                             float dz,
+                                                             float radiusMeters,
+                                                             float strength)
+{
+    if (strength <= 0.0f || radiusMeters <= 1e-4f)
+        return {0.0f, 0.0f};
+    const float dist = std::hypot(dx, dz);
+    const float r = dist / radiusMeters;
+    if (r >= 20.0f || dist <= 1e-4f)
+        return {0.0f, 0.0f};
+
+    const float rim = 1.0f - Math::SmoothStep(11.0f, 20.0f, r);
+    const float coreTaper = Math::SmoothStep(0.08f, 0.75f, r);
+    const float falloff = rim * coreTaper / (1.0f + 0.35f * r * r);
+    const float invDist = 1.0f / dist;
+    const float rx = dx * invDist;
+    const float rz = dz * invDist;
+    // Right-handed clockwise/counter-clockwise tangent matching theta + log(r) - omega*t spiral.
+    const float tx = -rz;
+    const float tz = rx;
+    const float clampedStrength = std::clamp(strength, 0.0f, 2.0f);
+    const float swirlSpeed = 2.4f * clampedStrength * falloff;
+    const float radialPull = 0.65f * clampedStrength * falloff;
+    return {tx * swirlSpeed - rx * radialPull, tz * swirlSpeed - rz * radialPull};
 }
 
 } // namespace GameEngine::Ocean

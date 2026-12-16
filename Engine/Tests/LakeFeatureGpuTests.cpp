@@ -568,3 +568,218 @@ TEST(LakeFeatureGpuTests, LakeSurfacePerturbsFromOverlappingWaterRipplePoolOnHea
     services.Shutdown();
     device->Shutdown();
 }
+
+TEST(LakeFeatureGpuTests, DrawsSplineShapedLakeAndUnderwaterOverlayAndWaterRipplePoolOnHeadlessGpu)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    {
+        using namespace Rendering;
+        namespace P = Engine::Renderer::Pipeline;
+
+        constexpr uint32_t kSize = 64u;
+        constexpr uint64_t kWorldId = 987u;
+
+        // Top-down ortho camera covering [-25, +25] in X and Z (screen right = +X, screen up = +Z or -Z depending on lookAt up).
+        const auto cameraId = services.Views().AllocateCamera("LakeSplineCam");
+        CameraData camera{};
+        const glm::mat4 viewMat = glm::lookAtLH(glm::vec3(0.0f, 12.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f),
+                                                glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::mat4 projMat = MakeOrthoReverseZLH(25.0f, 0.5f, 50.0f);
+        camera.view = Mathematics::Matrix4x4(viewMat);
+        camera.proj = Mathematics::Matrix4x4(projMat);
+        camera.viewProj = Mathematics::Matrix4x4(projMat * viewMat);
+        camera.cameraPos = Mathematics::Vector4(0.0f, 12.0f, 0.0f, 1.0f);
+        services.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.5f, 50.0f});
+
+        const auto viewId = services.Views().AllocateView("LakeSplineView", cameraId);
+        services.Views().SetViewWorldId(viewId, kWorldId);
+        services.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+
+        auto& lakeFeature = services.EnsureFeature<LakeRenderFeature>();
+        auto& rippleFeature = services.EnsureFeature<WaterRippleFeature>();
+
+        WaterRipplePoolSnapshot poolSnap{};
+        poolSnap.EntityBits = 12u;
+        poolSnap.Desc.BoundsMinXZ = {-20.0f, -20.0f};
+        poolSnap.Desc.BoundsMaxXZ = {20.0f, 20.0f};
+        poolSnap.Desc.Width = 64u;
+        poolSnap.Desc.Height = 64u;
+        poolSnap.Desc.MaxAmplitude = 0.25f;
+        poolSnap.WaterY = 0.0f;
+        const WaterRipplePoolSnapshot pools[] = {poolSnap};
+        WaterRippleImpulse imp{};
+        imp.FromX = -6.0f;
+        imp.FromZ = -6.0f;
+        imp.ToX = -6.0f;
+        imp.ToZ = -6.0f;
+        imp.WorldY = 0.0f;
+        imp.RadiusMeters = 1.2f;
+        imp.Strength = 0.22f;
+        imp.IsTrail = false;
+        const WaterRippleImpulse imps[] = {imp};
+        rippleFeature.SyncPools(services, kWorldId, pools, imps, 0.016f);
+
+        // Concave L-shape lake covering [-16, +16]^2 minus (+X, +Z) bay [0, +16]^2.
+        LakeSnapshot snap{};
+        snap.EntityBits = 200u;
+        snap.Center = {0.0f, 0.0f, 0.0f};
+        snap.ScaledHalfExtents = {17.0f, 17.0f};
+        snap.Surface.Shape = Components::LakeShape::Spline;
+        snap.Surface.GridDivisions = 48u;
+        snap.Surface.PlanarReflections = false;
+        snap.Surface.UnderwaterTint = true;
+        snap.SplinePolygonLocalXZ = {
+            {-16.0f, -16.0f}, {16.0f, -16.0f}, {16.0f, 0.0f},
+            {0.0f, 0.0f},     {0.0f, 16.0f},   {-16.0f, 16.0f},
+        };
+
+        // Elevated second lake far off to the side to exercise multi-elevation snapshot handling.
+        LakeSnapshot highSnap = snap;
+        highSnap.EntityBits = 201u;
+        highSnap.Center = {40.0f, 8.0f, 0.0f};
+        highSnap.Surface.Shape = Components::LakeShape::Ellipse;
+        highSnap.ScaledHalfExtents = {8.0f, 8.0f};
+        highSnap.SplinePolygonLocalXZ.clear();
+
+        LakeLightingState lighting{};
+        lighting.SunDirToLight = {0.35f, 0.75f, 0.55f};
+        lighting.SunColor = {2.5f, 2.4f, 2.2f};
+        lighting.SkyHorizon = {0.6f, 0.72f, 0.85f};
+        lighting.SkyZenith = {0.22f, 0.42f, 0.72f};
+        lighting.TimeSeconds = 1.5f;
+
+        const LakeSnapshot lakes[] = {snap, highSnap};
+        lakeFeature.SyncLakes(services, kWorldId, lakes, lighting);
+
+        P::RenderPipelineNodeRegistry registry;
+        ASSERT_TRUE(registry.Register("ViewParamsUpload",
+                                      [] { return std::make_unique<P::Nodes::ViewParamsUploadNode>(); }, true));
+        ASSERT_TRUE(registry.Register("Ocean", [] { return std::make_unique<OceanRenderNode>(); }, true));
+
+        P::RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "LakeSplineUnderwaterTest";
+        P::RenderPipelineBlueprint::Pass upload{};
+        upload.id = "Params";
+        upload.type = "ViewParamsUpload";
+        upload.enabled = upload.perView = true;
+        upload.passJson = R"({"buffer":"ViewParams"})";
+        P::RenderPipelineBlueprint::Pass ocean{};
+        ocean.id = "OceanUnderwater";
+        ocean.type = "Ocean";
+        ocean.enabled = ocean.perView = true;
+        ocean.passJson = R"({"mode":"underwater"})";
+        blueprint.passes = {upload, ocean};
+
+        P::RenderPipelineInstance pipeline(services, registry);
+        pipeline.SetBlueprint(blueprint);
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        auto renderAndReadback = [&](uint64_t frameIndex, std::vector<glm::vec4>& outPixels)
+        {
+            frame.BeginFrame(frameIndex);
+            TextureDesc colorDesc{};
+            colorDesc.width = kSize;
+            colorDesc.height = kSize;
+            colorDesc.depth = colorDesc.mipLevels = colorDesc.arrayLayers = colorDesc.sampleCount = 1u;
+            colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                    TextureUsage::TransferSrc);
+            const auto colorRg = frame.CreateTexture("LakeSplineColor", colorDesc);
+
+            TextureDesc depthDesc = colorDesc;
+            depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+            depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+            const auto depthRg = frame.CreateTexture("LakeSplineDepth", depthDesc);
+
+            frame.AddPass(
+                "ClearSplineTargets", PassPhase::kDefault,
+                [colorRg, depthRg](RenderGraph::RGPassBuilder& p)
+                {
+                    p.AttachColor(0u, colorRg,
+                                  {.Load = RenderGraph::RGLoadOp::Clear,
+                                   .Store = RenderGraph::RGStoreOp::Store,
+                                   .Clear = {.Color = {0.0f, 0.0f, 0.0f, 1.0f}}});
+                    p.AttachDepth(depthRg,
+                                  {.Load = RenderGraph::RGLoadOp::Clear,
+                                   .Store = RenderGraph::RGStoreOp::Store,
+                                   .Clear = {.Depth = 0.0f}},
+                                  RenderGraph::RGDepthAccess::ReadWrite);
+                },
+                [](RenderGraph::RGContext&) {});
+
+            std::vector<P::ViewTargetsRG> targets{{viewId, colorRg, depthRg, {}}};
+            pipeline.Declare(frame, targets, services.Views().GetViews());
+
+            auto ticket = RequestTextureReadbackRG(device.get(), frame, colorRg, "LakeSplineReadback");
+            ASSERT_NE(ticket, nullptr);
+
+            frame.Execute();
+            OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+            device->WaitForIdle();
+
+            ViewReadbackResult readback{};
+            ASSERT_TRUE(ticket->TryGet(readback));
+            outPixels.resize(size_t(kSize) * size_t(kSize));
+            for (uint32_t py = 0; py < kSize; ++py)
+            {
+                const uint8_t* row = readback.pixels.data() + size_t(py) * size_t(kSize) * 8u;
+                for (uint32_t px = 0; px < kSize; ++px)
+                {
+                    uint16_t h[4] = {};
+                    std::memcpy(h, row + size_t(px) * 8u, 8u);
+                    outPixels[size_t(py) * kSize + px] = glm::vec4(
+                        glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]), glm::unpackHalf1x16(h[2]),
+                        glm::unpackHalf1x16(h[3]));
+                }
+            }
+        };
+
+        std::vector<glm::vec4> abovePixels;
+        ASSERT_NO_FATAL_FAILURE(renderAndReadback(1u, abovePixels));
+
+        uint32_t litCount = 0u;
+        uint32_t darkCount = 0u;
+        for (const auto& p : abovePixels)
+        {
+            ASSERT_FALSE(std::isnan(p.r) || std::isnan(p.g) || std::isnan(p.b));
+            if (std::max({p.r, p.g, p.b}) > 0.02f)
+                ++litCount;
+            else
+                ++darkCount;
+        }
+        EXPECT_GT(litCount, 200u) << "Spline lake interior should render visible water pixels";
+        EXPECT_GT(darkCount, 200u) << "Spline lake concave cutout and outer margin should remain unlit";
+
+        // Submerge the camera inside the lake at (-6, -2, -6) looking upward through Snell's window.
+        const glm::mat4 uwView = glm::lookAtLH(glm::vec3(-6.0f, -2.0f, -6.0f), glm::vec3(-6.0f, 1.0f, -2.0f),
+                                               glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::mat4 uwProj = glm::perspectiveFovLH(glm::radians(60.0f), 1.0f, 1.0f, 50.0f, 0.2f);
+        camera.view = Mathematics::Matrix4x4(uwView);
+        camera.proj = Mathematics::Matrix4x4(uwProj);
+        camera.viewProj = Mathematics::Matrix4x4(uwProj * uwView);
+        camera.cameraPos = Mathematics::Vector4(-6.0f, -2.0f, -6.0f, 1.0f);
+        services.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.2f, 50.0f});
+
+        std::vector<glm::vec4> underwaterPixels;
+        ASSERT_NO_FATAL_FAILURE(renderAndReadback(2u, underwaterPixels));
+
+        float maxChannel = 0.0f;
+        for (const auto& p : underwaterPixels)
+        {
+            ASSERT_FALSE(std::isnan(p.r) || std::isnan(p.g) || std::isnan(p.b));
+            maxChannel = std::max({maxChannel, p.r, p.g, p.b});
+        }
+        EXPECT_GT(maxChannel, 0.01f) << "Submerged lake camera should render underwater overlay without NaNs";
+    }
+    services.Shutdown();
+    device->Shutdown();
+}

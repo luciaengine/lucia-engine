@@ -1,4 +1,5 @@
 #include "Ocean/Systems/OceanBuoyancySystem.h"
+#include "Ocean/LakeRenderFeature.h"
 #include "Ocean/OceanCollisionProvider.h"
 #include "Ocean/OceanRenderFeature.h"
 
@@ -39,18 +40,25 @@ void OceanBuoyancySystem::Update(ECS::World& world, float32 /*deltaTime*/)
     ++m_Step;
     if (!m_RenderServices)
         return;
-    auto* feature = m_RenderServices->GetFeature<OceanRenderFeature>();
-    if (!feature || !feature->HasOcean())
+    auto* oceanFeature = m_RenderServices->GetFeature<OceanRenderFeature>();
+    auto* lakeFeature = m_RenderServices->GetFeature<LakeRenderFeature>();
+    const bool hasOcean = oceanFeature && oceanFeature->HasOcean();
+    const bool hasLakes = lakeFeature && lakeFeature->HasLakesInWorld(world.GetWorldId());
+    if (!hasOcean && !hasLakes)
         return;
     auto* physics = PhysicsECS::PhysicsWorldService::TryGet();
     if (!physics)
         return;
-    IOceanCollisionProvider& collision = feature->GetCollisionProvider();
+    IOceanCollisionProvider* collision = hasOcean ? &oceanFeature->GetCollisionProvider() : nullptr;
 
     world.Query<ECS::Read<Components::OceanBuoyancy>, ECS::Read<Components::PhysicsBody>>().Each(
         [&](ECS::EntityHandle entity, const Components::OceanBuoyancy& buoyancy, const Components::PhysicsBody& body)
-        { ApplyBuoyancy(entity, buoyancy, body, *feature, collision, *physics); });
-    CancelUnseenQueries(collision);
+        {
+            ApplyBuoyancy(entity, buoyancy, body, hasOcean ? oceanFeature : nullptr, collision,
+                          hasLakes ? lakeFeature : nullptr, world.GetWorldId(), *physics);
+        });
+    if (collision)
+        CancelUnseenQueries(*collision);
 }
 
 void OceanBuoyancySystem::CancelUnseenQueries(IOceanCollisionProvider& collision)
@@ -67,24 +75,18 @@ void OceanBuoyancySystem::CancelUnseenQueries(IOceanCollisionProvider& collision
 }
 
 void OceanBuoyancySystem::ApplyBuoyancy(ECS::EntityHandle entity, const Components::OceanBuoyancy& buoyancy,
-                                        const Components::PhysicsBody& body, OceanRenderFeature& feature,
-                                        IOceanCollisionProvider& collision, Physics::PhysicsWorld& physics)
+                                        const Components::PhysicsBody& body, OceanRenderFeature* feature,
+                                        IOceanCollisionProvider* collision, LakeRenderFeature* lakeFeature,
+                                        uint64 worldId, Physics::PhysicsWorld& physics)
 {
     if (!body.body.IsValid())
         return;
 
-    // The pose of the body that the coming step starts from. The WorldTransform holds the
-    // pose of the last writeback, which is older than the steps that this frame already ran.
     const Physics::Transform pose = physics.GetBodyTransform(body.body);
-    // Unit axes, so ProbeRadius is a world-space footprint (meters) at any transform scale,
-    // as Draft and WaterLineOffset are.
     const Mathematics::Vector3 axisX = pose.rotation.Rotate(Mathematics::Vector3(1.0f, 0.0f, 0.0f));
     const Mathematics::Vector3 axisZ = pose.rotation.Rotate(Mathematics::Vector3(0.0f, 0.0f, 1.0f));
     const float32 probeRadius = buoyancy.ProbeRadius;
 
-    // Each probe is an offset from the body's exact position, added in double, so the force
-    // points keep their arms about the center of mass at any distance from the world origin.
-    // The ocean's surface queries read the waves at the exact probes.
     Mathematics::WorldPosition probes[kProbeCount]{};
     for (uint32 i = 0u; i < kProbeCount; ++i)
     {
@@ -93,32 +95,49 @@ void OceanBuoyancySystem::ApplyBuoyancy(ECS::EntityHandle entity, const Componen
         probes[i] = pose.position + offset;
     }
 
-    // No insert or erase in m_Queries happens before the last use of this reference.
-    QueryState& queryState = m_Queries.GetOrInsert(entity);
-    queryState.LastSeenStep = m_Step;
     OceanSurfaceSample water[kProbeCount]{};
     OceanCurrentSample current[kProbeCount]{};
-    uint32 resultCount = 0u;
-    const bool haveProviderResult = queryState.Handle != 0u &&
-                                    collision.CopyResults(queryState.Handle, water, current, kProbeCount,
-                                                          &resultCount) &&
-                                    resultCount == kProbeCount;
-    if (!haveProviderResult)
+    if (feature && collision)
     {
-        // Normally only the steps of the first frame of a query come here. The sample uses the Gerstner waves
-        // or a readback that is ready. It never waits for GPU work and never reports flat water as valid.
-        feature.SampleSurfaces(probes, kProbeCount, water);
-        for (uint32 i = 0u; i < kProbeCount; ++i)
-            current[i] = feature.SampleFlow(probes[i]);
+        QueryState& queryState = m_Queries.GetOrInsert(entity);
+        queryState.LastSeenStep = m_Step;
+        uint32 resultCount = 0u;
+        const bool haveProviderResult = queryState.Handle != 0u &&
+                                        collision->CopyResults(queryState.Handle, water, current, kProbeCount,
+                                                               &resultCount) &&
+                                        resultCount == kProbeCount;
+        if (!haveProviderResult)
+        {
+            feature->SampleSurfaces(probes, kProbeCount, water);
+            for (uint32 i = 0u; i < kProbeCount; ++i)
+                current[i] = feature->SampleFlow(probes[i]);
+        }
+
+        OceanCollisionQueryDesc query{};
+        query.Owner = entity.Bits() + 1u;
+        query.MinimumSpatialLength = std::max(probeRadius * 0.5f, 0.0f);
+        query.Points = probes;
+        query.Count = kProbeCount;
+        query.Fields = OceanQueryField::All;
+        queryState.Handle = collision->Submit(query);
     }
 
-    OceanCollisionQueryDesc query{};
-    query.Owner = entity.Bits() + 1u;
-    query.MinimumSpatialLength = std::max(probeRadius * 0.5f, 0.0f);
-    query.Points = probes;
-    query.Count = kProbeCount;
-    query.Fields = OceanQueryField::All;
-    queryState.Handle = collision.Submit(query);
+    if (lakeFeature)
+    {
+        for (uint32 i = 0u; i < kProbeCount; ++i)
+        {
+            LakeSurfaceSample lakeSample{};
+            if (lakeFeature->SampleSurface(worldId, probes[i], lakeSample) &&
+                (!water[i].Valid || lakeSample.Height >= water[i].Height))
+            {
+                water[i].Valid = true;
+                water[i].Height = lakeSample.Height;
+                water[i].NormalWS = lakeSample.Normal;
+                water[i].VelocityWS = lakeSample.VelocityWS;
+                current[i] = {};
+            }
+        }
+    }
 
     int32 submerged = 0;
     Mathematics::Vector3 waterVelocity;

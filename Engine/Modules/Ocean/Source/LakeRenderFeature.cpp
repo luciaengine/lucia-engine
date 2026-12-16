@@ -1,5 +1,6 @@
 #include "Ocean/LakeRenderFeature.h"
 
+#include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
@@ -18,6 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <new>
 
 namespace GameEngine::Ocean
 {
@@ -25,6 +28,8 @@ namespace
 {
 constexpr uint32_t kAtlasSize = 256u;
 constexpr uint32_t kAtlasMipLevels = 9u;
+constexpr uint32_t kShadowPrefixBytes = 288u; // mat4[4] + vec4 + vec4
+constexpr float kMultiElevationToleranceMeters = 0.35f;
 
 void BuildWrapBoxMip(const std::vector<uint8_t>& src, uint32_t srcSize, std::vector<uint8_t>& dst)
 {
@@ -53,10 +58,95 @@ void BuildWrapBoxMip(const std::vector<uint8_t>& src, uint32_t srcSize, std::vec
     }
 }
 
+bool EvaluateFootprintAtWorldXZ(const LakeSnapshot& snap,
+                                float wx,
+                                float wz,
+                                float& outLocalX,
+                                float& outLocalZ,
+                                float& outShoreFade,
+                                float& outDistanceToShore)
+{
+    const float dx = wx - snap.Center.x;
+    const float dz = wz - snap.Center.z;
+    const float c = std::cos(snap.YawRadians);
+    const float s = std::sin(snap.YawRadians);
+    outLocalX = c * dx + s * dz;
+    outLocalZ = -s * dx + c * dz;
+
+    const float hx = std::max(0.25f, snap.ScaledHalfExtents.x);
+    const float hz = std::max(0.25f, snap.ScaledHalfExtents.y);
+    const float feather = std::clamp(snap.Surface.EdgeFeather, 0.0f, 0.5f);
+
+    if (snap.Surface.Shape == Components::LakeShape::Spline && snap.SplinePolygonLocalXZ.size() >= 3u)
+    {
+        const float sdf = EvaluatePolygonSignedDistance2D(outLocalX, outLocalZ, snap.SplinePolygonLocalXZ);
+        if (sdf >= 0.0f)
+            return false;
+        outDistanceToShore = -sdf;
+        const float featherMeters = std::max(0.35f, feather * std::min(hx, hz) * 2.5f);
+        outShoreFade = Math::SmoothStep(0.0f, featherMeters, outDistanceToShore);
+        return true;
+    }
+
+    const float nx = outLocalX / hx;
+    const float nz = outLocalZ / hz;
+    const float bd = (snap.Surface.Shape == Components::LakeShape::Rectangle)
+        ? std::max(std::abs(nx), std::abs(nz))
+        : std::hypot(nx, nz);
+    if (bd >= 1.0f)
+        return false;
+
+    const float rimFrac = std::max(0.0f, 1.0f - std::max(0.02f, feather) * 2.5f);
+    outShoreFade = 1.0f - Math::SmoothStep(rimFrac, 1.0f, bd);
+    outDistanceToShore = (1.0f - bd) * std::min(hx, hz);
+    return true;
+}
+
+float DistanceSqToLakeBounds(const LakeSnapshot& snap, float camX, float camY, float camZ)
+{
+    const float dx = camX - snap.Center.x;
+    const float dz = camZ - snap.Center.z;
+    const float c = std::cos(snap.YawRadians);
+    const float s = std::sin(snap.YawRadians);
+    const float lx = (c * dx + s * dz) - snap.LocalBoundsCenterXZ.x;
+    const float lz = (-s * dx + c * dz) - snap.LocalBoundsCenterXZ.y;
+    const float hx = std::max(0.25f, snap.ScaledHalfExtents.x);
+    const float hz = std::max(0.25f, snap.ScaledHalfExtents.y);
+    const float cx = std::max(0.0f, std::abs(lx) - hx);
+    const float cz = std::max(0.0f, std::abs(lz) - hz);
+    const float dy = camY - snap.Center.y;
+    return cx * cx + cz * cz + dy * dy;
+}
+
+bool SelectNearestPlanarLake(std::span<const LakeSnapshot> lakes,
+                             const Mathematics::Vector3& camPos,
+                             float& outWaterY,
+                             float& outScale)
+{
+    bool found = false;
+    float bestDistSq = std::numeric_limits<float>::max();
+    for (const auto& lake : lakes)
+    {
+        if (!lake.Surface.PlanarReflections)
+            continue;
+        const float distSq = DistanceSqToLakeBounds(lake, camPos.x, camPos.y, camPos.z);
+        if (!found || distSq < bestDistSq)
+        {
+            found = true;
+            bestDistSq = distSq;
+            outWaterY = lake.Center.y;
+            outScale = lake.Surface.PlanarReflectionScale;
+        }
+    }
+    return found;
+}
+
 void FillLakeParamsGPU(const LakeSnapshot& snap,
                        const LakeLightingState& lighting,
                        bool planarAvailable,
-                       const WaterRippleGpuBinding* rippleBinding,
+                       bool hasSunShadows,
+                       bool hasHeightFog,
+                       const WaterRippleGpuBinding& rippleBinding,
                        LakeParamsGPU& out)
 {
     const auto& s = snap.Surface;
@@ -68,10 +158,16 @@ void FillLakeParamsGPU(const LakeSnapshot& snap,
     constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
     const float windRad = s.WindDirectionDegrees * kDegToRad;
 
+    const bool useSpline =
+        (s.Shape == Components::LakeShape::Spline && snap.SplinePolygonLocalXZ.size() >= 3u);
+    const float shapeCode = useSpline
+        ? 2.0f
+        : (s.Shape == Components::LakeShape::Rectangle ? 1.0f : 0.0f);
+
     out.CenterYaw = {snap.Center.x, snap.Center.y, snap.Center.z, cosYaw};
     out.ExtentsSin = {hx, hz, sinYaw, std::clamp(s.EdgeFeather, 0.0f, 0.5f)};
     out.GridShapeWind = {static_cast<float>(divs),
-                         s.Shape == Components::LakeShape::Rectangle ? 1.0f : 0.0f,
+                         shapeCode,
                          std::clamp(s.WindSpeed, 0.0f, 3.0f),
                          windRad};
     out.TimeClarity = {lighting.TimeSeconds,
@@ -95,9 +191,9 @@ void FillLakeParamsGPU(const LakeSnapshot& snap,
                         std::clamp(s.PlanarReflectionStrength, 0.0f, 2.0f),
                         planarAvailable ? 1.0f : 0.0f};
     out.GlitterMisc = {std::clamp(s.SunGlitterStrength, 0.0f, 3.0f),
-                       static_cast<float>(kAtlasMipLevels - 1u),
-                       0.0f,
-                       0.0f};
+                       std::clamp(s.WetShoreHeight, 0.0f, 1.5f),
+                       hasSunShadows ? 1.0f : 0.0f,
+                       hasHeightFog ? 1.0f : 0.0f};
 
     const float sunLen = std::max(1e-5f, lighting.SunDirToLight.Length());
     out.SunDir = {lighting.SunDirToLight.x / sunLen,
@@ -124,17 +220,84 @@ void FillLakeParamsGPU(const LakeSnapshot& snap,
                          std::clamp(s.WhirlpoolStrength, 0.0f, 2.0f),
                          0.0f,
                          0.0f};
-    if (rippleBinding && rippleBinding->Texture.IsValid())
+
+    out.RippleBoundsXZ = rippleBinding.BoundsXZ;
+    const float activeRippleAmp =
+        rippleBinding.Texture.IsValid() ? rippleBinding.WaterParams.y : 0.0f;
+    out.RippleParams = {rippleBinding.WaterParams.x, rippleBinding.InteractionHeightBand,
+                        rippleBinding.WaterParams.z, activeRippleAmp};
+
+    if (useSpline)
     {
-        out.RippleBoundsXZ = rippleBinding->BoundsXZ;
-        out.RippleParams = {rippleBinding->WaterParams.x, rippleBinding->WaterParams.y,
-                            rippleBinding->WaterParams.z, 1.0f};
+        const uint32_t count = std::min<uint32_t>(static_cast<uint32_t>(snap.SplinePolygonLocalXZ.size()),
+                                                  kMaxLakeSplinePolygonPoints);
+        const float featherM = std::max(0.08f, std::clamp(s.EdgeFeather, 0.0f, 0.5f) * std::min(hx, hz));
+        out.PolygonInfo = {static_cast<float>(count), snap.LocalBoundsCenterXZ.x, snap.LocalBoundsCenterXZ.y, featherM};
+        for (uint32_t i = 0u; i < (kMaxLakeSplinePolygonPoints / 2u); ++i)
+            out.PolygonPts[i] = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            const auto& pt = snap.SplinePolygonLocalXZ[i];
+            auto& slot = out.PolygonPts[i >> 1u];
+            if ((i & 1u) == 0u)
+            {
+                slot.x = pt.x;
+                slot.y = pt.y;
+            }
+            else
+            {
+                slot.z = pt.x;
+                slot.w = pt.y;
+            }
+        }
     }
     else
     {
-        out.RippleBoundsXZ = {0.0f, 0.0f, 0.0f, 0.0f};
-        out.RippleParams = {0.0f, 0.25f, 2.0f, 0.0f};
+        out.PolygonInfo = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (uint32_t i = 0u; i < (kMaxLakeSplinePolygonPoints / 2u); ++i)
+            out.PolygonPts[i] = {0.0f, 0.0f, 0.0f, 0.0f};
     }
+}
+
+void FillUnderwaterParamsGPU(const LakeSnapshot& snap,
+                             const LakeLightingState& lighting,
+                             const Mathematics::Vector3& camPos,
+                             float submergedDepth,
+                             LakeUnderwaterParamsGPU& out)
+{
+    const auto& s = snap.Surface;
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float windRad = s.WindDirectionDegrees * kDegToRad;
+    const float sunLen = std::max(1e-5f, lighting.SunDirToLight.Length());
+
+    const Mathematics::Vector3 irradiance{
+        lighting.SunColor.x * 0.25f + lighting.SkyHorizon.x * 0.45f + lighting.SkyZenith.x * 0.20f,
+        lighting.SunColor.y * 0.25f + lighting.SkyHorizon.y * 0.45f + lighting.SkyZenith.y * 0.20f,
+        lighting.SunColor.z * 0.25f + lighting.SkyHorizon.z * 0.45f + lighting.SkyZenith.z * 0.20f};
+
+    out.InvViewProj = Mathematics::Matrix4x4::Identity();
+    out.CameraPos = {camPos.x, camPos.y, camPos.z, lighting.TimeSeconds};
+    out.SurfaceMeta = {snap.Center.y, std::clamp(s.Clarity, 0.1f, 4.0f), std::max(0.0f, submergedDepth), 0.038f};
+    out.AbsorptionRefr = {std::max(0.0f, s.Absorption.r),
+                          std::max(0.0f, s.Absorption.g),
+                          std::max(0.0f, s.Absorption.b),
+                          std::clamp(s.RefractionStrength, 0.0f, 2.0f)};
+    out.DeepTint = {s.BasinTint.r * std::max(0.15f, irradiance.x) * 3.5f,
+                    s.BasinTint.g * std::max(0.15f, irradiance.y) * 3.5f,
+                    s.BasinTint.b * std::max(0.15f, irradiance.z) * 3.5f,
+                    std::clamp(s.WindSpeed, 0.0f, 3.0f)};
+    out.ShallowTint = {(s.BasinTint.r * 1.8f + s.SkyReturnTint.r * 0.85f) * std::max(0.25f, irradiance.x) * 2.2f,
+                       (s.BasinTint.g * 1.8f + s.SkyReturnTint.g * 0.85f) * std::max(0.25f, irradiance.y) * 2.2f,
+                       (s.BasinTint.b * 1.8f + s.SkyReturnTint.b * 0.85f) * std::max(0.25f, irradiance.z) * 2.2f,
+                       std::clamp(s.CausticsStrength, 0.0f, 3.0f)};
+    out.SunDir = {lighting.SunDirToLight.x / sunLen,
+                  lighting.SunDirToLight.y / sunLen,
+                  lighting.SunDirToLight.z / sunLen,
+                  windRad};
+    out.SunColor = {std::max(0.0f, lighting.SunColor.x),
+                    std::max(0.0f, lighting.SunColor.y),
+                    std::max(0.0f, lighting.SunColor.z),
+                    1.0f};
 }
 
 } // namespace
@@ -172,17 +335,115 @@ bool LakeRenderFeature::IsPlanarReflectionView(::GameEngine::Rendering::ViewId v
     return m_PlanarReflection.IsReflectionView(viewId);
 }
 
+bool LakeRenderFeature::SampleSurface(uint64_t worldId,
+                                      const Mathematics::WorldPosition& point,
+                                      LakeSurfaceSample& outSample) const
+{
+    outSample = {};
+    std::vector<LakeSnapshot> lakes;
+    LakeLightingState lighting{};
+    Engine::Renderer::RenderServices* services = nullptr;
+    {
+        std::lock_guard lock(m_Mutex);
+        const auto* entry = m_Worlds.Find(worldId);
+        if (!entry || entry->Lakes.empty())
+            return false;
+        lakes = entry->Lakes;
+        lighting = entry->Lighting;
+        services = m_Services;
+    }
+
+    const float wx = static_cast<float>(point.X);
+    const float wz = static_cast<float>(point.Z);
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+
+    bool hit = false;
+    float bestHeight = std::numeric_limits<float>::lowest();
+    WaterRippleFeature* rippleFeature = services ? services->GetFeature<WaterRippleFeature>() : nullptr;
+
+    for (const auto& snap : lakes)
+    {
+        float lx = 0.0f;
+        float lz = 0.0f;
+        float shoreFade = 0.0f;
+        float distToShore = 0.0f;
+        if (!EvaluateFootprintAtWorldXZ(snap, wx, wz, lx, lz, shoreFade, distToShore))
+            continue;
+
+        const float windRad = snap.Surface.WindDirectionDegrees * kDegToRad;
+        const float windForce = std::clamp(snap.Surface.WindSpeed, 0.0f, 3.0f);
+        const float swellAmp = std::clamp(snap.Surface.SwellAmplitude, 0.0f, 3.0f);
+
+        float disp = EvaluateLakeSwellHeight(lx, lz, lighting.TimeSeconds, windRad, windForce, swellAmp, shoreFade);
+        constexpr float kEps = 0.15f;
+        const float hxPlus =
+            EvaluateLakeSwellHeight(lx + kEps, lz, lighting.TimeSeconds, windRad, windForce, swellAmp, shoreFade);
+        const float hxMinus =
+            EvaluateLakeSwellHeight(lx - kEps, lz, lighting.TimeSeconds, windRad, windForce, swellAmp, shoreFade);
+        const float hzPlus =
+            EvaluateLakeSwellHeight(lx, lz + kEps, lighting.TimeSeconds, windRad, windForce, swellAmp, shoreFade);
+        const float hzMinus =
+            EvaluateLakeSwellHeight(lx, lz - kEps, lighting.TimeSeconds, windRad, windForce, swellAmp, shoreFade);
+
+        float localVelX = 0.0f;
+        float localVelZ = 0.0f;
+        if (snap.Surface.WhirlpoolEnabled && snap.Surface.WhirlpoolStrength > 1e-4f)
+        {
+            const float dx = lx - snap.Surface.WhirlpoolOffsetXZ.x;
+            const float dz = lz - snap.Surface.WhirlpoolOffsetXZ.y;
+            const float drop = EvaluateLakeWhirlpoolDrop(
+                std::hypot(dx, dz), snap.Surface.WhirlpoolRadius, snap.Surface.WhirlpoolDepth,
+                snap.Surface.WhirlpoolStrength);
+            disp += drop * shoreFade;
+            const auto swirlVel = EvaluateLakeWhirlpoolVelocityXZ(
+                dx, dz, snap.Surface.WhirlpoolRadius, snap.Surface.WhirlpoolStrength);
+            localVelX = swirlVel.x * shoreFade;
+            localVelZ = swirlVel.y * shoreFade;
+        }
+
+        if (rippleFeature && rippleFeature->HasPoolsInWorld(worldId))
+            disp += rippleFeature->SampleAnyHeightWorld(worldId, wx, snap.Center.y, wz) * shoreFade;
+
+        const float y = snap.Center.y + disp;
+        if (!hit || y >= bestHeight)
+        {
+            hit = true;
+            bestHeight = y;
+            const float slx = (hxPlus - hxMinus) / (2.0f * kEps);
+            const float slz = (hzPlus - hzMinus) / (2.0f * kEps);
+            const float cYaw = std::cos(snap.YawRadians);
+            const float sYaw = std::sin(snap.YawRadians);
+            const float wSlopeX = cYaw * slx - sYaw * slz;
+            const float wSlopeZ = sYaw * slx + cYaw * slz;
+            Mathematics::Vector3 n{-wSlopeX, 1.0f, -wSlopeZ};
+            const float nLen = std::max(1e-5f, n.Length());
+            outSample.Valid = true;
+            outSample.Height = y;
+            outSample.Normal = n * (1.0f / nLen);
+            outSample.VelocityWS = {cYaw * localVelX - sYaw * localVelZ, 0.0f,
+                                    sYaw * localVelX + cYaw * localVelZ};
+            outSample.DistanceToShore = distToShore;
+            outSample.LakeEntityBits = snap.EntityBits;
+        }
+    }
+    return hit;
+}
+
 void LakeRenderFeature::OnDeviceRebuilt(Rendering::IDevice* /*device*/)
 {
     m_PipelineDevice = nullptr;
     m_LakePipelineId = {};
     m_PipelineAttempted = false;
     m_PipelineReady = false;
+    m_UnderwaterPipelineId = {};
+    m_UnderwaterPipelineAttempted = false;
+    m_UnderwaterPipelineReady = false;
     m_LastAtlasHandle = {};
     m_LastFallbackHandle = {};
     m_AtlasUploaded = false;
     m_FallbackUploaded = false;
     m_SceneGrab.OnDeviceRebuilt();
+    m_UnderwaterGrab.OnDeviceRebuilt();
 }
 
 void LakeRenderFeature::EnsureAtlasMipData()
@@ -208,6 +469,9 @@ bool LakeRenderFeature::EnsureRenderPipeline(Rendering::IDevice& device)
         m_LakePipelineId = {};
         m_PipelineAttempted = false;
         m_PipelineReady = false;
+        m_UnderwaterPipelineId = {};
+        m_UnderwaterPipelineAttempted = false;
+        m_UnderwaterPipelineReady = false;
     }
     if (m_PipelineAttempted)
         return m_PipelineReady;
@@ -236,16 +500,17 @@ bool LakeRenderFeature::EnsureRenderPipeline(Rendering::IDevice& device)
         {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uSceneColor
         {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uSceneDepth
         {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uPlanarReflection
-        {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uRippleMap
+        {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// shadowMap
+        {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uSkyBackdrop
+        {6u, DescriptorType::CombinedImageSampler, 1u, kVertFrag},           // uWaterRipplePool
         {7u, DescriptorType::UniformBuffer, 1u, kVertFrag},                  // ViewParams
         {8u, DescriptorType::UniformBuffer, 1u, kVertFrag},                  // LakeParams
         {9u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},       // ExposureHistory
+        {10u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},      // LakeShadowData
+        {11u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},      // LakeHeightFogParamsBlock
     };
-    set0.bindings[0].imageFilterableFloat = true;
-    set0.bindings[1].imageFilterableFloat = true;
-    set0.bindings[2].imageFilterableFloat = true;
-    set0.bindings[3].imageFilterableFloat = true;
-    set0.bindings[4].imageFilterableFloat = true;
+    for (size_t i = 0; i < 7u; ++i)
+        set0.bindings[i].imageFilterableFloat = (i != 4u);
     set0.debugName = "LakeSurface.Set0";
     ApplyMetaImageShapeToLayout(pkg.meta, set0);
 
@@ -273,6 +538,78 @@ bool LakeRenderFeature::EnsureRenderPipeline(Rendering::IDevice& device)
     return m_PipelineReady;
 }
 
+bool LakeRenderFeature::EnsureUnderwaterPipeline(Rendering::IDevice& device)
+{
+    using namespace Rendering;
+    if (m_PipelineDevice != &device)
+    {
+        m_PipelineDevice = &device;
+        m_LakePipelineId = {};
+        m_PipelineAttempted = false;
+        m_PipelineReady = false;
+        m_UnderwaterPipelineId = {};
+        m_UnderwaterPipelineAttempted = false;
+        m_UnderwaterPipelineReady = false;
+    }
+    if (m_UnderwaterPipelineAttempted)
+        return m_UnderwaterPipelineReady;
+    m_UnderwaterPipelineAttempted = true;
+
+    ShaderPackage pkg{};
+    std::string err;
+    if (!LoadShaderPkg("Shaders/lake_underwater.shaderpkg", device.PreferredShaderSource(), pkg, &err))
+    {
+        Logger::Log::Warning("LakeRenderFeature: failed to load Shaders/lake_underwater.shaderpkg: {}", err);
+        return false;
+    }
+    const auto itVs = pkg.stageBytes.find("vs");
+    const auto itFs = pkg.stageBytes.find("fs");
+    if (itVs == pkg.stageBytes.end() || itVs->second.empty() ||
+        itFs == pkg.stageBytes.end() || itFs->second.empty())
+    {
+        Logger::Log::Warning("LakeRenderFeature: incomplete stages in Shaders/lake_underwater.shaderpkg");
+        return false;
+    }
+
+    DescriptorSetLayoutDesc set0{};
+    set0.bindings = {
+        {0u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uSceneColor
+        {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uSceneDepth
+        {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uSurfaceAtlas
+        {7u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ViewParams
+        {8u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // LakeUnderwaterParams
+        {9u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},        // ExposureHistory
+    };
+    set0.bindings[0].imageFilterableFloat = true;
+    set0.bindings[1].imageFilterableFloat = true;
+    set0.bindings[2].imageFilterableFloat = true;
+    set0.debugName = "LakeUnderwater.Set0";
+    ApplyMetaImageShapeToLayout(pkg.meta, set0);
+
+    m_UnderwaterSet0Desc = {};
+    m_UnderwaterSet0Desc.layout = set0;
+    m_UnderwaterSet0Desc.transient = true;
+    m_UnderwaterSet0Desc.debugName = "LakeUnderwater.Set0.DS";
+
+    PipelineDesc pipe{};
+    pipe.type = PipelineType::Graphics;
+    pipe.vertexShader = itVs->second;
+    pipe.pixelShader = itFs->second;
+    pipe.descriptorSetLayouts.push_back(set0);
+    pipe.rasterizationSamples = 1u;
+    pipe.SetCullingMode(CullModeFlagBits::None);
+    pipe.depthStencilState.depthTestEnable = false;
+    pipe.depthStencilState.depthWriteEnable = false;
+    pipe.EnableBlending(false);
+    pipe.AddDynamicState(DynamicState::Viewport);
+    pipe.AddDynamicState(DynamicState::Scissor);
+    pipe.debugName = "LakeUnderwater_Pipe";
+
+    m_UnderwaterPipelineId = PipelineDescTranslator::InternGraphics(device, pipe);
+    m_UnderwaterPipelineReady = m_UnderwaterPipelineId.IsValid();
+    return m_UnderwaterPipelineReady;
+}
+
 void LakeRenderFeature::DeclarePlanarReflectionForView(Engine::Renderer::Pipeline::ViewDeclare& d)
 {
     if (d.View.purpose == ::GameEngine::Rendering::ViewPurpose::UtilityCapture ||
@@ -280,6 +617,15 @@ void LakeRenderFeature::DeclarePlanarReflectionForView(Engine::Renderer::Pipelin
     {
         return;
     }
+
+    auto& rs = d.Services;
+    const auto* mainCam = rs.Views().FindCameraData(d.View.cameraId);
+    if (!mainCam)
+        return;
+    const Mathematics::Vector3 camPos{
+        static_cast<float>(mainCam->cameraPos.x),
+        static_cast<float>(mainCam->cameraPos.y),
+        static_cast<float>(mainCam->cameraPos.z)};
 
     float waterY = 0.0f;
     float scale = 0.5f;
@@ -289,56 +635,39 @@ void LakeRenderFeature::DeclarePlanarReflectionForView(Engine::Renderer::Pipelin
         const auto* entry = m_Worlds.Find(d.View.worldId);
         if (!entry || entry->Lakes.empty())
             return;
-        for (const auto& lake : entry->Lakes)
-        {
-            if (lake.Surface.PlanarReflections)
-            {
-                waterY = lake.Center.y;
-                scale = lake.Surface.PlanarReflectionScale;
-                wantsPlanar = true;
-                break;
-            }
-        }
+        wantsPlanar = SelectNearestPlanarLake(entry->Lakes, camPos, waterY, scale);
+        if (wantsPlanar)
+            m_ViewPlanarY.GetOrInsert(d.View.id) = waterY;
     }
     if (!wantsPlanar)
         return;
 
-    auto& rs = d.Services;
-    const auto* mainCam = rs.Views().FindCameraData(d.View.cameraId);
-    if (!mainCam)
-        return;
-
     m_PlanarReflection.EnsureCullViewProvider(
         rs.Views(),
-        [this, &rs](const ::GameEngine::Rendering::ViewDesc& source,
-                    const ::GameEngine::Rendering::CameraData& camera,
-                    std::vector<Engine::Renderer::ViewRegistry::DerivedCullView>& out)
+        [this](const ::GameEngine::Rendering::ViewDesc& source,
+               const ::GameEngine::Rendering::CameraData& camera,
+               std::vector<Engine::Renderer::ViewRegistry::DerivedCullView>& out)
         {
+            if (source.purpose == ::GameEngine::Rendering::ViewPurpose::UtilityCapture ||
+                m_PlanarReflection.IsReflectionView(source.id))
+            {
+                return;
+            }
+            const Mathematics::Vector3 pos{
+                static_cast<float>(camera.cameraPos.x),
+                static_cast<float>(camera.cameraPos.y),
+                static_cast<float>(camera.cameraPos.z)};
             float lakeY = 0.0f;
+            float unusedScale = 0.5f;
             {
                 std::lock_guard lock(m_Mutex);
                 const auto* entry = m_Worlds.Find(source.worldId);
                 if (!entry || entry->Lakes.empty())
                     return;
-                bool any = false;
-                for (const auto& l : entry->Lakes)
-                {
-                    if (l.Surface.PlanarReflections)
-                    {
-                        lakeY = l.Center.y;
-                        any = true;
-                        break;
-                    }
-                }
-                if (!any)
+                if (!SelectNearestPlanarLake(entry->Lakes, pos, lakeY, unusedScale))
                     return;
             }
-            if (source.purpose != ::GameEngine::Rendering::ViewPurpose::UtilityCapture &&
-                !m_PlanarReflection.IsReflectionView(source.id))
-            {
-                (void)rs;
-                m_PlanarReflection.AppendMirrorCullView(source.id, camera, lakeY, out);
-            }
+            m_PlanarReflection.AppendMirrorCullView(source.id, camera, lakeY, out);
         });
 
     m_PlanarReflection.DeclareForView(d, waterY, scale);
@@ -349,9 +678,18 @@ void LakeRenderFeature::RequestRenderPipelines(Rendering::IDevice& device,
                                                const Rendering::PipelineFormatKey* grabSourceFormats)
 {
     if (grabSourceFormats)
+    {
         m_SceneGrab.RequestPipeline(device, *grabSourceFormats);
+        m_UnderwaterGrab.RequestPipeline(device, *grabSourceFormats);
+    }
     if (EnsureRenderPipeline(device))
         device.RequestGraphicsPipeline(m_LakePipelineId, colorTargetsFormats);
+    if (EnsureUnderwaterPipeline(device))
+    {
+        Rendering::PipelineFormatKey underwaterFormats = colorTargetsFormats;
+        underwaterFormats.DepthFormat = Rendering::TextureFormat{};
+        device.RequestGraphicsPipeline(m_UnderwaterPipelineId, underwaterFormats);
+    }
 }
 
 bool LakeRenderFeature::DeclareSharedTexturesRG(Rendering::RenderGraph::RGFrame& frame,
@@ -384,59 +722,55 @@ bool LakeRenderFeature::DeclareSharedTexturesRG(Rendering::RenderGraph::RGFrame&
     if (!m_AtlasUploaded || physicalAtlas != m_LastAtlasHandle)
     {
         const size_t rowAlign = std::max<size_t>(4u, device.GetCapabilities().textureCopyRowPitchAlignment);
-        size_t totalBytes = 0u;
-        struct MipCopy
+        struct MipUpload
         {
+            BufferHandle Buffer{};
+            uint64_t Offset = 0u;
             uint32_t Mip = 0u;
             uint32_t Size = 0u;
-            size_t Offset = 0u;
             size_t RowPitch = 0u;
         };
-        std::vector<MipCopy> copies;
-        copies.reserve(kAtlasMipLevels);
-        uint32_t mipSize = kAtlasSize;
-        for (uint32_t m = 0; m < kAtlasMipLevels; ++m)
+        std::vector<MipUpload> uploads;
+        uploads.reserve(kAtlasMipLevels);
+
+        for (uint32_t mip = 0u; mip < kAtlasMipLevels; ++mip)
         {
-            const size_t srcRowBytes = static_cast<size_t>(mipSize) * 4u;
-            const size_t rowPitch = ((srcRowBytes + rowAlign - 1u) / rowAlign) * rowAlign;
-            totalBytes = ((totalBytes + 15u) / 16u) * 16u;
-            copies.push_back({m, mipSize, totalBytes, rowPitch});
-            totalBytes += rowPitch * static_cast<size_t>(mipSize);
-            mipSize = std::max(1u, mipSize >> 1u);
+            const uint32_t mipSize = std::max(1u, kAtlasSize >> mip);
+            const size_t rawRow = static_cast<size_t>(mipSize) * 4u;
+            const size_t rowPitch = ((rawRow + rowAlign - 1u) / rowAlign) * rowAlign;
+            const auto staging = frame.AllocUpload(rowPitch * mipSize, 16u);
+            if (!staging.Valid())
+                continue;
+            const auto& mipBytes = m_AtlasMips[mip];
+            for (uint32_t y = 0u; y < mipSize; ++y)
+            {
+                std::memcpy(static_cast<uint8_t*>(staging.Ptr) + static_cast<size_t>(y) * rowPitch,
+                            mipBytes.data() + static_cast<size_t>(y) * rawRow, rawRow);
+            }
+            uploads.push_back({staging.Buffer, staging.Offset, mip, mipSize, rowPitch});
         }
 
-        const auto staging = frame.AllocUpload(totalBytes, std::max<uint64_t>(rowAlign, 16u));
-        if (staging.Valid())
+        if (uploads.size() == kAtlasMipLevels)
         {
-            auto* dstBase = static_cast<uint8_t*>(staging.Ptr);
-            for (const auto& mc : copies)
-            {
-                const size_t srcRowBytes = static_cast<size_t>(mc.Size) * 4u;
-                const uint8_t* srcPtr = m_AtlasMips[mc.Mip].data();
-                for (uint32_t y = 0; y < mc.Size; ++y)
-                {
-                    std::memcpy(dstBase + mc.Offset + static_cast<size_t>(y) * mc.RowPitch,
-                                srcPtr + static_cast<size_t>(y) * srcRowBytes, srcRowBytes);
-                }
-            }
             const auto rgTex = outAtlas;
             frame.AddPass(
                 "Lake.SurfaceAtlas.Upload", PassPhase::kDefault,
-                [rgTex](RenderGraph::RGPassBuilder& p) {
+                [rgTex](RenderGraph::RGPassBuilder& p)
+                {
                     p.Write(rgTex, RenderGraph::RGTextureWrite::CopyDst);
                 },
-                [staging, rgTex, copies](RenderGraph::RGContext& ctx) {
+                [uploads = std::move(uploads), rgTex](RenderGraph::RGContext& ctx)
+                {
                     if (!ctx.Cmd)
                         return;
                     const auto tex = ctx.GetTexture(rgTex);
                     if (!tex.IsValid())
                         return;
-                    for (const auto& mc : copies)
+                    for (const auto& u : uploads)
                     {
                         ctx.Cmd->CopyBufferToTextureSubresource(
-                            staging.Buffer, tex, mc.Mip, 0u, mc.Size, mc.Size,
-                            staging.Offset + mc.Offset, mc.RowPitch, 1u, 0u, 0u, 0u,
-                            ResourceState::CopyDest);
+                            u.Buffer, tex, u.Mip, 0u, u.Size, u.Size, u.Offset, u.RowPitch,
+                            1u, 0u, 0u, 0u, ResourceState::CopyDest);
                     }
                 });
             frame.MarkPersistentTextureInitialized(outAtlas);
@@ -473,10 +807,12 @@ bool LakeRenderFeature::DeclareSharedTexturesRG(Rendering::RenderGraph::RGFrame&
             const auto rgTex = outFallback;
             frame.AddPass(
                 "Lake.BlackFallback.Upload", PassPhase::kDefault,
-                [rgTex](RenderGraph::RGPassBuilder& p) {
+                [rgTex](RenderGraph::RGPassBuilder& p)
+                {
                     p.Write(rgTex, RenderGraph::RGTextureWrite::CopyDst);
                 },
-                [staging, rgTex, rowAlign](RenderGraph::RGContext& ctx) {
+                [staging, rgTex, rowAlign](RenderGraph::RGContext& ctx)
+                {
                     if (!ctx.Cmd)
                         return;
                     const auto tex = ctx.GetTexture(rgTex);
@@ -505,6 +841,8 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
 
     std::vector<LakeSnapshot> lakes;
     LakeLightingState lighting{};
+    float capturedPlanarY = 0.0f;
+    bool hasCapturedPlanarY = false;
     {
         std::lock_guard lock(m_Mutex);
         const auto* entry = m_Worlds.Find(d.View.worldId);
@@ -512,6 +850,11 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
             return;
         lakes = entry->Lakes;
         lighting = entry->Lighting;
+        if (const float* py = m_ViewPlanarY.Find(d.View.id))
+        {
+            capturedPlanarY = *py;
+            hasCapturedPlanarY = true;
+        }
     }
 
     const auto viewParams = d.ResolveBuffer(Engine::Renderer::Pipeline::Names::Res::ViewParams);
@@ -546,13 +889,60 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
                                             d.Services.GetAreaShadowFallbackTexture(),
                                             ResourceState::DepthSampled, TextureFormat::D32_FLOAT);
 
+    const auto shadowData = d.ResolveBuffer(Engine::Renderer::Pipeline::Names::Res::ShadowData);
+    const auto shadowArray = d.Services.GetShadowMapArrayRG(d.Frame, d.View.id);
+    const bool hasSunShadows = shadowData.IsValid() && shadowArray.IsValid();
+    const SamplerHandle shadowSampler = d.Services.GetCascadeShadowSampler();
+    const TextureHandle shadowFallbackTex = d.Services.GetCascadeShadowFallbackTexture();
+
+    const auto fogParams = d.ResolveBuffer(Engine::Renderer::Pipeline::Names::Res::HeightFogParams);
+    const auto skyBackdropRG = d.ResolveTexture(Engine::Renderer::Pipeline::Names::Res::SkyBackdrop);
+    const bool hasHeightFog = fogParams.IsValid() && skyBackdropRG.IsValid();
+    const RenderGraph::RGTexture skyBackdropReadRG = hasHeightFog ? skyBackdropRG : fallbackRG;
+
+    const auto* mainCam = d.Services.Views().FindCameraData(d.View.cameraId);
+    const Mathematics::Vector3 focusPosWS = mainCam
+        ? Mathematics::Vector3(static_cast<float>(mainCam->cameraPos.x),
+                               static_cast<float>(mainCam->cameraPos.y),
+                               static_cast<float>(mainCam->cameraPos.z))
+        : lakes.front().Center;
+
+    auto* rippleFeature = d.Services.GetFeature<WaterRippleFeature>();
+    const bool hasWorldRipples = rippleFeature && rippleFeature->HasPoolsInWorld(d.View.worldId);
+
+    BufferHandle dummyShadowBuf{};
+    uint64_t dummyShadowOffset = 0u;
+    if (!hasSunShadows)
+    {
+        const auto alloc = d.Frame.AllocUpload(kShadowPrefixBytes, 256u);
+        if (!alloc.Valid())
+            return;
+        std::memset(alloc.Ptr, 0, kShadowPrefixBytes);
+        dummyShadowBuf = alloc.Buffer;
+        dummyShadowOffset = alloc.Offset;
+    }
+
+    BufferHandle dummyFogBuf{};
+    uint64_t dummyFogOffset = 0u;
+    if (!hasHeightFog)
+    {
+        const auto alloc = d.Frame.AllocUpload(sizeof(Engine::Renderer::HeightFogParamsUBO), 256u);
+        if (!alloc.Valid())
+            return;
+        const Engine::Renderer::HeightFogParamsUBO defaultFog{};
+        std::memcpy(alloc.Ptr, &defaultFog, sizeof(defaultFog));
+        dummyFogBuf = alloc.Buffer;
+        dummyFogOffset = alloc.Offset;
+    }
+
     const SamplerHandle linearRepeatSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearRepeat);
     const SamplerHandle linearClampSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
     const SamplerHandle pointClampSampler = d.Services.Textures().GetSampler(SamplerPreset::PointClamp);
-    if (!linearRepeatSampler.IsValid() || !linearClampSampler.IsValid() || !pointClampSampler.IsValid())
+    if (!linearRepeatSampler.IsValid() || !linearClampSampler.IsValid() ||
+        !pointClampSampler.IsValid() || !shadowSampler.IsValid())
+    {
         return;
-
-    auto* rippleFeature = d.Services.GetFeature<WaterRippleFeature>();
+    }
 
     struct DrawLakeItem
     {
@@ -569,15 +959,18 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         if (!alloc.Valid())
             continue;
         WaterRippleGpuBinding rippleBinding{};
-        const bool hasRipple = rippleFeature &&
-                               rippleFeature->DeclareActivePoolForWorldRG(d.Frame, d.View.worldId, snap.Center,
-                                                                          rippleBinding) &&
-                               rippleBinding.Texture.IsValid();
-        const bool usePlanar = mirrorReady && snap.Surface.PlanarReflections && planarRG.IsValid();
-        FillLakeParamsGPU(snap, lighting, usePlanar, hasRipple ? &rippleBinding : nullptr,
+        const bool hasLakeRipple =
+            hasWorldRipples &&
+            rippleFeature->DeclareActivePoolForWorldRG(d.Frame, d.View.worldId, snap.Center, rippleBinding) &&
+            rippleBinding.Texture.IsValid();
+        const bool sameElevation =
+            !hasCapturedPlanarY || (std::abs(snap.Center.y - capturedPlanarY) <= kMultiElevationToleranceMeters);
+        const bool usePlanar = mirrorReady && snap.Surface.PlanarReflections && planarRG.IsValid() && sameElevation;
+        FillLakeParamsGPU(snap, lighting, usePlanar, hasSunShadows, hasHeightFog, rippleBinding,
                           *static_cast<LakeParamsGPU*>(alloc.Ptr));
         const uint32_t divs = std::clamp(snap.Surface.GridDivisions, 16u, 192u);
-        drawItems.push_back({alloc.Buffer, alloc.Offset, divs * divs * 6u, hasRipple ? rippleBinding.Texture : fallbackRG});
+        drawItems.push_back({alloc.Buffer, alloc.Offset, divs * divs * 6u,
+                             hasLakeRipple ? rippleBinding.Texture : fallbackRG});
     }
     if (drawItems.empty())
         return;
@@ -624,11 +1017,20 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
             p.Read(sceneColorReadRG, RenderGraph::RGTextureRead::Sampled);
             p.Read(depthFallbackRG, RenderGraph::RGTextureRead::Sampled);
             p.Read(planarReadRG, RenderGraph::RGTextureRead::Sampled);
+            p.Read(skyBackdropReadRG, RenderGraph::RGTextureRead::Sampled);
             for (const auto& item : drawItems)
             {
                 if (item.RippleRG.IsValid())
                     p.Read(item.RippleRG, RenderGraph::RGTextureRead::Sampled);
             }
+            if (hasSunShadows)
+            {
+                p.Read(shadowArray, RenderGraph::RGTextureRead::Sampled);
+                if (shadowData.Graph.IsValid())
+                    p.Read(shadowData.Graph, RenderGraph::RGBufferRead::Uniform);
+            }
+            if (hasHeightFog && fogParams.Graph.IsValid())
+                p.Read(fogParams.Graph, RenderGraph::RGBufferRead::Uniform);
             if (exposureHistory.Graph.IsValid())
                 p.Read(exposureHistory.Graph, RenderGraph::RGBufferRead::Storage);
             p.AttachColor(0u, colorTarget,
@@ -645,8 +1047,20 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
          sceneColorReadRG,
          depthFallbackRG,
          planarReadRG,
+         skyBackdropReadRG,
+         shadowArray,
+         shadowData,
+         fogParams,
          viewParams,
          exposureHistory,
+         hasSunShadows,
+         hasHeightFog,
+         shadowFallbackTex,
+         shadowSampler,
+         dummyShadowBuf,
+         dummyShadowOffset,
+         dummyFogBuf,
+         dummyFogOffset,
          linearRepeatSampler,
          linearClampSampler,
          pointClampSampler,
@@ -667,8 +1081,23 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
             const auto sceneColorTex = ctx.GetTexture(sceneColorReadRG);
             const auto sceneDepthTex = ctx.GetTexture(depthFallbackRG);
             const auto planarTex = ctx.GetTexture(planarReadRG);
-            if (!atlasTex.IsValid() || !sceneColorTex.IsValid() ||
-                !sceneDepthTex.IsValid() || !planarTex.IsValid())
+            const auto skyTex = ctx.GetTexture(skyBackdropReadRG);
+            const auto shadowTex = hasSunShadows ? ctx.GetTexture(shadowArray) : shadowFallbackTex;
+            const auto shadowBuf =
+                hasSunShadows ? (shadowData.Graph.IsValid() ? ctx.GetBuffer(shadowData.Graph) : shadowData.Buffer)
+                              : dummyShadowBuf;
+            const uint64_t shadowOff = hasSunShadows ? shadowData.Offset : dummyShadowOffset;
+            const uint64_t shadowRange = hasSunShadows ? shadowData.Size : kShadowPrefixBytes;
+
+            const auto fogBuf =
+                hasHeightFog ? (fogParams.Graph.IsValid() ? ctx.GetBuffer(fogParams.Graph) : fogParams.Buffer)
+                             : dummyFogBuf;
+            const uint64_t fogOff = hasHeightFog ? fogParams.Offset : dummyFogOffset;
+            const uint64_t fogRange = hasHeightFog ? fogParams.Size : sizeof(Engine::Renderer::HeightFogParamsUBO);
+
+            if (!atlasTex.IsValid() || !sceneColorTex.IsValid() || !sceneDepthTex.IsValid() ||
+                !planarTex.IsValid() || !skyTex.IsValid() ||
+                !shadowTex.IsValid() || !shadowBuf.IsValid() || !fogBuf.IsValid())
             {
                 return;
             }
@@ -679,21 +1108,25 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
 
             for (const auto& item : drawItems)
             {
-                auto ds = dev->CreateDescriptorSet(set0Desc);
-                if (!ds.IsValid())
-                    continue;
                 const auto rippleTex = ctx.GetTexture(item.RippleRG);
                 if (!rippleTex.IsValid())
+                    continue;
+                auto ds = dev->CreateDescriptorSet(set0Desc);
+                if (!ds.IsValid())
                     continue;
                 dev->UpdateCombinedImageSamplerBinding(ds, 0u, atlasTex, linearRepeatSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 1u, sceneColorTex, linearClampSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 2u, sceneDepthTex, pointClampSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 3u, planarTex, linearClampSampler);
-                dev->UpdateCombinedImageSamplerBinding(ds, 4u, rippleTex, linearClampSampler);
+                dev->UpdateCombinedImageSamplerBinding(ds, 4u, shadowTex, shadowSampler);
+                dev->UpdateCombinedImageSamplerBinding(ds, 5u, skyTex, linearClampSampler);
+                dev->UpdateCombinedImageSamplerBinding(ds, 6u, rippleTex, linearClampSampler);
                 dev->UpdateBufferBinding(ds, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
                 dev->UpdateBufferBinding(ds, 8u, item.Buffer, item.Offset, sizeof(LakeParamsGPU));
                 dev->UpdateStorageBufferBinding(ds, 9u, exposureHistory.Buffer,
                                                 exposureHistory.Offset, exposureHistory.Size);
+                dev->UpdateBufferBinding(ds, 10u, shadowBuf, shadowOff, shadowRange);
+                dev->UpdateBufferBinding(ds, 11u, fogBuf, fogOff, fogRange);
                 cl->BindDescriptorSet(0u, ds, pipe);
                 cl->Draw(item.VertexCount, 1u, 0u, 0u);
             }
@@ -706,6 +1139,110 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         Rendering::Passes::AddMsaaColorResolvePassRG(
             d.Frame, d.ViewColor, d.ViewResolve, d.ViewBloomSampleDelta, resolveView,
             d.PassName("LakeColorResolve").c_str());
+    }
+
+    // Underwater overlay pass when the active camera sits inside & below an active lake's surface.
+    if (mainCam && lakePass.IsValid())
+    {
+        const LakeSnapshot* submergedLake = nullptr;
+        float submergedDepth = 0.0f;
+        for (const auto& snap : lakes)
+        {
+            if (!snap.Surface.UnderwaterTint)
+                continue;
+            float lx = 0.0f, lz = 0.0f, fade = 0.0f, shoreDist = 0.0f;
+            if (!EvaluateFootprintAtWorldXZ(snap, focusPosWS.x, focusPosWS.z, lx, lz, fade, shoreDist))
+                continue;
+            const float depth = snap.Center.y - focusPosWS.y;
+            if (depth >= -0.06f && (!submergedLake || depth > submergedDepth))
+            {
+                submergedLake = &snap;
+                submergedDepth = std::max(0.0f, depth);
+            }
+        }
+
+        if (submergedLake && EnsureUnderwaterPipeline(*device))
+        {
+            const RenderGraph::RGTexture underwaterSource = canResolveColor ? d.ViewResolve : colorTarget;
+            const auto underwaterGrabRG = m_UnderwaterGrab.DeclareForView(d, underwaterSource);
+            const auto uwAlloc = d.Frame.AllocUpload(sizeof(LakeUnderwaterParamsGPU), 256u);
+            if (underwaterGrabRG.IsValid() && uwAlloc.Valid())
+            {
+                FillUnderwaterParamsGPU(*submergedLake, lighting, focusPosWS, submergedDepth,
+                                        *static_cast<LakeUnderwaterParamsGPU*>(uwAlloc.Ptr));
+                const GraphicsPipelineId uwPipeId = m_UnderwaterPipelineId;
+                const DescriptorSetDesc uwSet0Desc = m_UnderwaterSet0Desc;
+                const BufferHandle uwBuf = uwAlloc.Buffer;
+                const uint64_t uwOff = uwAlloc.Offset;
+
+                const auto uwPass = d.Frame.AddPass(
+                    d.PassName("LakeUnderwater").c_str(), PassPhase::kDefault,
+                    [&](RenderGraph::RGPassBuilder& p)
+                    {
+                        p.UsePipeline(uwPipeId);
+                        p.Read(underwaterGrabRG, RenderGraph::RGTextureRead::Sampled);
+                        p.Read(depthFallbackRG, RenderGraph::RGTextureRead::Sampled);
+                        p.Read(atlasRG, RenderGraph::RGTextureRead::Sampled);
+                        if (exposureHistory.Graph.IsValid())
+                            p.Read(exposureHistory.Graph, RenderGraph::RGBufferRead::Storage);
+                        p.AttachColor(0u, colorTarget,
+                                      {.Load = RenderGraph::RGLoadOp::Load, .Store = RenderGraph::RGStoreOp::Store});
+                    },
+                    [underwaterGrabRG,
+                     depthFallbackRG,
+                     atlasRG,
+                     viewParams,
+                     exposureHistory,
+                     uwBuf,
+                     uwOff,
+                     linearClampSampler,
+                     linearRepeatSampler,
+                     pointClampSampler,
+                     vpW,
+                     vpH,
+                     uwPipeId,
+                     uwSet0Desc](RenderGraph::RGContext& ctx)
+                    {
+                        auto* dev = ctx.GetDevice();
+                        auto* cl = ctx.Cmd;
+                        if (!dev || !cl)
+                            return;
+                        const auto pipe = ctx.GetOrCreatePipelineVariant(uwPipeId);
+                        if (!pipe.IsValid())
+                            return;
+                        const auto sceneTex = ctx.GetTexture(underwaterGrabRG);
+                        const auto depthTex = ctx.GetTexture(depthFallbackRG);
+                        const auto atlasTex = ctx.GetTexture(atlasRG);
+                        if (!sceneTex.IsValid() || !depthTex.IsValid() || !atlasTex.IsValid())
+                            return;
+
+                        auto ds = dev->CreateDescriptorSet(uwSet0Desc);
+                        if (!ds.IsValid())
+                            return;
+                        dev->UpdateCombinedImageSamplerBinding(ds, 0u, sceneTex, linearClampSampler);
+                        dev->UpdateCombinedImageSamplerBinding(ds, 1u, depthTex, pointClampSampler);
+                        dev->UpdateCombinedImageSamplerBinding(ds, 2u, atlasTex, linearRepeatSampler);
+                        dev->UpdateBufferBinding(ds, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+                        dev->UpdateBufferBinding(ds, 8u, uwBuf, uwOff, sizeof(LakeUnderwaterParamsGPU));
+                        dev->UpdateStorageBufferBinding(ds, 9u, exposureHistory.Buffer,
+                                                        exposureHistory.Offset, exposureHistory.Size);
+                        cl->SetPipeline(pipe);
+                        cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
+                        cl->SetScissor(0, 0, vpW, vpH);
+                        cl->BindDescriptorSet(0u, ds, pipe);
+                        cl->Draw(3u, 1u, 0u, 0u);
+                    });
+
+                if (canResolveColor && uwPass.IsValid())
+                {
+                    const auto resolveView = Engine::Renderer::Pipeline::MsaaResolveViewBuffersFor(
+                        viewParams, exposureHistory, d.Services.GetDefaultPlaceholderBuffer());
+                    Rendering::Passes::AddMsaaColorResolvePassRG(
+                        d.Frame, d.ViewColor, d.ViewResolve, d.ViewBloomSampleDelta, resolveView,
+                        d.PassName("LakeUnderwaterResolve").c_str());
+                }
+            }
+        }
     }
 }
 

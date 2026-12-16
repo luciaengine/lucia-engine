@@ -93,6 +93,8 @@ target_link_libraries(Ocean
         PhysicsECS
         Spline
         SplineECS
+        Wind
+        WindECS
 )
 
 # Engine's public headers are needed by Ocean's implementation. We can't link

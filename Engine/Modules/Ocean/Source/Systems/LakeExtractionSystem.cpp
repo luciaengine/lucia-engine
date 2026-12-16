@@ -3,21 +3,29 @@
 #include "Components/Rendering/Lake.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LightPhotometry.h"
+#include "Components/Spline/SplineComponent.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Ocean/LakeRenderFeature.h"
+#include "Ocean/LakeSimulationMath.h"
+#include "Spline/SplineData.h"
+#include "Spline/SplineEvaluator.h"
+#include "SplineECS/SplineService.h"
+#include "WindECS/Systems/SceneWindSystem.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace GameEngine::Ocean
 {
 namespace
 {
+constexpr float kRadToDeg = 57.2957795130823208768f;
 
 Mathematics::Vector3 ResolveScale(const Components::WorldTransform& transform)
 {
@@ -38,6 +46,67 @@ float ResolveYawRadians(const Components::WorldTransform& transform)
     return std::atan2(xAxis.z / len, xAxis.x / len);
 }
 
+void ExtractSplinePolygon(ECS::World& world,
+                          ECS::EntityHandle entity,
+                          const Components::WorldTransform& transform,
+                          float yawRadians,
+                          float edgeFeather,
+                          LakeSnapshot& snap)
+{
+    if (snap.Surface.Shape != Components::LakeShape::Spline)
+        return;
+
+    const auto* splineComp = world.GetComponent<Components::SplineComponent>(entity);
+    auto* splineService = SplineECS::SplineService::TryGet();
+    if (!splineComp || !splineService)
+        return;
+
+    const Spline::SplineData* data = splineService->GetSplineData(
+        SplineECS::SplineHandle(splineComp->SplineDataIndex, splineComp->SplineDataGeneration));
+    if (!data || data->Points.size() < 3u || data->TotalArcLength <= 1e-3f)
+        return;
+
+    const uint32_t sampleCount = std::clamp<uint32_t>(
+        static_cast<uint32_t>(std::ceil(data->TotalArcLength / 2.5f)),
+        8u,
+        kMaxLakeSplinePolygonPoints);
+    std::vector<Spline::SplineFrame> frames;
+    Spline::SampleUniform(*data, sampleCount, frames);
+    if (frames.size() < 3u)
+        return;
+
+    const glm::mat3& basis = transform.Basis.GetGLM();
+    const float cYaw = std::cos(yawRadians);
+    const float sYaw = std::sin(yawRadians);
+
+    float minX = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float minZ = std::numeric_limits<float>::max();
+    float maxZ = std::numeric_limits<float>::lowest();
+
+    snap.SplinePolygonLocalXZ.clear();
+    snap.SplinePolygonLocalXZ.reserve(std::min<size_t>(frames.size(), kMaxLakeSplinePolygonPoints));
+    for (size_t i = 0; i < frames.size() && snap.SplinePolygonLocalXZ.size() < kMaxLakeSplinePolygonPoints; ++i)
+    {
+        const glm::vec3 worldOffset = basis * glm::vec3(frames[i].Position.x, frames[i].Position.y, frames[i].Position.z);
+        const float lx = cYaw * worldOffset.x + sYaw * worldOffset.z;
+        const float lz = -sYaw * worldOffset.x + cYaw * worldOffset.z;
+        snap.SplinePolygonLocalXZ.emplace_back(lx, lz);
+        minX = std::min(minX, lx);
+        maxX = std::max(maxX, lx);
+        minZ = std::min(minZ, lz);
+        maxZ = std::max(maxZ, lz);
+    }
+
+    if (snap.SplinePolygonLocalXZ.size() >= 3u)
+    {
+        const float pad = std::max(0.5f, std::clamp(edgeFeather, 0.0f, 0.5f) * 8.0f);
+        snap.LocalBoundsCenterXZ = {0.5f * (minX + maxX), 0.5f * (minZ + maxZ)};
+        snap.ScaledHalfExtents = {std::max(0.5f, 0.5f * (maxX - minX) + pad),
+                                  std::max(0.5f, 0.5f * (maxZ - minZ) + pad)};
+    }
+}
+
 } // namespace
 
 void LakeExtractionSystem::Update(ECS::World& world, float32 deltaTime)
@@ -47,6 +116,8 @@ void LakeExtractionSystem::Update(ECS::World& world, float32 deltaTime)
 
     m_Time += std::max(0.0f, deltaTime);
 
+    const Wind::WindQuery sceneWind = WindECS::SceneWindQuery(world);
+
     std::vector<LakeSnapshot> lakes;
     world.Query<ECS::Read<Components::LakeSurface>, ECS::Read<Components::WorldTransform>>()
         .Without<ECS::Disabled>()
@@ -55,16 +126,28 @@ void LakeExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 const Components::WorldTransform& transform)
             {
                 const Mathematics::Vector3 scale = ResolveScale(transform);
+                const float yawRadians = ResolveYawRadians(transform);
                 LakeSnapshot snap{};
                 snap.EntityBits = entity.Bits();
                 snap.Center = {static_cast<float>(transform.Position.X),
                                static_cast<float>(transform.Position.Y),
                                static_cast<float>(transform.Position.Z)};
-                snap.YawRadians = ResolveYawRadians(transform);
+                snap.YawRadians = yawRadians;
                 snap.ScaledHalfExtents = {std::abs(lake.HalfExtents.x * scale.x),
                                           std::abs(lake.HalfExtents.y * scale.z)};
                 snap.Surface = lake;
-                lakes.push_back(snap);
+
+                if (lake.UseSceneWind)
+                {
+                    const Wind::WindSample ws = sceneWind.SampleMean(transform.Position);
+                    const float speed = std::hypot(ws.Velocity.x, ws.Velocity.z);
+                    snap.Surface.WindSpeed = std::clamp(speed / 8.0f, 0.0f, 3.0f);
+                    if (speed > 1e-3f)
+                        snap.Surface.WindDirectionDegrees = std::atan2(ws.Velocity.z, ws.Velocity.x) * kRadToDeg;
+                }
+
+                ExtractSplinePolygon(world, entity, transform, yawRadians, lake.EdgeFeather, snap);
+                lakes.push_back(std::move(snap));
             });
 
     auto* feature = m_Services->GetFeature<LakeRenderFeature>();

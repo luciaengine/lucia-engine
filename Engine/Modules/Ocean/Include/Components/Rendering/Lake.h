@@ -12,6 +12,7 @@ enum class LakeShape : uint8
 {
     Ellipse = 0,
     Rectangle = 1,
+    Spline = 2,
 };
 
 // Marks an entity as an independent alpine lake surface rendered with Sierra Water clear-lake
@@ -53,6 +54,9 @@ struct LakeSurface
     // @ge-tooltip Simulates a camera polarizing filter attenuating glare near Brewster's angle.
     bool PolarizingFilter = false;
 
+    // @ge-tooltip Drives WindSpeed and WindDirectionDegrees from the world's SceneWind component.
+    bool UseSceneWind = false;
+
     // @ge-tooltip Wind forcing multiplier driving capillary ripples, wave slope steepness, and glitter.
     // @ge-range 0 3
     float32 WindSpeed = 1.0f;
@@ -84,6 +88,13 @@ struct LakeSurface
     // @ge-tooltip Opacity strength of shoreline swash flecks and bank contact meniscus.
     // @ge-range 0 2
     float32 ShoreFoamStrength = 0.85f;
+
+    // @ge-tooltip Vertical water-depth / shore-elevation meniscus (meters) where wet-bank darkening and sheen appear.
+    // @ge-range 0 1.5
+    float32 WetShoreHeight = 0.22f;
+
+    // @ge-tooltip Enables submerged spectral absorption, Snell's window, and waterline meniscus when the camera dips below the lake.
+    bool UnderwaterTint = true;
 
     // @ge-tooltip Enables mirrored planar reflection of terrain, trees, sky, and scene geometry across the lake plane.
     bool PlanarReflections = true;

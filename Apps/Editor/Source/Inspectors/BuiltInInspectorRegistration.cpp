@@ -104,6 +104,7 @@ void RegisterBuiltInInspectors()
     RegisterSkyboxInspector();
     RegisterOceanDepthCacheSourceInspector();
     RegisterOceanWaveSpectrumInspector();
+    RegisterLakeSurfaceInspector();
     RegisterParticleInspector();
     Editor::RegisterSceneViewEyeTraits();
     RegisterPostProcessVolumeInspector();

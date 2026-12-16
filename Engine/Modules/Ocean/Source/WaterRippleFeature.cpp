@@ -148,6 +148,25 @@ float WaterRippleFeature::SampleHeightWorld(uint64_t worldId, uint64_t poolEntit
     return state->Sim.SampleHeightWorld(worldX, worldZ);
 }
 
+float WaterRippleFeature::SampleAnyHeightWorld(uint64_t worldId, float worldX, float worldY, float worldZ) const
+{
+    std::lock_guard lock(m_Mutex);
+    for (const auto& [key, state] : m_Pools)
+    {
+        if (key.WorldId != worldId || !state.Sim.IsConfigured())
+            continue;
+        if (std::abs(worldY - state.WaterY) > std::max(0.05f, state.InteractionHeightBand))
+            continue;
+        const auto& d = state.Sim.Desc();
+        if (worldX >= d.BoundsMinXZ.x && worldX <= d.BoundsMaxXZ.x &&
+            worldZ >= d.BoundsMinXZ.y && worldZ <= d.BoundsMaxXZ.y)
+        {
+            return state.Sim.SampleHeightWorld(worldX, worldZ);
+        }
+    }
+    return 0.0f;
+}
+
 uint64_t WaterRippleFeature::GetRevision(uint64_t worldId, uint64_t poolEntityBits) const
 {
     std::lock_guard lock(m_Mutex);

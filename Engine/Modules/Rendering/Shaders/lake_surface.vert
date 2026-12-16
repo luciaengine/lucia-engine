@@ -8,26 +8,29 @@
 #include "Includes/view_origin.glsl"
 
 layout(set = 0, binding = 0) uniform sampler2D uSurfaceAtlas;
+layout(set = 0, binding = 6) uniform sampler2D uWaterRipplePool;
 
 layout(set = 0, binding = 8, std140) uniform LakeParams
 {
     vec4 CenterYaw;              // xyz = world center, w = cos(yaw)
     vec4 ExtentsSin;             // xy = halfExtents (m), z = sin(yaw), w = edgeFeather
-    vec4 GridShapeWind;          // x = divs, y = shape (0=ellipse,1=rect), z = windSpeed, w = windRad
+    vec4 GridShapeWind;          // x = divs, y = shape (0=ellipse,1=rect,2=spline), z = windSpeed, w = windRad
     vec4 TimeClarity;            // x = timeSec, y = clarity, z = swellAmp, w = rippleStrength
     vec4 AbsorptionRefr;         // rgb = absorption/m, a = refractionStrength
     vec4 BasinTintPolar;         // rgb = basin scatter tint, w = polarizingFilter (0/1)
     vec4 SkyReturnTintCaustics;  // rgb = deep sky return scatter, w = causticsStrength
     vec4 ShoreReflect;           // x = shoreFoamWidth, y = shoreFoamStrength, z = planarReflStrength, w = planarReflAvail
-    vec4 GlitterMisc;            // x = sunGlitterStrength, y = atlasMaxMip, zw = reserved
+    vec4 GlitterMisc;            // x = sunGlitterStrength, y = wetShoreHeight, z = hasSunShadows, w = hasHeightFog
     vec4 SunDir;                 // xyz = normalized toward sun, w = 1
     vec4 SunColor;               // rgb = linear sun irradiance
     vec4 SkyHorizon;             // rgb = sky horizon radiance
     vec4 SkyZenith;              // rgb = sky zenith radiance
     vec4 WhirlpoolPose;          // xy = local offset XZ (m), z = radius (m), w = depth (m)
     vec4 WhirlpoolCtrl;          // x = enabled (0/1), y = strength, zw = reserved
-    vec4 RippleBoundsXZ;         // xy = minXZ, zw = invSpanXZ
-    vec4 RippleParams;           // x = waterY, y = maxAmplitude, z = normalStrength, w = active (0/1)
+    vec4 RippleBoundsXZ;         // (minX, minZ, 1/spanX, 1/spanZ)
+    vec4 RippleParams;           // (waterY, heightBand, normalStrength, peakAmplitude)
+    vec4 PolygonInfo;            // x = pointCount, y = localOffsetX, z = localOffsetZ, w = featherMeters
+    vec4 PolygonPts[16];         // packed polygon vertices (xy = pt 2i, zw = pt 2i+1)
 } uLake;
 
 layout(location = 0) out vec2 vUv;
@@ -36,9 +39,42 @@ layout(location = 2) out vec2 vLocalXZ;
 layout(location = 3) out vec3 vBaseNormal;
 layout(location = 4) out float vShoreFade;
 
+vec2 PolygonPoint(int idx)
+{
+    vec4 packedPt = uLake.PolygonPts[idx >> 1];
+    return ((idx & 1) == 0) ? packedPt.xy : packedPt.zw;
+}
+
+// Signed distance to closed spline polygon in lake-local XZ (negative inside, positive outside).
+float LakePolygonSignedDistance(vec2 p, int n)
+{
+    float minDistSq = 1.0e12;
+    bool inside = false;
+    vec2 prev = PolygonPoint(n - 1);
+    for (int i = 0; i < n; ++i)
+    {
+        vec2 curr = PolygonPoint(i);
+        vec2 e = curr - prev;
+        vec2 w = p - prev;
+        float denom = dot(e, e);
+        float t = (denom > 1e-8) ? clamp(dot(w, e) / denom, 0.0, 1.0) : 0.0;
+        vec2 d = w - e * t;
+        minDistSq = min(minDistSq, dot(d, d));
+        if ((prev.y > p.y) != (curr.y > p.y))
+        {
+            float xInt = prev.x + (p.y - prev.y) * e.x / (curr.y - prev.y);
+            if (p.x < xInt)
+                inside = !inside;
+        }
+        prev = curr;
+    }
+    float dist = sqrt(minDistSq);
+    return inside ? -dist : dist;
+}
+
 float LakeBoundaryDistance(vec2 centeredNorm, float shape)
 {
-    if (shape > 0.5)
+    if (shape > 0.5 && shape < 1.5)
         return max(abs(centeredNorm.x), abs(centeredNorm.y));
     return length(centeredNorm);
 }
@@ -57,7 +93,6 @@ vec3 EvaluateLakeSwell(vec2 p, float time, float windRad, float windForce, float
     const vec4 kz = vec4(-0.36, -0.09, 0.31, 0.55);
     const vec4 amp = vec4(0.01904, 0.01680, 0.02240, 0.01344) * (windForce * swellAmp);
     const vec4 phase0 = vec4(0.35, 2.48, 3.11, 5.80);
-    // Dispersion omega = sqrt(9.81 * |k|).
     const vec4 kLen = sqrt(kx * kx + kz * kz);
     const vec4 omega = sqrt(9.81 * kLen);
 
@@ -66,7 +101,6 @@ vec3 EvaluateLakeSwell(vec2 p, float time, float windRad, float windForce, float
     vec4 dh = -amp * sin(a);
     float drx = dot(dh, kx);
     float drz = dot(dh, kz);
-    // Rotate slope back to local XZ.
     vec2 slopeLocal = vec2(c * drx - s * drz, s * drx + c * drz);
     return vec3(slopeLocal, h);
 }
@@ -92,6 +126,24 @@ float WhirlpoolDrawdown(vec2 p, float t, float strength, float depth)
     return rim * (-profile * depth + strength * neck * (0.117 * swell + 0.029 * ridge) / (1.0 + 0.009 * d2));
 }
 
+float SampleWaterRippleHeight(vec3 worldPos)
+{
+    if (uLake.RippleBoundsXZ.z <= 0.0 || uLake.RippleBoundsXZ.w <= 0.0 || uLake.RippleParams.w <= 1e-5)
+        return 0.0;
+    vec2 ruv = (worldPos.xz - uLake.RippleBoundsXZ.xy) * uLake.RippleBoundsXZ.zw;
+    if (any(lessThan(ruv, vec2(0.0))) || any(greaterThan(ruv, vec2(1.0))))
+        return 0.0;
+    float dy = abs(worldPos.y - uLake.RippleParams.x);
+    float band = max(uLake.RippleParams.y, 0.05);
+    if (dy > band)
+        return 0.0;
+    float h = (textureLod(uWaterRipplePool, ruv, 0.0).a - 0.5) * 2.0 * uLake.RippleParams.w;
+    vec2 edge = min(ruv, 1.0 - ruv);
+    float edgeFade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+    float bandFade = 1.0 - smoothstep(band * 0.65, band, dy);
+    return h * edgeFade * bandFade;
+}
+
 void main()
 {
     uint divs = max(1u, uint(uLake.GridShapeWind.x));
@@ -111,11 +163,22 @@ void main()
 
     vec2 uv = vec2(float(qx + offset.x), float(qz + offset.y)) / float(divs);
     vec2 centered = uv * 2.0 - 1.0;
-    vec2 localXZ = centered * uLake.ExtentsSin.xy;
+    vec2 localXZ = uLake.PolygonInfo.yz + centered * uLake.ExtentsSin.xy;
 
-    float bd = LakeBoundaryDistance(centered, uLake.GridShapeWind.y);
-    float feather = max(0.02, uLake.ExtentsSin.w);
-    float shoreFade = 1.0 - smoothstep(max(0.0, 1.0 - feather * 2.5), 1.0, bd);
+    float shoreFade = 1.0;
+    int polyN = int(uLake.PolygonInfo.x + 0.5);
+    if (uLake.GridShapeWind.y > 1.5 && polyN >= 3)
+    {
+        float sdf = LakePolygonSignedDistance(localXZ, min(polyN, 32));
+        float featherM = max(0.35, uLake.PolygonInfo.w * 2.5);
+        shoreFade = smoothstep(0.0, featherM, -sdf);
+    }
+    else
+    {
+        float bd = LakeBoundaryDistance(centered, uLake.GridShapeWind.y);
+        float feather = max(0.02, uLake.ExtentsSin.w);
+        shoreFade = 1.0 - smoothstep(max(0.0, 1.0 - feather * 2.5), 1.0, bd);
+    }
 
     float time = uLake.TimeClarity.x;
     float windForce = uLake.GridShapeWind.z;
@@ -123,14 +186,12 @@ void main()
     float swellAmp = uLake.TimeClarity.z;
 
     vec3 swell = EvaluateLakeSwell(localXZ, time, windRad, windForce, swellAmp);
-    // Broad fetch-weighted surface wave from procedural atlas.
     vec2 windDir = vec2(cos(windRad), sin(windRad));
     vec2 windShift = windDir * (time * 0.028 * windForce);
     float atlasWave = textureLod(uSurfaceAtlas, localXZ * 0.032 - windShift, 1.5).b - 0.5;
     float heightDisp = (swell.z + atlasWave * 0.055 * windForce * swellAmp) * shoreFade;
     vec2 localSlope = swell.xy * shoreFade;
 
-    // Optional interactive whirlpool / intake funnel deformation on the shared lake mesh.
     if (uLake.WhirlpoolCtrl.x > 0.5 && uLake.WhirlpoolCtrl.y > 1e-4)
     {
         float radius = max(0.3, uLake.WhirlpoolPose.z);
@@ -160,6 +221,7 @@ void main()
     vec3 worldPos = vec3(uLake.CenterYaw.x + worldOffsetXZ.x,
                          uLake.CenterYaw.y + heightDisp,
                          uLake.CenterYaw.z + worldOffsetXZ.y);
+    worldPos.y += SampleWaterRippleHeight(worldPos) * shoreFade;
     vec3 posRel = worldPos - GE_ViewOrigin();
 
     vUv = uv;

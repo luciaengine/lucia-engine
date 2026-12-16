@@ -15,9 +15,10 @@ namespace GameEngine.Scripting
     {
         Ellipse = 0,
         Rectangle = 1,
+        Spline = 2,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 148)]
+    [StructLayout(LayoutKind.Explicit, Size = 152)]
     [BuiltInComponent("GameEngine::Components::LakeSurface")]
     public partial struct LakeSurface : IComponent
     {
@@ -34,9 +35,9 @@ namespace GameEngine.Scripting
         public LakeShape Shape
         {
             readonly get => m_Shape;
-            set => m_Shape = (byte)value <= 1
+            set => m_Shape = (byte)value <= 2
                 ? value
-                : throw new ArgumentOutOfRangeException(nameof(value), value, "LakeSurface.Shape is Ellipse or Rectangle.");
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "LakeSurface.Shape is Ellipse, Rectangle or Spline.");
         }
 
         [FieldOffset(4)]
@@ -66,6 +67,9 @@ namespace GameEngine.Scripting
         [FieldOffset(76)]
         public bool PolarizingFilter;
 
+        [FieldOffset(77)]
+        public bool UseSceneWind;
+
         [FieldOffset(80)]
         public float WindSpeed;
 
@@ -91,27 +95,33 @@ namespace GameEngine.Scripting
         public float ShoreFoamStrength;
 
         [FieldOffset(112)]
-        public bool PlanarReflections;
+        public float WetShoreHeight;
 
         [FieldOffset(116)]
-        public float PlanarReflectionStrength;
+        public bool UnderwaterTint;
+
+        [FieldOffset(117)]
+        public bool PlanarReflections;
 
         [FieldOffset(120)]
-        public float PlanarReflectionScale;
+        public float PlanarReflectionStrength;
 
         [FieldOffset(124)]
-        public bool WhirlpoolEnabled;
+        public float PlanarReflectionScale;
 
         [FieldOffset(128)]
-        public float WhirlpoolStrength;
+        public bool WhirlpoolEnabled;
 
         [FieldOffset(132)]
-        public float WhirlpoolRadius;
+        public float WhirlpoolStrength;
 
         [FieldOffset(136)]
-        public float WhirlpoolDepth;
+        public float WhirlpoolRadius;
 
         [FieldOffset(140)]
+        public float WhirlpoolDepth;
+
+        [FieldOffset(144)]
         public Vector2 WhirlpoolOffsetXZ;
     }
 }
