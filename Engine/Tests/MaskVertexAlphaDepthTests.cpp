@@ -54,7 +54,10 @@
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
+#include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/MaterialDocument.h"
+#include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 
@@ -68,6 +71,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -1901,4 +1906,75 @@ TEST(MaskVertexAlphaDepth, DelayedAlphaPublicationCannotCertifyFallbackCoverage)
     EXPECT_GT(depth, 0.0f);
     EXPECT_LT(depth, 1.0f);
     device->Shutdown();
+}
+
+TEST(StandardPbrDepthContract, DepthOnlyAndMotionReturnBeforeShadingMaps)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    std::ifstream file(repoRoot / "Engine/Modules/Rendering/Shaders/Surfaces/standard_pbr.glsl", std::ios::binary);
+    const std::string source{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    ASSERT_FALSE(source.empty());
+
+    const size_t returnGuardPos = source.find("#if defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS)");
+    const size_t mrSamplePos = source.find("texture(metallicRoughnessMap");
+    const size_t mrHexPos = source.find("GE_StandardSampleHex(metallicRoughnessMap");
+    const size_t normalPos = source.find("normalMap, sIn.uv0");
+    ASSERT_NE(returnGuardPos, std::string::npos);
+    EXPECT_NE(source.find("return o;", returnGuardPos), std::string::npos);
+    if (mrSamplePos != std::string::npos)
+        EXPECT_LT(returnGuardPos, mrSamplePos);
+    if (mrHexPos != std::string::npos)
+        EXPECT_LT(returnGuardPos, mrHexPos);
+    if (normalPos != std::string::npos)
+        EXPECT_LT(returnGuardPos, normalPos);
+
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "no shader compiler in this build";
+
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+                          ("ge_standard_pbr_depth_" + GUID::Generate().ToString());
+    std::filesystem::create_directories(tempRoot);
+    struct TempGuard
+    {
+        std::filesystem::path Path;
+        ~TempGuard()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(Path, ec);
+        }
+    } guard{tempRoot};
+
+    MaterialDocument doc{};
+    doc.materialName = "StandardPbrDepthContract";
+    doc.lightingModel = "StandardPBR";
+    doc.alphaMode = MaterialAlphaMode::Mask;
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    doc.vertexModifier = "VertexModifiers/ez_tree_wind.glsl";
+
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.CacheRoot = tempRoot / "Shaders";
+    context.PackageShaderDirs.push_back(repoRoot / "Packages/eztree/Assets/Shaders");
+
+    auto checkNoNormalDecode = [&](MaterialKeyword extraKeyword)
+    {
+        const MaterialKeyword keywords =
+            MaterialKeyword::AlphaTest | MaterialKeyword::Instanced | MaterialKeyword::HasVertexMod | extraKeyword;
+        const VertexAttributeFlags meshFlags =
+            VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasTangent | VertexAttributeFlags::HasColor;
+        const auto built = BuildMaterialToShaderPackage(doc, tempRoot / "standard.material",
+                                                        "standard_pbr_depth", context, ShaderSourceKind::SpirV,
+                                                        keywords, meshFlags);
+        ASSERT_NE(built.package, nullptr);
+        const auto fs = built.package->stageBytes.find("fs");
+        ASSERT_NE(fs, built.package->stageBytes.end());
+        const std::string decodeCall = "GE_DecodeTangentNormal(";
+        const bool callsDecode =
+            std::search(fs->second.begin(), fs->second.end(), decodeCall.begin(), decodeCall.end()) !=
+            fs->second.end();
+        EXPECT_FALSE(callsDecode);
+    };
+
+    checkNoNormalDecode(MaterialKeyword::DepthOnlyFragment);
+    checkNoNormalDecode(MaterialKeyword::MotionVectors);
 }
