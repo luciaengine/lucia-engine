@@ -4,6 +4,7 @@
 #include "Editor/Registries/AssetOpenerRegistry.h"
 #include "Editor/Registries/BuildExporterRegistry.h"
 #include "Editor/Registries/DebugRequestGateRegistry.h"
+#include "Editor/Registries/EditorAssistantBridge.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
@@ -39,6 +40,7 @@ std::size_t EditorModuleRegistries::PurgeModuleRegistrations(std::string_view mo
     purged += EditorSettingsRegistry::Get().PurgeModuleRegistrations(moduleId, generation);
     purged += BuildExporterRegistry::Get().PurgeModuleRegistrations(moduleId, generation);
     purged += AssetOpenerRegistry::Get().PurgeModuleRegistrations(moduleId, generation);
+    purged += EditorAssistantBridge::Get().PurgeModuleRegistrations(moduleId, generation);
 
     if (purged > 0)
     {
@@ -63,6 +65,7 @@ std::string EditorModuleRegistries::DescribeModulePins(std::string_view moduleId
     EditorSettingsRegistry::Get().AppendModulePins(moduleId, pins);
     BuildExporterRegistry::Get().AppendModulePins(moduleId, pins);
     AssetOpenerRegistry::Get().AppendModulePins(moduleId, pins);
+    EditorAssistantBridge::Get().AppendModulePins(moduleId, pins);
 
     if (pins.empty())
         return "no stamped editor-registry entries (module code may still be referenced by live UI)";

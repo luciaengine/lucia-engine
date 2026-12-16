@@ -141,12 +141,15 @@ public:
     // The editor calls it once per update, on the main thread.
     void DeliverPendingRegistrations();
 
-    // Editor-installed service that shows/activates a registered panel in the
-    // dock. Modules call OpenPanel from their own affordances (context menus,
-    // inspector buttons); without an installed opener it is a loud no-op.
+    // Editor-installed service that shows/activates or closes a registered panel in the
+    // dock. Modules call OpenPanel/ClosePanel from their own affordances (context menus,
+    // inspector buttons, panel actions); without an installed handler it is a loud no-op.
     using PanelOpener = std::function<void(const std::string& panelId)>;
+    using PanelCloser = std::function<void(const std::string& panelId)>;
     void SetPanelOpener(PanelOpener opener);
     void OpenPanel(std::string_view panelId) const;
+    void SetPanelCloser(PanelCloser closer);
+    void ClosePanel(std::string_view panelId) const;
 
     // C12 editor-kind unload refusal diagnostics: append a description of
     // every entry attributed to `moduleId` (registrations are stamped from the
@@ -196,6 +199,7 @@ private:
     std::vector<EditorStyleSheetContribution> m_PendingStyleSheets;
     std::vector<std::string> m_PendingOverlayIds;
     PanelOpener m_PanelOpener;
+    PanelCloser m_PanelCloser;
 };
 
 } // namespace GameEngine::Editor

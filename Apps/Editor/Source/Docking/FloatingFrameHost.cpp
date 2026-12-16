@@ -139,6 +139,21 @@ bool FloatingFrameHost::Raise(const std::string& panelId)
     return false;
 }
 
+bool FloatingFrameHost::Dismiss(const std::string& panelId)
+{
+    for (FloatingPanel* frame : m_Frames)
+    {
+        if (!frame || frame->GetPanelId() != panelId)
+            continue;
+        EditorWindowContext* mainWindow = m_Deps.GetMainWindow();
+        ClearPointerState(mainWindow);
+        frame->Hide();
+        Unmount(frame, mainWindow);
+        return true;
+    }
+    return false;
+}
+
 void FloatingFrameHost::TearOff(const std::string& panelId, float cursorX, float cursorY)
 {
     if (Raise(panelId))

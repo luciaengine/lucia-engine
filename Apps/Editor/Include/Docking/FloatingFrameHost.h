@@ -50,6 +50,10 @@ class FloatingFrameHost
     /// raised above its siblings. The dock must not add the panel a second time.
     bool Raise(const std::string& panelId);
 
+    /// Closes and unmounts a floating frame without redocking it. Returns true
+    /// when a matching frame was dismissed.
+    bool Dismiss(const std::string& panelId);
+
     /// Unmount every frame without restoring tabs. A layout apply places the
     /// panels itself.
     void DismissAll();

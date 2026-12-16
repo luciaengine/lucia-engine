@@ -1,4 +1,5 @@
 #include "AgentReplyActions.h"
+#include "AiAssistantPanelService.h"
 #include "AiAssistantSettings.h"
 #include "AssistantGate.h"
 #include "CopyReplyAction.h"
@@ -6,6 +7,7 @@
 #include "PromptPanel.h"
 
 #include "Editor/Registries/DebugRequestGateRegistry.h"
+#include "Editor/Registries/EditorAssistantBridge.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 
 #include <memory>
@@ -42,6 +44,11 @@ struct AiAssistantEditorModuleRegistrar
 
         GameEngine::Editor::DebugRequestGateRegistry::Get().Register(
             GameEngine::AssistantGate::Get().AsDebugRequestGate());
+
+        GameEngine::Editor::EditorAssistantBridge::Get().SetPromptHandler([](std::string prompt) {
+            GameEngine::AiAssistantPanelService::Prefill(std::move(prompt));
+            GameEngine::Editor::EditorPanelRegistry::Get().OpenPanel("AIAssistant");
+        });
     }
 };
 

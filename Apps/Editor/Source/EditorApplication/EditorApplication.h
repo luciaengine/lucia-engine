@@ -199,6 +199,8 @@ class EditorApplication : public Application
     /// Show or activate the named panel in the main editor window.
     /// preferredLeafId optionally hints which existing leaf the new tab should join.
     void OpenPanel(const std::string& panelId, const std::string& preferredLeafId = {});
+    /// Close or dismiss the named panel from its dock tab or floating frame.
+    void ClosePanel(const std::string& panelId);
     /// True when a path of the editor's own windows may ask the operating system for the focus or
     /// the foreground now (Startup/WindowForegroundRule.h). Every such path asks this first; when
     /// it is false, the path does all its other work and leaves the focus where it is.

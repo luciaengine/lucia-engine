@@ -694,6 +694,11 @@ set(EDITOR_SOURCES
 	Source/DayCycle/DayCycleWindow/DayCycleWindow.cpp
 	Source/DayCycle/DayCycleWindow/DayCycleWindowRegistration.cpp
 	Source/DayCycle/DayCycleWorkingCopy.cpp
+	Source/PerformanceBudget/PerformanceBudgetModel.cpp
+	Source/PerformanceBudget/PerformanceBudgetPanel.cpp
+	Source/PerformanceBudget/PerformanceBudgetSampler.cpp
+	Source/PerformanceBudget/PerformanceBudgetState.cpp
+	Source/PerformanceBudget/ScenePerformanceBudgetWidget.cpp
 	Source/Markups/MarkupsPanelRows.cpp
 	Source/Markups/MarkupActionMenuItems.h
 	Source/SceneView/SceneViewToolStrip.cpp
@@ -1221,6 +1226,7 @@ set(EDITOR_SDK_SOURCES
 	Source/UndoRedo/UndoRedoService.cpp
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
+	Source/Editor/Registries/EditorAssistantBridge.cpp
 	# The debug-server reply format: package debug methods refuse with it too.
 	Source/DebugServer/DebugServerReply.cpp
 	Source/Editor/Registries/EditorPluginRegistry.cpp

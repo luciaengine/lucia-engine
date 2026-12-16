@@ -2078,6 +2078,53 @@ ge_stage_test_asset(DayCycleEditorTests
 	"${CMAKE_SOURCE_DIR}/Engine/Assets/DayCycles/ClearDay.daycycle.json"
 	"Assets/DayCycles/ClearDay.daycycle.json"
 )
+
+add_executable(PerformanceBudgetTests
+	PerformanceBudgetTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetModel.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetSampler.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetState.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/ScenePerformanceBudgetWidget.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/EditorAssetRegistrations.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
+)
+target_include_directories(PerformanceBudgetTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+	${CMAKE_SOURCE_DIR}/Engine/Tests
+	${CMAKE_SOURCE_DIR}/Tests
+)
+target_compile_definitions(PerformanceBudgetTests PRIVATE
+	GE_EDITOR_SOURCE_DIR="${CMAKE_SOURCE_DIR}/Apps/Editor"
+)
+target_link_libraries(PerformanceBudgetTests PRIVATE
+	Engine
+	EditorSDK
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(PerformanceBudgetTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(PerformanceBudgetTests)
+ge_stage_runtime_dependencies(PerformanceBudgetTests)
+ge_stage_test_asset(PerformanceBudgetTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.uxml"
+	"Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.uxml"
+)
+ge_stage_test_asset(PerformanceBudgetTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
+	"Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
+)
+add_test(NAME PerformanceBudgetTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:PerformanceBudgetTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:PerformanceBudgetTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
 ge_stage_test_asset(DayCycleEditorTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/DayCycleWindow.uxml"
 	"Assets/UI/panels/DayCycleWindow.uxml"
