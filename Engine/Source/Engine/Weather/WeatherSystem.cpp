@@ -1,6 +1,7 @@
 #include "Engine/Weather/WeatherSystem.h"
 
 #include "Components/Rendering/Particles.h"
+#include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/PostProcessEffects/AtmosphericCloudLayer.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricClouds.h"
@@ -101,8 +102,26 @@ void Drive(ECS::World& world, ECS::EntityHandle entity, const WeatherManager& we
     SetField(world, entity, &VolumetricFogEffect::Intensity, weather.Fog);
     SetField(world, entity, &RainSettingsEffect::LensRainIntensity, weather.Rain);
     SetField(world, entity, &VolumetricClouds::DensityMultiplier, weather.CloudCover);
+    // Morph the volumetric cloud deck from fair-weather cumulus to thick low dark storm clouds.
+    const float cover = std::clamp(weather.CloudCover, 0.0f, 1.0f);
+    const float storminess = std::clamp(weather.Rain * 0.75f + weather.Hail + weather.Snow * 0.6f, 0.0f, 1.0f);
+    SetField(world, entity, &VolumetricClouds::DensityOffset,
+             -5.2f + cover * 4.7f + storminess * 0.35f);
+    SetField(world, entity, &VolumetricClouds::Thickness,
+             900.0f + cover * 1200.0f + storminess * 900.0f);
+    SetField(world, entity, &VolumetricClouds::Altitude,
+             1100.0f - cover * 300.0f - storminess * 200.0f);
+    SetField(world, entity, &VolumetricClouds::LightAbsorptionTowardSun,
+             0.8f + cover * 0.4f + storminess * 0.55f);
+    SetField(world, entity, &VolumetricClouds::DarknessThreshold,
+             0.35f - cover * 0.13f - storminess * 0.14f);
+    SetField(world, entity, &VolumetricClouds::BaseBrightness,
+             0.88f - cover * 0.16f - storminess * 0.22f);
+    SetField(world, entity, &VolumetricClouds::BaseSpeed,
+             0.18f + std::max(0.0f, weather.WindSpeed) * 0.12f);
     SetField(world, entity, &AtmosphericCloudLayer::Opacity, weather.CloudCover);
     SetField(world, entity, &WindVolume::Speed, weather.WindSpeed);
+    SetField(world, entity, &OceanRenderer::GlobalWindSpeed, std::clamp(weather.WindSpeed, 0.0f, 40.0f));
     const float amount = receiver.Particles == WeatherParticleKind::Snow ? weather.Snow :
                          receiver.Particles == WeatherParticleKind::Hail ? weather.Hail : weather.Rain;
     SetField(world, entity, &ParticleEmitter3D::EmissionFraction, amount);

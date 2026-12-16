@@ -1546,7 +1546,8 @@ uint32 GenerateMeshLODsInto(Mesh& mesh, const MeshLODConfig& config,
 }
 
 void OrderShippedLevelsForVertexCache(Vector<Mesh>& meshes,
-                                      const Vector<ImportedMaterialData>& materials) {
+                                      const Vector<ImportedMaterialData>& materials,
+                                      bool orderLod0) {
 #if defined(GE_HAVE_MESHOPTIMIZER)
     for (Mesh& mesh : meshes) {
         if (mesh.PrimitiveTopology != MeshPrimitiveTopology::Triangles)
@@ -1555,7 +1556,8 @@ void OrderShippedLevelsForVertexCache(Vector<Mesh>& meshes,
         if (mesh.MaterialIndex < materials.size() &&
             materials[mesh.MaterialIndex].AlphaMode == AlphaMode::Blend)
             continue;
-        OrderTrianglesForVertexCache(mesh.Indices, mesh.Vertices.size());
+        if (orderLod0)
+            OrderTrianglesForVertexCache(mesh.Indices, mesh.Vertices.size());
         for (size_t level = 0; level < mesh.ExtraLODs.size(); ++level) {
             const bool ownVertices = level < mesh.ExtraLODVertices.size() &&
                                      !mesh.ExtraLODVertices[level].empty();
@@ -1567,6 +1569,7 @@ void OrderShippedLevelsForVertexCache(Vector<Mesh>& meshes,
 #else
     (void)meshes;
     (void)materials;
+    (void)orderLod0;
 #endif
 }
 

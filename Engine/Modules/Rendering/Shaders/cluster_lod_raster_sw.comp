@@ -1,0 +1,208 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Subpixel-exact compute software rasterizer for small ClusterLOD clusters (one workgroup per
+// cluster, collaborative vertex transform into shared memory, one thread per triangle).
+// Two-pass lock-free 32-bit Reverse-Z visibility layout (passMode 0 = depth atomicMax,
+// passMode 1 = winning visibility ID stamp) works identically on Vulkan, Metal, and WebGPU.
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;
+    vec4 viewportAndError; // x=width, y=height
+    uvec4 candidateAndHzb;
+    vec4 extraParams;
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer VerticesBlock
+{
+    ClusterLODVertexGPU vertices[];
+};
+
+layout(set = 0, binding = 4, std430) readonly buffer IndicesBlock
+{
+    uint indices[];
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer CullStateBlock
+{
+    ClusterLODCullStateGPU state;
+};
+
+layout(set = 0, binding = 6, std430) readonly buffer VisibleInBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+// Packed visibility buffer:
+//   [0 .. pixelCount - 1]              = Reverse-Z depth bits (uint, atomicMax)
+//   [pixelCount .. 2 * pixelCount - 1] = packed visibility ID (0 = empty)
+layout(set = 0, binding = 7, std430) buffer VisBufferBlock
+{
+    uint visData[];
+};
+
+layout(push_constant) uniform RasterPC
+{
+    uint passMode; // 0 = atomicMax depth, 1 = stamp matching visId
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} pc;
+
+shared vec4 sScreen[GE_CLOD_MAX_CLUSTER_VERTICES]; // xyz = screen (px, py, ndcZ), w = clipW (>0 valid)
+
+int FixedEdge(ivec2 a, ivec2 b, ivec2 p)
+{
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+int TopLeftBias(ivec2 a, ivec2 b)
+{
+    // For Y-down coordinates normalized to CCW orientation (area > 0), keep top/left edges exact.
+    bool topEdge = (a.y == b.y) && (b.x < a.x);
+    bool leftEdge = (b.y > a.y);
+    return (topEdge || leftEdge) ? 0 : -1;
+}
+
+void main()
+{
+    uint swCount = min(state.swCount, state.visibleCapacity);
+    uint item = gl_WorkGroupID.x;
+    if (item >= swCount)
+        return;
+
+    ClusterLODVisibleClusterGPU entry = visible[item];
+    ClusterLODInstanceGPU inst = instances[entry.instanceIndex];
+    ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
+
+    vec2 viewport = max(uView.viewportAndError.xy, vec2(1.0));
+    uint width = uint(viewport.x);
+    uint height = uint(viewport.y);
+    uint pixelCount = width * height;
+
+    uint vertOffset = cluster.geomRange.x;
+    uint vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
+    for (uint v = gl_LocalInvocationIndex; v < vertCount; v += 128u)
+    {
+        vec3 posObj = vertices[vertOffset + v].posU.xyz;
+        vec3 posWS = (inst.modelMatrix * vec4(posObj, 1.0)).xyz;
+        vec4 clip = uView.viewProj * vec4(posWS, 1.0);
+        if (clip.w <= 1.0e-5)
+        {
+            sScreen[v] = vec4(0.0, 0.0, 0.0, -1.0);
+        }
+        else
+        {
+            vec3 ndc = clip.xyz / clip.w;
+            sScreen[v] = vec4(GE_ClusterNdcToPixel(ndc.xy, viewport), ndc.z, clip.w);
+        }
+    }
+    barrier();
+
+    uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
+    uint lane = gl_LocalInvocationIndex;
+    if (lane >= triCount)
+        return;
+
+    uint idxBase = cluster.geomRange.z + lane * 3u;
+    uint i0 = indices[idxBase + 0u];
+    uint i1 = indices[idxBase + 1u];
+    uint i2 = indices[idxBase + 2u];
+    if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
+        return;
+
+    vec4 v0 = sScreen[i0];
+    vec4 v1 = sScreen[i1];
+    vec4 v2 = sScreen[i2];
+    if (min(v0.w, min(v1.w, v2.w)) <= 0.0)
+        return;
+
+    float area2 = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
+    bool twoSided = inst.boundsScaleFlags.y > 0.5;
+    // Screen-space LH reverse-Z CCW triangles have negative Y-down signed area; normalize to positive area.
+    if (!twoSided && area2 >= 0.0)
+        return;
+    if (abs(area2) < 1.0e-5)
+        return;
+    if (area2 < 0.0)
+    {
+        vec4 tmp = v1;
+        v1 = v2;
+        v2 = tmp;
+        area2 = -area2;
+    }
+
+    vec2 triMin = min(v0.xy, min(v1.xy, v2.xy));
+    vec2 triMax = max(v0.xy, max(v1.xy, v2.xy));
+    if (max(triMax.x - triMin.x, triMax.y - triMin.y) > GE_CLOD_MAX_EXTENT_PX)
+        return;
+
+    int x0 = clamp(int(floor(triMin.x)), 0, int(width) - 1);
+    int y0 = clamp(int(floor(triMin.y)), 0, int(height) - 1);
+    int x1 = clamp(int(floor(triMax.x)), 0, int(width) - 1);
+    int y1 = clamp(int(floor(triMax.y)), 0, int(height) - 1);
+    if (x0 > x1 || y0 > y1)
+        return;
+
+    // Anchor fixed-point space at integer (x0, y0) so all coords stay in [0, 120 * 256].
+    vec2 anchor = vec2(float(x0), float(y0));
+    ivec2 a = ivec2(round((v0.xy - anchor) * GE_CLOD_SUBPIXEL));
+    ivec2 b = ivec2(round((v1.xy - anchor) * GE_CLOD_SUBPIXEL));
+    ivec2 c = ivec2(round((v2.xy - anchor) * GE_CLOD_SUBPIXEL));
+
+    int bias0 = TopLeftBias(b, c);
+    int bias1 = TopLeftBias(c, a);
+    int bias2 = TopLeftBias(a, b);
+    int triAreaFixed = FixedEdge(a, b, c);
+    if (triAreaFixed <= 0)
+        return;
+    float invAreaFixed = 1.0 / float(triAreaFixed);
+
+    uint visId = GE_PackVisId(item, lane);
+    for (int y = y0; y <= y1; ++y)
+    {
+        for (int x = x0; x <= x1; ++x)
+        {
+            ivec2 p = ivec2((x - x0) * GE_CLOD_SUBPIXEL_I + 128,
+                            (y - y0) * GE_CLOD_SUBPIXEL_I + 128);
+            int w0 = FixedEdge(b, c, p);
+            int w1 = FixedEdge(c, a, p);
+            int w2 = FixedEdge(a, b, p);
+            if ((w0 + bias0) >= 0 && (w1 + bias1) >= 0 && (w2 + bias2) >= 0)
+            {
+                float bw0 = float(w0) * invAreaFixed;
+                float bw1 = float(w1) * invAreaFixed;
+                float bw2 = float(w2) * invAreaFixed;
+                float z = clamp(v0.z * bw0 + v1.z * bw1 + v2.z * bw2, 0.0, 1.0);
+                uint depthBits = floatBitsToUint(z);
+                uint px = uint(y) * width + uint(x);
+                if (pc.passMode == 0u)
+                {
+                    atomicMax(visData[px], depthBits);
+                }
+                else
+                {
+                    if (depthBits == visData[px])
+                        visData[pixelCount + px] = visId;
+                }
+            }
+        }
+    }
+}

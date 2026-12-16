@@ -61,6 +61,7 @@ set(ENGINE_SOURCES
     Source/Assets/SparseMorphTarget.cpp
     Source/Assets/MeshLODGenerator.cpp
     Source/Assets/ClusterLOD/MeshClusterLODGenerator.cpp
+    Source/Assets/ClusterLOD/MeshClusterLODThinning.cpp
     Source/Assets/ClusterLOD/MeshClusterLODAsset.cpp
     Source/Assets/MeshLODGeometry.cpp
     Source/Assets/MeshLODCache.cpp
@@ -198,6 +199,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/Systems/RegisterRenderingSystems.cpp
     Source/Engine/Weather/RainShelter.cpp
     Source/Engine/Weather/WeatherSystem.cpp
+    Source/Engine/Weather/LightningSystem.cpp
     Source/Engine/Rendering/Systems/SkyEnvironmentSystem.cpp
     Source/Engine/Rendering/Systems/SkySunDrivenFields.cpp
     Source/Engine/Rendering/Systems/AmbientLightSystem.cpp
@@ -535,6 +537,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.cpp
 	Source/Engine/Rendering/Impostors/ImpostorAtlasCache.cpp
 	Source/Engine/Rendering/Impostors/ImpostorBaker.cpp
 	Source/Engine/Rendering/Impostors/ImpostorFrameCamera.cpp
@@ -609,6 +612,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/ClearColorBackdrop.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SunGlareRenderNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/RainStreaksNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp
@@ -2633,7 +2637,8 @@ endif()
             ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)
 
             ge_add_render_services_test(EngineClusterLODTests
-                Tests/ClusterLODRuntimeTests.cpp)
+                Tests/ClusterLODRuntimeTests.cpp
+                Tests/ClusterLODSoftwareRasterTests.cpp)
             # Engine/Tests: test helpers. Tests: TestTempDir.h. Modules/Rendering/Source: the Vulkan test access.
             target_include_directories(EngineClusterLODTests PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
@@ -2671,6 +2676,8 @@ endif()
                 Tests/BloomExposureUnitsContractTests.cpp
                 Tests/PreExposureSourceContractTests.cpp
                 Tests/PreExposureReaderTests.cpp
+                Tests/HzbScreenTraceTests.cpp
+                Tests/VolumetricCloudsWorldCouplingTests.cpp
                 Tests/LensFlareImporterTests.cpp)
             target_include_directories(EnginePostProcessTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests) # TestTempDir.h
             # Engine/Source: the private header the cloud tests reach (Engine/Rendering/VolumetricCloudsParamsUBO.h).
@@ -2717,6 +2724,9 @@ endif()
                 Tests/DDGIVolumeExtentsTests.cpp
                 Tests/DDGIDepthNormalComputeTests.cpp
                 Tests/DDGIBlendComputeTests.cpp
+                Tests/ScreenSpaceGIComputeTests.cpp
+                Tests/SkyMilkyWayComputeTests.cpp
+                Tests/LightningSystemTests.cpp
                 Tests/DDGIParallaxComputeTests.cpp
                 Tests/DDGIMomentPairComputeTests.cpp
                 Tests/DDGIClassifyComputeTests.cpp

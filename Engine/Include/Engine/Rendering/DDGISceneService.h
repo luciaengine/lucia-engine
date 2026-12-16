@@ -167,27 +167,24 @@ class DDGISceneService
     struct SceneBuffers
     {
         Rendering::BufferHandle PackedScene{};  // uber materials | instances | TLAS (float)
-        Rendering::BufferHandle Nodes{};
-        Rendering::BufferHandle TriangleIndices{};
-        Rendering::BufferHandle TriangleMaterials{};
+        Rendering::BufferHandle GeometryU32{};  // pooled uint32: BLAS nodes | triangle indices | triangle materials
         Rendering::BufferHandle VertexData{};
 
-        uint64_t PackedSceneBytes      = 0;
-        uint64_t NodesBytes            = 0;
-        uint64_t TriangleIndicesBytes  = 0;
-        uint64_t TriangleMaterialsBytes = 0;
-        uint64_t VertexDataBytes       = 0;
+        uint64_t PackedSceneBytes  = 0;
+        uint64_t GeometryU32Bytes  = 0;
+        uint64_t VertexDataBytes   = 0;
 
-        // Shader uSwScene lanes: TLAS node count, and the float-element
-        // offsets of the instance and TLAS tables inside PackedScene.
-        uint32_t TlasNodeCount = 0;
-        uint32_t InstanceBase  = 0;
-        uint32_t TlasBase      = 0;
+        // Shader uSwScene / uSwGeometry lanes: TLAS node count, float-element offsets inside
+        // PackedScene, and uint32-element base offsets inside GeometryU32.
+        uint32_t TlasNodeCount         = 0;
+        uint32_t InstanceBase          = 0;
+        uint32_t TlasBase              = 0;
+        uint32_t TriangleIndicesBase   = 0;
+        uint32_t TriangleMaterialsBase = 0;
 
         bool IsValid() const
         {
-            return PackedScene.IsValid() && Nodes.IsValid() && TriangleIndices.IsValid() &&
-                   TriangleMaterials.IsValid() && VertexData.IsValid() && TlasNodeCount > 0;
+            return PackedScene.IsValid() && GeometryU32.IsValid() && VertexData.IsValid() && TlasNodeCount > 0;
         }
     };
     const SceneBuffers& GetSceneBuffers() const { return m_Buffers; }

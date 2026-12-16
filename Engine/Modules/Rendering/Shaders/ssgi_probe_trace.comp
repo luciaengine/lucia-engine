@@ -1,0 +1,126 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Traces 4x4 stratified hemisphere rays per 8x8 resolve probe through the nearest-surface
+// Reverse-Z Hi-Z pyramid, falling back smoothly to DDGI resolve irradiance on misses,
+// disocclusions, screen edges, and beyond maxDistance.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "Includes/view_params.glsl"
+#include "Includes/hzb_screen_trace.glsl"
+#include "Includes/ddgi_depth_normal.glsl"
+#include "Includes/ssgi_probe_common.glsl"
+#include "Includes/hdr_sanitize.glsl"
+#define GE_EXPOSURE_HISTORY_BINDING 6
+#define GE_EXPOSURE_HISTORY_NAME uExposure
+#include "Includes/exposure_history.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D uViewDepth;
+layout(set = 0, binding = 1) uniform sampler2D uDepthPyramid;
+layout(set = 0, binding = 2) uniform sampler2D uResolveIrradiance;
+layout(set = 0, binding = 3) uniform sampler2D uResolveNormal;
+layout(set = 0, binding = 4) uniform sampler2D uPrevSceneColor;
+layout(set = 0, binding = 5) uniform sampler2D uPrevIrradiance;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D uTracedRays;
+
+layout(push_constant) uniform SsgiTraceParams
+{
+    uint frameIndex;
+    uint prevSceneValid;
+    float maxDistance;
+    float thickness;
+    vec4 viewportRect;
+} pc;
+
+void main()
+{
+    ivec2 rayTexel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = imageSize(uTracedRays);
+    if (rayTexel.x >= outSize.x || rayTexel.y >= outSize.y)
+        return;
+
+    uvec2 resolveSize = uvec2(max(textureSize(uResolveIrradiance, 0), ivec2(1)));
+    uvec2 grid = GE_SsgiProbeGridSize(resolveSize);
+    uvec2 tile = uvec2(rayTexel) / GE_SSGI_PROBE_RAYS;
+    if (tile.x >= grid.x || tile.y >= grid.y)
+    {
+        imageStore(uTracedRays, rayTexel, vec4(0.0));
+        return;
+    }
+
+    uvec2 rayCoord = uvec2(rayTexel) % GE_SSGI_PROBE_RAYS;
+    uvec2 probePx = GE_SsgiProbePixel(tile, resolveSize, pc.frameIndex);
+
+    vec4 ddgiSample = texelFetch(uResolveIrradiance, ivec2(probePx), 0);
+    float rawDepth = ddgiSample.a;
+    vec3 normalRaw = texelFetch(uResolveNormal, ivec2(probePx), 0).xyz;
+    float normalLen = length(normalRaw);
+    if (rawDepth <= 0.0 || normalLen < 1.0e-4)
+    {
+        imageStore(uTracedRays, rayTexel, vec4(0.0));
+        return;
+    }
+
+    vec3 normal = normalRaw / normalLen;
+    vec3 ddgiFallbackRad = max(ddgiSample.rgb, vec3(0.0)) / GE_SSGI_PI;
+    if (!IsFiniteHDR(ddgiFallbackRad))
+        ddgiFallbackRad = vec3(0.0);
+
+    vec2 resolveTexel = 1.0 / vec2(resolveSize);
+    vec2 dtexel = 1.0 / vec2(max(textureSize(uViewDepth, 0), ivec2(1)));
+    vec2 uv = (floor((vec2(probePx) + 0.5) * resolveTexel / dtexel) + 0.5) * dtexel;
+    vec3 posRel = GE_DDGIPositionAt(uv, rawDepth, ge_invProj, ge_invViewRel);
+
+    float viewDistance = LinearizeReverseZ(rawDepth, ge_depthTerms);
+    vec3 originRel = posRel + normal * (0.02 + viewDistance * 0.005);
+    vec3 dir = GE_SsgiRayDirection(tile, rayCoord, normal, pc.frameIndex);
+
+    vec3 radiance = ddgiFallbackRad;
+    if (pc.prevSceneValid != 0u)
+    {
+        GE_HzbScreenHit hit = GE_HzbTraceDepth(
+            uDepthPyramid,
+            ge_proj * ge_viewRel,
+            ge_depthTerms,
+            pc.viewportRect,
+            ge_viewRanges.x,
+            originRel,
+            dir,
+            pc.maxDistance,
+            48u,
+            pc.thickness);
+
+        if (hit.hit)
+        {
+            vec3 hitPosRel = originRel + dir * hit.t;
+            vec4 prevClip = ge_prevViewProjRel * vec4(hitPosRel, 1.0);
+            if (prevClip.w > 1.0e-6)
+            {
+                vec3 prevNdc = prevClip.xyz / prevClip.w;
+                vec2 viewPrevUv = vec2((prevNdc.x + ge_taaJitter.z) * 0.5 + 0.5,
+                                       0.5 - (prevNdc.y + ge_taaJitter.w) * 0.5);
+                if (all(greaterThan(viewPrevUv, vec2(0.0))) && all(lessThan(viewPrevUv, vec2(1.0))))
+                {
+                    vec2 targetPrevUv = pc.viewportRect.xy + viewPrevUv * pc.viewportRect.zw;
+                    float prevDepth = textureLod(uPrevIrradiance, targetPrevUv, 0.0).a;
+                    if (prevDepth > 0.0 &&
+                        abs(prevDepth - prevNdc.z) <= 0.05 * max(prevNdc.z, 1.0e-6))
+                    {
+                        float prevPreExposure = GE_ResolvePreExposure(uExposure.previousPreExposure);
+                        vec3 hitColor = textureLod(uPrevSceneColor, targetPrevUv, 0.0).rgb / prevPreExposure;
+                        if (IsFiniteHDR(hitColor))
+                        {
+                            hitColor = min(max(hitColor, vec3(0.0)), vec3(24.0));
+                            float distFade = 1.0 - smoothstep(pc.maxDistance * 0.75, pc.maxDistance, hit.t);
+                            float blend = clamp(hit.weight * distFade, 0.0, 1.0);
+                            radiance = mix(ddgiFallbackRad, hitColor, blend);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    imageStore(uTracedRays, rayTexel, vec4(Sanitize(radiance), 1.0));
+}

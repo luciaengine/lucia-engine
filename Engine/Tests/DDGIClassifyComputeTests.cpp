@@ -115,7 +115,7 @@ class DDGIClassifyComputeTest : public ::testing::Test
         Bind(set, "DDGIParams", uniform, sizeof(params), true);
         Bind(set, "DDGIProbeState", stateBuffer, state.size() * sizeof(Vec4));
         Bind(set, "DDGIProbeCellRW", cellBuffer, cells.size() * sizeof(Vec4));
-        for (const char* scene : {"DDGISwPackedScene", "DDGISwNodes", "DDGISwTriangleIndices", "DDGISwVertexData"})
+        for (const char* scene : {"DDGISwPackedScene", "DDGISwGeometry", "DDGISwVertexData"})
             Bind(set, scene, sceneBuffer, sizeof(unusedScene));
         auto commands = device->CreateCommandList(IDevice::QueueType::Graphics);
         commands->Begin();

@@ -106,6 +106,9 @@ DDGIVolumeDesc DDGIVolumeSystem::ResolveActiveVolume(ECS::World& world)
     desc.EnableGlossy = comp.EnableGlossy;
     desc.ReflectionIntensity = comp.ReflectionIntensity;
     desc.GlossyResolveScale = comp.GlossyResolveScale;
+    desc.ContactGIEnabled = comp.ContactGIEnabled;
+    desc.ContactGIIntensity = comp.ContactGIIntensity;
+    desc.ContactGIMaxDistance = comp.ContactGIMaxDistance;
     desc.GridMinCell = DDGIProbeFeature::ComputeGridMinCell(desc.GridMinWS, desc.GridSizeWS, desc.ProbesLongAxis);
     return desc;
 }

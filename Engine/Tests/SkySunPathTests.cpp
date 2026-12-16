@@ -555,3 +555,38 @@ TEST(SkySunPath, APreviewedAxisAltitudeLeavesTheStoredNoonHeight)
     Components::SkySunPath::PreviewCustomAxisAltitude(sky, 70.0f);
     EXPECT_NEAR(Rendering::SolarNoonElevationDegrees(Components::SkySunPath::PathAngles(sky)), -50.0f, 1e-3f);
 }
+
+TEST(SkySunPath, CelestialBasisOrthonormalAndRotatesSidereally)
+{
+    const Rendering::SolarSite site{51.5f, Rendering::kMarchEquinoxDay, 0.0f};
+    const Rendering::CelestialBasis midnight = Rendering::MakeCelestialBasis(site, 0.0f);
+    const Rendering::CelestialBasis sixHoursLater = Rendering::MakeCelestialBasis(site, 6.0f);
+    const Rendering::CelestialBasis quarterYearLater =
+        Rendering::MakeCelestialBasis({51.5f, Rendering::kMarchEquinoxDay + 91, 0.0f}, 0.0f);
+
+    auto expectOrthonormal = [](const Rendering::CelestialBasis& b)
+    {
+        EXPECT_NEAR(b.RightAscension0.Length(), 1.0f, 1e-5f);
+        EXPECT_NEAR(b.RightAscension6h.Length(), 1.0f, 1e-5f);
+        EXPECT_NEAR(b.Pole.Length(), 1.0f, 1e-5f);
+        EXPECT_NEAR(Mathematics::Vector3::Dot(b.RightAscension0, b.RightAscension6h), 0.0f, 1e-5f);
+        EXPECT_NEAR(Mathematics::Vector3::Dot(b.RightAscension0, b.Pole), 0.0f, 1e-5f);
+        EXPECT_NEAR(Mathematics::Vector3::Dot(b.RightAscension6h, b.Pole), 0.0f, 1e-5f);
+    };
+
+    expectOrthonormal(midnight);
+    expectOrthonormal(sixHoursLater);
+    expectOrthonormal(quarterYearLater);
+
+    // Pole stands at the site's latitude above the northern horizon (+Z when NorthDegrees == 0).
+    EXPECT_NEAR(midnight.Pole.y, std::sin(51.5f * kDegreesToRadians), 1e-4f);
+    EXPECT_NEAR(midnight.Pole.z, std::cos(51.5f * kDegreesToRadians), 1e-4f);
+    // Pole depends only on site latitude/heading, invariant over hours and seasons.
+    ExpectSameDirection(midnight.Pole, sixHoursLater.Pole);
+    ExpectSameDirection(midnight.Pole, quarterYearLater.Pole);
+
+    // 6 hours rotates the celestial equatorial frame roughly 90 degrees about Pole, and advancing
+    // 91 days shifts sidereal phase at the same solar hour by roughly 90 degrees.
+    EXPECT_LT(std::abs(Mathematics::Vector3::Dot(midnight.RightAscension0, sixHoursLater.RightAscension0)), 0.05f);
+    EXPECT_LT(std::abs(Mathematics::Vector3::Dot(midnight.RightAscension0, quarterYearLater.RightAscension0)), 0.08f);
+}

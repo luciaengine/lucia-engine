@@ -3,6 +3,7 @@
 #include "Mathematics/Vector3.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Sky/SkyPlanet.h"
+#include "Rendering/Sky/SolarPath.h"
 #include "Types/Color.h"
 
 #include <cstdint>
@@ -158,6 +159,10 @@ struct SkySettings
 
     /// Matches `SkyEnvironment.GroundAlbedo`; used for the procedural sky below-horizon blend (`sky_render.frag`).
     ColorLinear groundAlbedo{kDefaultGroundAlbedo, kDefaultGroundAlbedo, kDefaultGroundAlbedo};
+
+    /// Geographic site and galactic-band intensity for sidereal Milky Way rendering.
+    SolarSite solarSite{};
+    float milkyWayIntensity = 1.0f;
     /// Scene-linear below-horizon ground tint used at night.
     ColorLinear groundNightColor{0.025f, 0.025f, 0.035f};
     /// Multiplier on `groundAlbedo` for the below-horizon tint (legacy default 0.8).

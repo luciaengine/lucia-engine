@@ -158,6 +158,18 @@ struct SolarPosition
 /// anything that describes the day (the inspector's preview, its sunrise and noon readout) reads.
 SolarPosition SolarPositionAtHour(const SolarFrame& frame, float hours);
 
+/// J2000 equatorial axes in world space at a site and solar time: RightAscension0 (0h, +X),
+/// RightAscension6h (6h, +Y), and Pole (+Z north celestial pole). Rotates at the sidereal rate
+/// with both DayOfYear and TimeOfDayHours so stars and the Milky Way track the real night sky.
+struct CelestialBasis
+{
+    Mathematics::Vector3 RightAscension0;
+    Mathematics::Vector3 RightAscension6h;
+    Mathematics::Vector3 Pole;
+};
+
+CelestialBasis MakeCelestialBasis(const SolarSite& site, float timeOfDayHours);
+
 /// Hours the centre of the sun spends above the horizon on the path, in [0, 24]: 0 when it never
 /// rises (polar night), 24 when it never sets (polar day).
 float SolarDayLengthHours(const SolarPathAngles& angles);

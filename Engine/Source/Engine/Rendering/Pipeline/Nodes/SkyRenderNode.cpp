@@ -21,6 +21,7 @@
 #include "Rendering/Sky/SkyRenderer.h"
 #include "Rendering/Sky/SkySettings.h"
 #include "Rendering/Sky/SkyViewLutAltitude.h"
+#include "Rendering/Sky/SolarPath.h"
 #include "Types/Fnv1a.h"
 
 #include "Mathematics/Interpolation.h"
@@ -209,6 +210,15 @@ static void FillSkyUBOFromSettings(const Rendering::SkySettings& settings, SkyUB
     ubo.gradientSkyTop = Mathematics::Vector4(top.r, top.g, top.b, gradientMode ? 1.0f : -1.0f);
     ubo.gradientSkyHorizon = Mathematics::Vector4(horizon.r, horizon.g, horizon.b, 0.0f);
     ubo.gradientSkyBottom = Mathematics::Vector4(bottom.r, bottom.g, bottom.b, 0.0f);
+
+    const Rendering::CelestialBasis celestial =
+        Rendering::MakeCelestialBasis(settings.solarSite, settings.timeOfDayHours);
+    ubo.celestialRightAscension0 = Mathematics::Vector4(
+        celestial.RightAscension0.x, celestial.RightAscension0.y, celestial.RightAscension0.z, 0.0f);
+    ubo.celestialRightAscension6h = Mathematics::Vector4(
+        celestial.RightAscension6h.x, celestial.RightAscension6h.y, celestial.RightAscension6h.z, 0.0f);
+    ubo.celestialPole = Mathematics::Vector4(
+        celestial.Pole.x, celestial.Pole.y, celestial.Pole.z, std::max(0.0f, settings.milkyWayIntensity));
 }
 
 // The sky UBO a sky-view LUT is baked with, for the LUT's eye position.
@@ -1285,7 +1295,8 @@ static bool PrepareSkyPipeline(RenderGraph::RGPrepareContext& context, Rendering
 {
     Rendering::IDevice* device = context.GetDevice();
     return device && context.PreparePipeline(renderer.EnsureSkyRenderId(*device, heightFog)).IsValid() &&
-           renderer.EnsureMoonFullTexture().IsValid();
+           renderer.EnsureMoonFullTexture().IsValid() &&
+           renderer.EnsureMilkyWayTexture().IsValid();
 }
 
 static bool PrepareStarPipeline(RenderGraph::RGPrepareContext& context, Rendering::SkyRenderer& renderer,
@@ -1511,6 +1522,9 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
             dev->UpdateStorageBufferBinding(ds, slots.Exposure, exposure.Buffer, exposure.Offset,
                                             exposure.Size);
             dev->UpdateCombinedImageSamplerBinding(ds, slots.BackdropCube, blur.Cube, blur.Sampler);
+            dev->UpdateCombinedImageSamplerBinding(ds, slots.MilkyWay,
+                                                   rendererPtr->EnsureMilkyWayTexture(),
+                                                   rendererPtr->GetSkyViewSampler());
             if (fog.Active)
             {
                 dev->UpdateBufferBinding(ds, slots.ViewParams, fog.ViewParams.Buffer, fog.ViewParams.Offset,

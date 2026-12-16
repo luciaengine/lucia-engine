@@ -9,10 +9,8 @@ layout(push_constant) uniform CasPC {
     float casStrength; // 0 = bypass, 1 = strongest sharpening.
 } pc;
 
-float Luma(vec3 c)
-{
-    return dot(c, vec3(0.2126, 0.7152, 0.0722));
-}
+// Contrast-adaptive sharpening adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Clamps strictly to the 5-tap neighborhood [low, high] to prevent bright/dark edge halos.
 
 void main()
 {
@@ -26,38 +24,25 @@ void main()
 
     vec2 texel = 1.0 / vec2(textureSize(uSceneColor, 0));
 
-    vec3 n = texture(uSceneColor, vUV + vec2(0.0, -texel.y)).rgb;
-    vec3 s = texture(uSceneColor, vUV + vec2(0.0,  texel.y)).rgb;
-    vec3 e = texture(uSceneColor, vUV + vec2( texel.x, 0.0)).rgb;
-    vec3 wv = texture(uSceneColor, vUV + vec2(-texel.x, 0.0)).rgb;
-    vec3 ne = texture(uSceneColor, vUV + vec2( texel.x, -texel.y)).rgb;
-    vec3 nw = texture(uSceneColor, vUV + vec2(-texel.x, -texel.y)).rgb;
-    vec3 se = texture(uSceneColor, vUV + vec2( texel.x,  texel.y)).rgb;
-    vec3 sw = texture(uSceneColor, vUV + vec2(-texel.x,  texel.y)).rgb;
-
     vec3 c = center.rgb;
-    vec3 avgCardinal = (n + s + e + wv) * 0.25;
-    vec3 avgDiagonal = (ne + nw + se + sw) * 0.25;
-    vec3 avg = mix(avgCardinal, avgDiagonal, 0.35);
-    vec3 detail = c - avg;
+    vec3 n = texture(uSceneColor, clamp(vUV + vec2(0.0, -texel.y), 0.5 * texel, 1.0 - 0.5 * texel)).rgb;
+    vec3 s = texture(uSceneColor, clamp(vUV + vec2(0.0,  texel.y), 0.5 * texel, 1.0 - 0.5 * texel)).rgb;
+    vec3 e = texture(uSceneColor, clamp(vUV + vec2( texel.x, 0.0), 0.5 * texel, 1.0 - 0.5 * texel)).rgb;
+    vec3 wv = texture(uSceneColor, clamp(vUV + vec2(-texel.x, 0.0), 0.5 * texel, 1.0 - 0.5 * texel)).rgb;
 
-    float lC = Luma(c);
-    float lN = Luma(n);
-    float lS = Luma(s);
-    float lE = Luma(e);
-    float lW = Luma(wv);
-    float lNE = Luma(ne);
-    float lNW = Luma(nw);
-    float lSE = Luma(se);
-    float lSW = Luma(sw);
-    float lMin = min(min(lC, min(min(lN, lS), min(lE, lW))), min(min(lNE, lNW), min(lSE, lSW)));
-    float lMax = max(max(lC, max(max(lN, lS), max(lE, lW))), max(max(lNE, lNW), max(lSE, lSW)));
-    float contrast = max(lMax - lMin, 1e-4);
+    vec3 low = min(c, min(min(n, s), min(e, wv)));
+    vec3 high = max(c, max(max(n, s), max(e, wv)));
+    vec3 lowC = max(low, vec3(0.0));
+    vec3 highC = max(high, vec3(0.0));
 
-    // Adaptive suppression in high-contrast edges to reduce haloing.
-    float adaptive = 1.0 - smoothstep(0.08, 0.40, contrast);
-    float gain = w * mix(2.8, 0.75, 1.0 - adaptive);
+    vec3 sdrRatio = min(lowC, max(vec3(1.0) - highC, vec3(0.0))) / max(highC, vec3(1e-4));
+    vec3 softLow = lowC / (vec3(1.0) + lowC);
+    vec3 softHigh = highC / (vec3(1.0) + highC);
+    vec3 hdrRatio = min(softLow, vec3(1.0) - softHigh) / max(softHigh, vec3(1e-4));
+    vec3 ratio = mix(sdrRatio, hdrRatio, smoothstep(vec3(0.95), vec3(1.5), highC));
 
-    vec3 sharpened = c + detail * gain;
-    oColor = vec4(max(sharpened, vec3(0.0)), center.a);
+    vec3 amount = sqrt(clamp(ratio, vec3(0.0), vec3(1.0)));
+    vec3 weight = -amount * w * 0.2;
+    vec3 sharpened = (c + (n + s + e + wv) * weight) / (vec3(1.0) + 4.0 * weight);
+    oColor = vec4(clamp(sharpened, low, high), center.a);
 }

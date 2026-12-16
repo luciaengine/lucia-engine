@@ -581,6 +581,28 @@ vec3 CBT_MaterialNormal(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplan
 #include "Includes/terrain_color_map.glsl"
 // The response to surface wetness, shared with the blade root.
 #include "Includes/terrain_wet_ground.glsl"
+#ifndef GE_WEATHER_LIGHT
+#define GE_WEATHER_LIGHT Light
+#endif
+#include "Includes/water_weather.glsl"
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Smooth value noise for low-slope terrain puddle accumulation.
+float CBT_PuddleHash(vec2 p)
+{
+    vec2 q = fract(p * vec2(123.34, 456.21));
+    q += dot(q, q + 45.32);
+    return fract(q.x * q.y);
+}
+
+float CBT_PuddleNoise(vec2 p)
+{
+    vec2 cell = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(CBT_PuddleHash(cell), CBT_PuddleHash(cell + vec2(1.0, 0.0)), f.x),
+               mix(CBT_PuddleHash(cell + vec2(0.0, 1.0)), CBT_PuddleHash(cell + vec2(1.0, 1.0)), f.x), f.y);
+}
 
 // The terrain's color map at a terrain UV (TerrainColorMap.h): the ground's final color times its
 // weight (rgb, decoded from sRGB by the sampler) and the weight (a). The ground becomes
@@ -1058,13 +1080,40 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 colorMap = (GE_CBT_SURFACE_PAGES && surfPages.Resolved) ? surfPages.Color : CBT_ColorMapTap(tp, sIn.uv0);
     baseColor = TerrainApplyColorMap(baseColor, colorMap);
 
-    // Surface wetness, after the color map: the blade root applies it to the same final color.
+    // Surface wetness + rain-shelter attenuation + low-slope puddle accumulation & rain ripples.
+    // Evaluate quad derivatives in uniform control flow (Light.uClimate uniforms) before varying branches.
+    vec2 puddleRippleDelta = (Light.uClimate.y > 0.0 && Light.uClimate.x > 0.01)
+                                 ? GE_WaterRippleNormal(sIn.positionWS.xz, vec2(0.0), Light.time.x, 0.18)
+                                 : vec2(0.0);
+    vec3 surfaceNormalWS = anyNormalMap ? normalize(blendedNormal) : normalWS;
     float wetness = Light.uClimate.y;
     if (wetness > 0.0)
     {
+        float shelterExposure = (Light.uRainFootprint.z > Light.uRainFootprint.x)
+                                    ? GE_SurfaceRainExposure(sIn.positionWS, 0.35)
+                                    : 1.0;
+        wetness *= shelterExposure;
         porosity *= 1.0 - clamp(metallic, 0.0, 1.0);
         baseColor = TerrainWetAlbedo(baseColor, wetness, porosity, tp.WetDarkening);
         roughness = TerrainWetRoughness(roughness, wetness, porosity, tp.WetGloss);
+        if (!isSphere && wetness > 0.2)
+        {
+            float slopeFlat = smoothstep(0.86, 0.96, max(surfaceNormalWS.y, 0.0));
+            float wetThreshold = 0.72 - clamp(wetness, 0.0, 1.0) * 0.45;
+            float puddleNoise = CBT_PuddleNoise(sIn.positionWS.xz * 0.18) * 0.7 +
+                                CBT_PuddleNoise(sIn.positionWS.xz * 0.65) * 0.3;
+            float puddle = smoothstep(wetThreshold - 0.14, wetThreshold + 0.08, puddleNoise) *
+                           slopeFlat * smoothstep(0.25, 0.85, wetness) * (1.0 - porosity * 0.5);
+            if (puddle > 0.001)
+            {
+                baseColor = mix(baseColor, baseColor * 0.78, puddle * 0.5);
+                roughness = mix(roughness, 0.04, puddle);
+                vec3 rippleNormal = vec3(puddleRippleDelta.x, 0.0, puddleRippleDelta.y) *
+                                    (0.04 * clamp(Light.uClimate.x, 0.0, 1.0));
+                vec3 puddleUp = normalize(vec3(0.0, 1.0, 0.0) + rippleNormal);
+                surfaceNormalWS = normalize(mix(surfaceNormalWS, puddleUp, puddle));
+            }
+        }
     }
 
     // The canopy shade of the grass standing here, the same depth its blade roots take
@@ -1073,10 +1122,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // reaches the ground (lightVisibility), so it dims the ground's specular as it dims its diffuse.
     o.baseColor = baseColor;
     o.lightVisibility = grassCanopy;
-    // Renormalize only when a map actually contributed. With none bound the accumulation is just
-    // normalWS scaled by the weight sum, so leaving it alone keeps every untextured terrain
-    // byte-identical to the pre-Phase-B path rather than routing it through a normalize().
-    o.normalWS = anyNormalMap ? normalize(blendedNormal) : normalWS;
+    // Renormalize only when a map actually contributed or puddles smoothed the surface.
+    o.normalWS = surfaceNormalWS;
     o.metallic = metallic;
     o.roughness = roughness;
     o.opacity = 1.0;

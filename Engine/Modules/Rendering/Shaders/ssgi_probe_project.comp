@@ -1,0 +1,168 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Projects 4x4 traced hemisphere rays per probe into L2 spherical harmonics with
+// lower-hemisphere mean-radiance mirroring (mode == 0), and runs plane/normal-weighted
+// 3x3 spatial sharing across neighbouring probes (mode == 1).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "Includes/view_params.glsl"
+#include "Includes/ddgi_depth_normal.glsl"
+#include "Includes/ssgi_probe_common.glsl"
+#include "Includes/hdr_sanitize.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D uResolveIrradiance;
+layout(set = 0, binding = 1) uniform sampler2D uResolveNormal;
+layout(set = 0, binding = 2) uniform sampler2D uTracedRays;
+
+layout(std430, set = 0, binding = 3) readonly buffer SsgiProbesIn
+{
+    GE_SsgiProbe ge_ssgiProbesIn[];
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer SsgiProbesOut
+{
+    GE_SsgiProbe ge_ssgiProbesOut[];
+};
+
+layout(push_constant) uniform SsgiProjectParams
+{
+    uint frameIndex;
+    uint mode; // 0 = project rays into SH, 1 = 3x3 spatial filter at stepTiles
+    int stepTiles;
+    uint pad;
+} pc;
+
+void AccumulateSh(vec3 d, vec3 contrib, inout vec4 sh[9])
+{
+    sh[0].xyz += contrib * 0.282095;
+    sh[1].xyz += contrib * (0.488603 * d.y);
+    sh[2].xyz += contrib * (0.488603 * d.z);
+    sh[3].xyz += contrib * (0.488603 * d.x);
+    sh[4].xyz += contrib * (1.092548 * d.x * d.y);
+    sh[5].xyz += contrib * (1.092548 * d.y * d.z);
+    sh[6].xyz += contrib * (0.315392 * (3.0 * d.z * d.z - 1.0));
+    sh[7].xyz += contrib * (1.092548 * d.x * d.z);
+    sh[8].xyz += contrib * (0.546274 * (d.x * d.x - d.y * d.y));
+}
+
+void ProjectRays(uvec2 tile, uvec2 grid)
+{
+    uint slot = tile.y * grid.x + tile.x;
+    uvec2 resolveSize = uvec2(max(textureSize(uResolveIrradiance, 0), ivec2(1)));
+    uvec2 probePx = GE_SsgiProbePixel(tile, resolveSize, pc.frameIndex);
+
+    GE_SsgiProbe probe;
+    probe.position = vec4(0.0);
+    probe.normal = vec4(0.0);
+    for (int i = 0; i < 9; ++i)
+        probe.sh[i] = vec4(0.0);
+
+    vec4 ddgiSample = texelFetch(uResolveIrradiance, ivec2(probePx), 0);
+    float rawDepth = ddgiSample.a;
+    vec3 normalRaw = texelFetch(uResolveNormal, ivec2(probePx), 0).xyz;
+    float normalLen = length(normalRaw);
+    if (rawDepth <= 0.0 || normalLen < 1.0e-4)
+    {
+        ge_ssgiProbesOut[slot] = probe;
+        return;
+    }
+
+    vec3 normal = normalRaw / normalLen;
+    vec2 uv = (vec2(probePx) + 0.5) / vec2(resolveSize);
+    vec3 posRel = GE_DDGIPositionAt(uv, rawDepth, ge_invProj, ge_invViewRel);
+
+    probe.position = vec4(posRel, 1.0);
+    probe.normal = vec4(normal, 0.0);
+
+    vec3 mean = vec3(0.0);
+    float validRays = 0.0;
+    for (uint y = 0u; y < GE_SSGI_PROBE_RAYS; ++y)
+    {
+        for (uint x = 0u; x < GE_SSGI_PROBE_RAYS; ++x)
+        {
+            ivec2 texel = ivec2(tile * GE_SSGI_PROBE_RAYS + uvec2(x, y));
+            vec3 rad = texelFetch(uTracedRays, texel, 0).rgb;
+            if (IsFiniteHDR(rad))
+            {
+                mean += max(rad, vec3(0.0));
+                validRays += 1.0;
+            }
+        }
+    }
+    mean /= max(validRays, 1.0);
+
+    float rayCount = float(GE_SSGI_PROBE_RAYS * GE_SSGI_PROBE_RAYS);
+    float weight = GE_SSGI_TAU / rayCount;
+    for (uint y = 0u; y < GE_SSGI_PROBE_RAYS; ++y)
+    {
+        for (uint x = 0u; x < GE_SSGI_PROBE_RAYS; ++x)
+        {
+            ivec2 texel = ivec2(tile * GE_SSGI_PROBE_RAYS + uvec2(x, y));
+            vec3 sampleRad = texelFetch(uTracedRays, texel, 0).rgb;
+            vec3 rad = IsFiniteHDR(sampleRad) ? max(sampleRad, vec3(0.0)) : mean;
+            vec3 dir = GE_SsgiRayDirection(tile, uvec2(x, y), normal, pc.frameIndex);
+            vec3 mirrored = dir - 2.0 * dot(dir, normal) * normal;
+            AccumulateSh(dir, rad * weight, probe.sh);
+            AccumulateSh(mirrored, mean * weight, probe.sh);
+        }
+    }
+
+    ge_ssgiProbesOut[slot] = probe;
+}
+
+void FilterNeighbours(uvec2 tile, uvec2 grid)
+{
+    uint slot = tile.y * grid.x + tile.x;
+    GE_SsgiProbe centre = ge_ssgiProbesIn[slot];
+    if (centre.position.w <= 0.5)
+    {
+        ge_ssgiProbesOut[slot] = centre;
+        return;
+    }
+
+    float invDistance = 1.0 / max(length(ge_cameraPosRel.xyz - centre.position.xyz), 1.0e-4);
+    vec4 accumSh[9];
+    for (int i = 0; i < 9; ++i)
+        accumSh[i] = centre.sh[i];
+    float weightSum = 1.0;
+
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            if (dx == 0 && dy == 0)
+                continue;
+            ivec2 nt = ivec2(tile) + ivec2(dx, dy) * pc.stepTiles;
+            if (nt.x < 0 || nt.y < 0 || nt.x >= int(grid.x) || nt.y >= int(grid.y))
+                continue;
+            GE_SsgiProbe neighbour = ge_ssgiProbesIn[uint(nt.y) * grid.x + uint(nt.x)];
+            float w = GE_SsgiSurfaceWeight(neighbour, centre.position.xyz, centre.normal.xyz, invDistance);
+            if (w <= 1.0e-4)
+                continue;
+            for (int i = 0; i < 9; ++i)
+                accumSh[i].xyz += neighbour.sh[i].xyz * w;
+            weightSum += w;
+        }
+    }
+
+    float invWeight = 1.0 / weightSum;
+    for (int i = 0; i < 9; ++i)
+        centre.sh[i] = vec4(accumSh[i].xyz * invWeight, 0.0);
+    ge_ssgiProbesOut[slot] = centre;
+}
+
+void main()
+{
+    uvec2 resolveSize = uvec2(max(textureSize(uResolveIrradiance, 0), ivec2(1)));
+    uvec2 grid = GE_SsgiProbeGridSize(resolveSize);
+    uvec2 tile = gl_GlobalInvocationID.xy;
+    if (tile.x >= grid.x || tile.y >= grid.y)
+        return;
+
+    if (pc.mode == 0u)
+        ProjectRays(tile, grid);
+    else
+        FilterNeighbours(tile, grid);
+}

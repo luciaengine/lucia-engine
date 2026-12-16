@@ -1,0 +1,187 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Renders the camera-centered overhead cloud transmittance shadow map (R16F in [0, 1])
+// so terrain, directional light, and atmospheric fog can query cloud shadowing in world space.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "Includes/volumetric_clouds_common.glsl"
+
+layout(set = 0, binding = 0, r16f) uniform writeonly image2D uCloudShadowOut;
+layout(set = 0, binding = 1) uniform sampler3D uShapeNoise;
+layout(set = 0, binding = 2) uniform sampler3D uDetailNoise;
+
+layout(set = 0, binding = 3, std140) uniform CloudShadowParamsBlock
+{
+    vec3  cameraPosRel;
+    float shadowExtentMeters;
+    float renderOriginY;
+    float shaderAnimationTime;
+    vec2  pad;
+} ShadowParams;
+
+layout(set = 0, binding = 4, std140) uniform CloudParamsBlock
+{
+    float radius;
+    float altitude;
+    float thickness;
+    int numStepsLight;
+    float stepSize;
+    float rayOffsetStrength;
+    float cloudScale;
+    float densityMultiplier;
+    float densityOffset;
+    float shapeOffsetX;
+    float shapeOffsetY;
+    float shapeOffsetZ;
+    float shapeWeightR;
+    float shapeWeightG;
+    float shapeWeightB;
+    float shapeWeightA;
+    float detailNoiseScale;
+    float detailNoiseWeight;
+    float detailWeightR;
+    float detailWeightG;
+    float detailWeightB;
+    float detailOffsetX;
+    float detailOffsetY;
+    float detailOffsetZ;
+    float lightAbsorptionThroughCloud;
+    float lightAbsorptionTowardSun;
+    float darknessThreshold;
+    float phaseForward;
+    float phaseBack;
+    float phaseBase;
+    float phaseFactor;
+    float timeScale;
+    float baseSpeed;
+    float detailSpeed;
+    float sunDirX;
+    float sunDirY;
+    float sunDirZ;
+    float sunColorR;
+    float sunColorG;
+    float sunColorB;
+    float sunIntensity;
+    float historyWeight;
+    float shapeOriginX;
+    float shapeOriginY;
+    float shapeOriginZ;
+    float detailOriginX;
+    float detailOriginY;
+    float detailOriginZ;
+} CloudParams;
+
+#if defined(GE_COMPAT_PROFILE)
+layout(set = 0, binding = 5, std430) readonly buffer ShapeNoiseMinMaxBlock
+{
+    int minMax[8];
+} ShapeNoiseMinMax;
+
+layout(set = 0, binding = 6, std430) readonly buffer DetailNoiseMinMaxBlock
+{
+    int minMax[8];
+} DetailNoiseMinMax;
+#endif
+
+const float kBaseScale = 1.0 / 1000.0;
+const float kOffsetSpeed = 1.0 / 100.0;
+const float kUnityTimeXScale = 1.0 / 20.0;
+const float kWorldWind = 1000.0;
+
+float SampleShadowDensity(vec3 rayPos, float floorRel, float thickness, float radius)
+{
+    float heightEdgeWeight =
+        GE_CloudHeightEdgeWeight(rayPos, ShadowParams.cameraPosRel.xz, floorRel, thickness, radius);
+    if (heightEdgeWeight <= 0.0)
+        return 0.0;
+
+    float time = ShadowParams.shaderAnimationTime * kUnityTimeXScale * CloudParams.timeScale;
+    vec3 shapeOffset = vec3(CloudParams.shapeOffsetX, CloudParams.shapeOffsetY, CloudParams.shapeOffsetZ);
+    vec3 shapeOrigin = vec3(CloudParams.shapeOriginX, CloudParams.shapeOriginY, CloudParams.shapeOriginZ);
+    vec3 windShape = vec3(time, time * 0.1, time * 0.2) * CloudParams.baseSpeed * kWorldWind;
+    vec3 shapeSamplePos = (rayPos + windShape) * kBaseScale * CloudParams.cloudScale +
+                          shapeOffset * kOffsetSpeed + shapeOrigin;
+
+    vec4 shapeNoise = textureLod(uShapeNoise, shapeSamplePos, 0.0);
+#if defined(GE_COMPAT_PROFILE)
+    for (int c = 0; c < 4; ++c)
+    {
+        shapeNoise[c] = GE_CloudRescaleNoise(shapeNoise[c],
+                                             ShapeNoiseMinMax.minMax[c * 2 + 0],
+                                             ShapeNoiseMinMax.minMax[c * 2 + 1]);
+    }
+#endif
+    vec4 shapeWeights = vec4(CloudParams.shapeWeightR, CloudParams.shapeWeightG,
+                             CloudParams.shapeWeightB, CloudParams.shapeWeightA);
+    float baseShapeDensity = GE_CloudBaseShapeDensity(shapeNoise, shapeWeights, heightEdgeWeight,
+                                                      CloudParams.densityOffset);
+    if (baseShapeDensity <= 0.0)
+        return 0.0;
+
+    vec3 detailOffset = vec3(CloudParams.detailOffsetX, CloudParams.detailOffsetY, CloudParams.detailOffsetZ);
+    vec3 detailOrigin = vec3(CloudParams.detailOriginX, CloudParams.detailOriginY, CloudParams.detailOriginZ);
+    vec3 windDetail = vec3(time * 0.4, -time, time * 0.1) * CloudParams.detailSpeed * kWorldWind;
+    vec3 detailSamplePos = (rayPos + windDetail) * kBaseScale * CloudParams.cloudScale *
+                               CloudParams.detailNoiseScale +
+                           detailOffset * kOffsetSpeed + detailOrigin;
+    vec3 detailNoise = textureLod(uDetailNoise, detailSamplePos, 0.0).rgb;
+#if defined(GE_COMPAT_PROFILE)
+    for (int c = 0; c < 3; ++c)
+    {
+        detailNoise[c] = GE_CloudRescaleNoise(detailNoise[c],
+                                              DetailNoiseMinMax.minMax[c * 2 + 0],
+                                              DetailNoiseMinMax.minMax[c * 2 + 1]);
+    }
+#endif
+    vec3 detailWeights = vec3(CloudParams.detailWeightR, CloudParams.detailWeightG, CloudParams.detailWeightB);
+    return GE_CloudErodedDensity(baseShapeDensity, detailNoise, detailWeights,
+                                 heightEdgeWeight, CloudParams.densityOffset,
+                                 CloudParams.detailNoiseWeight, CloudParams.densityMultiplier);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uCloudShadowOut);
+    if (pixel.x >= size.x || pixel.y >= size.y)
+        return;
+
+    vec3 sunDir = normalize(vec3(CloudParams.sunDirX, CloudParams.sunDirY, CloudParams.sunDirZ));
+    if (CloudParams.densityMultiplier <= 0.0 || CloudParams.thickness <= 0.0 || sunDir.y <= 0.01)
+    {
+        imageStore(uCloudShadowOut, pixel, vec4(1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    float extent = max(ShadowParams.shadowExtentMeters, 1.0);
+    vec2 worldOffsetXZ = (uv - 0.5) * (2.0 * extent);
+    float floorRel = CloudParams.altitude - ShadowParams.renderOriginY;
+    float thickness = max(CloudParams.thickness, 1.0);
+    float radius = max(CloudParams.radius, 1.0);
+
+    vec3 rayOrigin = vec3(ShadowParams.cameraPosRel.x + worldOffsetXZ.x,
+                          floorRel - 10.0,
+                          ShadowParams.cameraPosRel.z + worldOffsetXZ.y);
+    vec2 span = GE_RayCloudShellDst(rayOrigin, sunDir, ShadowParams.cameraPosRel.xz,
+                                    radius, floorRel, floorRel + thickness);
+    if (span.y <= 0.0)
+    {
+        imageStore(uCloudShadowOut, pixel, vec4(1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    const int kShadowSteps = 8;
+    float stepSize = span.y / float(kShadowSteps);
+    float opticalDepth = 0.0;
+    for (int i = 0; i < kShadowSteps; ++i)
+    {
+        vec3 p = rayOrigin + sunDir * (span.x + (float(i) + 0.5) * stepSize);
+        opticalDepth += SampleShadowDensity(p, floorRel, thickness, radius) * stepSize;
+    }
+
+    float transmittance = clamp(exp(-opticalDepth * CloudParams.lightAbsorptionThroughCloud), 0.0, 1.0);
+    imageStore(uCloudShadowOut, pixel, vec4(transmittance, 0.0, 0.0, 0.0));
+}

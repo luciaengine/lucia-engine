@@ -2,6 +2,7 @@
 #include "Core/CpuProfiler.h"
 
 #include "Core/Time.h"
+#include "Engine/Rendering/CameraAspectRatio.h"
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h" // complete type for the feature's inline source members
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
@@ -115,8 +116,17 @@ bool WorldRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::
     // time (RenderPipelineBlueprint::worldColorResolveTargetRef) and applied
     // per-view by RenderPipelineInstance::EnsureNodes.
     m_PassKeywords = ParseWorldPassKeywords(m_Json);
+    m_ContactGIPyramid.Initialize(
+        m_Id + ".ContactGIPyramid",
+        R"({"reduce":"nearest","requiresPhaseB":false,"input":"View.DepthResolved","output":"View.ContactGIHiZ","poolName":"Pipeline.ContactGIHiZ.View"})",
+        nullptr);
 
     return true;
+}
+
+void WorldRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx)
+{
+    m_ContactGIPyramid.Declare(instance, ctx);
 }
 
 void WorldRenderNode::DeclareForView(ViewDeclare& d)
@@ -167,6 +177,9 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
                            : Engine::Renderer::RenderServices::WorldPassDrawScope::All;
     Rendering::WorldPassViewState viewState = ReadWorldPassViewState(
         d.Services, d.View, m_PassKeywords, d.ResolveBuffer(Names::Res::HeightFogParams).IsValid());
+    // Materialize exposure history before the resolve so Contact GI can un-pre-expose
+    // previous-frame scene color, and forward shaders can read the metered scale.
+    const PipelineBufferBindingRG exposureHistory = d.ResolveBuffer(Names::Res::ExposureHistory);
     // The DDGI resolve's shading-normal history for this frame's world pass to
     // write (valid only on frames the resolve pass was declared).
     Rendering::RenderGraph::RGTexture shadingNormal{};
@@ -185,6 +198,15 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
             // Published so the phase-B recover pass (ScatterBNode) binds the
             // same textures.
             const auto viewParams = d.ResolveBuffer(Names::Res::ViewParams);
+            Rendering::RenderGraph::RGTexture contactGIHiZ{};
+            if (ddgi->IsContactGIActive())
+            {
+                m_ContactGIPyramid.DeclareForView(d);
+                contactGIHiZ = d.ResolveTexture("View.ContactGIHiZ");
+            }
+            const Mathematics::Rect viewportRect =
+                ComputeViewportRect(d.Services.Views().GetViewLetterbox(d.View.id),
+                                    d.RenderWidth, d.RenderHeight);
             Rendering::RenderGraph::RGTexture resolveLobes{};
             Rendering::RenderGraph::RGTexture resolveIrradiance{};
             Rendering::RenderGraph::RGTexture resolveGatherNormal{};
@@ -201,7 +223,9 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
                     d.ViewDepthResolved, d.RenderWidth, d.RenderHeight,
                     static_cast<uint32_t>(d.View.id), viewExposureScale,
                     d.PassName("DDGIGlossyResolve").c_str(), resolveLobes,
-                    resolveIrradiance, resolveGatherNormal, shadingNormal))
+                    resolveIrradiance, resolveGatherNormal, shadingNormal,
+                    contactGIHiZ, exposureHistory.Graph, exposureHistory.Buffer,
+                    exposureHistory.Offset, exposureHistory.Size, viewportRect))
             {
                 t.DDGIResolveLobes = resolveLobes;
                 t.DDGIResolveIrradiance = resolveIrradiance;
@@ -227,16 +251,20 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
                                                  d.Frame.FrameIndex());
         d.Frame.MarkPersistentTextureInitialized(shadingNormal);
     }
-    // A forward shader that reads the view's exposure (view_exposure.glsl) needs the metered scale:
-    // the metering node declares after this pass, so materialize the view's exposure history now.
-    // The pass then binds it by name and declares the read that orders it against the metering
-    // write; without it the pass binds the zero fallback, the static scale.
-    d.ResolveBuffer(Names::Res::ExposureHistory);
     const auto worldPass = d.Services.AddWorldPassForView(d.Frame, d.View.id, t, effectiveKeywords, scope);
     d.Frame.SetGraphicsPipelineSpecialization(worldPass.Pass, m_ForwardSpecialization.Resolve(d.Services, d.View));
     // The thumbnail/readback contract: what the pass ACTUALLY wrote.
     if (worldPass.EffectiveColor.IsValid())
+    {
         d.PublishTexture(Names::View::EffectiveColor, worldPass.EffectiveColor);
+        if (viewState.DDGI)
+        {
+            if (auto* ddgi = d.Services.GetFeature<Engine::Renderer::DDGIProbeFeature>())
+                ddgi->DeclareContactGISceneHistoryCapture(
+                    d.Frame, d.Services, worldPass.EffectiveColor,
+                    static_cast<uint32_t>(d.View.id), d.RenderWidth, d.RenderHeight);
+        }
+    }
 
     // The sorted transparent (Blend) drain moved to SortedTransparentNode
     // (transparency-scale S1): it must render after HZBBuild so the GPU cull can

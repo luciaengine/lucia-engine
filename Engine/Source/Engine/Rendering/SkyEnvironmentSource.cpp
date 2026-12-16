@@ -165,10 +165,12 @@ const DescriptorSetLayoutDesc& CaptureDSD()
             {2, DescriptorType::UniformBuffer, 1, kShaderStageFragment},
             {3, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
             {4, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
+            {5, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
         };
         // WebGPU bakes the view dimension into the layout: b4 is a samplerCube.
         x.bindings[4].imageDim = 4;
         x.bindings[4].imageFilterableFloat = true;
+        x.bindings[5].imageFilterableFloat = true;
         x.debugName = "IBL_Capture_Set0";
         return x;
     }();
@@ -220,6 +222,18 @@ void SkyEnvironmentSource::SetProbeOverrides(const SkyEnvironmentProbeOverrides&
 void SkyEnvironmentSource::ClearProbeOverrides()
 {
     m_ProbeOverrides.reset();
+}
+
+void SkyEnvironmentSource::SetCloudPanorama(TextureHandle panorama, uint64_t digest)
+{
+    m_CloudPanorama = panorama;
+    m_CloudPanoramaDigest = panorama.IsValid() ? (digest != 0 ? digest : 1) : 0;
+}
+
+void SkyEnvironmentSource::ClearCloudPanorama()
+{
+    m_CloudPanorama = {};
+    m_CloudPanoramaDigest = 0;
 }
 
 SkySettings SkyEnvironmentSource::GetEffectiveSettings() const
@@ -371,6 +385,7 @@ uint64_t SkyEnvironmentSource::InputDigest() const
     // The LUT catching up moves this digest and fires the corrective rebake.
     const uint64_t lutDigest = MaterializedLutDigest();
     mix(&lutDigest, sizeof(lutDigest));
+    mix(&m_CloudPanoramaDigest, sizeof(m_CloudPanoramaDigest));
     return h != 0 ? h : 1; // never collide with the no-active-sky sentinel
 }
 
@@ -540,6 +555,9 @@ void SkyEnvironmentSource::RecordCaptureFace(RenderGraph::RGContext& ctx, uint32
     // ground, which is exactly the divergence GE_CompositeGroundFloor exists to prevent.
     dev->UpdateCombinedImageSamplerBinding(ds, 3, renderer.GetTransmittanceLutTexture(),
                                            renderer.GetLinearSampler());
+    const TextureHandle cloudPanoramaTexture =
+        m_CloudPanorama.IsValid() ? m_CloudPanorama : m_Services->Textures().GetDefaultBlackTexture();
+    dev->UpdateCombinedImageSamplerBinding(ds, 5, cloudPanoramaTexture, renderer.GetSkyViewSampler());
     cl->BindDescriptorSet(0, ds, pipe);
     cl->Draw(3, 1);
 }

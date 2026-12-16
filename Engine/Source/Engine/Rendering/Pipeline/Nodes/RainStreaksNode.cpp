@@ -1,0 +1,341 @@
+#include "Engine/Rendering/Pipeline/Nodes/RainStreaksNode.h"
+
+#include "Engine/Rendering/IEnvironmentSource.h"
+#include "Engine/Rendering/ImageBasedLightingFeature.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/PostProcessSettings.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
+#include "Logger/Logger.h"
+#include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/Device.h"
+#include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <nlohmann/json.hpp>
+
+namespace GameEngine::Engine::Renderer::Pipeline::Nodes
+{
+using namespace ::GameEngine::Rendering;
+
+namespace
+{
+struct RainStreakPushConstants
+{
+    float shaderAnimationTime = 0.0f;
+    float frameDeltaTime = 1.0f / 60.0f;
+    float rainIntensity = 0.0f;
+    float rainSpeed = 14.0f;
+    float fallHeight = 18.0f;
+    float groundHeight = 0.0f;
+    float dropDiameter = 0.0025f;
+    float shutterSeconds = 0.016f;
+    float opacity = 0.75f;
+    float fadeDistance = 24.0f;
+    int32_t cellMinX = 0;
+    int32_t cellMinZ = 0;
+    int32_t cellCountX = 25;
+    int32_t cellCountZ = 25;
+    float waterDropSize = 1.0f;
+    float fallingRainSizeOffset = 0.0f;
+};
+static_assert(sizeof(RainStreakPushConstants) == 64, "RainStreakPushConstants must match rain_streak_params.glsl");
+} // namespace
+
+bool RainStreaksNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
+{
+    m_Id = std::move(nodeId);
+    m_InputRef = Names::Res::SceneColor;
+    m_OutputRef = Names::View::Resolve;
+    m_DepthRef = Names::View::DepthResolved;
+    m_ViewParamsRef = Names::Res::ViewParams;
+    m_LightBufferRef = Names::Res::LightBuffer;
+
+    if (!nodeJson.empty())
+    {
+        try
+        {
+            const auto j = nlohmann::json::parse(nodeJson);
+            if (j.is_object())
+            {
+                if (j.contains("input") && j["input"].is_string())
+                    m_InputRef = j["input"].get<std::string>();
+                if (j.contains("output") && j["output"].is_string())
+                    m_OutputRef = j["output"].get<std::string>();
+                if (j.contains("depth") && j["depth"].is_string())
+                    m_DepthRef = j["depth"].get<std::string>();
+                if (j.contains("viewParams") && j["viewParams"].is_string())
+                    m_ViewParamsRef = j["viewParams"].get<std::string>();
+                if (j.contains("lightBuffer") && j["lightBuffer"].is_string())
+                    m_LightBufferRef = j["lightBuffer"].get<std::string>();
+            }
+        }
+        catch (const std::exception& ex)
+        {
+            if (outError)
+                *outError = std::string("RainStreaks node JSON parse failed: ") + ex.what();
+            return false;
+        }
+    }
+    return true;
+}
+
+bool RainStreaksNode::EnsurePipeline(IDevice& device)
+{
+    if (m_PipelineDevice != &device)
+    {
+        m_PipelineDevice = &device;
+        m_PipelineId = {};
+        m_PipelineAttempted = false;
+        m_PipelineReady = false;
+    }
+    if (m_PipelineAttempted)
+        return m_PipelineReady;
+    m_PipelineAttempted = true;
+
+    ShaderPackage pkg{};
+    std::string err;
+    if (!LoadShaderPkg("Shaders/rain_streaks.shaderpkg", device.PreferredShaderSource(), pkg, &err))
+    {
+        Logger::Log::Warning("RainStreaksNode: failed to load Shaders/rain_streaks.shaderpkg: {}", err);
+        return false;
+    }
+    auto itVs = pkg.stageBytes.find("vs");
+    auto itFs = pkg.stageBytes.find("fs");
+    if (itVs == pkg.stageBytes.end() || itVs->second.empty() ||
+        itFs == pkg.stageBytes.end() || itFs->second.empty())
+        return false;
+
+    constexpr uint32_t kVertFrag = kShaderStageVertex | kShaderStageFragment;
+    m_Set0Layout = {};
+    m_Set0Layout.bindings = {
+        {0u, DescriptorType::CombinedImageSampler, 1u, kVertFrag},              // uSceneColor
+        {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},   // uDepth
+        {2u, DescriptorType::UniformBuffer, 1u, kVertFrag},                     // ViewParams
+        {3u, DescriptorType::UniformBuffer, 1u, kVertFrag},                     // RainLights
+        {4u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},          // LightBuffer
+        {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},   // ge_irradianceCube
+        {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},          // EnvData
+    };
+    m_Set0Layout.bindings[4].storageReadOnly = true;
+    m_Set0Layout.bindings[5].imageDim = 4; // samplerCube
+    m_Set0Layout.bindings[0].imageFilterableFloat = true;
+    m_Set0Layout.bindings[1].imageFilterableFloat = true;
+    m_Set0Layout.bindings[5].imageFilterableFloat = true;
+    m_Set0Layout.debugName = "RainStreaks.Set0";
+
+    m_Set0Desc = {};
+    m_Set0Desc.layout = m_Set0Layout;
+    m_Set0Desc.transient = true;
+    m_Set0Desc.debugName = "RainStreaks.Set0.DS";
+
+    PipelineDesc pipe{};
+    pipe.type = PipelineType::Graphics;
+    pipe.vertexShader = itVs->second;
+    pipe.pixelShader = itFs->second;
+    pipe.descriptorSetLayouts.push_back(m_Set0Layout);
+    pipe.rasterizationSamples = 1;
+    pipe.EnableDepthTest(false);
+    pipe.SetCullingMode(CullModeFlagBits::None);
+    pipe.EnableBlending(true, BlendFactor::One, BlendFactor::One);
+    pipe.AddDynamicState(DynamicState::Viewport);
+    pipe.AddDynamicState(DynamicState::Scissor);
+    pipe.debugName = "RainStreaks_Pipe";
+
+    m_PipelineId = PipelineDescTranslator::InternGraphics(device, pipe);
+    m_PipelineReady = m_PipelineId.IsValid();
+    return m_PipelineReady;
+}
+
+void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused)
+        return;
+    const PostProcessSettings& pp =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (pp.RainSettingsActive == 0 || pp.LensRainIntensity <= 0.0f)
+        return;
+    if (!EnsurePipeline(*device))
+        return;
+    if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
+        device->RequestGraphicsPipeline(m_PipelineId, *key);
+}
+
+void RainStreaksNode::DeclareForView(ViewDeclare& d)
+{
+    auto& rs = d.Services;
+    IDevice* device = rs.GetDevice();
+    const RenderGraph::RGTexture inputTex = d.ResolveTexture(m_InputRef);
+    const PostProcessSettings& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+
+    auto passthrough = [&]()
+    {
+        if (inputTex.IsValid() && !m_OutputRef.empty() && m_OutputRef != m_InputRef)
+            d.PublishTexture(m_OutputRef, inputTex);
+    };
+
+    if (!device || !inputTex.IsValid() || pp.RainSettingsActive == 0 || pp.LensRainIntensity <= 0.0f)
+    {
+        passthrough();
+        return;
+    }
+    if (!EnsurePipeline(*device))
+    {
+        passthrough();
+        return;
+    }
+
+    const PipelineBufferBindingRG viewParams = d.ResolveBuffer(m_ViewParamsRef);
+    const PipelineBufferBindingRG lightBuffer = d.ResolveBuffer(m_LightBufferRef);
+    const RenderGraph::RGTexture depthTex = d.ResolveTexture(m_DepthRef);
+    const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
+    auto* ibl = rs.GetFeature<ImageBasedLightingFeature>();
+    if (!ibl || !ibl->IsInitialized())
+    {
+        ibl = &rs.EnsureFeature<ImageBasedLightingFeature>();
+        if (!ibl->IsInitialized())
+            ibl->Initialize(device);
+    }
+    if (!viewParams.IsValid() || !lightBuffer.IsValid() || !depthTex.IsValid() || !camera ||
+        !ibl || !ibl->IsInitialized())
+    {
+        passthrough();
+        return;
+    }
+
+    const BufferHandle envDataBuf = ibl->UploadEnvData(device, d.View.worldId);
+    const TextureHandle irradianceCube = ibl->GetIrradianceCube();
+    if (!envDataBuf.IsValid() || !irradianceCube.IsValid())
+    {
+        passthrough();
+        return;
+    }
+
+    auto rainLightsUpload = d.Frame.AllocUpload<ForwardLightUBO>();
+    if (!rainLightsUpload.Ptr)
+    {
+        passthrough();
+        return;
+    }
+    {
+        const auto lights = rs.GetWorldLights(d.View.worldId);
+        ForwardLightUBO ubo{};
+        ubo.uLightVP[0] = ubo.uLightVP[5] = ubo.uLightVP[10] = ubo.uLightVP[15] = 1.0f;
+        PackForwardLightDirectionals(lights, ubo);
+        for (const auto& light : lights)
+        {
+            if (light.type != Components::LightType::Ambient || !light.castsLight)
+                continue;
+            for (size_t i = 0; i < 3; ++i)
+                ubo.uAmbient[i] += light.color[i] * light.intensity;
+        }
+        ubo.uAmbient[3] = 1.0f;
+        ubo.uTimeParams[0] = rs.GetShaderAnimationTimeSeconds();
+        ubo.uTimeParams[1] = rs.GetScrollAnimationTimeSeconds();
+        rs.PackViewMaterialGlobals(d.View.id, d.View.worldId, ubo);
+        std::memcpy(rainLightsUpload.Ptr, &ubo, sizeof(ubo));
+    }
+
+    RenderGraph::RGTexture outputTex = d.ResolveTexture(m_OutputRef);
+    if (!outputTex.IsValid())
+    {
+        passthrough();
+        return;
+    }
+    if (outputTex.Id != inputTex.Id)
+    {
+        d.Frame.AddPass(
+            "RainStreaks.Copy", PassPhase::kPostProcess,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(inputTex, RenderGraph::RGTextureRead::CopySrc);
+                p.Write(outputTex, RenderGraph::RGTextureWrite::CopyDst);
+            },
+            [inputTex, outputTex](RenderGraph::RGContext& ctx)
+            {
+                if (ctx.Cmd)
+                    ctx.Cmd->CopyTexture(ctx.GetTexture(inputTex), ctx.GetTexture(outputTex));
+            });
+    }
+
+    const int32_t camCellX = static_cast<int32_t>(std::floor(camera->cameraPos.x));
+    const int32_t camCellZ = static_cast<int32_t>(std::floor(camera->cameraPos.z));
+    constexpr int32_t kCellRadius = 12;
+    RainStreakPushConstants pc{};
+    pc.shaderAnimationTime = rs.GetShaderAnimationTimeSeconds();
+    pc.frameDeltaTime = 1.0f / 60.0f;
+    pc.rainIntensity = std::clamp(pp.LensRainIntensity, 0.0f, 1.0f);
+    pc.rainSpeed = 14.0f;
+    pc.fallHeight = 18.0f;
+    pc.groundHeight = camera->cameraPos.y - 6.0f;
+    pc.dropDiameter = 0.0025f;
+    pc.shutterSeconds = 0.016f;
+    pc.opacity = 0.75f;
+    pc.fadeDistance = 24.0f;
+    pc.cellMinX = camCellX - kCellRadius;
+    pc.cellMinZ = camCellZ - kCellRadius;
+    pc.cellCountX = kCellRadius * 2 + 1;
+    pc.cellCountZ = kCellRadius * 2 + 1;
+    pc.waterDropSize = pp.WaterDropSize;
+    pc.fallingRainSizeOffset = pp.FallingRainSizeOffset;
+
+    const SamplerHandle linearClamp = rs.Textures().GetSampler(SamplerPreset::LinearClamp);
+    const SamplerHandle pointClamp = rs.Textures().GetSampler(SamplerPreset::PointClamp);
+    const SamplerHandle cubeSampler = ibl->GetCubeSampler();
+    const uint32_t instanceCount = static_cast<uint32_t>(pc.cellCountX * pc.cellCountZ);
+
+    const std::string passName = m_Id.empty() ? "RainStreaks" : m_Id;
+    d.Frame.AddPass(
+        passName.c_str(), PassPhase::kPostProcess,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.UsePipeline(m_PipelineId);
+            RenderGraph::RGAttachmentOps colorOps{};
+            colorOps.Load = RenderGraph::RGLoadOp::Load;
+            colorOps.Store = RenderGraph::RGStoreOp::Store;
+            p.AttachColor(0, outputTex, colorOps);
+            p.Read(inputTex, RenderGraph::RGTextureRead::Sampled);
+            p.Read(depthTex, RenderGraph::RGTextureRead::Sampled);
+            if (viewParams.Graph.IsValid())
+                p.Read(viewParams.Graph, RenderGraph::RGBufferRead::Uniform);
+            if (lightBuffer.Graph.IsValid())
+                p.Read(lightBuffer.Graph, RenderGraph::RGBufferRead::Storage);
+        },
+        [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
+         linearClamp, pointClamp, cubeSampler, pc, instanceCount,
+         vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
+        {
+            CommandList* cl = ctx.Cmd;
+            IDevice* dev = ctx.GetDevice();
+            if (!cl || !dev)
+                return;
+            PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_PipelineId);
+            if (!pipe.IsValid())
+                return;
+
+            DescriptorSetHandle ds = dev->CreateDescriptorSet(m_Set0Desc);
+            dev->UpdateCombinedImageSamplerBinding(ds, 0u, ctx.GetTexture(inputTex), linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(depthTex), pointClamp);
+            dev->UpdateBufferBinding(ds, 2u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+            dev->UpdateBufferBinding(ds, 3u, rainLightsUpload.Buffer, rainLightsUpload.Offset, sizeof(ForwardLightUBO));
+            dev->UpdateStorageBufferBinding(ds, 4u, lightBuffer.Buffer, lightBuffer.Offset, lightBuffer.Size);
+            dev->UpdateCombinedImageSamplerBinding(ds, 5u, irradianceCube, cubeSampler);
+            dev->UpdateBufferBinding(ds, 6u, envDataBuf, 0u, ImageBasedLightingFeature::kEnvDataBytes);
+
+            cl->SetPipeline(pipe);
+            cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
+            cl->SetScissor(0, 0, static_cast<int32_t>(vpW), static_cast<int32_t>(vpH));
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->SetPushConstants(pc);
+            cl->Draw(12u, instanceCount);
+        });
+}
+
+} // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

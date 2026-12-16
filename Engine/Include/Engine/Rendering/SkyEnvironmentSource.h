@@ -73,6 +73,9 @@ class SkyEnvironmentSource final : public IEnvironmentSource
     void ClearProbeOverrides();
     bool HasProbeOverrides() const { return m_ProbeOverrides.has_value(); }
 
+    void SetCloudPanorama(GameEngine::Rendering::TextureHandle panorama, uint64_t digest);
+    void ClearCloudPanorama();
+
     /// Draws the sky of face `face` into mip 0 of layer `face` of `cube`, a `size` square (a cube capture's
     /// backdrop). False, with no pass, when no sky is active or its pipeline is not ready.
     bool DeclareCaptureFace(GameEngine::Rendering::RenderGraph::RGFrame& frame,
@@ -129,6 +132,8 @@ class SkyEnvironmentSource final : public IEnvironmentSource
 
     RenderServices* m_Services = nullptr;
     std::optional<SkyEnvironmentProbeOverrides> m_ProbeOverrides{};
+    GameEngine::Rendering::TextureHandle m_CloudPanorama{};
+    uint64_t m_CloudPanoramaDigest = 0;
 
     GameEngine::Rendering::GraphicsPipelineId m_CapturePipelineId{};
     GameEngine::Rendering::ComputePipelineId m_MipDownsamplePipelineId{};

@@ -689,6 +689,8 @@ void SkyEnvironmentSystem::Update(ECS::World& world, float32 deltaTime)
     settings.starSpikes = Math::Clamp01(comp.StarSpikes);
     settings.starSpikeLength = std::clamp(comp.StarSpikeLength, 0.5f, 4.0f);
     settings.starShape = static_cast<uint32_t>(comp.StarShape);
+    settings.solarSite = {comp.Latitude, comp.DayOfYear, comp.NorthHeading};
+    settings.milkyWayIntensity = std::clamp(comp.MilkyWayIntensity, 0.0f, 4.0f);
     settings.showSunDisk = comp.ShowSun;
     settings.showMoonDisk = comp.ShowMoon;
     // This one multiplies the radius the sun disc is DRAWN at, which sun_disc.glsl divides the

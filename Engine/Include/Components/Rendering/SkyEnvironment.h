@@ -507,9 +507,12 @@ struct SkyEnvironment {
     float32 StarSpikes = 0.2f;
     /// Artistic: the spikes' falloff length, in glow radii (0.5 to 4): an arm fades to a third over it.
     float32 StarSpikeLength = 0.6f;
+    // @ge-tooltip Brightness multiplier for the procedural Milky Way band and dust lanes across the night sky (0 disables).
+    // @ge-range 0 4
+    float32 MilkyWayIntensity = 1.0f;
 };
 // No tail padding: the undo history compares a component's bytes, and a copy leaves tail padding as it is.
-static_assert(offsetof(SkyEnvironment, StarSpikeLength) + sizeof(float32) == sizeof(SkyEnvironment));
+static_assert(offsetof(SkyEnvironment, MilkyWayIntensity) + sizeof(float32) == sizeof(SkyEnvironment));
 
 } // namespace Components
 } // namespace GameEngine

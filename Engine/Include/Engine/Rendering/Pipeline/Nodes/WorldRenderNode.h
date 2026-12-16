@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
+#include "Engine/Rendering/Pipeline/Nodes/HZBBuildNode.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Rendering/Core/RenderGraph/RGBarrier.h"
 
@@ -53,11 +54,13 @@ class WorldRenderNode final : public IRenderPipelineNode
     const char* GetTypeName() const override { return "WorldRender"; }
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
+    void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
     ForwardShaderSpecialization m_ForwardSpecialization;
+    HZBBuildNode m_ContactGIPyramid;
     std::string m_Id;
     std::string m_Json;
     Rendering::MaterialKeyword m_PassKeywords = Rendering::MaterialKeyword::None;

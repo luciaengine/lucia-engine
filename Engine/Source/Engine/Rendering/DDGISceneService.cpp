@@ -542,17 +542,20 @@ void DDGISceneService::RebuildFromPlan()
         return;
     }
 
+    std::vector<uint32_t> geometryU32;
+    const uint32_t triIndicesBase = static_cast<uint32_t>(pooled.Nodes.size());
+    const uint32_t triMaterialsBase = triIndicesBase + static_cast<uint32_t>(pooled.TriangleIndices.size());
+    geometryU32.reserve(pooled.Nodes.size() + pooled.TriangleIndices.size() + pooled.TriangleMaterials.size());
+    geometryU32.insert(geometryU32.end(), pooled.Nodes.begin(), pooled.Nodes.end());
+    geometryU32.insert(geometryU32.end(), pooled.TriangleIndices.begin(), pooled.TriangleIndices.end());
+    geometryU32.insert(geometryU32.end(), pooled.TriangleMaterials.begin(), pooled.TriangleMaterials.end());
+
     ReleaseBuffers();
     const bool uploaded =
         UploadBuffer(m_Buffers.PackedScene, packed.Buffer.data(),
                      packed.Buffer.size() * sizeof(float), "DDGI.Sw.PackedScene") &&
-        UploadBuffer(m_Buffers.Nodes, pooled.Nodes.data(),
-                     pooled.Nodes.size() * sizeof(uint32_t), "DDGI.Sw.Nodes") &&
-        UploadBuffer(m_Buffers.TriangleIndices, pooled.TriangleIndices.data(),
-                     pooled.TriangleIndices.size() * sizeof(uint32_t), "DDGI.Sw.TriangleIndices") &&
-        UploadBuffer(m_Buffers.TriangleMaterials, pooled.TriangleMaterials.data(),
-                     pooled.TriangleMaterials.size() * sizeof(uint32_t),
-                     "DDGI.Sw.TriangleMaterials") &&
+        UploadBuffer(m_Buffers.GeometryU32, geometryU32.data(),
+                     geometryU32.size() * sizeof(uint32_t), "DDGI.Sw.GeometryU32") &&
         UploadBuffer(m_Buffers.VertexData, pooled.VertexData.data(),
                      pooled.VertexData.size() * sizeof(float), "DDGI.Sw.VertexData");
     if (!uploaded)
@@ -566,13 +569,13 @@ void DDGISceneService::RebuildFromPlan()
     }
 
     m_Buffers.PackedSceneBytes       = packed.Buffer.size() * sizeof(float);
-    m_Buffers.NodesBytes             = pooled.Nodes.size() * sizeof(uint32_t);
-    m_Buffers.TriangleIndicesBytes   = pooled.TriangleIndices.size() * sizeof(uint32_t);
-    m_Buffers.TriangleMaterialsBytes = pooled.TriangleMaterials.size() * sizeof(uint32_t);
+    m_Buffers.GeometryU32Bytes       = geometryU32.size() * sizeof(uint32_t);
     m_Buffers.VertexDataBytes        = pooled.VertexData.size() * sizeof(float);
     m_Buffers.TlasNodeCount          = packed.TlasNodeCount;
     m_Buffers.InstanceBase           = packed.InstanceBase;
     m_Buffers.TlasBase               = packed.TlasBase;
+    m_Buffers.TriangleIndicesBase    = triIndicesBase;
+    m_Buffers.TriangleMaterialsBase  = triMaterialsBase;
     m_ParticipatingInstanceCount     = static_cast<uint32_t>(tlasInstances.size());
 
     m_BuiltBlasRanges = pooled.Ranges;
@@ -738,8 +741,7 @@ bool DDGISceneService::DeclareMaterialUploads(Rendering::RenderGraph::RGFrame& f
 void DDGISceneService::ReleaseBuffers()
 {
     for (Rendering::BufferHandle* buffer :
-         {&m_Buffers.PackedScene, &m_Buffers.Nodes, &m_Buffers.TriangleIndices,
-          &m_Buffers.TriangleMaterials, &m_Buffers.VertexData})
+         {&m_Buffers.PackedScene, &m_Buffers.GeometryU32, &m_Buffers.VertexData})
     {
         if (buffer->IsValid())
             m_RetiredBuffers.push_back(RetiredBuffer{*buffer, m_FrameClock});

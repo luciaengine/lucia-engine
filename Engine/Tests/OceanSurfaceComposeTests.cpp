@@ -754,3 +754,36 @@ TEST_F(OceanSurfaceCompose, FastPathsSkipSkyReflectionDepthTestsAndRedundantComb
     EXPECT_NE(ocean.find("textureGather(uOceanReflection, gatherUV, 3)"), std::string::npos);
     EXPECT_NE(ocean.find("bool sampledFast = false;"), std::string::npos);
 }
+
+TEST_F(OceanSurfaceCompose, StandardPbrNormalVarianceCompilesInDesktopAndCompatProfiles)
+{
+    MaterialDocument doc{};
+    doc.materialName = "NormalVarianceComposeTest";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    doc.alphaMode = MaterialAlphaMode::Opaque;
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = m_EngineShaderDir;
+    context.CacheRoot = m_CacheRoot / "Shaders";
+    const VertexAttributeFlags attrs = VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal |
+                                       VertexAttributeFlags::HasUV0 | VertexAttributeFlags::HasTangent;
+
+    {
+        ScopedShaderProfile profile(ShaderProfile::Full);
+        const MaterialBuildResult desktop = BuildMaterialToShaderPackage(
+            doc, m_CacheRoot / "standard_pbr_desktop.material", "standard_pbr_desktop", context, ShaderSourceKind::SpirV,
+            MaterialKeyword::ForwardPlus, attrs);
+        ASSERT_TRUE(desktop.success) << (desktop.errors.empty() ? std::string{} : desktop.errors.front());
+        EXPECT_TRUE(FragmentCallsFunction(desktop, "GE_ApplySpecularAA"));
+        EXPECT_TRUE(FragmentCallsFunction(desktop, "GE_ApplySpecularAAWithVariance"));
+    }
+
+    {
+        ScopedShaderProfile profile(ShaderProfile::Compat);
+        const MaterialBuildResult compat = BuildMaterialToShaderPackage(
+            doc, m_CacheRoot / "standard_pbr_compat.material", "standard_pbr_compat", context, ShaderSourceKind::SpirV,
+            MaterialKeyword::ForwardPlus, attrs);
+        ASSERT_TRUE(compat.success) << (compat.errors.empty() ? std::string{} : compat.errors.front());
+        EXPECT_TRUE(FragmentCallsFunction(compat, "GE_ApplySpecularAA"));
+    }
+}

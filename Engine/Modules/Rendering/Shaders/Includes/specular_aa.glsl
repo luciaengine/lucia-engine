@@ -51,9 +51,9 @@ float GE_NormalVarianceKernel(vec3 nrm)
     return min(2.0 * variance, kSpecularAAThreshold);
 }
 
-void GE_ApplySpecularAA(inout SurfaceOutput so)
+void GE_ApplySpecularAAWithVariance(inout SurfaceOutput so, float mapVariance)
 {
-    float kernelRoughness2 = GE_NormalVarianceKernel(so.normalWS);
+    float kernelRoughness2 = min(GE_NormalVarianceKernel(so.normalWS) + max(mapVariance, 0.0), kSpecularAAThreshold);
 
     so.roughness = GE_SpecularAAFloor(so.roughness, kernelRoughness2);
 
@@ -69,6 +69,11 @@ void GE_ApplySpecularAA(inout SurfaceOutput so)
     so.clearCoatRoughness = GE_SpecularAAFloor(so.clearCoatRoughness, kernelRoughness2);
   #endif
 #endif
+}
+
+void GE_ApplySpecularAA(inout SurfaceOutput so)
+{
+    GE_ApplySpecularAAWithVariance(so, 0.0);
 }
 
 #ifdef GE_CLEARCOAT_ENABLED

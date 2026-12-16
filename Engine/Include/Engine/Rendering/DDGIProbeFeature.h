@@ -7,6 +7,7 @@
 #include "Engine/Rendering/DDGIAtlasUploadState.h"
 #include "Engine/Rendering/DDGIEmitterAreas.h"
 #include "Engine/Rendering/DDGIEmitterMaterials.h"
+#include "Mathematics/Rect.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector3Int.h"
 #include "Engine/Rendering/DDGIGlossyAtlasLayout.h"
@@ -141,6 +142,10 @@ struct DDGIVolumeDesc
     // per-fragment gather.
     Components::DDGIGlossyResolveScale GlossyResolveScale =
         Components::DDGIGlossyResolveScale::Half;
+    // Near-field screen-space sparse-probe Contact GI layered in front of DDGI.
+    bool ContactGIEnabled = true;
+    float ContactGIIntensity = 1.0f;
+    float ContactGIMaxDistance = 8.0f;
 };
 
 // Engine-shared (world-space, view-independent — like ImageBasedLightingFeature,
@@ -323,9 +328,11 @@ class DDGIProbeFeature final : public IRenderFeature
     };
     GatherReadsRG ImportGatherReads(Rendering::RenderGraph::RGFrame& frame) const;
 
-    /// Declares the scaled DDGI resolve and blur. Returns false if the view cannot use the resolve.
-    /// The outputs carry both reflection layers, irradiance, its gather normal, and the shading normal target.
-    /// Call MarkGlossyResolveNormalWritten after the world pass writes outShadingNormal.
+    /// Declares the scaled DDGI resolve and blur (with optional screen-space Contact GI
+    /// layered in front of DDGI when `contactGIHiZ` and `exposureHistory` are valid). Returns
+    /// false if the view cannot use the resolve. Call MarkGlossyResolveNormalWritten after the
+    /// world pass writes outShadingNormal, and DeclareContactGISceneHistoryCapture after the
+    /// world pass produces its resolved HDR color.
     bool DeclareGlossyResolveForView(Rendering::RenderGraph::RGFrame& frame,
                                      RenderServices& services,
                                      Rendering::BufferHandle viewParams, uint64_t viewParamsOffset,
@@ -337,7 +344,28 @@ class DDGIProbeFeature final : public IRenderFeature
                                      Rendering::RenderGraph::RGTexture& outLobes,
                                      Rendering::RenderGraph::RGTexture& outIrradiance,
                                      Rendering::RenderGraph::RGTexture& outGatherNormal,
-                                     Rendering::RenderGraph::RGTexture& outShadingNormal);
+                                     Rendering::RenderGraph::RGTexture& outShadingNormal,
+                                     Rendering::RenderGraph::RGTexture contactGIHiZ = {},
+                                     Rendering::RenderGraph::RGBuffer exposureHistoryRG = {},
+                                     Rendering::BufferHandle exposureHistory = {},
+                                     uint64_t exposureHistoryOffset = 0,
+                                     uint64_t exposureHistorySize = 0,
+                                     const Mathematics::Rect& viewportRect = Mathematics::Rect{0.0f, 0.0f, 1.0f, 1.0f});
+
+    // Snapshots the resolved HDR color of `viewId` after the world pass so next frame's
+    // Contact GI trace can bounce off lit surfaces on screen.
+    void DeclareContactGISceneHistoryCapture(Rendering::RenderGraph::RGFrame& frame,
+                                             RenderServices& services,
+                                             Rendering::RenderGraph::RGTexture sourceColor,
+                                             uint32_t viewId,
+                                             uint32_t renderWidth, uint32_t renderHeight);
+
+    bool IsContactGIActive() const
+    {
+        return m_Volume.Enabled && m_Volume.ContactGIEnabled &&
+               m_Volume.ContactGIIntensity > 1.0e-4f &&
+               m_Volume.DebugView == Components::DDGIDebugView::None;
+    }
 
     // The view's world pass attached this frame's outShadingNormal as its
     // normal MRT slice, so next frame's resolve may read it as history.
@@ -684,11 +712,11 @@ class DDGIProbeFeature final : public IRenderFeature
         Rendering::BufferHandle SkinnedGeomRowsBuffer{};
         uint64_t SkinnedGeomRowsOffset = 0;
         uint64_t SkinnedGeomRowsBytes = 0;
-        // Software lane only: RG imports of SwNodes/SwVertexData, valid on a
+        // Software lane only: RG imports of SwGeometryU32/SwVertexData, valid on a
         // tick that declared the skinned BVH refit — the classify/trace
         // passes declare Reads on them so the graph orders refit writes
         // before every traversal of the pooled tree.
-        Rendering::RenderGraph::RGBuffer SwNodesRG{};
+        Rendering::RenderGraph::RGBuffer SwGeometryU32RG{};
         Rendering::RenderGraph::RGBuffer SwPackedSceneRG{};
         Rendering::RenderGraph::RGBuffer SwVertexDataRG{};
 
@@ -697,25 +725,20 @@ class DDGIProbeFeature final : public IRenderFeature
         // capability + force-software override), not per cascade, so C0/C1
         // never disagree within one tick. false selects every field above
         // (GpuInstanceBuffer/MeshGeomBuffer, the hardware lane's
-        // ddgi_trace_hw.comp bindings); true selects the five below instead
-        // (the software lane's ddgi_trace_sw.comp bindings, which the
-        // software classify kernel also reads). Both lanes classify when the
-        // volume asks for adaptive placement — the lane only picks WHICH
-        // classify kernel (ddgi_classify.comp vs ddgi_classify_sw.comp).
+        // ddgi_trace_hw.comp bindings); true selects the pooled software
+        // lane's ddgi_trace_sw.comp / ddgi_classify_sw.comp bindings.
         bool UseSoftwareLane = false;
         Rendering::BufferHandle SwPackedScene{};
-        Rendering::BufferHandle SwNodes{};
-        Rendering::BufferHandle SwTriangleIndices{};
-        Rendering::BufferHandle SwTriangleMaterials{};
+        Rendering::BufferHandle SwGeometryU32{};
         Rendering::BufferHandle SwVertexData{};
         uint64_t SwPackedSceneBytes = 0;
-        uint64_t SwNodesBytes = 0;
-        uint64_t SwTriangleIndicesBytes = 0;
-        uint64_t SwTriangleMaterialsBytes = 0;
+        uint64_t SwGeometryU32Bytes = 0;
         uint64_t SwVertexDataBytes = 0;
         uint32_t SwTlasNodeCount = 0;
         uint32_t SwInstanceBase = 0;
         uint32_t SwTlasBase = 0;
+        uint32_t SwTriangleIndicesBase = 0;
+        uint32_t SwTriangleMaterialsBase = 0;
     };
 
     // Emits classify+trace+blend+upload for ONE cascade's grid, budget-
@@ -773,8 +796,8 @@ class DDGIProbeFeature final : public IRenderFeature
 
     // Software lane: declares this tick's skin-compute + BVH-refit passes for
     // every skinned instance the service planned a per-instance range for,
-    // and imports SwNodes/SwVertexData so downstream traversals order after
-    // the refit's writes (stashed in m_TickSwNodesRG / m_TickSwVertexDataRG).
+    // and imports SwGeometryU32/SwVertexData so downstream traversals order after
+    // the refit's writes (stashed in m_TickSwGeometryU32RG / m_TickSwVertexDataRG).
     void DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
                                const std::vector<Rendering::GPUInstance>& instances,
                                bool solveWillRun);
@@ -867,7 +890,7 @@ class DDGIProbeFeature final : public IRenderFeature
     Rendering::BufferHandle m_TickSkinnedGeomRowsBuffer{};
     uint64_t m_TickSkinnedGeomRowsOffset = 0;
     uint64_t m_TickSkinnedGeomRowsBytes = 0;
-    Rendering::RenderGraph::RGBuffer m_TickSwNodesRG{};
+    Rendering::RenderGraph::RGBuffer m_TickSwGeometryU32RG{};
     Rendering::RenderGraph::RGBuffer m_TickSwVertexDataRG{};
 
     // Base-colour + emissive map atlas, shared by both lanes. Owned here (not
@@ -968,19 +991,26 @@ class DDGIProbeFeature final : public IRenderFeature
     // resolution before the forward pass magnifies them.
     KernelPipeline m_GlossyResolve;
     KernelPipeline m_GlossyResolveBlur;
+    KernelPipeline m_SsgiTrace;
+    KernelPipeline m_SsgiProject;
+    KernelPipeline m_SsgiIntegrate;
+    Rendering::GraphicsPipelineId m_ContactGICopyPipeline{};
+    Rendering::DescriptorSetLayoutDesc m_ContactGICopyLayout{};
+    Rendering::SamplerHandle m_ContactGICopySampler{};
     Rendering::SamplerHandle m_GlossyResolveDepthSampler{};
     // Last frame each view's world pass wrote the resolve's shading-normal
-    // history (MarkGlossyResolveNormalWritten). The kernel trusts the
-    // history only on the frame right after a write: a view whose pass
-    // withheld the slice (MSAA colour) or that skipped a frame falls back
-    // to the depth-derived normal instead of reading a stale surface.
+    // history (MarkGlossyResolveNormalWritten) and previous-frame scene color
+    // snapshot (DeclareContactGISceneHistoryCapture).
     struct GlossyResolveViewState
     {
         uint32_t ViewId = 0;
         uint64_t NormalWrittenFrame = 0;
+        uint64_t SceneColorWrittenFrame = ~0ull;
     };
     std::vector<GlossyResolveViewState> m_GlossyResolveViews;
     uint64_t GlossyResolveNormalWrittenFrame(uint32_t viewId) const;
+    uint64_t ContactGISceneWrittenFrame(uint32_t viewId) const;
+    void MarkContactGISceneWritten(uint32_t viewId, uint64_t frameIndex);
 
     // Sampled EVERY tick, whether or not DDGIVolumeDesc::ContinuousSolve is
     // off: the gate's rest timer must already be current the moment the toggle

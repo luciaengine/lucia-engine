@@ -1,0 +1,47 @@
+#version 450
+
+// Test probe for Includes/hzb_screen_trace.glsl (HzbScreenTraceTests).
+// Executes GE_HzbTraceDepth against a multi-mip Reverse-Z MAX depth pyramid.
+
+#include "Includes/hzb_screen_trace.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uDepthPyramid;
+layout(set = 0, binding = 1) buffer TraceData
+{
+    mat4 viewProj;
+    vec4 depthTerms;
+    vec4 viewportRect;
+    vec4 params; // x = nearPlane, y = maxDistance, z = thickness, w = maxSteps
+    vec4 slots[];
+} uData;
+
+layout(push_constant) uniform TracePC
+{
+    uint queryCount;
+} pc;
+
+void main()
+{
+    uint q = gl_GlobalInvocationID.x;
+    if (q >= pc.queryCount)
+        return;
+
+    vec3 originRel = uData.slots[q * 4u + 0u].xyz;
+    vec3 dirRel = normalize(uData.slots[q * 4u + 1u].xyz);
+    GE_HzbScreenHit hit = GE_HzbTraceDepth(
+        uDepthPyramid,
+        uData.viewProj,
+        uData.depthTerms,
+        uData.viewportRect,
+        uData.params.x,
+        originRel,
+        dirRel,
+        uData.params.y,
+        uint(uData.params.w),
+        uData.params.z);
+
+    uData.slots[q * 4u + 2u] = vec4(hit.hit ? 1.0 : 0.0, hit.t, hit.uv.x, hit.uv.y);
+    uData.slots[q * 4u + 3u] = vec4(hit.weight, 0.0, 0.0, 0.0);
+}

@@ -44,6 +44,12 @@ The `foil` package bundles `foil-core` from [codepawl/foil](https://github.com/c
 
 The `threejs-runtime` package embeds [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (0.16.2) for native ECMAScript execution. It is licensed under the MIT and Unicode-3.0 licenses.
 
+## Solstice (`SamG-Coder/solstice`)
+
+Portions of Lucia Engine's rendering, cluster LOD thinning, screen-space GI/tracing, sky/cloud, and weather effects include adaptations from [SamG-Coder/solstice](https://github.com/SamG-Coder/solstice).
+
+Solstice is licensed under the MIT License (`Copyright (c) 2026 SamG-Coder`). See [Solstice-MIT.txt](Licenses/Solstice-MIT.txt) for the full license notice.
+
 ## SmartImposter (`SamG-Coder/SmartImposter`)
 
 Lucia Engine's stochastic single-frame far impostor sampling and tight projected card cropping in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl` include adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.

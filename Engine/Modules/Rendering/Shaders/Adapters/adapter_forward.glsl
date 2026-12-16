@@ -1214,10 +1214,38 @@ void main()
     // GE_EvaluateIBL's irradiance lookup identical to N on non-GTAO pipelines.
     so.bentNormalWS = so.normalWS;
 
-    // Geometric specular AA: floor roughness by the screen-space normal variance now
-    // that so.normalWS is final, before any lobe / IBL-LOD reads so.roughness.
+    // Geometric + prefiltered normal-map specular AA: floor roughness by screen-space normal
+    // variance and the cooked BC4 normal variance companion before any lobe / IBL-LOD read.
 #if defined(LIGHTING_MODEL_STANDARD_PBR) && defined(HAS_NORMAL)
+  #if !defined(GE_COMPAT_PROFILE)
+    vec2 normalVarUv = GE_TransformUV(si.uv0, si.textureST[1], si.textureST2[1]);
+    vec2 normalVarDx = GE_DFDX(normalVarUv);
+    vec2 normalVarDy = GE_DFDY(normalVarUv);
+    if (ge_MatData.NormalVarianceIndex != 0u)
+    {
+        GE_MaterialTexture normalVarTex = GE_MaterialTexture(
+            ge_MatData.NormalVarianceIndex,
+            (ge_MatData.SamplerIndices >> 4u) & 0xFu);
+        vec2 normalVarSize = vec2(textureSize(normalVarTex, 0));
+        vec2 texelDx = normalVarDx * normalVarSize;
+        vec2 texelDy = normalVarDy * normalVarSize;
+        float varFootprint2 = max(dot(texelDx, texelDx), dot(texelDy, texelDy));
+        float mapVariance = 0.0;
+        if (varFootprint2 > 0.25)
+        {
+            float sigma = texture(normalVarTex, normalVarUv).r;
+            float mipWeight = smoothstep(0.25, 1.0, varFootprint2);
+            mapVariance = 2.0 * sigma * sigma * mipWeight;
+        }
+        GE_ApplySpecularAAWithVariance(so, mapVariance);
+    }
+    else
+    {
+        GE_ApplySpecularAA(so);
+    }
+  #else
     GE_ApplySpecularAA(so);
+  #endif
 #endif
 
     // Coat roughening: a rough clear coat blurs the base reflection. Raise so.roughness by the

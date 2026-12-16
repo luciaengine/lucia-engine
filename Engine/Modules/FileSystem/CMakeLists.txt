@@ -13,6 +13,7 @@ set(FILESYSTEM_CORE_SOURCES
     Source/FileIdentity.cpp
     Source/FileOpenRecorder.cpp
     Source/FileSystem.cpp
+    Source/HttpRangeReader.cpp
     Source/RenameWithRetry.cpp
     Source/NoFileIoScope.cpp
     Source/SharedFileRead.cpp
@@ -83,6 +84,7 @@ if(BUILD_TESTING)
         Tests/FileSystemTests.cpp
         Tests/FileOpenRecorderTests.cpp
         Tests/FileReadQueueTests.cpp
+        Tests/HttpRangeReaderTests.cpp
         Tests/ScopedFileLockHeaderTests.cpp
         Tests/NoFileIoScopeTests.cpp
         ${CMAKE_SOURCE_DIR}/Tests/ScopedFileRangeHold.cpp

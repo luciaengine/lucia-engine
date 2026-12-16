@@ -1,12 +1,12 @@
 #version 450
 
-// Volumetric cloud raymarch (SebLague/Clouds port). Marches the camera ray
-// through an axis-aligned container box, sampling baked shape/detail Worley
-// noise, with a per-step light march toward the sun (Beer's law + two-lobe
-// Henyey-Greenstein). Outputs the packed per-pixel march result
-// (R=light energy, G=transmittance, B=mean cloud distance) that
-// volumetric_clouds_resolve.frag temporally filters and
-// volumetric_clouds_composite.frag folds over scene color.
+// Volumetric cloud raymarch (SebLague/Clouds port with Solstice curved-shell & multi-scattering).
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Marches the camera ray through a curved planetary cloud shell clamped to horizontal radius,
+// sampling baked shape/detail Worley noise with 3-octave multi-scattering light march.
+// Outputs the packed per-pixel march result (R=light energy, G=transmittance, B=mean cloud distance)
+// that volumetric_clouds_resolve.frag temporally filters and volumetric_clouds_composite.frag
+// folds over scene color.
 
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 oClouds;
@@ -27,6 +27,7 @@ layout(set = 0, binding = 3, std140) uniform ViewParamsBlock
 } ViewParams;
 #include "../../Rendering/Shaders/Includes/reverse_z.glsl"
 #include "../../Rendering/Shaders/Includes/view_origin.glsl"
+#include "Includes/volumetric_clouds_common.glsl"
 
 layout(set = 0, binding = 4, std140) uniform CloudParamsBlock
 {
@@ -130,61 +131,17 @@ float CloudFloorRel()
     return CloudParams.altitude - GE_ViewOriginOf(ViewParams.ge_renderOrigin).y;
 }
 
-// The cloud volume is a vertical cylinder (a disc in XZ, a slab in Y) centered
-// on the viewer, so the layer has no corners and no reachable edge. Returns
-// (dstToVolume, dstInsideVolume); the second is zero when the ray misses.
+// Curved-planet cloud shell intersection around the viewer's XZ origin.
+// Returns (dstToVolume, dstInsideVolume); the second is zero when the ray misses.
 vec2 RayCloudVolumeDst(vec3 rayOrigin, vec3 rayDir, vec2 centerXZ, float radius,
                        float yMin, float yMax)
 {
-    const float kFar = 1e9;
-
-    // Horizontal slab in Y.
-    float tSlabMin = 0.0;
-    float tSlabMax = kFar;
-    if (abs(rayDir.y) < 1e-6)
-    {
-        if (rayOrigin.y < yMin || rayOrigin.y > yMax)
-            return vec2(0.0);
-    }
-    else
-    {
-        float t0 = (yMin - rayOrigin.y) / rayDir.y;
-        float t1 = (yMax - rayOrigin.y) / rayDir.y;
-        tSlabMin = min(t0, t1);
-        tSlabMax = max(t0, t1);
-    }
-
-    // Infinite vertical cylinder of the given radius.
-    float tCylMin = 0.0;
-    float tCylMax = kFar;
-    vec2 oc = rayOrigin.xz - centerXZ;
-    float a = dot(rayDir.xz, rayDir.xz);
-    float c = dot(oc, oc) - radius * radius;
-    if (a < 1e-8)
-    {
-        if (c > 0.0)
-            return vec2(0.0); // straight up/down outside the disc
-    }
-    else
-    {
-        float b = 2.0 * dot(oc, rayDir.xz);
-        float disc = b * b - 4.0 * a * c;
-        if (disc < 0.0)
-            return vec2(0.0);
-        float sq = sqrt(disc);
-        tCylMin = (-b - sq) / (2.0 * a);
-        tCylMax = (-b + sq) / (2.0 * a);
-    }
-
-    float tEnter = max(max(tSlabMin, tCylMin), 0.0);
-    float tExit = min(tSlabMax, tCylMax);
-    return vec2(tEnter, max(0.0, tExit - tEnter));
+    return GE_RayCloudShellDst(rayOrigin, rayDir, centerXZ, radius, yMin, yMax);
 }
 
 float HenyeyGreenstein(float a, float g)
 {
-    float g2 = g * g;
-    return (1.0 - g2) / (4.0 * 3.1415 * pow(1.0 + g2 - 2.0 * g * a, 1.5));
+    return GE_CloudHenyeyGreenstein(a, g);
 }
 
 float Phase(float a)
@@ -234,7 +191,7 @@ float SampleDensity(vec3 rayPos)
 
     float gMin = 0.2;
     float gMax = 0.7;
-    float heightPercent = (rayPos.y - CloudFloorRel()) / thickness;
+    float heightPercent = GE_CloudHeightPercent(rayPos, centerXZ, CloudFloorRel(), thickness, radius);
     float heightGradient = clamp(Remap(heightPercent, 0.0, gMin, 0.0, 1.0), 0.0, 1.0) *
                            clamp(Remap(heightPercent, 1.0, gMax, 0.0, 1.0), 0.0, 1.0);
     heightGradient *= edgeWeight;
@@ -305,8 +262,14 @@ float LightMarch(vec3 position, vec3 dirToLight)
         totalDensity += max(0.0, SampleDensity(position) * stepSize);
     }
 
-    float transmittance = exp(-totalDensity * CloudParams.lightAbsorptionTowardSun);
-    return CloudParams.darknessThreshold + transmittance * (1.0 - CloudParams.darknessThreshold);
+    float multiScatter = GE_CloudMultiScatterTransmittance(
+        totalDensity, CloudParams.lightAbsorptionTowardSun, CloudParams.darknessThreshold);
+    // Subtle height-weighted ambient/ground bounce from the lower/upper shell.
+    float heightFraction = clamp(
+        GE_CloudHeightPercent(position, ViewParams.ge_cameraPosRel.xz, floorRel,
+                              max(CloudParams.thickness, 1.0), max(CloudParams.radius, 1.0)),
+        0.0, 1.0);
+    return multiScatter + 0.06 * (1.0 - heightFraction) * CloudParams.darknessThreshold;
 }
 
 vec2 ViewportUvToNdc(vec2 uv)
