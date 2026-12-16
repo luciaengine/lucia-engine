@@ -199,6 +199,21 @@ class SceneAccelerationStructureService
         return static_cast<uint64_t>(m_MeshGeometryCapacity) * sizeof(MeshGeometryDescGPU);
     }
 
+    // Dynamic / skinned BLAS refit tracking (safe no-op when backend is null on non-RT platforms).
+    struct DynamicBlasSource
+    {
+        uint32_t MeshIndex = 0;
+        uint32_t VertexCount = 0;
+        uint32_t IndexCount = 0;
+        bool Dirty = false;
+    };
+
+    void RegisterDynamicBlasSource(uint32_t gpuMeshIndex, uint32_t vertexCount, uint32_t indexCount);
+    void UnregisterDynamicBlasSource(uint32_t gpuMeshIndex);
+    void MarkDynamicBlasDirty(uint32_t gpuMeshIndex);
+    std::vector<uint32_t> CollectPendingDynamicRefits();
+    uint32_t GetDynamicBlasSourceCount() const { return static_cast<uint32_t>(m_DynamicBlasSources.Size()); }
+
   private:
     // Identity of the registry entry a BLAS was derived from — see
     // RTShadowMaskService's original comment (unchanged reasoning, just no
@@ -304,6 +319,7 @@ class SceneAccelerationStructureService
         uint64_t FrameStamp = 0;
     };
     std::vector<RetiredBuffer> m_RetiredMeshGeometryBuffers;
+    FlatMap<uint32_t, DynamicBlasSource> m_DynamicBlasSources;
     uint64_t m_FrameClock = 0;  // advanced by BeginFrame
 };
 

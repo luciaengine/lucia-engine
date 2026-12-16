@@ -20,8 +20,11 @@
 #include "Assets/ModelAsset.h" // Mesh, Vertex
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Mathematics/Vector2.h"
+#include "Mathematics/Vector3.h"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace GameEngine
@@ -61,6 +64,30 @@ class PrimitiveGenerator
     /// The Plane's square, normal and winding as a single quad (two triangles), with
     /// sprite-oriented UV coordinates.
     static Mesh GeneratePlaneSpriteUv(float halfExtent = 0.5f);
+
+    static Mesh GenerateRoundedBox(const Mathematics::Vector3& halfExtents = Mathematics::Vector3{0.5f, 0.5f, 0.5f},
+                                   float radius = 0.1f, uint32_t segments = 4);
+    static Mesh GenerateCylinder(float radiusTop = 0.5f, float radiusBottom = 0.5f, float height = 1.0f,
+                                 uint32_t radialSegments = 32, uint32_t heightSegments = 1, bool openEnded = false);
+    static Mesh GenerateCone(float radius = 0.5f, float height = 1.0f,
+                             uint32_t radialSegments = 32, uint32_t heightSegments = 1, bool openEnded = false);
+    static Mesh GenerateTorus(float radius = 0.5f, float tube = 0.2f,
+                              uint32_t radialSegments = 16, uint32_t tubularSegments = 48);
+    static Mesh GenerateTorusKnot(float radius = 0.5f, float tube = 0.12f,
+                                  uint32_t tubularSegments = 96, uint32_t radialSegments = 12,
+                                  uint32_t p = 2, uint32_t q = 3);
+    static Mesh GenerateRing(float innerRadius = 0.25f, float outerRadius = 0.5f, uint32_t thetaSegments = 32);
+    static Mesh GenerateCircle(float radius = 0.5f, uint32_t segments = 32);
+    static Mesh GenerateIcosahedron(float radius = 0.5f, uint32_t detail = 0);
+    static Mesh GenerateOctahedron(float radius = 0.5f, uint32_t detail = 0);
+    static Mesh GenerateLathe(std::span<const Mathematics::Vector2> profile, uint32_t segments = 24);
+    static Mesh GenerateTube(std::span<const Mathematics::Vector3> pathPoints, float radius = 0.1f,
+                             uint32_t radialSegments = 12, bool closed = false);
+    static Mesh GenerateShapeMesh(std::span<const Mathematics::Vector2> outerRing,
+                                  std::span<const std::vector<Mathematics::Vector2>> holes = {});
+    static Mesh GenerateExtrudedMesh(std::span<const Mathematics::Vector2> outerRing, float depth = 0.25f,
+                                     std::span<const std::vector<Mathematics::Vector2>> holes = {},
+                                     float bevelSize = 0.0f, uint32_t bevelSegments = 1);
 
     /// Generate the primitive that a well-known GUID names, at its default size.
     /// Returns an empty Mesh when the GUID is not a primitive.

@@ -3,8 +3,11 @@
 #include "Physics/PhysicsConstraints.h"
 #include "Physics/PhysicsEvents.h"
 #include "Physics/PhysicsQuery.h"
+#include "Physics/PhysicsRagdoll.h"
 #include "Physics/PhysicsShapes.h"
+#include "Physics/PhysicsSoftBody.h"
 #include "Physics/PhysicsTypes.h"
+#include "Physics/PhysicsVehicles.h"
 
 #include <span>
 #include <utility>
@@ -116,6 +119,130 @@ public:
     virtual bool RayCast(const RayCastQuery& query, RayCastResult& outResult) const = 0;
     virtual bool RayCastAll(const RayCastQuery& query, std::vector<RayCastResult>& outResults, uint32 maxResults) const = 0;
     virtual bool BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults) const = 0;
+
+    // Constraints
+    virtual ConstraintHandle CreateConstraint(const ConstraintDefinition& definition) { (void)definition; return {}; }
+    virtual void DestroyConstraint(ConstraintHandle constraint) { (void)constraint; }
+    virtual bool IsConstraintValid(ConstraintHandle constraint) const { (void)constraint; return false; }
+    virtual uint32 GetConstraintCount() const { return 0; }
+    virtual void SetConstraintEnabled(ConstraintHandle constraint, bool enabled) { (void)constraint; (void)enabled; }
+    virtual bool IsConstraintEnabled(ConstraintHandle constraint) const { (void)constraint; return false; }
+    virtual void SetHingeMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrAngle)
+    {
+        (void)constraint;
+        (void)state;
+        (void)targetVelocityOrAngle;
+    }
+    virtual void SetSliderMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrPosition)
+    {
+        (void)constraint;
+        (void)state;
+        (void)targetVelocityOrPosition;
+    }
+    virtual void SetSwingTwistMotor(ConstraintHandle constraint,
+                                    ConstraintMotorState swingState,
+                                    ConstraintMotorState twistState,
+                                    const Vector3& targetAngularVelocityCS,
+                                    const Quaternion& targetOrientationCS)
+    {
+        (void)constraint;
+        (void)swingState;
+        (void)twistState;
+        (void)targetAngularVelocityCS;
+        (void)targetOrientationCS;
+    }
+    virtual void SetSixDOFMotor(ConstraintHandle constraint, ConstraintAxis axis, ConstraintMotorState state)
+    {
+        (void)constraint;
+        (void)axis;
+        (void)state;
+    }
+    virtual void SetSixDOFTargetVelocity(ConstraintHandle constraint,
+                                         const Vector3& linearVelocityCS,
+                                         const Vector3& angularVelocityCS)
+    {
+        (void)constraint;
+        (void)linearVelocityCS;
+        (void)angularVelocityCS;
+    }
+    virtual void SetSixDOFTargetPose(ConstraintHandle constraint,
+                                     const Vector3& positionCS,
+                                     const Quaternion& orientationCS)
+    {
+        (void)constraint;
+        (void)positionCS;
+        (void)orientationCS;
+    }
+    virtual float32 GetHingeCurrentAngle(ConstraintHandle constraint) const { (void)constraint; return 0.0f; }
+    virtual float32 GetSliderCurrentPosition(ConstraintHandle constraint) const { (void)constraint; return 0.0f; }
+    virtual Vector3 GetConstraintLinearImpulse(ConstraintHandle constraint) const { (void)constraint; return {}; }
+
+    // Vehicles
+    virtual VehicleHandle CreateVehicle(const VehicleSettings& settings) { (void)settings; return {}; }
+    virtual void DestroyVehicle(VehicleHandle vehicle) { (void)vehicle; }
+    virtual bool IsVehicleValid(VehicleHandle vehicle) const { (void)vehicle; return false; }
+    virtual uint32 GetVehicleCount() const { return 0; }
+    virtual void SetVehicleInput(VehicleHandle vehicle, const VehicleInput& input) { (void)vehicle; (void)input; }
+    virtual VehicleState GetVehicleState(VehicleHandle vehicle) const { (void)vehicle; return {}; }
+    virtual WheelState GetWheelState(VehicleHandle vehicle, uint32 wheelIndex) const
+    {
+        (void)vehicle;
+        (void)wheelIndex;
+        return {};
+    }
+    virtual Transform GetWheelWorldTransform(VehicleHandle vehicle, uint32 wheelIndex) const
+    {
+        (void)vehicle;
+        (void)wheelIndex;
+        return {};
+    }
+
+    // Soft Bodies
+    virtual SoftBodyHandle CreateSoftBody(const SoftBodySettings& settings) { (void)settings; return {}; }
+    virtual void DestroySoftBody(SoftBodyHandle softBody) { (void)softBody; }
+    virtual bool IsSoftBodyValid(SoftBodyHandle softBody) const { (void)softBody; return false; }
+    virtual uint32 GetSoftBodyCount() const { return 0; }
+    virtual bool GetSoftBodyVertexPositions(SoftBodyHandle softBody, std::vector<WorldPosition>& outPositions) const
+    {
+        (void)softBody;
+        outPositions.clear();
+        return false;
+    }
+    virtual void SetSoftBodyVertexInverseMass(SoftBodyHandle softBody, uint32 vertexIndex, float32 inverseMass)
+    {
+        (void)softBody;
+        (void)vertexIndex;
+        (void)inverseMass;
+    }
+
+    // Ragdolls & Cable/Tendon Chains
+    virtual RagdollHandle CreateRagdoll(const RagdollSettings& settings) { (void)settings; return {}; }
+    virtual void DestroyRagdoll(RagdollHandle ragdoll) { (void)ragdoll; }
+    virtual bool IsRagdollValid(RagdollHandle ragdoll) const { (void)ragdoll; return false; }
+    virtual uint32 GetRagdollCount() const { return 0; }
+    virtual bool GetRagdollBodyTransforms(RagdollHandle ragdoll, std::vector<Transform>& outTransforms) const
+    {
+        (void)ragdoll;
+        outTransforms.clear();
+        return false;
+    }
+    virtual void DriveRagdollToPoseKinematics(RagdollHandle ragdoll, const RagdollPose& pose, float32 deltaTime)
+    {
+        (void)ragdoll;
+        (void)pose;
+        (void)deltaTime;
+    }
+
+    virtual CableChainHandle CreateCableChain(const CableChainSettings& settings) { (void)settings; return {}; }
+    virtual void DestroyCableChain(CableChainHandle chain) { (void)chain; }
+    virtual bool IsCableChainValid(CableChainHandle chain) const { (void)chain; return false; }
+    virtual uint32 GetCableChainCount() const { return 0; }
+    virtual bool GetCableChainPositions(CableChainHandle chain, std::vector<WorldPosition>& outPositions) const
+    {
+        (void)chain;
+        outPositions.clear();
+        return false;
+    }
 
     // Events (backend should buffer events and dispatch when asked)
     using ContactCallback = GameEngine::Function<void(const ContactEvent&)>;

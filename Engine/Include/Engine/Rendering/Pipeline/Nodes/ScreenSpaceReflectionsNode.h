@@ -12,6 +12,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Rendering/RayTracing/RTReflectionsSettings.h"
 #include "Types/FlatMap.h"
 
 #include <array>
@@ -70,6 +71,10 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     /// in the frame of ge_prevViewProjRel, relative to the current render origin.
     static Mathematics::Matrix4x4 PreviousInverseViewProjection(const Rendering::CameraData& current,
                                                                 const Rendering::CameraData& previous);
+
+    static Rendering::ReflectionMode SelectReflectionMode(const PostProcessSettings& settings,
+                                                          const Rendering::IDevice* device);
+    bool HasRtReflectionsPipeline() const { return m_RtReflPipeline.IsValid(); }
 
   private:
     enum Program : size_t
@@ -141,6 +146,8 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     // Precomputed void-and-cluster blue-noise tile (RG8), uploaded once in
     // LoadShaders and sampled by the intersect pass with a per-frame R2 rotation.
     Rendering::TextureHandle m_BlueNoiseTexture{};
+    Rendering::ComputePipelineId m_RtReflPipeline{};
+    Rendering::DescriptorSetDesc m_RtReflSet0{.debugName = "RTReflections.Set0", .transient = true};
     FlatMap<uint32_t, ViewHistory> m_ViewHistory;
 };
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

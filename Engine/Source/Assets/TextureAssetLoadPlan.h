@@ -23,6 +23,8 @@ enum class TextureBytesDecoder
     Dds,
     Ktx,
     Svg,
+    Exr,
+    Webp,
     Source,
 };
 

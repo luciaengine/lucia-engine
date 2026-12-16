@@ -13,6 +13,7 @@
 #include "Logger/Logger.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Common/Math.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
 #include "Rendering/Materials/MaterialHelper.h"
@@ -79,6 +80,14 @@ std::optional<uint32_t> SssrFramePin()
     return value;
 }
 } // namespace
+
+ReflectionMode ScreenSpaceReflectionsNode::SelectReflectionMode(
+    const PostProcessSettings& settings, const IDevice* device)
+{
+    const bool supportsRt = device && device->GetCapabilities().supportsRayQuery;
+    const auto req = static_cast<Rendering::ReflectionMode>(std::clamp(settings.ReflectionMode, 0, 2));
+    return Rendering::ResolveEffectiveReflectionMode(req, supportsRt);
+}
 
 ScreenSpaceReflectionsNode::~ScreenSpaceReflectionsNode()
 {
@@ -986,6 +995,42 @@ void ScreenSpaceReflectionsNode::LoadShaders(IDevice* device)
                                        kSssrBlueNoiseSize, kSssrBlueNoiseSize,
                                        static_cast<size_t>(kSssrBlueNoiseSize) * 2u,
                                        "SSSR.BlueNoiseStaging");
+    }
+
+    if (device->GetCapabilities().supportsRayQuery && !m_RtReflPipeline.IsValid())
+    {
+        std::vector<uint8_t> reflSpv = Utils::TryLoadShaderFile("Shaders/rt_reflections_trace.comp.spv");
+        if (!reflSpv.empty())
+        {
+            DescriptorSetLayoutDesc set0{};
+            set0.debugName = "RTReflections.Set0";
+            auto mk = [](uint32_t slot, DescriptorType t, const char* name)
+            {
+                DescriptorBinding b{};
+                b.binding = slot;
+                b.type = t;
+                b.count = 1u;
+                b.shaderStages = kShaderStageCompute;
+                b.debugName = name;
+                return b;
+            };
+            set0.bindings = {
+                mk(0u, DescriptorType::AccelerationStructure, "uTlas"),
+                mk(1u, DescriptorType::CombinedImageSampler, "uDepth"),
+                mk(2u, DescriptorType::CombinedImageSampler, "uNormalRoughness"),
+                mk(3u, DescriptorType::CombinedImageSampler, "uEnvFallback"),
+                mk(4u, DescriptorType::StorageImage, "uRadianceOut"),
+                mk(5u, DescriptorType::StorageImage, "uHitDataOut"),
+            };
+            m_RtReflSet0.layout = set0;
+            ComputePipelineDesc rtDesc{};
+            rtDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(reflSpv));
+            rtDesc.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(set0));
+            rtDesc.PushConstants.Size = 116u;
+            rtDesc.PushConstants.StageMask = kShaderStageCompute;
+            rtDesc.DebugName = "RTReflections.Trace";
+            m_RtReflPipeline = device->InternComputePipeline(std::move(rtDesc));
+        }
     }
 
     m_ShadersLoaded = ok && m_PointSampler.IsValid() && m_LinearSampler.IsValid() &&

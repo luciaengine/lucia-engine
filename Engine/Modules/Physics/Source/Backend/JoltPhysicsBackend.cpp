@@ -56,10 +56,29 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Constraints/ConeConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+#include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
+#include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
+#include <Jolt/Physics/SoftBody/SoftBodySharedSettings.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
+#include <Jolt/Skeleton/Skeleton.h>
+#include <Jolt/Skeleton/SkeletonPose.h>
+#include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
+#include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 
 #include <concurrentqueue/moodycamel/concurrentqueue.h>
 
 #include "GenerationalVector/GenerationalVector.h"
+#include "Types/FlatMap.h"
 
 namespace GameEngine::Physics
 {
@@ -460,6 +479,16 @@ struct JoltPhysicsBackend::Impl
                                               JPH::RVec3Arg inBaseOffset,
                                               const JPH::CollideShapeResult& inCollisionResult) override
         {
+            if (!m_Impl.disabledCollisionPairs.Empty())
+            {
+                const uint32_t a = inBody1.GetID().GetIndexAndSequenceNumber();
+                const uint32_t b = inBody2.GetID().GetIndexAndSequenceNumber();
+                const uint32_t lo = std::min(a, b);
+                const uint32_t hi = std::max(a, b);
+                const uint64 pairKey = (static_cast<uint64>(lo) << 32u) | static_cast<uint64>(hi);
+                if (m_Impl.disabledCollisionPairs.Contains(pairKey))
+                    return JPH::ValidateResult::RejectContact;
+            }
             // Jolt's continuous shape cast bypasses the discrete contact collector.
             const auto* motion = inBody1.GetMotionPropertiesUnchecked();
             const auto* ring = motion && motion->GetMotionQuality() == JPH::EMotionQuality::LinearCast
@@ -564,10 +593,62 @@ struct JoltPhysicsBackend::Impl
         slot.kinematic = nullptr;
     }
 
+    enum class ConstraintKind : uint8
+    {
+        Distance,
+        Fixed,
+        Point,
+        Hinge,
+        Slider,
+        Cone,
+        SwingTwist,
+        SixDOF,
+    };
+
+    struct ConstraintSlot
+    {
+        JPH::Ref<JPH::TwoBodyConstraint> constraint;
+        BodyHandle bodyA{};
+        BodyHandle bodyB{};
+        JPH::BodyID bodyIdA{};
+        JPH::BodyID bodyIdB{};
+        ConstraintKind kind = ConstraintKind::Distance;
+        bool disablesCollision = false;
+    };
+
+    struct VehicleSlot
+    {
+        JPH::Ref<JPH::VehicleConstraint> constraint;
+        JPH::Ref<JPH::VehicleCollisionTester> tester;
+        BodyHandle chassisBody{};
+        JPH::BodyID chassisBodyId{};
+    };
+
+    struct RagdollSlot
+    {
+        JPH::Ref<JPH::Ragdoll> ragdoll;
+        JPH::Ref<JPH::Skeleton> skeleton;
+    };
+
+    struct CableChainSlot
+    {
+        std::vector<JPH::BodyID> bodies;
+        std::vector<JPH::Ref<JPH::TwoBodyConstraint>> constraints;
+    };
+
     // Resource tables
     GenerationalVector::GenerationalVector<JPH::ShapeRefC> shapes;
     GenerationalVector::GenerationalVector<JPH::BodyID> bodies;
     GenerationalVector::GenerationalVector<CharacterSlot> characters;
+    GenerationalVector::GenerationalVector<ConstraintSlot> constraints;
+    GenerationalVector::GenerationalVector<VehicleSlot> vehicles;
+    GenerationalVector::GenerationalVector<JPH::BodyID> softBodies;
+    GenerationalVector::GenerationalVector<RagdollSlot> ragdolls;
+    GenerationalVector::GenerationalVector<CableChainSlot> cableChains;
+
+    // Ordered BodyID pair keys for active constraints with enableCollision == false (refcounted).
+    // Follows the same single-writer/read-in-step invariant as contactBodyData.
+    FlatMap<uint64, uint32> disabledCollisionPairs;
 
     // Creation-time mapping for heightfield shapes. SetHeights expects heights
     // in the shape's local space (creationOffsetY + creationScaleY * rawSample),
@@ -879,7 +960,61 @@ void JoltPhysicsBackend::Shutdown()
     if (!m_Impl)
         return;
 
-    // Characters first: a Dynamic motor is a body the body table does not own.
+    // Vehicles and Constraints first: both hold references to attached bodies.
+    if (m_Impl->initialized)
+    {
+        m_Impl->vehicles.ForEach([&](GenerationalVector::Handle /*h*/, Impl::VehicleSlot& slot)
+                                 {
+                                     if (slot.constraint)
+                                     {
+                                         m_Impl->physicsSystem.RemoveStepListener(slot.constraint.GetPtr());
+                                         m_Impl->physicsSystem.RemoveConstraint(slot.constraint.GetPtr());
+                                     }
+                                     slot.constraint = nullptr;
+                                     slot.tester = nullptr;
+                                 });
+        m_Impl->constraints.ForEach([&](GenerationalVector::Handle /*h*/, Impl::ConstraintSlot& slot)
+                                    {
+                                        if (slot.constraint)
+                                            m_Impl->physicsSystem.RemoveConstraint(slot.constraint.GetPtr());
+                                        slot.constraint = nullptr;
+                                    });
+    }
+    m_Impl->vehicles.Clear();
+    m_Impl->constraints.Clear();
+    m_Impl->disabledCollisionPairs.Clear();
+
+    // Ragdolls & cable chains before body/shape teardown
+    if (m_Impl->initialized)
+    {
+        auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+        m_Impl->ragdolls.ForEach([&](GenerationalVector::Handle /*h*/, Impl::RagdollSlot& slot)
+                                 {
+                                     if (slot.ragdoll)
+                                         slot.ragdoll->RemoveFromPhysicsSystem();
+                                     slot.ragdoll = nullptr;
+                                     slot.skeleton = nullptr;
+                                 });
+        m_Impl->cableChains.ForEach([&](GenerationalVector::Handle /*h*/, Impl::CableChainSlot& slot)
+                                    {
+                                        for (auto& c : slot.constraints)
+                                        {
+                                            if (c) m_Impl->physicsSystem.RemoveConstraint(c.GetPtr());
+                                            c = nullptr;
+                                        }
+                                        for (const JPH::BodyID& bid : slot.bodies)
+                                        {
+                                            if (!bid.IsInvalid() && bi.IsAdded(bid))
+                                                bi.RemoveBody(bid);
+                                            if (!bid.IsInvalid())
+                                                bi.DestroyBody(bid);
+                                        }
+                                    });
+    }
+    m_Impl->ragdolls.Clear();
+    m_Impl->cableChains.Clear();
+
+    // Characters next: a Dynamic motor is a body the body table does not own.
     if (m_Impl->initialized)
     {
         m_Impl->characters.ForEach([&](GenerationalVector::Handle /*h*/, Impl::CharacterSlot& slot)
@@ -889,16 +1024,24 @@ void JoltPhysicsBackend::Shutdown()
     }
     m_Impl->characters.Clear();
 
-    // Destroy bodies via Jolt first (shapes may be referenced by bodies).
+    // Destroy bodies and soft bodies via Jolt (shapes may be referenced by bodies).
     if (m_Impl->initialized)
     {
         auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+        m_Impl->softBodies.ForEach([&](GenerationalVector::Handle /*h*/, JPH::BodyID& id)
+                                   {
+                                       if (!id.IsInvalid() && bi.IsAdded(id))
+                                           bi.RemoveBody(id);
+                                       if (!id.IsInvalid())
+                                           bi.DestroyBody(id);
+                                   });
         m_Impl->bodies.ForEach([&](GenerationalVector::Handle /*h*/, JPH::BodyID& id)
                                {
                                    bi.RemoveBody(id);
                                    bi.DestroyBody(id);
                                });
     }
+    m_Impl->softBodies.Clear();
     m_Impl->bodyHandleByBodyIdKey.clear();
     m_Impl->bodies.Clear();
     m_Impl->shapes.Clear();
@@ -918,6 +1061,12 @@ void JoltPhysicsBackend::Shutdown()
 
 namespace
 {
+template <typename T, typename... Args>
+JPH::Ref<T> MakeJoltRef(Args&&... args)
+{
+    return JPH::Ref<T>(new T(std::forward<Args>(args)...));
+}
+
 JPH::RefConst<JPH::Shape> MakeCharacterCapsule(float32 radius, float32 height)
 {
     const float r = static_cast<float>(radius);
@@ -926,7 +1075,7 @@ JPH::RefConst<JPH::Shape> MakeCharacterCapsule(float32 radius, float32 height)
     if (r <= 0.0f || cylinderHalf < 1.0e-4f)
         return {};
 
-    JPH::RefConst<JPH::Shape> capsule = new JPH::CapsuleShape(cylinderHalf, r);
+    JPH::RefConst<JPH::Shape> capsule = MakeJoltRef<JPH::CapsuleShape>(cylinderHalf, r).GetPtr();
     JPH::RotatedTranslatedShapeSettings offset(
         JPH::Vec3(0.0f, 0.5f * h, 0.0f), JPH::Quat::sIdentity(), capsule);
     JPH::ShapeSettings::ShapeResult result = offset.Create();
@@ -1591,6 +1740,25 @@ void JoltPhysicsBackend::DestroyBody(BodyHandle body)
     JPH::BodyID* id = m_Impl->bodies.Get(h);
     if (!id)
         return;
+
+    // Destroy any vehicles or constraints referencing this body before removing/destroying it in Jolt.
+    std::vector<VehicleHandle> attachedVehicles;
+    m_Impl->vehicles.ForEach([&](GenerationalVector::Handle vh, const Impl::VehicleSlot& slot)
+                             {
+                                 if (slot.chassisBody == body)
+                                     attachedVehicles.emplace_back(vh.Value());
+                             });
+    for (VehicleHandle vh : attachedVehicles)
+        DestroyVehicle(vh);
+
+    std::vector<ConstraintHandle> attachedConstraints;
+    m_Impl->constraints.ForEach([&](GenerationalVector::Handle ch, const Impl::ConstraintSlot& slot)
+                                {
+                                    if (slot.bodyA == body || slot.bodyB == body)
+                                        attachedConstraints.emplace_back(ch.Value());
+                                });
+    for (ConstraintHandle ch : attachedConstraints)
+        DestroyConstraint(ch);
 
     auto& bi = m_Impl->physicsSystem.GetBodyInterface();
     bi.RemoveBody(*id);
@@ -2497,6 +2665,1248 @@ Vector3 JoltPhysicsBackend::GetCharacterGroundNormal(CharacterHandle character) 
     if (!base)
         return Vector3(0.0f, 1.0f, 0.0f);
     return FromJoltVec3(base->GetGroundNormal());
+}
+
+namespace
+{
+uint64 MakeOrderedBodyPairKey(const JPH::BodyID& a, const JPH::BodyID& b)
+{
+    const uint32_t ka = a.GetIndexAndSequenceNumber();
+    const uint32_t kb = b.GetIndexAndSequenceNumber();
+    const uint32_t lo = std::min(ka, kb);
+    const uint32_t hi = std::max(ka, kb);
+    return (static_cast<uint64>(lo) << 32u) | static_cast<uint64>(hi);
+}
+
+JPH::EConstraintSpace ToJoltConstraintSpace(ConstraintSpace space)
+{
+    return space == ConstraintSpace::LocalSpace
+        ? JPH::EConstraintSpace::LocalToBodyCOM
+        : JPH::EConstraintSpace::WorldSpace;
+}
+
+JPH::EMotorState ToJoltMotorState(ConstraintMotorState state)
+{
+    switch (state)
+    {
+    case ConstraintMotorState::Velocity:
+        return JPH::EMotorState::Velocity;
+    case ConstraintMotorState::Position:
+        return JPH::EMotorState::Position;
+    default:
+        return JPH::EMotorState::Off;
+    }
+}
+
+JPH::SpringSettings ToJoltSpringSettings(const ConstraintSpringSettings& s)
+{
+    const JPH::ESpringMode mode = s.mode == ConstraintSpringMode::StiffnessAndDamping
+        ? JPH::ESpringMode::StiffnessAndDamping
+        : JPH::ESpringMode::FrequencyAndDamping;
+    return JPH::SpringSettings(mode,
+                               std::max(0.0f, static_cast<float>(s.frequencyOrStiffness)),
+                               std::max(0.0f, static_cast<float>(s.damping)));
+}
+
+JPH::MotorSettings ToJoltMotorSettings(const ConstraintMotorSettings& m)
+{
+    JPH::MotorSettings out;
+    out.mSpringSettings = ToJoltSpringSettings(m.spring);
+    out.mMinForceLimit = static_cast<float>(std::min(m.minForceLimit, m.maxForceLimit));
+    out.mMaxForceLimit = static_cast<float>(std::max(m.minForceLimit, m.maxForceLimit));
+    out.mMinTorqueLimit = static_cast<float>(std::min(m.minTorqueLimit, m.maxTorqueLimit));
+    out.mMaxTorqueLimit = static_cast<float>(std::max(m.minTorqueLimit, m.maxTorqueLimit));
+    return out;
+}
+
+bool TryNormalizeJoltAxis(const Vector3& v, JPH::Vec3& outAxis)
+{
+    const float lenSq = static_cast<float>(v.x) * static_cast<float>(v.x) +
+                        static_cast<float>(v.y) * static_cast<float>(v.y) +
+                        static_cast<float>(v.z) * static_cast<float>(v.z);
+    if (!(lenSq > 1.0e-12f) || !std::isfinite(lenSq))
+        return false;
+    outAxis = JPH::Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)).Normalized();
+    return true;
+}
+
+bool MakeOrthonormalPair(const Vector3& primary, const Vector3& secondary,
+                         JPH::Vec3& outPrimary, JPH::Vec3& outSecondary)
+{
+    if (!TryNormalizeJoltAxis(primary, outPrimary))
+        return false;
+
+    JPH::Vec3 sec;
+    if (TryNormalizeJoltAxis(secondary, sec))
+    {
+        JPH::Vec3 ortho = sec - outPrimary * sec.Dot(outPrimary);
+        if (ortho.LengthSq() > 1.0e-8f)
+        {
+            outSecondary = ortho.Normalized();
+            return true;
+        }
+    }
+    outSecondary = outPrimary.GetNormalizedPerpendicular();
+    return true;
+}
+
+void ActivateSlotBodies(JPH::PhysicsSystem& physicsSystem, const JPH::BodyID& idA, const JPH::BodyID& idB)
+{
+    auto& bi = physicsSystem.GetBodyInterface();
+    if (!idA.IsInvalid() && bi.IsAdded(idA))
+        bi.ActivateBody(idA);
+    if (!idB.IsInvalid() && bi.IsAdded(idB))
+        bi.ActivateBody(idB);
+}
+
+JPH::Ref<JPH::TwoBodyConstraint> CreateJoltTwoBodyConstraint(JPH::PhysicsSystem& physicsSystem,
+                                                             const JPH::TwoBodyConstraintSettings& settings,
+                                                             const JPH::BodyID& idA,
+                                                             const JPH::BodyID& idB)
+{
+    if (idB.IsInvalid())
+    {
+        JPH::BodyLockWrite lockA(physicsSystem.GetBodyLockInterface(), idA);
+        if (!lockA.Succeeded())
+            return nullptr;
+        return settings.Create(lockA.GetBody(), JPH::Body::sFixedToWorld);
+    }
+
+    const JPH::BodyID ids[2] = {idA, idB};
+    JPH::BodyLockMultiWrite lock(physicsSystem.GetBodyLockInterface(), ids, 2);
+    JPH::Body* b1 = lock.GetBody(0);
+    JPH::Body* b2 = lock.GetBody(1);
+    if (!b1 || !b2)
+        return nullptr;
+    return settings.Create(*b1, *b2);
+}
+} // namespace
+
+ConstraintHandle JoltPhysicsBackend::CreateConstraint(const ConstraintDefinition& definition)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return {};
+
+    const ConstraintSettingsBase& base = std::visit(
+        [](const auto& s) -> const ConstraintSettingsBase& { return s; },
+        definition);
+
+    if (!base.bodyA.IsValid())
+        return {};
+
+    const JPH::BodyID* idA = m_Impl->bodies.Get(GenerationalVector::Handle(static_cast<uint64_t>(base.bodyA.Value())));
+    if (!idA)
+        return {};
+
+    JPH::BodyID resolvedIdB{};
+    if (base.bodyB.IsValid())
+    {
+        if (base.bodyB == base.bodyA)
+            return {};
+        const JPH::BodyID* idB = m_Impl->bodies.Get(GenerationalVector::Handle(static_cast<uint64_t>(base.bodyB.Value())));
+        if (!idB)
+            return {};
+        resolvedIdB = *idB;
+    }
+
+    JPH::Ref<JPH::TwoBodyConstraint> created;
+    Impl::ConstraintKind kind = Impl::ConstraintKind::Distance;
+
+    if (const auto* d = std::get_if<DistanceConstraintSettings>(&definition))
+    {
+        if (d->minDistance >= 0.0f && d->maxDistance >= 0.0f && d->minDistance > d->maxDistance)
+            return {};
+        JPH::DistanceConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(d->space);
+        s.mPoint1 = ToJoltPos(d->anchorA);
+        s.mPoint2 = ToJoltPos(d->anchorB);
+        s.mMinDistance = static_cast<float>(d->minDistance);
+        s.mMaxDistance = static_cast<float>(d->maxDistance);
+        s.mLimitsSpringSettings = ToJoltSpringSettings(d->limitsSpring);
+        kind = Impl::ConstraintKind::Distance;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+    else if (const auto* f = std::get_if<FixedConstraintSettings>(&definition))
+    {
+        JPH::Vec3 ax1, ay1, ax2, ay2;
+        if (!MakeOrthonormalPair(f->axisXA, f->axisYA, ax1, ay1) ||
+            !MakeOrthonormalPair(f->axisXB, f->axisYB, ax2, ay2))
+            return {};
+        JPH::FixedConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(f->space);
+        s.mAutoDetectPoint = (f->space == ConstraintSpace::WorldSpace) && f->autoDetectPoint;
+        s.mPoint1 = ToJoltPos(f->anchorA);
+        s.mAxisX1 = ax1;
+        s.mAxisY1 = ay1;
+        s.mPoint2 = ToJoltPos(f->anchorB);
+        s.mAxisX2 = ax2;
+        s.mAxisY2 = ay2;
+        kind = Impl::ConstraintKind::Fixed;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+    else if (const auto* p = std::get_if<PointConstraintSettings>(&definition))
+    {
+        JPH::PointConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(p->space);
+        s.mPoint1 = ToJoltPos(p->anchorA);
+        s.mPoint2 = ToJoltPos(p->anchorB);
+        kind = Impl::ConstraintKind::Point;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+    else if (const auto* h = std::get_if<HingeConstraintSettings>(&definition))
+    {
+        if (h->limitsMin > h->limitsMax || h->limitsMin > 0.0f || h->limitsMax < 0.0f)
+            return {};
+        JPH::Vec3 ha1, na1, ha2, na2;
+        if (!MakeOrthonormalPair(h->hingeAxisA, h->normalAxisA, ha1, na1) ||
+            !MakeOrthonormalPair(h->hingeAxisB, h->normalAxisB, ha2, na2))
+            return {};
+        JPH::HingeConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(h->space);
+        s.mPoint1 = ToJoltPos(h->anchorA);
+        s.mHingeAxis1 = ha1;
+        s.mNormalAxis1 = na1;
+        s.mPoint2 = ToJoltPos(h->anchorB);
+        s.mHingeAxis2 = ha2;
+        s.mNormalAxis2 = na2;
+        s.mLimitsMin = std::clamp(static_cast<float>(h->limitsMin), -JPH::JPH_PI, 0.0f);
+        s.mLimitsMax = std::clamp(static_cast<float>(h->limitsMax), 0.0f, JPH::JPH_PI);
+        s.mLimitsSpringSettings = ToJoltSpringSettings(h->limitsSpring);
+        s.mMaxFrictionTorque = std::max(0.0f, static_cast<float>(h->maxFrictionTorque));
+        s.mMotorSettings = ToJoltMotorSettings(h->motor);
+        kind = Impl::ConstraintKind::Hinge;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+    else if (const auto* sl = std::get_if<SliderConstraintSettings>(&definition))
+    {
+        if (sl->limitsMin > sl->limitsMax || sl->limitsMin > 0.0f || sl->limitsMax < 0.0f)
+            return {};
+        JPH::Vec3 sa1, na1, sa2, na2;
+        if (!MakeOrthonormalPair(sl->sliderAxisA, sl->normalAxisA, sa1, na1) ||
+            !MakeOrthonormalPair(sl->sliderAxisB, sl->normalAxisB, sa2, na2))
+            return {};
+        JPH::SliderConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(sl->space);
+        s.mAutoDetectPoint = (sl->space == ConstraintSpace::WorldSpace) && sl->autoDetectPoint;
+        s.mPoint1 = ToJoltPos(sl->anchorA);
+        s.mSliderAxis1 = sa1;
+        s.mNormalAxis1 = na1;
+        s.mPoint2 = ToJoltPos(sl->anchorB);
+        s.mSliderAxis2 = sa2;
+        s.mNormalAxis2 = na2;
+        s.mLimitsMin = static_cast<float>(sl->limitsMin);
+        s.mLimitsMax = static_cast<float>(sl->limitsMax);
+        s.mLimitsSpringSettings = ToJoltSpringSettings(sl->limitsSpring);
+        s.mMaxFrictionForce = std::max(0.0f, static_cast<float>(sl->maxFrictionForce));
+        s.mMotorSettings = ToJoltMotorSettings(sl->motor);
+        kind = Impl::ConstraintKind::Slider;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+    else if (const auto* c = std::get_if<ConeConstraintSettings>(&definition))
+    {
+        if (c->halfConeAngle < 0.0f || c->halfConeAngle > JPH::JPH_PI)
+            return {};
+        JPH::Vec3 ta1, ta2;
+        if (!TryNormalizeJoltAxis(c->twistAxisA, ta1) || !TryNormalizeJoltAxis(c->twistAxisB, ta2))
+            return {};
+        JPH::ConeConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(c->space);
+        s.mPoint1 = ToJoltPos(c->anchorA);
+        s.mTwistAxis1 = ta1;
+        s.mPoint2 = ToJoltPos(c->anchorB);
+        s.mTwistAxis2 = ta2;
+        s.mHalfConeAngle = static_cast<float>(c->halfConeAngle);
+        kind = Impl::ConstraintKind::Cone;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+    else if (const auto* st = std::get_if<SwingTwistConstraintSettings>(&definition))
+    {
+        if (st->normalHalfConeAngle < 0.0f || st->planeHalfConeAngle < 0.0f ||
+            st->twistMinAngle > st->twistMaxAngle)
+            return {};
+        JPH::Vec3 ta1, pa1, ta2, pa2;
+        if (!MakeOrthonormalPair(st->twistAxisA, st->planeAxisA, ta1, pa1) ||
+            !MakeOrthonormalPair(st->twistAxisB, st->planeAxisB, ta2, pa2))
+            return {};
+        JPH::SwingTwistConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(st->space);
+        s.mPosition1 = ToJoltPos(st->anchorA);
+        s.mTwistAxis1 = ta1;
+        s.mPlaneAxis1 = pa1;
+        s.mPosition2 = ToJoltPos(st->anchorB);
+        s.mTwistAxis2 = ta2;
+        s.mPlaneAxis2 = pa2;
+        s.mNormalHalfConeAngle = std::clamp(static_cast<float>(st->normalHalfConeAngle), 0.0f, JPH::JPH_PI);
+        s.mPlaneHalfConeAngle = std::clamp(static_cast<float>(st->planeHalfConeAngle), 0.0f, JPH::JPH_PI);
+        s.mTwistMinAngle = std::clamp(static_cast<float>(st->twistMinAngle), -JPH::JPH_PI, JPH::JPH_PI);
+        s.mTwistMaxAngle = std::clamp(static_cast<float>(st->twistMaxAngle), -JPH::JPH_PI, JPH::JPH_PI);
+        s.mMaxFrictionTorque = std::max(0.0f, static_cast<float>(st->maxFrictionTorque));
+        s.mSwingMotorSettings = ToJoltMotorSettings(st->swingMotor);
+        s.mTwistMotorSettings = ToJoltMotorSettings(st->twistMotor);
+        kind = Impl::ConstraintKind::SwingTwist;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+    else if (const auto* sd = std::get_if<SixDOFConstraintSettings>(&definition))
+    {
+        JPH::Vec3 ax1, ay1, ax2, ay2;
+        if (!MakeOrthonormalPair(sd->axisXA, sd->axisYA, ax1, ay1) ||
+            !MakeOrthonormalPair(sd->axisXB, sd->axisYB, ax2, ay2))
+            return {};
+        JPH::SixDOFConstraintSettings s;
+        s.mSpace = ToJoltConstraintSpace(sd->space);
+        s.mPosition1 = ToJoltPos(sd->anchorA);
+        s.mAxisX1 = ax1;
+        s.mAxisY1 = ay1;
+        s.mPosition2 = ToJoltPos(sd->anchorB);
+        s.mAxisX2 = ax2;
+        s.mAxisY2 = ay2;
+        for (int i = 0; i < 6; ++i)
+        {
+            s.mLimitMin[i] = static_cast<float>(sd->limitMin[i]);
+            s.mLimitMax[i] = static_cast<float>(sd->limitMax[i]);
+            s.mMaxFriction[i] = std::max(0.0f, static_cast<float>(sd->maxFriction[i]));
+            s.mMotorSettings[i] = ToJoltMotorSettings(sd->motor[i]);
+        }
+        for (int i = 0; i < 3; ++i)
+            s.mLimitsSpringSettings[i] = ToJoltSpringSettings(sd->translationLimitsSpring[i]);
+        kind = Impl::ConstraintKind::SixDOF;
+        created = CreateJoltTwoBodyConstraint(m_Impl->physicsSystem, s, *idA, resolvedIdB);
+    }
+
+    if (!created)
+        return {};
+
+    m_Impl->physicsSystem.AddConstraint(created.GetPtr());
+
+    const bool disablesCollision = !resolvedIdB.IsInvalid() && !base.enableCollision;
+    if (disablesCollision)
+    {
+        const uint64 pairKey = MakeOrderedBodyPairKey(*idA, resolvedIdB);
+        m_Impl->disabledCollisionPairs.GetOrInsert(pairKey) += 1u;
+    }
+
+    Impl::ConstraintSlot slot;
+    slot.constraint = std::move(created);
+    slot.bodyA = base.bodyA;
+    slot.bodyB = base.bodyB;
+    slot.bodyIdA = *idA;
+    slot.bodyIdB = resolvedIdB;
+    slot.kind = kind;
+    slot.disablesCollision = disablesCollision;
+
+    const GenerationalVector::Handle h = m_Impl->constraints.Create(std::move(slot));
+    ActivateSlotBodies(m_Impl->physicsSystem, *idA, resolvedIdB);
+    return ConstraintHandle(h.Value());
+}
+
+void JoltPhysicsBackend::DestroyConstraint(ConstraintHandle constraint)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot)
+        return;
+
+    if (slot->constraint)
+        m_Impl->physicsSystem.RemoveConstraint(slot->constraint.GetPtr());
+
+    if (slot->disablesCollision && !slot->bodyIdB.IsInvalid())
+    {
+        const uint64 pairKey = MakeOrderedBodyPairKey(slot->bodyIdA, slot->bodyIdB);
+        if (uint32* count = m_Impl->disabledCollisionPairs.Find(pairKey))
+        {
+            if (*count <= 1u)
+                m_Impl->disabledCollisionPairs.Erase(pairKey);
+            else
+                --(*count);
+        }
+    }
+
+    const JPH::BodyID idA = slot->bodyIdA;
+    const JPH::BodyID idB = slot->bodyIdB;
+    m_Impl->constraints.Destroy(h);
+    ActivateSlotBodies(m_Impl->physicsSystem, idA, idB);
+}
+
+bool JoltPhysicsBackend::IsConstraintValid(ConstraintHandle constraint) const
+{
+    if (!m_Impl)
+        return false;
+    return m_Impl->constraints.IsValid(GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value())));
+}
+
+uint32 JoltPhysicsBackend::GetConstraintCount() const
+{
+    if (!m_Impl)
+        return 0u;
+    return static_cast<uint32>(m_Impl->constraints.Size());
+}
+
+void JoltPhysicsBackend::SetConstraintEnabled(ConstraintHandle constraint, bool enabled)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint)
+        return;
+    slot->constraint->SetEnabled(enabled);
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->bodyIdA, slot->bodyIdB);
+}
+
+bool JoltPhysicsBackend::IsConstraintEnabled(ConstraintHandle constraint) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return false;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    const Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint)
+        return false;
+    return slot->constraint->GetEnabled();
+}
+
+void JoltPhysicsBackend::SetHingeMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrAngle)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::Hinge)
+        return;
+
+    auto* hinge = static_cast<JPH::HingeConstraint*>(slot->constraint.GetPtr());
+    hinge->SetMotorState(ToJoltMotorState(state));
+    if (state == ConstraintMotorState::Velocity)
+        hinge->SetTargetAngularVelocity(static_cast<float>(targetVelocityOrAngle));
+    else if (state == ConstraintMotorState::Position)
+        hinge->SetTargetAngle(static_cast<float>(targetVelocityOrAngle));
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->bodyIdA, slot->bodyIdB);
+}
+
+void JoltPhysicsBackend::SetSliderMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrPosition)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::Slider)
+        return;
+
+    auto* slider = static_cast<JPH::SliderConstraint*>(slot->constraint.GetPtr());
+    slider->SetMotorState(ToJoltMotorState(state));
+    if (state == ConstraintMotorState::Velocity)
+        slider->SetTargetVelocity(static_cast<float>(targetVelocityOrPosition));
+    else if (state == ConstraintMotorState::Position)
+        slider->SetTargetPosition(static_cast<float>(targetVelocityOrPosition));
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->bodyIdA, slot->bodyIdB);
+}
+
+void JoltPhysicsBackend::SetSwingTwistMotor(ConstraintHandle constraint,
+                                              ConstraintMotorState swingState,
+                                              ConstraintMotorState twistState,
+                                              const Vector3& targetAngularVelocityCS,
+                                              const Quaternion& targetOrientationCS)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::SwingTwist)
+        return;
+
+    auto* st = static_cast<JPH::SwingTwistConstraint*>(slot->constraint.GetPtr());
+    st->SetSwingMotorState(ToJoltMotorState(swingState));
+    st->SetTwistMotorState(ToJoltMotorState(twistState));
+    st->SetTargetAngularVelocityCS(ToJoltVec3(targetAngularVelocityCS));
+    st->SetTargetOrientationCS(ToJoltQuat(targetOrientationCS));
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->bodyIdA, slot->bodyIdB);
+}
+
+void JoltPhysicsBackend::SetSixDOFMotor(ConstraintHandle constraint, ConstraintAxis axis, ConstraintMotorState state)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const uint8 axisIdx = static_cast<uint8>(axis);
+    if (axisIdx >= static_cast<uint8>(ConstraintAxis::Count))
+        return;
+
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::SixDOF)
+        return;
+
+    auto* sd = static_cast<JPH::SixDOFConstraint*>(slot->constraint.GetPtr());
+    sd->SetMotorState(static_cast<JPH::SixDOFConstraintSettings::EAxis>(axisIdx), ToJoltMotorState(state));
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->bodyIdA, slot->bodyIdB);
+}
+
+void JoltPhysicsBackend::SetSixDOFTargetVelocity(ConstraintHandle constraint,
+                                                 const Vector3& linearVelocityCS,
+                                                 const Vector3& angularVelocityCS)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::SixDOF)
+        return;
+
+    auto* sd = static_cast<JPH::SixDOFConstraint*>(slot->constraint.GetPtr());
+    sd->SetTargetVelocityCS(ToJoltVec3(linearVelocityCS));
+    sd->SetTargetAngularVelocityCS(ToJoltVec3(angularVelocityCS));
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->bodyIdA, slot->bodyIdB);
+}
+
+void JoltPhysicsBackend::SetSixDOFTargetPose(ConstraintHandle constraint,
+                                             const Vector3& positionCS,
+                                             const Quaternion& orientationCS)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::SixDOF)
+        return;
+
+    auto* sd = static_cast<JPH::SixDOFConstraint*>(slot->constraint.GetPtr());
+    sd->SetTargetPositionCS(ToJoltVec3(positionCS));
+    sd->SetTargetOrientationCS(ToJoltQuat(orientationCS));
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->bodyIdA, slot->bodyIdB);
+}
+
+float32 JoltPhysicsBackend::GetHingeCurrentAngle(ConstraintHandle constraint) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return 0.0f;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    const Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::Hinge)
+        return 0.0f;
+    return static_cast<float32>(static_cast<const JPH::HingeConstraint*>(slot->constraint.GetPtr())->GetCurrentAngle());
+}
+
+float32 JoltPhysicsBackend::GetSliderCurrentPosition(ConstraintHandle constraint) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return 0.0f;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    const Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint || slot->kind != Impl::ConstraintKind::Slider)
+        return 0.0f;
+    return static_cast<float32>(static_cast<const JPH::SliderConstraint*>(slot->constraint.GetPtr())->GetCurrentPosition());
+}
+
+Vector3 JoltPhysicsBackend::GetConstraintLinearImpulse(ConstraintHandle constraint) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return {};
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(constraint.Value()));
+    const Impl::ConstraintSlot* slot = m_Impl->constraints.Get(h);
+    if (!slot || !slot->constraint)
+        return {};
+
+    switch (slot->kind)
+    {
+    case Impl::ConstraintKind::Distance:
+        return Vector3(static_cast<float32>(
+                           static_cast<const JPH::DistanceConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition()),
+                       0.0f, 0.0f);
+    case Impl::ConstraintKind::Fixed:
+        return FromJoltVec3(static_cast<const JPH::FixedConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition());
+    case Impl::ConstraintKind::Point:
+        return FromJoltVec3(static_cast<const JPH::PointConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition());
+    case Impl::ConstraintKind::Hinge:
+        return FromJoltVec3(static_cast<const JPH::HingeConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition());
+    case Impl::ConstraintKind::Slider:
+    {
+        const JPH::Vector<2> v =
+            static_cast<const JPH::SliderConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition();
+        return Vector3(static_cast<float32>(v[0]), static_cast<float32>(v[1]), 0.0f);
+    }
+    case Impl::ConstraintKind::Cone:
+        return FromJoltVec3(static_cast<const JPH::ConeConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition());
+    case Impl::ConstraintKind::SwingTwist:
+        return FromJoltVec3(static_cast<const JPH::SwingTwistConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition());
+    case Impl::ConstraintKind::SixDOF:
+        return FromJoltVec3(static_cast<const JPH::SixDOFConstraint*>(slot->constraint.GetPtr())->GetTotalLambdaPosition());
+    }
+    return {};
+}
+
+VehicleHandle JoltPhysicsBackend::CreateVehicle(const VehicleSettings& settings)
+{
+    if (!m_Impl || !m_Impl->initialized || !settings.chassisBody.IsValid() || settings.wheels.empty())
+        return {};
+
+    const JPH::BodyID* chassisId =
+        m_Impl->bodies.Get(GenerationalVector::Handle(static_cast<uint64_t>(settings.chassisBody.Value())));
+    if (!chassisId)
+        return {};
+
+    JPH::Vec3 up, forward;
+    if (!MakeOrthonormalPair(settings.up, settings.forward, up, forward))
+        return {};
+
+    const int32 wheelCount = static_cast<int32>(settings.wheels.size());
+    for (const VehicleDifferentialSettings& diff : settings.differentials)
+    {
+        if (diff.leftWheel < -1 || diff.leftWheel >= wheelCount ||
+            diff.rightWheel < -1 || diff.rightWheel >= wheelCount)
+            return {};
+    }
+    for (const VehicleAntiRollBarSettings& bar : settings.antiRollBars)
+    {
+        if (bar.leftWheel < -1 || bar.leftWheel >= wheelCount ||
+            bar.rightWheel < -1 || bar.rightWheel >= wheelCount)
+            return {};
+    }
+
+    JPH::VehicleConstraintSettings vcs;
+    vcs.mUp = up;
+    vcs.mForward = forward;
+    vcs.mMaxPitchRollAngle = std::clamp(static_cast<float>(settings.maxPitchRollAngleRadians), 0.0f, JPH::JPH_PI);
+
+    vcs.mWheels.reserve(settings.wheels.size());
+    for (const WheelSettings& w : settings.wheels)
+    {
+        if (!(w.radius > 0.0f) || !(w.width > 0.0f) ||
+            !(w.suspensionMinLength >= 0.0f) || w.suspensionMaxLength < w.suspensionMinLength)
+            return {};
+
+        JPH::Vec3 suspDir, steerAxis, wUp, wFwd;
+        if (!TryNormalizeJoltAxis(w.suspensionDirection, suspDir) ||
+            !TryNormalizeJoltAxis(w.steeringAxis, steerAxis) ||
+            !TryNormalizeJoltAxis(w.wheelUp, wUp) ||
+            !TryNormalizeJoltAxis(w.wheelForward, wFwd))
+            return {};
+
+        JPH::Ref<JPH::WheelSettingsWV> jw = MakeJoltRef<JPH::WheelSettingsWV>();
+        jw->mPosition = ToJoltVec3(w.position);
+        jw->mSuspensionDirection = suspDir;
+        jw->mSteeringAxis = steerAxis;
+        jw->mWheelUp = wUp;
+        jw->mWheelForward = wFwd;
+        jw->mSuspensionMinLength = static_cast<float>(w.suspensionMinLength);
+        jw->mSuspensionMaxLength = static_cast<float>(w.suspensionMaxLength);
+        jw->mSuspensionSpring = JPH::SpringSettings(
+            JPH::ESpringMode::FrequencyAndDamping,
+            std::max(0.0f, static_cast<float>(w.suspensionFrequency)),
+            std::max(0.0f, static_cast<float>(w.suspensionDamping)));
+        jw->mRadius = static_cast<float>(w.radius);
+        jw->mWidth = static_cast<float>(w.width);
+        jw->mMaxSteerAngle = std::clamp(static_cast<float>(w.maxSteerAngleRadians), 0.0f, JPH::JPH_PI * 0.5f);
+        jw->mMaxBrakeTorque = std::max(0.0f, static_cast<float>(w.maxBrakeTorque));
+        jw->mMaxHandBrakeTorque = std::max(0.0f, static_cast<float>(w.maxHandBrakeTorque));
+        vcs.mWheels.push_back(jw.GetPtr());
+    }
+
+    JPH::Ref<JPH::WheeledVehicleControllerSettings> controllerSettings =
+        MakeJoltRef<JPH::WheeledVehicleControllerSettings>();
+    controllerSettings->mEngine.mMaxTorque = std::max(0.0f, static_cast<float>(settings.engine.maxTorque));
+    controllerSettings->mEngine.mMinRPM = std::max(1.0f, static_cast<float>(settings.engine.minRPM));
+    controllerSettings->mEngine.mMaxRPM =
+        std::max(controllerSettings->mEngine.mMinRPM + 1.0f, static_cast<float>(settings.engine.maxRPM));
+
+    controllerSettings->mDifferentials.resize(settings.differentials.size());
+    for (size_t i = 0; i < settings.differentials.size(); ++i)
+    {
+        const VehicleDifferentialSettings& src = settings.differentials[i];
+        JPH::VehicleDifferentialSettings& dst = controllerSettings->mDifferentials[i];
+        dst.mLeftWheel = src.leftWheel;
+        dst.mRightWheel = src.rightWheel;
+        dst.mDifferentialRatio = static_cast<float>(src.differentialRatio);
+        dst.mLeftRightSplit = Math::Clamp01(static_cast<float>(src.leftRightSplit));
+        dst.mLimitedSlipRatio = std::max(1.01f, static_cast<float>(src.limitedSlipRatio));
+        dst.mEngineTorqueRatio = std::max(0.0f, static_cast<float>(src.engineTorqueRatio));
+    }
+    vcs.mController = controllerSettings.GetPtr();
+
+    vcs.mAntiRollBars.resize(settings.antiRollBars.size());
+    for (size_t i = 0; i < settings.antiRollBars.size(); ++i)
+    {
+        vcs.mAntiRollBars[i].mLeftWheel = settings.antiRollBars[i].leftWheel;
+        vcs.mAntiRollBars[i].mRightWheel = settings.antiRollBars[i].rightWheel;
+        vcs.mAntiRollBars[i].mStiffness = std::max(0.0f, static_cast<float>(settings.antiRollBars[i].stiffness));
+    }
+
+    JPH::Ref<JPH::VehicleConstraint> constraint;
+    {
+        JPH::BodyLockWrite lock(m_Impl->physicsSystem.GetBodyLockInterface(), *chassisId);
+        if (!lock.Succeeded())
+            return {};
+        constraint = MakeJoltRef<JPH::VehicleConstraint>(lock.GetBody(), vcs);
+    }
+
+    JPH::Ref<JPH::VehicleCollisionTester> tester =
+        MakeJoltRef<JPH::VehicleCollisionTesterRay>(static_cast<JPH::ObjectLayer>(settings.wheelCastLayer), up).GetPtr();
+    constraint->SetVehicleCollisionTester(tester.GetPtr());
+
+    m_Impl->physicsSystem.AddConstraint(constraint.GetPtr());
+    m_Impl->physicsSystem.AddStepListener(constraint.GetPtr());
+    ActivateSlotBodies(m_Impl->physicsSystem, *chassisId, JPH::BodyID{});
+
+    Impl::VehicleSlot slot;
+    slot.constraint = std::move(constraint);
+    slot.tester = std::move(tester);
+    slot.chassisBody = settings.chassisBody;
+    slot.chassisBodyId = *chassisId;
+
+    const GenerationalVector::Handle h = m_Impl->vehicles.Create(std::move(slot));
+    return VehicleHandle(h.Value());
+}
+
+void JoltPhysicsBackend::DestroyVehicle(VehicleHandle vehicle)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(vehicle.Value()));
+    Impl::VehicleSlot* slot = m_Impl->vehicles.Get(h);
+    if (!slot)
+        return;
+
+    if (slot->constraint)
+    {
+        m_Impl->physicsSystem.RemoveStepListener(slot->constraint.GetPtr());
+        m_Impl->physicsSystem.RemoveConstraint(slot->constraint.GetPtr());
+    }
+    const JPH::BodyID chassisId = slot->chassisBodyId;
+    m_Impl->vehicles.Destroy(h);
+    ActivateSlotBodies(m_Impl->physicsSystem, chassisId, JPH::BodyID{});
+}
+
+bool JoltPhysicsBackend::IsVehicleValid(VehicleHandle vehicle) const
+{
+    if (!m_Impl)
+        return false;
+    return m_Impl->vehicles.IsValid(GenerationalVector::Handle(static_cast<uint64_t>(vehicle.Value())));
+}
+
+uint32 JoltPhysicsBackend::GetVehicleCount() const
+{
+    if (!m_Impl)
+        return 0u;
+    return static_cast<uint32>(m_Impl->vehicles.Size());
+}
+
+void JoltPhysicsBackend::SetVehicleInput(VehicleHandle vehicle, const VehicleInput& input)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(vehicle.Value()));
+    Impl::VehicleSlot* slot = m_Impl->vehicles.Get(h);
+    if (!slot || !slot->constraint)
+        return;
+
+    auto* controller = static_cast<JPH::WheeledVehicleController*>(slot->constraint->GetController());
+    if (!controller)
+        return;
+    controller->SetDriverInput(std::clamp(static_cast<float>(input.throttle), -1.0f, 1.0f),
+                               std::clamp(static_cast<float>(input.steer), -1.0f, 1.0f),
+                               Math::Clamp01(static_cast<float>(input.brake)),
+                               Math::Clamp01(static_cast<float>(input.handBrake)));
+    ActivateSlotBodies(m_Impl->physicsSystem, slot->chassisBodyId, JPH::BodyID{});
+}
+
+VehicleState JoltPhysicsBackend::GetVehicleState(VehicleHandle vehicle) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return {};
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(vehicle.Value()));
+    const Impl::VehicleSlot* slot = m_Impl->vehicles.Get(h);
+    if (!slot || !slot->constraint)
+        return {};
+
+    VehicleState out;
+    out.wheelCount = static_cast<uint32>(slot->constraint->GetWheels().size());
+    const auto* controller = static_cast<const JPH::WheeledVehicleController*>(slot->constraint->GetController());
+    if (controller)
+    {
+        out.engineRPM = static_cast<float32>(controller->GetEngine().GetCurrentRPM());
+        out.currentGear = static_cast<int32>(controller->GetTransmission().GetCurrentGear());
+    }
+    return out;
+}
+
+WheelState JoltPhysicsBackend::GetWheelState(VehicleHandle vehicle, uint32 wheelIndex) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return {};
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(vehicle.Value()));
+    const Impl::VehicleSlot* slot = m_Impl->vehicles.Get(h);
+    if (!slot || !slot->constraint || wheelIndex >= slot->constraint->GetWheels().size())
+        return {};
+
+    const JPH::Wheel* wheel = slot->constraint->GetWheel(wheelIndex);
+    if (!wheel)
+        return {};
+
+    WheelState out;
+    out.hasContact = wheel->HasContact();
+    if (out.hasContact)
+    {
+        out.contactPosition = FromJoltPos(wheel->GetContactPosition());
+        out.contactNormal = FromJoltVec3(wheel->GetContactNormal());
+    }
+    out.suspensionLength = static_cast<float32>(wheel->GetSuspensionLength());
+    out.steerAngle = static_cast<float32>(wheel->GetSteerAngle());
+    out.rotationAngle = static_cast<float32>(wheel->GetRotationAngle());
+    return out;
+}
+
+Transform JoltPhysicsBackend::GetWheelWorldTransform(VehicleHandle vehicle, uint32 wheelIndex) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return {};
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(vehicle.Value()));
+    const Impl::VehicleSlot* slot = m_Impl->vehicles.Get(h);
+    if (!slot || !slot->constraint || wheelIndex >= slot->constraint->GetWheels().size())
+        return {};
+
+    const JPH::RMat44 m =
+        slot->constraint->GetWheelWorldTransform(wheelIndex, JPH::Vec3::sAxisX(), JPH::Vec3::sAxisY());
+    const JPH::Quat q = m.GetRotation().GetQuaternion();
+    Transform out;
+    out.position = FromJoltPos(m.GetTranslation());
+    out.rotation = Quaternion(static_cast<float32>(q.GetW()),
+                              static_cast<float32>(q.GetX()),
+                              static_cast<float32>(q.GetY()),
+                              static_cast<float32>(q.GetZ()));
+    return out;
+}
+
+SoftBodyHandle JoltPhysicsBackend::CreateSoftBody(const SoftBodySettings& settings)
+{
+    if (!m_Impl || !m_Impl->initialized || settings.vertices.size() < 3 || settings.faces.empty())
+        return {};
+
+    const uint32 vertexCount = static_cast<uint32>(settings.vertices.size());
+    for (const SoftBodyFaceDef& f : settings.faces)
+    {
+        if (f.v0 >= vertexCount || f.v1 >= vertexCount || f.v2 >= vertexCount ||
+            f.v0 == f.v1 || f.v0 == f.v2 || f.v1 == f.v2)
+            return {};
+    }
+
+    JPH::Ref<JPH::SoftBodySharedSettings> shared = MakeJoltRef<JPH::SoftBodySharedSettings>();
+    shared->mVertices.reserve(vertexCount);
+    for (const SoftBodyVertexDef& v : settings.vertices)
+    {
+        shared->mVertices.emplace_back(
+            JPH::Float3(static_cast<float>(v.position.x), static_cast<float>(v.position.y), static_cast<float>(v.position.z)),
+            JPH::Float3(static_cast<float>(v.velocity.x), static_cast<float>(v.velocity.y), static_cast<float>(v.velocity.z)),
+            std::max(0.0f, static_cast<float>(v.inverseMass)));
+    }
+    shared->mFaces.reserve(settings.faces.size());
+    for (const SoftBodyFaceDef& f : settings.faces)
+        shared->AddFace(JPH::SoftBodySharedSettings::Face(f.v0, f.v1, f.v2));
+
+    const float compliance = std::max(0.0f, static_cast<float>(settings.compliance));
+    const JPH::SoftBodySharedSettings::VertexAttributes attr(compliance, compliance, compliance);
+    shared->CreateConstraints(&attr, 1u, JPH::SoftBodySharedSettings::EBendType::Distance);
+    shared->Optimize();
+
+    JPH::SoftBodyCreationSettings sbcs(shared.GetPtr(),
+                                       ToJoltPos(settings.position),
+                                       ToJoltQuat(settings.rotation),
+                                       static_cast<JPH::ObjectLayer>(settings.layer));
+    sbcs.mFriction = std::max(0.0f, static_cast<float>(settings.friction));
+    sbcs.mRestitution = Math::Clamp01(static_cast<float>(settings.restitution));
+    sbcs.mPressure = std::max(0.0f, static_cast<float>(settings.pressure));
+    sbcs.mFacesDoubleSided = settings.doubleSidedFaces;
+
+    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    const JPH::BodyID id = bi.CreateAndAddSoftBody(sbcs, JPH::EActivation::Activate);
+    if (id.IsInvalid())
+        return {};
+
+    const GenerationalVector::Handle h = m_Impl->softBodies.Create(id);
+    return SoftBodyHandle(h.Value());
+}
+
+void JoltPhysicsBackend::DestroySoftBody(SoftBodyHandle softBody)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(softBody.Value()));
+    JPH::BodyID* id = m_Impl->softBodies.Get(h);
+    if (!id)
+        return;
+
+    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    if (!id->IsInvalid() && bi.IsAdded(*id))
+        bi.RemoveBody(*id);
+    if (!id->IsInvalid())
+        bi.DestroyBody(*id);
+    m_Impl->softBodies.Destroy(h);
+}
+
+bool JoltPhysicsBackend::IsSoftBodyValid(SoftBodyHandle softBody) const
+{
+    if (!m_Impl)
+        return false;
+    return m_Impl->softBodies.IsValid(GenerationalVector::Handle(static_cast<uint64_t>(softBody.Value())));
+}
+
+uint32 JoltPhysicsBackend::GetSoftBodyCount() const
+{
+    if (!m_Impl)
+        return 0u;
+    return static_cast<uint32>(m_Impl->softBodies.Size());
+}
+
+bool JoltPhysicsBackend::GetSoftBodyVertexPositions(SoftBodyHandle softBody, std::vector<WorldPosition>& outPositions) const
+{
+    outPositions.clear();
+    if (!m_Impl || !m_Impl->initialized)
+        return false;
+
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(softBody.Value()));
+    const JPH::BodyID* id = m_Impl->softBodies.Get(h);
+    if (!id || id->IsInvalid())
+        return false;
+
+    JPH::BodyLockRead lock(m_Impl->physicsSystem.GetBodyLockInterface(), *id);
+    if (!lock.Succeeded())
+        return false;
+
+    const JPH::Body& body = lock.GetBody();
+    const auto* mp = static_cast<const JPH::SoftBodyMotionProperties*>(body.GetMotionPropertiesUnchecked());
+    if (!mp)
+        return false;
+
+    const JPH::RMat44 comTransform = body.GetCenterOfMassTransform();
+    const JPH::Array<JPH::SoftBodyVertex>& verts = mp->GetVertices();
+    outPositions.reserve(verts.size());
+    for (const JPH::SoftBodyVertex& v : verts)
+        outPositions.push_back(FromJoltPos(comTransform * v.mPosition));
+    return true;
+}
+
+void JoltPhysicsBackend::SetSoftBodyVertexInverseMass(SoftBodyHandle softBody, uint32 vertexIndex, float32 inverseMass)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(softBody.Value()));
+    const JPH::BodyID* id = m_Impl->softBodies.Get(h);
+    if (!id || id->IsInvalid())
+        return;
+
+    {
+        JPH::BodyLockWrite lock(m_Impl->physicsSystem.GetBodyLockInterface(), *id);
+        if (!lock.Succeeded())
+            return;
+        JPH::Body& body = lock.GetBody();
+        auto* mp = static_cast<JPH::SoftBodyMotionProperties*>(body.GetMotionPropertiesUnchecked());
+        if (!mp || vertexIndex >= mp->GetVertices().size())
+            return;
+        mp->GetVertices()[vertexIndex].mInvMass = std::max(0.0f, static_cast<float>(inverseMass));
+    }
+    ActivateSlotBodies(m_Impl->physicsSystem, *id, JPH::BodyID{});
+}
+
+RagdollHandle JoltPhysicsBackend::CreateRagdoll(const RagdollSettings& settings)
+{
+    if (!m_Impl || !m_Impl->initialized || settings.parts.empty())
+        return {};
+
+    JPH::Ref<JPH::Skeleton> skeleton = MakeJoltRef<JPH::Skeleton>();
+    JPH::Ref<JPH::RagdollSettings> ragdollSettings = MakeJoltRef<JPH::RagdollSettings>();
+    ragdollSettings->mSkeleton = skeleton;
+    ragdollSettings->mParts.resize(settings.parts.size());
+
+    for (size_t i = 0; i < settings.parts.size(); ++i)
+    {
+        const RagdollPartDesc& part = settings.parts[i];
+        const JPH::ShapeRefC* shapeRef =
+            m_Impl->shapes.Get(GenerationalVector::Handle(static_cast<uint64_t>(part.shape.Value())));
+        if (!shapeRef || !(*shapeRef))
+            return {};
+
+        skeleton->AddJoint(part.name.empty() ? ("Part_" + std::to_string(i)) : part.name, part.parentIndex);
+
+        JPH::RagdollSettings::Part& jp = ragdollSettings->mParts[i];
+        jp.SetShape(*shapeRef);
+        jp.mPosition = ToJoltPos(part.position);
+        jp.mRotation = ToJoltQuat(part.rotation);
+        jp.mObjectLayer = static_cast<JPH::ObjectLayer>(settings.layer);
+        jp.mMotionType = JPH::EMotionType::Dynamic;
+        jp.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        jp.mMassPropertiesOverride.mMass = std::max(0.1f, static_cast<float>(part.mass));
+
+        if (part.parentIndex >= 0 && static_cast<size_t>(part.parentIndex) < i)
+        {
+            JPH::Ref<JPH::SwingTwistConstraintSettings> st = MakeJoltRef<JPH::SwingTwistConstraintSettings>();
+            st->mSpace = JPH::EConstraintSpace::WorldSpace;
+            st->mPosition1 = st->mPosition2 = ToJoltPos(part.jointAnchorWorld);
+            const JPH::Vec3 twistAxis = ToJoltVec3(part.twistAxisWorld.NormalizeOr({0.0f, 1.0f, 0.0f}));
+            JPH::Vec3 planeAxis = ToJoltVec3(part.planeAxisWorld.NormalizeOr({1.0f, 0.0f, 0.0f}));
+            if (std::abs(twistAxis.Dot(planeAxis)) > 0.99f)
+                planeAxis = twistAxis.GetNormalizedPerpendicular();
+            st->mTwistAxis1 = st->mTwistAxis2 = twistAxis;
+            st->mPlaneAxis1 = st->mPlaneAxis2 = planeAxis;
+            st->mNormalHalfConeAngle = std::clamp(part.coneHalfAngleRad, 0.01f, JPH::JPH_PI);
+            st->mPlaneHalfConeAngle = std::clamp(part.coneHalfAngleRad, 0.01f, JPH::JPH_PI);
+            st->mTwistMinAngle = part.twistMinRad;
+            st->mTwistMaxAngle = part.twistMaxRad;
+            if (part.enableMotor)
+            {
+                st->mSwingMotorSettings.mSpringSettings.mMode = JPH::ESpringMode::FrequencyAndDamping;
+                st->mSwingMotorSettings.mSpringSettings.mFrequency = part.motorFrequencyHz;
+                st->mSwingMotorSettings.mSpringSettings.mDamping = part.motorDamping;
+                st->mTwistMotorSettings.mSpringSettings.mMode = JPH::ESpringMode::FrequencyAndDamping;
+                st->mTwistMotorSettings.mSpringSettings.mFrequency = part.motorFrequencyHz;
+                st->mTwistMotorSettings.mSpringSettings.mDamping = part.motorDamping;
+            }
+            jp.mToParent = st.GetPtr();
+        }
+    }
+
+    skeleton->CalculateParentJointIndices();
+    ragdollSettings->DisableParentChildCollisions();
+    ragdollSettings->Stabilize();
+    ragdollSettings->CalculateConstraintPriorities();
+
+    JPH::Ragdoll* created =
+        ragdollSettings->CreateRagdoll(static_cast<JPH::CollisionGroup::GroupID>(settings.collisionGroupId),
+                                       0u,
+                                       &m_Impl->physicsSystem);
+    if (!created)
+        return {};
+
+    JPH::Ref<JPH::Ragdoll> ragdollRef = created;
+    ragdollRef->AddToPhysicsSystem(JPH::EActivation::Activate);
+
+    Impl::RagdollSlot slot;
+    slot.ragdoll = ragdollRef;
+    slot.skeleton = skeleton;
+    const GenerationalVector::Handle h = m_Impl->ragdolls.Create(std::move(slot));
+    return RagdollHandle(h.Value());
+}
+
+void JoltPhysicsBackend::DestroyRagdoll(RagdollHandle ragdoll)
+{
+    if (!m_Impl)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(ragdoll.Value()));
+    Impl::RagdollSlot* slot = m_Impl->ragdolls.Get(h);
+    if (!slot)
+        return;
+    if (m_Impl->initialized && slot->ragdoll)
+        slot->ragdoll->RemoveFromPhysicsSystem();
+    slot->ragdoll = nullptr;
+    slot->skeleton = nullptr;
+    m_Impl->ragdolls.Destroy(h);
+}
+
+bool JoltPhysicsBackend::IsRagdollValid(RagdollHandle ragdoll) const
+{
+    return m_Impl && m_Impl->ragdolls.IsValid(GenerationalVector::Handle(static_cast<uint64_t>(ragdoll.Value())));
+}
+
+uint32 JoltPhysicsBackend::GetRagdollCount() const
+{
+    return m_Impl ? static_cast<uint32>(m_Impl->ragdolls.Size()) : 0u;
+}
+
+bool JoltPhysicsBackend::GetRagdollBodyTransforms(RagdollHandle ragdoll, std::vector<Transform>& outTransforms) const
+{
+    outTransforms.clear();
+    if (!m_Impl || !m_Impl->initialized)
+        return false;
+    const Impl::RagdollSlot* slot =
+        m_Impl->ragdolls.Get(GenerationalVector::Handle(static_cast<uint64_t>(ragdoll.Value())));
+    if (!slot || !slot->ragdoll)
+        return false;
+
+    const auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    const size_t n = slot->ragdoll->GetBodyCount();
+    outTransforms.reserve(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const JPH::BodyID bid = slot->ragdoll->GetBodyID(static_cast<int>(i));
+        Transform t;
+        t.position = FromJoltPos(bi.GetPosition(bid));
+        const JPH::Quat jq = bi.GetRotation(bid);
+        t.rotation = Quaternion(static_cast<float32>(jq.GetW()), static_cast<float32>(jq.GetX()),
+                                static_cast<float32>(jq.GetY()), static_cast<float32>(jq.GetZ()));
+        outTransforms.push_back(t);
+    }
+    return true;
+}
+
+void JoltPhysicsBackend::DriveRagdollToPoseKinematics(RagdollHandle ragdoll,
+                                                      const RagdollPose& pose,
+                                                      float32 deltaTime)
+{
+    if (!m_Impl || !m_Impl->initialized || deltaTime <= 0.0f)
+        return;
+    Impl::RagdollSlot* slot =
+        m_Impl->ragdolls.Get(GenerationalVector::Handle(static_cast<uint64_t>(ragdoll.Value())));
+    if (!slot || !slot->ragdoll)
+        return;
+
+    const size_t count = slot->ragdoll->GetBodyCount();
+    if (pose.bodyPositions.size() < count)
+        return;
+
+    std::vector<JPH::Mat44> mats(count);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const Quaternion q = (i < pose.bodyRotations.size()) ? pose.bodyRotations[i] : Quaternion::Identity();
+        mats[i] = JPH::Mat44::sRotationTranslation(ToJoltQuat(q), ToJoltVec3(pose.bodyPositions[i]));
+    }
+    slot->ragdoll->DriveToPoseUsingKinematics(ToJoltPos(pose.rootOffset), mats.data(), deltaTime);
+}
+
+CableChainHandle JoltPhysicsBackend::CreateCableChain(const CableChainSettings& settings)
+{
+    if (!m_Impl || !m_Impl->initialized || settings.linkCount < 2u)
+        return {};
+
+    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    const float32 linkRadius = std::max(0.02f, settings.linkRadius);
+    const JPH::ShapeRefC sphereShape = MakeJoltRef<JPH::SphereShape>(linkRadius).GetPtr();
+
+    const uint32 nLinks = settings.linkCount;
+    const float32 perLinkMass = std::max(0.05f, settings.totalMass / static_cast<float32>(nLinks));
+    const Vector3 span = settings.anchorEnd - settings.anchorStart;
+    const float32 totalLen = span.Length();
+    const float32 segLen =
+        std::max(linkRadius * 2.1f, (totalLen / static_cast<float32>(nLinks - 1u)) * std::max(settings.slackFactor, 0.9f));
+
+    Impl::CableChainSlot slot;
+    slot.bodies.reserve(nLinks);
+    for (uint32 i = 0; i < nLinks; ++i)
+    {
+        const float32 t = static_cast<float32>(i) / static_cast<float32>(nLinks - 1u);
+        const WorldPosition wp = settings.anchorStart + span * t;
+        const bool isPinned = (i == 0u && settings.pinStart) || (i + 1u == nLinks && settings.pinEnd);
+
+        JPH::BodyCreationSettings bcs(
+            sphereShape,
+            ToJoltPos(wp),
+            JPH::Quat::sIdentity(),
+            isPinned ? JPH::EMotionType::Static : JPH::EMotionType::Dynamic,
+            static_cast<JPH::ObjectLayer>(isPinned ? Layers::Static : settings.layer));
+        if (!isPinned)
+        {
+            bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            bcs.mMassPropertiesOverride.mMass = perLinkMass;
+            bcs.mLinearDamping = 0.25f;
+            bcs.mAngularDamping = 0.25f;
+        }
+
+        const JPH::Body* body = bi.CreateBody(bcs);
+        if (!body)
+            break;
+        const JPH::BodyID bid = body->GetID();
+        bi.AddBody(bid, isPinned ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+        slot.bodies.push_back(bid);
+    }
+
+    if (slot.bodies.size() != nLinks)
+    {
+        for (const JPH::BodyID& bid : slot.bodies)
+        {
+            bi.RemoveBody(bid);
+            bi.DestroyBody(bid);
+        }
+        return {};
+    }
+
+    slot.constraints.reserve(nLinks - 1u);
+    for (uint32 i = 0; i + 1u < nLinks; ++i)
+    {
+        const JPH::BodyID bA = slot.bodies[i];
+        const JPH::BodyID bB = slot.bodies[i + 1u];
+
+        JPH::DistanceConstraintSettings dcs;
+        dcs.mSpace = JPH::EConstraintSpace::WorldSpace;
+        dcs.mPoint1 = bi.GetPosition(bA);
+        dcs.mPoint2 = bi.GetPosition(bB);
+        dcs.mMinDistance = 0.0f;
+        dcs.mMaxDistance = segLen;
+        dcs.mLimitsSpringSettings.mMode = JPH::ESpringMode::FrequencyAndDamping;
+        dcs.mLimitsSpringSettings.mFrequency = settings.springFrequencyHz;
+        dcs.mLimitsSpringSettings.mDamping = settings.springDamping;
+
+        JPH::BodyLockWrite lockA(m_Impl->physicsSystem.GetBodyLockInterface(), bA);
+        JPH::BodyLockWrite lockB(m_Impl->physicsSystem.GetBodyLockInterface(), bB);
+        if (lockA.Succeeded() && lockB.Succeeded())
+        {
+            JPH::Ref<JPH::TwoBodyConstraint> c = dcs.Create(lockA.GetBody(), lockB.GetBody());
+            if (c)
+            {
+                m_Impl->physicsSystem.AddConstraint(c.GetPtr());
+                slot.constraints.push_back(c);
+            }
+        }
+    }
+
+    const GenerationalVector::Handle h = m_Impl->cableChains.Create(std::move(slot));
+    return CableChainHandle(h.Value());
+}
+
+void JoltPhysicsBackend::DestroyCableChain(CableChainHandle chain)
+{
+    if (!m_Impl)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(chain.Value()));
+    Impl::CableChainSlot* slot = m_Impl->cableChains.Get(h);
+    if (!slot)
+        return;
+
+    if (m_Impl->initialized)
+    {
+        auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+        for (auto& c : slot->constraints)
+        {
+            if (c) m_Impl->physicsSystem.RemoveConstraint(c.GetPtr());
+            c = nullptr;
+        }
+        for (const JPH::BodyID& bid : slot->bodies)
+        {
+            if (!bid.IsInvalid() && bi.IsAdded(bid))
+                bi.RemoveBody(bid);
+            if (!bid.IsInvalid())
+                bi.DestroyBody(bid);
+        }
+    }
+    slot->constraints.clear();
+    slot->bodies.clear();
+    m_Impl->cableChains.Destroy(h);
+}
+
+bool JoltPhysicsBackend::IsCableChainValid(CableChainHandle chain) const
+{
+    return m_Impl && m_Impl->cableChains.IsValid(GenerationalVector::Handle(static_cast<uint64_t>(chain.Value())));
+}
+
+uint32 JoltPhysicsBackend::GetCableChainCount() const
+{
+    return m_Impl ? static_cast<uint32>(m_Impl->cableChains.Size()) : 0u;
+}
+
+bool JoltPhysicsBackend::GetCableChainPositions(CableChainHandle chain, std::vector<WorldPosition>& outPositions) const
+{
+    outPositions.clear();
+    if (!m_Impl || !m_Impl->initialized)
+        return false;
+    const Impl::CableChainSlot* slot =
+        m_Impl->cableChains.Get(GenerationalVector::Handle(static_cast<uint64_t>(chain.Value())));
+    if (!slot)
+        return false;
+
+    const auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    outPositions.reserve(slot->bodies.size());
+    for (const JPH::BodyID& bid : slot->bodies)
+        outPositions.push_back(FromJoltPos(bi.GetPosition(bid)));
+    return true;
 }
 
 } // namespace GameEngine::Physics

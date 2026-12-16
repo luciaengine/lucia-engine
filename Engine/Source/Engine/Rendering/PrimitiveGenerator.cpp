@@ -2,11 +2,13 @@
 // registers them through MeshGPURegistry with well-known GUIDs.
 
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Assets/MeshGeometryUtils.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/Geometry.h"
+#include "Mathematics/Quaternion.h"
 #include "Mathematics/Transcendental.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
@@ -661,6 +663,616 @@ void PrimitiveGenerator::RegisterAll(RenderServices& rs)
         doc.properties["roughness"] = 0.04f;
         rs.RegisterAndPrewarmMaterial(ReflectionProbeTestMaterialGuid(), doc);
     }
+}
+
+namespace
+{
+Vector3 VertexPosPG(const Vertex& v)
+{
+    return Vector3{v.Position[0], v.Position[1], v.Position[2]};
+}
+
+void AddOrientedTrianglePG(Mesh& mesh, uint32_t i0, uint32_t i1, uint32_t i2, const Vector3& refNormal)
+{
+    const Vector3 p0 = VertexPosPG(mesh.Vertices[i0]);
+    const Vector3 p1 = VertexPosPG(mesh.Vertices[i1]);
+    const Vector3 p2 = VertexPosPG(mesh.Vertices[i2]);
+    if (Vector3::Dot(Vector3::Cross(p1 - p0, p2 - p0), refNormal) < 0.0f)
+        std::swap(i1, i2);
+    mesh.Indices.push_back(i0);
+    mesh.Indices.push_back(i1);
+    mesh.Indices.push_back(i2);
+}
+
+void SubdividePolyhedron(Mesh& mesh, float radius, uint32_t detail)
+{
+    for (uint32_t d = 0; d < detail; ++d)
+    {
+        std::vector<uint32_t> nextIndices;
+        nextIndices.reserve(mesh.Indices.size() * 4);
+        for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3)
+        {
+            const uint32_t a = mesh.Indices[i];
+            const uint32_t b = mesh.Indices[i + 1];
+            const uint32_t c = mesh.Indices[i + 2];
+            const Vector3 va = VertexPosPG(mesh.Vertices[a]);
+            const Vector3 vb = VertexPosPG(mesh.Vertices[b]);
+            const Vector3 vc = VertexPosPG(mesh.Vertices[c]);
+
+            auto addMid = [&](const Vector3& p, const Vector3& q) -> uint32_t
+            {
+                const Vector3 n = ((p + q) * 0.5f).NormalizeOr(kUp);
+                const float u = 0.5f + std::atan2(n.z, n.x) / (2.0f * kPi);
+                const float v = 0.5f - std::asin(std::clamp(n.y, -1.0f, 1.0f)) / kPi;
+                const uint32_t idx = static_cast<uint32_t>(mesh.Vertices.size());
+                mesh.Vertices.push_back(MakeVertex(n * radius, n, {u, v}));
+                return idx;
+            };
+
+            const uint32_t ab = addMid(va, vb);
+            const uint32_t bc = addMid(vb, vc);
+            const uint32_t ca = addMid(vc, va);
+            nextIndices.insert(nextIndices.end(), {a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca});
+        }
+        mesh.Indices = std::move(nextIndices);
+    }
+}
+} // namespace
+
+Mesh PrimitiveGenerator::GenerateRoundedBox(const Vector3& halfExtents, float radius, uint32_t segments)
+{
+    const float hx = std::max(halfExtents.x, 1.0e-4f);
+    const float hy = std::max(halfExtents.y, 1.0e-4f);
+    const float hz = std::max(halfExtents.z, 1.0e-4f);
+    const float r = std::clamp(radius, 0.0f, std::min({hx, hy, hz}) * 0.99f);
+    const uint32_t segs = std::max(segments, 1u);
+    const uint32_t grid = segs * 2u + 1u;
+
+    // Build a subdivided sphere-like cube and project corners onto inner box + radius sphere.
+    Mesh mesh = GenerateSphere(1.0f, grid * 4u, grid * 2u);
+    mesh.Name = "RoundedBox";
+    const Vector3 inner{hx - r, hy - r, hz - r};
+    for (Vertex& v : mesh.Vertices)
+    {
+        const Vector3 d{v.Position[0], v.Position[1], v.Position[2]};
+        const Vector3 clamped{
+            std::clamp(d.x * hx, -inner.x, inner.x),
+            std::clamp(d.y * hy, -inner.y, inner.y),
+            std::clamp(d.z * hz, -inner.z, inner.z)};
+        const Vector3 target{d.x * hx, d.y * hy, d.z * hz};
+        const Vector3 n = (target - clamped).NormalizeOr(d);
+        const Vector3 p = clamped + n * r;
+        v.Position[0] = std::clamp(p.x, -hx, hx);
+        v.Position[1] = std::clamp(p.y, -hy, hy);
+        v.Position[2] = std::clamp(p.z, -hz, hz);
+        v.Normal[0] = n.x;
+        v.Normal[1] = n.y;
+        v.Normal[2] = n.z;
+    }
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateCylinder(float radiusTop, float radiusBottom, float height,
+                                            uint32_t radialSegments, uint32_t heightSegments, bool openEnded)
+{
+    Mesh mesh{};
+    mesh.Name = "Cylinder";
+    mesh.MaterialIndex = 0;
+
+    const uint32_t rSegs = std::max(radialSegments, 3u);
+    const uint32_t hSegs = std::max(heightSegments, 1u);
+    const float halfH = height * 0.5f;
+    const float slope = (radiusBottom - radiusTop) / std::max(height, 1.0e-5f);
+
+    for (uint32_t y = 0; y <= hSegs; ++y)
+    {
+        const float v = static_cast<float>(y) / static_cast<float>(hSegs);
+        const float radius = v * (radiusBottom - radiusTop) + radiusTop;
+        const float py = (0.5f - v) * height;
+        for (uint32_t x = 0; x <= rSegs; ++x)
+        {
+            const float u = static_cast<float>(x) / static_cast<float>(rSegs);
+            const float theta = u * 2.0f * kPi;
+            const Math::SinAndCos sc = Math::SinCos(theta);
+            const Vector3 pos{radius * sc.Sin, py, radius * sc.Cos};
+            const Vector3 n = Vector3{sc.Sin, slope, sc.Cos}.NormalizeOr(kUp);
+            mesh.Vertices.push_back(MakeVertex(pos, n, {u, 1.0f - v}));
+        }
+    }
+
+    const uint32_t stride = rSegs + 1u;
+    for (uint32_t y = 0; y < hSegs; ++y)
+    {
+        for (uint32_t x = 0; x < rSegs; ++x)
+        {
+            const uint32_t a = y * stride + x;
+            const uint32_t b = (y + 1u) * stride + x;
+            const uint32_t c = (y + 1u) * stride + x + 1u;
+            const uint32_t d = y * stride + x + 1u;
+            const Vector3 refN = Vector3{
+                mesh.Vertices[a].Normal[0] + mesh.Vertices[c].Normal[0],
+                mesh.Vertices[a].Normal[1] + mesh.Vertices[c].Normal[1],
+                mesh.Vertices[a].Normal[2] + mesh.Vertices[c].Normal[2]}.NormalizeOr(kUp);
+            AddOrientedTrianglePG(mesh, a, b, d, refN);
+            AddOrientedTrianglePG(mesh, b, c, d, refN);
+        }
+    }
+
+    if (!openEnded)
+    {
+        auto emitCap = [&](bool top, float radius)
+        {
+            if (radius <= 1.0e-6f)
+                return;
+            const Vector3 capNormal = top ? kUp : Vector3{0.0f, -1.0f, 0.0f};
+            const float py = top ? halfH : -halfH;
+            const uint32_t centerIdx = static_cast<uint32_t>(mesh.Vertices.size());
+            mesh.Vertices.push_back(MakeVertex({0.0f, py, 0.0f}, capNormal, {0.5f, 0.5f}));
+            const uint32_t ringStart = static_cast<uint32_t>(mesh.Vertices.size());
+            for (uint32_t x = 0; x <= rSegs; ++x)
+            {
+                const float theta = 2.0f * kPi * static_cast<float>(x) / static_cast<float>(rSegs);
+                const Math::SinAndCos sc = Math::SinCos(theta);
+                mesh.Vertices.push_back(MakeVertex(
+                    {radius * sc.Sin, py, radius * sc.Cos},
+                    capNormal,
+                    {sc.Sin * 0.5f + 0.5f, sc.Cos * 0.5f + 0.5f}));
+            }
+            for (uint32_t x = 0; x < rSegs; ++x)
+                AddOrientedTrianglePG(mesh, centerIdx, ringStart + x, ringStart + x + 1u, capNormal);
+        };
+        emitCap(true, radiusTop);
+        emitCap(false, radiusBottom);
+    }
+
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateCone(float radius, float height,
+                                        uint32_t radialSegments, uint32_t heightSegments, bool openEnded)
+{
+    Mesh mesh = GenerateCylinder(0.0f, radius, height, radialSegments, heightSegments, openEnded);
+    mesh.Name = "Cone";
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateTorus(float radius, float tube, uint32_t radialSegments, uint32_t tubularSegments)
+{
+    Mesh mesh{};
+    mesh.Name = "Torus";
+    mesh.MaterialIndex = 0;
+
+    const uint32_t rSegs = std::max(radialSegments, 3u);
+    const uint32_t tSegs = std::max(tubularSegments, 3u);
+
+    for (uint32_t j = 0; j <= rSegs; ++j)
+    {
+        const float v = static_cast<float>(j) / static_cast<float>(rSegs) * 2.0f * kPi;
+        const Math::SinAndCos vsc = Math::SinCos(v);
+        for (uint32_t i = 0; i <= tSegs; ++i)
+        {
+            const float u = static_cast<float>(i) / static_cast<float>(tSegs) * 2.0f * kPi;
+            const Math::SinAndCos usc = Math::SinCos(u);
+            const float ringR = radius + tube * vsc.Cos;
+            const Vector3 pos{ringR * usc.Cos, tube * vsc.Sin, ringR * usc.Sin};
+            const Vector3 center{radius * usc.Cos, 0.0f, radius * usc.Sin};
+            const Vector3 n = (pos - center).NormalizeOr(kUp);
+            mesh.Vertices.push_back(MakeVertex(pos, n, {static_cast<float>(i) / tSegs, static_cast<float>(j) / rSegs}));
+        }
+    }
+
+    const uint32_t stride = tSegs + 1u;
+    for (uint32_t j = 0; j < rSegs; ++j)
+    {
+        for (uint32_t i = 0; i < tSegs; ++i)
+        {
+            const uint32_t a = j * stride + i;
+            const uint32_t b = (j + 1u) * stride + i;
+            const uint32_t c = (j + 1u) * stride + i + 1u;
+            const uint32_t d = j * stride + i + 1u;
+            const Vector3 refN{
+                mesh.Vertices[a].Normal[0], mesh.Vertices[a].Normal[1], mesh.Vertices[a].Normal[2]};
+            AddOrientedTrianglePG(mesh, a, b, d, refN);
+            AddOrientedTrianglePG(mesh, b, c, d, refN);
+        }
+    }
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateTorusKnot(float radius, float tube,
+                                            uint32_t tubularSegments, uint32_t radialSegments,
+                                            uint32_t p, uint32_t q)
+{
+    Mesh mesh{};
+    mesh.Name = "TorusKnot";
+    mesh.MaterialIndex = 0;
+
+    const uint32_t tSegs = std::max(tubularSegments, 8u);
+    const uint32_t rSegs = std::max(radialSegments, 3u);
+
+    auto curvePoint = [&](float u) -> Vector3
+    {
+        const float cu = std::cos(u);
+        const float su = std::sin(u);
+        const float quOverP = static_cast<float>(q) / static_cast<float>(std::max(p, 1u)) * u;
+        const float cs = std::cos(quOverP);
+        return Vector3{
+            radius * (2.0f + cs) * 0.5f * cu,
+            radius * std::sin(quOverP) * 0.5f,
+            radius * (2.0f + cs) * 0.5f * su};
+    };
+
+    for (uint32_t i = 0; i <= tSegs; ++i)
+    {
+        const float u = static_cast<float>(i) / static_cast<float>(tSegs) * static_cast<float>(std::max(p, 1u)) * 2.0f * kPi;
+        const Vector3 p0 = curvePoint(u);
+        const Vector3 p1 = curvePoint(u + 0.01f);
+        const Vector3 T = (p1 - p0).NormalizeOr({1.0f, 0.0f, 0.0f});
+        const Vector3 N = (p1 + p0).NormalizeOr(kUp);
+        const Vector3 B = Vector3::Cross(T, N).NormalizeOr({0.0f, 0.0f, 1.0f});
+        const Vector3 orthoN = Vector3::Cross(B, T).NormalizeOr(kUp);
+
+        for (uint32_t j = 0; j <= rSegs; ++j)
+        {
+            const float v = static_cast<float>(j) / static_cast<float>(rSegs) * 2.0f * kPi;
+            const Math::SinAndCos vsc = Math::SinCos(v);
+            const Vector3 normal = (orthoN * (-vsc.Cos) + B * vsc.Sin).NormalizeOr(kUp);
+            const Vector3 pos = p0 + normal * tube;
+            mesh.Vertices.push_back(MakeVertex(pos, normal, {static_cast<float>(i) / tSegs, static_cast<float>(j) / rSegs}));
+        }
+    }
+
+    const uint32_t stride = rSegs + 1u;
+    for (uint32_t i = 0; i < tSegs; ++i)
+    {
+        for (uint32_t j = 0; j < rSegs; ++j)
+        {
+            const uint32_t a = i * stride + j;
+            const uint32_t b = (i + 1u) * stride + j;
+            const uint32_t c = (i + 1u) * stride + j + 1u;
+            const uint32_t d = i * stride + j + 1u;
+            const Vector3 refN{
+                mesh.Vertices[a].Normal[0], mesh.Vertices[a].Normal[1], mesh.Vertices[a].Normal[2]};
+            AddOrientedTrianglePG(mesh, a, b, d, refN);
+            AddOrientedTrianglePG(mesh, b, c, d, refN);
+        }
+    }
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateRing(float innerRadius, float outerRadius, uint32_t thetaSegments)
+{
+    Mesh mesh{};
+    mesh.Name = "Ring";
+    mesh.MaterialIndex = 0;
+
+    const uint32_t segs = std::max(thetaSegments, 3u);
+    const float rIn = std::max(0.0f, std::min(innerRadius, outerRadius));
+    const float rOut = std::max(rIn + 1.0e-4f, outerRadius);
+
+    for (uint32_t i = 0; i <= segs; ++i)
+    {
+        const float theta = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(segs);
+        const Math::SinAndCos sc = Math::SinCos(theta);
+        mesh.Vertices.push_back(MakeVertex({rIn * sc.Cos, 0.0f, rIn * sc.Sin}, kUp,
+                                           {0.5f + 0.5f * (rIn / rOut) * sc.Cos, 0.5f + 0.5f * (rIn / rOut) * sc.Sin}));
+        mesh.Vertices.push_back(MakeVertex({rOut * sc.Cos, 0.0f, rOut * sc.Sin}, kUp,
+                                           {0.5f + 0.5f * sc.Cos, 0.5f + 0.5f * sc.Sin}));
+    }
+    for (uint32_t i = 0; i < segs; ++i)
+    {
+        const uint32_t a = i * 2u;
+        const uint32_t b = a + 1u;
+        const uint32_t c = a + 2u;
+        const uint32_t d = a + 3u;
+        AddOrientedTrianglePG(mesh, a, b, d, kUp);
+        AddOrientedTrianglePG(mesh, a, d, c, kUp);
+    }
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateCircle(float radius, uint32_t segments)
+{
+    Mesh mesh{};
+    mesh.Name = "Circle";
+    mesh.MaterialIndex = 0;
+
+    const uint32_t segs = std::max(segments, 3u);
+    mesh.Vertices.push_back(MakeVertex({0.0f, 0.0f, 0.0f}, kUp, {0.5f, 0.5f}));
+    for (uint32_t i = 0; i <= segs; ++i)
+    {
+        const float theta = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(segs);
+        const Math::SinAndCos sc = Math::SinCos(theta);
+        mesh.Vertices.push_back(MakeVertex({radius * sc.Cos, 0.0f, radius * sc.Sin}, kUp,
+                                           {0.5f + 0.5f * sc.Cos, 0.5f + 0.5f * sc.Sin}));
+    }
+    for (uint32_t i = 0; i < segs; ++i)
+        AddOrientedTrianglePG(mesh, 0u, i + 1u, i + 2u, kUp);
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateIcosahedron(float radius, uint32_t detail)
+{
+    Mesh mesh{};
+    mesh.Name = "Icosahedron";
+    mesh.MaterialIndex = 0;
+
+    const float t = (1.0f + std::sqrt(5.0f)) * 0.5f;
+    const Vector3 raw[12] = {
+        {-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0},
+        {0, -1, t}, {0, 1, t}, {0, -1, -t}, {0, 1, -t},
+        {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
+    for (const Vector3& p : raw)
+    {
+        const Vector3 n = p.Normalize();
+        const float u = 0.5f + std::atan2(n.z, n.x) / (2.0f * kPi);
+        const float v = 0.5f - std::asin(std::clamp(n.y, -1.0f, 1.0f)) / kPi;
+        mesh.Vertices.push_back(MakeVertex(n * radius, n, {u, v}));
+    }
+    const uint32_t tris[20][3] = {
+        {0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11},
+        {1, 5, 9},  {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
+        {3, 9, 4},  {3, 4, 2}, {3, 2, 6}, {3, 6, 8}, {3, 8, 9},
+        {4, 9, 5},  {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1}};
+    for (const auto& f : tris)
+    {
+        const Vector3 refN = (VertexPosPG(mesh.Vertices[f[0]]) + VertexPosPG(mesh.Vertices[f[1]]) +
+                              VertexPosPG(mesh.Vertices[f[2]]))
+                                 .NormalizeOr(kUp);
+        AddOrientedTrianglePG(mesh, f[0], f[1], f[2], refN);
+    }
+    SubdividePolyhedron(mesh, radius, detail);
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateOctahedron(float radius, uint32_t detail)
+{
+    Mesh mesh{};
+    mesh.Name = "Octahedron";
+    mesh.MaterialIndex = 0;
+
+    const Vector3 dirs[6] = {
+        {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const Vector3& n : dirs)
+    {
+        const float u = 0.5f + std::atan2(n.z, n.x) / (2.0f * kPi);
+        const float v = 0.5f - std::asin(std::clamp(n.y, -1.0f, 1.0f)) / kPi;
+        mesh.Vertices.push_back(MakeVertex(n * radius, n, {u, v}));
+    }
+    const uint32_t tris[8][3] = {
+        {0, 2, 4}, {4, 2, 1}, {1, 2, 5}, {5, 2, 0},
+        {0, 4, 3}, {4, 1, 3}, {1, 5, 3}, {5, 0, 3}};
+    for (const auto& f : tris)
+    {
+        const Vector3 refN = (VertexPosPG(mesh.Vertices[f[0]]) + VertexPosPG(mesh.Vertices[f[1]]) +
+                              VertexPosPG(mesh.Vertices[f[2]]))
+                                 .NormalizeOr(kUp);
+        AddOrientedTrianglePG(mesh, f[0], f[1], f[2], refN);
+    }
+    SubdividePolyhedron(mesh, radius, detail);
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateLathe(std::span<const Vector2> profile, uint32_t segments)
+{
+    Mesh mesh{};
+    mesh.Name = "Lathe";
+    mesh.MaterialIndex = 0;
+    if (profile.size() < 2)
+        return mesh;
+
+    const uint32_t segs = std::max(segments, 3u);
+    const size_t pCount = profile.size();
+
+    for (uint32_t i = 0; i <= segs; ++i)
+    {
+        const float u = static_cast<float>(i) / static_cast<float>(segs);
+        const float phi = u * 2.0f * kPi;
+        const Math::SinAndCos sc = Math::SinCos(phi);
+        for (size_t j = 0; j < pCount; ++j)
+        {
+            const float r = std::max(0.0f, profile[j].x);
+            const float y = profile[j].y;
+            const Vector3 pos{r * sc.Sin, y, r * sc.Cos};
+            mesh.Vertices.push_back(MakeVertex(pos, kUp, {u, static_cast<float>(j) / static_cast<float>(pCount - 1)}));
+        }
+    }
+
+    for (uint32_t i = 0; i < segs; ++i)
+    {
+        for (size_t j = 0; j + 1 < pCount; ++j)
+        {
+            const uint32_t a = i * static_cast<uint32_t>(pCount) + static_cast<uint32_t>(j);
+            const uint32_t b = (i + 1u) * static_cast<uint32_t>(pCount) + static_cast<uint32_t>(j);
+            const uint32_t c = b + 1u;
+            const uint32_t d = a + 1u;
+            const Vector3 avgPos = (VertexPosPG(mesh.Vertices[a]) + VertexPosPG(mesh.Vertices[c])) * 0.5f;
+            const Vector3 radialRef{avgPos.x, 0.0f, avgPos.z};
+            AddOrientedTrianglePG(mesh, a, b, d, radialRef.LengthSquared() > 1e-6f ? radialRef : kUp);
+            AddOrientedTrianglePG(mesh, b, c, d, radialRef.LengthSquared() > 1e-6f ? radialRef : kUp);
+        }
+    }
+    MeshGeometryUtils::RecomputeNormals(mesh);
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateTube(std::span<const Vector3> pathPoints, float radius,
+                                      uint32_t radialSegments, bool closed)
+{
+    Mesh mesh{};
+    mesh.Name = "Tube";
+    mesh.MaterialIndex = 0;
+    if (pathPoints.size() < 2)
+        return mesh;
+
+    const uint32_t rSegs = std::max(radialSegments, 3u);
+    const size_t nPts = pathPoints.size();
+
+    Vector3 prevT = (pathPoints[1] - pathPoints[0]).NormalizeOr({0.0f, 0.0f, 1.0f});
+    Vector3 refUp = std::abs(Vector3::Dot(prevT, kUp)) < 0.99f ? kUp : Vector3{1.0f, 0.0f, 0.0f};
+    Vector3 normal = Vector3::Cross(refUp, prevT).NormalizeOr({1.0f, 0.0f, 0.0f});
+
+    for (size_t i = 0; i < nPts; ++i)
+    {
+        Vector3 tangent;
+        if (closed)
+            tangent = (pathPoints[(i + 1) % nPts] - pathPoints[(i + nPts - 1) % nPts]).NormalizeOr(prevT);
+        else if (i == 0)
+            tangent = (pathPoints[1] - pathPoints[0]).NormalizeOr(prevT);
+        else if (i + 1 == nPts)
+            tangent = (pathPoints[nPts - 1] - pathPoints[nPts - 2]).NormalizeOr(prevT);
+        else
+            tangent = (pathPoints[i + 1] - pathPoints[i - 1]).NormalizeOr(prevT);
+
+        // Parallel transport normal frame.
+        const Vector3 axis = Vector3::Cross(prevT, tangent);
+        if (axis.LengthSquared() > 1.0e-8f)
+        {
+            const float angle = std::acos(std::clamp(Vector3::Dot(prevT, tangent), -1.0f, 1.0f));
+            normal = Mathematics::Quaternion::FromAxisAngle(axis.Normalize(), angle).Rotate(normal);
+        }
+        const Vector3 binormal = Vector3::Cross(tangent, normal).NormalizeOr({0.0f, 0.0f, 1.0f});
+        normal = Vector3::Cross(binormal, tangent).NormalizeOr(normal);
+        prevT = tangent;
+
+        const float u = static_cast<float>(i) / static_cast<float>(nPts - 1);
+        for (uint32_t j = 0; j <= rSegs; ++j)
+        {
+            const float v = static_cast<float>(j) / static_cast<float>(rSegs);
+            const float theta = v * 2.0f * kPi;
+            const Math::SinAndCos sc = Math::SinCos(theta);
+            const Vector3 radial = (normal * sc.Cos + binormal * sc.Sin).NormalizeOr(normal);
+            mesh.Vertices.push_back(MakeVertex(pathPoints[i] + radial * radius, radial, {u, v}));
+        }
+    }
+
+    const uint32_t stride = rSegs + 1u;
+    const size_t ringCount = closed ? nPts : (nPts - 1);
+    for (size_t i = 0; i < ringCount; ++i)
+    {
+        const size_t nextRing = (i + 1) % nPts;
+        for (uint32_t j = 0; j < rSegs; ++j)
+        {
+            const uint32_t a = static_cast<uint32_t>(i) * stride + j;
+            const uint32_t b = static_cast<uint32_t>(nextRing) * stride + j;
+            const uint32_t c = b + 1u;
+            const uint32_t d = a + 1u;
+            const Vector3 refN{
+                mesh.Vertices[a].Normal[0], mesh.Vertices[a].Normal[1], mesh.Vertices[a].Normal[2]};
+            AddOrientedTrianglePG(mesh, a, b, d, refN);
+            AddOrientedTrianglePG(mesh, b, c, d, refN);
+        }
+    }
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateShapeMesh(std::span<const Vector2> outerRing,
+                                           std::span<const std::vector<Vector2>> holes)
+{
+    Mesh mesh{};
+    mesh.Name = "Shape";
+    mesh.MaterialIndex = 0;
+    const std::vector<uint32_t> tris = MeshGeometryUtils::TriangulatePolygon2D(outerRing, holes);
+    if (tris.empty())
+        return mesh;
+
+    for (const Vector2& p : outerRing)
+        mesh.Vertices.push_back(MakeVertex({p.x, p.y, 0.0f}, {0.0f, 0.0f, -1.0f}, {p.x, p.y}));
+    for (const auto& hole : holes)
+    {
+        for (const Vector2& p : hole)
+            mesh.Vertices.push_back(MakeVertex({p.x, p.y, 0.0f}, {0.0f, 0.0f, -1.0f}, {p.x, p.y}));
+    }
+    for (size_t i = 0; i + 2 < tris.size(); i += 3)
+        AddOrientedTrianglePG(mesh, tris[i], tris[i + 1], tris[i + 2], {0.0f, 0.0f, -1.0f});
+
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
+}
+
+Mesh PrimitiveGenerator::GenerateExtrudedMesh(std::span<const Vector2> outerRing, float depth,
+                                              std::span<const std::vector<Vector2>> holes,
+                                              float bevelSize, uint32_t bevelSegments)
+{
+    Mesh mesh{};
+    mesh.Name = "Extruded";
+    mesh.MaterialIndex = 0;
+    const std::vector<uint32_t> tris = MeshGeometryUtils::TriangulatePolygon2D(outerRing, holes);
+    if (tris.empty())
+        return mesh;
+
+    std::vector<Vector2> allPts(outerRing.begin(), outerRing.end());
+    for (const auto& hole : holes)
+        allPts.insert(allPts.end(), hole.begin(), hole.end());
+
+    const float halfZ = std::max(depth, 1.0e-4f) * 0.5f;
+    const float bevel = std::max(0.0f, bevelSize);
+    (void)bevelSegments;
+    const float zFront = -halfZ - bevel;
+    const float zBack = halfZ + bevel;
+
+    // Front cap (-Z)
+    const uint32_t frontBase = static_cast<uint32_t>(mesh.Vertices.size());
+    for (const Vector2& p : allPts)
+        mesh.Vertices.push_back(MakeVertex({p.x, p.y, zFront}, {0.0f, 0.0f, -1.0f}, {p.x, p.y}));
+    for (size_t i = 0; i + 2 < tris.size(); i += 3)
+        AddOrientedTrianglePG(mesh, frontBase + tris[i], frontBase + tris[i + 1], frontBase + tris[i + 2], {0.0f, 0.0f, -1.0f});
+
+    // Back cap (+Z)
+    const uint32_t backBase = static_cast<uint32_t>(mesh.Vertices.size());
+    for (const Vector2& p : allPts)
+        mesh.Vertices.push_back(MakeVertex({p.x, p.y, zBack}, {0.0f, 0.0f, 1.0f}, {p.x, p.y}));
+    for (size_t i = 0; i + 2 < tris.size(); i += 3)
+        AddOrientedTrianglePG(mesh, backBase + tris[i], backBase + tris[i + 1], backBase + tris[i + 2], {0.0f, 0.0f, 1.0f});
+
+    // Side walls for outer ring + each hole ring.
+    auto emitWalls = [&](std::span<const Vector2> ring, bool isHole)
+    {
+        if (ring.size() < 2)
+            return;
+        double area = 0.0;
+        for (size_t i = 0; i < ring.size(); ++i)
+        {
+            const Vector2& a = ring[i];
+            const Vector2& b = ring[(i + 1) % ring.size()];
+            area += static_cast<double>(a.x) * b.y - static_cast<double>(b.x) * a.y;
+        }
+        const float ccwSign = (area >= 0.0) ? 1.0f : -1.0f;
+        const float holeSign = isHole ? -1.0f : 1.0f;
+
+        for (size_t i = 0; i < ring.size(); ++i)
+        {
+            const Vector2& a = ring[i];
+            const Vector2& b = ring[(i + 1) % ring.size()];
+            const Vector2 edge{b.x - a.x, b.y - a.y};
+            // For CCW outer ring in XY, outward normal is (edge.y, -edge.x).
+            const Vector3 wallNormal = Vector3{edge.y * ccwSign * holeSign, -edge.x * ccwSign * holeSign, 0.0f}.NormalizeOr({1.0f, 0.0f, 0.0f});
+            const uint32_t base = static_cast<uint32_t>(mesh.Vertices.size());
+            mesh.Vertices.push_back(MakeVertex({a.x, a.y, zFront}, wallNormal, {0.0f, 0.0f}));
+            mesh.Vertices.push_back(MakeVertex({b.x, b.y, zFront}, wallNormal, {1.0f, 0.0f}));
+            mesh.Vertices.push_back(MakeVertex({b.x, b.y, zBack}, wallNormal, {1.0f, 1.0f}));
+            mesh.Vertices.push_back(MakeVertex({a.x, a.y, zBack}, wallNormal, {0.0f, 1.0f}));
+            AddOrientedTrianglePG(mesh, base, base + 1u, base + 2u, wallNormal);
+            AddOrientedTrianglePG(mesh, base, base + 2u, base + 3u, wallNormal);
+        }
+    };
+
+    emitWalls(outerRing, false);
+    for (const auto& hole : holes)
+        emitWalls(hole, true);
+
+    FinalizePrimitiveMesh(mesh);
+    return mesh;
 }
 
 } // namespace Engine::Renderer

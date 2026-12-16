@@ -40,7 +40,16 @@ enum class ModelFormat {
     GLTF,
     GLB,
     BLEND,
+    STL,
+    DAE,
+    PLY,
+    USD,
     ClusterLOD
+};
+
+struct MaterialVariant {
+    String Name;
+    Vector<std::pair<uint32, uint32>> MeshMaterialOverrides; // (meshIndex, materialIndex)
 };
 
 enum class MeshPrimitiveTopology : uint32 {
@@ -516,6 +525,7 @@ public:
      */
     const Vector<Mesh>& GetMeshes() const { return m_Meshes; }
     Vector<Mesh>& GetMeshesMutable() { return m_Meshes; }
+    const Vector<MaterialVariant>& GetMaterialVariants() const { return m_MaterialVariants; }
     friend bool UnwrapModelUVs(ModelAsset& model, const UVUnwrapOptions& options, std::string* outError);
 
     /// Immutable fine-page directory; coarse meshes remain ordinary model submeshes.
@@ -839,6 +849,7 @@ private:
     Vector<uint64> m_MeshContentHashes; // one per mesh, or empty
     std::shared_ptr<const MeshClusterLODManifest> m_ClusterLODManifest;
     Vector<ImportedMaterialData> m_Materials;
+    Vector<MaterialVariant> m_MaterialVariants;
     Vector<EmbeddedImage> m_EmbeddedImages;
     Vector<ImportedCameraData> m_Cameras;
     Vector<ImportedLightData> m_Lights;

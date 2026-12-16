@@ -444,6 +444,48 @@ void SceneAccelerationStructureService::OnDeviceRebuilt()
     m_AttributeRows.clear();
     m_SourceOfDerivedRow.Clear();
     m_RetiredMeshGeometryBuffers.clear();
+    for (auto& [meshIdx, dyn] : m_DynamicBlasSources)
+    {
+        dyn.Dirty = true;
+    }
+}
+
+void SceneAccelerationStructureService::RegisterDynamicBlasSource(uint32_t gpuMeshIndex,
+                                                                  uint32_t vertexCount,
+                                                                  uint32_t indexCount)
+{
+    DynamicBlasSource& src = m_DynamicBlasSources.GetOrInsert(gpuMeshIndex);
+    src.MeshIndex = gpuMeshIndex;
+    src.VertexCount = vertexCount;
+    src.IndexCount = indexCount;
+    src.Dirty = true;
+}
+
+void SceneAccelerationStructureService::UnregisterDynamicBlasSource(uint32_t gpuMeshIndex)
+{
+    m_DynamicBlasSources.Erase(gpuMeshIndex);
+}
+
+void SceneAccelerationStructureService::MarkDynamicBlasDirty(uint32_t gpuMeshIndex)
+{
+    if (DynamicBlasSource* dyn = m_DynamicBlasSources.Find(gpuMeshIndex))
+    {
+        dyn->Dirty = true;
+    }
+}
+
+std::vector<uint32_t> SceneAccelerationStructureService::CollectPendingDynamicRefits()
+{
+    std::vector<uint32_t> refits;
+    for (auto& [meshIdx, dyn] : m_DynamicBlasSources)
+    {
+        if (dyn.Dirty)
+        {
+            refits.push_back(meshIdx);
+            dyn.Dirty = false;
+        }
+    }
+    return refits;
 }
 
 void SceneAccelerationStructureService::PurgePool()

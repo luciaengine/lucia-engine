@@ -518,6 +518,8 @@ if(GLSLC_EXECUTABLE)
         list(REMOVE_ITEM COMPUTE_SHADERS ddgi_classify.comp)
         # path_trace.comp uses GL_EXT_ray_query + GL_EXT_buffer_reference (needs vulkan1.3/spv1.6).
         list(REMOVE_ITEM COMPUTE_SHADERS path_trace.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS rtao_trace.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS rt_reflections_trace.comp)
 
     # Compile vertex / fragment / compute shaders. Each produces an .spv file
     # which is accumulated into GE_ALL_SHADER_SPV_OUTPUTS; the single
@@ -789,6 +791,20 @@ if(GLSLC_EXECUTABLE)
             COMMENT "Compiling compute shader (vulkan1.3): path_trace.comp")
     endif()
 
+    if(EXISTS "${GE_AMBIENT_OCCLUSION_SHADER_DIR}/rtao_trace.comp")
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/rtao_trace.comp.spv
+            SOURCE ${GE_AMBIENT_OCCLUSION_SHADER_DIR}/rtao_trace.comp
+            COMMENT "Compiling compute shader (vulkan1.3): rtao_trace.comp")
+    endif()
+
+    if(EXISTS "${GE_SCREEN_SPACE_REFLECTIONS_SHADER_DIR}/rt_reflections_trace.comp")
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/rt_reflections_trace.comp.spv
+            SOURCE ${GE_SCREEN_SPACE_REFLECTIONS_SHADER_DIR}/rt_reflections_trace.comp
+            COMMENT "Compiling compute shader (vulkan1.3): rt_reflections_trace.comp")
+    endif()
+
     if(NOT EMSCRIPTEN)
         foreach(pass classify offsets ranges)
             set(source "${SHADER_SOURCE_DIR}/IndexedDepthReplay/${pass}.comp")
@@ -904,6 +920,10 @@ set(RENDERING_CORE_SOURCES
 		    Source/Core/FrustumCullingStrategy.cpp
 		    Source/Core/HzbCullingStrategy.cpp
 		    Source/Camera/CameraDerivation.cpp
+		    Source/Camera/CameraOptics.cpp
+		    Source/Environment/RoomEnvironment.cpp
+		    Source/RayTracing/RTAOSettings.cpp
+		    Source/RayTracing/RTReflectionsSettings.cpp
 
 	    # Common utilities
 	    Source/Common/Utils.cpp
@@ -930,6 +950,7 @@ set(RENDERING_CORE_SOURCES
     Source/Passes/PixelPerfectUpscalePass.cpp
     Source/Passes/ViewCompositePass.cpp
     Source/Passes/MipChainPass.cpp
+    Source/Particles/ParticleMediaGrid.cpp
 
     # Sky
     Source/Sky/AtmosphereTransmittance.cpp

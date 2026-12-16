@@ -1110,6 +1110,9 @@ constexpr EffectSettingsField kAmbientOcclusionSettings[]{
     PP_BLEND(AOIntensity),
     PP_BLEND(AORadius),
     PP_BLEND(AOThickness),
+    PP_BLEND(AOMode),
+    PP_BLEND(AORtSamplesPerPixel),
+    PP_BLEND(AORtRayBias),
 };
 
 // Blend-only: ScreenSpaceReflectionsNode writes its own push constants by
@@ -1124,6 +1127,10 @@ constexpr EffectSettingsField kScreenSpaceReflectionsSettings[]{
     PP_BLEND(SSSRMaxSteps),
     PP_BLEND(SSSRSampleQuality),
     PP_BLEND(SSSRMultiBounce),
+    PP_BLEND(ReflectionMode),
+    PP_BLEND(RtRoughnessCutoff),
+    PP_BLEND(RtMaxRayDistance),
+    PP_BLEND(RtRayBias),
 };
 
 // EV-space lerps: the no-op clamp endpoints are the identity, so a fading
@@ -1518,6 +1525,9 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.AOIntensity = ao->Intensity;
                 out.Settings.AORadius    = ao->Radius;
                 out.Settings.AOThickness = ao->Thickness;
+                out.Settings.AOMode      = static_cast<int32>(ao->Mode);
+                out.Settings.AORtSamplesPerPixel = static_cast<int32>(std::clamp(ao->RtSamplesPerPixel, 1u, 16u));
+                out.Settings.AORtRayBias = std::max(ao->RtRayBias, 0.0001f);
             }
         },
     });
@@ -1548,6 +1558,10 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.SSSRSampleQuality =
                     std::clamp(static_cast<int32>(sssr->SampleQuality), 0, SSSR::kSampleQualityLast);
                 out.Settings.SSSRMultiBounce = sssr->MultiBounce ? 1 : 0;
+                out.Settings.ReflectionMode = std::clamp(static_cast<int32>(sssr->ReflectionMode), 0, 2);
+                out.Settings.RtRoughnessCutoff = std::clamp(sssr->RtRoughnessCutoff, 0.02f, 1.0f);
+                out.Settings.RtMaxRayDistance = std::max(sssr->RtMaxRayDistance, 0.5f);
+                out.Settings.RtRayBias = std::max(sssr->RtRayBias, 0.0001f);
             }
         },
     });
