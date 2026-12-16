@@ -2885,6 +2885,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 p.Read(vfr.SpotShadowMap, RenderGraph::RGTextureRead::Sampled);
             if (vfr.PointShadowMap.IsValid())
                 p.Read(vfr.PointShadowMap, RenderGraph::RGTextureRead::Sampled);
+            if (vfr.CloudShadowMap.IsValid())
+                p.Read(vfr.CloudShadowMap, RenderGraph::RGTextureRead::Sampled);
             // IBL bake -> world edge: these Reads land on the same ids the IBLGen
             // bake's StorageWrites produced (dedup-by-handle), inserting the
             // StorageWrite->Sampled barrier and ordering the bake before this draw.
@@ -3347,6 +3349,8 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
                 p.Read(vfr.SpotShadowMap, RenderGraph::RGTextureRead::Sampled);
             if (vfr.PointShadowMap.IsValid())
                 p.Read(vfr.PointShadowMap, RenderGraph::RGTextureRead::Sampled);
+            if (vfr.CloudShadowMap.IsValid())
+                p.Read(vfr.CloudShadowMap, RenderGraph::RGTextureRead::Sampled);
             if (vfr.IblIrradiance.IsValid())
                 p.Read(vfr.IblIrradiance, RenderGraph::RGTextureRead::Sampled);
             if (vfr.IblPrefilter.IsValid())

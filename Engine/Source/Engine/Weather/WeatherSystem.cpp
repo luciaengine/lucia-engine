@@ -1,5 +1,7 @@
 #include "Engine/Weather/WeatherSystem.h"
 
+#include "Engine/Weather/LightningFeature.h"
+#include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/PostProcessEffects/AtmosphericCloudLayer.h"
@@ -178,5 +180,44 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
         [&world, &weather](ECS::EntityHandle target, const Components::WeatherReceiver& receiver) {
             Drive(world, target, weather, receiver);
         });
+
+    float stormIntensity = 0.0f;
+    if (weather.Condition == Components::WeatherCondition::Storm)
+        stormIntensity = std::clamp(0.45f + 0.55f * weather.Rain, 0.45f, 1.0f);
+    else if (weather.Rain > 0.6f && weather.WindSpeed >= 10.0f)
+        stormIntensity = std::clamp(((weather.Rain - 0.6f) / 0.4f) *
+                                        std::min((weather.WindSpeed - 10.0f) / 6.0f, 1.0f) * 0.5f,
+                                    0.0f, 0.5f);
+
+    Mathematics::Vector3 cameraPosWS(0.0f, 10.0f, 0.0f);
+    bool hasCamera = false;
+    world.Query<ECS::Read<Components::Camera>, ECS::Read<Components::WorldTransform>>().Each(
+        [&](ECS::EntityHandle camEnt, const Components::Camera&, const Components::WorldTransform& camXf)
+        {
+            if (!hasCamera && world.IsComponentEnabled(camEnt, ECS::GetComponentTypeId<Components::Camera>()))
+            {
+                const Mathematics::WorldPosition wp = camXf.GetPosition();
+                cameraPosWS = Mathematics::Vector3(static_cast<float>(wp.X),
+                                                   static_cast<float>(wp.Y),
+                                                   static_cast<float>(wp.Z));
+                hasCamera = true;
+            }
+        });
+
+    float cloudBaseAltitudeY = 900.0f;
+    bool hasCloud = false;
+    world.Query<ECS::Read<Components::VolumetricClouds>>().Each(
+        [&](ECS::EntityHandle cloudEnt, const Components::VolumetricClouds& clouds)
+        {
+            if (!hasCloud && clouds.Enabled &&
+                world.IsComponentEnabled(cloudEnt, ECS::GetComponentTypeId<Components::VolumetricClouds>()))
+            {
+                cloudBaseAltitudeY = std::max(clouds.Altitude, 200.0f);
+                hasCloud = true;
+            }
+        });
+
+    LightningFeature::Get().UpdateWorld(world.GetWorldId(), seconds, stormIntensity,
+                                        cameraPosWS, cloudBaseAltitudeY, 0.0f);
 }
 }

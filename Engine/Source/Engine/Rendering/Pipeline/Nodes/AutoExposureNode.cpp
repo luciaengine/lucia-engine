@@ -1,4 +1,5 @@
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
+#include "Engine/Weather/LightningFeature.h"
 
 #include "Engine/Rendering/Exposure.h"
 #include "Engine/Rendering/ExposureReadbackFeature.h"
@@ -140,7 +141,9 @@ void AutoExposureNode::DeclareMetering(ViewDeclare& d, RenderGraph::RGBuffer exp
     if (!compensation.IsValid())
         return;
 
-    const float dt = m_DeltaTimeSeconds;
+    const float dt = Engine::LightningFeature::Get().IsExposureHoldActive(d.View.worldId)
+                         ? 0.0f
+                         : m_DeltaTimeSeconds;
     const uint32_t exposureMeter = lightsMeter ? 1u : 0u;
 
     // Pass 2: the metered average (picture: the histograms, geometry with the sky as a ceiling; lights:

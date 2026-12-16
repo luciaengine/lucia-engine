@@ -55,6 +55,8 @@ layout(set = 0, binding = 8, std140) uniform ShadowData
     vec4 ge_shadowReferenceDepth; // source-camera depth plane for mirror receivers
     uvec4 ge_terrainShadowField;
     vec4 ge_terrainShadowHeightSpan;
+    vec4 ge_cloudShadowRect;      // xy = center XZ rel, z = 1 / (2 * extent), w = strength
+    uvec4 ge_cloudShadowSource;   // x = bindless CloudShadowMap index, y = floatBitsToUint(cloudFloorRel)
 };
 
 #endif

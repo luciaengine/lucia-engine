@@ -81,6 +81,14 @@ layout(set = 0, binding = 4, std140) uniform CloudParamsBlock
     float detailOriginX;
     float detailOriginY;
     float detailOriginZ;
+    float lightningPosX;
+    float lightningPosY;
+    float lightningPosZ;
+    float lightningRadius;
+    float lightningColorR;
+    float lightningColorG;
+    float lightningColorB;
+    float lightningIntensity;
 } CloudParams;
 
 #if defined(GE_COMPAT_PROFILE)
@@ -337,6 +345,16 @@ void main()
         if (density > 0.0)
         {
             float lightTransmittance = LightMarch(rayPos, dirToLight);
+            if (CloudParams.lightningIntensity > 1.0e-4)
+            {
+                vec3 toBolt = vec3(CloudParams.lightningPosX, CloudParams.lightningPosY, CloudParams.lightningPosZ) - rayPos;
+                float r = max(CloudParams.lightningRadius, 1.0);
+                float dNorm = length(toBolt) / r;
+                float atten = 1.0 / (1.0 + 4.0 * dNorm * dNorm);
+                float flashLuma = dot(vec3(CloudParams.lightningColorR, CloudParams.lightningColorG, CloudParams.lightningColorB),
+                                      vec3(0.2126, 0.7152, 0.0722));
+                lightTransmittance += CloudParams.lightningIntensity * flashLuma * atten;
+            }
             lightEnergy += density * stepSize * transmittance * lightTransmittance * phaseVal;
             float contribution = density * stepSize * transmittance;
             depthWeightSum += contribution;

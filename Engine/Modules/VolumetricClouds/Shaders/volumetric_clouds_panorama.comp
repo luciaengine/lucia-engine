@@ -70,6 +70,14 @@ layout(set = 0, binding = 4, std140) uniform CloudParamsBlock
     float detailOriginX;
     float detailOriginY;
     float detailOriginZ;
+    float lightningPosX;
+    float lightningPosY;
+    float lightningPosZ;
+    float lightningRadius;
+    float lightningColorR;
+    float lightningColorG;
+    float lightningColorB;
+    float lightningIntensity;
 } CloudParams;
 
 #if defined(GE_COMPAT_PROFILE)

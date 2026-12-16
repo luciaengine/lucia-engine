@@ -67,6 +67,20 @@ layout(set = 0, binding = 2, std140) uniform CloudCompositeParamsBlock
     float sunColorB;
     float sunIntensity;
     float historyWeight;
+    float shapeOriginX;
+    float shapeOriginY;
+    float shapeOriginZ;
+    float detailOriginX;
+    float detailOriginY;
+    float detailOriginZ;
+    float lightningPosX;
+    float lightningPosY;
+    float lightningPosZ;
+    float lightningRadius;
+    float lightningColorR;
+    float lightningColorG;
+    float lightningColorB;
+    float lightningIntensity;
 } CloudParams;
 
 // The height fog in front of what each pixel shows (height_fog_pixel.glsl): the view depth the fog's

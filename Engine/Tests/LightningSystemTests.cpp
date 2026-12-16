@@ -5,6 +5,7 @@
 
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Weather/LightningFeature.h"
 #include "Engine/Weather/LightningSystem.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
@@ -166,11 +167,57 @@ TEST(LightningSystemTests, LightningBoltAndRainStreaksShaderPackagesAndNodeRegis
 
     Engine::Renderer::Pipeline::RenderPipelineNodeRegistry registry;
     Engine::Renderer::Pipeline::Nodes::RegisterEngineNodeTypes(registry);
-    const auto* info = registry.Find("RainStreaks");
-    ASSERT_NE(info, nullptr);
-    auto node = info->factory();
-    ASSERT_NE(node, nullptr);
-    EXPECT_STREQ(node->GetTypeName(), "RainStreaks");
+    for (const char* typeName : {"RainStreaks", "LightningBolt", "VolumetricCloudsWorldCoupling"})
+    {
+        const auto* info = registry.Find(typeName);
+        ASSERT_NE(info, nullptr) << typeName;
+        auto node = info->factory();
+        ASSERT_NE(node, nullptr) << typeName;
+        EXPECT_STREQ(node->GetTypeName(), typeName);
+    }
+}
+
+TEST(LightningSystemTests, LightningFeatureIsolatesWorldsDeliversThunderCuesAndPacksSegments)
+{
+    auto& feature = LightningFeature::Get();
+    feature.ClearAll();
+
+    const Mathematics::Vector3 cam(10.0f, 5.0f, 20.0f);
+    constexpr float kCloudBaseY = 850.0f;
+    constexpr float kGroundY = 0.0f;
+
+    feature.TriggerStrike(101ull, LightningKind::ToGround, cam, kCloudBaseY, kGroundY);
+    const ActiveWorldLightning world101 = feature.GetActiveState(101ull);
+    EXPECT_TRUE(world101.Flash.Active);
+    EXPECT_TRUE(feature.IsExposureHoldActive(101ull));
+    EXPECT_FALSE(feature.IsExposureHoldActive(202ull));
+    EXPECT_FALSE(world101.Segments.empty());
+
+    const ActiveWorldLightningGpu unshifted = feature.PackActiveSegmentsForGpu(101ull, {});
+    const Mathematics::Vector3 originOffset(1024.0f, 0.0f, -512.0f);
+    const ActiveWorldLightningGpu shifted = feature.PackActiveSegmentsForGpu(101ull, originOffset);
+    ASSERT_EQ(unshifted.Segments.size(), shifted.Segments.size());
+    ASSERT_FALSE(shifted.Segments.empty());
+    EXPECT_NEAR(shifted.Segments[0].ax, unshifted.Segments[0].ax - 1024.0f, 1e-2f);
+    EXPECT_NEAR(shifted.Segments[0].az, unshifted.Segments[0].az + 512.0f, 1e-2f);
+
+    int deliveredCues = 0;
+    uint64 lastWorld = 0;
+    feature.SetThunderCueSink(
+        [&](uint64 wid, const ThunderCue& cue)
+        {
+            if (cue.PeakAmplitude > 0.0f)
+            {
+                ++deliveredCues;
+                lastWorld = wid;
+            }
+        });
+    for (int i = 0; i < 120; ++i)
+        feature.UpdateWorld(101ull, 0.5f, 0.0f, cam, kCloudBaseY, kGroundY);
+    EXPECT_GT(deliveredCues, 0);
+    EXPECT_EQ(lastWorld, 101ull);
+
+    feature.ClearAll();
 }
 
 } // namespace

@@ -1161,6 +1161,10 @@ class RenderServices
     // the sampled read that orders those writes before the draw. PRODUCER arms only.
     void PublishMsmMoments(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                            Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture moments);
+    /// Publish the overhead cloud transmittance map computed this frame so world arms declare the
+    /// StorageWrite->Sampled barrier before bindless shader sampling.
+    void PublishCloudShadowMapRG(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+                                 Rendering::RenderGraph::RGTexture map);
 
     // Max simultaneously-shadowed point lights per view (design §5 product call;
     // default kDefaultPointShadowBudget). Set by ShadowMapNode from its config.
@@ -2315,6 +2319,7 @@ class RenderServices
         Rendering::RenderGraph::RGTexture AreaShadowMap{};  // pool import
         Rendering::RenderGraph::RGTexture SpotShadowMap{};  // pool import
         Rendering::RenderGraph::RGTexture PointShadowMap{}; // pool import, budget*6 atlas layers (M1)
+        Rendering::RenderGraph::RGTexture CloudShadowMap{}; // overhead volumetric cloud transmittance map
         // IBL bake outputs (engine-shared, feature-owned physicals). Imported here
         // ONCE per (view, frame); dedup-by-handle lands these on the SAME ids the
         // IBLGen bake's writes produced, forming the bake->world StorageWrite->Sampled

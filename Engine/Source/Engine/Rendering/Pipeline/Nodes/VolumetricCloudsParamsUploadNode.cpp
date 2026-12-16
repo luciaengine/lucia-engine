@@ -5,6 +5,8 @@
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
+#include "Engine/Weather/LightningFeature.h"
+#include "Mathematics/WorldPosition.h"
 
 #include <nlohmann/json.hpp>
 
@@ -75,8 +77,29 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     VolumetricCloudsParamsUBO ubo{};
     FillVolumetricCloudsParamsUBO(pp, ubo);
     // The march works relative to the view's render origin, the sector of the view parameters' relative frame.
+    Mathematics::Vector3Int renderOriginSector{};
     if (const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId))
-        FillVolumetricCloudsNoiseOrigin(CameraRenderOriginSector(*camera), ubo);
+    {
+        renderOriginSector = CameraRenderOriginSector(*camera);
+        FillVolumetricCloudsNoiseOrigin(renderOriginSector, ubo);
+    }
+
+    const ActiveWorldLightning lightning = LightningFeature::Get().GetActiveState(d.View.worldId);
+    if (lightning.Flash.Active && lightning.Flash.IlluminanceLux > 1.0f)
+    {
+        const double sectorSize = Mathematics::kWorldSectorSize;
+        const double originX = static_cast<double>(renderOriginSector.X) * sectorSize;
+        const double originY = static_cast<double>(renderOriginSector.Y) * sectorSize;
+        const double originZ = static_cast<double>(renderOriginSector.Z) * sectorSize;
+        ubo.lightningPosX = static_cast<float>(static_cast<double>(lightning.Flash.CloudOriginWS.x) - originX);
+        ubo.lightningPosY = static_cast<float>(static_cast<double>(lightning.Flash.CloudOriginWS.y) - originY);
+        ubo.lightningPosZ = static_cast<float>(static_cast<double>(lightning.Flash.CloudOriginWS.z) - originZ);
+        ubo.lightningRadius = 4500.0f;
+        ubo.lightningColorR = 0.78f;
+        ubo.lightningColorG = 0.88f;
+        ubo.lightningColorB = 1.0f;
+        ubo.lightningIntensity = std::clamp(lightning.Flash.IlluminanceLux / 8000.0f, 0.0f, 4.0f);
+    }
 
     // The cloud sun always tracks the primary directional light, with the sky
     // sun as fallback (ResolveFogSunLighting's chain). The resolved

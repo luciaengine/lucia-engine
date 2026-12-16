@@ -62,10 +62,19 @@ struct VolumetricCloudsParamsUBO
     float detailOriginX = 0.0f;
     float detailOriginY = 0.0f;
     float detailOriginZ = 0.0f;
+    // Active thunderstorm lightning illumination in render-origin-relative space.
+    float lightningPosX = 0.0f;
+    float lightningPosY = 0.0f;
+    float lightningPosZ = 0.0f;
+    float lightningRadius = 0.0f;
+    float lightningColorR = 0.0f;
+    float lightningColorG = 0.0f;
+    float lightningColorB = 0.0f;
+    float lightningIntensity = 0.0f;
 };
 
-static_assert(sizeof(VolumetricCloudsParamsUBO) == 192,
-              "VolumetricCloudsParamsUBO must be 192 bytes");
+static_assert(sizeof(VolumetricCloudsParamsUBO) == 224,
+              "VolumetricCloudsParamsUBO must be 224 bytes");
 
 /// Noise tiles per meter of the cloud shape volume at CloudScale 1. Mirror of kBaseScale in
 /// volumetric_clouds_march.frag.

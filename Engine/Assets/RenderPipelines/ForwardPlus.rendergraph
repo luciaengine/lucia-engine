@@ -87,6 +87,118 @@
       "type": "LightUpload"
     },
     {
+      "enabled": true,
+      "id": "CloudShapeNoiseBake",
+      "buffers": {
+        "NoiseMinMax": "CloudShapeNoiseMinMax"
+      },
+      "bufferUsages": {
+        "NoiseMinMax": "StorageWrite"
+      },
+      "dispatch": {
+        "x": 16,
+        "y": 16,
+        "z": 16
+      },
+      "runOnce": true,
+      "skipWhen": {
+        "volumetricCloudsActive": 0.0
+      },
+      "shaderPkg": "Shaders/volumetric_clouds_shape_noise.shaderpkg",
+      "targetTexture": "CloudShapeNoise",
+      "type": "ComputeShader"
+    },
+    {
+      "enabled": true,
+      "id": "CloudShapeNoiseNormalize",
+      "buffers": {
+        "NoiseMinMax": "CloudShapeNoiseMinMax"
+      },
+      "bufferUsages": {
+        "NoiseMinMax": "StorageRead"
+      },
+      "dispatch": {
+        "x": 16,
+        "y": 16,
+        "z": 16
+      },
+      "runOnce": true,
+      "skipWhen": {
+        "volumetricCloudsActive": 0.0
+      },
+      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
+      "targetTexture": "CloudShapeNoise",
+      "targetTextureReadWrite": true,
+      "type": "ComputeShader",
+      "shaderSourceOverrides": {
+        "wgsl": null
+      }
+    },
+    {
+      "enabled": true,
+      "id": "CloudDetailNoiseBake",
+      "buffers": {
+        "NoiseMinMax": "CloudDetailNoiseMinMax"
+      },
+      "bufferUsages": {
+        "NoiseMinMax": "StorageWrite"
+      },
+      "dispatch": {
+        "x": 4,
+        "y": 4,
+        "z": 4
+      },
+      "runOnce": true,
+      "skipWhen": {
+        "volumetricCloudsActive": 0.0
+      },
+      "shaderPkg": "Shaders/volumetric_clouds_detail_noise.shaderpkg",
+      "targetTexture": "CloudDetailNoise",
+      "type": "ComputeShader"
+    },
+    {
+      "enabled": true,
+      "id": "CloudDetailNoiseNormalize",
+      "buffers": {
+        "NoiseMinMax": "CloudDetailNoiseMinMax"
+      },
+      "bufferUsages": {
+        "NoiseMinMax": "StorageRead"
+      },
+      "dispatch": {
+        "x": 4,
+        "y": 4,
+        "z": 4
+      },
+      "runOnce": true,
+      "skipWhen": {
+        "volumetricCloudsActive": 0.0
+      },
+      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
+      "targetTexture": "CloudDetailNoise",
+      "targetTextureReadWrite": true,
+      "type": "ComputeShader",
+      "shaderSourceOverrides": {
+        "wgsl": null
+      }
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricCloudsParamsUpload",
+      "buffer": "CloudParams",
+      "type": "VolumetricCloudsParamsUpload"
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricCloudsWorldCoupling",
+      "cloudParams": "CloudParams",
+      "shapeNoise": "CloudShapeNoise",
+      "detailNoise": "CloudDetailNoise",
+      "shapeMinMax": "CloudShapeNoiseMinMax",
+      "detailMinMax": "CloudDetailNoiseMinMax",
+      "type": "VolumetricCloudsWorldCoupling"
+    },
+    {
       "bufferUsages": {
         "DepthMinMaxBuffer": "StorageWrite"
       },
@@ -347,108 +459,6 @@
     },
     {
       "enabled": true,
-      "id": "CloudShapeNoiseBake",
-      "buffers": {
-        "NoiseMinMax": "CloudShapeNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageWrite"
-      },
-      "dispatch": {
-        "x": 16,
-        "y": 16,
-        "z": 16
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_shape_noise.shaderpkg",
-      "targetTexture": "CloudShapeNoise",
-      "type": "ComputeShader"
-    },
-    {
-      "enabled": true,
-      "id": "CloudShapeNoiseNormalize",
-      "buffers": {
-        "NoiseMinMax": "CloudShapeNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageRead"
-      },
-      "dispatch": {
-        "x": 16,
-        "y": 16,
-        "z": 16
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
-      "targetTexture": "CloudShapeNoise",
-      "targetTextureReadWrite": true,
-      "type": "ComputeShader",
-      "shaderSourceOverrides": {
-        "wgsl": null
-      }
-    },
-    {
-      "enabled": true,
-      "id": "CloudDetailNoiseBake",
-      "buffers": {
-        "NoiseMinMax": "CloudDetailNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageWrite"
-      },
-      "dispatch": {
-        "x": 4,
-        "y": 4,
-        "z": 4
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_detail_noise.shaderpkg",
-      "targetTexture": "CloudDetailNoise",
-      "type": "ComputeShader"
-    },
-    {
-      "enabled": true,
-      "id": "CloudDetailNoiseNormalize",
-      "buffers": {
-        "NoiseMinMax": "CloudDetailNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageRead"
-      },
-      "dispatch": {
-        "x": 4,
-        "y": 4,
-        "z": 4
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
-      "targetTexture": "CloudDetailNoise",
-      "targetTextureReadWrite": true,
-      "type": "ComputeShader",
-      "shaderSourceOverrides": {
-        "wgsl": null
-      }
-    },
-    {
-      "enabled": true,
-      "id": "VolumetricCloudsParamsUpload",
-      "buffer": "CloudParams",
-      "type": "VolumetricCloudsParamsUpload"
-    },
-    {
-      "enabled": true,
       "id": "VolumetricCloudsMarch",
       "inputs": {
         "uDepth": "View.DepthResolved",
@@ -591,6 +601,15 @@
       ],
       "output": "VolumetricClouds",
       "type": "TransmissiveRender"
+    },
+    {
+      "enabled": true,
+      "id": "LightningBolt",
+      "output": "VolumetricClouds",
+      "depth": "View.DepthResolved",
+      "viewParams": "ViewParams",
+      "exposure": "ExposureHistory",
+      "type": "LightningBolt"
     },
     {
       "bufferUsages": { "uExposure": "Storage", "ViewParams": "ConstantBuffer", "HeightFogParams": "ConstantBuffer" },
@@ -822,9 +841,17 @@
     },
     {
       "enabled": true,
+      "id": "RainStreaks",
+      "input": "HDRFogGlow",
+      "output": "HDRRainStreaks",
+      "depth": "View.DepthResolved",
+      "type": "RainStreaks"
+    },
+    {
+      "enabled": true,
       "id": "HeatDistortion",
       "inputs": {
-        "uSceneColor": "HDRFogGlow",
+        "uSceneColor": "HDRRainStreaks",
         "uDepth": "View.DepthResolved"
       },
       "inputUsages": {
@@ -2708,6 +2735,11 @@
       "size": { "variables": {} }, "usage": ["RenderTarget", "ShaderResource"]
     },
     "HDRFogGlow": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT", "kind": "Texture", "scope": "PerView",
+      "size": { "variables": {} }, "usage": ["RenderTarget", "ShaderResource"]
+    },
+    "HDRRainStreaks": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT", "kind": "Texture", "scope": "PerView",
       "size": { "variables": {} }, "usage": ["RenderTarget", "ShaderResource"]

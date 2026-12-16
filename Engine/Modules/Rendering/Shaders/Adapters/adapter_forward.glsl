@@ -1350,6 +1350,7 @@ void main()
         // Use view-space Z (not Euclidean distance) so cascade splits match.
         float viewZ = (Cam.uVRel * vec4(vPosRel, 1.0)).z;
         shadowFactor = GE_SurfaceSunShadow(vPosRel, so.normalWS, viewZ, L, gl_FragCoord.xy);
+        shadowFactor *= GE_SampleCloudShadow(vPosRel, L);
         shadowTint = ge_lastShadowTint;
     #endif
     #ifdef GE_PRIMARY_LIGHT_OCCLUSION

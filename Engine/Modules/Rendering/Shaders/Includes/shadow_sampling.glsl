@@ -1236,10 +1236,37 @@ bool GE_GetShadowDebugColor(float shadowFactor, out vec3 outColor)
 // GE_SurfaceSunShadow that returns the shadow it already sampled.
 float GE_SurfaceSunShadow(vec3 posRel, vec3 normalWS, float linearDepth, vec3 lightDirWS, vec2 screenPos);
 
+// Sample the camera-centered overhead volumetric cloud transmittance map for `posRel` under
+// sun direction `dirL` (surface -> sun). Returns 1.0 when clouds are inactive, above the cloud
+// floor, outside the cloud shadow box, or in compat profile.
+float GE_SampleCloudShadow(vec3 posRel, vec3 dirL)
+{
+#if !defined(GE_COMPAT_PROFILE)
+    if (ge_cloudShadowSource.z == 0u || ge_cloudShadowRect.w <= 0.0 || dirL.y <= 0.01)
+        return 1.0;
+    float floorRel = uintBitsToFloat(ge_cloudShadowSource.y);
+    if (posRel.y >= floorRel)
+        return 1.0;
+    float t = (floorRel - posRel.y) / max(dirL.y, 0.05);
+    vec2 hitXZ = posRel.xz + dirL.xz * t;
+    vec2 uv = (hitXZ - ge_cloudShadowRect.xy) * ge_cloudShadowRect.z + 0.5;
+    vec2 edge = smoothstep(vec2(0.0), vec2(0.08), uv) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), uv));
+    float edgeMask = edge.x * edge.y;
+    if (edgeMask <= 0.0)
+        return 1.0;
+    float cloudT = textureLod(sampler2D(ge_BindlessTextures[nonuniformEXT(ge_cloudShadowSource.x)],
+                                        ge_linearClampSampler), uv, 0.0).r;
+    return mix(1.0, clamp(cloudT, 0.0, 1.0), ge_cloudShadowRect.w * edgeMask);
+#else
+    return 1.0;
+#endif
+}
+
 #else
 
 // No-op fallback when shadows are disabled.
 float GE_SampleShadow(vec3 posWS, vec3 normalWS, float linearDepth, vec3 lightDirWS, vec2 screenPos) { return 1.0; }
+float GE_SampleCloudShadow(vec3 posRel, vec3 dirL) { return 1.0; }
 bool GE_GetShadowDebugColor(float shadowFactor, out vec3 outColor) { outColor = vec3(0.0); return false; }
 
 #endif // HAS_SHADOWS

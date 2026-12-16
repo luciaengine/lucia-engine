@@ -205,6 +205,7 @@ set(ENGINE_SOURCES
     Source/Engine/Weather/RainShelter.cpp
     Source/Engine/Weather/WeatherSystem.cpp
     Source/Engine/Weather/LightningSystem.cpp
+    Source/Engine/Weather/LightningFeature.cpp
     Source/Engine/Rendering/Systems/SkyEnvironmentSystem.cpp
     Source/Engine/Rendering/Systems/SkySunDrivenFields.cpp
     Source/Engine/Rendering/Systems/AmbientLightSystem.cpp
@@ -390,6 +391,7 @@ set(ENGINE_HEADERS
 
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
+    Include/Engine/Weather/LightningFeature.h
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
@@ -620,6 +622,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/CpuTextureSource.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/CpuTextureInputNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsWorldCouplingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.cpp
 	Source/Engine/Rendering/FogSunLightingResolver.cpp
 	Source/Engine/Rendering/HeightFogParamsUBO.cpp
@@ -633,6 +636,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SunGlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/RainStreaksNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/LightningBoltNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp

@@ -20,6 +20,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LightUploadNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/LightningBoltNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/OcclusionCullP2Node.h"
 #include "Engine/Rendering/Pipeline/Nodes/OutlineNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/PathTracingNode.h"
@@ -39,6 +40,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/TransmissivePassNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsWorldCouplingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
@@ -249,6 +251,18 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         RenderPipelineNodeResourceFields{.RefKeys = {"buffer"}, .PublishKeys = {{"buffer", Names::Res::CloudParams}}});
 
     (void)registry.Register(
+        "VolumetricCloudsWorldCoupling",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<VolumetricCloudsWorldCouplingNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {{"cloudParams", RenderGraph::RGResourceKind::Buffer},
+                        "shapeNoise",
+                        "detailNoise",
+                        {"shapeMinMax", RenderGraph::RGResourceKind::Buffer},
+                        {"detailMinMax", RenderGraph::RGResourceKind::Buffer}}});
+
+    (void)registry.Register(
         "ColorGradeParamsUpload",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<ColorGradeParamsUploadNode>(); },
@@ -342,6 +356,17 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         { return std::make_unique<RainStreaksNode>(); },
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "output", "depth"},
+                                         .PublishKeys = {{"output", Names::View::Resolve}}});
+
+    (void)registry.Register(
+        "LightningBolt",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<LightningBoltNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {{"output", RenderGraph::RGResourceKind::Texture},
+                                                     {"depth", RenderGraph::RGResourceKind::Texture},
+                                                     {"viewParams", RenderGraph::RGResourceKind::Buffer},
+                                                     {"exposure", RenderGraph::RGResourceKind::Buffer}},
                                          .PublishKeys = {{"output", Names::View::Resolve}}});
 
     (void)registry.Register(

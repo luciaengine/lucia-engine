@@ -8,10 +8,13 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/SkyEnvironmentSource.h"
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
+#include "Mathematics/WorldPosition.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -20,12 +23,16 @@
 #include "TestDeviceHelper.h"
 
 #include <glm/gtc/packing.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -301,6 +308,95 @@ TEST_F(VolumetricCloudsWorldCouplingTest, SkyEnvironmentSourceFoldsCloudPanorama
     EXPECT_EQ(source.InputDigest(), digestWithoutClouds);
 
     m_Device->DestroyTexture(pano);
+}
+
+TEST(VolumetricCloudsWorldCouplingUnitTest, ShadowMapFeaturePublishesAndRebasesCloudShadowData)
+{
+    RenderServices rs;
+    ShadowMapRenderFeature feature;
+
+    ShadowMapRenderFeature::CloudShadowMapInfo info{};
+    info.CenterXRel = 120.0f;
+    info.CenterZRel = -80.0f;
+    info.ExtentMeters = 4000.0f;
+    info.Strength = 0.85f;
+    info.CloudFloorRel = 950.0f;
+    info.BindlessIndex = 42u;
+
+    ShadowDataGPU data{};
+    feature.AttachShadowDataUpload(7u, 11u, &data, rs);
+    feature.PublishCloudShadowMap(7u, 11u, info, rs);
+
+    EXPECT_NEAR(data.cloudShadowRect[0], 120.0f, 1e-4f);
+    EXPECT_NEAR(data.cloudShadowRect[1], -80.0f, 1e-4f);
+    EXPECT_NEAR(data.cloudShadowRect[2], 1.0f / 8000.0f, 1e-7f);
+    EXPECT_NEAR(data.cloudShadowRect[3], 0.85f, 1e-4f);
+    EXPECT_EQ(data.cloudShadowSource[0], 42u);
+    EXPECT_NEAR(std::bit_cast<float>(data.cloudShadowSource[1]), 950.0f, 1e-4f);
+    EXPECT_EQ(data.cloudShadowSource[2], 1u);
+
+    CameraData srcCam{};
+    srcCam.view = Mathematics::Matrix4x4::Identity();
+    srcCam.proj = Mathematics::Matrix4x4::Identity();
+    SetCameraEye(srcCam, Mathematics::WorldPosition(0.0, 0.0, 0.0));
+    CameraData dstCam{};
+    dstCam.view = Mathematics::Matrix4x4::Identity();
+    dstCam.proj = Mathematics::Matrix4x4::Identity();
+    const double sector = Mathematics::kWorldSectorSize;
+    SetCameraEye(dstCam, Mathematics::WorldPosition(sector, 0.0, -sector));
+    RebaseDirectionalShadowData(data, srcCam, dstCam);
+
+    const float sectorF = static_cast<float>(sector);
+    EXPECT_NEAR(data.cloudShadowRect[0], 120.0f - sectorF, 1e-2f);
+    EXPECT_NEAR(data.cloudShadowRect[1], -80.0f + sectorF, 1e-2f);
+}
+
+TEST(VolumetricCloudsWorldCouplingUnitTest, ForwardPlusWiresCloudCouplingLightningBoltAndRainStreaks)
+{
+    const std::filesystem::path graphPath =
+        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph";
+    std::ifstream in(graphPath);
+    ASSERT_TRUE(in.is_open()) << graphPath;
+    const nlohmann::json root = nlohmann::json::parse(in);
+
+    ASSERT_TRUE(root.contains("resources") && root["resources"].is_object());
+    EXPECT_TRUE(root["resources"].contains("HDRRainStreaks"));
+
+    std::unordered_map<std::string, size_t> indexById;
+    bool heatReadsRainStreaks = false;
+    const auto& passes = root["passes"];
+    for (size_t i = 0; i < passes.size(); ++i)
+    {
+        const std::string id = passes[i].value("id", "");
+        indexById[id] = i;
+        if (id == "HeatDistortion" && passes[i].contains("inputs"))
+            heatReadsRainStreaks = passes[i]["inputs"].value("uSceneColor", "") == "HDRRainStreaks";
+    }
+
+    EXPECT_TRUE(heatReadsRainStreaks);
+    const char* expectedOrder[] = {
+        "VolumetricCloudsParamsUpload",
+        "VolumetricCloudsWorldCoupling",
+        "CascadedShadowMap",
+        "IBLGen",
+        "World",
+        "VolumetricCloudsMarch",
+        "VolumetricCloudsResolve",
+        "VolumetricCloudsComposite",
+        "LateTransparent",
+        "LightningBolt",
+        "FogGlowFast",
+        "SunGlare",
+        "RainStreaks",
+        "HeatDistortion",
+    };
+    for (size_t i = 0; i + 1 < std::size(expectedOrder); ++i)
+    {
+        ASSERT_TRUE(indexById.contains(expectedOrder[i])) << expectedOrder[i];
+        ASSERT_TRUE(indexById.contains(expectedOrder[i + 1])) << expectedOrder[i + 1];
+        EXPECT_LT(indexById[expectedOrder[i]], indexById[expectedOrder[i + 1]])
+            << expectedOrder[i] << " must precede " << expectedOrder[i + 1];
+    }
 }
 
 } // namespace

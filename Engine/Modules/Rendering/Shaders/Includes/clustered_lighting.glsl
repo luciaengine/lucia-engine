@@ -550,6 +550,7 @@ vec3 GE_AccumulateClusteredLighting(
             dirAtten *= GE_SurfaceSunShadow(posRel, so.normalWS, linearDepth, dirL, screenPos);
             dirTint = ge_lastShadowTint;
         }
+        dirAtten *= GE_SampleCloudShadow(posRel, dirL);
 #endif
 #ifdef GE_PRIMARY_LIGHT_OCCLUSION
         // The surface's own relief or crown shadows the primary light as its cascade shadow does.

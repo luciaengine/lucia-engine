@@ -23,11 +23,13 @@ using GameEngine::Engine::Renderer::ShadowMapRenderFeature;
 
 TEST(ShadowDitherBasis, UboMatchesTheShaderBlock)
 {
-    // 464-byte core, four terrain grid vec4s, source, mirror depth, lit field and height span.
-    EXPECT_EQ(sizeof(ShadowDataGPU), 592u);
+    // 464-byte core, terrain grids, source, mirror depth, lit field, height span, and cloud shadow rect/source.
+    EXPECT_EQ(sizeof(ShadowDataGPU), 624u);
     EXPECT_EQ(offsetof(ShadowDataGPU, ShadowReferenceDepth), 544u);
     EXPECT_EQ(offsetof(ShadowDataGPU, terrainShadowField), 560u);
     EXPECT_EQ(offsetof(ShadowDataGPU, terrainShadowHeightSpan), 576u);
+    EXPECT_EQ(offsetof(ShadowDataGPU, cloudShadowRect), 592u);
+    EXPECT_EQ(offsetof(ShadowDataGPU, cloudShadowSource), 608u);
 }
 
 // The dark-ship gate. Defaulting anywhere else would change the look of every
