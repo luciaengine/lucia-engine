@@ -778,6 +778,8 @@ class MetalDevice : public IDevice
     uint64_t m_UploadCounter = 0;
     uint64_t m_GraphicsTimelineNext = 0;
     std::atomic<uint64_t> m_GraphicsTimelineLastSignalled{0};
+    SemaphoreHandle m_IdleDrainSemaphore{};
+    uint64_t m_IdleDrainValue = 0;
 
     // Written and read with m_ResourceMutex held.
     mutable uint64_t m_ResourceLookupCount = 0;

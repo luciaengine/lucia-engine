@@ -101,6 +101,8 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
         Shutdown();
         return false;
     }
+    m_IdleDrainSemaphore = CreateTimelineSemaphore(0);
+    m_IdleDrainValue = 0;
     if (IsMetal4Available(m_Device) && !InitializeMetal4())
     {
         Logger::Log::Warning("MetalDevice: Metal 4 command path unavailable; using the Metal 3 path");
@@ -491,6 +493,8 @@ void MetalDevice::Shutdown()
         m_Semaphores.Clear();
         m_UploadSemaphore = SemaphoreHandle{};
         m_GraphicsTimeline = SemaphoreHandle{};
+        m_IdleDrainSemaphore = SemaphoreHandle{};
+        m_IdleDrainValue = 0;
 
         m_DescriptorSets.ForEach([](::GenerationalVector::Handle, MetalDescriptorSet& set) {
             if (set.ownsArgumentBuffer)
@@ -1764,6 +1768,32 @@ void MetalDevice::WaitForIdle()
     // No new command buffer allocation is needed when memory is exhausted.
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot)
         WaitForSlotCommandBuffers(slot);
+    // On Metal 4, explicit QueueSubmit signals execute via MTL4CommandQueue::signalEvent
+    // after the command buffer's commit feedback retires the slot counter. Drain every
+    // Metal 4 queue through a pre-allocated shared event so all prior signalEvent calls
+    // are visible to QueryGpuSyncToken immediately when WaitForIdle returns.
+    if (UsesMetal4() && m_Metal4 != nullptr && m_IdleDrainSemaphore.IsValid() &&
+        GetDeviceHealth() == DeviceHealth::Healthy)
+    {
+        for (const QueueType queueType : {QueueType::Graphics, QueueType::Compute, QueueType::Transfer})
+        {
+            if (MTL4::CommandQueue* queue = m_Metal4->GetQueue(queueType))
+            {
+                uint64_t targetValue = 0;
+                {
+                    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+                    if (MetalSemaphore* sem = m_Semaphores.Get(ToGeneric(m_IdleDrainSemaphore));
+                        sem != nullptr && sem->event != nullptr)
+                    {
+                        targetValue = ++m_IdleDrainValue;
+                        queue->signalEvent(sem->event, targetValue);
+                    }
+                }
+                if (targetValue != 0)
+                    WaitTimelineSemaphoreValue(m_IdleDrainSemaphore, targetValue);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

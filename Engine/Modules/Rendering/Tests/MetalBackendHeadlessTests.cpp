@@ -1242,6 +1242,48 @@ TEST(MetalResources, LastSubmissionTokenCompletesAfterTheGraphicsSubmit)
     device->Shutdown();
 }
 
+TEST(MetalResources, WaitForIdleGuaranteesLastSubmissionTokenIsComplete)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+
+    constexpr size_t kSize = size_t(16) << 20;
+    BufferDesc sourceDesc{};
+    sourceDesc.size = kSize;
+    sourceDesc.usage = static_cast<uint32_t>(BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    BufferHandle source = device->CreateBuffer(sourceDesc);
+    BufferHandle mirror = device->CreateReadbackBuffer(kSize, "WaitForIdleTimeline.Mirror");
+    SemaphoreHandle explicitTimeline = device->CreateTimelineSemaphore(0);
+    ASSERT_TRUE(source.IsValid());
+    ASSERT_TRUE(mirror.IsValid());
+    ASSERT_TRUE(explicitTimeline.IsValid());
+
+    for (int submit = 0; submit < 64; ++submit)
+    {
+        const uint64_t signalValue = static_cast<uint64_t>(submit) + 1u;
+        auto commandList = device->CreateCommandList(IDevice::QueueType::Graphics);
+        commandList->Begin();
+        commandList->CopyBuffer(source, mirror, kSize, 0, 0);
+        commandList->End();
+        const std::vector<std::pair<SemaphoreHandle, uint64_t>> signals = {{explicitTimeline, signalValue}};
+        ASSERT_TRUE(device->QueueSubmit(IDevice::QueueType::Graphics, {commandList.get()}, {}, signals));
+        const IDevice::GpuSyncToken token = device->LastSubmissionToken(IDevice::QueueType::Graphics);
+        const IDevice::GpuSyncToken explicitToken{explicitTimeline, signalValue};
+        ASSERT_TRUE(token.IsValid()) << "submit " << submit;
+        device->WaitForIdle();
+        ASSERT_EQ(device->QueryGpuSyncToken(token), IDevice::GpuSyncStatus::Complete) << "submit " << submit;
+        ASSERT_EQ(device->QueryGpuSyncToken(explicitToken), IDevice::GpuSyncStatus::Complete) << "explicit submit " << submit;
+    }
+
+    device->DestroySemaphore(explicitTimeline);
+    device->DestroyBuffer(mirror);
+    device->DestroyBuffer(source);
+    device->Shutdown();
+}
+
 TEST(MetalResources, PreviousFrameGraphicsCompleteFollowsTheNewestGraphicsSubmission)
 {
     auto device = CreateHeadlessMetalDevice();
