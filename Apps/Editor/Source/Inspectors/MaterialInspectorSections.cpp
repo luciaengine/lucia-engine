@@ -1,24 +1,40 @@
 #include "Inspectors/MaterialInspectorSections.h"
 
+#include "AssetCore/GUID.h"
+#include "Assets/AssetManager.h"
+#include "Assets/AssetRegistry.h"
+#include "Assets/MaterialAsset.h"
+#include "Core/Engine.h"
 #include "Editor/Materials/MaterialBlendMode.h"
+#include "Editor/Settings/Render/RenderProjectSettings.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialDeformationMargins.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialVertexAnimation.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "Logger/Logger.h"
 #include "Rendering/Materials/MaterialAlphaMode.h"
 #include "Rendering/Materials/MaterialBlend/MaterialBlend.h"
 #include "Rendering/Materials/MaterialDocument.h"
+#include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/InspectorNotice.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Slider.h"
+#include "UI/Controls/TextField.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
+#include <filesystem>
 #include <format>
 #include <string>
 #include <vector>
@@ -278,6 +294,264 @@ void AddMaterialDeformationRows(UIElement* parent, const Engine::Renderer::Mater
                               envelope.Meters, envelope.ScaledBy, margin.Meters);
     }
     InspectorUI::AddReadoutRow(parent, "Deformation Envelope", kEnvelopeTooltip, text, tooltip.c_str());
+}
+
+namespace
+{
+
+uint32_t NonZeroVirtualMaterialBundleId(const GUID& guid, const std::string& bundleKey)
+{
+    if (!guid.IsNull())
+    {
+        uint8 raw[GUID::kSize]{};
+        guid.WriteBytes(raw);
+        uint64_t hi = 0u;
+        uint64_t lo = 0u;
+        std::memcpy(&hi, raw, sizeof(uint64_t));
+        std::memcpy(&lo, raw + sizeof(uint64_t), sizeof(uint64_t));
+        const uint64_t mixed = hi ^ (lo * 0x9e3779b97f4a7c15ull);
+        const uint32_t folded = static_cast<uint32_t>(mixed ^ (mixed >> 32u));
+        return folded != 0u ? folded : 1u;
+    }
+
+    uint64_t hash = 14695981039346656037ull;
+    for (unsigned char c : bundleKey)
+    {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    const uint32_t folded = static_cast<uint32_t>(hash ^ (hash >> 32u));
+    return folded != 0u ? folded : 1u;
+}
+
+std::filesystem::path ResolveMaterialTextureSlotPath(const MaterialDocument& doc, const char* slotName,
+                                                     const std::filesystem::path& assetRoot,
+                                                     const AssetRegistry& registry)
+{
+    namespace fs = std::filesystem;
+    if (const auto texIt = doc.textures.find(slotName);
+        texIt != doc.textures.end() && !texIt->second.empty())
+    {
+        const GUID texGuid(texIt->second);
+        if (!texGuid.IsNull())
+        {
+            AssetMetadata meta{};
+            if (registry.TryGetAssetMetadata(texGuid, meta) && !meta.Path.empty())
+            {
+                const fs::path resolved = registry.ResolveRelativeAssetPath(meta.Path);
+                if (!resolved.empty() && fs::exists(resolved))
+                    return resolved;
+                if (!assetRoot.empty() && fs::exists(assetRoot / meta.Path))
+                    return assetRoot / meta.Path;
+            }
+        }
+        const fs::path rawPath(texIt->second);
+        if (rawPath.is_absolute() && fs::exists(rawPath))
+            return rawPath;
+        if (!assetRoot.empty() && fs::exists(assetRoot / rawPath))
+            return assetRoot / rawPath;
+    }
+
+    if (const auto pathIt = doc.texturePaths.find(slotName);
+        pathIt != doc.texturePaths.end() && !pathIt->second.empty())
+    {
+        const fs::path rel(pathIt->second);
+        if (rel.is_absolute() && fs::exists(rel))
+            return rel;
+        if (!assetRoot.empty() && fs::exists(assetRoot / rel))
+            return assetRoot / rel;
+        const fs::path resolved = registry.ResolveRelativeAssetPath(rel);
+        if (!resolved.empty() && fs::exists(resolved))
+            return resolved;
+    }
+
+    return {};
+}
+
+std::filesystem::path ResolveVmatOutputPath(const std::filesystem::path& assetRoot,
+                                            const std::string& bundleRelPath)
+{
+    namespace fs = std::filesystem;
+    const fs::path raw(bundleRelPath);
+    if (raw.is_absolute() || assetRoot.empty())
+        return raw;
+    const fs::path normalized = raw.lexically_normal();
+    const std::string gen = normalized.generic_string();
+    if (gen.rfind("Assets/", 0u) == 0u)
+        return assetRoot / gen.substr(7u);
+    return assetRoot / normalized;
+}
+
+std::string DeriveDefaultVmatRelativePath(const MaterialAsset* mat, const std::filesystem::path& assetRoot)
+{
+    namespace fs = std::filesystem;
+    if (mat && !mat->GetPath().empty())
+    {
+        fs::path matPath = mat->GetPath();
+        std::error_code ec;
+        if (!assetRoot.empty())
+        {
+            fs::path rel = fs::relative(matPath, assetRoot, ec);
+            if (!ec && !rel.empty() && rel.generic_string().rfind("..", 0u) != 0u)
+                return rel.replace_extension(".vmat").generic_string();
+        }
+        return "VirtualMaterials/" + matPath.stem().string() + ".vmat";
+    }
+    return "VirtualMaterials/material.vmat";
+}
+
+} // namespace
+
+void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, const MaterialDocument& doc,
+                                       const SaveMaterialDocumentFn& saveDoc)
+{
+    if (!parent || !mat)
+        return;
+
+    const bool expanded = !doc.virtualMaterialBundle.empty();
+    std::unique_ptr<Foldout> section = MakeMaterialSection("Virtual Material", expanded);
+    UIElement* content = section->GetContentContainer();
+
+    constexpr const char* kBundleTooltip =
+        "Asset-relative path to a cooked virtual material bundle (.vmat) for GPU page streaming.";
+    TextField* bundleField = InspectorUI::AddTextRow(content, "Bundle (.vmat)", doc.virtualMaterialBundle, kBundleTooltip);
+    if (bundleField)
+    {
+        bundleField->SetOnValueChanged([doc, saveDoc](const std::string& value)
+        {
+            if (value == doc.virtualMaterialBundle)
+                return;
+            MaterialDocument updated = doc;
+            updated.virtualMaterialBundle = value;
+            if (value.empty())
+                updated.virtualMaterialBundleId = 0u;
+            if (saveDoc)
+                saveDoc(updated, "Edit Virtual Material Bundle", "Bundle (.vmat)");
+        });
+    }
+
+    uint32_t effectiveBundleId = doc.virtualMaterialBundleId;
+    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+    {
+        if (const Engine::Renderer::Material* runtime = rs->Materials().Registry().Find(mat->GetGUID()))
+        {
+            if (runtime->GetVirtualMaterialBundleId() != 0u)
+                effectiveBundleId = runtime->GetVirtualMaterialBundleId();
+        }
+    }
+
+    const std::string idReadout = effectiveBundleId != 0u
+                                      ? std::format("0x{:08X} ({})", effectiveBundleId, effectiveBundleId)
+                                      : std::string("Unassigned");
+    InspectorUI::AddReadoutRow(content, "Bundle Id",
+                               "Runtime virtual material directory bundle identifier.",
+                               idReadout, nullptr);
+
+    std::string residencyText = "Live Residency: inactive";
+    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+    {
+        if (const auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        {
+            const auto report = vm->ReportDiagnostics();
+            uint32_t activeViews = 0u;
+            uint32_t residentPages = 0u;
+            uint64_t uploads = 0u;
+            for (const auto& view : report.Views)
+            {
+                if (effectiveBundleId != 0u &&
+                    std::find(view.ResidentBundleIds.begin(), view.ResidentBundleIds.end(),
+                              effectiveBundleId) != view.ResidentBundleIds.end())
+                {
+                    ++activeViews;
+                    residentPages += view.ResidentFinePages;
+                    uploads += view.TotalPagesUploaded;
+                }
+            }
+            if (activeViews > 0u)
+            {
+                residencyText = std::format("Live Residency: {} view(s), {} fine pages, {} uploads",
+                                            activeViews, residentPages, uploads);
+            }
+            else if (!doc.virtualMaterialBundle.empty())
+            {
+                residencyText = "Live Residency: awaiting view demand";
+            }
+        }
+    }
+    Label* statusLine = AddMaterialLine(content, residencyText);
+
+    if (UIElement* actionCell = InspectorUI::AddActionRow(content, "material-vmat-action-row"))
+    {
+        auto cookBtn = std::make_unique<Button>();
+        cookBtn->SetText("Cook .vmat Bundle");
+        cookBtn->AddClass("inspector-button");
+        cookBtn->SetOnClick([mat, doc, saveDoc, statusLine](UIEvent&)
+        {
+            namespace fs = std::filesystem;
+            AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+            fs::path assetRoot = EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
+            if (assetRoot.empty())
+                assetRoot = registry.GetAssetRoot();
+
+            fs::path albedo = ResolveMaterialTextureSlotPath(doc, "albedoMap", assetRoot, registry);
+            if (albedo.empty())
+                albedo = ResolveMaterialTextureSlotPath(doc, "baseColorMap", assetRoot, registry);
+            if (albedo.empty())
+            {
+                if (statusLine)
+                    statusLine->SetText("Cook skipped: assign an Albedo texture slot first.");
+                Logger::Log::Warning("MaterialInspector: cannot cook .vmat without an Albedo texture");
+                return;
+            }
+
+            fs::path normal = ResolveMaterialTextureSlotPath(doc, "normalMap", assetRoot, registry);
+            fs::path orm = ResolveMaterialTextureSlotPath(doc, "metallicRoughnessMap", assetRoot, registry);
+            if (orm.empty())
+                orm = ResolveMaterialTextureSlotPath(doc, "roughnessMap", assetRoot, registry);
+            if (orm.empty())
+                orm = ResolveMaterialTextureSlotPath(doc, "aoMap", assetRoot, registry);
+            if (orm.empty())
+                orm = ResolveMaterialTextureSlotPath(doc, "metallicMap", assetRoot, registry);
+
+            const std::string bundleRel = !doc.virtualMaterialBundle.empty()
+                                              ? doc.virtualMaterialBundle
+                                              : DeriveDefaultVmatRelativePath(mat, assetRoot);
+            const fs::path outVmat = ResolveVmatOutputPath(assetRoot, bundleRel);
+            const uint32_t bundleId = doc.virtualMaterialBundleId != 0u
+                                          ? doc.virtualMaterialBundleId
+                                          : NonZeroVirtualMaterialBundleId(mat->GetGUID(), bundleRel);
+
+            const Rendering::VirtualMaterialProjectSettings vmSettings =
+                LoadProjectVirtualMaterialSettings(EngineCore::GetInstance().GetWorkspaceRoot());
+
+            Engine::Renderer::VirtualMaterialFileCookRequest req{};
+            req.BundleId = bundleId;
+            req.AlbedoPath = albedo;
+            req.NormalPath = normal;
+            req.OrmPath = orm;
+            req.OutputVmatPath = outVmat;
+            req.Encoding = vmSettings.Encoding;
+            req.FallbackToRgba8 = true;
+
+            std::string cookErr;
+            if (!Engine::Renderer::CookVirtualMaterialBundleFromFiles(req, cookErr))
+            {
+                if (statusLine)
+                    statusLine->SetText("Cook failed: " + cookErr);
+                Logger::Log::Error("MaterialInspector: failed cooking '{}': {}", outVmat.string(), cookErr);
+                return;
+            }
+
+            MaterialDocument updated = doc;
+            updated.virtualMaterialBundle = bundleRel;
+            updated.virtualMaterialBundleId = bundleId;
+            if (saveDoc)
+                saveDoc(updated, "Cook Virtual Material Bundle", "Cook .vmat Bundle");
+        });
+        actionCell->AddChild(std::move(cookBtn));
+    }
+
+    parent->AddChild(std::move(section));
 }
 
 } // namespace GameEngine::Editor

@@ -160,6 +160,18 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     void SetDefaultMipBias(float mipBias);
     float DefaultMipBias() const;
 
+    /// Sets project-wide defaults and applies them cleanly across existing views/world pools.
+    void ApplyProjectConfiguration(const PageStreaming::VirtualMaterialPoolBudget& defaultBudget,
+                                   bool shareWorldPoolByDefault, VirtualMaterialDebugMode debugMode,
+                                   float mipBias, const std::filesystem::path& assetRoot = {});
+    const PageStreaming::VirtualMaterialPoolBudget& DefaultBudget() const;
+    bool DefaultWorldPoolSharing() const;
+
+    /// Returns valid virtual-material inputs already published onto `frame` for `worldId`
+    /// (or any valid published view pool when `worldId == 0`), without mutating graph state.
+    VirtualMaterialViewInputs FindPublishedInputs(const Rendering::RenderGraph::RGFrame& frame,
+                                                  uint64_t worldId = 0u) const;
+
     /// Returns true when `viewId`'s pool has at least one admitted bundle.
     bool HasAdmittedBundles(Rendering::ViewId viewId) const;
 
@@ -348,6 +360,9 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     std::filesystem::path m_AssetRoot{};
     VirtualMaterialDebugMode m_DefaultDebugMode = VirtualMaterialDebugMode::None;
     float m_DefaultMipBias = 0.0f;
+    bool m_HasDefaultBudget = false;
+    PageStreaming::VirtualMaterialPoolBudget m_DefaultBudget{};
+    bool m_DefaultWorldPoolSharing = false;
     bool m_FeedbackLoadAttempted = false;
     std::unique_ptr<Rendering::ShaderMeta> m_FeedbackMeta;
     Rendering::ComputePipelineId m_FeedbackPipeline{};

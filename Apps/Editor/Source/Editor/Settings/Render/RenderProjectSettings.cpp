@@ -10,6 +10,7 @@
 #include "Engine/Rendering/DynamicResolutionController.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "Logger/Logger.h"
 #include "Types/StringUtils.h"
@@ -204,6 +205,20 @@ void ApplyProjectRenderSettings(Engine::Renderer::RenderServices& renderServices
 
     Rendering::LodProjectSettings::ReadFrom(rendering, store.GetFilePath()).ApplyTo(renderServices);
 
+    std::filesystem::path assetRoot;
+    if (!store.GetFilePath().empty())
+    {
+        const std::filesystem::path editorDir = store.GetFilePath().parent_path();
+        const std::filesystem::path projectDir =
+            editorDir.filename() == ".Editor" ? editorDir.parent_path() : editorDir;
+        if (!projectDir.empty())
+        {
+            const std::filesystem::path candidateAssets = projectDir / "Assets";
+            assetRoot = std::filesystem::exists(candidateAssets) ? candidateAssets : projectDir;
+        }
+    }
+    Rendering::VirtualMaterialProjectSettings::ReadFrom(rendering).ApplyTo(renderServices, assetRoot);
+
     // The render layer names are one table for the process, not per RenderServices, so every window's
     // apply sets the same names.
     Rendering::SetRenderLayerNames(Rendering::RenderLayerNames::ReadFrom(rendering));
@@ -250,6 +265,46 @@ bool SaveProjectAntiAliasingSettings(const std::filesystem::path& workspaceRoot,
     if (!store.Save(&error))
     {
         Logger::Log::Error("Editor: failed to save project anti-aliasing settings: {}", error);
+        return false;
+    }
+    return true;
+}
+
+Rendering::VirtualMaterialProjectSettings GetVirtualMaterialSettings(const SettingsStore& store)
+{
+    return Rendering::VirtualMaterialProjectSettings::ReadFrom(FindRenderingSettings(store));
+}
+
+void SetVirtualMaterialSettings(SettingsStore& store,
+                                const Rendering::VirtualMaterialProjectSettings& settings)
+{
+    nlohmann::json rendering = FindRenderingSettings(store);
+    settings.WriteTo(rendering);
+    store.SetJson("rendering", rendering);
+}
+
+Rendering::VirtualMaterialProjectSettings LoadProjectVirtualMaterialSettings(
+    const std::filesystem::path& workspaceRoot)
+{
+    SettingsStore store = OpenProjectSettings(workspaceRoot);
+    std::string error;
+    (void)store.Load(&error);
+    return GetVirtualMaterialSettings(store);
+}
+
+bool SaveProjectVirtualMaterialSettings(const std::filesystem::path& workspaceRoot,
+                                        const Rendering::VirtualMaterialProjectSettings& settings)
+{
+    if (workspaceRoot.empty())
+        return false;
+
+    SettingsStore store = OpenProjectSettings(workspaceRoot);
+    std::string error;
+    (void)store.Load(&error);
+    SetVirtualMaterialSettings(store, settings);
+    if (!store.Save(&error))
+    {
+        Logger::Log::Error("Editor: failed to save project virtual material settings: {}", error);
         return false;
     }
     return true;

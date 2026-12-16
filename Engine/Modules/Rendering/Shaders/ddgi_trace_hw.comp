@@ -137,6 +137,7 @@ void GE_DDGITraceRay(GE_DDGIGridInfo grid, int probeIdx, vec3 probePosWS, uint r
     vec2 hitUV = GE_DDGITriangleUV(mesh, primitiveIdx,
                                    rayQueryGetIntersectionBarycentricsEXT(rq, true));
     vec2 mapUV = hitUV * maps.UvTransform.xy + maps.UvTransform.zw;
+    const vec3 baseColorFactor = albedo;
     albedo = GE_DDGIApplyAlbedoMap(albedo, maps.Layers.x, mapUV);
     emissive = GE_DDGIApplyEmissiveMap(emissive, maps.Layers.y, mapUV);
     // Published as a sphere-proxy light (GPUInstance flag bit 6), so the NEE
@@ -145,8 +146,10 @@ void GE_DDGITraceRay(GE_DDGIGridInfo grid, int probeIdx, vec3 probePosWS, uint r
     // which is exactly why this exclusion is not optional.
     if ((inst.flags & GE_DDGI_INSTANCE_FLAG_GI_EMITTER) != 0u)
         emissive = vec3(0.0);
-    albedo = GE_DDGIDiffuseAlbedo(albedo,
-                                  GE_DDGIApplyMetallicMap(GE_DDGIMatMetalRough(mat).x, maps.Layers.z, mapUV));
+    float hitMetallic = GE_DDGIApplyMetallicMap(GE_DDGIMatMetalRough(mat).x, maps.Layers.z, mapUV);
+    GE_DDGIApplyVirtualMaterial(mat.VirtualMaterialBundleId, mapUV, baseColorFactor,
+                                GE_DDGIMatMetalRough(mat).x, albedo, hitMetallic);
+    albedo = GE_DDGIDiffuseAlbedo(albedo, hitMetallic);
 
     float traceBias = grid.minCellWS * GE_DDGI_TRACE_SURFACE_BIAS_CELL;
     vec3 direct = GE_DDGIEvaluateDirectNEE(uTlas, hitPosWS, hitNormalWS, albedo,

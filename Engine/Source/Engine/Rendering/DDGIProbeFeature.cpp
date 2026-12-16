@@ -22,6 +22,8 @@
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"  // Pipeline::Nodes::Detail::BindStorageImageByName
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Matrix4x4.h"
@@ -190,6 +192,8 @@ DDGIProbeFeature::~DDGIProbeFeature()
     m_VariabilityRing.Destroy(m_Device);
     if (m_ProbeStateFallback.IsValid() && m_Device)
         m_Device->DestroyBuffer(m_ProbeStateFallback);
+    if (m_VmFallbackTableBuffer.IsValid() && m_Device)
+        m_Device->DestroyBuffer(m_VmFallbackTableBuffer);
     if (m_SceneAS && m_TlasSlot.IsValid())
         m_SceneAS->ReleaseTlasChannel(m_TlasSlot);
     for (const RetiredBuffer& r : m_RetiredInstanceBuffers)
@@ -264,6 +268,7 @@ void DDGIProbeFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     m_AtlasSampler = {};
     m_GlossyResolveDepthSampler = {};
     m_ProbeStateFallback = {};
+    m_VmFallbackTableBuffer = {};
     m_RetiredInstanceBuffers.clear();
     m_TlasInstanceStaging = {};
     m_StagedInstanceHash = 0;
@@ -1002,6 +1007,28 @@ DDGIProbeFeature::ProbeStateBinding DDGIProbeFeature::GetProbeStateBinding()
     return ResolveProbeStateBinding(m_C0);
 }
 
+Rendering::BufferHandle DDGIProbeFeature::EnsureVmFallbackTableBuffer()
+{
+    constexpr uint64_t kVmFallbackTableBytes = 16u;
+    if (!m_VmFallbackTableBuffer.IsValid() && m_Device)
+    {
+        Rendering::BufferDesc desc{};
+        desc.size = kVmFallbackTableBytes;
+        desc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
+        desc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+        desc.flags = Rendering::BufferCreateFlags::PersistentlyMapped;
+        desc.debugName = "DDGI.VirtualMaterialPageTable.Fallback";
+        m_VmFallbackTableBuffer = m_Device->CreateBuffer(desc);
+        if (void* mapped = m_VmFallbackTableBuffer.IsValid()
+                               ? m_Device->MapBuffer(m_VmFallbackTableBuffer)
+                               : nullptr)
+        {
+            std::memset(mapped, 0, static_cast<size_t>(kVmFallbackTableBytes));
+        }
+    }
+    return m_VmFallbackTableBuffer;
+}
+
 DDGIProbeFeature::ProbeStateBinding DDGIProbeFeature::GetProbeStateBindingFine()
 {
     return ResolveProbeStateBinding(m_C1);
@@ -1508,7 +1535,7 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
         frame.AddComputePass(
             names.TraceHW, Rendering::PassPhase::kDefault,
             [mapAtlasRG, mapAtlasTracked, skyIrradianceRG, rayRG, irradianceRG, depthAtlasRG,
-             probeStateRG, tlasRG, &tracePipe](RG::RGPassBuilder& p)
+             probeStateRG, tlasRG, vmInputs = shared.VirtualMaterials, &tracePipe](RG::RGPassBuilder& p)
             {
                 p.UsePipeline(tracePipe);
                 p.PreventCulling();
@@ -1517,6 +1544,8 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                     p.Read(mapAtlasRG, RG::RGTextureRead::Sampled);
                 if (skyIrradianceRG.IsValid())
                     p.Read(skyIrradianceRG, RG::RGTextureRead::Sampled);
+                if (vmInputs.IsValid())
+                    ReadVirtualMaterialInputs(p, vmInputs, Rendering::MaterialKeyword::VirtualMaterialTextures);
                 p.Write(rayRG, RG::RGBufferWrite::Storage);
                 p.Read(probeStateRG, RG::RGBufferRead::Storage);
                 p.Read(irradianceRG, RG::RGTextureRead::Sampled);
@@ -1534,6 +1563,8 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
              probeStateBytesTrace, mapAtlas = shared.MapAtlas,
              mapSampler = shared.MapSampler, mapTable = shared.MapTable,
              mapTableBytes = shared.MapTableBytes,
+             vmInputs = shared.VirtualMaterials, vmFallbackTable = shared.VmFallbackTable,
+             vmFallbackArray = shared.VmFallbackArray, vmFallbackSampler = shared.VmFallbackSampler,
              skinnedRowMap = shared.SkinnedRowMapBuffer, skinnedRowMapOffset = shared.SkinnedRowMapOffset,
              skinnedRowMapBytes = shared.SkinnedRowMapBytes, skinnedGeomRows = shared.SkinnedGeomRowsBuffer,
              skinnedGeomRowsOffset = shared.SkinnedGeomRowsOffset,
@@ -1577,6 +1608,41 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                     wd.AddCombinedImageSampler("ge_ddgiMapAtlas", mapAtlas, mapSampler);
                 if (mapTable.IsValid())
                     wd.AddStorageBuffer("DDGIMapTable", mapTable, 0, mapTableBytes);
+                {
+                    const Rendering::BufferHandle liveTable =
+                        vmInputs.IsValid() ? ctx.GetBuffer(vmInputs.PageTable) : Rendering::BufferHandle{};
+                    const Rendering::TextureHandle liveColor =
+                        vmInputs.IsValid() ? ctx.GetTexture(vmInputs.ColorPool) : Rendering::TextureHandle{};
+                    const Rendering::TextureHandle liveNormal =
+                        vmInputs.IsValid() ? ctx.GetTexture(vmInputs.NormalPool) : Rendering::TextureHandle{};
+                    const Rendering::TextureHandle liveOrm =
+                        vmInputs.IsValid() ? ctx.GetTexture(vmInputs.OrmPool) : Rendering::TextureHandle{};
+                    const bool liveVmReady = liveTable.IsValid() && liveColor.IsValid() &&
+                                             liveNormal.IsValid() && liveOrm.IsValid() &&
+                                             vmInputs.PoolSampler.IsValid();
+                    if (liveVmReady)
+                    {
+                        wd.TryAddStorageBuffer("VirtualMaterialPageTableBuffer", liveTable,
+                                               vmInputs.PageTableOffset, vmInputs.PageTableBytes);
+                        wd.TryAddTexture("ge_virtualMaterialColorPoolTex", liveColor);
+                        wd.TryAddTexture("ge_virtualMaterialNormalPoolTex", liveNormal);
+                        wd.TryAddTexture("ge_virtualMaterialOrmPoolTex", liveOrm);
+                        wd.TryAddSampler("ge_virtualMaterialSampler", vmInputs.PoolSampler);
+                    }
+                    else
+                    {
+                        if (vmFallbackTable.IsValid())
+                            wd.TryAddStorageBuffer("VirtualMaterialPageTableBuffer", vmFallbackTable, 0, 16u);
+                        if (vmFallbackArray.IsValid())
+                        {
+                            wd.TryAddTexture("ge_virtualMaterialColorPoolTex", vmFallbackArray);
+                            wd.TryAddTexture("ge_virtualMaterialNormalPoolTex", vmFallbackArray);
+                            wd.TryAddTexture("ge_virtualMaterialOrmPoolTex", vmFallbackArray);
+                        }
+                        if (vmFallbackSampler.IsValid())
+                            wd.TryAddSampler("ge_virtualMaterialSampler", vmFallbackSampler);
+                    }
+                }
                 if (!wd.TryAddAccelerationStructure("uTlas", tlasSlot))
                 {
                     m_HardwareLaneFailed.store(true, std::memory_order_release);
@@ -3562,6 +3628,11 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
         shared.MapTable = m_MapAtlas->GetTableBuffer();
         shared.MapTableBytes = m_MapAtlas->GetTableBytes();
     }
+    if (const auto* vmFeature = services.GetFeature<VirtualMaterialRenderFeature>())
+        shared.VirtualMaterials = vmFeature->FindPublishedInputs(frame, 0u);
+    shared.VmFallbackTable = EnsureVmFallbackTableBuffer();
+    shared.VmFallbackArray = services.Textures().GetDefaultWhiteArrayTexture();
+    shared.VmFallbackSampler = services.Textures().GetSampler(Rendering::SamplerPreset::LinearClamp);
     // Gated: rotation 0 every tick — the fixed ray set, so a converged field
     // is a fixed point (the reference's default regime; its Monte Carlo mode
     // is the only one that advances the basis). m_FrameClock itself always

@@ -303,6 +303,39 @@ layout(std430, set = 0, binding = 15) readonly buffer DDGIMapTable
     GE_DDGIMaterialMapRecord ge_ddgiMapTable[];
 };
 
+#define GE_VIRTUAL_MATERIAL_TEXTURES 1
+#define GE_VIRTUAL_MATERIAL_TABLE_BINDING 20
+#define GE_VIRTUAL_MATERIAL_COLOR_POOL_BINDING 21
+#define GE_VIRTUAL_MATERIAL_NORMAL_POOL_BINDING 22
+#define GE_VIRTUAL_MATERIAL_ORM_POOL_BINDING 23
+#define GE_VIRTUAL_MATERIAL_SAMPLER_BINDING 24
+#include "virtual_material_lookup.glsl"
+
+// Samples the always-resident virtual material tail mip for GI bounce albedo & metalness
+// when a surface binds a cooked virtual material bundle (`mat.VirtualMaterialBundleId != 0`).
+void GE_DDGIApplyVirtualMaterial(uint bundleId, vec2 uv, vec3 baseColorFactor,
+                                 float metallicFactor, inout vec3 albedo, inout float metallic)
+{
+    if (bundleId == 0u)
+        return;
+
+    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(bundleId);
+    if (baseWord == kGE_VirtualMaterialNoPage)
+        return;
+
+    const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
+    if (mipCount == 0u)
+        return;
+
+    const float tailLod = float(mipCount - 1u);
+    const GE_VirtualMaterialSample sampled = GE_VirtualMaterialSampleBound(baseWord, uv, tailLod);
+    if (sampled.FineLayer != kGE_VirtualMaterialNoPage)
+    {
+        albedo = baseColorFactor * sampled.Color.rgb;
+        metallic = metallicFactor * sampled.Orm.b;
+    }
+}
+
 // Per-mesh vertex position fetch via device address (GL_EXT_buffer_reference).
 // Only position is read — DDGI M2 computes a flat geometric (per-triangle)
 // normal from the three hit-triangle vertices rather than fetching the full

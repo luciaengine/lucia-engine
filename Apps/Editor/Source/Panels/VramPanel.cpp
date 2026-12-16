@@ -11,6 +11,9 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Editor/Settings/AxisLayoutSerializer.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Input/KeyCodes.h"
@@ -462,6 +465,45 @@ void VramPanel::RefreshList(Rendering::IDevice* device, Rendering::RenderGraph::
                 e.Details = buf;
             }
             next.push_back(std::move(e));
+        }
+    }
+
+    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+    {
+        if (const auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        {
+            const auto report = vm->ReportDiagnostics();
+            std::vector<uint64_t> seenSharedPools;
+            for (const auto& view : report.Views)
+            {
+                if (view.EstimatedPoolVramBytes == 0 && view.BundleCount == 0)
+                    continue;
+                if (view.SharedPool && view.WorldId != 0)
+                {
+                    if (std::find(seenSharedPools.begin(), seenSharedPools.end(), view.WorldId) !=
+                        seenSharedPools.end())
+                        continue;
+                    seenSharedPools.push_back(view.WorldId);
+                }
+
+                Entry e;
+                e.Name = (view.SharedPool && view.WorldId != 0)
+                             ? ("VirtualMaterial Pool (World " + std::to_string(view.WorldId) + ")")
+                             : ("VirtualMaterial Pool (View " + std::to_string(view.ViewId) + ")");
+                e.Type = "Texture";
+                e.Lifetime = view.SharedPool ? "Persistent (World)" : "Persistent (View)";
+                e.SizeBytes = view.EstimatedPoolVramBytes;
+
+                char buf[160];
+                std::snprintf(buf, sizeof(buf),
+                              "%u bundles, %u fine / %u tail layers, %u resident (%llu uploads, %s)",
+                              view.BundleCount, view.FineLayers, view.TailLayers,
+                              view.ResidentFinePages,
+                              static_cast<unsigned long long>(view.TotalPagesUploaded),
+                              Rendering::VirtualMaterialDebugModeToToken(view.DebugMode));
+                e.Details = buf;
+                next.push_back(std::move(e));
+            }
         }
     }
 

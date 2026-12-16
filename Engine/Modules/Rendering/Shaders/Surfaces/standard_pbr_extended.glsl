@@ -18,6 +18,30 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Primary UV
     vec2 uv = sIn.uv0;
 
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    bool vmResolved = false;
+    GE_VirtualMaterialSample vmSample;
+    vmSample.Color = vec4(1.0);
+    vmSample.Normal = vec4(0.5, 0.5, 1.0, 1.0);
+    vmSample.Orm = vec4(1.0, 1.0, 0.0, 1.0);
+    vmSample.FineLayer = kGE_VirtualMaterialNoPage;
+    vmSample.CoarseLayer = kGE_VirtualMaterialNoPage;
+    vmSample.FineMip = 0xffu;
+    vmSample.CoarseMip = 0xffu;
+    vmSample.CollapsedSingleSample = false;
+    vec2 vmUv = uv * sIn.textureST[0].xy + sIn.textureST[0].zw;
+    if (Mat.VirtualMaterialBundleId != 0u)
+    {
+        vmSample = GE_VirtualMaterialSampleByBundleId(
+            Mat.VirtualMaterialBundleId,
+            vmUv,
+            dFdx(vmUv),
+            dFdy(vmUv),
+            GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(),
+            vmResolved);
+    }
+#endif
+
     vec2 uvAlbedoA, uvAlbedoB, uvMRA, uvMRB, uvRoughA, uvRoughB, uvMetalA, uvMetalB;
     vec2 uvAOA, uvAOB, uvEmissiveA, uvEmissiveB, uvNormalA, uvNormalB;
     float blendAlbedo = 0.0, blendMR = 0.0, blendRough = 0.0, blendMetal = 0.0;
@@ -31,15 +55,46 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     GE_ComputeHexBlendUV(uv, sIn.textureST[1], sIn.textureST2[1], Mat.uParams0.z, Mat.uParams0.w, Mat.uParams3.x, uvNormalA, uvNormalB, blendNormal);
 
     // Albedo: texture * UBO tint
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    vec4 albedo = vmResolved
+                      ? vmSample.Color
+                      : mix(texture(albedoMap, uvAlbedoA), texture(albedoMap, uvAlbedoB), blendAlbedo);
+#else
     vec4 albedo = mix(texture(albedoMap, uvAlbedoA), texture(albedoMap, uvAlbedoB), blendAlbedo);
+#endif
     // custom0.rgb is the InstanceColor of a MeshRenderer instance: white unless one is set.
     o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb * sIn.custom0.rgb;
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    if (Mat.VirtualMaterialBundleId != 0u)
+    {
+        const uint vmDebugMode = GE_VirtualMaterialGetDirectoryDebugMode();
+        if (vmDebugMode != 0u)
+        {
+            const uint vmBaseWord = GE_VirtualMaterialFindBundleBaseWord(Mat.VirtualMaterialBundleId);
+            o.baseColor = GE_VirtualMaterialApplyDebugOverlay(vmSample, vmResolved, vmBaseWord, vmUv, o.baseColor);
+        }
+    }
+#endif
+#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && (defined(ALPHA_TEST) || defined(GE_MASK_COVERAGE_SEED))
+    o.opacity = mix(texture(albedoMap, uvAlbedoA), texture(albedoMap, uvAlbedoB), blendAlbedo).a
+              * Mat.uBaseColor.a * sIn.vertexColor.a;
+#else
     o.opacity = albedo.a * Mat.uBaseColor.a * sIn.vertexColor.a;
+#endif
 
     // Separate roughness/metallic maps. Defaults are white roughness and
     // black metallic, so unassigned slots preserve the material scalar values.
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    o.roughness = vmResolved
+                      ? vmSample.Orm.g
+                      : mix(texture(roughnessMap, uvRoughA).r, texture(roughnessMap, uvRoughB).r, blendRough);
+    o.metallic = vmResolved
+                     ? vmSample.Orm.b
+                     : mix(texture(metallicMap, uvMetalA).r, texture(metallicMap, uvMetalB).r, blendMetal);
+#else
     o.roughness = mix(texture(roughnessMap, uvRoughA).r, texture(roughnessMap, uvRoughB).r, blendRough);
     o.metallic = mix(texture(metallicMap, uvMetalA).r, texture(metallicMap, uvMetalB).r, blendMetal);
+#endif
 
     // Apply material UBO modifiers
     o.roughness *= Mat.uParams0.y;
@@ -53,7 +108,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.diffuseRoughness = Mat.uParams14.z; // OpenPBR diffuse roughness (Oren-Nayar; 0 = Lambert)
 
     // Ambient Occlusion (R channel)
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    o.ao = vmResolved
+               ? vmSample.Orm.r
+               : mix(texture(aoMap, uvAOA).r, texture(aoMap, uvAOB).r, blendAO);
+#else
     o.ao = mix(texture(aoMap, uvAOA).r, texture(aoMap, uvAOB).r, blendAO);
+#endif
 
     // Emissive — authored in nits: texture x colour x luminance, scaled into scene-linear by the
     // reference-white anchor (an unbound texture samples white; luminance 0 emits nothing).
@@ -62,8 +123,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Normal mapping (Z reconstructed — see GE_DecodeTangentNormal)
 #ifdef HAS_TANGENT
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    vec3 tn = vmResolved
+                  ? GE_DecodeTangentNormal(vmSample.Normal)
+                  : mix(GE_DecodeTangentNormal(texture(normalMap, uvNormalA)),
+                        GE_DecodeTangentNormal(texture(normalMap, uvNormalB)), blendNormal);
+#else
     vec3 tn = mix(GE_DecodeTangentNormal(texture(normalMap, uvNormalA)),
                   GE_DecodeTangentNormal(texture(normalMap, uvNormalB)), blendNormal);
+#endif
     o.normalWS = normalize(sIn.TBN * tn);
 #else
     o.normalWS = normalize(sIn.normalWS);

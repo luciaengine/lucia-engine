@@ -2813,6 +2813,7 @@ bool BuildPipeline::WriteGameConfig(const fs::path& stagingDir, const BuildSetti
     // server poke RenderServices directly, so a diagnostic tweak left standing
     // in the session would otherwise bake into the game.
     cfg.renderQuality = Rendering::AntiAliasingProjectSettings::Load(s.projectRoot);
+    cfg.virtualMaterials = Rendering::VirtualMaterialProjectSettings::Load(s.projectRoot);
     cfg.sortingLayers = Rendering::SortingLayers::Load(s.projectRoot);
     cfg.renderLayerNames = Rendering::RenderLayerNames::Load(s.projectRoot);
 

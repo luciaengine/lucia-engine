@@ -79,6 +79,7 @@ set(EDITOR_SOURCES
     Source/Editor/Settings/LodSettingsPage.cpp
     Source/Editor/Settings/Render/AntiAliasingSettingsPage.cpp
     Source/Editor/Settings/Render/RenderLayersSettingsPage.cpp
+    Source/Editor/Settings/Render/VirtualMaterialSettingsPage.cpp
     Source/Editor/Settings/ScriptPackages/ScriptPackagesSettingsPage.cpp
     Source/Editor/Settings/ScriptPackages/ScriptPackagesList.cpp
     Source/Editor/Settings/SettingsSectionBreak.cpp

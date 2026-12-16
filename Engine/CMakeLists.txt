@@ -396,6 +396,7 @@ set(ENGINE_HEADERS
     Include/Engine/LevelDesign/LevelMeshConversion.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h
@@ -550,6 +551,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowSunMask.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
@@ -1064,6 +1066,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Build/TerrainPageExport.cpp
     Source/Engine/Build/TexturePackageCook.cpp
     Source/Engine/Build/StagedAssetCook.cpp
+    Source/Engine/Build/VirtualMaterialPackageCook.cpp
     Source/Engine/Build/ContentCheckRegistry.cpp
     Source/Engine/Build/ForestStandExport.cpp
     Source/Engine/Build/SceneExportStrip.cpp
@@ -2664,7 +2667,8 @@ endif()
 
             # Virtual material textures: GPU physical pools, page-table ring upload & shader lookup.
             ge_add_render_services_test(EngineVirtualMaterialTests
-                Tests/VirtualMaterialGpuTests.cpp)
+                Tests/VirtualMaterialGpuTests.cpp
+                Tests/VirtualMaterialEcosystemTests.cpp)
             target_include_directories(EngineVirtualMaterialTests PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
                 "${CMAKE_SOURCE_DIR}/Engine/Modules/PageStreaming/Include")

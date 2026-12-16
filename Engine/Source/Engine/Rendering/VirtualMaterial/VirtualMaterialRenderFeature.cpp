@@ -429,8 +429,11 @@ VirtualMaterialRenderFeature::ViewState* VirtualMaterialRenderFeature::EnsureVie
         return existing->get();
 
     const PageStreaming::VirtualMaterialPoolBudget budget =
-        DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
+        m_HasDefaultBudget
+            ? m_DefaultBudget
+            : DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
     auto poolState = std::make_shared<PoolContext>(m_NextPoolGeneration++, budget, 0u, false);
+    poolState->BudgetConfigured = m_HasDefaultBudget;
     poolState->DebugMode = m_DefaultDebugMode;
     poolState->MipBias = m_DefaultMipBias;
     auto created = std::make_unique<ViewState>(viewId, 0u, std::move(poolState));
@@ -442,6 +445,8 @@ VirtualMaterialRenderFeature::ViewState* VirtualMaterialRenderFeature::EnsureVie
 void VirtualMaterialRenderFeature::AttachViewToWorldLocked(ViewState& viewState, uint64_t worldId)
 {
     viewState.WorldId = worldId;
+    if (worldId != 0u && m_DefaultWorldPoolSharing && !m_SharedWorldIds.Find(worldId))
+        m_SharedWorldIds.InsertOrAssign(worldId, true);
     if (worldId == 0u || !m_SharedWorldIds.Find(worldId))
         return;
 
@@ -453,8 +458,11 @@ void VirtualMaterialRenderFeature::AttachViewToWorldLocked(ViewState& viewState,
     else
     {
         const PageStreaming::VirtualMaterialPoolBudget budget =
-            DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
+            m_HasDefaultBudget
+                ? m_DefaultBudget
+                : DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
         sharedPool = std::make_shared<PoolContext>(m_NextPoolGeneration++, budget, worldId, true);
+        sharedPool->BudgetConfigured = m_HasDefaultBudget;
         sharedPool->DebugMode = m_DefaultDebugMode;
         sharedPool->MipBias = m_DefaultMipBias;
         m_SharedWorldPools.InsertOrAssign(worldId, sharedPool);
@@ -806,6 +814,142 @@ float VirtualMaterialRenderFeature::DefaultMipBias() const
 {
     std::lock_guard lock(m_Mutex);
     return m_DefaultMipBias;
+}
+
+void VirtualMaterialRenderFeature::ApplyProjectConfiguration(
+    const PageStreaming::VirtualMaterialPoolBudget& defaultBudget, bool shareWorldPoolByDefault,
+    VirtualMaterialDebugMode debugMode, float mipBias, const std::filesystem::path& assetRoot)
+{
+    std::vector<Rendering::BufferHandle> buffersToDestroy;
+    std::vector<RetiredPoolHandles> poolsToDestroy;
+    Rendering::IDevice* device = nullptr;
+
+    {
+        std::lock_guard lock(m_Mutex);
+        device = m_Device;
+        m_DefaultBudget = defaultBudget;
+        m_HasDefaultBudget = true;
+        m_DefaultWorldPoolSharing = shareWorldPoolByDefault;
+        m_DefaultDebugMode = debugMode;
+        m_DefaultMipBias = mipBias;
+        if (!assetRoot.empty())
+            m_AssetRoot = assetRoot;
+
+        std::vector<uint64_t> worldIds;
+        for (const auto& [viewId, viewPtr] : m_Views)
+        {
+            (void)viewId;
+            if (viewPtr && viewPtr->WorldId != 0u &&
+                std::find(worldIds.begin(), worldIds.end(), viewPtr->WorldId) == worldIds.end())
+            {
+                worldIds.push_back(viewPtr->WorldId);
+            }
+        }
+
+        if (shareWorldPoolByDefault)
+        {
+            for (const uint64_t worldId : worldIds)
+                m_SharedWorldIds.InsertOrAssign(worldId, true);
+            for (const auto& [viewId, viewPtr] : m_Views)
+            {
+                (void)viewId;
+                if (viewPtr && viewPtr->WorldId != 0u)
+                    AttachViewToWorldLocked(*viewPtr, viewPtr->WorldId);
+            }
+        }
+        else
+        {
+            m_SharedWorldIds.Clear();
+            m_SharedWorldPools.Clear();
+            for (const auto& [viewId, viewPtr] : m_Views)
+            {
+                (void)viewId;
+                if (viewPtr && viewPtr->PoolState && viewPtr->PoolState->IsShared)
+                {
+                    auto detached = std::make_shared<PoolContext>(
+                        m_NextPoolGeneration++, defaultBudget, viewPtr->WorldId, false);
+                    detached->BudgetConfigured = true;
+                    viewPtr->PoolState = std::move(detached);
+                }
+            }
+        }
+
+        std::vector<PoolContext*> uniquePools;
+        CollectUniqueActivePoolsLocked(uniquePools);
+        for (PoolContext* pool : uniquePools)
+        {
+            const bool budgetChanged =
+                pool->Budget.Encoding != defaultBudget.Encoding ||
+                pool->Budget.MaterialTextureBudgetBytes != defaultBudget.MaterialTextureBudgetBytes;
+            if (budgetChanged)
+            {
+                pool->Budget = defaultBudget;
+                pool->HasCustomFormat = true;
+                pool->BudgetConfigured = true;
+                const uint32_t oldLayers = pool->Residency.PoolPlan().PhysicalLayers;
+                pool->Residency = PageStreaming::VirtualMaterialResidencyManager(defaultBudget);
+                for (const auto& [bundleId, record] : pool->Bundles)
+                {
+                    (void)bundleId;
+                    pool->Residency.AdmitBundle(record.Registration.Header,
+                                                record.Registration.ConventionalDuplicateBytes);
+                }
+                if (pool->Residency.PoolPlan().PhysicalLayers != oldLayers)
+                {
+                    for (auto& [bundleId, record] : pool->Bundles)
+                    {
+                        (void)bundleId;
+                        record.TailUploaded = false;
+                        record.TailLayer = PageStreaming::kNoPage;
+                    }
+                }
+            }
+            pool->DebugMode = debugMode;
+            pool->MipBias = mipBias;
+            pool->DeclaredFrame = nullptr;
+        }
+        CollectRetiredPoolsLocked(buffersToDestroy, poolsToDestroy);
+    }
+
+    FlushRetiredResources(device, buffersToDestroy, poolsToDestroy);
+}
+
+const PageStreaming::VirtualMaterialPoolBudget& VirtualMaterialRenderFeature::DefaultBudget() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_DefaultBudget;
+}
+
+bool VirtualMaterialRenderFeature::DefaultWorldPoolSharing() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_DefaultWorldPoolSharing;
+}
+
+VirtualMaterialViewInputs VirtualMaterialRenderFeature::FindPublishedInputs(
+    const RenderGraph::RGFrame& frame, uint64_t worldId) const
+{
+    std::lock_guard lock(m_Mutex);
+    VirtualMaterialViewInputs fallback{};
+    for (const auto& [viewId, viewPtr] : m_Views)
+    {
+        (void)viewId;
+        if (!viewPtr || !viewPtr->PoolState)
+            continue;
+        const PoolContext& pool = *viewPtr->PoolState;
+        if (pool.DeclaredFrame != &frame || pool.DeclaredFrameIndex != frame.FrameIndex() ||
+            !pool.DeclaredInputs.IsValid() || pool.Bundles.Empty())
+        {
+            continue;
+        }
+        const uint64_t resolvedWorld =
+            viewPtr->WorldId != 0u ? viewPtr->WorldId : pool.WorldId;
+        if (worldId != 0u && resolvedWorld == worldId)
+            return pool.DeclaredInputs;
+        if (!fallback.IsValid())
+            fallback = pool.DeclaredInputs;
+    }
+    return fallback;
 }
 
 bool VirtualMaterialRenderFeature::HasAdmittedBundles(Rendering::ViewId viewId) const

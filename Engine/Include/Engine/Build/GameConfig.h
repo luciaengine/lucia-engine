@@ -7,6 +7,7 @@
 #include "Engine/Rendering/SortingLayers.h"
 #include "Engine/Rendering/RenderLayerNames.h"
 #include "Engine/Rendering/LodProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Rendering/Core/Device.h"
 #include "Types/Types.h"
 #include "UI/UIScaleSettings.h"
@@ -64,6 +65,7 @@ struct GameConfig
     // package time and applied to RenderServices at startup, so the game draws as the editor previewed, SSAA
     // included. A Camera's own overrides still win for its view.
     Rendering::AntiAliasingProjectSettings renderQuality;
+    Rendering::VirtualMaterialProjectSettings virtualMaterials;
     Rendering::SortingLayers sortingLayers = Rendering::SortingLayers::Defaults();
     Rendering::RenderLayerNames renderLayerNames;
 

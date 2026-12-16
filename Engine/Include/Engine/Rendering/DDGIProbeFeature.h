@@ -13,6 +13,7 @@
 #include "Engine/Rendering/DDGIGlossyAtlasLayout.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGReadbackRing.h"
 
@@ -695,6 +696,10 @@ class DDGIProbeFeature final : public IRenderFeature
         Rendering::SamplerHandle MapSampler{};
         Rendering::BufferHandle MapTable{};
         uint64_t MapTableBytes = 0;
+        VirtualMaterialViewInputs VirtualMaterials{};
+        Rendering::BufferHandle VmFallbackTable{};
+        Rendering::TextureHandle VmFallbackArray{};
+        Rendering::SamplerHandle VmFallbackSampler{};
         Rendering::BufferHandle GpuInstanceBuffer{};
         uint64_t GpuInstanceBytes = 0;
         Rendering::BufferHandle MeshGeomBuffer{};
@@ -914,6 +919,12 @@ class DDGIProbeFeature final : public IRenderFeature
     // All-zero stand-in bound for a cascade whose probe-state SSBO is not
     // allocated, so the DDGI keyword's b32/b36 always have a provider.
     // Created on first use — a world that never enables DDGI never allocates it.
+    // Zeroed 16-byte page-table stand-in bound when no active view has published
+    // a virtual material pool for the tick (word 0 = bundleCount = 0 guarantees
+    // GE_VirtualMaterialFindBundleBaseWord returns early with kNoPage).
+    Rendering::BufferHandle m_VmFallbackTableBuffer{};
+    Rendering::BufferHandle EnsureVmFallbackTableBuffer();
+
     Rendering::BufferHandle m_ProbeStateFallback{};
 
     ReflectionCascade m_C0Refl;
