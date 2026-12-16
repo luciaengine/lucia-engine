@@ -37,6 +37,7 @@ struct ThreeJsScene
     char ThreeRoot[kPathCapacity]{};
     char WebLibraryRoot[kPathCapacity]{};
     bool AutoStart = true;
+    float ResolutionScale = 1.0f;
     bool PathTracingEnabled = false;
     std::uint32_t PathTracingMaxBounces = 4;
     std::uint32_t PathTracingSamplesPerPixel = 1;

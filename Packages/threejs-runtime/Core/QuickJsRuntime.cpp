@@ -27,6 +27,62 @@ std::string StripQueryAndHash(std::string_view spec)
     return std::string(q == std::string_view::npos ? spec : spec.substr(0, q));
 }
 
+bool EndsWith(std::string_view s, std::string_view suffix)
+{
+    return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix;
+}
+
+bool TryRemapCdnThreeSpecifier(std::string_view spec, std::string& outMapped)
+{
+    if (spec.rfind("http://", 0) != 0 && spec.rfind("https://", 0) != 0)
+        return false;
+    std::string clean = StripQueryAndHash(spec);
+    if (EndsWith(clean, "/+esm"))
+        clean.resize(clean.size() - 5u);
+
+    const bool looksLikeThree = clean.find("/three") != std::string::npos || clean.find("three@") != std::string::npos;
+    if (!looksLikeThree)
+        return false;
+
+    if (const size_t jsmPos = clean.find("/examples/jsm/"); jsmPos != std::string::npos)
+    {
+        outMapped = "three/addons/" + clean.substr(jsmPos + std::string_view("/examples/jsm/").size());
+        return true;
+    }
+    if (const size_t addonsPos = clean.find("/addons/"); addonsPos != std::string::npos)
+    {
+        outMapped = "three/addons/" + clean.substr(addonsPos + std::string_view("/addons/").size());
+        return true;
+    }
+    if (EndsWith(clean, "/three.webgpu.js") || EndsWith(clean, "/three.webgpu.min.js") ||
+        EndsWith(clean, "/webgpu"))
+    {
+        outMapped = "three/webgpu";
+        return true;
+    }
+    if (EndsWith(clean, "/three.tsl.js") || EndsWith(clean, "/three.tsl.min.js") || EndsWith(clean, "/tsl"))
+    {
+        outMapped = "three/tsl";
+        return true;
+    }
+    if (EndsWith(clean, "/three.module.js") || EndsWith(clean, "/three.module.min.js") ||
+        EndsWith(clean, "/three.core.js") || EndsWith(clean, "/three.core.min.js") || EndsWith(clean, "/three"))
+    {
+        outMapped = "three";
+        return true;
+    }
+
+    const size_t slashPos = clean.rfind('/');
+    const std::string_view tail =
+        (slashPos == std::string::npos) ? std::string_view(clean) : std::string_view(clean).substr(slashPos + 1u);
+    if (tail == "three" || tail.rfind("three@", 0) == 0)
+    {
+        outMapped = "three";
+        return true;
+    }
+    return false;
+}
+
 bool HasRawQuery(std::string_view spec)
 {
     const size_t q = spec.find('?');
@@ -2542,6 +2598,11 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
         }
     }
 
+    // Direct http(s) Three.js CDN specifiers remap automatically to the local bundled Three.js package.
+    std::string cdnMapped;
+    if (TryRemapCdnThreeSpecifier(clean, cdnMapped))
+        clean = std::move(cdnMapped);
+
     // Built-in module aliases
     if (clean == "three/__raw__" && !m_Config.ThreeRoot.empty())
         return (m_Config.ThreeRoot / "build" / "three.module.js").lexically_normal().string();
@@ -3078,8 +3139,15 @@ bool QuickJsRuntime::EvaluateHtmlFile(const std::filesystem::path& htmlPath, std
                     if (!targetVal.is_string())
                         continue;
                     const std::string target = targetVal.get<std::string>();
-                    if (target.empty() || target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0)
+                    if (target.empty())
                         continue;
+                    if (target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0)
+                    {
+                        std::string remapped;
+                        if (TryRemapCdnThreeSpecifier(target, remapped))
+                            m_ImportMap[spec] = std::move(remapped);
+                        continue;
+                    }
                     m_ImportMap[spec] = target;
                 }
             }

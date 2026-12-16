@@ -514,6 +514,29 @@ void ParseStencilFace(JSContext* ctx, JSValueConst obj, const char* key, WGPUSte
     }
     JS_FreeValue(ctx, fv);
 }
+
+void ParseDynOffsets(JSContext* ctx, JSValueConst val, std::vector<uint32_t>& outDyn)
+{
+    if (!JS_IsObject(val))
+        return;
+    std::vector<uint8_t> raw;
+    if (ExtractRawBytes(ctx, val, 0, 0, false, raw) && raw.size() >= 4u)
+    {
+        outDyn.resize(raw.size() / 4u);
+        std::memcpy(outDyn.data(), raw.data(), outDyn.size() * 4u);
+    }
+    else if (JS_IsArrayCtx(ctx, val))
+    {
+        const uint32_t n = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, val, "length", 0)));
+        outDyn.resize(n, 0u);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            JSValue el = JS_GetPropertyUint32(ctx, val, i);
+            JS_ToUint32(ctx, &outDyn[i], el);
+            JS_FreeValue(ctx, el);
+        }
+    }
+}
 #endif
 
 } // namespace
@@ -545,6 +568,8 @@ struct NativeWebGpuBridge::Impl
     std::unordered_map<uint32_t, WGPUComputePassEncoder> ComputePasses;
     std::unordered_map<uint32_t, WGPUCommandBuffer> CommandBuffers;
     std::unordered_map<uint32_t, WGPUQuerySet> QuerySets;
+    std::unordered_map<uint32_t, WGPURenderBundleEncoder> RenderBundleEncoders;
+    std::unordered_map<uint32_t, WGPURenderBundle> RenderBundles;
 
     WGPUTexture CanvasTexture = nullptr;
     uint32_t CanvasTextureId = 0;
@@ -1994,21 +2019,8 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
                     bg = bgit->second;
             }
             std::vector<uint32_t> dyn;
-            if (argc >= 4 && JS_IsObject(argv[3])) {
-                std::vector<uint8_t> raw;
-                if (ExtractRawBytes(ctx, argv[3], 0, 0, false, raw) && raw.size() >= 4u) {
-                    dyn.resize(raw.size() / 4u);
-                    std::memcpy(dyn.data(), raw.data(), dyn.size() * 4u);
-                } else if (JS_IsArrayCtx(ctx, argv[3])) {
-                    uint32_t n = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, argv[3], "length", 0)));
-                    dyn.resize(n, 0u);
-                    for (uint32_t i = 0; i < n; ++i) {
-                        JSValue el = JS_GetPropertyUint32(ctx, argv[3], i);
-                        JS_ToUint32(ctx, &dyn[i], el);
-                        JS_FreeValue(ctx, el);
-                    }
-                }
-            }
+            if (argc >= 4)
+                ParseDynOffsets(ctx, argv[3], dyn);
             if (rpit != b->m_Impl->RenderPasses.end())
                 wgpuRenderPassEncoderSetBindGroup(rpit->second, idx, bg, dyn.size(), dyn.empty() ? nullptr : dyn.data());
         }
@@ -2456,6 +2468,247 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         }
         return JS_UNDEFINED;
     }, 1);
+
+    addC("__luciaWgpuQueueOnSubmittedWorkDone", [](JSContext* ctx, JSValueConst, int, JSValueConst*) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || !b->m_Impl->Device || !b->m_Impl->Queue)
+            return JS_UNDEFINED;
+        struct WorkWait
+        {
+            bool Done = false;
+        } wait;
+        WGPUQueueWorkDoneCallbackInfo wci = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+        wci.mode = WGPUCallbackMode_AllowSpontaneous;
+        wci.userdata1 = &wait;
+        wci.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void* ud1, void*) {
+            static_cast<WorkWait*>(ud1)->Done = true;
+        };
+        wgpuQueueOnSubmittedWorkDone(b->m_Impl->Queue, wci);
+        for (int pass = 0; pass < 8 && !wait.Done; ++pass)
+            wgpuDevicePoll(b->m_Impl->Device, 1, nullptr);
+        return JS_UNDEFINED;
+    }, 0);
+
+    addC("__luciaWgpuCreateRenderBundleEncoder", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || !b->m_Impl->Device || argc < 1 || !JS_IsObject(argv[0]))
+            return JS_NULL;
+        std::vector<WGPUTextureFormat> colorFormats;
+        JSValue cfVal = JS_GetPropertyStr(ctx, argv[0], "colorFormats");
+        if (JS_IsArrayCtx(ctx, cfVal))
+        {
+            const uint32_t n = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, cfVal, "length", 0)));
+            colorFormats.reserve(n);
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                JSValue el = JS_GetPropertyUint32(ctx, cfVal, i);
+                WGPUTextureFormat fmt = WGPUTextureFormat_Undefined;
+                if (!JS_IsNull(el) && !JS_IsUndefined(el))
+                {
+                    if (const char* s = JS_ToCString(ctx, el))
+                    {
+                        fmt = ParseTexFormat(s);
+                        JS_FreeCString(ctx, s);
+                    }
+                }
+                colorFormats.push_back(fmt);
+                JS_FreeValue(ctx, el);
+            }
+        }
+        JS_FreeValue(ctx, cfVal);
+
+        WGPURenderBundleEncoderDescriptor desc = WGPU_RENDER_BUNDLE_ENCODER_DESCRIPTOR_INIT;
+        desc.colorFormatCount = colorFormats.size();
+        desc.colorFormats = colorFormats.empty() ? nullptr : colorFormats.data();
+        if (JsHasProp(ctx, argv[0], "depthStencilFormat"))
+            desc.depthStencilFormat = ParseTexFormat(JsPropStr(ctx, argv[0], "depthStencilFormat"));
+        desc.sampleCount = static_cast<uint32_t>(std::max<int64_t>(1, JsPropI64(ctx, argv[0], "sampleCount", 1)));
+        desc.depthReadOnly = JsPropBool(ctx, argv[0], "depthReadOnly", false) ? 1u : 0u;
+        desc.stencilReadOnly = JsPropBool(ctx, argv[0], "stencilReadOnly", false) ? 1u : 0u;
+
+        WGPURenderBundleEncoder rbe = wgpuDeviceCreateRenderBundleEncoder(b->m_Impl->Device, &desc);
+        if (!rbe)
+            return JS_NULL;
+        const uint32_t id = b->m_Impl->NextId++;
+        b->m_Impl->RenderBundleEncoders[id] = rbe;
+        return MakeGpuHandle(ctx, id);
+    }, 1);
+
+    addC("__luciaWgpuRbSetPipeline", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (b && b->m_Impl && argc >= 2)
+        {
+            auto rbit = b->m_Impl->RenderBundleEncoders.find(ExtractGpuId(ctx, argv[0]));
+            auto pit = b->m_Impl->RenderPipelines.find(ExtractGpuId(ctx, argv[1]));
+            if (rbit != b->m_Impl->RenderBundleEncoders.end() && pit != b->m_Impl->RenderPipelines.end())
+                wgpuRenderBundleEncoderSetPipeline(rbit->second, pit->second);
+        }
+        return JS_UNDEFINED;
+    }, 2);
+
+    addC("__luciaWgpuRbSetBindGroup", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (b && b->m_Impl && argc >= 3)
+        {
+            auto rbit = b->m_Impl->RenderBundleEncoders.find(ExtractGpuId(ctx, argv[0]));
+            uint32_t idx = 0;
+            JS_ToUint32(ctx, &idx, argv[1]);
+            WGPUBindGroup bg = nullptr;
+            if (!JS_IsNull(argv[2]) && !JS_IsUndefined(argv[2]))
+            {
+                if (auto bgit = b->m_Impl->BindGroups.find(ExtractGpuId(ctx, argv[2])); bgit != b->m_Impl->BindGroups.end())
+                    bg = bgit->second;
+            }
+            std::vector<uint32_t> dyn;
+            if (argc >= 4)
+                ParseDynOffsets(ctx, argv[3], dyn);
+            if (rbit != b->m_Impl->RenderBundleEncoders.end())
+                wgpuRenderBundleEncoderSetBindGroup(rbit->second, idx, bg, dyn.size(), dyn.empty() ? nullptr : dyn.data());
+        }
+        return JS_UNDEFINED;
+    }, 4);
+
+    addC("__luciaWgpuRbSetVertexBuffer", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (b && b->m_Impl && argc >= 3)
+        {
+            auto rbit = b->m_Impl->RenderBundleEncoders.find(ExtractGpuId(ctx, argv[0]));
+            uint32_t slot = 0;
+            JS_ToUint32(ctx, &slot, argv[1]);
+            WGPUBuffer buf = nullptr;
+            if (!JS_IsNull(argv[2]) && !JS_IsUndefined(argv[2]))
+            {
+                if (auto bit = b->m_Impl->Buffers.find(ExtractGpuId(ctx, argv[2])); bit != b->m_Impl->Buffers.end())
+                    buf = bit->second;
+            }
+            int64_t off = 0;
+            int64_t sz = -1;
+            if (argc >= 4 && !JS_IsUndefined(argv[3]))
+                JS_ToInt64(ctx, &off, argv[3]);
+            if (argc >= 5 && !JS_IsUndefined(argv[4]))
+                JS_ToInt64(ctx, &sz, argv[4]);
+            if (rbit != b->m_Impl->RenderBundleEncoders.end())
+            {
+                wgpuRenderBundleEncoderSetVertexBuffer(rbit->second, slot, buf,
+                                                       static_cast<uint64_t>(std::max<int64_t>(0, off)),
+                                                       sz >= 0 ? static_cast<uint64_t>(sz) : WGPU_WHOLE_SIZE);
+            }
+        }
+        return JS_UNDEFINED;
+    }, 5);
+
+    addC("__luciaWgpuRbSetIndexBuffer", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (b && b->m_Impl && argc >= 3)
+        {
+            auto rbit = b->m_Impl->RenderBundleEncoders.find(ExtractGpuId(ctx, argv[0]));
+            auto bit = b->m_Impl->Buffers.find(ExtractGpuId(ctx, argv[1]));
+            WGPUIndexFormat fmt = WGPUIndexFormat_Uint16;
+            if (const char* s = JS_ToCString(ctx, argv[2]))
+            {
+                if (std::string_view(s) == "uint32")
+                    fmt = WGPUIndexFormat_Uint32;
+                JS_FreeCString(ctx, s);
+            }
+            int64_t off = 0;
+            int64_t sz = -1;
+            if (argc >= 4 && !JS_IsUndefined(argv[3]))
+                JS_ToInt64(ctx, &off, argv[3]);
+            if (argc >= 5 && !JS_IsUndefined(argv[4]))
+                JS_ToInt64(ctx, &sz, argv[4]);
+            if (rbit != b->m_Impl->RenderBundleEncoders.end() && bit != b->m_Impl->Buffers.end())
+            {
+                wgpuRenderBundleEncoderSetIndexBuffer(rbit->second, bit->second, fmt,
+                                                      static_cast<uint64_t>(std::max<int64_t>(0, off)),
+                                                      sz >= 0 ? static_cast<uint64_t>(sz) : WGPU_WHOLE_SIZE);
+            }
+        }
+        return JS_UNDEFINED;
+    }, 5);
+
+    addC("__luciaWgpuRbDraw", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (b && b->m_Impl && argc >= 2)
+        {
+            auto rbit = b->m_Impl->RenderBundleEncoders.find(ExtractGpuId(ctx, argv[0]));
+            uint32_t vc = 0;
+            uint32_t ic = 1;
+            uint32_t fv = 0;
+            uint32_t fi = 0;
+            JS_ToUint32(ctx, &vc, argv[1]);
+            if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToUint32(ctx, &ic, argv[2]);
+            if (argc >= 4 && !JS_IsUndefined(argv[3])) JS_ToUint32(ctx, &fv, argv[3]);
+            if (argc >= 5 && !JS_IsUndefined(argv[4])) JS_ToUint32(ctx, &fi, argv[4]);
+            if (rbit != b->m_Impl->RenderBundleEncoders.end())
+                wgpuRenderBundleEncoderDraw(rbit->second, vc, ic, fv, fi);
+        }
+        return JS_UNDEFINED;
+    }, 5);
+
+    addC("__luciaWgpuRbDrawIndexed", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (b && b->m_Impl && argc >= 2)
+        {
+            auto rbit = b->m_Impl->RenderBundleEncoders.find(ExtractGpuId(ctx, argv[0]));
+            uint32_t idxc = 0;
+            uint32_t instc = 1;
+            uint32_t fi = 0;
+            uint32_t finst = 0;
+            int32_t bv = 0;
+            JS_ToUint32(ctx, &idxc, argv[1]);
+            if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToUint32(ctx, &instc, argv[2]);
+            if (argc >= 4 && !JS_IsUndefined(argv[3])) JS_ToUint32(ctx, &fi, argv[3]);
+            if (argc >= 5 && !JS_IsUndefined(argv[4])) JS_ToInt32(ctx, &bv, argv[4]);
+            if (argc >= 6 && !JS_IsUndefined(argv[5])) JS_ToUint32(ctx, &finst, argv[5]);
+            if (rbit != b->m_Impl->RenderBundleEncoders.end())
+                wgpuRenderBundleEncoderDrawIndexed(rbit->second, idxc, instc, fi, bv, finst);
+        }
+        return JS_UNDEFINED;
+    }, 6);
+
+    addC("__luciaWgpuRbFinish", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || argc < 1)
+            return JS_NULL;
+        const uint32_t id = ExtractGpuId(ctx, argv[0]);
+        auto it = b->m_Impl->RenderBundleEncoders.find(id);
+        if (it == b->m_Impl->RenderBundleEncoders.end())
+            return JS_NULL;
+        WGPURenderBundleDescriptor desc = WGPU_RENDER_BUNDLE_DESCRIPTOR_INIT;
+        WGPURenderBundle rb = wgpuRenderBundleEncoderFinish(it->second, &desc);
+        wgpuRenderBundleEncoderRelease(it->second);
+        b->m_Impl->RenderBundleEncoders.erase(it);
+        if (!rb)
+            return JS_NULL;
+        const uint32_t rbid = b->m_Impl->NextId++;
+        b->m_Impl->RenderBundles[rbid] = rb;
+        return MakeGpuHandle(ctx, rbid);
+    }, 1);
+
+    addC("__luciaWgpuRpExecuteBundles", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (b && b->m_Impl && argc >= 2 && JS_IsArrayCtx(ctx, argv[1]))
+        {
+            auto rpit = b->m_Impl->RenderPasses.find(ExtractGpuId(ctx, argv[0]));
+            if (rpit != b->m_Impl->RenderPasses.end())
+            {
+                std::vector<WGPURenderBundle> bundles;
+                const uint32_t n = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, argv[1], "length", 0)));
+                bundles.reserve(n);
+                for (uint32_t i = 0; i < n; ++i)
+                {
+                    JSValue el = JS_GetPropertyUint32(ctx, argv[1], i);
+                    const uint32_t bid = ExtractGpuId(ctx, el);
+                    if (auto bit = b->m_Impl->RenderBundles.find(bid); bit != b->m_Impl->RenderBundles.end() && bit->second)
+                        bundles.push_back(bit->second);
+                    JS_FreeValue(ctx, el);
+                }
+                if (!bundles.empty())
+                    wgpuRenderPassEncoderExecuteBundles(rpit->second, bundles.size(), bundles.data());
+            }
+        }
+        return JS_UNDEFINED;
+    }, 2);
 #endif
 
     JS_FreeValue(m_Context, global);
@@ -2475,7 +2728,8 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         'GPUBuffer', 'GPUTexture', 'GPUTextureView', 'GPUSampler', 'GPUShaderModule',
         'GPUBindGroup', 'GPUBindGroupLayout', 'GPUPipelineLayout', 'GPURenderPipeline',
         'GPUComputePipeline', 'GPUDevice', 'GPUAdapter', 'GPUCommandEncoder',
-        'GPUCommandBuffer', 'GPUQuerySet', 'GPUValidationError', 'GPUOutOfMemoryError', 'GPUInternalError',
+        'GPUCommandBuffer', 'GPURenderBundleEncoder', 'GPURenderBundle', 'GPUQuerySet',
+        'GPUValidationError', 'GPUOutOfMemoryError', 'GPUInternalError',
     ];
     for (const name of wgpuTypes) {
         if (typeof g[name] !== 'function') {
@@ -2585,6 +2839,18 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         createRenderPipeline(d) { return wrapRenderPipeline(__luciaWgpuCreateRenderPipeline(d)); },
         async createRenderPipelineAsync(d) { return this.createRenderPipeline(d); },
         createQuerySet(d) { return wrapQuerySet(__luciaWgpuCreateQuerySet(d)); },
+        createRenderBundleEncoder(desc) {
+            const rbe = __luciaWgpuCreateRenderBundleEncoder(desc || {});
+            return withProto({
+                setPipeline(p) { __luciaWgpuRbSetPipeline(rbe, p); },
+                setBindGroup(i, bg, dyn) { __luciaWgpuRbSetBindGroup(rbe, i, bg, dyn); },
+                setVertexBuffer(s, b, o, sz) { __luciaWgpuRbSetVertexBuffer(rbe, s, b, o, sz); },
+                setIndexBuffer(b, fmt, o, sz) { __luciaWgpuRbSetIndexBuffer(rbe, b, fmt, o, sz); },
+                draw(vc, ic, fv, fi) { __luciaWgpuRbDraw(rbe, vc, ic, fv, fi); },
+                drawIndexed(ic, instc, fi, bv, finst) { __luciaWgpuRbDrawIndexed(rbe, ic, instc, fi, bv, finst); },
+                finish() { return withProto(__luciaWgpuRbFinish(rbe), g.GPURenderBundle); },
+            }, g.GPURenderBundleEncoder);
+        },
         importExternalTexture() { return {}; },
         createCommandEncoder() {
             const enc = __luciaWgpuCreateCommandEncoder();
@@ -2606,6 +2872,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
                         drawIndexed(ic, instc, fi, bv, finst) { __luciaWgpuRpDrawIndexed(rp, ic, instc, fi, bv, finst); },
                         drawIndirect(b, o) { __luciaWgpuRpDrawIndirect(rp, b, o || 0, false); },
                         drawIndexedIndirect(b, o) { __luciaWgpuRpDrawIndirect(rp, b, o || 0, true); },
+                        executeBundles(bundles) { if (Array.isArray(bundles)) __luciaWgpuRpExecuteBundles(rp, bundles); },
                         end() { __luciaWgpuRpEnd(rp); },
                     };
                 },
@@ -2633,7 +2900,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             writeTexture(dst, data, layout, sz) { __luciaWgpuQueueWriteTexture(dst, data, layout || {}, sz); },
             copyExternalImageToTexture(src, dst, sz) { __luciaWgpuQueueCopyExternalImage(src, dst, sz); },
             submit(cbs) { __luciaWgpuQueueSubmit(cbs); },
-            async onSubmittedWorkDone() {},
+            async onSubmittedWorkDone() { __luciaWgpuQueueOnSubmittedWorkDone(); },
         },
         destroy() {},
     };
@@ -2710,6 +2977,8 @@ void NativeWebGpuBridge::Shutdown()
 #ifdef GE_THREEJS_HAS_WGPU
         for (auto& [id, p] : m_Impl->RenderPasses) if (p) wgpuRenderPassEncoderRelease(p);
         for (auto& [id, p] : m_Impl->ComputePasses) if (p) wgpuComputePassEncoderRelease(p);
+        for (auto& [id, rbe] : m_Impl->RenderBundleEncoders) if (rbe) wgpuRenderBundleEncoderRelease(rbe);
+        for (auto& [id, rb] : m_Impl->RenderBundles) if (rb) wgpuRenderBundleRelease(rb);
         for (auto& [id, cb] : m_Impl->CommandBuffers) if (cb) wgpuCommandBufferRelease(cb);
         for (auto& [id, enc] : m_Impl->Encoders) if (enc) wgpuCommandEncoderRelease(enc);
         for (auto& [id, qs] : m_Impl->QuerySets) if (qs) wgpuQuerySetRelease(qs);

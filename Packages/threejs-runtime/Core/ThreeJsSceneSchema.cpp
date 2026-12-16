@@ -91,6 +91,11 @@ public:
         if (!webRoot.empty())
             outLines.push_back("ThreeJsScene.webLibraryRoot = " + Scene::FormatQuoted(webRoot));
         outLines.push_back(std::string("ThreeJsScene.autoStart = ") + (comp->AutoStart ? "true" : "false"));
+        if (std::fabs(comp->ResolutionScale - 1.0f) > 1e-4f)
+        {
+            outLines.push_back("ThreeJsScene.resolutionScale = " +
+                               Scene::FormatFloat(std::clamp(comp->ResolutionScale, 0.25f, 2.0f)));
+        }
         const bool customPathTracing = comp->PathTracingEnabled || comp->PathTracingMaxBounces != 4u ||
                                        comp->PathTracingSamplesPerPixel != 1u || !comp->PathTracingAccumulate ||
                                        std::fabs(comp->PathTracingExposure - 1.0f) > 1e-4f ||
@@ -187,6 +192,10 @@ public:
         else if (key == "autostart")
         {
             ok = ParseBoolValue(value, comp.AutoStart, outError);
+        }
+        else if (key == "resolutionscale")
+        {
+            ok = Scene::ParseClampedFloat(value, comp.ResolutionScale, 0.25f, 2.0f, outError);
         }
         else if (key == "pathtracingenabled")
         {

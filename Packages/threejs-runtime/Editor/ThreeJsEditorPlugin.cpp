@@ -19,6 +19,7 @@
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "InspectorRegistry.h"
+#include "Inspectors/InspectorColorSwatchRow.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Picking/EditorPickProviders.h"
 #include "Input/InputSystem.h"
@@ -26,8 +27,11 @@
 #include "Logger/Logger.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/FloatField.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/TextField.h"
 #include "UI/EditorIcons.h"
 #include "UI/UIManager.h"
 #include "UI/UIManagerRef.h"
@@ -38,6 +42,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -579,17 +584,82 @@ private:
     uint64_t m_RefreshToken = 0;
 };
 
+struct PageControlOption
+{
+    std::string Value;
+    std::string Label;
+};
+
 struct PageControlDesc
 {
     uint32_t Index = 0;
-    std::string Kind; // "range", "checkbox", "button"
+    std::string Kind; // "range", "checkbox", "button", "select", "color", "number", "output"
     std::string Label;
     float Min = 0.0f;
     float Max = 1.0f;
     float Step = 0.01f;
     float Value = 0.0f;
+    bool HasMin = false;
+    bool HasMax = false;
     bool Checked = false;
+    bool Pressed = false;
+    std::string StringValue;
+    int SelectedIndex = 0;
+    std::vector<PageControlOption> Options;
 };
+
+constexpr const char* kPageControlSelector = "input, button, select, output";
+
+bool ParseHexColorArgb(std::string_view raw, uint32_t& outArgb, std::string& outNormalized)
+{
+    std::string trimmed;
+    for (char ch : raw)
+    {
+        if (!std::isspace(static_cast<unsigned char>(ch)))
+            trimmed.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    if (trimmed.empty())
+        return false;
+    if (trimmed[0] == '#')
+        trimmed.erase(0, 1);
+    auto hexVal = [](char c, uint32_t& out) -> bool {
+        if (c >= '0' && c <= '9') { out = static_cast<uint32_t>(c - '0'); return true; }
+        if (c >= 'a' && c <= 'f') { out = static_cast<uint32_t>(10 + c - 'a'); return true; }
+        return false;
+    };
+    uint32_t r = 0, g = 0, b = 0;
+    if (trimmed.size() == 3u)
+    {
+        uint32_t h0 = 0, h1 = 0, h2 = 0;
+        if (!hexVal(trimmed[0], h0) || !hexVal(trimmed[1], h1) || !hexVal(trimmed[2], h2))
+            return false;
+        r = h0 * 17u;
+        g = h1 * 17u;
+        b = h2 * 17u;
+    }
+    else if (trimmed.size() == 6u)
+    {
+        uint32_t d[6]{};
+        for (size_t i = 0; i < 6u; ++i)
+        {
+            if (!hexVal(trimmed[i], d[i]))
+                return false;
+        }
+        r = (d[0] << 4u) | d[1];
+        g = (d[2] << 4u) | d[3];
+        b = (d[4] << 4u) | d[5];
+    }
+    else
+    {
+        return false;
+    }
+
+    char buf[8]{};
+    std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", r, g, b);
+    outNormalized = buf;
+    outArgb = 0xFF000000u | (r << 16u) | (g << 8u) | b;
+    return true;
+}
 
 bool IsWatchedHotReloadExtension(const std::filesystem::path& path)
 {
@@ -609,7 +679,7 @@ std::vector<PageControlDesc> QueryPageControls(ThreeJsSession& session)
     static constexpr const char* kQueryControlsJs = R"JS(
 (() => {
     if (!globalThis.document || !document.body || typeof document.body.querySelectorAll !== 'function') return '[]';
-    const els = document.body.querySelectorAll('input, button');
+    const els = document.body.querySelectorAll('input, button, select, output');
     const cleanText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     const findLabel = (el, fallback) => {
         if (el.id && typeof document.body.querySelector === 'function') {
@@ -641,7 +711,44 @@ std::vector<PageControlDesc> QueryPageControls(ThreeJsSession& session)
                           cleanText(el.value) ||
                           cleanText(el.id) ||
                           ('Button ' + (i + 1));
-            out.push({ idx: i, kind: 'button', label });
+            const pressedAttr = el.getAttribute && el.getAttribute('aria-pressed');
+            out.push({ idx: i, kind: 'button', label, pressed: pressedAttr === 'true' });
+            continue;
+        }
+        if (tag === 'select') {
+            const opts = Array.isArray(el.options) ? el.options
+                       : (el.children ? el.children.filter((c) => c && c.tagName === 'OPTION') : []);
+            const mapped = opts.map((o, oi) => {
+                const text = cleanText(o.textContent) || cleanText(o.label) || ('Option ' + (oi + 1));
+                const attrVal = o.getAttribute && o.getAttribute('value');
+                const val = attrVal !== null ? String(attrVal) : (o.value ? String(o.value) : text);
+                return { value: val, label: text };
+            });
+            if (mapped.length > 0) {
+                const curVal = String(el.value || '');
+                let selIdx = typeof el.selectedIndex === 'number' ? el.selectedIndex : -1;
+                if (curVal) {
+                    const byVal = mapped.findIndex((o) => o.value === curVal);
+                    if (byVal >= 0) selIdx = byVal;
+                }
+                if (selIdx < 0 || selIdx >= mapped.length) selIdx = 0;
+                out.push({
+                    idx: i,
+                    kind: 'select',
+                    label: findLabel(el, el.id || ('Select ' + (i + 1))),
+                    options: mapped,
+                    selectedIndex: selIdx,
+                    value: mapped[selIdx].value,
+                });
+            }
+            continue;
+        }
+        if (tag === 'output') {
+            const txt = cleanText(el.textContent) || cleanText(el.value);
+            if (txt) {
+                const forId = (el.getAttribute && el.getAttribute('for')) || el.id || ('Output ' + (i + 1));
+                out.push({ idx: i, kind: 'output', label: cleanText(forId), value: txt });
+            }
             continue;
         }
         const rawType = (el.getAttribute && el.getAttribute('type')) || el.type || 'text';
@@ -667,6 +774,32 @@ std::vector<PageControlDesc> QueryPageControls(ThreeJsSession& session)
                 max: maxV,
                 step: stepV,
                 value: valV,
+            });
+        } else if (t === 'number') {
+            const minRaw = el.getAttribute ? el.getAttribute('min') : el.min;
+            const maxRaw = el.getAttribute ? el.getAttribute('max') : el.max;
+            const valRaw = (el.value !== undefined && el.value !== '') ? el.value
+                         : (el.getAttribute ? el.getAttribute('value') : undefined);
+            const hasMin = minRaw !== null && minRaw !== undefined && minRaw !== '' && Number.isFinite(Number(minRaw));
+            const hasMax = maxRaw !== null && maxRaw !== undefined && maxRaw !== '' && Number.isFinite(Number(maxRaw));
+            const valV = Number.isFinite(Number(valRaw)) ? Number(valRaw) : (hasMin ? Number(minRaw) : 0);
+            out.push({
+                idx: i,
+                kind: 'number',
+                label: findLabel(el, el.id || ('Number ' + (i + 1))),
+                hasMin,
+                hasMax,
+                min: hasMin ? Number(minRaw) : 0,
+                max: hasMax ? Number(maxRaw) : 1,
+                value: valV,
+            });
+        } else if (t === 'color') {
+            const valRaw = cleanText(el.value || (el.getAttribute && el.getAttribute('value')) || '#ffffff');
+            out.push({
+                idx: i,
+                kind: 'color',
+                label: findLabel(el, el.id || ('Color ' + (i + 1))),
+                value: valRaw || '#ffffff',
             });
         } else if (t === 'checkbox') {
             out.push({
@@ -710,6 +843,20 @@ std::vector<PageControlDesc> QueryPageControls(ThreeJsSession& session)
                     desc.Value = item.value("value", desc.Min);
                     controls.push_back(std::move(desc));
                 }
+                else if (desc.Kind == "number")
+                {
+                    desc.HasMin = item.value("hasMin", false);
+                    desc.HasMax = item.value("hasMax", false);
+                    desc.Min = item.value("min", 0.0f);
+                    desc.Max = item.value("max", 1.0f);
+                    desc.Value = item.value("value", 0.0f);
+                    controls.push_back(std::move(desc));
+                }
+                else if (desc.Kind == "color")
+                {
+                    desc.StringValue = item.value("value", std::string("#ffffff"));
+                    controls.push_back(std::move(desc));
+                }
                 else if (desc.Kind == "checkbox")
                 {
                     desc.Checked = item.value("checked", false);
@@ -717,6 +864,31 @@ std::vector<PageControlDesc> QueryPageControls(ThreeJsSession& session)
                 }
                 else if (desc.Kind == "button")
                 {
+                    desc.Pressed = item.value("pressed", false);
+                    controls.push_back(std::move(desc));
+                }
+                else if (desc.Kind == "select" && item.contains("options") && item["options"].is_array())
+                {
+                    for (const auto& optJson : item["options"])
+                    {
+                        if (!optJson.is_object())
+                            continue;
+                        PageControlOption opt;
+                        opt.Value = optJson.value("value", "");
+                        opt.Label = optJson.value("label", opt.Value);
+                        desc.Options.push_back(std::move(opt));
+                    }
+                    if (!desc.Options.empty())
+                    {
+                        desc.SelectedIndex =
+                            std::clamp(item.value("selectedIndex", 0), 0, static_cast<int>(desc.Options.size()) - 1);
+                        desc.StringValue = item.value("value", desc.Options[desc.SelectedIndex].Value);
+                        controls.push_back(std::move(desc));
+                    }
+                }
+                else if (desc.Kind == "output")
+                {
+                    desc.StringValue = item.value("value", "");
                     controls.push_back(std::move(desc));
                 }
             }
@@ -900,6 +1072,28 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     },
                     "Automatically launch the Three.js script when the scene opens");
                 (void)autoStartToggle;
+
+                {
+                    const float initialScale = std::clamp(initialComp.ResolutionScale, 0.25f, 2.0f);
+                    auto applyScale = [this, alive, mutateComp](float v) {
+                        const float clamped = std::clamp(v, 0.25f, 2.0f);
+                        mutateComp([clamped](Components::ThreeJsScene& c) { c.ResolutionScale = clamped; },
+                                   /*dirty=*/true);
+                        const auto lock = alive.lock();
+                        if (lock && *lock)
+                        {
+                            m_ResolutionScale = clamped;
+                            m_LastViewportW = 0;
+                            m_LastViewportH = 0;
+                            m_NeedsPausedRedraw = true;
+                        }
+                    };
+                    auto row = InspectorDrag::AddFloatSliderRow(
+                        ctx.Parent, "Resolution Scale", initialScale, 0.25f, 2.0f, applyScale, applyScale,
+                        "Render resolution multiplier relative to the active viewport size");
+                    if (row.Slider)
+                        row.Slider->SetStep(0.05f);
+                }
 
                 auto pathsFoldout = std::make_unique<Foldout>();
                 pathsFoldout->SetTitle("Module Paths");
@@ -1255,6 +1449,7 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     ctrlFoldout->SetExpanded(true);
                     Foldout* ctrlPtr = ctrlFoldout.get();
                     ctx.Parent->AddChild(std::move(ctrlFoldout));
+                    auto refreshInspector = ctx.RequestInspectorRefresh;
 
                     std::unique_ptr<UIElement> buttonRow;
                     size_t buttonsInRow = 0;
@@ -1277,10 +1472,9 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                 if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                     return;
                                 const std::string js =
-                                    "(() => { const els = document.body.querySelectorAll('input, button'); const el = els[" +
-                                    std::to_string(idx) +
-                                    "]; if (!el) return; el.value = String(" +
-                                    nlohmann::json(v).dump() +
+                                    "(() => { const els = document.body.querySelectorAll('" +
+                                    std::string(kPageControlSelector) + "'); const el = els[" + std::to_string(idx) +
+                                    "]; if (!el) return; el.value = String(" + nlohmann::json(v).dump() +
                                     "); const ev = { type: 'input', target: el, currentTarget: el, bubbles: true, "
                                     "preventDefault(){} }; el.dispatchEvent(ev); el.dispatchEvent({ type: 'change', "
                                     "target: el, currentTarget: el, bubbles: true, preventDefault(){} }); })();";
@@ -1293,17 +1487,88 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                             if (row.Slider && ctrl.Step > 0.0f)
                                 row.Slider->SetStep(ctrl.Step);
                         }
+                        else if (ctrl.Kind == "number")
+                        {
+                            flushButtonRow();
+                            const float minVal =
+                                ctrl.HasMin ? ctrl.Min : -std::numeric_limits<float>::infinity();
+                            const float maxVal =
+                                ctrl.HasMax ? ctrl.Max : std::numeric_limits<float>::infinity();
+                            auto applyNum = [this, alive, idx](float v) {
+                                const auto lock = alive.lock();
+                                if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+                                    return;
+                                const std::string js =
+                                    "(() => { const els = document.body.querySelectorAll('" +
+                                    std::string(kPageControlSelector) + "'); const el = els[" + std::to_string(idx) +
+                                    "]; if (!el) return; el.value = String(" + nlohmann::json(v).dump() +
+                                    "); el.dispatchEvent({ type: 'input', target: el, currentTarget: el, "
+                                    "bubbles: true, preventDefault(){} }); el.dispatchEvent({ type: 'change', "
+                                    "target: el, currentTarget: el, bubbles: true, preventDefault(){} }); })();";
+                                std::string err;
+                                m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-number>", err);
+                                m_NeedsPausedRedraw = true;
+                            };
+                            InspectorDrag::AddFloatRowWithDrag(ctrlPtr, ctrl.Label, ctrl.Value, applyNum, applyNum,
+                                                               std::numeric_limits<float>::quiet_NaN(), nullptr, minVal,
+                                                               maxVal);
+                        }
+                        else if (ctrl.Kind == "color")
+                        {
+                            flushButtonRow();
+                            uint32_t argb = 0xFFFFFFFFu;
+                            std::string normHex = "#ffffff";
+                            (void)ParseHexColorArgb(ctrl.StringValue, argb, normHex);
+                            UIElement* row = InspectorUI::AddRow(ctrlPtr);
+                            InspectorUI::AddLabel(row, ctrl.Label);
+                            UIElement* field = InspectorUI::AddFieldContainer(row);
+                            field->AddClass("inspector-color-swatch-field");
+
+                            auto swatch = std::make_unique<UIElement>();
+                            UIElement* swatchPtr = swatch.get();
+                            swatchPtr->AddClass("inspector-color-swatch");
+                            InspectorUI::StyleColorSwatch(swatchPtr, argb);
+                            field->AddChild(std::move(swatch));
+
+                            auto hexField = std::make_unique<TextField>();
+                            TextField* hexPtr = hexField.get();
+                            hexPtr->AddClass("inspector-input");
+                            hexPtr->SetValueWithoutNotify(normHex);
+                            hexPtr->SetOnValueChanged([this, alive, idx, swatchPtr, hexPtr](const std::string& raw) {
+                                uint32_t nextArgb = 0;
+                                std::string nextHex;
+                                if (!ParseHexColorArgb(raw, nextArgb, nextHex))
+                                    return;
+                                hexPtr->SetValueWithoutNotify(nextHex);
+                                InspectorUI::StyleColorSwatch(swatchPtr, nextArgb);
+                                const auto lock = alive.lock();
+                                if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+                                    return;
+                                const std::string js =
+                                    "(() => { const els = document.body.querySelectorAll('" +
+                                    std::string(kPageControlSelector) + "'); const el = els[" + std::to_string(idx) +
+                                    "]; if (!el) return; el.value = " + nlohmann::json(nextHex).dump() +
+                                    "; el.dispatchEvent({ type: 'input', target: el, currentTarget: el, "
+                                    "bubbles: true, preventDefault(){} }); el.dispatchEvent({ type: 'change', "
+                                    "target: el, currentTarget: el, bubbles: true, preventDefault(){} }); })();";
+                                std::string err;
+                                m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-color>", err);
+                                m_NeedsPausedRedraw = true;
+                            });
+                            field->AddChild(std::move(hexField));
+                        }
                         else if (ctrl.Kind == "checkbox")
                         {
                             flushButtonRow();
                             InspectorDrag::AddToggleRow(
                                 ctrlPtr, ctrl.Label, ctrl.Checked,
-                                [this, alive, idx](bool v) {
+                                [this, alive, idx, refreshInspector](bool v) {
                                     const auto lock = alive.lock();
                                     if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                         return;
                                     const std::string js =
-                                        "(() => { const els = document.body.querySelectorAll('input, button'); const el = els[" +
+                                        "(() => { const els = document.body.querySelectorAll('" +
+                                        std::string(kPageControlSelector) + "'); const el = els[" +
                                         std::to_string(idx) + "]; if (!el) return; el.checked = " +
                                         std::string(v ? "true" : "false") +
                                         "; el.dispatchEvent({ type: 'input', target: el, currentTarget: el, bubbles: true, "
@@ -1312,7 +1577,50 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                     std::string err;
                                     m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-checkbox>", err);
                                     m_NeedsPausedRedraw = true;
+                                    if (refreshInspector)
+                                        refreshInspector();
                                 });
+                        }
+                        else if (ctrl.Kind == "select")
+                        {
+                            flushButtonRow();
+                            std::vector<Dropdown::Option> ddOpts;
+                            ddOpts.reserve(ctrl.Options.size());
+                            for (const PageControlOption& o : ctrl.Options)
+                            {
+                                Dropdown::Option opt{};
+                                opt.value = o.Value;
+                                opt.label = o.Label;
+                                ddOpts.push_back(std::move(opt));
+                            }
+                            Dropdown* dd =
+                                InspectorUI::AddDropdownRow(ctrlPtr, ctrl.Label, ddOpts, ctrl.SelectedIndex);
+                            dd->SetOnValueChanged(
+                                [this, alive, idx, ddOpts, refreshInspector](const std::string& val) {
+                                    const auto lock = alive.lock();
+                                    if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+                                        return;
+                                    const int selIdx = InspectorUI::OptionIndexOfValue(ddOpts, val);
+                                    const std::string js =
+                                        "(() => { const els = document.body.querySelectorAll('" +
+                                        std::string(kPageControlSelector) + "'); const el = els[" +
+                                        std::to_string(idx) + "]; if (!el) return; el.value = " +
+                                        nlohmann::json(val).dump() + "; el.selectedIndex = " +
+                                        std::to_string(std::max(0, selIdx)) +
+                                        "; el.dispatchEvent({ type: 'input', target: el, currentTarget: el, "
+                                        "bubbles: true, preventDefault(){} }); el.dispatchEvent({ type: 'change', "
+                                        "target: el, currentTarget: el, bubbles: true, preventDefault(){} }); })();";
+                                    std::string err;
+                                    m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-select>", err);
+                                    m_NeedsPausedRedraw = true;
+                                    if (refreshInspector)
+                                        refreshInspector();
+                                });
+                        }
+                        else if (ctrl.Kind == "output")
+                        {
+                            flushButtonRow();
+                            InspectorUI::AddReadoutRow(ctrlPtr, ctrl.Label, nullptr, ctrl.StringValue, nullptr);
                         }
                         else if (ctrl.Kind == "button")
                         {
@@ -1324,21 +1632,23 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                             }
                             auto btn = std::make_unique<Button>();
                             btn->AddClass("small");
-                            btn->AddClass("secondary");
+                            btn->AddClass(ctrl.Pressed ? "primary" : "secondary");
                             btn->SetText(ctrl.Label);
-                            btn->SetOnClick([this, alive, idx](UIEvent&) {
+                            btn->SetOnClick([this, alive, idx, refreshInspector](UIEvent&) {
                                 const auto lock = alive.lock();
                                 if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                     return;
                                 const std::string js =
-                                    "(() => { const els = document.body.querySelectorAll('input, button'); const el = els[" +
-                                    std::to_string(idx) +
+                                    "(() => { const els = document.body.querySelectorAll('" +
+                                    std::string(kPageControlSelector) + "'); const el = els[" + std::to_string(idx) +
                                     "]; if (!el) return; if (typeof el.click === 'function') el.click(); "
                                     "else el.dispatchEvent({ type: 'click', target: el, currentTarget: el, bubbles: true, "
                                     "preventDefault(){} }); })();";
                                 std::string err;
                                 m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-button>", err);
                                 m_NeedsPausedRedraw = true;
+                                if (refreshInspector)
+                                    refreshInspector();
                             });
                             buttonRow->AddChild(std::move(btn));
                             ++buttonsInRow;
@@ -1495,22 +1805,10 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
 
     int32_t effectiveW = width;
     int32_t effectiveH = height;
-    if ((effectiveW <= 0 || effectiveH <= 0 || (effectiveW == 1280 && effectiveH == 720)) && m_Host.GetViewportSize)
-    {
-        uint32_t liveW = 0;
-        uint32_t liveH = 0;
-        if (m_Host.GetViewportSize(0, liveW, liveH) && liveW >= 64u && liveH >= 64u)
-        {
-            effectiveW = static_cast<int32_t>(std::clamp(liveW, 64u, 3840u));
-            effectiveH = static_cast<int32_t>(std::clamp(liveH, 64u, 3840u));
-        }
-    }
 
     config.ProjectRoot = projectRoot;
     config.AutoExecuteStandaloneWebGL = false;
     config.StartPaused = !activelyPlaying;
-    config.Viewport.Width = effectiveW;
-    config.Viewport.Height = effectiveH;
     config.Viewport.DevicePixelRatio = devicePixelRatio;
     config.Viewport.EnableHardwareAudio = true;
 
@@ -1540,6 +1838,7 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
         {
             hasComponentPtSettings = sceneComp->PathTracingEnabled;
             componentPtSettings = PathTracingSettingsFromComponent(*sceneComp);
+            m_ResolutionScale = std::clamp(sceneComp->ResolutionScale, 0.25f, 2.0f);
 
             const std::filesystem::path prevResolved =
                 ResolveStoredPath(ViewFixedString(sceneComp->EntryScript, Components::ThreeJsScene::kPathCapacity),
@@ -1578,6 +1877,26 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
         }
     }
 
+    if (!rootEntity.IsValid())
+        m_ResolutionScale = 1.0f;
+
+    if ((effectiveW <= 0 || effectiveH <= 0 || (effectiveW == 1280 && effectiveH == 720)) && m_Host.GetViewportSize)
+    {
+        uint32_t liveW = 0;
+        uint32_t liveH = 0;
+        if (m_Host.GetViewportSize(0, liveW, liveH) && liveW >= 64u && liveH >= 64u)
+        {
+            const uint32_t scaledW =
+                static_cast<uint32_t>(std::lround(static_cast<double>(liveW) * m_ResolutionScale));
+            const uint32_t scaledH =
+                static_cast<uint32_t>(std::lround(static_cast<double>(liveH) * m_ResolutionScale));
+            effectiveW = static_cast<int32_t>(std::clamp(scaledW, 64u, 3840u));
+            effectiveH = static_cast<int32_t>(std::clamp(scaledH, 64u, 3840u));
+        }
+    }
+    config.Viewport.Width = effectiveW;
+    config.Viewport.Height = effectiveH;
+
     config.MirrorRootEntity = rootEntity;
     std::weak_ptr<bool> alive = m_Alive;
     config.OnWorldStructureChanged = [this, alive]() {
@@ -1605,7 +1924,7 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     m_LastViewportW = 0;
     m_LastViewportH = 0;
     m_PrevKeyDown.fill(false);
-    m_PrevMouseLeft = false;
+    m_PrevMouseButtons.fill(false);
     m_HasPrevMousePos = false;
 
     if (!m_Session->Start(config, *world, rs, nullptr, outError))
@@ -1800,8 +2119,8 @@ void ThreeJsEditorPlugin::TickRenderGraph(uint64_t windowId, UIManager* ui, Rend
     if (!m_Host.GetViewportSize || !m_Host.GetViewportSize(windowId, vpW, vpH))
         return;
 
-    vpW = std::clamp(vpW, 64u, 3840u);
-    vpH = std::clamp(vpH, 64u, 3840u);
+    vpW = std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(vpW) * m_ResolutionScale)), 64u, 3840u);
+    vpH = std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(vpH) * m_ResolutionScale)), 64u, 3840u);
     if (vpW != m_LastViewportW || vpH != m_LastViewportH)
     {
         m_LastViewportW = vpW;
@@ -1982,6 +2301,15 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
     EnsureScrollActionsRegistered(*input);
     SetScrollContextEnabled(true);
 
+    const bool shiftDown =
+        input->IsKeyDown(Input::kKeyCode_LeftShift) || input->IsKeyDown(Input::kKeyCode_RightShift);
+    const bool ctrlDown =
+        input->IsKeyDown(Input::kKeyCode_LeftControl) || input->IsKeyDown(Input::kKeyCode_RightControl);
+    const bool altDown =
+        input->IsKeyDown(Input::kKeyCode_LeftAlt) || input->IsKeyDown(Input::kKeyCode_RightAlt);
+    const bool metaDown =
+        input->IsKeyDown(Input::kKeyCode_LeftSuper) || input->IsKeyDown(Input::kKeyCode_RightSuper);
+
     for (size_t i = 0; i < kTrackedKeys.size(); ++i)
     {
         const bool down = input->IsKeyDown(kTrackedKeys[i].KeyCode);
@@ -1989,11 +2317,16 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
             continue;
         m_PrevKeyDown[i] = down;
         const char* evName = down ? "keydown" : "keyup";
-        const nlohmann::json evJson = {
-            {"type", evName}, {"code", kTrackedKeys[i].DomCode}, {"key", kTrackedKeys[i].DomKey}};
+        const nlohmann::json evJson = {{"type", evName},
+                                       {"code", kTrackedKeys[i].DomCode},
+                                       {"key", kTrackedKeys[i].DomKey},
+                                       {"shiftKey", shiftDown},
+                                       {"ctrlKey", ctrlDown},
+                                       {"altKey", altDown},
+                                       {"metaKey", metaDown},
+                                       {"repeat", false}};
         const std::string js = "(() => { const e = " + evJson.dump() +
-                               "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.repeat=false; "
-                               "e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
+                               "; e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
         std::string err;
         m_Session->JsRuntime().EvaluateScript(js, "<threejs-input-key>", err);
     }
@@ -2001,7 +2334,14 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
     if (input->IsPointerInWindow())
     {
         const Mathematics::Vector2 pos = input->GetMousePosition();
-        const bool leftDown = input->IsMouseButtonDown(Input::kMouseButton_Left);
+        const std::array<bool, 3> btnDown{{
+            input->IsMouseButtonDown(Input::kMouseButton_Left),
+            input->IsMouseButtonDown(Input::kMouseButton_Middle),
+            input->IsMouseButtonDown(Input::kMouseButton_Right),
+        }};
+        // DOM PointerEvent.buttons bitmask: left=1, right=2, middle=4.
+        const int buttonsMask = (btnDown[0] ? 1 : 0) | (btnDown[2] ? 2 : 0) | (btnDown[1] ? 4 : 0);
+
         if (!m_HasPrevMousePos)
         {
             m_PrevMouseX = pos.x;
@@ -2013,62 +2353,96 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
         m_PrevMouseX = pos.x;
         m_PrevMouseY = pos.y;
 
-        if (leftDown && !m_PrevMouseLeft)
+        for (int domButton = 0; domButton < 3; ++domButton)
         {
-            m_PrevMouseLeft = true;
-            std::string err;
-            const std::string js = nlohmann::json{{"x", pos.x}, {"y", pos.y}}.dump();
-            m_Session->JsRuntime().EvaluateScript(
-                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; const e = { type: 'pointerdown', pointerId: 1, button: 0, buttons: 1, x: p.x, y: p.y, "
-                    "clientX: p.x, clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); "
-                    "document.dispatchEvent(e); })();",
-                "<threejs-input-pdown>", err);
-
-            const auto now = std::chrono::steady_clock::now();
-            const bool isDoubleClick =
-                m_HasLastLeftClick &&
-                (now - m_LastLeftClickTime) <= std::chrono::milliseconds(350) &&
-                std::hypot(pos.x - m_LastLeftClickX, pos.y - m_LastLeftClickY) <= 6.0f;
-            if (isDoubleClick)
+            if (btnDown[domButton] && !m_PrevMouseButtons[domButton])
             {
-                m_HasLastLeftClick = false;
+                m_PrevMouseButtons[domButton] = true;
+                const nlohmann::json payload = {
+                    {"x", pos.x},      {"y", pos.y},        {"button", domButton}, {"buttons", buttonsMask},
+                    {"shiftKey", shiftDown}, {"ctrlKey", ctrlDown}, {"altKey", altDown},   {"metaKey", metaDown},
+                };
+                std::string err;
                 m_Session->JsRuntime().EvaluateScript(
-                    "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                        "; const e = { type: 'dblclick', button: 0, detail: 2, x: p.x, y: p.y, clientX: p.x, "
-                        "clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); "
+                    "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + payload.dump() +
+                        "; const e = { type: 'pointerdown', pointerId: 1, button: p.button, buttons: p.buttons, "
+                        "x: p.x, y: p.y, clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, "
+                        "altKey: p.altKey, metaKey: p.metaKey, target: c, preventDefault(){} }; c.dispatchEvent(e); "
                         "document.dispatchEvent(e); })();",
-                    "<threejs-input-dblclick>", err);
+                    "<threejs-input-pdown>", err);
+
+                if (domButton == 2)
+                {
+                    m_Session->JsRuntime().EvaluateScript(
+                        "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " +
+                            payload.dump() +
+                            "; const e = { type: 'contextmenu', button: 2, buttons: p.buttons, clientX: p.x, "
+                            "clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, altKey: p.altKey, "
+                            "metaKey: p.metaKey, target: c, preventDefault(){} }; c.dispatchEvent(e); })();",
+                        "<threejs-input-contextmenu>", err);
+                }
+
+                if (domButton == 0)
+                {
+                    const auto now = std::chrono::steady_clock::now();
+                    const bool isDoubleClick =
+                        m_HasLastLeftClick &&
+                        (now - m_LastLeftClickTime) <= std::chrono::milliseconds(350) &&
+                        std::hypot(pos.x - m_LastLeftClickX, pos.y - m_LastLeftClickY) <= 6.0f;
+                    if (isDoubleClick)
+                    {
+                        m_HasLastLeftClick = false;
+                        m_Session->JsRuntime().EvaluateScript(
+                            "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " +
+                                payload.dump() +
+                                "; const e = { type: 'dblclick', button: 0, detail: 2, x: p.x, y: p.y, "
+                                "clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, "
+                                "altKey: p.altKey, metaKey: p.metaKey, target: c, preventDefault(){} }; "
+                                "c.dispatchEvent(e); document.dispatchEvent(e); })();",
+                            "<threejs-input-dblclick>", err);
+                    }
+                    else
+                    {
+                        m_HasLastLeftClick = true;
+                        m_LastLeftClickTime = now;
+                        m_LastLeftClickX = pos.x;
+                        m_LastLeftClickY = pos.y;
+                    }
+                }
             }
-            else
+            else if (!btnDown[domButton] && m_PrevMouseButtons[domButton])
             {
-                m_HasLastLeftClick = true;
-                m_LastLeftClickTime = now;
-                m_LastLeftClickX = pos.x;
-                m_LastLeftClickY = pos.y;
+                m_PrevMouseButtons[domButton] = false;
+                const nlohmann::json payload = {
+                    {"x", pos.x},      {"y", pos.y},        {"button", domButton}, {"buttons", buttonsMask},
+                    {"shiftKey", shiftDown}, {"ctrlKey", ctrlDown}, {"altKey", altDown},   {"metaKey", metaDown},
+                };
+                std::string err;
+                m_Session->JsRuntime().EvaluateScript(
+                    "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + payload.dump() +
+                        "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: p.button, buttons: p.buttons, "
+                        "x: p.x, y: p.y, clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, "
+                        "altKey: p.altKey, metaKey: p.metaKey, preventDefault(){} }); if (p.buttons === 0 && "
+                        "c.releasePointerCapture) c.releasePointerCapture(1); })();",
+                    "<threejs-input-pup>", err);
             }
         }
-        else if (leftDown && (dx != 0.0f || dy != 0.0f))
+
+        if (dx != 0.0f || dy != 0.0f)
         {
+            const nlohmann::json movePayload = {
+                {"x", pos.x},       {"y", pos.y},        {"dx", dx},           {"dy", dy},
+                {"buttons", buttonsMask}, {"shiftKey", shiftDown}, {"ctrlKey", ctrlDown}, {"altKey", altDown},
+                {"metaKey", metaDown},
+            };
             std::string err;
-            const std::string js = nlohmann::json{{"x", pos.x}, {"y", pos.y}, {"dx", dx}, {"dy", dy}}.dump();
             m_Session->JsRuntime().EvaluateScript(
-                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; c.dispatchEvent({ type: 'pointermove', pointerId: 1, buttons: 1, x: p.x, y: p.y, "
-                    "clientX: p.x, clientY: p.y, movementX: p.dx, movementY: p.dy, preventDefault(){} }); })();",
+                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " +
+                    movePayload.dump() +
+                    "; c.dispatchEvent({ type: 'pointermove', pointerId: 1, buttons: p.buttons, x: p.x, y: p.y, "
+                    "clientX: p.x, clientY: p.y, movementX: p.dx, movementY: p.dy, shiftKey: p.shiftKey, "
+                    "ctrlKey: p.ctrlKey, altKey: p.altKey, metaKey: p.metaKey, preventDefault(){} }); })();",
                 "<threejs-input-pmove>", err);
-        }
-        else if (!leftDown && m_PrevMouseLeft)
-        {
-            m_PrevMouseLeft = false;
-            std::string err;
-            const std::string js = nlohmann::json{{"x", pos.x}, {"y", pos.y}}.dump();
-            m_Session->JsRuntime().EvaluateScript(
-                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: 0, buttons: 0, x: p.x, y: p.y, "
-                    "clientX: p.x, clientY: p.y, preventDefault(){} }); if (c.releasePointerCapture) "
-                    "c.releasePointerCapture(1); })();",
-                "<threejs-input-pup>", err);
         }
 
         const float scrollX = input->GetActionState(kThreeJsScrollXAction).value;
@@ -2080,12 +2454,17 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
                 {"y", pos.y},
                 {"dx", scrollX * 120.0f},
                 {"dy", -scrollY * 120.0f},
+                {"shiftKey", shiftDown},
+                {"ctrlKey", ctrlDown},
+                {"altKey", altDown},
+                {"metaKey", metaDown},
             }.dump();
             std::string err;
             m_Session->JsRuntime().EvaluateScript(
                 "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + wheelJson +
                     "; const e = { type: 'wheel', deltaX: p.dx, deltaY: p.dy, deltaZ: 0, deltaMode: 0, "
-                    "clientX: p.x, clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); "
+                    "clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, altKey: p.altKey, "
+                    "metaKey: p.metaKey, target: c, preventDefault(){} }; c.dispatchEvent(e); "
                     "document.dispatchEvent(e); })();",
                 "<threejs-input-wheel>", err);
         }
@@ -2109,25 +2488,29 @@ void ThreeJsEditorPlugin::ReleaseForwardedInputs()
             const nlohmann::json evJson = {
                 {"type", "keyup"}, {"code", kTrackedKeys[i].DomCode}, {"key", kTrackedKeys[i].DomKey}};
             const std::string js = "(() => { const e = " + evJson.dump() +
-                                   "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.repeat=false; "
-                                   "e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
+                                   "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.shiftKey=false; "
+                                   "e.repeat=false; e.target=document.body; e.preventDefault=function(){}; "
+                                   "window.dispatchEvent(e); })();";
             std::string err;
             m_Session->JsRuntime().EvaluateScript(js, "<threejs-input-key-release>", err);
         }
-        if (m_PrevMouseLeft)
+        for (int domButton = 0; domButton < 3; ++domButton)
         {
-            const std::string js = nlohmann::json{{"x", m_PrevMouseX}, {"y", m_PrevMouseY}}.dump();
+            if (!m_PrevMouseButtons[domButton])
+                continue;
+            const std::string js =
+                nlohmann::json{{"x", m_PrevMouseX}, {"y", m_PrevMouseY}, {"button", domButton}}.dump();
             std::string err;
             m_Session->JsRuntime().EvaluateScript(
                 "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: 0, buttons: 0, x: p.x, y: p.y, "
-                    "clientX: p.x, clientY: p.y, preventDefault(){} }); if (c.releasePointerCapture) "
+                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: p.button, buttons: 0, "
+                    "x: p.x, y: p.y, clientX: p.x, clientY: p.y, preventDefault(){} }); if (c.releasePointerCapture) "
                     "c.releasePointerCapture(1); })();",
                 "<threejs-input-pup-release>", err);
         }
     }
     m_PrevKeyDown.fill(false);
-    m_PrevMouseLeft = false;
+    m_PrevMouseButtons.fill(false);
     m_HasPrevMousePos = false;
 }
 
