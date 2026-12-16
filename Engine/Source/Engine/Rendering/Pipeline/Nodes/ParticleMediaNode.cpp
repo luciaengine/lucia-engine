@@ -1,5 +1,8 @@
 #include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 
+#include "Engine/Rendering/GroundFogSimulation.h"
+#include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
+
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -176,6 +179,31 @@ void ParticleMediaNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
 
 void ParticleMediaNode::DeclareForView(ViewDeclare& d)
 {
+    if (auto* gf = d.Services.GetFeature<GroundFogFeature>(); gf && gf->HasWorldData(d.View.worldId))
+    {
+        IDevice* dev = d.Services.GetDevice();
+        const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId);
+        RenderGraph::RGTexture fogDepth = d.ResolveTexture(Names::View::DepthResolved);
+        if (!fogDepth.IsValid())
+            fogDepth = d.ResolveTexture(Names::View::DepthResolvedPostOcean);
+        const RenderGraph::RGTexture target = d.ResolveTexture(m_OutputKey);
+        if (dev && cam && fogDepth.IsValid() && target.IsValid())
+        {
+            const auto& td = d.Frame.Graph().ResourceDesc(target.Id);
+            if (td.Width > 0u && td.Height > 0u)
+            {
+                Mathematics::Vector3 sunDir{0.4f, 0.8f, 0.4f};
+                if (const ExtractedLight* sun = SelectPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
+                    sunDir = Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
+                                 .NormalizeOr(sunDir);
+                const Mathematics::Vector3 camPos{cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z};
+                gf->DeclareFrame(d.Frame, *dev, d.View.worldId, static_cast<uint32_t>(d.View.id), camPos,
+                                 Mathematics::Inverse(cam->viewProj), sunDir, fogDepth, td.Width, td.Height,
+                                 1.0f / 60.0f);
+            }
+        }
+    }
+
     if (!m_Enabled || !m_Pipeline.IsValid() || !m_LinearSampler.IsValid() || !m_PointSampler.IsValid())
         return;
 

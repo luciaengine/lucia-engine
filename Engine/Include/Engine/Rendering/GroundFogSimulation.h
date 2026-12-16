@@ -1,11 +1,13 @@
 #pragma once
 
+#include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <cstddef>
@@ -123,6 +125,76 @@ private:
     Rendering::ComputePipelineId m_MarchPipe{};
     Rendering::ComputePipelineId m_FilterPipe{};
     bool m_Initialized = false;
+};
+
+struct GroundFogWorldConfig
+{
+    uint32 gridRes = 64u;
+    float cellSize = 0.5f;
+    float baseHeight = 1.5f;
+    float maxHeight = 4.0f;
+    float groundBaseY = 0.0f;
+    float gravity = 4.0f;
+    float damping = 0.98f;
+    float restorationRate = 0.25f;
+    float maxSpeed = 8.0f;
+    Mathematics::Vector2 ambientWindXZ{0.0f, 0.0f};
+    Mathematics::Vector3 fogColor{0.6f, 0.7f, 0.8f};
+    float extinction = 0.35f;
+    Mathematics::Vector3 sunColor{1.0f, 0.95f, 0.85f};
+    float phaseG = 0.4f;
+    float maxDist = 48.0f;
+};
+
+/// Per-world shallow ground-fog simulation, ray-march, and bilateral filter feature.
+class GroundFogFeature final : public IRenderFeature
+{
+public:
+    ~GroundFogFeature() override;
+
+    void OnDeviceRebuilt(Rendering::IDevice* device) override;
+
+    void SetWorldConfig(uint64_t worldId, const GroundFogWorldConfig& config);
+    void SetWorldForces(uint64_t worldId, std::vector<GroundFogForceGPU> forces);
+    void ClearWorld(uint64_t worldId);
+    bool HasWorldData(uint64_t worldId) const;
+
+    bool DeclareFrame(Rendering::RenderGraph::RGFrame& frame,
+                      Rendering::IDevice& device,
+                      uint64_t worldId,
+                      uint32_t viewId,
+                      const Mathematics::Vector3& camPos,
+                      const Mathematics::Matrix4x4& invViewProj,
+                      const Mathematics::Vector3& sunDir,
+                      Rendering::RenderGraph::RGTexture depthTex,
+                      uint32_t width,
+                      uint32_t height,
+                      float deltaTime,
+                      Rendering::RenderGraph::RGTexture* outFilteredFog = nullptr);
+
+    uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
+    void Shutdown();
+
+private:
+    struct WorldEntry
+    {
+        GroundFogWorldConfig config{};
+        std::vector<GroundFogForceGPU> forces;
+        bool hasConfig = false;
+    };
+
+    struct WorldRuntime
+    {
+        Mathematics::Vector2 prevMinXZ{};
+        bool hasPrevWindow = false;
+        uint32 pingPong = 0u;
+    };
+
+    Rendering::IDevice* m_Device = nullptr;
+    GroundFogSimulationPass m_Pass;
+    FlatMap<uint64_t, WorldEntry> m_Worlds;
+    FlatMap<uint64_t, WorldRuntime> m_Runtime;
+    uint64_t m_DispatchedFrameCount = 0u;
 };
 
 } // namespace GameEngine::Engine::Renderer

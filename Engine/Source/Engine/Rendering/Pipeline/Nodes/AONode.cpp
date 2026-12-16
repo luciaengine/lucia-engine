@@ -2,6 +2,8 @@
 
 #include "Engine/Rendering/ContactShadowFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
+#include "Engine/Rendering/WorldDistanceField.h"
+#include "Rendering/Camera/CameraTypes.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -193,6 +195,30 @@ void AONode::DeclareForView(ViewDeclare& d)
     }
     if (!aoActive && !hasContactShadow)
     {
+        if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
+            wdf && wdf->HasWorldData(d.View.worldId))
+        {
+            const auto earlyDepth = d.ViewOccluderDepthResolved.IsValid()
+                                        ? d.ViewOccluderDepthResolved
+                                        : d.ResolveTexture(Names::View::DepthResolved);
+            IDevice* dev = d.Services.GetDevice();
+            const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId);
+            if (dev && earlyDepth.IsValid() && camera)
+            {
+                const auto& ed = d.Frame.Graph().ResourceDesc(earlyDepth.Id);
+                if (ed.Width > 0u && ed.Height > 0u)
+                {
+                    Mathematics::Vector3 sunDir{0.0f, 1.0f, 0.0f};
+                    if (const ExtractedLight* sun = SelectPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
+                        sunDir = Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
+                                     .NormalizeOr(sunDir);
+                    const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
+                    wdf->DeclareFrame(d.Frame, *dev, d.View.worldId, viewId, focus,
+                                      Mathematics::Inverse(camera->viewProj), sunDir, earlyDepth, {},
+                                      ed.Width, ed.Height);
+                }
+            }
+        }
         view.Committed = {};
         return;
     }
@@ -206,6 +232,22 @@ void AONode::DeclareForView(ViewDeclare& d)
     const uint32_t h = dd.Height;
     if (w == 0 || h == 0)
         return;
+    if (auto* wdf = d.Services.GetFeature<WorldDistanceFieldFeature>();
+        wdf && wdf->HasWorldData(d.View.worldId))
+    {
+        IDevice* dev = d.Services.GetDevice();
+        const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId);
+        if (dev && camera)
+        {
+            Mathematics::Vector3 sunDir{0.0f, 1.0f, 0.0f};
+            if (const ExtractedLight* sun = SelectPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
+                sunDir = Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
+                             .NormalizeOr(sunDir);
+            const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
+            wdf->DeclareFrame(d.Frame, *dev, d.View.worldId, viewId, focus,
+                              Mathematics::Inverse(camera->viewProj), sunDir, depth, {}, w, h);
+        }
+    }
     const auto viewParams = d.ResolveBuffer(Names::Res::ViewParams);
     if (!viewParams.IsValid())
         return;

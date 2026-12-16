@@ -400,4 +400,195 @@ bool GroundFogSimulationPass::DeclareFilter(RenderGraph::RGFrame& frame,
     return pass.IsValid();
 }
 
+namespace
+{
+bool SeedGroundFogBuffer(RenderGraph::RGFrame& frame,
+                         const RenderGraph::RGBuffer dstRG,
+                         const size_t cellCount,
+                         const float baseHeight,
+                         const char* passName)
+{
+    constexpr size_t kChunkCells = 512u;
+    const size_t chunkCells = std::min(cellCount, kChunkCells);
+    const size_t chunkBytes = chunkCells * sizeof(Mathematics::Vector4);
+    const auto upload = frame.AllocUpload(chunkBytes, 16u);
+    if (!upload.Valid())
+        return false;
+    auto* ptr = static_cast<Mathematics::Vector4*>(upload.Ptr);
+    for (size_t i = 0u; i < chunkCells; ++i)
+        ptr[i] = Mathematics::Vector4(baseHeight, 0.0f, 0.0f, 1.0f);
+
+    frame.AddPass(
+        passName, PassPhase::kEarlySetup,
+        [dstRG](RenderGraph::RGPassBuilder& p) { p.Write(dstRG, RenderGraph::RGBufferWrite::CopyDst); },
+        [dstRG, upload, cellCount, chunkCells](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            const BufferHandle dstBuf = ctx.GetBuffer(dstRG);
+            if (!dstBuf.IsValid())
+                return;
+            for (size_t offsetCells = 0u; offsetCells < cellCount; offsetCells += chunkCells)
+            {
+                const size_t copyCells = std::min(chunkCells, cellCount - offsetCells);
+                const size_t copyBytes = copyCells * sizeof(Mathematics::Vector4);
+                const size_t dstOffset = offsetCells * sizeof(Mathematics::Vector4);
+                ctx.Cmd->CopyBuffer(upload.Buffer, dstBuf, copyBytes, upload.Offset, dstOffset);
+            }
+        });
+    return true;
+}
+} // namespace
+
+GroundFogFeature::~GroundFogFeature()
+{
+    Shutdown();
+}
+
+void GroundFogFeature::Shutdown()
+{
+    m_Pass.Shutdown();
+    m_Runtime.Clear();
+    m_Device = nullptr;
+}
+
+void GroundFogFeature::OnDeviceRebuilt(IDevice* device)
+{
+    m_Pass.Shutdown();
+    m_Runtime.Clear();
+    m_Device = device;
+}
+
+void GroundFogFeature::SetWorldConfig(const uint64_t worldId, const GroundFogWorldConfig& config)
+{
+    WorldEntry& entry = m_Worlds.GetOrInsert(worldId);
+    entry.config = config;
+    entry.config.gridRes = std::clamp(config.gridRes, 8u, 256u);
+    entry.config.cellSize = std::max(config.cellSize, 0.05f);
+    entry.hasConfig = true;
+}
+
+void GroundFogFeature::SetWorldForces(const uint64_t worldId, std::vector<GroundFogForceGPU> forces)
+{
+    WorldEntry& entry = m_Worlds.GetOrInsert(worldId);
+    entry.forces = std::move(forces);
+    entry.hasConfig = true;
+}
+
+void GroundFogFeature::ClearWorld(const uint64_t worldId)
+{
+    m_Worlds.Erase(worldId);
+    m_Runtime.Erase(worldId);
+}
+
+bool GroundFogFeature::HasWorldData(const uint64_t worldId) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    return entry && entry->hasConfig;
+}
+
+bool GroundFogFeature::DeclareFrame(RenderGraph::RGFrame& frame,
+                                    IDevice& device,
+                                    const uint64_t worldId,
+                                    const uint32_t viewId,
+                                    const Mathematics::Vector3& camPos,
+                                    const Mathematics::Matrix4x4& invViewProj,
+                                    const Mathematics::Vector3& sunDir,
+                                    RenderGraph::RGTexture depthTex,
+                                    const uint32_t width,
+                                    const uint32_t height,
+                                    const float deltaTime,
+                                    RenderGraph::RGTexture* outFilteredFog)
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || !entry->hasConfig || !depthTex.IsValid() || width == 0u || height == 0u)
+        return false;
+
+    if (m_Device != &device)
+        OnDeviceRebuilt(&device);
+    if (!m_Pass.IsInitialized() && !m_Pass.Initialize(device))
+        return false;
+
+    const GroundFogWorldConfig& cfg = entry->config;
+    const size_t cellCount = static_cast<size_t>(cfg.gridRes) * cfg.gridRes;
+    const size_t gridBytes = cellCount * sizeof(Mathematics::Vector4);
+
+    BufferDesc gDesc{gridBytes,
+                     static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                     BufferMemoryUsage::DeviceLocal};
+    const std::string name0 = "GroundFog.Grid0." + std::to_string(worldId);
+    const std::string name1 = "GroundFog.Grid1." + std::to_string(worldId);
+    bool needInit0 = false;
+    bool needInit1 = false;
+    const RenderGraph::RGBuffer grid0 = frame.ImportPersistentBuffer(name0.c_str(), gDesc, &needInit0);
+    const RenderGraph::RGBuffer grid1 = frame.ImportPersistentBuffer(name1.c_str(), gDesc, &needInit1);
+    if (!grid0.IsValid() || !grid1.IsValid())
+        return false;
+
+    if (needInit0 && !SeedGroundFogBuffer(frame, grid0, cellCount, cfg.baseHeight, "GroundFog.Seed0"))
+        return false;
+    if (needInit1 && !SeedGroundFogBuffer(frame, grid1, cellCount, cfg.baseHeight, "GroundFog.Seed1"))
+        return false;
+
+    WorldRuntime& rt = m_Runtime.GetOrInsert(worldId);
+    const GroundFogWindow win =
+        ComputeGroundFogWindow({camPos.x, camPos.z}, cfg.cellSize, cfg.gridRes, rt.prevMinXZ, rt.hasPrevWindow);
+    rt.prevMinXZ = win.minXZ;
+    rt.hasPrevWindow = true;
+
+    const float clampedDt = std::clamp(deltaTime, 1.0e-4f, 0.1f);
+    GroundFogSimParamsGPU simParams{};
+    simParams.gridOriginCellRes =
+        Mathematics::Vector4(win.minXZ.x, win.minXZ.y, cfg.cellSize, static_cast<float>(cfg.gridRes));
+    simParams.simTimings = Mathematics::Vector4(clampedDt, cfg.gravity, cfg.damping, cfg.baseHeight);
+    simParams.windAndRestore = Mathematics::Vector4(cfg.ambientWindXZ.x, cfg.ambientWindXZ.y,
+                                                    cfg.restorationRate, 2.0f);
+    simParams.scrollAndCounts = Mathematics::Vector4(win.scrollCells.x, win.scrollCells.y,
+                                                     static_cast<float>(entry->forces.size()), cfg.maxSpeed);
+    simParams.extra = Mathematics::Vector4(cfg.maxHeight, 0.0f, 0.0f, 0.0f);
+
+    GroundFogMarchParamsGPU marchParams{};
+    marchParams.invViewProj = invViewProj;
+    marchParams.camPosAndGroundY = Mathematics::Vector4(camPos.x, camPos.y, camPos.z, cfg.groundBaseY);
+    marchParams.gridOriginCellRes = simParams.gridOriginCellRes;
+    marchParams.sunDirAndPhaseG = Mathematics::Vector4(sunDir.x, sunDir.y, sunDir.z, cfg.phaseG);
+    marchParams.fogColorAndExt = Mathematics::Vector4(cfg.fogColor.x, cfg.fogColor.y, cfg.fogColor.z, cfg.extinction);
+    marchParams.sunColorAndMaxDist = Mathematics::Vector4(cfg.sunColor.x, cfg.sunColor.y, cfg.sunColor.z, cfg.maxDist);
+
+    GroundFogFilterParamsGPU filterParams{};
+    filterParams.params = Mathematics::Vector4(0.02f, 1.0f, 0.0f, 0.0f);
+
+    const RenderGraph::RGBuffer prevRG = (rt.pingPong == 0u) ? grid0 : grid1;
+    const RenderGraph::RGBuffer nextRG = (rt.pingPong == 0u) ? grid1 : grid0;
+
+    TextureDesc fogOutDesc{};
+    fogOutDesc.width = width;
+    fogOutDesc.height = height;
+    fogOutDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    fogOutDesc.usage =
+        static_cast<uint32>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource | TextureUsage::TransferSrc);
+    const std::string rawName = "GroundFog.Raw." + std::to_string(viewId);
+    const std::string filtName = "GroundFog.Filtered." + std::to_string(viewId);
+    const RenderGraph::RGTexture rawFogRG = frame.CreateTexture(rawName.c_str(), fogOutDesc);
+    const RenderGraph::RGTexture filteredFogRG = frame.CreateTexture(filtName.c_str(), fogOutDesc);
+    if (!rawFogRG.IsValid() || !filteredFogRG.IsValid())
+        return false;
+    frame.RequireTransferUsage(filteredFogRG, TextureUsage::TransferSrc);
+
+    if (!m_Pass.DeclareStep(frame, prevRG, nextRG, entry->forces, simParams) ||
+        !m_Pass.DeclareMarch(frame, nextRG, depthTex, marchParams, width, height, rawFogRG) ||
+        !m_Pass.DeclareFilter(frame, rawFogRG, depthTex, filterParams, width, height, filteredFogRG))
+    {
+        return false;
+    }
+
+    frame.MarkOutput(filteredFogRG);
+    if (outFilteredFog)
+        *outFilteredFog = filteredFogRG;
+
+    rt.pingPong = 1u - rt.pingPong;
+    ++m_DispatchedFrameCount;
+    return true;
+}
+
 } // namespace GameEngine::Engine::Renderer

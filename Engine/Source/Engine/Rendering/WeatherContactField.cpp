@@ -449,4 +449,229 @@ bool WeatherContactFieldPass::DeclareDripStep(RenderGraph::RGFrame& frame,
     return zeroPass.IsValid() && pass.IsValid();
 }
 
+namespace
+{
+RenderGraph::RGTexture CreateWeatherFallbackNormalTex(RenderGraph::RGFrame& frame, uint32_t viewId)
+{
+    const auto upload = frame.AllocUpload(sizeof(Mathematics::Vector4), 16u);
+    if (!upload.Valid())
+        return {};
+    const Mathematics::Vector4 upNormal{0.0f, 1.0f, 0.0f, 0.0f};
+    std::memcpy(upload.Ptr, &upNormal, sizeof(upNormal));
+
+    TextureDesc td{};
+    td.width = 1u;
+    td.height = 1u;
+    td.mipLevels = 1u;
+    td.arrayLayers = 1u;
+    td.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+    td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    td.debugName = "WeatherContact.FallbackNormal";
+    const RenderGraph::RGTexture tex =
+        frame.CreateTexture(("WeatherContact.FallbackNormal." + std::to_string(viewId)).c_str(), td);
+    if (!tex.IsValid())
+        return {};
+
+    frame.AddPass(
+        "WeatherContact.FallbackNormalUpload", PassPhase::kEarlySetup,
+        [tex](RenderGraph::RGPassBuilder& p) { p.Write(tex, RenderGraph::RGTextureWrite::CopyDst); },
+        [upload, tex](RenderGraph::RGContext& ctx)
+        {
+            if (ctx.Cmd)
+                ctx.Cmd->CopyBufferToTextureSubresource(upload.Buffer, ctx.GetTexture(tex), 0u, 0u, 1u, 1u,
+                                                       upload.Offset, sizeof(Mathematics::Vector4), 1u, 0u, 0u, 0u,
+                                                       ResourceState::CopyDest);
+        });
+    return tex;
+}
+} // namespace
+
+WeatherContactFeature::~WeatherContactFeature()
+{
+    Shutdown();
+}
+
+void WeatherContactFeature::Shutdown()
+{
+    m_Pass.Shutdown();
+    m_Runtime.Clear();
+    m_Device = nullptr;
+}
+
+void WeatherContactFeature::OnDeviceRebuilt(IDevice* device)
+{
+    m_Pass.Shutdown();
+    m_Runtime.Clear();
+    m_Device = device;
+}
+
+void WeatherContactFeature::SetWorldConfig(const uint64_t worldId, const WeatherContactWorldConfig& config)
+{
+    WorldEntry& entry = m_Worlds.GetOrInsert(worldId);
+    entry.config = config;
+    entry.config.gridRes = std::clamp(config.gridRes, 8u, 256u);
+    entry.config.cellSize = std::max(config.cellSize, 0.05f);
+    entry.config.maxSplashes = std::max(config.maxSplashes, 1u);
+    entry.config.maxDrips = std::max(config.maxDrips, 1u);
+    entry.configured = true;
+}
+
+void WeatherContactFeature::SetWorldStamps(const uint64_t worldId, std::vector<WeatherContactStampGPU> stamps)
+{
+    WorldEntry& entry = m_Worlds.GetOrInsert(worldId);
+    entry.stamps = std::move(stamps);
+    entry.configured = true;
+}
+
+void WeatherContactFeature::SetWorldDripEmitters(const uint64_t worldId, std::vector<WeatherDripEmitterGPU> emitters)
+{
+    WorldEntry& entry = m_Worlds.GetOrInsert(worldId);
+    entry.dripEmitters = std::move(emitters);
+    entry.configured = true;
+}
+
+void WeatherContactFeature::ClearWorld(const uint64_t worldId)
+{
+    m_Worlds.Erase(worldId);
+    m_Runtime.Erase(worldId);
+}
+
+bool WeatherContactFeature::HasWorldData(const uint64_t worldId) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    return entry && entry->configured;
+}
+
+bool WeatherContactFeature::DeclareFrame(RenderGraph::RGFrame& frame,
+                                         IDevice& device,
+                                         const uint64_t worldId,
+                                         const uint32_t viewId,
+                                         const Mathematics::Vector3& focusPos,
+                                         const Mathematics::Matrix4x4& invViewProj,
+                                         RenderGraph::RGTexture depthTex,
+                                         RenderGraph::RGTexture normalTex,
+                                         const float rainIntensity,
+                                         const float deltaTime)
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || !entry->configured)
+        return false;
+
+    if (m_Device != &device)
+        OnDeviceRebuilt(&device);
+    if (!m_Pass.IsInitialized() && !m_Pass.Initialize(device))
+        return false;
+
+    const WeatherContactWorldConfig& cfg = entry->config;
+    const size_t cellCount = static_cast<size_t>(cfg.gridRes) * cfg.gridRes;
+    const size_t fieldBytes = cellCount * sizeof(Mathematics::Vector4);
+    const size_t splashBytes = static_cast<size_t>(cfg.maxSplashes) * sizeof(WeatherSplashParticleGPU);
+    const size_t dripBytes = static_cast<size_t>(cfg.maxDrips) * sizeof(WeatherDripParticleGPU);
+
+    BufferDesc fDesc{fieldBytes,
+                     static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                     BufferMemoryUsage::DeviceLocal};
+    BufferDesc sDesc{splashBytes,
+                     static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                     BufferMemoryUsage::DeviceLocal};
+    BufferDesc dDesc{dripBytes,
+                     static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                     BufferMemoryUsage::DeviceLocal};
+    BufferDesc cDesc{sizeof(WeatherCounterGPU),
+                     static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst | BufferUsage::TransferSrc),
+                     BufferMemoryUsage::DeviceLocal};
+
+    const std::string f0Name = "WeatherContact.Field0." + std::to_string(worldId);
+    const std::string f1Name = "WeatherContact.Field1." + std::to_string(worldId);
+    const std::string splashName = "WeatherContact.Splashes." + std::to_string(worldId);
+    const std::string dripName = "WeatherContact.Drips." + std::to_string(worldId);
+    const std::string cntName = "WeatherContact.Counters." + std::to_string(worldId);
+
+    bool initF0 = false;
+    bool initF1 = false;
+    bool initSplash = false;
+    bool initDrip = false;
+    bool initCnt = false;
+    const RenderGraph::RGBuffer field0 = frame.ImportPersistentBuffer(f0Name.c_str(), fDesc, &initF0);
+    const RenderGraph::RGBuffer field1 = frame.ImportPersistentBuffer(f1Name.c_str(), fDesc, &initF1);
+    const RenderGraph::RGBuffer splashRG = frame.ImportPersistentBuffer(splashName.c_str(), sDesc, &initSplash);
+    const RenderGraph::RGBuffer dripRG = frame.ImportPersistentBuffer(dripName.c_str(), dDesc, &initDrip);
+    const RenderGraph::RGBuffer cntRG = frame.ImportPersistentBuffer(cntName.c_str(), cDesc, &initCnt);
+    if (!field0.IsValid() || !field1.IsValid() || !splashRG.IsValid() || !dripRG.IsValid() || !cntRG.IsValid())
+        return false;
+
+    if (initF0)
+        frame.AddBufferZeroInit(field0, "WeatherContact.ZeroField0");
+    if (initF1)
+        frame.AddBufferZeroInit(field1, "WeatherContact.ZeroField1");
+    if (initSplash)
+        frame.AddBufferZeroInit(splashRG, "WeatherContact.ZeroSplashes");
+    if (initDrip)
+        frame.AddBufferZeroInit(dripRG, "WeatherContact.ZeroDrips");
+    if (initCnt)
+        frame.AddBufferZeroInit(cntRG, "WeatherContact.ZeroCounters");
+
+    WorldRuntime& rt = m_Runtime.GetOrInsert(worldId);
+    const WeatherContactWindow win =
+        ComputeWeatherContactWindow({focusPos.x, focusPos.z}, cfg.cellSize, cfg.gridRes, rt.prevMinXZ, rt.hasPrevWindow);
+    rt.prevMinXZ = win.minXZ;
+    rt.hasPrevWindow = true;
+
+    const float clampedDt = std::clamp(deltaTime, 1.0e-4f, 0.1f);
+    WeatherContactParamsGPU fieldParams{};
+    fieldParams.gridOriginCellRes =
+        Mathematics::Vector4(win.minXZ.x, win.minXZ.y, cfg.cellSize, static_cast<float>(cfg.gridRes));
+    fieldParams.waveParams = Mathematics::Vector4(clampedDt, cfg.waveSpeed, cfg.waveDamping, cfg.spongeCells);
+    fieldParams.decayParams = Mathematics::Vector4(cfg.trailDecay, cfg.foamDecay, cfg.rainWetRate * rainIntensity, 0.0f);
+    fieldParams.scrollAndCounts = Mathematics::Vector4(win.scrollCells.x, win.scrollCells.y,
+                                                       static_cast<float>(entry->stamps.size()), cfg.maxHeight);
+
+    const RenderGraph::RGBuffer prevRG = (rt.pingPong == 0u) ? field0 : field1;
+    const RenderGraph::RGBuffer nextRG = (rt.pingPong == 0u) ? field1 : field0;
+
+    if (!m_Pass.DeclareFieldStep(frame, prevRG, nextRG, entry->stamps, fieldParams))
+        return false;
+    frame.MarkOutput(nextRG);
+
+    if (depthTex.IsValid() && rainIntensity > 0.0f)
+    {
+        RenderGraph::RGTexture effectiveNormal = normalTex;
+        if (!effectiveNormal.IsValid())
+            effectiveNormal = CreateWeatherFallbackNormalTex(frame, viewId);
+        if (effectiveNormal.IsValid())
+        {
+            RainSplashParamsGPU splashParams{};
+            splashParams.invViewProj = invViewProj;
+            splashParams.simParams = Mathematics::Vector4(clampedDt, 9.8f, rainIntensity, 0.65f);
+            splashParams.countsAndSeed =
+                Mathematics::Vector4(static_cast<float>(cfg.maxSplashes), static_cast<float>(rt.frameIndex), 0.45f, 0.08f);
+            if (m_Pass.DeclareSplashStep(frame, splashRG, depthTex, effectiveNormal, splashParams, cntRG))
+            {
+                frame.MarkOutput(splashRG);
+                frame.MarkOutput(cntRG);
+            }
+        }
+    }
+
+    if (!entry->dripEmitters.empty())
+    {
+        RainDripParamsGPU dripParams{};
+        dripParams.simParams = Mathematics::Vector4(clampedDt, 9.8f, cfg.groundY, std::max(rainIntensity, 0.1f));
+        dripParams.windAndCounts = Mathematics::Vector4(cfg.windVel.x, cfg.windVel.y, cfg.windVel.z,
+                                                        static_cast<float>(cfg.maxDrips));
+        dripParams.emitterInfo =
+            Mathematics::Vector4(static_cast<float>(entry->dripEmitters.size()), static_cast<float>(rt.frameIndex), 3.0f, 0.0f);
+        if (m_Pass.DeclareDripStep(frame, dripRG, entry->dripEmitters, dripParams, cntRG))
+        {
+            frame.MarkOutput(dripRG);
+            frame.MarkOutput(cntRG);
+        }
+    }
+
+    rt.pingPong = 1u - rt.pingPong;
+    ++rt.frameIndex;
+    ++m_DispatchedFrameCount;
+    return true;
+}
+
 } // namespace GameEngine::Engine::Renderer

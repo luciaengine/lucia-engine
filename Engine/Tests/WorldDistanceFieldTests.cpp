@@ -414,3 +414,59 @@ TEST(WorldDistanceFieldTest, GpuSunFarShadowCastsSoftPenumbraBehindBlocker)
     device->DestroyTexture(depthTex);
     device->Shutdown();
 }
+
+TEST(WorldDistanceFieldTest, WorldDistanceFieldFeatureDeclaresClipmapAndDfaoThroughRenderGraph)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kRes = 32u;
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    constexpr uint64_t kWorldId = 7u;
+
+    std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    depthPixels[3u * kWidth + 0u] = 0.0f;
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    ASSERT_TRUE(depthTex.IsValid());
+
+    WorldDistanceFieldFeature feature;
+    WorldDistanceFieldConfig cfg{};
+    cfg.resolution = kRes;
+    cfg.cascadeCount = 2u;
+    cfg.baseVoxelSize = 0.25f;
+    cfg.maxDistance = 12.0f;
+    cfg.traceMaxDistance = 3.0f;
+    cfg.coneBias = 1.0f;
+    feature.SetWorldPrimitives(kWorldId, {MakeWdfBox({2.0f, 3.0f, 0.0f}, {1.0f, 3.0f, 6.0f})}, cfg);
+    EXPECT_TRUE(feature.HasWorldData(kWorldId));
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+
+    const RG::RGTexture depthRG =
+        frame.ImportExternalTexture("WdfFeat.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+    RG::RGTexture dfaoRG{};
+    ASSERT_TRUE(feature.DeclareFrame(frame, *device, kWorldId, 0u, {0.0f, 1.0f, 0.0f},
+                                     MakePlanarOrthoInverseViewProj(4.0f), {0.0f, 1.0f, 0.0f},
+                                     depthRG, {}, kWidth, kHeight, &dfaoRG));
+    EXPECT_EQ(feature.GetDispatchedFrameCount(), 1u);
+    ASSERT_TRUE(dfaoRG.IsValid());
+
+    frame.Execute();
+    device->WaitForIdle();
+
+    const auto results = ReadbackRgba16fTexture(*device, frame, dfaoRG, kWidth, kHeight);
+    EXPECT_NEAR(results[3u * kWidth + 0u].w, 1.0f, 1e-2f); // sky AO
+    EXPECT_GT(results[3u * kWidth + 1u].w, 0.85f); // open floor AO
+    EXPECT_LT(results[3u * kWidth + 4u].w, results[3u * kWidth + 1u].w - 0.15f); // near wall more occluded
+
+    feature.Shutdown();
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
