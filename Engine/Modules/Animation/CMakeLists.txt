@@ -18,6 +18,7 @@ set(ANIMATION_SOURCES
     Source/AnimationPose.cpp
     Source/AnimationTimeline.cpp
     Source/BoneEvaluationPlan.cpp
+    Source/BoneSpringSolver.cpp
     Source/TimelineAsset.cpp
     Source/TimelineSerializer.cpp
     Source/BoneMask.cpp
@@ -50,6 +51,7 @@ set(ANIMATION_SOURCES
     Source/Nodes/Blend2Node.cpp
     Source/Nodes/BlendSpace1DNode.cpp
     Source/Nodes/BlendSpace2DNode.cpp
+    Source/Nodes/BoneSpringNode.cpp
     Source/Nodes/ClipPlayerNode.cpp
     Source/Nodes/FABRIKNode.cpp
     Source/Nodes/FootIKNode.cpp
