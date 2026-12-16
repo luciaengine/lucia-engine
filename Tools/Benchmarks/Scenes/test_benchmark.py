@@ -264,6 +264,7 @@ class ContentTests(unittest.TestCase):
             args = SimpleNamespace(
                 player=player, scenes="Forest", max_load=0, out=root / "result.json", work=work,
                 label="", build_sha="a", configuration="Release", timeout=1.0, keep_project=False,
+                lock_file=str(root / "bench.lock"),
             )
 
             projects = []
@@ -291,6 +292,40 @@ class ContentTests(unittest.TestCase):
         first, second = benchmark.building_gltf(0), benchmark.building_gltf(1)
         self.assertNotEqual(first["accessors"][0]["count"], second["accessors"][0]["count"])
         self.assertEqual(first["accessors"][2]["count"] % 3, 0)
+
+    def test_benchmark_lock_blocks_concurrent_run_until_released(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source"
+            source.mkdir()
+            (source / "benchmark.json").write_text(json.dumps({
+                "scenes": {"Forest": {}}, "resolution": [1920, 1080], "run": {},
+            }))
+            player = root / "Player"
+            player.touch()
+            lock = root / "bench.lock"
+            args = SimpleNamespace(
+                player=player, scenes="Forest", max_load=0, out=root / "result.json", work=root / "work",
+                label="second", build_sha="a", configuration="Release", timeout=1.0, keep_project=False,
+                lock_file=str(lock),
+            )
+            with benchmark.acquire_benchmark_lock(lock, label="holder-a"):
+                with self.assertRaisesRegex(SystemExit, "holder-a"):
+                    with benchmark.acquire_benchmark_lock(lock, label="holder-b"):
+                        pass
+                with self.assertRaisesRegex(SystemExit, "holder-a"):
+                    with patch.object(benchmark, "PROJECT", source):
+                        benchmark.command_run(args)
+            with benchmark.acquire_benchmark_lock(lock, label="holder-b"):
+                self.assertIn("holder-b", lock.read_text(encoding="utf-8"))
+
+    def test_benchmark_lock_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock = Path(folder) / "bench.lock"
+            with benchmark.acquire_benchmark_lock("none", label="a"):
+                with benchmark.acquire_benchmark_lock("none", label="b"):
+                    pass
+            self.assertFalse(lock.exists())
 
 
 if __name__ == "__main__":
