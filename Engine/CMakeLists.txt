@@ -184,6 +184,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/AnimationComputePass.cpp
 	Source/Engine/Rendering/CrowdPoseBlendPass.cpp
 	Source/Engine/Rendering/SkinnedMeshletBoundsPass.cpp
+	Source/Engine/Rendering/WorldDistanceField.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
 	Source/Engine/Rendering/RetargetFullPass.cpp
 	Source/Engine/Rendering/RetargetSubmission.cpp
@@ -3045,6 +3046,23 @@ endif()
 			    ge_set_output_tests(CrowdPoseAndSkinnedBoundsTests)
 			    ge_stage_runtime_dependencies(CrowdPoseAndSkinnedBoundsTests)
 			    add_test(NAME CrowdPoseAndSkinnedBoundsTests COMMAND $<TARGET_FILE:CrowdPoseAndSkinnedBoundsTests>)
+
+			    # Clean-room World Distance Field clipmap, DFAO, and far sun shadow tracing.
+			    add_executable(WorldDistanceFieldTests
+			        Tests/WorldDistanceFieldTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(WorldDistanceFieldTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(WorldDistanceFieldTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(WorldDistanceFieldTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(WorldDistanceFieldTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(WorldDistanceFieldTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(WorldDistanceFieldTests)
+			    ge_stage_runtime_dependencies(WorldDistanceFieldTests)
+			    add_test(NAME WorldDistanceFieldTests COMMAND $<TARGET_FILE:WorldDistanceFieldTests>)
 
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.

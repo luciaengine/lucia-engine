@@ -1,0 +1,125 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room Distance Field Ambient Occlusion (DFAO) + bent-normal pass.
+// Reconstructs world position from Reverse-Z depth, marches 9 hemispherical
+// cones against the World Distance Field clipmap, and outputs vec4(bentNormal, skyAO).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct WdfCascade {
+    vec4 minAndVoxelSize;
+    vec4 centerAndExtent;
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer WdfCascadesSSBO {
+    WdfCascade cascades[];
+} wdfCascades;
+
+layout(set = 0, binding = 1, std430) restrict readonly buffer WorldDFBufferSSBO {
+    float distances[];
+} worldDF;
+
+layout(set = 0, binding = 2) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 3) uniform sampler2D uNormalTex;
+
+layout(set = 0, binding = 4, std430) restrict readonly buffer WdfTraceParamsSSBO {
+    mat4 invViewProj;
+    vec4 originAndMaxDist;  // xyz = reference pos (unused here), w = traceMaxDistance
+    vec4 params;            // x = resolution, y = cascadeCount, z = sdfMaxDist, w = coneBiasFactor
+} traceParams;
+
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uOutDfao;
+
+#include "Includes/world_df_sample.glsl"
+
+// 9 local hemisphere directions in Z-up tangent space: zenith + 8 golden-angle azimuths.
+const vec3 kHemiDirs[9] = vec3[9](
+    vec3( 0.000000,  0.000000, 1.000000),
+    vec3( 0.661438,  0.000000, 0.750000),
+    vec3(-0.562939,  0.483249, 0.670000),
+    vec3( 0.072578, -0.785804, 0.614000),
+    vec3( 0.547102,  0.659472, 0.515500),
+    vec3(-0.876634, -0.175382, 0.448000),
+    vec3( 0.680896, -0.635294, 0.364000),
+    vec3(-0.025812,  0.942990, 0.331800),
+    vec3(-0.691562, -0.658486, 0.296800)
+);
+
+mat3 makeTBN(vec3 n) {
+    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 t = normalize(cross(up, n));
+    vec3 b = cross(n, t);
+    return mat3(t, b, n);
+}
+
+vec3 reconstructWorldPos(vec2 uv, float reverseZDepth) {
+    vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, reverseZDepth, 1.0);
+    vec4 wp = traceParams.invViewProj * clip;
+    return wp.xyz / wp.w;
+}
+
+void main() {
+    ivec2 outSize = imageSize(uOutDfao);
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= outSize.x || gid.y >= outSize.y)
+        return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(outSize);
+    float depth = textureLod(uDepthTex, uv, 0.0).r;
+    vec3 normal = normalize(textureLod(uNormalTex, uv, 0.0).xyz);
+
+    if (depth <= 1e-6) {
+        imageStore(uOutDfao, gid, vec4(0.0, 1.0, 0.0, 1.0));
+        return;
+    }
+
+    uint res = uint(traceParams.params.x);
+    uint cascadeCount = uint(traceParams.params.y);
+    float sdfMaxDist = traceParams.params.z;
+    float traceMaxDist = max(traceParams.originAndMaxDist.w, 0.5);
+
+    vec3 worldPos = reconstructWorldPos(uv, depth);
+    float baseDist = 0.0;
+    float baseVoxel = 0.25;
+    ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
+
+    vec3 rayStart = worldPos + normal * (1.25 * baseVoxel);
+    mat3 tbn = makeTBN(normal);
+
+    float aoAccum = 0.0;
+    vec3 bentAccum = vec3(0.0);
+    float weightSum = 0.0;
+
+    for (uint ci = 0u; ci < 9u; ++ci) {
+        vec3 dir = normalize(tbn * kHemiDirs[ci]);
+        float coneVis = 1.0;
+
+        for (uint s = 0u; s < 6u; ++s) {
+            float frac = float(s + 1u) / 6.0;
+            float t = mix(0.6 * baseVoxel, traceMaxDist, frac * frac);
+            vec3 samplePos = rayStart + dir * t;
+
+            float d = sdfMaxDist;
+            float voxelSize = baseVoxel;
+            if (!ge_SampleWorldDF(samplePos, cascadeCount, res, sdfMaxDist, d, voxelSize))
+                break;
+
+            float coneRadius = max(t * 0.36, 0.5 * voxelSize);
+            float stepVis = clamp(d / coneRadius, 0.0, 1.0);
+            coneVis = min(coneVis, stepVis);
+        }
+
+        float w = kHemiDirs[ci].z;
+        aoAccum += coneVis * w;
+        bentAccum += dir * (coneVis * w);
+        weightSum += w;
+    }
+
+    float skyAO = clamp(aoAccum / max(weightSum, 1e-4), 0.0, 1.0);
+    float bentLen = length(bentAccum);
+    vec3 bentNormal = (bentLen > 1e-4) ? (bentAccum / bentLen) : normal;
+
+    imageStore(uOutDfao, gid, vec4(bentNormal, skyAO));
+}

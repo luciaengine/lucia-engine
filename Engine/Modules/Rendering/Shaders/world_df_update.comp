@@ -1,0 +1,107 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room World Distance Field clipmap voxel evaluator.
+// Dispatches 3D thread groups per cascade across all analytical scene primitives
+// (box, sphere, capsule, plane) with optional smooth-min CSG blending.
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+const uint kPrimSphere = 0u;
+const uint kPrimBox = 1u;
+const uint kPrimCapsule = 2u;
+const uint kPrimPlane = 3u;
+
+struct WdfCascade {
+    vec4 minAndVoxelSize;
+    vec4 centerAndExtent;
+};
+
+struct WdfPrimitive {
+    vec4 centerAndType;     // xyz = center or plane point, w = uintBitsToFloat(type)
+    vec4 extentAndParam;    // box: halfExtents; sphere: x=radius; capsule: x=radius, y=halfHeightY; plane: xyz=unitNormal
+    vec4 invRotationQuat;   // (x,y,z,w) conjugate quaternion transforming world offset to local space
+    vec4 blendAndFlags;     // x = smoothMinK (>=0), y = user flags
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer WdfCascadesSSBO {
+    WdfCascade cascades[];
+} wdfCascades;
+
+layout(set = 0, binding = 1, std430) restrict readonly buffer WdfPrimitivesSSBO {
+    WdfPrimitive primitives[];
+} wdfPrimitives;
+
+layout(set = 0, binding = 2, std430) restrict GE_STORAGE_WRITEONLY buffer WorldDFBufferSSBO {
+    float distances[];
+} worldDF;
+
+layout(push_constant) uniform PushConstants {
+    uint resolution;
+    uint cascadeCount;
+    uint primitiveCount;
+    float maxDistance;
+};
+
+vec3 rotateByQuat(vec3 v, vec4 q) {
+    vec3 u = q.xyz;
+    float s = q.w;
+    return 2.0 * dot(u, v) * u + (s * s - dot(u, u)) * v + 2.0 * s * cross(u, v);
+}
+
+float smoothMinPoly(float a, float b, float k) {
+    if (k <= 1e-5)
+        return min(a, b);
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float evalPrimitive(WdfPrimitive prim, vec3 worldPos) {
+    uint ptype = floatBitsToUint(prim.centerAndType.w);
+    vec3 rel = worldPos - prim.centerAndType.xyz;
+    if (ptype == kPrimPlane) {
+        return dot(rel, normalize(prim.extentAndParam.xyz));
+    }
+
+    vec3 local = rotateByQuat(rel, prim.invRotationQuat);
+    if (ptype == kPrimSphere) {
+        return length(local) - prim.extentAndParam.x;
+    } else if (ptype == kPrimBox) {
+        vec3 q = abs(local) - prim.extentAndParam.xyz;
+        return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+    } else if (ptype == kPrimCapsule) {
+        float halfH = max(prim.extentAndParam.y, 0.0);
+        float py = local.y - clamp(local.y, -halfH, halfH);
+        return length(vec3(local.x, py, local.z)) - prim.extentAndParam.x;
+    }
+    return maxDistance;
+}
+
+void main() {
+    uint res = resolution;
+    if (res == 0u || gl_GlobalInvocationID.x >= res || gl_GlobalInvocationID.y >= res)
+        return;
+
+    uint zTotal = gl_GlobalInvocationID.z;
+    uint cascadeIdx = zTotal / res;
+    uint gz = zTotal % res;
+    if (cascadeIdx >= cascadeCount)
+        return;
+
+    WdfCascade cas = wdfCascades.cascades[cascadeIdx];
+    float voxelSize = cas.minAndVoxelSize.w;
+    vec3 worldPos = cas.minAndVoxelSize.xyz + (vec3(float(gl_GlobalInvocationID.x), float(gl_GlobalInvocationID.y), float(gz)) + 0.5) * voxelSize;
+
+    float minDist = maxDistance;
+    for (uint i = 0u; i < primitiveCount; ++i) {
+        WdfPrimitive prim = wdfPrimitives.primitives[i];
+        float d = evalPrimitive(prim, worldPos);
+        minDist = smoothMinPoly(minDist, d, prim.blendAndFlags.x);
+    }
+
+    minDist = clamp(minDist, -maxDistance, maxDistance);
+    uint stride = res * res * res;
+    uint outIdx = cascadeIdx * stride + gz * (res * res) + gl_GlobalInvocationID.y * res + gl_GlobalInvocationID.x;
+    worldDF.distances[outIdx] = minDist;
+}
