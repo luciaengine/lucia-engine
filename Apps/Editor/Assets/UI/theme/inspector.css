@@ -1024,6 +1024,9 @@ button.flare-element-header-menu,
 .inspector-section-icon.inspector-section-icon-ocean {
 	background-image: url("editor:Icons/ocean.svg");
 }
+.inspector-section-icon.inspector-section-icon-lake {
+	background-image: url("editor:Icons/lake.svg");
+}
 .inspector-section-icon.inspector-section-icon-markup {
 	background-image: url("editor:Icons/markup.svg");
 }

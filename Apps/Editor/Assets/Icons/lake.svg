@@ -1,0 +1,11 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <ellipse cx="8" cy="8.5" rx="6.5" ry="4.2" fill="url(#lake_fill)" stroke="#72E5D3" stroke-width="1.2"/>
+  <path d="M3.6 8.2C4.8 7.5 6.0 7.5 7.2 8.2C8.4 8.9 9.6 8.9 10.8 8.2C11.4 7.85 11.9 7.8 12.4 8.0" stroke="#E8FFFA" stroke-width="1.05" stroke-linecap="round"/>
+  <path d="M5.0 10.3C6.1 9.8 7.1 9.8 8.1 10.3C9.1 10.8 10.1 10.8 11.1 10.3" stroke="#A7F7EA" stroke-width="0.95" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="lake_fill" x1="8" y1="4.3" x2="8" y2="12.7" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3ECAB4" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#0E6B69" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+</svg>

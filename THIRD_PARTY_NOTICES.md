@@ -134,6 +134,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Sierra Water
+
+Portions and adaptations of the alpine lake surface system in `Engine/Modules/Ocean/Include/Ocean/LakeSimulationMath.h`, `Engine/Modules/Ocean/Source/LakeSurfaceAtlas.cpp`, `Engine/Modules/Rendering/Shaders/lake_surface.vert`, and `Engine/Modules/Rendering/Shaders/lake_surface.frag` (procedural tileable slope/Worley surface atlas, clear-water three-band spectral absorption, refracted bed caustics, fetch-limited directional lake swell modes, polarization-aware dielectric Fresnel, anisotropic sun glitter, shoreline swash foam, and optional whirlpool intake vortex deformation and shading; MIT-licensed source code only) originate from [Sierra Water](https://patch.gg/rehan/sierra-water) (commit `f154e614c21097bb628c3a3f6ab4616e44db8ed8`) under the MIT License (see [SierraWater-MIT.txt](Licenses/SierraWater-MIT.txt)):
+
+```text
+MIT License
+
+Copyright (c) 2026 Rehan and Sierra Water contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 Other third-party components retain their respective licenses and notices included with their source.
 
 ## Tailfin (`felixpy/tailfin`)

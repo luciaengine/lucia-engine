@@ -1,4 +1,5 @@
 #include "Ocean/OceanRenderNode.h"
+#include "Ocean/LakeRenderFeature.h"
 #include "Ocean/OceanAnchor.h"
 #include "Ocean/OceanLightShafts.h"
 #include "Ocean/OceanRenderFeature.h"
@@ -260,6 +261,21 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
             if (const std::optional<::GameEngine::Rendering::PipelineFormatKey> formats = ahead.WorldColorTargetsKey())
                 rippleFeature->RequestPoolRenderPipeline(*device, *formats);
         }
+        if (auto* lakeFeature = rs.GetFeature<LakeRenderFeature>();
+            lakeFeature && lakeFeature->HasLakesInWorld(ahead.View.worldId))
+        {
+            const std::optional<::GameEngine::Rendering::PipelineFormatKey> formats = ahead.WorldColorTargetsKey();
+            const std::optional<::GameEngine::Rendering::PipelineFormatKey> grabSource =
+                ahead.SingleColorTargetKey(Engine::Renderer::Pipeline::Names::View::Color);
+            if (formats)
+            {
+                lakeFeature->RequestRenderPipelines(*device, *formats, grabSource ? &*grabSource : nullptr);
+                if (formats->RasterizationSamples > 1u)
+                    ahead.RequestMsaaColorResolvePipeline();
+                if (formats->DepthFormat != ::GameEngine::Rendering::TextureFormat{})
+                    RequestDepthCopyPipelines(*device, formats->RasterizationSamples);
+            }
+        }
     }
     auto& feature = rs.EnsureFeature<OceanRenderFeature>();
     if (!feature.HasOcean() || (!feature.IsInitialized() && !feature.Initialize(device)))
@@ -333,12 +349,37 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             rippleFeature->DeclarePoolsRenderRG(d);
         }
     }
+    else
+    {
+        if (auto* lakeFeature = rs.GetFeature<LakeRenderFeature>();
+            lakeFeature && lakeFeature->HasLakesInWorld(d.View.worldId))
+        {
+            lakeFeature->DeclarePlanarReflectionForView(d);
+        }
+    }
+
+    auto declareLakesPostWorld = [&](RenderGraph::RGTexture preSurfaceDepth)
+    {
+        if (auto* lakeFeature = rs.GetFeature<LakeRenderFeature>();
+            lakeFeature && lakeFeature->HasLakesInWorld(d.View.worldId) &&
+            d.View.purpose != ::GameEngine::Rendering::ViewPurpose::UtilityCapture &&
+            !lakeFeature->IsPlanarReflectionView(d.View.id))
+        {
+            if (!preSurfaceDepth.IsValid() && d.ViewDepth.IsValid())
+                preSurfaceDepth = SurfaceSceneDepth(d);
+            lakeFeature->DeclareLakesRenderRG(d, RefractionSource(d), preSurfaceDepth);
+        }
+    };
 
     // Initialize creates the FFT, the simulation cascades and the caustics texture. A world
     // with no ocean declares nothing here, so the feature initializes when the first ocean appears.
     auto& feature = rs.EnsureFeature<OceanRenderFeature>();
     if (!feature.HasOcean())
+    {
+        if (m_UnderwaterMode)
+            declareLakesPostWorld({});
         return;
+    }
     if (!feature.IsInitialized() && !feature.Initialize(device))
         return;
     const uint32 frameIndex = device->GetFrameIndex();
@@ -402,6 +443,7 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             passKeywords = passKeywords |
                            Engine::Renderer::Pipeline::ReflectionsProvider::ContributeLateForwardPassTargets(
                                d, targets);
+        RenderGraph::RGTexture sharedPreSurfaceDepth{};
         if (waterInView &&
             feature.BuildSurfaceCommandForView(rs, d.Frame, d.View.id, frameIndex, passKeywords,
                                                surfaceCommand, &sampledCascades))
@@ -413,13 +455,18 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             // reads are what order this pass after the producers and land
             // the layout transitions; the bind alone forms no edge.
             std::array<Engine::Renderer::DrawCommand, 1> commands{surfaceCommand};
-            targets.DepthResolved = SurfaceSceneDepth(d);
+            sharedPreSurfaceDepth = SurfaceSceneDepth(d);
+            targets.DepthResolved = sharedPreSurfaceDepth;
             const auto oceanPass = rs.AddForwardCommandPassForView(
                 d.Frame, d.View.id, targets, passKeywords, commands, sampledCascades, "OceanSurface");
             if (oceanPass.IsValid())
                 d.Frame.SetGraphicsPipelineSpecialization(oceanPass, m_ForwardSpecialization.Resolve(rs, d.View));
+            declareLakesPostWorld(sharedPreSurfaceDepth);
             m_PostOceanDepthResolve.DeclareForView(d);
-
+        }
+        else
+        {
+            declareLakesPostWorld({});
         }
 
         feature.GetSprayGPU().DeclareForView(d, feature);

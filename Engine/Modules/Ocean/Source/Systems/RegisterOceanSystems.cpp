@@ -1,4 +1,5 @@
 #include "Ocean/Systems/RegisterOceanSystems.h"
+#include "Ocean/Systems/LakeExtractionSystem.h"
 #include "Ocean/Systems/OceanExtractionSystem.h"
 #include "Ocean/Systems/OceanBuoyancySystem.h"
 #include "Ocean/Systems/WaterRippleSystem.h"
@@ -35,6 +36,8 @@ void AddOceanSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
                                      {"OceanExtraction"}, renderServices);
     builder.Add<WaterRippleSystem>("WaterRipple", ECS::SystemPhase::Extraction, 2,
                                    {"TransformHierarchy"}, renderServices);
+    builder.Add<LakeExtractionSystem>("LakeExtraction", ECS::SystemPhase::Extraction, 2,
+                                      {"TransformHierarchy"}, renderServices);
 }
 
 void RegisterOceanPipelineNodes(Engine::Renderer::Pipeline::RenderPipelineNodeRegistry& registry)

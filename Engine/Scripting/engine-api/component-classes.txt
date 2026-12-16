@@ -48,6 +48,7 @@ HierarchyOrder: game data, a full mirror
 HumanoidRetargeterComponent: game data, a full mirror
 InstanceColor: game data, a full mirror
 LODGroup: game data, a full mirror
+LakeSurface: game data, a full mirror
 LensFlareSource: game data, a full mirror
 Light: game data, a full mirror
 LocalBounds: game data, a full mirror

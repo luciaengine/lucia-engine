@@ -9,6 +9,7 @@
 #include "Components/PolyhavenPlaceholder.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/LensFlareSource.h"
+#include "Components/Rendering/Lake.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -184,6 +185,7 @@ bool EntityIconIsCssOnly(const UIElement& element)
         "hierarchy-entity-planet",
         "hierarchy-entity-tree-generator",
         "hierarchy-entity-ocean",
+        "hierarchy-entity-lake",
         "hierarchy-entity-spline",
         "hierarchy-entity-measure",
         "hierarchy-entity-measure-point",
@@ -408,6 +410,7 @@ void ClearHierarchyEntityIconClasses(UIElement* row)
         "hierarchy-entity-planet",
         "hierarchy-entity-tree-generator",
         "hierarchy-entity-ocean",
+        "hierarchy-entity-lake",
         "hierarchy-entity-spline",
         "hierarchy-entity-measure",
         "hierarchy-entity-measure-point",
@@ -568,6 +571,12 @@ void ApplyHierarchyEntityIconClasses(ECS::World* world, UIElement* row, ECS::Ent
     if (world->GetComponent<Components::OceanSurface>(handle) != nullptr)
     {
         row->AddClass("hierarchy-entity-ocean");
+        return;
+    }
+
+    if (world->GetComponent<Components::LakeSurface>(handle) != nullptr)
+    {
+        row->AddClass("hierarchy-entity-lake");
         return;
     }
 
