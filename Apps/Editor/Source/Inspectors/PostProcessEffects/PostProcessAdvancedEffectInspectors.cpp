@@ -94,64 +94,68 @@ void RegisterPathTracingEffectInspector()
         Editor::UndoRedoService* undo = ctx.Undo;
 
         // Enabled is the section header's dot (KeepsOwnEnabledField); expose presets and tuning parameters here.
-        UIElement* presetCell = InspectorUI::AddActionRow(ctx.Parent, "pt-presets-row");
-        auto addPresetButton = [&](const char* label, const char* tooltip, auto&& applyFn) {
-            auto btn = std::make_unique<Button>();
-            btn->AddClass("small");
-            btn->AddClass("secondary");
-            btn->SetText(label);
-            btn->SetTooltip(tooltip);
-            btn->SetOnClick([w, e, n, undo, label, applyFn](UIEvent&) {
-                CommitComponentWithUndo<PT>(w, e, n, undo, std::string("Apply Path Tracing ") + label + " Preset",
-                    [applyFn](PT& p) { applyFn(p); });
-            });
-            presetCell->AddChild(std::move(btn));
+        auto makePresetAction = [&](const char* label, const char* tooltip, std::function<void(PT&)> applyFn)
+        {
+            return InspectorUI::ActionButtonSpec{
+                label,
+                tooltip,
+                [w, e, n, undo, label, applyFn = std::move(applyFn)]()
+                {
+                    CommitComponentWithUndo<PT>(
+                        w, e, n, undo, std::string("Apply Path Tracing ") + label + " Preset",
+                        [&applyFn](PT& p) { applyFn(p); });
+                }};
         };
-        addPresetButton("Steam Deck",
-                        "Configure real-time 1-SPP path tracing with checkerboard half-rate, ReSTIR GI, radiance cache, and adaptive scale (30-60 FPS target).",
-                        [](PT& p) {
-                            p.MaxBounces = 2;
-                            p.SamplesPerPixel = 1;
-                            p.RadianceCache = true;
-                            p.RestirGi = true;
-                            p.CheckerboardTracing = true;
-                            p.HybridGBufferPrimary = true;
-                            p.AdaptiveResolution = true;
-                            p.InteractiveResolutionScale = 0.65f;
-                            p.Denoise = true;
-                            p.DenoiseStrength = 1.15f;
-                            p.DenoiseIterations = 3;
-                        });
-        addPresetButton("Balanced",
-                        "Configure full-rate 1-SPP path tracing with ReSTIR GI, radiance cache, and adaptive motion scaling.",
-                        [](PT& p) {
-                            p.MaxBounces = 4;
-                            p.SamplesPerPixel = 1;
-                            p.RadianceCache = true;
-                            p.RestirGi = true;
-                            p.CheckerboardTracing = false;
-                            p.HybridGBufferPrimary = true;
-                            p.AdaptiveResolution = true;
-                            p.InteractiveResolutionScale = 0.70f;
-                            p.Denoise = true;
-                            p.DenoiseStrength = 1.0f;
-                            p.DenoiseIterations = 3;
-                        });
-        addPresetButton("High Quality",
-                        "Configure full-resolution 2-SPP path tracing with 6 bounces, ReSTIR GI, and radiance cache.",
-                        [](PT& p) {
-                            p.MaxBounces = 6;
-                            p.SamplesPerPixel = 2;
-                            p.RadianceCache = true;
-                            p.RestirGi = true;
-                            p.CheckerboardTracing = false;
-                            p.HybridGBufferPrimary = true;
-                            p.AdaptiveResolution = false;
-                            p.InteractiveResolutionScale = 1.0f;
-                            p.Denoise = true;
-                            p.DenoiseStrength = 0.85f;
-                            p.DenoiseIterations = 3;
-                        });
+        std::vector<InspectorUI::ActionButtonSpec> presetButtons;
+        presetButtons.push_back(makePresetAction(
+            "Steam Deck",
+            "Configure real-time 1-SPP path tracing with checkerboard half-rate, ReSTIR GI, radiance cache, and adaptive scale (30-60 FPS target).",
+            [](PT& p) {
+                p.MaxBounces = 2;
+                p.SamplesPerPixel = 1;
+                p.RadianceCache = true;
+                p.RestirGi = true;
+                p.CheckerboardTracing = true;
+                p.HybridGBufferPrimary = true;
+                p.AdaptiveResolution = true;
+                p.InteractiveResolutionScale = 0.65f;
+                p.Denoise = true;
+                p.DenoiseStrength = 1.15f;
+                p.DenoiseIterations = 3;
+            }));
+        presetButtons.push_back(makePresetAction(
+            "Balanced",
+            "Configure full-rate 1-SPP path tracing with ReSTIR GI, radiance cache, and adaptive motion scaling.",
+            [](PT& p) {
+                p.MaxBounces = 4;
+                p.SamplesPerPixel = 1;
+                p.RadianceCache = true;
+                p.RestirGi = true;
+                p.CheckerboardTracing = false;
+                p.HybridGBufferPrimary = true;
+                p.AdaptiveResolution = true;
+                p.InteractiveResolutionScale = 0.70f;
+                p.Denoise = true;
+                p.DenoiseStrength = 1.0f;
+                p.DenoiseIterations = 3;
+            }));
+        presetButtons.push_back(makePresetAction(
+            "High Quality",
+            "Configure full-resolution 2-SPP path tracing with 6 bounces, ReSTIR GI, and radiance cache.",
+            [](PT& p) {
+                p.MaxBounces = 6;
+                p.SamplesPerPixel = 2;
+                p.RadianceCache = true;
+                p.RestirGi = true;
+                p.CheckerboardTracing = false;
+                p.HybridGBufferPrimary = true;
+                p.AdaptiveResolution = false;
+                p.InteractiveResolutionScale = 1.0f;
+                p.Denoise = true;
+                p.DenoiseStrength = 0.85f;
+                p.DenoiseIterations = 3;
+            }));
+        InspectorUI::AddActionRowButtons(ctx.Parent, "pt-presets-row", std::move(presetButtons));
 
         AddComponentIntRowWithDrag<PT>(ctx.Parent, "Max Bounces", effect->MaxBounces, w, e, n, undo,
             "Change Path Tracing Max Bounces",

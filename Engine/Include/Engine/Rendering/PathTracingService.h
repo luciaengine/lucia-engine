@@ -3,8 +3,9 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <unordered_map>
 #include <vector>
+
+#include "Types/FlatMap.h"
 
 #include "AssetCore/GUID.h"
 #include "Engine/Rendering/DDGIEmitterMaterials.h"
@@ -157,7 +158,7 @@ class PathTracingService
 
     std::vector<RetiredInstanceBuffer> m_RetiredInstanceBuffers;
     std::vector<Rendering::TlasInstanceData> m_InstanceScratch;
-    std::unordered_map<uint32_t, ViewBuffers> m_ViewBuffers;
+    FlatMap<uint32_t, ViewBuffers> m_ViewBuffers;
     uint64_t m_FrameClock = 0;
     uint32_t m_LastInstanceCount = 0;
     uint64_t m_LastSceneEpoch = 0;
@@ -202,7 +203,7 @@ class PathTracingService
     uint64_t m_TickSkinnedGeomRowsBytes = 0;
 
     DDGIEmitterMaterials m_EmitterMaterials;
-    std::unordered_map<uint32_t, CachedMeshSource> m_MeshSources;
+    FlatMap<uint32_t, CachedMeshSource> m_MeshSources;
     const Rendering::MeshGPURegistry* m_CachedRegistry = nullptr;
     uint64_t m_CachedRegistryRevision = 0;
     std::vector<EmissiveTriGPU> m_EmissiveTris;

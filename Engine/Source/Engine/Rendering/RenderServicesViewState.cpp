@@ -406,15 +406,14 @@ const ResolvedShadowSettings& RenderServices::GetWorldShadowSettings(uint64 worl
 
 void RenderServices::SetWorldPathTracingSettings(uint64 worldId, const ResolvedPathTracingSettings& settings)
 {
-    m_WorldPathTracingSettings[worldId] = settings;
+    m_WorldPathTracingSettings.InsertOrAssign(worldId, settings);
 }
 
 const ResolvedPathTracingSettings& RenderServices::GetWorldPathTracingSettings(uint64 worldId) const
 {
-    const auto it = m_WorldPathTracingSettings.find(worldId);
-    if (it == m_WorldPathTracingSettings.end())
-        return kDefaultPathTracingSettings;
-    return it->second;
+    if (const auto* found = m_WorldPathTracingSettings.Find(worldId))
+        return *found;
+    return kDefaultPathTracingSettings;
 }
 
 void RenderServices::SetWorldRenderContentDigest(uint64 worldId, uint64 digest)

@@ -90,15 +90,6 @@ constexpr int   kDenoiseMaxRadius       = 4;
 constexpr float kDenoisePlaneToleranceTexels = 1.0f;
 constexpr float kDenoiseSpatialSigmaScale    = 0.5f;
 
-// Render-graph pool / pass names carry the view id; formatted into a fixed
-// buffer so the per-frame declaration path allocates nothing.
-constexpr size_t kViewNameCapacity = 64;
-void FormatViewName(char (&out)[kViewNameCapacity], const char* prefix, uint32_t viewId,
-                    const char* suffix)
-{
-    std::snprintf(out, kViewNameCapacity, "%s%u%s", prefix, viewId, suffix);
-}
-
 }  // namespace
 
 RTShadowMaskService::RTShadowMaskService(SceneAccelerationStructureService* sceneAS,
@@ -678,7 +669,7 @@ Rendering::RenderGraph::RGTexture RTShadowMaskService::DeclareMaskPass(
     md.format      = static_cast<uint32_t>(Rendering::TextureFormat::R8_UNORM);
     md.usage       = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess
                                            | Rendering::TextureUsage::ShaderResource);
-    char poolName[kViewNameCapacity];
+    char poolName[kRenderViewNameCapacity];
     FormatViewName(poolName, "RTShadowMask.View", viewId, "");
     md.debugName             = poolName;
     const RG::RGTexture mask = frame.ImportPersistentTexture(poolName, md);
@@ -762,7 +753,7 @@ Rendering::RenderGraph::RGTexture RTShadowMaskService::DeclareMaskPass(
 
     const uint32_t gx = (dd.Width + 7) / 8;
     const uint32_t gy = (dd.Height + 7) / 8;
-    char passName[kViewNameCapacity];
+    char passName[kRenderViewNameCapacity];
     FormatViewName(passName, "RTShadowMask.Mask[View#", viewId, "]");
 
     const RG::RGAccelerationStructure tlasRG = frame.ImportAccelerationStructure("RTShadowMask.TLAS", m_TlasSlot);
@@ -908,7 +899,7 @@ Rendering::RenderGraph::RGTexture RTShadowMaskService::DeclareDenoisePass(
     td.format      = static_cast<uint32_t>(Rendering::TextureFormat::R8_UNORM);
     td.usage       = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess
                                            | Rendering::TextureUsage::ShaderResource);
-    char poolName[kViewNameCapacity];
+    char poolName[kRenderViewNameCapacity];
     FormatViewName(poolName, "RTShadowMask.Denoise.View", viewId, "");
     td.debugName                 = poolName;
     const RG::RGTexture denoised = frame.ImportPersistentTexture(poolName, td);
@@ -939,7 +930,7 @@ Rendering::RenderGraph::RGTexture RTShadowMaskService::DeclareDenoisePass(
 
     const uint32_t gx = (md.Width + 7) / 8;
     const uint32_t gy = (md.Height + 7) / 8;
-    char passName[kViewNameCapacity];
+    char passName[kRenderViewNameCapacity];
     FormatViewName(passName, "RTShadowMask.Denoise[View#", viewId, "]");
 
     frame.AddComputePass(

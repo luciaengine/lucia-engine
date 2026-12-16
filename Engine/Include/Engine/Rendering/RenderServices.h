@@ -2349,7 +2349,7 @@ class RenderServices
     // Per-world resolved directional-shadow overrides (cleared at start of each frame).
     std::unordered_map<uint64, ResolvedShadowSettings> m_WorldShadowSettings;
     static const ResolvedShadowSettings kDefaultShadowSettings;
-    std::unordered_map<uint64, ResolvedPathTracingSettings> m_WorldPathTracingSettings;
+    FlatMap<uint64, ResolvedPathTracingSettings> m_WorldPathTracingSettings;
     static const ResolvedPathTracingSettings kDefaultPathTracingSettings;
 
     // This frame's mover instances (see FrameMoverRecord above). The mutex

@@ -1,8 +1,13 @@
 #pragma once
 
 #include <atomic>
+#include <charconv>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -354,5 +359,62 @@ class SceneAccelerationStructureService
     FlatMap<uint32_t, DynamicBlasSource> m_DynamicBlasSources;
     uint64_t m_FrameClock = 0;  // advanced by BeginFrame
 };
+
+inline constexpr size_t kRenderViewNameCapacity = 64u;
+
+inline void FormatViewName(char (&out)[kRenderViewNameCapacity], std::string_view prefix,
+                           uint32_t viewId, std::string_view suffix) noexcept
+{
+    char* cursor = out;
+    char* const end = out + kRenderViewNameCapacity - 1u;
+    auto appendStr = [&](std::string_view sv)
+    {
+        const size_t avail = static_cast<size_t>(end - cursor);
+        const size_t n = sv.size() < avail ? sv.size() : avail;
+        if (n > 0u)
+        {
+            std::memcpy(cursor, sv.data(), n);
+            cursor += n;
+        }
+    };
+    auto appendU32 = [&](uint32_t v)
+    {
+        auto res = std::to_chars(cursor, end, v);
+        if (res.ec == std::errc{})
+            cursor = res.ptr;
+    };
+    appendStr(prefix);
+    appendU32(viewId);
+    appendStr(suffix);
+    *cursor = '\0';
+}
+
+inline void FormatIndexedViewName(char (&out)[kRenderViewNameCapacity], std::string_view prefix,
+                                  uint32_t index, std::string_view mid, uint32_t viewId) noexcept
+{
+    char* cursor = out;
+    char* const end = out + kRenderViewNameCapacity - 1u;
+    auto appendStr = [&](std::string_view sv)
+    {
+        const size_t avail = static_cast<size_t>(end - cursor);
+        const size_t n = sv.size() < avail ? sv.size() : avail;
+        if (n > 0u)
+        {
+            std::memcpy(cursor, sv.data(), n);
+            cursor += n;
+        }
+    };
+    auto appendU32 = [&](uint32_t v)
+    {
+        auto res = std::to_chars(cursor, end, v);
+        if (res.ec == std::errc{})
+            cursor = res.ptr;
+    };
+    appendStr(prefix);
+    appendU32(index);
+    appendStr(mid);
+    appendU32(viewId);
+    *cursor = '\0';
+}
 
 }  // namespace GameEngine::Engine::Renderer

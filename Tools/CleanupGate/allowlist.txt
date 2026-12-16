@@ -71,6 +71,7 @@ Engine/Include/Engine/PageResources/PageResourceContext.h:raw_array:1  # WebLibr
 Engine/Include/Engine/PageResources/PageSkins.h:float_ptr:1  # WebLibrary C ABI boundary: raw float matrix pointer passed to SetPose from C ABI
 Engine/Include/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h:raw_array:12  # GPU upload struct: the shader's layout
 Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1  # per-world gameplay writes and extraction are callable before a MaterialSystem exists
+Engine/Include/Engine/Rendering/PathTracingService.h:raw_array:4  # GPU upload struct: EmissiveTriGPU matches GE_PTEmissiveTri in path_trace.comp
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1  # a thread-affinity check: the one off-pool submitter
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1  # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
 Engine/Modules/Audio/Include/Audio/SurfaceAudioProfile.h:named_for_a_function:1  # the struct SurfaceAudioProfile; the rule ignores the classes a file defines (#5208)
@@ -178,6 +179,7 @@ Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:destroy_resourc
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:create_texture:2  # the atlas cache owns textures and source mip views across render graph frames
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:destroy_resource:2  # the baker releases failed silhouette textures and evicts atlas textures and mip views
 Engine/Source/Engine/Rendering/MaterialSystemTesting.h:free_functions_beside_hub:1  # test seams of MaterialSystem; the game-facing MaterialSystem.h holds no test-only symbol
+Engine/Source/Engine/Rendering/PathTracingService.cpp:raw_array:13  # GPU upload structs: TraceParamsUBO, DenoiseParamsUBO, PathTraceLightGPU match path_trace.comp
 Engine/Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp:manual_barrier:1  # GaussianSplattingNode transitions GPU sort indirect buffer before radix sort pass
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1  # GPU upload struct: the shader's layout

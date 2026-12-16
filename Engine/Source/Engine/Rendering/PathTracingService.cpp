@@ -35,12 +35,6 @@ namespace
 {
 
 constexpr float kMaxSaneWorldUnits = 1.0e6f;
-constexpr size_t kViewNameCapacity = 64u;
-
-void FormatViewName(char (&out)[kViewNameCapacity], const char* prefix, uint32_t viewId, const char* suffix)
-{
-    std::snprintf(out, kViewNameCapacity, "%s%u%s", prefix, viewId, suffix);
-}
 
 uint64_t FnvMix(uint64_t h, const void* ptr, size_t len)
 {
@@ -187,7 +181,7 @@ void PathTracingService::ReleaseViewBuffers()
             if (vb.DenoisePongBuf.IsValid()) m_Device->DestroyBuffer(vb.DenoisePongBuf);
         }
     }
-    m_ViewBuffers.clear();
+    m_ViewBuffers.Clear();
 }
 
 void PathTracingService::TickDeferredReclaim()
@@ -221,7 +215,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_TickSkinnedGeomRowsBuffer = {};
     m_TickSkinnedGeomRowsOffset = 0;
     m_TickSkinnedGeomRowsBytes = 0;
-    m_MeshSources.clear();
+    m_MeshSources.Clear();
     m_CachedRegistry = nullptr;
     m_CachedRegistryRevision = 0;
     m_EmissiveTris.clear();
@@ -231,7 +225,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_MaterialFlagsStamp = {};
     m_HasTransmissiveMaterials = false;
     m_RetiredInstanceBuffers.clear();
-    m_ViewBuffers.clear(); // Old device already freed device resources
+    m_ViewBuffers.Clear(); // Old device already freed device resources
     m_TracePipeline = {};
     m_DenoisePipeline = {};
     m_EnvCdfPipeline = {};
@@ -317,13 +311,14 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
         const uint64_t revision = registry->GetContentRevision();
         if (m_CachedRegistry != registry || m_CachedRegistryRevision != revision)
         {
-            m_MeshSources.clear();
+            m_MeshSources.Clear();
             registry->ForEachKeyedEntry([&](const Rendering::MeshGPUKey& key,
                                             const Rendering::MeshGPUEntry& entry) {
                 if (entry.gpuMeshIndex != ~0u)
                 {
-                    m_MeshSources.emplace(entry.gpuMeshIndex,
-                                          CachedMeshSource{key.assetGuid, key.submeshIndex, entry.cpuMesh});
+                    m_MeshSources.InsertOrAssign(
+                        entry.gpuMeshIndex,
+                        CachedMeshSource{key.assetGuid, key.submeshIndex, entry.cpuMesh});
                 }
             });
             m_CachedRegistry = registry;
@@ -353,10 +348,10 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
         if (lum <= 1e-5f)
             continue;
 
-        auto found = m_MeshSources.find(inst.meshIndex);
-        if (found == m_MeshSources.end())
+        CachedMeshSource* found = m_MeshSources.Find(inst.meshIndex);
+        if (!found)
             continue;
-        CachedMeshSource& src = found->second;
+        CachedMeshSource& src = *found;
         std::shared_ptr<const Mesh> geometry = src.Geometry.lock();
         if (!geometry && !src.AssetGuid.IsNull() && EngineCore::GetInstance().IsInitialized())
         {
@@ -377,10 +372,10 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
         const Mathematics::Matrix4x4 worldMatrix =
             ComposeWorldModelMatrix(inst.transform, inst.sectorPacked[0], inst.sectorPacked[1]);
         const float* m = worldMatrix.Data();
-        const auto xformPoint = [m](const float p[3]) {
-            return Mathematics::Vector3(m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
-                                        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
-                                        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]);
+        const auto xformPoint = [m](const Vertex& v) {
+            return Mathematics::Vector3(m[0] * v.Position[0] + m[4] * v.Position[1] + m[8] * v.Position[2] + m[12],
+                                        m[1] * v.Position[0] + m[5] * v.Position[1] + m[9] * v.Position[2] + m[13],
+                                        m[2] * v.Position[0] + m[6] * v.Position[1] + m[10] * v.Position[2] + m[14]);
         };
 
         const bool indexed = !geometry->Indices.empty();
@@ -393,9 +388,9 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
             if (i0 >= geometry->Vertices.size() || i1 >= geometry->Vertices.size() || i2 >= geometry->Vertices.size())
                 continue;
 
-            const Mathematics::Vector3 p0 = xformPoint(geometry->Vertices[i0].Position);
-            const Mathematics::Vector3 p1 = xformPoint(geometry->Vertices[i1].Position);
-            const Mathematics::Vector3 p2 = xformPoint(geometry->Vertices[i2].Position);
+            const Mathematics::Vector3 p0 = xformPoint(geometry->Vertices[i0]);
+            const Mathematics::Vector3 p1 = xformPoint(geometry->Vertices[i1]);
+            const Mathematics::Vector3 p2 = xformPoint(geometry->Vertices[i2]);
             const Mathematics::Vector3 e1 = p1 - p0;
             const Mathematics::Vector3 e2 = p2 - p0;
             const Mathematics::Vector3 c(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z,
@@ -806,7 +801,7 @@ PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t 
                                                                        uint32_t height, bool& outResized)
 {
     outResized = false;
-    ViewBuffers& vb = m_ViewBuffers[viewId];
+    ViewBuffers& vb = m_ViewBuffers.GetOrInsert(viewId);
     const size_t pixelBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u * sizeof(float);
     const size_t splitBytes = pixelBytes * 2u;    // diffuse + specular vec4 pairs per pixel
     const size_t guideBytes = pixelBytes * 3u;    // (N,depth), (diffAlbedo,roughness), (specAlbedo,specRough)
@@ -1335,12 +1330,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             });
     }
 
-    char prevAccumName[kViewNameCapacity], prevGuideName[kViewNameCapacity], prevMomName[kViewNameCapacity];
-    char curAccumName[kViewNameCapacity], curGuideName[kViewNameCapacity], curMomName[kViewNameCapacity];
-    char prevResName[kViewNameCapacity], curResName[kViewNameCapacity];
-    char prevGiResName[kViewNameCapacity], curGiResName[kViewNameCapacity];
-    char pingName[kViewNameCapacity], pongName[kViewNameCapacity];
-    char passName[kViewNameCapacity], dummyName[kViewNameCapacity];
+    char prevAccumName[kRenderViewNameCapacity], prevGuideName[kRenderViewNameCapacity], prevMomName[kRenderViewNameCapacity];
+    char curAccumName[kRenderViewNameCapacity], curGuideName[kRenderViewNameCapacity], curMomName[kRenderViewNameCapacity];
+    char prevResName[kRenderViewNameCapacity], curResName[kRenderViewNameCapacity];
+    char prevGiResName[kRenderViewNameCapacity], curGiResName[kRenderViewNameCapacity];
+    char pingName[kRenderViewNameCapacity], pongName[kRenderViewNameCapacity];
+    char passName[kRenderViewNameCapacity], dummyName[kRenderViewNameCapacity];
     FormatViewName(prevAccumName, prevSlot == 0u ? "PathTracing.Accum0.View" : "PathTracing.Accum1.View", viewId, "");
     FormatViewName(prevGuideName, prevSlot == 0u ? "PathTracing.Guide0.View" : "PathTracing.Guide1.View", viewId, "");
     FormatViewName(prevMomName, prevSlot == 0u ? "PathTracing.Mom0.View" : "PathTracing.Mom1.View", viewId, "");
@@ -1569,8 +1564,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.OutDims[3] = traceH;
             *dpUb.Ptr = dp;
 
-            char dnPassName[kViewNameCapacity];
-            std::snprintf(dnPassName, kViewNameCapacity, "PathTracing.Denoise%u.View%u", passIdx, viewId);
+            char dnPassName[kRenderViewNameCapacity];
+            FormatIndexedViewName(dnPassName, "PathTracing.Denoise", passIdx, ".View", viewId);
             frame.AddComputePass(
                 dnPassName, Rendering::PassPhase::kPostProcess,
                 [&](RG::RGPassBuilder& p) {
