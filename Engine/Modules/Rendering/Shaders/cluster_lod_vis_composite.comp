@@ -1,0 +1,40 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform CompositePC
+{
+    uvec4 extentAndFlags; // x = width, y = height, z = hasSceneDepth, w = unused
+} uPC;
+
+layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 1) uniform sampler2D uSceneDepth;
+layout(set = 0, binding = 2) uniform sampler2D uClodColor;
+layout(set = 0, binding = 3) uniform sampler2D uClodDepth;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D oCompositeColor;
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D oCompositeDepth;
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(uPC.extentAndFlags.x) || px.y >= int(uPC.extentAndFlags.y))
+        return;
+
+    const vec4 sceneCol = texelFetch(uSceneColor, px, 0);
+    const float sceneD = (uPC.extentAndFlags.z != 0u) ? texelFetch(uSceneDepth, px, 0).r : 0.0;
+    const vec4 clodCol = texelFetch(uClodColor, px, 0);
+    const float clodD = texelFetch(uClodDepth, px, 0).r;
+
+    if (clodD > 0.0 && clodD >= sceneD && clodCol.a > 0.0)
+    {
+        const float a = clamp(clodCol.a, 0.0, 1.0);
+        const vec3 merged = mix(sceneCol.rgb, clodCol.rgb, a);
+        imageStore(oCompositeColor, px, vec4(merged, max(sceneCol.a, a)));
+        imageStore(oCompositeDepth, px, vec4(clodD, 0.0, 0.0, 0.0));
+    }
+    else
+    {
+        imageStore(oCompositeColor, px, sceneCol);
+        imageStore(oCompositeDepth, px, vec4(sceneD, 0.0, 0.0, 0.0));
+    }
+}

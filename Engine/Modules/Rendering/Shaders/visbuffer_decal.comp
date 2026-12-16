@@ -1,0 +1,131 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/screen_position.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct VisBufferDecalGPU
+{
+    mat4 worldToLocal;
+    vec4 albedoOpacity;        // rgb = albedo/tint, a = opacity
+    vec4 roughnessMetallicEdge; // x = roughness, y = metallic, z = edgeFeather, w = minNdotD
+    vec4 decalForwardAndFlags; // xyz = surface-facing projection axis (+Z in decal local mapped to world), w = blendMode (0=alpha, 1=mul, 2=add)
+    vec4 emissiveAndOrder;     // rgb = emissive, w = sortOrder
+};
+
+layout(set = 0, binding = 0, std140) uniform ParamsBlock
+{
+    mat4 uInvViewProj;
+    vec4 uCameraPosAndFlags; // xyz = cameraPos, w = nearPlane
+    uvec4 uExtentAndCounts;  // x = width, y = height, z = decalCount, w = flags (bit0=hasWorldPos, bit1=hasNormal, bit2=hasDepth)
+};
+
+layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 2) uniform sampler2D uDepth;
+layout(set = 0, binding = 3) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 4) uniform sampler2D uNormalRoughness;
+layout(std430, set = 0, binding = 5) readonly buffer DecalsBlock
+{
+    VisBufferDecalGPU decals[];
+} uDecals;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D oOutputColor;
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    const uvec2 extent = uExtentAndCounts.xy;
+    if (px.x >= int(extent.x) || px.y >= int(extent.y))
+        return;
+
+    const vec4 sceneCol = texelFetch(uSceneColor, px, 0);
+    const uint decalCount = uExtentAndCounts.z;
+    const uint flags = uExtentAndCounts.w;
+    if (decalCount == 0u)
+    {
+        imageStore(oOutputColor, px, sceneCol);
+        return;
+    }
+
+    vec3 worldPos = vec3(0.0);
+    bool isSky = false;
+    if ((flags & 1u) != 0u)
+    {
+        const vec4 wd = texelFetch(uWorldPosDepth, px, 0);
+        if (wd.w <= 0.0)
+            isSky = true;
+        else
+            worldPos = wd.xyz;
+    }
+    else if ((flags & 4u) != 0u)
+    {
+        const float rawDepth = texelFetch(uDepth, px, 0).r;
+        if (rawDepth <= 1e-6)
+        {
+            isSky = true;
+        }
+        else
+        {
+            const vec2 uv = (vec2(px) + vec2(0.5)) / vec2(extent);
+            const vec2 ndc = GE_ViewportUVToYUpNdc(uv);
+            const vec4 h = uInvViewProj * vec4(ndc, rawDepth, 1.0);
+            const float invW = (abs(h.w) > 1e-6) ? (1.0 / h.w) : 1.0;
+            worldPos = h.xyz * invW;
+        }
+    }
+    else
+    {
+        isSky = true;
+    }
+
+    if (isSky)
+    {
+        imageStore(oOutputColor, px, sceneCol);
+        return;
+    }
+
+    vec3 worldN = vec3(0.0, 1.0, 0.0);
+    const bool hasNormal = (flags & 2u) != 0u;
+    if (hasNormal)
+    {
+        const vec3 rawN = texelFetch(uNormalRoughness, px, 0).xyz;
+        const float nLen = length(rawN);
+        if (nLen > 1e-5)
+            worldN = rawN / nLen;
+    }
+
+    vec3 color = sceneCol.rgb;
+    for (uint i = 0u; i < decalCount; ++i)
+    {
+        const VisBufferDecalGPU d = uDecals.decals[i];
+        const vec3 lp = (d.worldToLocal * vec4(worldPos, 1.0)).xyz;
+        if (any(greaterThan(abs(lp), vec3(0.5))))
+            continue;
+
+        const float maxAxis = max(abs(lp.x), max(abs(lp.y), abs(lp.z)));
+        const float feather = clamp(d.roughnessMetallicEdge.z, 0.001, 0.49);
+        const float edgeFade = 1.0 - smoothstep(0.5 - feather, 0.5, maxAxis);
+
+        float angFade = 1.0;
+        if (hasNormal && d.roughnessMetallicEdge.w > 0.0)
+        {
+            const vec3 fwd = normalize(d.decalForwardAndFlags.xyz + vec3(0.0, 0.0, 1e-6));
+            const float ndotd = dot(worldN, fwd);
+            angFade = smoothstep(d.roughnessMetallicEdge.w, min(d.roughnessMetallicEdge.w + 0.15, 1.0), ndotd);
+        }
+
+        const float w = clamp(d.albedoOpacity.a * edgeFade * angFade, 0.0, 1.0);
+        if (w <= 1e-4)
+            continue;
+
+        const int mode = int(round(d.decalForwardAndFlags.w));
+        if (mode == 1)
+            color = mix(color, color * d.albedoOpacity.rgb, w) + d.emissiveAndOrder.rgb * w;
+        else if (mode == 2)
+            color += (d.albedoOpacity.rgb + d.emissiveAndOrder.rgb) * w;
+        else
+            color = mix(color, d.albedoOpacity.rgb, w) + d.emissiveAndOrder.rgb * w;
+    }
+
+    imageStore(oOutputColor, px, vec4(color, sceneCol.a));
+}

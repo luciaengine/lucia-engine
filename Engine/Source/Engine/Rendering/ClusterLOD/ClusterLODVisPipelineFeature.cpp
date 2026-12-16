@@ -63,6 +63,7 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
         "Shaders/cluster_lod_raster_hw.shaderpkg",
         "Shaders/cluster_lod_vis_merge_hw.shaderpkg",
         "Shaders/cluster_lod_vis_hzb_p2.shaderpkg",
+        "Shaders/cluster_lod_vis_composite.shaderpkg",
     };
     constexpr std::array<const char*, ProgramCount> names = {
         "ClusterLOD_Cull",
@@ -70,6 +71,7 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
         "ClusterLOD_RasterHW",
         "ClusterLOD_MergeHwVis",
         "ClusterLOD_HzbOcclusionP2",
+        "ClusterLOD_Composite",
     };
 
     bool ok = true;
@@ -651,12 +653,112 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
 
     ClusterLODVisPipelineOutputs out{};
     out.ShadedColor = shadeOut.ShadedColor;
+    out.Depth = shadeOut.Depth;
+    out.NormalRoughness = shadeOut.NormalRoughness;
     out.VisBuffer = visBuf;
     out.CullStateBuffer = cullState;
     out.VisibleBuffer = visibleBuf;
     out.OcclusionStatsBuffer = occlusionStatsBuf;
     out.UsedMeshShaderHwPath = useMeshShaderHw;
     return out;
+}
+
+ClusterLODVisCompositeOutputs ClusterLODVisPipelineFeature::DeclareCompositePass(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    RenderGraph::RGTexture sceneColor,
+    RenderGraph::RGTexture sceneDepth,
+    RenderGraph::RGTexture clodColor,
+    RenderGraph::RGTexture clodDepth,
+    uint32_t width,
+    uint32_t height)
+{
+    if (width == 0u || height == 0u || !sceneColor.IsValid() || !clodColor.IsValid() || !clodDepth.IsValid())
+        return {};
+    if (!EnsureResources(device))
+        return {};
+
+    TextureDesc colorDesc{};
+    colorDesc.width = width;
+    colorDesc.height = height;
+    colorDesc.mipLevels = 1u;
+    colorDesc.arrayLayers = 1u;
+    colorDesc.sampleCount = 1u;
+    colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                            TextureUsage::TransferSrc);
+    colorDesc.debugName = "CLODPipe.CompositeColor";
+    const RenderGraph::RGTexture outColor = frame.CreateTexture("CLODPipe.CompositeColor", colorDesc);
+
+    TextureDesc depthDesc = colorDesc;
+    depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+    depthDesc.debugName = "CLODPipe.CompositeDepth";
+    const RenderGraph::RGTexture outDepth = frame.CreateTexture("CLODPipe.CompositeDepth", depthDesc);
+
+    const bool hasSceneDepth = sceneDepth.IsValid();
+    const RenderGraph::RGTexture boundSceneDepth = hasSceneDepth
+        ? sceneDepth
+        : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(frame, "CLODPipe.FallbackSceneDepth",
+                                                                TextureFormat::R32_FLOAT);
+    const uint32_t groupsX = (width + 7u) / 8u;
+    const uint32_t groupsY = (height + 7u) / 8u;
+
+    frame.AddComputePass(
+        "CLODPipe.Composite", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_Programs[Composite].Pipeline);
+            builder.Read(sceneColor, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(boundSceneDepth, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(clodColor, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(clodDepth, RenderGraph::RGTextureRead::Sampled);
+            builder.Write(outColor, RenderGraph::RGTextureWrite::Storage);
+            builder.Write(outDepth, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, sceneColor, boundSceneDepth, clodColor, clodDepth, outColor, outDepth, width, height, hasSceneDepth,
+         groupsX, groupsY](RenderGraph::RGContext& ctx)
+        {
+            IDevice* dev = ctx.GetDevice();
+            CommandList* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const ComputeProgram& prog = m_Programs[Composite];
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = prog.Set0Layout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "CLODPipe.Composite.Set0";
+            const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+            wd.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(sceneColor), m_PointSampler);
+            wd.AddCombinedImageSampler("uSceneDepth", ctx.GetTexture(boundSceneDepth), m_PointSampler);
+            wd.AddCombinedImageSampler("uClodColor", ctx.GetTexture(clodColor), m_PointSampler);
+            wd.AddCombinedImageSampler("uClodDepth", ctx.GetTexture(clodDepth), m_PointSampler);
+            wd.Flush();
+            Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oCompositeColor",
+                                                            ctx.GetTexture(outColor));
+            Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oCompositeDepth",
+                                                            ctx.GetTexture(outDepth));
+
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+            if (!pipe.IsValid())
+                return;
+            struct CompositePC
+            {
+                uint32_t Width;
+                uint32_t Height;
+                uint32_t HasSceneDepth;
+                uint32_t Pad0;
+            } pc{width, height, hasSceneDepth ? 1u : 0u, 0u};
+            cl->SetPipeline(pipe);
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->SetPushConstants(pc);
+            cl->Dispatch(groupsX, groupsY, 1u);
+        });
+
+    return {outColor, outDepth};
 }
 
 } // namespace GameEngine::Engine::Renderer

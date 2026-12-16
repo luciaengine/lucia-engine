@@ -277,6 +277,9 @@
       "indices": "ClusterLODIndices",
       "materials": "ClusterLODMaterials",
       "cullState": "ClusterLODCullState",
+      "hzb": "View.HZB",
+      "sceneColor": "SceneColor",
+      "sceneDepth": "View.DepthResolved",
       "output": "ClusterLODShadedColor",
       "visibleCapacity": 65536
     },
@@ -291,6 +294,14 @@
         "IBL"
       ],
       "type": "SortedTransparent"
+    },
+    {
+      "enabled": true,
+      "id": "HairRender",
+      "input": "SceneColor",
+      "depth": "View.DepthResolved",
+      "output": "SceneColor",
+      "type": "HairRender"
     },
     {
       "enabled": true,
@@ -340,8 +351,18 @@
     },
     {
       "enabled": true,
+      "id": "VisBufferDecal",
+      "input": "HDRSSSR",
+      "depth": "View.DepthResolved",
+      "worldPos": "View.WorldPosDepth",
+      "normalRoughness": "View.WorldNormalRoughness",
+      "output": "HDRVisDecal",
+      "type": "VisBufferDecal"
+    },
+    {
+      "enabled": true,
       "id": "RestirDirectLighting",
-      "passthrough": "HDRSSSR",
+      "passthrough": "HDRVisDecal",
       "worldPos": "View.WorldPosDepth",
       "normalRoughness": "View.WorldNormalRoughness",
       "albedoMetallic": "View.AlbedoMetallic",
@@ -394,6 +415,14 @@
       "depth": "View.DepthResolved",
       "output": "HDRSubsurface",
       "type": "SubsurfaceScattering"
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricFroxelLighting",
+      "input": "HDRSubsurface",
+      "depth": "View.DepthResolved",
+      "output": "HDRSubsurface",
+      "type": "VolumetricFroxelLighting"
     },
     {
       "alphaBlend": true,

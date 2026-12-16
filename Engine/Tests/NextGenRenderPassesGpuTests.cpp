@@ -1,8 +1,13 @@
 #include "Engine/Rendering/AdaptiveVoxelOitFeature.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
+#include "Engine/Rendering/Pipeline/Features/HairRenderFeature.h"
+#include "Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.h"
+#include "Engine/Rendering/Pipeline/Features/VolumetricFroxelLightingFeature.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
 #include "Engine/Rendering/TemporalSuperResolutionFeature.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Engine/Rendering/WorldRadianceCacheFeature.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -557,6 +562,633 @@ TEST(NextGenRenderPassesGpuTests, AdaptiveVoxelOitCompositesScrambledFragmentsMa
     EXPECT_NEAR(covered.r, expected[0], 0.08f) << "AVBOIT red channel mismatch vs sorted Porter-Duff reference";
     EXPECT_NEAR(covered.g, expected[1], 0.08f) << "AVBOIT green channel mismatch vs sorted Porter-Duff reference";
     EXPECT_NEAR(covered.b, expected[2], 0.08f) << "AVBOIT blue channel mismatch vs sorted Porter-Duff reference";
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, ClusterLodCompositeRespectsReverseZDepthOverSceneColor)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 16u;
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, glm::vec4(0.10f, 0.20f, 0.90f, 1.0f));
+    std::vector<float> sceneDepth(size_t(kSize) * kSize, 0.50f);
+    std::vector<glm::vec4> clodColor(size_t(kSize) * kSize);
+    std::vector<float> clodDepth(size_t(kSize) * kSize);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            const bool leftHalf = (x < kSize / 2u);
+            clodColor[size_t(y) * kSize + x] =
+                leftHalf ? glm::vec4(0.95f, 0.10f, 0.10f, 1.0f) : glm::vec4(0.10f, 0.95f, 0.10f, 1.0f);
+            // Reverse-Z: 0.8 is closer than 0.5 (replaces background); 0.2 is farther (rejected).
+            clodDepth[size_t(y) * kSize + x] = leftHalf ? 0.80f : 0.20f;
+        }
+    }
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    ClusterLODVisPipelineFeature feature;
+    frame.BeginFrame(1u);
+    const auto sceneColorRg = UploadRgba16fTexture(frame, *device, "ClodCompBgColor", kSize, kSize, sceneColor);
+    const auto sceneDepthRg = UploadR32fTexture(frame, *device, "ClodCompBgDepth", kSize, kSize, sceneDepth);
+    const auto clodColorRg = UploadRgba16fTexture(frame, *device, "ClodCompFgColor", kSize, kSize, clodColor);
+    const auto clodDepthRg = UploadR32fTexture(frame, *device, "ClodCompFgDepth", kSize, kSize, clodDepth);
+
+    const auto compOut = feature.DeclareCompositePass(
+        frame, *device, sceneColorRg, sceneDepthRg, clodColorRg, clodDepthRg, kSize, kSize);
+    ASSERT_TRUE(feature.IsReady()) << "ClusterLOD composite shader failed to load";
+    ASSERT_TRUE(compOut.CompositeColor.IsValid());
+
+    auto ticket = RequestTextureReadbackRG(device.get(), frame, compOut.CompositeColor, "ClodCompReadback");
+    ASSERT_NE(ticket, nullptr);
+
+    frame.Execute();
+    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+    device->WaitForIdle();
+
+    ViewReadbackResult rb{};
+    ASSERT_TRUE(ticket->TryGet(rb));
+    const auto pixels = UnpackRgba16fReadback(rb);
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, "ClusterLodComposite"));
+
+    const glm::vec4 left = pixels[8u * kSize + 4u];
+    const glm::vec4 right = pixels[8u * kSize + 12u];
+    EXPECT_GT(left.r, 0.85f) << "Closer ClusterLOD fragment should win reverse-Z test over background";
+    EXPECT_LT(left.b, 0.25f);
+    EXPECT_GT(right.b, 0.80f) << "Occluded ClusterLOD fragment behind scene depth must preserve background blue";
+    EXPECT_LT(right.g, 0.30f);
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, ClusterLodAnalyticalSpecularAAWidensRoughnessOnCurvedTriangle)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 64u;
+    ClusterLODCullViewGPU view{};
+    view.viewProj[0] = 1.0f;
+    view.viewProj[5] = 1.0f;
+    view.viewProj[10] = 1.0f;
+    view.viewProj[15] = 1.0f;
+    const std::vector<Mathematics::Vector4> planes = {
+        { 1.0f,  0.0f,  0.0f, 10.0f},
+        {-1.0f,  0.0f,  0.0f, 10.0f},
+        { 0.0f,  1.0f,  0.0f, 10.0f},
+        { 0.0f, -1.0f,  0.0f, 10.0f},
+        { 0.0f,  0.0f,  1.0f, 10.0f},
+        { 0.0f,  0.0f, -1.0f, 10.0f},
+    };
+    for (size_t i = 0; i < 6; ++i)
+    {
+        view.frustumPlanes[i][0] = planes[i].x;
+        view.frustumPlanes[i][1] = planes[i].y;
+        view.frustumPlanes[i][2] = planes[i].z;
+        view.frustumPlanes[i][3] = planes[i].w;
+    }
+    view.cameraPosAndNear[2] = -2.0f;
+    view.cameraPosAndNear[3] = 0.1f;
+    view.viewportAndError[0] = static_cast<float>(kSize);
+    view.viewportAndError[1] = static_cast<float>(kSize);
+    view.viewportAndError[2] = 100.0f;
+    view.viewportAndError[3] = 32.0f;
+    view.candidateAndHzb[0] = 1u;
+    view.candidateAndHzb[3] = 1u;
+    view.extraParams[0] = 0.0f;
+
+    auto runNormalRoughnessArm = [&](bool curvedNormals, float& outRoughness)
+    {
+        std::vector<ClusterLODInstanceGPU> instances(1);
+        instances[0].boundsScaleFlags[1] = 1.0f;
+
+        std::vector<ClusterLODClusterGPU> clusters(1);
+        clusters[0].boundSphere[2] = 0.5f;
+        clusters[0].boundSphere[3] = 0.5f;
+        clusters[0].geomRange[1] = 4u;
+        clusters[0].geomRange[3] = 2u;
+        clusters[0].lodErrorAndFlags[1] = 1.0e9f;
+
+        const float halfSize = curvedNormals ? 0.12f : 0.60f;
+        std::vector<ClusterLODVertexGPU> vertices(4);
+        auto setV = [&](size_t idx, float x, float y, float nx, float ny, float nz)
+        {
+            const float len = std::max(std::sqrt(nx * nx + ny * ny + nz * nz), 1e-4f);
+            vertices[idx].posU[0] = x;
+            vertices[idx].posU[1] = y;
+            vertices[idx].posU[2] = 0.5f;
+            vertices[idx].posU[3] = 0.5f;
+            vertices[idx].normalV[0] = nx / len;
+            vertices[idx].normalV[1] = ny / len;
+            vertices[idx].normalV[2] = nz / len;
+            vertices[idx].normalV[3] = 0.5f;
+        };
+        if (curvedNormals)
+        {
+            setV(0u, -halfSize, -halfSize, -0.80f, -0.40f, -0.45f);
+            setV(1u,  halfSize, -halfSize,  0.80f, -0.40f, -0.45f);
+            setV(2u,  halfSize,  halfSize,  0.80f,  0.40f, -0.45f);
+            setV(3u, -halfSize,  halfSize, -0.80f,  0.40f, -0.45f);
+        }
+        else
+        {
+            setV(0u, -halfSize, -halfSize, 0.0f, 0.0f, -1.0f);
+            setV(1u,  halfSize, -halfSize, 0.0f, 0.0f, -1.0f);
+            setV(2u,  halfSize,  halfSize, 0.0f, 0.0f, -1.0f);
+            setV(3u, -halfSize,  halfSize, 0.0f, 0.0f, -1.0f);
+        }
+
+        const std::vector<uint32_t> indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        std::vector<ClusterLODVisibleClusterGPU> candidates(1);
+        candidates[0].instanceIndex = 0u;
+        candidates[0].clusterIndex = 0u;
+        candidates[0].reserved = 0u;
+
+        std::vector<ClusterLODVisMaterialGPU> materials(1);
+        materials[0].BaseColorAndAlpha = Mathematics::Vector4(0.8f, 0.8f, 0.8f, 1.0f);
+        materials[0].EmissiveAndRoughness[3] = 0.08f;
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        auto uploadBuf = [&](const char* name, BufferUsage usage, size_t bytes, const void* data)
+        {
+            BufferDesc bd{};
+            bd.size = bytes;
+            bd.usage = static_cast<uint32_t>(usage | BufferUsage::TransferDst);
+            bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+            bd.debugName = name;
+            const auto rg = frame.CreateBuffer(name, bd);
+            const auto stg = frame.AllocUpload(bytes, 16u);
+            if (stg.Valid())
+            {
+                std::memcpy(stg.Ptr, data, bytes);
+                frame.AddPass(
+                    name, PassPhase::kDefault,
+                    [rg](RenderGraph::RGPassBuilder& b) { b.Write(rg, RenderGraph::RGBufferWrite::CopyDst); },
+                    [stg, rg, bytes](RenderGraph::RGContext& ctx) {
+                        ctx.Cmd->CopyBuffer(stg.Buffer, ctx.GetBuffer(rg), bytes, stg.Offset, 0u);
+                    });
+            }
+            return rg;
+        };
+
+        ClusterLODVisPipelineFeature feature;
+        frame.BeginFrame(1u);
+        ClusterLODVisPipelineInputs in{};
+        in.Width = kSize;
+        in.Height = kSize;
+        in.CandidateCount = 1u;
+        in.VisibleCapacity = 32u;
+        in.MaterialCount = 1u;
+        in.PreferMeshShaders = false;
+        in.Params.SunDirectionAndIntensity = Mathematics::Vector4(0.0f, 0.0f, -1.0f, 2.0f);
+        in.ViewBufferBytes = sizeof(view);
+        in.InstancesBytes = sizeof(ClusterLODInstanceGPU);
+        in.ClustersBytes = sizeof(ClusterLODClusterGPU);
+        in.CandidatesBytes = sizeof(ClusterLODVisibleClusterGPU);
+        in.VerticesBytes = sizeof(ClusterLODVertexGPU) * vertices.size();
+        in.IndicesBytes = sizeof(uint32_t) * indices.size();
+        in.MaterialsBytes = sizeof(ClusterLODVisMaterialGPU);
+        in.ViewBuffer = uploadBuf("ClodSpecAA.View", BufferUsage::Uniform, in.ViewBufferBytes, &view);
+        in.InstancesBuffer = uploadBuf("ClodSpecAA.Inst", BufferUsage::Storage, in.InstancesBytes, instances.data());
+        in.ClustersBuffer = uploadBuf("ClodSpecAA.Clus", BufferUsage::Storage, in.ClustersBytes, clusters.data());
+        in.CandidatesBuffer = uploadBuf("ClodSpecAA.Cand", BufferUsage::Storage, in.CandidatesBytes, candidates.data());
+        in.VerticesBuffer = uploadBuf("ClodSpecAA.Vtx", BufferUsage::Storage, in.VerticesBytes, vertices.data());
+        in.IndicesBuffer = uploadBuf("ClodSpecAA.Idx", BufferUsage::Storage, in.IndicesBytes, indices.data());
+        in.MaterialsBuffer = uploadBuf("ClodSpecAA.Mat", BufferUsage::Storage, in.MaterialsBytes, materials.data());
+
+        const auto out = feature.DeclarePasses(frame, *device, in);
+        ASSERT_TRUE(out.NormalRoughness.IsValid());
+        auto ticket = RequestTextureReadbackRG(device.get(), frame, out.NormalRoughness, "ClodSpecAANormReadback");
+        ASSERT_NE(ticket, nullptr);
+
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        device->WaitForIdle();
+
+        ViewReadbackResult rb{};
+        ASSERT_TRUE(ticket->TryGet(rb));
+        const auto pixels = UnpackRgba16fReadback(rb);
+        ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, curvedNormals ? "ClodSpecAA_Curved" : "ClodSpecAA_Flat"));
+        outRoughness = pixels[32u * kSize + 32u].a;
+        feature.OnDeviceRebuilt(nullptr);
+    };
+
+    float flatRoughness = 0.0f;
+    float curvedRoughness = 0.0f;
+    ASSERT_NO_FATAL_FAILURE(runNormalRoughnessArm(false, flatRoughness));
+    ASSERT_NO_FATAL_FAILURE(runNormalRoughnessArm(true, curvedRoughness));
+
+    EXPECT_NEAR(flatRoughness, 0.08f, 0.02f);
+    EXPECT_GT(curvedRoughness, flatRoughness + 0.05f)
+        << "Analytical Specular AA must widen roughness under high normal curvature";
+
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, VisBufferDecalProjectsInsideObbAndRespectsAngleFade)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 32u;
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, glm::vec4(0.30f, 0.30f, 0.30f, 1.0f));
+    std::vector<glm::vec4> worldPos(size_t(kSize) * kSize);
+    std::vector<glm::vec4> worldNormal(size_t(kSize) * kSize);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            const float wx = static_cast<float>(x) - 16.0f;
+            const float wz = static_cast<float>(y) - 16.0f;
+            worldPos[size_t(y) * kSize + x] = glm::vec4(wx, 0.0f, wz, 5.0f);
+            // Lower rows (y >= 20) have perpendicular normal (1,0,0) -> rejected by angle fade.
+            worldNormal[size_t(y) * kSize + x] =
+                (y < 20u) ? glm::vec4(0.0f, 1.0f, 0.0f, 0.5f) : glm::vec4(1.0f, 0.0f, 0.0f, 0.5f);
+        }
+    }
+
+    const Mathematics::Matrix4x4 scaleM = Mathematics::MakeScale({10.0f, 4.0f, 24.0f});
+    VisBufferDecalGPU decal{};
+    decal.WorldToLocal = Mathematics::Inverse(scaleM);
+    decal.AlbedoOpacity = Mathematics::Vector4(0.95f, 0.10f, 0.10f, 1.0f);
+    decal.RoughnessMetallicEdge = Mathematics::Vector4(0.5f, 0.0f, 0.05f, 0.40f);
+    decal.DecalForwardAndFlags = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    VisBufferDecalFeature feature;
+    frame.BeginFrame(1u);
+    VisBufferDecalInputs in{};
+    in.SceneColor = UploadRgba16fTexture(frame, *device, "VisDecalScene", kSize, kSize, sceneColor);
+    in.WorldPosDepth = UploadRgba32fTexture(frame, *device, "VisDecalPos", kSize, kSize, worldPos);
+    in.NormalRoughness = UploadRgba16fTexture(frame, *device, "VisDecalNorm", kSize, kSize, worldNormal);
+    in.Width = kSize;
+    in.Height = kSize;
+    in.Decals = std::span<const VisBufferDecalGPU>(&decal, 1u);
+
+    const VisBufferDecalOutputs out = feature.DeclarePasses(frame, *device, in);
+    ASSERT_TRUE(feature.IsReady());
+    ASSERT_TRUE(out.OutputColor.IsValid());
+
+    auto ticket = RequestTextureReadbackRG(device.get(), frame, out.OutputColor, "VisDecalReadback");
+    ASSERT_NE(ticket, nullptr);
+
+    frame.Execute();
+    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+    device->WaitForIdle();
+
+    ViewReadbackResult rb{};
+    ASSERT_TRUE(ticket->TryGet(rb));
+    const auto pixels = UnpackRgba16fReadback(rb);
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, "VisBufferDecal"));
+
+    const glm::vec4 insideFacing = pixels[12u * kSize + 16u];  // (0,0,-4): inside OBB, facing decal
+    const glm::vec4 outsideObb = pixels[12u * kSize + 2u];     // (-14,0,-4): outside OBB
+    const glm::vec4 insideGrazing = pixels[22u * kSize + 16u]; // (0,0,6): inside OBB, grazing normal
+
+    EXPECT_GT(insideFacing.r, 0.80f);
+    EXPECT_LT(insideFacing.g, 0.25f);
+    EXPECT_NEAR(outsideObb.r, 0.30f, 0.05f);
+    EXPECT_NEAR(insideGrazing.r, 0.30f, 0.05f);
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, HairSimulateXpbdAndMarschnerShadingProducesRAndTtLobes)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    // Part A: XPBD strand simulation with pinned root + rest-length constraint + capsule collision.
+    constexpr uint32_t kVerts = 8u;
+    constexpr float kRestLen = 0.08f;
+    std::vector<HairStrandHeaderGPU> headers(1);
+    headers[0].FirstVertex = 0u;
+    headers[0].VertexCount = kVerts;
+    headers[0].MaterialIndex = 0u;
+
+    std::vector<HairStrandVertexGPU> initVerts(kVerts);
+    for (uint32_t i = 0; i < kVerts; ++i)
+    {
+        const float px = static_cast<float>(i) * kRestLen;
+        initVerts[i].PositionInvMass = Mathematics::Vector4(px, 0.40f, 0.0f, (i == 0u) ? 0.0f : 1.0f);
+        initVerts[i].PrevPositionRestLen = Mathematics::Vector4(px, 0.40f, 0.0f, kRestLen);
+        initVerts[i].VelocityThickness = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.015f);
+        initVerts[i].TangentAndCoord =
+            Mathematics::Vector4(1.0f, 0.0f, 0.0f, static_cast<float>(i) / static_cast<float>(kVerts - 1u));
+    }
+
+    HairCapsuleColliderGPU collider{};
+    collider.PointARadius = Mathematics::Vector4(0.28f, 0.10f, -0.20f, 0.18f);
+    collider.PointBFriction = Mathematics::Vector4(0.28f, 0.10f, 0.20f, 0.10f);
+
+    HairRenderFeature feature;
+    {
+        BufferDesc hdrDesc{};
+        hdrDesc.size = sizeof(HairStrandHeaderGPU);
+        hdrDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        hdrDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        const auto hdrHandle = device->CreateBuffer(hdrDesc);
+
+        BufferDesc vtxDesc{};
+        vtxDesc.size = sizeof(HairStrandVertexGPU) * initVerts.size();
+        vtxDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst | BufferUsage::TransferSrc);
+        vtxDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        const auto vtxHandle = device->CreateBuffer(vtxDesc);
+
+        BufferDesc colDesc{};
+        colDesc.size = sizeof(HairCapsuleColliderGPU);
+        colDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        colDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        const auto colHandle = device->CreateBuffer(colDesc);
+
+        BufferDesc rbDesc{};
+        rbDesc.size = vtxDesc.size;
+        rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+        rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+        const auto rbHandle = device->CreateBuffer(rbDesc);
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        for (uint32_t step = 0; step < 8u; ++step)
+        {
+            frame.BeginFrame(step + 1u);
+            const auto hdrRg = frame.ImportExternalBuffer("HairTest.Hdr", hdrHandle, hdrDesc.size);
+            const auto vtxRg = frame.ImportExternalBuffer("HairTest.Vtx", vtxHandle, vtxDesc.size);
+            const auto colRg = frame.ImportExternalBuffer("HairTest.Col", colHandle, colDesc.size);
+            if (step == 0u)
+            {
+                const auto uH = frame.AllocUpload(hdrDesc.size, 16u);
+                const auto uV = frame.AllocUpload(vtxDesc.size, 16u);
+                const auto uC = frame.AllocUpload(colDesc.size, 16u);
+                std::memcpy(uH.Ptr, headers.data(), hdrDesc.size);
+                std::memcpy(uV.Ptr, initVerts.data(), vtxDesc.size);
+                std::memcpy(uC.Ptr, &collider, colDesc.size);
+                frame.AddPass(
+                    "Upload.HairSim", PassPhase::kDefault,
+                    [hdrRg, vtxRg, colRg](RenderGraph::RGPassBuilder& b) {
+                        b.Write(hdrRg, RenderGraph::RGBufferWrite::CopyDst);
+                        b.Write(vtxRg, RenderGraph::RGBufferWrite::CopyDst);
+                        b.Write(colRg, RenderGraph::RGBufferWrite::CopyDst);
+                    },
+                    [uH, uV, uC, hdrRg, vtxRg, colRg, hSz = hdrDesc.size, vSz = vtxDesc.size,
+                     cSz = colDesc.size](RenderGraph::RGContext& ctx) {
+                        ctx.Cmd->CopyBuffer(uH.Buffer, ctx.GetBuffer(hdrRg), hSz, uH.Offset, 0u);
+                        ctx.Cmd->CopyBuffer(uV.Buffer, ctx.GetBuffer(vtxRg), vSz, uV.Offset, 0u);
+                        ctx.Cmd->CopyBuffer(uC.Buffer, ctx.GetBuffer(colRg), cSz, uC.Offset, 0u);
+                    });
+            }
+
+            HairSimulateInputs simIn{};
+            simIn.HeadersBuffer = hdrRg;
+            simIn.HeadersBytes = hdrDesc.size;
+            simIn.VerticesBuffer = vtxRg;
+            simIn.VerticesBytes = vtxDesc.size;
+            simIn.CollidersBuffer = colRg;
+            simIn.CollidersBytes = colDesc.size;
+            simIn.StrandCount = 1u;
+            simIn.ColliderCount = 1u;
+            simIn.Settings.DeltaTime = 1.0f / 60.0f;
+            simIn.Settings.Substeps = 6u;
+            simIn.Settings.Stiffness = 0.98f;
+            feature.DeclareSimulatePass(frame, *device, simIn);
+            ASSERT_TRUE(feature.IsReady());
+
+            if (step == 7u)
+            {
+                const auto rbRg = frame.ImportExternalBuffer("HairTest.Rb", rbHandle, rbDesc.size);
+                frame.AddPass(
+                    "Copy.HairRb", PassPhase::kDefault,
+                    [vtxRg, rbRg](RenderGraph::RGPassBuilder& b) {
+                        b.Read(vtxRg, RenderGraph::RGBufferRead::CopySrc);
+                        b.Write(rbRg, RenderGraph::RGBufferWrite::CopyDst);
+                        b.PreventCulling();
+                    },
+                    [vtxRg, rbRg, sz = vtxDesc.size](RenderGraph::RGContext& ctx) {
+                        ctx.Cmd->CopyBuffer(ctx.GetBuffer(vtxRg), ctx.GetBuffer(rbRg), sz, 0u, 0u);
+                    });
+            }
+            frame.Execute();
+            device->WaitForIdle();
+        }
+
+        const auto* outV = static_cast<const HairStrandVertexGPU*>(device->MapBuffer(rbHandle));
+        ASSERT_NE(outV, nullptr);
+        EXPECT_NEAR(outV[0].PositionInvMass.x, 0.0f, 1e-4f);
+        EXPECT_NEAR(outV[0].PositionInvMass.y, 0.40f, 1e-4f);
+        EXPECT_LT(outV[kVerts - 1u].PositionInvMass.y, 0.36f) << "Strand tip must droop under gravity";
+        for (uint32_t i = 1; i < kVerts; ++i)
+        {
+            const Mathematics::Vector3 p0(outV[i - 1u].PositionInvMass.x, outV[i - 1u].PositionInvMass.y,
+                                          outV[i - 1u].PositionInvMass.z);
+            const Mathematics::Vector3 p1(outV[i].PositionInvMass.x, outV[i].PositionInvMass.y,
+                                          outV[i].PositionInvMass.z);
+            const float segLen = (p1 - p0).Length();
+            EXPECT_NEAR(segLen, kRestLen, kRestLen * 0.12f);
+
+            const float zClamped = std::clamp(p1.z, -0.20f, 0.20f);
+            const Mathematics::Vector3 closest(0.28f, 0.10f, zClamped);
+            EXPECT_GE((p1 - closest).Length(), 0.18f + 0.015f - 5e-3f)
+                << "XPBD vertex " << i << " penetrated capsule collider";
+        }
+        device->UnmapBuffer(rbHandle);
+        device->DestroyBuffer(rbHandle);
+        device->DestroyBuffer(colHandle);
+        device->DestroyBuffer(vtxHandle);
+        device->DestroyBuffer(hdrHandle);
+    }
+
+    // Part B: Marschner shading over background (front-lit R + backlit TT transmission).
+    constexpr uint32_t kSize = 32u;
+    const glm::vec4 bg(0.02f, 0.02f, 0.04f, 1.0f);
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, bg);
+
+    HairStrandHeaderGPU shadeHdr{};
+    shadeHdr.FirstVertex = 0u;
+    shadeHdr.VertexCount = 2u;
+    shadeHdr.MaterialIndex = 0u;
+    std::vector<HairStrandVertexGPU> shadeVerts(2);
+    shadeVerts[0].PositionInvMass = Mathematics::Vector4(0.0f, 0.6f, 0.5f, 0.0f);
+    shadeVerts[0].VelocityThickness = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.12f);
+    shadeVerts[0].TangentAndCoord = Mathematics::Vector4(0.0f, -1.0f, 0.0f, 0.0f);
+    shadeVerts[1].PositionInvMass = Mathematics::Vector4(0.0f, -0.6f, 0.5f, 1.0f);
+    shadeVerts[1].VelocityThickness = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.12f);
+    shadeVerts[1].TangentAndCoord = Mathematics::Vector4(0.0f, -1.0f, 0.0f, 1.0f);
+
+    HairMaterialParamsGPU mat{};
+    mat.BaseColorAlpha = Mathematics::Vector4(0.65f, 0.25f, 0.12f, 1.0f);
+    mat.SunColorAndIntensity = Mathematics::Vector4(1.0f, 0.95f, 0.90f, 4.0f);
+
+    auto runShadeArm = [&](const Mathematics::Vector3& sunDir, glm::vec4& outCenter, glm::vec4& outCorner)
+    {
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        frame.BeginFrame(1u);
+        const auto sceneRg = UploadRgba16fTexture(frame, *device, "HairShadeBg", kSize, kSize, sceneColor);
+        auto makeSsbo = [&](const char* name, size_t bytes, const void* ptr)
+        {
+            BufferDesc bd{};
+            bd.size = bytes;
+            bd.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+            bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+            bd.debugName = name;
+            const auto rg = frame.CreateBuffer(name, bd);
+            const auto stg = frame.AllocUpload(bytes, 16u);
+            std::memcpy(stg.Ptr, ptr, bytes);
+            frame.AddPass(
+                name, PassPhase::kDefault,
+                [rg](RenderGraph::RGPassBuilder& b) { b.Write(rg, RenderGraph::RGBufferWrite::CopyDst); },
+                [stg, rg, bytes](RenderGraph::RGContext& ctx) {
+                    ctx.Cmd->CopyBuffer(stg.Buffer, ctx.GetBuffer(rg), bytes, stg.Offset, 0u);
+                });
+            return rg;
+        };
+
+        HairShadeInputs shadeIn{};
+        shadeIn.SceneColor = sceneRg;
+        shadeIn.HeadersBytes = sizeof(HairStrandHeaderGPU);
+        shadeIn.VerticesBytes = sizeof(HairStrandVertexGPU) * shadeVerts.size();
+        shadeIn.MaterialsBytes = sizeof(HairMaterialParamsGPU);
+        shadeIn.HeadersBuffer = makeSsbo("HairShade.Hdr", shadeIn.HeadersBytes, &shadeHdr);
+        shadeIn.VerticesBuffer = makeSsbo("HairShade.Vtx", shadeIn.VerticesBytes, shadeVerts.data());
+        shadeIn.MaterialsBuffer = makeSsbo("HairShade.Mat", shadeIn.MaterialsBytes, &mat);
+        shadeIn.StrandCount = 1u;
+        shadeIn.MaterialCount = 1u;
+        shadeIn.Settings.ViewProj = Mathematics::Matrix4x4::Identity();
+        shadeIn.Settings.CameraPos = Mathematics::Vector3(0.0f, 0.0f, -2.0f);
+        shadeIn.Settings.SunDirection = sunDir;
+        shadeIn.Settings.SunIntensity = 4.0f;
+        shadeIn.Settings.Width = kSize;
+        shadeIn.Settings.Height = kSize;
+
+        const auto outRg = feature.DeclareShadePass(frame, *device, shadeIn);
+        ASSERT_TRUE(outRg.IsValid());
+        auto ticket = RequestTextureReadbackRG(device.get(), frame, outRg, "HairShadeReadback");
+        ASSERT_NE(ticket, nullptr);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        device->WaitForIdle();
+
+        ViewReadbackResult rb{};
+        ASSERT_TRUE(ticket->TryGet(rb));
+        const auto pixels = UnpackRgba16fReadback(rb);
+        ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, "HairMarschnerShade"));
+        outCenter = pixels[16u * kSize + 16u];
+        outCorner = pixels[2u * kSize + 2u];
+    };
+
+    glm::vec4 frontCenter{}, frontCorner{}, backCenter{}, backCorner{};
+    ASSERT_NO_FATAL_FAILURE(runShadeArm({0.0f, 0.0f, -1.0f}, frontCenter, frontCorner));
+    ASSERT_NO_FATAL_FAILURE(runShadeArm({0.0f, 0.0f,  1.0f}, backCenter, backCorner));
+
+    EXPECT_GT(frontCenter.r, 0.08f) << "Front-lit Marschner R+diffuse lobe must illuminate strand";
+    EXPECT_GT(backCenter.r, 0.08f) << "Backlit Marschner TT transmission must illuminate strand";
+    EXPECT_NEAR(frontCorner.r, bg.r, 1e-2f);
+    EXPECT_NEAR(backCorner.b, bg.b, 1e-2f);
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, VolumetricFroxelLightingScattersLocalLightAndAttenuatesBeerLambert)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 32u;
+    constexpr float kNear = 0.1f;
+    constexpr float kFar = 100.0f;
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 1.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, kNear, kFar);
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    // Distant wall at z = +20.0 m -> reverse-Z depth = (near*(far-z)) / (z*(far-near))
+    constexpr float kWallZ = 20.0f;
+    const float rawWallDepth = (kNear * (kFar - kWallZ)) / (kWallZ * (kFar - kNear));
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, glm::vec4(0.80f, 0.80f, 0.80f, 1.0f));
+    std::vector<float> depth(size_t(kSize) * kSize, rawWallDepth);
+
+    VolumetricFroxelLightGPU pointLight{};
+    pointLight.PositionAndRange = Mathematics::Vector4(-3.0f, 0.0f, 6.0f, 9.0f);
+    pointLight.ColorAndIntensity = Mathematics::Vector4(1.0f, 0.45f, 0.15f, 45.0f);
+    pointLight.DirectionAndCone = Mathematics::Vector4(0.0f, -1.0f, 0.0f, -1.0f);
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    VolumetricFroxelLightingFeature feature;
+    frame.BeginFrame(1u);
+    VolumetricFroxelInputs in{};
+    in.SceneColor = UploadRgba16fTexture(frame, *device, "FroxelScene", kSize, kSize, sceneColor);
+    in.Depth = UploadR32fTexture(frame, *device, "FroxelDepth", kSize, kSize, depth);
+    in.InvViewProj = Mathematics::Inverse(viewProj);
+    in.CameraPos = Mathematics::Vector3(0.0f, 0.0f, 0.0f);
+    in.CameraForward = Mathematics::Vector3(0.0f, 0.0f, 1.0f);
+    in.Width = kSize;
+    in.Height = kSize;
+    in.Lights = std::span<const VolumetricFroxelLightGPU>(&pointLight, 1u);
+    in.Settings.GridWidth = 32u;
+    in.Settings.GridHeight = 32u;
+    in.Settings.GridDepth = 32u;
+    in.Settings.NearPlane = kNear;
+    in.Settings.FarPlane = 60.0f;
+    in.Settings.BaseDensity = 0.05f;
+    in.Settings.HeightFalloff = 0.0f;
+    in.Settings.AerialPerspectiveDensity = 0.0f;
+    in.Settings.SunIntensity = 0.0f;
+
+    const VolumetricFroxelOutputs out = feature.DeclarePasses(frame, *device, in);
+    ASSERT_TRUE(feature.IsReady());
+    ASSERT_TRUE(out.OutputColor.IsValid());
+
+    auto ticket = RequestTextureReadbackRG(device.get(), frame, out.OutputColor, "FroxelReadback");
+    ASSERT_NE(ticket, nullptr);
+
+    frame.Execute();
+    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+    device->WaitForIdle();
+
+    ViewReadbackResult rb{};
+    ASSERT_TRUE(ticket->TryGet(rb));
+    const auto pixels = UnpackRgba16fReadback(rb);
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, "VolumetricFroxelLighting"));
+
+    const glm::vec4 nearLight = pixels[16u * kSize + 4u];
+    const glm::vec4 farFromLight = pixels[16u * kSize + 28u];
+    EXPECT_LT(farFromLight.g, 0.72f) << "Beer-Lambert transmittance must attenuate distant surface";
+    EXPECT_GT(nearLight.r, farFromLight.r + 0.05f) << "Point light must inject warm volumetric scatter near x < 0";
 
     feature.OnDeviceRebuilt(nullptr);
     device->Shutdown();

@@ -622,10 +622,16 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/DepthUpsamplePass.cpp
 	Source/Engine/Rendering/Pipeline/DeviceTemporalUpscale.cpp
 	Source/Engine/Rendering/Pipeline/Features/FrameInterpolationFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/HairRenderFeature.cpp
 	Source/Engine/Rendering/Pipeline/Features/ReactiveMaskFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/VolumetricFroxelLightingFeature.cpp
 	Source/Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/HairRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ReactiveMaskNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VisBufferDecalNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VolumetricFroxelLightingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/WorldPosReconstructNode.cpp
 	Source/Engine/Rendering/Pipeline/PipelineEnumTables.cpp
 	Source/Engine/Rendering/Pipeline/ExpressionEvaluator.cpp

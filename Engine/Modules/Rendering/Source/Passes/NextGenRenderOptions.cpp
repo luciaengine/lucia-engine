@@ -134,6 +134,17 @@ NextGenDebugView InitialNextGenDebugView()
     return NextGenDebugView::Off;
 }
 
+VolumetricFroxelLightingMode InitialVolumetricFroxelLightingMode()
+{
+    if (const char* env = std::getenv("GE_VOLUMETRIC_FROXEL_MODE"))
+    {
+        const std::string_view sv(env);
+        if (sv == "unified" || sv == "Unified" || sv == "1")
+            return VolumetricFroxelLightingMode::Unified;
+    }
+    return VolumetricFroxelLightingMode::Off;
+}
+
 std::atomic<VrsMode> g_VrsMode{InitialVrsMode()};
 std::atomic<float> g_VrsFoveationRadius{0.45f};
 std::atomic<TransparencyMode> g_TransparencyMode{InitialTransparencyMode()};
@@ -145,6 +156,7 @@ std::atomic<DenoisedUpscaleMode> g_DenoisedUpscaleMode{InitialDenoisedUpscaleMod
 std::atomic<FrameGenerationMode> g_FrameGenerationMode{InitialFrameGenerationMode()};
 std::atomic<ClusterLodMode> g_ClusterLodMode{InitialClusterLodMode()};
 std::atomic<NextGenDebugView> g_NextGenDebugView{InitialNextGenDebugView()};
+std::atomic<VolumetricFroxelLightingMode> g_VolumetricFroxelLightingMode{InitialVolumetricFroxelLightingMode()};
 
 } // namespace
 
@@ -256,6 +268,16 @@ NextGenDebugView GetNextGenDebugView()
 void SetNextGenDebugView(NextGenDebugView view)
 {
     g_NextGenDebugView.store(view, std::memory_order_relaxed);
+}
+
+VolumetricFroxelLightingMode GetVolumetricFroxelLightingMode()
+{
+    return g_VolumetricFroxelLightingMode.load(std::memory_order_relaxed);
+}
+
+void SetVolumetricFroxelLightingMode(VolumetricFroxelLightingMode mode)
+{
+    g_VolumetricFroxelLightingMode.store(mode, std::memory_order_relaxed);
 }
 
 bool IsAnyNextGenGBufferConsumerActive()

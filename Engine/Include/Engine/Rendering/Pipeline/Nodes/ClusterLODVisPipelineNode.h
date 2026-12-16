@@ -28,7 +28,13 @@ class ClusterLODVisPipelineNode final : public IRenderPipelineNode
     std::string m_MaterialsBufferKey = "ClusterLODMaterials";
     std::string m_CullStateBufferKey = "ClusterLODCullState";
     std::string m_VirtualShadowMaskKey = "View.VirtualShadowMask";
+    std::string m_HzbKey = "View.HZB";
+    std::string m_SceneColorKey = "SceneColor";
+    std::string m_SceneDepthKey = "View.DepthResolved";
     std::string m_OutputKey = "ClusterLODShadedColor";
+    std::string m_DepthOutKey = "ClusterLODVisDepth";
+    std::string m_NormalOutKey = "ClusterLODVisNormalRoughness";
+    std::string m_VisBufferOutKey = "ClusterLODVisBuffer";
     uint32_t m_VisibleCapacity = 4096u;
 };
 

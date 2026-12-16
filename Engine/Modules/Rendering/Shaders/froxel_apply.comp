@@ -1,0 +1,61 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/screen_position.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform FroxelApplyPC
+{
+    uvec4 extentAndFlags; // x = width, y = height, z = hasDepth, w = unused
+} uPC;
+
+layout(set = 0, binding = 0, std140) uniform FroxelParamsBlock
+{
+    mat4 uInvViewProj;
+    vec4 uCameraPosAndNear;
+    vec4 uCameraForwardAndFar;
+    vec4 uDensityHeightAniso;
+    vec4 uSunDirAndIntensity;
+    vec4 uSunColorAndAerial;
+    vec4 uScatterAlbedoAndTime;
+    uvec4 uGridAndLightCount;
+};
+
+layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 2) uniform sampler2D uDepth;
+layout(set = 0, binding = 3) uniform sampler3D uFroxelIntegrated;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D oOutputColor;
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(uPC.extentAndFlags.x) || px.y >= int(uPC.extentAndFlags.y))
+        return;
+
+    const vec4 sceneCol = texelFetch(uSceneColor, px, 0);
+    const vec2 uv = (vec2(px) + vec2(0.5)) / vec2(uPC.extentAndFlags.xy);
+    const float nearD = max(uCameraPosAndNear.w, 0.05);
+    const float farD = max(uCameraForwardAndFar.w, nearD + 1.0);
+    const vec3 camFwd = normalize(uCameraForwardAndFar.xyz + vec3(0.0, 0.0, -1e-6));
+
+    float linearZ = farD;
+    if (uPC.extentAndFlags.z != 0u)
+    {
+        const float rawD = texelFetch(uDepth, px, 0).r;
+        if (rawD > 1e-6)
+        {
+            const vec2 ndc = GE_ViewportUVToYUpNdc(uv);
+            const vec4 h = uInvViewProj * vec4(ndc, rawD, 1.0);
+            const float invW = (abs(h.w) > 1e-6) ? (1.0 / h.w) : 1.0;
+            const vec3 worldPos = h.xyz * invW;
+            linearZ = clamp(dot(worldPos - uCameraPosAndNear.xyz, camFwd), nearD, farD);
+        }
+    }
+
+    const float logDenom = max(log(farD / nearD), 1e-4);
+    const float w = clamp(log(max(linearZ, nearD) / nearD) / logDenom, 0.0, 1.0);
+    const vec4 ft = textureLod(uFroxelIntegrated, vec3(uv, w), 0.0);
+    const vec3 finalRgb = max(sceneCol.rgb * clamp(ft.a, 0.0, 1.0) + max(ft.rgb, vec3(0.0)), vec3(0.0));
+    imageStore(oOutputColor, px, vec4(finalRgb, sceneCol.a));
+}

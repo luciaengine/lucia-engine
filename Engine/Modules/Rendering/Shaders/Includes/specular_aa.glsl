@@ -1,7 +1,9 @@
 #ifndef GE_SPECULAR_AA_GLSL
 #define GE_SPECULAR_AA_GLSL
 
+#ifndef GE_SPECULAR_AA_FLOOR_ONLY
 #include "compat_profile.glsl"
+#endif
 
 // Geometric specular anti-aliasing.
 //
@@ -40,6 +42,7 @@ float GE_SpecularAAFloor(float perceptualRoughness, float kernelRoughness2)
 }
 
 // Screen-space NDF-filter kernel (alpha² space) from a shading normal's per-pixel derivatives.
+#ifndef GE_SPECULAR_AA_FLOOR_ONLY
 // The normal is unit length, so dot(dN, dN) is the isotropic variance estimate. The 2.0 is the
 // Tokuyoshi isotropic NDF-filter factor; with kSpecularAAVariance it nets ~1x the raw derivative
 // sum (not a double-count). Threshold hard-clamps it on silhouettes / normal-map seams.
@@ -92,5 +95,6 @@ void GE_ApplyCoatRoughening(inout SurfaceOutput so)
     so.roughness   = GE_SpecularAAFloor(so.roughness, so.clearCoat * ccAlpha2);
 }
 #endif
+#endif // GE_SPECULAR_AA_FLOOR_ONLY
 
 #endif // GE_SPECULAR_AA_GLSL

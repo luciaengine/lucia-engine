@@ -1,3 +1,5 @@
+#define GE_SPECULAR_AA_FLOOR_ONLY
+#include "Includes/specular_aa.glsl"
 #include "Includes/vis_buffer_derivatives.glsl"
 #include "Includes/prepass_receiver_mask.glsl"
 #ifdef GE_CLOD_BINDLESS_TEXTURES
@@ -134,9 +136,17 @@ void main()
     const GE_VisBarycentrics bary = GE_VisComputeBarycentricsAndDerivatives(c0, c1, c2, viewport, vec2(pixel) + 0.5);
 
     const vec3 worldPos = wPos0.xyz * bary.b.x + wPos1.xyz * bary.b.y + wPos2.xyz * bary.b.z;
-    const vec3 objN = normalize(v0.normalV.xyz * bary.b.x + v1.normalV.xyz * bary.b.y + v2.normalV.xyz * bary.b.z);
     const mat3 normalMat = transpose(inverse(mat3(inst.modelMatrix)));
-    vec3 worldN = normalize(normalMat * objN);
+    const vec3 wN0 = normalMat * v0.normalV.xyz;
+    const vec3 wN1 = normalMat * v1.normalV.xyz;
+    const vec3 wN2 = normalMat * v2.normalV.xyz;
+    const vec3 rawWorldN = wN0 * bary.b.x + wN1 * bary.b.y + wN2 * bary.b.z;
+    const float rawWorldNLen = max(length(rawWorldN), 1e-5);
+    vec3 worldN = rawWorldN / rawWorldNLen;
+    const vec3 dRawNdx = wN0 * bary.dbdx.x + wN1 * bary.dbdx.y + wN2 * bary.dbdx.z;
+    const vec3 dRawNdy = wN0 * bary.dbdy.x + wN1 * bary.dbdy.y + wN2 * bary.dbdy.z;
+    const vec3 dNdx = (dRawNdx - worldN * dot(worldN, dRawNdx)) / rawWorldNLen;
+    const vec3 dNdy = (dRawNdy - worldN * dot(worldN, dRawNdy)) / rawWorldNLen;
 
     const uint matCount = max(uShadeParams.viewportAndMaterialCount.z, 1u);
     const uint matIdx = min(entry.reserved, matCount - 1u);
@@ -178,6 +188,11 @@ void main()
         }
     }
 #endif
+
+    // Analytical-derivative Specular AA (Tokuyoshi NDF variance filter using barycentric normal derivatives).
+    const float normalVariance = kSpecularAAVariance * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
+    const float kernelRoughness2 = min(2.0 * normalVariance, kSpecularAAThreshold);
+    roughness = GE_SpecularAAFloor(roughness, kernelRoughness2);
 
     float sunVisibility = 1.0;
     const float depth = uintBitsToFloat(depthBits);

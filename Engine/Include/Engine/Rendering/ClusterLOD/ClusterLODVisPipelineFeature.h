@@ -66,11 +66,20 @@ struct ClusterLODVisPipelineInputs
 struct ClusterLODVisPipelineOutputs
 {
     Rendering::RenderGraph::RGTexture ShadedColor{};
+    Rendering::RenderGraph::RGTexture Depth{};
+    Rendering::RenderGraph::RGTexture NormalRoughness{};
     Rendering::RenderGraph::RGBuffer VisBuffer{};
     Rendering::RenderGraph::RGBuffer CullStateBuffer{};
     Rendering::RenderGraph::RGBuffer VisibleBuffer{};
     Rendering::RenderGraph::RGBuffer OcclusionStatsBuffer{};
     bool UsedMeshShaderHwPath = false;
+};
+
+/// Reverse-Z depth-tested composite outputs merging ClusterLOD over SceneColor + SceneDepth.
+struct ClusterLODVisCompositeOutputs
+{
+    Rendering::RenderGraph::RGTexture CompositeColor{};
+    Rendering::RenderGraph::RGTexture CompositeDepth{};
 };
 
 /// Unified GPU ClusterLOD Cull -> SW + HW VisBuffer Raster -> Tile Classify -> Deferred PBR Shade feature.
@@ -89,6 +98,16 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
         const ClusterLODVisPipelineInputs& inputs,
         const ClusterLODVisShadeSettings& shadeSettings = {});
 
+    ClusterLODVisCompositeOutputs DeclareCompositePass(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        Rendering::RenderGraph::RGTexture sceneColor,
+        Rendering::RenderGraph::RGTexture sceneDepth,
+        Rendering::RenderGraph::RGTexture clodColor,
+        Rendering::RenderGraph::RGTexture clodDepth,
+        uint32_t width,
+        uint32_t height);
+
     bool IsReady() const { return m_ShadersReady; }
 
   private:
@@ -99,7 +118,8 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
         RasterHw = 2,
         MergeHw = 3,
         HzbP2 = 4,
-        ProgramCount = 5,
+        Composite = 5,
+        ProgramCount = 6,
     };
 
     struct ComputeProgram

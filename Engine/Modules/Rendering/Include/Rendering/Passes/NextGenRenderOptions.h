@@ -115,6 +115,16 @@ enum class NextGenDebugView : uint8_t
 NextGenDebugView GetNextGenDebugView();
 void SetNextGenDebugView(NextGenDebugView view);
 
+/// Process-wide unified froxel volumetric lighting mode (overridable via GE_VOLUMETRIC_FROXEL_MODE=unified).
+enum class VolumetricFroxelLightingMode : uint8_t
+{
+    Off = 0,
+    Unified = 1,
+};
+
+VolumetricFroxelLightingMode GetVolumetricFroxelLightingMode();
+void SetVolumetricFroxelLightingMode(VolumetricFroxelLightingMode mode);
+
 /// True when any active next-gen pass requires the reconstructed world G-buffer slices.
 bool IsAnyNextGenGBufferConsumerActive();
 

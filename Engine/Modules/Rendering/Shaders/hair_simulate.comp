@@ -1,0 +1,189 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct HairStrandVertexGPU
+{
+    vec4 positionInvMass;
+    vec4 prevPositionRestLen;
+    vec4 velocityThickness;
+    vec4 tangentAndCoord;
+};
+
+struct HairStrandHeaderGPU
+{
+    uint firstVertex;
+    uint vertexCount;
+    uint materialIndex;
+    uint flags;
+};
+
+struct HairCapsuleColliderGPU
+{
+    vec4 pointARadius;
+    vec4 pointBFriction;
+};
+
+layout(set = 0, binding = 0, std140) uniform SimParamsBlock
+{
+    vec4 uGravityAndDt;          // xyz = gravity, w = dt
+    vec4 uWindDirAndStrength;    // xyz = wind dir, w = strength
+    vec4 uDampingStiffBendTime;  // x = damping, y = stiffness, z = bendingStiffness, w = time
+    uvec4 uCounts;               // x = strandCount, y = colliderCount, z = substeps, w = unused
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer HeadersBlock
+{
+    HairStrandHeaderGPU headers[];
+} uHeaders;
+
+layout(std430, set = 0, binding = 2) buffer VerticesBlock
+{
+    HairStrandVertexGPU vertices[];
+} uVertices;
+
+layout(std430, set = 0, binding = 3) readonly buffer CollidersBlock
+{
+    HairCapsuleColliderGPU colliders[];
+} uColliders;
+
+vec3 ProjectPointOutsideCapsule(vec3 p, float thickness, HairCapsuleColliderGPU col)
+{
+    const vec3 a = col.pointARadius.xyz;
+    const vec3 b = col.pointBFriction.xyz;
+    const float minDist = max(col.pointARadius.w + thickness, 1e-4);
+    const vec3 ab = b - a;
+    const float abLenSq = dot(ab, ab);
+    float t = 0.0;
+    if (abLenSq > 1e-8)
+        t = clamp(dot(p - a, ab) / abLenSq, 0.0, 1.0);
+    const vec3 q = a + ab * t;
+    const vec3 delta = p - q;
+    const float d = length(delta);
+    if (d < minDist)
+    {
+        const vec3 n = (d > 1e-5) ? (delta / d) : vec3(0.0, 1.0, 0.0);
+        return q + n * minDist;
+    }
+    return p;
+}
+
+void main()
+{
+    const uint strandIdx = gl_GlobalInvocationID.x;
+    if (strandIdx >= uCounts.x)
+        return;
+
+    const HairStrandHeaderGPU hdr = uHeaders.headers[strandIdx];
+    const uint n = hdr.vertexCount;
+    if (n < 2u)
+        return;
+
+    const uint base = hdr.firstVertex;
+    const uint substeps = max(uCounts.z, 1u);
+    const float dt = max(uGravityAndDt.w, 0.0);
+    if (dt <= 0.0)
+        return;
+
+    const float subDt = max(dt / float(substeps), 1e-4);
+    const float damping = clamp(uDampingStiffBendTime.x, 0.0, 1.0);
+    const float stiffness = clamp(uDampingStiffBendTime.y, 0.01, 1.0);
+    const float bendingStiffness = clamp(uDampingStiffBendTime.z, 0.0, 1.0);
+    const float invSubDtSq = 1.0 / (subDt * subDt);
+    const float compliance = (1.0 - stiffness) * 0.001 * invSubDtSq;
+    const float time = uDampingStiffBendTime.w;
+    const vec3 windDir = normalize(uWindDirAndStrength.xyz + vec3(1e-6, 0.0, 0.0));
+    const float windAmp = uWindDirAndStrength.w;
+    const float phase = float(strandIdx) * 0.37;
+
+    for (uint s = 0u; s < substeps; ++s)
+    {
+        for (uint i = 1u; i < n; ++i)
+        {
+            HairStrandVertexGPU v = uVertices.vertices[base + i];
+            const float invMass = v.positionInvMass.w;
+            if (invMass <= 0.0)
+                continue;
+            const vec3 pos = v.positionInvMass.xyz;
+            vec3 vel = v.velocityThickness.xyz;
+            const float gust = 0.65 + 0.35 * sin(time * 3.1 + phase + float(i) * 0.45);
+            const vec3 accel = uGravityAndDt.xyz + windDir * (windAmp * gust);
+            vel += accel * subDt;
+            v.prevPositionRestLen.xyz = pos;
+            v.positionInvMass.xyz = pos + vel * subDt;
+            v.velocityThickness.xyz = vel;
+            uVertices.vertices[base + i] = v;
+        }
+
+        // XPBD distance + bending solve along the strand.
+        for (uint iter = 0u; iter < 2u; ++iter)
+        {
+            for (uint i = 1u; i < n; ++i)
+            {
+                HairStrandVertexGPU v0 = uVertices.vertices[base + i - 1u];
+                HairStrandVertexGPU v1 = uVertices.vertices[base + i];
+                const float w0 = v0.positionInvMass.w;
+                const float w1 = v1.positionInvMass.w;
+                const float wSum = w0 + w1 + compliance;
+                if (wSum <= 1e-8)
+                    continue;
+                const vec3 delta = v1.positionInvMass.xyz - v0.positionInvMass.xyz;
+                const float len = length(delta);
+                const float restLen = max(v1.prevPositionRestLen.w, 1e-4);
+                if (len > 1e-6)
+                {
+                    const float C = len - restLen;
+                    const vec3 corr = (delta / len) * (C / wSum);
+                    if (w0 > 0.0)
+                        v0.positionInvMass.xyz += corr * w0;
+                    if (w1 > 0.0)
+                        v1.positionInvMass.xyz -= corr * w1;
+                    uVertices.vertices[base + i - 1u] = v0;
+                    uVertices.vertices[base + i] = v1;
+                }
+            }
+
+            if (bendingStiffness > 0.0)
+            {
+                for (uint i = 1u; i + 1u < n; ++i)
+                {
+                    HairStrandVertexGPU vPrev = uVertices.vertices[base + i - 1u];
+                    HairStrandVertexGPU vCurr = uVertices.vertices[base + i];
+                    HairStrandVertexGPU vNext = uVertices.vertices[base + i + 1u];
+                    if (vCurr.positionInvMass.w <= 0.0)
+                        continue;
+                    const vec3 mid = 0.5 * (vPrev.positionInvMass.xyz + vNext.positionInvMass.xyz);
+                    vCurr.positionInvMass.xyz = mix(vCurr.positionInvMass.xyz, mid, bendingStiffness * 0.25);
+                    uVertices.vertices[base + i] = vCurr;
+                }
+            }
+        }
+
+        // Capsule collider projection + velocity integration.
+        for (uint i = 1u; i < n; ++i)
+        {
+            HairStrandVertexGPU v = uVertices.vertices[base + i];
+            if (v.positionInvMass.w <= 0.0)
+                continue;
+            vec3 pos = v.positionInvMass.xyz;
+            const float thickness = v.velocityThickness.w;
+            for (uint c = 0u; c < uCounts.y; ++c)
+                pos = ProjectPointOutsideCapsule(pos, thickness, uColliders.colliders[c]);
+            v.positionInvMass.xyz = pos;
+            v.velocityThickness.xyz = ((pos - v.prevPositionRestLen.xyz) / subDt) * damping;
+            uVertices.vertices[base + i] = v;
+        }
+    }
+
+    // Recompute unit strand tangents.
+    for (uint i = 0u; i < n; ++i)
+    {
+        const uint i0 = (i > 0u) ? (i - 1u) : 0u;
+        const uint i1 = (i + 1u < n) ? (i + 1u) : (n - 1u);
+        const vec3 p0 = uVertices.vertices[base + i0].positionInvMass.xyz;
+        const vec3 p1 = uVertices.vertices[base + i1].positionInvMass.xyz;
+        const vec3 diff = p1 - p0;
+        const float dLen = length(diff);
+        uVertices.vertices[base + i].tangentAndCoord.xyz = (dLen > 1e-6) ? (diff / dLen) : vec3(0.0, -1.0, 0.0);
+    }
+}

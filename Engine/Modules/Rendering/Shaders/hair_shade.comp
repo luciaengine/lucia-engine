@@ -1,0 +1,205 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/screen_position.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct HairStrandVertexGPU
+{
+    vec4 positionInvMass;
+    vec4 prevPositionRestLen;
+    vec4 velocityThickness;
+    vec4 tangentAndCoord;
+};
+
+struct HairStrandHeaderGPU
+{
+    uint firstVertex;
+    uint vertexCount;
+    uint materialIndex;
+    uint flags;
+};
+
+struct HairMaterialParamsGPU
+{
+    vec4 baseColorAlpha;
+    vec4 absorptionAndRoughnessM;  // xyz = melanin absorption, w = longitudinal beta_M
+    vec4 azimuthalTiltIorScatter;  // x = beta_N, y = cuticleTilt, z = ior, w = dualScatterWeight
+    vec4 sunColorAndIntensity;
+};
+
+layout(set = 0, binding = 0, std140) uniform ShadeParamsBlock
+{
+    mat4 uViewProj;
+    vec4 uCameraPosAndNear;    // xyz = cameraPos, w = nearPlane
+    vec4 uSunDirAndIntensity;  // xyz = sunDir, w = intensity
+    vec4 uAmbientAndFlags;     // rgb = ambientColor, w = hasDepth
+    uvec4 uViewportAndCounts;  // x = width, y = height, z = strandCount, w = materialCount
+};
+
+layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 2) uniform sampler2D uSceneDepth;
+layout(std430, set = 0, binding = 3) readonly buffer HeadersBlock
+{
+    HairStrandHeaderGPU headers[];
+} uHeaders;
+layout(std430, set = 0, binding = 4) readonly buffer VerticesBlock
+{
+    HairStrandVertexGPU vertices[];
+} uVertices;
+layout(std430, set = 0, binding = 5) readonly buffer MaterialsBlock
+{
+    HairMaterialParamsGPU materials[];
+} uMaterials;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D oOutputColor;
+
+const float kPi = 3.14159265;
+
+float HairGaussian(float x, float beta)
+{
+    const float b = max(beta, 0.04);
+    const float invB = 1.0 / b;
+    return (0.39894228 * invB) * exp(-0.5 * (x * invB) * (x * invB));
+}
+
+float FresnelSchlickDielectric(float cosTheta, float ior)
+{
+    float r0 = (1.0 - ior) / (1.0 + ior);
+    r0 *= r0;
+    return r0 + (1.0 - r0) * pow(clamp(1.0 - abs(cosTheta), 0.0, 1.0), 5.0);
+}
+
+vec3 EvaluateMarschnerHair(vec3 T, vec3 L, vec3 V, HairMaterialParamsGPU mat)
+{
+    const float sinThetaI = clamp(dot(T, L), -0.99, 0.99);
+    const float sinThetaO = clamp(dot(T, V), -0.99, 0.99);
+    const float thetaI = asin(sinThetaI);
+    const float thetaO = asin(sinThetaO);
+    const float thetaH = 0.5 * (thetaI + thetaO);
+    const float thetaD = 0.5 * abs(thetaO - thetaI);
+    const float cosThetaD = max(cos(thetaD), 0.1);
+
+    const vec3 lPerp = normalize(L - T * sinThetaI + vec3(1e-5, 0.0, 0.0));
+    const vec3 vPerp = normalize(V - T * sinThetaO + vec3(1e-5, 0.0, 0.0));
+    const float cosPhi = clamp(dot(lPerp, vPerp), -1.0, 1.0);
+    const float phi = acos(cosPhi);
+
+    const float betaM = max(mat.absorptionAndRoughnessM.w, 0.05);
+    const float betaN = max(mat.azimuthalTiltIorScatter.x, 0.08);
+    const float alphaR = mat.azimuthalTiltIorScatter.y;
+    const float alphaTT = -0.5 * alphaR;
+    const float alphaTRT = -1.5 * alphaR;
+    const float ior = max(mat.azimuthalTiltIorScatter.z, 1.1);
+
+    // Longitudinal lobes (Marschner 2003).
+    const float M_R = HairGaussian(thetaH - alphaR, betaM);
+    const float M_TT = HairGaussian(thetaH - alphaTT, 0.5 * betaM);
+    const float M_TRT = HairGaussian(thetaH - alphaTRT, 2.0 * betaM);
+
+    // Azimuthal lobes + melanin Beer-Lambert absorption.
+    const float cosHalfPhi = cos(0.5 * phi);
+    const float N_R = 0.25 * cosHalfPhi;
+    const float F = FresnelSchlickDielectric(cosThetaD * cosHalfPhi, ior);
+    const float N_TT = HairGaussian(phi - kPi, betaN) * 0.85;
+    const float N_TRT = (0.35 + 0.65 * HairGaussian(phi - 0.55 * kPi, 1.4 * betaN));
+
+    const vec3 sigmaA = max(mat.absorptionAndRoughnessM.xyz, vec3(0.01));
+    const float pathScale = 1.0 / cosThetaD;
+    const vec3 T_TT = exp(-sigmaA * (1.8 * pathScale));
+    const vec3 T_TRT = exp(-sigmaA * (3.6 * pathScale));
+
+    const vec3 R = vec3(F * M_R * N_R);
+    const vec3 TT = (1.0 - F) * (1.0 - F) * T_TT * (M_TT * N_TT);
+    const vec3 TRT = F * (1.0 - F) * (1.0 - F) * T_TRT * (M_TRT * N_TRT) * mat.baseColorAlpha.rgb;
+
+    const vec3 sunRad = mat.sunColorAndIntensity.rgb * mat.sunColorAndIntensity.w;
+    const float dualScatter = mat.azimuthalTiltIorScatter.w * (0.35 + 0.65 * cosThetaD);
+    const vec3 diffuseScatter = mat.baseColorAlpha.rgb * uAmbientAndFlags.rgb + mat.baseColorAlpha.rgb * sunRad * (dualScatter * 0.12);
+    return (R + TT + TRT) * sunRad + diffuseScatter;
+}
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    const uvec2 extent = uViewportAndCounts.xy;
+    if (px.x >= int(extent.x) || px.y >= int(extent.y))
+        return;
+
+    const vec4 sceneCol = texelFetch(uSceneColor, px, 0);
+    const float sceneDepth = (uAmbientAndFlags.w > 0.5) ? texelFetch(uSceneDepth, px, 0).r : 0.0;
+    const uint strandCount = uViewportAndCounts.z;
+    if (strandCount == 0u)
+    {
+        imageStore(oOutputColor, px, sceneCol);
+        return;
+    }
+
+    const uint matCount = max(uViewportAndCounts.w, 1u);
+    const vec2 pxCenter = vec2(px) + vec2(0.5);
+    const vec2 fExtent = vec2(extent);
+    const vec3 L = normalize(uSunDirAndIntensity.xyz + vec3(0.0, 1e-5, 0.0));
+
+    vec3 accumColor = vec3(0.0);
+    float accumAlpha = 0.0;
+
+    for (uint s = 0u; s < strandCount; ++s)
+    {
+        const HairStrandHeaderGPU hdr = uHeaders.headers[s];
+        if (hdr.vertexCount < 2u)
+            continue;
+
+        const HairMaterialParamsGPU mat = uMaterials.materials[min(hdr.materialIndex, matCount - 1u)];
+        for (uint i = 0u; i + 1u < hdr.vertexCount; ++i)
+        {
+            const HairStrandVertexGPU v0 = uVertices.vertices[hdr.firstVertex + i];
+            const HairStrandVertexGPU v1 = uVertices.vertices[hdr.firstVertex + i + 1u];
+
+            const vec4 c0 = uViewProj * vec4(v0.positionInvMass.xyz, 1.0);
+            const vec4 c1 = uViewProj * vec4(v1.positionInvMass.xyz, 1.0);
+            if (c0.w <= 1e-4 || c1.w <= 1e-4)
+                continue;
+
+            const vec3 ndc0 = c0.xyz / c0.w;
+            const vec3 ndc1 = c1.xyz / c1.w;
+            const vec2 p0 = GE_YUpNdcToViewportUV(ndc0.xy) * fExtent;
+            const vec2 p1 = GE_YUpNdcToViewportUV(ndc1.xy) * fExtent;
+
+            const vec2 seg = p1 - p0;
+            const float segLenSq = dot(seg, seg);
+            float t = 0.0;
+            if (segLenSq > 1e-6)
+                t = clamp(dot(pxCenter - p0, seg) / segLenSq, 0.0, 1.0);
+            const vec2 closest = p0 + seg * t;
+            const float distPx = length(pxCenter - closest);
+            const float segDepth = mix(ndc0.z, ndc1.z, t);
+            if (segDepth <= 0.0 || segDepth < sceneDepth)
+                continue;
+
+            const float wClip = mix(c0.w, c1.w, t);
+            const float pixelRadius = max((v0.velocityThickness.w / max(wClip, 0.05)) * fExtent.y * 0.65, 0.85);
+            if (distPx > pixelRadius + 1.0)
+                continue;
+
+            const float cov = clamp(0.5 + (pixelRadius - distPx), 0.0, 1.0) * clamp(mat.baseColorAlpha.a, 0.0, 1.0);
+            if (cov <= 1e-4)
+                continue;
+
+            const vec3 worldPos = mix(v0.positionInvMass.xyz, v1.positionInvMass.xyz, t);
+            const vec3 T = normalize(mix(v0.tangentAndCoord.xyz, v1.tangentAndCoord.xyz, t) + vec3(0.0, -1e-5, 0.0));
+            const vec3 V = normalize(uCameraPosAndNear.xyz - worldPos + vec3(0.0, 0.0, 1e-5));
+            const vec3 hairRad = EvaluateMarschnerHair(T, L, V, mat);
+
+            const float weight = (1.0 - accumAlpha) * cov;
+            accumColor += hairRad * weight;
+            accumAlpha += weight;
+            if (accumAlpha > 0.98)
+                break;
+        }
+        if (accumAlpha > 0.98)
+            break;
+    }
+
+    const vec3 composited = accumColor + sceneCol.rgb * (1.0 - clamp(accumAlpha, 0.0, 1.0));
+    imageStore(oOutputColor, px, vec4(composited, max(sceneCol.a, accumAlpha)));
+}

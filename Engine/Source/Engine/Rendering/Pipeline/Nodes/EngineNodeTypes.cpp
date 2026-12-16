@@ -10,7 +10,10 @@
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/HairRenderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ReactiveMaskNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/VisBufferDecalNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/VolumetricFroxelLightingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldPosReconstructNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
@@ -242,7 +245,8 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "ClusterLODVisPipeline",
         /*perView*/ true,
         RenderPipelineNodeResourceFields{
-            .RefKeys = {"virtualShadowMask", "output",
+            .RefKeys = {"virtualShadowMask", "hzb", "sceneColor", "sceneDepth", "output", "depthOut", "normalOut",
+                        {"visBufferOut", RenderGraph::RGResourceKind::Buffer},
                         {"viewBuffer", RenderGraph::RGResourceKind::Buffer},
                         {"instances", RenderGraph::RGResourceKind::Buffer},
                         {"clusters", RenderGraph::RGResourceKind::Buffer},
@@ -251,7 +255,29 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
                         {"indices", RenderGraph::RGResourceKind::Buffer},
                         {"materials", RenderGraph::RGResourceKind::Buffer},
                         {"cullState", RenderGraph::RGResourceKind::Buffer}},
-            .PublishKeys = {{"output", "ClusterLODShadedColor"}}});
+            .PublishKeys = {{"output", "ClusterLODShadedColor"},
+                            {"depthOut", "ClusterLODVisDepth"},
+                            {"normalOut", "ClusterLODVisNormalRoughness"},
+                            {"visBufferOut", "ClusterLODVisBuffer"}},
+            .StaticPublishNames = {"ClusterLODVisDepth", "ClusterLODVisNormalRoughness"}});
+
+    (void)registry.RegisterNode<HairRenderNode>(
+        "HairRender",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output"},
+                                         .PublishKeys = {{"output", "SceneColorHair"}}});
+
+    (void)registry.RegisterNode<VisBufferDecalNode>(
+        "VisBufferDecal",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "worldPos", "normalRoughness", "output"},
+                                         .PublishKeys = {{"output", "HDRVisDecal"}}});
+
+    (void)registry.RegisterNode<VolumetricFroxelLightingNode>(
+        "VolumetricFroxelLighting",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output"},
+                                         .PublishKeys = {{"output", "HDRVolumetricFroxel"}}});
 
     (void)registry.RegisterNode<TemporalSuperResolutionNode>(
         "TemporalSuperResolution",
