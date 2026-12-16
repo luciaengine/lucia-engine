@@ -103,6 +103,7 @@ TEST(VirtualMaterialEcosystemTests, VirtualMaterialProjectSettingsRoundTripAndAp
     settings.Encoding = PageStreaming::VirtualMaterialEncoding::Rgba8;
     settings.SharePoolPerWorld = false;
     settings.MipBias = -0.5f;
+    settings.MipFadeDurationSeconds = 0.25f;
     settings.DebugMode = VirtualMaterialDebugMode::PageBorders;
 
     nlohmann::json rendering = nlohmann::json::object();
@@ -136,6 +137,7 @@ TEST(VirtualMaterialEcosystemTests, VirtualMaterialProjectSettingsRoundTripAndAp
     EXPECT_FALSE(vm->DefaultWorldPoolSharing());
     EXPECT_EQ(vm->DefaultDebugMode(), VirtualMaterialDebugMode::PageBorders);
     EXPECT_FLOAT_EQ(vm->DefaultMipBias(), -0.5f);
+    EXPECT_FLOAT_EQ(vm->DefaultMipFadeDurationSeconds(), 0.25f);
 
     services.Shutdown();
 }
@@ -199,6 +201,20 @@ TEST(VirtualMaterialEcosystemTests, StageVirtualMaterialBundleCooksCreatesAndReu
     EXPECT_EQ(secondStats.MaterialsChecked, 1u);
     EXPECT_EQ(secondStats.BundlesCooked, 0u);
     EXPECT_EQ(secondStats.BundlesReused, 1u);
+
+    // Flipping virtualMaterialWrapMode to Repeat invalidates cache and re-cooks .vmat with Repeat.
+    matDoc.virtualMaterialWrapMode = MaterialVirtualWrapMode::Repeat;
+    WriteTextFile(matPath, SerializeMaterialDocument(matDoc).dump(2));
+    VirtualMaterialPackageCookStats thirdStats{};
+    ASSERT_TRUE(StageVirtualMaterialBundleCooks(contentRoot, manifest, manager.GetRegistry(),
+                                               {}, thirdStats, cookError))
+        << cookError;
+    EXPECT_EQ(thirdStats.BundlesCooked, 1u);
+    PageStreaming::VirtualMaterialBundleHeader repeatHeader{};
+    ASSERT_TRUE(
+        PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(stagedVmat, repeatHeader, headerErr))
+        << headerErr;
+    EXPECT_EQ(repeatHeader.WrapMode, PageStreaming::VirtualMaterialWrapMode::Repeat);
 
     manager.Shutdown();
 }

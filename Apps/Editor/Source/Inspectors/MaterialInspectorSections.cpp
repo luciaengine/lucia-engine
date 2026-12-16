@@ -416,6 +416,28 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
         });
     }
 
+    constexpr const char* kWrapTooltip =
+        "Gutter and UV sampling mode for cooked .vmat pages. Clamp is for unique UV atlases; "
+        "Repeat seamlessly wraps modulo [0, 1] across tile borders.";
+    std::vector<Dropdown::Option> wrapOptions{
+        {MaterialVirtualWrapModeToString(MaterialVirtualWrapMode::Clamp), "Clamp (Atlas UV)"},
+        {MaterialVirtualWrapModeToString(MaterialVirtualWrapMode::Repeat), "Repeat (Seamless Tile)"},
+    };
+    if (Dropdown* wrapDropdown = InspectorUI::AddDropdownRow(
+            content, "Wrap Mode", wrapOptions, static_cast<int>(doc.virtualMaterialWrapMode), kWrapTooltip))
+    {
+        wrapDropdown->SetOnValueChanged([doc, saveDoc](const std::string& value)
+        {
+            const MaterialVirtualWrapMode chosen = MaterialVirtualWrapModeFromString(value);
+            if (chosen == doc.virtualMaterialWrapMode)
+                return;
+            MaterialDocument updated = doc;
+            updated.virtualMaterialWrapMode = chosen;
+            if (saveDoc)
+                saveDoc(updated, "Edit Virtual Material Wrap Mode", "Wrap Mode");
+        });
+    }
+
     uint32_t effectiveBundleId = doc.virtualMaterialBundleId;
     if (auto* rs = EngineCore::GetInstance().GetRenderServices())
     {
@@ -514,7 +536,12 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
                 req.OrmPath = orm;
                 req.OutputVmatPath = outVmat;
                 req.Encoding = vmSettings.Encoding;
+                req.WrapMode = doc.virtualMaterialWrapMode == MaterialVirtualWrapMode::Repeat
+                                   ? PageStreaming::VirtualMaterialWrapMode::Repeat
+                                   : PageStreaming::VirtualMaterialWrapMode::Clamp;
                 req.FallbackToRgba8 = true;
+                req.JobPool = EngineCore::GetInstance().FindJobSystem();
+                req.Parallel = true;
 
                 std::string cookErr;
                 if (!Engine::Renderer::CookVirtualMaterialBundleFromFiles(req, cookErr))

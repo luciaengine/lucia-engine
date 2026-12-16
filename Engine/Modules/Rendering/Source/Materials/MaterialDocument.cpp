@@ -1,5 +1,7 @@
 #include "Rendering/Materials/MaterialDocument.h"
 
+#include "Types/StringUtils.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -46,6 +48,23 @@ MaterialPatternSymmetry MaterialPatternSymmetryFromString(const std::string& s)
     if (s == "Square")      return MaterialPatternSymmetry::Square;
     if (s == "Rectangular") return MaterialPatternSymmetry::Rectangular;
     return MaterialPatternSymmetry::None;
+}
+
+const char* MaterialVirtualWrapModeToString(MaterialVirtualWrapMode wrapMode)
+{
+    switch (wrapMode)
+    {
+    case MaterialVirtualWrapMode::Repeat: return "Repeat";
+    case MaterialVirtualWrapMode::Clamp:
+    default:                              return "Clamp";
+    }
+}
+
+MaterialVirtualWrapMode MaterialVirtualWrapModeFromString(const std::string& s)
+{
+    if (ToLowerAscii(s) == "repeat")
+        return MaterialVirtualWrapMode::Repeat;
+    return MaterialVirtualWrapMode::Clamp;
 }
 
 float MaterialDocument::DefaultOpacity() const

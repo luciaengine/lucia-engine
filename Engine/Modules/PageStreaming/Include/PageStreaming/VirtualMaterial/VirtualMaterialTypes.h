@@ -42,6 +42,7 @@ enum class VirtualMaterialWrapMode : uint8
 };
 
 inline constexpr uint32 kVirtualMaterialDirectoryMagicV2 = 0x564D5445u; // 'VMTE'
+inline constexpr uint32 kVirtualMaterialDirectoryMagicV3 = 0x564D5446u; // 'VMTF'
 inline constexpr uint32 kVirtualMaterialDirectLutCap = 1024u;
 inline constexpr uint32 kVirtualMaterialGutterMask = 0xFFFFu;
 inline constexpr uint32 kVirtualMaterialWrapRepeatFlag = (1u << 16u);

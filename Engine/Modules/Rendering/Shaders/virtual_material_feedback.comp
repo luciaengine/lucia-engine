@@ -9,19 +9,25 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+const uint kMaxMacroTileInstances = 256u;
+
 struct GE_VmFeedbackInstance
 {
-    vec4 CenterAndRadius;   // xyz = camera-relative center, w = radius
-    vec4 WorldExtentAndPad; // xyz = reserved, w = 0
-    uvec4 BundleInfo;       // x = bundleId, y = maxMip, z = topWidth, w = topHeight
+    vec4 CenterAndRadius;        // xyz = origin-sector-relative center, w = scaled world radius
+    vec4 ScreenRectNdc;          // xy = min NDC, zw = max NDC
+    vec4 LocalAxisXAndInvExtent; // xyz = normalized local X axis, w = 1 / (2 * extentX)
+    vec4 LocalAxisYAndInvExtent; // xyz = normalized local Y axis, w = 1 / (2 * extentY)
+    vec4 LocalAxisZAndInvExtent; // xyz = normalized local Z axis, w = 1 / (2 * extentZ)
+    uvec4 BundleInfo;            // x = bundleId, y = maxMip, z = topWidth, w = topHeight
+    uvec4 FlagsAndPad;           // reserved (0)
 };
 
 layout(std140, set = 0, binding = 0) uniform FeedbackParams
 {
     mat4 uInvViewProjRel;
-    vec4 uCameraProjScaleAndPad; // x = projScale, yzw = 0
-    uvec4 uScreenDimsAndFrame;   // x = width, y = height, z = tileSize, w = frameIndex
-    uvec4 uCounts;               // x = instanceCount, y = reverseZ, z = 0, w = 0
+    vec4 uCameraPosRelAndProjScale; // xyz = camera pos in origin-sector frame, w = projScale
+    uvec4 uScreenDimsAndFrame;      // x = width, y = height, z = tileSize, w = frameIndex
+    uvec4 uCounts;                  // x = instanceCount, y = reverseZ, z = 0, w = 0
 };
 
 layout(set = 0, binding = 1) uniform sampler2D uDepthTex;
@@ -38,6 +44,9 @@ layout(std430, set = 0, binding = 3) readonly buffer VirtualMaterialPageTableBuf
 
 #include "Includes/virtual_material_lookup.glsl"
 
+shared uint s_MacroTileCount;
+shared uint s_MacroTileInstances[kMaxMacroTileInstances];
+
 uint GE_VmFeedbackHash(uint x)
 {
     x ^= x >> 16u;
@@ -48,19 +57,71 @@ uint GE_VmFeedbackHash(uint x)
     return x;
 }
 
+bool ReconstructPosRel(uvec2 coord, uint width, uint height, bool reverseZ, out vec3 outPosRel)
+{
+    outPosRel = vec3(0.0);
+    const float depth = texelFetch(uDepthTex, ivec2(coord), 0).r;
+    const bool isSky = reverseZ ? (depth <= 1.0e-6) : (depth >= 1.0 - 1.0e-6);
+    if (isSky)
+        return false;
+
+    const vec2 viewportUv = (vec2(coord) + 0.5) / vec2(float(width), float(height));
+    const vec4 clipPos = vec4(GE_ViewportUVToYUpNdc(viewportUv), depth, 1.0);
+    const vec4 relH = uInvViewProjRel * clipPos;
+    if (abs(relH.w) < 1.0e-6)
+        return false;
+    outPosRel = relH.xyz / relH.w;
+    return true;
+}
+
 void main()
 {
     const uint width = uScreenDimsAndFrame.x;
     const uint height = uScreenDimsAndFrame.y;
     const uint tileSize = max(1u, uScreenDimsAndFrame.z);
     const uint frameIndex = uScreenDimsAndFrame.w;
-    if (width == 0u || height == 0u || uCounts.x == 0u)
+    const uint instCount = uCounts.x;
+    if (width == 0u || height == 0u || instCount == 0u)
         return;
+
+    // Bin frustum-visible instances into the workgroup's screen macro-tile in shared memory.
+    if (gl_LocalInvocationIndex == 0u)
+        s_MacroTileCount = 0u;
+    barrier();
+
+    const vec2 dims = vec2(float(width), float(height));
+    const vec2 groupMinPx = clamp(vec2(gl_WorkGroupID.xy * uvec2(8u, 8u) * tileSize) - 1.0,
+                                  vec2(0.0), dims);
+    const vec2 groupMaxPx = clamp(vec2((gl_WorkGroupID.xy + uvec2(1u, 1u)) * uvec2(8u, 8u) * tileSize) + 1.0,
+                                  vec2(0.0), dims);
+    const vec2 ndcCornerA = GE_ViewportUVToYUpNdc(groupMinPx / dims);
+    const vec2 ndcCornerB = GE_ViewportUVToYUpNdc(groupMaxPx / dims);
+    const vec2 groupNdcMin = min(ndcCornerA, ndcCornerB);
+    const vec2 groupNdcMax = max(ndcCornerA, ndcCornerB);
+
+    for (uint i = gl_LocalInvocationIndex; i < instCount; i += 64u)
+    {
+        const vec4 rect = ge_vmFeedbackInstances[i].ScreenRectNdc;
+        const bool overlaps =
+            (rect.z >= groupNdcMin.x && rect.x <= groupNdcMax.x &&
+             rect.w >= groupNdcMin.y && rect.y <= groupNdcMax.y);
+        if (overlaps)
+        {
+            const uint slot = atomicAdd(s_MacroTileCount, 1u);
+            if (slot < kMaxMacroTileInstances)
+                s_MacroTileInstances[slot] = i;
+        }
+    }
+    barrier();
 
     const uvec2 tile = gl_GlobalInvocationID.xy;
     const uint tilesX = (width + tileSize - 1u) / tileSize;
     const uint tilesY = (height + tileSize - 1u) / tileSize;
     if (tile.x >= tilesX || tile.y >= tilesY)
+        return;
+
+    const uint localListCount = min(s_MacroTileCount, kMaxMacroTileInstances);
+    if (localListCount == 0u)
         return;
 
     // Jitter sample offset inside each tile across frames so every texel is covered over time.
@@ -69,30 +130,34 @@ void main()
     const uint jy = (jHash / max(1u, tileSize)) % tileSize;
     const uvec2 px = min(tile * tileSize + uvec2(jx, jy), uvec2(width - 1u, height - 1u));
 
-    const float depth = texelFetch(uDepthTex, ivec2(px), 0).r;
-    const bool isSky = (uCounts.y != 0u) ? (depth <= 1.0e-6) : (depth >= 1.0 - 1.0e-6);
-    if (isSky)
+    const bool reverseZ = (uCounts.y != 0u);
+    vec3 posRel;
+    if (!ReconstructPosRel(px, width, height, reverseZ, posRel))
         return;
-
-    const vec2 viewportUv = (vec2(px) + 0.5) / vec2(float(width), float(height));
-    const vec4 clipPos = vec4(GE_ViewportUVToYUpNdc(viewportUv), depth, 1.0);
-    const vec4 relH = uInvViewProjRel * clipPos;
-    if (abs(relH.w) < 1.0e-6)
-        return;
-    const vec3 posRel = relH.xyz / relH.w;
 
     uint bestIdx = 0xffffffffu;
     float bestScore = 1.0e30;
-    const uint instCount = uCounts.x;
-    for (uint i = 0u; i < instCount; ++i)
+    for (uint k = 0u; k < localListCount; ++k)
     {
-        const vec4 cr = ge_vmFeedbackInstances[i].CenterAndRadius;
-        const float radius = max(0.05, cr.w);
-        const float distToCenter = length(posRel - cr.xyz);
-        if (distToCenter <= radius * 1.15 && distToCenter < bestScore)
+        const uint instIdx = s_MacroTileInstances[k];
+        const GE_VmFeedbackInstance cand = ge_vmFeedbackInstances[instIdx];
+        const vec3 d = posRel - cand.CenterAndRadius.xyz;
+        const float radius = max(0.05, cand.CenterAndRadius.w);
+        const float distToCenter = length(d);
+        if (distToCenter > radius * 1.15)
+            continue;
+
+        const float lx = abs(dot(d, cand.LocalAxisXAndInvExtent.xyz)) * (2.0 * cand.LocalAxisXAndInvExtent.w);
+        const float ly = abs(dot(d, cand.LocalAxisYAndInvExtent.xyz)) * (2.0 * cand.LocalAxisYAndInvExtent.w);
+        const float lz = abs(dot(d, cand.LocalAxisZAndInvExtent.xyz)) * (2.0 * cand.LocalAxisZAndInvExtent.w);
+        if (max(lx, max(ly, lz)) > 1.35)
+            continue;
+
+        const float boxScore = length(vec3(lx, ly, lz));
+        if (boxScore < bestScore)
         {
-            bestScore = distToCenter;
-            bestIdx = i;
+            bestScore = boxScore;
+            bestIdx = instIdx;
         }
     }
     if (bestIdx == 0xffffffffu)
@@ -113,17 +178,93 @@ void main()
         return;
 
     const float radius = max(0.05, inst.CenterAndRadius.w);
-    const vec2 approxUv = clamp((posRel.xz - inst.CenterAndRadius.xz) / (2.0 * radius) + 0.5,
-                                vec2(0.0), vec2(0.999999));
+    const uvec2 pxRight = (px.x + 1u < width) ? (px + uvec2(1u, 0u)) : uvec2(max(1u, px.x) - 1u, px.y);
+    const uvec2 pxDown = (px.y + 1u < height) ? (px + uvec2(0u, 1u)) : uvec2(px.x, max(1u, px.y) - 1u);
+    vec3 posRight;
+    vec3 posDown;
+    const bool hasRight = (width > 1u) && ReconstructPosRel(pxRight, width, height, reverseZ, posRight);
+    const bool hasDown = (height > 1u) && ReconstructPosRel(pxDown, width, height, reverseZ, posDown);
 
-    const float camDist = max(0.05, length(posRel) - radius);
-    const float projScale = max(0.5, uCameraProjScaleAndPad.x);
-    const float focalPx = projScale * 0.5 * float(height);
-    const float screenDiameterPx = (2.0 * radius * focalPx) / camDist;
-    const float topDim = float(max(max(1u, ge_virtualMaterialTable[baseWord + 4u]),
-                                   max(1u, ge_virtualMaterialTable[baseWord + 5u])));
-    const float texelRatio = topDim / max(screenDiameterPx, 1.0);
-    uint desiredMip = min(mipCount - 1u, uint(max(0.0, floor(log2(max(1.0, texelRatio))))));
+    vec3 dPdx = hasRight ? ((px.x + 1u < width) ? (posRight - posRel) : (posRel - posRight)) : vec3(0.0);
+    vec3 dPdy = hasDown ? ((px.y + 1u < height) ? (posDown - posRel) : (posRel - posDown)) : vec3(0.0);
+    if (length(dPdx) > radius * 0.5)
+        dPdx = vec3(0.0);
+    if (length(dPdy) > radius * 0.5)
+        dPdy = vec3(0.0);
+
+    vec3 surfN = cross(dPdx, dPdy);
+    const float surfNLen = length(surfN);
+    if (surfNLen > 1.0e-6)
+        surfN /= surfNLen;
+    else
+        surfN = normalize(uCameraPosRelAndProjScale.xyz - posRel);
+
+    const vec3 d = posRel - inst.CenterAndRadius.xyz;
+    const vec3 invDual = vec3(
+        inst.LocalAxisXAndInvExtent.w,
+        inst.LocalAxisYAndInvExtent.w,
+        inst.LocalAxisZAndInvExtent.w);
+    const vec3 localPos = vec3(
+        dot(d, inst.LocalAxisXAndInvExtent.xyz),
+        dot(d, inst.LocalAxisYAndInvExtent.xyz),
+        dot(d, inst.LocalAxisZAndInvExtent.xyz)) * invDual;
+    const vec3 localDx = vec3(
+        dot(dPdx, inst.LocalAxisXAndInvExtent.xyz),
+        dot(dPdx, inst.LocalAxisYAndInvExtent.xyz),
+        dot(dPdx, inst.LocalAxisZAndInvExtent.xyz)) * invDual;
+    const vec3 localDy = vec3(
+        dot(dPdy, inst.LocalAxisXAndInvExtent.xyz),
+        dot(dPdy, inst.LocalAxisYAndInvExtent.xyz),
+        dot(dPdy, inst.LocalAxisZAndInvExtent.xyz)) * invDual;
+    const vec3 localN = abs(vec3(
+        dot(surfN, inst.LocalAxisXAndInvExtent.xyz),
+        dot(surfN, inst.LocalAxisYAndInvExtent.xyz),
+        dot(surfN, inst.LocalAxisZAndInvExtent.xyz)));
+
+    vec2 triUv;
+    vec2 triDx;
+    vec2 triDy;
+    if (localN.y >= localN.x && localN.y >= localN.z)
+    {
+        triUv = localPos.xz + 0.5;
+        triDx = localDx.xz;
+        triDy = localDy.xz;
+    }
+    else if (localN.x >= localN.z)
+    {
+        triUv = localPos.zy + 0.5;
+        triDx = localDx.zy;
+        triDy = localDy.zy;
+    }
+    else
+    {
+        triUv = localPos.xy + 0.5;
+        triDx = localDx.xy;
+        triDy = localDy.xy;
+    }
+
+    const vec2 approxUv = GE_VirtualMaterialWrapUV(baseWord, triUv);
+    const float mipBias = GE_VirtualMaterialGetDirectoryMipBias();
+
+    float mipEstimate = 0.0;
+    const float maxGradSq = max(dot(triDx, triDx), dot(triDy, triDy));
+    if (maxGradSq > 1.0e-12)
+    {
+        mipEstimate = GE_VirtualMaterialComputeMipLod(baseWord, triDx, triDy, mipBias);
+    }
+    else
+    {
+        const float camDist = max(0.05, length(posRel - uCameraPosRelAndProjScale.xyz) - radius);
+        const float projScale = max(0.5, uCameraPosRelAndProjScale.w);
+        const float focalPx = projScale * 0.5 * float(height);
+        const float screenDiameterPx = (2.0 * radius * focalPx) / camDist;
+        const float topDim = float(max(max(1u, ge_virtualMaterialTable[baseWord + 4u]),
+                                       max(1u, ge_virtualMaterialTable[baseWord + 5u])));
+        const float texelRatio = topDim / max(screenDiameterPx, 1.0);
+        mipEstimate = max(0.0, log2(max(1.0, texelRatio)) + mipBias);
+    }
+
+    uint desiredMip = min(mipCount - 1u, uint(max(0.0, floor(mipEstimate))));
     desiredMip = min(desiredMip, inst.BundleInfo.y);
 
     const uint descWord = baseWord + 4u + desiredMip * 4u;

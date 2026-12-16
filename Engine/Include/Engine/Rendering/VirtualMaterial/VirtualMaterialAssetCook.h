@@ -7,6 +7,11 @@
 #include <filesystem>
 #include <string>
 
+namespace JobSystem
+{
+class WorkStealingThreadPool;
+}
+
 namespace GameEngine::Engine::Renderer
 {
 
@@ -20,7 +25,11 @@ struct VirtualMaterialFileCookRequest
     std::filesystem::path OutputVmatPath{};
     PageStreaming::VirtualMaterialEncoding Encoding =
         PageStreaming::VirtualMaterialEncoding::Bc7Bc5;
+    PageStreaming::VirtualMaterialWrapMode WrapMode =
+        PageStreaming::VirtualMaterialWrapMode::Clamp;
     bool FallbackToRgba8 = true;
+    JobSystem::WorkStealingThreadPool* JobPool = nullptr;
+    bool Parallel = true;
 };
 
 /// Decodes RGBA8 source image files (`AlbedoPath`, optional `NormalPath` and `OrmPath`),

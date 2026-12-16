@@ -67,6 +67,16 @@ enum class MaterialPatternSymmetry : uint8_t
 const char* MaterialPatternSymmetryToString(MaterialPatternSymmetry symmetry);
 MaterialPatternSymmetry MaterialPatternSymmetryFromString(const std::string& s);
 
+// Edge wrap mode used when cooking and sampling virtual material bundle pages.
+enum class MaterialVirtualWrapMode : uint8_t
+{
+    Clamp = 0,
+    Repeat = 1
+};
+
+const char* MaterialVirtualWrapModeToString(MaterialVirtualWrapMode wrapMode);
+MaterialVirtualWrapMode MaterialVirtualWrapModeFromString(const std::string& s);
+
 struct MaterialShaderGraphPublicProperty
 {
     std::string GraphName;
@@ -211,6 +221,7 @@ struct MaterialDocument
     // Omitted from serialization when empty/0 so existing materials stay byte-identical.
     std::string virtualMaterialBundle;
     uint32_t virtualMaterialBundleId = 0;
+    MaterialVirtualWrapMode virtualMaterialWrapMode = MaterialVirtualWrapMode::Clamp;
 
     // Public shader-graph properties that use aliased material keys (e.g. uRimColor
     // stored in flipbookColumns/Rows/Fps). Drives inspector labels and hides the

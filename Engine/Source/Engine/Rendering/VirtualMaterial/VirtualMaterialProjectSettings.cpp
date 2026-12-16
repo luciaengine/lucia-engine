@@ -22,6 +22,7 @@ constexpr const char* kPoolBudgetMbKey = "poolBudgetMB";
 constexpr const char* kEncodingKey = "encoding";
 constexpr const char* kSharePoolPerWorldKey = "sharePoolPerWorld";
 constexpr const char* kMipBiasKey = "mipBias";
+constexpr const char* kMipFadeDurationKey = "mipFadeDurationSeconds";
 constexpr const char* kDebugModeKey = "debugMode";
 
 float ClampMipBias(float value)
@@ -30,6 +31,14 @@ float ClampMipBias(float value)
         return 0.0f;
     return std::clamp(value, VirtualMaterialProjectSettings::kMinMipBias,
                       VirtualMaterialProjectSettings::kMaxMipBias);
+}
+
+float ClampMipFadeDuration(float value)
+{
+    if (!std::isfinite(value))
+        return VirtualMaterialProjectSettings::kDefaultMipFadeDurationSeconds;
+    return std::clamp(value, VirtualMaterialProjectSettings::kMinMipFadeDurationSeconds,
+                      VirtualMaterialProjectSettings::kMaxMipFadeDurationSeconds);
 }
 
 } // namespace
@@ -149,6 +158,12 @@ VirtualMaterialProjectSettings VirtualMaterialProjectSettings::ReadFrom(
     if (const auto biasIt = vm.find(kMipBiasKey); biasIt != vm.end() && biasIt->is_number())
         out.MipBias = ClampMipBias(biasIt->get<float>());
 
+    if (const auto fadeIt = vm.find(kMipFadeDurationKey);
+        fadeIt != vm.end() && fadeIt->is_number())
+    {
+        out.MipFadeDurationSeconds = ClampMipFadeDuration(fadeIt->get<float>());
+    }
+
     if (const auto modeIt = vm.find(kDebugModeKey); modeIt != vm.end() && modeIt->is_string())
     {
         Engine::Renderer::VirtualMaterialDebugMode parsed = out.DebugMode;
@@ -183,12 +198,14 @@ void VirtualMaterialProjectSettings::WriteTo(nlohmann::json& rendering) const
 
     const uint32_t clampedBudget = std::clamp(PoolBudgetMB, kMinPoolBudgetMB, kMaxPoolBudgetMB);
     const float clampedBias = ClampMipBias(MipBias);
+    const float clampedFade = ClampMipFadeDuration(MipFadeDurationSeconds);
 
     nlohmann::json vm = nlohmann::json::object();
     vm[kPoolBudgetMbKey] = clampedBudget;
     vm[kEncodingKey] = VirtualMaterialEncodingToToken(Encoding);
     vm[kSharePoolPerWorldKey] = SharePoolPerWorld;
     vm[kMipBiasKey] = clampedBias;
+    vm[kMipFadeDurationKey] = clampedFade;
     vm[kDebugModeKey] = VirtualMaterialDebugModeToToken(DebugMode);
     rendering[kVirtualMaterialsKey] = std::move(vm);
 }
@@ -200,12 +217,13 @@ PageStreaming::VirtualMaterialPoolBudget VirtualMaterialProjectSettings::ToPoolB
     PageStreaming::VirtualMaterialPoolBudget budget{};
     budget.Encoding = Encoding;
     budget.MaterialTextureBudgetBytes = static_cast<uint64_t>(clampedMb) * 1024ull * 1024ull;
-    budget.ProfileLayerCap = 64u;
+    budget.ProfileLayerCap =
+        Encoding == PageStreaming::VirtualMaterialEncoding::Bc7Bc5 ? 1024u : 256u;
     budget.MinUsableLayers = 2u;
     budget.FramesInFlight = std::max(1u, framesInFlight);
-    budget.MaxReadsPerFrame = 8u;
-    budget.MaxUploadsPerFrame = 8u;
-    budget.MaxTableUpdatesPerFrame = 16u;
+    budget.MaxReadsPerFrame = 32u;
+    budget.MaxUploadsPerFrame = 16u;
+    budget.MaxTableUpdatesPerFrame = 32u;
     return budget;
 }
 
@@ -215,8 +233,17 @@ void VirtualMaterialProjectSettings::ApplyTo(Engine::Renderer::RenderServices& r
     auto& feature = renderServices.EnsureFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
     const IDevice* device = renderServices.GetDevice();
     const uint32_t framesInFlight = device ? std::max(1u, device->GetFramesInFlight()) : 3u;
-    feature.ApplyProjectConfiguration(ToPoolBudget(framesInFlight), SharePoolPerWorld, DebugMode,
-                                      ClampMipBias(MipBias), assetRoot);
+    PageStreaming::VirtualMaterialPoolBudget budget = ToPoolBudget(framesInFlight);
+    if (device)
+    {
+        const uint32_t maxLayers =
+            std::max<uint32_t>(12u, device->GetCapabilities().maxTextureArrayLayers);
+        const uint32_t tailReserve =
+            maxLayers <= 64u ? std::max<uint32_t>(4u, maxLayers / 4u) : 64u;
+        budget.DeviceMaxArrayLayers = std::max<uint32_t>(8u, maxLayers - tailReserve);
+    }
+    feature.ApplyProjectConfiguration(budget, SharePoolPerWorld, DebugMode, ClampMipBias(MipBias),
+                                      assetRoot, ClampMipFadeDuration(MipFadeDurationSeconds));
 }
 
 } // namespace GameEngine::Rendering

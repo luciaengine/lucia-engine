@@ -137,6 +137,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     /// Configures an optional worker pool for asynchronous background page fetches.
     void SetJobSystem(JobSystem::WorkStealingThreadPool* pool);
+    JobSystem::WorkStealingThreadPool* JobSystem() const;
     void SetAsyncPageFetchEnabled(bool enabled);
     bool IsAsyncPageFetchEnabled() const;
     void WaitForPendingFetches();
@@ -160,10 +161,17 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     void SetDefaultMipBias(float mipBias);
     float DefaultMipBias() const;
 
+    void SetMipFadeDurationSeconds(Rendering::ViewId viewId, float durationSeconds);
+    float GetMipFadeDurationSeconds(Rendering::ViewId viewId) const;
+    void SetDefaultMipFadeDurationSeconds(float durationSeconds);
+    float DefaultMipFadeDurationSeconds() const;
+    void AdvanceFadeClockForTesting(Rendering::ViewId viewId, double deltaSeconds);
+
     /// Sets project-wide defaults and applies them cleanly across existing views/world pools.
     void ApplyProjectConfiguration(const PageStreaming::VirtualMaterialPoolBudget& defaultBudget,
                                    bool shareWorldPoolByDefault, VirtualMaterialDebugMode debugMode,
-                                   float mipBias, const std::filesystem::path& assetRoot = {});
+                                   float mipBias, const std::filesystem::path& assetRoot = {},
+                                   float mipFadeDurationSeconds = 0.0f);
     const PageStreaming::VirtualMaterialPoolBudget& DefaultBudget() const;
     bool DefaultWorldPoolSharing() const;
 
@@ -353,6 +361,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     mutable std::mutex m_Mutex;
     Rendering::IDevice* m_Device = nullptr;
     JobSystem::WorkStealingThreadPool* m_JobPool = nullptr;
+    bool m_JobSystemExplicitlySet = false;
     bool m_AsyncPageFetchEnabled = true;
     uint64_t m_NextPoolGeneration = 1;
     uint64_t m_NextBatchId = 1;
@@ -360,6 +369,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     std::filesystem::path m_AssetRoot{};
     VirtualMaterialDebugMode m_DefaultDebugMode = VirtualMaterialDebugMode::None;
     float m_DefaultMipBias = 0.0f;
+    float m_DefaultMipFadeDurationSeconds = 0.0f;
     bool m_HasDefaultBudget = false;
     PageStreaming::VirtualMaterialPoolBudget m_DefaultBudget{};
     bool m_DefaultWorldPoolSharing = false;

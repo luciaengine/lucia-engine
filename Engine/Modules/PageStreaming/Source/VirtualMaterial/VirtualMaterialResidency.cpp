@@ -362,7 +362,8 @@ bool VirtualMaterialPageTableRing::PackBundleTableWords(uint32 bundleId,
 }
 
 bool VirtualMaterialPageTableRing::PackFrameTableWordsInternal(
-    bool includeDirectoryHeader, uint32 debugMode, float32 mipBias, std::vector<uint32>& outWords,
+    bool includeDirectoryHeader, uint32 debugMode, float32 mipBias,
+    std::span<const uint8> layerFadeWeights, std::vector<uint32>& outWords,
     std::vector<VirtualMaterialPackedBundleRange>& outBundles,
     std::optional<uint64> versionFrame) const
 {
@@ -385,6 +386,8 @@ bool VirtualMaterialPageTableRing::PackFrameTableWordsInternal(
     std::sort(bundleIds.begin(), bundleIds.end());
     outBundles.reserve(bundleIds.size());
     const uint32 bundleCount = static_cast<uint32>(bundleIds.size());
+    const bool emitV3 = includeDirectoryHeader && !layerFadeWeights.empty();
+    const uint32 lutStartWord = emitV3 ? 7u : 5u;
     uint32 directLutSize = 0u;
     uint32 pairStartWord = 0u;
     if (includeDirectoryHeader)
@@ -396,16 +399,21 @@ bool VirtualMaterialPageTableRing::PackFrameTableWordsInternal(
                 maxDenseId = std::max(maxDenseId, id + 1u);
         }
         directLutSize = maxDenseId;
-        pairStartWord = 5u + directLutSize;
+        pairStartWord = lutStartWord + directLutSize;
         const uint32 directoryWords = pairStartWord + bundleCount * 2u;
         outWords.resize(directoryWords, kNoPage);
         uint32 mipBiasBits = 0u;
         std::memcpy(&mipBiasBits, &mipBias, sizeof(mipBiasBits));
-        outWords[0u] = kVirtualMaterialDirectoryMagicV2;
+        outWords[0u] = emitV3 ? kVirtualMaterialDirectoryMagicV3 : kVirtualMaterialDirectoryMagicV2;
         outWords[1u] = bundleCount;
         outWords[2u] = debugMode;
         outWords[3u] = mipBiasBits;
         outWords[4u] = directLutSize;
+        if (emitV3)
+        {
+            outWords[5u] = 0u;
+            outWords[6u] = static_cast<uint32>(layerFadeWeights.size());
+        }
     }
 
     for (uint32 index = 0u; index < bundleCount; ++index)
@@ -419,12 +427,34 @@ bool VirtualMaterialPageTableRing::PackFrameTableWordsInternal(
         if (includeDirectoryHeader)
         {
             if (bundleId < directLutSize)
-                outWords[5u + bundleId] = firstWord;
+                outWords[lutStartWord + bundleId] = firstWord;
             outWords[pairStartWord + index * 2u + 0u] = bundleId;
             outWords[pairStartWord + index * 2u + 1u] = firstWord;
         }
         outBundles.push_back(VirtualMaterialPackedBundleRange{bundleId, firstWord, wordCount});
     }
+
+    if (emitV3)
+    {
+        const uint32 fadeOffset = static_cast<uint32>(outWords.size());
+        const uint32 fadeCount = static_cast<uint32>(layerFadeWeights.size());
+        outWords[5u] = fadeOffset;
+        outWords[6u] = fadeCount;
+        const uint32 fadeWords = (fadeCount + 3u) / 4u;
+        outWords.resize(static_cast<size_t>(fadeOffset) + fadeWords, 0xFFFFFFFFu);
+        for (uint32 w = 0u; w < fadeWords; ++w)
+        {
+            uint32 packed = 0u;
+            for (uint32 b = 0u; b < 4u; ++b)
+            {
+                const uint32 layerIdx = w * 4u + b;
+                const uint8 weight = (layerIdx < fadeCount) ? layerFadeWeights[layerIdx] : 0xFFu;
+                packed |= static_cast<uint32>(weight) << (b * 8u);
+            }
+            outWords[static_cast<size_t>(fadeOffset) + w] = packed;
+        }
+    }
+
     return !outBundles.empty();
 }
 
@@ -433,7 +463,7 @@ bool VirtualMaterialPageTableRing::PackFrameTableWords(
     std::vector<VirtualMaterialPackedBundleRange>& outBundles,
     std::optional<uint64> versionFrame) const
 {
-    return PackFrameTableWordsInternal(false, 0u, 0.0f, outWords, outBundles, versionFrame);
+    return PackFrameTableWordsInternal(false, 0u, 0.0f, {}, outWords, outBundles, versionFrame);
 }
 
 bool VirtualMaterialPageTableRing::PackFrameTableWordsWithDirectory(
@@ -441,9 +471,11 @@ bool VirtualMaterialPageTableRing::PackFrameTableWordsWithDirectory(
     std::vector<VirtualMaterialPackedBundleRange>& outBundles,
     std::optional<uint64> versionFrame,
     uint32 debugMode,
-    float32 mipBias) const
+    float32 mipBias,
+    std::span<const uint8> layerFadeWeights) const
 {
-    return PackFrameTableWordsInternal(true, debugMode, mipBias, outWords, outBundles, versionFrame);
+    return PackFrameTableWordsInternal(true, debugMode, mipBias, layerFadeWeights, outWords,
+                                       outBundles, versionFrame);
 }
 
 uint64 VirtualMaterialPageTableRing::TableByteSize() const

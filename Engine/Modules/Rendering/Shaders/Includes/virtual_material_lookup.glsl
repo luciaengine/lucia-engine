@@ -16,6 +16,7 @@ const uint kGE_VirtualMaterialSlotMask = 0x00ffffffu;
 const uint kGE_VirtualMaterialLevelShift = 24u;
 const uint kGE_VirtualMaterialDirectoryMagic = 0x564D5444u;
 const uint kGE_VirtualMaterialDirectoryMagicV2 = 0x564D5445u;
+const uint kGE_VirtualMaterialDirectoryMagicV3 = 0x564D5446u;
 
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BUFFER_DEFINED
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BINDING
@@ -82,17 +83,19 @@ uint GE_VirtualMaterialFindBundleBaseWord(uint bundleId)
     if (bundleCount == 0u)
         return kGE_VirtualMaterialNoPage;
 
-    if (magic == kGE_VirtualMaterialDirectoryMagicV2)
+    if (magic == kGE_VirtualMaterialDirectoryMagicV2 ||
+        magic == kGE_VirtualMaterialDirectoryMagicV3)
     {
-        if (ge_virtualMaterialTable.length() < 5u)
+        const uint lutBase = (magic == kGE_VirtualMaterialDirectoryMagicV3) ? 7u : 5u;
+        if (ge_virtualMaterialTable.length() < lutBase)
             return kGE_VirtualMaterialNoPage;
         const uint directLutSize = ge_virtualMaterialTable[4u];
-        if (ge_virtualMaterialTable.length() < 5u + directLutSize + bundleCount * 2u)
+        if (ge_virtualMaterialTable.length() < lutBase + directLutSize + bundleCount * 2u)
             return kGE_VirtualMaterialNoPage;
         if (bundleId < directLutSize)
-            return ge_virtualMaterialTable[5u + bundleId];
+            return ge_virtualMaterialTable[lutBase + bundleId];
 
-        const uint pairBase = 5u + directLutSize;
+        const uint pairBase = lutBase + directLutSize;
         uint lo = 0u;
         uint hi = bundleCount;
         while (lo < hi)
@@ -139,7 +142,25 @@ bool GE_VirtualMaterialIsValidDirectoryHeader()
         return false;
     const uint magic = ge_virtualMaterialTable[0u];
     return magic == kGE_VirtualMaterialDirectoryMagic ||
-           magic == kGE_VirtualMaterialDirectoryMagicV2;
+           magic == kGE_VirtualMaterialDirectoryMagicV2 ||
+           magic == kGE_VirtualMaterialDirectoryMagicV3;
+}
+
+float GE_VirtualMaterialGetLayerFade(uint physicalLayer)
+{
+    if (physicalLayer == kGE_VirtualMaterialNoPage || ge_virtualMaterialTable.length() < 7u)
+        return 1.0;
+    if (ge_virtualMaterialTable[0u] != kGE_VirtualMaterialDirectoryMagicV3)
+        return 1.0;
+    const uint fadeBase = ge_virtualMaterialTable[5u];
+    const uint fadeCount = ge_virtualMaterialTable[6u];
+    if (physicalLayer >= fadeCount)
+        return 1.0;
+    const uint wordIdx = fadeBase + (physicalLayer >> 2u);
+    if (wordIdx >= ge_virtualMaterialTable.length())
+        return 1.0;
+    const uint byteVal = (ge_virtualMaterialTable[wordIdx] >> ((physicalLayer & 3u) * 8u)) & 0xFFu;
+    return float(byteVal) * (1.0 / 255.0);
 }
 
 uint GE_VirtualMaterialGetDirectoryDebugMode()
@@ -420,27 +441,71 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinearGrad(
     const vec2 fineScale = GE_VirtualMaterialGradientScale(baseWord, effFine.ResidentMip);
     const vec2 fineDx = uvDx * fineScale;
     const vec2 fineDy = uvDy * fineScale;
-    const vec4 c0 = textureGrad(sampler2DArray(colorPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
-    const vec4 n0 = textureGrad(sampler2DArray(normalPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
-    const vec4 o0 = textureGrad(sampler2DArray(ormPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
+    vec4 c0 = textureGrad(sampler2DArray(colorPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
+    vec4 n0 = textureGrad(sampler2DArray(normalPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
+    vec4 o0 = textureGrad(sampler2DArray(ormPool, poolSampler), vec3(finePhysUV, float(effFine.PhysicalLayer)), fineDx, fineDy);
+
+    const float fineFade = GE_VirtualMaterialGetLayerFade(effFine.PhysicalLayer);
+    bool sampledCoarseAlready = false;
+    vec4 c1 = vec4(0.0);
+    vec4 n1 = vec4(0.5, 0.5, 1.0, 1.0);
+    vec4 o1 = vec4(1.0, 0.5, 0.0, 1.0);
+
+    if (fineFade < 0.999 && (effFine.ResidentMip + 1u) < mipCount)
+    {
+        const uint resDesc = baseWord + 4u + effFine.ResidentMip * 4u;
+        const uint resW = max(1u, ge_virtualMaterialTable[resDesc + 0u]);
+        const uint resH = max(1u, ge_virtualMaterialTable[resDesc + 1u]);
+        const uint resPagesX = max(1u, ge_virtualMaterialTable[resDesc + 2u]);
+        const uint resPagesY = max(1u, (resH + logicalSize - 1u) / logicalSize);
+        const uvec2 resPage = uvec2(
+            GE_VirtualMaterialClampU32(uint(floor(uvc.x * float(resW))) / logicalSize, 0u, resPagesX - 1u),
+            GE_VirtualMaterialClampU32(uint(floor(uvc.y * float(resH))) / logicalSize, 0u, resPagesY - 1u));
+        const GE_VirtualMaterialResolved ancestorRes =
+            GE_VirtualMaterialResolvePage(baseWord, effFine.ResidentMip + 1u, resPage >> 1u);
+        if (ancestorRes.Valid &&
+            (ancestorRes.PhysicalLayer != effFine.PhysicalLayer ||
+             ancestorRes.ResidentMip != effFine.ResidentMip))
+        {
+            const vec2 ancPhysUV = GE_VirtualMaterialPhysicalUV(baseWord, uvc, ancestorRes.ResidentMip);
+            const vec2 ancScale = GE_VirtualMaterialGradientScale(baseWord, ancestorRes.ResidentMip);
+            const vec4 ca = textureGrad(sampler2DArray(colorPool, poolSampler), vec3(ancPhysUV, float(ancestorRes.PhysicalLayer)), uvDx * ancScale, uvDy * ancScale);
+            const vec4 na = textureGrad(sampler2DArray(normalPool, poolSampler), vec3(ancPhysUV, float(ancestorRes.PhysicalLayer)), uvDx * ancScale, uvDy * ancScale);
+            const vec4 oa = textureGrad(sampler2DArray(ormPool, poolSampler), vec3(ancPhysUV, float(ancestorRes.PhysicalLayer)), uvDx * ancScale, uvDy * ancScale);
+            c0 = mix(ca, c0, fineFade);
+            n0 = mix(na, n0, fineFade);
+            o0 = mix(oa, o0, fineFade);
+            if (ancestorRes.PhysicalLayer == effCoarse.PhysicalLayer &&
+                ancestorRes.ResidentMip == effCoarse.ResidentMip)
+            {
+                c1 = ca;
+                n1 = na;
+                o1 = oa;
+                sampledCoarseAlready = true;
+            }
+        }
+    }
 
     if (effFine.PhysicalLayer == effCoarse.PhysicalLayer &&
         effFine.ResidentMip == effCoarse.ResidentMip)
     {
-        result.CollapsedSingleSample = true;
+        result.CollapsedSingleSample = (fineFade >= 0.999);
         result.Color = c0;
         result.Normal = n0;
         result.Orm = o0;
         return result;
     }
 
-    const vec2 coarsePhysUV = GE_VirtualMaterialPhysicalUV(baseWord, uvc, effCoarse.ResidentMip);
-    const vec2 coarseScale = GE_VirtualMaterialGradientScale(baseWord, effCoarse.ResidentMip);
-    const vec2 coarseDx = uvDx * coarseScale;
-    const vec2 coarseDy = uvDy * coarseScale;
-    const vec4 c1 = textureGrad(sampler2DArray(colorPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
-    const vec4 n1 = textureGrad(sampler2DArray(normalPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
-    const vec4 o1 = textureGrad(sampler2DArray(ormPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
+    if (!sampledCoarseAlready)
+    {
+        const vec2 coarsePhysUV = GE_VirtualMaterialPhysicalUV(baseWord, uvc, effCoarse.ResidentMip);
+        const vec2 coarseScale = GE_VirtualMaterialGradientScale(baseWord, effCoarse.ResidentMip);
+        const vec2 coarseDx = uvDx * coarseScale;
+        const vec2 coarseDy = uvDy * coarseScale;
+        c1 = textureGrad(sampler2DArray(colorPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
+        n1 = textureGrad(sampler2DArray(normalPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
+        o1 = textureGrad(sampler2DArray(ormPool, poolSampler), vec3(coarsePhysUV, float(effCoarse.PhysicalLayer)), coarseDx, coarseDy);
+    }
 
     result.Color = mix(c0, c1, blend);
     result.Normal = mix(n0, n1, blend);

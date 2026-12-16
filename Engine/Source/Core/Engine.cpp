@@ -118,6 +118,7 @@
 #include "Scene/SceneSchemaRegistry.h" // built-in schema registration, C12 load-abort purge
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
 #include "Engine/World/ProceduralWorldSystems.h"
@@ -1295,6 +1296,14 @@ void EngineCore::ShutdownStartedServices(Teardown reason)
     m_FileReadQueue.reset();
     if (m_JobSystem)
     {
+        if (m_RenderServices)
+        {
+            if (auto* vm =
+                    m_RenderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+            {
+                vm->SetJobSystem(nullptr);
+            }
+        }
         if (m_PrimaryWorld && m_PrimaryWorld->GetJobSystem() == m_JobSystem.get())
             m_PrimaryWorld->SetJobSystem(nullptr);
         m_JobSystem.reset();

@@ -1,5 +1,6 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
 
+#include "Core/Engine.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Image/Decode.h"
 #include "Image/Resample.h"
@@ -191,6 +192,12 @@ bool CookVirtualMaterialBundleFromFiles(const VirtualMaterialFileCookRequest& re
     cookInput.NormalRgba8 = normalRgba8;
     cookInput.OrmRgba8 = ormRgba8;
     cookInput.Encoding = encoding;
+    cookInput.WrapMode = request.WrapMode;
+    cookInput.Parallel = request.Parallel;
+    cookInput.JobPool = request.JobPool
+                            ? request.JobPool
+                            : (request.Parallel ? GameEngine::EngineCore::GetInstance().FindJobSystem()
+                                                : nullptr);
 
     PageStreaming::CookedVirtualMaterialBundle cooked{};
     if (!PageStreaming::CookVirtualMaterialBundle(cookInput, cooked, outError))

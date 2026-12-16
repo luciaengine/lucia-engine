@@ -24,6 +24,7 @@
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -38,20 +39,25 @@ namespace
 
 constexpr uint32_t kMinReservedTableWords = 256u;
 constexpr uint32_t kFeedbackHeaderUints = 4u;
-constexpr uint32_t kMaxFeedbackInstances = 256u;
+constexpr uint32_t kMaxFeedbackInstances = 4096u;
+constexpr double kMaxFadeFrameStepSeconds = 0.25;
 
 struct FeedbackInstanceGpu
 {
-    Mathematics::Vector4 CenterAndRadius{};
-    Mathematics::Vector4 WorldExtentAndPad{};
-    uint32_t BundleInfo[4]{};
+    Mathematics::Vector4 CenterAndRadius{};        // xyz = origin-sector-relative center, w = scaled radius
+    Mathematics::Vector4 ScreenRectNdc{};          // xy = min NDC, zw = max NDC
+    Mathematics::Vector4 LocalAxisXAndInvExtent{}; // xyz = normalized local X axis, w = 1 / (2 * extentX)
+    Mathematics::Vector4 LocalAxisYAndInvExtent{}; // xyz = normalized local Y axis, w = 1 / (2 * extentY)
+    Mathematics::Vector4 LocalAxisZAndInvExtent{}; // xyz = normalized local Z axis, w = 1 / (2 * extentZ)
+    uint32_t BundleInfo[4]{};                      // x = bundleId, y = maxMip, z = topWidth, w = topHeight
+    uint32_t FlagsAndPad[4]{};
 };
-static_assert(sizeof(FeedbackInstanceGpu) == 48u);
+static_assert(sizeof(FeedbackInstanceGpu) == 112u);
 
 struct FeedbackParamsGpu
 {
     Mathematics::Matrix4x4 InvViewProjRel{};
-    Mathematics::Vector4 CameraProjScaleAndPad{};
+    Mathematics::Vector4 CameraPosRelAndProjScale{}; // xyz = cam pos in origin sector, w = projScale
     uint32_t ScreenDimsAndFrame[4]{};
     uint32_t Counts[4]{};
 };
@@ -204,6 +210,14 @@ struct VirtualMaterialRenderFeature::PoolContext
     uint32_t AllocatedTailLayers = 0;
     VirtualMaterialDebugMode DebugMode = VirtualMaterialDebugMode::None;
     float MipBias = 0.0f;
+    float MipFadeDurationSeconds = 0.0f;
+    double FadeClockSeconds = 0.0;
+    std::chrono::steady_clock::time_point LastFadeTick{};
+    bool HasLastFadeTick = false;
+    uint64_t LastFadeAdvanceFrame = UINT64_MAX;
+    bool ManualFadeClockUsed = false;
+    FlatMap<uint32_t, double> LayerArrivalTimes{};
+    bool HadActiveFadesLastFrame = false;
     Rendering::BufferHandle FallbackTableBuffer{};
     FlatMap<uint32_t, BundleRecord> Bundles{};
     FlatMap<uint32_t, VirtualMaterialGpuBundleTableRange> ActiveBundleRanges{};
@@ -272,6 +286,8 @@ struct VirtualMaterialRenderFeature::PoolContext
         DeclaredFrame = nullptr;
         DeclaredFrameIndex = 0;
         DeclaredInputs = {};
+        LayerArrivalTimes.Clear();
+        HadActiveFadesLastFrame = false;
         Residency.OnDeviceRebuild(maxDeviceLayers);
     }
 
@@ -318,7 +334,10 @@ struct VirtualMaterialRenderFeature::ViewState
     std::shared_ptr<PoolContext> PoolState;
 };
 
-VirtualMaterialRenderFeature::VirtualMaterialRenderFeature() = default;
+VirtualMaterialRenderFeature::VirtualMaterialRenderFeature()
+    : m_JobPool(GameEngine::EngineCore::GetInstance().FindJobSystem())
+{
+}
 
 VirtualMaterialRenderFeature::~VirtualMaterialRenderFeature()
 {
@@ -348,13 +367,22 @@ void VirtualMaterialRenderFeature::Initialize(Rendering::IDevice* device)
     std::lock_guard lock(m_Mutex);
     ResetFeedbackPipeline(m_Device);
     m_Device = device;
+    if (!m_JobSystemExplicitlySet && m_JobPool == nullptr)
+        m_JobPool = GameEngine::EngineCore::GetInstance().FindJobSystem();
 }
 
 void VirtualMaterialRenderFeature::SetJobSystem(JobSystem::WorkStealingThreadPool* pool)
 {
     WaitForPendingFetches();
     std::lock_guard lock(m_Mutex);
+    m_JobSystemExplicitlySet = true;
     m_JobPool = pool;
+}
+
+JobSystem::WorkStealingThreadPool* VirtualMaterialRenderFeature::JobSystem() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_JobPool;
 }
 
 void VirtualMaterialRenderFeature::SetAsyncPageFetchEnabled(bool enabled)
@@ -439,6 +467,7 @@ VirtualMaterialRenderFeature::ViewState* VirtualMaterialRenderFeature::EnsureVie
     poolState->BudgetConfigured = m_HasDefaultBudget;
     poolState->DebugMode = m_DefaultDebugMode;
     poolState->MipBias = m_DefaultMipBias;
+    poolState->MipFadeDurationSeconds = m_DefaultMipFadeDurationSeconds;
     auto created = std::make_unique<ViewState>(viewId, 0u, std::move(poolState));
     ViewState* createdView = created.get();
     m_Views.InsertOrAssign(viewId, std::move(created));
@@ -468,6 +497,7 @@ void VirtualMaterialRenderFeature::AttachViewToWorldLocked(ViewState& viewState,
         sharedPool->BudgetConfigured = m_HasDefaultBudget;
         sharedPool->DebugMode = m_DefaultDebugMode;
         sharedPool->MipBias = m_DefaultMipBias;
+        sharedPool->MipFadeDurationSeconds = m_DefaultMipFadeDurationSeconds;
         m_SharedWorldPools.InsertOrAssign(worldId, sharedPool);
     }
 
@@ -734,6 +764,7 @@ void VirtualMaterialRenderFeature::SetWorldPoolSharing(uint64_t worldId, bool en
                         std::make_shared<PoolContext>(m_NextPoolGeneration++, budget, worldId, false);
                     view->PoolState->DebugMode = m_DefaultDebugMode;
                     view->PoolState->MipBias = m_DefaultMipBias;
+                    view->PoolState->MipFadeDurationSeconds = m_DefaultMipFadeDurationSeconds;
                 }
             }
         }
@@ -819,10 +850,64 @@ float VirtualMaterialRenderFeature::DefaultMipBias() const
     return m_DefaultMipBias;
 }
 
+void VirtualMaterialRenderFeature::SetMipFadeDurationSeconds(Rendering::ViewId viewId,
+                                                             float durationSeconds)
+{
+    const float clamped = Math::Clamp01(durationSeconds);
+    std::lock_guard lock(m_Mutex);
+    ViewState* view = EnsureViewLocked(viewId);
+    if (view && view->PoolState)
+    {
+        view->PoolState->MipFadeDurationSeconds = clamped;
+        if (clamped <= 1.0e-4f && !view->PoolState->LayerArrivalTimes.Empty())
+        {
+            view->PoolState->LayerArrivalTimes.Clear();
+            view->PoolState->HadActiveFadesLastFrame = true;
+        }
+        view->PoolState->SlotTableVersions.assign(view->PoolState->SlotTableVersions.size(), 0u);
+        view->PoolState->DeclaredFrame = nullptr;
+    }
+}
+
+float VirtualMaterialRenderFeature::GetMipFadeDurationSeconds(Rendering::ViewId viewId) const
+{
+    std::lock_guard lock(m_Mutex);
+    const auto* found = m_Views.Find(viewId);
+    return (found && (*found)->PoolState) ? (*found)->PoolState->MipFadeDurationSeconds
+                                          : m_DefaultMipFadeDurationSeconds;
+}
+
+void VirtualMaterialRenderFeature::SetDefaultMipFadeDurationSeconds(float durationSeconds)
+{
+    std::lock_guard lock(m_Mutex);
+    m_DefaultMipFadeDurationSeconds = Math::Clamp01(durationSeconds);
+}
+
+float VirtualMaterialRenderFeature::DefaultMipFadeDurationSeconds() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_DefaultMipFadeDurationSeconds;
+}
+
+void VirtualMaterialRenderFeature::AdvanceFadeClockForTesting(Rendering::ViewId viewId,
+                                                              double deltaSeconds)
+{
+    std::lock_guard lock(m_Mutex);
+    ViewState* view = EnsureViewLocked(viewId);
+    if (view && view->PoolState)
+    {
+        view->PoolState->ManualFadeClockUsed = true;
+        view->PoolState->FadeClockSeconds += std::max(0.0, deltaSeconds);
+        view->PoolState->DeclaredFrame = nullptr;
+    }
+}
+
 void VirtualMaterialRenderFeature::ApplyProjectConfiguration(
     const PageStreaming::VirtualMaterialPoolBudget& defaultBudget, bool shareWorldPoolByDefault,
-    VirtualMaterialDebugMode debugMode, float mipBias, const std::filesystem::path& assetRoot)
+    VirtualMaterialDebugMode debugMode, float mipBias, const std::filesystem::path& assetRoot,
+    float mipFadeDurationSeconds)
 {
+    const float clampedFade = Math::Clamp01(mipFadeDurationSeconds);
     std::vector<Rendering::BufferHandle> buffersToDestroy;
     std::vector<RetiredPoolHandles> poolsToDestroy;
     Rendering::IDevice* device = nullptr;
@@ -830,11 +915,14 @@ void VirtualMaterialRenderFeature::ApplyProjectConfiguration(
     {
         std::lock_guard lock(m_Mutex);
         device = m_Device;
+        if (!m_JobSystemExplicitlySet && m_JobPool == nullptr)
+            m_JobPool = GameEngine::EngineCore::GetInstance().FindJobSystem();
         m_DefaultBudget = defaultBudget;
         m_HasDefaultBudget = true;
         m_DefaultWorldPoolSharing = shareWorldPoolByDefault;
         m_DefaultDebugMode = debugMode;
         m_DefaultMipBias = mipBias;
+        m_DefaultMipFadeDurationSeconds = clampedFade;
         if (!assetRoot.empty())
             m_AssetRoot = assetRoot;
 
@@ -909,6 +997,10 @@ void VirtualMaterialRenderFeature::ApplyProjectConfiguration(
             }
             pool->DebugMode = debugMode;
             pool->MipBias = mipBias;
+            pool->MipFadeDurationSeconds = clampedFade;
+            if (clampedFade <= 1.0e-4f)
+                pool->LayerArrivalTimes.Clear();
+            pool->SlotTableVersions.assign(pool->SlotTableVersions.size(), 0u);
             pool->DeclaredFrame = nullptr;
         }
         CollectRetiredPoolsLocked(buffersToDestroy, poolsToDestroy);
@@ -1654,14 +1746,18 @@ bool VirtualMaterialRenderFeature::RecordTileFeedbackPass(
         set0Layout = m_FeedbackSet0Layout;
         depthSampler = m_FeedbackDepthSampler;
 
+        struct PrioritizedFeedbackCandidate
+        {
+            FeedbackInstanceGpu Gpu{};
+            float ScreenCoverage = 0.0f;
+        };
+        std::vector<PrioritizedFeedbackCandidate> candidates;
         const uint32_t viewWorldKey =
             viewState.WorldId != 0u ? Rendering::PackWorldKey16(viewState.WorldId) : 0u;
         const auto& sceneInstances = scene->GetInstances();
-        activeInstances.reserve(std::min<size_t>(kMaxFeedbackInstances, sceneInstances.size()));
+        candidates.reserve(std::min<size_t>(kMaxFeedbackInstances, sceneInstances.size()));
         for (const Rendering::GPUInstance& instance : sceneInstances)
         {
-            if (activeInstances.size() >= kMaxFeedbackInstances)
-                break;
             if (instance.meshIndex == Rendering::kTombstoneIndex ||
                 instance.materialIndex == Rendering::kTombstoneIndex)
                 continue;
@@ -1684,23 +1780,137 @@ bool VirtualMaterialRenderFeature::RecordTileFeedbackPass(
             if (!record || record->Registration.Header.Mips.empty())
                 continue;
 
-            const Mathematics::Vector3 centerRel =
-                Rendering::SectorLocalPointRelativeTo(
-                    instance.boundingCenter, instance.sectorPacked[0], instance.sectorPacked[1],
-                    originSector) -
-                cameraPosInSector;
+            const Mathematics::Vector3 centerInOriginSector = Rendering::SectorLocalPointRelativeTo(
+                instance.boundingCenter, instance.sectorPacked[0], instance.sectorPacked[1],
+                originSector);
+
+            const auto colLen3 = [](const glm::vec4& c) -> float
+            {
+                return std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z);
+            };
+            const float lenX = colLen3(instance.transform[0]);
+            const float lenY = colLen3(instance.transform[1]);
+            const float lenZ = colLen3(instance.transform[2]);
+            Mathematics::Vector3 axisX(1.0f, 0.0f, 0.0f);
+            Mathematics::Vector3 axisY(0.0f, 1.0f, 0.0f);
+            Mathematics::Vector3 axisZ(0.0f, 0.0f, 1.0f);
+            float scaleX = 1.0f;
+            float scaleY = 1.0f;
+            float scaleZ = 1.0f;
+            if (lenX > 1.0e-5f && lenY > 1.0e-5f && lenZ > 1.0e-5f)
+            {
+                scaleX = lenX;
+                scaleY = lenY;
+                scaleZ = lenZ;
+                axisX = Mathematics::Vector3(instance.transform[0].x / lenX,
+                                             instance.transform[0].y / lenX,
+                                             instance.transform[0].z / lenX);
+                axisY = Mathematics::Vector3(instance.transform[1].x / lenY,
+                                             instance.transform[1].y / lenY,
+                                             instance.transform[1].z / lenY);
+                axisZ = Mathematics::Vector3(instance.transform[2].x / lenZ,
+                                             instance.transform[2].y / lenZ,
+                                             instance.transform[2].z / lenZ);
+            }
+
+            const float extentX = std::max(0.05f, instance.boundingRadius * scaleX);
+            const float extentY = std::max(0.05f, instance.boundingRadius * scaleY);
+            const float extentZ = std::max(0.05f, instance.boundingRadius * scaleZ);
+            const float worldRadius = std::max({extentX, extentY, extentZ});
+            const float camDist = (centerInOriginSector - cameraPosInSector).Length();
+
+            float minNdcX = -1.0f;
+            float minNdcY = -1.0f;
+            float maxNdcX = 1.0f;
+            float maxNdcY = 1.0f;
+            if (camDist > worldRadius * 1.15f)
+            {
+                minNdcX = 1.0e30f;
+                minNdcY = 1.0e30f;
+                maxNdcX = -1.0e30f;
+                maxNdcY = -1.0e30f;
+                bool anyInFront = false;
+                bool anyBehindOrNear = false;
+                const Mathematics::Vector3 ex = axisX * extentX;
+                const Mathematics::Vector3 ey = axisY * extentY;
+                const Mathematics::Vector3 ez = axisZ * extentZ;
+                for (int corner = 0; corner < 8; ++corner)
+                {
+                    const float sx = (corner & 1) ? 1.0f : -1.0f;
+                    const float sy = (corner & 2) ? 1.0f : -1.0f;
+                    const float sz = (corner & 4) ? 1.0f : -1.0f;
+                    const Mathematics::Vector3 p = centerInOriginSector + ex * sx + ey * sy + ez * sz;
+                    const float cx = activeViewProj[0][0] * p.x + activeViewProj[1][0] * p.y +
+                                     activeViewProj[2][0] * p.z + activeViewProj[3][0];
+                    const float cy = activeViewProj[0][1] * p.x + activeViewProj[1][1] * p.y +
+                                     activeViewProj[2][1] * p.z + activeViewProj[3][1];
+                    const float cw = activeViewProj[0][3] * p.x + activeViewProj[1][3] * p.y +
+                                     activeViewProj[2][3] * p.z + activeViewProj[3][3];
+                    if (cw <= 1.0e-4f)
+                    {
+                        anyBehindOrNear = true;
+                        continue;
+                    }
+                    anyInFront = true;
+                    const float nx = cx / cw;
+                    const float ny = cy / cw;
+                    minNdcX = std::min(minNdcX, nx);
+                    minNdcY = std::min(minNdcY, ny);
+                    maxNdcX = std::max(maxNdcX, nx);
+                    maxNdcY = std::max(maxNdcY, ny);
+                }
+                if (!anyInFront)
+                    continue;
+                if (anyBehindOrNear)
+                {
+                    minNdcX = -1.0f;
+                    minNdcY = -1.0f;
+                    maxNdcX = 1.0f;
+                    maxNdcY = 1.0f;
+                }
+                else
+                {
+                    if (maxNdcX < -1.0f || minNdcX > 1.0f || maxNdcY < -1.0f || minNdcY > 1.0f)
+                        continue;
+                    minNdcX = std::clamp(minNdcX, -1.0f, 1.0f);
+                    minNdcY = std::clamp(minNdcY, -1.0f, 1.0f);
+                    maxNdcX = std::clamp(maxNdcX, -1.0f, 1.0f);
+                    maxNdcY = std::clamp(maxNdcY, -1.0f, 1.0f);
+                }
+            }
+
             FeedbackInstanceGpu gpuInst{};
-            gpuInst.CenterAndRadius[0] = centerRel.x;
-            gpuInst.CenterAndRadius[1] = centerRel.y;
-            gpuInst.CenterAndRadius[2] = centerRel.z;
-            gpuInst.CenterAndRadius[3] = std::max(0.05f, instance.boundingRadius);
+            gpuInst.CenterAndRadius = Mathematics::Vector4(
+                centerInOriginSector.x, centerInOriginSector.y, centerInOriginSector.z,
+                worldRadius);
+            gpuInst.ScreenRectNdc = Mathematics::Vector4(minNdcX, minNdcY, maxNdcX, maxNdcY);
+            gpuInst.LocalAxisXAndInvExtent =
+                Mathematics::Vector4(axisX.x, axisX.y, axisX.z, 0.5f / extentX);
+            gpuInst.LocalAxisYAndInvExtent =
+                Mathematics::Vector4(axisY.x, axisY.y, axisY.z, 0.5f / extentY);
+            gpuInst.LocalAxisZAndInvExtent =
+                Mathematics::Vector4(axisZ.x, axisZ.y, axisZ.z, 0.5f / extentZ);
             gpuInst.BundleInfo[0] = bundleId;
             gpuInst.BundleInfo[1] = static_cast<uint32_t>(
                 std::max<size_t>(1u, record->Registration.Header.Mips.size()) - 1u);
             gpuInst.BundleInfo[2] = record->Registration.Header.Mips[0].Width;
             gpuInst.BundleInfo[3] = record->Registration.Header.Mips[0].Height;
-            activeInstances.push_back(gpuInst);
+
+            const float coverageScore = worldRadius / std::max(0.05f, camDist - worldRadius);
+            candidates.push_back(PrioritizedFeedbackCandidate{gpuInst, coverageScore});
         }
+
+        if (candidates.size() > kMaxFeedbackInstances)
+        {
+            std::nth_element(
+                candidates.begin(), candidates.begin() + kMaxFeedbackInstances, candidates.end(),
+                [](const PrioritizedFeedbackCandidate& a, const PrioritizedFeedbackCandidate& b)
+                { return a.ScreenCoverage > b.ScreenCoverage; });
+            candidates.resize(kMaxFeedbackInstances);
+        }
+        activeInstances.reserve(candidates.size());
+        for (const auto& candidate : candidates)
+            activeInstances.push_back(candidate.Gpu);
     }
 
     if (activeInstances.empty() || !metaPtr || !pipelineId.IsValid())
@@ -1723,7 +1933,9 @@ bool VirtualMaterialRenderFeature::RecordTileFeedbackPass(
 
     FeedbackParamsGpu baseParams{};
     baseParams.InvViewProjRel = invViewProjRel;
-    baseParams.CameraProjScaleAndPad[0] = std::max(0.5f, std::abs(camera.proj[1][1]));
+    baseParams.CameraPosRelAndProjScale = Mathematics::Vector4(
+        cameraPosInSector.x, cameraPosInSector.y, cameraPosInSector.z,
+        std::max(0.5f, std::abs(camera.proj[1][1])));
     baseParams.ScreenDimsAndFrame[2] = std::max(1u, tileSize);
     baseParams.ScreenDimsAndFrame[3] = static_cast<uint32_t>(frame.FrameIndex());
     baseParams.Counts[0] = static_cast<uint32_t>(activeInstances.size());
@@ -2157,6 +2369,8 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                         record.TailLayer = PageStreaming::kNoPage;
                     }
                     pool.Residency.OnDeviceRebuild(0u);
+                    pool.LayerArrivalTimes.Clear();
+                    pool.HadActiveFadesLastFrame = false;
                 }
 
                 VirtualMaterialGpuPoolDesc desc{};
@@ -2179,8 +2393,10 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                     directLutSize = std::max(directLutSize, bundleId + 1u);
                 totalBundleWords += BundleTableWordRequirement(record.Registration.Header);
             }
+            const uint32_t fadeTableReserveWords = 2u + ((totalLayers + 3u) / 4u);
             totalBundleWords +=
-                5u + directLutSize + static_cast<uint32_t>(pool.Bundles.Size()) * 2u;
+                7u + directLutSize + static_cast<uint32_t>(pool.Bundles.Size()) * 2u +
+                fadeTableReserveWords;
             const uint32_t requiredWords = std::max(kMinReservedTableWords, totalBundleWords);
 
             std::vector<Rendering::BufferHandle> tableRetiredBuffers;
@@ -2232,6 +2448,50 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                 PageStreaming::VirtualMaterialPagePayloadBytes(pool.Budget.Encoding);
             const uint64_t poolGen = pool.Generation;
             const uint64_t frameIndex = frame.FrameIndex();
+
+            // Advance temporal mip-arrival fade clock once per frame and prune settled layers.
+            if (pool.LastFadeAdvanceFrame != frameIndex)
+            {
+                pool.LastFadeAdvanceFrame = frameIndex;
+                const auto now = std::chrono::steady_clock::now();
+                if (!pool.ManualFadeClockUsed && pool.HasLastFadeTick)
+                {
+                    const double dt = std::chrono::duration<double>(now - pool.LastFadeTick).count();
+                    pool.FadeClockSeconds += std::clamp(dt, 0.0, kMaxFadeFrameStepSeconds);
+                }
+                pool.LastFadeTick = now;
+                pool.HasLastFadeTick = true;
+            }
+            if (pool.MipFadeDurationSeconds <= 1.0e-4f)
+            {
+                pool.LayerArrivalTimes.Clear();
+            }
+            else if (!pool.LayerArrivalTimes.Empty())
+            {
+                std::vector<uint32_t> settledLayers;
+                for (const auto& [layerIdx, arrivalTime] : pool.LayerArrivalTimes)
+                {
+                    if (pool.FadeClockSeconds - arrivalTime >=
+                        static_cast<double>(pool.MipFadeDurationSeconds))
+                    {
+                        settledLayers.push_back(layerIdx);
+                    }
+                }
+                for (const uint32_t layerIdx : settledLayers)
+                    pool.LayerArrivalTimes.Erase(layerIdx);
+            }
+            const bool hasActiveFadesNow = !pool.LayerArrivalTimes.Empty();
+            if (hasActiveFadesNow)
+            {
+                pool.SlotTableVersions.assign(pool.SlotTableVersions.size(), 0u);
+                pool.HadActiveFadesLastFrame = true;
+            }
+            else if (pool.HadActiveFadesLastFrame)
+            {
+                // Flush the settled V2 table across all ring slots before resuming unchanged-table skips.
+                pool.SlotTableVersions.assign(pool.SlotTableVersions.size(), 0u);
+                pool.HadActiveFadesLastFrame = false;
+            }
 
             // Drain completed background page fetches for this pool before scheduling new ones.
             std::vector<CompletedPageFetch> readyAsyncFetches;
@@ -2692,7 +2952,14 @@ void VirtualMaterialRenderFeature::ExecuteUploadBatch(
                 Rendering::ResourceState::CopyDest, false,
                 static_cast<size_t>(fineUpload.UploadOffset)))
         {
-            pool.Residency.CompleteUpload(fineUpload.Key, fineUpload.SlotGeneration);
+            if (pool.Residency.CompleteUpload(fineUpload.Key, fineUpload.SlotGeneration) &&
+                pool.MipFadeDurationSeconds > 1.0e-4f)
+            {
+                pool.LayerArrivalTimes.InsertOrAssign(fineUpload.PhysicalLayer,
+                                                      pool.FadeClockSeconds);
+                pool.HadActiveFadesLastFrame = true;
+                pool.SlotTableVersions.assign(pool.SlotTableVersions.size(), 0u);
+            }
             ++pool.TotalPagesUploaded;
         }
     }
@@ -2701,11 +2968,28 @@ void VirtualMaterialRenderFeature::ExecuteUploadBatch(
 
     if (!targetBatch->SkipTableUpload && tableUpload.Valid())
     {
+        std::vector<uint8_t> layerFadeWeights;
+        if (!pool.LayerArrivalTimes.Empty() && pool.MipFadeDurationSeconds > 1.0e-4f &&
+            pool.AllocatedFineLayers > 0u)
+        {
+            layerFadeWeights.assign(pool.AllocatedFineLayers, 255u);
+            const double invDuration = 1.0 / static_cast<double>(pool.MipFadeDurationSeconds);
+            for (const auto& [layerIdx, arrivalTime] : pool.LayerArrivalTimes)
+            {
+                if (layerIdx >= layerFadeWeights.size())
+                    continue;
+                const float t = Math::Clamp01(
+                    static_cast<float>((pool.FadeClockSeconds - arrivalTime) * invDuration));
+                layerFadeWeights[layerIdx] =
+                    static_cast<uint8_t>(std::lround(t * 255.0f));
+            }
+        }
+
         std::vector<uint32_t> words;
         std::vector<PageStreaming::VirtualMaterialPackedBundleRange> packedRanges;
         if (pool.Residency.PageTables().PackFrameTableWordsWithDirectory(
                 words, packedRanges, frameIndex, static_cast<uint32_t>(pool.DebugMode),
-                pool.MipBias) &&
+                pool.MipBias, layerFadeWeights) &&
             !words.empty())
         {
             const uint64_t byteCount = std::min<uint64_t>(
@@ -2729,7 +3013,10 @@ void VirtualMaterialRenderFeature::ExecuteUploadBatch(
                     ? (static_cast<uint32_t>(frameIndex) % pool.Pool.RingSlotCount())
                     : 0u;
             if (ringSlot < pool.SlotTableVersions.size())
-                pool.SlotTableVersions[ringSlot] = pool.Residency.PageTableVersion();
+            {
+                pool.SlotTableVersions[ringSlot] =
+                    pool.LayerArrivalTimes.Empty() ? pool.Residency.PageTableVersion() : 0u;
+            }
         }
         else
         {

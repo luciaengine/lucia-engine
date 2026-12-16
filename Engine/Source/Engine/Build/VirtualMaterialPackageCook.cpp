@@ -2,6 +2,7 @@
 
 #include "Assets/AssetRegistry.h"
 #include "Assets/MaterialAsset.h"
+#include "Core/Engine.h"
 #include "Engine/Build/AssetCollector.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
 #include "FileSystem/SharedFileRead.h"
@@ -114,8 +115,16 @@ fs::path ResolveStagedVmatPath(const fs::path& contentRoot, const std::string& v
     return contentRoot / "Assets" / normalized;
 }
 
+PageStreaming::VirtualMaterialWrapMode ToPageStreamingWrapMode(MaterialVirtualWrapMode wrapMode)
+{
+    return wrapMode == MaterialVirtualWrapMode::Repeat
+               ? PageStreaming::VirtualMaterialWrapMode::Repeat
+               : PageStreaming::VirtualMaterialWrapMode::Clamp;
+}
+
 bool IsUpToDateStagedBundle(const fs::path& stagedVmat, const fs::path& materialFile,
-                            std::span<const fs::path> sourceImages, uint32_t expectedBundleId)
+                            std::span<const fs::path> sourceImages, uint32_t expectedBundleId,
+                            PageStreaming::VirtualMaterialWrapMode expectedWrapMode)
 {
     std::error_code ec;
     if (!fs::exists(stagedVmat, ec) || ec)
@@ -126,6 +135,8 @@ bool IsUpToDateStagedBundle(const fs::path& stagedVmat, const fs::path& material
     if (!PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(stagedVmat, header, headerErr))
         return false;
     if (expectedBundleId != 0u && header.BundleId != expectedBundleId)
+        return false;
+    if (header.WrapMode != expectedWrapMode)
         return false;
 
     const fs::file_time_type outTime = fs::last_write_time(stagedVmat, ec);
@@ -215,8 +226,11 @@ bool StageVirtualMaterialBundleCooks(const fs::path& contentRoot,
         if (orm.empty())
             orm = ResolveMaterialTextureFile(doc, "metallicMap", assetRoot, manifest, registry);
 
+        const PageStreaming::VirtualMaterialWrapMode expectedWrapMode =
+            ToPageStreamingWrapMode(doc.virtualMaterialWrapMode);
         const fs::path sourceDeps[3]{albedo, normal, orm};
-        if (IsUpToDateStagedBundle(stagedVmat, entry.sourcePath, sourceDeps, bundleId))
+        if (IsUpToDateStagedBundle(stagedVmat, entry.sourcePath, sourceDeps, bundleId,
+                                   expectedWrapMode))
         {
             ++stats.BundlesReused;
             continue;
@@ -231,7 +245,10 @@ bool StageVirtualMaterialBundleCooks(const fs::path& contentRoot,
             cookReq.OrmPath = orm;
             cookReq.OutputVmatPath = stagedVmat;
             cookReq.Encoding = PageStreaming::VirtualMaterialEncoding::Bc7Bc5;
+            cookReq.WrapMode = expectedWrapMode;
             cookReq.FallbackToRgba8 = true;
+            cookReq.JobPool = EngineCore::GetInstance().FindJobSystem();
+            cookReq.Parallel = true;
             std::string cookErr;
             if (!Engine::Renderer::CookVirtualMaterialBundleFromFiles(cookReq, cookErr))
             {

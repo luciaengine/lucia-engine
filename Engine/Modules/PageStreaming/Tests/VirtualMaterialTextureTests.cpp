@@ -726,3 +726,56 @@ TEST(VirtualMaterialResidencyTest, TableVersionBumpsOnlyOnMutationAndEvictionTra
     EXPECT_GT(mgr.PageTableVersion(), vAfterUpload);
     EXPECT_EQ(1u, mgr.ResidentFinePageCount());
 }
+
+TEST(VirtualMaterialResidencyTest, PackFrameTableWordsWithDirectoryV3EncodesLayerFadeWeights)
+{
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(
+        CookVirtualMaterialBundle(MakePatternInput(15u, 256u, 256u, VirtualMaterialEncoding::Rgba8),
+                                  cooked, err))
+        << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = VirtualMaterialEncoding::Rgba8;
+    budget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 8u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+
+    VirtualMaterialResidencyManager mgr(budget);
+    ASSERT_TRUE(mgr.AdmitBundle(cooked.Header));
+    ASSERT_TRUE(mgr.MarkTailResident(15u, 9u));
+    mgr.EndFramePublish(1u);
+
+    const std::vector<uint8> fadeWeights{0u, 128u, 255u, 64u, 192u};
+    std::vector<uint32> v3Words;
+    std::vector<VirtualMaterialPackedBundleRange> v3Ranges;
+    ASSERT_TRUE(mgr.PageTables().PackFrameTableWordsWithDirectory(v3Words, v3Ranges, 1u, 0u, 0.0f,
+                                                                   fadeWeights));
+    ASSERT_EQ(1u, v3Ranges.size());
+    ASSERT_GE(v3Words.size(), 9u);
+    EXPECT_EQ(kVirtualMaterialDirectoryMagicV3, v3Words[0]);
+    EXPECT_EQ(1u, v3Words[1]);
+    const uint32 fadeOffset = v3Words[5];
+    const uint32 fadeCount = v3Words[6];
+    EXPECT_EQ(5u, fadeCount);
+    EXPECT_EQ(v3Ranges[0].FirstWord + v3Ranges[0].WordCount, fadeOffset);
+    ASSERT_EQ(fadeOffset + 2u, v3Words.size());
+
+    auto unpackByte = [&](uint32 layer) -> uint8
+    {
+        return static_cast<uint8>((v3Words[fadeOffset + (layer >> 2u)] >> ((layer & 3u) * 8u)) &
+                                  0xFFu);
+    };
+    EXPECT_EQ(0u, unpackByte(0u));
+    EXPECT_EQ(128u, unpackByte(1u));
+    EXPECT_EQ(255u, unpackByte(2u));
+    EXPECT_EQ(64u, unpackByte(3u));
+    EXPECT_EQ(192u, unpackByte(4u));
+
+    std::vector<uint32> v2Words;
+    std::vector<VirtualMaterialPackedBundleRange> v2Ranges;
+    ASSERT_TRUE(mgr.PageTables().PackFrameTableWordsWithDirectory(v2Words, v2Ranges, 1u, 0u, 0.0f));
+    EXPECT_EQ(kVirtualMaterialDirectoryMagicV2, v2Words[0]);
+}
