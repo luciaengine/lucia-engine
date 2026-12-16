@@ -24,6 +24,7 @@ class GaussianSplattingNode final : public IRenderPipelineNode
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
     void DeclareForView(ViewDeclare& d) override;
 
     void SetCloud(GaussianSplatting::SplatCloud cloud) { m_Cloud = std::move(cloud); }

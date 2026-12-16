@@ -59,12 +59,23 @@
 #include "Engine/Rendering/Pipeline/Nodes/FullscreenShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/HZBBuildNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/IBLGenNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/MotionBlurNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/PathTracingNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsWorldCouplingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.h"
+#include "Engine/Rendering/LensFlareRenderFeature.h"
+#include "Engine/Rendering/PlanarReflectionFeature.h"
+#include "Components/Rendering/DecalProjector.h"
 #include "Engine/Rendering/IEnvironmentSource.h" // complete type for ImageBasedLightingFeature's unique_ptr
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/SceneReflectionProbeEnvironmentSource.h"
@@ -16843,6 +16854,10 @@ struct PausedNodeViewSetup
     std::optional<AntiAliasingMode> AntiAliasing;
     // Ensures DDGIProbeFeature and applies this volume before Declare when set.
     std::optional<DDGIVolumeDesc> DDGIVolume;
+    // Optional setup hooks for custom node registration, ECS world wiring, or per-frame test data.
+    std::function<void(RenderPipelineNodeRegistry&)> ConfigureRegistryBeforeDefaults;
+    std::function<void(RenderServices&, RenderPipelineNodeRegistry&, ViewId, CameraId)> ConfigureBeforeDeclare;
+    std::function<void(RenderServices&, ViewId)> ConfigurePerFrame;
 };
 
 // True when `device` holds a built compute pipeline with one of the debug names in `names`, which
@@ -16989,7 +17004,11 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
     }
 
     RenderPipelineNodeRegistry registry;
+    if (setup.ConfigureRegistryBeforeDefaults)
+        setup.ConfigureRegistryBeforeDefaults(registry);
     Nodes::RegisterEngineNodeTypes(registry);
+    if (setup.ConfigureBeforeDeclare)
+        setup.ConfigureBeforeDeclare(rs, registry, viewId, camId);
     RenderPipelineBlueprint bp;
     bp.pipelineName = "PausedNodeView";
     bp.worldColorResolveTargetRef = setup.WorldColorResolveTargetRef;
@@ -17025,6 +17044,8 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
         const RenderGraph::RGTexture color = frame.ImportPersistentTexture("PNV.Color", colorDesc);
         const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("PNV.Depth", depthDesc);
         rs.BeginWorldDrawFrame();
+        if (setup.ConfigurePerFrame)
+            setup.ConfigurePerFrame(rs, viewId);
         if (setup.SubmitLight)
         {
             ExtractedLight sun{};
@@ -19003,6 +19024,523 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithScreenSpaceReflectionsAsksForItsCo
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "SSSR_Composite"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_EQ(active->Blocking, 0u) << "SSSR record waited on a pipeline that was not asked for";
+}
+
+// A live view with GaussianSplatting asks for both its project compute and splat draw pipelines during declare
+// once a non-empty splat cloud is present.
+TEST(RenderPipelineDeclareTests, ALiveViewWithGaussianSplattingAsksForItsPipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back(
+        {"GaussianSplatting", "GaussianSplatting",
+         R"({"id":"GaussianSplatting","type":"GaussianSplatting","output":"View.Color"})"});
+
+    const std::optional<PausedViewBuilds> emptyCloud = RunPausedNodeView(setup);
+    if (!emptyCloud)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(emptyCloud->HeldAtDeclare, 0u);
+
+    setup.ConfigureRegistryBeforeDefaults =
+        [](RenderPipelineNodeRegistry& registry)
+    {
+        registry.Register(
+            "GaussianSplatting",
+            []()
+            {
+                auto node = std::make_unique<Nodes::GaussianSplattingNode>();
+                GaussianSplatting::SplatCloud cloud;
+                GaussianSplatting::SplatGaussian splat{};
+                splat.Position = Mathematics::Vector3{0.0f, 0.0f, -5.0f};
+                splat.Scale = Mathematics::Vector3{0.5f, 0.5f, 0.5f};
+                splat.Opacity = 1.0f;
+                splat.ShDc = Mathematics::Vector3{1.0f, 0.5f, 0.25f};
+                cloud.Splats.push_back(splat);
+                node->SetCloud(std::move(cloud));
+                return node;
+            },
+            true);
+    };
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 3u)
+        << "GaussianSplatting must ask for project, sort, and splat draw pipelines at declare";
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.Project"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.Sort"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_EQ(active->Blocking, 0u) << "GaussianSplatting record waited on a pipeline that was not asked for";
+}
+
+// A live view with ParticleMedia enabled and a populated grid asks for its raymarch draw pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithParticleMediaAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.SubmitLight = true;
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"ParticleMedia", "ParticleMedia",
+         R"({"id":"ParticleMedia","type":"ParticleMedia","output":"View.Color","enabled":false})"});
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->Blocking, 0u);
+
+    setup.Passes[1].Json =
+        R"({"id":"ParticleMedia","type":"ParticleMedia","output":"View.Color","enabled":true})";
+    setup.ConfigurePerFrame = [](RenderServices& rs, ViewId)
+    {
+        ParticleMediaStamp stamp{};
+        stamp.PositionWS = Mathematics::Vector3{0.0f, 0.0f, 5.0f};
+        stamp.RadiusMeters = 1.5f;
+        stamp.Density = 1.0f;
+        rs.SubmitParticleMediaStamp(0u, stamp);
+    };
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GT(active->HeldAtDeclare, off->HeldAtDeclare)
+        << "ParticleMedia must ask for its draw pipeline at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "ParticleMedia record waited on a pipeline that was not asked for";
+}
+
+// A live view with volumetric clouds active asks for the shadow and panorama coupling compute pipelines during declare.
+TEST(RenderPipelineDeclareTests,
+     ALiveViewWithVolumetricCloudsWorldCouplingAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.SubmitLight = true;
+    setup.Resources.push_back(
+        {"CloudParams",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":256}})"});
+    setup.Resources.push_back(
+        {"CloudShapeNoise",
+         R"({"kind":"texture","scope":"frame","format":"R16G16B16A16_FLOAT","extent":{"width":4,"height":4,"depth":4},"usage":["storage","shaderResource"]})"});
+    setup.Resources.push_back(
+        {"CloudDetailNoise",
+         R"({"kind":"texture","scope":"frame","format":"R16G16B16A16_FLOAT","extent":{"width":4,"height":4,"depth":4},"usage":["storage","shaderResource"]})"});
+    setup.Resources.push_back(
+        {"CloudShapeNoiseMinMax",
+         R"({"kind":"buffer","scope":"frame","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":32},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"CloudDetailNoiseMinMax",
+         R"({"kind":"buffer","scope":"frame","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":32},"zeroOnCreate":true})"});
+    setup.Passes.push_back(
+        {"VolumetricCloudsParamsUpload", "VolumetricCloudsParamsUpload",
+         R"({"id":"VolumetricCloudsParamsUpload","type":"VolumetricCloudsParamsUpload","buffer":"CloudParams"})"});
+    setup.Passes.push_back(
+        {"VolumetricCloudsWorldCoupling", "VolumetricCloudsWorldCoupling",
+         R"({"id":"VolumetricCloudsWorldCoupling","type":"VolumetricCloudsWorldCoupling","cloudParams":"CloudParams","shapeNoise":"CloudShapeNoise","detailNoise":"CloudDetailNoise","shapeMinMax":"CloudShapeNoiseMinMax","detailMinMax":"CloudDetailNoiseMinMax"})"});
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    PostProcessSettings pp{};
+    pp.CloudsDensityMultiplier = 1.0f;
+    pp.CloudsRadius = 5000.0f;
+    pp.CloudsThickness = 500.0f;
+    ASSERT_TRUE(pp.IsVolumetricCloudsActive());
+    setup.PostProcess = pp;
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 2u)
+        << "VolumetricCloudsWorldCoupling must ask for shadow and panorama compute pipelines at declare";
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsShadow_Pipe"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricCloudsPanorama_Pipe"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_EQ(active->Blocking, 0u)
+        << "VolumetricCloudsWorldCoupling record waited on a pipeline that was not asked for";
+}
+
+// A live view with PathTracing enabled asks for its trace (and denoise when active) compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithPathTracingAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        if (!device->GetCapabilities().supportsRayQuery)
+        {
+            rs.Shutdown();
+            device->Shutdown();
+            GTEST_SKIP() << "Ray queries unavailable on this device";
+        }
+
+        const CameraId camId = rs.Views().AllocateCamera("PTPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("PTPrewarmView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+        rs.Views().SetViewWorldPaused(viewId, false);
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::Identity();
+        camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+        camera.viewProj = camera.proj;
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), kTestCameraRanges);
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "PTPrewarmTest";
+        bp.resources.push_back(
+            {"ExposureHistory",
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":16},"zeroOnCreate":true})"});
+        bp.resources.push_back(
+            {"HDRPathTrace",
+             R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+        bp.passes.push_back(
+            {"PathTracing", "PathTracing", true, true,
+             R"({"id":"PathTracing","type":"PathTracing","input":"View.Color","output":"HDRPathTrace"})"});
+        bp.outputs.push_back({"FinalColor", "HDRPathTrace"});
+
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+
+        auto runDeclare = [&frame, &rs, &instance, &held, &device, viewId](uint64_t frameIndex,
+                                                                           std::vector<std::string>& outBuilt)
+        {
+            frame.BeginFrame(frameIndex);
+            const RenderGraph::RGTexture color = frame.ImportPersistentTexture("PT.Color", ColorTargetDesc());
+            const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("PT.Depth", DepthTargetDesc());
+            rs.BeginWorldDrawFrame();
+            rs.SchedulePathTracing(frame);
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+            const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            const std::set<std::string> warmBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+            instance.Declare(frame, targets, views);
+            const size_t scheduled = held.RunAll();
+            for (const std::string& name : HeldPipelineBuilds::WarmComputePipelineNames(*device))
+                if (!warmBefore.contains(name))
+                    outBuilt.push_back(name);
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            return scheduled;
+        };
+
+        std::vector<std::string> built;
+        EXPECT_EQ(runDeclare(0u, built), 0u);
+
+        ResolvedPathTracingSettings ptSettings{};
+        ptSettings.Enabled = true;
+        ptSettings.Denoise = true;
+        ptSettings.DenoiseStrength = 0.5f;
+        rs.SetWorldPathTracingSettings(0u, ptSettings);
+
+        built.clear();
+        const size_t scheduledActive = runDeclare(1u, built);
+        EXPECT_GE(scheduledActive, 3u);
+        EXPECT_NE(std::ranges::find(built, "PathTracing.Trace"), built.end()) << Joined(built);
+        EXPECT_NE(std::ranges::find(built, "PathTracing.Denoise"), built.end()) << Joined(built);
+        EXPECT_NE(std::ranges::find(built, "PathTracing.EnvCdf"), built.end()) << Joined(built);
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+// A live view with FidelityFX DoF active and its package available asks for all five DoF compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithFidelityFXDofAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"ExposureHistory",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":16},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"HDRPhysicalDoF",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back(
+        {"PhysicalDoF", "FidelityFXDepthOfField",
+         R"({"id":"PhysicalDoF","type":"FidelityFXDepthOfField","input":"View.Color","depth":"View.Depth","exposureBuffer":"ExposureHistory","output":"HDRPhysicalDoF"})"});
+    setup.OutputRefs.push_back("HDRPhysicalDoF");
+    setup.ConfigureBeforeDeclare =
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId, CameraId)
+    {
+        rs.SetPackageAvailabilityQuery([](std::string_view) { return true; });
+    };
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    PostProcessSettings pp{};
+    pp.DofAperture = 2.8f;
+    pp.DofFocusDistance = 5.0f;
+    pp.DofIntensity = 1.0f;
+    ASSERT_TRUE(pp.IsDofActive());
+    setup.PostProcess = pp;
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 5u)
+        << "FidelityFXDepthOfField must ask for all five DoF compute stages at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "FidelityFXDepthOfField record waited on a pipeline that was not asked for";
+}
+
+// A live view with fractional render scale asks for RenderScaleUpscale pipelines during declare when scaling.
+TEST(RenderPipelineDeclareTests, ALiveViewWithRenderScaleUpscaleAsksForItsPipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Width = 64u;
+    setup.Height = 64u;
+    setup.WorldColorResolveTargetRef = "SceneColor";
+    setup.Resources.push_back(
+        {"SceneColor",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource"]})"});
+    setup.Resources.push_back(
+        {"HDRUpscaled",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"basis":"output"},"usage":["renderTarget","shaderResource"]})"});
+    setup.Passes.push_back(
+        {"Upscale", "RenderScaleUpscale",
+         R"({"id":"Upscale","type":"RenderScaleUpscale","input":"SceneColor","output":"HDRUpscaled"})"});
+    setup.OutputRefs.push_back("HDRUpscaled");
+
+    const std::optional<PausedViewBuilds> native = RunPausedNodeView(setup);
+    if (!native)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(native->HeldAtDeclare, 0u);
+
+    setup.RenderScale = 0.5f;
+    const std::optional<PausedViewBuilds> scaled = RunPausedNodeView(setup);
+    ASSERT_TRUE(scaled);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(scaled->Blocking));
+    EXPECT_GE(scaled->HeldAtDeclare, 2u)
+        << "RenderScaleUpscale must ask for spatial upscale and depth upsample at declare";
+    EXPECT_EQ(scaled->Blocking, 0u) << "RenderScaleUpscale record waited on a pipeline that was not asked for";
+}
+
+// A live view with active lens flares asks for the LensFlare draw pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithLensFlareAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"ExposureHistory",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":16},"zeroOnCreate":true})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back({"LensFlare", "LensFlare", R"({"id":"LensFlare","type":"LensFlare"})"});
+
+    const std::optional<PausedViewBuilds> empty = RunPausedNodeView(setup);
+    if (!empty)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    setup.ConfigureBeforeDeclare =
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId, CameraId)
+    {
+        auto& flareFeature = rs.EnsureFeature<LensFlareRenderFeature>();
+        EXPECT_TRUE(flareFeature.Initialize(rs.GetDevice()));
+        ResolvedFlare flare{};
+        flare.WorldPos = Mathematics::WorldPosition(0.0, 0.0, -10.0);
+        flare.Forward = Mathematics::Vector3{0.0f, 0.0f, 1.0f};
+        flare.Intensity = 1.0f;
+        flare.Scale = 1.0f;
+        ResolvedFlareElement elem{};
+        elem.SizeX = 2.0f;
+        elem.SizeY = 2.0f;
+        flare.Elements.push_back(elem);
+        flareFeature.SetFlares({flare});
+    };
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GT(active->HeldAtDeclare, empty->HeldAtDeclare)
+        << "LensFlare must ask for its draw pipeline at declare when flares are active";
+    EXPECT_EQ(active->Blocking, 0u) << "LensFlare record waited on a pipeline that was not asked for";
+}
+
+// A live view attached to an ECS world with a DecalProjector entity asks for its draw pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithDecalProjectorAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    ECS::World world;
+    world.RegisterComponents<Components::WorldTransform, Components::DecalProjector>();
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"ExposureHistory",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":16},"zeroOnCreate":true})"});
+    setup.Passes.push_back({"DecalProjector", "DecalProjector", R"({"id":"DecalProjector","type":"DecalProjector"})"});
+    setup.ConfigureBeforeDeclare =
+        [&world](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId viewId, CameraId)
+    {
+        rs.Views().SetViewWorldId(viewId, world.GetWorldId());
+    };
+
+    const std::optional<PausedViewBuilds> empty = RunPausedNodeView(setup);
+    if (!empty)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(empty->HeldAtDeclare, 0u);
+
+    const ECS::EntityHandle decalEntity = world.CreateEntity();
+    Components::WorldTransform xf{};
+    xf.Position = Mathematics::WorldPosition(0.0, 0.0, 5.0);
+    xf.Basis = Mathematics::Matrix3x3::Identity();
+    world.AddComponent(decalEntity, xf);
+    Components::DecalProjector decal{};
+    decal.Opacity = 1.0f;
+    world.AddComponent(decalEntity, decal);
+    world.ProcessCommands();
+    ASSERT_NE(ECS::World::FindLiveWorld(world.GetWorldId()), nullptr);
+    ASSERT_EQ(world.Query<ECS::Read<Components::DecalProjector>>().Count(), 1u);
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 1u)
+        << "DecalProjector must ask for its graphics pipeline at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "DecalProjector record waited on a pipeline that was not asked for";
+}
+
+// A live view with an active planar reflection plane asks for its composite, visibility, demand, and blur
+// compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithPlanarReflectionAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back(
+        {"PlanarReflection", "PlanarReflection",
+         R"({"id":"PlanarReflection","type":"PlanarReflection","input":"View.Color","output":"View.Color"})"});
+
+    const std::optional<PausedViewBuilds> empty = RunPausedNodeView(setup);
+    if (!empty)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(empty->HeldAtDeclare, 0u);
+
+    setup.ConfigureBeforeDeclare =
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId, CameraId)
+    {
+        auto& planar = rs.EnsureFeature<PlanarReflectionFeature>();
+        PlanarReflectionPlane plane{};
+        plane.EntityId = 1u;
+        plane.Settings.MaxRoughness = 0.5f;
+        plane.Settings.ResolutionScale = 1.0f;
+        plane.WorldToLocal = glm::inverse(
+            glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.0f, 5.0f)));
+        plane.Equation = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+        planar.SyncWorld(rs, 0u, {plane});
+    };
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 4u)
+        << "PlanarReflection must ask for composite, visibility, demand, and blur compute pipelines at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "PlanarReflection record waited on a pipeline that was not asked for";
+}
+
+// A live view with a shadow-casting directional light asks for ShadowMap SDSM reduce, MSM4 compute,
+// and debug thumbnail overlay pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithShadowMapAsksForItsComputeAndOverlayPipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"ShadowData",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":4096}})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back(
+        {"CSM", "ShadowMap",
+         R"({"id":"CSM","type":"ShadowMap","buffer":"ShadowData","cascades":2,"resolution":128})"});
+
+    const std::optional<PausedViewBuilds> noSun = RunPausedNodeView(setup);
+    if (!noSun)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    setup.ConfigureBeforeDeclare =
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId viewId, CameraId)
+    {
+        auto& shadowFeature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig shadowCfg{};
+        shadowCfg.NumCascades = 2;
+        EXPECT_TRUE(shadowFeature.Initialize(rs.GetDevice(), shadowCfg));
+        shadowFeature.SetFilterQuality(ShadowFilterQuality::MSM4);
+        shadowFeature.SetShowThumbnails(true);
+    };
+    setup.ConfigurePerFrame = [](RenderServices& rs, ViewId)
+    {
+        ExtractedLight sun{};
+        sun.type = GameEngine::Components::LightType::Directional;
+        sun.castsLight = 1;
+        sun.castsShadows = 1;
+        sun.directionWS[1] = -1.0f;
+        sun.cascadeCount = 2;
+        rs.SubmitLight(0u, sun);
+        rs.FinalizeWorldLights(0u);
+    };
+
+    const std::optional<PausedViewBuilds> withSun = RunPausedNodeView(setup);
+    ASSERT_TRUE(withSun);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(withSun->Blocking));
+    EXPECT_GT(withSun->HeldAtDeclare, noSun->HeldAtDeclare)
+        << "ShadowMap must ask for SDSM/MSM4/overlay pipelines at declare";
+    EXPECT_EQ(withSun->Blocking, 0u) << "ShadowMap record waited on a pipeline that was not asked for";
+}
+
+// A live view with submitted world-space UI quads asks for its draw pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithWorldSpaceUIAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back(
+        {"WorldSpaceUI", "WorldSpaceUI",
+         R"({"id":"WorldSpaceUI","type":"WorldSpaceUI","output":"View.Color"})"});
+
+    const std::optional<PausedViewBuilds> empty = RunPausedNodeView(setup);
+    if (!empty)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(empty->HeldAtDeclare, 0u);
+
+    setup.ConfigureBeforeDeclare =
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId, CameraId)
+    {
+        WorldSpaceUIQuadSubmission quad{};
+        quad.EntityBits = 1u;
+        quad.OwnerToken = 1u;
+        quad.CenterWS = Mathematics::WorldPosition(0.0, 0.0, 5.0);
+        quad.WidthMeters = 1.0f;
+        quad.HeightMeters = 1.0f;
+        quad.PanelTexture = rs.Textures().GetDefaultWhiteTexture();
+        rs.SetWorldSpaceUIQuads(0u, 1u, {quad});
+    };
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 1u)
+        << "WorldSpaceUI must ask for its draw pipeline at declare when quads are active";
+    EXPECT_EQ(active->Blocking, 0u) << "WorldSpaceUI record waited on a pipeline that was not asked for";
 }
 
 // A live sky view with its height fog on: the declare asks for the draw variant that the record picks,

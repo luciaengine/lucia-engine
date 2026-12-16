@@ -67,6 +67,7 @@ class PathTracingService
     void ResetAccumulation();
 
     bool CanDeclarePass() const;
+    void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings);
 
     Rendering::RenderGraph::RGTexture DeclareViewPass(
         RenderServices& services,

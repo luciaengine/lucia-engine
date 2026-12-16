@@ -763,6 +763,19 @@ bool PathTracingService::CanDeclarePass() const
            m_PointSampler.IsValid();
 }
 
+void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings& settings)
+{
+    if (!m_Device || !settings.Enabled)
+        return;
+    LoadShaders();
+    if (m_TracePipeline.IsValid())
+        m_Device->RequestComputePipeline(m_TracePipeline);
+    if (settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid())
+        m_Device->RequestComputePipeline(m_DenoisePipeline);
+    if (m_EnvCdfPipeline.IsValid())
+        m_Device->RequestComputePipeline(m_EnvCdfPipeline);
+}
+
 PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t viewId, uint32_t width,
                                                                        uint32_t height, bool& outResized)
 {

@@ -144,6 +144,24 @@ void WorldSpaceUINode::Declare(RenderPipelineInstance& instance, const PipelineD
         EnsureResources(dev);
 }
 
+void WorldSpaceUINode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    if (!m_Enabled || ahead.Services.GetWorldSpaceUIQuads(ahead.View.worldId).empty() ||
+        !ahead.Services.Views().FindCameraData(ahead.View.cameraId))
+    {
+        return;
+    }
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    EnsureResources(device);
+    if (m_Pipeline.IsValid())
+    {
+        if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey))
+            device->RequestGraphicsPipeline(m_Pipeline, *key);
+    }
+}
+
 void WorldSpaceUINode::DeclareForView(ViewDeclare& d)
 {
     if (!m_Enabled || !m_Pipeline.IsValid() || !m_LinearSampler.IsValid() || !m_PointSampler.IsValid())

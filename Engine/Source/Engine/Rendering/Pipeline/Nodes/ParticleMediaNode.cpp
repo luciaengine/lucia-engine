@@ -149,6 +149,31 @@ void ParticleMediaNode::Declare(RenderPipelineInstance& instance, const Pipeline
         EnsureResources(dev);
 }
 
+void ParticleMediaNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    if (!m_Enabled)
+        return;
+    if (m_Grid.TotalDensity() <= 1.0e-6f &&
+        ahead.Services.GetWorldParticleMediaStamps(ahead.View.worldId).empty())
+    {
+        return;
+    }
+    const ParticleMediaParams& mp = m_Grid.Params();
+    if (mp.ResX < 2u || mp.ResY < 2u || mp.ResZ < 2u)
+        return;
+    if (!ahead.Services.Views().FindCameraData(ahead.View.cameraId))
+        return;
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    EnsureResources(device);
+    if (m_Pipeline.IsValid())
+    {
+        if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey))
+            device->RequestGraphicsPipeline(m_Pipeline, *key);
+    }
+}
+
 void ParticleMediaNode::DeclareForView(ViewDeclare& d)
 {
     if (!m_Enabled || !m_Pipeline.IsValid() || !m_LinearSampler.IsValid() || !m_PointSampler.IsValid())

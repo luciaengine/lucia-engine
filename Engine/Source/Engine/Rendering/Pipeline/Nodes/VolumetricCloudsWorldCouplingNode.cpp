@@ -235,6 +235,21 @@ bool VolumetricCloudsWorldCouplingNode::EnsurePipelines(IDevice& device)
     return m_PipelinesReady;
 }
 
+void VolumetricCloudsWorldCouplingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const PostProcessSettings& pp =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!device || !pp.IsVolumetricCloudsActive() || pp.CloudsDensityMultiplier <= 0.0f ||
+        pp.CloudsThickness <= 0.0f || !ahead.Services.Views().FindCameraData(ahead.View.cameraId) ||
+        !EnsurePipelines(*device))
+    {
+        return;
+    }
+    device->RequestComputePipeline(m_ShadowPipelineId);
+    device->RequestComputePipeline(m_PanoramaPipelineId);
+}
+
 void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
 {
     auto& rs = d.Services;

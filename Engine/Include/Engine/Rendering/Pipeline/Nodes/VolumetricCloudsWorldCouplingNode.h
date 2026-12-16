@@ -30,6 +30,7 @@ class VolumetricCloudsWorldCouplingNode final : public IRenderPipelineNode
     const char* GetTypeName() const override { return "VolumetricCloudsWorldCoupling"; }
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
     void DeclareForView(ViewDeclare& d) override;
 
   private:

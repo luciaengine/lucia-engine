@@ -225,6 +225,37 @@ void GaussianSplattingNode::Declare(RenderPipelineInstance& instance, const Pipe
         EnsureResources(device);
 }
 
+void GaussianSplattingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    bool hasSplats = !m_Cloud.Empty();
+    if (!hasSplats)
+    {
+        for (const auto& sub : ahead.Services.GetWorldGaussianSplats(ahead.View.worldId))
+        {
+            if (sub.Cloud && !sub.Cloud->Empty())
+            {
+                hasSplats = true;
+                break;
+            }
+        }
+    }
+    if (!hasSplats || !ahead.Services.Views().FindCameraData(ahead.View.cameraId))
+        return;
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    EnsureResources(device);
+    if (m_ProjectPipeline.IsValid())
+        device->RequestComputePipeline(m_ProjectPipeline);
+    if (m_SortPipeline.IsValid())
+        device->RequestComputePipeline(m_SortPipeline);
+    if (m_RenderPipeline.IsValid())
+    {
+        if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey))
+            device->RequestGraphicsPipeline(m_RenderPipeline, *key);
+    }
+}
+
 void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
 {
     const auto worldSplats = d.Services.GetWorldGaussianSplats(d.View.worldId);

@@ -40,6 +40,15 @@ void PathTracingNode::Declare(RenderPipelineInstance& /*instance*/, const Pipeli
 {
 }
 
+void PathTracingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    const ResolvedPathTracingSettings& pt = ahead.Services.GetWorldPathTracingSettings(ahead.View.worldId);
+    PathTracingService* ptService = ahead.Services.GetPathTracingService();
+    if (!pt.Enabled || !ptService || !ahead.Services.Views().FindCameraData(ahead.View.cameraId))
+        return;
+    ptService->RequestPipelinesAhead(pt);
+}
+
 void PathTracingNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture source = d.ResolveTexture(m_InputKey);
