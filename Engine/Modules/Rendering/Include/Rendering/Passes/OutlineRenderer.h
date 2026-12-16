@@ -112,8 +112,11 @@ class OutlineRenderer
 
     /// Declares the pass that blends the outline of `style` around the coverage of `mask` over `target`. The mask
     /// covers the whole target at any size; the thickness counts pixels of `target`.
+    /// When tile classification shaders are available and `forceFullscreen` is false, classifies 8x8 active tiles
+    /// on compute and renders only those tiles via `DrawIndirect`; optionally returns the indirect args buffer.
     bool DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph::RGTexture target, RenderGraph::RGTexture mask,
-                          const OutlineStyle& style, SamplerHandle linearClamp, const char* passName, int32_t phase);
+                          const OutlineStyle& style, SamplerHandle linearClamp, const char* passName, int32_t phase,
+                          RenderGraph::RGBuffer* outIndirectDrawArgs = nullptr, bool forceFullscreen = false);
 
     /// Asks the device for the static and skinned coverage pipelines of a mask of `format` and `samples` with no scene
     /// depth, so the first frame that outlines waits on no pipeline build.
@@ -144,6 +147,8 @@ class OutlineRenderer
     bool LoadPrograms(IDevice& device);
     GraphicsPipelineId MaskPipeline(IDevice& device, MaskMesh mesh, MaskWrite write);
     GraphicsPipelineId CompositePipeline(IDevice& device);
+    ComputePipelineId TileClassifyPipeline(IDevice& device);
+    GraphicsPipelineId TileCompositePipeline(IDevice& device);
 
     IDevice* m_Device = nullptr;
     bool m_ProgramsTried = false;
@@ -153,9 +158,13 @@ class OutlineRenderer
     std::vector<uint8_t> m_MaskAlphaFragment;
     std::vector<uint8_t> m_CompositeVertex;
     std::vector<uint8_t> m_CompositeFragment;
+    std::vector<uint8_t> m_TileClassifyCompute;
+    std::vector<uint8_t> m_TileCompositeVertex;
     std::array<GraphicsPipelineId, static_cast<size_t>(MaskMesh::Count) * static_cast<size_t>(MaskWrite::Count)>
         m_MaskPipelines{};
     GraphicsPipelineId m_CompositePipeline{};
+    ComputePipelineId m_TileClassifyPipeline{};
+    GraphicsPipelineId m_TileCompositePipeline{};
 };
 
 } // namespace GameEngine::Rendering::Passes

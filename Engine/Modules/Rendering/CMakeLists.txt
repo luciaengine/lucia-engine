@@ -1567,6 +1567,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(letterbox_overlay fullscreen_noinput.vert letterbox_overlay.frag)
     # Outline effect: mask draws (static, skinned, alpha-tested) and the composite.
     _ge_add_shaderpkg_graphics(outline_composite fullscreen_noinput.vert outline_composite.frag)
+    _ge_add_shaderpkg_compute(outline_tile_classify outline_tile_classify.comp)
+    _ge_add_shaderpkg_graphics(outline_tile_composite outline_tile_quad.vert outline_composite.frag)
     _ge_add_shaderpkg_graphics(outline_mask outline_mask.vert outline_mask.frag)
     _ge_add_shaderpkg_graphics(outline_mask_skinned outline_mask_skinned.vert outline_mask.frag)
     _ge_add_shaderpkg_graphics(outline_mask_alpha outline_mask_alpha.vert outline_mask_alpha.frag)

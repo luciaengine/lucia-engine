@@ -1,0 +1,89 @@
+#version 450
+
+// Classifies 8x8 mask tiles containing outlined coverage and emits the unique set of
+// overlapping 8x8 target tiles into an indirect DrawIndirect command for outline_tile_quad.vert.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uMask;
+
+layout(set = 0, binding = 1, std430) buffer TileClaimedBlock
+{
+    uint tileClaimed[];
+};
+
+layout(set = 0, binding = 2, std430) writeonly buffer TileListBlock
+{
+    uint tileList[];
+};
+
+layout(set = 0, binding = 3, std430) buffer DrawArgsBlock
+{
+    uint drawArgs[]; // [0]=vertexCount(6), [1]=instanceCount, [2]=firstVertex(0), [3]=firstInstance(0)
+};
+
+layout(push_constant) uniform OutlineTileClassifyPush
+{
+    uvec2 uMaskSize;
+    uvec2 uTargetSize;
+    uvec2 uTargetTiles;
+    uint  uMaskReachTexels;
+    uint  uPad0;
+} pc;
+
+shared uint sTileActive;
+
+void main()
+{
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        sTileActive = 0u;
+    }
+    barrier();
+
+    ivec2 maskTexel = ivec2(gl_GlobalInvocationID.xy);
+    if (maskTexel.x < int(pc.uMaskSize.x) && maskTexel.y < int(pc.uMaskSize.y))
+    {
+        if (texelFetch(uMask, maskTexel, 0).r > 0.25)
+        {
+            atomicOr(sTileActive, 1u);
+        }
+    }
+    barrier();
+
+    if (sTileActive == 0u)
+        return;
+
+    ivec2 maskTileOrigin = ivec2(gl_WorkGroupID.xy) * 8;
+    ivec2 maskTileEnd = min(maskTileOrigin + ivec2(8), ivec2(pc.uMaskSize));
+    int reach = int(pc.uMaskReachTexels);
+    ivec2 expandedMin = max(maskTileOrigin - ivec2(reach), ivec2(0));
+    ivec2 expandedMax = min(maskTileEnd + ivec2(reach), ivec2(pc.uMaskSize));
+
+    vec2 invMask = 1.0 / max(vec2(pc.uMaskSize), vec2(1.0));
+    vec2 uvMin = vec2(expandedMin) * invMask;
+    vec2 uvMax = vec2(expandedMax) * invMask;
+
+    vec2 targetMinPx = uvMin * vec2(pc.uTargetSize);
+    vec2 targetMaxPx = uvMax * vec2(pc.uTargetSize);
+
+    int tx0 = clamp(int(floor(targetMinPx.x / 8.0)), 0, int(pc.uTargetTiles.x) - 1);
+    int ty0 = clamp(int(floor(targetMinPx.y / 8.0)), 0, int(pc.uTargetTiles.y) - 1);
+    int tx1 = clamp(int(floor(max(targetMaxPx.x - 0.001, 0.0) / 8.0)), 0, int(pc.uTargetTiles.x) - 1);
+    int ty1 = clamp(int(floor(max(targetMaxPx.y - 0.001, 0.0) / 8.0)), 0, int(pc.uTargetTiles.y) - 1);
+
+    uint spanX = uint(max(tx1 - tx0 + 1, 0));
+    uint spanY = uint(max(ty1 - ty0 + 1, 0));
+    uint total = spanX * spanY;
+    for (uint k = gl_LocalInvocationIndex; k < total; k += 64u)
+    {
+        uint tx = uint(tx0) + (k % spanX);
+        uint ty = uint(ty0) + (k / spanX);
+        uint flatIdx = ty * pc.uTargetTiles.x + tx;
+        if (atomicExchange(tileClaimed[flatIdx], 1u) == 0u)
+        {
+            uint outIdx = atomicAdd(drawArgs[1], 1u);
+            tileList[outIdx] = (ty << 16u) | (tx & 0xFFFFu);
+        }
+    }
+}
