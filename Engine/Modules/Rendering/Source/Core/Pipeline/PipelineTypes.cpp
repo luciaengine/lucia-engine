@@ -56,6 +56,7 @@ uint64_t HashDescriptorSetLayoutDesc(const DescriptorSetLayoutDesc& desc) noexce
         h = Fnv1a64Value(h, b.imageMultisample);
         // debugName intentionally NOT hashed
     }
+    h = Fnv1a64Value(h, desc.pushDescriptor);
     return h;
 }
 

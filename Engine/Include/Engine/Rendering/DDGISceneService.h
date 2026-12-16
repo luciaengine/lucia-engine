@@ -267,11 +267,12 @@ class DDGISceneService
 
     // Retires every live buffer (deferred destroy) and clears m_Buffers.
     void ReleaseBuffers();
-    // Retires whatever `buffer` held, then creates a fresh device-local buffer
-    // of `bytes` and uploads `data` into it. Returns false (leaving the handle
-    // invalid) on any failure.
+    // Retires whatever `buffer` held, then creates a fresh buffer of `bytes`
+    // using `memoryUsage` and uploads `data` into it. Returns false (leaving
+    // the handle invalid) on any failure.
     bool UploadBuffer(Rendering::BufferHandle& buffer, const void* data, uint64_t bytes,
-                      const char* debugName);
+                      const char* debugName,
+                      Rendering::BufferMemoryUsage memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal);
 
     Rendering::IDevice* m_Device               = nullptr;
     Rendering::MeshGPURegistry* m_MeshRegistry = nullptr;

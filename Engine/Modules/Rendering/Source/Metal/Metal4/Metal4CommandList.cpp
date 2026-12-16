@@ -133,6 +133,7 @@ void Metal4CommandList::Begin()
     m_IsRecording = true;
     m_CurrentPipelineHandle = PipelineHandle{};
     m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    ResetDynamicRasterFromPipeline(m_DynamicRaster, nullptr);
     m_UsesPaddedCountedDraws = false;
     m_PassMayDrawIndirectCount = false;
     m_IndexBuffer = BufferHandle{};
@@ -528,26 +529,20 @@ void Metal4CommandList::EndRenderPass()
 
 void Metal4CommandList::ApplyRenderState()
 {
-    if (m_RenderEncoder == nullptr || !m_CurrentPipelineHandle.IsValid() ||
-        m_AppliedRenderPipeline == m_CurrentPipelineHandle)
+    if (m_RenderEncoder == nullptr || !m_CurrentPipelineHandle.IsValid())
+        return;
+    const bool samePipeline = (m_AppliedRenderPipeline == m_CurrentPipelineHandle);
+    if (samePipeline && !m_DynamicRaster.NeedsApply)
         return;
     const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle);
     // A sticky pipeline made for other attachment formats waits for the pass's own SetPipeline:
     // Metal validates the formats when the pipeline binds.
     if (pipeline == nullptr || pipeline->renderPipeline == nullptr || pipeline->formatKey != m_PassTargets.FormatKey)
         return;
-    m_RenderEncoder->setRenderPipelineState(pipeline->renderPipeline);
-    if (MTL::DepthStencilState* depthState = SelectDepthStencilState(m_Device, *pipeline, m_PassTargets))
-        m_RenderEncoder->setDepthStencilState(depthState);
-    m_RenderEncoder->setCullMode(pipeline->cullMode);
-    m_RenderEncoder->setFrontFacingWinding(pipeline->winding);
-    m_RenderEncoder->setTriangleFillMode(pipeline->fillMode);
-    m_RenderEncoder->setDepthClipMode(pipeline->depthClipMode);
-    // Vulkan bakes the depth bias into the pipeline; Metal sets it on the encoder.
-    if (pipeline->depthBiasEnable)
-        m_RenderEncoder->setDepthBias(pipeline->depthBiasConstant, pipeline->depthBiasSlope, pipeline->depthBiasClamp);
-    else
-        m_RenderEncoder->setDepthBias(0.0f, 0.0f, 0.0f);
+    if (!samePipeline)
+        m_RenderEncoder->setRenderPipelineState(pipeline->renderPipeline);
+    ApplyDynamicRasterToEncoder(m_RenderEncoder, m_Device, m_DynamicRaster, *pipeline, pipeline->fillMode, m_PassTargets);
+    m_DynamicRaster.NeedsApply = false;
     m_AppliedRenderPipeline = m_CurrentPipelineHandle;
 }
 
@@ -585,6 +580,10 @@ void Metal4CommandList::SetPipeline(PipelineHandle pipeline)
     m_CurrentPipelineHandle = pipeline;
     const MetalPipeline* mp = m_Device.GetMetalPipeline(pipeline);
     m_PrimitiveType = PrimitiveTypeOf(mp);
+    const bool hadDynamicOverride = m_DynamicRaster.Overridden;
+    ResetDynamicRasterFromPipeline(m_DynamicRaster, mp);
+    if (hadDynamicOverride)
+        m_DynamicRaster.NeedsApply = true;
     m_UsesPaddedCountedDraws = mp != nullptr && mp->UsesPaddedCountedDraws;
     if (mp == nullptr)
         return;
@@ -1195,6 +1194,128 @@ void Metal4CommandList::SetScissor(uint32_t x, uint32_t y, uint32_t width, uint3
 void Metal4CommandList::SetDepthBounds(float /*minDepth*/, float /*maxDepth*/)
 {
     // The engine gates the depth-bounds test on a capability that Metal does not report.
+}
+
+void Metal4CommandList::SetCullMode(CullModeFlags cullMode)
+{
+    m_DynamicRaster.CullMode = MetalMappings::ToMTLCullMode(cullMode);
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+        m_RenderEncoder->setCullMode(m_DynamicRaster.CullMode);
+    else
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void Metal4CommandList::SetFrontFace(FrontFace frontFace)
+{
+    m_DynamicRaster.Winding = MetalMappings::ToMTLWinding(frontFace);
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+        m_RenderEncoder->setFrontFacingWinding(m_DynamicRaster.Winding);
+    else
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void Metal4CommandList::SetDepthBiasEnable(bool enable)
+{
+    m_DynamicRaster.DepthBiasEnable = enable;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (enable)
+            m_RenderEncoder->setDepthBias(m_DynamicRaster.DepthBiasConstant, m_DynamicRaster.DepthBiasSlope,
+                                          m_DynamicRaster.DepthBiasClamp);
+        else
+            m_RenderEncoder->setDepthBias(0.0f, 0.0f, 0.0f);
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void Metal4CommandList::SetDepthBias(float constantFactor, float clamp, float slopeFactor)
+{
+    m_DynamicRaster.DepthBiasConstant = constantFactor;
+    m_DynamicRaster.DepthBiasClamp = clamp;
+    m_DynamicRaster.DepthBiasSlope = slopeFactor;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr && m_DynamicRaster.DepthBiasEnable)
+        m_RenderEncoder->setDepthBias(constantFactor, slopeFactor, clamp);
+    else if (m_RenderEncoder == nullptr)
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void Metal4CommandList::SetDepthClampEnable(bool enable)
+{
+    m_DynamicRaster.DepthClipMode = enable ? MTL::DepthClipModeClamp : MTL::DepthClipModeClip;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+        m_RenderEncoder->setDepthClipMode(m_DynamicRaster.DepthClipMode);
+    else
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void Metal4CommandList::SetDepthTestEnable(bool enable)
+{
+    m_DynamicRaster.DepthTestEnable = enable;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle))
+        {
+            if (MTL::DepthStencilState* dss =
+                    SelectDynamicDepthStencilState(m_Device, m_DynamicRaster, *pipeline, m_PassTargets))
+                m_RenderEncoder->setDepthStencilState(dss);
+        }
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void Metal4CommandList::SetDepthWriteEnable(bool enable)
+{
+    m_DynamicRaster.DepthWriteEnable = enable;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle))
+        {
+            if (MTL::DepthStencilState* dss =
+                    SelectDynamicDepthStencilState(m_Device, m_DynamicRaster, *pipeline, m_PassTargets))
+                m_RenderEncoder->setDepthStencilState(dss);
+        }
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void Metal4CommandList::SetDepthCompareOp(CompareOp compareOp)
+{
+    m_DynamicRaster.DepthCompare = MetalMappings::ToMTLCompareFunction(compareOp);
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle))
+        {
+            if (MTL::DepthStencilState* dss =
+                    SelectDynamicDepthStencilState(m_Device, m_DynamicRaster, *pipeline, m_PassTargets))
+                m_RenderEncoder->setDepthStencilState(dss);
+        }
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void Metal4CommandList::SetPrimitiveTopology(PrimitiveTopology topology)
+{
+    m_PrimitiveType = MetalMappings::ToMTLPrimitiveType(topology);
 }
 
 // ---------------------------------------------------------------------------

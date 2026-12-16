@@ -110,6 +110,15 @@ class Metal4CommandList : public CommandList
     void SetViewport(float x, float y, float width, float height) override;
     void SetScissor(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
     void SetDepthBounds(float minDepth, float maxDepth) override;
+    void SetCullMode(CullModeFlags cullMode) override;
+    void SetFrontFace(FrontFace frontFace) override;
+    void SetDepthBiasEnable(bool enable) override;
+    void SetDepthBias(float constantFactor, float clamp, float slopeFactor) override;
+    void SetDepthClampEnable(bool enable) override;
+    void SetDepthTestEnable(bool enable) override;
+    void SetDepthWriteEnable(bool enable) override;
+    void SetDepthCompareOp(CompareOp compareOp) override;
+    void SetPrimitiveTopology(PrimitiveTopology topology) override;
 
     void Barrier(const ResourceBarrier& barrier) override;
     void BarrierBatch(const std::vector<ResourceBarrier>& barriers) override;
@@ -209,6 +218,7 @@ class Metal4CommandList : public CommandList
     // The render pipeline whose state the open render encoder has; reset per encoder.
     PipelineHandle m_AppliedRenderPipeline{};
     MTL::PrimitiveType m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    MetalDynamicRasterState m_DynamicRaster{};
     bool m_UsesPaddedCountedDraws = false;
     bool m_PassMayDrawIndirectCount = false;
     BufferHandle m_IndexBuffer{};

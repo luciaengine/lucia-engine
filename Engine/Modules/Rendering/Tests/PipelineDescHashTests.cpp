@@ -491,6 +491,12 @@ TEST(DescriptorSetLayoutHash, ImageShapeBitsChangeTheHash)
     PipelineCache cache;
     EXPECT_NE(cache.InternDescriptorSetLayout(base).Value,
               cache.InternDescriptorSetLayout(multisampled).Value);
+
+    DescriptorSetLayoutDesc push = base;
+    push.pushDescriptor = true;
+    EXPECT_NE(HashDescriptorSetLayoutDesc(push), baseHash);
+    EXPECT_NE(cache.InternDescriptorSetLayout(push).Value,
+              cache.InternDescriptorSetLayout(base).Value);
 }
 
 TEST(PipelineCache_Intern, DescriptorSetLayoutIdempotent)

@@ -119,6 +119,7 @@ namespace Rendering {
         void SetConstants(uint32_t slot, size_t size, const void* data) override;
         void SetConstants(uint32_t slot, uint32_t offset, size_t size, const void* data) override;
         void BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline) override;
+        void PushDescriptorSet(uint32_t set, PipelineHandle pipeline, std::span<const DescriptorWrite> writes) override;
         void BindDescriptorBuffers(const DescriptorBufferBinding* bindings, uint32_t count) override;
         void SetDescriptorBufferOffsets(PipelineHandle pipeline,
                                         uint32_t firstSet,
@@ -166,6 +167,17 @@ namespace Rendering {
 
         // Depth bounds
         void SetDepthBounds(float minDepth, float maxDepth) override;
+
+        // Dynamic raster and depth state overrides
+        void SetCullMode(CullModeFlags cullMode) override;
+        void SetFrontFace(FrontFace frontFace) override;
+        void SetDepthBiasEnable(bool enable) override;
+        void SetDepthBias(float constantFactor, float clamp, float slopeFactor) override;
+        void SetDepthClampEnable(bool enable) override;
+        void SetDepthTestEnable(bool enable) override;
+        void SetDepthWriteEnable(bool enable) override;
+        void SetDepthCompareOp(CompareOp compareOp) override;
+        void SetPrimitiveTopology(PrimitiveTopology topology) override;
 
         // Variable rate shading
         void SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner, ShadingRateCombiner attachmentCombiner) override;

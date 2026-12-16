@@ -1467,7 +1467,7 @@ bool GPUDrawStreamBuilder::EnsureArenaBuffers()
             records.usage = static_cast<uint32_t>(BufferUsage::Storage)
                           | static_cast<uint32_t>(BufferUsage::Indirect)
                           | static_cast<uint32_t>(BufferUsage::TransferDst);
-            if (m_Device->GetCapabilities().staticMeshletDrawLimit != 0)
+            if (m_Device->GetCapabilities().supportsBufferDeviceAddress)
                 records.usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
             records.memoryUsage = BufferMemoryUsage::DeviceLocal;
             records.debugName   = "GPUDrawStream.SharedRecords";

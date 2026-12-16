@@ -135,14 +135,23 @@ TEST(RenderingRecordCacheThreaded, SharedDepthPipelineIdConcurrentInsertsConverg
         bool                 Bias;
         FrontFace            Winding;
     };
-    const VertexAttributeFlags kNonSkinned =
+    const VertexAttributeFlags kBase =
         VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal;
-    const VertexAttributeFlags kSkinned =
-        VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal
-        | VertexAttributeFlags::HasJoints | VertexAttributeFlags::HasWeights;
+    const VertexAttributeFlags kSkin =
+        VertexAttributeFlags::HasJoints | VertexAttributeFlags::HasWeights;
+    const std::array<VertexAttributeFlags, 8> flagVariants{
+        kBase,
+        kBase | VertexAttributeFlags::HasTangent,
+        kBase | VertexAttributeFlags::HasColor,
+        kBase | VertexAttributeFlags::HasUV1,
+        kBase | kSkin,
+        kBase | VertexAttributeFlags::HasTangent | kSkin,
+        kBase | VertexAttributeFlags::HasColor | kSkin,
+        kBase | VertexAttributeFlags::HasUV1 | kSkin,
+    };
 
     std::vector<Key> matrix;
-    for (auto flags : {kNonSkinned, kSkinned})
+    for (auto flags : flagVariants)
         for (auto cull : {CullModeFlagBits::Back, CullModeFlagBits::None, CullModeFlagBits::Front})
             for (bool bias : {false, true})
                 for (auto winding : {FrontFace::CounterClockwise, FrontFace::Clockwise})
@@ -177,11 +186,14 @@ TEST(RenderingRecordCacheThreaded, SharedDepthPipelineIdConcurrentInsertsConverg
             << "post-race serial lookup disagrees on key " << i;
     }
 
-    // No lost/duplicated inserts: every distinct key resolved to its own pipeline.
+    // No lost/duplicated inserts: every canonical key resolved to its own pipeline.
     std::unordered_set<uint32_t> ids;
     for (size_t i = 0; i < matrix.size(); ++i)
         ids.insert(results[0][i].Value);
-    EXPECT_EQ(ids.size(), matrix.size())
+    const size_t expectedUnique = device->GetCapabilities().supportsDynamicRasterState
+        ? flagVariants.size()
+        : matrix.size();
+    EXPECT_EQ(ids.size(), expectedUnique)
         << "concurrent inserts merged or lost distinct shared-depth pipelines";
 
     rs.Shutdown();

@@ -341,6 +341,7 @@ layout(push_constant) uniform InstancedPC
     uint     ge_pad;
 #ifdef GE_INDEXED_DEPTH_OWNER_MESH_FORWARD
     uint64_t ge_coreAddress;
+    uint64_t ge_tangentAddress;
     uint64_t ge_colorAddress;
     uint64_t ge_indexAddress;
     uint64_t ge_workAddress;

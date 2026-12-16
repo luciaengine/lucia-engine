@@ -1,7 +1,8 @@
-#version 450
+#version 460
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 
-#define STATE_BINDING 4
 #include "state.glsl"
 
 layout(local_size_x=64) in;
@@ -15,10 +16,10 @@ struct Draw
     uint firstInstance;
 };
 
-layout(std430, set=0, binding=0) readonly buffer Source { Draw records[]; } source;
-layout(std430, set=0, binding=1) buffer Masks { uint words[]; } masks;
-layout(std430, set=0, binding=2) buffer Offsets { uint offsets[]; } runs;
-layout(std430, set=0, binding=3) writeonly buffer Output { uvec4 items[]; } outputWork;
+layout(buffer_reference, std430, buffer_reference_align=4) readonly buffer SourceRef { Draw records[]; };
+layout(buffer_reference, std430, buffer_reference_align=4) buffer MasksRef { uint words[]; };
+layout(buffer_reference, std430, buffer_reference_align=4) buffer OffsetsRef { uint offsets[]; };
+layout(buffer_reference, std430, buffer_reference_align=16) writeonly buffer OutputRef { uvec4 items[]; };
 shared uint prefix[64];
 
 uint lowBits(uint count)
@@ -28,6 +29,12 @@ uint lowBits(uint count)
 
 void main()
 {
+    MeshReplayRootArgs args = MeshReplayRootArgs(packet.rootArgsAddr);
+    ReplayState state = ReplayState(args.stateAddr);
+    SourceRef source = SourceRef(args.recordsAddr);
+    MasksRef masks = MasksRef(args.masksAddr);
+    OffsetsRef runs = OffsetsRef(args.offsetsAddr);
+    OutputRef outputWork = OutputRef(args.outputAddr);
     if (packet.emit == 3u)
     {
         uint slot = gl_GlobalInvocationID.x;

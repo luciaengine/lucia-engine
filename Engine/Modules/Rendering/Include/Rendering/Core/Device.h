@@ -982,6 +982,18 @@ struct RenderingDeviceCapabilities
     // VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT and any caller wanting
     // to take BufferHandle addresses via IDevice::GetBufferDeviceAddress.
     bool supportsBufferDeviceAddress = false;
+    // True when the backend supports push descriptor sets (Vulkan
+    // VK_KHR_push_descriptor / core 1.4). Allows writing ephemeral descriptors
+    // inline in the command stream without allocating or caching a set.
+    bool supportsPushDescriptors = false;
+    uint32_t maxPushDescriptors = 0;
+    // True when the backend supports dynamic cull mode, front face, depth bias,
+    // depth test/write/compare, and primitive topology changes per draw
+    // (Vulkan 1.3 core extended dynamic state 1/2, or Metal encoder state).
+    bool supportsDynamicRasterState = false;
+    // True when the backend supports dynamic depth clamp per draw
+    // (VK_EXT_extended_dynamic_state3 depthClampEnable, or Metal setDepthClipMode).
+    bool supportsDynamicDepthClamp = false;
     // True when DrawIndexedIndirectCount honors the GPU-side count buffer
     // (Vulkan 1.2 drawIndirectCount; Metal through an indirect command buffer
     // run over a GPU-written execution range). False when the backend emulates
@@ -1511,6 +1523,7 @@ struct DescriptorSetLayoutDesc
 {
     std::vector<DescriptorBinding> bindings;
     const char* debugName = nullptr;
+    bool pushDescriptor = false;
 };
 
 // Pool-level descriptor set creation flags (extensible).
@@ -1774,6 +1787,29 @@ struct ColorBlendState
 struct DynamicStateInfo
 {
     std::vector<DynamicState> states;
+};
+
+// Per-draw rasterizer, depth, and topology overrides applied by MaterialBinder
+// when the device supports dynamic raster state (Vulkan 1.3+ / Metal), collapsing
+// those dimensions out of PipelineVariantCache keys.
+struct DynamicRasterState
+{
+    bool Active = false;
+    CullModeFlags CullMode = CullModeFlagBits::Back;
+    FrontFace Winding = FrontFace::CounterClockwise;
+    bool DepthBiasEnable = false;
+    float DepthBiasConstant = 0.0f;
+    float DepthBiasClamp = 0.0f;
+    float DepthBiasSlope = 0.0f;
+    bool DepthClampEnable = false;
+    bool HasDepthOverride = false;
+    bool DepthTestEnable = true;
+    bool DepthWriteEnable = true;
+    CompareOp DepthCompareOp = CompareOp::GreaterOrEqual;
+    bool HasTopology = false;
+    PrimitiveTopology Topology = PrimitiveTopology::TriangleList;
+
+    friend bool operator==(const DynamicRasterState&, const DynamicRasterState&) = default;
 };
 
 // Enhanced Pipeline description with structured state

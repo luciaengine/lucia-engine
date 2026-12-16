@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include "Rendering/Common/Utils.h"
+#include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 
 #include "Memory/AllocationCountScope.h"
@@ -52,6 +54,23 @@ TEST(DescriptorSetCache, ContentsThatShareAKeyKeepTheirOwnSets)
     EXPECT_EQ(cache.Insert(sharedKey, layout, second, secondSet), secondSet);
     EXPECT_EQ(cache.Find(sharedKey, layout, second), secondSet);
     EXPECT_FALSE(cache.Find(sharedKey, layout, first).IsValid()) << "the replaced content still has a set";
+}
+
+TEST(DescriptorSetCache, PushDescriptorFlagSeparatesCacheKeys)
+{
+    DescriptorSetCache cache;
+    const DescriptorSetLayoutDesc regular = StorageBufferLayout();
+    DescriptorSetLayoutDesc push = regular;
+    push.pushDescriptor = true;
+
+    const DescriptorWrite writes[] = {StorageBufferWrite(BufferHandle(1))};
+    const uint64_t regularKey = DescriptorSetCache::HashContent(regular, writes);
+    const uint64_t pushKey = DescriptorSetCache::HashContent(push, writes);
+    EXPECT_NE(pushKey, regularKey);
+
+    const DescriptorSetHandle regularSet(21);
+    ASSERT_EQ(cache.Insert(regularKey, regular, writes, regularSet), regularSet);
+    EXPECT_FALSE(cache.Find(regularKey, push, writes).IsValid());
 }
 
 TEST(DescriptorSetCache, SetThatLosesItsKeyExpiresOnTheAgeRule)
@@ -256,4 +275,81 @@ TEST(TestDeviceOfInterface, IsNoDeviceWhenGraphicsApiOverrideNamesAnotherInterfa
                        skipReason);
         EXPECT_FALSE(skipReason.empty());
     }
+}
+
+TEST(PushDescriptorSupport, RecordsPushDescriptorSetOnCapableDevice)
+{
+    DeviceDesc deviceDesc{};
+    deviceDesc.preferredAPI = GraphicsAPI::Vulkan;
+    deviceDesc.enableDynamicRendering = true;
+    deviceDesc.enableSwapchain = false;
+    std::string skipReason;
+    const std::unique_ptr<IDevice> device = GameEngine::TestUtils::CreateTestDeviceOfInterface(deviceDesc, skipReason);
+    if (!device)
+        GTEST_SKIP() << skipReason;
+
+    if (!device->GetCapabilities().supportsPushDescriptors)
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "supportsPushDescriptors is false on this device";
+    }
+    EXPECT_GT(device->GetCapabilities().maxPushDescriptors, 0u);
+
+    const std::vector<uint8_t> cs = Utils::LoadShaderFile("ubo_copy.comp.spv");
+    if (cs.empty())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "ubo_copy.comp.spv not staged";
+    }
+
+    DescriptorSetLayoutDesc setLayout{};
+    setLayout.pushDescriptor = true;
+    setLayout.bindings.push_back({.binding = 0, .type = DescriptorType::UniformBuffer, .count = 1, .shaderStages = kShaderStageCompute});
+    setLayout.bindings.push_back({.binding = 1, .type = DescriptorType::StorageBuffer, .count = 1, .shaderStages = kShaderStageCompute});
+    setLayout.debugName = "Test.PushDescriptorComputeLayout";
+
+    PipelineDesc pd{};
+    pd.type = PipelineType::Compute;
+    pd.computeShader = cs;
+    pd.descriptorSetLayouts.push_back(setLayout);
+    pd.debugName = "Test.PushDescriptorComputePipeline";
+    const PipelineHandle pipeline = device->CreatePipeline(pd);
+    ASSERT_TRUE(pipeline.IsValid());
+
+    const uint32_t uboValue = 0x12345678u;
+    const BufferHandle ubo = device->CreateBuffer(
+        {.size = sizeof(uboValue),
+         .usage = static_cast<uint32_t>(BufferUsage::Uniform),
+         .memoryUsage = BufferMemoryUsage::Upload,
+         .debugName = "Test.PushUbo"});
+    const BufferHandle ssbo = device->CreateBuffer(
+        {.size = sizeof(uboValue),
+         .usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc),
+         .memoryUsage = BufferMemoryUsage::DeviceLocal,
+         .debugName = "Test.PushSsbo"});
+    ASSERT_TRUE(ubo.IsValid() && ssbo.IsValid());
+    device->UpdateBuffer(ubo, 0, sizeof(uboValue), &uboValue);
+
+    ASSERT_TRUE(device->BeginFrame());
+    {
+        auto cmd = device->CreateCommandList(IDevice::QueueType::Compute);
+        ASSERT_NE(cmd, nullptr);
+        cmd->Begin();
+        cmd->SetPipeline(pipeline);
+        const std::array<DescriptorWrite, 2> writes{{
+            {.Binding = 0, .Type = DescriptorType::UniformBuffer, .Buffer = ubo, .Range = sizeof(uboValue)},
+            {.Binding = 1, .Type = DescriptorType::StorageBuffer, .Buffer = ssbo, .Range = sizeof(uboValue)},
+        }};
+        cmd->PushDescriptorSet(0, pipeline, writes);
+        cmd->Dispatch(1, 1, 1);
+        cmd->End();
+        device->ExecuteCommandLists({cmd.get()});
+    }
+    device->FinalizeFrame();
+    device->WaitForIdle();
+
+    device->DestroyBuffer(ubo);
+    device->DestroyBuffer(ssbo);
+    device->DestroyPipeline(pipeline);
+    device->Shutdown();
 }

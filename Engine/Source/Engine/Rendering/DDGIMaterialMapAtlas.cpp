@@ -599,7 +599,8 @@ void DDGIMaterialMapAtlas::UploadTable()
     desc.size        = rows.size() * sizeof(TableRow);
     desc.usage       = static_cast<uint32_t>(Rendering::BufferUsage::Storage) |
                        static_cast<uint32_t>(Rendering::BufferUsage::TransferDst);
-    desc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+    desc.memoryUsage = Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred;
+    desc.flags       = Rendering::BufferCreateFlags::PersistentlyMapped;
     desc.persistent  = true;
     desc.debugName   = "DDGI.MaterialMapTable";
     m_TableBuffer    = m_Device->CreateBuffer(desc);

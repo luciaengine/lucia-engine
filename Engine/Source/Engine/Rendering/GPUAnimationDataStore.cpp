@@ -199,7 +199,7 @@ bool GPUAnimationDataStore::UploadClipBuffers(const std::vector<GPUClipHeader>& 
 {
     BufferDesc description{};
     description.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst);
-    description.memoryUsage = BufferMemoryUsage::Upload;
+    description.memoryUsage = BufferMemoryUsage::UploadDeviceLocalPreferred;
     description.flags = BufferCreateFlags::PersistentlyMapped;
     description.persistent = true;
     const size_t headerBytes = headers.size() * sizeof(GPUClipHeader);

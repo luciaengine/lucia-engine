@@ -4028,6 +4028,8 @@ TEST_F(MaterialPipelineCompilationTest, AnEqualKeyAndAMaterialKeyKeepTheirOwnPas
     doc.materialName = "TwinDepthTestPBR";
     doc.lightingModel = "StandardPBR";
     doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    doc.alphaMode = MaterialAlphaMode::Mask;
+    doc.properties["alphaCutoff"] = 0.5f;
     Material* mat = m_rs->Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
     ASSERT_NE(mat, nullptr);
     auto& variants = m_rs->Materials().Variants();
@@ -4235,13 +4237,16 @@ TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
     const VertexAttributeFlags vf = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
     const MaterialKeyword passKw = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
 
+    PipelineFormatKey fkDraw = fk;
+    fkDraw.RasterizationSamples = 4u;
+
     std::vector<Logger::LogMessage> records;
     {
         TestLog::ScopedEngineLogCapture capture(&records, Logger::LogLevel::Debug);
         Logger::Log::Debug("variant request capture live");
         variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fk,
                                   PipelineVariantCache::VariantRequestKind::Warm);
-        variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::Clockwise, fk,
+        variants.WarmColorVariant(*mat, vf, PrimitiveTopology::TriangleList, passKw, FrontFace::CounterClockwise, fkDraw,
                                   PipelineVariantCache::VariantRequestKind::Draw);
         Logger::Log::Flush();
     }
@@ -4254,7 +4259,7 @@ TEST_F(MaterialPipelineCompilationTest, WarmRequestLogsNoVariantMiss)
     const Logger::LogMessage* miss = TestLog::FirstRecordContaining(records, "[VariantMiss]");
     ASSERT_NE(miss, nullptr);
     EXPECT_EQ(miss->Level, Logger::LogLevel::Info);
-    EXPECT_NE(miss->Message.find("winding=1"), std::string::npos) << "the miss is the draw request's winding";
+    EXPECT_NE(miss->Message.find("samples=4"), std::string::npos) << "the miss is the draw request's sample count";
 }
 
 // WarmPrepassVariant compiles the camera-prepass depth variant on a miss, requests its backend

@@ -570,7 +570,7 @@ Rendering::BufferHandle SceneAccelerationStructureService::PublishMeshGeometry()
         Rendering::BufferDesc desc{};
         desc.size        = static_cast<uint64_t>(newCapacity) * sizeof(MeshGeometryDescGPU);
         desc.usage       = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
-        desc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+        desc.memoryUsage = Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred;
         desc.flags       = Rendering::BufferCreateFlags::PersistentlyMapped;
         desc.debugName   = "SceneAS.MeshGeometry";
         const Rendering::BufferHandle newBuffer = m_Device->CreateBuffer(desc);

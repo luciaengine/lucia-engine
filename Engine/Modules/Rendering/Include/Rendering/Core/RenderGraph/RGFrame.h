@@ -345,11 +345,20 @@ class RGPrepareContext
     {
         return m_Context.GetOrCreatePipelineVariant(pipeline);
     }
+    template <typename T>
+    uint64_t AllocRootArgs(const T& value, uint64_t align = 16) const
+    {
+        return m_UploadRing ? m_UploadRing->AllocateRootArgs(value, align) : 0;
+    }
 
   private:
     friend class RGFrame;
-    explicit RGPrepareContext(const RGContext& context) : m_Context(context) {}
+    explicit RGPrepareContext(const RGContext& context, RGUploadRing* uploadRing = nullptr)
+        : m_Context(context), m_UploadRing(uploadRing)
+    {
+    }
     RGContext m_Context;
+    RGUploadRing* m_UploadRing = nullptr;
 };
 
 // ── Recording rules (pure; pinned by unit tests) ────────────────────────────
@@ -617,6 +626,11 @@ class RGFrame
         static_assert(std::is_trivially_copyable_v<T>, "upload data must be trivially copyable");
         const RGUploadRing::Alloc a = m_UploadRing->Allocate(sizeof(T), alignof(T) > 256 ? alignof(T) : 256);
         return TypedUpload<T>{static_cast<T*>(a.Ptr), a.Buffer, a.Offset};
+    }
+    template <typename T>
+    uint64_t AllocRootArgs(const T& value, uint64_t align = 16)
+    {
+        return m_UploadRing ? m_UploadRing->AllocateRootArgs(value, align) : 0;
     }
 
     /// Allocates pass state that survives preparation and recording until the next frame reset.

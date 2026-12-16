@@ -760,18 +760,38 @@ void VulkanCommandList::SetPipeline(PipelineHandle pipeline)
         // reads it off the same RenderPassDesc the primary is begun with); a
         // forked pass that attaches depth read-only is not hypothetical.
         if (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS
-            && (m_DynamicRenderingBegun || m_LegacyRenderPassBegun || m_IsSecondary)
-            && m_Device->GetCmdSetDepthWriteEnable())
+            && (m_DynamicRenderingBegun || m_LegacyRenderPassBegun || m_IsSecondary))
         {
-            auto setDepthWriteEnable = m_Device->GetCmdSetDepthWriteEnable();
-            if (m_DepthReadOnly)
+            const VulkanPipeline* vp = GetVulkanPipeline(pipeline);
+            if (m_Device->GetCmdSetDepthWriteEnable())
             {
-                setDepthWriteEnable(m_CommandBuffer, VK_FALSE);
+                auto setDepthWriteEnable = m_Device->GetCmdSetDepthWriteEnable();
+                if (m_DepthReadOnly)
+                    setDepthWriteEnable(m_CommandBuffer, VK_FALSE);
+                else if (vp)
+                    setDepthWriteEnable(m_CommandBuffer, vp->depthWriteEnable ? VK_TRUE : VK_FALSE);
             }
-            else if (const VulkanPipeline* vp = GetVulkanPipeline(pipeline))
+            if (vp && m_Device->SupportsDynamicRasterState())
             {
-                setDepthWriteEnable(m_CommandBuffer, vp->depthWriteEnable ? VK_TRUE : VK_FALSE);
+                m_Device->GetCmdSetCullMode()(m_CommandBuffer, VulkanMappings::TranslateCullMode(vp->cullMode));
+                m_Device->GetCmdSetFrontFace()(m_CommandBuffer, VulkanMappings::TranslateFrontFace(vp->frontFace));
+                m_Device->GetCmdSetDepthBiasEnable()(m_CommandBuffer, vp->depthBiasEnable ? VK_TRUE : VK_FALSE);
+                vkCmdSetDepthBias(m_CommandBuffer, vp->depthBiasConstantFactor, vp->depthBiasClamp,
+                                  vp->depthBiasSlopeFactor);
+                m_Device->GetCmdSetDepthTestEnable()(m_CommandBuffer, vp->depthTestEnable ? VK_TRUE : VK_FALSE);
+                m_Device->GetCmdSetDepthCompareOp()(m_CommandBuffer, VulkanMappings::TranslateCompareOp(vp->depthCompareOp));
+                if (!vp->isMeshPipeline)
+                {
+                    m_Device->GetCmdSetPrimitiveTopology()(
+                        m_CommandBuffer, VulkanMappings::TranslatePrimitiveTopology(vp->topology));
+                }
             }
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+            if (vp && m_Device->SupportsDynamicDepthClamp() && m_Device->GetCmdSetDepthClampEnableEXT())
+            {
+                m_Device->GetCmdSetDepthClampEnableEXT()(m_CommandBuffer, vp->depthClampEnable ? VK_TRUE : VK_FALSE);
+            }
+#endif
         }
 
         // Refined policy: only invalidate descriptor cache if pipeline layout changed
@@ -1208,6 +1228,19 @@ bool VulkanCommandList::SetPushConstantsById(uint32_t rangeId, const void* data,
     vkCmdPushConstants(m_CommandBuffer, pipelineLayout, stages, range.offset + offset, static_cast<uint32_t>(size), data);
 
     return true;
+}
+
+void VulkanCommandList::PushDescriptorSet(uint32_t set, PipelineHandle pipeline, std::span<const DescriptorWrite> writes)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || !pipeline.IsValid() || writes.empty())
+        return;
+    VkPipelineLayout vkLayout = m_Device->GetPipelineLayout(pipeline);
+    if (vkLayout == VK_NULL_HANDLE)
+        return;
+    const VkPipelineBindPoint bindPoint = m_Device->GetPipelineType(pipeline) == PipelineType::Compute
+        ? VK_PIPELINE_BIND_POINT_COMPUTE
+        : VK_PIPELINE_BIND_POINT_GRAPHICS;
+    m_Device->PushDescriptorSet(m_CommandBuffer, bindPoint, vkLayout, set, writes);
 }
 
 void VulkanCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline)
@@ -3221,6 +3254,82 @@ void VulkanCommandList::SetDepthBounds(float minDepth, float maxDepth)
         return;
     }
     vkCmdSetDepthBounds(m_CommandBuffer, minDepth, maxDepth);
+}
+
+void VulkanCommandList::SetCullMode(CullModeFlags cullMode)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->SupportsDynamicRasterState())
+        return;
+    m_Device->GetCmdSetCullMode()(m_CommandBuffer, VulkanMappings::TranslateCullMode(cullMode));
+}
+
+void VulkanCommandList::SetFrontFace(FrontFace frontFace)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->SupportsDynamicRasterState())
+        return;
+    m_Device->GetCmdSetFrontFace()(m_CommandBuffer, VulkanMappings::TranslateFrontFace(frontFace));
+}
+
+void VulkanCommandList::SetDepthBiasEnable(bool enable)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->SupportsDynamicRasterState())
+        return;
+    m_Device->GetCmdSetDepthBiasEnable()(m_CommandBuffer, enable ? VK_TRUE : VK_FALSE);
+}
+
+void VulkanCommandList::SetDepthBias(float constantFactor, float clamp, float slopeFactor)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
+        return;
+    vkCmdSetDepthBias(m_CommandBuffer, constantFactor, clamp, slopeFactor);
+}
+
+void VulkanCommandList::SetDepthClampEnable(bool enable)
+{
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->SupportsDynamicDepthClamp() || !m_Device->GetCmdSetDepthClampEnableEXT())
+        return;
+    m_Device->GetCmdSetDepthClampEnableEXT()(m_CommandBuffer, enable ? VK_TRUE : VK_FALSE);
+#else
+    (void)enable;
+#endif
+}
+
+void VulkanCommandList::SetDepthTestEnable(bool enable)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->SupportsDynamicRasterState())
+        return;
+    m_Device->GetCmdSetDepthTestEnable()(m_CommandBuffer, enable ? VK_TRUE : VK_FALSE);
+}
+
+void VulkanCommandList::SetDepthWriteEnable(bool enable)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->GetCmdSetDepthWriteEnable())
+        return;
+    const bool effectiveEnable = enable && !m_DepthReadOnly;
+    m_Device->GetCmdSetDepthWriteEnable()(m_CommandBuffer, effectiveEnable ? VK_TRUE : VK_FALSE);
+}
+
+void VulkanCommandList::SetDepthCompareOp(CompareOp compareOp)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->SupportsDynamicRasterState())
+        return;
+    m_Device->GetCmdSetDepthCompareOp()(m_CommandBuffer, VulkanMappings::TranslateCompareOp(compareOp));
+}
+
+void VulkanCommandList::SetPrimitiveTopology(PrimitiveTopology topology)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr ||
+        !m_Device->SupportsDynamicRasterState())
+        return;
+    m_Device->GetCmdSetPrimitiveTopology()(m_CommandBuffer, VulkanMappings::TranslatePrimitiveTopology(topology));
 }
 
 void VulkanCommandList::SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner,

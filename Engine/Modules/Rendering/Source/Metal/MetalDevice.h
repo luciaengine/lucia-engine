@@ -282,6 +282,8 @@ struct MetalPipeline
     // rather than clipped away, which is what keeps them casting at all.
     MTL::DepthClipMode depthClipMode = MTL::DepthClipModeClip;
     MTL::CompareFunction depthCompare = MTL::CompareFunctionAlways;
+    bool depthTestEnable = false;
+    bool depthWriteEnable = false;
 
     // Compute: SPIR-V workgroup size captured at translation time (zero for
     // hand-written MSL, where Dispatch falls back to the PSO's execution width).
@@ -516,6 +518,9 @@ class MetalDevice : public IDevice
     // Write-disabled variant for read-only depth passes (Vulkan parity: the
     // Vulkan backend forces depth writes off dynamically in such passes).
     MTL::DepthStencilState* GetReadOnlyDepthState(MTL::CompareFunction compare);
+    // Cached depth-stencil state for dynamic depth test/write/compare overrides.
+    MTL::DepthStencilState* GetDepthStencilState(bool depthTestEnable, bool depthWriteEnable,
+                                                 MTL::CompareFunction compare);
 
     // Probe helper: resolve a GPU virtual address back to the owning shared
     // buffer (linear walk; debug paths only). Returns nullptr if unknown.
@@ -799,8 +804,9 @@ class MetalDevice : public IDevice
     MTL::SamplerState* m_MipBlitSampler = nullptr;             // owned (+1)
     FlatMap<uint32_t, MTL::RenderPipelineState*> m_MipBlitPipelines; // keyed by MTL::PixelFormat, owned (+1)
     MTL::DepthStencilState* m_DebugAlwaysDepthState = nullptr; // owned (+1)
-    // Indexed by MTL::CompareFunction (0..7); owned (+1) entries.
-    std::array<MTL::DepthStencilState*, 8> m_ReadOnlyDepthStates{};
+    // Indexed by (depthTestEnable << 4) | (depthWriteEnable << 3) | (compare & 7); owned (+1).
+    std::mutex m_DepthStateMutex;
+    std::array<MTL::DepthStencilState*, 32> m_DepthStencilStates{};
 
     // Borrowed pointers into m_Buffers entries created with
     // BufferUsage::ShaderDeviceAddress; maintained by Create/DestroyBuffer.

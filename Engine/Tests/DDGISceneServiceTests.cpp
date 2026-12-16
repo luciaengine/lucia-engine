@@ -18,7 +18,9 @@
 #include "SceneBvh/UberMaterial.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1054,4 +1056,35 @@ TEST(DDGIEmitterArea, CachedAreaTracksContentTransformRemovalAndRowReuse)
     EXPECT_FALSE(areas.GetSurfaceArea(0).has_value());
     registry.Shutdown();
     scene.Shutdown();
+}
+
+TEST(DDGISceneServiceResidency, UploadDeviceLocalPreferredAvoidsStagedWritesAndPreservesBytes)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    const std::array<uint32_t, 4> payload{0x11223344u, 0x55667788u, 0x99AABBCCu, 0xDDEEFF00u};
+    Rendering::BufferDesc desc{};
+    desc.size        = sizeof(payload);
+    desc.usage       = static_cast<uint32_t>(Rendering::BufferUsage::Storage) |
+                       static_cast<uint32_t>(Rendering::BufferUsage::TransferDst);
+    desc.memoryUsage = Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred;
+    desc.flags       = Rendering::BufferCreateFlags::PersistentlyMapped;
+    desc.persistent  = true;
+    desc.debugName   = "DDGI.ResidencyTest.PackedScene";
+
+    const Rendering::BufferHandle buffer = device->CreateBuffer(desc);
+    ASSERT_TRUE(buffer.IsValid());
+
+    const Rendering::IDevice::BufferMemoryResidency residency = device->GetBufferMemoryResidency(buffer);
+    EXPECT_TRUE(residency.hostVisible);
+    EXPECT_FALSE(residency.writesStaged);
+
+    device->UpdateBuffer(buffer, 0, sizeof(payload), payload.data());
+    const void* mapped = device->MapBuffer(buffer);
+    ASSERT_NE(mapped, nullptr);
+    EXPECT_EQ(std::memcmp(mapped, payload.data(), sizeof(payload)), 0);
+    device->UnmapBuffer(buffer);
+    device->DestroyBuffer(buffer);
 }

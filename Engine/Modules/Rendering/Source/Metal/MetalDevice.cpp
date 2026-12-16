@@ -149,6 +149,10 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     // MTLBuffer::gpuAddress + per-encoder useResource residency (see
     // DeclareDeviceAddressResidency) back the engine's BDA contract.
     m_Capabilities.supportsBufferDeviceAddress = tier2ArgumentBuffers;
+    // Metal encodes cull, winding, depth bias, depth clip, depth-stencil state, and
+    // draw primitive type on the command encoder rather than baking them into the PSO.
+    m_Capabilities.supportsDynamicRasterState = true;
+    m_Capabilities.supportsDynamicDepthClamp = true;
     // Mesh shaders need Metal 3 + an Apple-family-7 GPU (M1/A14 and later);
     // both Apple7 and Metal3 capability imply the drawMeshThreadgroups API.
     m_Capabilities.supportsMeshShaders =
@@ -543,7 +547,7 @@ void MetalDevice::Shutdown()
             m_DebugAlwaysDepthState->release();
             m_DebugAlwaysDepthState = nullptr;
         }
-        for (MTL::DepthStencilState*& state : m_ReadOnlyDepthStates)
+        for (MTL::DepthStencilState*& state : m_DepthStencilStates)
         {
             if (state != nullptr)
             {
@@ -1625,16 +1629,25 @@ void MetalDevice::EndGpuCaptureIfActive()
 
 MTL::DepthStencilState* MetalDevice::GetReadOnlyDepthState(MTL::CompareFunction compare)
 {
-    const size_t index = static_cast<size_t>(compare) & 7;
-    if (m_ReadOnlyDepthStates[index] == nullptr && m_Device != nullptr)
+    return GetDepthStencilState(true, false, compare);
+}
+
+MTL::DepthStencilState* MetalDevice::GetDepthStencilState(bool depthTestEnable, bool depthWriteEnable,
+                                                          MTL::CompareFunction compare)
+{
+    const MTL::CompareFunction effectiveCompare = depthTestEnable ? compare : MTL::CompareFunctionAlways;
+    const size_t index = (depthTestEnable ? 16u : 0u) | (depthWriteEnable ? 8u : 0u) |
+                         (static_cast<size_t>(effectiveCompare) & 7u);
+    std::lock_guard<std::mutex> lock(m_DepthStateMutex);
+    if (m_DepthStencilStates[index] == nullptr && m_Device != nullptr)
     {
         MTL::DepthStencilDescriptor* dsd = MTL::DepthStencilDescriptor::alloc()->init();
-        dsd->setDepthCompareFunction(compare);
-        dsd->setDepthWriteEnabled(false);
-        m_ReadOnlyDepthStates[index] = m_Device->newDepthStencilState(dsd);
+        dsd->setDepthCompareFunction(effectiveCompare);
+        dsd->setDepthWriteEnabled(depthWriteEnable);
+        m_DepthStencilStates[index] = m_Device->newDepthStencilState(dsd);
         dsd->release();
     }
-    return m_ReadOnlyDepthStates[index];
+    return m_DepthStencilStates[index];
 }
 
 MTL::DepthStencilState* MetalDevice::GetDebugAlwaysDepthState()

@@ -72,7 +72,41 @@ struct PreparedDrawBindings
     std::array<Rendering::DescriptorSetHandle, kMaxDescriptorSets> Sets{};
     std::array<Rendering::DescriptorSetLayoutId, kMaxDescriptorSets> Layouts{};
     uint32_t LayoutCount = 0;
+    Rendering::DynamicRasterState RasterState{};
 };
+
+/// Builds a DynamicRasterState packet for MaterialBinder::BindPreparedForDraw.
+inline Rendering::DynamicRasterState MakeDynamicRasterState(
+    const Rendering::RenderingDeviceCapabilities& caps,
+    Rendering::CullModeFlags cullMode,
+    Rendering::FrontFace winding,
+    Rendering::PrimitiveTopology topology,
+    bool depthBiasEnable = false,
+    float depthBiasConstant = 0.0f,
+    float depthBiasSlope = 0.0f,
+    bool depthClampEnable = false,
+    bool equalDepthTest = false,
+    bool hasTopology = true) noexcept
+{
+    Rendering::DynamicRasterState state{};
+    state.Active = caps.supportsDynamicRasterState || caps.supportsDynamicDepthClamp;
+    state.CullMode = cullMode;
+    state.Winding = winding;
+    state.DepthBiasEnable = depthBiasEnable;
+    state.DepthBiasConstant = depthBiasConstant;
+    state.DepthBiasSlope = depthBiasSlope;
+    state.DepthClampEnable = depthClampEnable;
+    state.HasDepthOverride = equalDepthTest;
+    if (equalDepthTest)
+    {
+        state.DepthTestEnable = true;
+        state.DepthWriteEnable = false;
+        state.DepthCompareOp = Rendering::CompareOp::Equal;
+    }
+    state.HasTopology = hasTopology;
+    state.Topology = topology;
+    return state;
+}
 
 class MaterialBinder
 {

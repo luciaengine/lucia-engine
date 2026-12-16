@@ -356,6 +356,12 @@ class CommandList
 
     // Backend-agnostic binding (preferred)
     virtual void BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline) = 0;
+    virtual void PushDescriptorSet(uint32_t set, PipelineHandle pipeline, std::span<const DescriptorWrite> writes)
+    {
+        (void)set;
+        (void)pipeline;
+        (void)writes;
+    }
 
     // Descriptor-buffer bindings. Backend-agnostic shape; the Vulkan backend maps
     // address to a device address and kind to the matching buffer usage. Base class provides
@@ -592,6 +598,17 @@ class CommandList
 
     // Depth bounds (requires depth-bounds testing support and, on some backends, appropriate dynamic state enablement)
     virtual void SetDepthBounds(float minDepth, float maxDepth) = 0;
+
+    // Dynamic raster and depth state overrides (no-op on backends without dynamic state support)
+    virtual void SetCullMode(CullModeFlags /*cullMode*/) {}
+    virtual void SetFrontFace(FrontFace /*frontFace*/) {}
+    virtual void SetDepthBiasEnable(bool /*enable*/) {}
+    virtual void SetDepthBias(float /*constantFactor*/, float /*clamp*/, float /*slopeFactor*/) {}
+    virtual void SetDepthClampEnable(bool /*enable*/) {}
+    virtual void SetDepthTestEnable(bool /*enable*/) {}
+    virtual void SetDepthWriteEnable(bool /*enable*/) {}
+    virtual void SetDepthCompareOp(CompareOp /*compareOp*/) {}
+    virtual void SetPrimitiveTopology(PrimitiveTopology /*topology*/) {}
 
     // Variable Rate Shading per-draw rate and combiners (no-op when unsupported).
     virtual void SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner = ShadingRateCombiner::Keep,
