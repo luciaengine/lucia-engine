@@ -691,7 +691,8 @@ class GPUScene
     {
         return m_InstancesDirtySlots[m_FrameSlot]
             || m_MeshesDirtySlots[m_FrameSlot]
-            || !m_PendingScatterHotSlots[m_FrameSlot].empty();
+            || !m_PendingScatterHotSlots[m_FrameSlot].empty()
+            || !m_PendingTransformRecords[m_FrameSlot].empty();
     }
 
     /**
@@ -1035,7 +1036,6 @@ class GPUScene
     // first upload of each slot is a full one, and by anything that
     // invalidates the whole array wholesale).
     bool m_InstanceDirtyAllSlots[kMaxFramesInFlight]{};
-    std::vector<uint64_t> m_InstanceNeedsPrevSyncBits[kMaxFramesInFlight];
     std::vector<RetainedTransformRecordGPU> m_PendingTransformRecords[kMaxFramesInFlight];
     std::vector<uint32_t> m_PendingScatterHotSlots[kMaxFramesInFlight];
     RetainedTransformStream m_TransformStream;
