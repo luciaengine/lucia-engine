@@ -7558,6 +7558,64 @@ fetch('./textures/foam.png');
     EXPECT_NE(manifest.FindByGuid(texGuid), nullptr) << "Web/textures/foam.png missing from manifest";
 }
 
+TEST(ThreeJsRuntimeTests, AssetCollectorCollectsThreeJsSceneThreeRootDirectory)
+{
+    const std::filesystem::path projectRoot =
+        std::filesystem::temp_directory_path() / "lucia_threejs_threeroot_collect_test";
+    std::error_code ec;
+    std::filesystem::remove_all(projectRoot, ec);
+    std::filesystem::create_directories(projectRoot / "Assets" / "Scenes", ec);
+    std::filesystem::create_directories(projectRoot / "Assets" / "Vendor" / "three" / "build", ec);
+    std::filesystem::create_directories(projectRoot / "Assets" / "Vendor" / "three" / "examples" / "jsm", ec);
+
+    auto writeFile = [](const std::filesystem::path& p, const std::string& content) {
+        std::ofstream out(p, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open()) << p;
+        out << content;
+    };
+
+    writeFile(projectRoot / "Assets" / "Vendor" / "three" / "build" / "three.module.js",
+              "export const REVISION = '170';\n");
+    writeFile(projectRoot / "Assets" / "Vendor" / "three" / "examples" / "jsm" / "OrbitControls.js",
+              "export class OrbitControls {}\n");
+    writeFile(projectRoot / "Assets" / "Main.js", "import * as THREE from 'three';\n");
+    writeFile(projectRoot / "Assets" / "Scenes" / "Main.scene",
+              "[scene name=\"Main\"]\n\n[entity id=\"1\"]\n"
+              "ThreeJsScene.entryScript = \"Assets/Main.js\"\n"
+              "ThreeJsScene.threeRoot = \"Assets/Vendor/three\"\n");
+
+    AssetManager am;
+    struct Cleanup
+    {
+        AssetManager& Am;
+        const std::filesystem::path& Dir;
+        ~Cleanup()
+        {
+            Am.Shutdown();
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+        }
+    } cleanup{am, projectRoot};
+
+    ASSERT_TRUE(am.Initialize(projectRoot / "Assets", nullptr, projectRoot / "AssetDatabase.assetdb",
+                              projectRoot / ".Cache" / "AssetDatabase"));
+    am.WaitForStartupScan("project");
+
+    auto& reg = am.GetRegistry();
+    const GUID threeModGuid =
+        reg.GetAssetGUID(projectRoot / "Assets" / "Vendor" / "three" / "build" / "three.module.js");
+    const GUID orbitGuid =
+        reg.GetAssetGUID(projectRoot / "Assets" / "Vendor" / "three" / "examples" / "jsm" / "OrbitControls.js");
+    ASSERT_FALSE(threeModGuid.IsNull());
+    ASSERT_FALSE(orbitGuid.IsNull());
+
+    AssetCollector collector(am);
+    const AssetManifest manifest = collector.CollectFromScenes({"Scenes/Main.scene"});
+    EXPECT_NE(manifest.FindByGuid(threeModGuid), nullptr) << "Vendor/three/build/three.module.js missing from manifest";
+    EXPECT_NE(manifest.FindByGuid(orbitGuid), nullptr)
+        << "Vendor/three/examples/jsm/OrbitControls.js missing from manifest";
+}
+
 TEST(ThreeJsRuntimeTests, ThreeJsRuntimePluginRunsAndPresentsSceneWithoutEditor)
 {
     Rendering::IDevice* device = SharedHeadlessDevice();
@@ -7663,6 +7721,99 @@ gl.clear(gl.COLOR_BUFFER_BIT);
     runtimeSystem.Update(world, 0.016f);
     EXPECT_FALSE(renderServices.HasExternalRuntimePresentCallback());
     EXPECT_FALSE(runtimeSystem.ActiveSession()->IsRunning());
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsRuntimeSystemAutoDiscoversThreeRootAndUsesWritableShaderCache)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_packaged_layout_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    const std::filesystem::path contentRoot = tempDir / "Bundle" / "Contents" / "Resources";
+    const std::filesystem::path workspaceRoot = tempDir / "UserPrefs";
+    std::filesystem::create_directories(contentRoot / "Assets" / "Web", ec);
+    std::filesystem::create_directories(contentRoot / "Packages" / "threejs-runtime" / "Assets" / "three" / "build", ec);
+    std::filesystem::create_directories(workspaceRoot, ec);
+
+    {
+        std::ofstream out(
+            contentRoot / "Packages" / "threejs-runtime" / "Assets" / "three" / "build" / "three.module.js",
+            std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << "export const TEST_COLOR = [0.1, 0.6, 0.85, 1.0];\n"
+               "export class WebGLRenderer {}\n";
+    }
+    {
+        std::ofstream out(contentRoot / "Assets" / "Web" / "packaged.html", std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"HTML(<!DOCTYPE html>
+<html><body><script type="module">
+import { TEST_COLOR } from 'three';
+const c = document.createElement('canvas');
+c.width = 32;
+c.height = 32;
+const gl = c.getContext('webgl2');
+gl.clearColor(TEST_COLOR[0], TEST_COLOR[1], TEST_COLOR[2], TEST_COLOR[3]);
+gl.clear(gl.COLOR_BUFFER_BIT);
+</script></body></html>)HTML";
+    }
+
+    auto& engine = EngineCore::GetInstance();
+    const std::filesystem::path savedCwd = std::filesystem::current_path(ec);
+    struct Cleanup
+    {
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Dir;
+        std::filesystem::path PrevCwd;
+        bool EngineInitialized = false;
+        ~Cleanup()
+        {
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+            if (!PrevCwd.empty())
+            {
+                std::error_code restoreEc;
+                std::filesystem::current_path(PrevCwd, restoreEc);
+            }
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+        }
+    } guard{engine, renderServices, tempDir, savedCwd};
+
+    ApplicationConfig appCfg{};
+    appCfg.AssetDirectory = (contentRoot / "Assets").string();
+    appCfg.WorkspaceDirectory = workspaceRoot.string();
+    ASSERT_TRUE(engine.Initialize(appCfg));
+    guard.EngineInitialized = true;
+
+    renderServices.SetRuntimeExternalPresentManagedByEditor(false);
+    ECS::World world;
+    RegisterThreeJsSceneComponentAndSchema();
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::ThreeJsScene comp{};
+    SetEntryScript(comp, "Assets/Web/packaged.html");
+    comp.AutoStart = true;
+    world.AddComponentImmediate<Components::ThreeJsScene>(entity, comp);
+
+    ThreeJsRuntimeSystem runtimeSystem(&renderServices);
+    runtimeSystem.Update(world, 0.016f);
+
+    ASSERT_NE(runtimeSystem.ActiveSession(), nullptr);
+    EXPECT_TRUE(runtimeSystem.ActiveSession()->IsRunning());
+    EXPECT_EQ(runtimeSystem.ActiveSession()->JsRuntime().Config().ThreeRoot.lexically_normal(),
+              (contentRoot / "Packages" / "threejs-runtime" / "Assets" / "three").lexically_normal());
+    EXPECT_TRUE(std::filesystem::exists(workspaceRoot / ".Cache" / "ThreeJsShaderCache"));
+    EXPECT_FALSE(std::filesystem::exists(contentRoot / "Intermediate"));
 }
 
 TEST(ThreeJsRuntimeTests, ThreeJsInputForwarderSupportsPointerLockAndRawMouseDelta)

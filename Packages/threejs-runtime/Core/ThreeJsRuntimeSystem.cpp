@@ -92,6 +92,58 @@ std::filesystem::path ResolveRuntimeScriptPath(std::string_view stored, const st
     return p.lexically_normal();
 }
 
+bool HasDirectory(const std::filesystem::path& candidate, const std::filesystem::path& markerSubpath)
+{
+    if (candidate.empty())
+        return false;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(candidate, ec))
+        return false;
+    return markerSubpath.empty() || std::filesystem::exists(candidate / markerSubpath, ec);
+}
+
+bool IsDescendantOrEqual(const std::filesystem::path& child, const std::filesystem::path& ancestor)
+{
+    if (child.empty() || ancestor.empty())
+        return false;
+    std::error_code ec;
+    const std::filesystem::path rel = std::filesystem::relative(child, ancestor, ec);
+    return !ec && !rel.empty() && *rel.begin() != "..";
+}
+
+// Auto-discovers packaged or project-local module roots without ever reaching outside contentRoot/entryDir.
+std::filesystem::path DiscoverRuntimeModuleRoot(const std::filesystem::path& entryPath,
+                                                const std::filesystem::path& contentRoot,
+                                                const std::vector<std::filesystem::path>& contentRelativeCandidates,
+                                                const std::filesystem::path& entryRelativeSuffix,
+                                                const std::filesystem::path& markerSubpath)
+{
+    std::filesystem::path cur = entryPath.parent_path();
+    for (int depth = 0; depth < 6 && !cur.empty(); ++depth)
+    {
+        if (!contentRoot.empty() && !IsDescendantOrEqual(cur, contentRoot) && cur != contentRoot)
+            break;
+        const std::filesystem::path candidate = (cur / entryRelativeSuffix).lexically_normal();
+        if (HasDirectory(candidate, markerSubpath))
+            return candidate;
+        const std::filesystem::path parent = cur.parent_path();
+        if (parent == cur)
+            break;
+        cur = parent;
+    }
+
+    if (!contentRoot.empty())
+    {
+        for (const std::filesystem::path& rel : contentRelativeCandidates)
+        {
+            const std::filesystem::path candidate = (contentRoot / rel).lexically_normal();
+            if (HasDirectory(candidate, markerSubpath))
+                return candidate;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 ThreeJsRuntimeSystem::ThreeJsRuntimeSystem(Engine::Renderer::RenderServices* renderServices)
@@ -156,12 +208,39 @@ void ThreeJsRuntimeSystem::Update(ECS::World& world, float32 deltaTime)
 
     const std::filesystem::path contentRoot =
         ProjectRootForAssetRoot(EngineCore::GetInstance().GetResolvedAssetRoot());
+    const std::filesystem::path workspaceRoot = EngineCore::GetInstance().GetWorkspaceRoot();
     const std::filesystem::path entryPath =
         ResolveRuntimeScriptPath(GetEntryScript(activeComp), contentRoot);
-    const std::filesystem::path threeRoot =
+    std::filesystem::path threeRoot =
         ResolveRuntimeScriptPath(GetThreeRoot(activeComp), contentRoot);
-    const std::filesystem::path webRoot =
+    if (!HasDirectory(threeRoot, {}))
+    {
+        threeRoot = DiscoverRuntimeModuleRoot(
+            entryPath, contentRoot,
+            {
+                std::filesystem::path("Assets") / "node_modules" / "three",
+                std::filesystem::path("node_modules") / "three",
+                std::filesystem::path("Packages") / "threejs-runtime" / "Assets" / "three",
+                std::filesystem::path("Assets") / "Vendor" / "three",
+                std::filesystem::path("Assets") / "three",
+            },
+            std::filesystem::path("node_modules") / "three",
+            std::filesystem::path("build") / "three.module.js");
+    }
+    std::filesystem::path webRoot =
         ResolveRuntimeScriptPath(GetWebLibraryRoot(activeComp), contentRoot);
+    if (!HasDirectory(webRoot, {}))
+    {
+        webRoot = DiscoverRuntimeModuleRoot(
+            entryPath, contentRoot,
+            {
+                std::filesystem::path("Assets") / "node_modules" / "@openengine" / "web" / "dist" / "src",
+                std::filesystem::path("node_modules") / "@openengine" / "web" / "dist" / "src",
+                std::filesystem::path("Packages") / "threejs-runtime" / "Assets" / "web",
+            },
+            std::filesystem::path("node_modules") / "@openengine" / "web" / "dist" / "src",
+            "index.js");
+    }
 
     const std::string desiredKey =
         std::to_string(activeEntity.Bits()) + "|" + entryPath.generic_string() + "|" +
@@ -194,7 +273,11 @@ void ThreeJsRuntimeSystem::Update(ECS::World& world, float32 deltaTime)
         config.EntryScript = entryPath;
         config.ThreeRoot = threeRoot;
         config.WebLibraryRoot = webRoot;
-        config.ProjectRoot = !contentRoot.empty() ? contentRoot : EngineCore::GetInstance().GetWorkspaceRoot();
+        config.ProjectRoot = !contentRoot.empty() ? contentRoot : workspaceRoot;
+        config.ShaderCacheRoot =
+            !workspaceRoot.empty()
+                ? (workspaceRoot / ".Cache" / "ThreeJsShaderCache").lexically_normal()
+                : (std::filesystem::temp_directory_path() / "lucia_threejs_shader_cache");
         config.Viewport.Width = static_cast<int32_t>(m_LastTargetW);
         config.Viewport.Height = static_cast<int32_t>(m_LastTargetH);
         config.AutoExecuteStandaloneWebGL = true;
