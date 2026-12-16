@@ -394,6 +394,7 @@ set(ENGINE_HEADERS
     Include/Engine/Weather/LightningFeature.h
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h
@@ -547,6 +548,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowPageRequests.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowWorldPass.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowSunMask.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.cpp
@@ -2663,6 +2665,9 @@ endif()
             target_include_directories(EngineVirtualMaterialTests PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
                 "${CMAKE_SOURCE_DIR}/Engine/Modules/PageStreaming/Include")
+            if(GLSLC_EXECUTABLE)
+                add_dependencies(EngineVirtualMaterialTests CompileShaderPkgs)
+            endif()
 
             # Cluster LOD at run time: fine page residency, selection, graph leases and retirement.
             ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)

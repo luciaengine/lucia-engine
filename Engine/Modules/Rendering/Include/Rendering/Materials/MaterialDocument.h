@@ -207,6 +207,11 @@ struct MaterialDocument
     // Example: { "uBaseColor": "baseColor" }.
     std::unordered_map<std::string, std::string> bindings;
 
+    // Optional cooked virtual material bundle (.vmat path + optional explicit bundle id).
+    // Omitted from serialization when empty/0 so existing materials stay byte-identical.
+    std::string virtualMaterialBundle;
+    uint32_t virtualMaterialBundleId = 0;
+
     // Public shader-graph properties that use aliased material keys (e.g. uRimColor
     // stored in flipbookColumns/Rows/Fps). Drives inspector labels and hides the
     // aliased keys from the built-in property list.

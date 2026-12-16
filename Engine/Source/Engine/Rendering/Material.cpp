@@ -571,6 +571,11 @@ void Material::SetVirtualMaterialBundleId(uint32_t bundleId)
     MarkDirty();
 }
 
+void Material::SetVirtualMaterialBundlePath(std::string path)
+{
+    m_VirtualMaterialBundlePath = std::move(path);
+}
+
 void Material::SetTextureTransform(TextureSlot slot, float scaleX, float scaleY, float offsetX, float offsetY)
 {
     const uint32_t idx = static_cast<uint32_t>(slot);

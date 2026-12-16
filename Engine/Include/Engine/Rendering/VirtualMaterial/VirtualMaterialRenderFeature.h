@@ -17,6 +17,11 @@
 #include <span>
 #include <vector>
 
+namespace GameEngine::Rendering
+{
+struct ShaderMeta;
+}
+
 namespace GameEngine::Engine::Renderer
 {
 
@@ -44,8 +49,19 @@ struct VirtualMaterialFeedbackWriteInfo
 {
     Rendering::RenderGraph::RGBuffer FeedbackBuffer{};
     uint32_t Capacity = 0;
+    uint64_t ByteSize = 0;
 
     bool IsValid() const { return FeedbackBuffer.IsValid() && Capacity > 0u; }
+};
+
+/// Diagnostic visualization overlay written into the page-table directory header.
+enum class VirtualMaterialDebugMode : uint8_t
+{
+    None = 0,
+    MipHeatmap = 1,
+    PageBorders = 2,
+    FallbackTint = 3,
+    PhysicalLayerHash = 4,
 };
 
 /// Live per-view diagnostic snapshot of virtual material pool, residency, and upload counters.
@@ -56,6 +72,8 @@ struct VirtualMaterialViewDiagnostics
     bool SharedPool = false;
     bool PoolInitialized = false;
     bool UseConventionalFallback = false;
+    VirtualMaterialDebugMode DebugMode = VirtualMaterialDebugMode::None;
+    float MipBias = 0.0f;
     uint32_t PhysicalLayers = 0;
     uint32_t FineLayers = 0;
     uint32_t TailLayers = 0;
@@ -112,6 +130,26 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     bool IsWorldPoolShared(uint64_t worldId) const;
     void AttachViewToWorld(Rendering::ViewId viewId, uint64_t worldId);
 
+    /// Sets the asset root directory used to resolve relative `.vmat` bundle paths on materials.
+    void SetAssetRoot(const std::filesystem::path& assetRoot);
+
+    /// Runtime debug overlay mode and global mip bias carried in the page-table directory header.
+    void SetDebugMode(Rendering::ViewId viewId, VirtualMaterialDebugMode mode);
+    VirtualMaterialDebugMode GetDebugMode(Rendering::ViewId viewId) const;
+    void SetDefaultDebugMode(VirtualMaterialDebugMode mode);
+    VirtualMaterialDebugMode DefaultDebugMode() const;
+
+    void SetMipBias(Rendering::ViewId viewId, float mipBias);
+    float GetMipBias(Rendering::ViewId viewId) const;
+    void SetDefaultMipBias(float mipBias);
+    float DefaultMipBias() const;
+
+    /// Returns true when `viewId`'s pool has at least one admitted bundle.
+    bool HasAdmittedBundles(Rendering::ViewId viewId) const;
+
+    /// Admits `.vmat` bundles referenced by visible materials on `viewId` that are not yet loaded.
+    uint32_t AdmitAuthoredMaterialsForView(Rendering::ViewId viewId, RenderServices& services);
+
     /// Admits or reloads a cooked bundle on `viewId`.
     bool AdmitBundle(Rendering::ViewId viewId, const VirtualMaterialBundleRegistration& bundle);
 
@@ -136,8 +174,16 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
                                 std::span<const PageStreaming::VirtualMaterialPageKey> feedback,
                                 float baseDistanceSq = 1.0f);
 
-    /// Scans `GPUScene` instances visible to `viewId` and submits conservative distance/coverage demand.
+    /// Scans `GPUScene` instances visible to `viewId`, auto-admits authored `.vmat` materials,
+    /// and submits conservative distance/coverage demand.
+    void SubmitWorldDrawDemand(Rendering::ViewId viewId, RenderServices& services);
     void SubmitWorldDrawDemand(Rendering::ViewId viewId, const RenderServices& services);
+
+    /// Dispatches the compute tile-feedback pass against `depthTexture` to request fine pages.
+    bool RecordTileFeedbackPass(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+                                const RenderServices& services,
+                                Rendering::RenderGraph::RGTexture depthTexture,
+                                uint32_t tileSize = 16u, uint32_t maxEntries = 256u);
 
     /// Reserves a rotating GPU feedback buffer for a compute pass on `frame` and schedules header clear.
     VirtualMaterialFeedbackWriteInfo BeginFeedbackWrite(Rendering::RenderGraph::RGFrame& frame,
@@ -253,6 +299,10 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
                             const VirtualMaterialViewInputs& published,
                             const Rendering::RenderGraph::RGUploadRing::Alloc& tableUpload,
                             Rendering::RenderGraph::RGContext& context);
+    void SubmitWorldDrawDemandImpl(Rendering::ViewId viewId, const RenderServices& services,
+                                   RenderServices* mutableServices);
+    bool EnsureFeedbackPipelineLocked(Rendering::IDevice* device);
+    void ResetFeedbackPipeline(Rendering::IDevice* device);
     void FlushRetiredResources(Rendering::IDevice* device,
                                std::vector<Rendering::BufferHandle>& buffersToDestroy,
                                std::vector<RetiredPoolHandles>& poolsToDestroy);
@@ -262,6 +312,14 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     uint64_t m_NextPoolGeneration = 1;
     uint64_t m_NextBatchId = 1;
     uint64_t m_DestroyedBufferCount = 0;
+    std::filesystem::path m_AssetRoot{};
+    VirtualMaterialDebugMode m_DefaultDebugMode = VirtualMaterialDebugMode::None;
+    float m_DefaultMipBias = 0.0f;
+    bool m_FeedbackLoadAttempted = false;
+    std::unique_ptr<Rendering::ShaderMeta> m_FeedbackMeta;
+    Rendering::ComputePipelineId m_FeedbackPipeline{};
+    Rendering::DescriptorSetLayoutDesc m_FeedbackSet0Layout{};
+    Rendering::SamplerHandle m_FeedbackDepthSampler{};
     FlatMap<Rendering::ViewId, std::unique_ptr<ViewState>> m_Views;
     FlatMap<uint64_t, bool> m_SharedWorldIds;
     FlatMap<uint64_t, std::shared_ptr<PoolContext>> m_SharedWorldPools;

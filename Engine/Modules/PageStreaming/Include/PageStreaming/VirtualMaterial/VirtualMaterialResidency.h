@@ -100,12 +100,14 @@ class VirtualMaterialPageTableRing
                              std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                              std::optional<uint64> versionFrame = std::nullopt) const;
 
-    /// Packs all configured bundles with a leading `(BundleId, BaseWord)` directory header:
-    ///   [0]: kVirtualMaterialDirectoryMagic, [1]: BundleCount
-    ///   [2 + i*2 .. +1]: (BundleId, BaseWord) sorted ascending by BundleId
+    /// Packs all configured bundles with a leading 4-word directory header:
+    ///   [0]: kVirtualMaterialDirectoryMagic, [1]: BundleCount, [2]: DebugMode, [3]: MipBiasBits
+    ///   [4 + i*2 .. +1]: (BundleId, BaseWord) sorted ascending by BundleId
     bool PackFrameTableWordsWithDirectory(std::vector<uint32>& outWords,
                                           std::vector<VirtualMaterialPackedBundleRange>& outBundles,
-                                          std::optional<uint64> versionFrame = std::nullopt) const;
+                                          std::optional<uint64> versionFrame = std::nullopt,
+                                          uint32 debugMode = 0u,
+                                          float32 mipBias = 0.0f) const;
 
     uint64 LatestPublishedFrame() const { return m_LatestPublishedFrame; }
     uint64 TableByteSize() const;
@@ -141,7 +143,8 @@ class VirtualMaterialPageTableRing
                                                        uint8 requestedMip, uint32 pageX,
                                                        uint32 pageY);
     static uint32 AppendBundleTableWords(const BundleTable& bundle, std::vector<uint32>& inOutWords);
-    bool PackFrameTableWordsInternal(bool includeDirectoryHeader, std::vector<uint32>& outWords,
+    bool PackFrameTableWordsInternal(bool includeDirectoryHeader, uint32 debugMode, float32 mipBias,
+                                     std::vector<uint32>& outWords,
                                      std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                                      std::optional<uint64> versionFrame) const;
 

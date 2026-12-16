@@ -85,7 +85,7 @@ uint GE_VirtualMaterialFindBundleBaseWord(uint bundleId)
     while (lo < hi)
     {
         const uint mid = lo + (hi - lo) / 2u;
-        const uint dirWord = 2u + mid * 2u;
+        const uint dirWord = 4u + mid * 2u;
         const uint entryId = ge_virtualMaterialTable[dirWord + 0u];
         if (entryId == bundleId)
             return ge_virtualMaterialTable[dirWord + 1u];
@@ -95,6 +95,88 @@ uint GE_VirtualMaterialFindBundleBaseWord(uint bundleId)
             hi = mid;
     }
     return kGE_VirtualMaterialNoPage;
+}
+
+uint GE_VirtualMaterialGetDirectoryDebugMode()
+{
+    return ge_virtualMaterialTable[0u] == kGE_VirtualMaterialDirectoryMagic
+               ? ge_virtualMaterialTable[2u]
+               : 0u;
+}
+
+float GE_VirtualMaterialGetDirectoryMipBias()
+{
+    return ge_virtualMaterialTable[0u] == kGE_VirtualMaterialDirectoryMagic
+               ? uintBitsToFloat(ge_virtualMaterialTable[3u])
+               : 0.0;
+}
+
+vec3 GE_VirtualMaterialApplyDebugOverlay(GE_VirtualMaterialSample s, bool resolved, uint baseWord,
+                                         vec2 uv, vec3 baseColor)
+{
+    const uint mode = GE_VirtualMaterialGetDirectoryDebugMode();
+    if (mode == 0u)
+        return baseColor;
+
+    if (mode == 1u)
+    {
+        vec3 tint = vec3(0.95, 0.1, 0.95);
+        if (resolved)
+        {
+            if (s.FineMip == 0u)
+                tint = vec3(0.1, 0.95, 0.2);
+            else if (s.FineMip == 1u)
+                tint = vec3(0.65, 0.95, 0.1);
+            else if (s.FineMip == 2u)
+                tint = vec3(1.0, 0.55, 0.05);
+            else
+                tint = vec3(0.95, 0.12, 0.12);
+        }
+        return mix(baseColor, tint, 0.75);
+    }
+
+    if (mode == 2u)
+    {
+        if (resolved && baseWord != kGE_VirtualMaterialNoPage)
+        {
+            const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
+            if (mipCount > 0u)
+            {
+                const uint logicalSize = max(1u, ge_virtualMaterialTable[baseWord + 2u]);
+                const uint mip = min(s.FineMip, mipCount - 1u);
+                const uint descWord = baseWord + 4u + mip * 4u;
+                const uint mipH = ge_virtualMaterialTable[descWord + 1u];
+                const uint pagesX = max(1u, ge_virtualMaterialTable[descWord + 2u]);
+                const uint pagesY = max(1u, (mipH + logicalSize - 1u) / logicalSize);
+                const vec2 pageUv = fract(clamp(uv, vec2(0.0), vec2(1.0)) * vec2(float(pagesX), float(pagesY)));
+                const float edge = min(min(pageUv.x, 1.0 - pageUv.x), min(pageUv.y, 1.0 - pageUv.y));
+                if (edge < 0.03)
+                    return vec3(0.1, 0.95, 0.95);
+            }
+        }
+        return mix(baseColor, vec3(0.05, 0.2, 0.25), 0.15);
+    }
+
+    if (mode == 3u)
+    {
+        if (!resolved || baseWord == kGE_VirtualMaterialNoPage)
+            return mix(baseColor, vec3(0.95, 0.15, 0.15), 0.7);
+        const uint tailStartMip = ge_virtualMaterialTable[baseWord + 1u];
+        const vec3 tint = (s.FineMip >= tailStartMip) ? vec3(0.95, 0.15, 0.15) : vec3(0.15, 0.9, 0.3);
+        return mix(baseColor, tint, (s.FineMip >= tailStartMip) ? 0.7 : 0.55);
+    }
+
+    if (mode == 4u)
+    {
+        const vec3 layerCol = resolved
+                                  ? fract(vec3(float(s.FineLayer) * 0.37,
+                                               float(s.FineLayer) * 0.61 + 0.17,
+                                               float(s.FineLayer) * 0.83 + 0.31))
+                                  : vec3(1.0, 0.0, 1.0);
+        return mix(baseColor, layerCol, 0.75);
+    }
+
+    return baseColor;
 }
 
 float GE_VirtualMaterialComputeMipLod(uint baseWord, vec2 uvDx, vec2 uvDy, float mipBias)

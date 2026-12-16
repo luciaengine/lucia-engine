@@ -435,6 +435,10 @@ static bool ParseJsonMaterial(const nlohmann::json& j, MaterialDocument& outDoc,
     std::string patternSymmetry = "None";
     reader.Read(j, "patternSymmetry", patternSymmetry);
     outDoc.patternSymmetry = MaterialPatternSymmetryFromString(patternSymmetry);
+    outDoc.virtualMaterialBundle.clear();
+    reader.Read(j, "virtualMaterialBundle", outDoc.virtualMaterialBundle);
+    outDoc.virtualMaterialBundleId = 0u;
+    reader.Read(j, "virtualMaterialBundleId", outDoc.virtualMaterialBundleId);
 
     ParseProperties(j, outDoc, reader);
 
@@ -808,6 +812,10 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
         j["textureFilter"] = MaterialTextureFilterToString(doc.textureFilter);
     if (doc.patternSymmetry != MaterialPatternSymmetry::None)
         j["patternSymmetry"] = MaterialPatternSymmetryToString(doc.patternSymmetry);
+    if (!doc.virtualMaterialBundle.empty())
+        j["virtualMaterialBundle"] = doc.virtualMaterialBundle;
+    if (doc.virtualMaterialBundleId != 0u)
+        j["virtualMaterialBundleId"] = doc.virtualMaterialBundleId;
 
     // Omitted when empty so existing (keyword-free) materials stay byte-identical.
     if (!doc.graphPropertyOverrides.empty())

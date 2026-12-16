@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -459,19 +460,25 @@ TEST(VirtualMaterialResidencyTest, PackFrameTableWordsWithDirectoryResolvesSorte
 
     std::vector<uint32> words;
     std::vector<VirtualMaterialPackedBundleRange> ranges;
-    ASSERT_TRUE(manager.PageTables().PackFrameTableWordsWithDirectory(words, ranges, 1u));
+    const float32 expectedMipBias = -1.25f;
+    ASSERT_TRUE(manager.PageTables().PackFrameTableWordsWithDirectory(words, ranges, 1u, 2u,
+                                                                      expectedMipBias));
     ASSERT_EQ(2u, ranges.size());
     EXPECT_EQ(7u, ranges[0].BundleId);
     EXPECT_EQ(42u, ranges[1].BundleId);
 
-    ASSERT_GE(words.size(), 6u);
+    uint32 expectedMipBiasBits = 0u;
+    std::memcpy(&expectedMipBiasBits, &expectedMipBias, sizeof(expectedMipBiasBits));
+    ASSERT_GE(words.size(), 8u);
     EXPECT_EQ(kVirtualMaterialDirectoryMagic, words[0]);
     EXPECT_EQ(2u, words[1]);
-    EXPECT_EQ(7u, words[2]);
-    EXPECT_EQ(ranges[0].FirstWord, words[3]);
-    EXPECT_EQ(42u, words[4]);
-    EXPECT_EQ(ranges[1].FirstWord, words[5]);
-    EXPECT_EQ(6u, ranges[0].FirstWord);
+    EXPECT_EQ(2u, words[2]);
+    EXPECT_EQ(expectedMipBiasBits, words[3]);
+    EXPECT_EQ(7u, words[4]);
+    EXPECT_EQ(ranges[0].FirstWord, words[5]);
+    EXPECT_EQ(42u, words[6]);
+    EXPECT_EQ(ranges[1].FirstWord, words[7]);
+    EXPECT_EQ(8u, ranges[0].FirstWord);
 
     std::vector<uint32> soloLow;
     std::vector<uint32> soloHigh;

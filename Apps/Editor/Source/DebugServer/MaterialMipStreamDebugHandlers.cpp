@@ -81,6 +81,37 @@ json HandleMaterialMipStreams()
                 {"streams", std::move(streams)}};
 }
 
+const char* DebugModeToString(Engine::Renderer::VirtualMaterialDebugMode mode)
+{
+    switch (mode)
+    {
+    case Engine::Renderer::VirtualMaterialDebugMode::None: return "none";
+    case Engine::Renderer::VirtualMaterialDebugMode::MipHeatmap: return "mip_heatmap";
+    case Engine::Renderer::VirtualMaterialDebugMode::PageBorders: return "page_borders";
+    case Engine::Renderer::VirtualMaterialDebugMode::FallbackTint: return "fallback_tint";
+    case Engine::Renderer::VirtualMaterialDebugMode::PhysicalLayerHash: return "physical_layer";
+    }
+    return "none";
+}
+
+bool TryParseDebugMode(const std::string& name,
+                       Engine::Renderer::VirtualMaterialDebugMode& outMode)
+{
+    if (name == "none")
+        outMode = Engine::Renderer::VirtualMaterialDebugMode::None;
+    else if (name == "mip_heatmap")
+        outMode = Engine::Renderer::VirtualMaterialDebugMode::MipHeatmap;
+    else if (name == "page_borders")
+        outMode = Engine::Renderer::VirtualMaterialDebugMode::PageBorders;
+    else if (name == "fallback_tint")
+        outMode = Engine::Renderer::VirtualMaterialDebugMode::FallbackTint;
+    else if (name == "physical_layer")
+        outMode = Engine::Renderer::VirtualMaterialDebugMode::PhysicalLayerHash;
+    else
+        return false;
+    return true;
+}
+
 json HandleVirtualMaterialStats()
 {
     auto* renderServices = EngineCore::GetInstance().GetRenderServices();
@@ -109,6 +140,8 @@ json HandleVirtualMaterialStats()
             {"sharedPool", view.SharedPool},
             {"poolInitialized", view.PoolInitialized},
             {"useConventionalFallback", view.UseConventionalFallback},
+            {"debugMode", DebugModeToString(view.DebugMode)},
+            {"mipBias", view.MipBias},
             {"physicalLayers", view.PhysicalLayers},
             {"fineLayers", view.FineLayers},
             {"tailLayers", view.TailLayers},
@@ -137,6 +170,98 @@ json HandleVirtualMaterialStats()
     };
 }
 
+json HandleSetVirtualMaterialConfig(const json& params)
+{
+    auto* renderServices = EngineCore::GetInstance().GetRenderServices();
+    if (!renderServices)
+        return Editor::RefuseRequest("No render services: the renderer has not started");
+
+    auto& feature =
+        renderServices->EnsureFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
+
+    std::optional<Rendering::ViewId> targetView;
+    if (params.contains("viewId") && params["viewId"].is_number_unsigned())
+        targetView = static_cast<Rendering::ViewId>(params["viewId"].get<uint32_t>());
+
+    if (params.contains("debugMode"))
+    {
+        if (!params["debugMode"].is_string())
+            return Editor::RefuseRequest("debugMode must be a string");
+        Engine::Renderer::VirtualMaterialDebugMode mode{};
+        if (!TryParseDebugMode(params["debugMode"].get<std::string>(), mode))
+        {
+            return Editor::RefuseRequest(
+                "Invalid debugMode (expected none, mip_heatmap, page_borders, fallback_tint, "
+                "physical_layer)");
+        }
+        if (targetView)
+        {
+            feature.SetDebugMode(*targetView, mode);
+        }
+        else
+        {
+            feature.SetDefaultDebugMode(mode);
+            for (const auto& view : feature.ReportDiagnostics().Views)
+                feature.SetDebugMode(view.ViewId, mode);
+        }
+    }
+
+    if (params.contains("mipBias"))
+    {
+        if (!params["mipBias"].is_number())
+            return Editor::RefuseRequest("mipBias must be a number");
+        const float mipBias = params["mipBias"].get<float>();
+        if (targetView)
+        {
+            feature.SetMipBias(*targetView, mipBias);
+        }
+        else
+        {
+            feature.SetDefaultMipBias(mipBias);
+            for (const auto& view : feature.ReportDiagnostics().Views)
+                feature.SetMipBias(view.ViewId, mipBias);
+        }
+    }
+
+    if (params.contains("sharedWorldPool"))
+    {
+        if (!params["sharedWorldPool"].is_boolean())
+            return Editor::RefuseRequest("sharedWorldPool must be a boolean");
+        const uint64_t worldId = params.value("worldId", 1ull);
+        feature.SetWorldPoolSharing(worldId, params["sharedWorldPool"].get<bool>());
+    }
+
+    if (params.contains("maxMemoryBytes") || params.contains("encoding"))
+    {
+        PageStreaming::VirtualMaterialPoolBudget budget{};
+        budget.MaterialTextureBudgetBytes =
+            params.value("maxMemoryBytes", 64ull * 1024ull * 1024ull);
+        budget.ProfileLayerCap = 64u;
+        budget.MinUsableLayers = 2u;
+        budget.FramesInFlight = 3u;
+        budget.MaxReadsPerFrame = 8u;
+        budget.MaxUploadsPerFrame = 8u;
+        budget.MaxTableUpdatesPerFrame = 16u;
+        const std::string enc = params.value("encoding", std::string("rgba8"));
+        if (enc == "bc7bc5")
+            budget.Encoding = PageStreaming::VirtualMaterialEncoding::Bc7Bc5;
+        else
+            budget.Encoding = PageStreaming::VirtualMaterialEncoding::Rgba8;
+
+        if (targetView)
+        {
+            feature.ConfigureView(*targetView, budget);
+        }
+        else
+        {
+            for (const auto& view : feature.ReportDiagnostics().Views)
+                feature.ConfigureView(view.ViewId, budget);
+        }
+    }
+
+    return HandleVirtualMaterialStats();
+}
+
 } // namespace
 
 void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
@@ -147,6 +272,10 @@ void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
     // get_virtual_material_stats — live virtual material pool, residency, and feedback metrics.
     server.RegisterHandler("get_virtual_material_stats",
                            [](const EditorDebugServer::RequestContext&) -> json { return HandleVirtualMaterialStats(); });
+    // set_virtual_material_config — update runtime debug overlay, mip bias, or pool budget/sharing.
+    server.RegisterHandler("set_virtual_material_config",
+                           [](const EditorDebugServer::RequestContext& ctx) -> json
+                           { return HandleSetVirtualMaterialConfig(ctx.params); });
 }
 
 } // namespace GameEngine

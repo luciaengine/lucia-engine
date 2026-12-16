@@ -29,6 +29,37 @@ void ReadVirtualMaterialInputs(RenderGraph::RGPassBuilder& pass,
     pass.Read(inputs.PageTable, RenderGraph::RGBufferRead::Storage);
 }
 
+namespace
+{
+void UpsertBuffer(ResolvedPassResources& resources, StringId name, Rendering::BufferHandle buffer,
+                  uint64_t offset, uint64_t range)
+{
+    for (ResolvedPassResources::BufferEntry& entry : resources.Buffers)
+    {
+        if (entry.Name == name)
+        {
+            entry = {name, buffer, offset, range};
+            return;
+        }
+    }
+    resources.Buffers.PushBack({name, buffer, offset, range});
+}
+
+void UpsertTexture(ResolvedPassResources& resources, StringId name, Rendering::TextureHandle texture,
+                   Rendering::SamplerHandle sampler)
+{
+    for (ResolvedPassResources::TextureEntry& entry : resources.Textures)
+    {
+        if (entry.Name == name)
+        {
+            entry = {name, texture, sampler};
+            return;
+        }
+    }
+    resources.Textures.PushBack({name, texture, sampler});
+}
+} // namespace
+
 void BindVirtualMaterialInputs(const RenderGraph::RGFrame& frame,
                                const VirtualMaterialViewInputs& inputs,
                                MaterialKeyword keywords,
@@ -44,16 +75,16 @@ void BindVirtualMaterialInputs(const RenderGraph::RGFrame& frame,
     if (!colorPool.IsValid() || !normalPool.IsValid() || !ormPool.IsValid() || !pageTable.IsValid())
         return;
 
-    resources.Buffers.PushBack(
-        {HashStringId("VirtualMaterialPageTableBuffer"), pageTable, inputs.PageTableOffset, inputs.PageTableBytes});
-    resources.Textures.PushBack(
-        {HashStringId("ge_virtualMaterialColorPoolTex"), colorPool, inputs.PoolSampler});
-    resources.Textures.PushBack(
-        {HashStringId("ge_virtualMaterialNormalPoolTex"), normalPool, inputs.PoolSampler});
-    resources.Textures.PushBack(
-        {HashStringId("ge_virtualMaterialOrmPoolTex"), ormPool, inputs.PoolSampler});
-    resources.Textures.PushBack(
-        {HashStringId("ge_virtualMaterialSampler"), Rendering::TextureHandle{}, inputs.PoolSampler});
+    UpsertBuffer(resources, HashStringId("VirtualMaterialPageTableBuffer"), pageTable,
+                 inputs.PageTableOffset, inputs.PageTableBytes);
+    UpsertTexture(resources, HashStringId("ge_virtualMaterialColorPoolTex"), colorPool,
+                  inputs.PoolSampler);
+    UpsertTexture(resources, HashStringId("ge_virtualMaterialNormalPoolTex"), normalPool,
+                  inputs.PoolSampler);
+    UpsertTexture(resources, HashStringId("ge_virtualMaterialOrmPoolTex"), ormPool,
+                  inputs.PoolSampler);
+    UpsertTexture(resources, HashStringId("ge_virtualMaterialSampler"),
+                  Rendering::TextureHandle{}, inputs.PoolSampler);
 }
 
 } // namespace GameEngine::Engine::Renderer

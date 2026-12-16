@@ -140,6 +140,9 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     {
         virtualMaterials->SubmitWorldDrawDemand(d.View.id, d.Services);
         virtualMaterials->DeclareForView(d.Frame, d.View.id, d.Services);
+        const auto feedbackDepth = d.ViewDepthResolved.IsValid() ? d.ViewDepthResolved : d.ViewDepth;
+        if (feedbackDepth.IsValid() && virtualMaterials->HasAdmittedBundles(d.View.id))
+            virtualMaterials->RecordTileFeedbackPass(d.Frame, d.View.id, d.Services, feedbackDepth);
     }
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
