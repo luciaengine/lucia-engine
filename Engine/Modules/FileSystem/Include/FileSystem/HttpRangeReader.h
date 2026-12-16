@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
-#include <list>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -123,7 +122,7 @@ class ProgressiveHttpRangeReader
     uint64 m_MinFetchBytes = 0;
 
     mutable std::mutex m_Mutex;
-    std::list<CacheEntry> m_Lru;
+    std::vector<CacheEntry> m_Lru;
     uint64 m_CachedBytes = 0;
     uint64 m_TransportFetches = 0;
     uint64 m_CacheHits = 0;

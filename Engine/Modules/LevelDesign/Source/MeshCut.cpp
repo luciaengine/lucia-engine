@@ -4,6 +4,7 @@
 #include "LevelDesign/MeshCut.h"
 
 #include "LevelDesign/MeshOps.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,23 +54,17 @@ float32 ValueNoise3D(const Mathematics::Vector3& p, uint32 seed)
     const float32 fx = p.x - std::floor(p.x);
     const float32 fy = p.y - std::floor(p.y);
     const float32 fz = p.z - std::floor(p.z);
-    const float32 ux = fx * fx * (3.0f - 2.0f * fx);
-    const float32 uy = fy * fy * (3.0f - 2.0f * fy);
-    const float32 uz = fz * fz * (3.0f - 2.0f * fz);
+    const float32 ux = Math::SmoothStep(0.0f, 1.0f, fx);
+    const float32 uy = Math::SmoothStep(0.0f, 1.0f, fy);
+    const float32 uz = Math::SmoothStep(0.0f, 1.0f, fz);
 
-    float32 c[2][2][2]{};
-    for (int dx = 0; dx < 2; ++dx)
-        for (int dy = 0; dy < 2; ++dy)
-            for (int dz = 0; dz < 2; ++dz)
-                c[dx][dy][dz] = hash3(ix + dx, iy + dy, iz + dz);
-
-    const float32 x00 = c[0][0][0] + (c[1][0][0] - c[0][0][0]) * ux;
-    const float32 x10 = c[0][1][0] + (c[1][1][0] - c[0][1][0]) * ux;
-    const float32 x01 = c[0][0][1] + (c[1][0][1] - c[0][0][1]) * ux;
-    const float32 x11 = c[0][1][1] + (c[1][1][1] - c[0][1][1]) * ux;
-    const float32 y0 = x00 + (x10 - x00) * uy;
-    const float32 y1 = x01 + (x11 - x01) * uy;
-    return y0 + (y1 - y0) * uz;
+    const float32 x00 = Math::Lerp(hash3(ix, iy, iz), hash3(ix + 1, iy, iz), ux);
+    const float32 x10 = Math::Lerp(hash3(ix, iy + 1, iz), hash3(ix + 1, iy + 1, iz), ux);
+    const float32 x01 = Math::Lerp(hash3(ix, iy, iz + 1), hash3(ix + 1, iy, iz + 1), ux);
+    const float32 x11 = Math::Lerp(hash3(ix, iy + 1, iz + 1), hash3(ix + 1, iy + 1, iz + 1), ux);
+    const float32 y0 = Math::Lerp(x00, x10, uy);
+    const float32 y1 = Math::Lerp(x01, x11, uy);
+    return Math::Lerp(y0, y1, uz);
 }
 
 float32 FragArea(const std::vector<PolyVert>& verts)

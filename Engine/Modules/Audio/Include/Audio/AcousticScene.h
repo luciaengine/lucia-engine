@@ -6,7 +6,6 @@
 #include "Mathematics/Vector3.h"
 #include "Types/Types.h"
 
-#include <array>
 #include <filesystem>
 #include <span>
 #include <vector>
@@ -26,8 +25,8 @@ struct DirectAcousticPath
 {
     float32 Distance = 0.0f;
     float32 Occlusion = 1.0f;                   // 1.0 = unoccluded, 0.0 = fully blocked
-    std::array<float32, 3> Transmission{1.0f, 1.0f, 1.0f};
-    std::array<float32, 3> AirAbsorption{1.0f, 1.0f, 1.0f};
+    Mathematics::Vector3 Transmission{1.0f, 1.0f, 1.0f};
+    Mathematics::Vector3 AirAbsorption{1.0f, 1.0f, 1.0f};
 };
 
 // Static acoustic geometry registry with change fingerprinting, optional runtime

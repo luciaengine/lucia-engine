@@ -4,6 +4,8 @@
 
 #include "PageStreaming/VirtualMaterial/VirtualMaterialResidency.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -220,8 +222,8 @@ VirtualMaterialPhysicalSample VirtualMaterialPageTableRing::ResolvePhysicalSampl
     if (!bundle || bundle->Mips.empty())
         return out;
 
-    const float32 uc = std::clamp(u, 0.0f, 1.0f);
-    const float32 vc = std::clamp(v, 0.0f, 1.0f);
+    const float32 uc = Math::Clamp01(u);
+    const float32 vc = Math::Clamp01(v);
 
     const uint8 reqMip = static_cast<uint8>(
         std::min<uint32>(requestedMip, static_cast<uint32>(bundle->Mips.size() - 1u)));
@@ -575,10 +577,10 @@ void VirtualMaterialResidencyManager::SubmitUvDemand(uint32 bundleId, float32 uM
     if (!state || !state->TailResident || state->Header.Mips.empty())
         return;
 
-    const float32 u0 = std::clamp(std::min(uMin, uMax), 0.0f, 1.0f);
-    const float32 u1 = std::clamp(std::max(uMin, uMax), 0.0f, 1.0f);
-    const float32 v0 = std::clamp(std::min(vMin, vMax), 0.0f, 1.0f);
-    const float32 v1 = std::clamp(std::max(vMin, vMax), 0.0f, 1.0f);
+    const float32 u0 = Math::Clamp01(std::min(uMin, uMax));
+    const float32 u1 = Math::Clamp01(std::max(uMin, uMax));
+    const float32 v0 = Math::Clamp01(std::min(vMin, vMax));
+    const float32 v1 = Math::Clamp01(std::max(vMin, vMax));
 
     uint8 selectedMip = static_cast<uint8>(
         std::min<uint32>(desiredMip, state->Header.TailStartMip));

@@ -1,5 +1,7 @@
 #include "Engine/Audio/PhysicsAudioBridge.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -127,23 +129,22 @@ AcousticEmitterAttenuation PhysicsAudioBridge::ComputeAcousticAttenuation(
     out.Path = scene.EvaluateDirectPath(sourcePosition, listenerPosition, sourceRadius, rayCount);
 
     const float32 avgTransmission =
-        (out.Path.Transmission[0] + out.Path.Transmission[1] + out.Path.Transmission[2]) / 3.0f;
+        (out.Path.Transmission.x + out.Path.Transmission.y + out.Path.Transmission.z) / 3.0f;
     const float32 avgAir =
-        (out.Path.AirAbsorption[0] + out.Path.AirAbsorption[1] + out.Path.AirAbsorption[2]) / 3.0f;
+        (out.Path.AirAbsorption.x + out.Path.AirAbsorption.y + out.Path.AirAbsorption.z) / 3.0f;
     const float32 directFactor =
         out.Path.Occlusion + (1.0f - out.Path.Occlusion) * avgTransmission;
 
-    out.DirectGain = std::clamp(directFactor * avgAir, 0.0f, 1.0f);
+    out.DirectGain = Math::Clamp01(directFactor * avgAir);
 
-    const float32 highPassWeight =
-        std::clamp((out.Path.Occlusion + (1.0f - out.Path.Occlusion) * out.Path.Transmission[2]) *
-                       out.Path.AirAbsorption[2],
-                   0.0f, 1.0f);
+    const float32 highPassWeight = Math::Clamp01(
+        (out.Path.Occlusion + (1.0f - out.Path.Occlusion) * out.Path.Transmission.z) *
+        out.Path.AirAbsorption.z);
     out.LowPassCutoffHz = 400.0f + highPassWeight * (20000.0f - 400.0f);
 
     const float32 distanceReverb = std::clamp(out.Path.Distance / 40.0f, 0.0f, 0.55f);
     const float32 occlusionReverb = (1.0f - out.Path.Occlusion) * 0.45f;
-    out.ReverbSend = std::clamp(0.05f + distanceReverb + occlusionReverb, 0.0f, 1.0f);
+    out.ReverbSend = Math::Clamp01(0.05f + distanceReverb + occlusionReverb);
 
     return out;
 }

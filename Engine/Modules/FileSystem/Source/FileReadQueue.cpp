@@ -6,6 +6,7 @@
 #include "JobSystem/JobChannel.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Platform/Thread.h"
+#include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 #include "Types/PathUtils.h"
 
@@ -15,11 +16,9 @@
 #include <chrono>
 #include <deque>
 #include <exception>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <system_error>
-#include <unordered_map>
 #include <utility>
 
 namespace GameEngine::FileSystem
@@ -302,16 +301,16 @@ struct HttpRangeMountEntry
     std::string NormalizedRoot;
     HttpRangeMountDesc Desc;
     std::mutex ReadersMutex;
-    std::unordered_map<std::string, std::shared_ptr<ProgressiveHttpRangeReader>> Readers;
+    FlatMap<std::string, std::shared_ptr<ProgressiveHttpRangeReader>> Readers;
 
     std::shared_ptr<ProgressiveHttpRangeReader> GetOrCreateReader(const std::string& url)
     {
         std::lock_guard lock(ReadersMutex);
-        if (const auto it = Readers.find(url); it != Readers.end())
-            return it->second;
+        if (const auto* existing = Readers.Find(url))
+            return *existing;
         auto reader = std::make_shared<ProgressiveHttpRangeReader>(
             url, Desc.Transport, Desc.ReaderCacheBudgetBytes, Desc.MinFetchBytes);
-        Readers.emplace(url, reader);
+        Readers.InsertOrAssign(url, reader);
         return reader;
     }
 };
@@ -560,7 +559,7 @@ struct FileReadQueue::State
                 return Url < other.Url;
             }
         };
-        std::map<GroupKey, std::vector<std::size_t>> remoteGroups;
+        FlatMap<GroupKey, std::vector<std::size_t>> remoteGroups;
 
         for (std::size_t index = 0; index < batch.Reads.size(); ++index)
         {
@@ -587,7 +586,7 @@ struct FileReadQueue::State
                     continue;
                 }
             }
-            remoteGroups[{std::move(remote.Mount), std::move(remote.Url)}].push_back(index);
+            remoteGroups.GetOrInsert({std::move(remote.Mount), std::move(remote.Url)}).push_back(index);
         }
 
         for (const auto& [key, indices] : remoteGroups)
@@ -698,7 +697,7 @@ void FileReadQueue::ClearHttpRangeMounts()
     for (const auto& mount : mounts)
     {
         std::lock_guard lock(mount->ReadersMutex);
-        mount->Readers.clear();
+        mount->Readers.Clear();
     }
 }
 

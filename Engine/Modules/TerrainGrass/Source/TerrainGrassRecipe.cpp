@@ -1,44 +1,25 @@
 #include "TerrainGrass/TerrainGrassRecipe.h"
 
+#include "Mathematics/Interpolation.h"
 #include "TerrainGrass/TerrainGrassClamps.h"
 #include "TerrainGrass/TerrainGrassPresets.h"
 #include "Types/Color.h"
+#include "Types/FlatMap.h"
+#include "Types/ParseNumber.h"
+#include "Types/StringUtils.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
-#include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
+#include <iterator>
 #include <system_error>
-#include <unordered_map>
 
 namespace GameEngine::TerrainGrass
 {
 namespace
 {
-
-std::string_view Trim(std::string_view s)
-{
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-        s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-        s.remove_suffix(1);
-    return s;
-}
-
-std::string LowerAscii(std::string_view s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s)
-        out.push_back(static_cast<char>(std::tolower(c)));
-    return out;
-}
 
 std::string CanonicalKey(std::string_view key)
 {
@@ -46,18 +27,20 @@ std::string CanonicalKey(std::string_view key)
     out.reserve(key.size());
     for (unsigned char c : key)
     {
-        if (c == '_' || c == '-' || c == '.' || std::isspace(c))
+        if (c == '_' || c == '-' || c == '.' || c == ' ' || c == '\t' || c == '\r' || c == '\n')
             continue;
-        out.push_back(static_cast<char>(std::tolower(c)));
+        out.push_back(ToLowerAsciiChar(static_cast<char>(c)));
     }
     return out;
 }
 
 std::string FormatHexColor(uint32 argb)
 {
-    std::ostringstream oss;
-    oss << "#" << std::uppercase << std::hex << std::setfill('0') << std::setw(8) << argb;
-    return oss.str();
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out(9, '#');
+    for (int i = 0; i < 8; ++i)
+        out[1 + i] = kHex[(argb >> ((7 - i) * 4)) & 0xFu];
+    return out;
 }
 
 const char* RenderModeToString(Components::TerrainGrassRenderMode mode)
@@ -101,7 +84,7 @@ uint32 PackSrgbFloatArray(float r, float g, float b, float a = 1.0f)
 {
     const auto toByte = [](float v) -> uint32
     {
-        return static_cast<uint32>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+        return static_cast<uint32>(Math::Clamp01(v) * 255.0f + 0.5f);
     };
     return (toByte(a) << 24) | (toByte(r) << 16) | (toByte(g) << 8) | toByte(b);
 }
@@ -129,8 +112,8 @@ bool TryParseColorJson(const nlohmann::json& val, bool allowAuto, uint32& outArg
     }
     if (val.is_string())
     {
-        std::string_view s = Trim(val.get_ref<const std::string&>());
-        if (allowAuto && LowerAscii(s) == "auto")
+        std::string_view s = TrimWhitespaceView(val.get_ref<const std::string&>());
+        if (allowAuto && ToLowerAscii(s) == "auto")
         {
             outArgb = Components::kTerrainGrassAutoRootColor;
             return true;
@@ -144,10 +127,10 @@ bool TryParseColorJson(const nlohmann::json& val, bool allowAuto, uint32& outArg
 
         if (s.size() != 6 && s.size() != 8)
             return false;
-        uint32 parsed = 0;
-        const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), parsed, 16);
-        if (ec != std::errc{} || ptr != s.data() + s.size())
+        const auto parsedOpt = ParseUnsigned(s, 16);
+        if (!parsedOpt || *parsedOpt > 0xFFFFFFFFull)
             return false;
+        uint32 parsed = static_cast<uint32>(*parsedOpt);
         if (s.size() == 6)
             parsed |= 0xFF000000u;
         outArgb = parsed;
@@ -194,7 +177,7 @@ bool TryParseBool(const nlohmann::json& val, bool& out)
     }
     if (val.is_string())
     {
-        const std::string lower = LowerAscii(Trim(val.get_ref<const std::string&>()));
+        const std::string lower = ToLowerAscii(TrimWhitespaceView(val.get_ref<const std::string&>()));
         if (lower == "true" || lower == "1") { out = true; return true; }
         if (lower == "false" || lower == "0") { out = false; return true; }
     }
@@ -218,7 +201,7 @@ void FlattenJson(const nlohmann::json& node, const std::string& prefix,
 
 nlohmann::json ParseKeyValueToken(std::string_view raw)
 {
-    std::string_view v = Trim(raw);
+    std::string_view v = TrimWhitespaceView(raw);
     if (v.size() >= 2 && ((v.front() == '"' && v.back() == '"') || (v.front() == '\'' && v.back() == '\'')))
     {
         return std::string(v.substr(1, v.size() - 2));
@@ -231,9 +214,9 @@ nlohmann::json ParseKeyValueToken(std::string_view raw)
         while (pos <= inner.size())
         {
             const std::size_t comma = inner.find(',', pos);
-            const std::string_view item = Trim(comma == std::string_view::npos
-                                                   ? inner.substr(pos)
-                                                   : inner.substr(pos, comma - pos));
+            const std::string_view item = TrimWhitespaceView(comma == std::string_view::npos
+                                                                 ? inner.substr(pos)
+                                                                 : inner.substr(pos, comma - pos));
             if (!item.empty())
                 arr.push_back(ParseKeyValueToken(item));
             if (comma == std::string_view::npos)
@@ -242,17 +225,17 @@ nlohmann::json ParseKeyValueToken(std::string_view raw)
         }
         return arr;
     }
-    const std::string lower = LowerAscii(v);
+    const std::string lower = ToLowerAscii(v);
     if (lower == "true")
         return true;
     if (lower == "false")
         return false;
     if (!v.starts_with("#") && !v.starts_with("0x") && !v.starts_with("0X"))
     {
-        char* end = nullptr;
-        const std::string copy(v);
-        const double num = std::strtod(copy.c_str(), &end);
-        if (end != copy.c_str() && *end == '\0' && std::isfinite(num))
+        double num = 0.0;
+        size_t consumed = 0;
+        if (ParseDouble(v, num, consumed) == ParseNumberStatus::Ok &&
+            consumed == v.size() && std::isfinite(num))
         {
             if (v.find('.') == std::string_view::npos && v.find('e') == std::string_view::npos &&
                 v.find('E') == std::string_view::npos && num >= 0.0 && num <= 4294967295.0)
@@ -277,14 +260,14 @@ bool ParseKeyValueText(std::string_view text,
         std::string_view line = nl == std::string_view::npos ? text.substr(pos) : text.substr(pos, nl - pos);
         if (!line.empty() && line.back() == '\r')
             line.remove_suffix(1);
-        line = Trim(line);
+        line = TrimWhitespaceView(line);
         pos = (nl == std::string_view::npos) ? text.size() : (nl + 1);
 
         if (line.empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with("//"))
             continue;
         if (line.size() >= 2 && line.front() == '[' && line.back() == ']')
         {
-            currentSection = std::string(Trim(line.substr(1, line.size() - 2)));
+            currentSection = std::string(TrimWhitespaceView(line.substr(1, line.size() - 2)));
             continue;
         }
         const std::size_t eq = line.find('=');
@@ -294,10 +277,12 @@ bool ParseKeyValueText(std::string_view text,
                 *outError = "Malformed line " + std::to_string(lineNo) + " in .grass recipe (expected key = value)";
             return false;
         }
-        std::string key(Trim(line.substr(0, eq)));
+        std::string key(TrimWhitespaceView(line.substr(0, eq)));
         std::string_view valText = line.substr(eq + 1);
+        const std::string_view trimmedVal = TrimWhitespaceView(valText);
         if (const std::size_t commentPos = valText.find('#');
-            commentPos != std::string_view::npos && Trim(valText).front() != '#' && Trim(valText).front() != '"')
+            commentPos != std::string_view::npos && !trimmedVal.empty() && trimmedVal.front() != '#' &&
+            trimmedVal.front() != '"')
         {
             valText = valText.substr(0, commentPos);
         }
@@ -308,9 +293,20 @@ bool ParseKeyValueText(std::string_view text,
     return true;
 }
 
-const std::unordered_map<std::string, float32 Components::TerrainGrass::*>& FloatFieldMap()
+template <typename FieldT>
+FlatMap<std::string, FieldT> MakeFieldMap(std::initializer_list<std::pair<const char*, FieldT>> entries)
 {
-    static const std::unordered_map<std::string, float32 Components::TerrainGrass::*> kMap = {
+    FlatMap<std::string, FieldT> map;
+    map.Reserve(entries.size());
+    for (const auto& [name, field] : entries)
+        map.InsertOrAssign(name, field);
+    return map;
+}
+
+const FlatMap<std::string, float32 Components::TerrainGrass::*>& FloatFieldMap()
+{
+    static const FlatMap<std::string, float32 Components::TerrainGrass::*> kMap =
+        MakeFieldMap<float32 Components::TerrainGrass::*>({
         {"bladespersquaremeter", &Components::TerrainGrass::BladesPerSquareMeter},
         {"densitybladespersquaremeter", &Components::TerrainGrass::BladesPerSquareMeter},
         {"density", &Components::TerrainGrass::BladesPerSquareMeter},
@@ -357,36 +353,39 @@ const std::unordered_map<std::string, float32 Components::TerrainGrass::*>& Floa
         {"texturesize", &Components::TerrainGrass::TextureSize},
         {"alphacutoff", &Components::TerrainGrass::AlphaCutoff},
         {"normalstrength", &Components::TerrainGrass::NormalStrength},
-    };
+    });
     return kMap;
 }
 
-const std::unordered_map<std::string, uint32 Components::TerrainGrass::*>& UintFieldMap()
+const FlatMap<std::string, uint32 Components::TerrainGrass::*>& UintFieldMap()
 {
-    static const std::unordered_map<std::string, uint32 Components::TerrainGrass::*> kMap = {
-        {"bladesegments", &Components::TerrainGrass::BladeSegments},
+    static const FlatMap<std::string, uint32 Components::TerrainGrass::*> kMap =
+        MakeFieldMap<uint32 Components::TerrainGrass::*>({
+            {"bladesegments", &Components::TerrainGrass::BladeSegments},
         {"layerindex", &Components::TerrainGrass::LayerIndex},
         {"atlascolumns", &Components::TerrainGrass::AtlasColumns},
         {"atlasrows", &Components::TerrainGrass::AtlasRows},
         {"atlastilecount", &Components::TerrainGrass::AtlasTileCount},
-    };
+    });
     return kMap;
 }
 
-const std::unordered_map<std::string, bool Components::TerrainGrass::*>& BoolFieldMap()
+const FlatMap<std::string, bool Components::TerrainGrass::*>& BoolFieldMap()
 {
-    static const std::unordered_map<std::string, bool Components::TerrainGrass::*> kMap = {
+    static const FlatMap<std::string, bool Components::TerrainGrass::*> kMap =
+        MakeFieldMap<bool Components::TerrainGrass::*>({
         {"texturegrass", &Components::TerrainGrass::TextureGrass},
         {"usesplatrootcolor", &Components::TerrainGrass::UseSplatRootColor},
         {"colorusesplatrootcolor", &Components::TerrainGrass::UseSplatRootColor},
-    };
+    });
     return kMap;
 }
 
-const std::unordered_map<std::string, uint32 Components::TerrainGrass::*>& ColorFieldMap()
+const FlatMap<std::string, uint32 Components::TerrainGrass::*>& ColorFieldMap()
 {
-    static const std::unordered_map<std::string, uint32 Components::TerrainGrass::*> kMap = {
-        {"rootcolor", &Components::TerrainGrass::RootColor},
+    static const FlatMap<std::string, uint32 Components::TerrainGrass::*> kMap =
+        MakeFieldMap<uint32 Components::TerrainGrass::*>({
+            {"rootcolor", &Components::TerrainGrass::RootColor},
         {"colorrootcolor", &Components::TerrainGrass::RootColor},
         {"tipcolor", &Components::TerrainGrass::TipColor},
         {"colortipcolor", &Components::TerrainGrass::TipColor},
@@ -394,7 +393,7 @@ const std::unordered_map<std::string, uint32 Components::TerrainGrass::*>& Color
         {"colorbacklightcolor", &Components::TerrainGrass::BacklightColor},
         {"soilcolor", &Components::TerrainGrass::SoilColor},
         {"colorsoilcolor", &Components::TerrainGrass::SoilColor},
-    };
+    });
     return kMap;
 }
 
@@ -405,7 +404,7 @@ bool ParseTerrainGrassRecipe(std::string_view text,
                              GrassRecipeMetadata* outMeta,
                              std::string* outError)
 {
-    const std::string_view trimmed = Trim(text);
+    const std::string_view trimmed = TrimWhitespaceView(text);
     if (trimmed.empty())
     {
         if (outError)
@@ -497,16 +496,13 @@ bool ParseTerrainGrassRecipe(std::string_view text,
         const std::string leafKey =
             dotPos == std::string::npos ? key : CanonicalKey(std::string_view(rawKey).substr(dotPos + 1));
 
-        auto findField = [&]<typename T>(const T& map)
+        auto findField = [&]<typename V>(const FlatMap<std::string, V>& map) -> const V*
         {
-            if (auto it = map.find(key); it != map.end())
-                return it;
+            if (const V* found = map.Find(key))
+                return found;
             if (leafKey != key)
-            {
-                if (auto it = map.find(leafKey); it != map.end())
-                    return it;
-            }
-            return map.end();
+                return map.Find(leafKey);
+            return nullptr;
         };
 
         if (key == "rendermode" || leafKey == "rendermode")
@@ -520,9 +516,9 @@ bool ParseTerrainGrassRecipe(std::string_view text,
             continue;
         }
 
-        if (const auto it = findField(floats); it != floats.end())
+        if (const auto* field = findField(floats))
         {
-            if (!TryParseFloat(val, result.*(it->second)))
+            if (!TryParseFloat(val, result.*(*field)))
             {
                 if (outError)
                     *outError = "Expected numeric value for .grass field '" + rawKey + "'";
@@ -530,9 +526,9 @@ bool ParseTerrainGrassRecipe(std::string_view text,
             }
             continue;
         }
-        if (const auto it = findField(uints); it != uints.end())
+        if (const auto* field = findField(uints))
         {
-            if (!TryParseUInt32(val, result.*(it->second)))
+            if (!TryParseUInt32(val, result.*(*field)))
             {
                 if (outError)
                     *outError = "Expected non-negative integer for .grass field '" + rawKey + "'";
@@ -540,9 +536,9 @@ bool ParseTerrainGrassRecipe(std::string_view text,
             }
             continue;
         }
-        if (const auto it = findField(bools); it != bools.end())
+        if (const auto* field = findField(bools))
         {
-            if (!TryParseBool(val, result.*(it->second)))
+            if (!TryParseBool(val, result.*(*field)))
             {
                 if (outError)
                     *outError = "Expected boolean for .grass field '" + rawKey + "'";
@@ -550,10 +546,10 @@ bool ParseTerrainGrassRecipe(std::string_view text,
             }
             continue;
         }
-        if (const auto it = findField(colors); it != colors.end())
+        if (const auto* field = findField(colors))
         {
-            const bool isRoot = (it->second == &Components::TerrainGrass::RootColor);
-            if (!TryParseColorJson(val, isRoot, result.*(it->second)))
+            const bool isRoot = (*field == &Components::TerrainGrass::RootColor);
+            if (!TryParseColorJson(val, isRoot, result.*(*field)))
             {
                 if (outError)
                     *outError = "Expected color (#RRGGBB, 0xAARRGGBB, or [r,g,b]) for .grass field '" + rawKey + "'";
@@ -583,9 +579,9 @@ bool LoadTerrainGrassRecipeFile(const std::filesystem::path& path,
             *outError = "Unable to open .grass recipe: " + path.string();
         return false;
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    if (!ParseTerrainGrassRecipe(ss.str(), outGrass, outMeta, outError))
+    const std::string content((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
+    if (!ParseTerrainGrassRecipe(content, outGrass, outMeta, outError))
         return false;
     if (outMeta && outMeta->Name.empty())
         outMeta->Name = path.stem().string();
@@ -672,7 +668,7 @@ std::vector<GrassRecipeInfo> ListTerrainGrassRecipes(const std::filesystem::path
     {
         if (ec || !entry.is_regular_file(ec))
             continue;
-        if (LowerAscii(entry.path().extension().string()) == ".grass")
+        if (ToLowerAscii(entry.path().extension().string()) == ".grass")
             out.push_back(GrassRecipeInfo{entry.path().stem().string(), entry.path()});
     }
     std::sort(out.begin(), out.end(),

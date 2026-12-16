@@ -3,6 +3,8 @@
 
 #include "LevelDesign/LevelWalls.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -69,7 +71,7 @@ bool EvaluateWallPathAt(const LevelWallDesc& wall, const WallOpening& opening,
             continue;
         if (remaining <= segLen || s + 1u == segCount)
         {
-            const float32 t = std::clamp(remaining / segLen, 0.0f, 1.0f);
+            const float32 t = Math::Clamp01(remaining / segLen);
             const Mathematics::Vector2 dir(d.x / segLen, d.y / segLen);
             const Mathematics::Vector2 right = RightNormal2(dir);
             const float32 x = a.x + d.x * t;

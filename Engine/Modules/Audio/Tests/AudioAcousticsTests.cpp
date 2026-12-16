@@ -138,7 +138,7 @@ TEST(AcousticSceneTest, OcclusionWallBlocksDirectPathAndReverbProducesTail)
 
     const DirectAcousticPath occluded = scene.EvaluateDirectPath(source, listener, 0.25f, 16u);
     EXPECT_LT(occluded.Occlusion, 0.1f);
-    EXPECT_LT(occluded.Transmission[2], occluded.Transmission[0]);
+    EXPECT_LT(occluded.Transmission.z, occluded.Transmission.x);
 
     // Reverb impulse tail check.
     ReverbProcessor reverb(48000u);

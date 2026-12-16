@@ -3,7 +3,9 @@
 
 #include "LevelDesign/LevelWear.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Types/FlatMap.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,22 +16,17 @@ namespace GameEngine::LevelDesign
 namespace
 {
 
-float32 HashNoise3(const Mathematics::Vector3& p, uint32 seed)
+float32 SampleWear(const Mathematics::Vector3& p, uint32 seed)
 {
-    const int32 ix = static_cast<int32>(std::floor(p.x));
-    const int32 iy = static_cast<int32>(std::floor(p.y));
-    const int32 iz = static_cast<int32>(std::floor(p.z));
-    uint32 h = static_cast<uint32>(ix) * 374761393u + static_cast<uint32>(iy) * 668265263u +
-               static_cast<uint32>(iz) * 2147483647u + seed * 1274126177u;
-    h ^= h >> 16u;
-    h *= 0x7FEB352Du;
-    h ^= h >> 15u;
-    return static_cast<float32>(h >> 8u) / static_cast<float32>(1u << 24u);
+    return Hashing::UnitDraw(seed,
+                             static_cast<uint64>(static_cast<int32>(std::floor(p.x))),
+                             static_cast<uint64>(static_cast<int32>(std::floor(p.y))),
+                             static_cast<uint64>(static_cast<int32>(std::floor(p.z))));
 }
 
 uint8 ToByte(float32 v)
 {
-    return static_cast<uint8>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+    return static_cast<uint8>(std::lround(Math::Clamp01(v) * 255.0f));
 }
 
 } // namespace
@@ -80,7 +77,7 @@ WearMaskImage BakeWearMask(const PolyMesh& mesh, const WearSettings& settings)
                     const Mathematics::Vector3 edgeDir = (mesh.Positions[b] - mesh.Positions[a]).NormalizeOrZero();
                     const float32 convexSign =
                         Mathematics::Vector3::Dot(Mathematics::Vector3::Cross(n1, n2), edgeDir);
-                    const float32 strength = std::clamp((1.0f - dot) * 0.7f, 0.0f, 1.0f);
+                    const float32 strength = Math::Clamp01((1.0f - dot) * 0.7f);
                     if (convexSign >= -0.05f)
                     {
                         vertexEdgeWear[a] = std::max(vertexEdgeWear[a], strength);
@@ -169,7 +166,7 @@ WearMaskImage BakeWearMask(const PolyMesh& mesh, const WearSettings& settings)
                     const Mathematics::Vector3 worldPos =
                         mesh.Positions[vIdx[0]] * w0 + mesh.Positions[vIdx[1]] * w1 +
                         mesh.Positions[vIdx[2]] * w2;
-                    const float32 nMod = 0.6f + 0.4f * HashNoise3(worldPos * 6.0f, settings.Seed);
+                    const float32 nMod = 0.6f + 0.4f * SampleWear(worldPos * 6.0f, settings.Seed);
 
                     const float32 edge =
                         std::clamp((vertexEdgeWear[vIdx[0]] * w0 + vertexEdgeWear[vIdx[1]] * w1 +
@@ -185,14 +182,14 @@ WearMaskImage BakeWearMask(const PolyMesh& mesh, const WearSettings& settings)
                         vertexCreviceGrime[vIdx[0]] * w0 + vertexCreviceGrime[vIdx[1]] * w1 +
                         vertexCreviceGrime[vIdx[2]] * w2;
                     const float32 grime =
-                        std::clamp(std::max(footT, crevice) * settings.GrimeStrength * nMod, 0.0f, 1.0f);
+                        Math::Clamp01(std::max(footT, crevice) * settings.GrimeStrength * nMod);
 
-                    const float32 streakNoise = HashNoise3(
+                    const float32 streakNoise = SampleWear(
                         Mathematics::Vector3(worldPos.x * 12.0f, worldPos.y * 1.2f, worldPos.z * 12.0f),
                         settings.Seed + 99u);
                     const float32 streaks =
-                        std::clamp(edge * streakNoise * settings.StreakStrength, 0.0f, 1.0f);
-                    const float32 combined = std::clamp(std::max({edge, grime, streaks}), 0.0f, 1.0f);
+                        Math::Clamp01(edge * streakNoise * settings.StreakStrength);
+                    const float32 combined = Math::Clamp01(std::max({edge, grime, streaks}));
 
                     const size_t dst = (static_cast<size_t>(py) * res + static_cast<size_t>(px)) * 4u;
                     img.Rgba[dst + 0u] = std::max(img.Rgba[dst + 0u], ToByte(edge));

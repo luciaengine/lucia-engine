@@ -74,4 +74,10 @@ void RegisterNetTransport(std::string_view scheme, NetTransportFactory factory);
 std::unique_ptr<INetTransport> CreateNetTransport(std::string_view address,
                                                   std::string_view* outEndpoint = nullptr);
 
+// In-process loopback transport (`loopback://<port>`), thread-safe within a process.
+std::unique_ptr<INetTransport> CreateLoopbackTransport();
+
+// Non-blocking IPv4 UDP transport (`udp://<host>:<port>`) with sequenced reliable channels.
+std::unique_ptr<INetTransport> CreateUdpTransport();
+
 } // namespace GameEngine::Networking

@@ -6,6 +6,9 @@
 
 #include "BlockCompression/BC4.h"
 #include "BlockCompression/BC7.h"
+#include "Mathematics/Interpolation.h"
+#include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "PageStreaming/PageAddress.h"
 #include "Types/Fnv1a.h"
 #include "Types/LittleEndianReader.h"
@@ -35,11 +38,11 @@ float32 SrgbByteToLinear(uint8 v)
 
 uint8 LinearToSrgbByte(float32 c)
 {
-    const float32 clamped = std::clamp(c, 0.0f, 1.0f);
+    const float32 clamped = Math::Clamp01(c);
     const float32 s = clamped <= 0.0031308f
                           ? (clamped * 12.92f)
                           : (1.055f * std::pow(clamped, 1.0f / 2.4f) - 0.055f);
-    return static_cast<uint8>(std::lround(std::clamp(s, 0.0f, 1.0f) * 255.0f));
+    return static_cast<uint8>(std::lround(Math::Clamp01(s) * 255.0f));
 }
 
 struct MipPlaneSet
@@ -77,16 +80,16 @@ MipPlaneSet DownsampleMipPlanes(const MipPlaneSet& src, bool preserveNormalVaria
                 (static_cast<size_t>(sy1) * src.Width + sx1) * 4u,
             };
 
-            float32 cLin[3] = {0.0f, 0.0f, 0.0f};
+            Mathematics::Vector3 cLin{};
             float32 cAlpha = 0.0f;
-            float32 nSum[3] = {0.0f, 0.0f, 0.0f};
-            float32 oSum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            Mathematics::Vector3 nSum{};
+            Mathematics::Vector4 oSum{};
 
             for (size_t idx : tapIdx)
             {
-                cLin[0] += SrgbByteToLinear(src.Color[idx + 0u]);
-                cLin[1] += SrgbByteToLinear(src.Color[idx + 1u]);
-                cLin[2] += SrgbByteToLinear(src.Color[idx + 2u]);
+                cLin.x += SrgbByteToLinear(src.Color[idx + 0u]);
+                cLin.y += SrgbByteToLinear(src.Color[idx + 1u]);
+                cLin.z += SrgbByteToLinear(src.Color[idx + 2u]);
                 cAlpha += static_cast<float32>(src.Color[idx + 3u]);
 
                 const float32 nx = (static_cast<float32>(src.Normal[idx + 0u]) / 255.0f) * 2.0f - 1.0f;
@@ -95,53 +98,51 @@ MipPlaneSet DownsampleMipPlanes(const MipPlaneSet& src, bool preserveNormalVaria
                 const float32 len = std::sqrt(nx * nx + ny * ny + nz * nz);
                 if (len > 1.0e-5f)
                 {
-                    nSum[0] += nx / len;
-                    nSum[1] += ny / len;
-                    nSum[2] += nz / len;
+                    nSum.x += nx / len;
+                    nSum.y += ny / len;
+                    nSum.z += nz / len;
                 }
                 else
                 {
-                    nSum[2] += 1.0f;
+                    nSum.z += 1.0f;
                 }
 
-                for (size_t c = 0; c < 4u; ++c)
-                    oSum[c] += static_cast<float32>(src.Orm[idx + c]) / 255.0f;
+                oSum.x += static_cast<float32>(src.Orm[idx + 0u]) / 255.0f;
+                oSum.y += static_cast<float32>(src.Orm[idx + 1u]) / 255.0f;
+                oSum.z += static_cast<float32>(src.Orm[idx + 2u]) / 255.0f;
+                oSum.w += static_cast<float32>(src.Orm[idx + 3u]) / 255.0f;
             }
 
             const size_t dstIdx = (static_cast<size_t>(y) * dst.Width + x) * 4u;
-            dst.Color[dstIdx + 0u] = LinearToSrgbByte(cLin[0] * 0.25f);
-            dst.Color[dstIdx + 1u] = LinearToSrgbByte(cLin[1] * 0.25f);
-            dst.Color[dstIdx + 2u] = LinearToSrgbByte(cLin[2] * 0.25f);
+            dst.Color[dstIdx + 0u] = LinearToSrgbByte(cLin.x * 0.25f);
+            dst.Color[dstIdx + 1u] = LinearToSrgbByte(cLin.y * 0.25f);
+            dst.Color[dstIdx + 2u] = LinearToSrgbByte(cLin.z * 0.25f);
             dst.Color[dstIdx + 3u] =
                 static_cast<uint8>(std::clamp(std::lround(cAlpha * 0.25f), 0l, 255l));
 
-            const float32 avgN[3] = {nSum[0] * 0.25f, nSum[1] * 0.25f, nSum[2] * 0.25f};
-            const float32 avgLen =
-                std::sqrt(avgN[0] * avgN[0] + avgN[1] * avgN[1] + avgN[2] * avgN[2]);
+            const Mathematics::Vector3 avgN = nSum * 0.25f;
+            const float32 avgLen = avgN.Length();
             const float32 safeLen = std::max(avgLen, 1.0e-5f);
             dst.Normal[dstIdx + 0u] = static_cast<uint8>(
-                std::lround(std::clamp((avgN[0] / safeLen) * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f));
+                std::lround(Math::Clamp01((avgN.x / safeLen) * 0.5f + 0.5f) * 255.0f));
             dst.Normal[dstIdx + 1u] = static_cast<uint8>(
-                std::lround(std::clamp((avgN[1] / safeLen) * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f));
+                std::lround(Math::Clamp01((avgN.y / safeLen) * 0.5f + 0.5f) * 255.0f));
             dst.Normal[dstIdx + 2u] = static_cast<uint8>(
-                std::lround(std::clamp((avgN[2] / safeLen) * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f));
+                std::lround(Math::Clamp01((avgN.z / safeLen) * 0.5f + 0.5f) * 255.0f));
             dst.Normal[dstIdx + 3u] = 255u;
 
-            float32 roughness = std::clamp(oSum[1] * 0.25f, 0.0f, 1.0f);
+            float32 roughness = Math::Clamp01(oSum.y * 0.25f);
             if (preserveNormalVariance && avgLen < 0.9999f)
             {
                 const float32 clampedLen = std::clamp(avgLen, 0.05f, 1.0f);
                 const float32 toksvig = (1.0f - clampedLen) / std::max(clampedLen, 0.05f);
-                roughness = std::sqrt(std::clamp(roughness * roughness + toksvig, 0.0f, 1.0f));
+                roughness = std::sqrt(Math::Clamp01(roughness * roughness + toksvig));
             }
 
-            dst.Orm[dstIdx + 0u] =
-                static_cast<uint8>(std::lround(std::clamp(oSum[0] * 0.25f, 0.0f, 1.0f) * 255.0f));
+            dst.Orm[dstIdx + 0u] = static_cast<uint8>(std::lround(Math::Clamp01(oSum.x * 0.25f) * 255.0f));
             dst.Orm[dstIdx + 1u] = static_cast<uint8>(std::lround(roughness * 255.0f));
-            dst.Orm[dstIdx + 2u] =
-                static_cast<uint8>(std::lround(std::clamp(oSum[2] * 0.25f, 0.0f, 1.0f) * 255.0f));
-            dst.Orm[dstIdx + 3u] =
-                static_cast<uint8>(std::lround(std::clamp(oSum[3] * 0.25f, 0.0f, 1.0f) * 255.0f));
+            dst.Orm[dstIdx + 2u] = static_cast<uint8>(std::lround(Math::Clamp01(oSum.z * 0.25f) * 255.0f));
+            dst.Orm[dstIdx + 3u] = static_cast<uint8>(std::lround(Math::Clamp01(oSum.w * 0.25f) * 255.0f));
         }
     }
 

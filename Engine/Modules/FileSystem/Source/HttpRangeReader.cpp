@@ -3,11 +3,11 @@
 // bounded LRU caching, local file transport, and Emscripten fetch backend.
 
 #include "FileSystem/HttpRangeReader.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
-#include <cctype>
-#include <charconv>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -21,40 +21,6 @@ namespace GameEngine::FileSystem
 {
 namespace
 {
-
-std::string_view TrimAscii(std::string_view s)
-{
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-        s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-        s.remove_suffix(1);
-    return s;
-}
-
-bool StartsWithCaseInsensitive(std::string_view s, std::string_view prefix)
-{
-    if (s.size() < prefix.size())
-        return false;
-    for (std::size_t i = 0; i < prefix.size(); ++i)
-    {
-        if (std::tolower(static_cast<unsigned char>(s[i])) !=
-            std::tolower(static_cast<unsigned char>(prefix[i])))
-            return false;
-    }
-    return true;
-}
-
-bool ParseU64Strict(std::string_view s, uint64& out)
-{
-    if (s.empty())
-        return false;
-    uint64 v = 0;
-    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v, 10);
-    if (ec != std::errc{} || ptr != s.data() + s.size())
-        return false;
-    out = v;
-    return true;
-}
 
 uint64 AddSaturating(uint64 a, uint64 b)
 {
@@ -269,7 +235,7 @@ class EmscriptenFetchRangeTransport final : public IHttpRangeTransport
 
         emscripten_fetch_attr_t attr{};
         emscripten_fetch_attr_init(&attr);
-        std::strcpy(attr.requestMethod, "GET");
+        std::memcpy(attr.requestMethod, "GET", 4);
         attr.requestHeaders = headers;
         attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY | EMSCRIPTEN_FETCH_SYNCHRONOUS;
 
@@ -342,36 +308,31 @@ std::string FormatHttpRangeHeader(uint64 offset, uint64 bytes)
 
 bool ParseContentRangeHeader(std::string_view header, uint64& outStart, uint64& outEnd, uint64& outTotal)
 {
-    header = TrimAscii(header);
-    if (!StartsWithCaseInsensitive(header, "bytes "))
+    header = TrimWhitespaceView(header);
+    if (!StartsWithIgnoreCase(header, "bytes "))
         return false;
-    header = TrimAscii(header.substr(6));
+    header = TrimWhitespaceView(header.substr(6));
 
     const std::size_t dash = header.find('-');
     const std::size_t slash = header.find('/');
     if (dash == std::string_view::npos || slash == std::string_view::npos || slash < dash)
         return false;
 
-    uint64 start = 0;
-    uint64 end = 0;
-    if (!ParseU64Strict(TrimAscii(header.substr(0, dash)), start) ||
-        !ParseU64Strict(TrimAscii(header.substr(dash + 1, slash - dash - 1)), end))
+    const auto parsedStart = ParseUnsigned(TrimWhitespaceView(header.substr(0, dash)));
+    const auto parsedEnd = ParseUnsigned(TrimWhitespaceView(header.substr(dash + 1, slash - dash - 1)));
+    if (!parsedStart || !parsedEnd || *parsedStart > *parsedEnd)
         return false;
-    if (start > end)
-        return false;
+    const uint64 start = *parsedStart;
+    const uint64 end = *parsedEnd;
 
-    const std::string_view totalPart = TrimAscii(header.substr(slash + 1));
+    const std::string_view totalPart = TrimWhitespaceView(header.substr(slash + 1));
     uint64 total = 0;
-    if (totalPart == "*")
+    if (totalPart != "*")
     {
-        total = 0;
-    }
-    else
-    {
-        if (!ParseU64Strict(totalPart, total))
+        const auto parsedTotal = ParseUnsigned(totalPart);
+        if (!parsedTotal || end >= *parsedTotal)
             return false;
-        if (end >= total)
-            return false;
+        total = *parsedTotal;
     }
 
     outStart = start;
@@ -382,13 +343,17 @@ bool ParseContentRangeHeader(std::string_view header, uint64& outStart, uint64& 
 
 bool ParseContentRangeUnsatisfiable(std::string_view header, uint64& outTotal)
 {
-    header = TrimAscii(header);
-    if (!StartsWithCaseInsensitive(header, "bytes "))
+    header = TrimWhitespaceView(header);
+    if (!StartsWithIgnoreCase(header, "bytes "))
         return false;
-    header = TrimAscii(header.substr(6));
+    header = TrimWhitespaceView(header.substr(6));
     if (!header.starts_with("*/"))
         return false;
-    return ParseU64Strict(TrimAscii(header.substr(2)), outTotal);
+    const auto parsedTotal = ParseUnsigned(TrimWhitespaceView(header.substr(2)));
+    if (!parsedTotal)
+        return false;
+    outTotal = *parsedTotal;
+    return true;
 }
 
 bool ParseResponseHeadersForContentRange(std::string_view rawHeaders, std::string& outValue)
@@ -404,10 +369,10 @@ bool ParseResponseHeadersForContentRange(std::string_view rawHeaders, std::strin
         const std::size_t colon = line.find(':');
         if (colon != std::string_view::npos)
         {
-            const std::string_view name = TrimAscii(line.substr(0, colon));
-            if (name.size() == 13 && StartsWithCaseInsensitive(name, "content-range"))
+            const std::string_view name = TrimWhitespaceView(line.substr(0, colon));
+            if (name.size() == 13 && StartsWithIgnoreCase(name, "content-range"))
             {
-                outValue = std::string(TrimAscii(line.substr(colon + 1)));
+                outValue = std::string(TrimWhitespaceView(line.substr(colon + 1)));
                 return !outValue.empty();
             }
         }
@@ -512,7 +477,7 @@ bool ProgressiveHttpRangeReader::TryReadFromCacheLocked(uint64 offset, uint64 by
             outBytes = ByteBuffer::CopyOf(std::span<const uint8>(
                 it->Data.Data() + rel, static_cast<std::size_t>(bytes)));
             if (it != m_Lru.begin())
-                m_Lru.splice(m_Lru.begin(), m_Lru, it);
+                std::rotate(m_Lru.begin(), it, it + 1);
             ++m_CacheHits;
             return true;
         }
@@ -535,7 +500,7 @@ void ProgressiveHttpRangeReader::InsertCacheLocked(uint64 offset, std::span<cons
     entry.Offset = offset;
     entry.Data = ByteBuffer::CopyOf(bytes);
     m_CachedBytes += entry.Data.Size();
-    m_Lru.push_front(std::move(entry));
+    m_Lru.insert(m_Lru.begin(), std::move(entry));
 }
 
 HttpRangeResponse ProgressiveHttpRangeReader::ReadRange(uint64 offset, uint64 bytes)

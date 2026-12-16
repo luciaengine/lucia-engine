@@ -3,6 +3,8 @@
 
 #include "Audio/PhysicsAudioRouter.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -28,7 +30,7 @@ float32 ReducedMass(float32 massA, float32 massB)
 
 float32 MassLoudnessFactor(float32 mass)
 {
-    return 0.55f + 0.45f * std::clamp(std::log2(1.0f + std::max(0.0f, mass)) / 6.0f, 0.0f, 1.0f);
+    return 0.55f + 0.45f * Math::Clamp01(std::log2(1.0f + std::max(0.0f, mass)) / 6.0f);
 }
 
 float32 SidePitch(float32 basePitch, float32 sideMass)
@@ -104,7 +106,7 @@ std::vector<PhysicsAudioCommand> PhysicsAudioRouter::Step(
         cmdA.Kind = PhysicsAudioKind::Impact;
         cmdA.Position = ev.Position;
         cmdA.Gain = item.Loudness * ev.SurfaceA.Gain *
-                    (0.25f + 0.75f * std::clamp(ev.SurfaceB.Hardness, 0.0f, 1.0f));
+                    (0.25f + 0.75f * Math::Clamp01(ev.SurfaceB.Hardness));
         cmdA.Pitch = SidePitch(ev.SurfaceA.Pitch, ev.MassA);
         cmdA.Surface = ev.SurfaceA;
         commands.push_back(std::move(cmdA));
@@ -113,7 +115,7 @@ std::vector<PhysicsAudioCommand> PhysicsAudioRouter::Step(
         cmdB.Kind = PhysicsAudioKind::Impact;
         cmdB.Position = ev.Position;
         cmdB.Gain = item.Loudness * ev.SurfaceB.Gain *
-                    (0.25f + 0.75f * std::clamp(ev.SurfaceA.Hardness, 0.0f, 1.0f));
+                    (0.25f + 0.75f * Math::Clamp01(ev.SurfaceA.Hardness));
         cmdB.Pitch = SidePitch(ev.SurfaceB.Pitch, ev.MassB);
         cmdB.Surface = ev.SurfaceB;
         commands.push_back(std::move(cmdB));
@@ -153,11 +155,11 @@ std::vector<PhysicsAudioCommand> PhysicsAudioRouter::Step(
             isRoll ? 1.0f
                    : std::clamp(std::sqrt(m.NormalForce / std::max(0.1f, m.Mass * 9.81f)),
                                 0.3f, 1.5f);
-        const float32 level = std::clamp(speed / 4.0f, 0.0f, 1.0f) * press *
+        const float32 level = Math::Clamp01(speed / 4.0f) * press *
                               MassLoudnessFactor(m.Mass);
         const float32 targetGain =
             level * m.SurfaceA.Gain *
-            (0.3f + 0.7f * std::clamp(m.SurfaceB.Hardness, 0.0f, 1.0f));
+            (0.3f + 0.7f * Math::Clamp01(m.SurfaceB.Hardness));
 
         loop->ActiveThisFrame = true;
         loop->ReleaseRemaining = m_Config.ReleaseFadeSeconds;

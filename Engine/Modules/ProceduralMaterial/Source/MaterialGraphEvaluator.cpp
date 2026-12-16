@@ -4,9 +4,10 @@
 #include "ProceduralMaterial/MaterialGraphEvaluator.h"
 
 #include "JobSystem/ParallelAlgorithms.h"
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -24,7 +25,7 @@ MaterialImageBuffer MaterialImageBuffer::CreateValue(uint32 width, uint32 height
 }
 
 MaterialImageBuffer MaterialImageBuffer::CreateColor(uint32 width, uint32 height,
-                                                     std::array<float32, 4> fill)
+                                                     ColorLinear fill)
 {
     MaterialImageBuffer buf;
     buf.Width = width;
@@ -33,10 +34,10 @@ MaterialImageBuffer MaterialImageBuffer::CreateColor(uint32 width, uint32 height
     buf.Data.resize(static_cast<size_t>(width) * height * 4u);
     for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i)
     {
-        buf.Data[i * 4u + 0u] = fill[0];
-        buf.Data[i * 4u + 1u] = fill[1];
-        buf.Data[i * 4u + 2u] = fill[2];
-        buf.Data[i * 4u + 3u] = fill[3];
+        buf.Data[i * 4u + 0u] = fill.r;
+        buf.Data[i * 4u + 1u] = fill.g;
+        buf.Data[i * 4u + 2u] = fill.b;
+        buf.Data[i * 4u + 3u] = fill.a;
     }
     return buf;
 }
@@ -54,7 +55,7 @@ float32 MaterialImageBuffer::ValueAt(uint32 x, uint32 y) const
     return 0.2126f * Data[c + 0u] + 0.7152f * Data[c + 1u] + 0.0722f * Data[c + 2u];
 }
 
-std::array<float32, 4> MaterialImageBuffer::ColorAt(uint32 x, uint32 y) const
+ColorLinear MaterialImageBuffer::ColorAt(uint32 x, uint32 y) const
 {
     if (Empty())
         return {0.0f, 0.0f, 0.0f, 1.0f};
@@ -89,12 +90,12 @@ float32 MaterialImageBuffer::SampleWrappedValue(float32 u, float32 v) const
     const float32 b = ValueAt(x1, y0);
     const float32 c = ValueAt(x0, y1);
     const float32 d = ValueAt(x1, y1);
-    const float32 ab = a + (b - a) * tx;
-    const float32 cd = c + (d - c) * tx;
-    return ab + (cd - ab) * ty;
+    const float32 ab = Math::Lerp(a, b, tx);
+    const float32 cd = Math::Lerp(c, d, tx);
+    return Math::Lerp(ab, cd, ty);
 }
 
-std::array<float32, 4> MaterialImageBuffer::SampleWrappedColor(float32 u, float32 v) const
+ColorLinear MaterialImageBuffer::SampleWrappedColor(float32 u, float32 v) const
 {
     if (Empty())
         return {0.0f, 0.0f, 0.0f, 1.0f};
@@ -109,45 +110,22 @@ std::array<float32, 4> MaterialImageBuffer::SampleWrappedColor(float32 u, float3
     const float32 tx = fx - std::floor(fx);
     const float32 ty = fy - std::floor(fy);
 
-    const auto c00 = ColorAt(x0, y0);
-    const auto c10 = ColorAt(x1, y0);
-    const auto c01 = ColorAt(x0, y1);
-    const auto c11 = ColorAt(x1, y1);
-    std::array<float32, 4> out{};
-    for (int k = 0; k < 4; ++k)
-    {
-        const float32 ab = c00[k] + (c10[k] - c00[k]) * tx;
-        const float32 cd = c01[k] + (c11[k] - c01[k]) * tx;
-        out[k] = ab + (cd - ab) * ty;
-    }
-    return out;
+    const ColorLinear c00 = ColorAt(x0, y0);
+    const ColorLinear c10 = ColorAt(x1, y0);
+    const ColorLinear c01 = ColorAt(x0, y1);
+    const ColorLinear c11 = ColorAt(x1, y1);
+    return {
+        Math::Lerp(Math::Lerp(c00.r, c10.r, tx), Math::Lerp(c01.r, c11.r, tx), ty),
+        Math::Lerp(Math::Lerp(c00.g, c10.g, tx), Math::Lerp(c01.g, c11.g, tx), ty),
+        Math::Lerp(Math::Lerp(c00.b, c10.b, tx), Math::Lerp(c01.b, c11.b, tx), ty),
+        Math::Lerp(Math::Lerp(c00.a, c10.a, tx), Math::Lerp(c01.a, c11.a, tx), ty),
+    };
 }
 
 namespace
 {
 
 constexpr float32 kTwoPi = 2.0f * std::numbers::pi_v<float32>;
-
-uint32 Mix32(uint32 x)
-{
-    x ^= x >> 16u;
-    x *= 0x7FEB352Du;
-    x ^= x >> 15u;
-    x *= 0x846CA68Bu;
-    x ^= x >> 16u;
-    return x;
-}
-
-uint32 HashCell2D(int32 cx, int32 cy, uint32 seed)
-{
-    return Mix32(static_cast<uint32>(cx) * 374761393u + static_cast<uint32>(cy) * 668265263u +
-                 seed * 1274126177u);
-}
-
-float32 HashUnit(uint32 h)
-{
-    return static_cast<float32>(h >> 8u) / static_cast<float32>(1u << 24u);
-}
 
 int32 WrapInt(int32 v, int32 period)
 {
@@ -171,8 +149,12 @@ float32 PeriodicPerlin2D(float32 u, float32 v, int32 period, uint32 seed)
     const float32 fy = y - std::floor(y);
 
     auto gradDot = [&](int32 gx, int32 gy, float32 dx, float32 dy) -> float32 {
-        const uint32 h = HashCell2D(WrapInt(gx, p), WrapInt(gy, p), seed);
-        const float32 angle = HashUnit(h) * kTwoPi;
+        const float32 angle = Hashing::UnitDraw(
+                                  seed,
+                                  static_cast<uint64>(WrapInt(gx, p)),
+                                  static_cast<uint64>(WrapInt(gy, p)),
+                                  0u) *
+                              kTwoPi;
         return std::cos(angle) * dx + std::sin(angle) * dy;
     };
 
@@ -183,9 +165,9 @@ float32 PeriodicPerlin2D(float32 u, float32 v, int32 period, uint32 seed)
 
     const float32 sx = Fade(fx);
     const float32 sy = Fade(fy);
-    const float32 nx0 = n00 + (n10 - n00) * sx;
-    const float32 nx1 = n01 + (n11 - n01) * sx;
-    return std::clamp((nx0 + (nx1 - nx0) * sy) * 0.7071f + 0.5f, 0.0f, 1.0f);
+    const float32 nx0 = Math::Lerp(n00, n10, sx);
+    const float32 nx1 = Math::Lerp(n01, n11, sx);
+    return Math::Clamp01(Math::Lerp(nx0, nx1, sy) * 0.7071f + 0.5f);
 }
 
 float32 GetNumParam(const CompiledGraphNode& node, std::string_view key, float32 fallback = 0.0f)
@@ -210,7 +192,7 @@ std::string_view GetChoiceParam(const CompiledGraphNode& node, std::string_view 
     return fallback;
 }
 
-std::array<float32, 4> GetColorParam(const CompiledGraphNode& node, std::string_view key)
+ColorLinear GetColorParam(const CompiledGraphNode& node, std::string_view key)
 {
     if (const GraphParamValue* p = node.Params.Find(std::string(key)))
         return p->ColorValue;
@@ -227,15 +209,7 @@ const MaterialImageBuffer* ResolveInput(
     return results[binding->first].Find(binding->second);
 }
 
-float32 SmoothStep(float32 edge0, float32 edge1, float32 x)
-{
-    if (edge1 <= edge0)
-        return x < edge0 ? 0.0f : 1.0f;
-    const float32 t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-
-std::array<float32, 3> RgbToHsv(float32 r, float32 g, float32 b)
+Mathematics::Vector3 RgbToHsv(float32 r, float32 g, float32 b)
 {
     const float32 maxC = std::max({r, g, b});
     const float32 minC = std::min({r, g, b});
@@ -257,7 +231,7 @@ std::array<float32, 3> RgbToHsv(float32 r, float32 g, float32 b)
     return {h, s, maxC};
 }
 
-std::array<float32, 3> HsvToRgb(float32 h, float32 s, float32 v)
+Mathematics::Vector3 HsvToRgb(float32 h, float32 s, float32 v)
 {
     const float32 wh = h - std::floor(h);
     const float32 c = v * s;
@@ -441,9 +415,10 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                         {
                             const int32 gx = cx + ox;
                             const int32 gy = cy + oy;
-                            const uint32 h = HashCell2D(WrapInt(gx, cells), WrapInt(gy, cells), nodeSeed);
-                            const float32 fx = static_cast<float32>(gx) + HashUnit(h);
-                            const float32 fy = static_cast<float32>(gy) + HashUnit(Mix32(h ^ 0x517CC1B7u));
+                            const uint64 ux = static_cast<uint64>(WrapInt(gx, cells));
+                            const uint64 uy = static_cast<uint64>(WrapInt(gy, cells));
+                            const float32 fx = static_cast<float32>(gx) + Hashing::UnitDraw(nodeSeed, ux, uy, 0u);
+                            const float32 fy = static_cast<float32>(gy) + Hashing::UnitDraw(nodeSeed, ux, uy, 1u);
                             const float32 dx = fx - px;
                             const float32 dy = fy - py;
                             const float32 dist = std::sqrt(dx * dx + dy * dy);
@@ -451,7 +426,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                             {
                                 d2 = d1;
                                 d1 = dist;
-                                bestRand = HashUnit(Mix32(h ^ 0xA2B3C4D5u));
+                                bestRand = Hashing::UnitDraw(nodeSeed, ux, uy, 2u);
                             }
                             else if (dist < d2)
                             {
@@ -459,9 +434,9 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                             }
                         }
                     }
-                    float32 val = std::clamp(d1, 0.0f, 1.0f);
+                    float32 val = Math::Clamp01(d1);
                     if (mode == "edges")
-                        val = std::clamp(d2 - d1, 0.0f, 1.0f);
+                        val = Math::Clamp01(d2 - d1);
                     else if (mode == "random")
                         val = bestRand;
                     out.Data[static_cast<size_t>(y) * size + x] = val;
@@ -475,7 +450,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                     out.Data[static_cast<size_t>(y) * size + x] =
-                        HashUnit(HashCell2D(static_cast<int32>(x), static_cast<int32>(y), nodeSeed));
+                        Hashing::UnitDraw(nodeSeed, static_cast<uint64>(x), static_cast<uint64>(y), 0u);
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
         }
@@ -496,7 +471,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                     const float32 f = p - std::floor(p);
                     const float32 val = sineWave ? (0.5f + 0.5f * std::sin(f * kTwoPi))
                                                  : (1.0f - std::fabs(2.0f * f - 1.0f));
-                    out.Data[static_cast<size_t>(y) * size + x] = std::clamp(val, 0.0f, 1.0f);
+                    out.Data[static_cast<size_t>(y) * size + x] = Math::Clamp01(val);
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -517,7 +492,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                     if (dx > 0.5f) dx = 1.0f - dx;
                     if (dy > 0.5f) dy = 1.0f - dy;
                     const float32 d = std::sqrt(dx * dx + dy * dy) / radius;
-                    out.Data[static_cast<size_t>(y) * size + x] = std::clamp(1.0f - d, 0.0f, 1.0f);
+                    out.Data[static_cast<size_t>(y) * size + x] = Math::Clamp01(1.0f - d);
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -544,12 +519,13 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                     const int32 col = WrapInt(static_cast<int32>(std::floor(px)), cols);
                     const float32 fx = px - std::floor(px);
                     const float32 edgeDist = std::min({fx, 1.0f - fx, fy, 1.0f - fy});
-                    const float32 mask = SmoothStep(mortar * 0.5f, mortar * 0.5f + 0.02f, edgeDist);
-                    const float32 r = HashUnit(HashCell2D(col, row, nodeSeed));
-                    const float32 brickTone = std::clamp(0.75f + (r - 0.5f) * variation, 0.0f, 1.0f);
+                    const float32 mask = Math::SmoothStep(mortar * 0.5f, mortar * 0.5f + 0.02f, edgeDist);
+                    const float32 r =
+                        Hashing::UnitDraw(nodeSeed, static_cast<uint64>(col), static_cast<uint64>(row), 0u);
+                    const float32 brickTone = Math::Clamp01(0.75f + (r - 0.5f) * variation);
                     const size_t p = static_cast<size_t>(y) * size + x;
                     outMask.Data[p] = mask;
-                    outVal.Data[p] = mortarValue + (brickTone - mortarValue) * mask;
+                    outVal.Data[p] = Math::Lerp(mortarValue, brickTone, mask);
                 }
             });
             nodeOutputs[idx].InsertOrAssign("value", std::move(outVal));
@@ -575,7 +551,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                     {
                         const float32 ex = std::min(fx, 1.0f - fx);
                         const float32 ey = std::min(fy, 1.0f - fy);
-                        const float32 edge = SmoothStep(0.0f, softness, std::min(ex, ey));
+                        const float32 edge = Math::SmoothStep(0.0f, softness, std::min(ex, ey));
                         val = 0.5f + (val - 0.5f) * edge;
                     }
                     out.Data[static_cast<size_t>(y) * size + x] = val;
@@ -589,7 +565,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             const float32 cx = GetNumParam(node, "x", 0.5f);
             const float32 cy = GetNumParam(node, "y", 0.5f);
             const float32 radius = std::max(1.0e-4f, GetNumParam(node, "radius", 0.35f));
-            const float32 softness = GetNumParam(node, "softness", 0.02f);
+            const float32 softness = std::max(0.0f, GetNumParam(node, "softness", 0.02f));
             const int32 sides = std::max(3, GetIntParam(node, "sides", 6));
             const float32 rot = GetNumParam(node, "rotation", 0.0f) * std::numbers::pi_v<float32> / 180.0f;
             auto out = MaterialImageBuffer::CreateValue(size, size);
@@ -613,7 +589,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                         dist = dist * std::cos(local) / std::cos(sector * 0.5f);
                     }
                     out.Data[static_cast<size_t>(y) * size + x] =
-                        1.0f - SmoothStep(radius - softness, radius + softness + 1.0e-5f, dist);
+                        1.0f - Math::SmoothStep(radius - softness, radius + softness + 1.0e-5f, dist);
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -631,15 +607,16 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    auto c = in->ColorAt(x, y);
-                    for (int k = 0; k < 3; ++k)
-                    {
-                        const float32 n = std::clamp((c[k] - inLow) * invSpan, 0.0f, 1.0f);
-                        c[k] = outLow + (outHigh - outLow) * std::pow(n, 1.0f / gamma);
-                    }
+                    const ColorLinear c = in->ColorAt(x, y);
+                    const auto remapChannel = [&](float32 ch) {
+                        const float32 n = Math::Clamp01((ch - inLow) * invSpan);
+                        return Math::Lerp(outLow, outHigh, std::pow(n, 1.0f / gamma));
+                    };
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 4; ++k)
-                        out.Data[dst + k] = c[k];
+                    out.Data[dst + 0u] = remapChannel(c.r);
+                    out.Data[dst + 1u] = remapChannel(c.g);
+                    out.Data[dst + 2u] = remapChannel(c.b);
+                    out.Data[dst + 3u] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -651,12 +628,12 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const auto c = in->ColorAt(x, y);
+                    const ColorLinear c = in->ColorAt(x, y);
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    out.Data[dst + 0u] = 1.0f - c[0];
-                    out.Data[dst + 1u] = 1.0f - c[1];
-                    out.Data[dst + 2u] = 1.0f - c[2];
-                    out.Data[dst + 3u] = c[3];
+                    out.Data[dst + 0u] = 1.0f - c.r;
+                    out.Data[dst + 1u] = 1.0f - c.g;
+                    out.Data[dst + 2u] = 1.0f - c.b;
+                    out.Data[dst + 3u] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -672,35 +649,43 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    std::array<float32, 4> acc{0.0f, 0.0f, 0.0f, 0.0f};
+                    ColorLinear acc(0.0f, 0.0f, 0.0f, 0.0f);
                     for (int32 dx = -rPx; dx <= rPx; ++dx)
                     {
                         const uint32 sx = static_cast<uint32>(WrapInt(static_cast<int32>(x) + dx,
                                                                       static_cast<int32>(size)));
-                        const auto c = in->ColorAt(sx, y);
-                        for (int k = 0; k < 4; ++k)
-                            acc[k] += c[k];
+                        const ColorLinear c = in->ColorAt(sx, y);
+                        acc.r += c.r;
+                        acc.g += c.g;
+                        acc.b += c.b;
+                        acc.a += c.a;
                     }
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 4; ++k)
-                        horiz.Data[dst + k] = acc[k] * invK;
+                    horiz.Data[dst + 0u] = acc.r * invK;
+                    horiz.Data[dst + 1u] = acc.g * invK;
+                    horiz.Data[dst + 2u] = acc.b * invK;
+                    horiz.Data[dst + 3u] = acc.a * invK;
                 }
             });
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    std::array<float32, 4> acc{0.0f, 0.0f, 0.0f, 0.0f};
+                    ColorLinear acc(0.0f, 0.0f, 0.0f, 0.0f);
                     for (int32 dy = -rPx; dy <= rPx; ++dy)
                     {
                         const uint32 sy = static_cast<uint32>(WrapInt(static_cast<int32>(y) + dy,
                                                                       static_cast<int32>(size)));
-                        const auto c = horiz.ColorAt(x, sy);
-                        for (int k = 0; k < 4; ++k)
-                            acc[k] += c[k];
+                        const ColorLinear c = horiz.ColorAt(x, sy);
+                        acc.r += c.r;
+                        acc.g += c.g;
+                        acc.b += c.b;
+                        acc.a += c.a;
                     }
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 4; ++k)
-                        out.Data[dst + k] = acc[k] * invK;
+                    out.Data[dst + 0u] = acc.r * invK;
+                    out.Data[dst + 1u] = acc.g * invK;
+                    out.Data[dst + 2u] = acc.b * invK;
+                    out.Data[dst + 3u] = acc.a * invK;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -720,14 +705,16 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                     float32 dv = 0.0f;
                     if (map != nullptr)
                     {
-                        const auto mc = map->ColorAt(x, y);
-                        du = (mc[0] - 0.5f) * strength;
-                        dv = (mc[1] - 0.5f) * strength;
+                        const ColorLinear mc = map->ColorAt(x, y);
+                        du = (mc.r - 0.5f) * strength;
+                        dv = (mc.g - 0.5f) * strength;
                     }
-                    const auto c = in->SampleWrappedColor(u + du, v + dv);
+                    const ColorLinear c = in->SampleWrappedColor(u + du, v + dv);
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 4; ++k)
-                        out.Data[dst + k] = c[k];
+                    out.Data[dst + 0u] = c.r;
+                    out.Data[dst + 1u] = c.g;
+                    out.Data[dst + 2u] = c.b;
+                    out.Data[dst + 3u] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -750,11 +737,13 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                     const float32 u = static_cast<float32>(x) * invSize - 0.5f;
                     const float32 ru = u * cr - v * sr;
                     const float32 rv = u * sr + v * cr;
-                    const auto c = in->SampleWrappedColor(ru * scaleX + 0.5f + offX,
-                                                          rv * scaleY + 0.5f + offY);
+                    const ColorLinear c = in->SampleWrappedColor(ru * scaleX + 0.5f + offX,
+                                                                 rv * scaleY + 0.5f + offY);
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 4; ++k)
-                        out.Data[dst + k] = c[k];
+                    out.Data[dst + 0u] = c.r;
+                    out.Data[dst + 1u] = c.g;
+                    out.Data[dst + 2u] = c.b;
+                    out.Data[dst + 3u] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -820,7 +809,7 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                         }
                         occ += maxHorizon;
                     }
-                    const float32 ao = 1.0f - std::clamp((occ / static_cast<float32>(kDirs)) * strength, 0.0f, 1.0f);
+                    const float32 ao = 1.0f - Math::Clamp01((occ / static_cast<float32>(kDirs)) * strength);
                     out.Data[static_cast<size_t>(y) * size + x] = ao;
                 }
             });
@@ -841,8 +830,8 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const float32 v = std::clamp(in->ValueAt(x, y), 0.0f, 1.0f);
-                    std::array<float32, 4> c = stops.back().Color;
+                    const float32 v = Math::Clamp01(in->ValueAt(x, y));
+                    ColorLinear c = stops.back().Color;
                     if (v <= stops.front().Position)
                     {
                         c = stops.front().Color;
@@ -855,15 +844,20 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                             {
                                 const float32 span = stops[s + 1u].Position - stops[s].Position;
                                 const float32 t = span > 1.0e-6f ? (v - stops[s].Position) / span : 0.0f;
-                                for (int k = 0; k < 4; ++k)
-                                    c[k] = stops[s].Color[k] + (stops[s + 1u].Color[k] - stops[s].Color[k]) * t;
+                                c = ColorLinear(
+                                    Math::Lerp(stops[s].Color.r, stops[s + 1u].Color.r, t),
+                                    Math::Lerp(stops[s].Color.g, stops[s + 1u].Color.g, t),
+                                    Math::Lerp(stops[s].Color.b, stops[s + 1u].Color.b, t),
+                                    Math::Lerp(stops[s].Color.a, stops[s + 1u].Color.a, t));
                                 break;
                             }
                         }
                     }
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 4; ++k)
-                        out.Data[dst + k] = c[k];
+                    out.Data[dst + 0u] = c.r;
+                    out.Data[dst + 1u] = c.g;
+                    out.Data[dst + 2u] = c.b;
+                    out.Data[dst + 3u] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -878,15 +872,16 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const auto c = in->ColorAt(x, y);
-                    const auto hsv = RgbToHsv(c[0], c[1], c[2]);
-                    const auto rgb = HsvToRgb(hsv[0] + hueShift, std::clamp(hsv[1] * satMul, 0.0f, 1.0f),
-                                              std::max(0.0f, hsv[2] * valMul));
+                    const ColorLinear c = in->ColorAt(x, y);
+                    const Mathematics::Vector3 hsv = RgbToHsv(c.r, c.g, c.b);
+                    const Mathematics::Vector3 rgb =
+                        HsvToRgb(hsv.x + hueShift, Math::Clamp01(hsv.y * satMul),
+                                 std::max(0.0f, hsv.z * valMul));
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    out.Data[dst + 0u] = rgb[0];
-                    out.Data[dst + 1u] = rgb[1];
-                    out.Data[dst + 2u] = rgb[2];
-                    out.Data[dst + 3u] = c[3];
+                    out.Data[dst + 0u] = rgb.x;
+                    out.Data[dst + 1u] = rgb.y;
+                    out.Data[dst + 2u] = rgb.z;
+                    out.Data[dst + 3u] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -911,12 +906,12 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const auto c = in->ColorAt(x, y);
+                    const ColorLinear c = in->ColorAt(x, y);
                     const size_t dst = static_cast<size_t>(y) * size + x;
-                    r.Data[dst] = c[0];
-                    g.Data[dst] = c[1];
-                    b.Data[dst] = c[2];
-                    a.Data[dst] = c[3];
+                    r.Data[dst] = c.r;
+                    g.Data[dst] = c.g;
+                    b.Data[dst] = c.b;
+                    a.Data[dst] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("r", std::move(r));
@@ -954,16 +949,14 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const auto ca = a->ColorAt(x, y);
-                    const auto cb = b->ColorAt(x, y);
-                    const float32 w = opacity * (mask != nullptr ? std::clamp(mask->ValueAt(x, y), 0.0f, 1.0f) : 1.0f);
+                    const ColorLinear ca = a->ColorAt(x, y);
+                    const ColorLinear cb = b->ColorAt(x, y);
+                    const float32 w = opacity * (mask != nullptr ? Math::Clamp01(mask->ValueAt(x, y)) : 1.0f);
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 3; ++k)
-                    {
-                        const float32 blended = BlendScalar(ca[k], cb[k], mode);
-                        out.Data[dst + k] = ca[k] + (blended - ca[k]) * w;
-                    }
-                    out.Data[dst + 3u] = ca[3];
+                    out.Data[dst + 0u] = Math::Lerp(ca.r, BlendScalar(ca.r, cb.r, mode), w);
+                    out.Data[dst + 1u] = Math::Lerp(ca.g, BlendScalar(ca.g, cb.g, mode), w);
+                    out.Data[dst + 2u] = Math::Lerp(ca.b, BlendScalar(ca.b, cb.b, mode), w);
+                    out.Data[dst + 3u] = ca.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -978,13 +971,14 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const auto ca = a->ColorAt(x, y);
-                    const auto cb = b != nullptr ? b->ColorAt(x, y)
-                                                 : std::array<float32, 4>{bScalar, bScalar, bScalar, 1.0f};
+                    const ColorLinear ca = a->ColorAt(x, y);
+                    const ColorLinear cb =
+                        b != nullptr ? b->ColorAt(x, y) : ColorLinear(bScalar, bScalar, bScalar, 1.0f);
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 3; ++k)
-                        out.Data[dst + k] = MathScalar(ca[k], cb[k], op);
-                    out.Data[dst + 3u] = ca[3];
+                    out.Data[dst + 0u] = MathScalar(ca.r, cb.r, op);
+                    out.Data[dst + 1u] = MathScalar(ca.g, cb.g, op);
+                    out.Data[dst + 2u] = MathScalar(ca.b, cb.b, op);
+                    out.Data[dst + 3u] = ca.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -1000,11 +994,12 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const auto c = in->ColorAt(x, y);
+                    const ColorLinear c = in->ColorAt(x, y);
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 3; ++k)
-                        out.Data[dst + k] = std::clamp(c[k], lo, hi);
-                    out.Data[dst + 3u] = c[3];
+                    out.Data[dst + 0u] = std::clamp(c.r, lo, hi);
+                    out.Data[dst + 1u] = std::clamp(c.g, lo, hi);
+                    out.Data[dst + 2u] = std::clamp(c.b, lo, hi);
+                    out.Data[dst + 3u] = c.a;
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
@@ -1019,12 +1014,14 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             RunRows(pool, size, [&](uint32 y) {
                 for (uint32 x = 0; x < size; ++x)
                 {
-                    const auto ca = a->ColorAt(x, y);
-                    const auto cb = b->ColorAt(x, y);
-                    const float32 t = tMap != nullptr ? std::clamp(tMap->ValueAt(x, y), 0.0f, 1.0f) : factor;
+                    const ColorLinear ca = a->ColorAt(x, y);
+                    const ColorLinear cb = b->ColorAt(x, y);
+                    const float32 t = tMap != nullptr ? Math::Clamp01(tMap->ValueAt(x, y)) : factor;
                     const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
-                    for (int k = 0; k < 4; ++k)
-                        out.Data[dst + k] = ca[k] + (cb[k] - ca[k]) * t;
+                    out.Data[dst + 0u] = Math::Lerp(ca.r, cb.r, t);
+                    out.Data[dst + 1u] = Math::Lerp(ca.g, cb.g, t);
+                    out.Data[dst + 2u] = Math::Lerp(ca.b, cb.b, t);
+                    out.Data[dst + 3u] = Math::Lerp(ca.a, cb.a, t);
                 }
             });
             nodeOutputs[idx].InsertOrAssign("out", std::move(out));
