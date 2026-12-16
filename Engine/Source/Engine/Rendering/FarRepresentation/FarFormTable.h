@@ -45,9 +45,26 @@ float FarDensityTermPx(float switchSizePx);
 /// `shownSizePx` is 0.
 uint32 FarFormUploadFrameSize(uint32 bakedFrameSize, float shownSizePx);
 
+/// The 1/4-resolution base frame side kept resident when full-res streaming exceeds the atlas VRAM budget.
+/// Returns 0 when `shownSizePx` is 0 or `bakedFrameSize` is 0.
+/// Demand-driven 1/4-base / full-res atlas streaming and height-proportional switch scaling adapted from
+/// SamG-Coder/SmartImposter (MIT License; see THIRD_PARTY_NOTICES.md).
+uint32 FarFormBaseFrameSize(uint32 bakedFrameSize, float shownSizePx);
+
+/// Returns `bakedLayout` trimmed to start at `targetFrameSize`, preserving cropped aspect ratio and clamping so
+/// mip chains never drop below kFarFormSmallestFrameSize texels on their shorter axis.
+FarFormLayout FarFormTrimmedLayout(const FarFormLayout& bakedLayout, uint32 targetFrameSize);
+
+/// Height-proportional LOD switch scale in [0.5, 1.0]: scales spherical switch thresholds down for wide, low-height
+/// plants based on their tight vertical reach, leaving tall/uncropped forms at 1.0.
+float FarFormHeightSwitchScale(const FarFormLayout& layout);
+
 /// The bytes of the maps of `layout` on the GPU, every level: maps 0 to 2 (BC7, BC7, BC5) at one byte per texel, and
 /// with `transmission` map 3 (BC4) at half a byte.
 uint64 FarFormMapBytes(const FarFormLayout& layout, bool transmission);
+
+/// Default GPU VRAM budget (256 MiB) before low-demand species stay on their 1/4-res base atlas.
+inline constexpr uint64 kDefaultFarAtlasBudgetBytes = 256ull * 1024ull * 1024ull;
 
 /// The memory statistics record (Memory::SnapshotStats) of the GPU bytes of the resident far forms' maps.
 inline constexpr std::string_view kFarFormMapsStatsName = "Impostors.Maps";
@@ -93,6 +110,18 @@ class FarFormTable
 
     /// World `world` draws no more: its names go.
     void ForgetWorld(uint64 world);
+
+    /// Sets the GPU VRAM budget for full-resolution far atlases; low-demand species keep their 1/4-res base resident.
+    void SetAtlasBudgetBytes(uint64 budgetBytes);
+    uint64 GetAtlasBudgetBytes() const { return m_AtlasBudgetBytes; }
+
+    /// Records the placement instance demand for `identity` so high-demand species stream to full resolution first.
+    void NoteDemand(uint64 identity, uint32 instanceCount);
+
+    /// GPU bytes currently resident across all far form atlases, plus resident full-res vs base-only species counts.
+    uint64 ResidentBytes() const;
+    uint32 FullResidentCount() const;
+    uint32 BaseResidentCount() const;
 
     /// Locates the files that the host may now give, starts their reads, and takes the reads that ended.
     /// `densityBudget` is the run-time Triangle Density Limit and `preset` the project's impostor match. An entry whose
@@ -156,10 +185,17 @@ class FarFormTable
         // The facts of the file at its last read; none when no regular file was there.
         std::optional<FileSystem::FileFacts> Facts;
         std::shared_ptr<ReadJob> Read;
-        // The read's result, kept for a change of the budget or the preset: the match record and the baked frame side.
+        // The read's result, kept for a change of the budget or the preset: the match record and the baked layout.
         FarMatchRecord Match;
+        FarFormLayout BakedLayout;
         uint32 BakedFrameSize = 0;
+        bool HasTransmission = false;
+        float HeightSwitchScale = 1.0f;
         uint32 FrameSize = 0;
+        uint32 TargetFrameSize = 0;
+        uint32 BaseFrameSize = 0;
+        uint32 DemandCount = 0;
+        uint64 DemandTick = 0;
         // The density budget and the preset that its levels were chosen for.
         float CheckedBudget = 0.0f;
         FarMatchPreset CheckedPreset = FarMatchPreset::Default;
@@ -178,8 +214,9 @@ class FarFormTable
     void Locate(uint64 identity, Entry& entry);
     // Fits the levels of the entry to the sizes that the current budget and preset show.
     void CheckShownSize(uint64 identity, Entry& entry);
-    void StartRead(Entry& entry, ReadMode mode);
+    void StartRead(Entry& entry, ReadMode mode, uint32 maxFrameSize = 0u);
     void FinishRead(uint64 identity, Entry& entry);
+    void EnforceAtlasBudget();
     void Refuse(uint64 identity, Entry& entry, std::string_view why);
     // Takes the uploaded levels from the entry: the holder releases them when it took them.
     void Drop(uint64 identity, Entry& entry);
@@ -196,6 +233,8 @@ class FarFormTable
     // The budget and the preset of the last Update; every read starts in an Update or after one.
     float m_DensityBudget = 0.0f;
     FarMatchPreset m_Preset = FarMatchPreset::Default;
+    uint64 m_AtlasBudgetBytes = kDefaultFarAtlasBudgetBytes;
+    uint64 m_DemandTick = 0;
 };
 
 } // namespace GameEngine::Engine::Renderer

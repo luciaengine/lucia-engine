@@ -60,6 +60,17 @@ class FarFormRenderFeature final : public IRenderFeature
     /// World `world` draws no more.
     void ForgetWorld(uint64 world);
 
+    /// GPU VRAM cap for full-resolution far atlases; low-demand species keep their 1/4-res base resident.
+    void SetAtlasBudgetBytes(uint64 budgetBytes);
+    uint64 GetAtlasBudgetBytes() const;
+
+    /// Records placement demand for `identity` so high-demand species stream to full resolution first.
+    void NoteDemand(uint64 identity, uint32 instanceCount);
+
+    uint64 ResidentBytes() const;
+    uint32 FullResidentCount() const;
+    uint32 BaseResidentCount() const;
+
     /// Once per frame, before extraction: reads the files of named far forms on jobs, uploads the levels that their
     /// switch can show, registers their draw far materials and warms their variants, writes the far quad rows of the
     /// resident far forms, and releases the far materials of far forms that no world names. A far material leaves in

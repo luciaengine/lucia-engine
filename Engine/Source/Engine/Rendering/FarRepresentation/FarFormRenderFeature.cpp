@@ -61,6 +61,36 @@ void FarFormRenderFeature::ForgetWorld(uint64 world)
     m_Table->ForgetWorld(world);
 }
 
+void FarFormRenderFeature::SetAtlasBudgetBytes(uint64 budgetBytes)
+{
+    m_Table->SetAtlasBudgetBytes(budgetBytes);
+}
+
+uint64 FarFormRenderFeature::GetAtlasBudgetBytes() const
+{
+    return m_Table->GetAtlasBudgetBytes();
+}
+
+void FarFormRenderFeature::NoteDemand(uint64 identity, uint32 instanceCount)
+{
+    m_Table->NoteDemand(identity, instanceCount);
+}
+
+uint64 FarFormRenderFeature::ResidentBytes() const
+{
+    return m_Table->ResidentBytes();
+}
+
+uint32 FarFormRenderFeature::FullResidentCount() const
+{
+    return m_Table->FullResidentCount();
+}
+
+uint32 FarFormRenderFeature::BaseResidentCount() const
+{
+    return m_Table->BaseResidentCount();
+}
+
 void FarFormRenderFeature::Update(RenderServices& services)
 {
     assert(services.Materials().IsOwnerThread() && "far materials register on the material system's thread");
