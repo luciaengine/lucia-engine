@@ -1174,6 +1174,7 @@ struct DrawnMaterialState
     Rendering::MaterialDepthClass DepthClass = Rendering::MaterialDepthClass::MaterialDependent;
     bool OrderDependentBlend = false;
     bool DeformsVertices = false;
+    bool RigidReflectionBounds = false;
 
     bool operator==(const DrawnMaterialState&) const = default;
 };
@@ -1184,6 +1185,7 @@ DrawnMaterialState ReadDrawnMaterialState(const MaterialSystem& materials, const
     state.DepthClass = materials.GetMaterialDepthClass(material.GetGpuSceneMaterialIndex());
     state.OrderDependentBlend = IsOrderDependentBlendMaterial(material);
     state.DeformsVertices = MaterialDeformsVertices(material);
+    state.RigidReflectionBounds = HasRigidReflectionBounds(material);
     return state;
 }
 } // namespace

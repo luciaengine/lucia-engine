@@ -318,7 +318,8 @@ class MaterialSystem
     // the retained draw flags.
     uint64_t MaterialSSBOGeneration() const { return m_MaterialSSBOGeneration; }
     // Moves when what a drawn record read from a material can change: an index freed, a reset, a zero-envelope flip,
-    // or a registration that changes an existing index's depth class, order-dependent blend or vertex deformation.
+    // or a registration that changes an existing index's depth class, order-dependent blend, vertex deformation,
+    // or rigid reflection bounds.
     // A first registration does not move it. Trap: a failed pipeline recompile changes validity without it (E7).
     uint64_t DrawnStateGeneration() const { return m_DrawnStateGeneration; }
 

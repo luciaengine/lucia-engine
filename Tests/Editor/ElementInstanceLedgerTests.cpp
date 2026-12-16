@@ -11,7 +11,7 @@
 #include <gtest/gtest.h>
 
 #include "UI/Controls/Button.h"
-#include "UI/ElementInstanceLedger.h"
+#include "Panels/Animation/ElementInstanceLedger.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 
@@ -27,7 +27,7 @@ namespace
 // One binding pass over one button, the shape of a wiring block in the panel.
 void WirePass(ElementInstanceLedger& ledger, Button* button, int& clicks)
 {
-    if (ledger.IsNew(button))
+    if (ledger.ClaimNew(button))
         button->RegisterEventHandler(GameEngine::kEventButtonClick, [&clicks](UIEvent&) { ++clicks; });
     ledger.EndPass();
 }
@@ -78,9 +78,9 @@ TEST(ElementInstanceLedgerTests, TwoBlocksOfOnePassBothSeeANewElement)
     ElementInstanceLedger ledger;
     auto element = std::make_unique<UIElement>();
 
-    EXPECT_TRUE(ledger.IsNew(element.get()));
-    EXPECT_TRUE(ledger.IsNew(element.get())) << "a second block of the same pass lost the new element";
+    EXPECT_TRUE(ledger.ClaimNew(element.get()));
+    EXPECT_TRUE(ledger.ClaimNew(element.get())) << "a second block of the same pass lost the new element";
     ledger.EndPass();
-    EXPECT_FALSE(ledger.IsNew(element.get())) << "EndPass did not record the pass";
-    EXPECT_FALSE(ledger.IsNew(nullptr));
+    EXPECT_FALSE(ledger.ClaimNew(element.get())) << "EndPass did not record the pass";
+    EXPECT_FALSE(ledger.ClaimNew(nullptr));
 }
