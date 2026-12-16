@@ -7,6 +7,7 @@
 namespace GameEngine::Rendering
 {
 class IDevice;
+struct PipelineFormatKey;
 }
 
 namespace GameEngine::Rendering::Passes
@@ -28,6 +29,9 @@ struct MipChainParamsRG
 /// load; then no pass is declared.
 bool AddMipChainPassesRG(RenderGraph::RGFrame& frame, const MipChainParamsRG& params,
                          const char* passName = "MipChain");
+
+/// Interns and requests the mip-chain downsample graphics pipeline ahead of record.
+void RequestMipChainPipeline(IDevice& device, const PipelineFormatKey& formats);
 
 /// Releases the per-device sampler. Safe to call more than once and with a null device.
 void CleanupMipChainPassForDevice(IDevice* device);

@@ -572,6 +572,30 @@ void CBTRenderFeature::RequestColorPipelines(RenderServices& rs,
                                                rs.GetFrontFace(), ColorDepthTest::Material, *worldColorFormats);
 }
 
+void CBTRenderFeature::RequestShadowBakePipelinesAhead(RenderServices& rs)
+{
+    Rendering::IDevice* device = rs.GetDevice();
+    if (!device || m_DomainConfig.DomainMode != CBTTerrain::kDomainPlanar || !rs.Textures().IsBindlessEnabled())
+        return;
+    const auto* terrainFeature = rs.GetFeature<TerrainECS::TerrainRenderFeature>();
+    if (!terrainFeature)
+        return;
+    const std::optional<TerrainECS::TerrainInstanceInfo> drawnTerrain = terrainFeature->GetDrawnTerrain();
+    if (!drawnTerrain || !drawnTerrain->CastShadows || drawnTerrain->AtlasBacked ||
+        !drawnTerrain->HeightmapTexture.IsValid())
+        return;
+    bool paged = m_TerrainShadowSource.IsPaged();
+    if (!paged && !m_KernelSet.IsNarrowHeap())
+    {
+        if (const auto* pageFeature = rs.GetFeature<TerrainECS::TerrainPageFeature>();
+            pageFeature && pageFeature->CacheTexture().IsValid())
+        {
+            paged = true;
+        }
+    }
+    m_TerrainShadowBake.RequestPipelinesAhead(*device, paged);
+}
+
 bool CBTRenderFeature::ClaimUpdate(const void* graph, uint64_t rgFrameIndex)
 {
     // Single-frame-graph assumption (documented C3 limitation): the CBT sim runs

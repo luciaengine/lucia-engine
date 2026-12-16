@@ -119,6 +119,7 @@ void CBTRenderNode::RequestPipelinesAhead(const Pipeline::ViewPipelinesAhead& ah
         return;
     feature->RequestColorPipelines(rs, rs.Views().GetViewDeclaredWorldPassKeywords(ahead.View.id),
                                    ahead.WorldColorTargetsKey());
+    feature->RequestShadowBakePipelinesAhead(rs);
 }
 
 void CBTRenderNode::DeclareForView(Pipeline::ViewDeclare& d)

@@ -99,6 +99,9 @@ class TerrainShadowBake
     void DeclareForView(Engine::Renderer::RenderServices& rs, Rendering::RenderGraph::RGFrame& frame,
                         Rendering::ViewId viewId, uint64_t worldId, const TerrainShadowBakeInputs& inputs);
 
+    // Intern and pre-warm the terrain shadow bake and lit-field compute pipelines ahead of record.
+    void RequestPipelinesAhead(Rendering::IDevice& device, bool paged);
+
     // Drops every handle of the dead device; the next declaration re-creates them and bakes in full.
     void OnDeviceRebuilt();
     // Drops the maps' bindless registrations and the lit field's registration and level views: on a

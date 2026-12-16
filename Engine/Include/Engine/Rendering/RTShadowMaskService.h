@@ -91,6 +91,9 @@ class RTShadowMaskService
     // first-enable path.
     void TickInactive();
 
+    // Intern and pre-warm the mask and denoise compute pipelines ahead of record.
+    void RequestPipelinesAhead();
+
     // After an in-place device rebuild: the mask and terrain samplers and the
     // retired instance-staging buffers died with the old device, and the TLAS
     // slot the backend kept is empty. Forgets the handles without destroying

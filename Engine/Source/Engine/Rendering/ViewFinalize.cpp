@@ -41,6 +41,19 @@ bool ViewFinalizeEligible(::GameEngine::Rendering::IDevice* device)
            !::GameEngine::Rendering::IsHdrOutputModeActive(device->GetActiveHdrOutputMode());
 }
 
+void RequestViewFinalizePipelineAhead(::GameEngine::Rendering::IDevice* device,
+                                      ::GameEngine::Rendering::TextureFormat viewColorFormat)
+{
+    if (!ViewFinalizeEligible(device) || !device->BuildsPipelineRequestsOffCallingThread() ||
+        viewColorFormat == ::GameEngine::Rendering::TextureFormat::Unknown)
+        return;
+    ::GameEngine::Rendering::PipelineFormatKey formats{};
+    formats.ColorFormats[0] = viewColorFormat;
+    formats.ColorCount = 1u;
+    formats.RasterizationSamples = 1u;
+    ::GameEngine::Rendering::Passes::RequestSRGBEncodePipeline(*device, formats);
+}
+
 float ResolveViewDebandThresholdLsb(RenderServices* services)
 {
     if (!services)

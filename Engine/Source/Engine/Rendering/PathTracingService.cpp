@@ -1145,6 +1145,10 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
                 m_Device->RequestComputePipeline(pid);
         }
     }
+    if (!m_SkinnedGeometry && m_MeshRegistry != nullptr)
+        m_SkinnedGeometry = std::make_unique<DDGISkinnedGeometry>(m_Device, m_MeshRegistry, m_SceneAS);
+    if (m_SkinnedGeometry)
+        m_SkinnedGeometry->RequestPipelineAhead();
 }
 
 PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t viewId, uint32_t width,

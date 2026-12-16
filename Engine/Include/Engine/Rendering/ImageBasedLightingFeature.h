@@ -204,6 +204,7 @@ class ImageBasedLightingFeature final : public IRenderFeature
     void UpdateLocalProbes(RenderServices& services, uint64_t worldId,
                           std::span<const SceneReflectionProbeEnvironmentDesc> probes);
     void ScheduleLocalProbeBakes(const EnvironmentBakeContext& ctx);
+    void RequestLocalProbeBakePipelinesAhead(GameEngine::Rendering::IDevice& device);
     // Exchanges only capture textures/views. BRDF LUT, source and UBO ownership stay put.
     void PublishCaptureFrom(ImageBasedLightingFeature& staging);
     void RequestLocalProbeRebake(uint64_t worldId, uint64_t sourceKey = 0);

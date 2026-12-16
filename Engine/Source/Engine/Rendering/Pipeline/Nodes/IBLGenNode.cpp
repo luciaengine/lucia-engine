@@ -197,6 +197,7 @@ void IBLGenNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     {
         source->RequestBakePipelinesAhead(*device, *feature);
     }
+    feature->RequestLocalProbeBakePipelinesAhead(*device);
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

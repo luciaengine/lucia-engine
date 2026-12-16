@@ -139,6 +139,9 @@ class DDGISkinnedGeometry
 
     bool HasLiveEntries() const { return !m_Entries.empty(); }
 
+    // Intern and pre-warm the skinned position compute pipeline ahead of record.
+    void RequestPipelineAhead();
+
     // Device rebuilt: every handle this cache holds — posed buffers, BLASes,
     // the skin pipeline — is a corpse of the old device, and destroying a
     // stale-generation BLAS handle against the NEW backend could hit a

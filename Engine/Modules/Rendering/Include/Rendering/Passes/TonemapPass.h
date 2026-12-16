@@ -10,6 +10,7 @@ namespace GameEngine {
 namespace Rendering {
 
 class IDevice;
+struct PipelineFormatKey;
 
 namespace Passes {
 
@@ -80,6 +81,9 @@ int SelectTonemapOutEncoding(IDevice* device, FinalizeInputSpace inputSpace);
 // shaders (retry next frame, never latch) or src == dst.
 RenderGraph::RGPass AddTonemapPassRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture src, RenderGraph::RGTexture dst,
                              const TonemapParams& params, const char* passName = "Tonemap");
+
+// Interns and requests the standalone tonemap graphics pipeline ahead of record.
+void RequestTonemapPipeline(IDevice& device, const PipelineFormatKey& formats);
 
 // Release any per-device tonemap resources associated with the given logical device.
 // Safe to call multiple times or with a null device.
