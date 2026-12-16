@@ -129,13 +129,15 @@ TEST(RelativePositionReaderContract, ThePlanarTerrainMeasuresInTheRelativeFrame)
 {
     ExpectReadsInTheRelativeFrame("Engine/Modules/CBTTerrain/Shaders/CBT/cbt_surface.glsl",
                                   {"fwidth(sIn.positionWS)", "dFdx(sIn.positionWS)", "dFdy(sIn.positionWS)",
+                                   "GE_WaterRippleNormal(sIn.positionWS",
                                    "distance(sIn.positionWS", "sIn.positionWS - eye", "eye.xyz - sIn.positionWS",
                                    "sIn.positionRelWS - eye.xyz", "eye.xyz - sIn.positionRelWS",
                                    "distance(sIn.positionRelWS, eye.xyz)"},
                                   {"vec3 eyeRel = eye.xyz - GE_ViewOrigin();",
                                    "distance(sIn.positionRelWS, eyeRel)", "normalize(sIn.positionRelWS - eyeRel)",
                                    "normalize(eyeRel - sIn.positionRelWS)", "fwidth(sIn.positionRelWS)",
-                                   "dFdx(sIn.positionRelWS)", "dFdy(sIn.positionRelWS)"});
+                                   "dFdx(sIn.positionRelWS)", "dFdy(sIn.positionRelWS)",
+                                   "GE_WaterRippleNormal(sIn.positionRelWS"});
 }
 
 // A grass blade's footprint and its ground UV under the blade take the relative position, and the 32-bit terrain

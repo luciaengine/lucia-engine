@@ -1082,8 +1082,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Surface wetness + rain-shelter attenuation + low-slope puddle accumulation & rain ripples.
     // Evaluate quad derivatives in uniform control flow (Light.uClimate uniforms) before varying branches.
+    float waterTime = Light.uTimeParams.x * Light.uWeatherWindCount.z;
     vec2 puddleRippleDelta = (Light.uClimate.y > 0.0 && Light.uClimate.x > 0.01)
-                                 ? GE_WaterRippleNormal(sIn.positionWS.xz, vec2(0.0), Light.uTimeParams.x, 0.18)
+                                 ? GE_WaterRippleNormal(sIn.positionRelWS.xz, vec2(0.0), waterTime, 0.18)
                                  : vec2(0.0);
     vec3 surfaceNormalWS = anyNormalMap ? normalize(blendedNormal) : normalWS;
     float wetness = Light.uClimate.y;
