@@ -120,6 +120,7 @@ vec4 GE_StandardSampleHex(GE_MaterialTexture map, vec2 uv, vec4 st, vec4 st2)
     return mix(texture(map, uvA), texture(map, uvB), blend);
 }
 
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
 // The tangent-space normal at `uv` through its own tiling and the hex blend: each sample is decoded,
 // then the two are mixed.
 vec3 GE_StandardSampleHexNormal(GE_MaterialTexture map, vec2 uv, vec4 st, vec4 st2)
@@ -129,6 +130,7 @@ vec3 GE_StandardSampleHexNormal(GE_MaterialTexture map, vec2 uv, vec4 st, vec4 s
     GE_ComputeHexBlendUV(uv, st, st2, Mat.uParams0.z, Mat.uParams0.w, Mat.uParams3.x, uvA, uvB, blend);
     return mix(GE_DecodeTangentNormal(texture(map, uvA)), GE_DecodeTangentNormal(texture(map, uvB)), blend);
 }
+#endif
 #endif
 
 #ifdef GE_MASK_COVERAGE_SEED
@@ -191,7 +193,8 @@ layout(constant_id = 308) const uint GE_STANDARD_WHITE_MAPS = 0u;
 layout(constant_id = 309) const uint GE_STANDARD_WHITE_METAL_ROUGH = 0u;
 #endif
 
-#if defined(GE_STANDARD_UV1_CROSSFADE) && defined(HAS_TANGENT)
+#if defined(GE_STANDARD_UV1_CROSSFADE) && defined(HAS_TANGENT) \
+    && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
 // The world normal of tangent-space `tn` in the frame of uv1: T is the rise of uv1.x from screen
 // derivatives, B = cross(N, T) times the mesh's handedness. Where the derivatives read zero (the
 // compat profile), the uv0 tangent stands in.
@@ -259,8 +262,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     albedo = mix(albedo, GE_StandardSampleHex(albedoMap, sIn.uv1, sIn.textureST[0], sIn.textureST2[0]), uv1Weight);
   #endif
 #endif
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
     // custom0.rgb is the InstanceColor of a MeshRenderer instance: white unless one is set.
     o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb * sIn.custom0.rgb;
+#endif
 #if defined(GE_PARALLAX_MARCH) && defined(ALPHA_TEST)
     // Coverage stays on the polygon in every pass (see GE_PARALLAX_MARCH): the cutout is read at
     // the undisplaced UV, exactly where the depth prepass and the cascades read it.
@@ -288,6 +293,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                                            sIn.maskCoverageThreshold);
     }
 #endif
+
+#if defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS)
+    return o;
+#else
 
     // Metallic-roughness (glTF convention: G=roughness, B=metallic)
 #ifdef GE_PARALLAX_MARCH
@@ -430,4 +439,5 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
 
     return o;
+#endif
 }
