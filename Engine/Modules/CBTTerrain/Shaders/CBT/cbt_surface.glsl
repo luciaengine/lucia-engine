@@ -577,6 +577,9 @@ vec3 CBT_MaterialNormal(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplan
 #include "Includes/terrain_blend_resolve.glsl"
 // The grass canopy's coverage and occlusion, shared with the placement and the blade surface.
 #include "Includes/terrain_grass_canopy.glsl"
+// Shared sRGB decode and sheared-height mid-range lawn impostor marcher.
+#include "Includes/srgb_transfer.glsl"
+#include "Includes/terrain_lawn_impostor.glsl"
 // The color map's apply, shared with the blade root.
 #include "Includes/terrain_color_map.glsl"
 // The response to surface wetness, shared with the blade root.
@@ -1069,6 +1072,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 puddleRippleDelta = (Light.uClimate.y > 0.0 && Light.uClimate.x > 0.01)
                                  ? GE_WaterRippleNormal(sIn.positionRelWS.xz, vec2(0.0), waterTime, rippleWavelength)
                                  : vec2(0.0);
+    // Hoist lawn tile derivatives in uniform control flow before distance/coverage branching.
+    vec2 lawnTileDdx = dFdx(sIn.positionRelWS.xz * (1.0 / kLawnTileWorldMeters));
+    vec2 lawnTileDdy = dFdy(sIn.positionRelWS.xz * (1.0 / kLawnTileWorldMeters));
     vec3 surfaceNormalWS = anyNormalMap ? normalize(blendedNormal) : normalWS;
     float specularIor = o.specularIor;
     float wetness = Light.uClimate.y;
@@ -1101,6 +1107,68 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             }
         }
     }
+
+#if !defined(GE_COMPAT_PROFILE)
+    // Mid-range sheared-height lawn impostor (adapted from SamG-Coder/SmartImposter): marches a
+    // 16x12 cot(elevation) grass atlas directly in the terrain fragment shader with blade-by-blade
+    // handoff beyond the near grass mesh range.
+    if (!isSphere && (tp.GrassEnabled & 1u) != 0u && tp.GrassLawnMap0Bindless != 0u &&
+        tp.GrassLawnMap1Bindless != 0u && tp.GrassRange > 0.0)
+    {
+        float distToCam = length(sIn.viewVectorWS);
+        float minDist = LawnMinHandoffDistance(tp.GrassRange, tp.GrassBladeHeight);
+        if (distToCam >= minDist && distToCam <= tp.GrassRange)
+        {
+            float lawnFieldCoverage = tp.GrassCanopyOcclusion > 0.0
+                ? clamp((1.0 - grassCanopy) / tp.GrassCanopyOcclusion, 0.0, 1.0)
+                : GrassFieldCoverage(
+                      GrassSplatCoverage(weights, min(tp.GrassLayerIndex, 3u), tp.GrassMaskThreshold,
+                                         (GE_CBT_SURFACE_PAGES && surfPages.Resolved) || CBT_HAS_SPLATMAP(tp)
+                                             || (GE_CBT_ATLAS_BACKED && gCbtSurf.Params.AtlasBacked != 0u
+                                                 && CBT_HAS_ATLAS_MAP(gCbtSurf.Params.AtlasSplatBindless))),
+                      (GE_CBT_SURFACE_PAGES && surfPages.Resolved) ? surfPages.Grass : CBT_GrassRegionControls(tp, sIn.uv0));
+            if (lawnFieldCoverage > 0.001)
+            {
+                vec3 upN = surfaceNormalWS;
+                vec3 refRight = abs(upN.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+                vec3 tangentB = normalize(cross(upN, refRight));
+                vec3 tangentT = normalize(cross(tangentB, upN));
+                vec3 vWS = sIn.viewDirWS;
+                vec3 vLocal = vec3(dot(vWS, tangentT), max(dot(vWS, upN), 0.025), dot(vWS, tangentB));
+
+                LawnMarchSample lawn = LawnMarchAtlas(tp.GrassLawnMap0Bindless, tp.GrassLawnMap1Bindless,
+                                                      sIn.positionWS.xz, vLocal, lawnTileDdx, lawnTileDdy);
+                if (lawn.Coverage > 0.001)
+                {
+                    float handoff = LawnHandoffWeight(distToCam, tp.GrassRange, tp.GrassBladeHeight, lawn.Map0.b);
+                    float lawnWeight = clamp(lawnFieldCoverage * lawn.Coverage * handoff, 0.0, 1.0);
+                    if (lawnWeight > 0.001)
+                    {
+                        vec3 rootSrgb = vec3(float((tp.GrassRootColor >> 16u) & 0xFFu),
+                                             float((tp.GrassRootColor >> 8u) & 0xFFu),
+                                             float(tp.GrassRootColor & 0xFFu)) * (1.0 / 255.0);
+                        vec3 tipSrgb = vec3(float((tp.GrassTipColor >> 16u) & 0xFFu),
+                                            float((tp.GrassTipColor >> 8u) & 0xFFu),
+                                            float(tp.GrassTipColor & 0xFFu)) * (1.0 / 255.0);
+                        vec3 rootCol = ((tp.GrassEnabled & 2u) != 0u) ? baseColor : GE_SrgbToLinear(rootSrgb);
+                        vec3 tipCol = GE_SrgbToLinear(tipSrgb);
+                        vec3 bladeCol = mix(rootCol, tipCol, smoothstep(0.05, 0.85, lawn.Map0.r)) *
+                                        tp.GrassBrightness * lawn.Map0.g * mix(0.88, 1.12, lawn.Map0.b);
+                        if (wetness > 0.0)
+                            bladeCol *= mix(1.0, 0.72, clamp(wetness * tp.WetDarkening, 0.0, 1.0));
+                        vec2 nXZ = lawn.Map1.rg * 2.0 - 1.0;
+                        float nY = sqrt(max(1.0 - dot(nXZ, nXZ), 0.0));
+                        vec3 bladeNormalWS = normalize(tangentT * nXZ.x + upN * nY + tangentB * nXZ.y);
+                        baseColor = mix(baseColor, bladeCol, lawnWeight);
+                        surfaceNormalWS = normalize(mix(surfaceNormalWS, bladeNormalWS, lawnWeight * 0.65));
+                        roughness = mix(roughness, mix(0.82, 0.58, clamp(wetness, 0.0, 1.0)), lawnWeight);
+                        grassCanopy = mix(grassCanopy, 1.0, lawnWeight * lawn.Map0.r);
+                    }
+                }
+            }
+        }
+    }
+#endif
 
     // The canopy shade of the grass standing here, the same depth its blade roots take
     // (terrain_grass_surface.glsl): the soil under a field gets less of the sun and the sky than open

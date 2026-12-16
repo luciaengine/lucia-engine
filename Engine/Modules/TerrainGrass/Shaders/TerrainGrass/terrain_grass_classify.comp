@@ -88,6 +88,8 @@ struct TerrainParamsEntry
     float WetDarkening;
     float WetGloss;
     float GrassGroundRoughness;
+    uint GrassLawnMap0Bindless;
+    uint GrassLawnMap1Bindless;
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer TerrainParamsBuffer

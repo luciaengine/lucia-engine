@@ -286,9 +286,12 @@ struct TerrainGPUParams
     // The roughness value of the material on the grass layer: the ground the grass grows on. The
     // blade root takes its porosity from it, as the ground beside the root does.
     float32 GrassGroundRoughness = 1.0f;
+    // Sheared-height mid-range lawn impostor atlas textures (Includes/terrain_lawn_impostor.glsl).
+    uint32 GrassLawnMap0Bindless = 0u;
+    uint32 GrassLawnMap1Bindless = 0u;
 };
 
-static_assert(sizeof(TerrainGPUParams) == 308, "TerrainGPUParams must be 308 bytes");
+static_assert(sizeof(TerrainGPUParams) == 316, "TerrainGPUParams must be 316 bytes");
 
 // Blades per square metre at the camera for this row, in the units the row's mode actually places:
 // cards for a texture-card terrain, blades otherwise. The placement kernels select the same way, so
