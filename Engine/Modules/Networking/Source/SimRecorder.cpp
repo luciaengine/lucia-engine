@@ -17,20 +17,6 @@ namespace
 constexpr uint32 kSimRecorderMagic = 0x524D4953u; // 'SIMR'
 constexpr uint32 kSimRecorderVersion = 1u;
 
-void WriteFloat32(LittleEndianWriter& w, float32 v)
-{
-    w.Write<uint32>(std::bit_cast<uint32>(v));
-}
-
-bool ReadFloat32(LittleEndianReader& r, float32& out)
-{
-    uint32 bits = 0;
-    if (!r.Read(bits))
-        return false;
-    out = std::bit_cast<float32>(bits);
-    return true;
-}
-
 } // namespace
 
 void SimRecorder::Clear()
@@ -110,10 +96,10 @@ std::vector<uint8> SimRecorder::Serialize() const
         w.Write<uint32>(frame.Tick);
         w.Write<uint32>(frame.PlayerId);
         w.Write<uint32>(frame.ButtonsMask);
-        WriteFloat32(w, frame.MoveX);
-        WriteFloat32(w, frame.MoveY);
-        WriteFloat32(w, frame.AimYaw);
-        WriteFloat32(w, frame.AimPitch);
+        w.WriteFloat32(frame.MoveX);
+        w.WriteFloat32(frame.MoveY);
+        w.WriteFloat32(frame.AimYaw);
+        w.WriteFloat32(frame.AimPitch);
         w.Write<uint32>(static_cast<uint32>(frame.Payload.size()));
         out.insert(out.end(), frame.Payload.begin(), frame.Payload.end());
     }
@@ -149,8 +135,8 @@ bool SimRecorder::Deserialize(std::span<const uint8> bytes)
         SimInputFrame frame;
         uint32 payloadLen = 0;
         if (!r.Read(frame.Tick) || !r.Read(frame.PlayerId) || !r.Read(frame.ButtonsMask) ||
-            !ReadFloat32(r, frame.MoveX) || !ReadFloat32(r, frame.MoveY) ||
-            !ReadFloat32(r, frame.AimYaw) || !ReadFloat32(r, frame.AimPitch) ||
+            !r.ReadFloat32(frame.MoveX) || !r.ReadFloat32(frame.MoveY) ||
+            !r.ReadFloat32(frame.AimYaw) || !r.ReadFloat32(frame.AimPitch) ||
             !r.Read(payloadLen))
         {
             return false;

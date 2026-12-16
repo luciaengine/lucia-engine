@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,12 @@ public:
     {
         for (std::size_t i = 0; i < sizeof(T); ++i)
             m_Out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+    }
+
+    /// Appends `value` as 4 IEEE-754 little-endian bytes.
+    void WriteFloat32(float value)
+    {
+        Write<std::uint32_t>(std::bit_cast<std::uint32_t>(value));
     }
 
 private:
