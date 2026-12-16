@@ -26,6 +26,7 @@ struct CameraData;
 
 namespace GameEngine::Engine::Renderer
 {
+class RenderServices;
 struct ViewLetterbox;
 }
 
@@ -148,6 +149,8 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     Rendering::TextureHandle m_BlueNoiseTexture{};
     Rendering::ComputePipelineId m_RtReflPipeline{};
     Rendering::DescriptorSetDesc m_RtReflSet0{.debugName = "RTReflections.Set0", .transient = true};
+    Rendering::TlasSlotHandle m_RtReflTlasSlot{};
+    RenderServices* m_RtReflServices = nullptr;
     FlatMap<uint32_t, ViewHistory> m_ViewHistory;
 };
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

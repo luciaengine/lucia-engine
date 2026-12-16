@@ -382,6 +382,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/MeasureInspector.cpp
 	Source/Editor/Hierarchy/HierarchyGameplayTags.cpp
 	Source/Inspectors/Physics/PhysicsBodyInspector.cpp
+	Source/Inspectors/Physics/PhysicsAdvancedInspectors.cpp
 	Source/Inspectors/CharacterControllerInspector.cpp
 	Source/Inspectors/Physics/PhysicsColliderInspector.cpp
 	Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp
@@ -944,6 +945,7 @@ set(EDITOR_HEADERS
 	Include/Inspectors/LightInspector.h
 	Include/Inspectors/MeasureInspector.h
 	Include/Inspectors/Physics/PhysicsBodyInspector.h
+	Include/Inspectors/Physics/PhysicsAdvancedInspectors.h
 	Include/Inspectors/CharacterControllerInspector.h
 	Include/Inspectors/Physics/PhysicsColliderInspector.h
 	Include/Inspectors/MaterialInspector.h

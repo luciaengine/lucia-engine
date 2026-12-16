@@ -44,6 +44,7 @@
 #include "Inspectors/OceanWaveSpectrumInspector.h"
 #include "Inspectors/Particles/ParticleInspector.h"
 #include "Inspectors/Physics/PhysicsBodyInspector.h"
+#include "Inspectors/Physics/PhysicsAdvancedInspectors.h"
 #include "Inspectors/CharacterControllerInspector.h"
 #include "Inspectors/Physics/PhysicsColliderInspector.h"
 #include "Inspectors/PostProcessVolumeInspector.h"
@@ -145,6 +146,7 @@ void RegisterBuiltInInspectors()
     RegisterVolumetricCloudsInspector();
     RegisterVolumetricFogEffectInspector();
     RegisterPhysicsBodyInspector();
+    RegisterPhysicsAdvancedInspectors();
     RegisterCharacterControllerInspector();
     RegisterPhysicsColliderInspectors();
     RegisterTerrainInspector();

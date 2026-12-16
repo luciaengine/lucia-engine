@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Rendering/Core/Device.h"
+#include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Particles/ParticleMediaGrid.h"
 
 #include <string>
@@ -14,6 +16,7 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 class ParticleMediaNode final : public IRenderPipelineNode
 {
   public:
+    ~ParticleMediaNode() override;
     const char* GetTypeName() const override { return "ParticleMedia"; }
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
@@ -24,11 +27,22 @@ class ParticleMediaNode final : public IRenderPipelineNode
     const Rendering::ParticleMediaGrid& Grid() const { return m_Grid; }
     void SetEnabled(bool enabled) { m_Enabled = enabled; }
     bool IsEnabled() const { return m_Enabled; }
+    bool HasPipeline() const { return m_Pipeline.IsValid(); }
 
   private:
+    void EnsureResources(Rendering::IDevice* device);
+
     std::string m_Id;
+    std::string m_OutputKey = "VolumetricClouds";
     bool m_Enabled = false;
     Rendering::ParticleMediaGrid m_Grid;
+
+    bool m_LoadAttempted = false;
+    Rendering::IDevice* m_Device = nullptr;
+    Rendering::GraphicsPipelineId m_Pipeline{};
+    Rendering::DescriptorSetDesc m_Set0{.debugName = "ParticleMedia.Set0", .transient = true};
+    Rendering::SamplerHandle m_LinearSampler{};
+    Rendering::SamplerHandle m_PointSampler{};
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

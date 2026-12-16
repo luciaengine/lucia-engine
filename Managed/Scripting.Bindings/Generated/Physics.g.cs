@@ -95,27 +95,32 @@ namespace GameEngine.Scripting
     {
         public const uint AllLayers = 4294967295u;
 
-        private static readonly BindingTable s_Table = BindingTable.Acquire("Physics", 0x1DAD1E799464748CUL, 20);
+        private static readonly BindingTable s_Table = BindingTable.Acquire("Physics", 0x4632C2D6BAED73B7UL, 25);
         private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_AddImpulse = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[0];
         private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int> s_AddImpulseAtPosition = (delegate* unmanaged[Cdecl]<ulong, Vector3*, WorldPosition*, int>)s_Table[1];
         private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int> s_BoxOverlap = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, Quaternion*, Entity*, int, uint, byte, int*, int>)s_Table[2];
         private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetAngularVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[3];
         private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetDesiredVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[4];
         private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_GetLinearVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[5];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, byte*, int> s_IsGrounded = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)s_Table[6];
-        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int> s_RayCast = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int>)s_Table[7];
-        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int> s_RayCastAll = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int>)s_Table[8];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetAngularVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[9];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetDesiredVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[10];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetLinearVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[11];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[12];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[13];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[14];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[15];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[16];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[17];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[18];
-        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[19];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, float*, int> s_GetVehicleSpeedMps = (delegate* unmanaged[Cdecl]<ulong, float*, int>)s_Table[6];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, byte*, int> s_IsGrounded = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)s_Table[7];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, uint, byte, int> s_PinClothVertex = (delegate* unmanaged[Cdecl]<ulong, uint, byte, int>)s_Table[8];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int> s_RayCast = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, float, uint, byte, byte*, int>)s_Table[9];
+        private static readonly delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int> s_RayCastAll = (delegate* unmanaged[Cdecl]<WorldPosition*, Vector3*, RayHit*, int, float, uint, byte, int*, int>)s_Table[10];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetAngularVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[11];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, byte, int> s_SetConstraintEnabled = (delegate* unmanaged[Cdecl]<ulong, byte, int>)s_Table[12];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetDesiredVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[13];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, Vector3*, int> s_SetLinearVelocity = (delegate* unmanaged[Cdecl]<ulong, Vector3*, int>)s_Table[14];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, byte, int> s_SetRagdollActive = (delegate* unmanaged[Cdecl]<ulong, byte, int>)s_Table[15];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, float, float, float, float, int> s_SetVehicleControls = (delegate* unmanaged[Cdecl]<ulong, float, float, float, float, int>)s_Table[16];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[17];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactBegin = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[18];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[19];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeContactEnd = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[20];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[21];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerEnter = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[22];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int> s_SubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, ScriptCallbackData*, ulong*, int>)s_Table[23];
+        private static readonly delegate* unmanaged[Cdecl]<ulong, int> s_UnsubscribeTriggerExit = (delegate* unmanaged[Cdecl]<ulong, int>)s_Table[24];
 
         /// <summary>
         /// Writes the entity of every body that overlaps a box into bodies, in no fixed order. The box is centered at center, extends halfExtents from it along each of its axes (in meters, each above 0), and is turned by rotation. Returns the number of bodies in the box. When that is more than bodies holds, the ones that fit are written: call again with a larger buffer to get all of them. A buffer of length 0 asks the number only. 0 outside play mode. Only bodies on a layer of layerMask are found; triggers are found unless ignoreTriggers is true.
@@ -417,6 +422,19 @@ namespace GameEngine.Scripting
             }
 
             /// <summary>
+            /// Returns the current forward speed in meters per second of an entity's WheeledVehicle, or 0.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public float GetVehicleSpeedMps()
+            {
+                float result = default;
+                int code = s_GetVehicleSpeedMps(m_Entity.Bits, &result);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.GetVehicleSpeedMps");
+                return result;
+            }
+
+            /// <summary>
             /// True while the entity's CharacterController stands on ground.
             /// </summary>
             /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
@@ -430,6 +448,17 @@ namespace GameEngine.Scripting
             }
 
             /// <summary>
+            /// Pins or unpins a single vertex on an entity's ClothSurface simulation mesh.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public void PinClothVertex(uint vertexIndex, bool pinned)
+            {
+                int code = s_PinClothVertex(m_Entity.Bits, vertexIndex, pinned ? (byte)1 : (byte)0);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.PinClothVertex");
+            }
+
+            /// <summary>
             /// Sets the angular velocity of the entity's body, in radians per second about each axis. A kinematic body follows its Transform: the call is ignored and logs a warning once per entity. Rotate its Transform instead.
             /// </summary>
             /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
@@ -438,6 +467,17 @@ namespace GameEngine.Scripting
                 int code = s_SetAngularVelocity(m_Entity.Bits, &velocity);
                 if (code != 0 && code != BindingErrors.NotInitialized)
                     BindingErrors.Throw(code, "Physics.SetAngularVelocity");
+            }
+
+            /// <summary>
+            /// Enables or disables the active Jolt constraint on an entity's PhysicsConstraint component.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public void SetConstraintEnabled(bool enabled)
+            {
+                int code = s_SetConstraintEnabled(m_Entity.Bits, enabled ? (byte)1 : (byte)0);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.SetConstraintEnabled");
             }
 
             /// <summary>
@@ -460,6 +500,28 @@ namespace GameEngine.Scripting
                 int code = s_SetLinearVelocity(m_Entity.Bits, &velocity);
                 if (code != 0 && code != BindingErrors.NotInitialized)
                     BindingErrors.Throw(code, "Physics.SetLinearVelocity");
+            }
+
+            /// <summary>
+            /// Toggles active simulation of an entity's PhysicsRagdoll component.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public void SetRagdollActive(bool active)
+            {
+                int code = s_SetRagdollActive(m_Entity.Bits, active ? (byte)1 : (byte)0);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.SetRagdollActive");
+            }
+
+            /// <summary>
+            /// Sets throttle, steer, brake, and handbrake inputs on an entity's WheeledVehicle component.
+            /// </summary>
+            /// <remarks>Call it on the main thread. A call from any other thread, or from a job, throws EngineCallException.</remarks>
+            public void SetVehicleControls(float throttle, float steer, float brake, float handBrake = 0f)
+            {
+                int code = s_SetVehicleControls(m_Entity.Bits, throttle, steer, brake, handBrake);
+                if (code != 0 && code != BindingErrors.NotInitialized)
+                    BindingErrors.Throw(code, "Physics.SetVehicleControls");
             }
 
             /// <summary>

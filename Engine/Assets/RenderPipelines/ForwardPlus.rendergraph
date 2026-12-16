@@ -612,6 +612,19 @@
       "type": "LightningBolt"
     },
     {
+      "enabled": true,
+      "id": "GaussianSplatting",
+      "nearZ": 0.1,
+      "output": "VolumetricClouds",
+      "type": "GaussianSplatting"
+    },
+    {
+      "enabled": false,
+      "id": "ParticleMedia",
+      "output": "VolumetricClouds",
+      "type": "ParticleMedia"
+    },
+    {
       "bufferUsages": { "uExposure": "Storage", "ViewParams": "ConstantBuffer", "HeightFogParams": "ConstantBuffer" },
       "buffers": { "uExposure": "ExposureHistory", "ViewParams": "ViewParams", "HeightFogParams": "HeightFogParams" },
       "enabled": true,
@@ -2205,11 +2218,18 @@
       "type": "FullscreenShader"
     },
     {
+      "enabled": true,
+      "id": "LensDistortion",
+      "input": "LDRAfterCameraRain",
+      "output": "LDRAfterLensDistortion",
+      "type": "LensDistortion"
+    },
+    {
       "elideWhenIdentity": true,
       "enabled": true,
       "id": "FinalCopy",
       "inputs": {
-        "uTex": "LDRAfterCameraRain"
+        "uTex": "LDRAfterLensDistortion"
       },
       "output": "View.Resolve",
       "samplers": {
@@ -2938,6 +2958,19 @@
       ]
     },
     "LDRAfterCameraRain": {
+      "extent": { "basis": "resolve" },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "LDRAfterLensDistortion": {
       "extent": { "basis": "resolve" },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

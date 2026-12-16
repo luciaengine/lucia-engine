@@ -2,14 +2,66 @@
 
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Vector2.h"
+#include "Mathematics/Vector4.h"
+#include "Rendering/Common/Utils.h"
+#include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
+using namespace ::GameEngine::Rendering;
+
+namespace
+{
+
+struct GaussianRawGPU
+{
+    Mathematics::Vector4 PosOpacity;
+    Mathematics::Vector4 ScalePad;
+    Mathematics::Vector4 RotQuat;
+    Mathematics::Vector4 ShDcPad;
+};
+static_assert(sizeof(GaussianRawGPU) == 64u, "Must match GaussianRaw in splat_project.comp");
+
+struct ProjectedSplatGPU
+{
+    Mathematics::Vector2 CenterPx;
+    Mathematics::Vector2 ConicAB;
+    Mathematics::Vector4 ColorOpacity;
+    float ConicC = 0.0f;
+    float RadiusPx = 0.0f;
+    float ReverseZDepth = 0.0f;
+    float Pad = 0.0f;
+};
+static_assert(sizeof(ProjectedSplatGPU) == 48u, "Must match ProjectedSplatGPU in splat_project.comp");
+
+struct SplatProjectParamsUBO
+{
+    Mathematics::Matrix4x4 ViewMatrix;
+    Mathematics::Matrix4x4 ProjMatrix;
+    Mathematics::Vector2 ViewportSize;
+    float NearZ = 0.1f;
+    uint32_t SplatCount = 0u;
+};
+static_assert(sizeof(SplatProjectParamsUBO) == 144u,
+              "Must match SplatProjectParams in splat_project.comp");
+
+struct SplatRenderPushConstantsCPU
+{
+    Mathematics::Vector2 ViewportSize;
+};
+static_assert(sizeof(SplatRenderPushConstantsCPU) == 8u,
+              "Must match SplatRenderPC in splat_render.vert");
+
+} // namespace
 
 bool GaussianSplattingNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
 {
@@ -35,8 +87,86 @@ bool GaussianSplattingNode::Initialize(std::string nodeId, std::string nodeJson,
     return true;
 }
 
-void GaussianSplattingNode::Declare(RenderPipelineInstance& /*instance*/, const PipelineDeclareContext& /*ctx*/)
+void GaussianSplattingNode::EnsureResources(IDevice* device)
 {
+    if (!device || m_LoadAttempted)
+        return;
+    m_LoadAttempted = true;
+
+    if (device->PreferredShaderSource() != ShaderSourceKind::SpirV)
+        return;
+
+    auto mkBinding = [](uint32_t binding, DescriptorType type, uint32_t stages, const char* name)
+    {
+        DescriptorBinding b{};
+        b.binding = binding;
+        b.type = type;
+        b.count = 1u;
+        b.shaderStages = stages;
+        b.debugName = name;
+        return b;
+    };
+
+    std::vector<uint8_t> compSpv = Utils::TryLoadShaderFile("Shaders/splat_project.comp.spv");
+    if (!compSpv.empty())
+    {
+        DescriptorSetLayoutDesc projLayout{};
+        projLayout.debugName = "GaussianSplat.Project.Set0";
+        projLayout.bindings = {
+            mkBinding(0u, DescriptorType::StorageBuffer, kShaderStageCompute, "InGaussians"),
+            mkBinding(1u, DescriptorType::StorageBuffer, kShaderStageCompute, "OutProjected"),
+            mkBinding(2u, DescriptorType::UniformBuffer, kShaderStageCompute, "SplatProjectParams"),
+        };
+        m_ProjectSet0.layout = projLayout;
+
+        ComputePipelineDesc cp{};
+        cp.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(compSpv));
+        cp.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(projLayout));
+        cp.DebugName = "GaussianSplat.Project";
+        m_ProjectPipeline = device->InternComputePipeline(std::move(cp));
+    }
+
+    std::vector<uint8_t> vertSpv = Utils::TryLoadShaderFile("Shaders/splat_render.vert.spv");
+    std::vector<uint8_t> fragSpv = Utils::TryLoadShaderFile("Shaders/splat_render.frag.spv");
+    if (!vertSpv.empty() && !fragSpv.empty())
+    {
+        DescriptorSetLayoutDesc renderLayout{};
+        renderLayout.debugName = "GaussianSplat.Render.Set0";
+        renderLayout.bindings = {
+            mkBinding(0u, DescriptorType::StorageBuffer, kShaderStageVertex, "ProjectedSplats"),
+            mkBinding(1u, DescriptorType::StorageBuffer, kShaderStageVertex, "SortedIndices"),
+        };
+        m_RenderSet0.layout = renderLayout;
+
+        GraphicsPipelineDesc gp{};
+        gp.Kind = GraphicsPipelineKind::VertexFragment;
+        gp.VertexShader = std::make_shared<const std::vector<uint8_t>>(std::move(vertSpv));
+        gp.PixelShader = std::make_shared<const std::vector<uint8_t>>(std::move(fragSpv));
+        gp.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(renderLayout));
+        gp.Topology = PrimitiveTopology::TriangleStrip;
+        gp.Rasterization.cullMode = CullModeFlagBits::None;
+        gp.DepthStencil.depthTestEnable = false;
+        gp.DepthStencil.depthWriteEnable = false;
+        ColorBlendAttachmentState blend{};
+        blend.blendEnable = true;
+        blend.srcColorBlendFactor = BlendFactor::One;
+        blend.dstColorBlendFactor = BlendFactor::OneMinusSrcAlpha;
+        blend.colorBlendOp = BlendOp::Add;
+        blend.srcAlphaBlendFactor = BlendFactor::One;
+        blend.dstAlphaBlendFactor = BlendFactor::OneMinusSrcAlpha;
+        blend.alphaBlendOp = BlendOp::Add;
+        gp.ColorBlend.attachments = {blend};
+        gp.PushConstants.Size = sizeof(SplatRenderPushConstantsCPU);
+        gp.PushConstants.StageMask = kShaderStageVertex;
+        gp.DebugName = "GaussianSplat.Render";
+        m_RenderPipeline = device->InternGraphicsPipeline(std::move(gp));
+    }
+}
+
+void GaussianSplattingNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& /*ctx*/)
+{
+    if (auto* device = instance.GetRenderServices().GetDevice())
+        EnsureResources(device);
 }
 
 void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
@@ -64,6 +194,159 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
         td.Width,
         td.Height,
         m_NearZ);
+
+    if (m_SortedSplats.empty() || !m_ProjectPipeline.IsValid() || !m_RenderPipeline.IsValid())
+        return;
+
+    const uint32_t rawCount = static_cast<uint32_t>(m_Cloud.Splats.size());
+    const uint32_t sortedCount = static_cast<uint32_t>(m_SortedSplats.size());
+    const size_t rawBytes = static_cast<size_t>(rawCount) * sizeof(GaussianRawGPU);
+    const size_t projBytes = static_cast<size_t>(rawCount) * sizeof(ProjectedSplatGPU);
+    const size_t sortedBytes = static_cast<size_t>(sortedCount) * sizeof(uint32_t);
+
+    const auto rawUpload = d.Frame.AllocUpload(rawBytes, 16u);
+    const auto sortedUpload = d.Frame.AllocUpload(sortedBytes, 16u);
+    if (!rawUpload.Valid() || !sortedUpload.Valid())
+        return;
+
+    auto* rawDst = static_cast<GaussianRawGPU*>(rawUpload.Ptr);
+    for (uint32_t i = 0u; i < rawCount; ++i)
+    {
+        const auto& g = m_Cloud.Splats[i];
+        const auto& q = g.Rotation.GetGLM();
+        rawDst[i].PosOpacity = Mathematics::Vector4{g.Position.x, g.Position.y, g.Position.z, g.Opacity};
+        rawDst[i].ScalePad = Mathematics::Vector4{g.Scale.x, g.Scale.y, g.Scale.z, 0.0f};
+        rawDst[i].RotQuat = Mathematics::Vector4{q.w, q.x, q.y, q.z};
+        rawDst[i].ShDcPad = Mathematics::Vector4{g.ShDc.x, g.ShDc.y, g.ShDc.z, 0.0f};
+    }
+
+    auto* sortedDst = static_cast<uint32_t*>(sortedUpload.Ptr);
+    for (uint32_t i = 0u; i < sortedCount; ++i)
+        sortedDst[i] = m_SortedSplats[i].SourceIndex;
+
+    auto makeStorageDesc = [](size_t size, size_t stride, uint32_t extraUsage, const char* name)
+    {
+        BufferDesc bd{};
+        bd.size = size;
+        bd.stride = stride;
+        bd.usage = static_cast<uint32_t>(BufferUsage::Storage) | extraUsage;
+        bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        bd.debugName = name;
+        return bd;
+    };
+
+    const auto rawBuf = d.Frame.CreateBuffer(
+        d.PassName("GaussianSplat.Raw").c_str(),
+        makeStorageDesc(rawBytes, sizeof(GaussianRawGPU), static_cast<uint32_t>(BufferUsage::TransferDst),
+                        "GaussianSplat.Raw"));
+    const auto projBuf = d.Frame.CreateBuffer(
+        d.PassName("GaussianSplat.Proj").c_str(),
+        makeStorageDesc(projBytes, sizeof(ProjectedSplatGPU), 0u, "GaussianSplat.Proj"));
+    const auto sortedBuf = d.Frame.CreateBuffer(
+        d.PassName("GaussianSplat.Sorted").c_str(),
+        makeStorageDesc(sortedBytes, sizeof(uint32_t), static_cast<uint32_t>(BufferUsage::TransferDst),
+                        "GaussianSplat.Sorted"));
+    if (!rawBuf.IsValid() || !projBuf.IsValid() || !sortedBuf.IsValid())
+        return;
+
+    d.Frame.AddPass(
+        d.PassName("GaussianSplatUpload").c_str(), PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.Write(rawBuf, RenderGraph::RGBufferWrite::CopyDst);
+            p.Write(sortedBuf, RenderGraph::RGBufferWrite::CopyDst);
+        },
+        [rawUpload, sortedUpload, rawBuf, sortedBuf, rawBytes, sortedBytes](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            ctx.Cmd->CopyBuffer(rawUpload.Buffer, ctx.GetBuffer(rawBuf), rawBytes, rawUpload.Offset, 0u);
+            ctx.Cmd->CopyBuffer(sortedUpload.Buffer, ctx.GetBuffer(sortedBuf), sortedBytes,
+                                sortedUpload.Offset, 0u);
+        });
+
+    const auto paramsUpload = d.Frame.AllocUpload(sizeof(SplatProjectParamsUBO), 256u);
+    if (!paramsUpload.Valid())
+        return;
+
+    auto* projParams = static_cast<SplatProjectParamsUBO*>(paramsUpload.Ptr);
+    projParams->ViewMatrix = cam->viewRel;
+    projParams->ProjMatrix = cam->proj;
+    projParams->ViewportSize =
+        Mathematics::Vector2{static_cast<float>(td.Width), static_cast<float>(td.Height)};
+    projParams->NearZ = m_NearZ;
+    projParams->SplatCount = rawCount;
+
+    const ComputePipelineId projPipeId = m_ProjectPipeline;
+    const DescriptorSetDesc projSet0 = m_ProjectSet0;
+    d.Frame.AddComputePass(
+        d.PassName("GaussianSplatProject").c_str(), PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.UsePipeline(projPipeId);
+            p.Read(rawBuf, RenderGraph::RGBufferRead::Storage);
+            p.Write(projBuf, RenderGraph::RGBufferWrite::Storage);
+        },
+        [rawBuf, projBuf, rawBytes, projBytes, rawCount, projPipeId, projSet0, paramsUpload](
+            RenderGraph::RGContext& ctx)
+        {
+            auto* dev = ctx.GetDevice();
+            if (!dev || !ctx.Cmd)
+                return;
+            const auto pipe = ctx.GetOrCreatePipelineVariant(projPipeId);
+            if (!pipe.IsValid())
+                return;
+            auto ds = dev->CreateDescriptorSet(projSet0);
+            if (!ds.IsValid())
+                return;
+            dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(rawBuf), 0u, rawBytes);
+            dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(projBuf), 0u, projBytes);
+            dev->UpdateBufferBinding(ds, 2u, paramsUpload.Buffer, paramsUpload.Offset,
+                                     sizeof(SplatProjectParamsUBO));
+            ctx.Cmd->SetPipeline(pipe);
+            ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+            ctx.Cmd->Dispatch((rawCount + 127u) / 128u, 1u, 1u);
+        });
+
+    const SplatRenderPushConstantsCPU renderPc{
+        Mathematics::Vector2{static_cast<float>(td.Width), static_cast<float>(td.Height)}};
+    const GraphicsPipelineId renderPipeId = m_RenderPipeline;
+    const DescriptorSetDesc renderSet0 = m_RenderSet0;
+    const uint32_t width = td.Width;
+    const uint32_t height = td.Height;
+
+    d.Frame.AddPass(
+        d.PassName("GaussianSplatDraw").c_str(), PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.UsePipeline(renderPipeId);
+            p.Read(projBuf, RenderGraph::RGBufferRead::Storage);
+            p.Read(sortedBuf, RenderGraph::RGBufferRead::Storage);
+            p.AttachColor(0u, target,
+                          {.Load = RenderGraph::RGLoadOp::Load, .Store = RenderGraph::RGStoreOp::Store});
+        },
+        [projBuf, sortedBuf, projBytes, sortedBytes, sortedCount, width, height, renderPipeId,
+         renderSet0, renderPc](RenderGraph::RGContext& ctx)
+        {
+            auto* dev = ctx.GetDevice();
+            auto* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const auto pipe = ctx.GetOrCreatePipelineVariant(renderPipeId);
+            if (!pipe.IsValid())
+                return;
+            auto ds = dev->CreateDescriptorSet(renderSet0);
+            if (!ds.IsValid())
+                return;
+            dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(projBuf), 0u, projBytes);
+            dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(sortedBuf), 0u, sortedBytes);
+            cl->SetViewport(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
+            cl->SetScissor(0, 0, width, height);
+            cl->SetPipeline(pipe);
+            cl->SetPushConstants(renderPc);
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->Draw(4u, sortedCount, 0u, 0u);
+        });
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

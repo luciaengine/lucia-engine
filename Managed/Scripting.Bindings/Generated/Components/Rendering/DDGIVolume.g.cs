@@ -93,7 +93,7 @@ namespace GameEngine.Scripting
         MonteCarlo = 1,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 124)]
+    [StructLayout(LayoutKind.Explicit, Size = 136)]
     [BuiltInComponent("GameEngine::Components::DDGIVolume")]
     public partial struct DDGIVolume : IComponent
     {
@@ -253,5 +253,14 @@ namespace GameEngine.Scripting
 
         [FieldOffset(120)]
         public float FineCascadeExtentFraction;
+
+        [FieldOffset(124)]
+        public bool ContactGIEnabled;
+
+        [FieldOffset(128)]
+        public float ContactGIIntensity;
+
+        [FieldOffset(132)]
+        public float ContactGIMaxDistance;
     }
 }

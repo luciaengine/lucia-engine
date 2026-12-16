@@ -383,8 +383,8 @@ void SmartFolderInspector::BuildFilterRow(SmartFolder* folder, size_t filterInde
         valueDropdown->AddClass("filter-value-dropdown");
         
         std::vector<std::string> fileTypes = {
-            ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tga", ".hdr",
-            ".fbx", ".obj", ".gltf", ".glb",
+            ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tga", ".hdr", ".exr", ".webp",
+            ".fbx", ".obj", ".gltf", ".glb", ".stl", ".ply", ".dae", ".usda",
             ".material", ".mat",
             ".shader", ".glsl", ".hlsl", ".vert", ".frag", ".comp",
             ".renderpipeline", ".rendergraph",

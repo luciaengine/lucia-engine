@@ -164,6 +164,7 @@ bool IsPlacedModelFile(const std::filesystem::path& file)
 {
     const std::string extension = LowerCaseExtension(file);
     return extension == ".glb" || extension == ".gltf" || extension == ".obj" || extension == ".fbx" ||
+           extension == ".stl" || extension == ".ply" || extension == ".dae" || extension == ".usda" ||
            extension == ".gecluster";
 }
 

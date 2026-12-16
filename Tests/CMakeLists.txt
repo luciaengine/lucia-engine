@@ -1445,6 +1445,19 @@ ge_stage_runtime_dependencies(RayTracingFeaturesTests)
 add_test(NAME RayTracingFeaturesTests COMMAND $<TARGET_FILE:RayTracingFeaturesTests>)
 set_tests_properties(RayTracingFeaturesTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+add_executable(ThreeppGpuPixelTests ThreeppGpuPixelTests.cpp)
+target_link_libraries(ThreeppGpuPixelTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+target_compile_definitions(ThreeppGpuPixelTests PRIVATE
+  GE_BUILD_SHADER_DIR="${CMAKE_BINARY_DIR}/Shaders"
+)
+if(TARGET CompileShaders)
+  add_dependencies(ThreeppGpuPixelTests CompileShaders)
+endif()
+ge_set_output_tests(ThreeppGpuPixelTests)
+ge_stage_runtime_dependencies(ThreeppGpuPixelTests)
+add_test(NAME ThreeppGpuPixelTests COMMAND $<TARGET_FILE:ThreeppGpuPixelTests>)
+set_tests_properties(ThreeppGpuPixelTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 add_executable(UsdImportTests UsdImportTests.cpp)
 target_link_libraries(UsdImportTests PRIVATE Engine GTest::gtest GTest::gtest_main)
 ge_set_output_tests(UsdImportTests)

@@ -445,7 +445,9 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "ParticleMedia",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<ParticleMediaNode>(); },
-        /*perView*/ true);
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"output"},
+                                         .PublishKeys = {{"output", Names::View::Color}}});
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

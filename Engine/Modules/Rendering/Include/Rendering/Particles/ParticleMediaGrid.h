@@ -57,6 +57,7 @@ class ParticleMediaGrid
 
     const ParticleMediaParams& Params() const { return m_Params; }
     const std::vector<float32>& DensityVoxels() const { return m_Density; }
+    const std::vector<Mathematics::Vector3>& WeightedAlbedoVoxels() const { return m_WeightedAlbedo; }
 
   private:
     size_t VoxelIndex(uint32 x, uint32 y, uint32 z) const;

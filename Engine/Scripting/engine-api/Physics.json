@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Physics",
-  "hash": "0x1dad1e799464748c",
+  "hash": "0x4632c2d6baed73b7",
   "constants": [
     {
       "id": "Physics.kAllLayers",
@@ -227,6 +227,25 @@
       ]
     },
     {
+      "id": "Physics.GetVehicleSpeedMps",
+      "name": "GetVehicleSpeedMps",
+      "cpp": "GameEngine::PhysicsECS::Script::GetVehicleSpeedMps",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 185,
+      "doc": "Returns the current forward speed in meters per second of an entity's WheeledVehicle, or 0.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
       "id": "Physics.IsGrounded",
       "name": "IsGrounded",
       "cpp": "GameEngine::PhysicsECS::Script::IsGrounded",
@@ -242,6 +261,33 @@
         {
           "name": "entity",
           "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "Physics.PinClothVertex",
+      "name": "PinClothVertex",
+      "cpp": "GameEngine::PhysicsECS::Script::PinClothVertex",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 197,
+      "doc": "Pins or unpins a single vertex on an entity's ClothSurface simulation mesh.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "vertexIndex",
+          "kind": "UInt32"
+        },
+        {
+          "name": "pinned",
+          "kind": "Bool"
         }
       ]
     },
@@ -363,6 +409,29 @@
       ]
     },
     {
+      "id": "Physics.SetConstraintEnabled",
+      "name": "SetConstraintEnabled",
+      "cpp": "GameEngine::PhysicsECS::Script::SetConstraintEnabled",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 189,
+      "doc": "Enables or disables the active Jolt constraint on an entity's PhysicsConstraint component.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "enabled",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
       "id": "Physics.SetDesiredVelocity",
       "name": "SetDesiredVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::SetDesiredVelocity",
@@ -405,6 +474,65 @@
         {
           "name": "velocity",
           "kind": "Vec3"
+        }
+      ]
+    },
+    {
+      "id": "Physics.SetRagdollActive",
+      "name": "SetRagdollActive",
+      "cpp": "GameEngine::PhysicsECS::Script::SetRagdollActive",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 193,
+      "doc": "Toggles active simulation of an entity's PhysicsRagdoll component.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "active",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
+      "id": "Physics.SetVehicleControls",
+      "name": "SetVehicleControls",
+      "cpp": "GameEngine::PhysicsECS::Script::SetVehicleControls",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 176,
+      "doc": "Sets throttle, steer, brake, and handbrake inputs on an entity's WheeledVehicle component.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "throttle",
+          "kind": "Float"
+        },
+        {
+          "name": "steer",
+          "kind": "Float"
+        },
+        {
+          "name": "brake",
+          "kind": "Float"
+        },
+        {
+          "name": "handBrake",
+          "kind": "Float",
+          "default": "0"
         }
       ]
     }

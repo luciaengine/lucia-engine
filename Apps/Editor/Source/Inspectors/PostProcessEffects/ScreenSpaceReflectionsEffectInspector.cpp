@@ -19,6 +19,19 @@ constexpr EnumEntry<Components::SssrSampleQuality> kSampleQualities[] = {
     {Components::SssrSampleQuality::Medium, "Medium"},
     {Components::SssrSampleQuality::High, "High"},
 };
+
+enum class ReflectionModeUi : uint32
+{
+    ScreenSpace = 0,
+    RayTraced = 1,
+    Hybrid = 2,
+};
+
+constexpr EnumEntry<ReflectionModeUi> kReflectionModes[] = {
+    {ReflectionModeUi::ScreenSpace, "Screen Space"},
+    {ReflectionModeUi::RayTraced, "Ray Traced"},
+    {ReflectionModeUi::Hybrid, "Hybrid"},
+};
 } // namespace
 
 void RegisterScreenSpaceReflectionsEffectInspector()
@@ -86,6 +99,35 @@ void RegisterScreenSpaceReflectionsEffectInspector()
                 },
                 "Reflections within reflections, read from the previous frame's composite. Off keeps "
                 "the crisp direct mirror; curved surfaces can read soft and bright with it on.");
+
+            auto* reflModeField = InspectorUI::AddEnumRow(
+                ctx.Parent, "Reflection Mode", kReflectionModes,
+                static_cast<ReflectionModeUi>(std::clamp(effect->ReflectionMode, 0u, 2u)),
+                "Screen-space Hi-Z tracing, hardware Ray Traced, or Hybrid fallback.");
+            reflModeField->SetOnValueChanged(
+                [w, e, n, undo](ReflectionModeUi v)
+                {
+                    CommitComponentWithUndo<SSSR>(
+                        w, e, n, undo, "Change Reflection Mode",
+                        [v](SSSR& s) { s.ReflectionMode = static_cast<uint32>(v); });
+                });
+
+            AddComponentFloatRowWithDrag<SSSR>(
+                ctx.Parent, "RT Roughness Cutoff", effect->RtRoughnessCutoff, w, e, n, undo,
+                "Change RT Roughness Cutoff",
+                [](SSSR& s, float v) { s.RtRoughnessCutoff = std::clamp(v, 0.0f, 1.0f); },
+                0.45f, "Surfaces rougher than this skip hardware reflection rays and fall back to IBL.",
+                {}, 0.0f, 1.0f);
+            AddComponentFloatRowWithDrag<SSSR>(
+                ctx.Parent, "RT Max Ray Distance", effect->RtMaxRayDistance, w, e, n, undo,
+                "Change RT Max Ray Distance",
+                [](SSSR& s, float v) { s.RtMaxRayDistance = std::clamp(v, 1.0f, 500.0f); },
+                120.0f, "Longest hardware reflection ray in meters.", {}, 1.0f, 500.0f);
+            AddComponentFloatRowWithDrag<SSSR>(
+                ctx.Parent, "RT Ray Bias", effect->RtRayBias, w, e, n, undo,
+                "Change RT Ray Bias",
+                [](SSSR& s, float v) { s.RtRayBias = std::clamp(v, 0.0001f, 0.2f); },
+                0.01f, "Normal offset for hardware reflection ray origins.", {}, 0.0001f, 0.2f);
         });
 }
 

@@ -27,7 +27,7 @@ struct ProjectedSplatGPU
 layout(std430, set = 0, binding = 0) readonly buffer InGaussians { GaussianRaw splats[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer OutProjected { ProjectedSplatGPU projected[]; };
 
-layout(push_constant) uniform SplatProjectPC {
+layout(std140, set = 0, binding = 2) uniform SplatProjectParams {
     mat4 viewMatrix;
     mat4 projMatrix;
     vec2 viewportSize;
