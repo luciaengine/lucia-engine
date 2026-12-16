@@ -184,6 +184,74 @@ TEST(PhysicsGeometryCollectionTests, DetachedPiecesSpawnDynamicJoltBodiesAndFall
     world.DestroyShape(groundSettings.shape);
 }
 
+TEST(PhysicsGeometryCollectionTests, DetachedPiecesSpawnDynamicBox3DBodiesAndFallUnderGravity)
+{
+    ASSERT_TRUE(IsPhysicsBackendAvailable(PhysicsBackend::Box3D));
+
+    PhysicsWorldSettings settings{};
+    settings.backend = PhysicsBackend::Box3D;
+    settings.numThreads = 1;
+    settings.maxBodies = 256u;
+    settings.maxBodyPairs = 256u;
+    settings.maxContactConstraints = 256u;
+    PhysicsWorld world(settings, nullptr);
+    EXPECT_EQ(world.GetActiveBackend(), PhysicsBackend::Box3D);
+
+    // Static ground box at y = -1 (Box3D supports Box, Sphere, Capsule shapes cleanly).
+    BoxShapeDef groundBox{};
+    groundBox.halfExtents = Vector3(50.0f, 1.0f, 50.0f);
+    BodySettings groundSettings{};
+    groundSettings.shape = world.CreateShape(groundBox);
+    groundSettings.motionType = MotionType::Static;
+    groundSettings.layer = Layers::Static;
+    groundSettings.position = WorldPosition::FromVector3(Vector3(0.0f, -1.0f, 0.0f));
+    const BodyHandle groundBody = world.CreateBody(groundSettings);
+    ASSERT_TRUE(groundBody.IsValid());
+
+    VoronoiFractureDesc desc{};
+    desc.boundsMin = Vector3(-0.5f, 0.0f, -0.5f);
+    desc.boundsMax = Vector3(0.5f, 1.0f, 0.5f);
+    desc.seedCount = 6u;
+    desc.randomSeed = 9001u;
+    desc.baseDamageThreshold = 40.0f;
+    desc.bondStrengthPerArea = 80.0f;
+
+    const GeometryCollectionAsset asset = BuildVoronoiBoxCollection(desc);
+    Transform spawnTransform{};
+    spawnTransform.position = WorldPosition::FromVector3(Vector3(0.0f, 4.0f, 0.0f));
+
+    GeometryCollectionInstance instance;
+    instance.Initialize(asset, spawnTransform, &world);
+
+    const uint32 detached = instance.ApplyRadialStrain(Vector3(0.0f, 4.5f, 0.0f), 2.5f, 200.0f, 150.0f);
+    ASSERT_GT(detached, 0u);
+
+    std::vector<Transform> beforeStep;
+    instance.SyncTransformsFromPhysics(beforeStep);
+
+    for (int step = 0; step < 30; ++step)
+        world.Step(1.0f / 60.0f);
+
+    std::vector<Transform> afterStep;
+    instance.SyncTransformsFromPhysics(afterStep);
+
+    uint32 fallenDynamicCount = 0u;
+    for (uint32 i = 0u; i < static_cast<uint32>(instance.GetRuntimePieces().size()); ++i)
+    {
+        if (instance.GetRuntimePieces()[i].state == FracturePieceState::DetachedDynamic)
+        {
+            EXPECT_TRUE(instance.GetRuntimePieces()[i].body.IsValid());
+            if (afterStep[i].position.Y < beforeStep[i].position.Y - 0.5)
+                ++fallenDynamicCount;
+        }
+    }
+    EXPECT_EQ(fallenDynamicCount, detached);
+
+    instance.Shutdown();
+    world.DestroyBody(groundBody);
+    world.DestroyShape(groundSettings.shape);
+}
+
 } // namespace
 
 int main(int argc, char** argv)

@@ -10,6 +10,7 @@
 namespace GameEngine::Physics
 {
 class ClothMesh;
+class GeometryCollectionInstance;
 }
 
 namespace GameEngine::PhysicsECS
@@ -36,6 +37,8 @@ class PhysicsAdvancedSyncSystem : public ECS::ISystem
 
     static Physics::ClothMesh* FindRuntimeClothMesh(std::uint64_t runtimeId);
     static bool CopyClothVertices(std::uint64_t runtimeId, std::vector<Mathematics::Vector3>& outPositions);
+    static Physics::GeometryCollectionInstance* FindRuntimeDestructible(std::uint64_t runtimeId);
+    static bool CopyDestructibleShardTransforms(std::uint64_t runtimeId, std::vector<Physics::Transform>& outTransforms);
     static bool GetVehicleWheelTelemetry(Physics::VehicleHandle handle,
                                          std::uint32_t wheelCount,
                                          std::vector<VehicleWheelTelemetry>& outWheels);

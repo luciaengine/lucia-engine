@@ -274,11 +274,13 @@ public:
     // Diagnostic counters for the Monitors panel.
     uint32 GetBodyCount() const { return m_BodyCount; }
     uint32 GetContactPairCount() const { return m_LastContactPairCount; }
+    PhysicsBackend GetActiveBackend() const { return m_ActiveBackend; }
 
 private:
     int32 m_DefaultCollisionSteps;
     void UpdateBackendEventCallbacks();
 
+    PhysicsBackend m_ActiveBackend = PhysicsBackend::Jolt;
     std::unique_ptr<IPhysicsBackend> m_Backend;
     std::vector<std::pair<ListenerId, ContactCallback>> m_ContactListeners;
     std::vector<std::pair<ListenerId, TriggerCallback>> m_TriggerListeners;

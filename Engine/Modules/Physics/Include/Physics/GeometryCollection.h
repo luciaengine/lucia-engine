@@ -92,6 +92,8 @@ public:
         const Transform& worldTransform,
         PhysicsWorld* world = nullptr);
     void Shutdown();
+    /// Clears the world pointer when the backing PhysicsWorld has already been destroyed.
+    void DetachWorld() noexcept { m_World = nullptr; }
 
     /// Applies spherical radial strain and breaks overstressed structural bonds.
     /// Returns the number of pieces that detached into dynamic bodies during this call.
