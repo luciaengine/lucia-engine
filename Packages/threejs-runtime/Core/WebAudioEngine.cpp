@@ -493,6 +493,27 @@ void WebAudioEngine::StopSource(uint32_t nodeId, double whenSec)
         it->second.StopTime = std::max(0.0, whenSec);
 }
 
+void WebAudioEngine::PushWorkletSamples(uint32_t nodeId, const float* left, const float* right, uint32_t frameCount)
+{
+    if (!left || frameCount == 0)
+        return;
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto it = m_Nodes.find(nodeId);
+    if (it == m_Nodes.end() || it->second.Type != AudioNodeType::WorkletStream)
+        return;
+    DspNode& node = it->second;
+    const float* rhs = right ? right : left;
+    node.WorkletRingL.insert(node.WorkletRingL.end(), left, left + frameCount);
+    node.WorkletRingR.insert(node.WorkletRingR.end(), rhs, rhs + frameCount);
+    constexpr size_t kMaxRingSamples = 48000;
+    if (node.WorkletRingL.size() > kMaxRingSamples)
+    {
+        const size_t drop = node.WorkletRingL.size() - kMaxRingSamples;
+        node.WorkletRingL.erase(node.WorkletRingL.begin(), node.WorkletRingL.begin() + static_cast<ptrdiff_t>(drop));
+        node.WorkletRingR.erase(node.WorkletRingR.begin(), node.WorkletRingR.begin() + static_cast<ptrdiff_t>(drop));
+    }
+}
+
 void WebAudioEngine::UpdateBiquadCoefficients(DspNode& node, float freq, float q, float gainDb, double& b0, double& b1,
                                               double& b2, double& a1, double& a2) const
 {
@@ -893,6 +914,22 @@ void WebAudioEngine::EvaluateNodeLocked(uint32_t nodeId, uint32_t quantumFrames,
             node.Left[i] = sL;
             node.Right[i] = sR;
             node.SampleCursor += step;
+        }
+        break;
+    }
+
+    case AudioNodeType::WorkletStream:
+    {
+        const size_t avail = std::min({static_cast<size_t>(quantumFrames), node.WorkletRingL.size(), node.WorkletRingR.size()});
+        for (size_t i = 0; i < avail; ++i)
+        {
+            node.Left[i] += node.WorkletRingL[i];
+            node.Right[i] += node.WorkletRingR[i];
+        }
+        if (avail > 0)
+        {
+            node.WorkletRingL.erase(node.WorkletRingL.begin(), node.WorkletRingL.begin() + static_cast<ptrdiff_t>(avail));
+            node.WorkletRingR.erase(node.WorkletRingR.begin(), node.WorkletRingR.begin() + static_cast<ptrdiff_t>(avail));
         }
         break;
     }

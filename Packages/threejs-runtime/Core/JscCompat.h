@@ -82,6 +82,7 @@ bool JS_IsNumber(JSContext* ctx, JSValueConst v);
 bool JS_IsObject(JSValueConst v);
 bool JS_IsFunction(JSContext* ctx, JSValueConst v);
 bool JS_IsArrayCtx(JSContext* ctx, JSValueConst v);
+bool JS_IsStringCtx(JSContext* ctx, JSValueConst v);
 
 // Overload helper for callers without ctx where QuickJS uses 1-arg JS_IsBool/JS_IsNumber/JS_IsObject:
 // Keep exact 1-arg QuickJS signatures where existing code omits ctx by packing kind bits in tag or checking via active ctx.
@@ -92,6 +93,7 @@ JSValue JS_DupValue(JSContext* ctx, JSValueConst v);
 void JS_FreeValue(JSContext* ctx, JSValue v);
 
 JSValue JS_NewObject(JSContext* ctx);
+JSValue JS_NewArray(JSContext* ctx);
 JSValue JS_NewBool(JSContext* ctx, bool v);
 JSValue JS_NewInt32(JSContext* ctx, int32_t v);
 JSValue JS_NewUint32(JSContext* ctx, uint32_t v);
@@ -103,6 +105,7 @@ JSValue JS_NewStringLen(JSContext* ctx, const char* str, size_t len);
 JSValue JS_NewUint8ArrayCopy(JSContext* ctx, const uint8_t* buf, size_t len);
 JSValue JS_NewArrayBuffer(JSContext* ctx, uint8_t* buf, size_t len, size_t maxLen,
                           JSReallocArrayBufferDataFunc* reallocFunc, void* opaque, bool isShared);
+JSValue JS_NewArrayBufferCopy(JSContext* ctx, const uint8_t* buf, size_t len);
 void JS_DetachArrayBuffer(JSContext* ctx, JSValueConst obj);
 JSValue JS_NewTypedArray(JSContext* ctx, int argc, JSValueConst* argv, JSTypedArrayEnum arrayType);
 JSValue JS_NewCFunction(JSContext* ctx, JSCFunction* func, const char* name, int length);
@@ -135,6 +138,7 @@ JSValue JS_GetProperty(JSContext* ctx, JSValueConst thisObj, JSAtom prop);
 JSValue JS_GetPropertyStr(JSContext* ctx, JSValueConst thisObj, const char* prop);
 JSValue JS_GetPropertyUint32(JSContext* ctx, JSValueConst thisObj, uint32_t idx);
 int JS_SetPropertyStr(JSContext* ctx, JSValueConst thisObj, const char* prop, JSValue val);
+int JS_SetPropertyUint32(JSContext* ctx, JSValueConst thisObj, uint32_t idx, JSValue val);
 int JS_DefinePropertyValueStr(JSContext* ctx, JSValueConst thisObj, const char* prop, JSValue val, int flags);
 int JS_GetOwnPropertyNames(JSContext* ctx, JSPropertyEnum** ptab, uint32_t* plen, JSValueConst obj, int flags);
 void JS_FreePropertyEnum(JSContext* ctx, JSPropertyEnum* tab, uint32_t len);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeWorkerManager.h"
 #include "WebAudioEngine.h"
 
 #include "JsEngineApi.h"
@@ -7,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -52,6 +54,11 @@ public:
     const std::vector<std::string>& RecordedLogs() const { return m_Logs; }
     WebAudioEngine& AudioEngine() { return m_AudioEngine; }
     const WebAudioEngine& AudioEngine() const { return m_AudioEngine; }
+    NativeWorkerManager& WorkerManager() { return m_WorkerManager; }
+    const NativeWorkerManager& WorkerManager() const { return m_WorkerManager; }
+
+    bool ReadOrFetchBytes(std::string_view url, std::vector<uint8_t>& outBytes, int& outStatus,
+                          std::unordered_map<std::string, std::string>& outHeaders, std::string& outError) const;
 
 private:
     struct RafEntry
@@ -108,6 +115,13 @@ private:
     static JSValue JsAudioSetNodeOption(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioStartSource(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioStopSource(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioPushWorkletSamples(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+
+    // Fetch & Web Worker bindings
+    static JSValue JsFetchRaw(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsWorkerCreate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsWorkerPostMessage(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsWorkerTerminate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
 
     std::filesystem::path ResolveLocalPath(std::string_view url) const;
     bool DecodeImageBytes(const uint8_t* bytes, size_t byteCount, DecodedImage& outImage) const;
@@ -125,9 +139,11 @@ private:
     uint32_t m_NextBlobId = 1;
     std::vector<RafEntry> m_RafCallbacks;
     std::vector<TimerEntry> m_Timers;
+    mutable std::mutex m_BlobMutex;
     std::unordered_map<std::string, std::vector<uint8_t>> m_BlobUrls;
     std::vector<std::string> m_Logs;
     WebAudioEngine m_AudioEngine;
+    NativeWorkerManager m_WorkerManager;
 };
 
 } // namespace GameEngine::ThreeJsRuntime

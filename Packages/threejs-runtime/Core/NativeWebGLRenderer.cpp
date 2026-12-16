@@ -271,6 +271,12 @@ bool NativeWebGLRenderer::Initialize(Rendering::IDevice* device, const std::file
     }
 
     EnsurePrimaryTargets();
+
+    m_PathTracer = std::make_unique<NativePathTracer>();
+    m_PathTracer->Initialize(m_Device, m_ShaderCacheRoot);
+    m_HasPendingPathTraceFrame = false;
+    m_PendingPathTraceFrame = {};
+    m_PathTracingSettings = {};
     return true;
 }
 
@@ -280,6 +286,15 @@ void NativeWebGLRenderer::Shutdown()
         return;
 
     m_Device->WaitForSubmittedQueueWork(Rendering::IDevice::QueueType::Graphics);
+
+    if (m_PathTracer)
+    {
+        m_PathTracer->Shutdown();
+        m_PathTracer.reset();
+    }
+    m_HasPendingPathTraceFrame = false;
+    m_PendingPathTraceFrame = {};
+    m_PathTracingSettings = {};
 
     m_RecordedPasses.clear();
     m_PendingUploads.clear();
@@ -388,6 +403,11 @@ void NativeWebGLRenderer::Shutdown()
     m_DefaultWhiteState = Rendering::ResourceState::Undefined;
     m_DefaultWhiteUploaded = false;
     m_HasUsedWebGL = false;
+    m_HasPendingExternalPresent = false;
+    m_ExternalPresentFlipY = false;
+    m_ExternalPresentWidth = 0;
+    m_ExternalPresentHeight = 0;
+    m_ExternalPresentBytes.clear();
     m_DefaultSampler = {};
     m_DummyAttrBuffer = {};
     m_Device = nullptr;
@@ -1034,7 +1054,12 @@ void NativeWebGLRenderer::UploadSharedVertexBufferRange(uint32_t bufId, size_t t
     }
 
     if (sb.Buf.IsValid() && data && byteCount > 0u && byteOffset + byteCount <= sb.CapacityBytes)
+    {
         m_Device->UpdateBuffer(sb.Buf, byteOffset, byteCount, data);
+        if (sb.CpuBytes.size() < sb.CapacityBytes)
+            sb.CpuBytes.resize(sb.CapacityBytes, 0u);
+        std::memcpy(sb.CpuBytes.data() + byteOffset, data, byteCount);
+    }
 }
 
 uint32_t NativeWebGLRenderer::CreateGeometry()
@@ -1051,6 +1076,8 @@ void NativeWebGLRenderer::DestroyGeometry(uint32_t geomId)
     const auto it = m_Geometries.find(geomId);
     if (it == m_Geometries.end())
         return;
+    if (m_PathTracer)
+        m_PathTracer->RemoveGeometry(geomId);
     if (m_Device)
     {
         for (auto& [name, attr] : it->second.Attributes)
@@ -1117,6 +1144,14 @@ void NativeWebGLRenderer::SetGeometryAttribute(uint32_t geomId, const std::strin
     {
         m_Device->UpdateBuffer(attr.Buf, 0, neededBytes, data);
     }
+
+    if (itemSize == 3u && (name == "position" || name == "normal"))
+    {
+        auto& dstVec = (name == "position") ? it->second.PathTraceData.Positions : it->second.PathTraceData.Normals;
+        dstVec.assign(data, data + static_cast<size_t>(vertexCount) * 3u);
+        ++it->second.PathTraceData.Version;
+        it->second.PathTraceDirty = true;
+    }
 }
 
 void NativeWebGLRenderer::SetGeometryInterleavedAttribute(uint32_t geomId, const std::string& name, uint32_t sharedBufId,
@@ -1149,6 +1184,25 @@ void NativeWebGLRenderer::SetGeometryInterleavedAttribute(uint32_t geomId, const
     attr.OffsetBytes = offsetBytes;
     attr.VertexCount = vertexCount;
     attr.Instanced = instanced;
+
+    if (itemSize == 3u && (name == "position" || name == "normal"))
+    {
+        if (const auto sbIt = m_SharedVertexBuffers.find(sharedBufId);
+            sbIt != m_SharedVertexBuffers.end() && !sbIt->second.CpuBytes.empty())
+        {
+            const auto& raw = sbIt->second.CpuBytes;
+            auto& dstVec = (name == "position") ? it->second.PathTraceData.Positions : it->second.PathTraceData.Normals;
+            dstVec.resize(static_cast<size_t>(vertexCount) * 3u);
+            for (uint32_t v = 0; v < vertexCount; ++v)
+            {
+                const size_t byteOff = static_cast<size_t>(offsetBytes) + static_cast<size_t>(v) * strideBytes;
+                if (byteOff + 3u * sizeof(float) <= raw.size())
+                    std::memcpy(&dstVec[v * 3u], raw.data() + byteOff, 3u * sizeof(float));
+            }
+            ++it->second.PathTraceData.Version;
+            it->second.PathTraceDirty = true;
+        }
+    }
 }
 
 void NativeWebGLRenderer::SetGeometryIndex(uint32_t geomId, const void* data, size_t byteCount, bool isUint32,
@@ -1163,6 +1217,22 @@ void NativeWebGLRenderer::SetGeometryIndex(uint32_t geomId, const void* data, si
     GpuGeometry& geom = it->second;
     geom.IndexKind = isUint32 ? Rendering::IndexType::Uint32 : Rendering::IndexType::Uint16;
     geom.IndexCount = indexCount;
+
+    geom.PathTraceData.Indices.resize(indexCount);
+    if (isUint32)
+    {
+        const size_t copyCount = std::min<size_t>(indexCount, byteCount / sizeof(uint32_t));
+        std::memcpy(geom.PathTraceData.Indices.data(), data, copyCount * sizeof(uint32_t));
+    }
+    else
+    {
+        const auto* u16 = static_cast<const uint16_t*>(data);
+        const size_t copyCount = std::min<size_t>(indexCount, byteCount / sizeof(uint16_t));
+        for (size_t i = 0; i < copyCount; ++i)
+            geom.PathTraceData.Indices[i] = static_cast<uint32_t>(u16[i]);
+    }
+    ++geom.PathTraceData.Version;
+    geom.PathTraceDirty = true;
 
     if (!geom.IndexBuf.IsValid() || geom.IndexCapacityBytes < byteCount)
     {
@@ -1792,6 +1862,54 @@ void NativeWebGLRenderer::EnqueuePass(WebGLRecordedPass pass)
     m_RecordedPasses.push_back(std::move(pass));
 }
 
+void NativeWebGLRenderer::SetPathTracingSettings(const WebGLPathTracingSettings& settings)
+{
+    const bool wasEnabled = m_PathTracingSettings.Enabled;
+    m_PathTracingSettings = settings;
+    if (!m_PathTracingSettings.Enabled)
+        m_HasPendingPathTraceFrame = false;
+    if (m_PathTracer && (wasEnabled != settings.Enabled || !settings.Accumulate))
+        m_PathTracer->ResetAccumulation();
+}
+
+bool NativeWebGLRenderer::IsPathTracingSupported() const
+{
+    return m_PathTracer && m_PathTracer->IsSupported();
+}
+
+uint32_t NativeWebGLRenderer::PathTracingAccumulatedSamples() const
+{
+    return m_PathTracer ? m_PathTracer->AccumulatedSamples() : 0u;
+}
+
+void NativeWebGLRenderer::ResetPathTracingAccumulation()
+{
+    if (m_PathTracer)
+        m_PathTracer->ResetAccumulation();
+}
+
+void NativeWebGLRenderer::EnqueuePathTraceFrame(PathTraceFrameDesc frame)
+{
+    m_PendingPathTraceFrame = std::move(frame);
+    m_HasPendingPathTraceFrame = true;
+    m_HasUsedWebGL = true;
+}
+
+void NativeWebGLRenderer::PresentExternalRgba8(const uint8_t* rgba8, uint32_t width, uint32_t height, bool flipY)
+{
+    if (!rgba8 || width == 0 || height == 0)
+        return;
+    m_HasUsedWebGL = true;
+    m_OutputWidth = width;
+    m_OutputHeight = height;
+    const size_t byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    m_ExternalPresentBytes.assign(rgba8, rgba8 + byteCount);
+    m_ExternalPresentWidth = width;
+    m_ExternalPresentHeight = height;
+    m_ExternalPresentFlipY = flipY;
+    m_HasPendingExternalPresent = true;
+}
+
 void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
                                       std::optional<Rendering::ResourceState> externalEndPrimaryState)
 {
@@ -1809,6 +1927,81 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
     m_RetiredStagingBuffers[m_ActiveRingSlot].clear();
 
     FlushTextureUploads(cmd);
+
+    if (m_PathTracingSettings.Enabled && m_HasPendingPathTraceFrame && m_PathTracer && m_PathTracer->IsSupported() &&
+        m_PrimaryColorTex.IsValid())
+    {
+        for (auto& [gid, geom] : m_Geometries)
+        {
+            if (geom.PathTraceDirty && !geom.PathTraceData.Positions.empty())
+            {
+                m_PathTracer->UpsertGeometry(gid, geom.PathTraceData);
+                geom.PathTraceDirty = false;
+            }
+        }
+        const bool traced = m_PathTracer->RecordFrame(cmd, m_PathTracingSettings, m_PendingPathTraceFrame,
+                                                      m_PrimaryColorTex, m_PrimaryColorState, m_OutputWidth,
+                                                      m_OutputHeight);
+        m_HasPendingPathTraceFrame = false;
+        if (traced)
+        {
+            m_RecordedPasses.clear();
+            TransitionTexture(cmd, m_PrimaryColorTex, m_PrimaryColorState,
+                              externalEndPrimaryState.value_or(Rendering::ResourceState::ShaderResource));
+            return;
+        }
+    }
+
+    if (m_RecordedPasses.empty() && m_HasPendingExternalPresent && m_PrimaryColorTex.IsValid())
+    {
+        const uint32_t w = m_ExternalPresentWidth;
+        const uint32_t h = m_ExternalPresentHeight;
+        const size_t needBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+        if (w == m_OutputWidth && h == m_OutputHeight && m_ExternalPresentBytes.size() >= needBytes)
+        {
+            const uint32_t rowAlign = std::max(1u, m_Device->GetCapabilities().textureCopyRowPitchAlignment);
+            const uint32_t srcPitch = w * 4u;
+            const uint32_t dstPitch = AlignUp(srcPitch, rowAlign);
+            const size_t stagingBytes = static_cast<size_t>(dstPitch) * h;
+
+            Rendering::BufferDesc sb{};
+            sb.size = stagingBytes;
+            sb.usage = static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc);
+            sb.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+            sb.debugName = "ThreeJs.ExternalPresentStage";
+            Rendering::BufferHandle stage = m_Device->CreateBuffer(sb);
+            if (stage.IsValid())
+            {
+                if (void* mapped = m_Device->MapBuffer(stage))
+                {
+                    auto* dstBase = static_cast<uint8_t*>(mapped);
+                    const uint8_t* srcBase = m_ExternalPresentBytes.data();
+                    if (!m_ExternalPresentFlipY && dstPitch == srcPitch)
+                    {
+                        std::memcpy(dstBase, srcBase, needBytes);
+                    }
+                    else
+                    {
+                        for (uint32_t row = 0; row < h; ++row)
+                        {
+                            const uint32_t srcRow = m_ExternalPresentFlipY ? (h - 1u - row) : row;
+                            std::memcpy(dstBase + static_cast<size_t>(row) * dstPitch,
+                                        srcBase + static_cast<size_t>(srcRow) * srcPitch, srcPitch);
+                        }
+                    }
+                    m_Device->UnmapBuffer(stage);
+                }
+                cmd.CopyBufferToTextureSubresource(stage, m_PrimaryColorTex, 0, 0, w, h, 0, dstPitch, 1, stagingBytes,
+                                                   0, 0, m_PrimaryColorState);
+                m_PrimaryColorState = Rendering::ResourceState::CopyDest;
+                m_RetiredStagingBuffers[m_ActiveRingSlot].push_back(stage);
+            }
+        }
+        m_HasPendingExternalPresent = false;
+        TransitionTexture(cmd, m_PrimaryColorTex, m_PrimaryColorState,
+                          externalEndPrimaryState.value_or(Rendering::ResourceState::ShaderResource));
+        return;
+    }
 
     struct PassPlan
     {

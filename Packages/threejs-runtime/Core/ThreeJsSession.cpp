@@ -54,6 +54,20 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
     }
     m_Shims.SetClockPaused(config.StartPaused);
 
+    if (!m_WebGL2Context.Install(m_Runtime, outError))
+    {
+        m_LastError = outError;
+        Stop();
+        return false;
+    }
+
+    if (!m_WebGpuBridge.Install(m_Runtime, outError))
+    {
+        m_LastError = outError;
+        Stop();
+        return false;
+    }
+
     RegisterThreeJsSceneComponentAndSchema();
     m_AutoExecuteStandaloneWebGL = config.AutoExecuteStandaloneWebGL;
 
@@ -153,7 +167,16 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
     const double jsMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - jsStart).count();
     m_EmaJsStepMs = (m_EmaJsStepMs <= 0.0) ? jsMs : (m_EmaJsStepMs * 0.85 + jsMs * 0.15);
 
-    if (m_AutoExecuteStandaloneWebGL && m_WebGLRenderer.IsInitialized() && m_WebGLRenderer.HasRecordedPasses())
+    std::vector<uint8_t> externalRgba;
+    uint32_t externalW = 0, externalH = 0;
+    if (m_WebGL2Context.ConsumeDirtyFrame(externalRgba, externalW, externalH))
+        m_WebGLRenderer.PresentExternalRgba8(externalRgba.data(), externalW, externalH, true);
+    else if (m_WebGpuBridge.ConsumeDirtyFrame(externalRgba, externalW, externalH))
+        m_WebGLRenderer.PresentExternalRgba8(externalRgba.data(), externalW, externalH, false);
+
+    if (m_AutoExecuteStandaloneWebGL && m_WebGLRenderer.IsInitialized() &&
+        (m_WebGLRenderer.HasRecordedPasses() || m_WebGLRenderer.HasPendingExternalPresent() ||
+         m_WebGLRenderer.HasPendingPathTraceFrame()))
     {
         const auto gpuStart = std::chrono::steady_clock::now();
         if (!m_WebGLRenderer.ExecuteStandalone(outError))
@@ -179,6 +202,8 @@ void ThreeJsSession::Stop()
     const bool wasRunning = m_Running;
     m_Running = false;
     m_Shims.Shutdown();
+    m_WebGpuBridge.Shutdown();
+    m_WebGL2Context.Shutdown();
     m_WebGLBridge.Shutdown();
     m_Bridge.Shutdown();
     m_Runtime.Shutdown();
@@ -203,6 +228,9 @@ ThreeJsSessionStatus ThreeJsSession::GetStatus() const
     status.MaterialCount = m_PageContext.MaterialCount();
     status.TextureCount = m_PageContext.TextureCount();
     status.WebGLActive = m_WebGLRenderer.IsInitialized() && m_WebGLRenderer.HasUsedWebGL();
+    status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported();
+    status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled;
+    status.PathTracingSamples = m_WebGLRenderer.PathTracingAccumulatedSamples();
     status.ClockPaused = m_Shims.IsClockPaused();
     status.OutputWidth = m_WebGLRenderer.OutputWidth();
     status.OutputHeight = m_WebGLRenderer.OutputHeight();

@@ -53,6 +53,9 @@ nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool 
         {"materials", status.MaterialCount},
         {"textures", status.TextureCount},
         {"webglActive", status.WebGLActive},
+        {"pathTracingSupported", status.PathTracingSupported},
+        {"pathTracingEnabled", status.PathTracingEnabled},
+        {"pathTracingSamples", status.PathTracingSamples},
         {"clockPaused", status.ClockPaused},
         {"outputWidth", status.OutputWidth},
         {"outputHeight", status.OutputHeight},
@@ -863,13 +866,15 @@ void ThreeJsEditorPlugin::TickRenderGraph(uint64_t windowId, UIManager* ui, Rend
     const uint32_t outW = gl.OutputWidth();
     const uint32_t outH = gl.OutputHeight();
     const Rendering::ResourceState initState =
-        gl.HasRecordedPasses() ? gl.PrimaryColorState() : Rendering::ResourceState::ShaderResource;
+        (gl.HasRecordedPasses() || gl.HasPendingExternalPresent() || gl.HasPendingPathTraceFrame())
+            ? gl.PrimaryColorState()
+            : Rendering::ResourceState::ShaderResource;
     const Rendering::RenderGraph::RGTexture rgTex =
         frame.ImportExternalTexture("ThreeJs.WebGLOutput", outTex, initState, Rendering::TextureFormat::RGBA8_UNORM);
     if (!rgTex.IsValid())
         return;
 
-    if (gl.HasRecordedPasses())
+    if (gl.HasRecordedPasses() || gl.HasPendingExternalPresent() || gl.HasPendingPathTraceFrame())
     {
         ThreeJsSession* session = m_Session.get();
         frame.AddPass(
@@ -1482,6 +1487,25 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
         const bool ok = m_Session->JsRuntime().EvaluateScript(js, "<threejs-debug-key>", err);
         outResult = ok ? StatusJson(m_Session->GetStatus(), isPaused, m_LastUsedSceneViewCamera)
                        : nlohmann::json{{"error", err}};
+        return true;
+    }
+
+    if (method == "threejs_set_path_tracing")
+    {
+        if (!m_Session || !m_Session->IsRunning())
+        {
+            outResult = nlohmann::json{{"error", "No running Three.js session"}};
+            return true;
+        }
+        WebGLPathTracingSettings s = m_Session->WebGLRenderer().PathTracingSettings();
+        s.Enabled = params.value("enabled", !s.Enabled);
+        s.MaxBounces = std::clamp(params.value("maxBounces", s.MaxBounces), 1u, 12u);
+        s.SamplesPerPixel = std::clamp(params.value("samplesPerPixel", s.SamplesPerPixel), 1u, 16u);
+        s.Accumulate = params.value("accumulate", s.Accumulate);
+        s.Exposure = std::max(0.05f, params.value("exposure", s.Exposure));
+        s.SkyIntensity = std::max(0.05f, params.value("skyIntensity", s.SkyIntensity));
+        m_Session->WebGLRenderer().SetPathTracingSettings(s);
+        outResult = StatusJson(m_Session->GetStatus(), isPaused, m_LastUsedSceneViewCamera);
         return true;
     }
 

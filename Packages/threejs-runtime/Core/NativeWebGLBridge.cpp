@@ -635,6 +635,18 @@ const char* kWebGLShimScript = R"JS(
             this._viewport = null;
             this._scissor = null;
             this._scissorTest = false;
+            this._pathTracingEnabled = false;
+            if (params && params.pathTracing) {
+                this.setPathTracing(params.pathTracing);
+            }
+        }
+        setPathTracing(opts) {
+            const cfg = (typeof opts === 'boolean') ? { enabled: opts } : (opts || {});
+            this._pathTracingEnabled = Boolean(cfg.enabled !== undefined ? cfg.enabled : true);
+            return __luciaGlSetPathTracing(cfg);
+        }
+        getPathTracingStats() {
+            return __luciaGlGetPathTracingStats();
         }
         setSize(w, h, updateStyle = true) {
             this._width = Math.max(1, Number(w) || 1);
@@ -892,6 +904,101 @@ const char* kWebGLShimScript = R"JS(
                 camPos = _editCamPosScratch;
             }
 
+            if (rtId === 0) {
+                const ptStats = __luciaGlGetPathTracingStats();
+                if (ptStats && ptStats.supported && (this._pathTracingEnabled || ptStats.enabled)) {
+                    if (!ptStats.enabled && this._pathTracingEnabled) {
+                        __luciaGlSetPathTracing({ enabled: true });
+                    }
+                    const ptInstances = [];
+                    const ptLights = [];
+                    const ptAmbient = [0.06, 0.07, 0.09];
+                    const visitPt = (node) => {
+                        if (!node || node.visible === false) return;
+                        if (node.__luciaMirrorId && _deletedMirrorIds.has(node.__luciaMirrorId)) return;
+                        if (node.isMesh && node.geometry && node.material && !node.isPoints) {
+                            const mat = Array.isArray(node.material) ? node.material[0] : node.material;
+                            if (mat && mat.visible !== false) {
+                                const gInfo = ensureGeometry(node);
+                                if (gInfo.id > 0) {
+                                    const col = mat.color && mat.color.isColor ? mat.color : { r: 1, g: 1, b: 1 };
+                                    const em = mat.emissive && mat.emissive.isColor ? mat.emissive : { r: 0, g: 0, b: 0 };
+                                    const emI = typeof mat.emissiveIntensity === 'number' ? mat.emissiveIntensity : 1.0;
+                                    const op = typeof mat.opacity === 'number' ? mat.opacity : 1.0;
+                                    const rough = typeof mat.roughness === 'number' ? mat.roughness : (mat.isMeshBasicMaterial ? 0.9 : 0.5);
+                                    const metal = typeof mat.metalness === 'number' ? mat.metalness : 0.0;
+                                    ptInstances.push({
+                                        geometryId: gInfo.id,
+                                        modelMatrix: node.matrixWorld ? node.matrixWorld.elements : _identityMat4,
+                                        albedo: [col.r, col.g, col.b, op],
+                                        emissive: [em.r * emI, em.g * emI, em.b * emI, 1.0],
+                                        roughness: rough,
+                                        metalness: metal,
+                                    });
+                                }
+                            }
+                        } else if (node.isDirectionalLight) {
+                            const me = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
+                            const tx = (node.target && node.target.matrixWorld) ? node.target.matrixWorld.elements[12] : 0;
+                            const ty = (node.target && node.target.matrixWorld) ? node.target.matrixWorld.elements[13] : 0;
+                            const tz = (node.target && node.target.matrixWorld) ? node.target.matrixWorld.elements[14] : 0;
+                            let dx = me[12] - tx, dy = me[13] - ty, dz = me[14] - tz;
+                            const len = Math.hypot(dx, dy, dz) || 1;
+                            const col = node.color || { r: 1, g: 1, b: 1 };
+                            ptLights.push({
+                                type: 0,
+                                posOrDir: [dx / len, dy / len, dz / len, 0],
+                                color: [col.r, col.g, col.b, typeof node.intensity === 'number' ? node.intensity : 1.0],
+                            });
+                        } else if (node.isPointLight) {
+                            const me = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
+                            const col = node.color || { r: 1, g: 1, b: 1 };
+                            ptLights.push({
+                                type: 1,
+                                posOrDir: [me[12], me[13], me[14], Number(node.distance) || 0],
+                                color: [col.r, col.g, col.b, typeof node.intensity === 'number' ? node.intensity : 1.0],
+                            });
+                        } else if (node.isAmbientLight || node.isHemisphereLight) {
+                            const col = node.color || { r: 1, g: 1, b: 1 };
+                            const intensity = typeof node.intensity === 'number' ? node.intensity : 1.0;
+                            ptAmbient[0] += col.r * intensity;
+                            ptAmbient[1] += col.g * intensity;
+                            ptAmbient[2] += col.b * intensity;
+                        }
+                        if (node.children) {
+                            for (let i = 0; i < node.children.length; ++i) visitPt(node.children[i]);
+                        }
+                    };
+                    visitPt(objectOrScene);
+
+                    const bg = objectOrScene.background;
+                    const hasBg = Boolean(bg && bg.isColor);
+                    __luciaGlSubmitPathTraceFrame({
+                        width: rtW,
+                        height: rtH,
+                        viewMatrix: viewMat,
+                        projectionMatrix: projMat,
+                        cameraPosition: camPos,
+                        backgroundRgb: hasBg ? [bg.r, bg.g, bg.b] : [0, 0, 0],
+                        hasBackground: hasBg,
+                        ambientRgb: ptAmbient,
+                        instances: ptInstances,
+                        lights: ptLights,
+                    });
+
+                    for (let i = savedVis.length - 1; i >= 0; --i) {
+                        savedVis[i].n.visible = savedVis[i].vis;
+                    }
+                    for (let i = savedTransforms.length - 1; i >= 0; --i) {
+                        const s = savedTransforms[i];
+                        s.n.position.set(s.px, s.py, s.pz);
+                        s.n.quaternion.set(s.qx, s.qy, s.qz, s.qw);
+                        s.n.scale.set(s.sx, s.sy, s.sz);
+                    }
+                    return;
+                }
+            }
+
             const opaque = [];
             const transparent = [];
             const visit = (node) => {
@@ -1066,6 +1173,12 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsReportAppCamera, "__luciaReportAppCamera", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaFillEditCamera",
                       JS_NewCFunction(m_Context, JsFillEditCamera, "__luciaFillEditCamera", 3));
+    JS_SetPropertyStr(m_Context, global, "__luciaGlSetPathTracing",
+                      JS_NewCFunction(m_Context, JsSetPathTracing, "__luciaGlSetPathTracing", 1));
+    JS_SetPropertyStr(m_Context, global, "__luciaGlGetPathTracingStats",
+                      JS_NewCFunction(m_Context, JsGetPathTracingStats, "__luciaGlGetPathTracingStats", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaGlSubmitPathTraceFrame",
+                      JS_NewCFunction(m_Context, JsSubmitPathTraceFrame, "__luciaGlSubmitPathTraceFrame", 1));
     JS_FreeValue(m_Context, global);
 
     m_AtomRtId = JS_NewAtom(m_Context, "rtId");
@@ -2026,6 +2139,195 @@ JSValue NativeWebGLBridge::JsFillEditCamera(JSContext* ctx, JSValueConst /*thisV
                     writeFloats(argv[1], self->m_EditCamera.ProjectionMatrix, 16) &&
                     writeFloats(argv[2], self->m_EditCamera.CameraPosition, 4);
     return JS_NewBool(ctx, ok);
+}
+
+JSValue NativeWebGLBridge::JsSetPathTracing(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    NativeWebGLBridge* self = FromContext(ctx);
+    if (!self || !self->m_Renderer)
+        return JS_FALSE;
+
+    WebGLPathTracingSettings s = self->m_Renderer->PathTracingSettings();
+    if (argc >= 1 && JS_IsBool(argv[0]))
+    {
+        s.Enabled = JS_ToBool(ctx, argv[0]) > 0;
+    }
+    else if (argc >= 1 && JS_IsObject(argv[0]))
+    {
+        JSValueConst obj = argv[0];
+        auto getBool = [&](const char* k, bool cur) {
+            JSValue v = JS_GetPropertyStr(ctx, obj, k);
+            const bool res = (!JS_IsUndefined(v) && !JS_IsNull(v)) ? (JS_ToBool(ctx, v) > 0) : cur;
+            JS_FreeValue(ctx, v);
+            return res;
+        };
+        auto getU32 = [&](const char* k, uint32_t cur) {
+            JSValue v = JS_GetPropertyStr(ctx, obj, k);
+            uint32_t res = cur;
+            if (JS_IsNumber(v))
+                JS_ToUint32(ctx, &res, v);
+            JS_FreeValue(ctx, v);
+            return res;
+        };
+        auto getF32 = [&](const char* k, float cur) {
+            JSValue v = JS_GetPropertyStr(ctx, obj, k);
+            float res = cur;
+            if (JS_IsNumber(v))
+            {
+                double d = cur;
+                JS_ToFloat64(ctx, &d, v);
+                res = static_cast<float>(d);
+            }
+            JS_FreeValue(ctx, v);
+            return res;
+        };
+        s.Enabled = getBool("enabled", true);
+        s.MaxBounces = std::clamp(getU32("maxBounces", s.MaxBounces), 1u, 12u);
+        s.SamplesPerPixel = std::clamp(getU32("samplesPerPixel", s.SamplesPerPixel), 1u, 16u);
+        s.Accumulate = getBool("accumulate", s.Accumulate);
+        s.Exposure = std::max(0.05f, getF32("exposure", s.Exposure));
+        s.SkyIntensity = std::max(0.05f, getF32("skyIntensity", s.SkyIntensity));
+    }
+
+    self->m_Renderer->SetPathTracingSettings(s);
+    return JS_NewBool(ctx, self->m_Renderer->IsPathTracingSupported());
+}
+
+JSValue NativeWebGLBridge::JsGetPathTracingStats(JSContext* ctx, JSValueConst /*thisVal*/, int, JSValueConst*)
+{
+    NativeWebGLBridge* self = FromContext(ctx);
+    JSValue out = JS_NewObject(ctx);
+    const bool supported = self && self->m_Renderer && self->m_Renderer->IsPathTracingSupported();
+    const WebGLPathTracingSettings s =
+        (self && self->m_Renderer) ? self->m_Renderer->PathTracingSettings() : WebGLPathTracingSettings{};
+    const uint32_t samples =
+        (self && self->m_Renderer) ? self->m_Renderer->PathTracingAccumulatedSamples() : 0u;
+    JS_SetPropertyStr(ctx, out, "supported", JS_NewBool(ctx, supported));
+    JS_SetPropertyStr(ctx, out, "enabled", JS_NewBool(ctx, s.Enabled));
+    JS_SetPropertyStr(ctx, out, "samples", JS_NewUint32(ctx, samples));
+    JS_SetPropertyStr(ctx, out, "maxBounces", JS_NewUint32(ctx, s.MaxBounces));
+    JS_SetPropertyStr(ctx, out, "samplesPerPixel", JS_NewUint32(ctx, s.SamplesPerPixel));
+    return out;
+}
+
+JSValue NativeWebGLBridge::JsSubmitPathTraceFrame(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    NativeWebGLBridge* self = FromContext(ctx);
+    if (!self || !self->m_Renderer || argc < 1 || !JS_IsObject(argv[0]))
+        return JS_UNDEFINED;
+
+    JSValueConst obj = argv[0];
+    PathTraceFrameDesc frame{};
+    frame.Width = static_cast<uint32_t>(std::max<int32_t>(1, GetIntAtom(ctx, obj, self->m_AtomWidth, 1)));
+    frame.Height = static_cast<uint32_t>(std::max<int32_t>(1, GetIntAtom(ctx, obj, self->m_AtomHeight, 1)));
+
+    auto readArr = [&](JSAtom atom, float* dst, uint32_t maxN) {
+        JSValue v = JS_GetProperty(ctx, obj, atom);
+        ReadFloatArrayFast(ctx, v, self->m_AtomLength, dst, maxN);
+        JS_FreeValue(ctx, v);
+    };
+    auto readArrStr = [&](JSValueConst parent, const char* key, float* dst, uint32_t maxN) {
+        JSValue v = JS_GetPropertyStr(ctx, parent, key);
+        ReadFloatArrayFast(ctx, v, self->m_AtomLength, dst, maxN);
+        JS_FreeValue(ctx, v);
+    };
+
+    readArr(self->m_AtomViewMatrix, frame.ViewMatrix, 16u);
+    readArr(self->m_AtomProjectionMatrix, frame.ProjectionMatrix, 16u);
+    readArr(self->m_AtomCameraPosition, frame.CameraPosition, 4u);
+    readArrStr(obj, "backgroundRgb", frame.BackgroundRgb, 3u);
+    readArrStr(obj, "ambientRgb", frame.AmbientRgb, 3u);
+    {
+        JSValue hb = JS_GetPropertyStr(ctx, obj, "hasBackground");
+        frame.HasBackground = (!JS_IsUndefined(hb) && !JS_IsNull(hb) && JS_ToBool(ctx, hb) > 0);
+        JS_FreeValue(ctx, hb);
+    }
+
+    // Invert upper-3x3 of column-major ModelMatrix and transpose to compute NormalMatrix cleanly in C++
+    auto computeNormalMat = [](const float m[16], float n[16]) {
+        const float a00 = m[0], a01 = m[4], a02 = m[8];
+        const float a10 = m[1], a11 = m[5], a12 = m[9];
+        const float a20 = m[2], a21 = m[6], a22 = m[10];
+        const float c00 = a11 * a22 - a12 * a21;
+        const float c01 = -(a10 * a22 - a12 * a20);
+        const float c02 = a10 * a21 - a11 * a20;
+        const float c10 = -(a01 * a22 - a02 * a21);
+        const float c11 = a00 * a22 - a02 * a20;
+        const float c12 = -(a00 * a21 - a01 * a20);
+        const float c20 = a01 * a12 - a02 * a11;
+        const float c21 = -(a00 * a12 - a02 * a10);
+        const float c22 = a00 * a11 - a01 * a10;
+        const float det = a00 * c00 + a01 * c01 + a02 * c02;
+        const float inv = (std::fabs(det) > 1e-10f) ? (1.0f / det) : 1.0f;
+        for (int i = 0; i < 16; ++i) n[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+        // NormalMatrix = transpose(inverse(M3)) -> row i col j of cof is cofactor(i, j), so col i has (c0i, c1i, c2i)
+        n[0] = c00 * inv; n[1] = c01 * inv; n[2] = c02 * inv;
+        n[4] = c10 * inv; n[5] = c11 * inv; n[6] = c12 * inv;
+        n[8] = c20 * inv; n[9] = c21 * inv; n[10] = c22 * inv;
+    };
+
+    JSValue instArr = JS_GetPropertyStr(ctx, obj, "instances");
+    if (!JS_IsUndefined(instArr) && !JS_IsNull(instArr))
+    {
+        JSValue lv = JS_GetProperty(ctx, instArr, self->m_AtomLength);
+        uint32_t count = 0;
+        if (JS_IsNumber(lv))
+            JS_ToUint32(ctx, &count, lv);
+        JS_FreeValue(ctx, lv);
+        frame.Instances.reserve(count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            JSValue item = JS_GetPropertyUint32(ctx, instArr, i);
+            if (JS_IsObject(item))
+            {
+                PathTraceInstance inst{};
+                inst.GeometryId = static_cast<uint32_t>(std::max<int32_t>(0, GetIntAtom(ctx, item, self->m_AtomGeometryId, 0)));
+                readArrStr(item, "modelMatrix", inst.ModelMatrix, 16u);
+                computeNormalMat(inst.ModelMatrix, inst.NormalMatrix);
+                readArrStr(item, "albedo", inst.Albedo, 4u);
+                readArrStr(item, "emissive", inst.Emissive, 4u);
+                JSValue rv = JS_GetPropertyStr(ctx, item, "roughness");
+                if (JS_IsNumber(rv)) { double d = 0.5; JS_ToFloat64(ctx, &d, rv); inst.Roughness = static_cast<float>(d); }
+                JS_FreeValue(ctx, rv);
+                JSValue mv = JS_GetPropertyStr(ctx, item, "metalness");
+                if (JS_IsNumber(mv)) { double d = 0.0; JS_ToFloat64(ctx, &d, mv); inst.Metalness = static_cast<float>(d); }
+                JS_FreeValue(ctx, mv);
+                frame.Instances.push_back(inst);
+            }
+            JS_FreeValue(ctx, item);
+        }
+    }
+    JS_FreeValue(ctx, instArr);
+
+    JSValue lightsArr = JS_GetPropertyStr(ctx, obj, "lights");
+    if (!JS_IsUndefined(lightsArr) && !JS_IsNull(lightsArr))
+    {
+        JSValue lv = JS_GetProperty(ctx, lightsArr, self->m_AtomLength);
+        uint32_t count = 0;
+        if (JS_IsNumber(lv))
+            JS_ToUint32(ctx, &count, lv);
+        JS_FreeValue(ctx, lv);
+        frame.Lights.reserve(count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            JSValue item = JS_GetPropertyUint32(ctx, lightsArr, i);
+            if (JS_IsObject(item))
+            {
+                PathTraceLight l{};
+                JSValue tv = JS_GetPropertyStr(ctx, item, "type");
+                if (JS_IsNumber(tv)) JS_ToUint32(ctx, &l.Type, tv);
+                JS_FreeValue(ctx, tv);
+                readArrStr(item, "posOrDir", l.PositionOrDir, 4u);
+                readArrStr(item, "color", l.ColorAndIntensity, 4u);
+                frame.Lights.push_back(l);
+            }
+            JS_FreeValue(ctx, item);
+        }
+    }
+    JS_FreeValue(ctx, lightsArr);
+
+    self->m_Renderer->EnqueuePathTraceFrame(std::move(frame));
+    return JS_UNDEFINED;
 }
 
 } // namespace GameEngine::ThreeJsRuntime

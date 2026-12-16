@@ -245,6 +245,11 @@ void JscArrayBufferNoopDealloc(void* /*bytes*/, void* deallocCtx)
     delete static_cast<JscBufferReleaseInfo*>(deallocCtx);
 }
 
+void JscArrayBufferFreeDealloc(void* bytes, void* /*deallocCtx*/)
+{
+    std::free(bytes);
+}
+
 JSValue JscMakeError(JSContext* ctx, const char* prefix, const char* fmt, va_list ap)
 {
     if (!ctx)
@@ -513,6 +518,13 @@ bool JS_IsArrayCtx(JSContext* ctx, JSValueConst v)
     return JSValueIsArray(ctx->jsc, v.ref);
 }
 
+bool JS_IsStringCtx(JSContext* ctx, JSValueConst v)
+{
+    if (!ctx || v.tag != kTagOther || !v.ref)
+        return false;
+    return JSValueIsString(ctx->jsc, v.ref);
+}
+
 JSValue JS_DupValue(JSContext* ctx, JSValueConst v)
 {
     if (ctx && v.ref)
@@ -531,6 +543,20 @@ JSValue JS_NewObject(JSContext* ctx)
     if (!ctx)
         return JS_UNDEFINED;
     return JscWrapOwned(ctx, JSObjectMake(ctx->jsc, nullptr, nullptr));
+}
+
+JSValue JS_NewArray(JSContext* ctx)
+{
+    if (!ctx)
+        return JS_UNDEFINED;
+    JSValueRef exc = nullptr;
+    JSObjectRef arr = JSObjectMakeArray(ctx->jsc, 0, nullptr, &exc);
+    if (exc || !arr)
+    {
+        JscSetPendingException(ctx, exc);
+        return JS_EXCEPTION;
+    }
+    return JscWrapOwned(ctx, arr);
 }
 
 JSValue JS_NewBool(JSContext* /*ctx*/, bool v)
@@ -619,6 +645,27 @@ JSValue JS_NewArrayBuffer(JSContext* ctx, uint8_t* buf, size_t len, size_t /*max
     JSObjectRef ab = JSObjectMakeArrayBufferWithBytesNoCopy(ctx->jsc, buf, len, JscArrayBufferNoopDealloc, nullptr, &exc);
     if (exc || !ab)
     {
+        JscSetPendingException(ctx, exc);
+        return JS_EXCEPTION;
+    }
+    return JscWrapOwned(ctx, ab);
+}
+
+JSValue JS_NewArrayBufferCopy(JSContext* ctx, const uint8_t* buf, size_t len)
+{
+    if (!ctx)
+        return JS_UNDEFINED;
+    void* copy = std::malloc(std::max<size_t>(1u, len));
+    if (!copy)
+        return JS_EXCEPTION;
+    if (buf && len > 0u)
+        std::memcpy(copy, buf, len);
+    JSValueRef exc = nullptr;
+    JSObjectRef ab =
+        JSObjectMakeArrayBufferWithBytesNoCopy(ctx->jsc, copy, len, JscArrayBufferFreeDealloc, nullptr, &exc);
+    if (exc || !ab)
+    {
+        std::free(copy);
         JscSetPendingException(ctx, exc);
         return JS_EXCEPTION;
     }
@@ -1052,6 +1099,31 @@ int JS_SetPropertyStr(JSContext* ctx, JSValueConst thisObj, const char* prop, JS
     JSStringRef s = JSStringCreateWithUTF8CString(prop);
     JSObjectSetProperty(ctx->jsc, obj, s, JscToRef(ctx, val), kJSPropertyAttributeNone, &exc);
     JSStringRelease(s);
+    JS_FreeValue(ctx, val);
+    if (exc)
+    {
+        JscSetPendingException(ctx, exc);
+        return -1;
+    }
+    return 1;
+}
+
+int JS_SetPropertyUint32(JSContext* ctx, JSValueConst thisObj, uint32_t idx, JSValue val)
+{
+    if (!ctx || thisObj.tag != kTagObject || !thisObj.ref)
+    {
+        JS_FreeValue(ctx, val);
+        return -1;
+    }
+    JSValueRef exc = nullptr;
+    JSObjectRef obj = JSValueToObject(ctx->jsc, thisObj.ref, &exc);
+    if (!obj || exc)
+    {
+        JscSetPendingException(ctx, exc);
+        JS_FreeValue(ctx, val);
+        return -1;
+    }
+    JSObjectSetPropertyAtIndex(ctx->jsc, obj, idx, JscToRef(ctx, val), &exc);
     JS_FreeValue(ctx, val);
     if (exc)
     {

@@ -76,6 +76,9 @@ private:
     static JSValue JsSyncSceneMirror(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsReportAppCamera(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsFillEditCamera(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsSetPathTracing(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsGetPathTracingStats(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsSubmitPathTraceFrame(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
 
     struct CachedUniformAtom
     {

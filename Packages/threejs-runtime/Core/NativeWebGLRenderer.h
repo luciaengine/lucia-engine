@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GlslTranspiler.h"
+#include "NativePathTracer.h"
 
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -9,6 +10,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -122,6 +124,17 @@ public:
     void NotifyPrimaryColorState(Rendering::ResourceState s) { m_PrimaryColorState = s; }
     bool HasUsedWebGL() const { return m_HasUsedWebGL; }
     bool HasRecordedPasses() const { return !m_RecordedPasses.empty(); }
+    bool HasPendingExternalPresent() const { return m_HasPendingExternalPresent; }
+    void PresentExternalRgba8(const uint8_t* rgba8, uint32_t width, uint32_t height, bool flipY = false);
+
+    // Hardware ray-traced path tracing controls (BLAS/TLAS + GL_EXT_ray_query)
+    void SetPathTracingSettings(const WebGLPathTracingSettings& settings);
+    const WebGLPathTracingSettings& PathTracingSettings() const { return m_PathTracingSettings; }
+    bool IsPathTracingSupported() const;
+    uint32_t PathTracingAccumulatedSamples() const;
+    void ResetPathTracingAccumulation();
+    bool HasPendingPathTraceFrame() const { return m_HasPendingPathTraceFrame; }
+    void EnqueuePathTraceFrame(PathTraceFrameDesc frame);
 
     // Textures
     uint32_t CreateTexture();
@@ -269,6 +282,7 @@ private:
     {
         Rendering::BufferHandle Buf{};
         size_t CapacityBytes = 0;
+        std::vector<uint8_t> CpuBytes;
     };
 
     struct AttrBuffer
@@ -293,6 +307,8 @@ private:
         Rendering::IndexType IndexKind = Rendering::IndexType::Uint16;
         uint32_t IndexCount = 0;
         size_t IndexCapacityBytes = 0;
+        PathTraceGeometryData PathTraceData{};
+        bool PathTraceDirty = false;
     };
 
     struct PipelineVariantKey
@@ -391,6 +407,11 @@ private:
     Rendering::ResourceState m_DefaultWhiteState = Rendering::ResourceState::Undefined;
     bool m_DefaultWhiteUploaded = false;
     bool m_HasUsedWebGL = false;
+    bool m_HasPendingExternalPresent = false;
+    bool m_ExternalPresentFlipY = false;
+    uint32_t m_ExternalPresentWidth = 0;
+    uint32_t m_ExternalPresentHeight = 0;
+    std::vector<uint8_t> m_ExternalPresentBytes;
     Rendering::SamplerHandle m_DefaultSampler{};
     Rendering::BufferHandle m_DummyAttrBuffer{};
 
@@ -414,6 +435,11 @@ private:
     std::vector<size_t> m_ActiveUploadIndices;
     std::vector<StagedUploadSlice> m_StagedUploadSlices;
     std::vector<WebGLRecordedPass> m_RecordedPasses;
+
+    std::unique_ptr<NativePathTracer> m_PathTracer;
+    WebGLPathTracingSettings m_PathTracingSettings{};
+    PathTraceFrameDesc m_PendingPathTraceFrame{};
+    bool m_HasPendingPathTraceFrame = false;
 };
 
 } // namespace GameEngine::ThreeJsRuntime

@@ -3,10 +3,18 @@
 #include "QuickJsRuntime.h"
 
 #include "Logger/Logger.h"
+#include "Platform/HttpClient.h"
 
 #include <stb_image.h>
 
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+#endif
+
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <fstream>
 #include <random>
@@ -20,7 +28,7 @@ namespace
 
 constexpr size_t kMaxRecordedLogs = 256;
 
-const char* kDomShimScript = R"JS(
+const char* kDomShimScriptPart1 = R"JS(
 (function(global) {
     class EventTargetShim {
         constructor() { this._listeners = new Map(); }
@@ -115,12 +123,19 @@ const char* kDomShimScript = R"JS(
             const qIdx = noHash.indexOf('?');
             this.search = qIdx >= 0 ? noHash.slice(qIdx) : '';
             let pathPart = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash;
-            if (base && !pathPart.startsWith('file://') && !pathPart.startsWith('http://') && !pathPart.startsWith('https://') && !pathPart.startsWith('/')) {
+            if (base && !pathPart.startsWith('file://') && !pathPart.startsWith('http://') && !pathPart.startsWith('https://')) {
                 const baseHref = typeof base === 'string' ? base : (base.href || String(base));
                 const baseClean = baseHref.split(/[?#]/)[0];
-                const lastSlash = baseClean.lastIndexOf('/');
-                const prefix = lastSlash >= 0 ? baseClean.slice(0, lastSlash + 1) : '';
-                pathPart = prefix + pathPart;
+                if (pathPart.startsWith('/')) {
+                    const m = baseClean.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]*)/);
+                    if (m && m[1] !== 'file://') {
+                        pathPart = m[1] + pathPart;
+                    }
+                } else {
+                    const lastSlash = baseClean.lastIndexOf('/');
+                    const prefix = lastSlash >= 0 ? baseClean.slice(0, lastSlash + 1) : '';
+                    pathPart = prefix + pathPart;
+                }
             }
             const schemeMatch = pathPart.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]*)(.*)$/);
             if (schemeMatch) {
@@ -209,19 +224,202 @@ const char* kDomShimScript = R"JS(
         [Symbol.iterator]() { return this._entries[Symbol.iterator](); }
     }
 
+    function decodeHtmlEntities(str) {
+        return String(str)
+            .replace(/&quot;/g, '"')
+            .replace(/&apos;|&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&')
+            .replace(/&#(\d+);/g, (_m, d) => String.fromCodePoint(Number(d) || 0))
+            .replace(/&#x([0-9a-fA-F]+);/g, (_m, h) => String.fromCodePoint(parseInt(h, 16) || 0));
+    }
+
+    function escapeHtmlAttr(str) {
+        return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function attrToDatasetKey(attr) {
+        return attr.slice(5).replace(/-([a-zA-Z0-9])/g, (_m, ch) => ch.toUpperCase());
+    }
+
+    function datasetToAttrKey(key) {
+        return 'data-' + String(key).replace(/[A-Z]/g, (ch) => '-' + ch.toLowerCase());
+    }
+
+    const kVoidHtmlTags = new Set([
+        'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta',
+        'param', 'source', 'track', 'wbr',
+        'path', 'circle', 'rect', 'line', 'polygon', 'polyline', 'ellipse', 'use',
+    ]);
+
+    function splitSelectorParts(sel) {
+        const parts = [];
+        let cur = '';
+        let quote = '';
+        let bracket = 0;
+        for (let i = 0; i < sel.length; ++i) {
+            const ch = sel[i];
+            if (quote) {
+                cur += ch;
+                if (ch === quote) quote = '';
+                continue;
+            }
+            if (ch === '"' || ch === "'") {
+                quote = ch;
+                cur += ch;
+            } else if (ch === '[') {
+                bracket++;
+                cur += ch;
+            } else if (ch === ']') {
+                if (bracket > 0) bracket--;
+                cur += ch;
+            } else if (ch === ',' && bracket === 0) {
+                const t = cur.trim();
+                if (t) parts.push(t);
+                cur = '';
+            } else {
+                cur += ch;
+            }
+        }
+        const tail = cur.trim();
+        if (tail) parts.push(tail);
+        return parts;
+    }
+
+    function matchCompoundSelector(el, compound) {
+        if (!el || el.nodeType === 3 || !compound) return false;
+        let rest = compound.trim();
+        if (!rest) return false;
+        if (rest === '*') return true;
+        while (rest.length > 0) {
+            if (rest.startsWith('[')) {
+                const closeIdx = rest.indexOf(']');
+                if (closeIdx < 0) return false;
+                const inner = rest.slice(1, closeIdx);
+                const eqIdx = inner.indexOf('=');
+                if (eqIdx < 0) {
+                    if (!el.hasAttribute || !el.hasAttribute(inner.trim())) return false;
+                } else {
+                    const key = inner.slice(0, eqIdx).trim();
+                    let expected = inner.slice(eqIdx + 1).trim();
+                    if ((expected.startsWith('"') && expected.endsWith('"')) ||
+                        (expected.startsWith("'") && expected.endsWith("'"))) {
+                        expected = expected.slice(1, -1);
+                    }
+                    if (!el.hasAttribute || !el.hasAttribute(key) || el.getAttribute(key) !== expected) return false;
+                }
+                rest = rest.slice(closeIdx + 1);
+            } else if (rest.startsWith('#')) {
+                const m = rest.match(/^#([a-zA-Z0-9_-]+)/);
+                if (!m || el.id !== m[1]) return false;
+                rest = rest.slice(m[0].length);
+            } else if (rest.startsWith('.')) {
+                const m = rest.match(/^\.([a-zA-Z0-9_-]+)/);
+                if (!m || !el._classes || !el._classes.has(m[1])) return false;
+                rest = rest.slice(m[0].length);
+            } else {
+                const m = rest.match(/^([a-zA-Z0-9_-]+|\*)/);
+                if (!m) return false;
+                if (m[1] !== '*' && el.tagName !== m[1].toUpperCase()) return false;
+                rest = rest.slice(m[0].length);
+            }
+        }
+        return true;
+    }
+
+    function matchSingleSelector(el, sel) {
+        const tokens = [];
+        let cur = '';
+        let quote = '';
+        let bracket = 0;
+        for (let i = 0; i < sel.length; ++i) {
+            const ch = sel[i];
+            if (quote) {
+                cur += ch;
+                if (ch === quote) quote = '';
+                continue;
+            }
+            if (ch === '"' || ch === "'") {
+                quote = ch;
+                cur += ch;
+            } else if (ch === '[') {
+                bracket++;
+                cur += ch;
+            } else if (ch === ']') {
+                if (bracket > 0) bracket--;
+                cur += ch;
+            } else if (bracket === 0 && (ch === '>' || /\s/.test(ch))) {
+                if (cur) { tokens.push(cur); cur = ''; }
+                if (ch === '>') tokens.push('>');
+            } else {
+                cur += ch;
+            }
+        }
+        if (cur) tokens.push(cur);
+        if (tokens.length === 0) return false;
+        let idx = tokens.length - 1;
+        if (!matchCompoundSelector(el, tokens[idx])) return false;
+        idx--;
+        let ancestor = el.parentElement;
+        while (idx >= 0) {
+            let direct = false;
+            if (tokens[idx] === '>') {
+                direct = true;
+                idx--;
+                if (idx < 0) return false;
+            }
+            const part = tokens[idx];
+            if (direct) {
+                if (!ancestor || !matchCompoundSelector(ancestor, part)) return false;
+                ancestor = ancestor.parentElement;
+            } else {
+                while (ancestor && !matchCompoundSelector(ancestor, part)) {
+                    ancestor = ancestor.parentElement;
+                }
+                if (!ancestor) return false;
+                ancestor = ancestor.parentElement;
+            }
+            idx--;
+        }
+        return true;
+    }
+
+    function registerSubtreeIds(node, doc) {
+        if (!node || !doc || typeof node !== 'object') return;
+        node.ownerDocument = doc;
+        if (node.id) {
+            if (!doc._elementsById) doc._elementsById = new Map();
+            doc._elementsById.set(String(node.id), node);
+        }
+        if (Array.isArray(node.children)) {
+            for (const ch of node.children) registerSubtreeIds(ch, doc);
+        }
+    }
+
     class HTMLElementShim extends EventTargetShim {
         constructor(tagName = 'div') {
             super();
             this.tagName = String(tagName).toUpperCase();
             this.nodeName = this.tagName;
+            this.nodeType = 1;
             this.id = '';
             this.hidden = false;
+            this.open = false;
+            this.disabled = false;
             this.checked = true;
-            this.textContent = '';
             this.innerText = '';
             this.dataset = {};
             this._attributes = new Map();
-            this.style = { width: '', height: '', touchAction: '' };
+            this.style = {
+                width: '',
+                height: '',
+                touchAction: '',
+                background: '',
+                transform: '',
+                setProperty(k, v) { this[k] = String(v); },
+                getPropertyValue(k) { return this[k] || ''; },
+            };
             this._classes = new Set();
             const classes = this._classes;
             this.classList = {
@@ -240,32 +438,419 @@ const char* kDomShimScript = R"JS(
                 },
                 contains(token) { return classes.has(String(token)); },
             };
+            this.childNodes = [];
             this.children = [];
             this.ownerDocument = null;
             this.parentNode = null;
             this.parentElement = null;
         }
+        get firstChild() { return this.childNodes.length > 0 ? this.childNodes[0] : null; }
+        get lastChild() { return this.childNodes.length > 0 ? this.childNodes[this.childNodes.length - 1] : null; }
+        get firstElementChild() { return this.children.length > 0 ? this.children[0] : null; }
+        get lastElementChild() { return this.children.length > 0 ? this.children[this.children.length - 1] : null; }
+        get nextSibling() {
+            if (!this.parentNode || !Array.isArray(this.parentNode.childNodes)) return null;
+            const i = this.parentNode.childNodes.indexOf(this);
+            return i >= 0 && i + 1 < this.parentNode.childNodes.length ? this.parentNode.childNodes[i + 1] : null;
+        }
+        get previousSibling() {
+            if (!this.parentNode || !Array.isArray(this.parentNode.childNodes)) return null;
+            const i = this.parentNode.childNodes.indexOf(this);
+            return i > 0 ? this.parentNode.childNodes[i - 1] : null;
+        }
+        get nextElementSibling() {
+            if (!this.parentNode || !Array.isArray(this.parentNode.children)) return null;
+            const i = this.parentNode.children.indexOf(this);
+            return i >= 0 && i + 1 < this.parentNode.children.length ? this.parentNode.children[i + 1] : null;
+        }
+        get previousElementSibling() {
+            if (!this.parentNode || !Array.isArray(this.parentNode.children)) return null;
+            const i = this.parentNode.children.indexOf(this);
+            return i > 0 ? this.parentNode.children[i - 1] : null;
+        }
+        get textContent() {
+            let out = '';
+            for (const c of this.childNodes) {
+                out += c && typeof c.textContent === 'string' ? c.textContent : '';
+            }
+            return out;
+        }
+        set textContent(v) {
+            const s = v === undefined || v === null ? '' : String(v);
+            this._clearChildren();
+            if (s.length > 0) {
+                this.appendChild({ nodeType: 3, textContent: s, parentNode: this });
+            }
+        }
+        get innerHTML() {
+            let out = '';
+            for (const c of this.childNodes) {
+                if (!c) continue;
+                if (c.nodeType === 3) {
+                    out += String(c.textContent || '');
+                } else {
+                    const tag = String(c.tagName || 'div').toLowerCase();
+                    let attrs = '';
+                    if (c._attributes) {
+                        for (const [k, v] of c._attributes.entries()) {
+                            attrs += ` ${k}="${escapeHtmlAttr(v)}"`;
+                        }
+                    }
+                    out += `<${tag}${attrs}>${c.innerHTML || ''}</${tag}>`;
+                }
+            }
+            return out;
+        }
+        set innerHTML(html) {
+            this._clearChildren();
+            const src = String(html ?? '');
+            if (!src) return;
+            const doc = this.ownerDocument || global.document;
+            const stack = [this];
+            let i = 0;
+            const len = src.length;
+            const appendText = (raw) => {
+                if (!raw) return;
+                const decoded = decodeHtmlEntities(raw);
+                if (!decoded) return;
+                stack[stack.length - 1].appendChild({ nodeType: 3, textContent: decoded });
+            };
+            while (i < len) {
+                const lt = src.indexOf('<', i);
+                if (lt < 0) {
+                    appendText(src.slice(i));
+                    break;
+                }
+                if (lt > i) {
+                    appendText(src.slice(i, lt));
+                }
+                if (src.startsWith('<!--', lt)) {
+                    const end = src.indexOf('-->', lt + 4);
+                    i = end >= 0 ? end + 3 : len;
+                    continue;
+                }
+                if (src.startsWith('</', lt)) {
+                    const gt = src.indexOf('>', lt + 2);
+                    if (gt < 0) break;
+                    const closeTag = src.slice(lt + 2, gt).trim().toUpperCase();
+                    while (stack.length > 1) {
+                        const popped = stack.pop();
+                        if (popped.tagName === closeTag) break;
+                    }
+                    i = gt + 1;
+                    continue;
+                }
+                // Parse opening tag taking care of quoted attribute values containing '>'
+                let pos = lt + 1;
+                let quote = '';
+                while (pos < len) {
+                    const ch = src[pos];
+                    if (quote) {
+                        if (ch === quote) quote = '';
+                    } else if (ch === '"' || ch === "'") {
+                        quote = ch;
+                    } else if (ch === '>') {
+                        break;
+                    }
+                    pos++;
+                }
+                if (pos >= len) break;
+                const tagInner = src.slice(lt + 1, pos).trim();
+                i = pos + 1;
+                if (!tagInner || tagInner.startsWith('!')) continue;
+                let selfClosing = false;
+                let cleanInner = tagInner;
+                if (cleanInner.endsWith('/')) {
+                    selfClosing = true;
+                    cleanInner = cleanInner.slice(0, -1).trim();
+                }
+                const spaceMatch = cleanInner.match(/^([^\s/]+)([\s\S]*)$/);
+                if (!spaceMatch) continue;
+                const tagName = spaceMatch[1].toLowerCase();
+                const attrSrc = spaceMatch[2];
+                const el = doc.createElement(tagName);
+                el.ownerDocument = doc;
+                let aIdx = 0;
+                while (aIdx < attrSrc.length) {
+                    while (aIdx < attrSrc.length && /\s/.test(attrSrc[aIdx])) aIdx++;
+                    if (aIdx >= attrSrc.length) break;
+                    const nameStart = aIdx;
+                    while (aIdx < attrSrc.length && !/[\s=]/.test(attrSrc[aIdx])) aIdx++;
+                    const attrName = attrSrc.slice(nameStart, aIdx);
+                    while (aIdx < attrSrc.length && /\s/.test(attrSrc[aIdx])) aIdx++;
+                    let attrVal = '';
+                    if (aIdx < attrSrc.length && attrSrc[aIdx] === '=') {
+                        aIdx++;
+                        while (aIdx < attrSrc.length && /\s/.test(attrSrc[aIdx])) aIdx++;
+                        if (aIdx < attrSrc.length && (attrSrc[aIdx] === '"' || attrSrc[aIdx] === "'")) {
+                            const q = attrSrc[aIdx++];
+                            const vStart = aIdx;
+                            while (aIdx < attrSrc.length && attrSrc[aIdx] !== q) aIdx++;
+                            attrVal = decodeHtmlEntities(attrSrc.slice(vStart, aIdx));
+                            if (aIdx < attrSrc.length && attrSrc[aIdx] === q) aIdx++;
+                        } else {
+                            const vStart = aIdx;
+                            while (aIdx < attrSrc.length && !/\s/.test(attrSrc[aIdx])) aIdx++;
+                            attrVal = decodeHtmlEntities(attrSrc.slice(vStart, aIdx));
+                        }
+                    }
+                    if (attrName) el.setAttribute(attrName, attrVal);
+                }
+                stack[stack.length - 1].appendChild(el);
+                if (tagName === 'script' || tagName === 'style') {
+                    const closeRe = new RegExp('</' + tagName + '\\s*>', 'i');
+                    const m = closeRe.exec(src.slice(i));
+                    if (m) i += m.index + m[0].length;
+                    continue;
+                }
+                if (!selfClosing && !kVoidHtmlTags.has(tagName)) {
+                    stack.push(el);
+                }
+            }
+        }
+        _clearChildren() {
+            for (const c of this.childNodes) {
+                if (c && typeof c === 'object') {
+                    c.parentNode = null;
+                    if ('parentElement' in c) c.parentElement = null;
+                }
+            }
+            this.childNodes = [];
+            this.children = [];
+        }
+        _detachChild(child) {
+            if (!child || typeof child !== 'object') return;
+            const ni = this.childNodes.indexOf(child);
+            if (ni >= 0) this.childNodes.splice(ni, 1);
+            const ei = this.children.indexOf(child);
+            if (ei >= 0) this.children.splice(ei, 1);
+            if (child.parentNode === this) {
+                child.parentNode = null;
+                if ('parentElement' in child) child.parentElement = null;
+            }
+        }
         getRootNode() { return this.ownerDocument || global.document; }
         appendChild(child) {
-            if (child && typeof child === 'object') {
-                child.parentNode = this;
+            if (!child || typeof child !== 'object') return child;
+            if (child.tagName === '#FRAGMENT') {
+                const items = [...child.childNodes];
+                for (const item of items) this.appendChild(item);
+                return child;
+            }
+            if (child.parentNode && typeof child.parentNode._detachChild === 'function') {
+                child.parentNode._detachChild(child);
+            }
+            child.parentNode = this;
+            this.childNodes.push(child);
+            if (child.nodeType !== 3) {
                 child.parentElement = this;
                 this.children.push(child);
+                registerSubtreeIds(child, this.ownerDocument || global.document);
             }
             return child;
         }
+        insertBefore(newNode, refNode) {
+            if (!refNode) return this.appendChild(newNode);
+            if (!newNode || typeof newNode !== 'object') return newNode;
+            if (newNode.parentNode && typeof newNode.parentNode._detachChild === 'function') {
+                newNode.parentNode._detachChild(newNode);
+            }
+            const idx = this.childNodes.indexOf(refNode);
+            if (idx < 0) return this.appendChild(newNode);
+            newNode.parentNode = this;
+            this.childNodes.splice(idx, 0, newNode);
+            if (newNode.nodeType !== 3) {
+                newNode.parentElement = this;
+                this.children = this.childNodes.filter((n) => n && n.nodeType !== 3);
+                registerSubtreeIds(newNode, this.ownerDocument || global.document);
+            }
+            return newNode;
+        }
+        removeChild(child) {
+            this._detachChild(child);
+            return child;
+        }
+        append(...nodes) {
+            for (const n of nodes) {
+                if (typeof n === 'string') {
+                    this.appendChild({ nodeType: 3, textContent: n });
+                } else if (n && typeof n === 'object') {
+                    this.appendChild(n);
+                }
+            }
+        }
+        prepend(...nodes) {
+            let ref = this.firstChild;
+            for (const n of nodes) {
+                const node = typeof n === 'string' ? { nodeType: 3, textContent: n } : n;
+                if (node && typeof node === 'object') this.insertBefore(node, ref);
+            }
+        }
+        replaceChildren(...nodes) {
+            this._clearChildren();
+            this.append(...nodes);
+        }
+        cloneNode(deep = false) {
+            const doc = this.ownerDocument || global.document;
+            const clone = doc.createElement(this.tagName.toLowerCase());
+            clone.ownerDocument = doc;
+            for (const [k, v] of this._attributes.entries()) {
+                clone.setAttribute(k, v);
+            }
+            for (const [k, v] of Object.entries(this.dataset)) {
+                clone.dataset[k] = v;
+            }
+            for (const cls of this._classes) clone._classes.add(cls);
+            for (const [k, v] of Object.entries(this.style)) {
+                if (typeof v !== 'function') clone.style[k] = v;
+            }
+            clone.hidden = this.hidden;
+            clone.open = this.open;
+            clone.disabled = this.disabled;
+            clone.checked = this.checked;
+            if (deep) {
+                for (const c of this.childNodes) {
+                    if (c.nodeType === 3) {
+                        clone.appendChild({ nodeType: 3, textContent: c.textContent });
+                    } else if (typeof c.cloneNode === 'function') {
+                        clone.appendChild(c.cloneNode(true));
+                    }
+                }
+            }
+            return clone;
+        }
+        getBoundingClientRect() {
+            return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0 };
+        }
+        showModal() {
+            this.open = true;
+            this.setAttribute('open', '');
+        }
+        close() {
+            this.open = false;
+            this.removeAttribute('open');
+        }
+        matches(selector) {
+            const raw = String(selector || '').trim();
+            if (!raw) return false;
+            for (const part of splitSelectorParts(raw)) {
+                if (matchSingleSelector(this, part)) return true;
+            }
+            return false;
+        }
+        querySelector(selector) {
+            for (const c of this.children) {
+                if (c && typeof c.matches === 'function' && c.matches(selector)) return c;
+                if (c && typeof c.querySelector === 'function') {
+                    const nested = c.querySelector(selector);
+                    if (nested) return nested;
+                }
+            }
+            return null;
+        }
+        querySelectorAll(selector) {
+            const out = [];
+            for (const c of this.children) {
+                if (c && typeof c.matches === 'function' && c.matches(selector)) out.push(c);
+                if (c && typeof c.querySelectorAll === 'function') out.push(...c.querySelectorAll(selector));
+            }
+            return out;
+        }
+        closest(selector) {
+            let cur = this;
+            while (cur && typeof cur.matches === 'function') {
+                if (cur.matches(selector)) return cur;
+                cur = cur.parentElement;
+            }
+            return null;
+        }
         setPointerCapture() {}
         releasePointerCapture() {}
-        contains() { return false; }
+        contains(other) {
+            let cur = other;
+            while (cur) {
+                if (cur === this) return true;
+                cur = cur.parentNode;
+            }
+            return false;
+        }
         focus() {}
         blur() {}
-        setAttribute(k, v) { this._attributes.set(String(k), String(v)); }
-        getAttribute(k) { return this._attributes.get(String(k)) ?? null; }
-        removeAttribute(k) { this._attributes.delete(String(k)); }
+        click() {}
+        getElementsByTagName(tag) {
+            return this.querySelectorAll(String(tag || '*'));
+        }
+        hasAttribute(k) {
+            const key = String(k);
+            if (this._attributes.has(key) || this._attributes.has(key.toLowerCase())) return true;
+            const lower = key.toLowerCase();
+            if (lower === 'hidden') return !!this.hidden;
+            if (lower === 'open') return !!this.open;
+            if (lower === 'disabled') return !!this.disabled;
+            if (lower.startsWith('data-')) {
+                const dsKey = attrToDatasetKey(lower);
+                return Object.prototype.hasOwnProperty.call(this.dataset, dsKey);
+            }
+            return false;
+        }
+        setAttribute(k, v) {
+            const key = String(k);
+            const lower = key.toLowerCase();
+            const val = v === undefined || v === null ? '' : String(v);
+            this._attributes.set(key, val);
+            if (lower === 'id') {
+                this.id = val;
+                const doc = this.ownerDocument || global.document;
+                if (doc && val) {
+                    if (!doc._elementsById) doc._elementsById = new Map();
+                    doc._elementsById.set(val, this);
+                }
+            } else if (lower === 'class') {
+                this._classes.clear();
+                for (const tok of val.split(/\s+/)) {
+                    if (tok) this._classes.add(tok);
+                }
+            } else if (lower === 'hidden') {
+                this.hidden = val !== 'false';
+            } else if (lower === 'open') {
+                this.open = val !== 'false';
+            } else if (lower === 'disabled') {
+                this.disabled = val !== 'false';
+            } else if (lower.startsWith('data-')) {
+                this.dataset[attrToDatasetKey(lower)] = val;
+            }
+        }
+        getAttribute(k) {
+            const key = String(k);
+            if (this._attributes.has(key)) return this._attributes.get(key);
+            const lower = key.toLowerCase();
+            if (this._attributes.has(lower)) return this._attributes.get(lower);
+            if (lower.startsWith('data-')) {
+                const dsKey = attrToDatasetKey(lower);
+                if (Object.prototype.hasOwnProperty.call(this.dataset, dsKey)) {
+                    return String(this.dataset[dsKey]);
+                }
+            }
+            if (lower === 'class' && this._classes.size > 0) return Array.from(this._classes).join(' ');
+            if (lower === 'id' && this.id) return this.id;
+            return null;
+        }
+        removeAttribute(k) {
+            const key = String(k);
+            const lower = key.toLowerCase();
+            this._attributes.delete(key);
+            this._attributes.delete(lower);
+            if (lower === 'class') this._classes.clear();
+            else if (lower === 'hidden') this.hidden = false;
+            else if (lower === 'open') this.open = false;
+            else if (lower === 'disabled') this.disabled = false;
+            else if (lower.startsWith('data-')) {
+                delete this.dataset[attrToDatasetKey(lower)];
+            }
+        }
         remove() {
-            if (this.parentNode && Array.isArray(this.parentNode.children)) {
-                const idx = this.parentNode.children.indexOf(this);
-                if (idx >= 0) this.parentNode.children.splice(idx, 1);
+            if (this.parentNode && typeof this.parentNode._detachChild === 'function') {
+                this.parentNode._detachChild(this);
             }
             this.parentNode = null;
             this.parentElement = null;
@@ -415,7 +1000,31 @@ const char* kDomShimScript = R"JS(
                 }
             }
         }
-        drawImage() {}
+        drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh) {
+            if (!source) return;
+            const srcW = source.width | 0;
+            const srcH = source.height | 0;
+            const srcPx = source.__luciaRgba || source.data;
+            if (!srcPx || srcW <= 0 || srcH <= 0) return;
+            const { w, h, data } = this._ensureRgba();
+            let sX = 0, sY = 0, sW = srcW, sH = srcH, dX = 0, dY = 0, dW = w, dH = h;
+            if (arguments.length === 3) { dX = sx | 0; dY = sy | 0; dW = srcW; dH = srcH; }
+            else if (arguments.length === 5) { dX = sx | 0; dY = sy | 0; dW = Math.max(1, sw | 0); dH = Math.max(1, sh | 0); }
+            else if (arguments.length >= 9) { sX = sx | 0; sY = sy | 0; sW = Math.max(1, sw | 0); sH = Math.max(1, sh | 0); dX = dx | 0; dY = dy | 0; dW = Math.max(1, dw | 0); dH = Math.max(1, dh | 0); }
+            for (let y = 0; y < dH; ++y) {
+                const yy = dY + y;
+                if (yy < 0 || yy >= h) continue;
+                const syIdx = Math.min(srcH - 1, Math.max(0, sY + Math.floor((y * sH) / dH)));
+                for (let x = 0; x < dW; ++x) {
+                    const xx = dX + x;
+                    if (xx < 0 || xx >= w) continue;
+                    const sxIdx = Math.min(srcW - 1, Math.max(0, sX + Math.floor((x * sW) / dW)));
+                    const si = (syIdx * srcW + sxIdx) * 4;
+                    const di = (yy * w + xx) * 4;
+                    data[di] = srcPx[si]; data[di + 1] = srcPx[si + 1]; data[di + 2] = srcPx[si + 2]; data[di + 3] = srcPx[si + 3];
+                }
+            }
+        }
     }
 
     class HTMLCanvasElementShim extends HTMLElementShim {
@@ -441,18 +1050,28 @@ const char* kDomShimScript = R"JS(
         getBoundingClientRect() {
             return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight, right: this.clientWidth, bottom: this.clientHeight };
         }
-        getContext(type) {
+        getContext(type, options) {
             if (type === '2d') {
                 if (!this._ctx2d) this._ctx2d = new Canvas2DContextShim(this);
                 return this._ctx2d;
             }
+            if ((type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') &&
+                typeof globalThis.__luciaCreateWebGL2Context === 'function') {
+                if (!this._glCtx) this._glCtx = globalThis.__luciaCreateWebGL2Context(this, options || {});
+                return this._glCtx;
+            }
+            if (type === 'webgpu' && typeof globalThis.__luciaCreateWebGpuContext === 'function') {
+                if (!this._gpuCtx) this._gpuCtx = globalThis.__luciaCreateWebGpuContext(this, options || {});
+                return this._gpuCtx;
+            }
             return null;
         }
+        transferControlToOffscreen() { return this; }
     }
 
-    class ImageShim extends EventTargetShim {
+    class ImageShim extends HTMLElementShim {
         constructor() {
-            super();
+            super('img');
             this.width = 0;
             this.height = 0;
             this.naturalWidth = 0;
@@ -463,6 +1082,12 @@ const char* kDomShimScript = R"JS(
             this.crossOrigin = null;
             this._src = '';
             this.__luciaRgba = null;
+        }
+        setAttribute(k, v) {
+            super.setAttribute(k, v);
+            if (String(k).toLowerCase() === 'src') {
+                this.src = v;
+            }
         }
         get src() { return this._src; }
         set src(value) {
@@ -493,10 +1118,37 @@ const char* kDomShimScript = R"JS(
         constructor() {
             super();
             this.visibilityState = 'visible';
+            this.hidden = false;
+            this.readyState = 'complete';
+            this.fonts = { ready: Promise.resolve(), load: async () => [] };
             this.baseURI = __luciaBaseUri;
+            this.activeElement = null;
+            this.pointerLockElement = null;
+            this.fullscreenElement = null;
+            this.fullscreenEnabled = false;
+            this.head = new HTMLElementShim('head');
+            this.head.ownerDocument = this;
             this.body = new HTMLElementShim('body');
             this.body.ownerDocument = this;
             this.documentElement = this.body;
+        }
+        exitPointerLock() { this.pointerLockElement = null; }
+        exitFullscreen() { this.fullscreenElement = null; }
+        getElementsByTagName(tag) { return this.body.querySelectorAll(String(tag || '*')); }
+        createTextNode(text) { return { nodeType: 3, textContent: String(text || '') }; }
+        createDocumentFragment() { return new HTMLElementShim('#fragment'); }
+        querySelectorAll(selector) {
+            const raw = String(selector || '').trim();
+            if (!raw) return [];
+            const out = [];
+            for (const part of splitSelectorParts(raw)) {
+                for (const root of [this.head, this.body]) {
+                    for (const el of root.querySelectorAll(part)) {
+                        if (!out.includes(el)) out.push(el);
+                    }
+                }
+            }
+            return out;
         }
         createElement(tag) {
             const lower = String(tag).toLowerCase();
@@ -505,7 +1157,11 @@ const char* kDomShimScript = R"JS(
                 c.ownerDocument = this;
                 return c;
             }
-            if (lower === 'img') return new ImageShim();
+            if (lower === 'img') {
+                const im = new ImageShim();
+                im.ownerDocument = this;
+                return im;
+            }
             const el = new HTMLElementShim(lower);
             el.ownerDocument = this;
             return el;
@@ -524,64 +1180,157 @@ const char* kDomShimScript = R"JS(
             return el;
         }
         querySelector(selector) {
-            const sel = String(selector || '').trim();
-            if (sel.toLowerCase() === 'canvas') {
+            const raw = String(selector || '').trim();
+            if (!raw) return null;
+            for (const part of splitSelectorParts(raw)) {
+                const found = this.body.querySelector(part) || this.head.querySelector(part);
+                if (found) return found;
+            }
+            if (raw.toLowerCase() === 'canvas') {
                 if (!this._primaryCanvas) this._primaryCanvas = this.createElement('canvas');
                 return this._primaryCanvas;
             }
-            if (sel.startsWith('#') && sel.length > 1) {
-                return this.getElementById(sel.slice(1));
+            if (/^#[A-Za-z0-9_-]+$/.test(raw)) {
+                return this.getElementById(raw.slice(1));
             }
             return null;
         }
     }
 
-    async function fetchShim(input) {
-        const url = typeof input === 'string' ? input : (input && input.url ? input.url : String(input));
-        const bytes = __luciaReadLocalFile(url);
-        if (!bytes) {
-            return {
-                ok: false,
-                status: 404,
-                url,
-                async arrayBuffer() { return new ArrayBuffer(0); },
-                async text() { return ''; },
-                async json() { throw new Error('HTTP 404 for ' + url); },
-                async blob() { return new BlobShim([]); },
-            };
-        }
-        return {
-            ok: true,
-            status: 200,
-            url,
-            async arrayBuffer() { return bytes.slice().buffer; },
-            async text() { return __luciaUtf8Decode(bytes); },
-            async json() { return JSON.parse(__luciaUtf8Decode(bytes)); },
-            async blob() { return new BlobShim([bytes]); },
-        };
-    }
-
-    async function createImageBitmapShim(source) {
-        if (source instanceof ImageShim && source.__luciaRgba) {
-            return {
-                width: source.width,
-                height: source.height,
-                __luciaRgba: source.__luciaRgba,
-                close() {},
-            };
-        }
-        if (source instanceof BlobShim) {
-            const decoded = __luciaDecodeImage(source._bytes);
-            if (decoded) {
-                return {
-                    width: decoded.width,
-                    height: decoded.height,
-                    __luciaRgba: decoded.rgba,
-                    close() {},
-                };
+    class HeadersShim {
+        constructor(init) {
+            this._map = new Map();
+            if (init && typeof init === 'object') {
+                const entries = typeof init.entries === 'function' ? init.entries() : Object.entries(init);
+                for (const [k, v] of entries) this._map.set(String(k).toLowerCase(), String(v));
             }
         }
-        throw new Error('createImageBitmap: unsupported or invalid image source');
+        get(name) { return this._map.get(String(name).toLowerCase()) ?? null; }
+        has(name) { return this._map.has(String(name).toLowerCase()); }
+        set(name, val) { this._map.set(String(name).toLowerCase(), String(val)); }
+        forEach(cb, thisArg) { for (const [k, v] of this._map.entries()) cb.call(thisArg, v, k, this); }
+        entries() { return this._map.entries(); }
+        [Symbol.iterator]() { return this._map.entries(); }
+    }
+
+    class ReadableStreamShim {
+        constructor(bytes) {
+            this._bytes = bytes;
+            this._done = false;
+            this.locked = false;
+        }
+        getReader() {
+            const self = this;
+            this.locked = true;
+            return {
+                async read() {
+                    if (self._done || !self._bytes || self._bytes.byteLength === 0) {
+                        self._done = true;
+                        return { done: true, value: undefined };
+                    }
+                    self._done = true;
+                    return { done: false, value: self._bytes };
+                },
+                releaseLock() { self.locked = false; },
+                async cancel() { self._done = true; },
+            };
+        }
+        async cancel() { this._done = true; }
+    }
+
+    class ResponseShim {
+        constructor(bytes, init = {}) {
+            this._bytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+            this.status = init.status ?? 200;
+            this.statusText = init.statusText ?? (this.status >= 200 && this.status < 300 ? 'OK' : 'Error');
+            this.ok = this.status >= 200 && this.status < 300;
+            this.url = init.url || '';
+            this.headers = new HeadersShim(init.headers);
+            this.body = new ReadableStreamShim(this._bytes);
+            this.bodyUsed = false;
+        }
+        async arrayBuffer() { this.bodyUsed = true; return this._bytes.slice().buffer; }
+        async text() { this.bodyUsed = true; return __luciaUtf8Decode(this._bytes); }
+        async json() { this.bodyUsed = true; return JSON.parse(__luciaUtf8Decode(this._bytes)); }
+        async blob() { this.bodyUsed = true; return new BlobShim([this._bytes], { type: this.headers.get('content-type') || '' }); }
+        clone() { return new ResponseShim(this._bytes.slice(), { status: this.status, statusText: this.statusText, url: this.url, headers: this.headers }); }
+    }
+
+    class AbortSignalShim extends EventTargetShim {
+        constructor() { super(); this.aborted = false; this.reason = undefined; this.onabort = null; }
+        throwIfAborted() { if (this.aborted) throw this.reason || new Error('Aborted'); }
+    }
+
+    class AbortControllerShim {
+        constructor() { this.signal = new AbortSignalShim(); }
+        abort(reason) {
+            if (this.signal.aborted) return;
+            this.signal.aborted = true;
+            this.signal.reason = reason ?? new Error('AbortError');
+            const ev = { type: 'abort', target: this.signal };
+            if (typeof this.signal.onabort === 'function') this.signal.onabort(ev);
+            this.signal.dispatchEvent(ev);
+        }
+    }
+
+    async function fetchShim(input, init = {}) {
+        if (init && init.signal && init.signal.aborted) {
+            throw init.signal.reason || new Error('AbortError');
+        }
+        const url = typeof input === 'string' ? input : (input && input.url ? input.url : String(input));
+        const res = __luciaFetchRaw(url);
+        if (!res || !res.bytes) {
+            return new ResponseShim(new Uint8Array(0), {
+                status: (res && res.status) || 404,
+                statusText: 'Not Found',
+                url,
+                headers: (res && res.headers) || {},
+            });
+        }
+        return new ResponseShim(res.bytes, {
+            status: res.status || 200,
+            statusText: res.ok ? 'OK' : 'Error',
+            url: res.url || url,
+            headers: res.headers || {},
+        });
+    }
+
+    async function createImageBitmapShim(source, options = {}) {
+        let width = 0, height = 0, srcRgba = null;
+        if ((source instanceof ImageShim || source instanceof HTMLCanvasElementShim || source instanceof OffscreenCanvasShim) && source.__luciaRgba) {
+            width = source.width | 0;
+            height = source.height | 0;
+            srcRgba = source.__luciaRgba;
+        } else if (source && source.data && source.width > 0 && source.height > 0) {
+            width = source.width | 0;
+            height = source.height | 0;
+            srcRgba = source.data instanceof Uint8Array ? source.data : new Uint8Array(source.data.buffer, source.data.byteOffset, source.data.byteLength);
+        } else if (source instanceof BlobShim) {
+            const decoded = __luciaDecodeImage(source._bytes);
+            if (decoded) {
+                width = decoded.width;
+                height = decoded.height;
+                srcRgba = decoded.rgba;
+            }
+        }
+        if (!srcRgba || width <= 0 || height <= 0) {
+            throw new Error('createImageBitmap: unsupported or invalid image source');
+        }
+        let rgba = new Uint8Array(srcRgba);
+        if (options && options.imageOrientation === 'flipY' && height > 1) {
+            const rowBytes = width * 4;
+            const flipped = new Uint8Array(rgba.length);
+            for (let y = 0; y < height; ++y) {
+                flipped.set(rgba.subarray((height - 1 - y) * rowBytes, (height - y) * rowBytes), y * rowBytes);
+            }
+            rgba = flipped;
+        }
+        return {
+            width,
+            height,
+            __luciaRgba: rgba,
+            close() {},
+        };
     }
 
     // ---- Web Audio API shim backed by native C++ WebAudioEngine / miniaudio ----
@@ -743,7 +1492,9 @@ const char* kDomShimScript = R"JS(
         start(when = 0) { __luciaAudioStartSource(this._id, Number(when) || 0, 0, -1); }
         stop(when = 0) { __luciaAudioStopSource(this._id, Number(when) || 0); }
     }
+)JS";
 
+const char* kDomShimScriptPart2 = R"JS(
     class AudioBufferSourceNodeShim extends AudioNodeShim {
         constructor(context) {
             super(context, __luciaAudioCreateNode(6));
@@ -784,12 +1535,161 @@ const char* kDomShimScript = R"JS(
         stop(when = 0) { __luciaAudioStopSource(this._id, Number(when) || 0); }
     }
 
+    const _activeWorklets = new Set();
+
+    class AudioWorkletNodeShim extends AudioNodeShim {
+        constructor(context, name, options = {}) {
+            super(context, __luciaAudioCreateNode(7));
+            this._name = String(name || '');
+            this._options = options || {};
+            this.parameters = new Map();
+            const procCtor = context && context._workletProcessors ? context._workletProcessors.get(this._name) : null;
+            const nodePort = {
+                onmessage: null,
+                _listeners: new Map(),
+                addEventListener(t, fn) {
+                    if (typeof fn !== 'function') return;
+                    let l = this._listeners.get(t);
+                    if (!l) { l = []; this._listeners.set(t, l); }
+                    l.push(fn);
+                },
+                removeEventListener(t, fn) {
+                    const l = this._listeners.get(t);
+                    if (!l) return;
+                    const idx = l.indexOf(fn);
+                    if (idx >= 0) l.splice(idx, 1);
+                },
+                postMessage(msg) {
+                    if (!procPort) return;
+                    const ev = { data: msg, type: 'message' };
+                    queueMicrotask(() => {
+                        if (typeof procPort.onmessage === 'function') procPort.onmessage(ev);
+                        const ls = procPort._listeners.get('message');
+                        if (ls) for (const fn of [...ls]) fn(ev);
+                    });
+                },
+                start() {},
+                close() {},
+            };
+            const procPort = {
+                onmessage: null,
+                _listeners: new Map(),
+                addEventListener(t, fn) {
+                    if (typeof fn !== 'function') return;
+                    let l = this._listeners.get(t);
+                    if (!l) { l = []; this._listeners.set(t, l); }
+                    l.push(fn);
+                },
+                removeEventListener(t, fn) {
+                    const l = this._listeners.get(t);
+                    if (!l) return;
+                    const idx = l.indexOf(fn);
+                    if (idx >= 0) l.splice(idx, 1);
+                },
+                postMessage(msg) {
+                    const ev = { data: msg, type: 'message' };
+                    queueMicrotask(() => {
+                        if (typeof nodePort.onmessage === 'function') nodePort.onmessage(ev);
+                        const ls = nodePort._listeners.get('message');
+                        if (ls) for (const fn of [...ls]) fn(ev);
+                    });
+                },
+                start() {},
+                close() {},
+            };
+            this.port = nodePort;
+            this._processor = null;
+            if (typeof procCtor === 'function') {
+                global.__luciaPendingWorkletPort = procPort;
+                try {
+                    this._processor = new procCtor(options);
+                } finally {
+                    global.__luciaPendingWorkletPort = null;
+                }
+                if (this._processor && !this._processor.port) this._processor.port = procPort;
+                if (typeof procCtor.parameterDescriptors === 'object' && Array.isArray(procCtor.parameterDescriptors)) {
+                    for (const desc of procCtor.parameterDescriptors) {
+                        if (desc && desc.name) {
+                            this.parameters.set(desc.name, new AudioParamShim(this._id, 0, desc.defaultValue ?? 0, desc.minValue ?? -3.4e38, desc.maxValue ?? 3.4e38));
+                        }
+                    }
+                }
+            }
+            this._outL = new Float32Array(128);
+            this._outR = new Float32Array(128);
+            _activeWorklets.add(this);
+        }
+        _pump(blocks) {
+            if (!this._processor || typeof this._processor.process !== 'function') return;
+            const outputs = [[this._outL, this._outR]];
+            const inputs = [[new Float32Array(128), new Float32Array(128)]];
+            const params = {};
+            for (const [k, p] of this.parameters.entries()) params[k] = new Float32Array([p.value]);
+            for (let b = 0; b < blocks; ++b) {
+                this._outL.fill(0);
+                this._outR.fill(0);
+                let keep = false;
+                try {
+                    keep = Boolean(this._processor.process(inputs, outputs, params));
+                } catch (e) {
+                    console.error('[AudioWorkletProcessor error]', e && e.message ? e.message : e);
+                    _activeWorklets.delete(this);
+                    return;
+                }
+                __luciaAudioPushWorkletSamples(this._id, this._outL, this._outR);
+                if (!keep) {
+                    // Continue only if process returns true
+                }
+            }
+        }
+    }
+
+    global.__luciaPumpAudioWorklets = (framesNeeded) => {
+        if (_activeWorklets.size === 0 || __luciaAudioState() !== 'running') return;
+        const blocks = Math.max(1, Math.min(16, Math.round((Number(framesNeeded) || 768) / 128)));
+        for (const w of [..._activeWorklets]) w._pump(blocks);
+    };
+
+    class AudioWorkletProcessorShim {
+        constructor() {
+            this.port = global.__luciaPendingWorkletPort || { postMessage() {}, onmessage: null, addEventListener() {} };
+        }
+    }
+
     class AudioContextShim extends EventTargetShim {
         constructor(options = {}) {
             super();
             this.sampleRate = 48000;
             this.destination = new AudioNodeShim(this, 1);
             this.destination.numberOfOutputs = 0;
+            this._workletProcessors = new Map();
+            const selfCtx = this;
+            this.audioWorklet = {
+                async addModule(url) {
+                    const resolved = String(url || '');
+                    const res = __luciaFetchRaw(resolved);
+                    if (!res || !res.bytes) throw new Error('AudioWorklet addModule failed: ' + resolved);
+                    const src = __luciaUtf8Decode(res.bytes);
+                    const prevReg = global.registerProcessor;
+                    const prevProc = global.AudioWorkletProcessor;
+                    const prevSampleRate = global.sampleRate;
+                    const prevCurrentTime = global.currentTime;
+                    global.AudioWorkletProcessor = AudioWorkletProcessorShim;
+                    global.sampleRate = selfCtx.sampleRate;
+                    Object.defineProperty(global, 'currentTime', { get: () => selfCtx.currentTime, configurable: true });
+                    global.registerProcessor = (name, ctor) => { selfCtx._workletProcessors.set(String(name), ctor); };
+                    try {
+                        (0, eval)(src);
+                    } finally {
+                        global.registerProcessor = prevReg;
+                        global.AudioWorkletProcessor = prevProc;
+                        if (prevSampleRate === undefined) delete global.sampleRate;
+                        else global.sampleRate = prevSampleRate;
+                        delete global.currentTime;
+                        if (prevCurrentTime !== undefined) global.currentTime = prevCurrentTime;
+                    }
+                },
+            };
             // Match desktop auto-unlocked native runtime or resume seamlessly
             __luciaAudioResume();
         }
@@ -797,16 +1697,105 @@ const char* kDomShimScript = R"JS(
         get currentTime() { return __luciaAudioCurrentTime(); }
         async resume() { __luciaAudioResume(); }
         async suspend() { __luciaAudioSuspend(); }
-        async close() { __luciaAudioClose(); }
+        async close() { _activeWorklets.clear(); __luciaAudioClose(); }
         createGain() { return new GainNodeShim(this); }
         createStereoPanner() { return new StereoPannerNodeShim(this); }
         createBiquadFilter() { return new BiquadFilterNodeShim(this); }
         createDynamicsCompressor() { return new DynamicsCompressorNodeShim(this); }
         createOscillator() { return new OscillatorNodeShim(this); }
         createBufferSource() { return new AudioBufferSourceNodeShim(this); }
+        createAnalyser() {
+            const n = new GainNodeShim(this);
+            n.fftSize = 2048;
+            n.frequencyBinCount = 1024;
+            n.getByteFrequencyData = (a) => a && a.fill(0);
+            n.getFloatFrequencyData = (a) => a && a.fill(-100);
+            n.getByteTimeDomainData = (a) => a && a.fill(128);
+            n.getFloatTimeDomainData = (a) => a && a.fill(0);
+            return n;
+        }
         createBuffer(channels, length, sampleRate) {
             return new AudioBufferShim(channels, length, sampleRate || this.sampleRate);
         }
+        async decodeAudioData() {
+            return new AudioBufferShim(2, 1024, this.sampleRate);
+        }
+    }
+
+    const _workerInstances = new Map();
+    class WorkerShim extends EventTargetShim {
+        constructor(url, options = {}) {
+            super();
+            this.onmessage = null;
+            this.onerror = null;
+            this._id = __luciaWorkerCreate(String(url || ''), Boolean(options && options.type === 'module'));
+            if (this._id > 0) _workerInstances.set(this._id, this);
+        }
+        postMessage(msg, _transfer) {
+            if (this._id > 0) __luciaWorkerPostMessage(this._id, msg);
+        }
+        terminate() {
+            if (this._id > 0) {
+                __luciaWorkerTerminate(this._id);
+                _workerInstances.delete(this._id);
+                this._id = 0;
+            }
+        }
+    }
+    global.__luciaDispatchWorkerEvent = (workerId, isError, payload) => {
+        const w = _workerInstances.get(workerId);
+        if (!w) return;
+        if (isError) {
+            const ev = { type: 'error', message: String(payload || ''), target: w };
+            if (typeof w.onerror === 'function') w.onerror(ev);
+            w.dispatchEvent(ev);
+        } else {
+            const ev = { type: 'message', data: payload, target: w };
+            if (typeof w.onmessage === 'function') w.onmessage(ev);
+            w.dispatchEvent(ev);
+        }
+    };
+
+    class ObserverNoopShim {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+        takeRecords() { return []; }
+    }
+
+    class OffscreenCanvasShim extends HTMLCanvasElementShim {
+        constructor(width = 300, height = 150) {
+            super();
+            this.width = Number(width) || 300;
+            this.height = Number(height) || 150;
+        }
+        transferToImageBitmap() {
+            return { width: this.width, height: this.height, __luciaRgba: this.__luciaRgba, close() {} };
+        }
+    }
+
+    function structuredCloneShim(value, seen = new Map()) {
+        if (value === null || typeof value !== 'object') return value;
+        if (seen.has(value)) return seen.get(value);
+        if (value instanceof ArrayBuffer) return value.slice(0);
+        if (ArrayBuffer.isView(value)) return new value.constructor(value);
+        if (value instanceof Date) return new Date(value.getTime());
+        if (value instanceof Map) {
+            const out = new Map();
+            seen.set(value, out);
+            for (const [k, v] of value.entries()) out.set(structuredCloneShim(k, seen), structuredCloneShim(v, seen));
+            return out;
+        }
+        if (value instanceof Set) {
+            const out = new Set();
+            seen.set(value, out);
+            for (const v of value.values()) out.add(structuredCloneShim(v, seen));
+            return out;
+        }
+        const out = Array.isArray(value) ? [] : {};
+        seen.set(value, out);
+        for (const k of Object.keys(value)) out[k] = structuredCloneShim(value[k], seen);
+        return out;
     }
 
     const windowEvents = new EventTargetShim();
@@ -816,11 +1805,71 @@ const char* kDomShimScript = R"JS(
     global.Blob = BlobShim;
     global.URL = URLShim;
     global.URLSearchParams = URLSearchParamsShim;
+    class ImageDataShim {
+        constructor(dataOrW, wOrH, hOpt) {
+            if (typeof dataOrW === 'number') {
+                this.width = Math.max(1, dataOrW | 0);
+                this.height = Math.max(1, wOrH | 0);
+                this.data = new Uint8ClampedArray(this.width * this.height * 4);
+            } else {
+                this.data = dataOrW;
+                this.width = wOrH | 0;
+                this.height = hOpt !== undefined ? (hOpt | 0) : Math.floor((dataOrW.length / 4) / Math.max(1, this.width));
+            }
+        }
+    }
+    const _b64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    global.atob = global.atob || function(str) {
+        const clean = String(str).replace(/[\s=]/g, '');
+        let out = '';
+        for (let i = 0; i < clean.length; ) {
+            const c1 = _b64Chars.indexOf(clean[i++]);
+            const c2 = i < clean.length ? _b64Chars.indexOf(clean[i++]) : -1;
+            const c3 = i < clean.length ? _b64Chars.indexOf(clean[i++]) : -1;
+            const c4 = i < clean.length ? _b64Chars.indexOf(clean[i++]) : -1;
+            const n = (c1 << 18) | (Math.max(0, c2) << 12) | (Math.max(0, c3) << 6) | Math.max(0, c4);
+            out += String.fromCharCode((n >> 16) & 255);
+            if (c3 >= 0) out += String.fromCharCode((n >> 8) & 255);
+            if (c4 >= 0) out += String.fromCharCode(n & 255);
+        }
+        return out;
+    };
+    global.btoa = global.btoa || function(str) {
+        const s = String(str);
+        let out = '';
+        for (let i = 0; i < s.length; i += 3) {
+            const a = s.charCodeAt(i) & 255;
+            const b = i + 1 < s.length ? s.charCodeAt(i + 1) & 255 : 0;
+            const c = i + 2 < s.length ? s.charCodeAt(i + 2) & 255 : 0;
+            const n = (a << 16) | (b << 8) | c;
+            out += _b64Chars[(n >> 18) & 63] + _b64Chars[(n >> 12) & 63] +
+                   (i + 1 < s.length ? _b64Chars[(n >> 6) & 63] : '=') +
+                   (i + 2 < s.length ? _b64Chars[n & 63] : '=');
+        }
+        return out;
+    };
+    global.ImageData = ImageDataShim;
     global.Image = ImageShim;
     global.HTMLCanvasElement = HTMLCanvasElementShim;
     global.HTMLElement = HTMLElementShim;
     global.AudioContext = AudioContextShim;
     global.webkitAudioContext = AudioContextShim;
+    global.AudioWorkletNode = AudioWorkletNodeShim;
+    global.AudioWorkletProcessor = AudioWorkletProcessorShim;
+    global.Worker = WorkerShim;
+    global.MutationObserver = ObserverNoopShim;
+    global.ResizeObserver = ObserverNoopShim;
+    global.IntersectionObserver = ObserverNoopShim;
+    global.PerformanceObserver = ObserverNoopShim;
+    global.OffscreenCanvas = OffscreenCanvasShim;
+    global.Headers = HeadersShim;
+    global.Response = ResponseShim;
+    global.ReadableStream = ReadableStreamShim;
+    global.AbortController = AbortControllerShim;
+    global.AbortSignal = AbortSignalShim;
+    global.structuredClone = global.structuredClone || structuredCloneShim;
+    global.requestIdleCallback = global.requestIdleCallback || ((cb) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 16 }), 0));
+    global.cancelIdleCallback = global.cancelIdleCallback || ((id) => clearTimeout(id));
     global.GainNode = GainNodeShim;
     global.StereoPannerNode = StereoPannerNodeShim;
     global.BiquadFilterNode = BiquadFilterNodeShim;
@@ -866,10 +1915,46 @@ const char* kDomShimScript = R"JS(
             },
         },
     };
-    global.navigator = { userAgent: 'LuciaEngine/Native', maxTouchPoints: 0 };
+    global.navigator = {
+        userAgent: 'LuciaEngine/Native',
+        platform: 'MacIntel',
+        language: 'en-US',
+        languages: ['en-US'],
+        hardwareConcurrency: 8,
+        deviceMemory: 8,
+        maxTouchPoints: 0,
+        connection: { effectiveType: '4g', downlink: 10, rtt: 50 },
+    };
     global.location = { href: __luciaBaseUri, search: '', hash: '', pathname: '/', origin: 'null', protocol: 'file:' };
     global.window = global;
     global.self = global;
+    if (global.performance) {
+        if (global.performance.timeOrigin === undefined) global.performance.timeOrigin = Date.now();
+        if (typeof global.performance.getEntriesByType !== 'function') global.performance.getEntriesByType = () => [];
+        if (typeof global.performance.getEntries !== 'function') global.performance.getEntries = () => [];
+    }
+    if (typeof WebAssembly !== 'undefined') {
+        if (typeof WebAssembly.compileStreaming !== 'function') {
+            WebAssembly.compileStreaming = async (source) => {
+                const resp = await source;
+                const buf = await resp.arrayBuffer();
+                return WebAssembly.compile(buf);
+            };
+        }
+        if (typeof WebAssembly.instantiateStreaming !== 'function') {
+            WebAssembly.instantiateStreaming = async (source, importObject) => {
+                const resp = await source;
+                const buf = await resp.arrayBuffer();
+                return WebAssembly.instantiate(buf, importObject);
+            };
+        }
+    }
+    global.screen = {
+        get width() { return __luciaViewport.width; },
+        get height() { return __luciaViewport.height; },
+        get availWidth() { return __luciaViewport.width; },
+        get availHeight() { return __luciaViewport.height; },
+    };
     Object.defineProperty(global, 'innerWidth', { get: () => __luciaViewport.width, configurable: true });
     Object.defineProperty(global, 'innerHeight', { get: () => __luciaViewport.height, configurable: true });
     Object.defineProperty(global, 'devicePixelRatio', { get: () => __luciaViewport.dpr, configurable: true });
@@ -928,10 +2013,278 @@ std::filesystem::path BrowserShims::ResolveLocalPath(std::string_view url) const
     return p;
 }
 
+namespace
+{
+
+int Base64Value(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+}
+
+bool DecodeBase64(std::string_view input, std::vector<uint8_t>& outBytes)
+{
+    outBytes.clear();
+    outBytes.reserve((input.size() * 3u) / 4u);
+    uint32_t val = 0;
+    int valb = -8;
+    for (unsigned char c : input)
+    {
+        if (c == '=' || std::isspace(c))
+            continue;
+        const int d = Base64Value(c);
+        if (d < 0)
+            continue;
+        val = (val << 6) + static_cast<uint32_t>(d);
+        valb += 6;
+        if (valb >= 0)
+        {
+            outBytes.push_back(static_cast<uint8_t>((val >> valb) & 0xFFu));
+            valb -= 8;
+        }
+    }
+    return true;
+}
+
+std::string GuessContentType(std::string_view url)
+{
+    std::string clean(url);
+    const size_t q = clean.find_first_of("?#");
+    if (q != std::string::npos)
+        clean.resize(q);
+    const size_t dot = clean.find_last_of('.');
+    if (dot == std::string::npos)
+        return "application/octet-stream";
+    std::string ext = clean.substr(dot);
+    for (char& c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".wasm") return "application/wasm";
+    if (ext == ".json") return "application/json";
+    if (ext == ".js" || ext == ".mjs") return "application/javascript";
+    if (ext == ".webp") return "image/webp";
+    if (ext == ".png") return "image/png";
+    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".glb") return "model/gltf-binary";
+    if (ext == ".gltf") return "model/gltf+json";
+    if (ext == ".ktx2") return "image/ktx2";
+    if (ext == ".html" || ext == ".htm") return "text/html";
+    if (ext == ".css") return "text/css";
+    return "application/octet-stream";
+}
+
+std::string Fnv1a64Hex(std::string_view text)
+{
+    uint64_t h = 14695981039346656037ull;
+    for (unsigned char c : text)
+    {
+        h ^= c;
+        h *= 1099511628211ull;
+    }
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
+    return std::string(buf, 16);
+}
+
+} // namespace
+
+bool BrowserShims::ReadOrFetchBytes(std::string_view url, std::vector<uint8_t>& outBytes, int& outStatus,
+                                    std::unordered_map<std::string, std::string>& outHeaders,
+                                    std::string& outError) const
+{
+    outBytes.clear();
+    outHeaders.clear();
+    outStatus = 404;
+
+    const std::string urlStr(url);
+    {
+        std::lock_guard<std::mutex> lock(m_BlobMutex);
+        if (const auto it = m_BlobUrls.find(urlStr); it != m_BlobUrls.end())
+        {
+            outBytes = it->second;
+            outStatus = 200;
+            outHeaders["content-type"] = "application/octet-stream";
+            return true;
+        }
+    }
+
+    if (urlStr.rfind("data:", 0) == 0)
+    {
+        const size_t comma = urlStr.find(',');
+        if (comma == std::string::npos)
+        {
+            outError = "Malformed data URL";
+            return false;
+        }
+        const std::string meta = urlStr.substr(5, comma - 5);
+        const std::string_view payload = std::string_view(urlStr).substr(comma + 1);
+        const bool isBase64 = (meta.find(";base64") != std::string::npos);
+        const size_t semi = meta.find(';');
+        const std::string mime = meta.substr(0, semi);
+        outHeaders["content-type"] = mime.empty() ? "text/plain" : mime;
+        if (isBase64)
+        {
+            DecodeBase64(payload, outBytes);
+        }
+        else
+        {
+            outBytes.reserve(payload.size());
+            for (size_t i = 0; i < payload.size(); ++i)
+            {
+                if (payload[i] == '%' && i + 2 < payload.size())
+                {
+                    char hex[3] = {payload[i + 1], payload[i + 2], 0};
+                    outBytes.push_back(static_cast<uint8_t>(std::strtoul(hex, nullptr, 16)));
+                    i += 2;
+                }
+                else
+                {
+                    outBytes.push_back(static_cast<uint8_t>(payload[i]));
+                }
+            }
+        }
+        outStatus = 200;
+        return true;
+    }
+
+    if (urlStr.rfind("http://", 0) == 0 || urlStr.rfind("https://", 0) == 0)
+    {
+        const std::filesystem::path cacheDir = std::filesystem::temp_directory_path() / "lucia_threejs_http_cache";
+        const std::filesystem::path cachePath = cacheDir / (Fnv1a64Hex(urlStr) + ".bin");
+        const bool isLoopback = (urlStr.rfind("http://127.0.0.1", 0) == 0 || urlStr.rfind("http://localhost", 0) == 0);
+        if (!isLoopback && std::filesystem::exists(cachePath))
+        {
+            std::ifstream cached(cachePath, std::ios::binary | std::ios::ate);
+            if (cached.is_open())
+            {
+                const std::streamsize sz = cached.tellg();
+                cached.seekg(0, std::ios::beg);
+                outBytes.resize(static_cast<size_t>(std::max<std::streamsize>(0, sz)));
+                if (sz == 0 || cached.read(reinterpret_cast<char*>(outBytes.data()), sz))
+                {
+                    outStatus = 200;
+                    outHeaders["content-type"] = GuessContentType(urlStr);
+                    return true;
+                }
+            }
+        }
+
+        HttpClient::GetOptions opts;
+        opts.MaxResponseBytes = size_t{128} * 1024 * 1024;
+        opts.Timeout = std::chrono::seconds(60);
+        const HttpClient::HttpResponse resp = HttpClient::Get(urlStr, {}, opts);
+        outStatus = resp.statusCode;
+        outHeaders = resp.headers;
+        if (!resp.success)
+        {
+            outError = resp.error.empty() ? ("HTTP " + std::to_string(resp.statusCode)) : resp.error;
+            return false;
+        }
+        outBytes.assign(resp.body.begin(), resp.body.end());
+        if (outHeaders.find("content-type") == outHeaders.end())
+            outHeaders["content-type"] = GuessContentType(urlStr);
+
+        if (!isLoopback)
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(cacheDir, ec);
+            std::ofstream outCache(cachePath, std::ios::binary | std::ios::trunc);
+            if (outCache.is_open() && !outBytes.empty())
+                outCache.write(reinterpret_cast<const char*>(outBytes.data()), static_cast<std::streamsize>(outBytes.size()));
+        }
+        return true;
+    }
+
+    const std::filesystem::path path = ResolveLocalPath(urlStr);
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open())
+    {
+        outError = "File not found: " + path.string();
+        return false;
+    }
+    const std::streamsize size = file.tellg();
+    file.seekg(0, std::ios::beg);
+    outBytes.resize(static_cast<size_t>(size > 0 ? size : 0));
+    if (size > 0 && !file.read(reinterpret_cast<char*>(outBytes.data()), size))
+    {
+        outBytes.clear();
+        outError = "Failed to read file: " + path.string();
+        return false;
+    }
+    outStatus = 200;
+    outHeaders["content-type"] = GuessContentType(urlStr);
+    return true;
+}
+
 bool BrowserShims::DecodeImageBytes(const uint8_t* bytes, size_t byteCount, DecodedImage& outImage) const
 {
     if (!bytes || byteCount == 0)
         return false;
+
+#if defined(__APPLE__)
+    {
+        CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes, static_cast<CFIndex>(byteCount));
+        if (data)
+        {
+            CGImageSourceRef src = CGImageSourceCreateWithData(data, nullptr);
+            CFRelease(data);
+            if (src)
+            {
+                CGImageRef cgImg = CGImageSourceCreateImageAtIndex(src, 0, nullptr);
+                CFRelease(src);
+                if (cgImg)
+                {
+                    const size_t w = CGImageGetWidth(cgImg);
+                    const size_t h = CGImageGetHeight(cgImg);
+                    if (w > 0 && h > 0)
+                    {
+                        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                        std::vector<uint8_t> rgba(w * h * 4u, 0u);
+                        CGContextRef ctx = CGBitmapContextCreate(
+                            rgba.data(), w, h, 8, w * 4u, cs,
+                            static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) |
+                                static_cast<uint32_t>(kCGBitmapByteOrder32Big));
+                        CGColorSpaceRelease(cs);
+                        if (ctx)
+                        {
+                            CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+                            CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, static_cast<double>(w), static_cast<double>(h)), cgImg);
+                            CGContextRelease(ctx);
+
+                            const CGImageAlphaInfo alphaInfo = CGImageGetAlphaInfo(cgImg);
+                            const bool hasRealAlpha =
+                                (alphaInfo != kCGImageAlphaNone && alphaInfo != kCGImageAlphaNoneSkipLast &&
+                                 alphaInfo != kCGImageAlphaNoneSkipFirst);
+                            if (hasRealAlpha)
+                            {
+                                for (size_t i = 0; i < rgba.size(); i += 4u)
+                                {
+                                    const uint32_t a = rgba[i + 3u];
+                                    if (a > 0u && a < 255u)
+                                    {
+                                        rgba[i + 0u] = static_cast<uint8_t>(std::min<uint32_t>(255u, (rgba[i + 0u] * 255u + a / 2u) / a));
+                                        rgba[i + 1u] = static_cast<uint8_t>(std::min<uint32_t>(255u, (rgba[i + 1u] * 255u + a / 2u) / a));
+                                        rgba[i + 2u] = static_cast<uint8_t>(std::min<uint32_t>(255u, (rgba[i + 2u] * 255u + a / 2u) / a));
+                                    }
+                                }
+                            }
+                            CGImageRelease(cgImg);
+                            outImage.Width = static_cast<int>(w);
+                            outImage.Height = static_cast<int>(h);
+                            outImage.Rgba = std::move(rgba);
+                            return true;
+                        }
+                    }
+                    CGImageRelease(cgImg);
+                }
+            }
+        }
+    }
+#endif
+
     int w = 0;
     int h = 0;
     int comp = 0;
@@ -1100,19 +2453,45 @@ JSValue BrowserShims::JsReadLocalFile(JSContext* ctx, JSValueConst /*thisVal*/, 
     const std::string urlStr(url);
     JS_FreeCString(ctx, url);
 
-    if (const auto it = self->m_BlobUrls.find(urlStr); it != self->m_BlobUrls.end())
-        return JS_NewUint8ArrayCopy(ctx, it->second.data(), it->second.size());
-
-    const std::filesystem::path path = self->ResolveLocalPath(urlStr);
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open())
-        return JS_NULL;
-    const std::streamsize size = file.tellg();
-    file.seekg(0, std::ios::beg);
-    std::vector<uint8_t> bytes(static_cast<size_t>(size > 0 ? size : 0));
-    if (size > 0 && !file.read(reinterpret_cast<char*>(bytes.data()), size))
+    std::vector<uint8_t> bytes;
+    int status = 404;
+    std::unordered_map<std::string, std::string> headers;
+    std::string err;
+    if (!self->ReadOrFetchBytes(urlStr, bytes, status, headers, err))
         return JS_NULL;
     return JS_NewUint8ArrayCopy(ctx, bytes.data(), bytes.size());
+}
+
+JSValue BrowserShims::JsFetchRaw(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 1)
+        return JS_NULL;
+    const char* url = JS_ToCString(ctx, argv[0]);
+    if (!url)
+        return JS_EXCEPTION;
+    const std::string urlStr(url);
+    JS_FreeCString(ctx, url);
+
+    std::vector<uint8_t> bytes;
+    int status = 404;
+    std::unordered_map<std::string, std::string> headers;
+    std::string err;
+    const bool ok = self->ReadOrFetchBytes(urlStr, bytes, status, headers, err);
+
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "ok", JS_NewBool(ctx, ok && status >= 200 && status < 300 ? 1 : 0));
+    JS_SetPropertyStr(ctx, obj, "status", JS_NewInt32(ctx, status));
+    JS_SetPropertyStr(ctx, obj, "url", JS_NewString(ctx, urlStr.c_str()));
+    JSValue hdrObj = JS_NewObject(ctx);
+    for (const auto& [k, v] : headers)
+        JS_SetPropertyStr(ctx, hdrObj, k.c_str(), JS_NewString(ctx, v.c_str()));
+    JS_SetPropertyStr(ctx, obj, "headers", hdrObj);
+    if (ok)
+        JS_SetPropertyStr(ctx, obj, "bytes", JS_NewUint8ArrayCopy(ctx, bytes.data(), bytes.size()));
+    else
+        JS_SetPropertyStr(ctx, obj, "bytes", JS_NULL);
+    return obj;
 }
 
 JSValue BrowserShims::JsDecodeImage(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
@@ -1136,24 +2515,13 @@ JSValue BrowserShims::JsDecodeImage(JSContext* ctx, JSValueConst /*thisVal*/, in
         const std::string srcStr(src);
         JS_FreeCString(ctx, src);
 
-        if (const auto it = self->m_BlobUrls.find(srcStr); it != self->m_BlobUrls.end())
-        {
-            if (!self->DecodeImageBytes(it->second.data(), it->second.size(), decoded))
-                return JS_NULL;
-        }
-        else
-        {
-            const std::filesystem::path path = self->ResolveLocalPath(srcStr);
-            std::ifstream file(path, std::ios::binary | std::ios::ate);
-            if (!file.is_open())
-                return JS_NULL;
-            const std::streamsize size = file.tellg();
-            file.seekg(0, std::ios::beg);
-            std::vector<uint8_t> bytes(static_cast<size_t>(size > 0 ? size : 0));
-            if (size <= 0 || !file.read(reinterpret_cast<char*>(bytes.data()), size) ||
-                !self->DecodeImageBytes(bytes.data(), bytes.size(), decoded))
-                return JS_NULL;
-        }
+        std::vector<uint8_t> bytes;
+        int status = 404;
+        std::unordered_map<std::string, std::string> headers;
+        std::string err;
+        if (!self->ReadOrFetchBytes(srcStr, bytes, status, headers, err) ||
+            !self->DecodeImageBytes(bytes.data(), bytes.size(), decoded))
+            return JS_NULL;
     }
 
     JSValue obj = JS_NewObject(ctx);
@@ -1172,10 +2540,13 @@ JSValue BrowserShims::JsCreateObjectUrl(JSContext* ctx, JSValueConst /*thisVal*/
     size_t len = 0;
     uint8_t* ptr = JS_GetUint8Array(ctx, &len, argv[0]);
     std::string url = "blob:lucia/" + std::to_string(self->m_NextBlobId++);
-    if (ptr && len > 0)
-        self->m_BlobUrls.emplace(url, std::vector<uint8_t>(ptr, ptr + len));
-    else
-        self->m_BlobUrls.emplace(url, std::vector<uint8_t>{});
+    {
+        std::lock_guard<std::mutex> lock(self->m_BlobMutex);
+        if (ptr && len > 0)
+            self->m_BlobUrls.emplace(url, std::vector<uint8_t>(ptr, ptr + len));
+        else
+            self->m_BlobUrls.emplace(url, std::vector<uint8_t>{});
+    }
     return JS_NewString(ctx, url.c_str());
 }
 
@@ -1186,6 +2557,7 @@ JSValue BrowserShims::JsRevokeObjectUrl(JSContext* ctx, JSValueConst /*thisVal*/
         return JS_UNDEFINED;
     if (const char* url = JS_ToCString(ctx, argv[0]))
     {
+        std::lock_guard<std::mutex> lock(self->m_BlobMutex);
         self->m_BlobUrls.erase(url);
         JS_FreeCString(ctx, url);
     }
@@ -1456,6 +2828,88 @@ JSValue BrowserShims::JsAudioStopSource(JSContext* ctx, JSValueConst /*thisVal*/
     return JS_UNDEFINED;
 }
 
+JSValue BrowserShims::JsAudioPushWorkletSamples(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 2)
+        return JS_UNDEFINED;
+    uint32_t nodeId = 0;
+    JS_ToUint32(ctx, &nodeId, argv[0]);
+
+    auto extractF32 = [ctx](JSValueConst val, std::vector<float>& out) -> bool {
+        size_t bo = 0, bl = 0, bpe = 0;
+        JSValue ab = JS_GetTypedArrayBuffer(ctx, val, &bo, &bl, &bpe);
+        if (JS_IsException(ab))
+        {
+            JSValue exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            return false;
+        }
+        size_t sz = 0;
+        uint8_t* ptr = JS_GetArrayBuffer(ctx, &sz, ab);
+        bool ok = false;
+        if (ptr && bpe == sizeof(float) && bo + bl <= sz)
+        {
+            const size_t n = bl / sizeof(float);
+            out.resize(n);
+            std::memcpy(out.data(), ptr + bo, bl);
+            ok = true;
+        }
+        JS_FreeValue(ctx, ab);
+        return ok;
+    };
+
+    std::vector<float> left, right;
+    if (!extractF32(argv[1], left) || left.empty())
+        return JS_UNDEFINED;
+    if (argc >= 3 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2]))
+        extractF32(argv[2], right);
+    self->m_AudioEngine.PushWorkletSamples(nodeId, left.data(), right.empty() ? left.data() : right.data(),
+                                             static_cast<uint32_t>(left.size()));
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsWorkerCreate(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 1)
+        return JS_NewUint32(ctx, 0);
+    const char* url = JS_ToCString(ctx, argv[0]);
+    if (!url)
+        return JS_NewUint32(ctx, 0);
+    const std::string urlStr(url);
+    JS_FreeCString(ctx, url);
+    bool isModule = (argc >= 2) && (JS_ToBool(ctx, argv[1]) > 0);
+    std::string err;
+    const uint32_t id = self->m_WorkerManager.CreateWorker(urlStr, isModule, err);
+    if (id == 0 && !err.empty())
+        return JS_ThrowTypeError(ctx, "%s", err.c_str());
+    return JS_NewUint32(ctx, id);
+}
+
+JSValue BrowserShims::JsWorkerPostMessage(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 2)
+        return JS_UNDEFINED;
+    uint32_t workerId = 0;
+    JS_ToUint32(ctx, &workerId, argv[0]);
+    SerializedJsValue payload = SerializeJsValue(ctx, argv[1]);
+    self->m_WorkerManager.PostToWorker(workerId, std::move(payload));
+    return JS_UNDEFINED;
+}
+
+JSValue BrowserShims::JsWorkerTerminate(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 1)
+        return JS_UNDEFINED;
+    uint32_t workerId = 0;
+    JS_ToUint32(ctx, &workerId, argv[0]);
+    self->m_WorkerManager.TerminateWorker(workerId);
+    return JS_UNDEFINED;
+}
+
 bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig& viewport,
                            const std::filesystem::path& baseDir, std::string& outError)
 {
@@ -1469,6 +2923,13 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
     m_ClockPaused = false;
     m_Logs.clear();
     m_AudioEngine.Initialize(viewport.EnableHardwareAudio, 48000);
+    m_WorkerManager.Initialize(
+        m_BaseDir, runtime.Config().ThreeRoot, runtime.Config().WebLibraryRoot, runtime.Config().ProjectRoot,
+        [this](std::string_view url, std::vector<uint8_t>& outBytes, std::string& err) {
+            int status = 404;
+            std::unordered_map<std::string, std::string> headers;
+            return ReadOrFetchBytes(url, outBytes, status, headers, err);
+        });
 
     JS_SetRuntimeOpaque(runtime.Runtime(), this);
 
@@ -1502,6 +2963,8 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
     JS_SetPropertyStr(m_Context, global, "__luciaUtf8Decode", JS_NewCFunction(m_Context, JsUtf8Decode, "__luciaUtf8Decode", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaReadLocalFile",
                       JS_NewCFunction(m_Context, JsReadLocalFile, "__luciaReadLocalFile", 1));
+    JS_SetPropertyStr(m_Context, global, "__luciaFetchRaw",
+                      JS_NewCFunction(m_Context, JsFetchRaw, "__luciaFetchRaw", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaDecodeImage", JS_NewCFunction(m_Context, JsDecodeImage, "__luciaDecodeImage", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaCreateObjectUrl",
                       JS_NewCFunction(m_Context, JsCreateObjectUrl, "__luciaCreateObjectUrl", 1));
@@ -1542,6 +3005,14 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
                       JS_NewCFunction(m_Context, JsAudioStartSource, "__luciaAudioStartSource", 4));
     JS_SetPropertyStr(m_Context, global, "__luciaAudioStopSource",
                       JS_NewCFunction(m_Context, JsAudioStopSource, "__luciaAudioStopSource", 2));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioPushWorkletSamples",
+                      JS_NewCFunction(m_Context, JsAudioPushWorkletSamples, "__luciaAudioPushWorkletSamples", 3));
+    JS_SetPropertyStr(m_Context, global, "__luciaWorkerCreate",
+                      JS_NewCFunction(m_Context, JsWorkerCreate, "__luciaWorkerCreate", 2));
+    JS_SetPropertyStr(m_Context, global, "__luciaWorkerPostMessage",
+                      JS_NewCFunction(m_Context, JsWorkerPostMessage, "__luciaWorkerPostMessage", 2));
+    JS_SetPropertyStr(m_Context, global, "__luciaWorkerTerminate",
+                      JS_NewCFunction(m_Context, JsWorkerTerminate, "__luciaWorkerTerminate", 1));
 
     JSValue vp = JS_NewObject(m_Context);
     JS_SetPropertyStr(m_Context, vp, "width", JS_NewInt32(m_Context, viewport.Width));
@@ -1554,11 +3025,13 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
 
     JS_FreeValue(m_Context, global);
 
-    return runtime.EvaluateScript(kDomShimScript, "<browser-shims>", outError);
+    const std::string domShimScript = std::string(kDomShimScriptPart1) + kDomShimScriptPart2;
+    return runtime.EvaluateScript(domShimScript, "<browser-shims>", outError);
 }
 
 void BrowserShims::Shutdown()
 {
+    m_WorkerManager.Shutdown();
     m_AudioEngine.Shutdown();
     if (m_Context)
     {
@@ -1569,7 +3042,10 @@ void BrowserShims::Shutdown()
     }
     m_RafCallbacks.clear();
     m_Timers.clear();
-    m_BlobUrls.clear();
+    {
+        std::lock_guard<std::mutex> lock(m_BlobMutex);
+        m_BlobUrls.clear();
+    }
     m_VirtualNowMs = 16.0;
     m_ClockPaused = false;
     if (m_Runtime && m_Runtime->Runtime())
@@ -1603,6 +3079,32 @@ bool BrowserShims::StepFrame(QuickJsRuntime& runtime, std::string& outError)
         return true;
 
     const double now = NowMs();
+
+    if (!m_WorkerManager.DrainOutboundMessages(m_Context, outError))
+        return false;
+
+    if (!m_ClockPaused)
+    {
+        JSValue g = JS_GetGlobalObject(m_Context);
+        JSValue pumpFn = JS_GetPropertyStr(m_Context, g, "__luciaPumpAudioWorklets");
+        if (JS_IsFunction(m_Context, pumpFn))
+        {
+            JSValue arg = JS_NewInt32(m_Context, 768);
+            JSValue res = JS_Call(m_Context, pumpFn, g, 1, &arg);
+            JS_FreeValue(m_Context, arg);
+            if (JS_IsException(res))
+            {
+                JS_FreeValue(m_Context, res);
+                JS_FreeValue(m_Context, pumpFn);
+                JS_FreeValue(m_Context, g);
+                outError = runtime.ConsumeException();
+                return false;
+            }
+            JS_FreeValue(m_Context, res);
+        }
+        JS_FreeValue(m_Context, pumpFn);
+        JS_FreeValue(m_Context, g);
+    }
 
     // Fire due timers
     std::vector<TimerEntry> dueTimers;

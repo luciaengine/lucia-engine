@@ -21,6 +21,7 @@ enum class AudioNodeType : uint8_t
     DynamicsCompressor,
     Oscillator,
     BufferSource,
+    WorkletStream,
 };
 
 enum class OscillatorWaveform : uint8_t
@@ -116,6 +117,7 @@ public:
     void SetSourceLoop(uint32_t nodeId, bool loop, double loopStartSec, double loopEndSec);
     void StartSource(uint32_t nodeId, double whenSec, double offsetSec = 0.0, double durationSec = -1.0);
     void StopSource(uint32_t nodeId, double whenSec);
+    void PushWorkletSamples(uint32_t nodeId, const float* left, const float* right, uint32_t frameCount);
 
     /// Advances the DSP graph by `frameCount` frames (interleaved stereo L/R) deterministically.
     void RenderFrames(float* outInterleavedStereo, uint32_t frameCount);
@@ -189,6 +191,8 @@ private:
         // Per-quantum scratch stereo buffers
         std::vector<float> Left;
         std::vector<float> Right;
+        std::vector<float> WorkletRingL;
+        std::vector<float> WorkletRingR;
         uint64_t LastEvalQuantum = 0;
         bool Visiting = false;
     };

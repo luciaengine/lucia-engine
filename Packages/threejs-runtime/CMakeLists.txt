@@ -21,6 +21,8 @@ endif()
 
 find_package(nlohmann_json CONFIG REQUIRED)
 find_path(GE_THREEJS_STB_INCLUDE_DIR "stb_image.h")
+find_path(GE_THREEJS_WGPU_INCLUDE_DIR NAMES webgpu/webgpu.h)
+find_library(GE_THREEJS_WGPU_LIBRARY NAMES wgpu_native)
 
 add_library(ThreeJsRuntimeCore STATIC
     Core/BrowserShims.cpp
@@ -30,10 +32,18 @@ add_library(ThreeJsRuntimeCore STATIC
     Core/JsEngineApi.h
     Core/NativeAbiBridge.cpp
     Core/NativeAbiBridge.h
+    Core/NativePathTracer.cpp
+    Core/NativePathTracer.h
+    Core/NativeWebGL2Context.cpp
+    Core/NativeWebGL2Context.h
     Core/NativeWebGLBridge.cpp
     Core/NativeWebGLBridge.h
     Core/NativeWebGLRenderer.cpp
     Core/NativeWebGLRenderer.h
+    Core/NativeWebGpuBridge.cpp
+    Core/NativeWebGpuBridge.h
+    Core/NativeWorkerManager.cpp
+    Core/NativeWorkerManager.h
     Core/QuickJsRuntime.cpp
     Core/QuickJsRuntime.h
     Core/ThreeJsSceneComponent.h
@@ -54,6 +64,11 @@ target_include_directories(ThreeJsRuntimeCore
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}"
         ${GE_THREEJS_STB_INCLUDE_DIR})
+if(GE_THREEJS_WGPU_INCLUDE_DIR AND GE_THREEJS_WGPU_LIBRARY)
+    target_compile_definitions(ThreeJsRuntimeCore PUBLIC GE_THREEJS_HAS_WGPU=1)
+    target_include_directories(ThreeJsRuntimeCore PUBLIC "${GE_THREEJS_WGPU_INCLUDE_DIR}")
+    target_link_libraries(ThreeJsRuntimeCore PUBLIC "${GE_THREEJS_WGPU_LIBRARY}")
+endif()
 if(_ge_use_jsc)
     target_sources(ThreeJsRuntimeCore PRIVATE
         Core/JscCompat.cpp
@@ -70,6 +85,18 @@ else()
             Engine
             qjs
             nlohmann_json::nlohmann_json)
+endif()
+if(APPLE)
+    find_library(GE_OPENGL_FRAMEWORK OpenGL REQUIRED)
+    find_library(GE_IMAGEIO_FRAMEWORK ImageIO REQUIRED)
+    find_library(GE_COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)
+    find_library(GE_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_compile_definitions(ThreeJsRuntimeCore PUBLIC GL_SILENCE_DEPRECATION=1)
+    target_link_libraries(ThreeJsRuntimeCore PUBLIC
+        ${GE_OPENGL_FRAMEWORK}
+        ${GE_IMAGEIO_FRAMEWORK}
+        ${GE_COREGRAPHICS_FRAMEWORK}
+        ${GE_COREFOUNDATION_FRAMEWORK})
 endif()
 
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))

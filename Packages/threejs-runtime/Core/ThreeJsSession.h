@@ -2,8 +2,10 @@
 
 #include "BrowserShims.h"
 #include "NativeAbiBridge.h"
+#include "NativeWebGL2Context.h"
 #include "NativeWebGLBridge.h"
 #include "NativeWebGLRenderer.h"
+#include "NativeWebGpuBridge.h"
 #include "QuickJsRuntime.h"
 #include "ThreeJsSceneMirror.h"
 
@@ -62,6 +64,9 @@ struct ThreeJsSessionStatus
     size_t MaterialCount = 0;
     size_t TextureCount = 0;
     bool WebGLActive = false;
+    bool PathTracingSupported = false;
+    bool PathTracingEnabled = false;
+    uint32_t PathTracingSamples = 0;
     bool ClockPaused = false;
     uint32_t OutputWidth = 0;
     uint32_t OutputHeight = 0;
@@ -99,6 +104,10 @@ public:
     const NativeWebGLRenderer& WebGLRenderer() const { return m_WebGLRenderer; }
     NativeWebGLBridge& WebGLBridge() { return m_WebGLBridge; }
     const NativeWebGLBridge& WebGLBridge() const { return m_WebGLBridge; }
+    NativeWebGL2Context& WebGL2Context() { return m_WebGL2Context; }
+    const NativeWebGL2Context& WebGL2Context() const { return m_WebGL2Context; }
+    NativeWebGpuBridge& WebGpuBridge() { return m_WebGpuBridge; }
+    const NativeWebGpuBridge& WebGpuBridge() const { return m_WebGpuBridge; }
     ThreeJsSceneMirror& SceneMirror() { return m_SceneMirror; }
     const ThreeJsSceneMirror& SceneMirror() const { return m_SceneMirror; }
     void RecordGpuTimingSample(double gpuMs);
@@ -111,6 +120,8 @@ private:
     NativeAbiBridge m_Bridge;
     NativeWebGLRenderer m_WebGLRenderer;
     NativeWebGLBridge m_WebGLBridge;
+    NativeWebGL2Context m_WebGL2Context;
+    NativeWebGpuBridge m_WebGpuBridge;
     bool m_AutoExecuteStandaloneWebGL = true;
 
     bool m_Running = false;

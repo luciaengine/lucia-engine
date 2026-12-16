@@ -2243,9 +2243,23 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
     if (clean == "@threert/scene" && !m_Config.ThreeRoot.empty())
         return "__lucia_threert_scene__";
     if (clean == "three/webgpu" && !m_Config.ThreeRoot.empty())
+    {
+#ifdef GE_THREEJS_HAS_WGPU
+        const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
+        if (std::filesystem::exists(realWebGpu))
+            return realWebGpu.string();
+#endif
         return "__lucia_three_webgpu__";
+    }
     if (clean == "three/tsl" && !m_Config.ThreeRoot.empty())
+    {
+#ifdef GE_THREEJS_HAS_WGPU
+        const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
+        if (std::filesystem::exists(realWebGpu))
+            return realWebGpu.string();
+#endif
         return "__lucia_three_tsl__";
+    }
     if (clean == "three/addons" && !m_Config.ThreeRoot.empty())
         return (m_Config.ThreeRoot / "examples" / "jsm" / "Addons.js").lexically_normal().string();
     constexpr std::string_view kAddonsPrefix = "three/addons/";

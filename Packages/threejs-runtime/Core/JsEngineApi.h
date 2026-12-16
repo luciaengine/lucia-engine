@@ -14,4 +14,9 @@ inline bool JS_IsArrayCtx(JSContext* /*ctx*/, JSValueConst obj)
 {
     return JS_IsArray(obj) != 0;
 }
+
+inline bool JS_IsStringCtx(JSContext* /*ctx*/, JSValueConst v)
+{
+    return JS_IsString(v) != 0;
+}
 #endif
