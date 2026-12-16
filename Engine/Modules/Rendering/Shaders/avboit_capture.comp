@@ -1,0 +1,74 @@
+#version 450
+
+#include "Includes/avboit_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uLayerColor;
+layout(set = 0, binding = 1) uniform sampler2D uLayerDepth;
+layout(set = 0, binding = 2) uniform sampler2D uOpaqueDepth;
+
+layout(std430, set = 0, binding = 3) writeonly buffer FragmentBuffer
+{
+    AvboitFragment fragments[];
+} uFragments;
+
+layout(push_constant) uniform AvboitCapturePC
+{
+    uint width;
+    uint height;
+    uint layerOffset;
+    uint hasLayerDepth;
+    float nearPlane;
+    float farPlane;
+    float minOpacity;
+    float fallbackDepthFactor;
+} pc;
+
+void main()
+{
+    const uvec2 px = gl_GlobalInvocationID.xy;
+    if (px.x >= pc.width || px.y >= pc.height)
+        return;
+
+    const uint idx = pc.layerOffset + px.y * pc.width + px.x;
+    const vec4 c = texelFetch(uLayerColor, ivec2(px), 0);
+    if (c.a <= pc.minOpacity)
+    {
+        AvboitFragment emptyFrag;
+        emptyFrag.pixelX = px.x;
+        emptyFrag.pixelY = px.y;
+        emptyFrag.linearDepth = 0.0;
+        emptyFrag.alpha = 0.0;
+        emptyFrag.colorR = 0.0;
+        emptyFrag.colorG = 0.0;
+        emptyFrag.colorB = 0.0;
+        emptyFrag.pad0 = 0.0;
+        uFragments.fragments[idx] = emptyFrag;
+        return;
+    }
+
+    float linearZ = 0.0;
+    if (pc.hasLayerDepth != 0u)
+    {
+        const float rawDepth = texelFetch(uLayerDepth, ivec2(px), 0).r;
+        linearZ = GE_AvboitLinearizeReverseZ(rawDepth, pc.nearPlane, pc.farPlane);
+    }
+    else
+    {
+        const float opqRaw = texelFetch(uOpaqueDepth, ivec2(px), 0).r;
+        const float opqZ = GE_AvboitLinearizeReverseZ(opqRaw, pc.nearPlane, pc.farPlane);
+        linearZ = clamp(opqZ * pc.fallbackDepthFactor, pc.nearPlane, pc.farPlane);
+    }
+
+    AvboitFragment frag;
+    frag.pixelX = px.x;
+    frag.pixelY = px.y;
+    frag.linearDepth = linearZ;
+    frag.alpha = clamp(c.a, 0.0, 1.0);
+    frag.colorR = max(c.r, 0.0);
+    frag.colorG = max(c.g, 0.0);
+    frag.colorB = max(c.b, 0.0);
+    frag.pad0 = 0.0;
+    uFragments.fragments[idx] = frag;
+}

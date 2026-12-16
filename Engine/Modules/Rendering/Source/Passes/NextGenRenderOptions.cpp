@@ -258,4 +258,14 @@ void SetNextGenDebugView(NextGenDebugView view)
     g_NextGenDebugView.store(view, std::memory_order_relaxed);
 }
 
+bool IsAnyNextGenGBufferConsumerActive()
+{
+    return GetDirectLightingMode() == DirectLightingMode::RestirDI ||
+           GetGiMode() == GiMode::WorldRadianceCache ||
+           GetSpecularGiMode() == SpecularGiMode::RestirSpecularGI ||
+           GetDenoiserMode() == DenoiserMode::SpatiotemporalSVGF ||
+           GetDenoisedUpscaleMode() != DenoisedUpscaleMode::Off ||
+           GetNextGenDebugView() != NextGenDebugView::Off;
+}
+
 } // namespace GameEngine::Rendering::Passes

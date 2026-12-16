@@ -47,6 +47,7 @@ struct RestirSpecularSettings
     uint32_t MaxHashCells = 0u;
     float BaseCellSize = 0.25f;
     bool EnableScreenSpaceTrace = true;
+    bool EnableRayQuery = false;
     float ScreenTraceMaxDistance = 4.0f;
     float ScreenTraceThickness = 0.25f;
     float MaxHashTraceDistance = 8.0f;

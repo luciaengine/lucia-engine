@@ -1,7 +1,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.h"
 
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/WorldRadianceCacheFeature.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -64,7 +66,10 @@ void WorldRadianceCacheNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahe
             ::GameEngine::Rendering::Passes::GiMode::WorldRadianceCache;
     if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
         return;
-    ahead.Services.EnsureFeature<WorldRadianceCacheFeature>().RequestPipelinesAhead(*device);
+    const bool enableRayQuery =
+        ahead.Services.GetRTShadowTlasSlot().IsValid() && device->GetCapabilities().supportsRayQuery;
+    ahead.Services.EnsureFeature<WorldRadianceCacheFeature>().RequestPipelinesAhead(*device, enableRayQuery);
+    ahead.Services.EnsureFeature<WorldPosReconstructFeature>().RequestPipelinesAhead(*device);
 }
 
 void WorldRadianceCacheNode::DeclareForView(ViewDeclare& d)
@@ -129,19 +134,41 @@ void WorldRadianceCacheNode::DeclareForView(ViewDeclare& d)
     settings.FrameIndex = static_cast<uint32_t>(d.Frame.FrameIndex());
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
     {
-        settings.CameraPos = glm::vec3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        const Mathematics::Vector3 camRel = (cam->renderOriginSector[3] != 0)
+            ? CameraEyeRelativeToOrigin(*cam)
+            : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        settings.CameraPos = glm::vec3(camRel.x, camRel.y, camRel.z);
         settings.ViewProj = cam->viewProjRel.GetGLM();
     }
 
+    const TlasSlotHandle tlasSlot = d.Services.GetRTShadowTlasSlot();
+    if (tlasSlot.IsValid() && device->GetCapabilities().supportsRayQuery)
+    {
+        inputs.TlasSlot = tlasSlot;
+        inputs.TlasRG = d.Frame.ImportAccelerationStructure("GI.TLAS", tlasSlot);
+        settings.EnableRayQuery = true;
+    }
+
     const RenderGraph::RGTexture explicitOut = d.ResolveTexture(m_OutputKey);
+    const RenderGraph::RGTexture passthrough = resolvePassthrough();
     auto& feature = d.Services.EnsureFeature<WorldRadianceCacheFeature>();
-    const WorldRadianceCacheOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, settings, explicitOut);
+    const WorldRadianceCacheOutputs out = feature.DeclarePasses(
+        d.Frame, *device, inputs, settings, passthrough.IsValid() ? RenderGraph::RGTexture{} : explicitOut);
     if (out.IndirectLight.IsValid())
     {
-        const RenderGraph::RGTexture passthrough = resolvePassthrough();
-        if (passthrough.IsValid() && d.IsPreExposed(passthrough))
-            d.MarkPreExposed(out.IndirectLight);
-        d.PublishTexture(m_OutputKey, out.IndirectLight);
+        RenderGraph::RGTexture published = out.IndirectLight;
+        if (passthrough.IsValid())
+        {
+            auto& compositeFeature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
+            const RenderGraph::RGTexture composited = compositeFeature.DeclareCompositePass(
+                d.Frame, *device, passthrough, out.IndirectLight, worldPos, d.RenderWidth, d.RenderHeight, 1.0f, 1.0f,
+                explicitOut);
+            if (composited.IsValid())
+                published = composited;
+            if (d.IsPreExposed(passthrough))
+                d.MarkPreExposed(published);
+        }
+        d.PublishTexture(m_OutputKey, published);
     }
     else
     {

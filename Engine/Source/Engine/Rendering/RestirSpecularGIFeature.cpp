@@ -31,6 +31,8 @@ void RestirSpecularGIFeature::ResetCachedResources()
 {
     m_LoadAttempted = false;
     m_ShadersReady = false;
+    m_RtShadersReady = false;
+    m_UsedRayQueryPath = false;
     for (auto& prog : m_Programs)
     {
         prog.Pipeline = {};
@@ -57,28 +59,41 @@ bool RestirSpecularGIFeature::EnsureResources(IDevice& device)
         "Shaders/restir_specular_trace.shaderpkg",
         "Shaders/restir_specular_reuse.shaderpkg",
         "Shaders/restir_specular_resolve.shaderpkg",
+        "Shaders/restir_specular_trace_rt.shaderpkg",
     };
     constexpr std::array<const char*, ProgramCount> names = {
         "ReSTIRSpec_Trace",
         "ReSTIRSpec_Reuse",
         "ReSTIRSpec_Resolve",
+        "ReSTIRSpec_TraceRT",
     };
 
     bool ok = true;
+    bool rtOk = device.GetCapabilities().supportsRayQuery;
     for (size_t i = 0; i < ProgramCount; ++i)
     {
+        const bool isRtVariant = (i == TraceRT);
+        if (isRtVariant && !device.GetCapabilities().supportsRayQuery)
+            continue;
+
         ShaderPackage pkg{};
         std::string error;
         if (!LoadShaderPkg(paths[i], device.PreferredShaderSource(), pkg, &error))
         {
             Logger::Log::Warning("RestirSpecularGIFeature: failed to load {}: {}", paths[i], error);
-            ok = false;
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
             continue;
         }
         const auto cs = pkg.stageBytes.find("cs");
         if (cs == pkg.stageBytes.end() || cs->second.empty())
         {
-            ok = false;
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
             continue;
         }
 
@@ -102,26 +117,38 @@ bool RestirSpecularGIFeature::EnsureResources(IDevice& device)
                 device, *prog.Meta, desc, MaterialBuilder::MergeMode::Auto, {true, 128}, patchLayout, &error))
         {
             Logger::Log::Warning("RestirSpecularGIFeature: layout failed for {}: {}", paths[i], error);
-            ok = false;
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
             continue;
         }
         prog.Pipeline = device.InternComputePipeline(std::move(desc));
-        ok &= prog.Pipeline.IsValid();
+        if (!prog.Pipeline.IsValid())
+        {
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
+        }
     }
 
     if (!m_PointSampler.IsValid())
         m_PointSampler = device.CreateSampler(SamplerDesc::PointClamp("ReSTIRSpec.PointClamp"));
 
+    m_RtShadersReady = rtOk;
     m_ShadersReady = ok && m_PointSampler.IsValid();
     return m_ShadersReady;
 }
 
-void RestirSpecularGIFeature::RequestPipelinesAhead(IDevice& device, bool enableSpatial)
+void RestirSpecularGIFeature::RequestPipelinesAhead(IDevice& device, bool enableSpatial, bool enableRayQuery)
 {
     if (!EnsureResources(device))
         return;
-    if (m_Programs[Trace].Pipeline.IsValid())
-        device.RequestComputePipeline(m_Programs[Trace].Pipeline);
+    const bool useRt = enableRayQuery && device.GetCapabilities().supportsRayQuery && m_RtShadersReady;
+    const Program traceProg = useRt ? TraceRT : Trace;
+    if (m_Programs[traceProg].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[traceProg].Pipeline);
     if (enableSpatial && m_Programs[Reuse].Pipeline.IsValid())
         device.RequestComputePipeline(m_Programs[Reuse].Pipeline);
     if (m_Programs[Resolve].Pipeline.IsValid())
@@ -235,12 +262,20 @@ RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
     const BufferHandle paramsBuf = paramsUpload.Buffer;
     const uint64_t paramsOffset = paramsUpload.Offset;
 
-    // 1. 1-spp GGX VNDF reflection trace (screen-space + hash-grid fallback) & temporal reuse
+    const TlasSlotHandle tlasSlot = inputs.TlasSlot;
+    const RenderGraph::RGAccelerationStructure tlasRG = inputs.TlasRG;
+    const bool useRayQuery =
+        settings.EnableRayQuery && tlasSlot.IsValid() && tlasRG.IsValid() &&
+        device.GetCapabilities().supportsRayQuery && m_RtShadersReady;
+    m_UsedRayQueryPath = useRayQuery;
+    const Program traceProg = useRayQuery ? TraceRT : Trace;
+
+    // 1. 1-spp GGX VNDF reflection trace (RT / screen-space + hash-grid fallback) & temporal reuse
     frame.AddComputePass(
         "ReSTIRSpec.Trace", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
         {
-            builder.UsePipeline(m_Programs[Trace].Pipeline);
+            builder.UsePipeline(m_Programs[traceProg].Pipeline);
             builder.Read(worldPosDepth, RenderGraph::RGTextureRead::Sampled);
             builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
             builder.Read(albedoMetallic, RenderGraph::RGTextureRead::Sampled);
@@ -250,17 +285,19 @@ RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
             builder.Read(effectivePrevReservoirs, RenderGraph::RGBufferRead::Storage);
             builder.Read(effectivePrevWorldPos, RenderGraph::RGTextureRead::Sampled);
             builder.Read(effectivePrevNormRough, RenderGraph::RGTextureRead::Sampled);
+            if (useRayQuery && tlasRG.IsValid())
+                builder.Read(tlasRG);
             builder.Write(traceRes, RenderGraph::RGBufferWrite::Storage);
         },
-        [this, worldPosDepth, normalRoughness, albedoMetallic, effectiveSceneColor, effectiveMotion, effectiveHashGrid,
+        [this, traceProg, worldPosDepth, normalRoughness, albedoMetallic, effectiveSceneColor, effectiveMotion, effectiveHashGrid,
          hashGridBytes, effectivePrevReservoirs, effectivePrevWorldPos, effectivePrevNormRough, traceRes, paramsBuf,
-         paramsOffset, reservoirBytes, hasHashGrid, hasHistory, groupsX, groupsY](RenderGraph::RGContext& ctx)
+         paramsOffset, reservoirBytes, hasHashGrid, hasHistory, useRayQuery, tlasSlot, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
             if (!dev || !cl)
                 return;
-            const ComputeProgram& prog = m_Programs[Trace];
+            const ComputeProgram& prog = m_Programs[traceProg];
             DescriptorSetDesc dsDesc{};
             dsDesc.layout = prog.Set0Layout;
             dsDesc.transient = true;
@@ -285,6 +322,8 @@ RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
                 hasHistory ? reservoirBytes : sizeof(RestirSpecularReservoirGPU));
             wd.AddStorageBuffer("uOutReservoirs", ctx.GetBuffer(traceRes), 0u, reservoirBytes);
             wd.AddUniformBuffer("uSpec", paramsBuf, paramsOffset, sizeof(RestirSpecularParamsGPU));
+            if (useRayQuery && !wd.TryAddAccelerationStructure("uTlas", tlasSlot))
+                return;
             wd.Flush();
 
             const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);

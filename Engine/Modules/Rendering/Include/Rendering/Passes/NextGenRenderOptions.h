@@ -115,4 +115,7 @@ enum class NextGenDebugView : uint8_t
 NextGenDebugView GetNextGenDebugView();
 void SetNextGenDebugView(NextGenDebugView view);
 
+/// True when any active next-gen pass requires the reconstructed world G-buffer slices.
+bool IsAnyNextGenGBufferConsumerActive();
+
 } // namespace GameEngine::Rendering::Passes

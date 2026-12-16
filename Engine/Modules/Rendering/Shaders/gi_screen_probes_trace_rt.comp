@@ -1,0 +1,244 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/gi_hashgrid_common.glsl"
+#include "Includes/screen_position.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosTex;
+layout(set = 0, binding = 1) uniform sampler2D uWorldNormalTex;
+
+layout(std430, set = 0, binding = 2) readonly buffer HashGridBuffer
+{
+    HashGridCellGPU cells[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer ScreenProbeBuffer
+{
+    ScreenProbeGPU probes[];
+};
+
+layout(set = 0, binding = 4) uniform sampler2D uSceneColorTex;
+
+layout(set = 0, binding = 5, std140) uniform GiScreenProbeTraceParamsBlock
+{
+    mat4 viewProj;
+    vec4 cameraPosAndBaseCellSize; // xyz = cameraPos, w = baseCellSize
+    vec4 skyRadianceAndMaxDist;    // xyz = skyRadiance, w = maxTraceDistance
+    vec4 screenTraceParams;        // x = enable, y = maxDist, z = thickness, w = steps
+    uvec4 screenAndProbeGrid;      // xy = screenSize, zw = probeGridSize
+    uvec4 counts;                  // x = tileSize, y = maxHashCells, z = raysPerProbe, w = frameIndex
+    vec4 hzbParams;                // x = hasHzb, y = maxMip, z = hzbWidth, w = hzbHeight
+} uTraceParams;
+
+layout(set = 0, binding = 6) uniform sampler2D uHzbTex;
+layout(set = 0, binding = 7) uniform accelerationStructureEXT uTlas;
+
+shared vec4 sCandPos[64];
+shared vec4 sCandNormal[64];
+shared uint sCandValid[64];
+shared uint sChosenIdx;
+
+shared vec4 sShR[64];
+shared vec4 sShG[64];
+shared vec4 sShB[64];
+
+bool GE_LookupHashGrid(vec3 queryPos, vec3 queryNormal, out vec3 outRadiance)
+{
+    uint maxHashCells = uTraceParams.counts.y;
+    if (maxHashCells == 0u)
+    {
+        outRadiance = vec3(0.0);
+        return false;
+    }
+
+    uvec2 key = GE_GiComputeKey(
+        queryPos, queryNormal, uTraceParams.cameraPosAndBaseCellSize.xyz, uTraceParams.cameraPosAndBaseCellSize.w);
+    uint baseSlot = key.x % maxHashCells;
+    for (uint probe = 0u; probe < kGiMaxProbes; ++probe)
+    {
+        uint slot = (baseSlot + probe) % maxHashCells;
+        uint slotLo = cells[slot].keyHashLo;
+        if (slotLo == 0u)
+            break;
+        if (slotLo == key.x && cells[slot].keyHashHi == key.y && cells[slot].sampleCount > 0u)
+        {
+            outRadiance = vec3(cells[slot].radianceR, cells[slot].radianceG, cells[slot].radianceB);
+            return true;
+        }
+    }
+
+    outRadiance = vec3(0.0);
+    return false;
+}
+
+bool GE_TraceRayQuery(vec3 origin, vec3 normal, vec3 rayDir, out vec3 outRadiance)
+{
+    vec3 rayOrigin = origin + normal * 0.04;
+    float maxDist = max(uTraceParams.skyRadianceAndMaxDist.w, 1.0);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, rayOrigin, 0.02, rayDir, maxDist);
+    while (rayQueryProceedEXT(rq))
+    {
+    }
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+        return false;
+
+    float tHit = rayQueryGetIntersectionTEXT(rq, true);
+    vec3 hitPos = rayOrigin + rayDir * tHit;
+    if (GE_LookupHashGrid(hitPos, -rayDir, outRadiance))
+        return true;
+
+    vec4 clip = uTraceParams.viewProj * vec4(hitPos, 1.0);
+    if (clip.w > 1e-4)
+    {
+        vec2 uv = GE_YUpNdcToViewportUV(clip.xy / clip.w);
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
+        {
+            vec4 surfPos = texture(uWorldPosTex, uv);
+            float tol = max(uTraceParams.screenTraceParams.z * 2.0, 0.35);
+            if (surfPos.w > 0.0 && length(surfPos.xyz - hitPos) < tol)
+            {
+                outRadiance = max(texture(uSceneColorTex, uv).rgb, vec3(0.0));
+                return true;
+            }
+        }
+    }
+
+    outRadiance = max(uTraceParams.skyRadianceAndMaxDist.xyz, vec3(0.0)) * 0.12;
+    return true;
+}
+
+void main()
+{
+    uvec2 tileCoord = gl_WorkGroupID.xy;
+    uvec2 probeGridSize = uTraceParams.screenAndProbeGrid.zw;
+    if (tileCoord.x >= probeGridSize.x || tileCoord.y >= probeGridSize.y)
+        return;
+
+    uvec2 screenSize = uTraceParams.screenAndProbeGrid.xy;
+    uint tileSize = uTraceParams.counts.x;
+    uint raysPerProbe = uTraceParams.counts.z;
+    uint frameIndex = uTraceParams.counts.w;
+
+    uint localIdx = gl_LocalInvocationIndex;
+    uvec2 px = tileCoord * tileSize + gl_LocalInvocationID.xy;
+    bool inScreen = (px.x < screenSize.x) && (px.y < screenSize.y);
+
+    vec4 candPos = vec4(0.0);
+    vec4 candNormal = vec4(0.0);
+    uint valid = 0u;
+    if (inScreen)
+    {
+        vec2 uv = (vec2(px) + vec2(0.5)) / vec2(screenSize);
+        candPos = texture(uWorldPosTex, uv);
+        candNormal = texture(uWorldNormalTex, uv);
+        if (candPos.w > 0.0 && dot(candNormal.xyz, candNormal.xyz) > 1e-4)
+        {
+            candNormal.xyz = normalize(candNormal.xyz);
+            valid = 1u;
+        }
+    }
+
+    sCandPos[localIdx] = candPos;
+    sCandNormal[localIdx] = candNormal;
+    sCandValid[localIdx] = valid;
+    barrier();
+
+    if (localIdx == 0u)
+    {
+        uint bestIdx = 0xFFFFFFFFu;
+        float bestScore = 1e30;
+        for (uint i = 0u; i < 64u; ++i)
+        {
+            if (sCandValid[i] != 0u)
+            {
+                float lx = float(i & 7u) - 3.5;
+                float ly = float(i >> 3u) - 3.5;
+                float score = lx * lx + ly * ly;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestIdx = i;
+                }
+            }
+        }
+        sChosenIdx = bestIdx;
+    }
+    barrier();
+
+    vec4 localShR = vec4(0.0);
+    vec4 localShG = vec4(0.0);
+    vec4 localShB = vec4(0.0);
+
+    uint chosen = sChosenIdx;
+    uint rays = max(raysPerProbe, 1u);
+    if (chosen != 0xFFFFFFFFu)
+    {
+        vec3 probePos = sCandPos[chosen].xyz;
+        vec3 probeNormal = sCandNormal[chosen].xyz;
+        vec3 skyRad = max(uTraceParams.skyRadianceAndMaxDist.xyz, vec3(0.0));
+
+        uint frameSalt = frameIndex * 1664525u + (tileCoord.x * 73856093u ^ tileCoord.y * 19349663u);
+        float jitterU = float(frameSalt & 255u) / 256.0;
+        float jitterV = float((frameSalt >> 8u) & 255u) / 256.0;
+
+        for (uint r = localIdx; r < rays; r += 64u)
+        {
+            vec2 u = vec2(
+                fract((float(r) + 0.5) / float(rays) + jitterU * (0.25 / float(rays))),
+                fract(float(r) * 0.61803398875 + jitterV));
+            vec3 rayDir = GE_GiSampleUniformHemisphere(u, probeNormal);
+
+            vec3 sampleRad = skyRad;
+            vec3 hitRad;
+            if (GE_TraceRayQuery(probePos, probeNormal, rayDir, hitRad))
+                sampleRad = hitRad;
+
+            vec4 basis = GE_GiEvalShBasis(rayDir);
+            localShR += basis * sampleRad.r;
+            localShG += basis * sampleRad.g;
+            localShB += basis * sampleRad.b;
+        }
+    }
+
+    sShR[localIdx] = localShR;
+    sShG[localIdx] = localShG;
+    sShB[localIdx] = localShB;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (localIdx < stride)
+        {
+            sShR[localIdx] += sShR[localIdx + stride];
+            sShG[localIdx] += sShG[localIdx + stride];
+            sShB[localIdx] += sShB[localIdx + stride];
+        }
+        barrier();
+    }
+
+    if (localIdx == 0u)
+    {
+        uint probeIdx = tileCoord.y * probeGridSize.x + tileCoord.x;
+        if (chosen == 0xFFFFFFFFu)
+        {
+            probes[probeIdx].positionAndDepth = vec4(0.0);
+            probes[probeIdx].normalAndValidity = vec4(0.0);
+            probes[probeIdx].shR = vec4(0.0);
+            probes[probeIdx].shG = vec4(0.0);
+            probes[probeIdx].shB = vec4(0.0);
+        }
+        else
+        {
+            float solidAngleNorm = (2.0 * kGiPi) / float(rays);
+            probes[probeIdx].positionAndDepth = sCandPos[chosen];
+            probes[probeIdx].normalAndValidity = vec4(sCandNormal[chosen].xyz, 1.0);
+            probes[probeIdx].shR = sShR[0] * solidAngleNorm;
+            probes[probeIdx].shG = sShG[0] * solidAngleNorm;
+            probes[probeIdx].shB = sShB[0] * solidAngleNorm;
+        }
+    }
+}

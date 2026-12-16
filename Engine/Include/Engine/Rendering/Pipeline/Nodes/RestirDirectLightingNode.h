@@ -21,7 +21,7 @@ class RestirDirectLightingNode final : public IRenderPipelineNode
     std::string m_Id;
     std::string m_PassthroughKey;
     std::string m_WorldPosKey = "View.WorldPosDepth";
-    std::string m_NormalRoughnessKey = "View.NormalRoughness";
+    std::string m_NormalRoughnessKey = "View.WorldNormalRoughness";
     std::string m_AlbedoMetallicKey = "View.AlbedoMetallic";
     std::string m_ShadowMaskKey = "View.ShadowVisibilityMask";
     std::string m_LightBufferKey = "LightBuffer";

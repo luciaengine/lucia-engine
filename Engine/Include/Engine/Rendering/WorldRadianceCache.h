@@ -68,6 +68,7 @@ namespace GameEngine::Engine::Renderer
         glm::mat4 ViewProj{1.0f};
         bool EnableScreenSpaceTrace = false;
         bool EnableHzbTrace = true;
+        bool EnableRayQuery = false;
         float ScreenTraceMaxDistance = 2.5f;
         float ScreenTraceThickness = 0.25f;
         uint32_t ScreenTraceSteps = 16u;

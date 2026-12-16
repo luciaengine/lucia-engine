@@ -1,0 +1,34 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uBaseColor;
+layout(set = 0, binding = 1) uniform sampler2D uAddedRadiance;
+layout(set = 0, binding = 2) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D oOutColor;
+
+layout(push_constant) uniform NextGenCompositePC
+{
+    uvec2 screenSize;
+    float baseWeight;
+    float addWeight;
+} pc;
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(pc.screenSize.x) || px.y >= int(pc.screenSize.y))
+        return;
+
+    const vec4 base = texelFetch(uBaseColor, px, 0);
+    const vec4 wd = texelFetch(uWorldPosDepth, px, 0);
+    if (wd.w <= 0.0)
+    {
+        imageStore(oOutColor, px, base);
+        return;
+    }
+
+    const vec3 added = max(texelFetch(uAddedRadiance, px, 0).rgb, vec3(0.0));
+    const vec3 combined = max(base.rgb, vec3(0.0)) * pc.baseWeight + added * pc.addWeight;
+    imageStore(oOutColor, px, vec4(combined, base.a));
+}

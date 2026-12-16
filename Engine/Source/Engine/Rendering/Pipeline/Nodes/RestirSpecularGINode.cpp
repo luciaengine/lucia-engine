@@ -1,6 +1,8 @@
 #include "Engine/Rendering/Pipeline/Nodes/RestirSpecularGINode.h"
 
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RestirSpecularGIFeature.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -59,7 +61,11 @@ void RestirSpecularGINode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead
             ::GameEngine::Rendering::Passes::SpecularGiMode::RestirSpecularGI;
     if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
         return;
-    ahead.Services.EnsureFeature<RestirSpecularGIFeature>().RequestPipelinesAhead(*device, m_SpatialNeighbors > 0u);
+    const bool enableRayQuery =
+        ahead.Services.GetRTShadowTlasSlot().IsValid() && device->GetCapabilities().supportsRayQuery;
+    ahead.Services.EnsureFeature<RestirSpecularGIFeature>().RequestPipelinesAhead(
+        *device, m_SpatialNeighbors > 0u, enableRayQuery);
+    ahead.Services.EnsureFeature<WorldPosReconstructFeature>().RequestPipelinesAhead(*device);
 }
 
 void RestirSpecularGINode::DeclareForView(ViewDeclare& d)
@@ -113,18 +119,40 @@ void RestirSpecularGINode::DeclareForView(ViewDeclare& d)
     settings.FrameIndex = static_cast<uint32_t>(d.Frame.FrameIndex());
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
     {
-        settings.CameraPos = glm::vec3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        const Mathematics::Vector3 camRel = (cam->renderOriginSector[3] != 0)
+            ? CameraEyeRelativeToOrigin(*cam)
+            : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        settings.CameraPos = glm::vec3(camRel.x, camRel.y, camRel.z);
         settings.ViewProj = cam->viewProjRel.GetGLM();
+    }
+
+    const TlasSlotHandle tlasSlot = d.Services.GetRTShadowTlasSlot();
+    if (tlasSlot.IsValid() && device->GetCapabilities().supportsRayQuery)
+    {
+        inputs.TlasSlot = tlasSlot;
+        inputs.TlasRG = d.Frame.ImportAccelerationStructure("ReSTIRSpec.TLAS", tlasSlot);
+        settings.EnableRayQuery = true;
     }
 
     const RenderGraph::RGTexture explicitOut = d.ResolveTexture(m_OutputKey);
     auto& feature = d.Services.EnsureFeature<RestirSpecularGIFeature>();
-    const RestirSpecularGIOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, settings, explicitOut);
+    const RestirSpecularGIOutputs out = feature.DeclarePasses(
+        d.Frame, *device, inputs, settings, inputs.SceneColor.IsValid() ? RenderGraph::RGTexture{} : explicitOut);
     if (out.SpecularRadiance.IsValid())
     {
-        if (inputs.SceneColor.IsValid() && d.IsPreExposed(inputs.SceneColor))
-            d.MarkPreExposed(out.SpecularRadiance);
-        d.PublishTexture(m_OutputKey, out.SpecularRadiance);
+        RenderGraph::RGTexture published = out.SpecularRadiance;
+        if (inputs.SceneColor.IsValid())
+        {
+            auto& compositeFeature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
+            const RenderGraph::RGTexture composited = compositeFeature.DeclareCompositePass(
+                d.Frame, *device, inputs.SceneColor, out.SpecularRadiance, worldPos, d.RenderWidth, d.RenderHeight,
+                1.0f, 1.0f, explicitOut);
+            if (composited.IsValid())
+                published = composited;
+            if (d.IsPreExposed(inputs.SceneColor))
+                d.MarkPreExposed(published);
+        }
+        d.PublishTexture(m_OutputKey, published);
     }
     else
     {

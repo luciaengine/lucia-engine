@@ -330,11 +330,21 @@
     },
     {
       "enabled": true,
+      "id": "WorldPosReconstruct",
+      "depth": "View.DepthResolved",
+      "sceneColor": "SceneColorOIT",
+      "worldPosOut": "View.WorldPosDepth",
+      "normalOut": "View.WorldNormalRoughness",
+      "albedoMetallicOut": "View.AlbedoMetallic",
+      "type": "WorldPosReconstruct"
+    },
+    {
+      "enabled": true,
       "id": "RestirDirectLighting",
       "passthrough": "HDRSSSR",
-      "worldPos": "View.DepthResolved",
-      "normalRoughness": "View.NormalRoughness",
-      "albedoMetallic": "SceneColorOIT",
+      "worldPos": "View.WorldPosDepth",
+      "normalRoughness": "View.WorldNormalRoughness",
+      "albedoMetallic": "View.AlbedoMetallic",
       "lightBuffer": "LightBuffer",
       "output": "HDRRestirDirect",
       "type": "RestirDirectLighting"
@@ -342,9 +352,9 @@
     {
       "enabled": true,
       "id": "WorldRadianceCache",
-      "worldPos": "View.DepthResolved",
-      "worldNormal": "View.NormalRoughness",
-      "albedoMetallic": "SceneColorOIT",
+      "worldPos": "View.WorldPosDepth",
+      "worldNormal": "View.WorldNormalRoughness",
+      "albedoMetallic": "View.AlbedoMetallic",
       "directLight": "HDRRestirDirect",
       "sceneColor": "HDRRestirDirect",
       "hzb": "View.HZB",
@@ -354,9 +364,9 @@
     {
       "enabled": true,
       "id": "RestirSpecularGI",
-      "worldPos": "View.DepthResolved",
-      "normalRoughness": "View.NormalRoughness",
-      "albedoMetallic": "SceneColorOIT",
+      "worldPos": "View.WorldPosDepth",
+      "normalRoughness": "View.WorldNormalRoughness",
+      "albedoMetallic": "View.AlbedoMetallic",
       "sceneColor": "HDRWorldRadiance",
       "output": "HDRSpecularGI",
       "type": "RestirSpecularGI"
@@ -365,8 +375,8 @@
       "enabled": true,
       "id": "SpatiotemporalDenoiser",
       "input": "HDRSpecularGI",
-      "worldPos": "View.DepthResolved",
-      "normalRoughness": "View.NormalRoughness",
+      "worldPos": "View.WorldPosDepth",
+      "normalRoughness": "View.WorldNormalRoughness",
       "output": "HDRDenoised",
       "type": "SpatiotemporalDenoiser"
     },
@@ -944,6 +954,15 @@
         "heatDistortionActive": 0.0
       },
       "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "ReactiveMask",
+      "currentColor": "HDRHeatDistortion",
+      "opaqueColor": "SceneColor",
+      "depth": "View.DepthResolved",
+      "output": "View.ReactiveMask",
+      "type": "ReactiveMask"
     },
     {
       "enabled": true,

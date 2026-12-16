@@ -10,6 +10,8 @@
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ReactiveMaskNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/WorldPosReconstructNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.h"
@@ -183,6 +185,23 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "output"},
                                          .PublishKeys = {{"output", "LDRAfterFrameInterpolation"}}});
+
+    (void)registry.RegisterNode<WorldPosReconstructNode>(
+        "WorldPosReconstruct",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {"depth", "sceneColor", "worldPosOut", "normalOut", "albedoMetallicOut"},
+            .PublishKeys = {{"worldPosOut", Names::View::WorldPosDepth},
+                            {"normalOut", Names::View::WorldNormalRoughness},
+                            {"albedoMetallicOut", Names::View::AlbedoMetallic}}});
+
+    (void)registry.RegisterNode<ReactiveMaskNode>(
+        "ReactiveMask",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {"currentColor", "opaqueColor", "motion", "depth", "output"},
+            .PublishKeys = {{"output", Names::View::ReactiveMask}},
+            .StaticPublishNames = {"ReactiveMask"}});
 
     (void)registry.RegisterNode<AdaptiveVoxelOitNode>(
         "AdaptiveVoxelOit",

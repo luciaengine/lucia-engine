@@ -1,0 +1,245 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/gi_hashgrid_common.glsl"
+#include "Includes/restir_specular_common.glsl"
+#include "Includes/screen_position.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 1) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoMetallic;
+layout(set = 0, binding = 3) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 4) uniform sampler2D uMotionVectors;
+layout(set = 0, binding = 5) uniform sampler2D uPrevWorldPosDepth;
+layout(set = 0, binding = 6) uniform sampler2D uPrevNormalRoughness;
+
+layout(std430, set = 0, binding = 7) readonly buffer HashGridBuffer
+{
+    HashGridCellGPU cells[];
+} uHashGrid;
+
+layout(std430, set = 0, binding = 8) readonly buffer PrevReservoirBuffer
+{
+    RestirSpecularReservoirGPU reservoirs[];
+} uPrevReservoirs;
+
+layout(std430, set = 0, binding = 9) writeonly buffer OutReservoirBuffer
+{
+    RestirSpecularReservoirGPU reservoirs[];
+} uOutReservoirs;
+
+layout(set = 0, binding = 10, std140) uniform RestirSpecularParamsBlock
+{
+    RestirSpecularParamsData params;
+} uSpec;
+
+layout(set = 0, binding = 11) uniform accelerationStructureEXT uTlas;
+
+layout(push_constant) uniform RestirSpecTracePC
+{
+    uint hasHistory;
+    uint hasHashGrid;
+    uint _pad0;
+    uint _pad1;
+} pc;
+
+bool GE_SpecLookupHashGrid(vec3 queryPos, vec3 queryNormal, out vec3 outRadiance)
+{
+    uint maxCells = uSpec.params.counts.z;
+    if (pc.hasHashGrid == 0u || maxCells == 0u)
+    {
+        outRadiance = vec3(0.0);
+        return false;
+    }
+
+    uvec2 key = GE_GiComputeKey(
+        queryPos, queryNormal, uSpec.params.cameraPosAndBaseCellSize.xyz, uSpec.params.cameraPosAndBaseCellSize.w);
+    uint baseSlot = key.x % maxCells;
+    for (uint probe = 0u; probe < kGiMaxProbes; ++probe)
+    {
+        uint slot = (baseSlot + probe) % maxCells;
+        uint slotLo = uHashGrid.cells[slot].keyHashLo;
+        if (slotLo == 0u)
+            break;
+        if (slotLo == key.x && uHashGrid.cells[slot].keyHashHi == key.y && uHashGrid.cells[slot].sampleCount > 0u)
+        {
+            outRadiance = vec3(
+                uHashGrid.cells[slot].radianceR,
+                uHashGrid.cells[slot].radianceG,
+                uHashGrid.cells[slot].radianceB);
+            return true;
+        }
+    }
+
+    outRadiance = vec3(0.0);
+    return false;
+}
+
+bool GE_SpecTraceRayQuery(vec3 origin, vec3 normal, vec3 rayDir, out vec3 outHitPos, out vec3 outHitNormal, out vec3 outRadiance, out float outDist)
+{
+    vec3 rayOrigin = origin + normal * 0.04;
+    float maxDist = max(uSpec.params.skyRadianceAndMaxDist.w, 1.0);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, rayOrigin, 0.02, rayDir, maxDist);
+    while (rayQueryProceedEXT(rq))
+    {
+    }
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+        return false;
+
+    float tHit = rayQueryGetIntersectionTEXT(rq, true);
+    outHitPos = rayOrigin + rayDir * tHit;
+    outHitNormal = -rayDir;
+    outDist = tHit;
+
+    if (GE_SpecLookupHashGrid(outHitPos, outHitNormal, outRadiance))
+        return true;
+
+    vec4 clip = uSpec.params.viewProj * vec4(outHitPos, 1.0);
+    if (clip.w > 1e-4)
+    {
+        vec2 uv = GE_YUpNdcToViewportUV(clip.xy / clip.w);
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
+        {
+            vec4 surfWD = texture(uWorldPosDepth, uv);
+            float tol = max(uSpec.params.traceParams.z * 2.0, 0.35);
+            if (surfWD.w > 0.0 && length(surfWD.xyz - outHitPos) < tol)
+            {
+                vec4 surfNR = texture(uNormalRoughness, uv);
+                if (length(surfNR.xyz) > 0.1)
+                    outHitNormal = normalize(surfNR.xyz);
+                outRadiance = max(texture(uSceneColor, uv).rgb, vec3(0.0));
+                return true;
+            }
+        }
+    }
+
+    outRadiance = max(uSpec.params.skyRadianceAndMaxDist.xyz, vec3(0.0)) * 0.15;
+    return true;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    uvec2 screenSize = uSpec.params.counts.xy;
+    if (pixel.x >= int(screenSize.x) || pixel.y >= int(screenSize.y))
+        return;
+
+    uint pixelIdx = uint(pixel.y) * screenSize.x + uint(pixel.x);
+    vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
+    vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
+    float nLen = length(nr.xyz);
+    float roughness = clamp(nr.a, 0.02, 1.0);
+
+    if (wd.w <= 0.0 || nLen < 0.1 || roughness > uSpec.params.traceParams.w)
+    {
+        uOutReservoirs.reservoirs[pixelIdx] = GE_SpecEmptyReservoir();
+        return;
+    }
+
+    vec3 curPos = wd.xyz;
+    vec3 N = nr.xyz / nLen;
+    vec3 camPos = uSpec.params.cameraPosAndBaseCellSize.xyz;
+    vec3 viewDir = camPos - curPos;
+    float viewLen = length(viewDir);
+    vec3 V = (viewLen > 1e-4) ? (viewDir / viewLen) : N;
+
+    vec3 T, B;
+    GE_SpecBuildBasis(N, T, B);
+    vec3 vLocal = vec3(dot(V, T), dot(V, B), max(dot(V, N), 1e-4));
+
+    uint rng = GE_SpecSeed(uvec2(pixel), uSpec.params.counts.w, 0x51a7u);
+    float alpha = max(roughness * roughness, 1e-3);
+    vec3 hLocal = GE_SpecSampleGgxVndf(vLocal, alpha, GE_SpecRand01(rng), GE_SpecRand01(rng));
+    vec3 H = normalize(T * hLocal.x + B * hLocal.y + N * hLocal.z);
+    vec3 L = reflect(-V, H);
+
+    RestirSpecularReservoirGPU cur = GE_SpecEmptyReservoir();
+    if (dot(N, L) > 1e-4)
+    {
+        vec3 hitPos = L;
+        vec3 hitNormal = -L;
+        vec3 radiance = max(uSpec.params.skyRadianceAndMaxDist.xyz, vec3(0.0));
+        float hitDist = 0.0;
+        uint flags = 1u;
+
+        vec3 rtPos, rtNorm, rtRad;
+        float rtDist;
+        if (GE_SpecTraceRayQuery(curPos, N, L, rtPos, rtNorm, rtRad, rtDist))
+        {
+            hitPos = rtPos;
+            hitNormal = rtNorm;
+            radiance = rtRad;
+            hitDist = rtDist;
+            flags = 0u;
+        }
+
+        vec3 brdf = GE_SpecEvalGgxBrdf(V, L, N, am.rgb, am.a, roughness);
+        float pHat = GE_SpecLuminance(brdf * dot(N, L) * radiance);
+        float srcPdf = max(GE_SpecPdfGgxVndf(V, H, N, roughness), 1e-5);
+        float weight = pHat / srcPdf;
+        GE_SpecUpdateReservoir(cur, vec4(hitPos, hitDist), vec4(hitNormal, 1.0), radiance, weight, pHat, flags, rng);
+        GE_SpecFinalizeReservoir(cur);
+    }
+
+    if (pc.hasHistory != 0u)
+    {
+        vec2 uv = (vec2(pixel) + vec2(0.5)) / vec2(screenSize);
+        vec2 prevUV = uv - texelFetch(uMotionVectors, pixel, 0).xy;
+        if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0)
+        {
+            ivec2 prevPx = clamp(ivec2(prevUV * vec2(screenSize)), ivec2(0), ivec2(screenSize) - ivec2(1));
+            vec4 prevWD = texelFetch(uPrevWorldPosDepth, prevPx, 0);
+            vec4 prevNR = texelFetch(uPrevNormalRoughness, prevPx, 0);
+            float relZ = abs(prevWD.w - wd.w) / max(wd.w, 1e-3);
+            float prevNLen = length(prevNR.xyz);
+            if (prevWD.w > 0.0 && relZ < 0.10 && prevNLen > 0.1 &&
+                dot(prevNR.xyz / prevNLen, N) > 0.90 &&
+                abs(prevNR.a - roughness) <= uSpec.params.reuseParams.z)
+            {
+                uint prevIdx = uint(prevPx.y) * screenSize.x + uint(prevPx.x);
+                RestirSpecularReservoirGPU prev = uPrevReservoirs.reservoirs[prevIdx];
+                if (prev.sampleCountM > 0u && prev.hitNormalAndValid.w > 0.5)
+                {
+                    uint clampedM = min(prev.sampleCountM, uint(max(uSpec.params.reuseParams.y, 1.0)));
+                    RestirSpecularReservoirGPU comb = GE_SpecEmptyReservoir();
+
+                    if (cur.hitNormalAndValid.w > 0.5)
+                    {
+                        float wCur = cur.targetPdf * cur.unbiasedWeightW * float(cur.sampleCountM);
+                        GE_SpecUpdateReservoir(
+                            comb, cur.hitPosAndDist, cur.hitNormalAndValid, cur.radianceAndWeightSum.rgb,
+                            wCur, cur.targetPdf, cur.flags, rng);
+                    }
+
+                    vec3 Lprev = ((prev.flags & 1u) != 0u)
+                        ? normalize(prev.hitPosAndDist.xyz)
+                        : normalize(prev.hitPosAndDist.xyz - curPos);
+                    if (dot(N, Lprev) > 1e-4)
+                    {
+                        vec3 brdfPrev = GE_SpecEvalGgxBrdf(V, Lprev, N, am.rgb, am.a, roughness);
+                        float pHatPrev = GE_SpecLuminance(brdfPrev * dot(N, Lprev) * prev.radianceAndWeightSum.rgb);
+                        float j = ((prev.flags & 1u) != 0u)
+                            ? 1.0
+                            : GE_SpecJacobian(curPos, prevWD.xyz, prev.hitPosAndDist.xyz, prev.hitNormalAndValid.xyz,
+                                              uSpec.params.reuseParams.w);
+                        float wPrev = pHatPrev * prev.unbiasedWeightW * float(clampedM) * j;
+                        GE_SpecUpdateReservoir(
+                            comb, prev.hitPosAndDist, prev.hitNormalAndValid, prev.radianceAndWeightSum.rgb,
+                            wPrev, pHatPrev, prev.flags, rng);
+                    }
+
+                    comb.sampleCountM = cur.sampleCountM + clampedM;
+                    GE_SpecFinalizeReservoir(comb);
+                    cur = comb;
+                }
+            }
+        }
+    }
+
+    uOutReservoirs.reservoirs[pixelIdx] = cur;
+}

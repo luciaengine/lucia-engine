@@ -3,6 +3,7 @@
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include "Logger/Logger.h"
 
@@ -64,7 +65,10 @@ void AttachWrittenSlices(const WrittenSlices& slices, RenderServices::WorldPassT
 
 Rendering::MaterialKeyword ReflectionsProvider::WorldPassKeyword(ViewDeclare& d)
 {
-    if (!d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsSSSRActive())
+    const bool needsGbuffer =
+        d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsSSSRActive() ||
+        ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive();
+    if (!needsGbuffer)
         return Rendering::MaterialKeyword::None;
 
     const auto colorTarget = d.ViewColor.IsValid() ? d.ViewColor : d.ViewResolve;
@@ -107,8 +111,9 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
         d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
     const auto* planar = d.Services.GetFeature<PlanarReflectionFeature>();
     const bool planarActive = planar && planar->HasPlanes(d.View);
+    const bool nextGenActive = ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive();
     const bool reflectionConsumer = settings.IsSSSRActive() || planarActive;
-    if (!reflectionConsumer && !normalTarget.IsValid())
+    if (!reflectionConsumer && !nextGenActive && !normalTarget.IsValid())
         return Rendering::MaterialKeyword::None;
 
     // A consumer-owned normal target wins over the blueprint's: the SSR node,
@@ -230,7 +235,7 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     {
         Rendering::RenderGraph::RGAttachmentOps al{};
         al.Load = Rendering::RenderGraph::RGLoadOp::Clear;
-        al.Store = (reflectionConsumer && !multisampled)
+        al.Store = ((reflectionConsumer || nextGenActive) && !multisampled)
                        ? Rendering::RenderGraph::RGStoreOp::Store
                        : Rendering::RenderGraph::RGStoreOp::DontCare;
         al.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 0.0f);

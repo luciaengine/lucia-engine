@@ -33,6 +33,8 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 #include "Engine/Rendering/TemporalSuperResolutionFeature.h"
 #include "Engine/Rendering/Pipeline/DeviceTemporalUpscale.h"
+#include "Engine/Rendering/Pipeline/Features/ReactiveMaskFeature.h"
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
@@ -49419,6 +49421,620 @@ TEST(RenderPipelineDeclareTests, StandaloneRenderingPassesPrewarmMipChainSRGBEnc
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, WorldPosReconstructUnprojectsDepthAndPreservesSkySentinel)
+{
+    std::unique_ptr<IDevice> ownedDevice = CreateVulkanDeviceFast();
+    if (!ownedDevice)
+        GTEST_SKIP() << "No Vulkan device available";
+    IDevice* device = ownedDevice.get();
+
+    constexpr uint32_t kWidth = 16u;
+    constexpr uint32_t kHeight = 16u;
+    constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+
+    std::vector<float> depthPixels(kPixelCount, 0.0f);
+    std::vector<uint16_t> basePixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> addPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> viewNrPixels(kPixelCount * 4u, 0u);
+    for (uint32_t y = 0u; y < kHeight; ++y)
+    {
+        for (uint32_t x = 0u; x < kWidth; ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * kWidth + x;
+            const bool isGeo = (x >= kWidth / 2u);
+            depthPixels[i] = isGeo ? 0.5f : 0.0f;
+
+            basePixels[i * 4u + 0u] = Mathematics::FloatToHalf(0.25f);
+            basePixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.50f);
+            basePixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.75f);
+            basePixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.00f);
+
+            addPixels[i * 4u + 0u] = Mathematics::FloatToHalf(1.00f);
+            addPixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.50f);
+            addPixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.25f);
+            addPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.00f);
+
+            // Octahedral +Z view normal is (0.5, 0.5); roughness is packed in .b
+            viewNrPixels[i * 4u + 0u] = Mathematics::FloatToHalf(0.50f);
+            viewNrPixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.50f);
+            viewNrPixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.25f);
+            viewNrPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.00f);
+        }
+    }
+
+    auto makeTex = [&](TextureFormat fmt, const char* dbg, const void* data, size_t bytesPerRow) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kWidth;
+        td.height = kHeight;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(fmt);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        td.debugName = dbg;
+        TextureHandle tex = device->CreateTexture(td);
+        if (tex.IsValid())
+            UploadTexture2D(device, tex, data, kWidth, kHeight, bytesPerRow, dbg);
+        return tex;
+    };
+
+    const TextureHandle depthTex = makeTex(TextureFormat::R32_FLOAT, "WPR.Depth", depthPixels.data(), kWidth * 4u);
+    const TextureHandle baseTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "WPR.Base", basePixels.data(), kWidth * 8u);
+    const TextureHandle addTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "WPR.Add", addPixels.data(), kWidth * 8u);
+    const TextureHandle nrTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "WPR.ViewNR", viewNrPixels.data(), kWidth * 8u);
+    ASSERT_TRUE(depthTex.IsValid() && baseTex.IsValid() && addTex.IsValid() && nrTex.IsValid());
+
+    const size_t rbBytes = kPixelCount * 8u;
+    BufferDesc rbDesc{};
+    rbDesc.size = rbBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle wpRb = device->CreateBuffer(rbDesc);
+    const BufferHandle normRb = device->CreateBuffer(rbDesc);
+    const BufferHandle compRb = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(wpRb.IsValid() && normRb.IsValid() && compRb.IsValid());
+
+    Engine::Renderer::WorldPosReconstructFeature feature;
+    FramePools pools(device);
+    {
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto rgDepth = frame.ImportExternalTexture("WPR.InDepth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        const auto rgBase = frame.ImportExternalTexture("WPR.InBase", baseTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgAdd = frame.ImportExternalTexture("WPR.InAdd", addTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgNr = frame.ImportExternalTexture("WPR.InNR", nrTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+
+        Engine::Renderer::WorldPosReconstructInputs inputs{};
+        inputs.Depth = rgDepth;
+        inputs.SceneColor = rgBase;
+        inputs.ViewNormalRoughness = rgNr;
+        inputs.InvViewProj = Mathematics::Matrix4x4::Identity();
+        inputs.InvView = Mathematics::Matrix4x4::Identity();
+        inputs.CameraPosRel = Mathematics::Vector3(0.0f, 0.0f, -5.0f);
+        inputs.Width = kWidth;
+        inputs.Height = kHeight;
+
+        const auto recon = feature.DeclareReconstructPasses(frame, *device, inputs);
+        ASSERT_TRUE(recon.WorldPosDepth.IsValid() && recon.WorldNormalRoughness.IsValid());
+        const auto comp = feature.DeclareCompositePass(
+            frame, *device, rgBase, rgAdd, recon.WorldPosDepth, kWidth, kHeight, 1.0f, 1.0f);
+        ASSERT_TRUE(comp.IsValid());
+
+        auto addRb = [&](RenderGraph::RGTexture tex, BufferHandle dst, const char* name)
+        {
+            const auto rgDst = frame.ImportExternalBuffer(name, dst, rbBytes);
+            frame.AddPass(
+                name, PassPhase::kDefault,
+                [tex, rgDst](RenderGraph::RGPassBuilder& p)
+                {
+                    p.Read(tex, RenderGraph::RGTextureRead::CopySrc);
+                    p.Write(rgDst, RenderGraph::RGBufferWrite::CopyDst);
+                },
+                [tex, rgDst, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+                {
+                    ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(tex), ctx.GetBuffer(rgDst), w, h, 0u, 0u, 0u, w * 8u);
+                });
+            frame.MarkOutput(rgDst);
+        };
+        addRb(recon.WorldPosDepth, wpRb, "WPR.CopyWP");
+        addRb(recon.WorldNormalRoughness, normRb, "WPR.CopyNorm");
+        addRb(comp, compRb, "WPR.CopyComp");
+        frame.Execute();
+        device->WaitForIdle();
+    }
+
+    auto readRgba = [&](BufferHandle buf, uint32_t x, uint32_t y)
+    {
+        const auto* ptr = static_cast<const uint16_t*>(device->MapBuffer(buf));
+        const size_t idx = (static_cast<size_t>(y) * kWidth + x) * 4u;
+        Mathematics::Vector4 v(
+            Mathematics::HalfToFloat(ptr[idx + 0u]),
+            Mathematics::HalfToFloat(ptr[idx + 1u]),
+            Mathematics::HalfToFloat(ptr[idx + 2u]),
+            Mathematics::HalfToFloat(ptr[idx + 3u]));
+        device->UnmapBuffer(buf);
+        return v;
+    };
+
+    const Mathematics::Vector4 skyWP = readRgba(wpRb, 2u, 8u);
+    const Mathematics::Vector4 skyComp = readRgba(compRb, 2u, 8u);
+    const Mathematics::Vector4 geoWP = readRgba(wpRb, 12u, 8u);
+    const Mathematics::Vector4 geoNorm = readRgba(normRb, 12u, 8u);
+    const Mathematics::Vector4 geoComp = readRgba(compRb, 12u, 8u);
+
+    EXPECT_FLOAT_EQ(skyWP.w, 0.0f);
+    EXPECT_NEAR(skyComp.x, 0.25f, 1e-2f);
+    EXPECT_NEAR(skyComp.y, 0.50f, 1e-2f);
+    EXPECT_NEAR(skyComp.z, 0.75f, 1e-2f);
+
+    EXPECT_NEAR(geoWP.z, 0.5f, 1e-2f);
+    EXPECT_GT(geoWP.w, 5.0f);
+    EXPECT_NEAR(geoNorm.z, 1.0f, 2e-2f);
+    EXPECT_NEAR(geoNorm.w, 0.25f, 2e-2f);
+    EXPECT_NEAR(geoComp.x, 1.25f, 2e-2f);
+    EXPECT_NEAR(geoComp.y, 1.00f, 2e-2f);
+    EXPECT_NEAR(geoComp.z, 1.00f, 2e-2f);
+
+    device->DestroyBuffer(compRb);
+    device->DestroyBuffer(normRb);
+    device->DestroyBuffer(wpRb);
+    device->DestroyTexture(nrTex);
+    device->DestroyTexture(addTex);
+    device->DestroyTexture(baseTex);
+    device->DestroyTexture(depthTex);
+    ownedDevice->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, ReactiveMaskFeatureFlagsTransparentsMotionAndEmissiveSpikes)
+{
+    std::unique_ptr<IDevice> ownedDevice = CreateVulkanDeviceFast();
+    if (!ownedDevice)
+        GTEST_SKIP() << "No Vulkan device available";
+    IDevice* device = ownedDevice.get();
+
+    constexpr uint32_t kWidth = 16u;
+    constexpr uint32_t kHeight = 16u;
+    constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+
+    std::vector<uint16_t> curPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> opqPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> mvPixels(kPixelCount * 4u, 0u);
+    std::vector<float> depthPixels(kPixelCount, 0.5f);
+
+    for (uint32_t y = 0u; y < kHeight; ++y)
+    {
+        for (uint32_t x = 0u; x < kWidth; ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * kWidth + x;
+            // Quadrant (0..7, 0..7): static opaque (cur == opq, sentinel MV = 50)
+            // Quadrant (8..15, 0..7): transparent delta (cur != opq)
+            // Quadrant (0..7, 8..15): fast motion (0.5 UV shift = 8px)
+            // Quadrant (8..15, 8..15): emissive spike (cur = 10.0)
+            const bool right = (x >= 8u);
+            const bool bottom = (y >= 8u);
+
+            float opqVal = 0.25f;
+            float curVal = 0.25f;
+            float mvX = 50.0f;
+            float mvY = 50.0f;
+            if (right && !bottom)
+            {
+                curVal = 1.6f; // transparent delta over 0.25 opaque
+            }
+            else if (!right && bottom)
+            {
+                mvX = 0.5f;
+                mvY = 0.0f; // 8px movement in 16px width
+            }
+            else if (right && bottom)
+            {
+                curVal = 12.0f;
+                opqVal = 12.0f; // pure emissive spike
+            }
+
+            for (size_t c = 0u; c < 3u; ++c)
+            {
+                curPixels[i * 4u + c] = Mathematics::FloatToHalf(curVal);
+                opqPixels[i * 4u + c] = Mathematics::FloatToHalf(opqVal);
+            }
+            curPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+            opqPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+            mvPixels[i * 4u + 0u] = Mathematics::FloatToHalf(mvX);
+            mvPixels[i * 4u + 1u] = Mathematics::FloatToHalf(mvY);
+        }
+    }
+
+    auto makeTex = [&](TextureFormat fmt, const char* dbg, const void* data, size_t bytesPerRow) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kWidth;
+        td.height = kHeight;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(fmt);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        td.debugName = dbg;
+        TextureHandle tex = device->CreateTexture(td);
+        if (tex.IsValid())
+            UploadTexture2D(device, tex, data, kWidth, kHeight, bytesPerRow, dbg);
+        return tex;
+    };
+
+    const TextureHandle curTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "RM.Cur", curPixels.data(), kWidth * 8u);
+    const TextureHandle opqTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "RM.Opq", opqPixels.data(), kWidth * 8u);
+    const TextureHandle mvTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "RM.MV", mvPixels.data(), kWidth * 8u);
+    const TextureHandle depthTex = makeTex(TextureFormat::R32_FLOAT, "RM.Depth", depthPixels.data(), kWidth * 4u);
+    ASSERT_TRUE(curTex.IsValid() && opqTex.IsValid() && mvTex.IsValid() && depthTex.IsValid());
+
+    const size_t rbBytes = kPixelCount;
+    BufferDesc rbDesc{};
+    rbDesc.size = rbBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle maskRb = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(maskRb.IsValid());
+
+    Engine::Renderer::ReactiveMaskFeature feature;
+    FramePools pools(device);
+    {
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        Engine::Renderer::ReactiveMaskInputs inputs{};
+        inputs.CurrentColor = frame.ImportExternalTexture("RM.InCur", curTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.OpaqueColor = frame.ImportExternalTexture("RM.InOpq", opqTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.MotionVectors = frame.ImportExternalTexture("RM.InMV", mvTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.Depth = frame.ImportExternalTexture("RM.InDepth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        inputs.Width = kWidth;
+        inputs.Height = kHeight;
+
+        const auto mask = feature.DeclarePass(frame, *device, inputs);
+        ASSERT_TRUE(mask.IsValid());
+        const auto rgRb = frame.ImportExternalBuffer("RM.Rb", maskRb, rbBytes);
+        frame.AddPass(
+            "RM.CopyRb", PassPhase::kDefault,
+            [mask, rgRb](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(mask, RenderGraph::RGTextureRead::CopySrc);
+                p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+            },
+            [mask, rgRb, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+            {
+                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(mask), ctx.GetBuffer(rgRb), w, h, 0u, 0u, 0u, w);
+            });
+        frame.MarkOutput(rgRb);
+        frame.Execute();
+        device->WaitForIdle();
+    }
+
+    const auto* ptr = static_cast<const uint8_t*>(device->MapBuffer(maskRb));
+    ASSERT_NE(ptr, nullptr);
+    auto readMask = [&](uint32_t x, uint32_t y) { return static_cast<float>(ptr[y * kWidth + x]) / 255.0f; };
+    EXPECT_LT(readMask(2u, 2u), 0.05f);
+    EXPECT_GT(readMask(12u, 2u), 0.50f);
+    EXPECT_GT(readMask(2u, 12u), 0.35f);
+    EXPECT_GT(readMask(12u, 12u), 0.50f);
+    device->UnmapBuffer(maskRb);
+
+    device->DestroyBuffer(maskRb);
+    device->DestroyTexture(depthTex);
+    device->DestroyTexture(mvTex);
+    device->DestroyTexture(opqTex);
+    device->DestroyTexture(curTex);
+    ownedDevice->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, AdaptiveVoxelOitLayerCaptureCompositesOverlappingLayersOrderIndependently)
+{
+    std::unique_ptr<IDevice> ownedDevice = CreateVulkanDeviceFast();
+    if (!ownedDevice)
+        GTEST_SKIP() << "No Vulkan device available";
+    IDevice* device = ownedDevice.get();
+
+    constexpr uint32_t kWidth = 16u;
+    constexpr uint32_t kHeight = 16u;
+    constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+
+    std::vector<uint16_t> bgPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> frontPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> backPixels(kPixelCount * 4u, 0u);
+    std::vector<float> opqDepth(kPixelCount, 0.01f);    // near / (z=10)
+    std::vector<float> frontDepth(kPixelCount, 0.05f);  // near=0.1 -> z=2.0m
+    std::vector<float> backDepth(kPixelCount, 0.02f);   // near=0.1 -> z=5.0m
+
+    for (size_t i = 0u; i < kPixelCount; ++i)
+    {
+        bgPixels[i * 4u + 1u] = Mathematics::FloatToHalf(1.0f);
+        bgPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+
+        frontPixels[i * 4u + 0u] = Mathematics::FloatToHalf(1.0f);
+        frontPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.5f);
+
+        backPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+        backPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.5f);
+    }
+
+    auto makeTex = [&](TextureFormat fmt, const char* dbg, const void* data, size_t bytesPerRow) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kWidth;
+        td.height = kHeight;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(fmt);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        td.debugName = dbg;
+        TextureHandle tex = device->CreateTexture(td);
+        if (tex.IsValid())
+            UploadTexture2D(device, tex, data, kWidth, kHeight, bytesPerRow, dbg);
+        return tex;
+    };
+
+    const TextureHandle bgTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "AvboitLC.Bg", bgPixels.data(), kWidth * 8u);
+    const TextureHandle opqDepthTex = makeTex(TextureFormat::R32_FLOAT, "AvboitLC.OpqD", opqDepth.data(), kWidth * 4u);
+    const TextureHandle frontTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "AvboitLC.Front", frontPixels.data(), kWidth * 8u);
+    const TextureHandle frontDepthTex = makeTex(TextureFormat::R32_FLOAT, "AvboitLC.FrontD", frontDepth.data(), kWidth * 4u);
+    const TextureHandle backTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "AvboitLC.Back", backPixels.data(), kWidth * 8u);
+    const TextureHandle backDepthTex = makeTex(TextureFormat::R32_FLOAT, "AvboitLC.BackD", backDepth.data(), kWidth * 4u);
+
+    const size_t rbBytes = kPixelCount * 8u;
+    BufferDesc rbDesc{};
+    rbDesc.size = rbBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle rbBuf = device->CreateBuffer(rbDesc);
+
+    auto runOrder = [&](bool frontFirst) -> Mathematics::Vector4
+    {
+        Engine::Renderer::AdaptiveVoxelOitFeature oit;
+        FramePools pools(device);
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(frontFirst ? 0u : 1u);
+
+        const auto rgBg = frame.ImportExternalTexture("AvLC.Bg", bgTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgOpqD = frame.ImportExternalTexture("AvLC.OpqD", opqDepthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        const auto rgFront = frame.ImportExternalTexture("AvLC.Front", frontTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgFrontD = frame.ImportExternalTexture("AvLC.FrontD", frontDepthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        const auto rgBack = frame.ImportExternalTexture("AvLC.Back", backTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgBackD = frame.ImportExternalTexture("AvLC.BackD", backDepthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+
+        const std::array<Engine::Renderer::AvboitLayerInput, 2> layers = frontFirst
+            ? std::array<Engine::Renderer::AvboitLayerInput, 2>{{{rgFront, rgFrontD, 0.99f}, {rgBack, rgBackD, 0.99f}}}
+            : std::array<Engine::Renderer::AvboitLayerInput, 2>{{{rgBack, rgBackD, 0.99f}, {rgFront, rgFrontD, 0.99f}}};
+
+        uint32_t fragCount = 0u;
+        const auto frags = oit.DeclareLayerCapturePasses(
+            frame, *device, layers, rgOpqD, kWidth, kHeight, 0.1f, 0.0f, 1e-4f, &fragCount);
+        EXPECT_EQ(fragCount, kPixelCount * 2u);
+
+        Engine::Renderer::AvboitSettings settings{};
+        settings.Enabled = true;
+        settings.SlabCount = 8u;
+        const auto out = oit.DeclarePasses(
+            frame, *device, rgBg, rgOpqD, frags, fragCount, kWidth, kHeight, 0.1f, 0.0f, settings);
+        EXPECT_TRUE(out.IsValid());
+
+        const auto rgRb = frame.ImportExternalBuffer("AvLC.Rb", rbBuf, rbBytes);
+        frame.AddPass(
+            "AvLC.CopyRb", PassPhase::kDefault,
+            [out, rgRb](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(out, RenderGraph::RGTextureRead::CopySrc);
+                p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+            },
+            [out, rgRb, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+            {
+                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(out), ctx.GetBuffer(rgRb), w, h, 0u, 0u, 0u, w * 8u);
+            });
+        frame.MarkOutput(rgRb);
+        frame.Execute();
+        device->WaitForIdle();
+
+        const auto* ptr = static_cast<const uint16_t*>(device->MapBuffer(rbBuf));
+        const size_t idx = (8u * kWidth + 8u) * 4u;
+        Mathematics::Vector4 v(
+            Mathematics::HalfToFloat(ptr[idx + 0u]),
+            Mathematics::HalfToFloat(ptr[idx + 1u]),
+            Mathematics::HalfToFloat(ptr[idx + 2u]),
+            Mathematics::HalfToFloat(ptr[idx + 3u]));
+        device->UnmapBuffer(rbBuf);
+        return v;
+    };
+
+    const Mathematics::Vector4 resA = runOrder(true);
+    const Mathematics::Vector4 resB = runOrder(false);
+    // Front red (alpha 0.5) in front of back blue (alpha 0.5) over green bg -> R > B and both orders match.
+    EXPECT_GT(resA.x, resA.z + 0.1f);
+    EXPECT_GT(resA.y, 0.1f);
+    EXPECT_NEAR(resA.x, resB.x, 1e-2f);
+    EXPECT_NEAR(resA.y, resB.y, 1e-2f);
+    EXPECT_NEAR(resA.z, resB.z, 1e-2f);
+
+    device->DestroyBuffer(rbBuf);
+    device->DestroyTexture(backDepthTex);
+    device->DestroyTexture(backTex);
+    device->DestroyTexture(frontDepthTex);
+    device->DestroyTexture(frontTex);
+    device->DestroyTexture(opqDepthTex);
+    device->DestroyTexture(bgTex);
+    ownedDevice->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, WorldRadianceCacheRayQueryOccludesSkyAgainstLiveTlas)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+            ASSERT_NE(scene, nullptr);
+            const MeshGPUHandle triangle = RegisterTestTriangle(rs, true);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(triangle);
+            ASSERT_NE(entry, nullptr);
+
+            constexpr uint32_t kWidth = 8u;
+            constexpr uint32_t kHeight = 8u;
+            constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+            std::vector<uint16_t> wpPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> nrPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> amPixels(kPixelCount * 4u, 0u);
+            for (size_t i = 0u; i < kPixelCount; ++i)
+            {
+                wpPixels[i * 4u + 3u] = Mathematics::FloatToHalf(5.0f);
+                nrPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+                nrPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.5f);
+                amPixels[i * 4u + 0u] = Mathematics::FloatToHalf(1.0f);
+                amPixels[i * 4u + 1u] = Mathematics::FloatToHalf(1.0f);
+                amPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+            }
+
+            auto makeRgba = [&](const char* dbg, const std::vector<uint16_t>& pixels)
+            {
+                TextureDesc td{};
+                td.width = kWidth;
+                td.height = kHeight;
+                td.mipLevels = 1u;
+                td.arrayLayers = 1u;
+                td.sampleCount = 1u;
+                td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+                td.debugName = dbg;
+                TextureHandle tex = device->CreateTexture(td);
+                if (tex.IsValid())
+                    UploadTexture2D(device.get(), tex, pixels.data(), kWidth, kHeight, kWidth * 8u, dbg);
+                return tex;
+            };
+
+            const TextureHandle wpTex = makeRgba("WrcRT.WP", wpPixels);
+            const TextureHandle nrTex = makeRgba("WrcRT.NR", nrPixels);
+            const TextureHandle amTex = makeRgba("WrcRT.AM", amPixels);
+            const TextureHandle zeroTex = makeRgba("WrcRT.Direct", std::vector<uint16_t>(kPixelCount * 4u, 0u));
+
+            BufferDesc rbDesc{};
+            rbDesc.size = kPixelCount * 8u;
+            rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+            rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+            const BufferHandle rbBuf = device->CreateBuffer(rbDesc);
+
+            auto measureIndirect = [&](bool withCanopy, bool& outUsedRt) -> float
+            {
+                RenderServices armRs;
+                EXPECT_TRUE(armRs.Initialize(device.get()));
+                SceneAccelerationStructureService* armScene = armRs.EnsureSceneAccelerationStructureService();
+                EXPECT_NE(armScene, nullptr);
+                const MeshGPUHandle armTri = RegisterTestTriangle(armRs, true);
+                const MeshGPUEntry* armEntry = armRs.GetMeshGPURegistry().Find(armTri);
+                EXPECT_NE(armEntry, nullptr);
+                Rendering::GPUInstance caster{};
+                caster.transform = Mathematics::Matrix4x4::Identity();
+                if (withCanopy)
+                {
+                    caster.transform.Data()[0] = 40.0f;
+                    caster.transform.Data()[5] = 40.0f;
+                    caster.transform.Data()[14] = 1.0f;
+                    caster.boundingRadius = 40.0f;
+                }
+                else
+                {
+                    caster.transform.Data()[14] = -50.0f;
+                    caster.boundingRadius = 1.0f;
+                }
+                caster.meshIndex = armEntry->gpuMeshIndex;
+                caster.flags = 1u;
+                armRs.GetGPUScene()->AddInstance(caster);
+
+                RTShadowMaskService rtService(armScene, armRs.GetGPUScene());
+                WorldRadianceCacheFeature giFeature;
+                FramePools pools(device.get());
+                float centerVal = -1.0f;
+                outUsedRt = false;
+                for (uint64_t f = 0u; f < 10u && centerVal < 0.0f; ++f)
+                {
+                    RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                    frame.BeginFrame(f);
+                    armScene->BeginFrame();
+                    rtService.Schedule(frame, 1u);
+                    const TlasSlotHandle tlasSlot = rtService.GetTlasSlot();
+                    if (tlasSlot.IsValid() && rtService.CanDeclareMaskPass())
+                    {
+                        WorldRadianceCacheInputs giIn{};
+                        giIn.WorldPosDepth = frame.ImportExternalTexture("WrcRT.WP", wpTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.WorldNormal = frame.ImportExternalTexture("WrcRT.NR", nrTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.AlbedoMetallic = frame.ImportExternalTexture("WrcRT.AM", amTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.DirectLight = frame.ImportExternalTexture("WrcRT.Dir", zeroTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.TlasSlot = tlasSlot;
+                        giIn.TlasRG = frame.ImportAccelerationStructure("WrcRT.TLAS", tlasSlot);
+                        giIn.Width = kWidth;
+                        giIn.Height = kHeight;
+
+                        WorldRadianceCacheSettings cfg{};
+                        cfg.Enabled = true;
+                        cfg.EnableRayQuery = true;
+                        cfg.EnableScreenSpaceTrace = false;
+                        cfg.SkyRadiance = glm::vec3(2.0f, 2.0f, 2.0f);
+                        cfg.MaxTraceDistance = 16.0f;
+                        cfg.ResetCache = true;
+
+                        const auto out = giFeature.DeclarePasses(frame, *device, giIn, cfg);
+                        EXPECT_TRUE(out.IndirectLight.IsValid());
+                        outUsedRt = giFeature.UsedRayQueryPath();
+
+                        const auto rgRb = frame.ImportExternalBuffer("WrcRT.Rb", rbBuf, rbDesc.size);
+                        frame.AddPass(
+                            "WrcRT.CopyRb", PassPhase::kDefault,
+                            [out, rgRb](RenderGraph::RGPassBuilder& p)
+                            {
+                                p.Read(out.IndirectLight, RenderGraph::RGTextureRead::CopySrc);
+                                p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+                            },
+                            [out, rgRb, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+                            {
+                                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(out.IndirectLight), ctx.GetBuffer(rgRb), w, h, 0u, 0u, 0u, w * 8u);
+                            });
+                        frame.MarkOutput(rgRb);
+                        frame.Execute();
+                        device->WaitForIdle();
+
+                        const auto* ptr = static_cast<const uint16_t*>(device->MapBuffer(rbBuf));
+                        const size_t idx = (4u * kWidth + 4u) * 4u;
+                        centerVal = Mathematics::HalfToFloat(ptr[idx]);
+                        device->UnmapBuffer(rbBuf);
+                    }
+                    else
+                    {
+                        frame.Execute();
+                        device->WaitForIdle();
+                    }
+                }
+                armRs.Shutdown();
+                return centerVal;
+            };
+
+            bool usedRtSky = false;
+            bool usedRtOccluded = false;
+            const float unoccludedGi = measureIndirect(false, usedRtSky);
+            const float occludedGi = measureIndirect(true, usedRtOccluded);
+            EXPECT_TRUE(usedRtSky);
+            EXPECT_TRUE(usedRtOccluded);
+            EXPECT_GT(unoccludedGi, 0.5f);
+            EXPECT_LT(occludedGi, unoccludedGi * 0.35f);
+
+            device->DestroyBuffer(rbBuf);
+            device->DestroyTexture(zeroTex);
+            device->DestroyTexture(amTex);
+            device->DestroyTexture(nrTex);
+            device->DestroyTexture(wpTex);
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
 TEST(RenderPipelineDeclareTests, ShadowMapNodePrewarmsShadowMinMaxPyramidPipelineForPcssWithoutBlocking)
 {
     const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
@@ -49542,6 +50158,154 @@ TEST(RenderPipelineDeclareTests, ShadowMapNodePrewarmsShadowMinMaxPyramidPipelin
         EXPECT_GE(scheduled, 2u);
         EXPECT_TRUE(warmAfter.contains("ShadowMinMaxPyramid"));
         EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, RestirSpecularGIRayQueryHitsOccluderInLiveTlas)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+            ASSERT_NE(scene, nullptr);
+            const MeshGPUHandle triangle = RegisterTestTriangle(rs, true);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(triangle);
+            ASSERT_NE(entry, nullptr);
+
+            Rendering::GPUInstance caster{};
+            caster.transform = Mathematics::Matrix4x4::Identity();
+            caster.transform.Data()[0] = 30.0f;
+            caster.transform.Data()[5] = 30.0f;
+            caster.transform.Data()[14] = 2.0f;
+            caster.boundingRadius = 30.0f;
+            caster.meshIndex = entry->gpuMeshIndex;
+            caster.flags = 1u;
+            rs.GetGPUScene()->AddInstance(caster);
+
+            constexpr uint32_t kWidth = 8u;
+            constexpr uint32_t kHeight = 8u;
+            constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+            std::vector<uint16_t> wpPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> nrPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> amPixels(kPixelCount * 4u, 0u);
+            for (size_t i = 0u; i < kPixelCount; ++i)
+            {
+                wpPixels[i * 4u + 3u] = Mathematics::FloatToHalf(4.0f);
+                nrPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+                nrPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.02f); // near-mirror reflection along +Z
+                amPixels[i * 4u + 0u] = Mathematics::FloatToHalf(0.9f);
+                amPixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.9f);
+                amPixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.9f);
+                amPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+            }
+
+            auto makeRgba = [&](const char* dbg, const std::vector<uint16_t>& pixels)
+            {
+                TextureDesc td{};
+                td.width = kWidth;
+                td.height = kHeight;
+                td.mipLevels = 1u;
+                td.arrayLayers = 1u;
+                td.sampleCount = 1u;
+                td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+                td.debugName = dbg;
+                TextureHandle tex = device->CreateTexture(td);
+                if (tex.IsValid())
+                    UploadTexture2D(device.get(), tex, pixels.data(), kWidth, kHeight, kWidth * 8u, dbg);
+                return tex;
+            };
+
+            const TextureHandle wpTex = makeRgba("SpecRT.WP", wpPixels);
+            const TextureHandle nrTex = makeRgba("SpecRT.NR", nrPixels);
+            const TextureHandle amTex = makeRgba("SpecRT.AM", amPixels);
+
+            BufferDesc resRbDesc{};
+            resRbDesc.size = kPixelCount * sizeof(Engine::Renderer::RestirSpecularReservoirGPU);
+            resRbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+            resRbDesc.memoryUsage = BufferMemoryUsage::Readback;
+            const BufferHandle resRbBuf = device->CreateBuffer(resRbDesc);
+
+            RTShadowMaskService rtService(scene, rs.GetGPUScene());
+            Engine::Renderer::RestirSpecularGIFeature specFeature;
+            FramePools pools(device.get());
+            bool ran = false;
+            for (uint64_t f = 0u; f < 10u && !ran; ++f)
+            {
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(f);
+                scene->BeginFrame();
+                rtService.Schedule(frame, 1u);
+                const TlasSlotHandle tlasSlot = rtService.GetTlasSlot();
+                if (tlasSlot.IsValid() && rtService.CanDeclareMaskPass())
+                {
+                    Engine::Renderer::RestirSpecularGIInputs in{};
+                    in.WorldPosDepth = frame.ImportExternalTexture("SpecRT.WP", wpTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                    in.NormalRoughness = frame.ImportExternalTexture("SpecRT.NR", nrTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                    in.AlbedoMetallic = frame.ImportExternalTexture("SpecRT.AM", amTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                    in.TlasSlot = tlasSlot;
+                    in.TlasRG = frame.ImportAccelerationStructure("SpecRT.TLAS", tlasSlot);
+                    in.Width = kWidth;
+                    in.Height = kHeight;
+
+                    Engine::Renderer::RestirSpecularSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.EnableRayQuery = true;
+                    cfg.EnableScreenSpaceTrace = false;
+                    cfg.EnableTemporalReuse = false;
+                    cfg.EnableSpatialReuse = false;
+                    cfg.CameraPos = glm::vec3(0.0f, 0.0f, 4.0f);
+                    cfg.SkyRadiance = glm::vec3(1.0f, 1.0f, 2.0f);
+                    cfg.MaxHashTraceDistance = 16.0f;
+
+                    const auto out = specFeature.DeclarePasses(frame, *device, in, cfg);
+                    EXPECT_TRUE(out.SpecularRadiance.IsValid() && out.Reservoirs.IsValid());
+                    EXPECT_TRUE(specFeature.UsedRayQueryPath());
+
+                    const auto rgRb = frame.ImportExternalBuffer("SpecRT.Rb", resRbBuf, resRbDesc.size);
+                    frame.AddPass(
+                        "SpecRT.CopyRes", PassPhase::kDefault,
+                        [out, rgRb](RenderGraph::RGPassBuilder& p)
+                        {
+                            p.Read(out.Reservoirs, RenderGraph::RGBufferRead::CopySrc);
+                            p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+                        },
+                        [out, rgRb, resRbDesc](RenderGraph::RGContext& ctx)
+                        {
+                            ctx.Cmd->CopyBuffer(ctx.GetBuffer(out.Reservoirs), ctx.GetBuffer(rgRb), resRbDesc.size);
+                        });
+                    frame.MarkOutput(rgRb);
+                    frame.Execute();
+                    device->WaitForIdle();
+                    ran = true;
+                }
+                else
+                {
+                    frame.Execute();
+                    device->WaitForIdle();
+                }
+            }
+
+            EXPECT_TRUE(ran);
+            const auto* reservoirs = static_cast<const Engine::Renderer::RestirSpecularReservoirGPU*>(device->MapBuffer(resRbBuf));
+            ASSERT_NE(reservoirs, nullptr);
+            const auto& centerRes = reservoirs[4u * kWidth + 4u];
+            EXPECT_FLOAT_EQ(centerRes.HitNormalAndValid.w, 1.0f);
+            EXPECT_EQ(centerRes.Flags & 1u, 0u); // hit TLAS triangle rather than missing to sky
+            EXPECT_NEAR(centerRes.HitPosAndDist.w, 1.96f, 0.25f);
+            device->UnmapBuffer(resRbBuf);
+
+            device->DestroyBuffer(resRbBuf);
+            device->DestroyTexture(amTex);
+            device->DestroyTexture(nrTex);
+            device->DestroyTexture(wpTex);
+        }
         rs.Shutdown();
     }
     device->Shutdown();

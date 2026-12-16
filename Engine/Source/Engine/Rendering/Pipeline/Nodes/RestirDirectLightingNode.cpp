@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
 
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RestirDirectLightingFeature.h"
@@ -65,6 +66,7 @@ void RestirDirectLightingNode::RequestPipelinesAhead(const ViewPipelinesAhead& a
         ahead.Services.GetRTShadowTlasSlot().IsValid() && device->GetCapabilities().supportsRayQuery;
     ahead.Services.EnsureFeature<RestirDirectLightingFeature>().RequestPipelinesAhead(
         *device, enableRayQuery, m_EnableDenoise);
+    ahead.Services.EnsureFeature<WorldPosReconstructFeature>().RequestPipelinesAhead(*device);
 }
 
 void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
@@ -134,15 +136,26 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
     }
 
     const RenderGraph::RGTexture explicitOut = d.ResolveTexture(m_OutputKey);
+    const RenderGraph::RGTexture passthrough =
+        !m_PassthroughKey.empty() ? d.ResolveTexture(m_PassthroughKey) : RenderGraph::RGTexture{};
     auto& feature = d.Services.EnsureFeature<RestirDirectLightingFeature>();
-    const RestirDiOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, settings, explicitOut);
+    const RestirDiOutputs out = feature.DeclarePasses(
+        d.Frame, *device, inputs, settings, passthrough.IsValid() ? RenderGraph::RGTexture{} : explicitOut);
     if (out.DirectLighting.IsValid())
     {
-        const RenderGraph::RGTexture passthrough =
-            !m_PassthroughKey.empty() ? d.ResolveTexture(m_PassthroughKey) : d.ResolveTexture(m_AlbedoMetallicKey);
-        if (passthrough.IsValid() && d.IsPreExposed(passthrough))
-            d.MarkPreExposed(out.DirectLighting);
-        d.PublishTexture(m_OutputKey, out.DirectLighting);
+        RenderGraph::RGTexture published = out.DirectLighting;
+        if (passthrough.IsValid())
+        {
+            auto& compositeFeature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
+            const RenderGraph::RGTexture composited = compositeFeature.DeclareCompositePass(
+                d.Frame, *device, passthrough, out.DirectLighting, worldPos, d.RenderWidth, d.RenderHeight, 1.0f, 1.0f,
+                explicitOut);
+            if (composited.IsValid())
+                published = composited;
+            if (d.IsPreExposed(passthrough))
+                d.MarkPreExposed(published);
+        }
+        d.PublishTexture(m_OutputKey, published);
     }
     else
     {

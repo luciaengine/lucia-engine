@@ -648,11 +648,15 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     inputs.Color = input;
     inputs.Depth = d.ViewDepthResolved;
     inputs.Motion = motion;
-    inputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
-    inputs.AlbedoMetallic = d.ResolveTexture("View.AlbedoMetallic");
+    inputs.ReactiveMask = d.ResolveTexture(Names::View::ReactiveMask);
+    if (!inputs.ReactiveMask.IsValid())
+        inputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
+    inputs.AlbedoMetallic = d.ResolveTexture(Names::View::AlbedoMetallic);
     if (!inputs.AlbedoMetallic.IsValid())
         inputs.AlbedoMetallic = input;
-    inputs.NormalRoughness = d.ResolveTexture(Names::View::NormalRoughness);
+    inputs.NormalRoughness = d.ResolveTexture(Names::View::WorldNormalRoughness);
+    if (!inputs.NormalRoughness.IsValid())
+        inputs.NormalRoughness = d.ResolveTexture(Names::View::NormalRoughness);
     inputs.Output = outColor;
     inputs.Exposure = exposure;
     inputs.RenderWidth = renderWidth;
@@ -750,7 +754,9 @@ bool TemporalAANode::DeclareTemporalSuperResolution(
     tsrInputs.ColorInput = input;
     tsrInputs.DepthInput = d.ViewDepthResolved;
     tsrInputs.MotionVectors = motion;
-    tsrInputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
+    tsrInputs.ReactiveMask = d.ResolveTexture(Names::View::ReactiveMask);
+    if (!tsrInputs.ReactiveMask.IsValid())
+        tsrInputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
     tsrInputs.PrevHistory = historyRead;
     tsrInputs.RenderWidth = renderWidth;
     tsrInputs.RenderHeight = renderHeight;

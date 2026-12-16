@@ -1,6 +1,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
 
 #include "Engine/Rendering/AdaptiveVoxelOitFeature.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -78,8 +79,7 @@ void AdaptiveVoxelOitNode::DeclareForView(ViewDeclare& d)
     const RenderGraph::RGTexture output = d.ResolveTexture(m_OutputKey);
     const PipelineBufferBindingRG fragBuf = d.ResolveBuffer(m_FragmentBufferKey);
     IDevice* device = d.Services.GetDevice();
-    if (!device || !depth.IsValid() || !fragBuf.Graph.IsValid() || fragBuf.Size < sizeof(AvboitFragment) ||
-        d.RenderWidth == 0u || d.RenderHeight == 0u)
+    if (!device || !depth.IsValid() || d.RenderWidth == 0u || d.RenderHeight == 0u)
     {
         d.PublishTexture(m_OutputKey, opaqueColor);
         return;
@@ -88,15 +88,37 @@ void AdaptiveVoxelOitNode::DeclareForView(ViewDeclare& d)
     const CameraRanges ranges = d.Services.Views().FindCameraRanges(d.View.cameraId);
     const float nearPlane = (ranges.Near > 1e-4f) ? ranges.Near : 0.1f;
     const float farPlane = (ranges.CullingRange > nearPlane) ? ranges.CullingRange : 1000.0f;
-    const uint32_t fragmentCount = static_cast<uint32_t>(fragBuf.Size / sizeof(AvboitFragment));
+
+    auto& feature = d.Services.EnsureFeature<AdaptiveVoxelOitFeature>();
+    RenderGraph::RGBuffer activeFragments = fragBuf.Graph;
+    uint32_t fragmentCount =
+        (fragBuf.Graph.IsValid() && fragBuf.Size >= sizeof(AvboitFragment))
+            ? static_cast<uint32_t>(fragBuf.Size / sizeof(AvboitFragment))
+            : 0u;
+
+    if (fragmentCount == 0u)
+    {
+        const RenderGraph::RGTexture transLayer = d.ResolveTexture(Names::View::AvboitTransparentLayer);
+        if (transLayer.IsValid())
+        {
+            const AvboitLayerInput layer{transLayer, {}, 0.99f};
+            activeFragments = feature.DeclareLayerCapturePasses(
+                d.Frame, *device, {&layer, 1u}, depth, d.RenderWidth, d.RenderHeight, nearPlane, farPlane, 1e-4f,
+                &fragmentCount);
+        }
+    }
+    if (!activeFragments.IsValid() || fragmentCount == 0u)
+    {
+        d.PublishTexture(m_OutputKey, opaqueColor);
+        return;
+    }
 
     AvboitSettings settings{};
     settings.Enabled = true;
     settings.SlabCount = m_VoxelSlices;
 
-    auto& feature = d.Services.EnsureFeature<AdaptiveVoxelOitFeature>();
     const RenderGraph::RGTexture result = feature.DeclarePasses(
-        d.Frame, *device, opaqueColor, depth, fragBuf.Graph, fragmentCount, d.RenderWidth, d.RenderHeight, nearPlane,
+        d.Frame, *device, opaqueColor, depth, activeFragments, fragmentCount, d.RenderWidth, d.RenderHeight, nearPlane,
         farPlane, settings, output);
     if (result.IsValid())
     {

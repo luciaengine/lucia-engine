@@ -20,7 +20,7 @@ class WorldRadianceCacheNode final : public IRenderPipelineNode
   private:
     std::string m_Id;
     std::string m_WorldPosKey = "View.WorldPosDepth";
-    std::string m_WorldNormalKey = "View.NormalRoughness";
+    std::string m_WorldNormalKey = "View.WorldNormalRoughness";
     std::string m_AlbedoMetallicKey = "View.AlbedoMetallic";
     std::string m_DirectLightKey = "DirectLight";
     std::string m_SceneColorKey = "HDRSceneColor";
