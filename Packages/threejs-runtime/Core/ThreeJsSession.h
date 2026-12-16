@@ -69,6 +69,7 @@ struct ThreeJsSessionStatus
     size_t WebGpuShaderModules = 0;
     bool PathTracingSupported = false;
     bool PathTracingEnabled = false;
+    bool PathTracingDenoise = true;
     uint32_t PathTracingSamples = 0;
     bool ClockPaused = false;
     uint32_t OutputWidth = 0;

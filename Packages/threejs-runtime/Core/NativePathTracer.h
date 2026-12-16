@@ -20,6 +20,9 @@ struct WebGLPathTracingSettings
     bool Accumulate = true;
     float Exposure = 1.0f;
     float SkyIntensity = 1.0f;
+    bool Denoise = true;
+    float DenoiseStrength = 1.0f;
+    uint32_t DenoiseIterations = 3;
 };
 
 struct PathTraceGeometryData
@@ -88,6 +91,7 @@ public:
 
 private:
     static constexpr uint32_t kRingCount = 3;
+    static constexpr uint32_t kMaxDenoisePasses = 5;
 
     struct BlasGeometryEntry
     {
@@ -114,6 +118,8 @@ private:
         Rendering::BufferHandle PtLightsBuf{};
         size_t PtLightsCap = 0;
         Rendering::DescriptorSetHandle DescSet{};
+        Rendering::BufferHandle DenoiseParamsUbo[kMaxDenoisePasses]{};
+        Rendering::DescriptorSetHandle DenoiseDescSet[kMaxDenoisePasses]{};
     };
 
     bool EnsureInitialized();
@@ -131,6 +137,8 @@ private:
 
     Rendering::DescriptorSetLayoutDesc m_Set0Layout{};
     Rendering::PipelineHandle m_Pipeline{};
+    Rendering::DescriptorSetLayoutDesc m_DenoiseSet0Layout{};
+    Rendering::PipelineHandle m_DenoisePipeline{};
     Rendering::TlasSlotHandle m_TlasSlot{};
 
     std::unordered_map<uint32_t, BlasGeometryEntry> m_Geometries;
@@ -142,15 +150,28 @@ private:
     Rendering::BufferHandle m_GlobalIndicesBuf{};
     size_t m_GlobalIndicesCap = 0;
 
-    Rendering::BufferHandle m_AccumBuf{};
-    size_t m_AccumCap = 0;
+    Rendering::BufferHandle m_AccumBuf[2]{};
+    size_t m_AccumCap[2]{};
+    Rendering::BufferHandle m_GuideBuf[2]{};
+    size_t m_GuideCap[2]{};
+    Rendering::BufferHandle m_MomentsBuf[2]{};
+    size_t m_MomentsCap[2]{};
+    Rendering::BufferHandle m_DenoisePingBuf{};
+    size_t m_DenoisePingCap = 0;
+    Rendering::BufferHandle m_DenoisePongBuf{};
+    size_t m_DenoisePongCap = 0;
     Rendering::BufferHandle m_OutputRgbaBuf{};
     size_t m_OutputRgbaCap = 0;
 
     RingSlot m_Rings[kRingCount]{};
     uint32_t m_RingCursor = 0;
 
-    uint64_t m_LastFrameHash = 0;
+    uint32_t m_HistoryIndex = 0;
+    float m_PrevViewProj[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float m_PrevCameraPos[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    bool m_HasPrevCamera = false;
+    uint64_t m_LastSceneHash = 0;
+    uint64_t m_LastCameraHash = 0;
     uint32_t m_AccumulatedSamples = 0;
     uint32_t m_FrameIndex = 0;
 };

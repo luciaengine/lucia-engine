@@ -379,6 +379,7 @@ void PackForwardLightDirectionals(std::span<const ExtractedLight> sortedLights, 
 
 const PostProcessSettings RenderServices::kDefaultPostProcess{};
 const ResolvedShadowSettings RenderServices::kDefaultShadowSettings{};
+const ResolvedPathTracingSettings RenderServices::kDefaultPathTracingSettings{};
 
 void RenderServices::SetWorldPostProcessSettings(uint64 worldId, const PostProcessSettings& settings)
 {
@@ -403,6 +404,19 @@ const ResolvedShadowSettings& RenderServices::GetWorldShadowSettings(uint64 worl
     const auto it = m_WorldShadowSettings.find(worldId);
     if (it == m_WorldShadowSettings.end())
         return kDefaultShadowSettings;
+    return it->second;
+}
+
+void RenderServices::SetWorldPathTracingSettings(uint64 worldId, const ResolvedPathTracingSettings& settings)
+{
+    m_WorldPathTracingSettings[worldId] = settings;
+}
+
+const ResolvedPathTracingSettings& RenderServices::GetWorldPathTracingSettings(uint64 worldId) const
+{
+    const auto it = m_WorldPathTracingSettings.find(worldId);
+    if (it == m_WorldPathTracingSettings.end())
+        return kDefaultPathTracingSettings;
     return it->second;
 }
 

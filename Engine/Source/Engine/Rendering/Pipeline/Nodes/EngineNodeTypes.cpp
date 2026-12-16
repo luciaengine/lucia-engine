@@ -19,6 +19,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/LightUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/OcclusionCullP2Node.h"
 #include "Engine/Rendering/Pipeline/Nodes/OutlineNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/PathTracingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RainStreaksNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/PixelPerfectUpscaleNode.h"
@@ -135,6 +136,14 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
                                          .PublishKeys = {{"output", "HDRSSSR"}},
                                          .StaticPublishNames = {Names::View::DepthResolvedPostOcean,
                                                                 Names::View::SSRHiZ}});
+
+    (void)registry.Register(
+        "PathTracing",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<PathTracingNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "output"},
+                                         .PublishKeys = {{"output", "HDRPathTrace"}}});
 
     (void)registry.Register(
         "FidelityFXDepthOfField",

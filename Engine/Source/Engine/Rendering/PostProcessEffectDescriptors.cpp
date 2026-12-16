@@ -56,6 +56,7 @@
 #include "Components/Rendering/PostProcessEffects/ExposureAdjustmentEffect.h"
 #include "Components/Rendering/PostProcessEffects/FastBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
+#include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeatDistortionEffect.h"
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
@@ -488,6 +489,33 @@ constexpr EffectFieldIO kShadowSettingsIO[]{
     {.FieldName = "DepthBias", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 0.01f},
     {.FieldName = "NormalBias", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 5.0f},
     {.FieldName = "ScreenSpaceShadowThickness", .HasClamp = true, .ClampMin = 0.0001f, .ClampMax = 0.05f},
+};
+
+constexpr EffectFieldIO kPathTracingIO[]{
+    {.FieldName = "MaxBounces",
+     .HasClamp = true,
+     .ClampMin = static_cast<float>(Components::PathTracingEffect::kMaxBouncesMin),
+     .ClampMax = static_cast<float>(Components::PathTracingEffect::kMaxBouncesMax)},
+    {.FieldName = "SamplesPerPixel",
+     .HasClamp = true,
+     .ClampMin = static_cast<float>(Components::PathTracingEffect::kSamplesPerPixelMin),
+     .ClampMax = static_cast<float>(Components::PathTracingEffect::kSamplesPerPixelMax)},
+    {.FieldName = "DenoiseStrength",
+     .HasClamp = true,
+     .ClampMin = 0.0f,
+     .ClampMax = Components::PathTracingEffect::kDenoiseStrengthMax},
+    {.FieldName = "DenoiseIterations",
+     .HasClamp = true,
+     .ClampMin = static_cast<float>(Components::PathTracingEffect::kDenoiseIterationsMin),
+     .ClampMax = static_cast<float>(Components::PathTracingEffect::kDenoiseIterationsMax)},
+    {.FieldName = "SkyIntensity",
+     .HasClamp = true,
+     .ClampMin = 0.05f,
+     .ClampMax = Components::PathTracingEffect::kSkyIntensityMax},
+    {.FieldName = "RadianceClamp",
+     .HasClamp = true,
+     .ClampMin = 1.0f,
+     .ClampMax = Components::PathTracingEffect::kRadianceClampMax},
 };
 
 constexpr EffectFieldIO kDepthPixelationIO[]{
@@ -2061,6 +2089,45 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.ShadowSettings.SplitLambda = Math::Clamp01(shadow->SplitLambda);
                 out.ShadowSettings.DepthBias = std::clamp(shadow->DepthBias, 0.0f, 0.01f);
                 out.ShadowSettings.NormalBias = std::clamp(shadow->NormalBias, 0.0f, 5.0f);
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<PathTracingEffect>(),
+        .ComponentName = "PathTracingEffect",
+        .DisplayName = "Path Tracing",
+        .Description = "Hardware ray-traced path tracing with edge-avoiding A-Trous denoiser",
+        .IconPath = "Icons/PostFX/ShadowSettings.svg",
+        .FieldIO = kPathTracingIO,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* pt = world.GetComponent<GameEngine::Components::PathTracingEffect>(entity);
+                pt && pt->Enabled)
+            {
+                out.HasPathTracing = true;
+                out.PathTracing.HasOverride = true;
+                out.PathTracing.Enabled = true;
+                out.PathTracing.MaxBounces = std::clamp(
+                    pt->MaxBounces, Components::PathTracingEffect::kMaxBouncesMin,
+                    Components::PathTracingEffect::kMaxBouncesMax);
+                out.PathTracing.SamplesPerPixel = std::clamp(
+                    pt->SamplesPerPixel, Components::PathTracingEffect::kSamplesPerPixelMin,
+                    Components::PathTracingEffect::kSamplesPerPixelMax);
+                out.PathTracing.Accumulate = pt->Accumulate;
+                out.PathTracing.Denoise = pt->Denoise;
+                out.PathTracing.DenoiseStrength = std::clamp(
+                    pt->DenoiseStrength, 0.0f, Components::PathTracingEffect::kDenoiseStrengthMax);
+                out.PathTracing.DenoiseIterations = std::clamp(
+                    pt->DenoiseIterations, Components::PathTracingEffect::kDenoiseIterationsMin,
+                    Components::PathTracingEffect::kDenoiseIterationsMax);
+                out.PathTracing.SkyIntensity = std::clamp(
+                    pt->SkyIntensity, 0.05f, Components::PathTracingEffect::kSkyIntensityMax);
+                out.PathTracing.RadianceClamp = std::clamp(
+                    pt->RadianceClamp, 1.0f, Components::PathTracingEffect::kRadianceClampMax);
             }
         },
     });

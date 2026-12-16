@@ -43,6 +43,9 @@ struct ThreeJsScene
     bool PathTracingAccumulate = true;
     float PathTracingExposure = 1.0f;
     float PathTracingSkyIntensity = 1.0f;
+    bool PathTracingDenoise = true;
+    float PathTracingDenoiseStrength = 1.0f;
+    std::uint32_t PathTracingDenoiseIterations = 3;
     std::uint32_t OverrideCount = 0;
     std::array<ThreeJsNodeOverrideEntry, kMaxNodeOverrides> Overrides{};
 };

@@ -66,6 +66,7 @@ nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool 
         {"webgpuShaderModules", status.WebGpuShaderModules},
         {"pathTracingSupported", status.PathTracingSupported},
         {"pathTracingEnabled", status.PathTracingEnabled},
+        {"pathTracingDenoise", status.PathTracingDenoise},
         {"pathTracingSamples", status.PathTracingSamples},
         {"clockPaused", status.ClockPaused},
         {"outputWidth", status.OutputWidth},
@@ -125,7 +126,8 @@ bool Normalize3(float v[3])
 }
 
 EditCameraOverride BuildEditCameraOverride(const Editor::EditorSceneViewCameraSnapshot& snap,
-                                         const AppCameraSnapshot& appCam)
+                                         const AppCameraSnapshot& appCam, uint32_t targetWidth,
+                                         uint32_t targetHeight)
 {
     EditCameraOverride ov{};
     ov.Enabled = true;
@@ -206,8 +208,14 @@ EditCameraOverride BuildEditCameraOverride(const Editor::EditorSceneViewCameraSn
 
     // Standard OpenGL RH [-1, 1] clip Z projection matrix (GlslTranspiler maps [-1, 1] -> [0, 1]).
     std::fill(std::begin(ov.ProjectionMatrix), std::end(ov.ProjectionMatrix), 0.0f);
-    const float w = static_cast<float>(std::max(snap.ViewportWidth, 2u));
-    const float h = static_cast<float>(std::max(snap.ViewportHeight, 2u));
+    // Match the Three.js output texture aspect whenever available so square-texel cover display and
+    // Lucia overlay gizmos (which both project against outW/outH) never squeeze or stretch meshes.
+    const float w = (targetWidth >= 2u && targetHeight >= 2u)
+                        ? static_cast<float>(targetWidth)
+                        : static_cast<float>(std::max(snap.ViewportWidth, 2u));
+    const float h = (targetWidth >= 2u && targetHeight >= 2u)
+                        ? static_cast<float>(targetHeight)
+                        : static_cast<float>(std::max(snap.ViewportHeight, 2u));
     const float aspect = w / h;
     // Reversed-Z [1, 0] preserves full float32 depth separation across the entire range,
     // so keep the tight near clip without inflating it based on camera distance.
@@ -442,6 +450,9 @@ WebGLPathTracingSettings PathTracingSettingsFromComponent(const Components::Thre
     s.Accumulate = comp.PathTracingAccumulate;
     s.Exposure = std::max(0.05f, comp.PathTracingExposure);
     s.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
+    s.Denoise = comp.PathTracingDenoise;
+    s.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
+    s.DenoiseIterations = std::clamp(comp.PathTracingDenoiseIterations, 1u, 5u);
     return s;
 }
 
@@ -453,6 +464,9 @@ void WritePathTracingSettingsToComponent(const WebGLPathTracingSettings& s, Comp
     comp.PathTracingAccumulate = s.Accumulate;
     comp.PathTracingExposure = std::max(0.05f, s.Exposure);
     comp.PathTracingSkyIntensity = std::max(0.05f, s.SkyIntensity);
+    comp.PathTracingDenoise = s.Denoise;
+    comp.PathTracingDenoiseStrength = std::clamp(s.DenoiseStrength, 0.0f, 2.0f);
+    comp.PathTracingDenoiseIterations = std::clamp(s.DenoiseIterations, 1u, 5u);
 }
 
 class ThreeJsLiveStatusLabel final : public Label
@@ -498,7 +512,7 @@ private:
         const ThreeJsSessionStatus st = m_Session->GetStatus();
         std::string backend = "Idle";
         if (st.PathTracingEnabled && st.PathTracingSupported)
-            backend = "Hardware Path Tracer";
+            backend = st.PathTracingDenoise ? "Hardware Path Tracer (Denoised)" : "Hardware Path Tracer";
         else if (st.WebGpuActive)
             backend = "WebGPU (wgpu-native)";
         else if (st.WebGL2Active)
@@ -760,9 +774,14 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                 const bool initialAccum = livePt.Accumulate;
                 const float initialExposure = std::clamp(livePt.Exposure, 0.05f, 4.0f);
                 const float initialSky = std::clamp(livePt.SkyIntensity, 0.05f, 4.0f);
+                const bool initialDenoise = livePt.Denoise;
+                const float initialDenoiseStrength = std::clamp(livePt.DenoiseStrength, 0.0f, 2.0f);
+                const uint32_t initialDenoiseIters = std::clamp(livePt.DenoiseIterations, 1u, 5u);
 
                 std::vector<UIElement*> dependentControls;
-                auto setDependentEnabled = std::make_shared<std::function<void(bool)>>();
+                std::vector<UIElement*> denoiseControls;
+                auto enabledState = std::make_shared<std::pair<bool, bool>>(initialPtEnabled, initialDenoise);
+                auto setDependentEnabled = std::make_shared<std::function<void()>>();
 
                 auto applyLiveFromWorld = [this, alive, resolveWorld, entity]() {
                     const auto lock = alive.lock();
@@ -777,11 +796,12 @@ void ThreeJsEditorPlugin::RegisterInspectors()
 
                 InspectorDrag::AddToggleRow(
                     ptPtr, "Enable Path Tracing", initialPtEnabled,
-                    [mutateComp, applyLiveFromWorld, setDependentEnabled](bool v) {
+                    [mutateComp, applyLiveFromWorld, enabledState, setDependentEnabled](bool v) {
                         mutateComp([v](Components::ThreeJsScene& c) { c.PathTracingEnabled = v; }, /*dirty=*/true);
                         applyLiveFromWorld();
+                        enabledState->first = v;
                         if (*setDependentEnabled)
-                            (*setDependentEnabled)(v);
+                            (*setDependentEnabled)();
                     },
                     "Render Three.js meshes with hardware ray-traced shadows, reflections, and indirect light");
 
@@ -893,6 +913,70 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     dependentControls.push_back(row.Slider);
                 }
 
+                // GPU A-Trous Denoiser
+                {
+                    Toggle* denoiseToggle = InspectorDrag::AddToggleRow(
+                        ptPtr, "Denoiser", initialDenoise,
+                        [mutateComp, applyLiveFromWorld, enabledState, setDependentEnabled](bool v) {
+                            mutateComp([v](Components::ThreeJsScene& c) { c.PathTracingDenoise = v; },
+                                       /*dirty=*/true);
+                            applyLiveFromWorld();
+                            enabledState->second = v;
+                            if (*setDependentEnabled)
+                                (*setDependentEnabled)();
+                        },
+                        "Edge-avoiding A-Trous wavelet denoiser guided by primary-hit normals, depth, and albedo");
+                    dependentControls.push_back(denoiseToggle);
+                }
+
+                // Denoise Strength
+                {
+                    auto applyStrength = [mutateComp, applyLiveFromWorld](float v) {
+                        const float clamped = std::clamp(v, 0.0f, 2.0f);
+                        mutateComp([clamped](Components::ThreeJsScene& c) { c.PathTracingDenoiseStrength = clamped; },
+                                   /*dirty=*/true);
+                        applyLiveFromWorld();
+                    };
+                    auto row = InspectorDrag::AddFloatSliderRow(
+                        ptPtr, "Denoise Strength", initialDenoiseStrength, 0.0f, 2.0f, applyStrength, applyStrength,
+                        "Edge-stopping filter relaxation factor for Monte Carlo noise removal");
+                    denoiseControls.push_back(row.Slider);
+                }
+
+                // Denoise Passes
+                {
+                    auto row = InspectorDrag::AddSliderWithIntValueRow(
+                        ptPtr, "Denoise Passes", static_cast<int>(initialDenoiseIters), 1, 5,
+                        "Number of A-Trous wavelet filter iterations (1..5)");
+                    denoiseControls.push_back(row.Slider);
+                    Slider* sl = row.Slider;
+                    IntField* vf = row.ValueField;
+                    auto commitPasses = [mutateComp, applyLiveFromWorld, sl, vf](int rawVal) {
+                        const uint32_t clamped = static_cast<uint32_t>(std::clamp(rawVal, 1, 5));
+                        if (sl) sl->SetValueWithoutNotify(static_cast<float>(clamped));
+                        if (vf) vf->SetValueWithoutNotify(static_cast<int>(clamped));
+                        mutateComp(
+                            [clamped](Components::ThreeJsScene& c) { c.PathTracingDenoiseIterations = clamped; },
+                            /*dirty=*/true);
+                        applyLiveFromWorld();
+                    };
+                    if (sl)
+                    {
+                        sl->SetStep(1.0f);
+                        sl->SetShowValueBubble(false);
+                        sl->SetOnValueChanging([commitPasses](const float& v) {
+                            commitPasses(static_cast<int>(std::lround(v)));
+                        });
+                        sl->SetOnValueChanged([commitPasses](const float& v) {
+                            commitPasses(static_cast<int>(std::lround(v)));
+                        });
+                    }
+                    if (vf)
+                    {
+                        vf->SetOnValueChanged([commitPasses](const int& v) { commitPasses(v); });
+                    }
+                }
+
                 // Reset Accumulation action row
                 {
                     UIElement* actionCell = InspectorUI::AddActionRow(ptPtr, "threejs-pt-reset-row");
@@ -913,11 +997,15 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     dependentControls.push_back(resetBtnPtr);
                 }
 
-                *setDependentEnabled = [dependentControls](bool enabled) {
+                *setDependentEnabled = [dependentControls, denoiseControls, enabledState]() {
+                    const bool ptOn = enabledState->first;
+                    const bool dnOn = ptOn && enabledState->second;
                     for (UIElement* ctrl : dependentControls)
-                        InspectorUI::SetRowOfControlEnabled(ctrl, enabled);
+                        InspectorUI::SetRowOfControlEnabled(ctrl, ptOn);
+                    for (UIElement* ctrl : denoiseControls)
+                        InspectorUI::SetRowOfControlEnabled(ctrl, dnOn);
                 };
-                (*setDependentEnabled)(initialPtEnabled);
+                (*setDependentEnabled)();
             }
 
             // Runtime diagnostics & authored scene overrides
@@ -1114,11 +1202,24 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     const bool activelyPlaying = inPlayMode && !isPaused;
     const bool preserveCameraPose = fromAutoBoot && m_SeededSceneViewCamera && config.EntryScript == m_LastEntry;
 
+    int32_t effectiveW = width;
+    int32_t effectiveH = height;
+    if ((effectiveW <= 0 || effectiveH <= 0 || (effectiveW == 1280 && effectiveH == 720)) && m_Host.GetViewportSize)
+    {
+        uint32_t liveW = 0;
+        uint32_t liveH = 0;
+        if (m_Host.GetViewportSize(0, liveW, liveH) && liveW >= 64u && liveH >= 64u)
+        {
+            effectiveW = static_cast<int32_t>(std::clamp(liveW, 64u, 3840u));
+            effectiveH = static_cast<int32_t>(std::clamp(liveH, 64u, 3840u));
+        }
+    }
+
     config.ProjectRoot = projectRoot;
     config.AutoExecuteStandaloneWebGL = false;
     config.StartPaused = !activelyPlaying;
-    config.Viewport.Width = width;
-    config.Viewport.Height = height;
+    config.Viewport.Width = effectiveW;
+    config.Viewport.Height = effectiveH;
     config.Viewport.DevicePixelRatio = devicePixelRatio;
     config.Viewport.EnableHardwareAudio = true;
 
@@ -1704,7 +1805,11 @@ void ThreeJsEditorPlugin::SyncEditCameraToSession()
 
     Editor::EditorSceneViewCameraSnapshot snap{};
     if (m_Host.GetSceneViewCamera && m_Host.GetSceneViewCamera(0, snap))
-        bridge.SetEditCameraOverride(BuildEditCameraOverride(snap, bridge.InitialAppCamera()));
+    {
+        const uint32_t outW = m_Session->WebGLRenderer().OutputWidth();
+        const uint32_t outH = m_Session->WebGLRenderer().OutputHeight();
+        bridge.SetEditCameraOverride(BuildEditCameraOverride(snap, bridge.InitialAppCamera(), outW, outH));
+    }
 }
 
 void ThreeJsEditorPlugin::OnEditorUpdate()
@@ -2063,6 +2168,9 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
         s.Accumulate = params.value("accumulate", s.Accumulate);
         s.Exposure = std::max(0.05f, params.value("exposure", s.Exposure));
         s.SkyIntensity = std::max(0.05f, params.value("skyIntensity", s.SkyIntensity));
+        s.Denoise = params.value("denoise", s.Denoise);
+        s.DenoiseStrength = std::clamp(params.value("denoiseStrength", s.DenoiseStrength), 0.0f, 2.0f);
+        s.DenoiseIterations = std::clamp(params.value("denoiseIterations", s.DenoiseIterations), 1u, 5u);
         m_Session->WebGLRenderer().SetPathTracingSettings(s);
         SyncPathTracingSettingsToRootComponent(s);
         m_NeedsPausedRedraw = true;

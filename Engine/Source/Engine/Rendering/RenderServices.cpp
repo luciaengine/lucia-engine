@@ -8,6 +8,7 @@
 #include "Engine/Rendering/ExposureReadbackFeature.h"
 #include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Engine/Rendering/PathTracingService.h"
 #include "Engine/Rendering/RTShadowMaskService.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Engine/Rendering/SceneColorGrab.h"
@@ -1037,6 +1038,8 @@ void RenderServices::OnDeviceRebuilt()
         m_SceneAS->OnDeviceRebuilt();
     if (m_RTShadowMask)
         m_RTShadowMask->OnDeviceRebuilt();
+    if (m_PathTracing)
+        m_PathTracing->OnDeviceRebuilt();
     // 9c. Passes RenderServices owns that cache a texture or sampler across frames.
     if (m_ScreenSpaceShadows)
         m_ScreenSpaceShadows->OnDeviceRebuilt();
@@ -1670,6 +1673,9 @@ void RenderServices::Shutdown()
     // is needed.
     m_ViewRegistry.SetDevice(nullptr);
     m_MaterialSystem.SetDevice(nullptr);
+    m_PathTracing.reset();
+    m_RTShadowMask.reset();
+    m_SceneAS.reset();
     m_ScreenSpaceShadows.reset();
     m_Device = nullptr;
 }

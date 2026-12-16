@@ -288,6 +288,7 @@ void RenderServices::BeginWorldDrawFrame()
     m_WorldRenderContentDigests.Clear();
     m_WorldVolumetricFogVolumes.Clear();
     m_WorldShadowSettings.clear();
+    m_WorldPathTracingSettings.clear();
     m_WorldDrawBuilder.BeginFrame();
 
     // Advance the MeshGPURegistry frame counter so its bucket pools'

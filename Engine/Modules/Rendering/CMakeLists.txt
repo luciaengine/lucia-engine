@@ -516,6 +516,8 @@ if(GLSLC_EXECUTABLE)
         # clear) are plain compute and stay in the generic COMPUTE_SHADERS glob.
         list(REMOVE_ITEM COMPUTE_SHADERS ddgi_trace_hw.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS ddgi_classify.comp)
+        # path_trace.comp uses GL_EXT_ray_query + GL_EXT_buffer_reference (needs vulkan1.3/spv1.6).
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace.comp)
 
     # Compile vertex / fragment / compute shaders. Each produces an .spv file
     # which is accumulated into GE_ALL_SHADER_SPV_OUTPUTS; the single
@@ -771,6 +773,20 @@ if(GLSLC_EXECUTABLE)
         ge_compile_shader(VULKAN13
             OUTPUT ${DDGI_CLASSIFY_COMP_SPV} SOURCE ${DDGI_CLASSIFY_COMP_SRC}
             COMMENT "Compiling compute shader (vulkan1.3): ddgi_classify.comp")
+    endif()
+
+    set(PATH_TRACE_COMP_SRC "")
+    foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+        if(EXISTS "${_shader_dir}/path_trace.comp")
+            set(PATH_TRACE_COMP_SRC "${_shader_dir}/path_trace.comp")
+            break()
+        endif()
+    endforeach()
+    if(PATH_TRACE_COMP_SRC)
+        set(PATH_TRACE_COMP_SPV ${SHADER_OUTPUT_DIR}/path_trace.comp.spv)
+        ge_compile_shader(VULKAN13
+            OUTPUT ${PATH_TRACE_COMP_SPV} SOURCE ${PATH_TRACE_COMP_SRC}
+            COMMENT "Compiling compute shader (vulkan1.3): path_trace.comp")
     endif()
 
     if(NOT EMSCRIPTEN)
@@ -1798,6 +1814,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # depth reconstitution for overlay depth testing.
     _ge_add_shaderpkg_compute(taa_resolve taa_resolve.comp)
     _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
+    _ge_add_shaderpkg_compute(path_trace path_trace.comp)
+    _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)

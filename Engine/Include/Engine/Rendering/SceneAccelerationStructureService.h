@@ -153,6 +153,7 @@ class SceneAccelerationStructureService
     // Includes/ddgi_hit_shade.glsl (std430, 32 B, locked by the static_assert below).
     // Sentinel UV0 byte offset: the mesh carries no UV0 stream.
     static constexpr uint32_t kNoUV0Offset = 0xFFFFFFFFu;
+    static constexpr uint32_t kNoNormalOffset = 0xFFFFFFFFu;
 
     struct MeshGeometryDescGPU
     {
@@ -166,7 +167,9 @@ class SceneAccelerationStructureService
         // the mesh's VertexAttributeFlags (position always leads, so position
         // needs no equivalent). kNoUV0Offset for a mesh with no UV0 stream.
         uint32_t UV0OffsetBytes    = kNoUV0Offset;
-        uint32_t Pad               = 0;
+        // Byte offset of Normal within the interleaved core vertex (12 when HasNormal,
+        // else kNoNormalOffset).
+        uint32_t NormalOffsetBytes = kNoNormalOffset;
     };
     static_assert(sizeof(MeshGeometryDescGPU) == 40,
                  "MeshGeometryDescGPU must match Includes/ddgi_hit_shade.glsl's GE_MeshGeometryDesc (std430, 40 B)");
@@ -236,7 +239,8 @@ class SceneAccelerationStructureService
         // Not part of BlasTriangleGeometry (the AS builder only ever reads
         // positions); resolved once at creation so PublishMeshGeometry does
         // not have to go back to the registry entry.
-        uint32_t UV0OffsetBytes = kNoUV0Offset;
+        uint32_t UV0OffsetBytes    = kNoUV0Offset;
+        uint32_t NormalOffsetBytes = kNoNormalOffset;
         BlasSourceKey Source;
     };
 

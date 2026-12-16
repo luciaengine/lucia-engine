@@ -98,12 +98,21 @@ struct alignas(16) GpuPtParams
 {
     float InvViewProj[16]{};
     float CameraPos[4]{};
+    float PrevViewProj[16]{};
+    float PrevCameraPos[4]{};
     float SkyAndBg[4]{};
     float AmbientAndExposure[4]{};
     float ScalarParams[4]{};
     uint32_t Dims[4]{};      // Width, Height, RowStridePixels, InstanceCount
     uint32_t TraceCfg[4]{};  // LightCount, MaxBounces, SamplesPerPixel, FrameIndex
-    uint32_t Flags[4]{};     // ResetAccum, Accumulate, 0, 0
+    uint32_t Flags[4]{};     // HardReset, Accumulate, DenoiseEnabled, CameraMoved
+};
+
+struct alignas(16) GpuPtDenoiseParams
+{
+    uint32_t Dims[4]{};   // Width, Height, RowStridePixels, StepSize
+    uint32_t Flags[4]{};  // IsFirstPass, IsFinalPass, PassIndex, CameraMoved
+    float Params[4]{};    // Exposure, DenoiseStrength, 0, 0
 };
 
 struct alignas(16) GpuPtInstance
@@ -140,12 +149,14 @@ layout(std140, set = 0, binding = 1) uniform PtParams
 {
     mat4 uInvViewProj;
     vec4 uCameraPos;
+    mat4 uPrevViewProj;
+    vec4 uPrevCameraPos;
     vec4 uSkyAndBg;          // xyz = bg rgb, w = hasBg
     vec4 uAmbientAndExposure;// xyz = ambient rgb, w = exposure
     vec4 uScalarParams;      // x = skyIntensity
     uvec4 uDims;             // x = width, y = height, z = rowStridePixels, w = instanceCount
     uvec4 uTraceCfg;         // x = lightCount, y = maxBounces, z = spp, w = frameIndex
-    uvec4 uFlags;            // x = resetAccum, y = accumulate, z = 0, w = 0
+    uvec4 uFlags;            // x = hardReset, y = accumulate, z = denoiseEnabled, w = cameraMoved
 };
 
 struct GpuInstance
@@ -174,10 +185,20 @@ layout(std430, set = 0, binding = 2) readonly buffer PtInstances { GpuInstance g
 layout(std430, set = 0, binding = 3) readonly buffer PtVertices  { GpuVertex   ge_ptVertices[]; };
 layout(std430, set = 0, binding = 4) readonly buffer PtIndices   { uint        ge_ptIndices[]; };
 layout(std430, set = 0, binding = 5) readonly buffer PtLights    { GpuLight    ge_ptLights[]; };
-layout(std430, set = 0, binding = 6) buffer PtAccum              { vec4        ge_ptAccum[]; };
-layout(std430, set = 0, binding = 7) writeonly buffer PtOutput   { uint        ge_ptOutput[]; };
+layout(std430, set = 0, binding = 6) writeonly buffer PtAccum       { vec4        ge_ptAccum[]; };
+layout(std430, set = 0, binding = 7) writeonly buffer PtOutput      { uint        ge_ptOutput[]; };
+layout(std430, set = 0, binding = 8) writeonly buffer PtGuide       { vec4        ge_ptGuide[]; };
+layout(std430, set = 0, binding = 9) readonly  buffer PtPrevAccum   { vec4        ge_ptPrevAccum[]; };
+layout(std430, set = 0, binding = 10) readonly buffer PtPrevGuide   { vec4        ge_ptPrevGuide[]; };
+layout(std430, set = 0, binding = 11) readonly buffer PtPrevMoments { vec4        ge_ptPrevMoments[]; };
+layout(std430, set = 0, binding = 12) writeonly buffer PtMoments    { vec4        ge_ptMoments[]; };
 
 const float kPi = 3.14159265359;
+
+float Luminance(vec3 c)
+{
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
 
 uint PcgHash(uint v)
 {
@@ -295,6 +316,12 @@ void main()
     uint maxBounces = max(1u, uTraceCfg.y);
 
     vec3 frameRadiance = vec3(0.0);
+    vec3 gHitPos = vec3(0.0);
+    vec3 gNormal = vec3(0.0);
+    float gDepth = -1.0;
+    vec3 gAlbedo = vec3(0.0);
+    float gRoughness = 1.0;
+    bool gRecorded = false;
 
     for (uint s = 0u; s < spp; ++s)
     {
@@ -318,6 +345,8 @@ void main()
         {
             if (uDims.w == 0u)
             {
+                if (!gRecorded)
+                    gRecorded = true;
                 sampleRad += throughput * EvalSky(rd);
                 break;
             }
@@ -328,6 +357,8 @@ void main()
 
             if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
             {
+                if (!gRecorded)
+                    gRecorded = true;
                 sampleRad += throughput * EvalSky(rd);
                 break;
             }
@@ -372,6 +403,17 @@ void main()
             float roughness = clamp(inst.emissiveAndRoughness.w, 0.04, 1.0);
             float metalness = clamp(inst.metalAndExtra.x, 0.0, 1.0);
             vec3 F0 = mix(vec3(0.04), albedo, metalness);
+
+            if (!gRecorded)
+            {
+                gHitPos = hitPos;
+                gNormal = N;
+                gDepth = length(hitPos - uCameraPos.xyz);
+                gAlbedo = albedo;
+                float emissivePeak = max(emissive.r, max(emissive.g, emissive.b));
+                gRoughness = (emissivePeak > 0.05) ? 0.0 : roughness;
+                gRecorded = true;
+            }
 
             sampleRad += throughput * emissive;
 
@@ -466,18 +508,489 @@ void main()
     }
 
     frameRadiance /= float(spp);
+    float curLum = Luminance(frameRadiance);
 
-    vec4 prev = (uFlags.x != 0u || uFlags.y == 0u) ? vec4(0.0) : ge_ptAccum[pxIdx];
-    vec3 sumRgb = prev.rgb + frameRadiance;
-    float count = prev.a + 1.0;
-    ge_ptAccum[pxIdx] = vec4(sumRgb, count);
+    vec3 outMean = frameRadiance;
+    float outCount = 1.0;
+    float outM1 = curLum;
+    float outM2 = curLum * curLum;
 
-    vec3 avg = (sumRgb / max(1.0, count)) * max(0.05, uAmbientAndExposure.w);
-    vec3 mapped = LinearToSrgb(AcesTonemap(avg));
-    uint r = uint(clamp(mapped.r, 0.0, 1.0) * 255.0 + 0.5);
-    uint g = uint(clamp(mapped.g, 0.0, 1.0) * 255.0 + 0.5);
-    uint b = uint(clamp(mapped.b, 0.0, 1.0) * 255.0 + 0.5);
-    ge_ptOutput[outIdx] = (255u << 24u) | (b << 16u) | (g << 8u) | r;
+    if (uFlags.x == 0u && uFlags.y != 0u && gDepth > 0.0)
+    {
+        if (uFlags.w == 0u)
+        {
+            vec4 prevAccum = ge_ptPrevAccum[pxIdx];
+            vec4 prevMom = ge_ptPrevMoments[pxIdx];
+            outCount = max(1.0, prevAccum.a + 1.0);
+            float alpha = 1.0 / outCount;
+            outMean = mix(prevAccum.rgb, frameRadiance, alpha);
+            float mAlpha = max(alpha, 0.05);
+            outM1 = mix(prevMom.x, curLum, mAlpha);
+            outM2 = mix(prevMom.y, curLum * curLum, mAlpha);
+        }
+        else
+        {
+            vec4 prevClip = uPrevViewProj * vec4(gHitPos, 1.0);
+            if (prevClip.w > 1e-4)
+            {
+                vec2 prevNdc = prevClip.xy / prevClip.w;
+                vec2 prevUv = vec2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+                if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0)
+                {
+                    float expectedPrevDepth = length(gHitPos - uPrevCameraPos.xyz);
+                    vec2 prevPx = prevUv * vec2(uDims.xy) - vec2(0.5);
+                    ivec2 basePx = ivec2(floor(prevPx));
+                    vec2 frac = fract(prevPx);
+                    float bWeights[4] = float[4](
+                        (1.0 - frac.x) * (1.0 - frac.y),
+                        frac.x * (1.0 - frac.y),
+                        (1.0 - frac.x) * frac.y,
+                        frac.x * frac.y
+                    );
+                    ivec2 bOffsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+                    float depthTol = max(0.06 * expectedPrevDepth, 0.05);
+
+                    vec3 histRgb = vec3(0.0);
+                    float histCount = 0.0;
+                    vec2 histMoments = vec2(0.0);
+                    float totalW = 0.0;
+
+                    for (int ti = 0; ti < 4; ++ti)
+                    {
+                        ivec2 q = basePx + bOffsets[ti];
+                        if (q.x < 0 || q.y < 0 || q.x >= int(uDims.x) || q.y >= int(uDims.y))
+                            continue;
+                        uint qIdx = uint(q.y) * uDims.x + uint(q.x);
+                        vec4 pg0 = ge_ptPrevGuide[qIdx * 2u + 0u];
+                        vec4 pg1 = ge_ptPrevGuide[qIdx * 2u + 1u];
+                        if (pg0.w <= 0.0 ||
+                            dot(gNormal, pg0.xyz) <= 0.88 ||
+                            abs(expectedPrevDepth - pg0.w) > depthTol ||
+                            length(gAlbedo - pg1.xyz) >= 0.18 ||
+                            abs(gRoughness - pg1.w) >= 0.25)
+                            continue;
+
+                        float w = bWeights[ti];
+                        vec4 pa = ge_ptPrevAccum[qIdx];
+                        vec4 pm = ge_ptPrevMoments[qIdx];
+                        histRgb += pa.rgb * w;
+                        histCount += pa.a * w;
+                        histMoments += pm.xy * w;
+                        totalW += w;
+                    }
+
+                    if (totalW <= 1e-4)
+                    {
+                        ivec2 centerPx = clamp(ivec2(round(prevPx)), ivec2(0), ivec2(uDims.xy) - ivec2(1));
+                        float wideTol = max(0.08 * expectedPrevDepth, 0.08);
+                        for (int dy = -1; dy <= 1; ++dy)
+                        {
+                            for (int dx = -1; dx <= 1; ++dx)
+                            {
+                                ivec2 q = centerPx + ivec2(dx, dy);
+                                if (q.x < 0 || q.y < 0 || q.x >= int(uDims.x) || q.y >= int(uDims.y))
+                                    continue;
+                                uint qIdx = uint(q.y) * uDims.x + uint(q.x);
+                                vec4 pg0 = ge_ptPrevGuide[qIdx * 2u + 0u];
+                                vec4 pg1 = ge_ptPrevGuide[qIdx * 2u + 1u];
+                                if (pg0.w <= 0.0 ||
+                                    dot(gNormal, pg0.xyz) <= 0.88 ||
+                                    abs(expectedPrevDepth - pg0.w) > wideTol ||
+                                    length(gAlbedo - pg1.xyz) >= 0.18 ||
+                                    abs(gRoughness - pg1.w) >= 0.25)
+                                    continue;
+                                vec4 pa = ge_ptPrevAccum[qIdx];
+                                vec4 pm = ge_ptPrevMoments[qIdx];
+                                histRgb += pa.rgb;
+                                histCount += pa.a;
+                                histMoments += pm.xy;
+                                totalW += 1.0;
+                            }
+                        }
+                        if (totalW > 1e-4)
+                        {
+                            histRgb /= totalW;
+                            histCount = min(histCount / totalW, 4.0);
+                            histMoments /= totalW;
+                            totalW = 1.0;
+                        }
+                    }
+
+                    if (totalW > 1e-4)
+                    {
+                        histRgb /= totalW;
+                        histCount /= totalW;
+                        histMoments /= totalW;
+
+                        float maxHist = mix(3.0, 20.0, smoothstep(0.06, 0.35, gRoughness));
+                        outCount = clamp(histCount + 1.0, 1.0, maxHist);
+                        float alpha = 1.0 / outCount;
+
+                        if (histCount >= 3.0)
+                        {
+                            float histLum = max(histMoments.x, 0.05);
+                            float histStd = sqrt(max(0.0, histMoments.y - histMoments.x * histMoments.x));
+                            float fireflyCap = histLum + max(4.0 * histStd, 1.5 * histLum + 0.5);
+                            if (curLum > fireflyCap && curLum > 1e-4)
+                            {
+                                frameRadiance *= (fireflyCap / curLum);
+                                curLum = fireflyCap;
+                            }
+                        }
+
+                        outMean = mix(histRgb, frameRadiance, alpha);
+                        float mAlpha = max(alpha, 0.12);
+                        outM1 = mix(histMoments.x, curLum, mAlpha);
+                        outM2 = mix(histMoments.y, curLum * curLum, mAlpha);
+                    }
+                }
+            }
+        }
+    }
+
+    ge_ptAccum[pxIdx] = vec4(outMean, outCount);
+    ge_ptMoments[pxIdx] = vec4(outM1, outM2, outCount, 0.0);
+
+    ge_ptGuide[pxIdx * 2u + 0u] = vec4(gNormal, gDepth);
+    ge_ptGuide[pxIdx * 2u + 1u] = vec4(gAlbedo, gRoughness);
+
+    if (uFlags.z == 0u)
+    {
+        vec3 avg = outMean * max(0.05, uAmbientAndExposure.w);
+        vec3 mapped = LinearToSrgb(AcesTonemap(avg));
+        uint r = uint(clamp(mapped.r, 0.0, 1.0) * 255.0 + 0.5);
+        uint g = uint(clamp(mapped.g, 0.0, 1.0) * 255.0 + 0.5);
+        uint b = uint(clamp(mapped.b, 0.0, 1.0) * 255.0 + 0.5);
+        ge_ptOutput[outIdx] = (255u << 24u) | (b << 16u) | (g << 8u) | r;
+    }
+}
+)GLSL";
+
+static constexpr const char* kPathTracerDenoiseComputeGlsl = R"GLSL(
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
+{
+    uvec4 uDims;   // x = width, y = height, z = rowStridePixels, w = stepSize
+    uvec4 uFlags;  // x = isFirstPass, y = isFinalPass, z = passIndex, w = cameraMoved
+    vec4  uParams; // x = exposure, y = denoiseStrength, z = 0, w = 0
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer PtDenoiseIn  { vec4 ge_dnIn[]; };
+layout(std430, set = 0, binding = 2) readonly buffer PtGuide      { vec4 ge_dnGuide[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer PtDenoiseOut { vec4 ge_dnOut[]; };
+layout(std430, set = 0, binding = 4) writeonly buffer PtOutput    { uint ge_dnOutput[]; };
+layout(std430, set = 0, binding = 5) readonly buffer PtMoments    { vec4 ge_dnMoments[]; };
+
+float Luminance(vec3 c)
+{
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+float ReadDepthClamped(ivec2 coord, ivec2 dims)
+{
+    ivec2 c = clamp(coord, ivec2(0), dims - ivec2(1));
+    uint idx = uint(c.y * dims.x + c.x);
+    return ge_dnGuide[idx * 2u].w;
+}
+
+float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo)
+{
+    float sumL = 0.0;
+    float sumL2 = 0.0;
+    float cnt = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            ivec2 q = p + ivec2(dx, dy);
+            if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                continue;
+            uint qIdx = uint(q.y * dims.x + q.x);
+            vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+            vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+            if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qg1.xyz) < 0.18)
+            {
+                float lum = Luminance(ge_dnIn[qIdx].rgb);
+                sumL += lum;
+                sumL2 += lum * lum;
+                cnt += 1.0;
+            }
+        }
+    }
+    if (cnt < 2.0)
+        return 0.25;
+    float mean = sumL / cnt;
+    return max(0.0, (sumL2 / cnt) - mean * mean);
+}
+
+vec3 AcesTonemap(vec3 x)
+{
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+vec3 LinearToSrgb(vec3 c)
+{
+    return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
+void main()
+{
+    if (gl_GlobalInvocationID.x >= uDims.x || gl_GlobalInvocationID.y >= uDims.y)
+        return;
+
+    ivec2 dims = ivec2(uDims.xy);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    uint pxIdx = uint(p.y * dims.x + p.x);
+    uint outIdx = uint(p.y * int(uDims.z) + p.x);
+
+    vec3 cColor = ge_dnIn[pxIdx].rgb;
+    vec4 cg0 = ge_dnGuide[pxIdx * 2u + 0u];
+    vec4 cg1 = ge_dnGuide[pxIdx * 2u + 1u];
+    vec3 cN = cg0.xyz;
+    float cDepth = cg0.w;
+    vec3 cAlbedo = cg1.xyz;
+    float cRough = cg1.w;
+
+    vec4 mom = ge_dnMoments[pxIdx];
+    float histLen = max(1.0, mom.z);
+
+    float cVar = 0.0;
+    if (cDepth > 0.0)
+    {
+        if (uFlags.x != 0u)
+        {
+            float temporalVar = max(0.0, mom.y - mom.x * mom.x);
+            if (histLen < 4.0)
+            {
+                float spatialVar = EstimateSpatialVariance(p, dims, cN, cAlbedo);
+                cVar = mix(spatialVar, temporalVar, clamp((histLen - 1.0) / 3.0, 0.0, 1.0));
+            }
+            else
+            {
+                cVar = temporalVar;
+            }
+        }
+        else
+        {
+            const float kG[2] = float[2](0.25, 0.125);
+            float sumV = 0.0;
+            float sumW = 0.0;
+            for (int dy = -1; dy <= 1; ++dy)
+            {
+                for (int dx = -1; dx <= 1; ++dx)
+                {
+                    ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), dims - ivec2(1));
+                    uint qIdx = uint(q.y * dims.x + q.x);
+                    float w = kG[abs(dx)] * kG[abs(dy)];
+                    sumV += ge_dnIn[qIdx].a * w;
+                    sumW += w;
+                }
+            }
+            cVar = sumV / max(1e-5, sumW);
+        }
+    }
+
+    vec3 filtered = cColor;
+    float outVar = cVar;
+
+    if (cDepth > 0.0 && uParams.y > 1e-4)
+    {
+        if (uFlags.x != 0u && cRough > 0.22 && histLen < 6.0)
+        {
+            const ivec2 cardOffsets[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+            float sumCardLum = 0.0;
+            uint validCard = 0u;
+            for (int ci = 0; ci < 4; ++ci)
+            {
+                ivec2 qp = p + cardOffsets[ci];
+                if (qp.x < 0 || qp.y < 0 || qp.x >= dims.x || qp.y >= dims.y)
+                    continue;
+                uint qIdx = uint(qp.y * dims.x + qp.x);
+                vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.9 && length(cAlbedo - qg1.xyz) < 0.15)
+                {
+                    sumCardLum += Luminance(ge_dnIn[qIdx].rgb);
+                    validCard++;
+                }
+            }
+            if (validCard >= 3u)
+            {
+                float cLumCard = Luminance(cColor);
+                float avgCardLum = sumCardLum / float(validCard);
+                float maxAllowed = 3.0 * avgCardLum + 0.5;
+                if (cLumCard > maxAllowed && cLumCard > 1e-4)
+                    cColor *= (maxAllowed / cLumCard);
+            }
+        }
+
+        float zL = ReadDepthClamped(p - ivec2(1, 0), dims);
+        float zR = ReadDepthClamped(p + ivec2(1, 0), dims);
+        float zD = ReadDepthClamped(p - ivec2(0, 1), dims);
+        float zU = ReadDepthClamped(p + ivec2(0, 1), dims);
+
+        float dZx = (zL > 0.0 && zR > 0.0) ? (0.5 * abs(zR - zL))
+                  : (zL > 0.0)             ? abs(cDepth - zL)
+                  : (zR > 0.0)             ? abs(zR - cDepth)
+                                           : (0.02 * cDepth);
+        float dZy = (zD > 0.0 && zU > 0.0) ? (0.5 * abs(zU - zD))
+                  : (zD > 0.0)             ? abs(cDepth - zD)
+                  : (zU > 0.0)             ? abs(zU - cDepth)
+                                           : (0.02 * cDepth);
+
+        float cLum = Luminance(cColor);
+        float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
+        float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
+        float stdDev = sqrt(max(cVar, 0.0));
+        float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.y * disocBoost * staticTaper);
+
+        if (cRough < 0.22)
+        {
+            if (uFlags.x != 0u && cRough >= 0.02 && histLen < 12.0)
+            {
+                vec3 sumColor = cColor;
+                float sumW = 1.0;
+                float sumV = cVar;
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    for (int dx = -1; dx <= 1; ++dx)
+                    {
+                        if (dx == 0 && dy == 0)
+                            continue;
+                        ivec2 q = p + ivec2(dx, dy);
+                        if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                            continue;
+                        uint qIdx = uint(q.y * dims.x + q.x);
+                        vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                        vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                        float nDot = dot(cN, qg0.xyz);
+                        if (qg0.w <= 0.0 || nDot <= 0.96 || abs(cRough - qg1.w) > 0.12)
+                            continue;
+                        vec3 qColor = ge_dnIn[qIdx].rgb;
+                        float qLum = Luminance(qColor);
+                        float wN = exp(-max(0.0, 1.0 - nDot) / 0.015);
+                        float expectedDz = abs(float(dx)) * dZx + abs(float(dy)) * dZy + 0.01 * cDepth + 0.005;
+                        float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
+                        float wL = exp(-abs(cLum - qLum) / max(0.08, sigmaL * 0.75));
+                        float w = wN * wZ * wL * 0.65;
+                        sumColor += qColor * w;
+                        sumV += ge_dnIn[qIdx].a * w * w;
+                        sumW += w;
+                    }
+                }
+                filtered = sumColor / sumW;
+                outVar = sumV / max(1e-6, sumW * sumW);
+            }
+            else if (cRough >= 0.12)
+            {
+                const float kKernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+                int stepSize = int(max(1u, uDims.w));
+                float wCenter = kKernel[0] * kKernel[0];
+                vec3 sumColor = cColor * wCenter;
+                float sumWeight = wCenter;
+                float sumVar = cVar * wCenter * wCenter;
+                float specScale = smoothstep(0.10, 0.24, cRough);
+
+                for (int dy = -2; dy <= 2; ++dy)
+                {
+                    for (int dx = -2; dx <= 2; ++dx)
+                    {
+                        if (dx == 0 && dy == 0)
+                            continue;
+                        ivec2 q = p + ivec2(dx, dy) * stepSize;
+                        if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                            continue;
+                        uint qIdx = uint(q.y * dims.x + q.x);
+                        vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                        vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                        if (qg0.w <= 0.0 || qg1.w < 0.10)
+                            continue;
+                        float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
+                        vec4 qIn = ge_dnIn[qIdx];
+                        float qLum = Luminance(qIn.rgb);
+                        float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.03);
+                        float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
+                        float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.5));
+                        float wA = exp(-length(cAlbedo - qg1.xyz) / 0.12);
+                        float wL = exp(-abs(cLum - qLum) / max(0.04, sigmaL * specScale));
+                        float w = kW * wN * wZ * wA * wL * specScale;
+                        sumColor += qIn.rgb * w;
+                        sumVar += qIn.a * w * w;
+                        sumWeight += w;
+                    }
+                }
+                filtered = sumColor / max(1e-6, sumWeight);
+                outVar = sumVar / max(1e-6, sumWeight * sumWeight);
+            }
+        }
+        else
+        {
+            const float kKernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+            int stepSize = int(max(1u, uDims.w));
+            float wCenter = kKernel[0] * kKernel[0];
+            vec3 sumColor = cColor * wCenter;
+            float sumWeight = wCenter;
+            float sumVar = cVar * wCenter * wCenter;
+
+            for (int dy = -2; dy <= 2; ++dy)
+            {
+                for (int dx = -2; dx <= 2; ++dx)
+                {
+                    if (dx == 0 && dy == 0)
+                        continue;
+
+                    ivec2 q = p + ivec2(dx, dy) * stepSize;
+                    if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                        continue;
+
+                    uint qIdx = uint(q.y * dims.x + q.x);
+                    vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                    vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                    float qDepth = qg0.w;
+                    float qSpec = smoothstep(0.10, 0.24, qg1.w);
+                    if (qDepth <= 0.0 || qSpec <= 1e-3)
+                        continue;
+
+                    float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
+                    vec4 qIn = ge_dnIn[qIdx];
+                    float qLum = Luminance(qIn.rgb);
+
+                    float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.05);
+                    float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
+                    float wZ = exp(-abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5));
+                    float wA = exp(-length(cAlbedo - qg1.xyz) / 0.12);
+                    float wL = exp(-abs(cLum - qLum) / sigmaL);
+
+                    float w = kW * wN * wZ * wA * wL * qSpec;
+                    sumColor += qIn.rgb * w;
+                    sumVar += qIn.a * w * w;
+                    sumWeight += w;
+                }
+            }
+
+            filtered = sumColor / max(1e-6, sumWeight);
+            outVar = sumVar / max(1e-6, sumWeight * sumWeight);
+        }
+    }
+
+    ge_dnOut[pxIdx] = vec4(filtered, outVar);
+
+    if (uFlags.y != 0u)
+    {
+        vec3 mapped = LinearToSrgb(AcesTonemap(filtered * max(0.05, uParams.x)));
+        uint r = uint(clamp(mapped.r, 0.0, 1.0) * 255.0 + 0.5);
+        uint g = uint(clamp(mapped.g, 0.0, 1.0) * 255.0 + 0.5);
+        uint b = uint(clamp(mapped.b, 0.0, 1.0) * 255.0 + 0.5);
+        ge_dnOutput[outIdx] = (255u << 24u) | (b << 16u) | (g << 8u) | r;
+    }
 }
 )GLSL";
 
@@ -527,6 +1040,13 @@ void NativePathTracer::Shutdown()
 
         for (RingSlot& r : m_Rings)
         {
+            for (uint32_t p = 0; p < kMaxDenoisePasses; ++p)
+            {
+                if (r.DenoiseDescSet[p].IsValid())
+                    m_Device->DestroyDescriptorSet(r.DenoiseDescSet[p]);
+                if (r.DenoiseParamsUbo[p].IsValid())
+                    m_Device->DestroyBuffer(r.DenoiseParamsUbo[p]);
+            }
             if (r.DescSet.IsValid())
                 m_Device->DestroyDescriptorSet(r.DescSet);
             if (r.ParamsUbo.IsValid())
@@ -542,20 +1062,39 @@ void NativePathTracer::Shutdown()
 
         if (m_GlobalVerticesBuf.IsValid()) m_Device->DestroyBuffer(m_GlobalVerticesBuf);
         if (m_GlobalIndicesBuf.IsValid()) m_Device->DestroyBuffer(m_GlobalIndicesBuf);
-        if (m_AccumBuf.IsValid()) m_Device->DestroyBuffer(m_AccumBuf);
+        for (int slot = 0; slot < 2; ++slot)
+        {
+            if (m_AccumBuf[slot].IsValid()) m_Device->DestroyBuffer(m_AccumBuf[slot]);
+            if (m_GuideBuf[slot].IsValid()) m_Device->DestroyBuffer(m_GuideBuf[slot]);
+            if (m_MomentsBuf[slot].IsValid()) m_Device->DestroyBuffer(m_MomentsBuf[slot]);
+        }
+        if (m_DenoisePingBuf.IsValid()) m_Device->DestroyBuffer(m_DenoisePingBuf);
+        if (m_DenoisePongBuf.IsValid()) m_Device->DestroyBuffer(m_DenoisePongBuf);
         if (m_OutputRgbaBuf.IsValid()) m_Device->DestroyBuffer(m_OutputRgbaBuf);
         if (m_Pipeline.IsValid()) m_Device->DestroyPipeline(m_Pipeline);
+        if (m_DenoisePipeline.IsValid()) m_Device->DestroyPipeline(m_DenoisePipeline);
     }
 
     m_GlobalVerticesBuf = {}; m_GlobalVerticesCap = 0;
     m_GlobalIndicesBuf = {}; m_GlobalIndicesCap = 0;
-    m_AccumBuf = {}; m_AccumCap = 0;
+    for (int slot = 0; slot < 2; ++slot)
+    {
+        m_AccumBuf[slot] = {}; m_AccumCap[slot] = 0;
+        m_GuideBuf[slot] = {}; m_GuideCap[slot] = 0;
+        m_MomentsBuf[slot] = {}; m_MomentsCap[slot] = 0;
+    }
+    m_DenoisePingBuf = {}; m_DenoisePingCap = 0;
+    m_DenoisePongBuf = {}; m_DenoisePongCap = 0;
     m_OutputRgbaBuf = {}; m_OutputRgbaCap = 0;
     m_Pipeline = {};
+    m_DenoisePipeline = {};
     m_PipelineInitAttempted = false;
     m_PipelineReady = false;
     m_MeshBuffersDirty = true;
-    m_LastFrameHash = 0;
+    m_HistoryIndex = 0;
+    m_HasPrevCamera = false;
+    m_LastSceneHash = 0;
+    m_LastCameraHash = 0;
     m_AccumulatedSamples = 0;
     m_FrameIndex = 0;
     m_AsBackend = nullptr;
@@ -570,7 +1109,9 @@ bool NativePathTracer::IsSupported() const
 void NativePathTracer::ResetAccumulation()
 {
     m_AccumulatedSamples = 0;
-    m_LastFrameHash = 0;
+    m_LastSceneHash = 0;
+    m_LastCameraHash = 0;
+    m_HasPrevCamera = false;
 }
 
 bool NativePathTracer::EnsureUploadBuffer(Rendering::BufferHandle& buf, size_t& cap, size_t neededBytes,
@@ -611,7 +1152,7 @@ bool NativePathTracer::EnsureInitialized()
 
     Rendering::ShaderStageCompileSpec csSpec{};
     csSpec.stage = "cs";
-    csSpec.sourcePath = "ThreeJs.PathTracer.comp";
+    csSpec.sourcePath = "ThreeJs.PathTracer.v2.comp";
     csSpec.inlineSource = kPathTracerComputeGlsl;
     req.stages = {csSpec};
 
@@ -634,6 +1175,11 @@ bool NativePathTracer::EnsureInitialized()
         {5, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtLights"},
         {6, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtAccum"},
         {7, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtOutputRgba8"},
+        {8, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtGuide"},
+        {9, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtPrevAccum"},
+        {10, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtPrevGuide"},
+        {11, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtPrevMoments"},
+        {12, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtMoments"},
     };
 
     Rendering::PipelineDesc pd{};
@@ -646,6 +1192,50 @@ bool NativePathTracer::EnsureInitialized()
     {
         Logger::Log::Warning("[ThreeJsPathTracer] CreatePipeline failed.");
         return false;
+    }
+
+    // Optional temporal SVGF A-Trous denoiser compute pipeline (degrades cleanly to raw output if shader compilation fails)
+    {
+        Rendering::ShaderProgramCompileRequest dReq{};
+        dReq.debugName = "ThreeJs.PathTracerDenoise";
+        dReq.cacheRoot = m_ShaderCacheRoot;
+        dReq.Target.Spirv = Rendering::SpirvTarget::Spirv_1_6;
+
+        Rendering::ShaderStageCompileSpec dCs{};
+        dCs.stage = "cs";
+        dCs.sourcePath = "ThreeJs.PathTracerDenoise.v2.comp";
+        dCs.inlineSource = kPathTracerDenoiseComputeGlsl;
+        dReq.stages = {dCs};
+
+        std::string dErr;
+        Rendering::ShaderProgramCompileResult dCompiled{};
+        if (Rendering::ShaderCompileService::CompileProgramToCache(dReq, Rendering::ShaderSourceKind::SpirV, dCompiled,
+                                                                   &dErr))
+        {
+            m_DenoiseSet0Layout = {};
+            m_DenoiseSet0Layout.debugName = "ThreeJs.PathTracerDenoiseSet0";
+            m_DenoiseSet0Layout.bindings = {
+                {0, Rendering::DescriptorType::UniformBuffer, 1, Rendering::kShaderStageCompute, "PtDenoiseParams"},
+                {1, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtDenoiseIn"},
+                {2, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtGuide"},
+                {3, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtDenoiseOut"},
+                {4, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtOutputRgba8"},
+                {5, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "PtMoments"},
+            };
+
+            Rendering::PipelineDesc dpd{};
+            dpd.type = Rendering::PipelineType::Compute;
+            dpd.computeShader = dCompiled.stageBytes.at("cs");
+            dpd.descriptorSetLayouts = {m_DenoiseSet0Layout};
+            dpd.debugName = "ThreeJs.PathTracerDenoisePipeline";
+            m_DenoisePipeline = m_Device->CreatePipeline(dpd);
+            if (!m_DenoisePipeline.IsValid())
+                Logger::Log::Warning("[ThreeJsPathTracer] CreatePipeline for denoiser failed.");
+        }
+        else
+        {
+            Logger::Log::Warning("[ThreeJsPathTracer] Denoiser compute shader compile failed: {}", dErr);
+        }
     }
 
     m_TlasSlot = m_AsBackend->AcquireTlasSlot("ThreeJs.PathTracer");
@@ -668,6 +1258,24 @@ bool NativePathTracer::EnsureInitialized()
         ub.memoryUsage = Rendering::BufferMemoryUsage::Upload;
         ub.debugName = "ThreeJs.PtParams";
         r.ParamsUbo = m_Device->CreateBuffer(ub);
+
+        if (m_DenoisePipeline.IsValid())
+        {
+            for (uint32_t p = 0; p < kMaxDenoisePasses; ++p)
+            {
+                Rendering::DescriptorSetDesc ddsd{};
+                ddsd.layout = m_DenoiseSet0Layout;
+                ddsd.debugName = "ThreeJs.PathTracerDenoiseSet";
+                r.DenoiseDescSet[p] = m_Device->CreateDescriptorSet(ddsd);
+
+                Rendering::BufferDesc dub{};
+                dub.size = sizeof(GpuPtDenoiseParams);
+                dub.usage = static_cast<uint32_t>(Rendering::BufferUsage::Uniform);
+                dub.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+                dub.debugName = "ThreeJs.PtDenoiseParams";
+                r.DenoiseParamsUbo[p] = m_Device->CreateBuffer(dub);
+            }
+        }
     }
 
     m_PipelineReady = true;
@@ -896,34 +1504,49 @@ void NativePathTracer::RebuildGlobalMeshBuffersIfDirty()
 
 void NativePathTracer::EnsureAccumAndOutputBuffers(uint32_t width, uint32_t height, uint32_t rowStridePixels)
 {
+    auto ensureDeviceStorage = [this](Rendering::BufferHandle& buf, size_t& cap, size_t bytes, uint32_t usage,
+                                      const char* debugName, bool* resized = nullptr) {
+        if (buf.IsValid() && cap >= bytes)
+            return;
+        if (buf.IsValid())
+            m_Device->DestroyBuffer(buf);
+        Rendering::BufferDesc bd{};
+        bd.size = std::max<size_t>(bytes, 64u);
+        bd.usage = usage;
+        bd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+        bd.debugName = debugName;
+        buf = m_Device->CreateBuffer(bd);
+        cap = buf.IsValid() ? bd.size : 0u;
+        if (resized)
+            *resized = true;
+    };
+
     const size_t accumBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u * sizeof(float);
-    if (!m_AccumBuf.IsValid() || m_AccumCap < accumBytes)
+    bool accumResized = false;
+    const char* accumNames[2] = {"ThreeJs.PtAccum0", "ThreeJs.PtAccum1"};
+    const char* guideNames[2] = {"ThreeJs.PtGuide0", "ThreeJs.PtGuide1"};
+    const char* momNames[2] = {"ThreeJs.PtMoments0", "ThreeJs.PtMoments1"};
+    for (int slot = 0; slot < 2; ++slot)
     {
-        if (m_AccumBuf.IsValid())
-            m_Device->DestroyBuffer(m_AccumBuf);
-        Rendering::BufferDesc ab{};
-        ab.size = std::max<size_t>(accumBytes, 64u);
-        ab.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
-        ab.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
-        ab.debugName = "ThreeJs.PtAccum";
-        m_AccumBuf = m_Device->CreateBuffer(ab);
-        m_AccumCap = m_AccumBuf.IsValid() ? ab.size : 0u;
-        ResetAccumulation();
+        ensureDeviceStorage(m_AccumBuf[slot], m_AccumCap[slot], accumBytes,
+                            static_cast<uint32_t>(Rendering::BufferUsage::Storage), accumNames[slot], &accumResized);
+        ensureDeviceStorage(m_GuideBuf[slot], m_GuideCap[slot], accumBytes * 2u,
+                            static_cast<uint32_t>(Rendering::BufferUsage::Storage), guideNames[slot], &accumResized);
+        ensureDeviceStorage(m_MomentsBuf[slot], m_MomentsCap[slot], accumBytes,
+                            static_cast<uint32_t>(Rendering::BufferUsage::Storage), momNames[slot], &accumResized);
     }
+    if (accumResized)
+        ResetAccumulation();
+
+    ensureDeviceStorage(m_DenoisePingBuf, m_DenoisePingCap, accumBytes,
+                        static_cast<uint32_t>(Rendering::BufferUsage::Storage), "ThreeJs.PtDenoisePing");
+    ensureDeviceStorage(m_DenoisePongBuf, m_DenoisePongCap, accumBytes,
+                        static_cast<uint32_t>(Rendering::BufferUsage::Storage), "ThreeJs.PtDenoisePong");
 
     const size_t outBytes = static_cast<size_t>(rowStridePixels) * static_cast<size_t>(height) * sizeof(uint32_t);
-    if (!m_OutputRgbaBuf.IsValid() || m_OutputRgbaCap < outBytes)
-    {
-        if (m_OutputRgbaBuf.IsValid())
-            m_Device->DestroyBuffer(m_OutputRgbaBuf);
-        Rendering::BufferDesc ob{};
-        ob.size = std::max<size_t>(outBytes, 64u);
-        ob.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage | Rendering::BufferUsage::TransferSrc);
-        ob.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
-        ob.debugName = "ThreeJs.PtOutputRgba8";
-        m_OutputRgbaBuf = m_Device->CreateBuffer(ob);
-        m_OutputRgbaCap = m_OutputRgbaBuf.IsValid() ? ob.size : 0u;
-    }
+    ensureDeviceStorage(m_OutputRgbaBuf, m_OutputRgbaCap, outBytes,
+                        static_cast<uint32_t>(Rendering::BufferUsage::Storage | Rendering::BufferUsage::TransferSrc),
+                        "ThreeJs.PtOutputRgba8");
 }
 
 bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathTracingSettings& settings,
@@ -940,8 +1563,12 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     m_AsBackend->CollectGarbage();
     RebuildGlobalMeshBuffersIfDirty();
     EnsureAccumAndOutputBuffers(dstW, dstH, rowStridePixels);
-    if (!m_AccumBuf.IsValid() || !m_OutputRgbaBuf.IsValid())
+    if (!m_AccumBuf[0].IsValid() || !m_AccumBuf[1].IsValid() || !m_GuideBuf[0].IsValid() || !m_GuideBuf[1].IsValid() ||
+        !m_MomentsBuf[0].IsValid() || !m_MomentsBuf[1].IsValid() || !m_DenoisePingBuf.IsValid() ||
+        !m_DenoisePongBuf.IsValid() || !m_OutputRgbaBuf.IsValid())
+    {
         return false;
+    }
 
     std::vector<Rendering::BlasBuildRequest> blasBuilds;
     for (auto& [id, g] : m_Geometries)
@@ -1074,25 +1701,31 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     }
     m_Device->UpdateBuffer(ring.PtLightsBuf, 0, lightBytes, gpuLights.data());
 
-    // Hash camera + scene state for progressive accumulation reset
-    uint64_t h = 14695981039346656037ull;
-    h = FnvMixBytes(h, &dstW, sizeof(dstW));
-    h = FnvMixBytes(h, &dstH, sizeof(dstH));
-    h = FnvMixBytes(h, frame.ViewMatrix, sizeof(frame.ViewMatrix));
-    h = FnvMixBytes(h, frame.ProjectionMatrix, sizeof(frame.ProjectionMatrix));
-    h = FnvMixBytes(h, &settings.MaxBounces, sizeof(settings.MaxBounces));
-    h = FnvMixBytes(h, &settings.SkyIntensity, sizeof(settings.SkyIntensity));
-    h = FnvMixBytes(h, frame.BackgroundRgb, sizeof(frame.BackgroundRgb));
-    h = FnvMixBytes(h, &frame.HasBackground, sizeof(frame.HasBackground));
-    h = FnvMixBytes(h, gpuInstances.data(), instBytes);
-    h = FnvMixBytes(h, gpuLights.data(), lightBytes);
+    const bool runDenoise = settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid();
 
-    const bool resetAccum = (!settings.Accumulate || m_AccumulatedSamples == 0u || h != m_LastFrameHash);
-    if (resetAccum)
-    {
-        m_LastFrameHash = h;
+    // Split scene hash vs camera hash: scene edits hard-reset; camera movement uses temporal reprojection
+    uint64_t sceneHash = 14695981039346656037ull;
+    sceneHash = FnvMixBytes(sceneHash, &dstW, sizeof(dstW));
+    sceneHash = FnvMixBytes(sceneHash, &dstH, sizeof(dstH));
+    sceneHash = FnvMixBytes(sceneHash, &settings.MaxBounces, sizeof(settings.MaxBounces));
+    sceneHash = FnvMixBytes(sceneHash, &settings.SkyIntensity, sizeof(settings.SkyIntensity));
+    sceneHash = FnvMixBytes(sceneHash, frame.BackgroundRgb, sizeof(frame.BackgroundRgb));
+    sceneHash = FnvMixBytes(sceneHash, &frame.HasBackground, sizeof(frame.HasBackground));
+    sceneHash = FnvMixBytes(sceneHash, gpuInstances.data(), instBytes);
+    sceneHash = FnvMixBytes(sceneHash, gpuLights.data(), lightBytes);
+
+    uint64_t cameraHash = 14695981039346656037ull;
+    cameraHash = FnvMixBytes(cameraHash, frame.ViewMatrix, sizeof(frame.ViewMatrix));
+    cameraHash = FnvMixBytes(cameraHash, frame.ProjectionMatrix, sizeof(frame.ProjectionMatrix));
+
+    const bool hardReset = (!settings.Accumulate || !m_HasPrevCamera || m_AccumulatedSamples == 0u ||
+                            sceneHash != m_LastSceneHash || (!runDenoise && cameraHash != m_LastCameraHash));
+    const bool cameraMoved = (!hardReset && cameraHash != m_LastCameraHash);
+    if (hardReset)
         m_AccumulatedSamples = 0u;
-    }
+
+    const uint32_t prevSlot = m_HistoryIndex & 1u;
+    const uint32_t curSlot = prevSlot ^ 1u;
 
     const uint32_t spp = std::max(1u, settings.SamplesPerPixel);
     float viewProj[16]{};
@@ -1101,6 +1734,9 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     GpuPtParams params{};
     InvertMat4ColMajor(viewProj, params.InvViewProj);
     std::memcpy(params.CameraPos, frame.CameraPosition, sizeof(params.CameraPos));
+    std::memcpy(params.PrevViewProj, m_HasPrevCamera ? m_PrevViewProj : viewProj, sizeof(params.PrevViewProj));
+    std::memcpy(params.PrevCameraPos, m_HasPrevCamera ? m_PrevCameraPos : frame.CameraPosition,
+                sizeof(params.PrevCameraPos));
     params.SkyAndBg[0] = frame.BackgroundRgb[0];
     params.SkyAndBg[1] = frame.BackgroundRgb[1];
     params.SkyAndBg[2] = frame.BackgroundRgb[2];
@@ -1118,8 +1754,10 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     params.TraceCfg[1] = std::max(1u, settings.MaxBounces);
     params.TraceCfg[2] = spp;
     params.TraceCfg[3] = ++m_FrameIndex;
-    params.Flags[0] = resetAccum ? 1u : 0u;
+    params.Flags[0] = hardReset ? 1u : 0u;
     params.Flags[1] = settings.Accumulate ? 1u : 0u;
+    params.Flags[2] = runDenoise ? 1u : 0u;
+    params.Flags[3] = cameraMoved ? 1u : 0u;
     m_Device->UpdateBuffer(ring.ParamsUbo, 0, sizeof(params), &params);
 
     Rendering::DescriptorSetUpdate tlasUpd{};
@@ -1133,12 +1771,75 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     m_Device->UpdateStorageBufferBinding(ring.DescSet, 3, m_GlobalVerticesBuf, 0, m_GlobalVerticesCap);
     m_Device->UpdateStorageBufferBinding(ring.DescSet, 4, m_GlobalIndicesBuf, 0, m_GlobalIndicesCap);
     m_Device->UpdateStorageBufferBinding(ring.DescSet, 5, ring.PtLightsBuf, 0, lightBytes);
-    m_Device->UpdateStorageBufferBinding(ring.DescSet, 6, m_AccumBuf, 0, m_AccumCap);
+    m_Device->UpdateStorageBufferBinding(ring.DescSet, 6, m_AccumBuf[curSlot], 0, m_AccumCap[curSlot]);
     m_Device->UpdateStorageBufferBinding(ring.DescSet, 7, m_OutputRgbaBuf, 0, m_OutputRgbaCap);
+    m_Device->UpdateStorageBufferBinding(ring.DescSet, 8, m_GuideBuf[curSlot], 0, m_GuideCap[curSlot]);
+    m_Device->UpdateStorageBufferBinding(ring.DescSet, 9, m_AccumBuf[prevSlot], 0, m_AccumCap[prevSlot]);
+    m_Device->UpdateStorageBufferBinding(ring.DescSet, 10, m_GuideBuf[prevSlot], 0, m_GuideCap[prevSlot]);
+    m_Device->UpdateStorageBufferBinding(ring.DescSet, 11, m_MomentsBuf[prevSlot], 0, m_MomentsCap[prevSlot]);
+    m_Device->UpdateStorageBufferBinding(ring.DescSet, 12, m_MomentsBuf[curSlot], 0, m_MomentsCap[curSlot]);
 
     cmd.SetPipeline(m_Pipeline);
     cmd.BindDescriptorSet(0, ring.DescSet, m_Pipeline);
     cmd.Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
+
+    if (runDenoise)
+    {
+        cmd.Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+            m_AccumBuf[curSlot], Rendering::ResourceState::UnorderedAccess, Rendering::ResourceState::UnorderedAccess));
+        cmd.Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+            m_GuideBuf[curSlot], Rendering::ResourceState::UnorderedAccess, Rendering::ResourceState::UnorderedAccess));
+        cmd.Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+            m_MomentsBuf[curSlot], Rendering::ResourceState::UnorderedAccess, Rendering::ResourceState::UnorderedAccess));
+
+        const uint32_t passCount = std::clamp(settings.DenoiseIterations, 1u, kMaxDenoisePasses);
+        const float denoiseStrength = std::clamp(settings.DenoiseStrength, 0.0f, 2.0f);
+        cmd.SetPipeline(m_DenoisePipeline);
+
+        for (uint32_t p = 0; p < passCount; ++p)
+        {
+            const bool isFirst = (p == 0u);
+            const bool isFinal = (p + 1u == passCount);
+            const bool evenPass = (p % 2u == 0u);
+
+            const Rendering::BufferHandle inBuf =
+                isFirst ? m_AccumBuf[curSlot] : (evenPass ? m_DenoisePongBuf : m_DenoisePingBuf);
+            const size_t inCap =
+                isFirst ? m_AccumCap[curSlot] : (evenPass ? m_DenoisePongCap : m_DenoisePingCap);
+            const Rendering::BufferHandle outBuf = evenPass ? m_DenoisePingBuf : m_DenoisePongBuf;
+            const size_t outCap = evenPass ? m_DenoisePingCap : m_DenoisePongCap;
+
+            GpuPtDenoiseParams dp{};
+            dp.Dims[0] = dstW;
+            dp.Dims[1] = dstH;
+            dp.Dims[2] = rowStridePixels;
+            dp.Dims[3] = 1u << p;
+            dp.Flags[0] = isFirst ? 1u : 0u;
+            dp.Flags[1] = isFinal ? 1u : 0u;
+            dp.Flags[2] = p;
+            dp.Flags[3] = cameraMoved ? 1u : 0u;
+            dp.Params[0] = settings.Exposure;
+            dp.Params[1] = denoiseStrength;
+            m_Device->UpdateBuffer(ring.DenoiseParamsUbo[p], 0, sizeof(dp), &dp);
+
+            m_Device->UpdateBufferBinding(ring.DenoiseDescSet[p], 0, ring.DenoiseParamsUbo[p], 0, sizeof(dp));
+            m_Device->UpdateStorageBufferBinding(ring.DenoiseDescSet[p], 1, inBuf, 0, inCap);
+            m_Device->UpdateStorageBufferBinding(ring.DenoiseDescSet[p], 2, m_GuideBuf[curSlot], 0, m_GuideCap[curSlot]);
+            m_Device->UpdateStorageBufferBinding(ring.DenoiseDescSet[p], 3, outBuf, 0, outCap);
+            m_Device->UpdateStorageBufferBinding(ring.DenoiseDescSet[p], 4, m_OutputRgbaBuf, 0, m_OutputRgbaCap);
+            m_Device->UpdateStorageBufferBinding(ring.DenoiseDescSet[p], 5, m_MomentsBuf[curSlot], 0,
+                                                 m_MomentsCap[curSlot]);
+
+            cmd.BindDescriptorSet(0, ring.DenoiseDescSet[p], m_DenoisePipeline);
+            cmd.Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
+
+            if (!isFinal)
+            {
+                cmd.Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+                    outBuf, Rendering::ResourceState::UnorderedAccess, Rendering::ResourceState::UnorderedAccess));
+            }
+        }
+    }
 
     cmd.Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
         m_OutputRgbaBuf, Rendering::ResourceState::UnorderedAccess, Rendering::ResourceState::CopySource));
@@ -1148,7 +1849,18 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
                                        0u, 0u, dstState);
     dstState = Rendering::ResourceState::CopyDest;
 
-    m_AccumulatedSamples = settings.Accumulate ? (m_AccumulatedSamples + spp) : spp;
+    m_HistoryIndex = curSlot;
+    std::memcpy(m_PrevViewProj, viewProj, sizeof(m_PrevViewProj));
+    std::memcpy(m_PrevCameraPos, frame.CameraPosition, sizeof(m_PrevCameraPos));
+    m_HasPrevCamera = true;
+    m_LastSceneHash = sceneHash;
+    m_LastCameraHash = cameraHash;
+    if (!settings.Accumulate)
+        m_AccumulatedSamples = spp;
+    else if (cameraMoved)
+        m_AccumulatedSamples = 1u;
+    else
+        m_AccumulatedSamples += spp;
     return true;
 }
 

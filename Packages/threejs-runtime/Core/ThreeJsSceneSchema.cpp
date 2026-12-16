@@ -94,7 +94,10 @@ public:
         const bool customPathTracing = comp->PathTracingEnabled || comp->PathTracingMaxBounces != 4u ||
                                        comp->PathTracingSamplesPerPixel != 1u || !comp->PathTracingAccumulate ||
                                        std::fabs(comp->PathTracingExposure - 1.0f) > 1e-4f ||
-                                       std::fabs(comp->PathTracingSkyIntensity - 1.0f) > 1e-4f;
+                                       std::fabs(comp->PathTracingSkyIntensity - 1.0f) > 1e-4f ||
+                                       !comp->PathTracingDenoise ||
+                                       std::fabs(comp->PathTracingDenoiseStrength - 1.0f) > 1e-4f ||
+                                       comp->PathTracingDenoiseIterations != 3u;
         if (customPathTracing)
         {
             outLines.push_back(std::string("ThreeJsScene.pathTracingEnabled = ") +
@@ -109,6 +112,12 @@ public:
                                Scene::FormatFloat(std::max(0.05f, comp->PathTracingExposure)));
             outLines.push_back("ThreeJsScene.pathTracingSkyIntensity = " +
                                Scene::FormatFloat(std::max(0.05f, comp->PathTracingSkyIntensity)));
+            outLines.push_back(std::string("ThreeJsScene.pathTracingDenoise = ") +
+                               (comp->PathTracingDenoise ? "true" : "false"));
+            outLines.push_back("ThreeJsScene.pathTracingDenoiseStrength = " +
+                               Scene::FormatFloat(std::clamp(comp->PathTracingDenoiseStrength, 0.0f, 2.0f)));
+            outLines.push_back("ThreeJsScene.pathTracingDenoiseIterations = " +
+                               std::to_string(std::clamp(comp->PathTracingDenoiseIterations, 1u, 5u)));
         }
 
         const std::uint32_t count =
@@ -208,6 +217,21 @@ public:
         else if (key == "pathtracingskyintensity")
         {
             ok = Scene::ParseClampedFloat(value, comp.PathTracingSkyIntensity, 0.05f, 16.0f, outError);
+        }
+        else if (key == "pathtracingdenoise")
+        {
+            ok = ParseBoolValue(value, comp.PathTracingDenoise, outError);
+        }
+        else if (key == "pathtracingdenoisestrength")
+        {
+            ok = Scene::ParseClampedFloat(value, comp.PathTracingDenoiseStrength, 0.0f, 2.0f, outError);
+        }
+        else if (key == "pathtracingdenoiseiterations")
+        {
+            std::uint32_t v = 3;
+            ok = Scene::ParseInteger(value, v, outError);
+            if (ok)
+                comp.PathTracingDenoiseIterations = std::clamp(v, 1u, 5u);
         }
         else if (key == "overrides.count")
         {

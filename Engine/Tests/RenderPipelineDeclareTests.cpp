@@ -24,6 +24,7 @@
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/FogSunLightingResolver.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
+#include "Engine/Rendering/PathTracingService.h"
 #include "Engine/Rendering/RTShadowMaskService.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowPasses.h"
@@ -35,6 +36,8 @@
 #include "Components/Transform.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
+#include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
+#include "Engine/Rendering/PostProcessEffectRegistry.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
 #include "Engine/Rendering/ForwardDrainOrder.h"
 #include "RenderServicesDetail.h"
@@ -58,6 +61,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/IBLGenNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/MotionBlurNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/PathTracingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
@@ -33983,7 +33987,7 @@ struct SceneAsGeometryRow
     uint32_t FirstIndex = 0;
     uint32_t IndexKind = 0;
     uint32_t UV0OffsetBytes = 0;
-    uint32_t Pad = 0;
+    uint32_t NormalOffsetBytes = 0;
 };
 static_assert(sizeof(SceneAsGeometryRow) == 40, "a published geometry row is 40 bytes");
 
@@ -38853,4 +38857,519 @@ TEST(RenderPipelineDeclareTests, MotionBlurDeclaresOrSkipsByActivity)
         f.Device->WaitForIdle();
     }
     f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
+{
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No GPU device available";
+    {
+        ASSERT_TRUE(f.Registry.Register(
+            "PathTracing", [] { return std::make_unique<Nodes::PathTracingNode>(); }, true));
+
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "PathTracingDeclareTest";
+        RenderPipelineBlueprint::Pass ptPass;
+        ptPass.id = "PathTracing";
+        ptPass.type = "PathTracing";
+        ptPass.enabled = true;
+        ptPass.perView = true;
+        ptPass.passJson = R"({"id":"PathTracing","type":"PathTracing","input":"View.Color","output":"HDRPathTrace"})";
+        bp.passes.push_back(ptPass);
+        bp.resources.push_back(
+            {"HDRPathTrace",
+             R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"scale":[1,1]},"usage":["unorderedAccess","shaderResource"]})"});
+        bp.outputs.push_back({"FinalColor", "HDRPathTrace"});
+
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(bp);
+        FramePools pools(f.Device);
+
+        // Disabled by default -> zero-cost passthrough publishing input texture directly.
+        f.Rs->SetWorldPathTracingSettings(0u, Engine::Renderer::ResolvedPathTracingSettings{});
+
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        TextureDesc colorDesc = ColorTargetDesc();
+        colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        colorDesc.usage |= static_cast<uint32_t>(TextureUsage::ShaderResource);
+        const RenderGraph::RGTexture color = frame.ImportPersistentTexture("PT.Color", colorDesc);
+        const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("PT.Depth", DepthTargetDesc());
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{f.View, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(),
+                                                     f.Rs->Views().GetViews().end());
+        instance.Declare(frame, targets, views);
+
+        const RenderGraph::RGTexture out = instance.GetOutputRG(f.View, "FinalColor");
+        ASSERT_TRUE(out.IsValid());
+        EXPECT_EQ(out.Id, color.Id);
+        frame.MarkOutput(color);
+        frame.Execute();
+        f.Device->WaitForIdle();
+
+        // Extraction of enabled PathTracingEffect populates world path-tracing settings cleanly.
+        ECS::World world;
+        const ECS::EntityHandle volEnt = world.CreateEntity();
+        ASSERT_TRUE(volEnt.IsValid());
+        Components::PostProcessVolume vol{};
+        vol.IsGlobal = true;
+        vol.Weight = 1.0f;
+        world.AddComponentImmediate(volEnt, vol);
+        Components::PathTracingEffect ptComp{};
+        ptComp.Enabled = true;
+        ptComp.MaxBounces = 6;
+        ptComp.SamplesPerPixel = 2;
+        ptComp.Denoise = true;
+        ptComp.DenoiseStrength = 1.35f;
+        ptComp.DenoiseIterations = 4;
+        world.AddComponentImmediate(volEnt, ptComp);
+
+        Engine::Renderer::PostProcessExtractedVolume extracted{};
+        const auto extractCtx = Engine::Renderer::MakePostProcessExtractContext(world, f.Rs.get());
+        const auto* desc =
+            PostProcessEffectRegistry::Find(ECS::GetComponentTypeId<Components::PathTracingEffect>());
+        ASSERT_NE(desc, nullptr);
+        ASSERT_NE(desc->Extract, nullptr);
+        desc->Extract(world, volEnt, extractCtx, extracted);
+        EXPECT_TRUE(extracted.HasPathTracing);
+        EXPECT_TRUE(extracted.PathTracing.Enabled);
+        EXPECT_EQ(extracted.PathTracing.MaxBounces, 6);
+        EXPECT_EQ(extracted.PathTracing.SamplesPerPixel, 2);
+        EXPECT_TRUE(extracted.PathTracing.Denoise);
+        EXPECT_FLOAT_EQ(extracted.PathTracing.DenoiseStrength, 1.35f);
+        EXPECT_EQ(extracted.PathTracing.DenoiseIterations, 4);
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDevice)
+{
+    namespace fs = std::filesystem;
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+
+        const CameraId camId = rs.Views().AllocateCamera("PTRayQueryCam");
+        CameraData cam{};
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 0.0f, -3.0f), Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        const Mathematics::Matrix4x4 proj =
+            Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0471976f, 1.0f, 0.1f, 100.0f);
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 0.0f, -3.0f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+        const ViewId viewId = rs.Views().AllocateView("PTRayQueryView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_test_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        MaterialDocument matDoc{};
+        matDoc.materialName = "PTProbeRedWall";
+        matDoc.lightingModel = "StandardPBR";
+        matDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        matDoc.properties["baseColor"] = std::vector<float>{0.8f, 0.25f, 0.15f, 1.0f};
+        matDoc.properties["roughness"] = 0.8f;
+        matDoc.properties["metallic"] = 0.0f;
+        Material* mat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), matDoc);
+        ASSERT_NE(mat, nullptr);
+
+        Mesh tri{};
+        tri.Name = "PTCenterTriangle";
+        Vertex v0{}, v1{}, v2{};
+        v0.Position[1] = 2.0f;
+        v1.Position[0] = -2.0f;
+        v1.Position[1] = -2.0f;
+        v2.Position[0] = 2.0f;
+        v2.Position[1] = -2.0f;
+        v0.Normal[2] = v1.Normal[2] = v2.Normal[2] = -1.0f;
+        tri.Vertices = {v0, v1, v2};
+        tri.Indices = {0, 1, 2};
+        const MeshGPUHandle meshHandle =
+            rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, tri, /*retainCpuMesh=*/false);
+        const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(meshHandle);
+        ASSERT_NE(entry, nullptr);
+
+        Rendering::GPUInstance inst{};
+        inst.transform = Mathematics::Matrix4x4::Identity();
+        inst.prevTransform = Mathematics::Matrix4x4::Identity();
+        inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+        inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+        inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+        inst.renderLayerMask = 0xFFFFFFFFu;
+        inst.meshIndex = entry->gpuMeshIndex;
+        inst.materialIndex = mat->GetGpuSceneMaterialIndex();
+        inst.boundingRadius = 4.0f;
+        rs.GetGPUScene()->AddInstance(inst);
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[0] = 0.0f;
+        sun.directionWS[1] = 0.0f;
+        sun.directionWS[2] = 1.0f;
+        sun.intensity = 4.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 0.95f;
+        sun.color[2] = 0.9f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 1u;
+        rs.SubmitLight(1u, sun);
+
+        rs.Materials().BeginFrame();
+        rs.Materials().FinalizeFrameBuffers();
+        rs.GetGPUScene()->BeginFrame();
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene());
+
+        FramePools pools(device.get());
+        auto runMode = [&](bool denoise, uint64_t& frameIndex, ViewReadbackResult& outImg,
+                           std::vector<std::string>& outErrors) {
+            GameEngine::TestLog::ScopedEngineLogCapture capture(&outErrors, Logger::LogLevel::Error);
+            for (int step = 0; step < 8; ++step)
+            {
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+                ptService.Schedule(frame, 1u);
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess);
+                    const auto srcHdr = frame.ImportPersistentTexture("PT.TestSrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PT.TestDstHdr", hdrDesc);
+                    frame.AddPass(
+                        "PT.TestClearSrc", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Store = RenderGraph::RGStoreOp::Store;
+                            ops.Clear.Color = ColorLinear(0.05f, 0.15f, 0.35f, 1.0f);
+                            p.AttachColor(0, srcHdr, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PT.TestExposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PT.TestExposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Offset = 0u;
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 2;
+                    cfg.SamplesPerPixel = 1;
+                    cfg.Accumulate = true;
+                    cfg.Denoise = denoise;
+                    cfg.DenoiseStrength = 1.0f;
+                    cfg.DenoiseIterations = 3;
+
+                    const auto outHdr =
+                        ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    EXPECT_EQ(outHdr.Id, dstHdr.Id);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PT.TestReadback");
+                }
+                frame.Execute();
+                if (ticket)
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                device->WaitForIdle();
+                if (ticket)
+                {
+                    Logger::Log::Flush();
+                    return ticket->TryGet(outImg);
+                }
+            }
+            Logger::Log::Flush();
+            return false;
+        };
+
+        uint64_t frameIndex = 0;
+        ViewReadbackResult rawImg{};
+        std::vector<std::string> rawErrors;
+        ASSERT_TRUE(runMode(/*denoise=*/false, frameIndex, rawImg, rawErrors)) << "raw path-trace pass did not execute";
+        for (const auto& e : rawErrors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        ViewReadbackResult denoiseImg{};
+        std::vector<std::string> denoiseErrors;
+        ASSERT_TRUE(runMode(/*denoise=*/true, frameIndex, denoiseImg, denoiseErrors))
+            << "denoised path-trace pass did not execute";
+        for (const auto& e : denoiseErrors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readPixel = [](const ViewReadbackResult& img, uint32_t x, uint32_t y) {
+            std::array<float, 4> rgba{};
+            const size_t base = (static_cast<size_t>(y) * img.width + x) * 8u;
+            for (size_t c = 0; c < 4u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, img.pixels.data() + base + c * 2u, sizeof(bits));
+                rgba[c] = Mathematics::HalfToFloat(bits);
+            }
+            return rgba;
+        };
+
+        ASSERT_EQ(rawImg.format, TextureFormat::R16G16B16A16_FLOAT);
+        ASSERT_EQ(denoiseImg.format, TextureFormat::R16G16B16A16_FLOAT);
+
+        // Center (32,32) hits the lit red triangle -> warm lit radiance > 0 and distinct from miss clear color.
+        const auto rawHit = readPixel(rawImg, 32u, 32u);
+        const auto dnHit = readPixel(denoiseImg, 32u, 32u);
+        EXPECT_GT(rawHit[0], 0.1f);
+        EXPECT_GT(rawHit[0], rawHit[2]);
+        EXPECT_GT(dnHit[0], 0.1f);
+        EXPECT_GT(dnHit[0], dnHit[2]);
+
+        // Top-left corner (0,0) misses the triangle -> preserves uSourceHdr clear (0.05, 0.15, 0.35).
+        const auto rawMiss = readPixel(rawImg, 0u, 0u);
+        const auto dnMiss = readPixel(denoiseImg, 0u, 0u);
+        EXPECT_NEAR(rawMiss[2], 0.35f, 0.02f);
+        EXPECT_NEAR(rawMiss[0], 0.05f, 0.02f);
+        EXPECT_NEAR(dnMiss[2], 0.35f, 0.02f);
+        EXPECT_NEAR(dnMiss[0], 0.05f, 0.02f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceReprojectsHistoryAcrossCameraMotion)
+{
+    namespace fs = std::filesystem;
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+
+        const CameraId camId = rs.Views().AllocateCamera("PTMotionCam");
+        const ViewId viewId = rs.Views().AllocateView("PTMotionView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_motion_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        MaterialDocument matDoc{};
+        matDoc.materialName = "PTMotionMat";
+        matDoc.lightingModel = "StandardPBR";
+        matDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        matDoc.properties["baseColor"] = std::vector<float>{0.85f, 0.25f, 0.15f, 1.0f};
+        matDoc.properties["roughness"] = 0.85f;
+        matDoc.properties["metallic"] = 0.0f;
+        Material* mat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), matDoc);
+        ASSERT_NE(mat, nullptr);
+
+        Mesh tri{};
+        tri.Name = "PTMotionWall";
+        Vertex v0{}, v1{}, v2{};
+        v0.Position[1] = 2.0f;
+        v1.Position[0] = -2.0f;
+        v1.Position[1] = -2.0f;
+        v2.Position[0] = 2.0f;
+        v2.Position[1] = -2.0f;
+        v0.Normal[2] = v1.Normal[2] = v2.Normal[2] = -1.0f;
+        tri.Vertices = {v0, v1, v2};
+        tri.Indices = {0, 1, 2};
+        const MeshGPUHandle meshHandle =
+            rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, tri, /*retainCpuMesh=*/false);
+        const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(meshHandle);
+        ASSERT_NE(entry, nullptr);
+
+        Rendering::GPUInstance inst{};
+        inst.transform = Mathematics::Matrix4x4::Identity();
+        inst.prevTransform = Mathematics::Matrix4x4::Identity();
+        inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+        inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+        inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+        inst.renderLayerMask = 0xFFFFFFFFu;
+        inst.meshIndex = entry->gpuMeshIndex;
+        inst.materialIndex = mat->GetGpuSceneMaterialIndex();
+        inst.boundingRadius = 4.0f;
+        rs.GetGPUScene()->AddInstance(inst);
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[2] = 1.0f;
+        sun.intensity = 4.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 0.95f;
+        sun.color[2] = 0.9f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 1u;
+        rs.SubmitLight(1u, sun);
+
+        rs.Materials().BeginFrame();
+        rs.Materials().FinalizeFrameBuffers();
+        rs.GetGPUScene()->BeginFrame();
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene());
+
+        const Mathematics::Matrix4x4 proj =
+            Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0471976f, 1.0f, 0.1f, 100.0f);
+
+        FramePools pools(device.get());
+        uint64_t frameIndex = 0;
+        int executedFrames = 0;
+        ViewReadbackResult lastImg{};
+        std::vector<std::string> errors;
+        {
+            GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
+            for (int step = 0; step < 12 && executedFrames < 6; ++step)
+            {
+                const float eyeX = -0.35f + 0.12f * static_cast<float>(executedFrames);
+                CameraData cam{};
+                const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+                    Mathematics::Vector3(eyeX, 0.0f, -3.0f), Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+                    Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                cam.view = view;
+                cam.proj = proj;
+                cam.viewProj = proj * view;
+                cam.viewRel = view;
+                cam.viewProjRel = cam.viewProj;
+                cam.cameraPos = Mathematics::Vector4(eyeX, 0.0f, -3.0f, 0.0f);
+                cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+                rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+                ptService.Schedule(frame, 1u);
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTMotion.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTMotion.DstHdr", hdrDesc);
+                    frame.AddPass(
+                        "PTMotion.ClearSrc", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Store = RenderGraph::RGStoreOp::Store;
+                            ops.Clear.Color = ColorLinear(0.04f, 0.12f, 0.30f, 1.0f);
+                            p.AttachColor(0, srcHdr, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTMotion.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTMotion.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Offset = 0u;
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 2;
+                    cfg.SamplesPerPixel = 1;
+                    cfg.Accumulate = true;
+                    cfg.Denoise = true;
+                    cfg.DenoiseStrength = 1.0f;
+                    cfg.DenoiseIterations = 4;
+
+                    const auto outHdr =
+                        ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTMotion.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    ASSERT_TRUE(ticket->TryGet(lastImg));
+                    ++executedFrames;
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            Logger::Log::Flush();
+        }
+
+        ASSERT_EQ(executedFrames, 6);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readPixel = [](const ViewReadbackResult& img, uint32_t x, uint32_t y) {
+            std::array<float, 4> rgba{};
+            const size_t base = (static_cast<size_t>(y) * img.width + x) * 8u;
+            for (size_t c = 0; c < 4u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, img.pixels.data() + base + c * 2u, sizeof(bits));
+                rgba[c] = Mathematics::HalfToFloat(bits);
+            }
+            return rgba;
+        };
+
+        const auto hit = readPixel(lastImg, 32u, 32u);
+        const auto miss = readPixel(lastImg, 0u, 0u);
+        EXPECT_GT(hit[0], 0.1f);
+        EXPECT_GT(hit[0], hit[2]);
+        EXPECT_NEAR(miss[2], 0.30f, 0.02f);
+        EXPECT_NEAR(miss[0], 0.04f, 0.02f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
 }

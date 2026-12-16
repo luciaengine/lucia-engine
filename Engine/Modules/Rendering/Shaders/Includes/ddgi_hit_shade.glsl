@@ -64,7 +64,8 @@ struct GE_MeshGeometryDesc
     uint IndexKind;         // 0 = uint16, 1 = uint32 (matches Rendering::IndexType)
     uint UV0OffsetBytes;    // byte offset of UV0 inside the interleaved core vertex;
                             // GE_DDGI_NO_UV0 when the mesh carries no UV0 stream
-    uint Pad;
+    uint NormalOffsetBytes; // byte offset of Normal inside the interleaved core vertex;
+                            // 0xFFFFFFFFu when the mesh carries no Normal stream
 };
 
 // UV0OffsetBytes sentinel: the mesh has no UV0 in its core stream, so a hit on

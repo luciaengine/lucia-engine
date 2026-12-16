@@ -9,6 +9,7 @@
 #include "AssetCore/GUID.h"
 #include "Components/Rendering/SkyDayKeys.h"
 #include "Engine/Rendering/PostProcessSettings.h"
+#include "Engine/Rendering/ResolvedPathTracingSettings.h"
 #include "Engine/Rendering/ResolvedShadowSettings.h"
 #include "Engine/Rendering/VolumetricFogTypes.h"
 #include "Mathematics/WorldPosition.h"
@@ -57,6 +58,9 @@ struct PostProcessExtractedVolume
     // (HasShadowSettings gates the dominant-volume pick).
     bool HasShadowSettings = false;
     ResolvedShadowSettings ShadowSettings{};
+    // Hardware ray-traced path tracing override from PathTracingEffect.
+    bool HasPathTracing = false;
+    ResolvedPathTracingSettings PathTracing{};
     PostProcessSettings Settings;
 };
 

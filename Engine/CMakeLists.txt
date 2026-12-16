@@ -308,6 +308,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/WindVolume.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
+    Include/Components/Rendering/PostProcessEffects/PathTracingEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
     Include/Components/Rendering/PostProcessEffects/CrtEffect.h
     Include/Components/Rendering/PostProcessEffects/VhsEffect.h
@@ -455,6 +456,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/RenderServicesDepthShadowPasses.cpp
 	Source/Engine/Rendering/SceneAccelerationStructureService.cpp
 	Source/Engine/Rendering/RTShadowMaskService.cpp
+	Source/Engine/Rendering/PathTracingService.cpp
 	Source/Engine/Rendering/FarRepresentation/FarCapturePass.cpp
 	Source/Engine/Rendering/FarRepresentation/FarDrawGroups.cpp
 	Source/Engine/Rendering/FarRepresentation/FarFormFinish.cpp
@@ -586,6 +588,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/DepthResolveNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AONode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/PathTracingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AutoExposureNode.cpp

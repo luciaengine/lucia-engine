@@ -23,6 +23,7 @@
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/KeptViewNames.h"
+#include "Engine/Rendering/ResolvedPathTracingSettings.h"
 #include "Engine/Rendering/SceneColorGrab.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Engine/Rendering/AntiAliasing.h"
@@ -163,6 +164,7 @@ class RetargetRenderFeature;
 class MaterialCompiler;
 class SceneAccelerationStructureService;
 class RTShadowMaskService;
+class PathTracingService;
 class ScreenSpaceShadowPasses;
 struct DepthDrawServices;
 struct PreparedDepthOnlyPass;
@@ -752,6 +754,11 @@ class RenderServices
     // unless some world's resolved shadow settings ask for RayTraced AND the
     // device reports supportsRayQuery (warned once otherwise).
     void ScheduleRTShadowMask(Rendering::RenderGraph::RGFrame& frame);
+
+    // Native hardware ray-traced path tracing lane (PathTracingEffect::Enabled).
+    void SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame);
+    PathTracingService* GetPathTracingService() const { return m_PathTracing.get(); }
+    void ResetPathTracingAccumulation();
 
     // Lazily constructs (or returns the already-constructed) shared scene
     // acceleration-structure service — the BLAS pool + multi-slot TLAS
@@ -1588,6 +1595,10 @@ class RenderServices
     // blueprint values).
     const ResolvedShadowSettings& GetWorldShadowSettings(uint64 worldId) const;
 
+    // Submit and read resolved native path-tracing overrides per world.
+    void SetWorldPathTracingSettings(uint64 worldId, const ResolvedPathTracingSettings& settings);
+    const ResolvedPathTracingSettings& GetWorldPathTracingSettings(uint64 worldId) const;
+
     // Digest of a world's renderable MEMBERSHIP (mesh, material, flags per
     // extracted instance — not transforms), published by RenderExtractionSystem
     // each frame. Reflection probes fold it into their bake digest so a "Once"
@@ -2060,6 +2071,7 @@ class RenderServices
     // shared pool; the service object itself (shader meta, interned pipeline,
     // empty maps) survives so a later enable only rebuilds its TLAS.
     std::unique_ptr<RTShadowMaskService> m_RTShadowMask;
+    std::unique_ptr<PathTracingService> m_PathTracing;
     std::unique_ptr<ScreenSpaceShadowPasses> m_ScreenSpaceShadows;
 
     // Exec→declare under-draw feedback sink (see DepthUnderDraw()).
@@ -2248,6 +2260,8 @@ class RenderServices
     // Per-world resolved directional-shadow overrides (cleared at start of each frame).
     std::unordered_map<uint64, ResolvedShadowSettings> m_WorldShadowSettings;
     static const ResolvedShadowSettings kDefaultShadowSettings;
+    std::unordered_map<uint64, ResolvedPathTracingSettings> m_WorldPathTracingSettings;
+    static const ResolvedPathTracingSettings kDefaultPathTracingSettings;
 
     // This frame's mover instances (see FrameMoverRecord above). The mutex
     // guards multi-world extraction appends; reads happen at declare time

@@ -1367,7 +1367,9 @@ void EditorApplication::AttachEditorPluginHost()
             return false;
         for (const auto& context : m_Windows)
         {
-            if (!context || context->windowId != windowId || !context->ui)
+            if (!context || !context->ui)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
                 continue;
             const bool playing = m_PlayMode && m_PlayMode->IsPlayingOrPaused();
             if (playing)
@@ -1435,7 +1437,9 @@ void EditorApplication::AttachEditorPluginHost()
             return;
         for (const auto& context : m_Windows)
         {
-            if (!context || context->windowId != windowId || !context->ui)
+            if (!context || !context->ui)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
                 continue;
             if (GameViewPanel* gvPanel = context->mountedViewPanels.GameView(context->ui.get()))
             {

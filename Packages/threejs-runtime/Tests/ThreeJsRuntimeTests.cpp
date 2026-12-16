@@ -3367,6 +3367,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1.0, 0.1, 100);
 camera.position.set(0, 6.5, 7.5);
 camera.lookAt(0, 0.2, 0);
+globalThis.__ptCamera = camera;
 
 const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(24, 24),
@@ -3464,6 +3465,227 @@ renderFrame();
 
     session.Stop();
     EXPECT_FALSE(session.WebGLRenderer().PathTracingSettings().Enabled);
+    metalDev->Shutdown();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGLRendererPathTracerDenoiserReducesLowSppNoiseAndPreservesEdges)
+{
+    Rendering::DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = Rendering::GraphicsAPI::Metal;
+    metalDesc.enableSwapchain = false;
+    auto metalDev = Rendering::DeviceFactory::CreateDevice(metalDesc);
+    if (!metalDev || !metalDev->Initialize(metalDesc) || metalDev->GetAPI() != Rendering::GraphicsAPI::Metal)
+        GTEST_SKIP() << "Metal IDevice unavailable";
+    if (!metalDev->GetCapabilities().supportsRayQuery || metalDev->GetAccelerationStructureBackend() == nullptr)
+        GTEST_SKIP() << "Hardware ray-query acceleration structures unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    if (!std::filesystem::exists(sourceRoot / "Apps/WebLibrary/ts/node_modules/three/build/three.module.js"))
+        GTEST_SKIP() << "three.module.js not present";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_phase4_pathtracer_denoiser_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as THREE from 'three';
+
+const canvas = document.createElement('canvas');
+canvas.width = 128;
+canvas.height = 128;
+
+const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    pathTracing: {
+        enabled: true,
+        maxBounces: 4,
+        samplesPerPixel: 1,
+        accumulate: false,
+        skyIntensity: 0.35,
+        denoise: false
+    }
+});
+renderer.setSize(128, 128, false);
+globalThis.__ptRenderer = renderer;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1.0, 0.1, 100);
+camera.position.set(0, 6.5, 7.5);
+camera.lookAt(0, 0.2, 0);
+globalThis.__ptCamera = camera;
+
+const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(24, 24),
+    new THREE.MeshStandardMaterial({ color: 0xe6e6e6, roughness: 0.85, metalness: 0.0 })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+const occluder = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 3.2, 1.8),
+    new THREE.MeshStandardMaterial({ color: 0xd9483b, roughness: 0.5, metalness: 0.0 })
+);
+occluder.position.set(0, 1.6, 0);
+scene.add(occluder);
+
+const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.9, 20, 14),
+    new THREE.MeshStandardMaterial({ color: 0x3b88ee, roughness: 0.12, metalness: 0.9 })
+);
+sphere.position.set(2.4, 0.9, 0.2);
+scene.add(sphere);
+
+const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(16, 6),
+    new THREE.MeshStandardMaterial({ color: 0x33aa55, roughness: 0.7, metalness: 0.0 })
+);
+wall.position.set(0, 3.0, -4.5);
+scene.add(wall);
+
+const sun = new THREE.DirectionalLight(0xfff4e0, 4.5);
+sun.position.set(6, 3.0, 0.5);
+scene.add(sun);
+
+const amb = new THREE.AmbientLight(0x405060, 0.35);
+scene.add(amb);
+
+function renderFrame() {
+    renderer.render(scene, camera);
+    requestAnimationFrame(renderFrame);
+}
+renderFrame();
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = metalDev.get();
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {128, 128, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+    EXPECT_FALSE(session.WebGLRenderer().PathTracingSettings().Denoise);
+
+    std::vector<uint8_t> rawRgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rawRgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+
+    // Enable the GPU A-Trous denoiser via JS API and verify stats + 1-spp output
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        R"JS(
+            globalThis.__ptRenderer.setPathTracing({
+                enabled: true,
+                maxBounces: 4,
+                samplesPerPixel: 1,
+                accumulate: false,
+                skyIntensity: 0.35,
+                denoise: true,
+                denoiseStrength: 1.0,
+                denoiseIterations: 3
+            });
+            const st = globalThis.__ptRenderer.getPathTracingStats();
+            if (!st.denoise || st.denoiseIterations !== 3 || Math.abs(st.denoiseStrength - 1.0) > 1e-4) {
+                throw new Error('Unexpected denoiser stats: ' + JSON.stringify(st));
+            }
+        )JS",
+        "<enable-denoiser>", error))
+        << error;
+    ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+
+    EXPECT_TRUE(session.WebGLRenderer().PathTracingSettings().Denoise);
+    std::vector<uint8_t> denRgba;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(denRgba, outW, outH, error)) << error;
+
+    auto lumAt = [outW](const std::vector<uint8_t>& buf, uint32_t x, uint32_t y) {
+        const size_t i = (static_cast<size_t>(y) * outW + x) * 4u;
+        return 0.2126 * buf[i] + 0.7152 * buf[i + 1] + 0.0722 * buf[i + 2];
+    };
+    auto regionLum = [&](const std::vector<uint8_t>& buf, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
+        double sum = 0.0;
+        uint32_t cnt = 0;
+        for (uint32_t y = y0; y < y1; ++y)
+            for (uint32_t x = x0; x < x1; ++x, ++cnt)
+                sum += lumAt(buf, x, y);
+        return cnt > 0 ? sum / cnt : 0.0;
+    };
+    auto regionNeighborDiff = [&](const std::vector<uint8_t>& buf, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
+        double sum = 0.0;
+        uint32_t cnt = 0;
+        for (uint32_t y = y0; y + 1u < y1; ++y)
+        {
+            for (uint32_t x = x0; x + 1u < x1; ++x)
+            {
+                const double c = lumAt(buf, x, y);
+                sum += std::abs(c - lumAt(buf, x + 1u, y)) + std::abs(c - lumAt(buf, x, y + 1u));
+                cnt += 2u;
+            }
+        }
+        return cnt > 0 ? sum / cnt : 0.0;
+    };
+
+    const double rawNoise = regionNeighborDiff(rawRgba, 86, 86, 120, 118) +
+                            regionNeighborDiff(rawRgba, 14, 64, 44, 72);
+    const double denNoise = regionNeighborDiff(denRgba, 86, 86, 120, 118) +
+                            regionNeighborDiff(denRgba, 14, 64, 44, 72);
+    EXPECT_GT(rawNoise, 1.5);
+    EXPECT_LT(denNoise, rawNoise * 0.55);
+
+    // Shadow-to-lit contrast across the box shadow boundary must stay crisp after denoising
+    const double denLitLum = regionLum(denRgba, 92, 92, 118, 114);
+    const double denShadowLum = regionLum(denRgba, 12, 64, 44, 72);
+    EXPECT_GT(denLitLum, 70.0);
+    EXPECT_LT(denShadowLum * 1.5, denLitLum);
+
+    // Move camera across 5 frames with temporal accumulation + SVGF denoiser ON and verify
+    // reprojection keeps moving frames smooth and contrast-preserving without restarting to 1-spp noise.
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        R"JS(
+            globalThis.__ptRenderer.setPathTracing({
+                enabled: true,
+                maxBounces: 4,
+                samplesPerPixel: 1,
+                accumulate: true,
+                skyIntensity: 0.35,
+                denoise: true,
+                denoiseStrength: 1.0,
+                denoiseIterations: 4
+            });
+        )JS",
+        "<enable-temporal-denoiser>", error))
+        << error;
+    for (int step = 0; step < 5; ++step)
+    {
+        const double camX = -0.3 + 0.08 * static_cast<double>(step);
+        ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+            "globalThis.__ptCamera.position.set(" + std::to_string(camX) + ", 3.2, 7.5);"
+            "globalThis.__ptCamera.lookAt(0, 0.2, 0);",
+            "<move-pt-cam>", error))
+            << error;
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+    }
+    std::vector<uint8_t> movingRgba;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(movingRgba, outW, outH, error)) << error;
+    const double movingNoise = regionNeighborDiff(movingRgba, 86, 86, 120, 118) +
+                               regionNeighborDiff(movingRgba, 14, 64, 44, 72);
+    EXPECT_LT(movingNoise, rawNoise * 0.55);
+
+    session.Stop();
     metalDev->Shutdown();
     std::filesystem::remove_all(tempDir, ec);
 }
@@ -3605,6 +3827,9 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
     src.PathTracingAccumulate = false;
     src.PathTracingExposure = 1.75f;
     src.PathTracingSkyIntensity = 0.65f;
+    src.PathTracingDenoise = false;
+    src.PathTracingDenoiseStrength = 1.45f;
+    src.PathTracingDenoiseIterations = 4u;
     worldA.AddComponentImmediate(rootA, src);
 
     Scene::SceneWriteOptions writeOpts{};
@@ -3634,6 +3859,9 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
     EXPECT_FALSE(loaded->PathTracingAccumulate);
     EXPECT_NEAR(loaded->PathTracingExposure, 1.75f, 1e-4f);
     EXPECT_NEAR(loaded->PathTracingSkyIntensity, 0.65f, 1e-4f);
+    EXPECT_FALSE(loaded->PathTracingDenoise);
+    EXPECT_NEAR(loaded->PathTracingDenoiseStrength, 1.45f, 1e-4f);
+    EXPECT_EQ(loaded->PathTracingDenoiseIterations, 4u);
 
     std::filesystem::remove_all(tempDir, ec);
 }
@@ -3795,7 +4023,7 @@ TEST(ThreeJsRuntimeTests, EditorPluginKeepsSessionRunningAcrossPlayModeAndPauses
 
     plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Edit);
     ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
-    EXPECT_TRUE(status.value("running", false));
+    EXPECT_TRUE(status.value("running", false)) << status.dump();
     EXPECT_GE(status.value("entities", 0u), 1u);
 
     // A real scene invalidation (opening another scene) stops permanently and does not resurrect on Play.
@@ -3926,7 +4154,7 @@ requestAnimationFrame(loop);
     plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
     plugin.OnEditorUpdate();
     ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
-    EXPECT_TRUE(status.value("running", false));
+    EXPECT_TRUE(status.value("running", false)) << status.dump();
     EXPECT_FALSE(status.value("usingSceneViewCamera", true));
 
     // Switching to the Scene View tab during Play Mode restores Scene View camera override while keeping Play live.
@@ -3996,6 +4224,154 @@ requestAnimationFrame(loop);
     EXPECT_TRUE(status.value("usingSceneViewCamera", false));
 }
 
+TEST(ThreeJsRuntimeTests, EditorPluginMatchesOutputAspectAndInitialViewportSize)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path entryScript =
+        std::filesystem::temp_directory_path() / "lucia_threejs_aspect_regression_test.mjs";
+    {
+        std::ofstream out(entryScript);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+const viewScratch = new Float32Array(16);
+const projScratch = new Float32Array(16);
+const camPosScratch = new Float32Array(4);
+globalThis.__lastProjAspect = 0;
+function draw() {
+    __luciaGlSubmitPass({ rtId: 0, width: globalThis.innerWidth, height: globalThis.innerHeight, clearColor: true, clearDepth: false, clearRgba: [0,0,0,1], draws: [] });
+    if (__luciaFillEditCamera(viewScratch, projScratch, camPosScratch) && Math.abs(projScratch[0]) > 1e-6) {
+        globalThis.__lastProjAspect = projScratch[5] / projScratch[0];
+    }
+    requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+)JS";
+    }
+
+    auto& engine = EngineCore::GetInstance();
+    ThreeJsEditorPlugin plugin;
+    struct EngineCleanupGuard
+    {
+        ThreeJsEditorPlugin& Plugin;
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Script;
+        bool EngineInitialized = false;
+        bool LoopEnabled = false;
+        ~EngineCleanupGuard()
+        {
+            Plugin.OnEditorShutdown();
+            std::error_code ec;
+            std::filesystem::remove(Script, ec);
+            if (LoopEnabled)
+                Engine.DisableRenderingLoop();
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+        }
+    } guard{plugin, engine, renderServices, entryScript};
+
+    ASSERT_TRUE(engine.Initialize(ApplicationConfig{}));
+    guard.EngineInitialized = true;
+    ASSERT_TRUE(engine.EnableRenderingLoop(&renderServices));
+    guard.LoopEnabled = true;
+
+    Editor::EditorViewportState vpState{};
+    vpState.SceneViewVisible = true;
+    vpState.GameViewVisible = false;
+
+    Editor::EditorSceneViewCameraSnapshot camSnap{};
+    camSnap.Eye[2] = -6.0;
+    camSnap.Forward[2] = 1.0;
+    camSnap.FovYDeg = 60.0f;
+    camSnap.ViewportWidth = 1531u;
+    camSnap.ViewportHeight = 1030u;
+
+    Editor::EditorHostServices host{};
+    host.IsPlayingOrPaused = [] { return false; };
+    host.IsPaused = [] { return false; };
+    host.GetViewportSize = [](uint64_t, uint32_t& outW, uint32_t& outH) {
+        outW = 1531u;
+        outH = 1030u;
+        return true;
+    };
+    host.GetViewportState = [&](uint64_t, Editor::EditorViewportState& outState) {
+        outState = vpState;
+        return true;
+    };
+    host.GetSceneViewCamera = [&](uint64_t, Editor::EditorSceneViewCameraSnapshot& outCam) {
+        outCam = camSnap;
+        return true;
+    };
+
+    plugin.OnEditorAttach(host);
+
+    nlohmann::json status;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", entryScript.string()}}, status));
+    ASSERT_TRUE(status.value("running", false));
+    // Default launch uses the live Editor viewport size instead of hardcoded 1280x720.
+    EXPECT_EQ(status.value("outputWidth", 0u), 1531u);
+    EXPECT_EQ(status.value("outputHeight", 0u), 1030u);
+
+    const std::filesystem::path fixedSizeScript =
+        std::filesystem::temp_directory_path() / "lucia_threejs_aspect_fixed_test.mjs";
+    {
+        std::ofstream out(fixedSizeScript);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+const viewScratch = new Float32Array(16);
+const projScratch = new Float32Array(16);
+const camPosScratch = new Float32Array(4);
+let ticks = 0;
+let verifiedEdit = false;
+function draw() {
+    ++ticks;
+    __luciaGlSetSize(1280, 720);
+    __luciaGlSubmitPass({ rtId: 0, width: 1280, height: 720, clearColor: true, clearDepth: false, clearRgba: [0,0,0,1], draws: [] });
+    const hasEdit = Boolean(__luciaFillEditCamera(viewScratch, projScratch, camPosScratch));
+    if (hasEdit) {
+        verifiedEdit = true;
+        const projAspect = projScratch[5] / projScratch[0];
+        if (Math.abs(projAspect - 1280.0 / 720.0) > 0.02)
+            throw new Error("Expected projAspect 1.778 matching 1280x720, got " + projAspect);
+    } else if (ticks >= 6) {
+        throw new Error("Expected active Scene View edit camera override");
+    }
+    requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+)JS";
+    }
+    struct ScriptGuard
+    {
+        const std::filesystem::path& P;
+        ~ScriptGuard()
+        {
+            std::error_code ec;
+            std::filesystem::remove(P, ec);
+        }
+    } fixedGuard{fixedSizeScript};
+
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", fixedSizeScript.string()}}, status));
+    ASSERT_TRUE(status.value("running", false)) << status.dump();
+    for (int i = 0; i < 6; ++i)
+        plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("running", false)) << status.dump();
+    EXPECT_EQ(status.value("lastError", std::string()), "");
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+    EXPECT_EQ(status.value("outputWidth", 0u), 1280u);
+    EXPECT_EQ(status.value("outputHeight", 0u), 720u);
+    EXPECT_GE(status.value("frameCount", 0ull), 6ull);
+}
+
 TEST(ThreeJsRuntimeTests, ThreeJsSceneInspectorUiRegistersTraitsAndControls)
 {
     ThreeJsEditorPlugin plugin;
@@ -4041,7 +4417,8 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneInspectorUiRegistersTraitsAndControls)
     collectText(*root);
 
     for (const char* expected : {"Hardware Path Tracing", "Enable Path Tracing", "Max Bounces", "Samples / Pixel",
-                                 "Accumulate", "Exposure", "Sky Intensity", "Reset Accumulation", "Run", "Stop"})
+                                 "Accumulate", "Exposure", "Sky Intensity", "Denoiser", "Denoise Strength",
+                                 "Denoise Passes", "Reset Accumulation", "Run", "Stop"})
     {
         EXPECT_NE(collected.find(expected), std::string::npos) << "Missing expected UI text: " << expected;
     }

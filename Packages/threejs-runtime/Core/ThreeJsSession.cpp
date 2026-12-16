@@ -233,6 +233,7 @@ ThreeJsSessionStatus ThreeJsSession::GetStatus() const
     status.WebGpuShaderModules = m_WebGpuBridge.CompiledShaderModuleCount();
     status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported();
     status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled;
+    status.PathTracingDenoise = m_WebGLRenderer.PathTracingSettings().Denoise;
     status.PathTracingSamples = m_WebGLRenderer.PathTracingAccumulatedSamples();
     status.ClockPaused = m_Shims.IsClockPaused();
     status.OutputWidth = m_WebGLRenderer.OutputWidth();
