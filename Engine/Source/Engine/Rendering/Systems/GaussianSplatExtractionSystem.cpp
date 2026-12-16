@@ -9,9 +9,9 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Types/PathUtils.h"
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -20,14 +20,6 @@ namespace GameEngine::Engine::Renderer
 {
 namespace
 {
-
-std::string LowerExt(const std::filesystem::path& p)
-{
-    std::string ext = p.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext;
-}
 
 bool ReadFileBytes(const std::filesystem::path& path, std::vector<uint8>& outBytes)
 {
@@ -71,7 +63,7 @@ std::shared_ptr<const GaussianSplatting::SplatCloud> GaussianSplatExtractionSyst
         return nullptr;
     }
 
-    const std::string ext = LowerExt(path);
+    const std::string ext = LowerCaseExtension(path);
     GaussianSplatting::SplatCloud cloud =
         (ext == ".sog") ? GaussianSplatting::LoadSplatCloudFromSog(bytes, outError)
                         : GaussianSplatting::LoadSplatCloudFromPly(bytes, outError);
@@ -86,14 +78,14 @@ std::shared_ptr<const GaussianSplatting::SplatCloud> GaussianSplatExtractionSyst
 {
     if (assetPath.empty())
         return nullptr;
-    if (const auto it = m_CloudCache.find(assetPath); it != m_CloudCache.end())
-        return it->second;
+    if (const auto* cached = m_CloudCache.Find(assetPath))
+        return *cached;
 
     std::string err;
     auto loaded = LoadSplatCloudFromAssetPath(assetPath, &err);
     if (!loaded && !err.empty())
         LOG_WARNING("GaussianSplatExtraction: {}", err);
-    m_CloudCache.emplace(assetPath, loaded);
+    m_CloudCache.InsertOrAssign(assetPath, loaded);
     return loaded;
 }
 

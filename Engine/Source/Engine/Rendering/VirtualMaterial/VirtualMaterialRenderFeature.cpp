@@ -8,8 +8,10 @@
 #include "JobSystem/ParallelAlgorithms.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/MatrixOps.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
+#include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/GPUInstanceWorldKey.h"
 #include "Rendering/Core/GPUScene.h"
@@ -40,16 +42,16 @@ constexpr uint32_t kMaxFeedbackInstances = 256u;
 
 struct FeedbackInstanceGpu
 {
-    float CenterAndRadius[4]{};
-    float WorldExtentAndPad[4]{};
+    Mathematics::Vector4 CenterAndRadius{};
+    Mathematics::Vector4 WorldExtentAndPad{};
     uint32_t BundleInfo[4]{};
 };
 static_assert(sizeof(FeedbackInstanceGpu) == 48u);
 
 struct FeedbackParamsGpu
 {
-    float InvViewProjRel[16]{};
-    float CameraProjScaleAndPad[4]{};
+    Mathematics::Matrix4x4 InvViewProjRel{};
+    Mathematics::Vector4 CameraProjScaleAndPad{};
     uint32_t ScreenDimsAndFrame[4]{};
     uint32_t Counts[4]{};
 };
@@ -58,15 +60,10 @@ static_assert(sizeof(FeedbackParamsGpu) == 112u);
 uint32_t NonZeroGuidBundleId(const GUID& guid)
 {
     uint8 raw[GUID::kSize]{};
-    guid.WriteBytes(raw);
-    uint64_t hi = 0u;
-    uint64_t lo = 0u;
-    std::memcpy(&hi, raw, sizeof(uint64_t));
-    std::memcpy(&lo, raw + sizeof(uint64_t), sizeof(uint64_t));
-    const uint64_t mixed = hi ^ (lo * 0x9e3779b97f4a7c15ull);
-    const uint32_t hashed =
-        static_cast<uint32_t>(mixed ^ (mixed >> 32u));
-    return hashed != 0u ? hashed : 1u;
+    if (!guid.IsNull())
+        guid.WriteBytes(raw);
+    return PageStreaming::DeriveVirtualMaterialBundleId(
+        guid.IsNull() ? std::span<const uint8>{} : std::span<const uint8>{raw});
 }
 
 struct FeedbackReadbackPayload
@@ -355,6 +352,7 @@ void VirtualMaterialRenderFeature::Initialize(Rendering::IDevice* device)
 
 void VirtualMaterialRenderFeature::SetJobSystem(JobSystem::WorkStealingThreadPool* pool)
 {
+    WaitForPendingFetches();
     std::lock_guard lock(m_Mutex);
     m_JobPool = pool;
 }
@@ -373,8 +371,13 @@ bool VirtualMaterialRenderFeature::IsAsyncPageFetchEnabled() const
 
 void VirtualMaterialRenderFeature::WaitForPendingFetches()
 {
-    std::unique_lock<std::mutex> fetchLock(m_FetchMutex);
-    m_FetchCv.wait(fetchLock, [this]() { return m_FetchesInFlight == 0u; });
+    JobSystem::WorkStealingThreadPool* pool = nullptr;
+    {
+        std::lock_guard lock(m_Mutex);
+        pool = m_JobPool;
+    }
+    if (pool)
+        pool->Wait(m_FetchCounter);
 }
 
 void VirtualMaterialRenderFeature::FlushRetiredResources(
@@ -1372,7 +1375,7 @@ void VirtualMaterialRenderFeature::SubmitWorldDrawDemandImpl(Rendering::ViewId v
         const float radius = std::max(0.05f, instance.boundingRadius * axisScale);
         const float surfaceDistance = std::max(0.01f, centerDistance - radius);
         const float screenDiameterPx = (2.0f * radius * focalPx) / surfaceDistance;
-        const float coverage = std::clamp(screenDiameterPx / viewportHeight, 0.0f, 1.0f);
+        const float coverage = Math::Clamp01(screenDiameterPx / viewportHeight);
 
         const uint8_t maxMip =
             static_cast<uint8_t>(std::max<size_t>(1u, record->Registration.Header.Mips.size()) - 1u);
@@ -1719,7 +1722,7 @@ bool VirtualMaterialRenderFeature::RecordTileFeedbackPass(
     std::memcpy(instUpload.Ptr, activeInstances.data(), instBytes);
 
     FeedbackParamsGpu baseParams{};
-    std::memcpy(baseParams.InvViewProjRel, &invViewProjRel.GetGLM(), sizeof(baseParams.InvViewProjRel));
+    baseParams.InvViewProjRel = invViewProjRel;
     baseParams.CameraProjScaleAndPad[0] = std::max(0.5f, std::abs(camera.proj[1][1]));
     baseParams.ScreenDimsAndFrame[2] = std::max(1u, tileSize);
     baseParams.ScreenDimsAndFrame[3] = static_cast<uint32_t>(frame.FrameIndex());
@@ -2328,11 +2331,18 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                     std::lock_guard fetchLock(m_FetchMutex);
                     m_FetchesInFlight += asyncJobs.size();
                 }
+                m_FetchCounter.Add(static_cast<uint32_t>(asyncJobs.size()));
                 for (PageFetchJob& asyncJob : asyncJobs)
                 {
                     asyncPool->EnqueueWork(
                         [this, poolGen, jobData = std::move(asyncJob)]() mutable
                         {
+                            struct FetchCounterGuard
+                            {
+                                JobSystem::JobCounter& Counter;
+                                ~FetchCounterGuard() { Counter.Decrement(); }
+                            } counterGuard{m_FetchCounter};
+
                             std::vector<uint8_t> payload;
                             const bool ok = FetchBundlePagePayload(
                                 jobData.Header, {}, jobData.PayloadProvider, jobData.Key, payload);
@@ -2351,7 +2361,6 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                                 if (m_FetchesInFlight > 0u)
                                     --m_FetchesInFlight;
                             }
-                            m_FetchCv.notify_all();
                         },
                         JobSystem::JobPriority::Background);
                 }

@@ -13,7 +13,6 @@
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
-#include <cstring>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -27,28 +26,13 @@ namespace
 
 uint32_t NonZeroMaterialBundleId(const GUID& guid, const fs::path& fallbackPath)
 {
+    uint8 raw[GUID::kSize]{};
     if (!guid.IsNull())
-    {
-        uint8 raw[GUID::kSize]{};
         guid.WriteBytes(raw);
-        uint64_t hi = 0u;
-        uint64_t lo = 0u;
-        std::memcpy(&hi, raw, sizeof(uint64_t));
-        std::memcpy(&lo, raw + sizeof(uint64_t), sizeof(uint64_t));
-        const uint64_t mixed = hi ^ (lo * 0x9e3779b97f4a7c15ull);
-        const uint32_t hashed = static_cast<uint32_t>(mixed ^ (mixed >> 32u));
-        return hashed != 0u ? hashed : 1u;
-    }
-
-    const std::string key = fallbackPath.generic_string();
-    uint64_t hash = 14695981039346656037ull;
-    for (unsigned char c : key)
-    {
-        hash ^= c;
-        hash *= 1099511628211ull;
-    }
-    const uint32_t folded = static_cast<uint32_t>(hash ^ (hash >> 32u));
-    return folded != 0u ? folded : 1u;
+    const std::string fallbackKey = fallbackPath.generic_string();
+    return PageStreaming::DeriveVirtualMaterialBundleId(
+        guid.IsNull() ? std::span<const uint8>{} : std::span<const uint8>{raw},
+        fallbackKey);
 }
 
 fs::path ResolveAssetRootFromMaterial(const AssetManifestEntry& entry)

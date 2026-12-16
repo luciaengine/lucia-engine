@@ -34,6 +34,7 @@
 #include "SceneView/SceneViewport/SceneViewport.h"
 #include "SceneView/SceneViewport/SceneViewportDropServices.h"
 #include "SceneView/SceneViewport/SceneViewportEdits.h"
+#include "Types/StringUtils.h"
 #include "UI/Interaction/DragDrop/DragDropManager.h"
 #include "UI/Interaction/Payload.h"
 #include "UI/UIManager.h"
@@ -864,10 +865,7 @@ void SceneViewportDrop::PlaceDroppedFiles(ECS::World& dropWorld, const std::vect
 
         if (isModel)
         {
-            std::string extLower = ext;
-            for (char& ch : extLower)
-                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            if (extLower == ".sog")
+            if (EqualsIgnoreCase(ext, ".sog"))
             {
                 ECS::EntityHandle splatEntity = world->CreateEntity();
                 if (splatEntity.IsValid())
@@ -879,8 +877,7 @@ void SceneViewportDrop::PlaceDroppedFiles(ECS::World& dropWorld, const std::vect
                     world->AddComponentImmediate(splatEntity, transform);
 
                     Components::GaussianSplatRenderer splat{};
-                    const std::string pathStr = absPath.string();
-                    std::snprintf(splat.AssetPath, sizeof(splat.AssetPath), "%s", pathStr.c_str());
+                    splat.SetAssetPath(absPath.string());
                     world->AddComponentImmediate(splatEntity, splat);
 
                     Editor::AppendUnorderedRootsToHierarchyEnd(*world, std::span(&splatEntity, 1));

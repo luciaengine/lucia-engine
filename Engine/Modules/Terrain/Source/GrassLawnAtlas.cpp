@@ -3,6 +3,9 @@
 
 #include "Terrain/GrassLawnAtlas.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,24 +22,9 @@ constexpr uint32 kGridPerAxis = 9u;
 constexpr uint32 kSegmentsPerBlade = 3u;
 constexpr uint8 kQuantMax = 255u;
 
-uint32 HashUint(uint32 x)
-{
-    x ^= x >> 16u;
-    x *= 0x7feb352du;
-    x ^= x >> 15u;
-    x *= 0x846ca68bu;
-    x ^= x >> 16u;
-    return x;
-}
-
-float32 HashFloat(uint32 seed)
-{
-    return static_cast<float32>(HashUint(seed) & 0x00FFFFFFu) / 16777216.0f;
-}
-
 uint8 PackUnorm8(float32 v)
 {
-    const float32 clamped = std::clamp(v, 0.0f, 1.0f);
+    const float32 clamped = Math::Clamp01(v);
     return static_cast<uint8>(std::lround(clamped * 255.0f));
 }
 
@@ -69,26 +57,26 @@ std::vector<ProceduralBlade> BuildMeadowPatch()
         for (uint32 gx = 0; gx < kGridPerAxis; ++gx)
         {
             const uint32 id = gz * kGridPerAxis + gx + 17u;
-            const float32 jx = (HashFloat(id * 3u + 1u) - 0.5f) * 0.85f;
-            const float32 jz = (HashFloat(id * 3u + 2u) - 0.5f) * 0.85f;
+            const float32 jx = (Hashing::PcgHashUnit(id * 3u + 1u) - 0.5f) * 0.85f;
+            const float32 jz = (Hashing::PcgHashUnit(id * 3u + 2u) - 0.5f) * 0.85f;
             const float32 rx = (static_cast<float32>(gx) + 0.5f + jx) / static_cast<float32>(kGridPerAxis);
             const float32 rz = (static_cast<float32>(gz) + 0.5f + jz) / static_cast<float32>(kGridPerAxis);
 
-            const float32 yaw = HashFloat(id * 7u + 3u) * kTwoPi;
+            const float32 yaw = Hashing::PcgHashUnit(id * 7u + 3u) * kTwoPi;
             const float32 dirX = std::cos(yaw);
             const float32 dirZ = std::sin(yaw);
-            const float32 lean = 0.02f + 0.06f * HashFloat(id * 7u + 4u);
-            const float32 bend = 0.02f + 0.06f * HashFloat(id * 7u + 5u);
-            const float32 maxH = 0.48f + 0.52f * HashFloat(id * 7u + 6u);
-            const float32 baseWidth = 0.008f + 0.006f * HashFloat(id * 7u + 7u);
+            const float32 lean = 0.02f + 0.06f * Hashing::PcgHashUnit(id * 7u + 4u);
+            const float32 bend = 0.02f + 0.06f * Hashing::PcgHashUnit(id * 7u + 5u);
+            const float32 maxH = 0.48f + 0.52f * Hashing::PcgHashUnit(id * 7u + 6u);
+            const float32 baseWidth = 0.008f + 0.006f * Hashing::PcgHashUnit(id * 7u + 7u);
 
             // Alternating blade surface normal pointing sideways + slightly up to avoid flat grey cards.
             const float32 sideX = -dirZ;
             const float32 sideZ = dirX;
 
             ProceduralBlade blade;
-            blade.Hash = HashFloat(id * 13u + 9u);
-            blade.TipAO = 0.80f + 0.20f * HashFloat(id * 13u + 11u);
+            blade.Hash = Hashing::PcgHashUnit(id * 13u + 9u);
+            blade.TipAO = 0.80f + 0.20f * Hashing::PcgHashUnit(id * 13u + 11u);
             for (uint32 s = 0; s <= kSegmentsPerBlade; ++s)
             {
                 const float32 t = static_cast<float32>(s) / static_cast<float32>(kSegmentsPerBlade);
@@ -112,7 +100,7 @@ float32 DistSqPointToSegment2D(float32 px, float32 py, float32 ax, float32 ay, f
     const float32 apx = px - ax;
     const float32 apy = py - ay;
     const float32 lenSq = abx * abx + aby * aby;
-    outU = lenSq > 1e-8f ? std::clamp((apx * abx + apy * aby) / lenSq, 0.0f, 1.0f) : 0.0f;
+    outU = lenSq > 1e-8f ? Math::Clamp01((apx * abx + apy * aby) / lenSq) : 0.0f;
     const float32 cx = ax + abx * outU - px;
     const float32 cy = ay + aby * outU - py;
     return cx * cx + cy * cy;
@@ -210,7 +198,7 @@ float32 GrassLawnCotToSlopeCoord(float32 cotElevation)
 {
     const float32 clamped = std::clamp(cotElevation, kGrassLawnMinCot, kGrassLawnMaxCot);
     const float32 logRatio = std::log(clamped / kGrassLawnMinCot) / std::log(kGrassLawnMaxCot / kGrassLawnMinCot);
-    return std::clamp(logRatio, 0.0f, 1.0f) * static_cast<float32>(kGrassLawnSlopeCount - 1u);
+    return Math::Clamp01(logRatio) * static_cast<float32>(kGrassLawnSlopeCount - 1u);
 }
 
 uint32 GrassLawnMipCount(uint32 tileSize)
@@ -343,7 +331,7 @@ GrassLawnAtlasData BakeGrassLawnAtlas(uint32 tileSize)
 
                             const float32 dist = std::sqrt(distSq);
                             const float32 cov =
-                                std::clamp((radius + aaMargin * 0.5f - dist) / aaMargin + 0.5f, 0.0f, 1.0f);
+                                Math::Clamp01((radius + aaMargin * 0.5f - dist) / aaMargin + 0.5f);
                             if (cov <= 0.02f)
                                 continue;
 

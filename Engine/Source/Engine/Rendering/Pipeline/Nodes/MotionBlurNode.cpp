@@ -9,6 +9,7 @@
 
 #include "Core/Time.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -29,11 +30,11 @@ namespace
 
 struct MotionBlurParamsCPU
 {
-    float InvViewProj[16];
-    float PrevViewProj[16];
-    float Extent[4];
-    float Params0[4];
-    float Params1[4];
+    Mathematics::Matrix4x4 InvViewProj;
+    Mathematics::Matrix4x4 PrevViewProj;
+    Mathematics::Vector4 Extent;
+    Mathematics::Vector4 Params0;
+    Mathematics::Vector4 Params1;
 };
 static_assert(sizeof(MotionBlurParamsCPU) == 176, "must match motion_blur.comp MotionBlurParams");
 
@@ -105,9 +106,6 @@ void MotionBlurNode::DeclareForView(ViewDeclare& d)
     }
 
     MotionBlurParamsCPU params{};
-    Matrix4x4 identity = Matrix4x4::Identity();
-    std::memcpy(params.InvViewProj, identity.Data(), sizeof(float) * 16);
-    std::memcpy(params.PrevViewProj, identity.Data(), sizeof(float) * 16);
 
     bool prevValid = false;
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
@@ -120,9 +118,8 @@ void MotionBlurNode::DeclareForView(ViewDeclare& d)
             d.View.id, d.Frame.FrameIndex(), currentSample, d.Frame.SubmittedFrameCount(), &prevValid);
         const CameraData& prevCam = (prevValid && previous) ? previous->Camera : *cam;
         const TemporalReprojection reproj = ResolveTemporalReprojection(*cam, prevCam);
-        const Matrix4x4 invVp = Mathematics::Inverse(reproj.CurrentViewProj);
-        std::memcpy(params.InvViewProj, invVp.Data(), sizeof(float) * 16);
-        std::memcpy(params.PrevViewProj, reproj.PreviousViewProj.Data(), sizeof(float) * 16);
+        params.InvViewProj = Mathematics::Inverse(reproj.CurrentViewProj);
+        params.PrevViewProj = reproj.PreviousViewProj;
     }
 
     params.Extent[0] = static_cast<float>(width);
@@ -133,7 +130,7 @@ void MotionBlurNode::DeclareForView(ViewDeclare& d)
     params.Params0[1] = settings.MotionBlurMaxVelocityPixels;
     params.Params0[2] = static_cast<float>(std::clamp(settings.MotionBlurSampleCount, 4, 32));
     params.Params0[3] = settings.MotionBlurVelocityThreshold;
-    params.Params1[0] = std::clamp(settings.MotionBlurDepthWeight, 0.0f, 1.0f);
+    params.Params1[0] = Math::Clamp01(settings.MotionBlurDepthWeight);
     params.Params1[1] = prevValid ? 1.0f : 0.0f;
 
     auto alloc = d.Frame.AllocUpload<MotionBlurParamsCPU>();

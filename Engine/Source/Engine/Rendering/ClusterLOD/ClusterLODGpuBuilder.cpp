@@ -2,11 +2,12 @@
 
 #include "Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.h"
 
+#include "Types/FlatMap.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <unordered_map>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -27,10 +28,10 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
     if (unitMesh.Vertices.empty() || unitMesh.Indices.size() < 3)
         return;
 
-    std::unordered_map<uint32, uint32> localRemap;
+    FlatMap<uint32, uint32> localRemap;
     std::vector<uint32> localVertIndices;
     std::vector<uint32> localTriIndices;
-    localRemap.reserve(kClusterLODMaxVertices);
+    localRemap.Reserve(kClusterLODMaxVertices);
     localVertIndices.reserve(kClusterLODMaxVertices);
     localTriIndices.reserve(kClusterLODMaxTriangles * 3u);
 
@@ -99,7 +100,7 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
         std::memcpy(&cg.lodErrorAndFlags[3], &flags, sizeof(uint32));
         out.Clusters.push_back(cg);
 
-        localRemap.clear();
+        localRemap.Clear();
         localVertIndices.clear();
         localTriIndices.clear();
     };
@@ -115,11 +116,11 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
             continue;
 
         uint32 needed = 0u;
-        if (!localRemap.contains(i0))
+        if (!localRemap.Contains(i0))
             ++needed;
-        if (i1 != i0 && !localRemap.contains(i1))
+        if (i1 != i0 && !localRemap.Contains(i1))
             ++needed;
-        if (i2 != i0 && i2 != i1 && !localRemap.contains(i2))
+        if (i2 != i0 && i2 != i1 && !localRemap.Contains(i2))
             ++needed;
 
         if ((localTriIndices.size() / 3u) + 1u > kClusterLODMaxTriangles ||
@@ -130,10 +131,12 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
 
         auto pushVert = [&](uint32 v) -> uint32
         {
-            const auto [it, inserted] = localRemap.emplace(v, static_cast<uint32>(localVertIndices.size()));
-            if (inserted)
-                localVertIndices.push_back(v);
-            return it->second;
+            if (const uint32* existing = localRemap.Find(v))
+                return *existing;
+            const uint32 localIdx = static_cast<uint32>(localVertIndices.size());
+            localRemap.InsertOrAssign(v, localIdx);
+            localVertIndices.push_back(v);
+            return localIdx;
         };
 
         localTriIndices.push_back(pushVert(i0));

@@ -5,10 +5,13 @@
 #pragma once
 
 #include "PageStreaming/PageTableEntry.h"
+#include "Types/Fnv1a.h"
 #include "Types/Types.h"
 
 #include <compare>
 #include <cstdint>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::PageStreaming
@@ -155,6 +158,25 @@ constexpr uint32 VirtualMaterialPlaneBytes(VirtualMaterialEncoding encoding)
 constexpr uint32 VirtualMaterialPagePayloadBytes(VirtualMaterialEncoding encoding)
 {
     return VirtualMaterialPlaneBytes(encoding) * 3u;
+}
+
+inline uint32 DeriveVirtualMaterialBundleId(std::span<const uint8> guidBytes,
+                                            std::string_view fallbackKey = {}) noexcept
+{
+    bool hasNonZero = false;
+    for (const uint8 b : guidBytes)
+    {
+        if (b != 0u)
+        {
+            hasNonZero = true;
+            break;
+        }
+    }
+    const uint64 hash = hasNonZero
+                            ? Hashing::Fnv1a64(guidBytes.data(), guidBytes.size())
+                            : Hashing::Fnv1a64(fallbackKey);
+    const uint32 folded = static_cast<uint32>(hash ^ (hash >> 32u));
+    return folded != 0u ? folded : 1u;
 }
 
 } // namespace GameEngine::PageStreaming

@@ -1359,7 +1359,7 @@ class ShadowMapRenderFeature : public IRenderFeature
     // resolution / surviving face count). Keyed by a hash of the slot set so a
     // stable assignment logs once and a tier flip under a dolly shows as a log
     // line — the hysteresis (§4.4) is verified by the ABSENCE of per-frame spam.
-    std::unordered_map<Rendering::ViewId, uint64_t> m_PointShadowDeclareState;
+    FlatMap<Rendering::ViewId, uint64_t> m_PointShadowDeclareState;
     FlatMap<Rendering::ViewId, bool> m_ViewPcssRawDepthReady;
     FlatMap<Rendering::ViewId, bool> m_ViewTransmittanceActive;
     ShadowDebugMode m_DebugMode = ShadowDebugMode::Off;

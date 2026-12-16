@@ -3,13 +3,13 @@
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
+#include "JobSystem/JobCounter.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialResidency.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/FlatMap.h"
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -146,7 +146,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     bool IsWorldPoolShared(uint64_t worldId) const;
     void AttachViewToWorld(Rendering::ViewId viewId, uint64_t worldId);
 
-    /// Sets the asset root directory used to resolve relative `.vmat` bundle paths on materials.
+    /// Sets the asset root directory for resolving relative `.vmat` bundle paths on materials.
     void SetAssetRoot(const std::filesystem::path& assetRoot);
 
     /// Runtime debug overlay mode and global mip bias carried in the page-table directory header.
@@ -373,7 +373,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     FlatMap<uint64_t, std::shared_ptr<PoolContext>> m_SharedWorldPools;
     std::vector<std::shared_ptr<PoolContext>> m_RetiredPools;
     mutable std::mutex m_FetchMutex;
-    std::condition_variable m_FetchCv;
+    JobSystem::JobCounter m_FetchCounter;
     size_t m_FetchesInFlight = 0;
     std::deque<CompletedPageFetch> m_CompletedFetches;
 };

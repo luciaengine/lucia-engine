@@ -5,6 +5,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Weather/LightningFeature.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Vector3.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -25,7 +26,7 @@ namespace
 {
 struct LightningPushConstants
 {
-    float colorTint[3] = {0.78f, 0.88f, 1.0f};
+    Mathematics::Vector3 colorTint{0.78f, 0.88f, 1.0f};
     float flashBrightness = 1.0f;
 };
 static_assert(sizeof(LightningPushConstants) == 16);

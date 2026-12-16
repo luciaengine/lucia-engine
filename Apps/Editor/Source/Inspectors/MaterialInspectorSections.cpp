@@ -18,10 +18,10 @@
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Logger/Logger.h"
+#include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
 #include "Rendering/Materials/MaterialAlphaMode.h"
 #include "Rendering/Materials/MaterialBlend/MaterialBlend.h"
 #include "Rendering/Materials/MaterialDocument.h"
-#include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
 #include "UI/Controls/Foldout.h"
@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <span>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -301,27 +302,12 @@ namespace
 
 uint32_t NonZeroVirtualMaterialBundleId(const GUID& guid, const std::string& bundleKey)
 {
+    uint8 raw[GUID::kSize]{};
     if (!guid.IsNull())
-    {
-        uint8 raw[GUID::kSize]{};
         guid.WriteBytes(raw);
-        uint64_t hi = 0u;
-        uint64_t lo = 0u;
-        std::memcpy(&hi, raw, sizeof(uint64_t));
-        std::memcpy(&lo, raw + sizeof(uint64_t), sizeof(uint64_t));
-        const uint64_t mixed = hi ^ (lo * 0x9e3779b97f4a7c15ull);
-        const uint32_t folded = static_cast<uint32_t>(mixed ^ (mixed >> 32u));
-        return folded != 0u ? folded : 1u;
-    }
-
-    uint64_t hash = 14695981039346656037ull;
-    for (unsigned char c : bundleKey)
-    {
-        hash ^= c;
-        hash *= 1099511628211ull;
-    }
-    const uint32_t folded = static_cast<uint32_t>(hash ^ (hash >> 32u));
-    return folded != 0u ? folded : 1u;
+    return PageStreaming::DeriveVirtualMaterialBundleId(
+        guid.IsNull() ? std::span<const uint8>{} : std::span<const uint8>{raw},
+        bundleKey);
 }
 
 std::filesystem::path ResolveMaterialTextureSlotPath(const MaterialDocument& doc, const char* slotName,
@@ -480,78 +466,76 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
     }
     Label* statusLine = AddMaterialLine(content, residencyText);
 
-    if (UIElement* actionCell = InspectorUI::AddActionRow(content, "material-vmat-action-row"))
+    if (Button* cookBtn = InspectorUI::AddActionButton(
+            content, "material-vmat-action-row", "Cook .vmat Bundle",
+            [mat, doc, saveDoc, statusLine]()
+            {
+                namespace fs = std::filesystem;
+                AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+                fs::path assetRoot = EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
+                if (assetRoot.empty())
+                    assetRoot = registry.GetAssetRoot();
+
+                fs::path albedo = ResolveMaterialTextureSlotPath(doc, "albedoMap", assetRoot, registry);
+                if (albedo.empty())
+                    albedo = ResolveMaterialTextureSlotPath(doc, "baseColorMap", assetRoot, registry);
+                if (albedo.empty())
+                {
+                    if (statusLine)
+                        statusLine->SetText("Cook skipped: assign an Albedo texture slot first.");
+                    Logger::Log::Warning("MaterialInspector: cannot cook .vmat without an Albedo texture");
+                    return;
+                }
+
+                fs::path normal = ResolveMaterialTextureSlotPath(doc, "normalMap", assetRoot, registry);
+                fs::path orm = ResolveMaterialTextureSlotPath(doc, "metallicRoughnessMap", assetRoot, registry);
+                if (orm.empty())
+                    orm = ResolveMaterialTextureSlotPath(doc, "roughnessMap", assetRoot, registry);
+                if (orm.empty())
+                    orm = ResolveMaterialTextureSlotPath(doc, "aoMap", assetRoot, registry);
+                if (orm.empty())
+                    orm = ResolveMaterialTextureSlotPath(doc, "metallicMap", assetRoot, registry);
+
+                const std::string bundleRel = !doc.virtualMaterialBundle.empty()
+                                                  ? doc.virtualMaterialBundle
+                                                  : DeriveDefaultVmatRelativePath(mat, assetRoot);
+                const fs::path outVmat = ResolveVmatOutputPath(assetRoot, bundleRel);
+                const uint32_t bundleId = doc.virtualMaterialBundleId != 0u
+                                              ? doc.virtualMaterialBundleId
+                                              : NonZeroVirtualMaterialBundleId(mat->GetGUID(), bundleRel);
+
+                const Rendering::VirtualMaterialProjectSettings vmSettings =
+                    LoadProjectVirtualMaterialSettings(EngineCore::GetInstance().GetWorkspaceRoot());
+
+                Engine::Renderer::VirtualMaterialFileCookRequest req{};
+                req.BundleId = bundleId;
+                req.AlbedoPath = albedo;
+                req.NormalPath = normal;
+                req.OrmPath = orm;
+                req.OutputVmatPath = outVmat;
+                req.Encoding = vmSettings.Encoding;
+                req.FallbackToRgba8 = true;
+
+                std::string cookErr;
+                if (!Engine::Renderer::CookVirtualMaterialBundleFromFiles(req, cookErr))
+                {
+                    if (statusLine)
+                        statusLine->SetText("Cook failed: " + cookErr);
+                    Logger::Log::Error("MaterialInspector: failed cooking '{}': {}", outVmat.string(), cookErr);
+                    return;
+                }
+
+                MaterialDocument updated = doc;
+                updated.virtualMaterialBundle = bundleRel;
+                updated.virtualMaterialBundleId = bundleId;
+                if (saveDoc)
+                    saveDoc(updated, "Cook Virtual Material Bundle", "Cook .vmat Bundle");
+            }))
     {
-        auto cookBtn = std::make_unique<Button>();
-        cookBtn->SetText("Cook .vmat Bundle");
         cookBtn->AddClass("inspector-button");
-        cookBtn->SetOnClick([mat, doc, saveDoc, statusLine](UIEvent&)
-        {
-            namespace fs = std::filesystem;
-            AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
-            fs::path assetRoot = EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
-            if (assetRoot.empty())
-                assetRoot = registry.GetAssetRoot();
-
-            fs::path albedo = ResolveMaterialTextureSlotPath(doc, "albedoMap", assetRoot, registry);
-            if (albedo.empty())
-                albedo = ResolveMaterialTextureSlotPath(doc, "baseColorMap", assetRoot, registry);
-            if (albedo.empty())
-            {
-                if (statusLine)
-                    statusLine->SetText("Cook skipped: assign an Albedo texture slot first.");
-                Logger::Log::Warning("MaterialInspector: cannot cook .vmat without an Albedo texture");
-                return;
-            }
-
-            fs::path normal = ResolveMaterialTextureSlotPath(doc, "normalMap", assetRoot, registry);
-            fs::path orm = ResolveMaterialTextureSlotPath(doc, "metallicRoughnessMap", assetRoot, registry);
-            if (orm.empty())
-                orm = ResolveMaterialTextureSlotPath(doc, "roughnessMap", assetRoot, registry);
-            if (orm.empty())
-                orm = ResolveMaterialTextureSlotPath(doc, "aoMap", assetRoot, registry);
-            if (orm.empty())
-                orm = ResolveMaterialTextureSlotPath(doc, "metallicMap", assetRoot, registry);
-
-            const std::string bundleRel = !doc.virtualMaterialBundle.empty()
-                                              ? doc.virtualMaterialBundle
-                                              : DeriveDefaultVmatRelativePath(mat, assetRoot);
-            const fs::path outVmat = ResolveVmatOutputPath(assetRoot, bundleRel);
-            const uint32_t bundleId = doc.virtualMaterialBundleId != 0u
-                                          ? doc.virtualMaterialBundleId
-                                          : NonZeroVirtualMaterialBundleId(mat->GetGUID(), bundleRel);
-
-            const Rendering::VirtualMaterialProjectSettings vmSettings =
-                LoadProjectVirtualMaterialSettings(EngineCore::GetInstance().GetWorkspaceRoot());
-
-            Engine::Renderer::VirtualMaterialFileCookRequest req{};
-            req.BundleId = bundleId;
-            req.AlbedoPath = albedo;
-            req.NormalPath = normal;
-            req.OrmPath = orm;
-            req.OutputVmatPath = outVmat;
-            req.Encoding = vmSettings.Encoding;
-            req.FallbackToRgba8 = true;
-
-            std::string cookErr;
-            if (!Engine::Renderer::CookVirtualMaterialBundleFromFiles(req, cookErr))
-            {
-                if (statusLine)
-                    statusLine->SetText("Cook failed: " + cookErr);
-                Logger::Log::Error("MaterialInspector: failed cooking '{}': {}", outVmat.string(), cookErr);
-                return;
-            }
-
-            MaterialDocument updated = doc;
-            updated.virtualMaterialBundle = bundleRel;
-            updated.virtualMaterialBundleId = bundleId;
-            if (saveDoc)
-                saveDoc(updated, "Cook Virtual Material Bundle", "Cook .vmat Bundle");
-        });
-        actionCell->AddChild(std::move(cookBtn));
     }
 
-    parent->AddChild(std::move(section));
+    InspectorUI::AddControl(parent, std::move(section));
 }
 
 } // namespace GameEngine::Editor

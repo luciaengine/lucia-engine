@@ -64,6 +64,12 @@ static bool GameUiDiagEnabled()
 // archetypes already exist when any UIDocument entity does), and a retained Query
 // lets UpdateCache's structural-version gate skip the per-frame archetype rescan +
 // allocation a fresh temporary always repays.
+static void EnsureUIRoot(UIManager& ui)
+{
+    if (!ui.GetRootElement())
+        ui.SetRoot(std::make_unique<UIElement>());
+}
+
 struct GameUIHost::DocQueryCache
 {
     explicit DocQueryCache(ECS::World& world) : OwnerWorld(&world), Query(&world) {}
@@ -99,7 +105,7 @@ GameUIHost::GameUIHost(Rendering::IDevice* device, AssetManager* assetManager,
     // would hand every tick over the world to a HUD list instead of to the game.
     m_UI->SetScrollFocusFallbackEnabled(false);
     // Empty root container; per-entity document subtrees mount as its children.
-    m_UI->SetRoot(std::make_unique<UIElement>());
+    EnsureUIRoot(*m_UI);
 }
 
 GameUIHost::~GameUIHost()
@@ -148,8 +154,7 @@ static void ConfigureGameUIManager(UIManager& ui,
     ui.SetHudRasterCacheEnabled(true);
     ui.SetKeyHoverFallbackEnabled(false);
     ui.SetScrollFocusFallbackEnabled(false);
-    if (!ui.GetRootElement())
-        ui.SetRoot(std::make_unique<UIElement>());
+    EnsureUIRoot(ui);
 
     if (!assetManager || assetsDir.empty())
         return;

@@ -138,15 +138,6 @@ void SetDebugMode(PageState& state, const std::string& token)
                  [mode](Rendering::VirtualMaterialProjectSettings& s) { s.DebugMode = mode; });
 }
 
-SettingsFieldDescriptor MakeRow(const char* label, const char* keywords, const char* description)
-{
-    SettingsFieldDescriptor row;
-    row.Label = label;
-    row.SearchKeywords = keywords;
-    row.SectionDescription = description;
-    return row;
-}
-
 void PreparePage(SettingsCategoryDescriptor& page)
 {
     for (SettingsFieldDescriptor& field : page.Fields)
@@ -173,7 +164,7 @@ void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRend
         "virtual material vmat texture streaming pool vram budget bc7 bc5 rgba8 mip bias debug heatmap borders";
     page.PrepareFields = [](SettingsCategoryDescriptor& p) { PreparePage(p); };
 
-    SettingsFieldDescriptor budgetRow = MakeRow(
+    SettingsFieldDescriptor budgetRow = MakeSettingsFieldRow(
         "Physical Pool Budget (MB)",
         "virtual material vmat pool budget vram megabytes physical cache pages",
         "Total VRAM budget in megabytes reserved for the streaming virtual material page pool "
@@ -190,7 +181,7 @@ void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRend
     budgetRow.Control = std::move(budgetSlider);
     page.Fields.push_back(std::move(budgetRow));
 
-    SettingsFieldDescriptor encodingRow = MakeRow(
+    SettingsFieldDescriptor encodingRow = MakeSettingsFieldRow(
         "Bundle Page Encoding",
         "virtual material vmat encoding bc7 bc5 rgba8 compressed uncompressed",
         "Pixel format used when cooking .vmat bundles for the editor and packaged builds. "
@@ -209,7 +200,7 @@ void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRend
     encodingRow.Control = std::move(encodingDropdown);
     page.Fields.push_back(std::move(encodingRow));
 
-    SettingsFieldDescriptor sharePoolRow = MakeRow(
+    SettingsFieldDescriptor sharePoolRow = MakeSettingsFieldRow(
         "Share Pool Across World Views",
         "virtual material vmat share pool world views scene game vram",
         "When enabled, views in the same World share one physical page pool instead of allocating "
@@ -221,7 +212,7 @@ void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRend
     sharePoolRow.Control = std::move(sharePoolToggle);
     page.Fields.push_back(std::move(sharePoolRow));
 
-    SettingsFieldDescriptor mipBiasRow = MakeRow(
+    SettingsFieldDescriptor mipBiasRow = MakeSettingsFieldRow(
         "Global Mip Bias",
         "virtual material vmat mip bias sharpness detail lod",
         "Global LOD offset applied to virtual material lookups across all surface shaders. "
@@ -237,7 +228,7 @@ void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRend
     mipBiasRow.Control = std::move(mipBiasSlider);
     page.Fields.push_back(std::move(mipBiasRow));
 
-    SettingsFieldDescriptor debugModeRow = MakeRow(
+    SettingsFieldDescriptor debugModeRow = MakeSettingsFieldRow(
         "Debug Visualization",
         "virtual material vmat debug overlay mip heatmap page borders fallback tint physical layer hash",
         "Live shader visualization mode for virtual material page lookups in all active views.");

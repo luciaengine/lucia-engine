@@ -337,6 +337,37 @@ T* AddFieldRow(UIElement* parent, const std::string& labelText, std::unique_ptr<
     return raw;
 }
 
+struct ActionButtonSpec
+{
+    std::string Text;
+    std::string Tooltip;
+    std::function<void()> OnClick;
+};
+
+inline UIElement* AddActionButtonRow(UIElement* parent, const char* label,
+                                     std::vector<ActionButtonSpec> buttons,
+                                     const char* rowTooltip = nullptr)
+{
+    auto container = std::make_unique<UIElement>();
+    container->AddClass("inspector-row");
+    for (ActionButtonSpec& spec : buttons)
+    {
+        auto button = std::make_unique<Button>();
+        button->AddClass("small");
+        button->AddClass("secondary");
+        button->SetText(spec.Text);
+        if (!spec.Tooltip.empty())
+            button->SetTooltip(spec.Tooltip);
+        if (spec.OnClick)
+        {
+            button->RegisterEventHandler(kEventButtonClick,
+                                         [cb = std::move(spec.OnClick)](UIEvent&) { cb(); });
+        }
+        container->AddChild(std::move(button));
+    }
+    return AddFieldRow(parent, label, std::move(container), rowTooltip);
+}
+
 // A row for a picture choice field. The row's modifier class keeps the label at the top of the
 // tiles, not at their middle. Returns the field, or null when `parent` is null.
 inline EditorUI::PictureChoiceField* AddPictureChoiceRow(UIElement* parent, const std::string& labelText,

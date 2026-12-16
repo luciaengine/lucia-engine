@@ -11,6 +11,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/PassPhase.h"
@@ -765,7 +766,7 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
             std::max(0.0f, emissive.x),
             std::max(0.0f, emissive.y),
             std::max(0.0f, emissive.z),
-            std::clamp(metallic, 0.0f, 1.0f),
+            Math::Clamp01(metallic),
         };
         rtMaterials.push_back(matRow);
     }

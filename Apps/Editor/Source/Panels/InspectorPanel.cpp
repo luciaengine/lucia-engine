@@ -1618,7 +1618,10 @@ private:
         // Components a curated preset already adds shouldn't also appear as a
         // standalone single (avoids Camera/Light duplicating their presets).
         const auto presetOnly = Editor::ComponentTypeIdsOfferedOnlyByPresets();
-        const std::unordered_set<ECS::ComponentTypeId> presetCovered(presetOnly.begin(), presetOnly.end());
+        FlatSet<ECS::ComponentTypeId> presetCovered;
+        presetCovered.Reserve(presetOnly.size());
+        for (const ECS::ComponentTypeId id : presetOnly)
+            presetCovered.Insert(id);
 
         // Any component with a default-construct factory is addable, unless the
         // inspector hides it, a preset covers it, or it is a volume-owned stack
@@ -1628,7 +1631,7 @@ private:
         // per-component chrome.
         for (ECS::ComponentTypeId typeId : ECS::ComponentFactory::RegisteredTypes())
         {
-            if (ShouldHideComponent(typeId) || presetCovered.contains(typeId))
+            if (ShouldHideComponent(typeId) || presetCovered.Contains(typeId))
                 continue;
             if (Rendering::PostProcessEffectRegistry::Find(typeId) != nullptr)
                 continue;

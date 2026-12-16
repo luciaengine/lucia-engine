@@ -7,6 +7,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -271,7 +272,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     RainStreakPushConstants pc{};
     pc.shaderAnimationTime = rs.GetShaderAnimationTimeSeconds();
     pc.frameDeltaTime = 1.0f / 60.0f;
-    pc.rainIntensity = std::clamp(pp.LensRainIntensity, 0.0f, 1.0f);
+    pc.rainIntensity = Math::Clamp01(pp.LensRainIntensity);
     pc.rainSpeed = 14.0f;
     pc.fallHeight = 18.0f;
     pc.groundHeight = camera->cameraPos.y - 6.0f;

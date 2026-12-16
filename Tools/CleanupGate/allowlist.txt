@@ -69,6 +69,7 @@ Engine/Include/Engine/PageResources/PageRenderResources.h:raw_array:5  # WebLibr
 Engine/Include/Engine/PageResources/PageResourceContext.h:float_ptr:2  # WebLibrary C ABI boundary: raw float pointers passed to AddMesh positions and CreateSkin pose matrices
 Engine/Include/Engine/PageResources/PageResourceContext.h:raw_array:1  # WebLibrary C ABI boundary: viewport[4], scissor[4], and clear[4] C ABI arrays in RecordFrameView
 Engine/Include/Engine/PageResources/PageSkins.h:float_ptr:1  # WebLibrary C ABI boundary: raw float matrix pointer passed to SetPose from C ABI
+Engine/Include/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h:raw_array:12  # GPU upload struct: the shader's layout
 Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1  # per-world gameplay writes and extraction are callable before a MaterialSystem exists
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1  # a thread-affinity check: the one off-pool submitter
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1  # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
@@ -136,6 +137,11 @@ Engine/Modules/Rendering/Include/Rendering/Sky/SkyRenderer.h:raw_array:1  # GPU 
 Engine/Modules/Rendering/Source/Core/GPUScene.cpp:create_buffer:5  # GPUScene owns the scene's per-slot instance buffers and its mesh table
 Engine/Modules/Rendering/Source/Core/GPUScene.cpp:destroy_resource:5   # GPUScene owns the scene's per-slot instance buffers and its mesh table
 Engine/Modules/Rendering/Source/Metal/MetalClearTexel.h:raw_array:5  # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
+Engine/Modules/Rendering/Source/Passes/OutlineRenderer.cpp:raw_array:8  # GPU upload struct: the shader's layout
+Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:create_command_list:1  # SkyRenderer owns precomputed sky/aerial LUT generation
+Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:create_texture:6  # SkyRenderer owns precomputed sky LUT textures
+Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:destroy_resource:13  # SkyRenderer destroys and recreates precomputed sky LUT textures
+Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:manual_barrier:2  # SkyRenderer transitions LUTs to shader-read after compute generation
 Engine/Modules/Rendering/Source/Vulkan/VulkanDevice/VulkanDevice.h:condition_variable:1  # the timed wait on the swapchain job of a window target (Rendering is below JobSystem)
 Engine/Modules/Rendering/Source/Vulkan/VulkanSharedInstance.cpp:raw_new:1  # a process-lifetime registry, never destroyed, so it outlives static destruction
 Engine/Modules/Rendering/Source/WebGPU/WebGpuDevice.cpp:raw_delete:1  # user data for a WebGPU C callback, freed by that callback
@@ -164,20 +170,30 @@ Engine/Source/Engine/PageResources/PageRenderResources.cpp:float_ptr:4  # WebLib
 Engine/Source/Engine/PageResources/PageResourceContext.cpp:float_ptr:2  # WebLibrary C ABI boundary: float* forwarding into PageRenderResources and PageSkins
 Engine/Source/Engine/PageResources/PageResourceContext.cpp:raw_array:1  # WebLibrary C ABI boundary: viewport[4], scissor[4], and clear[4] C ABI arrays in RecordFrameView
 Engine/Source/Engine/PageResources/PageSkins.cpp:float_ptr:1  # WebLibrary C ABI boundary: raw float matrix pointer validated in SetPose
+Engine/Source/Engine/Rendering/DDGIProbeFeature.cpp:create_buffer:13  # DDGI owns persistent probe volume and ray/classification buffers across frames
+Engine/Source/Engine/Rendering/DDGIProbeFeature.cpp:destroy_resource:23  # DDGI destroys persistent probe volume and ray/classification buffers on resize/shutdown
 Engine/Source/Engine/Rendering/DepthDrawRecorder.cpp:manual_barrier:2  # compute dispatches share scratch within the owner pass; cascade clear reopens one depth layer within its pass
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:create_buffer:2  # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction
 Engine/Source/Engine/Rendering/Forest/ForestPlacementSession.cpp:destroy_resource:1  # the forest session owns its placement, index and splat cell buffers across graph frames; resident pages outlive the graph's idle eviction
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:create_texture:2  # the atlas cache owns textures and source mip views across render graph frames
 Engine/Source/Engine/Rendering/Impostors/ImpostorBaker.cpp:destroy_resource:2  # the baker releases failed silhouette textures and evicts atlas textures and mip views
 Engine/Source/Engine/Rendering/MaterialSystemTesting.h:free_functions_beside_hub:1  # test seams of MaterialSystem; the game-facing MaterialSystem.h holds no test-only symbol
+Engine/Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp:manual_barrier:1  # GaussianSplattingNode transitions GPU sort indirect buffer before radix sort pass
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:create_texture:2  # a render target outlives every frame, as a material binds its stable handle; one site makes the target, one its per-mip views
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:destroy_resource:2  # a render target outlives every frame, as a material binds its stable handle; one site frees the target, one its per-mip views
+Engine/Source/Engine/Rendering/SceneAccelerationStructureService.cpp:create_buffer:3  # RT acceleration structure service owns persistent BLAS/TLAS/material buffers
 Engine/Source/Engine/Rendering/TextureService.cpp:create_command_list:1  # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:create_texture:4  # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:destroy_resource:24  # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:manual_barrier:2  # TextureService owns texture creation and upload
+Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:create_buffer:2  # VirtualMaterialGpuPool owns persistent page-table ring and staging buffers
+Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:create_command_list:1  # VirtualMaterialGpuPool records immediate page uploads onto its transfer command list
+Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:create_texture:2  # VirtualMaterialGpuPool owns persistent physical page-pool array textures
+Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:destroy_resource:9  # VirtualMaterialGpuPool releases persistent physical pool textures and ring buffers
+Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:manual_barrier:6  # VirtualMaterialGpuPool transitions migrated/uploaded physical layers between copy and shader states
+Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.cpp:destroy_resource:8  # VirtualMaterialRenderFeature releases retired pool and staging handles after GPU retirement
 Engine/Source/Engine/Video/AsyncVideoRecorder.cpp:condition_variable:1  # a codec / capture thread (decoder blocks)
 Engine/Source/Engine/Video/AsyncVideoRecorder.cpp:std_thread:3  # a codec / capture thread (decoder blocks)
 Engine/Source/Engine/Video/VideoPlayer.mm:condition_variable:1  # a codec / capture thread (decoder blocks)

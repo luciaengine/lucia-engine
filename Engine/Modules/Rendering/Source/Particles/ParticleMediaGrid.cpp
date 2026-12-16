@@ -147,7 +147,7 @@ Mathematics::Vector3 ParticleMediaGrid::BlackbodyColorKelvin(float32 kelvin)
     }
     auto srgbToLin = [](float32 c)
     {
-        const float32 s = std::clamp(c / 255.0f, 0.0f, 1.0f);
+        const float32 s = Math::Clamp01(c / 255.0f);
         return std::pow(s, 2.2f);
     };
     return Mathematics::Vector3{srgbToLin(r), srgbToLin(g), srgbToLin(b)};

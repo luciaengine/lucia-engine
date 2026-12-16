@@ -841,7 +841,7 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
         {
             static std::mutex s_ClosureMutex;
             static uint64_t s_ClosureGeneration = UINT64_MAX;
-            static std::unordered_map<std::string, IncludeClosure> s_ClosureCache;
+            static FlatMap<std::string, IncludeClosure> s_ClosureCache;
             const uint64_t bytesHash = HashShaderBytes(bytes.data(), bytes.size());
             std::string closureKey = srcPath.generic_string();
             closureKey += '|';
@@ -855,12 +855,12 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
                 std::lock_guard<std::mutex> lock(s_ClosureMutex);
                 if (s_ClosureGeneration != sourceGeneration)
                 {
-                    s_ClosureCache.clear();
+                    s_ClosureCache.Clear();
                     s_ClosureGeneration = sourceGeneration;
                 }
-                if (const auto it = s_ClosureCache.find(closureKey); it != s_ClosureCache.end())
+                if (const auto* found = s_ClosureCache.Find(closureKey))
                 {
-                    stageClosure = it->second;
+                    stageClosure = *found;
                     cachedHit = true;
                 }
             }
@@ -870,8 +870,8 @@ bool ComputeProgramKeyWithClosure(const ShaderProgramCompileRequest& req, Includ
                 if (sourceGeneration == ShaderSourceCache::Get().Generation())
                 {
                     std::lock_guard<std::mutex> lock(s_ClosureMutex);
-                    if (s_ClosureGeneration == sourceGeneration)
-                        s_ClosureCache.try_emplace(std::move(closureKey), stageClosure);
+                    if (s_ClosureGeneration == sourceGeneration && !s_ClosureCache.Contains(closureKey))
+                        s_ClosureCache.InsertOrAssign(closureKey, stageClosure);
                 }
             }
             for (size_t i = 0; i < stageClosure.paths.size(); ++i)

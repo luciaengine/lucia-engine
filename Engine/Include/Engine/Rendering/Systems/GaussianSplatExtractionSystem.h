@@ -2,11 +2,11 @@
 
 #include "ECS/Systems.h"
 #include "GaussianSplatting/SplatCloud.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <memory>
 #include <string>
-#include <unordered_map>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -29,7 +29,7 @@ class GaussianSplatExtractionSystem : public ECS::ISystem
     std::shared_ptr<const GaussianSplatting::SplatCloud> GetOrLoadCached(const std::string& assetPath);
 
     RenderServices* m_RenderServices = nullptr;
-    std::unordered_map<std::string, std::shared_ptr<const GaussianSplatting::SplatCloud>> m_CloudCache;
+    FlatMap<std::string, std::shared_ptr<const GaussianSplatting::SplatCloud>> m_CloudCache;
 };
 
 } // namespace GameEngine::Engine::Renderer

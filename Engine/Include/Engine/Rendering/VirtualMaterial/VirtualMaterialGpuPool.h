@@ -82,7 +82,6 @@ class VirtualMaterialGpuPool
 
     /// Reserves space in `outStagingBuffer` and records uploads for a page.
     /// Returns false if not initialized or buffer creation fails.
-    /// (Legacy helper above/existing StagePageUpload remains unchanged.)
     bool RecordLayerMigrationFrom(Rendering::CommandList& cmd,
                                   const VirtualMaterialGpuPool& source,
                                   std::span<const uint32> layersToCopy) const;

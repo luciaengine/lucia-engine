@@ -494,14 +494,11 @@ void VramPanel::RefreshList(Rendering::IDevice* device, Rendering::RenderGraph::
                 e.Lifetime = view.SharedPool ? "Persistent (World)" : "Persistent (View)";
                 e.SizeBytes = view.EstimatedPoolVramBytes;
 
-                char buf[160];
-                std::snprintf(buf, sizeof(buf),
-                              "%u bundles, %u fine / %u tail layers, %u resident (%llu uploads, %s)",
-                              view.BundleCount, view.FineLayers, view.TailLayers,
-                              view.ResidentFinePages,
-                              static_cast<unsigned long long>(view.TotalPagesUploaded),
-                              Rendering::VirtualMaterialDebugModeToToken(view.DebugMode));
-                e.Details = buf;
+                e.Details = std::to_string(view.BundleCount) + " bundles, " + std::to_string(view.FineLayers) +
+                            " fine / " + std::to_string(view.TailLayers) + " tail layers, " +
+                            std::to_string(view.ResidentFinePages) + " resident (" +
+                            std::to_string(view.TotalPagesUploaded) + " uploads, " +
+                            Rendering::VirtualMaterialDebugModeToToken(view.DebugMode) + ")";
                 next.push_back(std::move(e));
             }
         }

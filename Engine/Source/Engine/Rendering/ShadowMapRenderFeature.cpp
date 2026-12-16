@@ -1905,7 +1905,7 @@ void ShadowMapRenderFeature::WriteCloudShadowMap(ViewId viewId, uint64_t frameSt
     const CloudShadowMapInfo& map = *published;
     out.cloudShadowRect = Mathematics::Vector4(
         map.CenterXRel, map.CenterZRel, 1.0f / std::max(2.0f * map.ExtentMeters, 1.0f),
-        std::clamp(map.Strength, 0.0f, 1.0f));
+        Math::Clamp01(map.Strength));
     out.cloudShadowSource[0] = map.BindlessIndex;
     out.cloudShadowSource[1] = std::bit_cast<uint32_t>(map.CloudFloorRel);
     out.cloudShadowSource[2] = 1u;
@@ -1946,7 +1946,7 @@ void ShadowMapRenderFeature::ReleaseView(ViewId viewId, RenderServices& rs)
     m_StaticCasterLayerByView.Erase(viewId);
     std::erase_if(m_TerrainShadows, [viewId](const PublishedTerrainShadow& entry) { return entry.View == viewId; });
     std::erase_if(m_CloudShadows, [viewId](const PublishedCloudShadow& entry) { return entry.View == viewId; });
-    m_PointShadowDeclareState.erase(viewId);
+    m_PointShadowDeclareState.Erase(viewId);
     m_ViewPcssRawDepthReady.Erase(viewId);
     m_ViewTransmittanceActive.Erase(viewId);
     m_MinMaxPyramid.ReleaseView(viewId);

@@ -38,7 +38,7 @@ struct FarGpuFinishTickets
     Vector<uint32> Map3Bytes;
 };
 
-/// Owns the five compute pipelines and descriptor layouts used to resolve, dilate, mipmap, and block-encode
+/// Owns the five compute pipelines and descriptor layouts that resolve, dilate, mipmap, and block-encode
 /// far-form atlases on the GPU.
 class FarFormGpuFinish
 {

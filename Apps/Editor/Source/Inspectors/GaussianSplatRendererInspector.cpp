@@ -9,10 +9,8 @@
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Logger/Logger.h"
-#include "UI/Controls/Button.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <string>
 #include <utility>
 
@@ -69,8 +67,7 @@ void RegisterGaussianSplatRendererInspector()
                 pathField->SetOnValueChanged(
                     [applyEdit](const std::string& v)
                     {
-                        applyEdit([&v](SplatComp& u)
-                                  { std::snprintf(u.AssetPath, sizeof(u.AssetPath), "%s", v.c_str()); });
+                        applyEdit([&v](SplatComp& u) { u.SetAssetPath(v); });
                     });
             }
 
@@ -105,31 +102,30 @@ void RegisterGaussianSplatRendererInspector()
                 ctx.Parent,
                 cloud ? ("Loaded Splats: " + std::to_string(cloud->Size())) : "Loaded Splats: (none)");
 
-            auto button = std::make_unique<Button>();
-            button->SetText("Bake Splat Surface Mesh");
-            button->AddClass("inspector-button");
-            button->RegisterEventHandler(
-                kEventButtonClick,
-                [w, e](UIEvent&)
-                {
-                    if (!w)
-                        return;
-                    const auto* cur = w->GetComponent<SplatComp>(e);
-                    if (!cur || cur->AssetPath[0] == '\0')
-                        return;
-                    std::string err;
-                    const auto loaded = Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
-                        cur->AssetPath, &err);
-                    if (!loaded || loaded->Empty())
+            if (Button* button = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Bake Splat Surface Mesh",
+                    [w, e]()
                     {
-                        LOG_WARNING("BakeSplatSurfaceMesh: {}", err.empty() ? "empty cloud" : err);
-                        return;
-                    }
-                    const Mesh baked = BakeSplatSurfaceMesh(*loaded);
-                    LOG_INFO("BakeSplatSurfaceMesh: baked {} vertices and {} indices from '{}' ({} splats)",
-                             baked.Vertices.size(), baked.Indices.size(), cur->AssetPath, loaded->Size());
-                });
-            ctx.Parent->AddChild(std::move(button));
+                        if (!w)
+                            return;
+                        const auto* cur = w->GetComponent<SplatComp>(e);
+                        if (!cur || cur->AssetPath[0] == '\0')
+                            return;
+                        std::string err;
+                        const auto loaded = Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
+                            cur->AssetPath, &err);
+                        if (!loaded || loaded->Empty())
+                        {
+                            LOG_WARNING("BakeSplatSurfaceMesh: {}", err.empty() ? "empty cloud" : err);
+                            return;
+                        }
+                        const Mesh baked = BakeSplatSurfaceMesh(*loaded);
+                        LOG_INFO("BakeSplatSurfaceMesh: baked {} vertices and {} indices from '{}' ({} splats)",
+                                 baked.Vertices.size(), baked.Indices.size(), cur->AssetPath, loaded->Size());
+                    }))
+            {
+                button->AddClass("inspector-button");
+            }
         });
 }
 
