@@ -23,6 +23,7 @@ layout(location = 4) flat in vec3 vGrassFoot;
 #endif
 
 #include "Includes/bindless_textures.glsl"
+#include "Includes/mask_coverage.glsl"
 #include "Includes/srgb_transfer.glsl"
 #include "Includes/terrain_grass_canopy.glsl"
 #include "Includes/terrain_color_map.glsl"
@@ -728,23 +729,20 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 textureUv = grassAtlasUV(tp, atlasTile, side, t, tint);
     // Hoisted here, the last uniform-flow point before the blade-texture branches below: WGSL
     // rejects an implicit derivative inside them. The TAAU bias folds in, since textureGrad takes
-    // no bias of its own. Zero on the profile that samples with an implicit derivative and never
-    // reads these.
-#if defined(GE_COMPAT_PROFILE)
+    // no bias of its own.
     vec2 bladeGradScale = vec2(exp2(ge_mipBiasParams.x));
     vec2 bladeDdx = dFdx(textureUv) * bladeGradScale;
     vec2 bladeDdy = dFdy(textureUv) * bladeGradScale;
-#else
-    const vec2 bladeDdx = vec2(0.0);
-    const vec2 bladeDdy = vec2(0.0);
-#endif
+    vec2 bladeTexSize = vec2(0.0);
     float textureAlpha = 1.0;
     if (tp.GrassAlbedoBindless != 0u)
     {
 #if defined(GE_COMPAT_PROFILE)
+        bladeTexSize = max(bladeTexSize, vec2(textureSize(sampler2D(gGrassBladeAlbedo, gGrassMapSampler), 0)));
         vec4 texel =
             textureGrad(sampler2D(gGrassBladeAlbedo, gGrassMapSampler), textureUv, bladeDdx, bladeDdy);
 #else
+        bladeTexSize = max(bladeTexSize, vec2(textureSize(GE_BTEX(tp.GrassAlbedoBindless, GE_TS_REPEAT), 0)));
         vec4 texel = texture(GE_BTEX(tp.GrassAlbedoBindless, GE_TS_REPEAT), textureUv, ge_mipBiasParams.x);
 #endif
         col *= texel.rgb;
@@ -753,9 +751,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (tp.GrassAlphaBindless != 0u)
     {
 #if defined(GE_COMPAT_PROFILE)
+        bladeTexSize = max(bladeTexSize, vec2(textureSize(sampler2D(gGrassBladeAlpha, gGrassMapSampler), 0)));
         float alpha =
             textureGrad(sampler2D(gGrassBladeAlpha, gGrassMapSampler), textureUv, bladeDdx, bladeDdy).r;
 #else
+        bladeTexSize = max(bladeTexSize, vec2(textureSize(GE_BTEX(tp.GrassAlphaBindless, GE_TS_REPEAT), 0)));
         float alpha = texture(GE_BTEX(tp.GrassAlphaBindless, GE_TS_REPEAT), textureUv, ge_mipBiasParams.x).r;
 #endif
         textureAlpha *= clamp(alpha, 0.0, 1.0);
@@ -774,7 +774,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // to [0,1] can never exceed it. Branching around a kill does not buy early-Z back; not
     // compiling it does.
     bool textureGrass = (tp.GrassEnabled & 4u) != 0u;
-    if (textureGrass && textureAlpha < clamp(tp.GrassAlphaCutoff, 0.0, 1.0))
+    float grassCutoff = clamp(tp.GrassAlphaCutoff, 0.0, 1.0);
+    if (textureGrass && grassCutoff > 0.0 && (bladeTexSize.x > 0.0 || bladeTexSize.y > 0.0))
+    {
+        vec2 texDx = bladeDdx * bladeTexSize;
+        vec2 texDy = bladeDdy * bladeTexSize;
+        float bladeMip = 0.5 * log2(max(1.0, max(dot(texDx, texDx), dot(texDy, texDy))));
+        grassCutoff = GE_MaskCoverageRelaxedCutoff(grassCutoff, bladeMip);
+    }
+    if (textureGrass && textureAlpha < grassCutoff)
         discard;
 #endif
 

@@ -79,7 +79,14 @@ void FarPlacementSystem::Update(ECS::World& world, float32)
             m_FarFormAssets->GetRegistry(), m_FarFormAssets->GetJobSystem());
         if (m_Results->GetVersion() != m_NamedVersion)
         {
-            farForms.SetNamedFarForms(m_WorldId, m_Results->All());
+            const auto results = m_Results->All();
+            farForms.SetNamedFarForms(m_WorldId, results);
+            FlatMap<uint64, uint32> demandCounts;
+            for (const auto& [root, result] : results)
+                if (result.Admitted && result.Identity != 0u)
+                    ++demandCounts.GetOrInsert(result.Identity);
+            demandCounts.ForEach([&farForms](uint64 identity, uint32 count)
+                                 { farForms.NoteDemand(identity, count); });
             m_NamedVersion = m_Results->GetVersion();
         }
         farForms.Update(*m_RenderServices);

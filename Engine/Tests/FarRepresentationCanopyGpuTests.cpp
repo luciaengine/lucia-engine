@@ -1218,6 +1218,52 @@ TEST_F(FarRepresentationGpu, AFarCanopyThatLetsLightThroughGlowsWhenLitFromBehin
     EXPECT_GE(withMap - withoutMap, kTransmissionMargin) << "the light through the leaves does not reach the far quad";
 }
 
+TEST_F(FarRepresentationGpu, ATransmissiveFarCanopyGlowsBroadlyFromSideAndBehindWithoutBlowout)
+{
+    MaterialDocument document = CardDocument(1.0f);
+    document.properties["enableSubsurface"] = true;
+    document.properties["thickness"] = kTransmissiveThickness;
+    const GUID material = RegisterMaterial(document);
+    const FarBakeRequest request = RequestForModel(CrownMesh(1.0f), material, kCrownSphereRadius,
+                                                   s_Workspace / "broad-transmissive-canopy.gefar");
+    FarRepresentationBaker baker(*m_Services, nullptr);
+    BakeToTheEnd(baker, request);
+    FarFormFile file;
+    ASSERT_EQ(ReadFarFormFile(request.Output, request.Model, request.Combination, &request.Key, file),
+              FarFormStatus::Hit);
+    ASSERT_FALSE(file.Maps.Map3.empty());
+
+    FarFormFile opaque = file;
+    opaque.Maps.Map3.clear();
+
+    const Mathematics::Vector3 eyeDirection(0.0f, 0.0f, -1.0f);
+    const FarFrames frontFrames =
+        RenderFarFrames(CrownSetup(file, {}, material, kCrownSuns[0].Direction, eyeDirection, CrownShadows{}));
+    const FarFrames sideThrough =
+        RenderFarFrames(CrownSetup(file, {}, material, kCrownSuns[1].Direction, eyeDirection, CrownShadows{}));
+    const FarFrames sideShut =
+        RenderFarFrames(CrownSetup(opaque, {}, material, kCrownSuns[1].Direction, eyeDirection, CrownShadows{}));
+    const FarFrames behindThrough =
+        RenderFarFrames(CrownSetup(file, {}, material, kCrownSuns[3].Direction, eyeDirection, CrownShadows{}));
+    const FarFrames behindShut =
+        RenderFarFrames(CrownSetup(opaque, {}, material, kCrownSuns[3].Direction, eyeDirection, CrownShadows{}));
+    ASSERT_TRUE(frontFrames.Rendered && sideThrough.Rendered && sideShut.Rendered && behindThrough.Rendered &&
+                behindShut.Rendered);
+
+    uint32 px = 0;
+    const double frontLum = CrownLuminance(frontFrames, px);
+    const double sideWith = CrownLuminance(sideThrough, px);
+    const double sideWithout = CrownLuminance(sideShut, px);
+    const double behindWith = CrownLuminance(behindThrough, px);
+    const double behindWithout = CrownLuminance(behindShut, px);
+    ASSERT_GT(px, 0u);
+    ASSERT_GT(frontLum, 0.0);
+
+    EXPECT_GE(behindWith - behindWithout, kTransmissionMargin);
+    EXPECT_GT(sideWith, sideWithout + 0.005);
+    EXPECT_LT(behindWith, 2.5 * frontLum);
+}
+
 namespace FarRepresentationGpuTesting
 {
 

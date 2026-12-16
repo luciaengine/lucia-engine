@@ -34,8 +34,11 @@ struct FarFormTable::ReadJob
     bool Unchanged = false;
     FarFormStatus Status = FarFormStatus::Missing;
     FarFormFile Read;
+    FarFormLayout BakedLayout;
     uint32 BakedFrameSize = 0;
     uint32 FrameSize = 0;
+    uint32 MaxFrameSize = 0;
+    bool BaseOnly = false;
     std::string Refusal;
 };
 
@@ -47,6 +50,21 @@ void KeepLevelsFrom(Vector<Vector<uint8>>& levels, uint32 bakedFrameSize, uint32
 {
     const auto dropped = static_cast<std::ptrdiff_t>(std::countr_zero(bakedFrameSize) - std::countr_zero(frameSize));
     levels.erase(levels.begin(), levels.begin() + dropped);
+}
+
+void TrimFileToFrameSize(FarFormFile& file, uint32 targetFrameSize)
+{
+    const uint32 currentFrameSize = file.Layout.FrameSize;
+    const FarFormLayout trimmed = FarFormTrimmedLayout(file.Layout, targetFrameSize);
+    if (trimmed.FrameSize < currentFrameSize)
+    {
+        KeepLevelsFrom(file.Maps.Map0, currentFrameSize, trimmed.FrameSize);
+        KeepLevelsFrom(file.Maps.Map1, currentFrameSize, trimmed.FrameSize);
+        KeepLevelsFrom(file.Maps.Map2, currentFrameSize, trimmed.FrameSize);
+        if (!file.Maps.Map3.empty())
+            KeepLevelsFrom(file.Maps.Map3, currentFrameSize, trimmed.FrameSize);
+    }
+    file.Layout = trimmed;
 }
 
 } // namespace
@@ -80,6 +98,53 @@ uint32 FarFormUploadFrameSize(uint32 bakedFrameSize, float shownSizePx)
     return std::clamp(frameSize, std::min(kFarFormSmallestSwitchFrameSize, bakedFrameSize), bakedFrameSize);
 }
 
+uint32 FarFormBaseFrameSize(uint32 bakedFrameSize, float shownSizePx)
+{
+    const uint32 fullSize = FarFormUploadFrameSize(bakedFrameSize, shownSizePx);
+    if (fullSize == 0u)
+        return 0u;
+    const uint32 quarter =
+        std::clamp(bakedFrameSize >> 2u, std::min(kFarFormSmallestFrameSize, bakedFrameSize), bakedFrameSize);
+    return std::min(fullSize, quarter);
+}
+
+FarFormLayout FarFormTrimmedLayout(const FarFormLayout& bakedLayout, uint32 targetFrameSize)
+{
+    FarFormLayout trimmed = bakedLayout;
+    if (bakedLayout.FrameSize == 0u || targetFrameSize == 0u || bakedLayout.MipCount == 0u)
+        return trimmed;
+    const uint32 clamped = std::min(std::bit_ceil(targetFrameSize), bakedLayout.FrameSize);
+    const uint32 maxDropped = bakedLayout.MipCount - 1u;
+    const uint32 requestedDrop =
+        clamped < bakedLayout.FrameSize
+            ? static_cast<uint32>(std::countr_zero(bakedLayout.FrameSize) - std::countr_zero(clamped))
+            : 0u;
+    const uint32 dropped = std::min(requestedDrop, maxDropped);
+    trimmed.FrameWidth = bakedLayout.EffectiveFrameWidth() >> dropped;
+    trimmed.FrameHeight = bakedLayout.EffectiveFrameHeight() >> dropped;
+    trimmed.FrameSize = bakedLayout.FrameSize >> dropped;
+    trimmed.MipCount = FarFormMipCount(trimmed.FrameWidth, trimmed.FrameHeight);
+    return trimmed;
+}
+
+float FarFormHeightSwitchScale(const FarFormLayout& layout)
+{
+    float ratio = 1.0f;
+    if (layout.HasTightHalfExtents())
+    {
+        ratio = layout.HalfExtents.y / layout.SphereRadius;
+    }
+    else if (layout.FrameSize > 0u && layout.FrameHeight > 0u && layout.FrameHeight < layout.FrameSize)
+    {
+        ratio = static_cast<float>(layout.FrameHeight) / static_cast<float>(layout.FrameSize);
+    }
+    else
+    {
+        return 1.0f;
+    }
+    return std::clamp(ratio, 0.5f, 1.0f);
+}
+
 uint64 FarFormMapBytes(const FarFormLayout& layout, bool transmission)
 {
     uint64 bytes = 0;
@@ -105,31 +170,24 @@ void FarFormTable::RunRead(ReadJob& job)
                                   FarFormStatusWords(job.Status));
         return;
     }
-    FarFormLayout& layout = job.Read.Layout;
+    const FarFormLayout& layout = job.Read.Layout;
+    job.BakedLayout = layout;
     job.BakedFrameSize = layout.FrameSize;
-    job.FrameSize = FarFormUploadFrameSize(layout.FrameSize,
-                                           FarFormShownSizePx(job.Read.Match, job.DensityBudget, job.Preset));
-    if (job.FrameSize == 0u)
-        return;
-    // Clamp the kept top level so cropped frames never drop below kFarFormSmallestFrameSize (4 texels).
-    const uint32 maxDropped = layout.MipCount > 0u ? layout.MipCount - 1u : 0u;
-    const uint32 dropped = std::min(static_cast<uint32>(std::countr_zero(layout.FrameSize) -
-                                                        std::countr_zero(job.FrameSize)),
-                                    maxDropped);
-    job.FrameSize = layout.FrameSize >> dropped;
-    // The read checked every level against the layout; the kept chain is the chain of the smaller side.
-    if (dropped > 0u)
+    const float shownSizePx =
+        FarFormHeightSwitchScale(layout) * FarFormShownSizePx(job.Read.Match, job.DensityBudget, job.Preset);
+    const uint32 fullSize = FarFormUploadFrameSize(layout.FrameSize, shownSizePx);
+    if (fullSize == 0u)
     {
-        KeepLevelsFrom(job.Read.Maps.Map0, layout.FrameSize, job.FrameSize);
-        KeepLevelsFrom(job.Read.Maps.Map1, layout.FrameSize, job.FrameSize);
-        KeepLevelsFrom(job.Read.Maps.Map2, layout.FrameSize, job.FrameSize);
-        if (!job.Read.Maps.Map3.empty())
-            KeepLevelsFrom(job.Read.Maps.Map3, layout.FrameSize, job.FrameSize);
+        job.FrameSize = 0u;
+        return;
     }
-    layout.FrameWidth = layout.EffectiveFrameWidth() >> dropped;
-    layout.FrameHeight = layout.EffectiveFrameHeight() >> dropped;
-    layout.FrameSize = job.FrameSize;
-    layout.MipCount = FarFormMipCount(layout.FrameWidth, layout.FrameHeight);
+    const uint32 baseSize = FarFormBaseFrameSize(layout.FrameSize, shownSizePx);
+    uint32 wantedSize = job.BaseOnly ? baseSize : fullSize;
+    if (job.MaxFrameSize > 0u)
+        wantedSize = std::min(wantedSize, job.MaxFrameSize);
+    wantedSize = std::max(wantedSize, baseSize);
+    TrimFileToFrameSize(job.Read, wantedSize);
+    job.FrameSize = job.Read.Layout.FrameSize;
 }
 
 FarFormTable::FarFormTable(const AssetRegistry& registry, JobSystem::WorkStealingThreadPool& jobs)
@@ -185,6 +243,47 @@ void FarFormTable::ForgetWorld(uint64 world)
     SetNamedFarForms(world, {});
 }
 
+void FarFormTable::SetAtlasBudgetBytes(uint64 budgetBytes)
+{
+    m_AtlasBudgetBytes = budgetBytes;
+}
+
+void FarFormTable::NoteDemand(uint64 identity, uint32 instanceCount)
+{
+    Entry* entry = m_Entries.Find(identity);
+    if (entry == nullptr)
+        return;
+    entry->DemandCount = instanceCount;
+    if (instanceCount > 0u)
+        entry->DemandTick = ++m_DemandTick;
+}
+
+uint64 FarFormTable::ResidentBytes() const
+{
+    uint64 total = 0;
+    for (const auto& [identity, entry] : m_Entries)
+        total += entry.ResidentBytes;
+    return total;
+}
+
+uint32 FarFormTable::FullResidentCount() const
+{
+    uint32 count = 0;
+    for (const auto& [identity, entry] : m_Entries)
+        if (entry.State == EntryState::Resident && entry.FrameSize >= entry.TargetFrameSize && entry.TargetFrameSize > 0u)
+            ++count;
+    return count;
+}
+
+uint32 FarFormTable::BaseResidentCount() const
+{
+    uint32 count = 0;
+    for (const auto& [identity, entry] : m_Entries)
+        if (entry.State == EntryState::Resident && entry.FrameSize < entry.TargetFrameSize && entry.TargetFrameSize > 0u)
+            ++count;
+    return count;
+}
+
 void FarFormTable::Add(uint64 identity, const FarPlacementResult& result)
 {
     if (Entry* entry = m_Entries.Find(identity))
@@ -215,6 +314,8 @@ void FarFormTable::Drop(uint64 identity, Entry& entry)
     m_ResidentBytes.Subtract(entry.ResidentBytes);
     entry.ResidentBytes = 0;
     entry.FrameSize = 0;
+    entry.TargetFrameSize = 0;
+    entry.BaseFrameSize = 0;
     entry.HandedOut = false;
 }
 
@@ -231,6 +332,7 @@ void FarFormTable::Update(float densityBudget, FarMatchPreset preset)
         if (entry.State == EntryState::Reading && entry.Read->Task.IsDone())
             FinishRead(identity, entry);
     }
+    EnforceAtlasBudget();
 }
 
 std::optional<uint32> FarFormTable::FarTerms(uint64 identity) const
@@ -259,8 +361,9 @@ std::optional<FarSwitchRadius> FarFormTable::SwitchRadiusPx(uint64 identity, flo
 
 uint32 FarFormTable::PackFarTerms(const Entry& entry) const
 {
-    const float matchRadiusPx = EvaluateFarMatch(entry.Match, FarMatchThresholdsOf(m_Preset)).SizePx / 2.0f;
-    return static_cast<uint32>(Mathematics::FloatToHalf(FarDensityTermPx(entry.Match.SwitchSizePx))) |
+    const float scale = entry.HeightSwitchScale;
+    const float matchRadiusPx = EvaluateFarMatch(entry.Match, FarMatchThresholdsOf(m_Preset)).SizePx * 0.5f * scale;
+    return static_cast<uint32>(Mathematics::FloatToHalf(FarDensityTermPx(entry.Match.SwitchSizePx * scale))) |
            (static_cast<uint32>(Mathematics::FloatToHalf(matchRadiusPx)) << 16u);
 }
 
@@ -273,15 +376,18 @@ void FarFormTable::CheckShownSize(uint64 identity, Entry& entry)
     entry.CheckedPreset = m_Preset;
     if (entry.State != EntryState::NotShown && entry.State != EntryState::Resident)
         return;
-    const uint32 frameSize =
-        FarFormUploadFrameSize(entry.BakedFrameSize, FarFormShownSizePx(entry.Match, m_DensityBudget, m_Preset));
+    const float shownSizePx =
+        entry.HeightSwitchScale * FarFormShownSizePx(entry.Match, m_DensityBudget, m_Preset);
+    const uint32 frameSize = FarFormUploadFrameSize(entry.BakedFrameSize, shownSizePx);
     if (frameSize == 0u)
     {
         Drop(identity, entry);
         entry.State = EntryState::NotShown;
         return;
     }
-    if (frameSize > entry.FrameSize)
+    entry.TargetFrameSize = frameSize;
+    entry.BaseFrameSize = FarFormBaseFrameSize(entry.BakedFrameSize, shownSizePx);
+    if (entry.State == EntryState::NotShown)
         StartRead(entry, ReadMode::Full);
 }
 
@@ -296,6 +402,10 @@ void FarFormTable::Locate(uint64 identity, Entry& entry)
         if (!entry.File.empty())
         {
             Drop(identity, entry);
+            entry.BakedFrameSize = 0;
+            entry.BakedLayout = {};
+            entry.HasTransmission = false;
+            entry.HeightSwitchScale = 1.0f;
             entry.File.clear();
             entry.Read.reset();
             entry.State = EntryState::NoFile;
@@ -316,7 +426,7 @@ void FarFormTable::Locate(uint64 identity, Entry& entry)
     StartRead(entry, samePath ? ReadMode::CompareFactsFirst : ReadMode::Full);
 }
 
-void FarFormTable::StartRead(Entry& entry, ReadMode mode)
+void FarFormTable::StartRead(Entry& entry, ReadMode mode, uint32 maxFrameSize)
 {
     auto job = std::make_shared<ReadJob>();
     job->File = entry.File;
@@ -324,6 +434,8 @@ void FarFormTable::StartRead(Entry& entry, ReadMode mode)
     job->Combination = entry.Combination;
     job->DensityBudget = m_DensityBudget;
     job->Preset = m_Preset;
+    job->MaxFrameSize = maxFrameSize;
+    job->BaseOnly = (m_AtlasBudgetBytes == 0u);
     job->Refused = mode == ReadMode::CompareFactsFirst;
     if (job->Refused)
         job->Facts = entry.Facts;
@@ -355,7 +467,10 @@ void FarFormTable::FinishRead(uint64 identity, Entry& entry)
         return;
     }
     entry.Match = job.Read.Match;
+    entry.BakedLayout = job.BakedLayout;
     entry.BakedFrameSize = job.BakedFrameSize;
+    entry.HasTransmission = !job.Read.Maps.Map3.empty();
+    entry.HeightSwitchScale = FarFormHeightSwitchScale(entry.BakedLayout);
     if (job.FrameSize == 0u)
     {
         // A file that shows at no size replaces the levels of an earlier file.
@@ -364,7 +479,147 @@ void FarFormTable::FinishRead(uint64 identity, Entry& entry)
         entry.State = EntryState::NotShown;
         return;
     }
+    const float shownSizePx =
+        entry.HeightSwitchScale * FarFormShownSizePx(entry.Match, entry.CheckedBudget, entry.CheckedPreset);
+    entry.TargetFrameSize = FarFormUploadFrameSize(entry.BakedFrameSize, shownSizePx);
+    entry.BaseFrameSize = FarFormBaseFrameSize(entry.BakedFrameSize, shownSizePx);
     entry.State = EntryState::Uploading;
+}
+
+void FarFormTable::EnforceAtlasBudget()
+{
+    struct Candidate
+    {
+        uint64 Identity = 0;
+        Entry* Item = nullptr;
+        uint32 DesiredFrameSize = 0;
+        uint32 FullFrameSize = 0;
+        uint32 BaseFrameSize = 0;
+        uint64 FullBytes = 0;
+        uint64 BaseBytes = 0;
+        bool BudgetCapped = false;
+    };
+    Vector<Candidate> candidates;
+    uint64 totalBaseBytes = 0;
+    uint64 committedBytes = 0;
+    for (auto& [identity, entry] : m_Entries)
+    {
+        if (entry.State == EntryState::Resident || entry.State == EntryState::Reading)
+        {
+            committedBytes += entry.ResidentBytes;
+        }
+        else if (entry.State == EntryState::Uploading && entry.Read)
+        {
+            committedBytes +=
+                std::max(entry.ResidentBytes, FarFormMapBytes(entry.Read->Read.Layout, entry.HasTransmission));
+        }
+        if ((entry.State != EntryState::Resident && (entry.State != EntryState::Uploading || !entry.Read)) ||
+            entry.BakedFrameSize == 0u || entry.TargetFrameSize == 0u)
+            continue;
+        const FarFormLayout baseLayout = FarFormTrimmedLayout(entry.BakedLayout, entry.BaseFrameSize);
+        const FarFormLayout fullLayout = FarFormTrimmedLayout(entry.BakedLayout, entry.TargetFrameSize);
+        const uint64 baseBytes = FarFormMapBytes(baseLayout, entry.HasTransmission);
+        const uint64 fullBytes = FarFormMapBytes(fullLayout, entry.HasTransmission);
+        totalBaseBytes += baseBytes;
+        candidates.push_back(
+            {identity, &entry, baseLayout.FrameSize, fullLayout.FrameSize, baseLayout.FrameSize, fullBytes, baseBytes});
+    }
+    if (candidates.empty())
+        return;
+
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate& a, const Candidate& b)
+              {
+                  if (a.Item->DemandCount != b.Item->DemandCount)
+                      return a.Item->DemandCount > b.Item->DemandCount;
+                  if (a.Item->DemandTick != b.Item->DemandTick)
+                      return a.Item->DemandTick > b.Item->DemandTick;
+                  return a.Identity < b.Identity;
+              });
+
+    uint64 remainingUpgrade = m_AtlasBudgetBytes > totalBaseBytes ? (m_AtlasBudgetBytes - totalBaseBytes) : 0ull;
+    for (Candidate& candidate : candidates)
+    {
+        const uint64 upgradeCost =
+            candidate.FullBytes > candidate.BaseBytes ? (candidate.FullBytes - candidate.BaseBytes) : 0ull;
+        if (m_AtlasBudgetBytes > 0u && m_AtlasBudgetBytes >= candidate.BaseBytes && upgradeCost <= remainingUpgrade)
+        {
+            candidate.DesiredFrameSize = candidate.FullFrameSize;
+            candidate.BudgetCapped = false;
+            remainingUpgrade -= upgradeCost;
+        }
+        else
+        {
+            candidate.DesiredFrameSize = candidate.BaseFrameSize;
+            candidate.BudgetCapped = candidate.BaseFrameSize < candidate.FullFrameSize;
+        }
+    }
+
+    // 1) Trim/downgrade losers first so freed budget is reflected in `committedBytes` immediately.
+    for (Candidate& candidate : candidates)
+    {
+        Entry& entry = *candidate.Item;
+        if (entry.State == EntryState::Uploading && entry.Read &&
+            candidate.DesiredFrameSize < entry.Read->Read.Layout.FrameSize)
+        {
+            const uint64 beforeBytes =
+                std::max(entry.ResidentBytes, FarFormMapBytes(entry.Read->Read.Layout, entry.HasTransmission));
+            TrimFileToFrameSize(entry.Read->Read, candidate.DesiredFrameSize);
+            entry.Read->FrameSize = entry.Read->Read.Layout.FrameSize;
+            const uint64 afterBytes =
+                std::max(entry.ResidentBytes, FarFormMapBytes(entry.Read->Read.Layout, entry.HasTransmission));
+            if (beforeBytes >= afterBytes)
+                committedBytes -= (beforeBytes - afterBytes);
+        }
+        else if (entry.State == EntryState::Resident && candidate.BudgetCapped &&
+                 candidate.DesiredFrameSize < entry.FrameSize)
+        {
+            StartRead(entry, ReadMode::Full, candidate.DesiredFrameSize);
+        }
+    }
+
+    // 2) Keep transient GPU allocation inside the cap when an evicted full-res entry is still waiting to swap down.
+    for (Candidate& candidate : candidates)
+    {
+        Entry& entry = *candidate.Item;
+        if (entry.State == EntryState::Uploading && entry.Read && committedBytes > m_AtlasBudgetBytes &&
+            entry.Read->Read.Layout.FrameSize > candidate.BaseFrameSize)
+        {
+            const uint64 beforeBytes =
+                std::max(entry.ResidentBytes, FarFormMapBytes(entry.Read->Read.Layout, entry.HasTransmission));
+            TrimFileToFrameSize(entry.Read->Read, candidate.BaseFrameSize);
+            entry.Read->FrameSize = entry.Read->Read.Layout.FrameSize;
+            const uint64 afterBytes =
+                std::max(entry.ResidentBytes, FarFormMapBytes(entry.Read->Read.Layout, entry.HasTransmission));
+            if (beforeBytes >= afterBytes)
+                committedBytes -= (beforeBytes - afterBytes);
+        }
+    }
+
+    // 3) Promote winners whose target resolution is above what they currently hold, once GPU headroom exists.
+    for (Candidate& candidate : candidates)
+    {
+        Entry& entry = *candidate.Item;
+        if (entry.State != EntryState::Resident || candidate.DesiredFrameSize <= entry.FrameSize)
+            continue;
+        const uint64 targetBytes =
+            candidate.DesiredFrameSize >= candidate.FullFrameSize ? candidate.FullBytes : candidate.BaseBytes;
+        const uint64 delta = targetBytes > entry.ResidentBytes ? (targetBytes - entry.ResidentBytes) : 0ull;
+        if (committedBytes + delta <= m_AtlasBudgetBytes)
+        {
+            committedBytes += delta;
+            StartRead(entry, ReadMode::Full, candidate.DesiredFrameSize);
+        }
+    }
+
+    // Inline thread pools (WaitMs=0 / single-thread tests) complete StartRead synchronously;
+    // settle any completed read in the same Update so callers see uploads immediately.
+    for (Candidate& candidate : candidates)
+    {
+        Entry& entry = *candidate.Item;
+        if (entry.State == EntryState::Reading && entry.Read && entry.Read->Task.IsDone())
+            FinishRead(candidate.Identity, entry);
+    }
 }
 
 Vector<FarFormUpload> FarFormTable::TakeUploads()

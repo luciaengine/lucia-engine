@@ -9,6 +9,10 @@
 #include "Terrain/TerrainTypes.h"
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
 
 namespace
 {
@@ -271,4 +275,29 @@ TEST(GrassGroundFootprint, AtACrestThePlacementReadsNoCoarserALevelThanTheGround
     const vec4 smooth{0.0f, 0.0f, -fall, -fall};
     EXPECT_NEAR(GrassFootprintAcrossFaces(farFace, root, smooth), GrassFootprint(farFace, root),
                 GrassFootprint(farFace, root) * 1e-4f);
+}
+
+TEST(GrassSurfaceCutoffSourceTest, TexturedGrassSurfaceRelaxesAlphaCutoffAtCoarseMips)
+{
+    const std::filesystem::path surfacePath =
+        std::filesystem::path(TERRAIN_GRASS_SHADER_SOURCE_DIR) / "terrain_grass_surface.glsl";
+    std::ifstream in(surfacePath);
+    ASSERT_TRUE(in.is_open()) << "missing shader source at " << surfacePath;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string src = ss.str();
+
+    EXPECT_NE(src.find("#include \"Includes/mask_coverage.glsl\""), std::string::npos);
+    const std::size_t relaxCall = src.find("GE_MaskCoverageRelaxedCutoff(");
+    ASSERT_NE(relaxCall, std::string::npos);
+    const std::size_t discardSite = src.find("if (textureGrass && textureAlpha < grassCutoff)");
+    ASSERT_NE(discardSite, std::string::npos);
+    EXPECT_LT(relaxCall, discardSite);
+
+    // Derivatives used to measure blade mip level must stay hoisted ahead of texture branches for WGSL/Metal.
+    const std::size_t ddxSite = src.find("dFdx(textureUv)");
+    const std::size_t albedoBranch = src.find("if (tp.GrassAlbedoBindless != 0u)");
+    ASSERT_NE(ddxSite, std::string::npos);
+    ASSERT_NE(albedoBranch, std::string::npos);
+    EXPECT_LT(ddxSite, albedoBranch);
 }
