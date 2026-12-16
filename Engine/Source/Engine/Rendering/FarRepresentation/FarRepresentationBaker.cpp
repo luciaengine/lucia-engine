@@ -5,6 +5,7 @@
 #include "Engine/Rendering/CameraUtils.h"
 #include "FarCapturePass.h"
 #include "FarFormFinish.h"
+#include "FarFormGpuFinish.h"
 #include "FarFormMaterial.h"
 #include "FarFrameGrid.h"
 #include "FarMatchRun.h"
@@ -191,6 +192,9 @@ struct FarBakeJob
     Vector<uint32> PartLevels;
     // Shared with the strip jobs, so a job that outlives a restarted bake writes into its own finish.
     std::shared_ptr<FarFormFinish> Finish;
+    bool UseGpuFinish = false;
+    bool GpuFinishDeclared = false;
+    FarGpuFinishTickets GpuTickets;
     uint32 NextRow = 0;
     Vector<RowState> Rows;
     Vector<Strip> Pending;
@@ -290,6 +294,7 @@ FarBakeTimings BuildRecord(const FarBakeJob& job, Clock::time_point collected)
                                       (job.WriteStarted - job.CheckEnded) + (collected - job.WriteEnded));
     record.TotalMs = ToMilliseconds(collected - job.Accepted);
     record.FileBytes = job.FileBytes;
+    record.UsedGpuFinish = job.UseGpuFinish;
     return record;
 }
 
@@ -297,6 +302,11 @@ bool IsEveryRowAdded(const FarBakeJob& job)
 {
     return std::all_of(job.Rows.begin(), job.Rows.end(),
                        [](FarBakeJob::RowState state) { return state == FarBakeJob::RowState::Added; });
+}
+
+bool IsFinishActive(const FarBakeJob& job)
+{
+    return job.FinishTask.IsValid() || job.GpuFinishDeclared;
 }
 
 // Waits for the jobs a bake handed its strips to. Never called on a worker of the job system.
@@ -361,6 +371,10 @@ FarRepresentationBaker::~FarRepresentationBaker()
             m_Active->FinishTask.Wait();
         if (m_Active->WriteTask.IsValid())
             m_Active->WriteTask.Wait();
+        if (m_Active->GpuTickets.Blocks)
+            m_Active->GpuTickets.Blocks->Cancel();
+        if (m_Active->GpuTickets.Flags)
+            m_Active->GpuTickets.Flags->Cancel();
         m_Active.reset();
     }
     m_Services.GetMeshGPURegistry().UnregisterSubmesh({m_Card, 0u});
@@ -387,7 +401,7 @@ void FarRepresentationBaker::Request(FarBakeRequest request)
     const uint64 identity = ComputeFarIdentityHash(request.Model, request.Combination);
     // A newer request of the far form in flight restarts it from its first strip. Its strip jobs, if any,
     // finish into the finish they share and are dropped with it.
-    if (m_Active && m_Active->Identity == identity && !m_Active->FinishTask.IsValid())
+    if (m_Active && m_Active->Identity == identity && !IsFinishActive(*m_Active))
         m_Active.reset();
     auto entry = std::make_unique<Entry>();
     entry->Request = std::move(request);
@@ -411,7 +425,7 @@ bool FarRepresentationBaker::Withdraw(const GUID& model, const FarCombination& c
     std::erase(m_Queue, identity);
     if (!m_Active || m_Active->Identity != identity)
         return false;
-    if (m_Active->FinishTask.IsValid())
+    if (IsFinishActive(*m_Active))
         return true;
     // Its strip jobs finish into the finish they share and are dropped with it.
     m_Active.reset();
@@ -420,8 +434,7 @@ bool FarRepresentationBaker::Withdraw(const GUID& model, const FarCombination& c
 
 bool FarRepresentationBaker::IsFinishing(const GUID& model, const FarCombination& combination) const
 {
-    return m_Active && m_Active->Identity == ComputeFarIdentityHash(model, combination) &&
-           m_Active->FinishTask.IsValid();
+    return m_Active && m_Active->Identity == ComputeFarIdentityHash(model, combination) && IsFinishActive(*m_Active);
 }
 
 FarBakeState FarRepresentationBaker::GetState(const GUID& model, const FarCombination& combination) const
@@ -473,6 +486,13 @@ void FarRepresentationBaker::EnsureView()
                                                     Rendering::ViewParticipation::OnDemand);
 }
 
+bool FarRepresentationBaker::EnsureGpuFinish()
+{
+    if (!m_GpuFinish)
+        m_GpuFinish = std::make_unique<FarFormGpuFinish>();
+    return m_GpuFinish->IsAvailable(m_Services.GetDevice());
+}
+
 void FarRepresentationBaker::StartNext()
 {
     std::erase_if(m_Queue, [this](uint64 identity) { return !FindEntry(identity); });
@@ -487,7 +507,9 @@ void FarRepresentationBaker::StartNext()
     auto job = std::make_unique<FarBakeJob>();
     job->Identity = identity;
     job->Request = entry.Request;
-    job->Finish = std::make_shared<FarFormFinish>(job->Request.Layout);
+    job->UseGpuFinish = m_GpuFinishEnabled && EnsureGpuFinish();
+    if (!job->UseGpuFinish)
+        job->Finish = std::make_shared<FarFormFinish>(job->Request.Layout);
     job->Rows.assign(job->Request.Layout.FrameCount, FarBakeJob::RowState::NotDrawn);
     job->Accepted = entry.Accepted;
     job->Turn = Clock::now();
@@ -500,6 +522,26 @@ FarBakeState FarRepresentationBaker::CheckReadiness(FarBakeJob& job, std::string
     MaterialSystem& materials = m_Services.Materials();
     Rendering::MeshGPURegistry& meshes = m_Services.GetMeshGPURegistry();
     FarBakeState state = FarBakeState::Baking;
+    if (job.UseGpuFinish)
+    {
+        if (!m_GpuFinish || !m_GpuFinish->IsAvailable(m_Services.GetDevice()))
+        {
+            job.UseGpuFinish = false;
+            job.Finish = std::make_shared<FarFormFinish>(job.Request.Layout);
+        }
+        else if (!m_GpuFinish->ArePipelinesReady(m_Services.GetDevice()))
+        {
+            if (!m_GpuFinish->IsAvailable(m_Services.GetDevice()))
+            {
+                job.UseGpuFinish = false;
+                job.Finish = std::make_shared<FarFormFinish>(job.Request.Layout);
+            }
+            else
+            {
+                return FarBakeState::WaitingForVariants;
+            }
+        }
+    }
     for (const FarBakePart& part : job.Request.Parts)
     {
         const Material* material = materials.Registry().Find(part.Material);
@@ -559,6 +601,13 @@ bool FarRepresentationBaker::DeclareStrip(RG::RGFrame& frame, FarBakeJob& job)
     pending.Row = row;
     pending.RecordFailed = recordFailed;
     pending.Declared = Clock::now();
+    if (job.UseGpuFinish)
+    {
+        if (!m_GpuFinish || !m_GpuFinish->DeclareStripResolve(frame, layout, row, targets))
+            return false;
+        job.Pending.push_back(std::move(pending));
+        return true;
+    }
     pending.Color = RequestTextureReadbackRG(device, frame, targets.Color, (stem + "ColorReadback").c_str());
     pending.NormalDepth =
         RequestTextureReadbackRG(device, frame, targets.NormalDepth, (stem + "NormalDepthReadback").c_str());
@@ -575,6 +624,23 @@ void FarRepresentationBaker::CollectReadbacks(FarBakeJob& job)
     for (auto it = job.Pending.begin(); it != job.Pending.end();)
     {
         FarBakeJob::Strip& strip = *it;
+        if (job.UseGpuFinish && !strip.Color)
+        {
+            if (strip.RecordFailed->load())
+            {
+                job.Rows[strip.Row] = FarBakeJob::RowState::NotDrawn;
+                job.NextRow = std::min(job.NextRow, strip.Row);
+            }
+            else
+            {
+                const Clock::duration elapsed = std::max(Clock::now() - strip.Declared, Clock::duration{1});
+                job.ReadbackTime += elapsed;
+                job.ResolveTime += elapsed;
+                job.Rows[strip.Row] = FarBakeJob::RowState::Added;
+            }
+            it = job.Pending.erase(it);
+            continue;
+        }
         if (strip.AddTask.IsValid())
         {
             if (!strip.AddTask.IsDone())
@@ -617,13 +683,75 @@ void FarRepresentationBaker::CollectReadbacks(FarBakeJob& job)
     }
 }
 
-void FarRepresentationBaker::StartFinish()
+void FarRepresentationBaker::StartFinish(RG::RGFrame& frame)
 {
     FarBakeJob* job = m_Active.get();
     FindEntry(job->Identity)->State = FarBakeState::Finishing;
     job->RowsAdded = Clock::now();
+    if (job->UseGpuFinish)
+    {
+        job->FinishStarted = Clock::now();
+        if (!m_GpuFinish ||
+            !m_GpuFinish->DeclareFinishEncode(m_Services.GetDevice(), frame, job->Request.Layout, job->GpuTickets))
+        {
+            Fail("GPU compute finish failed to declare encode passes");
+            return;
+        }
+        job->GpuFinishDeclared = true;
+        return;
+    }
     job->FinishTask =
         EngineCore::GetInstance().GetJobSystem().Submit([job, workers = m_Workers] { RunFinish(*job, workers); });
+}
+
+void FarRepresentationBaker::CollectGpuFinish()
+{
+    FarBakeJob& job = *m_Active;
+    if (RequeueIfSuperseded())
+        return;
+    if (!job.GpuTickets.Blocks || !job.GpuTickets.Flags)
+    {
+        job.FinishOk = false;
+        job.FinishError = "GPU finish readbacks were not created";
+        job.FinishEnded = std::max(Clock::now(), job.FinishStarted);
+        job.GpuFinishDeclared = false;
+        CompleteFinish();
+        return;
+    }
+    Rendering::BufferReadbackResult blocks;
+    if (!job.GpuTickets.Blocks->TryGet(blocks))
+    {
+        if (!job.GpuTickets.Blocks->IsConsumed())
+            return;
+        job.FinishOk = false;
+        job.FinishError = "GPU block encode readback failed";
+        job.FinishEnded = std::max(Clock::now(), job.FinishStarted);
+        job.GpuFinishDeclared = false;
+        CompleteFinish();
+        return;
+    }
+    Rendering::BufferReadbackResult flags;
+    const bool gotFlags = job.GpuTickets.Flags->TryGet(flags);
+    const Clock::time_point readbackDone = Clock::now();
+    job.EncodeTime = std::max(readbackDone - job.FinishStarted, Clock::duration{1});
+    job.ReadbackTime += job.EncodeTime;
+    if (!gotFlags)
+    {
+        job.FinishOk = false;
+        job.FinishError = "GPU finish flags readback failed";
+    }
+    else
+    {
+        job.File.Model = job.Request.Model;
+        job.File.Combination = job.Request.Combination;
+        job.File.Key = job.Request.Key;
+        job.File.Layout = job.Request.Layout;
+        job.FinishOk = FarFormGpuFinish::UnpackEncodedBlocks(
+            job.Request.Layout, job.GpuTickets, blocks, flags, job.File.Maps, job.EmptyFrames, job.FinishError);
+    }
+    job.FinishEnded = std::max(Clock::now(), readbackDone);
+    job.GpuFinishDeclared = false;
+    CompleteFinish();
 }
 
 bool FarRepresentationBaker::RequeueIfSuperseded()
@@ -722,6 +850,12 @@ void FarRepresentationBaker::DeclareFrame(RG::RGFrame& frame)
             return;
         CompleteWrite();
     }
+    else if (m_Active && m_Active->GpuFinishDeclared && !m_Active->Check)
+    {
+        CollectGpuFinish();
+        if (m_Active && m_Active->GpuFinishDeclared)
+            return;
+    }
     else if (m_Active && m_Active->FinishTask.IsValid() && !m_Active->Check)
     {
         if (!m_Active->FinishTask.IsDone())
@@ -745,7 +879,7 @@ void FarRepresentationBaker::DeclareFrame(RG::RGFrame& frame)
     CollectReadbacks(job);
     if (job.Pending.empty() && IsEveryRowAdded(job))
     {
-        StartFinish();
+        StartFinish(frame);
         return;
     }
     if (job.NextRow >= job.Request.Layout.FrameCount)

@@ -469,6 +469,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/FarRepresentation/FarCapturePass.cpp
 	Source/Engine/Rendering/FarRepresentation/FarDrawGroups.cpp
 	Source/Engine/Rendering/FarRepresentation/FarFormFinish.cpp
+	Source/Engine/Rendering/FarRepresentation/FarFormGpuFinish.cpp
 	Source/Engine/Rendering/FarRepresentation/FarFormMaterial.cpp
 	Source/Engine/Rendering/FarRepresentation/FarFormRenderFeature.cpp
 	Source/Engine/Rendering/FarRepresentation/FarFormTable.cpp
