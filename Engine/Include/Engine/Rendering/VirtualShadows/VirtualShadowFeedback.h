@@ -100,7 +100,8 @@ bool VirtualShadowPageTouchedByCasters(const VirtualShadowFeedbackProjection& pr
                                        std::span<const ShadowCasterChangeSphere> changes);
 
 // Reconcile one completed dispatch with the current light geometry. Admit
-// local fallback mips first, then give each matching projection a turn.
+// local fallback mips and the coarsest demanded directional clip level first,
+// then give each remaining matching projection a turn.
 std::vector<VirtualShadowPage> DecodeVirtualShadowFeedback(
     std::span<const uint32_t> words, const VirtualShadowFeedbackLayout& dispatched,
     const VirtualShadowFeedbackLayout& current);

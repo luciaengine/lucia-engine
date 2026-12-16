@@ -3,6 +3,8 @@
 
 #include "Engine/Rendering/VirtualShadows/VirtualShadowPageMark.h"
 
+#include "Mathematics/MatrixOps.h"
+
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -151,7 +153,7 @@ TEST_F(VirtualShadowPageMarkTest, MarksSunPageEdgesSpotMipsAndBothPointFaces)
     projections[6].ViewClipToLightClip.Data()[12] = -1.02f;
     projections[6].NormalBiasClipBounds[0] = 0.04472136f;
     projections[6].NormalBiasClipBounds[1] = projections[6].NormalBiasClipBounds[2] = 0.02f;
-    const VirtualShadowMarkParamsGPU params{kWidth, kHeight, kProjections, kWords, kViewportX, kViewportY, {}, {0.0f, 0.0f, 0.0f, 1.0f}};
+    const VirtualShadowMarkParamsGPU params{kWidth, kHeight, kProjections, kWords, kViewportX, kViewportY, 0u, 0.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {}};
 
     TextureDesc td{};
     td.width = td.height = kTextureExtent;
@@ -447,6 +449,138 @@ TEST_F(VirtualShadowPageMarkTest, MarksSunPageEdgesSpotMipsAndBothPointFaces)
     EXPECT_EQ(dispatches, 6u);
     RecordProperty("phase_union_dispatches", dispatches);
 
+}
+
+TEST_F(VirtualShadowPageMarkTest, SkipsDirectionalPagesBeyondMaxShadowDistance)
+{
+    m_Device = CreateVulkanDeviceFast();
+    if (!m_Device)
+        GTEST_SKIP() << "No graphics device available";
+
+    ShaderPackage pkg{};
+    std::string error;
+    ASSERT_TRUE(LoadShaderPkg("Shaders/virtual_shadow_mark.shaderpkg", m_Device->PreferredShaderSource(), pkg, &error))
+        << error;
+    auto shader = pkg.stageBytes.find("cs");
+    ASSERT_NE(shader, pkg.stageBytes.end());
+
+    constexpr std::array types{DescriptorType::CombinedImageSampler, DescriptorType::StorageBuffer,
+                               DescriptorType::StorageBuffer, DescriptorType::UniformBuffer};
+    DescriptorSetLayoutDesc layout{};
+    for (uint32_t binding = 0; binding < types.size(); ++binding)
+    {
+        DescriptorBinding descriptor{};
+        descriptor.binding = binding;
+        descriptor.type = types[binding];
+        descriptor.count = 1;
+        descriptor.shaderStages = kShaderStageCompute;
+        layout.bindings.push_back(descriptor);
+    }
+    ComputePipelineDesc pipelineDesc{};
+    pipelineDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(shader->second));
+    pipelineDesc.DescriptorSetLayouts.push_back(m_Device->InternDescriptorSetLayout(layout));
+    pipelineDesc.DebugName = "VirtualShadowPageMarkDistanceTest";
+    const auto pipeline = m_Device->GetOrCreateComputePipeline(m_Device->InternComputePipeline(pipelineDesc));
+    ASSERT_TRUE(pipeline.IsValid());
+
+    constexpr uint32_t kWidth = 16;
+    constexpr uint32_t kHeight = 16;
+    constexpr uint32_t kProjections = 2;
+    constexpr uint32_t kPagesPerProjection = 16;
+    constexpr uint32_t kWords = 1;
+
+    // Reverse-Z perspective near=10, far=500 -> depth 0.5 is ~19.6m (in), depth 0.05 is ~144.9m (out of 50m).
+    const auto proj = GameEngine::Mathematics::Matrix4x4::PerspectiveReverseZ(1.5707963f, 1.0f, 10.0f, 500.0f);
+    const auto invProj = GameEngine::Mathematics::Inverse(proj);
+    std::vector<float> depth(kWidth * kHeight, 0.0f);
+    depth[2 * kWidth + 2] = 0.5f;   // maps to page (0, 0) -> bit 0
+    depth[13 * kWidth + 13] = 0.05f; // maps to page (3, 3) -> bit 15
+    const size_t depthBytes = depth.size() * sizeof(float);
+
+    std::array<VirtualShadowMarkProjectionGPU, kProjections> projections{};
+    for (uint32_t i = 0; i < kProjections; ++i)
+    {
+        auto& p = projections[i];
+        p.ViewClipToLightClip.Data()[0] = p.ViewClipToLightClip.Data()[5] = 1.0f;
+        p.ViewClipToLightClip.Data()[10] = p.ViewClipToLightClip.Data()[15] = 1.0f;
+        p.FirstPage = i * kPagesPerProjection;
+        p.PagesPerAxis = 4;
+        p.LastMip = 0;
+    }
+    const VirtualShadowMarkParamsGPU params{
+        kWidth,
+        kHeight,
+        kProjections,
+        kWords,
+        0u,
+        0u,
+        1u,
+        50.0f,
+        {invProj[0][3], invProj[1][3], invProj[2][3], invProj[3][3]},
+        {invProj[0][2], invProj[1][2], invProj[2][2], invProj[3][2]},
+    };
+
+    TextureDesc td{};
+    td.width = td.height = kWidth;
+    td.depth = td.mipLevels = td.sampleCount = td.arrayLayers = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+    td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    td.debugName = "VirtualShadowPageMarkDistanceTest.Depth";
+    m_Depth = m_Device->CreateTexture(td);
+    m_Sampler = m_Device->CreateSampler(SamplerDesc::PointClamp("VirtualShadowPageMarkDistanceTest"));
+    ASSERT_TRUE(m_Depth.IsValid() && m_Sampler.IsValid());
+
+    const auto upload = MakeBuffer(depthBytes, BufferUsage::TransferSrc, BufferMemoryUsage::Upload);
+    const auto projectionBuffer = MakeBuffer(sizeof(projections), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const auto paramsBuffer = MakeBuffer(sizeof(params), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+    const auto requests =
+        MakeBuffer(sizeof(uint32_t), BufferUsage::Storage | BufferUsage::TransferDst, BufferMemoryUsage::Readback);
+    ASSERT_TRUE(upload.IsValid() && projectionBuffer.IsValid() && paramsBuffer.IsValid() && requests.IsValid());
+    ASSERT_NO_FATAL_FAILURE(Upload(upload, depth.data(), depthBytes));
+    ASSERT_NO_FATAL_FAILURE(Upload(projectionBuffer, projections.data(), sizeof(projections)));
+    ASSERT_NO_FATAL_FAILURE(Upload(paramsBuffer, &params, sizeof(params)));
+
+    DescriptorSetDesc ds{};
+    ds.layout = layout;
+    m_Set = m_Device->CreateDescriptorSet(ds);
+    ASSERT_TRUE(m_Set.IsValid());
+    m_Device->UpdateCombinedImageSamplerBinding(m_Set, 0, m_Depth, m_Sampler);
+    m_Device->UpdateStorageBufferBinding(m_Set, 1, projectionBuffer, 0, sizeof(projections));
+    m_Device->UpdateStorageBufferBinding(m_Set, 2, requests, 0, sizeof(uint32_t));
+    DescriptorSetUpdate uniform{};
+    uniform.binding = 3;
+    uniform.type = DescriptorType::UniformBuffer;
+    uniform.buffers = {paramsBuffer};
+    uniform.bufferOffsets = {0};
+    uniform.bufferRanges = {sizeof(params)};
+    m_Device->UpdateDescriptorSet(m_Set, uniform);
+
+    auto commands = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_NE(commands, nullptr);
+    commands->Begin();
+    commands->CopyBufferToTextureSubresource(upload, m_Depth, 0, 0, kWidth, kHeight);
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(m_Depth, ResourceState::CopyDest,
+                                                            ResourceState::ShaderResource));
+    commands->FillBuffer(requests, 0, sizeof(uint32_t), 0);
+    commands->Barrier(ResourceBarrier::CreateBufferBarrier(requests, ResourceState::CopyDest,
+                                                           ResourceState::UnorderedAccess));
+    commands->SetPipeline(pipeline);
+    commands->BindDescriptorSet(0, m_Set, pipeline);
+    commands->Dispatch((kWidth + 7) / 8, (kHeight + 7) / 8, kProjections);
+    commands->End();
+    m_Device->ExecuteCommandLists({commands.get()});
+    m_Device->WaitForIdle();
+
+    uint32_t word = 0;
+    void* mapped = m_Device->MapBuffer(requests);
+    ASSERT_NE(mapped, nullptr);
+    std::memcpy(&word, mapped, sizeof(word));
+    m_Device->UnmapBuffer(requests);
+
+    // Projection 0 (directional): bit 0 (19.6m) set, bit 15 (144.9m > 50m) skipped.
+    // Projection 1 (local): both bits 16 and 31 set (directional distance cutoff does not apply).
+    const uint32_t expected = (1u << 0) | (1u << 16) | (1u << 31);
+    EXPECT_EQ(word, expected);
 }
 
 } // namespace

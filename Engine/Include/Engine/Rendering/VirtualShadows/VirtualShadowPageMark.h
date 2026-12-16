@@ -33,11 +33,15 @@ struct alignas(16) VirtualShadowMarkParamsGPU
     uint32_t RequestWordCount;
     uint32_t ViewportX;
     uint32_t ViewportY;
-    uint32_t Padding[2];
+    uint32_t DirectionalProjectionCount;
+    float DirectionalMaxDistance;
     // Last row of inverse camera VP: homogeneous world W at a depth sample.
     Mathematics::Vector4 CameraInverseW;
+    // View-depth row folded with inverse camera VP for directional distance cutoff.
+    Mathematics::Vector4 DirectionalDepthClip;
 };
-static_assert(sizeof(VirtualShadowMarkParamsGPU) == 48);
+static_assert(sizeof(VirtualShadowMarkParamsGPU) == 64);
 static_assert(offsetof(VirtualShadowMarkParamsGPU, CameraInverseW) == 32);
+static_assert(offsetof(VirtualShadowMarkParamsGPU, DirectionalDepthClip) == 48);
 
 } // namespace GameEngine::Engine::Renderer

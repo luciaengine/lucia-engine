@@ -1,4 +1,5 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
 
 #include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Mathematics/MatrixOps.h"
@@ -325,6 +326,41 @@ TEST(VirtualShadowFeedbackTests, DirectionalDemandIsAStableOrderByDistanceFromTh
     std::ranges::stable_sort(expected, {}, distance);
     ASSERT_GT(expected.size(), 100u);
     EXPECT_EQ(DecodeVirtualShadowFeedback(words, dispatched, current), expected);
+}
+
+TEST(VirtualShadowFeedbackTests, CoarsestDemandedDirectionalClipLevelPrecedesFinerLevels)
+{
+    constexpr uint32_t kSide = 4;
+    constexpr uint32_t kPagesPerLevel = kSide * kSide;
+    const auto rotation = Mathematics::Matrix4x4::Identity();
+    const auto level0 = BuildVirtualShadowDirectionalWindow(
+        8, 0, 2, kSide, 32.0f, rotation, Mathematics::WorldPosition{0.1, -0.1, 1.0}, {});
+    const auto level1 = BuildVirtualShadowDirectionalWindow(
+        8, 1, 2, kSide, 32.0f, rotation, Mathematics::WorldPosition{0.1, -0.1, 1.0}, {});
+    ASSERT_TRUE(level0 && level1);
+
+    const VirtualShadowFeedbackProjection fine{
+        level0->Origin, level0->WorldToLight, 0u, kSide, 0u, level0->Grid};
+    const VirtualShadowFeedbackProjection coarse{
+        level1->Origin, level1->WorldToLight, kPagesPerLevel, kSide, 0u, level1->Grid};
+    const VirtualShadowFeedbackLayout layout{19u, 3u, 1u, {fine, coarse}};
+    constexpr std::array<uint32_t, 1> words{0xFFFFFFFFu};
+
+    const auto demand = DecodeVirtualShadowFeedback(words, layout, layout);
+    ASSERT_EQ(demand.size(), 2u * kPagesPerLevel);
+    for (size_t i = 0; i < kPagesPerLevel; ++i)
+        EXPECT_EQ(demand[i].Projection, 1u) << "coarsest demanded clip level must precede finer levels at index " << i;
+    for (size_t i = kPagesPerLevel; i < demand.size(); ++i)
+        EXPECT_EQ(demand[i].Projection, 0u) << "finer level should follow coarsest level at index " << i;
+
+    VirtualShadowPageCache cache(20u);
+    const auto work = cache.Plan(demand, 1u, 0u);
+    EXPECT_TRUE(VirtualShadowDirectionalCoarsestDemandedLevelResident(work));
+
+    // Order-independent: coarse projection listed before fine must produce identical admission.
+    const VirtualShadowFeedbackLayout reversedLayout{19u, 3u, 1u, {coarse, fine}};
+    const auto reversedDemand = DecodeVirtualShadowFeedback(words, reversedLayout, reversedLayout);
+    EXPECT_EQ(reversedDemand, demand);
 }
 
 } // namespace

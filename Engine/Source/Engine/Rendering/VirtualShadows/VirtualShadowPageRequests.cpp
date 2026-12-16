@@ -241,6 +241,8 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     lookup.LocalRows.fill(kUnmappedShadowPage);
     static_assert(kVirtualShadowDirectionalRows == kMaxShadowCascades);
 
+    uint32_t directionalProjectionCount = 0;
+    float directionalMaxDistance = 0.0f;
     if (const auto* sun = SelectPrimaryDirectional(lights); sun && cascades && shadows.ViewNeedsCascades)
     {
         const uint32_t side = VirtualSide(options.DirectionalResolution);
@@ -271,6 +273,9 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
             input.Grid = &window->Grid;
             AddProjection(set, input, camera, inverseViewProjection);
         }
+        directionalProjectionCount = static_cast<uint32_t>(set.Rows.size());
+        if (directionalProjectionCount > 0 && cascades->MaxShadowDistance > 0.0f)
+            directionalMaxDistance = cascades->MaxShadowDistance * (1.0f + 1e-4f);
     }
 
     std::vector<const ExtractedLight*> clusteredLights;
@@ -344,9 +349,16 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     set.Layout.WordCount = wordCount;
     const uint32_t projectionCount = static_cast<uint32_t>(set.Rows.size());
     std::memcpy(projectionUpload.Ptr, set.Rows.data(), projectionBytes);
-    *params.Ptr = {width, height, projectionCount, wordCount, x, y, {}, {}};
+    *params.Ptr = {width, height, projectionCount, wordCount, x, y, directionalProjectionCount, directionalMaxDistance, {}, {}};
     for (uint32_t axis = 0; axis < 4; ++axis)
+    {
         params.Ptr->CameraInverseW[axis] = inverseViewProjection[axis][3];
+        params.Ptr->DirectionalDepthClip[axis] =
+            camera.viewRel[0][2] * inverseViewProjection[axis][0] +
+            camera.viewRel[1][2] * inverseViewProjection[axis][1] +
+            camera.viewRel[2][2] * inverseViewProjection[axis][2] +
+            camera.viewRel[3][2] * inverseViewProjection[axis][3];
+    }
 
     BufferDesc descriptor{};
     descriptor.size = wordCount * sizeof(uint32_t);
