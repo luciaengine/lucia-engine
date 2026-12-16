@@ -333,6 +333,19 @@ bool RenderServices::HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& fra
     return vfr && vfr->VirtualShadows.IsValid();
 }
 
+void RenderServices::PublishVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame,
+                                                  Rendering::ViewId viewId,
+                                                  const VirtualMaterialViewInputs& inputs)
+{
+    ViewFrameRGFor(frame, viewId).VirtualMaterials = inputs;
+}
+
+bool RenderServices::HasVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
+{
+    const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId);
+    return vfr && vfr->VirtualMaterials.IsValid();
+}
+
 RenderServices::ViewFrameRG::UploadedBuffer RenderServices::UploadCompatInstanceList(
     Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId)
 {

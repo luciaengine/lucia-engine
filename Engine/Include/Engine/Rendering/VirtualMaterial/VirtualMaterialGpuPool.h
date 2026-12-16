@@ -5,6 +5,7 @@
 
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace GameEngine::PageStreaming
 {
@@ -15,6 +16,7 @@ namespace GameEngine::Rendering
 {
 class CommandList;
 class IDevice;
+enum class ResourceState : uint32_t;
 } // namespace GameEngine::Rendering
 
 namespace GameEngine::Engine::Renderer
@@ -42,6 +44,13 @@ struct VirtualMaterialGpuTableSlice
     uint32 WordCount = 0;
 };
 
+struct VirtualMaterialGpuBundleTableRange
+{
+    uint32 BundleId = 0;
+    uint32 LocalFirstWord = 0;
+    uint32 WordCount = 0;
+};
+
 /// Owns the physical Texture2DArray pools (Color, Normal, ORM) and host-visible page-table
 /// ring buffer consumed by shaders via `virtual_material_lookup.glsl`.
 class VirtualMaterialGpuPool
@@ -49,6 +58,20 @@ class VirtualMaterialGpuPool
   public:
     bool Initialize(Rendering::IDevice& device, const VirtualMaterialGpuPoolDesc& desc);
     void Release(Rendering::IDevice* device);
+    /// Drops all GPU handle references without calling `IDevice::Destroy*` after a wholesale
+    /// device rebuild has already released the underlying allocations.
+    void ForgetHandlesForDeviceRebuild();
+
+    /// Creates a transfer staging buffer populated with the three planes of one page payload.
+    bool StagePagePayload(Rendering::IDevice& device, std::span<const uint8> pagePayload,
+                          Rendering::BufferHandle& outStagingBuffer) const;
+
+    /// Records the three-plane copy from `stagingBuffer` into `physicalLayer`, optionally emitting
+    /// per-layer `CopyDest -> ShaderResource` barriers (set false inside RG passes with CopyDst writes).
+    bool RecordStagedPageUpload(Rendering::CommandList& cl, uint32 physicalLayer,
+                                Rendering::BufferHandle stagingBuffer,
+                                Rendering::ResourceState currentState,
+                                bool transitionToShaderResource) const;
 
     /// Uploads all three planes (Color, Normal, ORM) for one physical layer before any page table
     /// mapping is published. Caller owns `outStagingBuffer` and destroys it once the submit retires.
@@ -56,14 +79,34 @@ class VirtualMaterialGpuPool
                     std::span<const uint8> pagePayload,
                     Rendering::BufferHandle& outStagingBuffer) const;
 
+    /// Ensures the page-table ring buffer can fit `requiredWords` per frame slot. When non-null,
+    /// replaced buffers are appended to `outRetiredBuffers` for deferred destruction after GPU retirement.
+    bool ReserveTableRingCapacity(Rendering::IDevice& device, uint32 requiredWords,
+                                  std::vector<Rendering::BufferHandle>* outRetiredBuffers = nullptr);
+
+    /// Returns the slice descriptor for `frameSlot` within the currently allocated table ring buffer.
+    VirtualMaterialGpuTableSlice TableSliceForSlot(uint32 frameSlot, uint32 activeWords = 0u) const;
+
     /// Uploads the packed page-table snapshot for `bundleId` into `frameSlot`'s ring slice.
     bool SyncBundleTable(Rendering::IDevice& device, uint32 frameSlot,
                          const PageStreaming::VirtualMaterialPageTableRing& ring, uint32 bundleId,
                          VirtualMaterialGpuTableSlice& outSlice,
-                         std::optional<uint64> versionFrame = std::nullopt);
+                         std::optional<uint64> versionFrame = std::nullopt,
+                         std::vector<Rendering::BufferHandle>* outRetiredBuffers = nullptr);
+
+    /// Uploads all configured bundle page tables in the selected frame snapshot consecutively
+    /// into `frameSlot`'s ring slice and emits each bundle's local word offset relative to the slice.
+    bool SyncFrameTables(Rendering::IDevice& device, uint32 frameSlot,
+                         const PageStreaming::VirtualMaterialPageTableRing& ring,
+                         VirtualMaterialGpuTableSlice& outSlice,
+                         std::vector<VirtualMaterialGpuBundleTableRange>& outBundleRanges,
+                         std::optional<uint64> versionFrame = std::nullopt,
+                         std::vector<Rendering::BufferHandle>* outRetiredBuffers = nullptr);
 
     bool IsInitialized() const { return m_Initialized; }
     uint32 PhysicalLayers() const { return m_PhysicalLayers; }
+    uint32 RingSlotWords() const { return m_SlotWords; }
+    uint32 RingSlotCount() const { return m_RingSlotCount; }
     VirtualMaterialGpuFormat Format() const { return m_Format; }
 
     Rendering::TextureHandle ColorTexture() const { return m_ColorTexture; }
@@ -78,9 +121,15 @@ class VirtualMaterialGpuPool
     Rendering::BufferHandle TableRingBuffer() const { return m_TableBuffer; }
 
   private:
-    bool EnsureTableRingCapacity(Rendering::IDevice& device, uint32 requiredWords);
+    bool EnsureTableRingCapacity(Rendering::IDevice& device, uint32 requiredWords,
+                                 std::vector<Rendering::BufferHandle>* outRetiredBuffers);
+    bool WriteWordsToFrameSlot(Rendering::IDevice& device, uint32 frameSlot,
+                               std::span<const uint32> words,
+                               VirtualMaterialGpuTableSlice& outSlice,
+                               std::vector<Rendering::BufferHandle>* outRetiredBuffers);
 
     bool m_Initialized = false;
+    bool m_TexturesInitializedToShaderResource = false;
     uint32 m_PhysicalLayers = 0;
     uint32 m_FramesInFlight = 3u;
     uint32 m_RingSlotCount = 4u;

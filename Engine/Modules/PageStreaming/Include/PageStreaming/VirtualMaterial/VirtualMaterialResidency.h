@@ -44,6 +44,13 @@ struct VirtualMaterialPoolPlan
 VirtualMaterialPoolPlan PlanVirtualMaterialPool(const VirtualMaterialPoolBudget& budget,
                                                   uint64 pinnedTailAndTableBytes);
 
+struct VirtualMaterialPackedBundleRange
+{
+    uint32 BundleId = 0;
+    uint32 FirstWord = 0;
+    uint32 WordCount = 0;
+};
+
 /// Versioned page-table snapshot ring supporting N frames in flight without reading modified
 /// mappings from newer frames.
 class VirtualMaterialPageTableRing
@@ -85,6 +92,12 @@ class VirtualMaterialPageTableRing
     bool PackBundleTableWords(uint32 bundleId, std::vector<uint32>& outWords,
                               std::optional<uint64> versionFrame = std::nullopt) const;
 
+    /// Packs all configured bundles in the selected frame snapshot sequentially into `outWords`
+    /// (ascending by bundle ID) and emits each bundle's word offset and length in `outBundles`.
+    bool PackFrameTableWords(std::vector<uint32>& outWords,
+                             std::vector<VirtualMaterialPackedBundleRange>& outBundles,
+                             std::optional<uint64> versionFrame = std::nullopt) const;
+
     uint64 LatestPublishedFrame() const { return m_LatestPublishedFrame; }
     uint64 TableByteSize() const;
 
@@ -118,6 +131,7 @@ class VirtualMaterialPageTableRing
     static VirtualMaterialResolvedPage ResolveInBundle(const BundleTable& bundle,
                                                        uint8 requestedMip, uint32 pageX,
                                                        uint32 pageY);
+    static uint32 AppendBundleTableWords(const BundleTable& bundle, std::vector<uint32>& inOutWords);
 
     uint32 m_FramesInFlight = 3u;
     uint64 m_LatestPublishedFrame = 0u;
@@ -131,6 +145,7 @@ struct VirtualMaterialLoadRequest
     uint32 SlotGeneration = 0;
     uint32 PriorityRank = 0;
     float32 DistanceSq = 0.0f;
+    uint32 PhysicalSlot = kNoPage;
 };
 
 /// Coordinates virtual material bundle admission, conventional-to-virtual dual allocation
@@ -171,10 +186,17 @@ class VirtualMaterialResidencyManager
     /// Returns true if accepted & published; false if stale/discarded or over table-update cap.
     bool CompleteUpload(const VirtualMaterialPageKey& key, uint32 expectedSlotGeneration);
 
+    /// Releases a pending upload slot reservation when a frame aborts before GPU upload execution.
+    bool CancelPendingUpload(const VirtualMaterialPageKey& key, uint32 expectedSlotGeneration);
+
     void EndFramePublish(uint64 frameIndex);
 
     const VirtualMaterialPageTableRing& PageTables() const { return m_PageTables; }
     const VirtualMaterialPoolPlan& PoolPlan() const { return m_Plan; }
+    ResidentSlotRef FindResidentSlot(const VirtualMaterialPageKey& key) const
+    {
+        return m_SlotPool.Find(key);
+    }
 
     uint64 ReservedConventionalBytes() const { return m_TotalConventionalBytes; }
     uint64 TotalResidentAndTableBytes() const;

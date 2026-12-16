@@ -387,6 +387,9 @@ set(ENGINE_HEADERS
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h
 
 	# ECS System Headers - Now using ECS library
 	# (ECS header files moved to ECS library)
@@ -536,6 +539,8 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowWorldPass.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowSunMask.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp

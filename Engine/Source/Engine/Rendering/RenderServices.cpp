@@ -632,6 +632,17 @@ void RenderServices::CreateFallbackBuffers()
             }
         }
 
+        // VirtualMaterialPageTableBuffer fallback: persistent empty header buffer so
+        // binding 73 is valid whenever GE_VIRTUAL_MATERIAL_TEXTURES is active.
+        {
+            uint32_t zeros[4]{};
+            Rendering::BufferHandle buf{};
+            createUpload(buf, Rendering::BufferUsage::Storage, sizeof(zeros),
+                         "RenderServices.Fallback.VirtualMaterialPageTable", zeros);
+            if (buf.IsValid())
+                m_FallbackBuffers[HashStringId("VirtualMaterialPageTableBuffer")] = buf;
+        }
+
     }
 }
 

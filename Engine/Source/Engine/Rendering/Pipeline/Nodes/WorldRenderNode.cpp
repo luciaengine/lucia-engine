@@ -12,6 +12,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 
@@ -126,12 +127,15 @@ bool WorldRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::
 
 void WorldRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx)
 {
+    ctx.Services.EnsureFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
     m_ContactGIPyramid.Declare(instance, ctx);
 }
 
 void WorldRenderNode::DeclareForView(ViewDeclare& d)
 {
     GE_CPU_PROFILE_SCOPE("World.Declare");
+    if (auto* virtualMaterials = d.Services.GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        virtualMaterials->DeclareForView(d.Frame, d.View.id, d.Services);
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;

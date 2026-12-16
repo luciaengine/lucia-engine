@@ -17,12 +17,32 @@ const uint kGE_VirtualMaterialLevelShift = 24u;
 
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BUFFER_DEFINED
 #ifndef GE_VIRTUAL_MATERIAL_TABLE_BINDING
-#define GE_VIRTUAL_MATERIAL_TABLE_BINDING 0
+#define GE_VIRTUAL_MATERIAL_TABLE_BINDING 73
 #endif
 layout(std430, set = 0, binding = GE_VIRTUAL_MATERIAL_TABLE_BINDING) readonly buffer VirtualMaterialPageTableBuffer
 {
     uint ge_virtualMaterialTable[];
 };
+#endif
+
+#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_VIRTUAL_MATERIAL_POOL_TEXTURES_DEFINED)
+#ifndef GE_VIRTUAL_MATERIAL_COLOR_POOL_BINDING
+#define GE_VIRTUAL_MATERIAL_COLOR_POOL_BINDING 74
+#endif
+#ifndef GE_VIRTUAL_MATERIAL_NORMAL_POOL_BINDING
+#define GE_VIRTUAL_MATERIAL_NORMAL_POOL_BINDING 75
+#endif
+#ifndef GE_VIRTUAL_MATERIAL_ORM_POOL_BINDING
+#define GE_VIRTUAL_MATERIAL_ORM_POOL_BINDING 76
+#endif
+#ifndef GE_VIRTUAL_MATERIAL_SAMPLER_BINDING
+#define GE_VIRTUAL_MATERIAL_SAMPLER_BINDING 77
+#endif
+
+layout(set = 0, binding = GE_VIRTUAL_MATERIAL_COLOR_POOL_BINDING) uniform texture2DArray ge_virtualMaterialColorPoolTex;
+layout(set = 0, binding = GE_VIRTUAL_MATERIAL_NORMAL_POOL_BINDING) uniform texture2DArray ge_virtualMaterialNormalPoolTex;
+layout(set = 0, binding = GE_VIRTUAL_MATERIAL_ORM_POOL_BINDING) uniform texture2DArray ge_virtualMaterialOrmPoolTex;
+layout(set = 0, binding = GE_VIRTUAL_MATERIAL_SAMPLER_BINDING) uniform sampler ge_virtualMaterialSampler;
 #endif
 
 struct GE_VirtualMaterialResolved
@@ -221,5 +241,19 @@ GE_VirtualMaterialSample GE_VirtualMaterialSampleTrilinear(
     result.Orm = mix(o0, o1, blend);
     return result;
 }
+
+#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_VIRTUAL_MATERIAL_POOL_TEXTURES_DEFINED)
+GE_VirtualMaterialSample GE_VirtualMaterialSampleBound(uint baseWord, vec2 uv, float mipLod)
+{
+    return GE_VirtualMaterialSampleTrilinear(
+        ge_virtualMaterialColorPoolTex,
+        ge_virtualMaterialNormalPoolTex,
+        ge_virtualMaterialOrmPoolTex,
+        ge_virtualMaterialSampler,
+        baseWord,
+        uv,
+        mipLod);
+}
+#endif
 
 #endif // GE_VIRTUAL_MATERIAL_LOOKUP_GLSL

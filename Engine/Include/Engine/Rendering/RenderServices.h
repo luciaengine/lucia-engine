@@ -34,6 +34,7 @@
 #include "Engine/Rendering/ViewLodPolicy.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/ViewTemporalHistory.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowViewInputs.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFrameCounter.h"
@@ -1147,6 +1148,12 @@ class RenderServices
     void PublishVirtualShadowInputs(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                                     Rendering::ViewId viewId, const VirtualShadowViewInputs& inputs);
     bool HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
+
+    // The virtual material pool textures, sampler and page table slice of this view and frame.
+    void PublishVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame,
+                                      Rendering::ViewId viewId,
+                                      const VirtualMaterialViewInputs& inputs);
+    bool HasVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
     bool HasRTShadowMask() const { return m_RTShadowMask != nullptr; }
     void PublishPcssPyramid(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                             Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture pyramid);
@@ -2324,6 +2331,7 @@ class RenderServices
         Rendering::RenderGraph::RGTexture RTShadowMask{};
         Rendering::RenderGraph::RGTexture ScreenSpaceShadowMask{};
         VirtualShadowViewInputs VirtualShadows{};
+        VirtualMaterialViewInputs VirtualMaterials{};
         // The extra color targets of the view's phase-A world pass, as it attached them;
         // phase B (recover) attaches the same targets.
         std::array<WorldPassTargetsRG::ExtraColorAttachment, WorldPassTargetsRG::kMaxExtraColorAttachments>
