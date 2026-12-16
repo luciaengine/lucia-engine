@@ -6,6 +6,7 @@
 #include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Engine/Rendering/ShadowFrameInfo.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSunMask.h"
 #include "Logger/Logger.h"
 #include "Rendering/Camera/CameraDerivation.h"
@@ -163,6 +164,8 @@ VirtualShadowRenderFeature::VirtualShadowRenderFeature() = default;
 VirtualShadowRenderFeature::~VirtualShadowRenderFeature()
 {
     ResetMinMax(true);
+    if (m_SoftwareRaster)
+        m_SoftwareRaster->Shutdown();
     for (auto& [view, state] : m_Views)
         state->Feedback.Destroy(m_Device);
     for (auto& state : m_RetiredViews)
@@ -275,8 +278,24 @@ void VirtualShadowRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     m_Views.Clear();
     m_RetiredViews.clear();
     m_Device = device;
+    if (m_SoftwareRaster)
+    {
+        m_SoftwareRaster->Shutdown();
+        m_SoftwareRaster.reset();
+    }
     if (m_SunMask)
         m_SunMask->OnDeviceRebuilt(device);
+}
+
+VirtualShadowSoftwareRasterizer* VirtualShadowRenderFeature::EnsureSoftwareRasterizer()
+{
+    if (!m_Device)
+        return nullptr;
+    if (!m_SoftwareRaster)
+        m_SoftwareRaster = std::make_unique<VirtualShadowSoftwareRasterizer>();
+    if (!m_SoftwareRaster->IsInitialized() && !m_SoftwareRaster->Initialize(*m_Device))
+        return nullptr;
+    return m_SoftwareRaster.get();
 }
 
 RenderGraph::RGTexture VirtualShadowRenderFeature::DeclareSunMask(RenderGraph::RGFrame& frame,
