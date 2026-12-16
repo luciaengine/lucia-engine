@@ -1558,6 +1558,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(sky_render_fog fullscreen_noinput.vert sky_render_fog.frag)
     _ge_add_shaderpkg_graphics(decal_projector_ms fullscreen_noinput.vert decal_projector_ms.frag)
     _ge_add_shaderpkg_graphics(decal_projector fullscreen_noinput.vert decal_projector.frag)
+    _ge_add_shaderpkg_graphics(water_ripple_pool water_ripple_pool.vert water_ripple_pool.frag)
     _ge_add_shaderpkg_graphics(lens_flare lens_flare.vert lens_flare.frag)
     _ge_add_shaderpkg_graphics(tilemap tilemap.vert tilemap.frag)
     _ge_add_shaderpkg_graphics(sprite2d sprite2d.vert sprite2d.frag)

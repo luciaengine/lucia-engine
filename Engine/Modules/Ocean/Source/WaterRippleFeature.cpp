@@ -1,8 +1,14 @@
 #include "Ocean/WaterRippleFeature.h"
 
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SkyRenderFeature.h"
+#include "Logger/Logger.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
 
@@ -14,6 +20,17 @@ namespace GameEngine::Ocean
 {
 namespace
 {
+constexpr uint32_t kPoolGridDivisions = 32u;
+
+struct WaterRipplePoolPushConstants
+{
+    Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 1.0f, 1.0f};
+    Mathematics::Vector4 WaterParams{0.0f, 0.25f, 2.0f, static_cast<float>(kPoolGridDivisions)};
+    Mathematics::Vector4 SunDirInt{0.45f, 0.78f, 0.43f, 1.25f};
+    Mathematics::Vector4 TintAndFade{0.08f, 0.26f, 0.34f, 0.06f};
+};
+static_assert(sizeof(WaterRipplePoolPushConstants) == 64, "Must match WaterRipplePoolPC in water_ripple_pool shaders");
+
 uint64_t HashRippleFloat(uint64_t h, float v)
 {
     const float clean = (v == 0.0f) ? 0.0f : v;
@@ -143,21 +160,26 @@ bool WaterRippleFeature::HasPool(uint64_t worldId, uint64_t poolEntityBits) cons
     return state != nullptr && state->Sim.IsConfigured();
 }
 
-bool WaterRippleFeature::DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
-                                         uint64_t poolEntityBits, WaterRippleGpuBinding& outBinding)
+bool WaterRippleFeature::HasPoolsInWorld(uint64_t worldId) const
+{
+    std::lock_guard lock(m_Mutex);
+    for (const auto& [key, state] : m_Pools)
+    {
+        if (key.WorldId == worldId && state.Sim.IsConfigured())
+            return true;
+    }
+    return false;
+}
+
+bool WaterRippleFeature::DeclarePoolUploadLocked(Rendering::RenderGraph::RGFrame& frame, Rendering::IDevice& device,
+                                                 PoolState& state, WaterRippleGpuBinding& outBinding)
 {
     outBinding = {};
-    std::lock_guard lock(m_Mutex);
-    auto* state = m_Pools.Find({worldId, poolEntityBits});
-    if (!state || !state->Sim.IsConfigured() || !m_Services)
+    if (!state.Sim.IsConfigured())
         return false;
 
-    auto* device = m_Services->GetDevice();
-    if (!device)
-        return false;
-
-    const uint32_t w = state->Sim.Width();
-    const uint32_t h = state->Sim.Height();
+    const uint32_t w = state.Sim.Width();
+    const uint32_t h = state.Sim.Height();
     Rendering::TextureDesc desc{};
     desc.width = w;
     desc.height = h;
@@ -169,32 +191,32 @@ bool WaterRippleFeature::DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame,
     desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::TransferDst |
                                        Rendering::TextureUsage::ShaderResource);
     desc.persistent = true;
-    desc.debugName = state->PoolName.c_str();
+    desc.debugName = state.PoolName.c_str();
 
-    outBinding.Texture = frame.ImportPersistentTexture(state->PoolName.c_str(), desc);
+    outBinding.Texture = frame.ImportPersistentTexture(state.PoolName.c_str(), desc);
     if (!outBinding.Texture.IsValid())
         return false;
     const Rendering::TextureHandle physical = frame.PhysicalTexture(outBinding.Texture);
     if (!physical.IsValid())
         return false;
 
-    const auto& d = state->Sim.Desc();
+    const auto& d = state.Sim.Desc();
     const float spanX = std::max(1e-4f, d.BoundsMaxXZ.x - d.BoundsMinXZ.x);
     const float spanZ = std::max(1e-4f, d.BoundsMaxXZ.y - d.BoundsMinXZ.y);
     outBinding.Handle = physical;
     outBinding.BoundsXZ = {d.BoundsMinXZ.x, d.BoundsMinXZ.y, 1.0f / spanX, 1.0f / spanZ};
-    outBinding.WaterParams = {state->WaterY, d.MaxAmplitude, state->NormalStrength, state->Sim.PeakAmplitude()};
-    outBinding.Revision = state->Revision;
+    outBinding.WaterParams = {state.WaterY, d.MaxAmplitude, state.NormalStrength, state.Sim.PeakAmplitude()};
+    outBinding.Revision = state.Revision;
 
     const size_t expectedBytes = size_t(w) * size_t(h) * 4u;
-    const bool handleChanged = physical != state->LastPhysicalHandle;
+    const bool handleChanged = physical != state.LastPhysicalHandle;
     const bool needsUpload =
-        (handleChanged || state->UploadedRevision != state->Revision) && state->PendingRgba.size() == expectedBytes;
+        (handleChanged || state.UploadedRevision != state.Revision) && state.PendingRgba.size() == expectedBytes;
 
     if (needsUpload)
     {
         const size_t srcRowBytes = size_t(w) * 4u;
-        const size_t rowAlign = std::max<size_t>(4u, device->GetCapabilities().textureCopyRowPitchAlignment);
+        const size_t rowAlign = std::max<size_t>(4u, device.GetCapabilities().textureCopyRowPitchAlignment);
         const size_t rowPitch = ((srcRowBytes + rowAlign - 1u) / rowAlign) * rowAlign;
         const size_t totalBytes = rowPitch * size_t(h);
         const auto staging = frame.AllocUpload(totalBytes, std::max<uint64_t>(rowAlign, 16u));
@@ -202,10 +224,11 @@ bool WaterRippleFeature::DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame,
         {
             auto* dst = static_cast<uint8_t*>(staging.Ptr);
             for (uint32_t y = 0; y < h; ++y)
-                std::memcpy(dst + size_t(y) * rowPitch, state->PendingRgba.data() + size_t(y) * srcRowBytes, srcRowBytes);
+                std::memcpy(dst + size_t(y) * rowPitch, state.PendingRgba.data() + size_t(y) * srcRowBytes, srcRowBytes);
             const auto rgTex = outBinding.Texture;
+            const std::string passName = state.PoolName + ".Upload";
             frame.AddPass(
-                "WaterRipple.Upload", Rendering::PassPhase::kDefault,
+                passName.c_str(), Rendering::PassPhase::kDefault,
                 [rgTex](Rendering::RenderGraph::RGPassBuilder& p) {
                     p.Write(rgTex, Rendering::RenderGraph::RGTextureWrite::CopyDst);
                 },
@@ -220,12 +243,216 @@ bool WaterRippleFeature::DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame,
                                                             Rendering::ResourceState::CopyDest);
                 });
             frame.MarkPersistentTextureInitialized(outBinding.Texture);
-            state->LastPhysicalHandle = physical;
-            state->UploadedRevision = state->Revision;
+            state.LastPhysicalHandle = physical;
+            state.UploadedRevision = state.Revision;
             outBinding.UploadedThisFrame = true;
         }
     }
     return true;
+}
+
+bool WaterRippleFeature::DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                         uint64_t poolEntityBits, WaterRippleGpuBinding& outBinding)
+{
+    outBinding = {};
+    std::lock_guard lock(m_Mutex);
+    auto* state = m_Pools.Find({worldId, poolEntityBits});
+    if (!state || !state->Sim.IsConfigured() || !m_Services)
+        return false;
+    auto* device = m_Services->GetDevice();
+    if (!device)
+        return false;
+    return DeclarePoolUploadLocked(frame, *device, *state, outBinding);
+}
+
+bool WaterRippleFeature::DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                             std::vector<WaterRippleGpuBinding>& outBindings)
+{
+    outBindings.clear();
+    std::lock_guard lock(m_Mutex);
+    if (!m_Services)
+        return false;
+    auto* device = m_Services->GetDevice();
+    if (!device)
+        return false;
+    for (auto& [key, state] : m_Pools)
+    {
+        if (key.WorldId != worldId || !state.Sim.IsConfigured())
+            continue;
+        WaterRippleGpuBinding binding{};
+        if (DeclarePoolUploadLocked(frame, *device, state, binding))
+            outBindings.push_back(binding);
+    }
+    return !outBindings.empty();
+}
+
+bool WaterRippleFeature::EnsureRenderPipeline(Rendering::IDevice& device)
+{
+    using namespace Rendering;
+    if (m_PipelineDevice != &device)
+    {
+        m_PipelineDevice = &device;
+        m_PoolPipelineId = {};
+        m_PipelineAttempted = false;
+        m_PipelineReady = false;
+    }
+    if (m_PipelineAttempted)
+        return m_PipelineReady;
+    m_PipelineAttempted = true;
+
+    ShaderPackage pkg{};
+    std::string err;
+    if (!LoadShaderPkg("Shaders/water_ripple_pool.shaderpkg", device.PreferredShaderSource(), pkg, &err))
+    {
+        Logger::Log::Warning("WaterRippleFeature: failed to load Shaders/water_ripple_pool.shaderpkg: {}", err);
+        return false;
+    }
+    const auto itVs = pkg.stageBytes.find("vs");
+    const auto itFs = pkg.stageBytes.find("fs");
+    if (itVs == pkg.stageBytes.end() || itVs->second.empty() ||
+        itFs == pkg.stageBytes.end() || itFs->second.empty())
+        return false;
+
+    constexpr uint32_t kVertFrag = kShaderStageVertex | kShaderStageFragment;
+    DescriptorSetLayoutDesc set0{};
+    set0.bindings = {
+        {0u, DescriptorType::CombinedImageSampler, 1u, kVertFrag}, // uRippleMap
+        {7u, DescriptorType::UniformBuffer, 1u, kVertFrag},        // ViewParams
+    };
+    set0.bindings[0].imageFilterableFloat = true;
+    set0.debugName = "WaterRipplePool.Set0";
+
+    m_PoolSet0Desc = {};
+    m_PoolSet0Desc.layout = set0;
+    m_PoolSet0Desc.transient = true;
+    m_PoolSet0Desc.debugName = "WaterRipplePool.Set0.DS";
+
+    PipelineDesc pipe{};
+    pipe.type = PipelineType::Graphics;
+    pipe.vertexShader = itVs->second;
+    pipe.pixelShader = itFs->second;
+    pipe.descriptorSetLayouts.push_back(set0);
+    pipe.pushConstantSize = sizeof(WaterRipplePoolPushConstants);
+    pipe.pushConstantStagesMask = kVertFrag;
+    pipe.rasterizationSamples = 1u;
+    pipe.EnableDepthTest(true, CompareOp::GreaterOrEqual);
+    pipe.depthStencilState.depthWriteEnable = false;
+    pipe.SetCullingMode(CullModeFlagBits::None);
+    pipe.EnableBlending(true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
+    pipe.AddDynamicState(DynamicState::Viewport);
+    pipe.AddDynamicState(DynamicState::Scissor);
+    pipe.debugName = "WaterRipplePool_Pipe";
+
+    m_PoolPipelineId = PipelineDescTranslator::InternGraphics(device, pipe);
+    m_PipelineReady = m_PoolPipelineId.IsValid();
+    return m_PipelineReady;
+}
+
+void WaterRippleFeature::RequestPoolRenderPipeline(Rendering::IDevice& device,
+                                                   const Rendering::PipelineFormatKey& formats)
+{
+    if (!EnsureRenderPipeline(device))
+        return;
+    device.RequestGraphicsPipeline(m_PoolPipelineId, formats);
+}
+
+void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDeclare& d)
+{
+    using namespace Rendering;
+    auto* device = d.Services.GetDevice();
+    if (!device || !d.ViewColor.IsValid())
+        return;
+    const auto viewParams = d.ResolveBuffer(Engine::Renderer::Pipeline::Names::Res::ViewParams);
+    if (!viewParams.IsValid())
+        return;
+
+    std::vector<WaterRippleGpuBinding> bindings;
+    if (!DeclareAllUploadsRG(d.Frame, d.View.worldId, bindings) || bindings.empty())
+        return;
+    if (!EnsureRenderPipeline(*device))
+        return;
+
+    const SamplerHandle linearSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
+    if (!linearSampler.IsValid())
+        return;
+
+    Mathematics::Vector4 sunDirInt{0.45f, 0.78f, 0.43f, 1.25f};
+    if (const auto* sky = d.Services.GetFeature<Engine::Renderer::SkyRenderFeature>();
+        sky && sky->HasActiveSettings())
+    {
+        const auto& s = sky->GetSettings();
+        const float sx = s.scatteringSunDir[0];
+        const float sy = s.scatteringSunDir[1];
+        const float sz = s.scatteringSunDir[2];
+        const float len = std::sqrt(sx * sx + sy * sy + sz * sz);
+        if (len > 1e-4f)
+            sunDirInt = {sx / len, sy / len, sz / len, std::clamp(s.sunSourceIntensity * 0.25f, 0.2f, 2.5f)};
+    }
+
+    const auto& colorDesc = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
+    const uint32_t vpW = colorDesc.Width;
+    const uint32_t vpH = colorDesc.Height;
+    if (vpW == 0u || vpH == 0u)
+        return;
+
+    const bool hasDepth = d.ViewDepth.IsValid();
+    const auto colorTarget = d.ViewColor;
+    const auto depthTarget = d.ViewDepth;
+    const GraphicsPipelineId pipeId = m_PoolPipelineId;
+    const DescriptorSetDesc set0Desc = m_PoolSet0Desc;
+
+    d.Frame.AddPass(
+        d.PassName("WaterRipplePools").c_str(), PassPhase::kDefault,
+        [bindings, colorTarget, depthTarget, hasDepth, pipeId](RenderGraph::RGPassBuilder& p) {
+            p.UsePipeline(pipeId);
+            for (const auto& b : bindings)
+                p.Read(b.Texture, RenderGraph::RGTextureRead::Sampled);
+            p.AttachColor(0u, colorTarget,
+                          {.Load = RenderGraph::RGLoadOp::Load, .Store = RenderGraph::RGStoreOp::Store});
+            if (hasDepth)
+            {
+                p.AttachDepth(depthTarget,
+                              {.Load = RenderGraph::RGLoadOp::Load, .Store = RenderGraph::RGStoreOp::None},
+                              RenderGraph::RGDepthAccess::ReadOnly);
+            }
+        },
+        [bindings, viewParams, linearSampler, sunDirInt, vpW, vpH, pipeId, set0Desc](RenderGraph::RGContext& ctx) {
+            auto* dev = ctx.GetDevice();
+            auto* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const auto pipe = ctx.GetOrCreatePipelineVariant(pipeId);
+            if (!pipe.IsValid())
+                return;
+
+            cl->SetPipeline(pipe);
+            cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
+            cl->SetScissor(0, 0, vpW, vpH);
+
+            constexpr uint32_t kVertexCount = kPoolGridDivisions * kPoolGridDivisions * 6u;
+            for (const auto& b : bindings)
+            {
+                const auto rippleTex = ctx.GetTexture(b.Texture);
+                if (!rippleTex.IsValid())
+                    continue;
+                auto ds = dev->CreateDescriptorSet(set0Desc);
+                if (!ds.IsValid())
+                    continue;
+                dev->UpdateCombinedImageSamplerBinding(ds, 0u, rippleTex, linearSampler);
+                dev->UpdateBufferBinding(ds, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+
+                const float spanX = (b.BoundsXZ.z > 1e-6f) ? (1.0f / b.BoundsXZ.z) : 1.0f;
+                const float spanZ = (b.BoundsXZ.w > 1e-6f) ? (1.0f / b.BoundsXZ.w) : 1.0f;
+                WaterRipplePoolPushConstants pc{};
+                pc.BoundsXZ = {b.BoundsXZ.x, b.BoundsXZ.y, spanX, spanZ};
+                pc.WaterParams = {b.WaterParams.x, b.WaterParams.y, b.WaterParams.z,
+                                  static_cast<float>(kPoolGridDivisions)};
+                pc.SunDirInt = sunDirInt;
+                cl->SetPushConstants(pc);
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Draw(kVertexCount, 1u, 0u, 0u);
+            }
+        });
 }
 
 } // namespace GameEngine::Ocean

@@ -3,6 +3,7 @@
 #include "Ocean/OceanLightShafts.h"
 #include "Ocean/OceanRenderFeature.h"
 #include "Ocean/OceanShapeSampleInputs.h"
+#include "Ocean/WaterRippleFeature.h"
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
@@ -251,6 +252,15 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
     auto* device = rs.GetDevice();
     if (!device)
         return;
+    if (m_UnderwaterMode)
+    {
+        if (auto* rippleFeature = rs.GetFeature<WaterRippleFeature>();
+            rippleFeature && rippleFeature->HasPoolsInWorld(ahead.View.worldId))
+        {
+            if (const std::optional<::GameEngine::Rendering::PipelineFormatKey> formats = ahead.WorldColorTargetsKey())
+                rippleFeature->RequestPoolRenderPipeline(*device, *formats);
+        }
+    }
     auto& feature = rs.EnsureFeature<OceanRenderFeature>();
     if (!feature.HasOcean() || (!feature.IsInitialized() && !feature.Initialize(device)))
         return;
@@ -312,6 +322,17 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
     auto* device = rs.GetDevice();
     if (!device)
         return;
+
+    // Render localized WaterRipplePool surfaces in the post-world step whether or not an
+    // OceanSurface exists in the world (courtyard fountains, ponds, puddles).
+    if (m_UnderwaterMode)
+    {
+        if (auto* rippleFeature = rs.GetFeature<WaterRippleFeature>();
+            rippleFeature && rippleFeature->HasPoolsInWorld(d.View.worldId))
+        {
+            rippleFeature->DeclarePoolsRenderRG(d);
+        }
+    }
 
     // Initialize creates the FFT, the simulation cascades and the caustics texture. A world
     // with no ocean declares nothing here, so the feature initializes when the first ocean appears.
