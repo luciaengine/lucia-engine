@@ -10,6 +10,48 @@
 const int kGE_VirtualShadowPoisson = 2;
 const int kGE_VirtualShadowPcss = 3;
 
+#ifdef GE_VIRTUAL_SHADOW_MINMAX
+layout(set = 0, binding = 67) uniform texture2DArray ge_virtualShadowMinMaxTex;
+
+// Conservative 8x8 min/max depth summary test over a kernel quad footprint (16x16 texels/cell).
+bool GE_VirtualShadowTryMinMaxEarlyOut(GE_VirtualShadowKernelQuad quad, vec2 uv, float radiusUV, float reference,
+                                       out float visibility)
+{
+    visibility = 1.0;
+    ivec2 origin = ivec2(quad.TexelOrigin);
+    ivec2 loRel = clamp(ivec2(floor((uv - radiusUV) * quad.Resolution - 0.5)) - origin, ivec2(0), ivec2(255));
+    ivec2 hiRel = clamp(ivec2(floor((uv + radiusUV) * quad.Resolution - 0.5)) + 1 - origin, ivec2(0), ivec2(255));
+    ivec2 loCell = loRel >> 4;
+    ivec2 hiCell = hiRel >> 4;
+    float minD = 1e30;
+    float maxD = -1e30;
+    for (int cy = loCell.y; cy <= hiCell.y; ++cy)
+    {
+        for (int cx = loCell.x; cx <= hiCell.x; ++cx)
+        {
+            uint layer = quad.Layers[(cy >> 3) * 2 + (cx >> 3)];
+            if (layer == kGE_VirtualShadowMissingPage)
+                return false;
+            vec2 mm = texelFetch(sampler2DArray(ge_virtualShadowMinMaxTex, ge_pointClampSampler),
+                                 ivec3(cx & 7, cy & 7, int(layer)), 0).rg;
+            minD = min(minD, mm.x);
+            maxD = max(maxD, mm.y);
+        }
+    }
+    if (maxD <= reference)
+    {
+        visibility = 1.0;
+        return true;
+    }
+    if (minD > reference)
+    {
+        visibility = 0.0;
+        return true;
+    }
+    return false;
+}
+#endif
+
 // The average raw depth of the search taps nearer the light than the receiver; -1 when none.
 // Reverse-Z: nearer the light is larger. The taps must lie inside the resolved quad.
 float GE_VirtualShadowBlockerSearch(GE_VirtualShadowKernelQuad quad, vec2 uv, float reference, vec2 rotation,
@@ -46,14 +88,35 @@ bool GE_VirtualShadowPcss(uvec3 address, vec2 uv, float reference, vec2 rotation
     searchTexels = GE_PcssBoundedSearchTexels(searchTexels, capTexels, kPcssMinSearchTexels);
     searchTaps = GE_PcssTapsForRadius(searchTexels);
     GE_VirtualShadowKernelQuad quad;
+#ifdef GE_VIRTUAL_SHADOW_MINMAX
+    float boundTexels = max(capTexels, searchTexels);
+    bool resolvedBound = GE_VirtualShadowResolveKernelQuad(address, 0u, uv, boundTexels / resolution, quad);
+    if (resolvedBound)
+    {
+        if (GE_VirtualShadowTryMinMaxEarlyOut(quad, uv, boundTexels / resolution, reference, visibility))
+            return true;
+    }
+    else if (!GE_VirtualShadowResolveKernelQuad(address, 0u, uv, searchTexels / resolution, quad))
+    {
+        return false;
+    }
+#else
     if (!GE_VirtualShadowResolveKernelQuad(address, 0u, uv, searchTexels / resolution, quad))
         return false;
+#endif
     float blocker = GE_VirtualShadowBlockerSearch(quad, uv, reference, rotation, searchTexels / resolution, searchTaps);
     float penumbraTexels = GE_PcssPenumbraTexels(blocker, reference, depthSpan, tanHalfAngle, worldPerTexel, capWorld);
-    // A kernel wider than the search needs its own resident pages.
+    // A kernel wider than the resolved quad needs its own resident pages.
+#ifdef GE_VIRTUAL_SHADOW_MINMAX
+    float resolvedTexels = resolvedBound ? boundTexels : searchTexels;
+    if (penumbraTexels > resolvedTexels &&
+        !GE_VirtualShadowResolveKernelQuad(address, 0u, uv, penumbraTexels / resolution, quad))
+        return false;
+#else
     if (penumbraTexels > searchTexels &&
         !GE_VirtualShadowResolveKernelQuad(address, 0u, uv, penumbraTexels / resolution, quad))
         return false;
+#endif
     int taps = GE_PcssTapsForRadius(penumbraTexels);
     float radius = penumbraTexels / resolution;
     float sum = 0.0;
@@ -113,6 +176,10 @@ bool GE_VirtualShadowDirectionalLevel(GE_VirtualShadowProjection projection, vec
     GE_VirtualShadowKernelQuad quad;
     if (!GE_VirtualShadowResolveKernelQuad(projection.Address.xyz, 0u, uv, radius, quad))
         return false;
+#ifdef GE_VIRTUAL_SHADOW_MINMAX
+    if (GE_VirtualShadowTryMinMaxEarlyOut(quad, uv, radius, reference, visibility))
+        return true;
+#endif
     float sum = 0.0;
     for (int i = 0; i < taps; ++i)
         sum += GE_VirtualShadowCompareKernelQuad(quad, uv + GE_VogelDisk(i, taps, rotation) * radius, reference);

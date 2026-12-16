@@ -527,6 +527,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     }
     VirtualShadowViewInputs published{};
     published.Atlas = plan.Atlas;
+    published.MinMaxAtlas = plan.MinMaxAtlas;
     published.PageTable = table;
     published.PageTableBytes = static_cast<uint64_t>(wordCount) * 32u * sizeof(uint32_t);
     published.Projections = metadata.Buffer;

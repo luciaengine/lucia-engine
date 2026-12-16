@@ -35,7 +35,9 @@ class VirtualShadowRenderFeature final : public IRenderFeature
         /// Active resident row limit of this plan; rows of Work from this index on are outside the resident slice and have no tile.
         uint32_t ResidentPages = 0;
         Rendering::RenderGraph::RGTexture Atlas;
+        Rendering::RenderGraph::RGTexture MinMaxAtlas;
         Rendering::TextureHandle PhysicalAtlas;
+        Rendering::TextureHandle PhysicalMinMaxAtlas;
         uint64_t ViewGeneration = 0;
         uint64_t AtlasGeneration = 0;
         Rendering::RenderGraph::RGFrameStamp For;
@@ -87,8 +89,16 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
 
   private:
+    struct MinMaxState;
+    struct MinMaxDeleter
+    {
+        void operator()(MinMaxState* ptr) const;
+    };
     struct ViewState;
     struct PreparedPage;
+
+    bool EnsureMinMaxPipeline();
+    void ResetMinMax(bool destroyDeviceResources);
 
     ViewState* FindView(Rendering::ViewId view, const RasterPlan& plan);
     // The pool size of a new view: the configured pages, at most the device's array layer limit.
@@ -106,6 +116,7 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     uint32_t m_LoggedPoolLimit = 0;
     FlatMap<Rendering::ViewId, std::unique_ptr<ViewState>> m_Views;
     std::vector<std::unique_ptr<ViewState>> m_RetiredViews;
+    std::unique_ptr<MinMaxState, MinMaxDeleter> m_MinMax{nullptr, MinMaxDeleter{}};
     std::unique_ptr<VirtualShadowSunMask> m_SunMask;
 };
 } // namespace GameEngine::Engine::Renderer
