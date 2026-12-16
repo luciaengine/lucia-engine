@@ -344,6 +344,7 @@ class SkyRenderer
     TextureHandle GetMultiscatterLutTexture() const { return m_MultiscatterLutTex; }
     TextureHandle EnsureMoonFullTexture();
     TextureHandle EnsureMilkyWayTexture();
+    bool HasMilkyWayTexture() const { return m_MilkyWayTexture.IsValid(); }
     SamplerHandle GetLinearSampler() const { return m_LinearSampler; }
     // Sampler for the sky-view LUT reads only: Repeat on u so the full-circle
     // azimuth wraps seamlessly across u=0/1, ClampToEdge on v for the elevation
@@ -359,6 +360,7 @@ class SkyRenderer
     ComputePipelineId  EnsureSkyHorizonMeanId(IDevice& device);
     ComputePipelineId  EnsureSkyBackdropBlurRingId(IDevice& device);
     ComputePipelineId  EnsureSkyIrradianceTableId(IDevice& device);
+    ComputePipelineId  EnsureMilkyWayBakeId(IDevice& device);
     /// Imports the horizon ring mean (one vec4) from the frame's persistent pool, so each window's pool holds
     /// its own mean. The frame's first import of a fresh buffer declares a zero fill ahead of every reader.
     /// The frame's PersistentBufferContentKey of the import is SkyHorizonMeanContentKey of the sky digest that the
@@ -544,7 +546,6 @@ class SkyRenderer
     PipelineDesc m_SkyBackdropBlurRingPipe;
     PipelineDesc m_SkyIrradianceTablePipe;
     PipelineDesc m_MilkyWayBakePipe;
-    PipelineHandle m_MilkyWayBakePipeline;
     bool m_HasMilkyWayBake = false;
     SkyDrawPipeline m_SkyRender;
     SkyDrawPipeline m_SkyRenderFog;
@@ -558,6 +559,7 @@ class SkyRenderer
     ComputePipelineId  m_SkyHorizonMeanId{};
     ComputePipelineId  m_SkyBackdropBlurRingId{};
     ComputePipelineId  m_SkyIrradianceTableId{};
+    ComputePipelineId  m_MilkyWayBakeId{};
     uint32_t m_SkyHorizonMeanDispatchCount = 0;
     BufferHandle m_StarSSBO;
     uint32_t m_StarCount = 0;

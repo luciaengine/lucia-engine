@@ -1126,6 +1126,8 @@ void SkyRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     if (!device || !sky || !sky->IsInitialized() || !sky->HasActiveSettings())
         return;
     auto& renderer = sky->GetRenderer();
+    if (!renderer.HasMilkyWayTexture())
+        device->RequestComputePipeline(renderer.EnsureMilkyWayBakeId(*device));
     if (ClassifySkyBackdrop(sky->GetSettings()) == SkyBackdropKind::Atmosphere)
     {
         device->RequestComputePipeline(renderer.EnsureTransmittanceId(*device));

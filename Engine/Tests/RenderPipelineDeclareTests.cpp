@@ -18396,8 +18396,8 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithAutoExposureAsksForItsMeteringPipe
     EXPECT_EQ(builds->Blocking, 0u) << "a record waited on a pipeline that was not asked for";
 }
 
-// A live view under an atmosphere sky: the declare asks for the four LUT pipelines and the sky draw's
-// pipeline, so no record waits on one. A view with no sky asks for nothing.
+// A live view under an atmosphere sky: the declare asks for the four LUT pipelines, the Milky Way bake
+// pipeline, and the sky draw's pipeline, so no record waits on one. A view with no sky asks for nothing.
 TEST(RenderPipelineDeclareTests, ALiveViewWithASkyAsksForItsLutAndDrawPipelinesBeforeTheirFirstRecord)
 {
     PausedNodeViewSetup setup;
@@ -18413,7 +18413,16 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithASkyAsksForItsLutAndDrawPipelinesB
     ASSERT_TRUE(builds);
     RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(builds->Blocking));
     EXPECT_GE(builds->HeldAtDeclare, 5u) << "the declare asks for the four LUT pipelines and the draw's pipeline";
+    EXPECT_NE(std::ranges::find(builds->BuiltAtDeclare, "Sky_MilkyWay_Bake_Pipe"), builds->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(builds->BuiltAtDeclare);
     EXPECT_EQ(builds->Blocking, 0u) << "a record waited on a pipeline that was not asked for";
+
+    Rendering::SkySettings gradientSky{};
+    gradientSky.skyMode = 1u;
+    setup.Sky = gradientSky;
+    const std::optional<PausedViewBuilds> gradientBuilds = RunPausedNodeView(setup);
+    ASSERT_TRUE(gradientBuilds);
+    EXPECT_EQ(gradientBuilds->Blocking, 0u) << "a gradient sky record waited on a pipeline that was not asked for";
 }
 
 // A live sky view with its height fog on: the declare asks for the draw variant that the record picks,
@@ -18481,6 +18490,7 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithSunGlareAsksForItsDrawPipelineBefo
     if (!noGlare)
         GTEST_SKIP() << "No Vulkan device available";
     EXPECT_EQ(noGlare->HeldAtSecondDeclare, 0u) << "a view with the sun disc hidden asks for no glare pipeline";
+    EXPECT_EQ(noGlare->Blocking, 0u) << "a sky record with hidden sun waited on a pipeline that was not asked for";
     setup.Sky = Rendering::SkySettings{};
     const std::optional<PausedViewBuilds> builds = RunPausedNodeView(setup);
     ASSERT_TRUE(builds);
