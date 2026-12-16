@@ -21,6 +21,25 @@ enum class TargetPlatform : std::uint8_t
     SteamMachine = 2,
 };
 
+enum class TargetResolution : std::uint8_t
+{
+    Native = 0,
+    P720 = 1,
+    P800 = 2,
+    P1080 = 3,
+    P1440 = 4,
+    P2160 = 5,
+};
+
+struct ResolutionPreset
+{
+    TargetResolution Resolution = TargetResolution::Native;
+    std::string_view Id;
+    std::string_view DisplayName;
+    std::uint32_t Width = 0;
+    std::uint32_t Height = 0;
+};
+
 enum class BudgetSeverity : std::uint8_t
 {
     Good = 0,
@@ -128,6 +147,10 @@ struct CostCategoryBreakdown
 struct PerformanceBudgetReport
 {
     TargetPlatform Platform = TargetPlatform::None;
+    TargetResolution RequestedResolution = TargetResolution::Native;
+    TargetResolution EffectiveResolution = TargetResolution::P1080;
+    std::uint32_t ResolutionWidth = 1920;
+    std::uint32_t ResolutionHeight = 1080;
     int TargetFps = kDefaultTargetFps;
     float BudgetMs = 1000.0f / static_cast<float>(kDefaultTargetFps);
     float EstimatedFrameMs = 0.0f;
@@ -145,11 +168,18 @@ struct PerformanceBudgetReport
 const PlatformProfile* FindPlatformProfile(TargetPlatform platform);
 std::string_view PlatformId(TargetPlatform platform);
 TargetPlatform ParsePlatformId(std::string_view id);
+const ResolutionPreset* FindResolutionPreset(TargetResolution resolution);
+TargetResolution DefaultResolutionForPlatform(TargetPlatform platform);
+TargetResolution ResolveEffectiveResolution(TargetPlatform platform, TargetResolution requested);
+std::string_view ResolutionId(TargetResolution resolution);
+TargetResolution ParseResolutionId(std::string_view id);
 int ClampTargetFps(int fps);
 
-PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
-                                                  int targetFps,
-                                                  const PerformanceBudgetSample& sample);
+PerformanceBudgetReport EvaluatePerformanceBudget(
+    TargetPlatform platform,
+    int targetFps,
+    const PerformanceBudgetSample& sample,
+    TargetResolution resolution = TargetResolution::Native);
 
 std::string BuildPerformanceFixPrompt(const PerformanceBudgetReport& report,
                                       const PerformanceBudgetSample& sample);

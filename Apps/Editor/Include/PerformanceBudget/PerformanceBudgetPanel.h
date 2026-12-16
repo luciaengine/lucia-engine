@@ -12,6 +12,7 @@
 namespace GameEngine
 {
 class Button;
+class Dropdown;
 class Foldout;
 class Label;
 class ProgressBar;
@@ -66,6 +67,7 @@ private:
     UIElement::WeakRef<Label> m_StatusHeadline;
     UIElement::WeakRef<UIElement> m_SummaryCard;
     UIElement::WeakRef<Label> m_PlatformSummary;
+    UIElement::WeakRef<Dropdown> m_ResolutionDropdown;
     UIElement::WeakRef<Label> m_TimingSummary;
     UIElement::WeakRef<ProgressBar> m_LikelihoodBar;
     UIElement::WeakRef<Label> m_LikelihoodValue;
@@ -84,6 +86,7 @@ private:
     std::uint64_t m_WiredAskAiId = 0;
     std::uint64_t m_WiredPromptFoldoutId = 0;
     std::uint64_t m_WiredPromptTextId = 0;
+    std::uint64_t m_WiredResolutionDropdownId = 0;
     TargetPlatform m_LastPromptPlatform = TargetPlatform::None;
     std::string m_LastGeneratedPrompt;
     bool m_UserEditedPrompt = false;

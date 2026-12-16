@@ -19,6 +19,9 @@ public:
     TargetPlatform GetPlatform();
     void SetPlatform(TargetPlatform platform);
 
+    TargetResolution GetResolution();
+    void SetResolution(TargetResolution resolution);
+
     int GetTargetFps();
     void PreviewTargetFps(int fps);
     void CommitTargetFps(int fps);
@@ -42,6 +45,7 @@ private:
 
     bool m_Loaded = false;
     TargetPlatform m_Platform = TargetPlatform::None;
+    TargetResolution m_Resolution = TargetResolution::Native;
     int m_TargetFps = kDefaultTargetFps;
     PerformanceBudgetSample m_Sample;
     PerformanceBudgetReport m_Report;

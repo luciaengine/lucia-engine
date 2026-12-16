@@ -182,6 +182,7 @@ public:
             m_LookSensitivity = static_cast<float>(sens);
         }
         prefs.TryGetBool("sceneView.forestStagesEnabled", m_RenderStagesEnabled);
+        prefs.TryGetBool("sceneView.performanceBudgetToolbarVisible", m_PerformanceBudgetToolbarVisible);
         prefs.TryGetBool("sceneView.invertY", m_InvertY);
         prefs.TryGetBool("sceneView.scrollWheelDollyEnabled", m_ScrollWheelDollyEnabled);
         prefs.TryGetBool("sceneView.scrollWheelDollyReversed", m_ScrollWheelDollyReversed);
@@ -414,6 +415,7 @@ public:
         prefs.SetDouble("sceneView.moveAccelerationTime", static_cast<double>(m_MoveAccelerationTime));
         prefs.SetDouble("sceneView.lookSensitivity", static_cast<double>(m_LookSensitivity));
         prefs.SetBool("sceneView.forestStagesEnabled", m_RenderStagesEnabled);
+        prefs.SetBool("sceneView.performanceBudgetToolbarVisible", m_PerformanceBudgetToolbarVisible);
         prefs.SetBool("sceneView.invertY", m_InvertY);
         prefs.SetBool("sceneView.scrollWheelDollyEnabled", m_ScrollWheelDollyEnabled);
         prefs.SetBool("sceneView.scrollWheelDollyReversed", m_ScrollWheelDollyReversed);
@@ -555,6 +557,14 @@ public:
         m_RenderStagesEnabled = enabled;
         Save();
         NotifyCameraSettingsChanged();
+    }
+    bool GetPerformanceBudgetToolbarVisible() const { return m_PerformanceBudgetToolbarVisible; }
+    void SetPerformanceBudgetToolbarVisible(bool visible)
+    {
+        if (m_PerformanceBudgetToolbarVisible == visible)
+            return;
+        m_PerformanceBudgetToolbarVisible = visible;
+        Save();
     }
     // When false, the Scene View shows no look on an HDR display and the Neutral look on SDR
     // (ApplySceneViewPostProcessSwitches); the other post settings follow the world.
@@ -1376,6 +1386,7 @@ private:
     int m_PixelPerfectScale = 2; // clamped to [1, 64], advanced by doubling/halving
     bool m_PostProcessingEnabled = true;
     bool m_RenderStagesEnabled = false;
+    bool m_PerformanceBudgetToolbarVisible = false;
     // Per-effect toggles under the Post Processing master switch.
     bool m_PostFxBloomEnabled = true;
     bool m_PostFxTonemapEnabled = true;

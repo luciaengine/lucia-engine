@@ -11,6 +11,7 @@ namespace
 {
 
 constexpr std::string_view kPlatformPrefKey = "editor.performanceBudget.platform";
+constexpr std::string_view kResolutionPrefKey = "editor.performanceBudget.resolution";
 constexpr std::string_view kTargetFpsPrefKey = "editor.performanceBudget.targetFps";
 
 } // namespace
@@ -36,6 +37,23 @@ void PerformanceBudgetState::SetPlatform(TargetPlatform platform)
     Persist();
     if (m_Platform != TargetPlatform::None)
         m_Sample = PerformanceBudgetSampler::CaptureLiveSample();
+    RecomputeReport();
+    m_Changed.Invoke();
+}
+
+TargetResolution PerformanceBudgetState::GetResolution()
+{
+    EnsureLoaded();
+    return m_Resolution;
+}
+
+void PerformanceBudgetState::SetResolution(TargetResolution resolution)
+{
+    EnsureLoaded();
+    if (m_Resolution == resolution)
+        return;
+    m_Resolution = resolution;
+    Persist();
     RecomputeReport();
     m_Changed.Invoke();
 }
@@ -91,6 +109,7 @@ void PerformanceBudgetState::ResetForTesting()
 {
     m_Loaded = true;
     m_Platform = TargetPlatform::None;
+    m_Resolution = TargetResolution::Native;
     m_TargetFps = kDefaultTargetFps;
     m_Sample = {};
     RecomputeReport();
@@ -122,6 +141,10 @@ void PerformanceBudgetState::EnsureLoaded()
         if (prefs.TryGetString(kPlatformPrefKey, platformId))
             m_Platform = ParsePlatformId(platformId);
 
+        std::string resolutionId;
+        if (prefs.TryGetString(kResolutionPrefKey, resolutionId))
+            m_Resolution = ParseResolutionId(resolutionId);
+
         int64_t fps = kDefaultTargetFps;
         if (prefs.TryGetInt64(kTargetFpsPrefKey, fps))
             m_TargetFps = ClampTargetFps(static_cast<int>(fps));
@@ -138,13 +161,14 @@ void PerformanceBudgetState::Persist()
     if (!prefs.Load())
         return;
     prefs.SetString(kPlatformPrefKey, PlatformId(m_Platform));
+    prefs.SetString(kResolutionPrefKey, ResolutionId(m_Resolution));
     prefs.SetInt64(kTargetFpsPrefKey, static_cast<int64_t>(m_TargetFps));
     prefs.Save();
 }
 
 void PerformanceBudgetState::RecomputeReport()
 {
-    m_Report = EvaluatePerformanceBudget(m_Platform, m_TargetFps, m_Sample);
+    m_Report = EvaluatePerformanceBudget(m_Platform, m_TargetFps, m_Sample, m_Resolution);
 }
 
 } // namespace GameEngine::Editor

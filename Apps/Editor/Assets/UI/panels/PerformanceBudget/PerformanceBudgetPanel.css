@@ -96,6 +96,26 @@
 	color: var(--ui_color_text_bright);
 }
 
+.perf-budget-resolution-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	column-gap: 8px;
+}
+
+.perf-budget-resolution-label {
+	font-size: var(--ui_font_size_small);
+	color: var(--ui_color_text_dim);
+	flex-shrink: 0;
+}
+
+.perf-budget-resolution-dropdown {
+	flex-grow: 1;
+	min-width: 140px;
+	max-width: 210px;
+}
+
 .perf-budget-timing-summary {
 	font-family: var(--ui_font_mono);
 	font-size: var(--ui_font_size_small);
@@ -266,11 +286,48 @@
 
 .perf-budget-prompt-foldout {
 	flex-shrink: 0;
-	overflow: hidden;
-	border-radius: var(--ui_radius_sm);
-	border-width: 1px;
-	border-color: var(--ui_color_border_subtle);
-	background-color: var(--ui_color_bg_plate);
+	overflow: visible;
+	background-color: transparent;
+	border-width: 0;
+	border-radius: 0;
+}
+
+.perf-budget-prompt-foldout > .foldout-header {
+	margin: 0 -10px;
+	padding: 4px 16px 4px 14px;
+	gap: 8px;
+	border-radius: 0;
+	background-color: rgba(0, 0, 0, 0.13);
+	height: var(--inspector-header-height);
+	min-height: var(--inspector-header-height);
+	max-height: var(--inspector-header-height);
+	align-items: center;
+}
+
+.perf-budget-prompt-foldout > .foldout-header:hover {
+	background-color: rgba(0, 0, 0, 0.13);
+}
+
+.perf-budget-prompt-foldout > .foldout-header.pressed {
+	background-color: rgba(0, 0, 0, 0.23);
+}
+
+.perf-budget-prompt-foldout > .foldout-header > .foldout-title {
+	color: var(--inspector-section-title, #DDDDDD);
+	font-size: 13px;
+	font-weight: normal;
+}
+
+.perf-budget-prompt-foldout > .foldout-header:hover > .foldout-title {
+	color: var(--inspector-section-title-hover, #FFFFFF);
+}
+
+.perf-budget-prompt-foldout > .foldout-header:hover > .foldout-chevron {
+	opacity: 1.0;
+}
+
+.perf-budget-prompt-foldout > .foldout-content {
+	padding: 8px 0 0 0;
 }
 
 .perf-budget-prompt-scroll {

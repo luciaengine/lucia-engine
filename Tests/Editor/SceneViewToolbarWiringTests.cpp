@@ -44,6 +44,7 @@ constexpr const char* kWiredButtonIds[] = {
     "ToolbarSpacer1", "GizmoToggle",         "GridToggle",       "SnapToggle",
     "View2DToggle",   "PickModeToggle",      "ProjectionToggle", "RotationGizmoToggle",
     "ToolOverlayToggle", "PostProcessToggle", "CameraSettingsBtn", "RenderStagesToggle",
+    "PerformanceBudgetToggle",
 };
 
 // A toolbar owned by a real UIManager, so GetOwnerManager() is non-null and the
@@ -246,4 +247,48 @@ TEST(SceneViewToolbarWiringTests, SettledPassesRebindNothing)
     EXPECT_EQ(UIEventHandlerAccess::HandlerCount(*gizmoToggle, kEventButtonClick), 1u)
         << "a settled wiring pass re-bound an already-wired button: one extra "
            "subscription per pass, so a single click would fire once per pass";
+}
+
+TEST(SceneViewToolbarWiringTests, PerformanceBudgetButtonTogglesBottomToolbarAndRestoresState)
+{
+    auto& settings = SceneViewSettings::Get();
+    const bool savedVisible = settings.GetPerformanceBudgetToolbarVisible();
+    settings.SetPerformanceBudgetToolbarVisible(false);
+
+    auto makePanel = []() {
+        auto root = std::make_unique<GameEngine::UIElement>();
+        auto toolbar = std::make_unique<SceneViewToolbar>();
+        Button* toggle = AddButton(*toolbar, "PerformanceBudgetToggle");
+        auto bottomToolbar = std::make_unique<GameEngine::UIElement>();
+        bottomToolbar->SetId("ScenePerformanceBudgetToolbar");
+        bottomToolbar->AddClass("hidden");
+
+        GameEngine::UIElement* bottomRaw = bottomToolbar.get();
+        SceneViewToolbar* toolbarRaw = toolbar.get();
+        root->AddChild(std::move(toolbar));
+        root->AddChild(std::move(bottomToolbar));
+        return std::tuple{std::move(root), toolbarRaw, toggle, bottomRaw};
+    };
+
+    auto [root, toolbar, toggle, bottomToolbar] = makePanel();
+    toolbar->OnPostLayout();
+    EXPECT_FALSE(toggle->HasClass("icon-active"));
+    EXPECT_TRUE(bottomToolbar->HasClass("hidden"));
+
+    toggle->TriggerClick();
+    EXPECT_TRUE(settings.GetPerformanceBudgetToolbarVisible());
+    EXPECT_TRUE(toggle->HasClass("icon-active"));
+    EXPECT_FALSE(bottomToolbar->HasClass("hidden"));
+
+    auto [reopenedRoot, reopenedToolbar, reopenedToggle, reopenedBottom] = makePanel();
+    reopenedToolbar->OnPostLayout();
+    EXPECT_TRUE(reopenedToggle->HasClass("icon-active"));
+    EXPECT_FALSE(reopenedBottom->HasClass("hidden"));
+
+    reopenedToggle->TriggerClick();
+    EXPECT_FALSE(settings.GetPerformanceBudgetToolbarVisible());
+    EXPECT_FALSE(reopenedToggle->HasClass("icon-active"));
+    EXPECT_TRUE(reopenedBottom->HasClass("hidden"));
+
+    settings.SetPerformanceBudgetToolbarVisible(savedVisible);
 }

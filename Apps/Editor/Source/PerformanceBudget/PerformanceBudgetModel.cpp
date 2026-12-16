@@ -76,6 +76,15 @@ constexpr std::array<PlatformProfile, 2> kProfiles = {{
     },
 }};
 
+constexpr std::array<ResolutionPreset, 6> kResolutionPresets = {{
+    {TargetResolution::Native, "native", "Platform Default", 0, 0},
+    {TargetResolution::P720, "720p", "720p (1280x720)", 1280, 720},
+    {TargetResolution::P800, "800p", "800p (1280x800)", 1280, 800},
+    {TargetResolution::P1080, "1080p", "1080p (1920x1080)", 1920, 1080},
+    {TargetResolution::P1440, "1440p", "1440p (2560x1440)", 2560, 1440},
+    {TargetResolution::P2160, "2160p", "4K (3840x2160)", 3840, 2160},
+}};
+
 BudgetSeverity CategorySeverity(float sharePercent)
 {
     if (sharePercent >= 35.0f)
@@ -150,6 +159,53 @@ TargetPlatform ParsePlatformId(std::string_view id)
     return TargetPlatform::None;
 }
 
+const ResolutionPreset* FindResolutionPreset(TargetResolution resolution)
+{
+    for (const ResolutionPreset& preset : kResolutionPresets)
+    {
+        if (preset.Resolution == resolution)
+            return &preset;
+    }
+    return nullptr;
+}
+
+TargetResolution DefaultResolutionForPlatform(TargetPlatform platform)
+{
+    switch (platform)
+    {
+    case TargetPlatform::SteamDeck:
+        return TargetResolution::P800;
+    case TargetPlatform::SteamMachine:
+    case TargetPlatform::None:
+    default:
+        return TargetResolution::P1080;
+    }
+}
+
+TargetResolution ResolveEffectiveResolution(TargetPlatform platform, TargetResolution requested)
+{
+    if (requested == TargetResolution::Native)
+        return DefaultResolutionForPlatform(platform);
+    return FindResolutionPreset(requested) ? requested : DefaultResolutionForPlatform(platform);
+}
+
+std::string_view ResolutionId(TargetResolution resolution)
+{
+    if (const ResolutionPreset* preset = FindResolutionPreset(resolution))
+        return preset->Id;
+    return "native";
+}
+
+TargetResolution ParseResolutionId(std::string_view id)
+{
+    for (const ResolutionPreset& preset : kResolutionPresets)
+    {
+        if (preset.Id == id)
+            return preset.Resolution;
+    }
+    return TargetResolution::Native;
+}
+
 int ClampTargetFps(int fps)
 {
     return std::clamp(fps, kMinTargetFps, kMaxTargetFps);
@@ -157,10 +213,18 @@ int ClampTargetFps(int fps)
 
 PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
                                                   int targetFps,
-                                                  const PerformanceBudgetSample& sample)
+                                                  const PerformanceBudgetSample& sample,
+                                                  TargetResolution resolution)
 {
     PerformanceBudgetReport report;
     report.Platform = platform;
+    report.RequestedResolution = resolution;
+    report.EffectiveResolution = ResolveEffectiveResolution(platform, resolution);
+    if (const ResolutionPreset* effectivePreset = FindResolutionPreset(report.EffectiveResolution))
+    {
+        report.ResolutionWidth = effectivePreset->Width;
+        report.ResolutionHeight = effectivePreset->Height;
+    }
     report.TargetFps = ClampTargetFps(targetFps);
     report.BudgetMs = 1000.0f / static_cast<float>(report.TargetFps);
     report.TopHeavyMeshes = sample.TopHeavyMeshes;
@@ -169,11 +233,23 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
     if (!profile)
         return report;
 
+    const ResolutionPreset* nativePreset = FindResolutionPreset(DefaultResolutionForPlatform(platform));
+    const double nativePixels = (nativePreset && nativePreset->Width > 0 && nativePreset->Height > 0)
+        ? static_cast<double>(nativePreset->Width) * static_cast<double>(nativePreset->Height)
+        : 1920.0 * 1080.0;
+    const double effectivePixels = (report.ResolutionWidth > 0 && report.ResolutionHeight > 0)
+        ? static_cast<double>(report.ResolutionWidth) * static_cast<double>(report.ResolutionHeight)
+        : nativePixels;
+    const float pixelScale = std::clamp(static_cast<float>(effectivePixels / nativePixels), 0.35f, 10.0f);
+    const float pixelBoundFactor = 0.25f + 0.75f * pixelScale;
+    const float shadingFactor = 0.55f + 0.45f * pixelScale;
+
     // 1. Geometry & Meshes
     const float geometryMs =
-        static_cast<float>(sample.EstimatedSceneTriangles) / profile->TrianglesPerMs +
-        static_cast<float>(sample.SkinnedMeshCount) * profile->SkinnedMeshMs +
-        static_cast<float>(sample.GaussianSplatCount) * profile->GaussianSplatMs;
+        (static_cast<float>(sample.EstimatedSceneTriangles) / profile->TrianglesPerMs +
+         static_cast<float>(sample.SkinnedMeshCount) * profile->SkinnedMeshMs) *
+            shadingFactor +
+        static_cast<float>(sample.GaussianSplatCount) * profile->GaussianSplatMs * pixelBoundFactor;
     std::string geometryTip;
     if (sample.HighPolyMeshesWithoutLodCount > 0)
     {
@@ -197,11 +273,12 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
 
     // 2. Shadows & Lighting
     const float shadowsLightingMs =
-        static_cast<float>(sample.DirectionalShadowCascades) * profile->ShadowCascadeMs +
-        static_cast<float>(sample.PunctualShadowLightCount) * profile->PunctualShadowLightMs +
-        (static_cast<float>(sample.ShadowCastingMeshCount) / 100.0f) * profile->ShadowCasterPerHundredMs +
-        static_cast<float>(sample.ActiveLightCount) * profile->ActiveLightMs +
-        static_cast<float>(sample.DdgiVolumeCount) * profile->DdgiVolumeMs;
+        (static_cast<float>(sample.DirectionalShadowCascades) * profile->ShadowCascadeMs +
+         static_cast<float>(sample.PunctualShadowLightCount) * profile->PunctualShadowLightMs +
+         (static_cast<float>(sample.ShadowCastingMeshCount) / 100.0f) * profile->ShadowCasterPerHundredMs +
+         static_cast<float>(sample.ActiveLightCount) * profile->ActiveLightMs +
+         static_cast<float>(sample.DdgiVolumeCount) * profile->DdgiVolumeMs) *
+        shadingFactor;
     std::string shadowsTip;
     if (sample.PunctualShadowLightCount > 0)
     {
@@ -233,11 +310,11 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
     // 3. Draw Calls & Passes
     const std::uint32_t effectiveDrawCalls = std::max(sample.DrawCalls, sample.MeshRendererCount);
     const float drawPassesMs =
-        profile->BaselineFrameMs +
+        profile->BaselineFrameMs * pixelBoundFactor +
         static_cast<float>(effectiveDrawCalls) / profile->DrawCallsPerMs +
         static_cast<float>(sample.RenderPasses) * profile->RenderPassMs +
         static_cast<float>(sample.RenderBarriers) * profile->BarrierMs +
-        static_cast<float>(sample.DecalCount) * profile->DecalMs;
+        static_cast<float>(sample.DecalCount) * profile->DecalMs * pixelBoundFactor;
     const std::string drawMetrics = std::format(
         "{} draws · {} passes · {} decals",
         effectiveDrawCalls,
@@ -249,16 +326,24 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
 
     // 4. Post-Process & Reflections
     const float postReflMs =
-        static_cast<float>(sample.PostProcessVolumeCount) * profile->PostProcessVolumeMs +
-        static_cast<float>(sample.PlanarReflectionCount) * profile->PlanarReflectionMs +
-        static_cast<float>(sample.ReflectionProbeCount) * profile->ReflectionProbeMs +
-        static_cast<float>(sample.ForestStandCount) * profile->ForestStandMs;
+        (static_cast<float>(sample.PostProcessVolumeCount) * profile->PostProcessVolumeMs +
+         static_cast<float>(sample.PlanarReflectionCount) * profile->PlanarReflectionMs +
+         static_cast<float>(sample.ReflectionProbeCount) * profile->ReflectionProbeMs +
+         static_cast<float>(sample.ForestStandCount) * profile->ForestStandMs) *
+        pixelBoundFactor;
     std::string postReflTip;
     if (sample.PlanarReflectionCount > 0)
     {
         postReflTip = std::format(
             "Lower ResolutionScale on {} planar reflection(s) or replace them with baked reflection probes.",
             sample.PlanarReflectionCount);
+    }
+    else if (pixelScale > 1.15f)
+    {
+        postReflTip = std::format(
+            "Lower render resolution from {}x{} or enable temporal upscaling / render scale to cut pixel fillrate.",
+            report.ResolutionWidth,
+            report.ResolutionHeight);
     }
     else if (sample.ForestStandCount > 0)
     {
@@ -277,14 +362,16 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
 
     // 5. VRAM & Textures
     const float vramMiB = static_cast<float>(static_cast<double>(sample.VramTotalBytes) / kBytesPerMiB);
-    const float vramUsageRatio = profile->TargetVramMiB > 0.0f ? (vramMiB / profile->TargetVramMiB) : 0.0f;
-    const float vramOverMiB = std::max(0.0f, vramMiB - profile->TargetVramMiB);
+    const float extraRtMiB = std::max(0.0f, (pixelScale - 1.0f) * 64.0f);
+    const float effectiveVramMiB = vramMiB + extraRtMiB;
+    const float vramUsageRatio = profile->TargetVramMiB > 0.0f ? (effectiveVramMiB / profile->TargetVramMiB) : 0.0f;
+    const float vramOverMiB = std::max(0.0f, effectiveVramMiB - profile->TargetVramMiB);
     const float vramMs =
         std::min(vramUsageRatio, 1.0f) * 0.45f +
         (vramOverMiB / static_cast<float>(kMiBPerGiB)) * profile->VramOverrunPenaltyMsPerGiB;
     const std::string vramMetrics = std::format(
         "{:.0f} / {:.0f} MiB VRAM",
-        vramMiB,
+        effectiveVramMiB,
         profile->TargetVramMiB);
     const std::string vramTip = vramOverMiB > 0.0f
         ? std::format("VRAM exceeds {:.0f} MiB target by {:.0f} MiB: cap max texture resolution and compress/stream large textures.",
@@ -401,10 +488,12 @@ std::string BuildPerformanceFixPrompt(const PerformanceBudgetReport& report,
         return "Analyze the active scene and suggest performance optimizations.";
 
     std::string prompt = std::format(
-        "Optimize the currently open scene to hit {} FPS ({:.2f} ms frame budget) on {} ({}).\n"
+        "Optimize the currently open scene to hit {} FPS ({:.2f} ms frame budget) at {}x{} on {} ({}).\n"
         "Estimated frame time is {:.2f} ms ({:.0f}% likelihood to hit {} FPS",
         report.TargetFps,
         report.BudgetMs,
+        report.ResolutionWidth,
+        report.ResolutionHeight,
         profile->DisplayName,
         profile->SpecsSummary,
         report.EstimatedFrameMs,

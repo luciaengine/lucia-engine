@@ -8,6 +8,7 @@
 #include "Platform/Clipboard.h"
 #include "Types/StringId.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ProgressBar.h"
@@ -45,6 +46,26 @@ constexpr const char* kIconIdleClass = "perf-budget-status-icon-idle";
 constexpr const char* kBarGoodClass = "perf-budget-bar-good";
 constexpr const char* kBarTightClass = "perf-budget-bar-tight";
 constexpr const char* kBarOverClass = "perf-budget-bar-over";
+
+int DropdownIndexForResolution(TargetResolution resolution)
+{
+    switch (resolution)
+    {
+    case TargetResolution::P720:
+        return 1;
+    case TargetResolution::P800:
+        return 2;
+    case TargetResolution::P1080:
+        return 3;
+    case TargetResolution::P1440:
+        return 4;
+    case TargetResolution::P2160:
+        return 5;
+    case TargetResolution::Native:
+    default:
+        return 0;
+    }
+}
 
 void ApplyBannerState(UIElement* banner, UIElement* icon, const PerformanceBudgetReport& report)
 {
@@ -92,9 +113,11 @@ void ApplyBannerState(UIElement* banner, UIElement* icon, const PerformanceBudge
 std::string ComputeContentSignature(const PerformanceBudgetReport& report,
                                     const PerformanceBudgetSample& sample)
 {
-    std::string sig = std::format("{}:{}:{:.2f}:",
+    std::string sig = std::format("{}:{}:{}x{}:{:.2f}:",
                                   static_cast<int>(report.Platform),
                                   report.TargetFps,
+                                  report.ResolutionWidth,
+                                  report.ResolutionHeight,
                                   report.EstimatedFrameMs);
     for (const UnsupportedFeatureWarning& warning : report.UnsupportedFeatures)
         sig += std::format("U:{}|{}|{};", warning.FeatureName, warning.Reason, warning.FixHint);
@@ -170,6 +193,7 @@ void PerformanceBudgetPanel::BindElements()
     m_StatusHeadline = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetStatusHeadline"_sid)));
     m_SummaryCard = MakeWeakRef(FindById("PerfBudgetSummaryCard"_sid));
     m_PlatformSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetPlatformSummary"_sid)));
+    m_ResolutionDropdown = MakeWeakRef(dynamic_cast<Dropdown*>(FindById("PerfBudgetResolutionDropdown"_sid)));
     m_TimingSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetTimingSummary"_sid)));
     m_LikelihoodBar = MakeWeakRef(dynamic_cast<ProgressBar*>(FindById("PerfBudgetPanelLikelihoodBar"_sid)));
     m_LikelihoodValue = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetPanelLikelihoodValue"_sid)));
@@ -198,6 +222,26 @@ void PerformanceBudgetPanel::BindElements()
 
     if (ProgressBar* bar = m_LikelihoodBar.Get())
         bar->SetMax(100.0f);
+
+    if (Dropdown* resolutionDropdown = m_ResolutionDropdown.Get())
+    {
+        if (resolutionDropdown->GetInstanceId() != m_WiredResolutionDropdownId)
+        {
+            m_WiredResolutionDropdownId = resolutionDropdown->GetInstanceId();
+            std::vector<Dropdown::Option> options;
+            options.push_back({"native", "Platform Default"});
+            options.push_back({"720p", "720p (1280x720)"});
+            options.push_back({"800p", "800p (1280x800)"});
+            options.push_back({"1080p", "1080p (1920x1080)"});
+            options.push_back({"1440p", "1440p (2560x1440)"});
+            options.push_back({"2160p", "4K (3840x2160)"});
+            resolutionDropdown->SetOptions(options, 0);
+            resolutionDropdown->SetTooltip("Target render resolution for frame-budget estimation");
+            resolutionDropdown->SetOnValueChanged([](const std::string& value) {
+                PerformanceBudgetState::Get().SetResolution(ParseResolutionId(value));
+            });
+        }
+    }
 
     if (Foldout* foldout = m_PromptFoldout.Get())
     {
@@ -282,13 +326,22 @@ void PerformanceBudgetPanel::Refresh()
         if (TextArea* promptText = m_PromptText.Get())
             promptText->SetValueWithoutNotify({});
         if (Label* headline = m_StatusHeadline.Get())
-            headline->SetText("Select Steam Deck or Steam Machine in the Scene View toolbar to estimate frame budget.");
+            headline->SetText("Toggle Performance Budget in the Scene View toolbar and select Steam Deck or Steam Machine.");
         return;
     }
 
     const PlatformProfile* profile = FindPlatformProfile(report.Platform);
     const std::string_view platformName = profile ? profile->DisplayName : std::string_view("Target");
     const std::string_view specs = profile ? profile->SpecsSummary : std::string_view("");
+
+    if (Dropdown* resolutionDropdown = m_ResolutionDropdown.Get())
+    {
+        if (!resolutionDropdown->IsMenuOpen())
+        {
+            resolutionDropdown->SetSelectedIndexWithoutNotify(
+                DropdownIndexForResolution(report.RequestedResolution));
+        }
+    }
 
     if (Label* headline = m_StatusHeadline.Get())
     {
@@ -330,8 +383,12 @@ void PerformanceBudgetPanel::Refresh()
     if (Label* timingLabel = m_TimingSummary.Get())
     {
         timingLabel->SetText(std::format(
-            "Estimated: {:.2f} ms   |   Budget: {:.2f} ms ({} FPS)",
-            report.EstimatedFrameMs, report.BudgetMs, report.TargetFps));
+            "Estimated: {:.2f} ms   |   Budget: {:.2f} ms ({} FPS @ {}x{})",
+            report.EstimatedFrameMs,
+            report.BudgetMs,
+            report.TargetFps,
+            report.ResolutionWidth,
+            report.ResolutionHeight));
     }
 
     if (ProgressBar* bar = m_LikelihoodBar.Get())

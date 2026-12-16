@@ -195,6 +195,40 @@ void SceneViewToolbar::UpdateRenderStagesButtonState()
     }
 }
 
+void SceneViewToolbar::ApplyPerformanceBudgetToolbarVisible(bool visible)
+{
+    UIElement* bottomToolbar = nullptr;
+    if (UIElement* parent = GetParent())
+        bottomToolbar = parent->FindById("ScenePerformanceBudgetToolbar"_sid);
+    if (!bottomToolbar)
+    {
+        UIElement* root = this;
+        while (root->GetParent())
+            root = root->GetParent();
+        bottomToolbar = root->FindById("ScenePerformanceBudgetToolbar"_sid);
+    }
+    if (bottomToolbar)
+    {
+        if (visible)
+            bottomToolbar->RemoveClass("hidden");
+        else
+            bottomToolbar->AddClass("hidden");
+    }
+    if (Button* button = HeldButton(m_PerformanceBudgetButton, "PerformanceBudgetToggle"_sid))
+    {
+        if (visible)
+            button->AddClass("icon-active");
+        else
+            button->RemoveClass("icon-active");
+    }
+}
+
+void SceneViewToolbar::UpdatePerformanceBudgetButtonState()
+{
+    ApplyPerformanceBudgetToolbarVisible(
+        Editor::SceneViewSettings::Get().GetPerformanceBudgetToolbarVisible());
+}
+
 Button* SceneViewToolbar::HeldButton(UIElement::WeakRef<Button>& held, StringId id)
 {
     if (Button* button = held.Get())
@@ -215,6 +249,7 @@ void SceneViewToolbar::RefreshButtonStates()
     UpdateProjectionButtonState();
     UpdateRotationGizmoButtonState();
     UpdateRenderStagesButtonState();
+    UpdatePerformanceBudgetButtonState();
 }
 
 bool SceneViewToolbar::BeginWiringPass()
@@ -787,6 +822,17 @@ void SceneViewToolbar::WireControls()
             UpdateRenderStagesButtonState();
         });
         UpdateRenderStagesButtonState();
+    }
+
+    if (auto* button = AcquireUnwiredButton("PerformanceBudgetToggle"))
+    {
+        button->SetTooltip("Toggle Performance Budget toolbar");
+        button->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+            auto& settings = Editor::SceneViewSettings::Get();
+            settings.SetPerformanceBudgetToolbarVisible(!settings.GetPerformanceBudgetToolbarVisible());
+            UpdatePerformanceBudgetButtonState();
+        });
+        UpdatePerformanceBudgetButtonState();
     }
 
     // Close the pass. Resolved pointers are pass-scoped by contract, so dropping them

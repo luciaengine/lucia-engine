@@ -197,6 +197,37 @@ TEST(PerformanceBudgetModelTests, CostDriversAreSortedDescendingAndCarrySpecific
     EXPECT_NE(prompt.find(report.Categories.front().Name), std::string::npos);
 }
 
+TEST(PerformanceBudgetModelTests, HigherResolutionIncreasesEstimatedFrameTimeAndAppearsInPrompt)
+{
+    const PerformanceBudgetSample heavy = MakeHeavySceneSample();
+
+    const PerformanceBudgetReport deckDefault =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, heavy, TargetResolution::Native);
+    EXPECT_EQ(deckDefault.EffectiveResolution, TargetResolution::P800);
+    EXPECT_EQ(deckDefault.ResolutionWidth, 1280u);
+    EXPECT_EQ(deckDefault.ResolutionHeight, 800u);
+
+    const PerformanceBudgetReport machineDefault =
+        EvaluatePerformanceBudget(TargetPlatform::SteamMachine, 60, heavy, TargetResolution::Native);
+    EXPECT_EQ(machineDefault.EffectiveResolution, TargetResolution::P1080);
+    EXPECT_EQ(machineDefault.ResolutionWidth, 1920u);
+    EXPECT_EQ(machineDefault.ResolutionHeight, 1080u);
+
+    const PerformanceBudgetReport machine4K =
+        EvaluatePerformanceBudget(TargetPlatform::SteamMachine, 60, heavy, TargetResolution::P2160);
+    EXPECT_GT(machine4K.EstimatedFrameMs, machineDefault.EstimatedFrameMs);
+    EXPECT_LT(machine4K.LikelihoodPercent, machineDefault.LikelihoodPercent);
+
+    const PerformanceBudgetReport deck720p =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, heavy, TargetResolution::P720);
+    const PerformanceBudgetReport deck1440p =
+        EvaluatePerformanceBudget(TargetPlatform::SteamDeck, 60, heavy, TargetResolution::P1440);
+    EXPECT_LT(deck720p.EstimatedFrameMs, deck1440p.EstimatedFrameMs);
+
+    const std::string prompt4K = BuildPerformanceFixPrompt(machine4K, heavy);
+    EXPECT_NE(prompt4K.find("3840x2160"), std::string::npos);
+}
+
 TEST_F(PerformanceBudgetUiTests, ToolbarWidgetControlsPlatformSliderBarAndWarningButton)
 {
     std::string openedPanelId;
@@ -483,6 +514,43 @@ TEST_F(PerformanceBudgetUiTests, OverviewPanelSupportsCopyPromptAndSendToBuiltIn
     askAiBtn->TriggerClick();
     EXPECT_EQ(sentPrompt, customPrompt);
     EXPECT_NE(feedback->GetText().find("AI Assistant"), std::string::npos);
+}
+
+TEST_F(PerformanceBudgetUiTests, OverviewPanelResolutionDropdownUpdatesBudgetEstimate)
+{
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::SteamDeck);
+    PerformanceBudgetState::Get().CommitTargetFps(60);
+    PerformanceBudgetState::Get().SetSampleForTesting(MakeHeavySceneSample());
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+    manager.SetRoot(std::move(panelOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    Dropdown* resolutionDropdown = nullptr;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        resolutionDropdown = dynamic_cast<Dropdown*>(panel->FindById("PerfBudgetResolutionDropdown"_sid));
+        if (resolutionDropdown)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    ASSERT_NE(resolutionDropdown, nullptr) << "PerformanceBudgetPanel resolution dropdown did not bind";
+    auto* timingSummary = dynamic_cast<Label*>(panel->FindById("PerfBudgetTimingSummary"_sid));
+    ASSERT_NE(timingSummary, nullptr);
+
+    const float initialEstimateMs = PerformanceBudgetState::Get().GetReport().EstimatedFrameMs;
+
+    resolutionDropdown->SetSelectedIndex(5);
+    EXPECT_EQ(PerformanceBudgetState::Get().GetResolution(), TargetResolution::P2160);
+    EXPECT_GT(PerformanceBudgetState::Get().GetReport().EstimatedFrameMs, initialEstimateMs);
+    EXPECT_NE(timingSummary->GetText().find("3840x2160"), std::string::npos);
 }
 
 } // namespace GameEngine::Editor
