@@ -218,6 +218,45 @@ layout(set = 0, binding = 31) uniform sampler2D ge_ptSkyBackdrop;
 #include "Includes/height_fog_term.glsl"
 #include "Includes/path_trace_outdoor.glsl"
 
+#define GE_VIRTUAL_MATERIAL_TEXTURES 1
+#define GE_VIRTUAL_MATERIAL_TABLE_BINDING 40
+#define GE_VIRTUAL_MATERIAL_COLOR_POOL_BINDING 41
+#define GE_VIRTUAL_MATERIAL_NORMAL_POOL_BINDING 42
+#define GE_VIRTUAL_MATERIAL_ORM_POOL_BINDING 43
+#define GE_VIRTUAL_MATERIAL_SAMPLER_BINDING 44
+#include "Includes/virtual_material_lookup.glsl"
+
+void GE_PTApplyVirtualMaterial(GE_PTMaterialData mat, vec2 uv0, bool hasTangentFrame,
+                               vec3 tangentT, vec3 tangentB, vec3 baseN, vec3 geomN,
+                               inout vec3 N, inout vec4 albedoSample, inout vec4 mrSample,
+                               inout float aoFactor)
+{
+    if (mat.VirtualMaterialBundleId == 0u)
+        return;
+    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(mat.VirtualMaterialBundleId);
+    if (baseWord == kGE_VirtualMaterialNoPage)
+        return;
+    const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
+    if (mipCount == 0u)
+        return;
+    const float tailLod = float(mipCount - 1u);
+    const vec2 vmUv = GE_TransformUV(uv0, mat.TextureST[0], mat.TextureST2[0]);
+    const GE_VirtualMaterialSample sampled = GE_VirtualMaterialSampleBound(baseWord, vmUv, tailLod);
+    if (sampled.FineLayer == kGE_VirtualMaterialNoPage)
+        return;
+    albedoSample = sampled.Color;
+    mrSample.g = sampled.Orm.g;
+    mrSample.b = sampled.Orm.b;
+    aoFactor = clamp(sampled.Orm.r, 0.0, 1.0);
+    if (hasTangentFrame)
+    {
+        const vec3 tsN = GE_DecodeTangentNormal(sampled.Normal);
+        const vec3 mappedN = normalize(tangentT * tsN.x + tangentB * tsN.y + baseN * tsN.z);
+        if (dot(mappedN, geomN) > 0.0)
+            N = mappedN;
+    }
+}
+
 vec3 PtApplyHeightFog(vec3 sceneLin, vec3 rd, float hitDepth, vec2 uv)
 {
     if (uCameraPosRel.w > 0.5 && HeightFogParams.intensity > 1e-5 && hitDepth > 0.0)
@@ -1181,6 +1220,11 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     vec4 mrSample = hasUV ? SampleMatSlot(mat, 2u, uv0, vec4(1.0)) : vec4(1.0);
     vec4 emSample = hasUV ? SampleMatSlot(mat, 3u, uv0, vec4(1.0)) : vec4(1.0);
     hs.AoFactor = hasUV ? clamp(SampleMatSlot(mat, 4u, uv0, vec4(1.0)).r, 0.0, 1.0) : 1.0;
+    if (hasUV)
+    {
+        GE_PTApplyVirtualMaterial(mat, uv0, hasTangentFrame, tangentT, tangentB, baseN,
+                                  hs.GeomN, N, albedoSample, mrSample, hs.AoFactor);
+    }
 
     vec3 albedo = clamp(mat.uParams[0].rgb * albedoSample.rgb, vec3(0.0), vec3(1.0));
     float metalness = clamp(mat.uParams[1].x * mrSample.b, 0.0, 1.0);

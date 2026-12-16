@@ -12,6 +12,7 @@
 #include "Engine/Rendering/Pipeline/PipelineFrameResources.h"
 #include "Engine/Rendering/ResolvedPathTracingSettings.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
 #include "Rendering/Core/AccelerationStructure.h"
@@ -197,6 +198,7 @@ class PathTracingService
     void RebuildMaterialFlags(const MaterialSystem* materials);
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
     bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
+    Rendering::BufferHandle EnsureVmFallbackTableBuffer();
     bool AllWavefrontPipelinesReady() const;
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;
@@ -286,6 +288,7 @@ class PathTracingService
     std::vector<uint32_t> m_MaterialFlags;
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_HasTransmissiveMaterials = false;
+    Rendering::BufferHandle m_VmFallbackTableBuffer{};
 };
 
 } // namespace GameEngine::Engine::Renderer

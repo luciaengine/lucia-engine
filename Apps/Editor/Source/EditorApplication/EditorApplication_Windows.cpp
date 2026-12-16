@@ -21,6 +21,7 @@
 #include "Engine/Rendering/RenderDeviceContext.h"
 #include "Logger/Logger.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VkValidationRequest.h"
 #include "Input/KeyCodes.h"
 #include "Panels/GameViewPanel.h"
@@ -409,6 +410,8 @@ void EditorApplication::UndockToFloatingWindow(const std::string& panelId)
         // for instance, auto-select mesh LODs while the main window had
         // selection off.
         Editor::ApplyProjectRenderSettings(*floatRs, wsRoot);
+        if (auto* vm = floatRs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+            vm->SetJobSystem(&EngineCore::GetInstance().GetJobSystem());
         const std::filesystem::path pipelinePath = Editor::LoadActiveRenderPipelinePathFromProjectSettings(wsRoot);
         if (!pipelinePath.empty())
         {

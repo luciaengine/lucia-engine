@@ -1142,6 +1142,7 @@ uint32_t VirtualMaterialRenderFeature::AdmitAuthoredMaterialsForView(Rendering::
 
         VirtualMaterialBundleRegistration reg{};
         reg.Header = header;
+        reg.SourceFilePath = item.BundlePath;
         reg.PayloadProvider = [filePath = item.BundlePath, cachedHeader = header](
                                   const PageStreaming::VirtualMaterialPageKey& key,
                                   std::vector<uint8_t>& outPayload) -> bool
@@ -1313,6 +1314,7 @@ bool VirtualMaterialRenderFeature::AdmitBundleFromFile(Rendering::ViewId viewId,
     VirtualMaterialBundleRegistration reg{};
     reg.Header = diskHeader;
     reg.ConventionalDuplicateBytes = conventionalDuplicateBytes;
+    reg.SourceFilePath = filePath;
     reg.PayloadProvider = [filePath, cachedHeader = diskHeader](
                               const PageStreaming::VirtualMaterialPageKey& key,
                               std::vector<uint8_t>& outPayload) -> bool
@@ -1328,6 +1330,94 @@ bool VirtualMaterialRenderFeature::AdmitBundleFromFile(Rendering::ViewId viewId,
     if (outBundleId)
         *outBundleId = diskHeader.BundleId;
     return true;
+}
+
+uint32_t VirtualMaterialRenderFeature::ReloadBundleFromFile(const std::filesystem::path& filePath)
+{
+    if (filePath.empty())
+        return 0u;
+
+    PageStreaming::VirtualMaterialBundleHeader diskHeader{};
+    std::string error;
+    if (!PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(filePath, diskHeader, error))
+    {
+        LOG_WARNING("VirtualMaterial: failed to read reloaded bundle header '{}': {}",
+                    filePath.string(), error);
+        return 0u;
+    }
+
+    auto normalizePath = [](const std::filesystem::path& p) -> std::filesystem::path
+    {
+        std::error_code ec;
+        const std::filesystem::path canon = std::filesystem::weakly_canonical(p, ec);
+        return ec ? p.lexically_normal() : canon;
+    };
+    const std::filesystem::path normalizedTarget = normalizePath(filePath);
+
+    std::lock_guard lock(m_Mutex);
+    std::vector<PoolContext*> uniquePools;
+    CollectUniqueActivePoolsLocked(uniquePools);
+    uint32_t reloadedPools = 0u;
+
+    for (PoolContext* pool : uniquePools)
+    {
+        if (!pool)
+            continue;
+
+        bool touchedPool = false;
+        std::vector<uint32_t> matchingBundleIds;
+        for (const auto& [bundleId, record] : pool->Bundles)
+        {
+            const bool pathMatch =
+                !record.Registration.SourceFilePath.empty() &&
+                normalizePath(record.Registration.SourceFilePath) == normalizedTarget;
+            const bool idMatch =
+                record.Registration.SourceFilePath.empty() &&
+                diskHeader.BundleId != 0u && bundleId == diskHeader.BundleId;
+            if (pathMatch || idMatch)
+                matchingBundleIds.push_back(bundleId);
+        }
+
+        for (const uint32_t bundleId : matchingBundleIds)
+        {
+            BundleRecord* record = pool->Bundles.Find(bundleId);
+            if (!record)
+                continue;
+            PageStreaming::VirtualMaterialBundleHeader reloadedHeader = diskHeader;
+            reloadedHeader.BundleId = bundleId;
+            pool->Residency.ReloadBundle(bundleId, reloadedHeader);
+            record->Registration.Header = reloadedHeader;
+            record->Registration.SourceFilePath = normalizedTarget;
+            record->Registration.PayloadBytes.clear();
+            record->Registration.PayloadBytes.shrink_to_fit();
+            record->Registration.SharedPayloadBytes.reset();
+            record->Registration.PayloadProvider =
+                [filePathCopy = normalizedTarget, cachedHeader = reloadedHeader](
+                    const PageStreaming::VirtualMaterialPageKey& key,
+                    std::vector<uint8_t>& outPayload) -> bool
+            {
+                std::string readError;
+                return PageStreaming::ReadVirtualMaterialPagePayloadFromFile(
+                    filePathCopy, cachedHeader, key.MipLevel, key.PageX, key.PageY, outPayload,
+                    readError);
+            };
+            record->TailUploaded = false;
+            record->TailFetchInFlight = false;
+            record->TailLayer = PageStreaming::kNoPage;
+            pool->ActiveBundleRanges.Erase(bundleId);
+            touchedPool = true;
+        }
+
+        if (touchedPool)
+        {
+            pool->SlotTableVersions.assign(pool->SlotTableVersions.size(), 0u);
+            pool->DeclaredFrame = nullptr;
+            pool->DeclaredInputs = {};
+            ++reloadedPools;
+        }
+    }
+
+    return reloadedPools;
 }
 
 bool VirtualMaterialRenderFeature::RemoveBundle(Rendering::ViewId viewId, uint32_t bundleId)

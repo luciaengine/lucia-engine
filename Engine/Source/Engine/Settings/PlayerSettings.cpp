@@ -5,6 +5,8 @@
 #include "Engine/Rendering/LodProjectSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ViewRegistry.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "Logger/Logger.h"
 
@@ -87,6 +89,7 @@ enum class ApplyStep : uint8
     RenderScale,
     PixelDensity,
     Lod,
+    VirtualMaterial,
     Window,
 };
 
@@ -203,6 +206,16 @@ constexpr RowRange kTargetFpsRange = {PlayerSettingUnit::FramesPerSecond, 20.0, 
 constexpr RowRange kLodErrorBudgetRange = {
     PlayerSettingUnit::Pixels, static_cast<double>(Rendering::LodProjectSettings::kMinErrorBudgetPx),
     static_cast<double>(Rendering::LodProjectSettings::kMaxErrorBudgetPx), 0.5};
+constexpr RowRange kVirtualMaterialPoolBudgetRange = {
+    PlayerSettingUnit::Megabytes,
+    static_cast<double>(Rendering::VirtualMaterialProjectSettings::kMinPoolBudgetMB),
+    static_cast<double>(Rendering::VirtualMaterialProjectSettings::kMaxPoolBudgetMB),
+    8.0};
+constexpr RowRange kVirtualMaterialMipBiasRange = {
+    PlayerSettingUnit::None,
+    static_cast<double>(Rendering::VirtualMaterialProjectSettings::kMinMipBias),
+    static_cast<double>(Rendering::VirtualMaterialProjectSettings::kMaxMipBias),
+    0.25};
 constexpr double kMaxWindowSide = 16384.0;
 constexpr RowRange kWindowWidthRange = {PlayerSettingUnit::ScreenCoordinates, 640.0, kMaxWindowSide, 1.0};
 constexpr RowRange kWindowHeightRange = {PlayerSettingUnit::ScreenCoordinates, 480.0, kMaxWindowSide, 1.0};
@@ -247,6 +260,14 @@ constexpr TableRow kTableRows[] = {
         "The pixels a far model can be off before it changes to a simpler model. A higher value "
         "shows less detail and costs less GPU time.",
         kLodErrorBudgetRange, ApplyStep::Lod),
+    RangeRow<&PlayerQualitySettings::VirtualMaterialPoolBudgetMB>(
+        "virtualMaterialPoolBudgetMB", "Virtual texture cache",
+        "GPU memory budget in megabytes for streamed virtual material pages.",
+        kVirtualMaterialPoolBudgetRange, ApplyStep::VirtualMaterial),
+    RangeRow<&PlayerQualitySettings::VirtualMaterialMipBias>(
+        "virtualMaterialMipBias", "Virtual texture mip bias",
+        "Mip-level bias for streamed virtual materials. Higher values stream coarser pages and use less memory.",
+        kVirtualMaterialMipBiasRange, ApplyStep::VirtualMaterial),
     RangeRow<&PlayerDisplaySettings::WindowWidth>(
         "windowWidth", "Window width", "The width of the game window in windowed mode.",
         kWindowWidthRange, ApplyStep::Window),
@@ -275,6 +296,10 @@ constexpr float kMediumRenderScaleCap = 0.85f;
 constexpr float kLowRenderScaleCap = 0.67f;
 constexpr float kMediumLodErrorBudgetScale = 1.4f;
 constexpr float kLowLodErrorBudgetScale = 2.0f;
+constexpr uint32 kMediumVirtualMaterialPoolBudgetCapMB = 64u;
+constexpr uint32 kLowVirtualMaterialPoolBudgetCapMB = 32u;
+constexpr float kMediumVirtualMaterialMipBiasFloor = 0.5f;
+constexpr float kLowVirtualMaterialMipBiasFloor = 1.0f;
 // The largest MSAA choice; the cap when no device answered.
 constexpr uint32 kMaxMsaaSamples = 8u;
 
@@ -294,7 +319,8 @@ PlayerQualitySettings CapRenderScale(PlayerQualitySettings quality, float cap)
 // one sample, which draws no anti-aliasing: no measurement shows that TAA costs less than it. The
 // scaled budget stops at the row's maximum, and never below `shipped`. The world draws at one pixel per point.
 PlayerQualitySettings LowerCost(const PlayerQualitySettings& shipped, float renderScaleCap,
-                                float lodErrorBudgetScale)
+                                float lodErrorBudgetScale, uint32 virtualMaterialPoolBudgetCapMB,
+                                float virtualMaterialMipBiasFloor)
 {
     PlayerQualitySettings quality = CapRenderScale(shipped, renderScaleCap);
     quality.DrawWorldAtFullDensity = false;
@@ -303,13 +329,21 @@ PlayerQualitySettings LowerCost(const PlayerQualitySettings& shipped, float rend
     const float scaledBudget = std::min(shipped.LodErrorBudgetPx * lodErrorBudgetScale,
                                         static_cast<float>(kLodErrorBudgetRange.Max));
     quality.LodErrorBudgetPx = std::max(shipped.LodErrorBudgetPx, scaledBudget);
+    quality.VirtualMaterialPoolBudgetMB = std::max(
+        Rendering::VirtualMaterialProjectSettings::kMinPoolBudgetMB,
+        std::min(shipped.VirtualMaterialPoolBudgetMB, virtualMaterialPoolBudgetCapMB));
+    quality.VirtualMaterialMipBias = std::min(
+        Rendering::VirtualMaterialProjectSettings::kMaxMipBias,
+        std::max(shipped.VirtualMaterialMipBias, virtualMaterialMipBiasFloor));
     return quality;
 }
 
 std::vector<PlayerSettingsPreset> MakeEnginePresets(const PlayerQualitySettings& shipped)
 {
-    return {{"Low", LowerCost(shipped, kLowRenderScaleCap, kLowLodErrorBudgetScale)},
-            {"Medium", LowerCost(shipped, kMediumRenderScaleCap, kMediumLodErrorBudgetScale)},
+    return {{"Low", LowerCost(shipped, kLowRenderScaleCap, kLowLodErrorBudgetScale,
+                              kLowVirtualMaterialPoolBudgetCapMB, kLowVirtualMaterialMipBiasFloor)},
+            {"Medium", LowerCost(shipped, kMediumRenderScaleCap, kMediumLodErrorBudgetScale,
+                                 kMediumVirtualMaterialPoolBudgetCapMB, kMediumVirtualMaterialMipBiasFloor)},
             {"High", shipped}};
 }
 
@@ -444,6 +478,22 @@ void RunApplyStep(ApplyStep step, const PlayerQualitySettings& quality,
         case ApplyStep::Lod:
             renderServices->SetLODErrorBudgetPx(quality.LodErrorBudgetPx);
             break;
+        case ApplyStep::VirtualMaterial:
+        {
+            Rendering::VirtualMaterialProjectSettings vmSettings{};
+            if (const auto* existingVm =
+                    renderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+            {
+                vmSettings.Encoding = existingVm->DefaultBudget().Encoding;
+                vmSettings.SharePoolPerWorld = existingVm->DefaultWorldPoolSharing();
+                vmSettings.MipFadeDurationSeconds = existingVm->DefaultMipFadeDurationSeconds();
+                vmSettings.DebugMode = existingVm->DefaultDebugMode();
+            }
+            vmSettings.PoolBudgetMB = quality.VirtualMaterialPoolBudgetMB;
+            vmSettings.MipBias = quality.VirtualMaterialMipBias;
+            vmSettings.ApplyTo(*renderServices);
+            break;
+        }
         case ApplyStep::Window:
             break;
         }
@@ -453,7 +503,8 @@ void RunApplyStep(ApplyStep step, const PlayerQualitySettings& quality,
 
 PlayerQualitySettings PlayerSettingsHost::QualityFromProjectSettings(
     const Rendering::AntiAliasingProjectSettings& renderQuality, float lodErrorBudgetPx,
-    Engine::Renderer::AntiAliasingDeviceCaps caps)
+    Engine::Renderer::AntiAliasingDeviceCaps caps,
+    const Rendering::VirtualMaterialProjectSettings* virtualMaterials)
 {
     const Engine::Renderer::ResolvedAntiAliasing antiAliasing =
         renderQuality.ModeChosen
@@ -469,6 +520,11 @@ PlayerQualitySettings PlayerSettingsHost::QualityFromProjectSettings(
     quality.DynamicResolutionTargetFps = renderQuality.DrsTargetFps;
     quality.DrawWorldAtFullDensity = renderQuality.DrawWorldAtFullDensity;
     quality.LodErrorBudgetPx = lodErrorBudgetPx;
+    if (virtualMaterials != nullptr)
+    {
+        quality.VirtualMaterialPoolBudgetMB = virtualMaterials->PoolBudgetMB;
+        quality.VirtualMaterialMipBias = virtualMaterials->MipBias;
+    }
     return quality;
 }
 
@@ -518,7 +574,8 @@ void PlayerSettings::Apply()
 {
     const PlayerSettingsTargets targets = CollectTargets();
     for (const ApplyStep step :
-         {ApplyStep::AntiAliasing, ApplyStep::RenderScale, ApplyStep::PixelDensity, ApplyStep::Lod})
+         {ApplyStep::AntiAliasing, ApplyStep::RenderScale, ApplyStep::PixelDensity, ApplyStep::Lod,
+          ApplyStep::VirtualMaterial})
     {
         if (StepChanged(step, m_Quality, m_AppliedQuality))
             RunApplyStep(step, m_Quality, targets);

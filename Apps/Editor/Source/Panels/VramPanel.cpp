@@ -498,6 +498,11 @@ void VramPanel::RefreshList(Rendering::IDevice* device, Rendering::RenderGraph::
                             " fine / " + std::to_string(view.TailLayers) + " tail layers, " +
                             std::to_string(view.ResidentFinePages) + " resident (" +
                             std::to_string(view.TotalPagesUploaded) + " uploads, " +
+                            std::to_string(view.QuarantinedSlots) + " quarantined, " +
+                            std::to_string(view.TotalFeedbackRequestsProcessed) + " feedback, " +
+                            std::to_string(view.SkippedUnchangedTableUploads) + " skipped, " +
+                            std::to_string(view.PoolMigrationCount) + " migrations, " +
+                            std::to_string(view.AsyncFetchesInFlight) + " async, " +
                             Rendering::VirtualMaterialDebugModeToToken(view.DebugMode) + ")";
                 next.push_back(std::move(e));
             }

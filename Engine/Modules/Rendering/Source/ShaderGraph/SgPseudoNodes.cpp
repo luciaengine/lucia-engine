@@ -63,7 +63,7 @@ bool IsPseudoNodeType(const std::string& typeId)
     const std::string t = ResolveNodeTypeAlias(typeId);
     return t == "EngineInput" || t == "SurfaceOutput" || t == "VertexOutput" || t == "PropertyRef" ||
            t == "TextureRef" || t == "Group" || t == "Comment" || t == "MakeSurface" ||
-           t == "BlendSurfaces" || t == "LayerSurfaces";
+           t == "BlendSurfaces" || t == "LayerSurfaces" || t == "VirtualMaterialSample";
 }
 
 void RegisterPseudoNodes(SgNodeLibraryIndex& index)
@@ -135,6 +135,26 @@ void RegisterPseudoNodes(SgNodeLibraryIndex& index)
         ins.push_back(MakePort("PositionOffset", "vec3", "float3", "Position Offset"));
         auto def = MakeSinkNode("VertexOutput", "Vertex Output", "Output", std::move(ins),
                                 SgShaderStage::Vertex);
+        index.NodesByType.emplace(def.TypeId, std::move(def));
+    }
+    {
+        SgNodeDefinition def;
+        def.TypeId = "VirtualMaterialSample";
+        def.DisplayName = "Virtual Material Sample";
+        def.Category = "Texture";
+        SgNodeOverload overload;
+        overload.FunctionName = "VirtualMaterialSample";
+        overload.Stage = SgShaderStage::Fragment;
+        SgPortMeta uvPort = MakePort("UV", "vec2", "float2", "UV");
+        uvPort.DefaultExpression = "sIn.uv0";
+        overload.Inputs.push_back(std::move(uvPort));
+        overload.Outputs.push_back(MakePort("Color", "vec4", "float4", "Color"));
+        overload.Outputs.push_back(MakePort("Normal", "vec3", "float3", "Normal"));
+        overload.Outputs.push_back(MakePort("Roughness", "float", "float", "Roughness"));
+        overload.Outputs.push_back(MakePort("Metallic", "float", "float", "Metallic"));
+        overload.Outputs.push_back(MakePort("AO", "float", "float", "AO"));
+        overload.Outputs.push_back(MakePort("Resolved", "float", "float", "Resolved"));
+        def.Overloads.push_back(std::move(overload));
         index.NodesByType.emplace(def.TypeId, std::move(def));
     }
 }

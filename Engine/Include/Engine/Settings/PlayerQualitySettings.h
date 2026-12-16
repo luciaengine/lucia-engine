@@ -29,6 +29,10 @@ struct PlayerQualitySettings
     bool DrawWorldAtFullDensity = false;
     /// Screen-space error in pixels before a mesh changes to a simpler level of detail.
     float LodErrorBudgetPx = Rendering::kDefaultLodErrorBudgetPx;
+    /// GPU cache budget in megabytes for streamed virtual material pages.
+    uint32 VirtualMaterialPoolBudgetMB = 64u;
+    /// Mip-level bias for streamed virtual materials. Higher values stream coarser pages.
+    float VirtualMaterialMipBias = 0.0f;
 
     bool operator==(const PlayerQualitySettings&) const = default;
 };

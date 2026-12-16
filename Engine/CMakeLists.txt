@@ -739,6 +739,8 @@ target_include_directories(RenderServices
 		$<TARGET_PROPERTY:PageStreaming,INTERFACE_INCLUDE_DIRECTORIES>
 		# VirtualMaterialAssetCook.cpp cooks ProceduralMaterial graphs directly into .vmat; ProceduralMaterial links into Engine alongside these objects.
 		$<TARGET_PROPERTY:ProceduralMaterial,INTERFACE_INCLUDE_DIRECTORIES>
+		# DDGIMaterialMapAtlas.cpp decodes BC7 .vmat tail pages via BlockCompression; BlockCompression links into Engine alongside these objects.
+		$<TARGET_PROPERTY:BlockCompression,INTERFACE_INCLUDE_DIRECTORIES>
 		# WaterRippleFeature is queried per view in RenderServicesWorldPass.cpp; Ocean links into Engine alongside these objects.
 		$<TARGET_PROPERTY:Ocean,INTERFACE_INCLUDE_DIRECTORIES>
 		# TerrainRenderFeature & CBTRenderFeature are queried read-only by PathTracingNode.cpp; both modules link into Engine alongside these objects.
@@ -1123,6 +1125,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Build/TexturePackageCook.cpp
     Source/Engine/Build/StagedAssetCook.cpp
     Source/Engine/Build/VirtualMaterialPackageCook.cpp
+    Source/Engine/Rendering/VirtualMaterial/VirtualMaterialBatchCook.cpp
     Source/Engine/Build/ContentCheckRegistry.cpp
     Source/Engine/Build/ForestStandExport.cpp
     Source/Engine/Build/SceneExportStrip.cpp
@@ -2727,7 +2730,8 @@ endif()
             # Virtual material textures: GPU physical pools, page-table ring upload & shader lookup.
             ge_add_render_services_test(EngineVirtualMaterialTests
                 Tests/VirtualMaterialGpuTests.cpp
-                Tests/VirtualMaterialEcosystemTests.cpp)
+                Tests/VirtualMaterialEcosystemTests.cpp
+                Tests/VirtualMaterialFullStackTests.cpp)
             target_include_directories(EngineVirtualMaterialTests PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
                 "${CMAKE_SOURCE_DIR}/Engine/Modules/PageStreaming/Include")

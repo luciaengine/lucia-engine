@@ -31,6 +31,7 @@ enum class PlayerSettingUnit : uint8
     Pixels,
     /// The window size unit of the operating system: pixels on a display that is not scaled.
     ScreenCoordinates,
+    Megabytes,
 };
 
 /// One named choice of a Choice setting. Value is the field's value as a number.

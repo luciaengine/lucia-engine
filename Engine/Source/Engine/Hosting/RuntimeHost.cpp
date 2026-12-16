@@ -356,6 +356,7 @@ bool RuntimeHost::InitRendering()
     // Engine-wide AA + render scale, cooked into game.config the same way.
     // Cameras with mode Default inherit these; per-camera overrides still win.
     m_Desc.RenderQuality.ApplyTo(*rs);
+    m_Desc.VirtualMaterials.ApplyTo(*rs, engine.GetResolvedAssetRoot());
     std::string sortingError;
     if (!Rendering::SortingLayers::SetCurrent(m_Desc.SortingLayers, sortingError))
         Logger::Log::Error("Runtime sorting layers: {}", sortingError);
@@ -373,8 +374,8 @@ bool RuntimeHost::InitRendering()
     auto& playerSettings = engine.GetPlayerSettings();
     Settings::PlayerSettingsHost::SetShippedValues(
         playerSettings,
-        Settings::PlayerSettingsHost::QualityFromProjectSettings(m_Desc.RenderQuality,
-                                                                 rs->GetLODErrorBudgetPx(), caps),
+        Settings::PlayerSettingsHost::QualityFromProjectSettings(
+            m_Desc.RenderQuality, rs->GetLODErrorBudgetPx(), caps, &m_Desc.VirtualMaterials),
         shippedDisplay, caps);
     Settings::PlayerSettingsHost::SetTargets(playerSettings,
                                              [this] { return CollectPlayerSettingsTargets(); });

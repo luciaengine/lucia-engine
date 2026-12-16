@@ -2,12 +2,15 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "Engine/Rendering/MaterialRegistryStamp.h"
 #include "Rendering/Core/Handle.h"
+#include "Types/FlatMap.h"
 
 namespace GameEngine::Rendering
 {
@@ -111,6 +114,9 @@ class DDGIMaterialMapAtlas
     DDGIMaterialMapAtlas(const DDGIMaterialMapAtlas&) = delete;
     DDGIMaterialMapAtlas& operator=(const DDGIMaterialMapAtlas&) = delete;
 
+    /// Sets the asset root used to resolve relative `.vmat` virtual-material bundle paths.
+    void SetAssetRoot(const std::filesystem::path& assetRoot);
+
     // Called every tick. Re-derives the layer assignment from the material
     // registry only when its stamp (MaterialSystem::GetRegistryStamp) moved: a
     // texture finishing its stream-in binds a new handle to the slot
@@ -167,14 +173,26 @@ class DDGIMaterialMapAtlas
         std::shared_ptr<std::atomic<bool>> Recorded;
     };
 
+    struct CachedVmatTail
+    {
+        Rendering::TextureHandle ColorTex{};
+        Rendering::TextureHandle OrmTex{};
+        uint64_t FileSize = 0;
+        int64_t MtimeTicks = 0;
+    };
+
     void RecreateTexture(uint32_t layerCount);
     void RearmPendingBlits();
+    void ResolveVmatTailTextures(const std::string& bundlePath, Rendering::TextureHandle& outColor,
+                                 Rendering::TextureHandle& outOrm);
     void UploadTable();
     void CollectRetired();
     void ReleaseAll();
 
     Rendering::IDevice* m_Device = nullptr;
     MaterialSystem* m_Materials = nullptr;
+    std::filesystem::path m_AssetRoot{};
+    FlatMap<std::string, CachedVmatTail> m_VmatTailCache;
 
     Rendering::TextureHandle m_Texture;
     Rendering::SamplerHandle m_Sampler;

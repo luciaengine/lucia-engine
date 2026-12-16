@@ -1,5 +1,6 @@
 #include "Editor/Settings/Render/RenderProjectSettings.h"
 
+#include "Assets/FileWatchingService.h"
 #include "Core/Engine.h"
 #include "Editor/Settings/DynamicResolutionProjectSettings.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
@@ -14,6 +15,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "Logger/Logger.h"
 #include "Types/StringUtils.h"
@@ -23,6 +25,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -32,6 +35,50 @@ namespace GameEngine::Editor
 {
 namespace
 {
+
+void ReloadVmatAcrossLiveRenderer(const std::filesystem::path& filePath)
+{
+    auto* rs = EngineCore::GetInstance().GetRenderServices();
+    if (!rs)
+        return;
+    if (auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        vm->ReloadBundleFromFile(filePath);
+}
+
+std::mutex g_VmatWatchMutex;
+std::optional<FileWatchSubscription> g_VmatWatchSubscription;
+std::filesystem::path g_WatchedVmatAssetsRoot;
+
+void EnsureVmatWatchSubscription(const std::filesystem::path& projectRoot)
+{
+    if (projectRoot.empty())
+        return;
+    std::error_code ec;
+    const std::filesystem::path assetsRoot = projectRoot / "Assets";
+    if (!std::filesystem::exists(assetsRoot, ec) || ec)
+        return;
+
+    std::lock_guard lock(g_VmatWatchMutex);
+    if (g_WatchedVmatAssetsRoot == assetsRoot && g_VmatWatchSubscription &&
+        g_VmatWatchSubscription->IsValid())
+    {
+        return;
+    }
+
+    g_VmatWatchSubscription.reset();
+    g_WatchedVmatAssetsRoot = assetsRoot;
+    FilePattern pattern(assetsRoot, ".*", {".vmat"}, true);
+    g_VmatWatchSubscription.emplace(FileWatchingService::GetInstance().Subscribe(
+        pattern,
+        [](const FileChangeEvent& event)
+        {
+            if (event.Type == FileChangeType::Created || event.Type == FileChangeType::Modified ||
+                event.Type == FileChangeType::Renamed)
+            {
+                ReloadVmatAcrossLiveRenderer(event.Path);
+            }
+        }));
+}
 
 const nlohmann::json& FindRenderingSettings(const SettingsStore& store)
 {
@@ -390,19 +437,26 @@ void ApplyProjectRenderSettingsToWindows(
     for (Engine::Renderer::RenderServices* renderServices : renderers)
         ApplyProjectRenderSettings(*renderServices, store);
 
+    const Rendering::VirtualMaterialProjectSettings vmSettings = GetVirtualMaterialSettings(store);
     // The editor has no game window: the display values keep their defaults and are not applied.
     Settings::PlayerSettingsHost::SetShippedValues(
         playerSettings,
         Settings::PlayerSettingsHost::QualityFromProjectSettings(
-            GetAntiAliasingSettings(store), mainRenderServices.GetLODErrorBudgetPx(), caps),
+            GetAntiAliasingSettings(store), mainRenderServices.GetLODErrorBudgetPx(), caps, &vmSettings),
         {}, caps);
     Settings::PlayerSettingsHost::SetTargets(
         playerSettings, [windowRenderers = std::move(windowRenderers)]
         { return Settings::PlayerSettingsTargets{windowRenderers()}; });
+    EnsureVmatWatchSubscription(projectRoot);
 }
 
 void StopApplyingPlayerSettingsToWindows(Settings::PlayerSettings& playerSettings)
 {
+    {
+        std::lock_guard lock(g_VmatWatchMutex);
+        g_VmatWatchSubscription.reset();
+        g_WatchedVmatAssetsRoot.clear();
+    }
     Settings::PlayerSettingsHost::SetTargets(playerSettings, {});
 }
 

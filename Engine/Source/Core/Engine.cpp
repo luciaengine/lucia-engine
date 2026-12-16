@@ -1631,6 +1631,15 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::RenderServices* renderSer
             renderServices->Materials().ReportLoadingWork(*m_SceneLoadTracker);
             renderServices->Textures().ReportLoadingWork(*m_SceneLoadTracker);
         }
+        if (renderServices && m_JobSystem)
+        {
+            if (auto* vm =
+                    renderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+            {
+                if (!vm->JobSystem())
+                    vm->SetJobSystem(m_JobSystem.get());
+            }
+        }
         m_RenderingLoopEnabled = true;
         const bool createdPrimaryWorld = !m_PrimaryWorld;
         (void)EnsurePrimaryWorld();
@@ -1729,6 +1738,15 @@ void EngineCore::DisableRenderingLoop()
     Plugins::EnginePluginRegistry::Get().OnRuntimeShutdown();
     m_RenderingLoopEnabled = false;
     m_RenderingLoop.reset();
+    if (m_RenderServices)
+    {
+        if (auto* vm =
+                m_RenderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        {
+            vm->WaitForPendingFetches();
+            vm->SetJobSystem(nullptr);
+        }
+    }
     m_RenderServices = nullptr;
     Logger::Log::Info("Engine-managed rendering loop disabled");
 }

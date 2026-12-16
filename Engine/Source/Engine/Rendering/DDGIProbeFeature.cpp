@@ -3353,6 +3353,14 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
     // Before either lane: the software lane's scene rebuild bakes the atlas's
     // layer indices into its uber-material records, so the layout must already
     // be current when DDGISceneService::Tick runs below.
+    if (m_MapAtlas)
+    {
+        if (const auto* vm = services.GetFeature<VirtualMaterialRenderFeature>())
+        {
+            if (!vm->AssetRoot().empty())
+                m_MapAtlas->SetAssetRoot(vm->AssetRoot());
+        }
+    }
     DeclareMapAtlasPasses(frame);
 
     // The idle gate is sampled here, ahead of the lane tick, so the lane can

@@ -6,6 +6,7 @@
 #include "Engine/Build/GameConfig.h"
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "Engine/Rendering/LodProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
@@ -64,6 +65,8 @@ struct RuntimeHostDesc
     Rendering::LodProjectSettings LodSelection;
     /// The engine-wide anti-aliasing and render scale; per-camera overrides still win per view.
     Rendering::AntiAliasingProjectSettings RenderQuality;
+    /// Project-wide virtual material streaming pool, encoding, mip-bias, and visualization defaults.
+    Rendering::VirtualMaterialProjectSettings VirtualMaterials;
     Rendering::SortingLayers SortingLayers = Rendering::SortingLayers::Defaults();
     /// Asset-relative path of the .rendergraph to render with; empty selects the engine's
     /// default pipeline.

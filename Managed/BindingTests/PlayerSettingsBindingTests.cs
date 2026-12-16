@@ -199,7 +199,7 @@ namespace GameEngine.ManagedBindingTests
         public void RowsExposeMetadataChoicesAndDraftReadWrite()
         {
             int rowCount = PlayerSettings.GetRows(Span<PlayerSettingRowInfo>.Empty);
-            Assert.That(rowCount, Is.EqualTo(10));
+            Assert.That(rowCount, Is.EqualTo(12));
 
             Span<PlayerSettingRowInfo> shortSpan = stackalloc PlayerSettingRowInfo[2];
             Assert.That(PlayerSettings.GetRows(shortSpan), Is.EqualTo(rowCount),

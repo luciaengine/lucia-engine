@@ -1,16 +1,23 @@
 #include "Engine/Rendering/DDGIMaterialMapAtlas.h"
 
+#include "BlockCompression/BC7.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Logger/Logger.h"
+#include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
+#include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
 #include "Platform/Environment.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Utils/TextureUploadHelpers.h"
 #include "Types/Fnv1a.h"
 #include "Types/StringId.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <unordered_map>
 
 namespace GameEngine::Engine::Renderer
@@ -87,6 +94,90 @@ bool MetallicMapsEnabled()
     return enabled;
 }
 
+bool DecodeVmatPlaneToRgba8(std::span<const uint8_t> planeBytes,
+                             PageStreaming::VirtualMaterialEncoding encoding,
+                             std::vector<uint8_t>& outPhysicalRgba8)
+{
+    constexpr uint32_t kPhysSize = PageStreaming::kVirtualPagePhysicalSize;
+    constexpr uint32_t kBlockDim = PageStreaming::kVirtualPageBlockDim;
+    const size_t expectedRgba = static_cast<size_t>(kPhysSize) * kPhysSize * 4u;
+    if (encoding == PageStreaming::VirtualMaterialEncoding::Rgba8)
+    {
+        if (planeBytes.size() < expectedRgba)
+            return false;
+        outPhysicalRgba8.assign(planeBytes.data(), planeBytes.data() + expectedRgba);
+        return true;
+    }
+
+    const size_t expectedBc7 = static_cast<size_t>(kBlockDim) * kBlockDim * BlockCompression::kBC7BlockBytes;
+    if (planeBytes.size() < expectedBc7)
+        return false;
+
+    outPhysicalRgba8.assign(expectedRgba, 0u);
+    std::array<uint8_t, BlockCompression::kBC7BlockTexels * 4u> blockPixels{};
+    for (uint32_t by = 0; by < kBlockDim; ++by)
+    {
+        for (uint32_t bx = 0; bx < kBlockDim; ++bx)
+        {
+            const size_t blockOffset =
+                static_cast<size_t>(by * kBlockDim + bx) * BlockCompression::kBC7BlockBytes;
+            const std::span<const uint8_t, BlockCompression::kBC7BlockBytes> blockSpan(
+                planeBytes.data() + blockOffset, BlockCompression::kBC7BlockBytes);
+            BlockCompression::DecodeBC7Block(blockSpan, blockPixels);
+            for (uint32_t py = 0; py < 4u; ++py)
+            {
+                const uint32_t dstY = by * 4u + py;
+                const uint32_t dstX = bx * 4u;
+                std::memcpy(&outPhysicalRgba8[(static_cast<size_t>(dstY) * kPhysSize + dstX) * 4u],
+                            &blockPixels[static_cast<size_t>(py) * 4u * 4u], 4u * 4u);
+            }
+        }
+    }
+    return true;
+}
+
+void CropGutterRgba8(std::span<const uint8_t> physicalRgba8, uint32_t logicalW, uint32_t logicalH,
+                     std::vector<uint8_t>& outCropped)
+{
+    constexpr uint32_t kPhysSize = PageStreaming::kVirtualPagePhysicalSize;
+    constexpr uint32_t kGutter = PageStreaming::kVirtualPageGutter;
+    outCropped.resize(static_cast<size_t>(logicalW) * logicalH * 4u);
+    for (uint32_t y = 0; y < logicalH; ++y)
+    {
+        const size_t srcOffset =
+            (static_cast<size_t>(kGutter + y) * kPhysSize + kGutter) * 4u;
+        const size_t dstOffset = static_cast<size_t>(y) * logicalW * 4u;
+        std::memcpy(&outCropped[dstOffset], &physicalRgba8[srcOffset], static_cast<size_t>(logicalW) * 4u);
+    }
+}
+
+Rendering::TextureHandle UploadVmatTailTexture2D(Rendering::IDevice* device, uint32_t width,
+                                                 uint32_t height, Rendering::TextureFormat format,
+                                                 std::span<const uint8_t> pixels, const char* debugName)
+{
+    if (!device || width == 0u || height == 0u || pixels.size() < static_cast<size_t>(width) * height * 4u)
+        return {};
+    Rendering::TextureDesc desc{};
+    desc.width = width;
+    desc.height = height;
+    desc.depth = 1u;
+    desc.mipLevels = 1u;
+    desc.arrayLayers = 1u;
+    desc.sampleCount = 1u;
+    desc.format = static_cast<uint32_t>(format);
+    desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource |
+                                         Rendering::TextureUsage::TransferDst);
+    desc.persistent = true;
+    desc.initialState = Rendering::ResourceState::Undefined;
+    desc.debugName = debugName;
+    const Rendering::TextureHandle tex = device->CreateTexture(desc);
+    if (!tex.IsValid())
+        return {};
+    Rendering::UploadTexture2D(device, tex, pixels.data(), width, height, static_cast<size_t>(width) * 4u,
+                               debugName);
+    return tex;
+}
+
 }  // namespace
 
 DDGIMaterialMapAtlas::DDGIMaterialMapAtlas(Rendering::IDevice* device, MaterialSystem* materials)
@@ -107,6 +198,113 @@ DDGIMaterialMapAtlas::~DDGIMaterialMapAtlas()
             m_Device->DestroyBuffer(retired.Buffer);
     }
     m_Retired.clear();
+}
+
+void DDGIMaterialMapAtlas::SetAssetRoot(const std::filesystem::path& assetRoot)
+{
+    if (m_AssetRoot == assetRoot)
+        return;
+    m_AssetRoot = assetRoot;
+    m_HaveSweptStamp = false;
+}
+
+void DDGIMaterialMapAtlas::ResolveVmatTailTextures(const std::string& bundlePath,
+                                                   Rendering::TextureHandle& outColor,
+                                                   Rendering::TextureHandle& outOrm)
+{
+    outColor = {};
+    outOrm = {};
+    if (!m_Device || bundlePath.empty())
+        return;
+
+    std::filesystem::path resolved(bundlePath);
+    if (resolved.is_relative() && !m_AssetRoot.empty())
+        resolved = m_AssetRoot / resolved;
+    resolved = resolved.lexically_normal();
+
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(resolved, ec) || ec)
+        return;
+
+    const uint64_t fileSize = static_cast<uint64_t>(std::filesystem::file_size(resolved, ec));
+    if (ec)
+        return;
+    const auto mtime = std::filesystem::last_write_time(resolved, ec);
+    if (ec)
+        return;
+    const int64_t mtimeTicks = static_cast<int64_t>(mtime.time_since_epoch().count());
+
+    const std::string cacheKey = resolved.generic_string();
+    if (const auto* it = m_VmatTailCache.Find(cacheKey);
+        it != nullptr && it->FileSize == fileSize &&
+        it->MtimeTicks == mtimeTicks &&
+        (it->ColorTex.IsValid() || it->OrmTex.IsValid()))
+    {
+        outColor = it->ColorTex;
+        outOrm = it->OrmTex;
+        return;
+    }
+
+    PageStreaming::VirtualMaterialBundleHeader header{};
+    std::string ioError;
+    if (!PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(resolved, header, ioError) ||
+        header.Mips.empty())
+    {
+        return;
+    }
+
+    const uint8_t tailMip = static_cast<uint8_t>(header.Mips.size() - 1u);
+    std::vector<uint8_t> payload;
+    if (!PageStreaming::ReadVirtualMaterialPagePayloadFromFile(resolved, header, tailMip, 0u, 0u, payload,
+                                                               ioError))
+    {
+        return;
+    }
+
+    const size_t planeBytes = PageStreaming::VirtualMaterialPlaneBytes(header.Encoding);
+    if (payload.size() < planeBytes * 3u)
+        return;
+
+    const PageStreaming::VirtualMaterialMipDesc& tailDesc = header.Mips[tailMip];
+    const uint32_t logicalW =
+        std::clamp(tailDesc.Width, 1u, PageStreaming::kVirtualPageLogicalSize);
+    const uint32_t logicalH =
+        std::clamp(tailDesc.Height, 1u, PageStreaming::kVirtualPageLogicalSize);
+
+    std::vector<uint8_t> physicalRgba;
+    std::vector<uint8_t> croppedRgba;
+    CachedVmatTail entry{};
+    entry.FileSize = fileSize;
+    entry.MtimeTicks = mtimeTicks;
+
+    const std::span<const uint8_t> colorPlane(payload.data(), planeBytes);
+    if (DecodeVmatPlaneToRgba8(colorPlane, header.Encoding, physicalRgba))
+    {
+        CropGutterRgba8(physicalRgba, logicalW, logicalH, croppedRgba);
+        entry.ColorTex = UploadVmatTailTexture2D(
+            m_Device, logicalW, logicalH, Rendering::TextureFormat::RGBA8_SRGB, croppedRgba,
+            "DDGI.VmatTail.Color");
+    }
+
+    const std::span<const uint8_t> ormPlane(payload.data() + planeBytes * 2u, planeBytes);
+    if (DecodeVmatPlaneToRgba8(ormPlane, header.Encoding, physicalRgba))
+    {
+        CropGutterRgba8(physicalRgba, logicalW, logicalH, croppedRgba);
+        entry.OrmTex = UploadVmatTailTexture2D(
+            m_Device, logicalW, logicalH, Rendering::TextureFormat::RGBA8_UNORM, croppedRgba,
+            "DDGI.VmatTail.Orm");
+    }
+
+    if (const auto* existing = m_VmatTailCache.Find(cacheKey); existing != nullptr)
+    {
+        if (existing->ColorTex.IsValid())
+            m_Retired.push_back(RetiredResources{existing->ColorTex, {}, m_FrameClock});
+        if (existing->OrmTex.IsValid())
+            m_Retired.push_back(RetiredResources{existing->OrmTex, {}, m_FrameClock});
+    }
+    m_VmatTailCache.InsertOrAssign(cacheKey, entry);
+    outColor = entry.ColorTex;
+    outOrm = entry.OrmTex;
 }
 
 const DDGIMaterialMapAtlas::MaterialRecord& DDGIMaterialMapAtlas::GetRecordForMaterialSlot(
@@ -183,15 +381,29 @@ void DDGIMaterialMapAtlas::Refresh()
             MaterialRecord record{};
             material.GetTextureTransform(TextureSlot::kAlbedo, record.ScaleX, record.ScaleY,
                                          record.OffsetX, record.OffsetY);
-            record.AlbedoLayer = assignLayer(
-                AlbedoMapsEnabled() ? material.GetTexture(kAlbedoSlotName) : Rendering::TextureHandle{});
+            Rendering::TextureHandle albedoSrc =
+                AlbedoMapsEnabled() ? material.GetTexture(kAlbedoSlotName) : Rendering::TextureHandle{};
+            Rendering::TextureHandle metallicSrc =
+                MetallicMapsEnabled() ? material.GetTexture(kMetallicSlotName) : Rendering::TextureHandle{};
+            const std::string& vmatPath = material.GetVirtualMaterialBundlePath();
+            if (!vmatPath.empty() && ((AlbedoMapsEnabled() && !albedoSrc.IsValid()) ||
+                                      (MetallicMapsEnabled() && !metallicSrc.IsValid())))
+            {
+                Rendering::TextureHandle vmColor{};
+                Rendering::TextureHandle vmOrm{};
+                ResolveVmatTailTextures(vmatPath, vmColor, vmOrm);
+                if (AlbedoMapsEnabled() && !albedoSrc.IsValid())
+                    albedoSrc = vmColor;
+                if (MetallicMapsEnabled() && !metallicSrc.IsValid())
+                    metallicSrc = vmOrm;
+            }
+            record.AlbedoLayer = assignLayer(albedoSrc);
             record.EmissiveLayer =
                 material.IsTextureAwaited(kEmissiveSlotName)
                     ? kAwaitedLayer
                     : assignLayer(EmissiveMapsEnabled() ? material.GetTexture(kEmissiveSlotName)
                                                         : Rendering::TextureHandle{});
-            record.MetallicLayer = assignLayer(
-                MetallicMapsEnabled() ? material.GetTexture(kMetallicSlotName) : Rendering::TextureHandle{});
+            record.MetallicLayer = assignLayer(metallicSrc);
 
             if (records.size() <= slot)
                 records.resize(slot + 1);
@@ -424,6 +636,15 @@ void DDGIMaterialMapAtlas::ReleaseAll()
         m_Retired.push_back(RetiredResources{{}, m_TableBuffer, m_FrameClock});
     if (m_Sampler.IsValid())
         m_Device->DestroySampler(m_Sampler);
+    for (const auto& [cacheKey, cached] : m_VmatTailCache)
+    {
+        (void)cacheKey;
+        if (cached.ColorTex.IsValid())
+            m_Retired.push_back(RetiredResources{cached.ColorTex, {}, m_FrameClock});
+        if (cached.OrmTex.IsValid())
+            m_Retired.push_back(RetiredResources{cached.OrmTex, {}, m_FrameClock});
+    }
+    m_VmatTailCache.Clear();
     m_Texture     = {};
     m_TableBuffer = {};
     m_Sampler     = {};

@@ -46,6 +46,8 @@ struct VirtualMaterialBundleRegistration
     std::vector<uint8_t> PayloadBytes{};
     /// Preferred zero-copy shared payload bytes when bundle pages live in memory.
     std::shared_ptr<const std::vector<uint8_t>> SharedPayloadBytes{};
+    /// Optional filesystem path when backed by a `.vmat` file (used for live hot-reload).
+    std::filesystem::path SourceFilePath{};
     /// Optional callback for streaming or procedural page payload lookup when payload bytes are empty.
     VirtualMaterialPayloadProviderFn PayloadProvider{};
 };
@@ -149,6 +151,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     /// Sets the asset root directory for resolving relative `.vmat` bundle paths on materials.
     void SetAssetRoot(const std::filesystem::path& assetRoot);
+    const std::filesystem::path& AssetRoot() const { return m_AssetRoot; }
 
     /// Runtime debug overlay mode and global mip bias carried in the page-table directory header.
     void SetDebugMode(Rendering::ViewId viewId, VirtualMaterialDebugMode mode);
@@ -196,6 +199,10 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     /// Reads the bundle header from `filePath` and streams pages on demand without buffering full payload bytes.
     bool AdmitBundleFromFile(Rendering::ViewId viewId, const std::filesystem::path& filePath,
                              uint64_t conventionalDuplicateBytes = 0, uint32_t* outBundleId = nullptr);
+
+    /// Hot-reloads an already-admitted `.vmat` bundle from `filePath` across all matching pools,
+    /// refreshing its header/page directory and invalidating cached GPU pages. Returns pools reloaded.
+    uint32_t ReloadBundleFromFile(const std::filesystem::path& filePath);
 
     /// Removes `bundleId` from `viewId` and drops its page-table entries on the next sync.
     bool RemoveBundle(Rendering::ViewId viewId, uint32_t bundleId);

@@ -13,6 +13,7 @@
 #include "Engine/Rendering/MaterialVertexAnimation.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialBatchCook.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Inspectors/InspectorDragHelpers.h"
@@ -615,6 +616,12 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
                     return;
                 }
 
+                if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+                {
+                    if (auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+                        vm->ReloadBundleFromFile(outVmat);
+                }
+
                 MaterialDocument updated = doc;
                 updated.virtualMaterialBundle = bundleRel;
                 updated.virtualMaterialBundleId = bundleId;
@@ -717,6 +724,12 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
                         std::format("Baked {} ({}px) -> {}", graphRel, bakeUi->Resolution, bundleRel));
                 }
 
+                if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+                {
+                    if (auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+                        vm->ReloadBundleFromFile(outVmat);
+                }
+
                 MaterialDocument updated = doc;
                 updated.proceduralMaterialGraph = graphRel;
                 updated.virtualMaterialBundle = bundleRel;
@@ -730,6 +743,27 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
             }))
     {
         procBakeBtn->AddClass("inspector-button");
+    }
+
+    if (Button* cookAllBtn = InspectorUI::AddActionButton(
+            content, "material-vmat-batch-row", "Cook All .vmat Bundles",
+            [statusLine]()
+            {
+                const std::filesystem::path wsRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+                const AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+                Engine::Renderer::RenderServices* rs = EngineCore::GetInstance().GetRenderServices();
+                const Engine::Renderer::VirtualMaterialBatchCookStats batch =
+                    Engine::Renderer::CookProjectVirtualMaterialBundles(wsRoot, registry, rs, false);
+                if (statusLine)
+                {
+                    statusLine->SetText(std::format(
+                        "Batch: {} scanned, {} cooked, {} reused, {} failed",
+                        batch.MaterialsScanned, batch.BundlesCooked, batch.BundlesReused,
+                        batch.BundlesFailed));
+                }
+            }))
+    {
+        cookAllBtn->AddClass("inspector-button");
     }
 
     InspectorUI::AddControl(parent, std::move(section));

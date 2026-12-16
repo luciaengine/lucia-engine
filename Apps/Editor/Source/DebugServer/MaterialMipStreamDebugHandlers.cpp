@@ -7,6 +7,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialBatchCook.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
 #include "ProceduralMaterial/MaterialGraphPresets.h"
@@ -159,6 +160,9 @@ json HandleVirtualMaterialStats()
             {"pendingRetiredTableBuffers", view.PendingRetiredTableBuffers},
             {"totalPagesUploaded", view.TotalPagesUploaded},
             {"totalFeedbackRequestsProcessed", view.TotalFeedbackRequestsProcessed},
+            {"skippedUnchangedTableUploads", view.SkippedUnchangedTableUploads},
+            {"poolMigrationCount", view.PoolMigrationCount},
+            {"asyncFetchesInFlight", view.AsyncFetchesInFlight},
             {"activeUploadRingBytes", view.ActiveUploadRingBytes},
             {"estimatedPoolVramBytes", view.EstimatedPoolVramBytes},
             {"residentBundleIds", view.ResidentBundleIds},
@@ -353,6 +357,57 @@ json HandleBakeProceduralVirtualMaterial(const json& params)
     };
 }
 
+json HandleCookAllVirtualMaterials(const json& params)
+{
+    const std::filesystem::path wsRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+    if (wsRoot.empty())
+        return Editor::RefuseRequest("No workspace root is open");
+
+    const bool forceRecook = params.value("force", false);
+    const AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    Engine::Renderer::RenderServices* rs = EngineCore::GetInstance().GetRenderServices();
+    const Engine::Renderer::VirtualMaterialBatchCookStats stats =
+        Engine::Renderer::CookProjectVirtualMaterialBundles(wsRoot, registry, rs, forceRecook);
+
+    return json{
+        {"ok", stats.BundlesFailed == 0u},
+        {"materialsScanned", stats.MaterialsScanned},
+        {"bundlesCooked", stats.BundlesCooked},
+        {"bundlesReused", stats.BundlesReused},
+        {"bundlesFailed", stats.BundlesFailed},
+        {"bundlesReloaded", stats.BundlesReloaded},
+        {"errors", stats.Errors},
+    };
+}
+
+json HandleReloadVirtualMaterialBundle(const json& params)
+{
+    if (!params.contains("path") || !params["path"].is_string() ||
+        params["path"].get<std::string>().empty())
+    {
+        return Editor::RefuseRequest("Missing required parameter: path");
+    }
+
+    auto* rs = EngineCore::GetInstance().GetRenderServices();
+    if (!rs)
+        return Editor::RefuseRequest("No render services: the renderer has not started");
+    auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
+    if (!vm)
+        return Editor::RefuseRequest("VirtualMaterialRenderFeature is not active");
+
+    std::filesystem::path bundlePath(params["path"].get<std::string>());
+    if (bundlePath.is_relative())
+    {
+        const std::filesystem::path assetRoot =
+            EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
+        if (!assetRoot.empty())
+            bundlePath = assetRoot / bundlePath;
+    }
+
+    const uint32_t reloaded = vm->ReloadBundleFromFile(bundlePath);
+    return json{{"ok", true}, {"path", bundlePath.generic_string()}, {"reloadedPools", reloaded}};
+}
+
 } // namespace
 
 void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
@@ -371,6 +426,14 @@ void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
     server.RegisterHandler("virtual_material_bake_procedural",
                            [](const EditorDebugServer::RequestContext& ctx) -> json
                            { return HandleBakeProceduralVirtualMaterial(ctx.params); });
+    // cook_all_virtual_materials — batch-cook all .material virtualMaterialBundle assets in the project.
+    server.RegisterHandler("cook_all_virtual_materials",
+                           [](const EditorDebugServer::RequestContext& ctx) -> json
+                           { return HandleCookAllVirtualMaterials(ctx.params); });
+    // reload_virtual_material_bundle — reload an on-disk .vmat bundle across active GPU pools.
+    server.RegisterHandler("reload_virtual_material_bundle",
+                           [](const EditorDebugServer::RequestContext& ctx) -> json
+                           { return HandleReloadVirtualMaterialBundle(ctx.params); });
 }
 
 } // namespace GameEngine
