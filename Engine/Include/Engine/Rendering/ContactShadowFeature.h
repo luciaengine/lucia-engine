@@ -17,6 +17,15 @@ namespace GameEngine::Engine::Renderer
 
 class RenderServices;
 
+struct ContactShadowReceiverEntry
+{
+    uint64_t EntityBits = 0u;
+    ContactShadowReceiverDesc Receiver{};
+    float Strength = 1.0f;
+    float HeightTolerance = 0.25f;
+    float EdgeFadeUV = 0.05f;
+};
+
 struct ContactShadowWorldSnapshot
 {
     bool HasReceiver = false;
@@ -24,6 +33,8 @@ struct ContactShadowWorldSnapshot
     float Strength = 1.0f;
     float HeightTolerance = 0.25f;
     float EdgeFadeUV = 0.05f;
+    /// Multi-receiver list (takes precedence over single-receiver fields when non-empty).
+    std::vector<ContactShadowReceiverEntry> Receivers;
     std::vector<ContactShadowFootprint> StaticCasters;
     std::vector<ContactShadowFootprint> DynamicCasters;
 };
@@ -41,28 +52,36 @@ struct ContactShadowGpuBinding
     bool UploadedThisFrame = false;
 };
 
-/// Per-world GPU contact-shadow feature: caches static footprint rasterization across frames,
-/// composites dynamic footprints only on change, and uploads R8_UNORM visibility via RenderGraph.
+/// Per-world GPU contact-shadow feature: manages up to kMaxReceiversPerWorld receiver maps per
+/// world, caches static footprint rasterization across frames, composites dynamic footprints only
+/// on change, and uploads R8_UNORM visibility via RenderGraph persistent textures.
 class ContactShadowFeature final : public IRenderFeature
 {
 public:
+    static constexpr uint32_t kMaxReceiversPerWorld = 4u;
+
     ~ContactShadowFeature() override = default;
 
     void SyncWorld(RenderServices& services, uint64_t worldId, const ContactShadowWorldSnapshot& snapshot);
     void ClearWorld(uint64_t worldId);
     bool HasReceiver(uint64_t worldId) const;
+    uint32_t GetReceiverCount(uint64_t worldId) const;
     float SampleWorld(uint64_t worldId, float worldX, float worldZ) const;
     uint64_t GetRevision(uint64_t worldId) const;
     uint64_t GetStaticBakeCount(uint64_t worldId) const;
 
-    /// Imports the world's persistent R8_UNORM contact-shadow texture into `frame`, scheduling a
-    /// staging copy pass only when CPU revision advanced ahead of the GPU copy.
+    /// Imports the first receiver's persistent R8_UNORM contact-shadow texture into `frame`.
     bool DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                          ContactShadowGpuBinding& outBinding);
 
+    /// Imports all active receivers' persistent R8_UNORM contact-shadow textures for `worldId`.
+    bool DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                             std::vector<ContactShadowGpuBinding>& outBindings);
+
 private:
-    struct WorldState
+    struct ReceiverState
     {
+        uint64_t EntityBits = 0u;
         ContactShadowMap Map;
         float Strength = 1.0f;
         float HeightTolerance = 0.25f;
@@ -78,6 +97,14 @@ private:
         std::string PoolName;
         Rendering::TextureHandle LastPhysicalHandle{};
     };
+
+    struct WorldState
+    {
+        FlatMap<uint64_t, ReceiverState> Receivers;
+    };
+
+    bool DeclareReceiverUploadRG(Rendering::RenderGraph::RGFrame& frame, Rendering::IDevice& device,
+                                 ReceiverState& state, ContactShadowGpuBinding& outBinding);
 
     RenderServices* m_Services = nullptr;
     mutable std::mutex m_Mutex;

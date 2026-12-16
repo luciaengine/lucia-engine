@@ -465,19 +465,29 @@ void AONode::DeclareForView(ViewDeclare& d)
 
     if (hasContactShadow)
     {
-        ContactShadowGpuBinding binding{};
-        if (contactFeature->DeclareUploadRG(d.Frame, d.View.worldId, binding) && binding.Texture.IsValid())
+        std::vector<ContactShadowGpuBinding> bindings;
+        if (contactFeature->DeclareAllUploadsRG(d.Frame, d.View.worldId, bindings))
         {
-            const auto contactOut = d.Frame.CreateTexture("ContactShadow.AOOut", fullDesc);
-            if (contactOut.IsValid())
+            RenderGraph::RGTexture currentOut = aoResult;
+            for (size_t idx = 0; idx < bindings.size(); ++idx)
             {
+                const auto& binding = bindings[idx];
+                if (!binding.Texture.IsValid())
+                    continue;
+                const std::string outName = "ContactShadow.AOOut." + std::to_string(idx);
+                const auto contactOut = d.Frame.CreateTexture(outName.c_str(), fullDesc);
+                if (!contactOut.IsValid())
+                    continue;
+
                 const auto contactMap = binding.Texture;
                 const auto boundsXZ = binding.BoundsXZ;
                 const auto receiverParams = binding.ReceiverParams;
-                const bool hasIn = aoResult.IsValid();
-                const auto aoInTex = hasIn ? aoResult : depth;
+                const bool hasIn = currentOut.IsValid();
+                const auto aoInTex = hasIn ? currentOut : depth;
+                const std::string passTag = idx == 0 ? std::string("ContactShadowApply")
+                                                     : ("ContactShadowApply" + std::to_string(idx));
                 d.Frame.AddComputePass(
-                    d.PassName("ContactShadowApply").c_str(), PassPhase::kDefault,
+                    d.PassName(passTag.c_str()).c_str(), PassPhase::kDefault,
                     [this, depth, contactMap, aoInTex, contactOut, hasIn](RenderGraph::RGPassBuilder& p)
                     {
                         p.UsePipeline(m_ContactShadowShader.Pipeline);
@@ -538,7 +548,11 @@ void AONode::DeclareForView(ViewDeclare& d)
                         cl->BindDescriptorSet(0, ds, pipe);
                         cl->Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1u);
                     });
-                d.PublishTexture(m_OutputKey, contactOut);
+                currentOut = contactOut;
+            }
+            if (currentOut.IsValid())
+            {
+                d.PublishTexture(m_OutputKey, currentOut);
                 return;
             }
         }
