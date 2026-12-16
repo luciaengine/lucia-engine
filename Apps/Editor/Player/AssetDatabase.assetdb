@@ -8,3 +8,9 @@
 #
 {"format":"assetdb","version":2}
 {"guid":"85dc98d2-9d86-4a50-b183-109a0b59c2f8","path":"Scenes/ShadowStress.scene","type":"Scene"}
+{"guid":"a53adc30-f203-4217-a918-7a96873f2a5d","path":"Scenes/PenumbraRig.scene","type":"Scene"}
+{"guid":"63b175e7-481c-4d57-932c-0f7560110db3","path":"Scenes/P-50.scene","type":"Scene"}
+{"guid":"59979104-3371-480a-b71f-2f31941653b9","path":"Scenes/ShadowCutRepro.scene","type":"Scene"}
+{"guid":"7601a6af-321b-478f-9854-9108f99f0563","path":"Scenes/ShadowCutRepro-live.scene","type":"Scene"}
+{"guid":"90cfdc95-53cc-40e9-aa68-7fbd078f9d00","path":"Scenes/P-600.scene","type":"Scene"}
+{"guid":"2cea4d9d-9a32-423a-a698-4b1435b7e9d6","path":"Scenes/P-2.scene","type":"Scene"}

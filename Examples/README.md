@@ -16,4 +16,11 @@ Engine API usage that a test already covers belongs in that test, not here.
 
 ## Editor scenes
 
+Open any of these scenes from Lucia Editor (`File -> Open Scene...` or `--project Apps/Editor/Player --scene <path>`):
+
+| Scene | What it shows |
+|---|---|
+| `Examples/Scenes/StormCoastWeatherDemo.scene` | Stormy coastal CBT terrain overlook with rain shelter puddle contrast, `WeatherManager`-driven thunderhead `VolumetricClouds` morphology and `OceanRenderer` wind speed, OpenPBR Specular AA / SSSR showcase spheres, HZB Contact GI + DDGI, and anti-ringing CAS. |
+| `Examples/Scenes/NightSkyMilkyWayDemo.scene` | Moonlit observatory courtyard showcasing the procedural Milky Way band and Great Rift (`SkyEnvironment.MilkyWayIntensity`), cloud panorama IBL, warm lantern DDGI bounce + HZB Contact GI, SSSR, and anti-ringing CAS. |
+
 [Station courtyard weather demo](../Tests/EditorHarness/planar-rain/README.md#station-courtyard-weather-demo) shows rain, snow, hail, mist and puddle reflections. Two iron gates show how overhead shelter affects wetness and long-term rust.

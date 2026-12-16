@@ -642,6 +642,12 @@ TEST(CBTLayout, GlslMirrorsTheOrmMetallicFlagBit)
     // whole flag was in before the ORM sampling landed.
     EXPECT_TRUE(std::regex_search(src, std::regex(R"(Flags\s*&\s*CBT_MATFLAG_ORM_HAS_METALLIC)")))
         << "cbt_surface.glsl declares the metallic flag but never tests it";
+
+    // The forward Light UBO exposes uTimeParams (not Light.time).
+    EXPECT_NE(src.find("Light.uTimeParams.x"), std::string::npos)
+        << "cbt_surface.glsl should pass Light.uTimeParams.x to GE_WaterRippleNormal";
+    EXPECT_EQ(src.find("Light.time"), std::string::npos)
+        << "cbt_surface.glsl references non-existent Light.time";
 #else
     GTEST_SKIP() << "CBT_SHADER_SOURCE_DIR not defined";
 #endif

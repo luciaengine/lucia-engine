@@ -2470,6 +2470,11 @@ StarPropertyResult ApplyStarProperty(Components::SkyEnvironment& c, std::string_
         if (!ParseFloat(value, c.StarSpikeLength, outError))
             return StarPropertyResult::Failed;
     }
+    else if (property == "milkywayintensity")
+    {
+        if (!ParseFloat(value, c.MilkyWayIntensity, outError))
+            return StarPropertyResult::Failed;
+    }
     else if (property == "starobserver")
     {
         if (!ParseStarObserver(value, c.StarObserver, outError))
@@ -2630,6 +2635,7 @@ class SkyEnvironmentSchema final : public ISceneComponentSchema
         outLines.push_back(std::string("SkyEnvironment.StarCoreScale = ") + FormatFloat(c->StarCoreScale));
         outLines.push_back(std::string("SkyEnvironment.StarSpikes = ") + FormatFloat(c->StarSpikes));
         outLines.push_back(std::string("SkyEnvironment.StarSpikeLength = ") + FormatFloat(c->StarSpikeLength));
+        outLines.push_back(std::string("SkyEnvironment.MilkyWayIntensity = ") + FormatFloat(c->MilkyWayIntensity));
         outLines.push_back(std::string("SkyEnvironment.StarShape = ") + std::string(StarShapeName(c->StarShape)));
         outLines.push_back(std::string("SkyEnvironment.StarObserver = ") + std::string(StarObserverName(c->StarObserver)));
     }
