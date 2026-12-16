@@ -98,7 +98,7 @@ struct InstanceData
 struct WeatherLightLanes
 {
     vec4 uWeatherWindCount;
-    vec4 uWeatherWind[1];
+    vec4 uWeatherWind[7];
 };
 WeatherLightLanes Light;
 struct LegacyMaterialLanes
@@ -141,7 +141,8 @@ void main()
     uint spatialIndex = shapeIndex / 384u;
 
     Light.uWeatherWindCount = vec4(0.0);
-    Light.uWeatherWind[0] = vec4(0.0);
+    for (int i = 0; i < 7; ++i)
+        Light.uWeatherWind[i] = vec4(0.0);
     Mat.uParams1 = vec4(windDir * magnitude, 1.0);
     Mat.uParams2 = vec4(1.0, spatialIndex == 0u ? 1.0 : 4.0, 10.0, 0.0);
     aUV0 = uvs[uvIndex];

@@ -54,6 +54,24 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
                                dot(basis[2], basis[2]));
         wind = Mat.uParams1.xyz * sqrt(basisLenSq);
     }
+    else if (GE_WEATHER_LIGHT.uWeatherWindCount.x < 1.5 &&
+             GE_WEATHER_LIGHT.uWeatherWind[5].w >= 0.5 &&
+             GE_WEATHER_LIGHT.uWeatherWind[6].y > 0.5 &&
+             GE_WEATHER_LIGHT.uWeatherWind[4].w >= 1.0)
+    {
+        // Single global override wind volume at full weight: resolved world velocity, frequency,
+        // and gust scale come directly from volume 0 without transforming authored wind to world
+        // space or evaluating spatial shape bounds in GE_ResolveWeatherWind.
+        vec3 worldVelocity = GE_WEATHER_LIGHT.uWeatherWind[4].xyz;
+        vec3 invBasisLen = vec3(inversesqrt(dot(basis[0], basis[0])),
+                                inversesqrt(dot(basis[1], basis[1])),
+                                inversesqrt(dot(basis[2], basis[2])));
+        wind = vec3(dot(worldVelocity, basis[0]),
+                    dot(worldVelocity, basis[1]),
+                    dot(worldVelocity, basis[2])) * invBasisLen * strengthScale;
+        frequency = max(GE_WEATHER_LIGHT.uWeatherWind[5].y, 0.0);
+        spatialScale = max(GE_WEATHER_LIGHT.uWeatherWind[5].z, 0.001);
+    }
     else
     {
         // The authored wind turns and scales with the tree; the volumes blend over it in

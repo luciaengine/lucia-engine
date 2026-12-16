@@ -1372,3 +1372,17 @@ TEST(EZTreeShaderContract, LeavesFastPathSkipsStochasticCoverageWhenBaked)
     EXPECT_LT(elsePos, stochasticPos);
     EXPECT_NE(leaves.find("boundShape ? GE_EZTreeLeafAlpha(albedo) : leafAlpha"), std::string::npos);
 }
+
+TEST(EZTreeShaderContract, WindModifierFastPathsSingleGlobalOverrideVolume)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string wind =
+        ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl");
+    ASSERT_FALSE(wind.empty());
+    const size_t globalFastPos = wind.find("GE_WEATHER_LIGHT.uWeatherWindCount.x < 1.5");
+    const size_t resolvePos = wind.find("GE_ResolveWeatherWind");
+    ASSERT_NE(globalFastPos, std::string::npos);
+    ASSERT_NE(resolvePos, std::string::npos);
+    EXPECT_LT(globalFastPos, resolvePos);
+    EXPECT_NE(wind.find("GE_WEATHER_LIGHT.uWeatherWind[5].w >= 0.5"), std::string::npos);
+}
