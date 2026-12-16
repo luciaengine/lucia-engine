@@ -407,19 +407,21 @@ size_t ComputePixelByteStride(GLenum format, GLenum type)
 }
 
 void ApplyUnpackPixelTransforms(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, GLenum format,
-                                GLenum type, bool flipY, bool premulAlpha)
+                                GLenum type, bool flipY, bool premulAlpha, uint32_t depth = 1u)
 {
-    if (pixels.empty() || width == 0u || height == 0u)
+    if (pixels.empty() || width == 0u || height == 0u || depth == 0u)
         return;
     const size_t pixelBytes = ComputePixelByteStride(format, type);
     if (pixelBytes == 0u)
         return;
     const size_t rowBytes = static_cast<size_t>(width) * pixelBytes;
-    if (pixels.size() < rowBytes * height)
+    const size_t sliceBytes = rowBytes * static_cast<size_t>(height);
+    const size_t totalBytes = sliceBytes * static_cast<size_t>(depth);
+    if (pixels.size() < totalBytes)
         return;
     if (premulAlpha && format == GL_RGBA && type == GL_UNSIGNED_BYTE)
     {
-        for (size_t i = 0; i + 3u < pixels.size(); i += 4u)
+        for (size_t i = 0; i + 3u < totalBytes; i += 4u)
         {
             const uint32_t a = pixels[i + 3u];
             if (a < 255u)
@@ -433,13 +435,17 @@ void ApplyUnpackPixelTransforms(std::vector<uint8_t>& pixels, uint32_t width, ui
     if (flipY && height > 1u)
     {
         std::vector<uint8_t> tmp(rowBytes);
-        for (uint32_t y = 0; y < height / 2u; ++y)
+        for (uint32_t z = 0; z < depth; ++z)
         {
-            uint8_t* top = pixels.data() + static_cast<size_t>(y) * rowBytes;
-            uint8_t* bot = pixels.data() + static_cast<size_t>(height - 1u - y) * rowBytes;
-            std::memcpy(tmp.data(), top, rowBytes);
-            std::memcpy(top, bot, rowBytes);
-            std::memcpy(bot, tmp.data(), rowBytes);
+            uint8_t* sliceBase = pixels.data() + static_cast<size_t>(z) * sliceBytes;
+            for (uint32_t y = 0; y < height / 2u; ++y)
+            {
+                uint8_t* top = sliceBase + static_cast<size_t>(y) * rowBytes;
+                uint8_t* bot = sliceBase + static_cast<size_t>(height - 1u - y) * rowBytes;
+                std::memcpy(tmp.data(), top, rowBytes);
+                std::memcpy(top, bot, rowBytes);
+                std::memcpy(bot, tmp.data(), rowBytes);
+            }
         }
     }
 }
@@ -625,6 +631,7 @@ bool NativeWebGL2Context::EnsureGlContext(uint32_t width, uint32_t height, std::
     glGenVertexArrays(1, &m_Gl->FallbackVao);
     glBindVertexArray(m_Gl->FallbackVao);
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    glEnable(GL_PROGRAM_POINT_SIZE);
 
     if (!ResizeDefaultFboIfNeeded(width, height))
     {
@@ -2288,8 +2295,11 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         size_t srcOffset = 0;
         if (argc >= 11) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[10]); srcOffset = static_cast<size_t>(std::max<int64_t>(0, o)); }
         std::vector<uint8_t> pixels; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (!JS_IsNull(argv[9]) && !JS_IsUndefined(argv[9]))
+        if (!JS_IsNull(argv[9]) && !JS_IsUndefined(argv[9])) {
             ExtractArrayDataView(ctx, argv[9], srcOffset, 0, false, pixels, ptr, bytes);
+            if (!pixels.empty() && w > 0 && h > 0 && d > 0)
+                ApplyUnpackPixelTransforms(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), format, type, self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha, static_cast<uint32_t>(d));
+        }
         glTexImage3D(target, level, static_cast<GLint>(internalFmt), w, h, d, border, format, NormalizeGlType(type), ptr ? pixels.data() : nullptr);
         return JS_UNDEFINED;
     }, 10);
@@ -2306,8 +2316,11 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         size_t srcOffset = 0;
         if (argc >= 12) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[11]); srcOffset = static_cast<size_t>(std::max<int64_t>(0, o)); }
         std::vector<uint8_t> pixels; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[10], srcOffset, 0, false, pixels, ptr, bytes) && ptr)
+        if (ExtractArrayDataView(ctx, argv[10], srcOffset, 0, false, pixels, ptr, bytes) && ptr) {
+            if (w > 0 && h > 0 && d > 0)
+                ApplyUnpackPixelTransforms(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), format, type, self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha, static_cast<uint32_t>(d));
             glTexSubImage3D(target, level, xoff, yoff, zoff, w, h, d, format, NormalizeGlType(type), pixels.data());
+        }
         return JS_UNDEFINED;
     }, 11);
 
@@ -2537,13 +2550,27 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         int32_t x = 0, y = 0, w = 0, h = 0; uint32_t fmt = GL_RGBA, type = GL_UNSIGNED_BYTE;
         JS_ToInt32(ctx, &x, argv[0]); JS_ToInt32(ctx, &y, argv[1]); JS_ToInt32(ctx, &w, argv[2]); JS_ToInt32(ctx, &h, argv[3]);
         JS_ToUint32(ctx, &fmt, argv[4]); JS_ToUint32(ctx, &type, argv[5]);
+        if (JS_IsNumber(argv[6])) {
+            int64_t pboOffset = 0;
+            JS_ToInt64(ctx, &pboOffset, argv[6]);
+            glReadPixels(x, y, w, h, fmt, NormalizeGlType(type), reinterpret_cast<void*>(std::max<int64_t>(0, pboOffset)));
+            return JS_UNDEFINED;
+        }
+        size_t dstElemOffset = 0;
+        if (argc >= 8) {
+            int64_t o = 0;
+            JS_ToInt64(ctx, &o, argv[7]);
+            dstElemOffset = static_cast<size_t>(std::max<int64_t>(0, o));
+        }
         size_t bo = 0, bl = 0, bpe = 0;
         JSValue ab = JS_GetTypedArrayBuffer(ctx, argv[6], &bo, &bl, &bpe);
         if (!JS_IsException(ab)) {
             size_t backingSz = 0;
             uint8_t* raw = JS_GetArrayBuffer(ctx, &backingSz, ab);
-            if (raw && bo + bl <= backingSz)
-                glReadPixels(x, y, w, h, fmt, NormalizeGlType(type), raw + bo);
+            const size_t elemSz = std::max<size_t>(1u, bpe);
+            const size_t dstByteOffset = dstElemOffset * elemSz;
+            if (raw && dstByteOffset < bl && bo + bl <= backingSz)
+                glReadPixels(x, y, w, h, fmt, NormalizeGlType(type), raw + bo + dstByteOffset);
             JS_FreeValue(ctx, ab);
         } else {
             JSValue exc = JS_GetException(ctx);

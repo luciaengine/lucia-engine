@@ -6137,4 +6137,276 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneComponentRemainsCompactAndRoundTripsOutOfL
     std::filesystem::remove_all(tempDir, ec);
 }
 
+TEST(ThreeJsRuntimeTests, GlslTranspilerCompilesIntegerAndShadowSamplersAndExplicitInstanceMatrix)
+{
+    static constexpr const char* kVs300 = R"GLSL(
+        #version 300 es
+        precision highp float;
+        in vec3 position;
+        in vec2 uv;
+        in mat4 instanceMatrix;
+        in vec4 aTint;
+        out vec2 vUv;
+        out vec4 vTint;
+        void main() {
+            vUv = uv;
+            vTint = aTint;
+            gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }
+    )GLSL";
+
+    static constexpr const char* kFs300 = R"GLSL(
+        #version 300 es
+        precision highp float;
+        precision highp usampler2D;
+        precision highp isampler3D;
+        precision highp sampler2DShadow;
+        in vec2 vUv;
+        in vec4 vTint;
+        uniform usampler2D uIds;
+        uniform isampler3D uVoxels;
+        uniform sampler2DShadow uShadow;
+        uniform sampler2DArray uLayers;
+        layout(location = 0) out vec4 fragColor;
+        void main() {
+            uvec4 id = texture(uIds, vUv);
+            ivec4 vox = textureLod(uVoxels, vec3(vUv, 0.5), 0.0);
+            float sh = texture(uShadow, vec3(vUv, 0.5));
+            vec4 layer = texture(uLayers, vec3(vUv, 1.0));
+            fragColor = vec4((float(id.r) + float(vox.r)) * 0.01 + layer.rgb * sh * vTint.rgb, 1.0);
+        }
+    )GLSL";
+
+    const TranspiledProgram prog = GlslTranspiler::Transpile(kVs300, kFs300);
+    ASSERT_TRUE(prog.Success) << prog.Error;
+    EXPECT_TRUE(prog.UsesInstanceMatrix);
+    EXPECT_EQ(prog.Samplers.size(), 4u);
+    EXPECT_TRUE(prog.Uniforms.empty());
+
+    if (Rendering::ShaderCompileService::IsCompilerAvailable())
+    {
+        const std::filesystem::path cacheRoot =
+            std::filesystem::temp_directory_path() / "lucia_threejs_glsl300_int_shadow_cache";
+        std::error_code ec;
+        std::filesystem::remove_all(cacheRoot, ec);
+        std::filesystem::create_directories(cacheRoot, ec);
+        CompileTranspiledPairToSpirV("ThreeJs.Glsl300EsIntShadowSamplers", prog, cacheRoot);
+        std::filesystem::remove_all(cacheRoot, ec);
+    }
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGL2RunsRealThreeJsPmremInstancedMeshData3DTextureAndPoints)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    if (!std::filesystem::exists(sourceRoot / "Apps/WebLibrary/ts/node_modules/three/build/three.module.js"))
+        GTEST_SKIP() << "three.module.js not present";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_webgl2_pmrem_instanced_3d_points_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as THREE from 'three/__raw__';
+
+const canvas = document.createElement('canvas');
+const gl = canvas.getContext('webgl2');
+if (!(gl instanceof WebGL2RenderingContext)) {
+    throw new Error('Expected native WebGL2RenderingContext');
+}
+canvas.width = 128;
+canvas.height = 128;
+
+const renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false });
+renderer.setSize(128, 128, false);
+
+// 1. Real THREE.PMREMGenerator from an emissive yellow room scene (exercises CubeCamera / PMREM cubemap passes).
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+envScene.background = new THREE.Color(0xffee22);
+const envBox = new THREE.Mesh(
+    new THREE.BoxGeometry(10, 10, 10),
+    new THREE.MeshBasicMaterial({ color: 0xffee22, side: THREE.BackSide })
+);
+envScene.add(envBox);
+const pmremRT = pmrem.fromScene(envScene, 0.02);
+pmrem.dispose();
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.environment = pmremRT.texture;
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+camera.position.set(0, 0, 2);
+
+// Top-left quadrant [-1..0, 0..1]: pure metallic PBR plane lit ONLY by scene.environment (no scene lights!).
+const iblQuad = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.9, 0.9),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1.0, roughness: 0.12 })
+);
+iblQuad.position.set(-0.5, 0.5, 0.0);
+scene.add(iblQuad);
+
+// 2. Top-right quadrant [0..1, 0..1]: THREE.InstancedMesh + GLSL3 RawShaderMaterial + Data3DTexture (sampler3D)
+//    + GLSL 300 es packUnorm2x16/unpackUnorm2x16 round-trip.
+const volData = new Uint8Array(2 * 2 * 2 * 4);
+for (let i = 0; i < 4; ++i) {
+    // z = 0: red
+    volData[i * 4 + 0] = 255; volData[i * 4 + 3] = 255;
+    // z = 1: cyan
+    volData[16 + i * 4 + 1] = 255; volData[16 + i * 4 + 2] = 255; volData[16 + i * 4 + 3] = 255;
+}
+const volTex = new THREE.Data3DTexture(volData, 2, 2, 2);
+volTex.minFilter = THREE.NearestFilter;
+volTex.magFilter = THREE.NearestFilter;
+volTex.needsUpdate = true;
+
+const instMat = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { uVolume: { value: volTex } },
+    vertexShader: `
+        in vec3 position;
+        in mat4 instanceMatrix;
+        uniform mat4 modelViewMatrix;
+        uniform mat4 projectionMatrix;
+        flat out int vInstId;
+        void main() {
+            vInstId = gl_InstanceID;
+            gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        precision highp float;
+        precision highp sampler3D;
+        uniform sampler3D uVolume;
+        flat in int vInstId;
+        out vec4 fragColor;
+        void main() {
+            float zCoord = (vInstId == 0) ? 0.25 : 0.75;
+            vec4 sampleColor = texture(uVolume, vec3(0.5, 0.5, zCoord));
+            uint packed = packUnorm2x16(sampleColor.rg);
+            vec2 unpacked = unpackUnorm2x16(packed);
+            fragColor = vec4(unpacked, sampleColor.b, 1.0);
+        }
+    `,
+});
+const instMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.42, 0.9), instMat, 2);
+const m0 = new THREE.Matrix4().makeTranslation(0.25, 0.5, 0.0);
+const m1 = new THREE.Matrix4().makeTranslation(0.75, 0.5, 0.0);
+instMesh.setMatrixAt(0, m0);
+instMesh.setMatrixAt(1, m1);
+instMesh.instanceMatrix.needsUpdate = true;
+scene.add(instMesh);
+
+// 3. Bottom-left quadrant [-1..0, -1..0]: THREE.Points with size=24 (requires GL_PROGRAM_POINT_SIZE on GL 4.1 Core).
+const ptGeo = new THREE.BufferGeometry();
+ptGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0.0], 3));
+const ptMat = new THREE.PointsMaterial({ color: 0x00ff00, size: 24, sizeAttenuation: false });
+scene.add(new THREE.Points(ptGeo, ptMat));
+
+// 4. Bottom-right quadrant [0..1, -1..0]: DataArrayTexture uploaded via texSubImage3D with UNPACK_FLIP_Y_WEBGL=true.
+//    Row 0 = magenta (255,0,255), Row 1 = blue (0,0,255); with flipY=true, top half (uv.y=1) is magenta.
+const flipArrData = new Uint8Array([
+    // slice 0, row 0 (magenta)
+    255, 0, 255, 255,  255, 0, 255, 255,
+    // slice 0, row 1 (blue)
+      0, 0, 255, 255,    0, 0, 255, 255,
+]);
+const flipArrTex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D_ARRAY, flipArrTex);
+gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 2, 2, 1);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, 2, 2, 1, gl.RGBA, gl.UNSIGNED_BYTE, flipArrData);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+
+// Render the scene first, then verify gl.readPixels with WebGL 2 dstOffset (8th argument) on the live canvas!
+renderer.render(scene, camera);
+
+// Verify UNPACK_FLIP_Y_WEBGL on TEXTURE_2D_ARRAY by attaching slice 0 to an FBO and reading row 1 (top, y=1).
+const checkFbo = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, checkFbo);
+gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, flipArrTex, 0, 0);
+const slicePx = new Uint8Array(8); // first 4 bytes must stay 0; dstOffset=4 writes into bytes 4..7!
+gl.readPixels(0, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, slicePx, 4);
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+gl.deleteFramebuffer(checkFbo);
+gl.deleteTexture(flipArrTex);
+
+if (slicePx[0] !== 0 || slicePx[1] !== 0 || slicePx[2] !== 0 || slicePx[3] !== 0) {
+    throw new Error('readPixels dstOffset clobbered prefix bytes: ' + Array.from(slicePx).join(','));
+}
+if (slicePx[4] < 200 || slicePx[5] > 20 || slicePx[6] < 200 || slicePx[7] < 200) {
+    throw new Error('texSubImage3D UNPACK_FLIP_Y_WEBGL or readPixels dstOffset failed: ' + Array.from(slicePx).join(','));
+}
+
+const err = gl.getError();
+if (err !== 0) {
+    throw new Error('GL error after PMREM+InstancedMesh+Data3DTexture+Points render: 0x' + err.toString(16));
+}
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {128, 128, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+
+    auto px = [&](uint32_t x, uint32_t y) -> std::array<uint8_t, 4> {
+        const size_t i = (size_t(y) * 128u + x) * 4u;
+        return {rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]};
+    };
+
+    // 1. Top-left (32, 32): metallic quad lit by yellow PMREM environment -> warm yellow (R & G bright, B low).
+    const auto ibl = px(32, 32);
+    EXPECT_GT(ibl[0], 140u) << "PMREM metallic quad R channel too dark";
+    EXPECT_GT(ibl[1], 120u) << "PMREM metallic quad G channel too dark";
+    EXPECT_LT(ibl[2], 120u) << "PMREM metallic quad B channel unexpected";
+
+    // 2. Top-right left instance (80, 32): Data3DTexture z=0 -> RED.
+    const auto inst0 = px(80, 32);
+    EXPECT_GT(inst0[0], 200u);
+    EXPECT_LT(inst0[1], 30u);
+    EXPECT_LT(inst0[2], 30u);
+
+    // 2b. Top-right right instance (112, 32): Data3DTexture z=1 -> CYAN.
+    const auto inst1 = px(112, 32);
+    EXPECT_LT(inst1[0], 30u);
+    EXPECT_GT(inst1[1], 200u);
+    EXPECT_GT(inst1[2], 200u);
+
+    // 3. Bottom-left (32, 96) + offset (38, 102): 24px green point must cover an offset pixel 6px from center!
+    const auto ptCenter = px(32, 96);
+    const auto ptOffset = px(38, 102);
+    EXPECT_GT(ptCenter[1], 200u) << "Points center pixel missing";
+    EXPECT_GT(ptOffset[1], 200u) << "GL_PROGRAM_POINT_SIZE not active: 24px point only drew 1px";
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
 } // namespace

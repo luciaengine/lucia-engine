@@ -110,7 +110,7 @@ bool IsThreeBuiltinAttribute(std::string_view name)
 
 bool IsSamplerType(std::string_view type)
 {
-    return type.starts_with("sampler");
+    return type.starts_with("sampler") || type.starts_with("isampler") || type.starts_with("usampler");
 }
 
 struct ParsedDecl
@@ -775,10 +775,29 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
         oss << "vec4 _ge_tex(samplerCube s, vec3 dir) { return texture(s, dir); }\n"
             << "vec4 _ge_tex(sampler3D s, vec3 uvw) { return texture(s, uvw); }\n"
             << "vec4 _ge_tex(sampler2DArray s, vec3 uvw) { return texture(s, uvw); }\n"
+            << "ivec4 _ge_tex(isampler2D s, vec2 uv) { return texture(s, vec2(uv.x, 1.0 - uv.y)); }\n"
+            << "uvec4 _ge_tex(usampler2D s, vec2 uv) { return texture(s, vec2(uv.x, 1.0 - uv.y)); }\n"
+            << "ivec4 _ge_tex(isamplerCube s, vec3 dir) { return texture(s, dir); }\n"
+            << "uvec4 _ge_tex(usamplerCube s, vec3 dir) { return texture(s, dir); }\n"
+            << "ivec4 _ge_tex(isampler3D s, vec3 uvw) { return texture(s, uvw); }\n"
+            << "uvec4 _ge_tex(usampler3D s, vec3 uvw) { return texture(s, uvw); }\n"
+            << "ivec4 _ge_tex(isampler2DArray s, vec3 uvw) { return texture(s, uvw); }\n"
+            << "uvec4 _ge_tex(usampler2DArray s, vec3 uvw) { return texture(s, uvw); }\n"
+            << "float _ge_tex(sampler2DShadow s, vec3 uvw) { return texture(s, vec3(uvw.x, 1.0 - uvw.y, uvw.z)); }\n"
+            << "float _ge_tex(samplerCubeShadow s, vec4 dirRef) { return texture(s, dirRef); }\n"
+            << "float _ge_tex(sampler2DArrayShadow s, vec4 uvwRef) { return texture(s, uvwRef); }\n"
             << "vec4 _ge_texLod(sampler2D s, vec2 uv, float lod) { return textureLod(s, vec2(uv.x, 1.0 - uv.y), lod); }\n"
             << "vec4 _ge_texLod(samplerCube s, vec3 dir, float lod) { return textureLod(s, dir, lod); }\n"
             << "vec4 _ge_texLod(sampler3D s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n"
-            << "vec4 _ge_texLod(sampler2DArray s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n\n";
+            << "vec4 _ge_texLod(sampler2DArray s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n"
+            << "ivec4 _ge_texLod(isampler2D s, vec2 uv, float lod) { return textureLod(s, vec2(uv.x, 1.0 - uv.y), lod); }\n"
+            << "uvec4 _ge_texLod(usampler2D s, vec2 uv, float lod) { return textureLod(s, vec2(uv.x, 1.0 - uv.y), lod); }\n"
+            << "ivec4 _ge_texLod(isamplerCube s, vec3 dir, float lod) { return textureLod(s, dir, lod); }\n"
+            << "uvec4 _ge_texLod(usamplerCube s, vec3 dir, float lod) { return textureLod(s, dir, lod); }\n"
+            << "ivec4 _ge_texLod(isampler3D s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n"
+            << "uvec4 _ge_texLod(usampler3D s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n"
+            << "ivec4 _ge_texLod(isampler2DArray s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n"
+            << "uvec4 _ge_texLod(usampler2DArray s, vec3 uvw, float lod) { return textureLod(s, uvw, lod); }\n\n";
     };
 
     // Assemble Vertex GLSL 450
