@@ -6,6 +6,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/ReverseZ.h"
@@ -435,5 +436,78 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
         }
     }
     return table;
+}
+
+bool VirtualShadowRenderFeature::DeclareSoftwareRasterPages(RenderGraph::RGFrame& frame, Rendering::ViewId view,
+    const RasterPlan& plan, const VsmSwRenderGraphInputs& inputs)
+{
+    if (!plan.For.IsFor(frame) || !plan.Atlas.IsValid() || inputs.workItemCount == 0u || inputs.pageSlots.empty() ||
+        !inputs.pageViews.IsValid() || !inputs.instances.IsValid() || !inputs.clusters.IsValid() ||
+        !inputs.vertices.IsValid() || !inputs.indices.IsValid() || !inputs.workItems.IsValid() ||
+        !inputs.dispatchState.IsValid() || !inputs.depthScratch.IsValid())
+        return false;
+
+    auto* rasterizer = EnsureSoftwareRasterizer();
+    if (!rasterizer)
+        return false;
+
+    const uint32_t pageTexels = inputs.pageTexels > 0u ? inputs.pageTexels : kVirtualShadowPageTexels;
+    const std::string rasterPassName = "VirtualShadowSwRaster.View" + std::to_string(view);
+    const std::string viewPrefix = "VirtualShadowSwMerge.View" + std::to_string(view) + ".Tile";
+
+    frame.AddComputePass(rasterPassName.c_str(), Rendering::PassPhase::kEarlySetup,
+        [rasterizer, inputs](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(rasterizer->RasterPipelineId());
+            builder.Read(inputs.pageViews, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.instances, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.clusters, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.vertices, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.indices, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.workItems, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.dispatchState, RenderGraph::RGBufferRead::Storage);
+            builder.Write(inputs.depthScratch, RenderGraph::RGBufferWrite::Storage);
+        },
+        [rasterizer, inputs, pageTexels](RenderGraph::RGContext& recording)
+        {
+            if (!recording.Cmd)
+                return;
+            VsmSwRasterBindings bindings{};
+            bindings.pageViews = {recording.GetBuffer(inputs.pageViews), 0u, 0u};
+            bindings.instances = {recording.GetBuffer(inputs.instances), 0u, 0u};
+            bindings.clusters = {recording.GetBuffer(inputs.clusters), 0u, 0u};
+            bindings.vertices = {recording.GetBuffer(inputs.vertices), 0u, 0u};
+            bindings.indices = {recording.GetBuffer(inputs.indices), 0u, 0u};
+            bindings.workItems = {recording.GetBuffer(inputs.workItems), 0u, 0u};
+            bindings.dispatchState = {recording.GetBuffer(inputs.dispatchState), 0u, 0u};
+            bindings.depthScratch = {recording.GetBuffer(inputs.depthScratch), 0u, 0u};
+            rasterizer->RecordRasterize(*recording.Cmd, bindings, inputs.workItemCount, pageTexels);
+        });
+
+    for (const VsmSwPageSlotTarget& target : inputs.pageSlots)
+    {
+        const std::string mergeName = viewPrefix + std::to_string(target.physicalTile);
+        frame.AddPass(mergeName.c_str(), Rendering::PassPhase::kEarlySetup,
+            [rasterizer, plan, inputs, target](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.UsePipeline(rasterizer->MergePipelineId());
+                builder.Read(inputs.depthScratch, RenderGraph::RGBufferRead::Storage);
+                RenderGraph::RGAttachmentOps depthOps{};
+                depthOps.Load = RenderGraph::RGLoadOp::Load;
+                depthOps.Store = RenderGraph::RGStoreOp::Store;
+                builder.AttachDepth(plan.Atlas, depthOps, RenderGraph::RGDepthAccess::ReadWrite,
+                    RenderGraph::RGRange{.BaseLayer = target.physicalTile, .LayerCount = 1u});
+            },
+            [rasterizer, inputs, target, pageTexels](RenderGraph::RGContext& recording)
+            {
+                if (!recording.Cmd)
+                    return;
+                const VsmSwMergeBindings bindings{
+                    .depthScratch = {recording.GetBuffer(inputs.depthScratch), 0u, 0u},
+                };
+                rasterizer->RecordMerge(*recording.Cmd, bindings, target.pageSlot, pageTexels);
+            });
+    }
+    return true;
 }
 } // namespace GameEngine::Engine::Renderer

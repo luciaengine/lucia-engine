@@ -560,6 +560,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowPageRequests.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowWorldPass.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowSunMask.cpp
+	Source/Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.cpp
@@ -2690,7 +2691,8 @@ endif()
                 Tests/VirtualShadows/VirtualShadowPageMarkTests.cpp
                 Tests/VirtualShadows/VirtualShadowLookupTests.cpp
                 Tests/VirtualShadows/VirtualShadowSunMaskTests.cpp
-                Tests/VirtualShadows/VirtualShadowSurfaceComposeTests.cpp)
+                Tests/VirtualShadows/VirtualShadowSurfaceComposeTests.cpp
+                Tests/VirtualShadows/VirtualShadowSoftwareRasterTests.cpp)
             # Engine/Tests: TestDeviceHelper.h and StagedTestPaths.h.
             target_include_directories(EngineVirtualShadowTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Tests")
 

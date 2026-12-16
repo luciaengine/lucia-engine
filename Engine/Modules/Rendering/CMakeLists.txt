@@ -1892,6 +1892,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(virtual_shadow_mark virtual_shadow_mark.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_sun_mask virtual_shadow_sun_mask.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_tile_minmax virtual_shadow_tile_minmax.comp)
+    _ge_add_shaderpkg_compute(virtual_shadow_sw_raster virtual_shadow_sw_raster.comp)
+    _ge_add_shaderpkg_graphics(virtual_shadow_sw_merge fullscreen_noinput.vert virtual_shadow_sw_merge.frag)
     if(BUILD_TESTING)
         _ge_add_shaderpkg_compute(virtual_shadow_lookup_test virtual_shadow_lookup_test.comp)
         _ge_add_shaderpkg_compute(ddgi_resolve_upsample_test ddgi_resolve_upsample_test.comp)
