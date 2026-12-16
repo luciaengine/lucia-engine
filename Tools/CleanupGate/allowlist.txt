@@ -35,6 +35,9 @@ Apps/Editor/Source/Panels/ProjectPicker/ProjectCard.h:named_for_a_function:1  # 
 Apps/Editor/Source/Panels/Scribe/ScribePanel.cpp:add_child_calls:13  # one row per state, item and name of the open program, and the heading, notice, fields and action rows of the selected row; the two prompts go on the window root; the .uxml holds the fixed parts
 Apps/Editor/Source/Panels/Scribe/ScribePanel.cpp:control_creations:10  # one row per state, item and name of the open program, and the fields of the selected row; the .uxml holds the fixed parts
 Apps/Editor/Source/Panels/Scribe/ScribePanel.cpp:files_assembling_ui:1  # one row per state, item and name of the open program, and the fields of the selected row; the .uxml holds the fixed parts
+Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:add_child_calls:6  # one card per unsupported warning, cost category, and heavy mesh in the live report; the .uxml holds the fixed parts
+Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:control_creations:19  # one card per unsupported warning, cost category, and heavy mesh in the live report; the .uxml holds the fixed parts
+Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:files_assembling_ui:1  # one card per unsupported warning, cost category, and heavy mesh in the live report; the .uxml holds the fixed parts
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:add_child_calls:3  # the dialog attaches as the eight before it (modal mount #5071); the two Inspector banners mount their controls
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:files_assembling_ui:1  # attaches as the eight dialogs before it; the shared modal mount is #5071
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:imperative_no_asset:1  # attaches as the eight dialogs before it; the shared modal mount is #5071
