@@ -2,34 +2,22 @@
 
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
+#include "UI/Interaction/ValueDragScrub.h"
 #include "UI/UIManager.h"
 
 namespace GameEngine::RealNumberFieldDetail {
-namespace {
 
-// Same pixel-to-value scale as InspectorDrag::kInspectorDragFloatSensitivity
-// so graph value boxes and inspector labels feel identical.
-constexpr float32 kDragToChangeSensitivity = 0.03f;
-constexpr float32 kDragToChangeFineScale = 0.1f;
-
-int DragModifierKeys(UIElement* element)
+float32 DragToChangeDelta(UIElement* element, float32 deltaX, int eventMods)
 {
-    if (UIManager* owner = element ? element->GetOwnerManager() : nullptr)
-        return owner->GetModifierKeys();
-    return 0;
+    const int mods = UI::ResolveDragModifierKeys(element, eventMods);
+    return static_cast<float32>(static_cast<float64>(deltaX) * UI::DragModifierScale(mods) *
+                                kDragToChangeBaseSensitivity);
 }
 
-} // namespace
-
-float32 DragToChangeDelta(UIElement* element, float32 deltaX)
+bool DragToChangeSnapsToWholeNumbers(UIElement* element, int eventMods)
 {
-    const bool fine = (DragModifierKeys(element) & Input::kModShift) != 0;
-    return (fine ? deltaX * kDragToChangeFineScale : deltaX) * kDragToChangeSensitivity;
-}
-
-bool DragToChangeSnapsToWholeNumbers(UIElement* element)
-{
-    return Input::IsPrimaryShortcutModifier(DragModifierKeys(element));
+    const int mods = UI::ResolveDragModifierKeys(element, eventMods);
+    return Input::IsPrimaryShortcutModifier(mods) && (mods & Input::kModControl) == 0;
 }
 
 } // namespace GameEngine::RealNumberFieldDetail

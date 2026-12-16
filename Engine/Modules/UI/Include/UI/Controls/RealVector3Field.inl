@@ -262,6 +262,7 @@ void RealVector3Field<TVector, TComponentField, kX, kY, kZ>::OnLabelMouseDown(UI
     m_DraggingField = field;
     m_DragStartX = e.X;
     m_DragStartValue = field->GetValue();
+    m_LabelDragScrub.Reset(e.X, static_cast<float64>(m_DragStartValue));
     label->AddClass("dragging");
     e.Capture(label);
     e.Stop();
@@ -273,22 +274,25 @@ void RealVector3Field<TVector, TComponentField, kX, kY, kZ>::OnLabelMouseMove(UI
 {
     if (!m_DraggingLabel || m_DraggingField != field)
         return;
-    const float deltaX = e.X - m_DragStartX;
+    const int mods = UI::ResolveDragModifierKeys(this, e.Mods);
+    if (!m_LabelDragScrub.Advance(e.X, kLabelDragThresholdPx, mods,
+                                  static_cast<float64>(kLabelDragSensitivity),
+                                  /*allowVelocityAccel=*/true))
+    {
+        e.Stop();
+        return;
+    }
     if (!m_LabelDragDidMove)
     {
-        if (std::fabs(deltaX) <= kLabelDragThresholdPx)
-        {
-            e.Stop();
-            return;
-        }
         m_LabelDragDidMove = true;
         if (UIManager* owner = this->GetOwnerManager())
             owner->LockCapturedPointer();
     }
-    ComponentType newValue = m_DragStartValue + static_cast<ComponentType>(deltaX * kLabelDragSensitivity);
     // The label scrub writes the component directly, so it has to apply
     // the component's range itself the way the component's own scrub does.
-    field->SetValue(field->ClampToValueRange(newValue));
+    const ComponentType clamped = field->ClampToValueRange(static_cast<ComponentType>(m_LabelDragScrub.CurrentValue));
+    m_LabelDragScrub.CurrentValue = static_cast<float64>(clamped);
+    field->SetValue(clamped);
     OnComponentChanged(false);
     e.Stop();
 }

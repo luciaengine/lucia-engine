@@ -89,6 +89,7 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/ShaderInspector.cpp
 	InspectorSimulationRefreshTests.cpp
 	InspectorSourceRowTests.cpp
+	InspectorFocusRestoreTests.cpp
 	TextureCoveragePolicyRowsTests.cpp
 	# The texture inspector's header suffix while the texture's first load cooks.
 	TextureLoadingSuffixTests.cpp

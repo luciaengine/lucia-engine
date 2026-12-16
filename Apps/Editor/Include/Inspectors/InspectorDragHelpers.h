@@ -16,6 +16,7 @@
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
+#include "UI/Interaction/ValueDragScrub.h"
 #include "UI/AssetField.h"
 #include "UI/EntityField.h"
 #include "UI/StyleProperties.h"
@@ -56,6 +57,7 @@ struct DragState
     // The number field showed the mixed dash when the drag began; a cancel shows it again.
     bool dragStartMixed = false;
     bool dragDidMove = false;
+    UI::ValueDragScrub dragScrub;
 };
 
 inline DragState& GetDragState()
@@ -562,6 +564,8 @@ inline void SetupLabelDragFloat(Label* label, RealField* field,
             state.dragStartRealValue = field->GetValue();
             state.dragStartMixed = field->IsMixed();
             state.dragDidMove = false;
+            const Value clampedStart = std::clamp(static_cast<Value>(state.dragStartRealValue), minValue, maxValue);
+            state.dragScrub.Reset(e.X, static_cast<float64>(clampedStart));
             SetLabelDragHighlight(label, true);
             e.Capture(label);
             e.Stop();
@@ -583,15 +587,17 @@ inline void SetupLabelDragFloat(Label* label, RealField* field,
             }
         }
         if (state.draggingLabel && state.draggingRealField == field) {
-            float deltaX = e.X - state.dragStartX;
-            if (!BeginLabelDragPastThreshold(label, *dragDidMove, deltaX)) {
+            const int mods = UI::ResolveDragModifierKeys(label, e.Mods);
+            if (!state.dragScrub.Advance(e.X, kInspectorDragThresholdPx, mods,
+                                         static_cast<float64>(kInspectorDragFloatSensitivity),
+                                         /*allowVelocityAccel=*/true))
+            {
                 e.Stop();
                 return;
             }
-            const Value start = std::clamp(static_cast<Value>(state.dragStartRealValue), minValue, maxValue);
-            const Value newValue =
-                std::clamp(start + static_cast<Value>(deltaX * kInspectorDragFloatSensitivity), minValue, maxValue);
-            field->SetValue(newValue);
+            BeginLabelDragPastThreshold(label, *dragDidMove, kInspectorDragThresholdPx + 1.0f);
+            state.dragScrub.ClampCurrent(static_cast<float64>(minValue), static_cast<float64>(maxValue));
+            field->SetValue(static_cast<Value>(state.dragScrub.CurrentValue));
             state.dragDidMove = true;
             if (onChanging) onChanging();
             e.Stop();
@@ -668,6 +674,7 @@ inline void SetupLabelDragInt(Label* label, IntField* field,
             state.dragStartIntValue = field->GetValue();
             state.dragStartMixed = field->IsMixed();
             state.dragDidMove = false;
+            state.dragScrub.Reset(e.X, static_cast<float64>(state.dragStartIntValue));
             SetLabelDragHighlight(label, true);
             e.Capture(label);
             e.Stop();
@@ -689,13 +696,16 @@ inline void SetupLabelDragInt(Label* label, IntField* field,
             }
         }
         if (state.draggingLabel && state.draggingIntField == field) {
-            float deltaX = e.X - state.dragStartX;
-            if (!BeginLabelDragPastThreshold(label, *dragDidMove, deltaX)) {
+            const int mods = UI::ResolveDragModifierKeys(label, e.Mods);
+            if (!state.dragScrub.Advance(e.X, kInspectorDragThresholdPx, mods,
+                                         static_cast<float64>(kInspectorDragIntSensitivity),
+                                         /*allowVelocityAccel=*/true))
+            {
                 e.Stop();
                 return;
             }
-            int newValue = state.dragStartIntValue +
-                           static_cast<int>(std::round(deltaX * kInspectorDragIntSensitivity));
+            BeginLabelDragPastThreshold(label, *dragDidMove, kInspectorDragThresholdPx + 1.0f);
+            const int newValue = static_cast<int>(std::llround(state.dragScrub.CurrentValue));
             field->SetValue(newValue);
             state.dragDidMove = true;
             if (onChanging) onChanging();
@@ -831,6 +841,7 @@ inline void PressLabelDragSlider(UIEvent& e, Label* label, Slider* slider, float
     state.dragStartX = e.X;
     state.dragStartRealValue = slider->GetValue();
     state.dragDidMove = false;
+    state.dragScrub.Reset(e.X, state.dragStartRealValue);
     SetLabelDragHighlight(label, true);
     e.Capture(label);
     e.Stop();
@@ -854,16 +865,19 @@ inline void MoveLabelDragSlider(UIEvent& e, Label* label, Slider* slider, const 
     }
     if (!state.draggingLabel || state.draggingSlider != slider)
         return;
-    const float deltaX = e.X - state.dragStartX;
-    if (!BeginLabelDragPastThreshold(label, dragDidMove, deltaX))
+    const float range = slider->GetMax() - slider->GetMin();
+    const float sensitivity = range > 0.0f ? range / kInspectorDragSliderPixelsPerFullRange : kEmptyRangeSensitivity;
+    const int mods = UI::ResolveDragModifierKeys(label, e.Mods);
+    if (!state.dragScrub.Advance(e.X, kInspectorDragThresholdPx, mods,
+                                 static_cast<float64>(sensitivity),
+                                 /*allowVelocityAccel=*/false, UI::kDragScrubSliderFastScale))
     {
         e.Stop();
         return;
     }
-    const float range = slider->GetMax() - slider->GetMin();
-    const float sensitivity = range > 0.0f ? range / kInspectorDragSliderPixelsPerFullRange : kEmptyRangeSensitivity;
-    const float newValue = static_cast<float>(state.dragStartRealValue) + deltaX * sensitivity;
-    slider->SetValueWithoutNotify(std::max(slider->GetMin(), std::min(slider->GetMax(), newValue)));
+    BeginLabelDragPastThreshold(label, dragDidMove, kInspectorDragThresholdPx + 1.0f);
+    state.dragScrub.ClampCurrent(static_cast<float64>(slider->GetMin()), static_cast<float64>(slider->GetMax()));
+    slider->SetValueWithoutNotify(static_cast<float>(state.dragScrub.CurrentValue));
     state.dragDidMove = true;
     slider->NotifyValueChanging();
     if (onChanging)

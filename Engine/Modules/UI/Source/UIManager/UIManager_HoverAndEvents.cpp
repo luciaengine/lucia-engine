@@ -395,7 +395,26 @@ void UIManager::SyncPointerLock()
     const bool locked = m_PointerLockCaptureInstanceId != 0;
     if (locked == m_PointerLocked)
         return;
+    if (locked)
+    {
+        const float maxX = m_LastLayoutWidth > 0 ? static_cast<float>(m_LastLayoutWidth) : m_MouseX;
+        const float maxY = m_LastLayoutHeight > 0 ? static_cast<float>(m_LastLayoutHeight) : m_MouseY;
+        m_PointerLockAnchorX = std::clamp(m_MouseX, 0.0f, std::max(0.0f, maxX));
+        m_PointerLockAnchorY = std::clamp(m_MouseY, 0.0f, std::max(0.0f, maxY));
+
+        CursorStyle lockStyle = CursorStyle::ColResize;
+        for (UIElement* el = m_CaptureElement ? m_CaptureElement : m_Hovered; el; el = el->GetParent())
+        {
+            if (el->GetResolvedStyle().Visual.Cursor == CursorStyle::RowResize)
+            {
+                lockStyle = CursorStyle::RowResize;
+                break;
+            }
+        }
+        m_PointerLockCursorStyle = lockStyle;
+    }
     m_PointerLocked = locked;
+    MarkPrimitivesNeedRegen(PrimitiveRegenCause::PointerLockCursor);
     if (m_PointerLockCallback)
         m_PointerLockCallback(locked);
 }

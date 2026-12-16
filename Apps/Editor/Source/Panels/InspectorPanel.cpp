@@ -87,6 +87,7 @@
 #include "Inspectors/PendingAssetHeader.h"
 #include "Graph/GraphInspectorRows.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorFocusRestore.h"
 #include "Inspectors/InspectorSectionHosts.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Inspectors/PreservedFieldNotice.h"
@@ -3509,6 +3510,9 @@ bool InspectorPanel::RebuildComponentSection(ECS::ComponentTypeId typeId)
     // Label-drag tracking can hold raw pointers to widgets in this section.
     InspectorDrag::FinalizeAndClearLabelDragState();
 
+    const Editor::SubtreeFocusSnapshot savedFocus =
+        Editor::CaptureSubtreeFocus(GetOwnerManager(), body);
+
     // Drop this section's live-refresh callbacks before destroying the widgets
     // they capture; every other section keeps its callbacks (and widgets).
     m_SectionRefreshCallbacks.erase(typeId);
@@ -3523,6 +3527,7 @@ bool InspectorPanel::RebuildComponentSection(ECS::ComponentTypeId typeId)
     InspectorDrag::AutoSetupDragForInspector(body);
     if (!m_CurrentSearchText.empty())
         ApplySearchFilter(m_CurrentSearchText);
+    Editor::RestoreSubtreeFocus(GetOwnerManager(), savedFocus, body);
     return true;
 }
 
@@ -3668,6 +3673,24 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     const bool hadPreviousEntity = m_World && m_Entity.IsValid();
     const uint64_t previousWorldId = hadPreviousEntity ? m_World->GetWorldId() : 0;
     const ECS::EntityHandle previousEntity = hadPreviousEntity ? m_Entity : ECS::EntityHandle{};
+    const bool sameEntity =
+        hadPreviousEntity && world && previousWorldId == world->GetWorldId() && previousEntity == entity;
+    std::unordered_set<ECS::ComponentTypeId> savedSelectedComponentTypes;
+    ECS::ComponentTypeId savedComponentSelectionAnchor{};
+    float savedScrollX = 0.0f;
+    float savedScrollY = 0.0f;
+    Editor::InspectorRootsFocusSnapshot savedFocus{};
+    if (sameEntity)
+    {
+        savedSelectedComponentTypes = m_SelectedComponentTypes;
+        savedComponentSelectionAnchor = m_ComponentSelectionAnchor;
+        if (m_Scroll)
+        {
+            savedScrollX = m_Scroll->GetScrollX();
+            savedScrollY = m_Scroll->GetScrollY();
+        }
+        savedFocus = Editor::CaptureInspectorRootsFocus(GetOwnerManager(), m_TopRoot, m_ContentRoot, m_BottomRoot);
+    }
 
     // Close any open add-component dialog before rebuilding.
     if (m_AddComponentDialog)
@@ -3783,10 +3806,39 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
                     return;
                 }
 
-                // InspectorRebuild is scoped: scene data is unchanged, only the named
-                // component's rows changed shape (e.g. a toggle revealing conditional
-                // fields). Rebuild just that section so the rest of the panel keeps its
-                // widgets, scroll, and focus. Undo/redo and add/remove still rebuild all.
+                // InspectorRebuild and UndoRedo (when the component set did not change) are scoped:
+                // rebuild just the named component section so the rest of the panel keeps its
+                // widgets, scroll, selection, and focus.
+                if (isUndoRedo && !signatureChanged)
+                {
+                    if (e.componentType == ECS::GetComponentTypeId<Name>() && m_EntityNameField)
+                    {
+                        m_EntityNameField->ShowCurrentName();
+                        this->PostAction([this]()
+                        {
+                            if (m_VcsController)
+                                m_VcsController->ApplyDecorations();
+                        });
+                        return;
+                    }
+                    if (e.componentType != ECS::ComponentTypeId{})
+                    {
+                        const ECS::ComponentTypeId sectionType = e.componentType;
+                        auto rebuildSection = [this, sectionType]()
+                        {
+                            if (!RebuildComponentSection(sectionType))
+                                this->ShowEntity(m_World, m_Entity, /*force=*/true);
+                            else if (m_VcsController)
+                                m_VcsController->ApplyDecorations();
+                        };
+                        if (UIElement::IsInEventDispatch())
+                            this->PostAction(rebuildSection);
+                        else
+                            rebuildSection();
+                        return;
+                    }
+                }
+
                 if (inspectorRebuild && !isUndoRedo && !signatureChanged)
                 {
                     const ECS::ComponentTypeId sectionType = e.componentType;
@@ -5112,11 +5164,34 @@ void InspectorPanel::ShowEntity(World* world, EntityHandle entity, bool force, b
     }
     else
     {
+        if (sameEntity && !savedSelectedComponentTypes.empty())
+        {
+            for (const ECS::ComponentTypeId cid : savedSelectedComponentTypes)
+            {
+                if (m_ComponentSectionsByType.contains(cid))
+                    m_SelectedComponentTypes.insert(cid);
+            }
+            if (savedComponentSelectionAnchor != ECS::ComponentTypeId{} &&
+                m_ComponentSectionsByType.contains(savedComponentSelectionAnchor))
+            {
+                m_ComponentSelectionAnchor = savedComponentSelectionAnchor;
+            }
+        }
         RefreshComponentSectionSelectionVisuals();
     }
 
     if (m_VcsController)
         m_VcsController->ApplyDecorations();
+
+    if (sameEntity)
+    {
+        if (m_Scroll)
+        {
+            m_Scroll->SetScrollX(savedScrollX);
+            m_Scroll->SetScrollY(savedScrollY);
+        }
+        Editor::RestoreInspectorRootsFocus(GetOwnerManager(), savedFocus, m_TopRoot, m_ContentRoot, m_BottomRoot);
+    }
 }
 
 void InspectorPanel::SetSceneDiffProvider(

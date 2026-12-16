@@ -5,6 +5,7 @@
 #include "Types/Types.h"
 #include "UI/Controls/NumberDisplayFit.h"
 #include "UI/Controls/TextField.h"
+#include "UI/Interaction/ValueDragScrub.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,10 +24,12 @@ namespace RealNumberFieldDetail
 // Large integers group their digits ("50 000 000"). One switch for every number field.
 inline bool s_BigNumberSpacingEnabled = true;
 
-// The scaled drag delta for a horizontal pointer move: Shift scrubs finer.
-float32 DragToChangeDelta(UIElement* element, float32 deltaX);
-// True when the primary shortcut modifier is held: a drag snaps to whole numbers.
-bool DragToChangeSnapsToWholeNumbers(UIElement* element);
+inline constexpr float64 kDragToChangeBaseSensitivity = 0.03;
+
+// The scaled drag delta for a horizontal pointer move: Shift scrubs finer, Control scrubs faster.
+float32 DragToChangeDelta(UIElement* element, float32 deltaX, int eventMods = 0);
+// True when the primary shortcut modifier is held (excluding Control, which accelerates drag).
+bool DragToChangeSnapsToWholeNumbers(UIElement* element, int eventMods = 0);
 
 // A plain decimal: correctly rounded to a double; a float is the double rounded to float.
 inline bool ParseExactDecimal(std::string_view text, float32& outValue) { return ParseStrictDecimalFloat(text, outValue); }
@@ -207,9 +210,9 @@ private:
     static std::string FormatScientificTrimmed(double v, int mantissaDecimals);
 
     void BeginDragToChange(float mouseX);
-    void UpdateDragToChange(float mouseX);
+    void UpdateDragToChange(float mouseX, int eventMods = 0);
     // A move during the drag. A move with no button down ends a drag whose release went to another element.
-    void MoveDragToChange(float mouseX, bool buttonDown);
+    void MoveDragToChange(float mouseX, bool buttonDown, int eventMods = 0);
     void EndDragToChange();
     // A cancel of the press or drag. A drag's value goes back to where the drag
     // started, committed through the same value-changed path.
@@ -232,6 +235,7 @@ private:
     bool m_FocusableBeforeDrag = true;
     float m_DragStartX = 0.0f;
     T m_DragStartValue = T(0);
+    UI::ValueDragScrub m_DragScrub;
     bool m_HasNoneValue = false;
     T m_NoneValue = T(0);
     std::string m_NoneText;

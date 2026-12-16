@@ -722,6 +722,10 @@ public:
     // Test-only peek at the hover tooltip's arrow primitives this frame, in draw
     // order. Returns nullptr when the arrow is hidden or `index` is past its count.
     const UI::UIPrimitive* PeekTooltipArrowForTesting(uint16_t index) const;
+    // Test-only peek at the pointer-lock resize cursor gizmo primitives this frame, in draw
+    // order. Returns nullptr when unlocked or `index` is past its count.
+    uint16_t GetPointerLockGizmoCountForTesting() const { return m_PointerLockGizmoCount; }
+    const UI::UIPrimitive* PeekPointerLockGizmoForTesting(uint16_t index) const;
     // Test-only read of what the whole-stylesheet analysis concluded a
     // `:focus-visible` flip can disturb. Production reads this pair alone in
     // exactly one place -- the modality-flip branch in UIManager::DispatchEvents
@@ -1043,6 +1047,7 @@ public:
         TooltipArrow      = 0x2000u, // the tooltip arrow moved, turned or appeared
         OverrideResize    = 0x4000u, // a layout-override element changed size after the solve
         Restyled          = 0x8000u, // a pending style was applied to an element that paints
+        PointerLockCursor = 0x10000u, // pointer-lock resize gizmo appeared or vanished
     };
 
     // Update profiling (CPU-side). Populated when update profiling is enabled.
@@ -1730,6 +1735,11 @@ public:
     PointerLockCallback m_PointerLockCallback;
     uint64_t m_PointerLockCaptureInstanceId = 0;
     bool m_PointerLocked = false;
+    // Anchor in logical UI pixels where the pointer locked, and whether the lock
+    // shows a horizontal (ColResize) or vertical (RowResize) resize cursor gizmo.
+    float m_PointerLockAnchorX = 0.0f;
+    float m_PointerLockAnchorY = 0.0f;
+    CursorStyle m_PointerLockCursorStyle = CursorStyle::ColResize;
     // The capture instance that asked Escape to cancel it (0 = none).
     uint64_t m_EscapeCancelCaptureInstanceId = 0;
     std::string m_FocusId;                            // persistent focus by element id
@@ -2360,6 +2370,9 @@ public:
     // lower overlay layers and the HoverTooltip layer so the arrow draws
     // above dropdowns/modals/drag previews but behind the tooltip body.
     void EmitTooltipArrowSlot(PrimitiveGenContext& ctx);
+    // Emit the visible resize cursor gizmo at m_PointerLockAnchorX/Y while
+    // m_PointerLocked is active (last in draw order so it sits above overlays).
+    void EmitPointerLockGizmoSlot(PrimitiveGenContext& ctx);
     // Drain support: physical-px rect test against the nearest ancestor-owned
     // persistent clip slot (viewport when none). Used to decide whether an
     // element the last full DFS skipped has become visible and needs a full
@@ -3024,6 +3037,11 @@ public:
     uint16_t m_TooltipArrowSlotCap = 0;
     // The arrow primitives in this frame's draw order; 0 while it is hidden.
     uint16_t m_TooltipArrowCount = 0;
+
+    // Dedicated slot range for the pointer-lock resize cursor gizmo primitives.
+    uint32_t m_PointerLockGizmoSlot = 0xFFFFFFFFu;
+    uint16_t m_PointerLockGizmoSlotCap = 0;
+    uint16_t m_PointerLockGizmoCount = 0;
 
     // Clip slot of the anonymous viewport clip that deferred overlays (tooltips, dropdowns,
     // modals) render under: allocated lazily, kept for the manager's lifetime. Per-element clips

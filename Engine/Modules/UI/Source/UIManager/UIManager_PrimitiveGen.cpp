@@ -916,6 +916,8 @@ void UIManager::GenerateAllPrimitives()
     // Last: the arrow draws over the tooltip body, so its fill covers the
     // bubble's border where the two join (UI::MakePointerArrow).
     EmitTooltipArrowSlot(ctx);
+    // Above everything else: visible resize gizmo at the pointer-lock anchor while scrubbing.
+    EmitPointerLockGizmoSlot(ctx);
 
     // Stage 2 part 3: m_SdfPrimitiveBuffer is now solely a per-element
     // scratch buffer that FinalizeElementSlots pops after copying into
@@ -997,6 +999,67 @@ void UIManager::EmitTooltipArrowSlot(PrimitiveGenContext& ctx)
                 arrowCount * sizeof(UI::UIPrimitive));
     for (size_t i = 0; i < arrowCount; ++i)
         m_DrawOrder.push_back(m_TooltipArrowSlot + static_cast<uint32_t>(i));
+    ctx.Primitives.resize(scratchStart);
+}
+
+void UIManager::EmitPointerLockGizmoSlot(PrimitiveGenContext& ctx)
+{
+    m_PointerLockGizmoCount = 0;
+    if (!m_PointerLocked)
+        return;
+
+    const float cs = std::max(0.01f, ctx.ContentScale);
+    const float cx = m_PointerLockAnchorX * cs;
+    const float cy = m_PointerLockAnchorY * cs;
+    const uint32_t white = UI::PackColorU8(255, 255, 255, 255);
+    const uint32_t dark = UI::PackColorU8(20, 20, 20, 255);
+
+    const size_t scratchStart = ctx.Primitives.size();
+    auto push = [&](UI::UIPrimitive p)
+    {
+        UI::SetClip(p, UI::kNoClip);
+        UI::SetOpacity(p, 1.0f);
+        ctx.Primitives.push_back(p);
+    };
+
+    if (m_PointerLockCursorStyle == CursorStyle::RowResize)
+    {
+        // Vertical resize cursor gizmo (up/down double arrow with outer white halo).
+        push(UI::MakeRect(cx - 2.0f * cs, cy - 5.5f * cs, 4.0f * cs, 11.0f * cs, white));
+        push(UI::MakeTriangle(cx, cy - 10.5f * cs, cx - 5.5f * cs, cy - 4.0f * cs, cx + 5.5f * cs, cy - 4.0f * cs, white));
+        push(UI::MakeTriangle(cx, cy + 10.5f * cs, cx - 5.5f * cs, cy + 4.0f * cs, cx + 5.5f * cs, cy + 4.0f * cs, white));
+        push(UI::MakeRect(cx - 1.0f * cs, cy - 5.0f * cs, 2.0f * cs, 10.0f * cs, dark));
+        push(UI::MakeTriangle(cx, cy - 9.0f * cs, cx - 4.0f * cs, cy - 4.5f * cs, cx + 4.0f * cs, cy - 4.5f * cs, dark));
+        push(UI::MakeTriangle(cx, cy + 9.0f * cs, cx - 4.0f * cs, cy + 4.5f * cs, cx + 4.0f * cs, cy + 4.5f * cs, dark));
+    }
+    else
+    {
+        // Horizontal resize cursor gizmo (left/right double arrow with outer white halo).
+        push(UI::MakeRect(cx - 5.5f * cs, cy - 2.0f * cs, 11.0f * cs, 4.0f * cs, white));
+        push(UI::MakeTriangle(cx - 10.5f * cs, cy, cx - 4.0f * cs, cy - 5.5f * cs, cx - 4.0f * cs, cy + 5.5f * cs, white));
+        push(UI::MakeTriangle(cx + 10.5f * cs, cy, cx + 4.0f * cs, cy - 5.5f * cs, cx + 4.0f * cs, cy + 5.5f * cs, white));
+        push(UI::MakeRect(cx - 5.0f * cs, cy - 1.0f * cs, 10.0f * cs, 2.0f * cs, dark));
+        push(UI::MakeTriangle(cx - 9.0f * cs, cy, cx - 4.5f * cs, cy - 4.0f * cs, cx - 4.5f * cs, cy + 4.0f * cs, dark));
+        push(UI::MakeTriangle(cx + 9.0f * cs, cy, cx + 4.5f * cs, cy - 4.0f * cs, cx + 4.5f * cs, cy + 4.0f * cs, dark));
+    }
+
+    const size_t gizmoCount = ctx.Primitives.size() - scratchStart;
+    if (m_PointerLockGizmoSlot != UI::SlotAllocator::kInvalidSlot && gizmoCount > m_PointerLockGizmoSlotCap)
+    {
+        m_PrimitiveAllocator.Free(m_PointerLockGizmoSlot, m_PointerLockGizmoSlotCap);
+        m_PointerLockGizmoSlot = UI::SlotAllocator::kInvalidSlot;
+    }
+    if (m_PointerLockGizmoSlot == UI::SlotAllocator::kInvalidSlot)
+        m_PointerLockGizmoSlot = m_PrimitiveAllocator.Allocate(static_cast<uint16_t>(gizmoCount), m_PointerLockGizmoSlotCap);
+    m_PointerLockGizmoCount = static_cast<uint16_t>(gizmoCount);
+    const size_t neededSize = static_cast<size_t>(m_PointerLockGizmoSlot) + m_PointerLockGizmoSlotCap;
+    if (m_PersistentPrimitives.size() < neededSize)
+        m_PersistentPrimitives.resize(neededSize);
+    std::memcpy(&m_PersistentPrimitives[m_PointerLockGizmoSlot],
+                ctx.Primitives.data() + scratchStart,
+                gizmoCount * sizeof(UI::UIPrimitive));
+    for (size_t i = 0; i < gizmoCount; ++i)
+        m_DrawOrder.push_back(m_PointerLockGizmoSlot + static_cast<uint32_t>(i));
     ctx.Primitives.resize(scratchStart);
 }
 
@@ -1917,6 +1980,14 @@ const UI::UIPrimitive* UIManager::PeekTooltipArrowForTesting(uint16_t index) con
     if (m_TooltipArrowSlot == UI::SlotAllocator::kInvalidSlot || index >= m_TooltipArrowCount)
         return nullptr;
     const size_t slot = static_cast<size_t>(m_TooltipArrowSlot) + index;
+    return slot < m_PersistentPrimitives.size() ? &m_PersistentPrimitives[slot] : nullptr;
+}
+
+const UI::UIPrimitive* UIManager::PeekPointerLockGizmoForTesting(uint16_t index) const
+{
+    if (m_PointerLockGizmoSlot == UI::SlotAllocator::kInvalidSlot || index >= m_PointerLockGizmoCount)
+        return nullptr;
+    const size_t slot = static_cast<size_t>(m_PointerLockGizmoSlot) + index;
     return slot < m_PersistentPrimitives.size() ? &m_PersistentPrimitives[slot] : nullptr;
 }
 
