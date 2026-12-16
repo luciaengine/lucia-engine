@@ -1937,14 +1937,10 @@ button.layout-button.active,
 	border-radius: 6px 6px 6px 6px;
 }
 
-/* Scene View and Game View round their own viewport on all four corners, which
-   only reads as one radius if the leaf stops rounding the bottom two underneath
-   it - otherwise the deeper of the two arcs wins and the bottom looks rounder
-   than the top. The top-right is the leaf's own outer corner above the toolbar,
-   so it follows the viewport's radius rather than the shared panel one. Every
-   other panel keeps the leaf's bottom radius above. */
+/* Scene View rounds its bottom corners to the panel radius when its bottom toolbar is visible;
+   the top-right matches the viewport radius and Game View keeps square bottom corners. */
 .dock-content-SceneView {
-	border-radius: 0px 5px 0px 0px;
+	border-radius: 0px 5px 6px 6px;
 }
 
 .dock-content-GameView {

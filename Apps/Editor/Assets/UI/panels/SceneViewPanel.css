@@ -25,6 +25,7 @@
 	border-bottom-width: 0;
 	border-top-width: 1px;
 	border-top-color: var(--ui_color_border);
+	border-radius: 0px 0px 6px 6px;
 	padding: 3px 6px 4px 6px;
 }
 

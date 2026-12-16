@@ -11,6 +11,7 @@
        the toolbar's color so the corners read as the toolbar continuing under
        the view rather than a darker sheet showing through. */
     background-color: var(--ui_color_bg_toolbar);
+    border-radius: 0px 5px 6px 6px;
     position: relative;
     overflow: visible;
 }

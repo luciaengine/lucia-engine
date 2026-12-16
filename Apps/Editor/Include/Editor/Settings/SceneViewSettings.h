@@ -642,6 +642,15 @@ public:
         if (GetExposure() != before)
             NotifyCameraSettingsChanged();
     }
+
+    // Resets the Scene View to match the active scene's game camera exposure without
+    // overwriting saved preferences, so every newly opened scene starts matched.
+    void MatchGameCameraForScene()
+    {
+        Exposure matched = GetExposure();
+        matched.Mode = SceneViewExposureMode::GameCamera;
+        UseExposureForSession(matched);
+    }
     MarqueeShape GetMarqueeShape() const { return m_MarqueeShape; }
     uint32_t GetMarqueeColor() const { return m_MarqueeColor; }
     float    GetMarqueeThickness() const { return m_MarqueeThickness; }

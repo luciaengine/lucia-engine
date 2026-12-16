@@ -6,6 +6,7 @@
 
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/PostProcessVolume.h"
+#include "ECS/World.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
 #include "Editor/Settings/SceneViewExposureSettingsPage.h"
 #include "Editor/Settings/SceneViewSettings.h"
@@ -13,6 +14,7 @@
 #include "Engine/Rendering/Exposure.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Panels/ExposureReadingFilter.h"
+#include "Scene/SceneDocumentManager.h"
 #include "SceneView/SceneViewAutoExposure.h"
 #include "SceneView/SceneViewExposureHintOverlay.h"
 #include "ScopedEditorUserDataRoot.h"
@@ -523,4 +525,28 @@ TEST(SceneViewExposure, MatchingACameraBelowTheRangeLandsOnTheFloorAndOpeningThe
     EXPECT_EQ(ReadPreferencesFile(), saved) << "opening the settings page wrote the preferences";
     EXPECT_FLOAT_EQ(settings.GetPostFxFixedExposureEv(), SceneViewSettings::kMinExposureEv)
         << "opening the settings page changed the view's exposure";
+}
+
+TEST(SceneViewExposure, OpeningOrCreatingASceneMatchesGameCameraExposureByDefault)
+{
+    ScopedScenePreferences scope("SceneViewExposureSceneOpen");
+    SceneViewSettings& settings = SceneViewSettings::Get();
+    settings.SetExposureMode(SceneViewExposureMode::Fixed, /*fromUserSwitch=*/false);
+    settings.SetPostFxFixedExposureEv(-1.5f);
+    ASSERT_EQ(settings.GetExposureMode(), SceneViewExposureMode::Fixed);
+
+    ECS::World world;
+    Editor::SceneDocumentManager doc;
+    doc.SetWorld(&world);
+    doc.NewSceneUntitled(nullptr);
+
+    EXPECT_EQ(settings.GetExposureMode(), SceneViewExposureMode::GameCamera);
+    EXPECT_EQ(SceneViewExposureHintOverlay::CompareSettings(settings.GetExposure(), Components::Camera{}),
+              SceneViewExposureHintOverlay::SettingsMatch::Same);
+
+    // An unrelated save still writes the persisted user preferences rather than the session match.
+    settings.SetMoveSpeed(8.0f);
+    settings.Load();
+    EXPECT_EQ(settings.GetExposureMode(), SceneViewExposureMode::Fixed);
+    EXPECT_FLOAT_EQ(settings.GetPostFxFixedExposureEv(), -1.5f);
 }

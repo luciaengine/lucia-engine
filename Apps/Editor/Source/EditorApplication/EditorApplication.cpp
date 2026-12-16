@@ -3401,6 +3401,7 @@ bool EditorApplication::Initialize()
                           ? m_Windows[0]->renderCtx->GetRenderServices()
                           : nullptr;
             Editor::SeedDefaultSceneEntities(*world, rs);
+            Editor::SceneViewSettings::Get().MatchGameCameraForScene();
 
             // Optional: additional test cubes for debugging (GE_EDITOR_BOOTSTRAP_WORLD=1).
             const char* env = std::getenv("GE_EDITOR_BOOTSTRAP_WORLD");

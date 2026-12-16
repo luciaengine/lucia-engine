@@ -6,6 +6,7 @@
 #include "Scene/SceneWorldSnapshot.h"
 
 #include "Diagnostics/MainThreadHangWatchdog.h"
+#include "Editor/Settings/SceneViewSettings.h"
 #include "Scene/DefaultSceneEntities.h"
 
 #include "AssetCore/GUID.h"
@@ -770,6 +771,8 @@ void SceneDocumentManager::ReleaseSceneScopedState(Engine::Renderer::RenderServi
         terrain->ClearZonePayloads();
         terrain->ResetPlanetSculpt();
     }
+
+    SceneViewSettings::Get().MatchGameCameraForScene();
 }
 
 bool SceneDocumentManager::GetSceneBuildProgress(uint64_t& outProcessed, uint64_t& outTotal) const

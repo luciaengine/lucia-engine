@@ -252,7 +252,7 @@
 
 .perf-budget-driver-tip {
 	font-size: var(--ui_font_size_small);
-	color: var(--ui_color_warning_text);
+	color: var(--ui_color_text_dim);
 	overflow-wrap: break-word;
 }
 
