@@ -1,0 +1,408 @@
+// GPU tests for ClusterLODSoftwareRasterizer: dual-ended SW/HW culling + page request priority,
+// 2-pass Reverse-Z atomicMax SW compute rasterization, and octahedral normal + UV attribute resolve.
+#include <gtest/gtest.h>
+
+#include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
+#include "Mathematics/MatrixOps.h"
+#include "Mathematics/Octahedral.h"
+#include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/Device.h"
+#include "Rendering/Core/DeviceFormatting.h"
+#include "Rendering/Utils/TextureUploadHelpers.h"
+#include "TestDeviceHelper.h"
+
+#include <glm/gtc/packing.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+using namespace GameEngine;
+using namespace GameEngine::Rendering;
+using namespace GameEngine::Engine::Renderer;
+
+namespace
+{
+
+uint32 FloatBits(float f)
+{
+    uint32 u = 0u;
+    std::memcpy(&u, &f, sizeof(u));
+    return u;
+}
+
+class ClusterLODSoftwareRasterTest : public ::testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        m_Device = CreateVulkanDeviceFast();
+        if (!m_Device)
+            GTEST_SKIP() << "No Vulkan device available";
+        ASSERT_TRUE(m_Rasterizer.Initialize(*m_Device));
+
+        m_PointSampler = m_Device->CreateSampler(SamplerDesc::PointClamp("CLODRasterTest.Point"));
+        ASSERT_TRUE(m_PointSampler.IsValid());
+    }
+
+    void TearDown() override
+    {
+        if (!m_Device)
+            return;
+        m_Device->WaitForIdle();
+        m_Rasterizer.Shutdown();
+        for (TextureHandle t : m_Textures)
+            m_Device->DestroyTexture(t);
+        for (BufferHandle b : m_Buffers)
+            m_Device->DestroyBuffer(b);
+        if (m_PointSampler.IsValid())
+            m_Device->DestroySampler(m_PointSampler);
+    }
+
+    BufferHandle MakeBuffer(const void* data, uint64 bytes, BufferUsage usage, BufferMemoryUsage mem)
+    {
+        BufferDesc bd{};
+        bd.size = std::max<uint64>(bytes, 16ull);
+        bd.usage = static_cast<uint32>(usage);
+        bd.memoryUsage = mem;
+        const BufferHandle b = m_Device->CreateBuffer(bd);
+        m_Buffers.push_back(b);
+        if (data && mem == BufferMemoryUsage::Upload)
+        {
+            void* mapped = m_Device->MapBuffer(b);
+            std::memcpy(mapped, data, static_cast<size_t>(bytes));
+            m_Device->UnmapBuffer(b);
+        }
+        return b;
+    }
+
+    TextureHandle MakeZeroHzb()
+    {
+        TextureDesc td{};
+        td.width = 4;
+        td.height = 4;
+        td.mipLevels = 1;
+        td.arrayLayers = 1;
+        td.format = static_cast<uint32>(TextureFormat::R32_FLOAT);
+        td.usage = static_cast<uint32>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        const TextureHandle t = m_Device->CreateTexture(td);
+        m_Textures.push_back(t);
+        const std::array<float, 16> zeros{};
+        UploadTexture2D(m_Device.get(), t, zeros.data(), 4u, 4u, 4u * sizeof(float), "CLODZeroHzb");
+        return t;
+    }
+
+    std::unique_ptr<IDevice> m_Device;
+    ClusterLODSoftwareRasterizer m_Rasterizer;
+    SamplerHandle m_PointSampler;
+    std::vector<BufferHandle> m_Buffers;
+    std::vector<TextureHandle> m_Textures;
+};
+
+TEST_F(ClusterLODSoftwareRasterTest, CullSplitsSmallLargeFrustumAndRequestsMissingPages)
+{
+    constexpr uint32 kW = 64u;
+    constexpr uint32 kH = 64u;
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 500.0f);
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 1.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    ClusterLODCullViewGPU viewGpu{};
+    std::memcpy(viewGpu.viewProj, &viewProj[0][0], sizeof(viewGpu.viewProj));
+    ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(viewProj, viewGpu.frustumPlanes);
+    viewGpu.cameraPosAndNear[3] = 0.1f;
+    viewGpu.viewportAndError[0] = static_cast<float>(kW);
+    viewGpu.viewportAndError[1] = static_cast<float>(kH);
+    viewGpu.viewportAndError[2] = 1.5f; // errorThresholdPx
+    viewGpu.viewportAndError[3] = proj[1][1] * static_cast<float>(kH) * 0.5f;
+    viewGpu.candidateAndHzb[0] = 4u;
+    viewGpu.candidateAndHzb[1] = 0u;
+    viewGpu.candidateAndHzb[2] = 0u;
+    viewGpu.extraParams[0] = kClusterLODSoftwareMaxDiameterPx;
+
+    ClusterLODInstanceGPU inst{}; // identity
+
+    auto encodePage = [](uint32 p) -> float
+    {
+        float f = 0.0f;
+        std::memcpy(&f, &p, sizeof(f));
+        return f;
+    };
+
+    // 0: Small visible SW cluster (r=0.3m at z=20m -> ~1.7 px diameter < 40 px)
+    ClusterLODClusterGPU cSmall{};
+    cSmall.boundSphere[2] = 20.0f;
+    cSmall.boundSphere[3] = 0.3f;
+    cSmall.geomRange[0] = 0u; cSmall.geomRange[1] = 3u; cSmall.geomRange[2] = 0u; cSmall.geomRange[3] = 1u;
+    cSmall.lodErrorAndFlags[0] = 0.0f; cSmall.lodErrorAndFlags[1] = 1.0e6f;
+
+    // 1: Large visible HW cluster (r=4.0m at z=6m -> ~74 px diameter > 40 px)
+    ClusterLODClusterGPU cLarge{};
+    cLarge.boundSphere[2] = 6.0f;
+    cLarge.boundSphere[3] = 4.0f;
+    cLarge.geomRange[0] = 0u; cLarge.geomRange[1] = 3u; cLarge.geomRange[2] = 0u; cLarge.geomRange[3] = 1u;
+    cLarge.lodErrorAndFlags[0] = 0.0f; cLarge.lodErrorAndFlags[1] = 1.0e6f;
+
+    // 2: Frustum culled (behind camera at z=-20m)
+    ClusterLODClusterGPU cBehind{};
+    cBehind.boundSphere[2] = -20.0f;
+    cBehind.boundSphere[3] = 0.5f;
+    cBehind.geomRange[1] = 3u; cBehind.geomRange[3] = 1u;
+
+    // 3: Missing children (coarse fallback draws & requests page 2)
+    ClusterLODClusterGPU cMissing{};
+    cMissing.boundSphere[2] = 15.0f;
+    cMissing.boundSphere[3] = 0.3f;
+    cMissing.geomRange[1] = 3u; cMissing.geomRange[3] = 1u;
+    cMissing.lodErrorAndFlags[0] = 5.0f;
+    cMissing.lodErrorAndFlags[1] = 1.0e6f;
+    cMissing.lodErrorAndFlags[2] = encodePage(2u);
+    cMissing.lodErrorAndFlags[3] = encodePage(kClusterLODFlagChildrenMissing);
+
+    const std::vector<ClusterLODClusterGPU> clusters = {cSmall, cLarge, cBehind, cMissing};
+    const std::vector<ClusterLODVisibleClusterGPU> candidates = {
+        {0u, 0u, 0u, 0u},
+        {0u, 1u, 0u, 0u},
+        {0u, 2u, 0u, 0u},
+        {0u, 3u, 0u, 0u},
+    };
+    constexpr uint32 kVisibleCap = 16u;
+    ClusterLODCullStateGPU initState{};
+    initState.visibleCapacity = kVisibleCap;
+    const std::vector<ClusterLODVisibleClusterGPU> zeroVis(kVisibleCap);
+    const std::vector<uint32> zeroReqs(4u, 0u);
+
+    const BufferHandle viewBuf = MakeBuffer(&viewGpu, sizeof(viewGpu), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+    const BufferHandle instBuf = MakeBuffer(&inst, sizeof(inst), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle clusBuf = MakeBuffer(clusters.data(), clusters.size() * sizeof(ClusterLODClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle candBuf = MakeBuffer(candidates.data(), candidates.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle stateBuf = MakeBuffer(&initState, sizeof(initState), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visBuf = MakeBuffer(zeroVis.data(), zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle retryBuf = MakeBuffer(zeroVis.data(), zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                             BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle reqBuf = MakeBuffer(zeroReqs.data(), zeroReqs.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle stateReadback = m_Device->CreateReadbackBuffer(sizeof(ClusterLODCullStateGPU));
+    const BufferHandle reqReadback = m_Device->CreateReadbackBuffer(4u * sizeof(uint32));
+    m_Buffers.push_back(stateReadback);
+    m_Buffers.push_back(reqReadback);
+
+    ClusterLODSoftwareRasterInputs inputs{};
+    inputs.ViewBuffer = viewBuf;
+    inputs.InstancesBuffer = instBuf;
+    inputs.InstancesSize = sizeof(inst);
+    inputs.ClustersBuffer = clusBuf;
+    inputs.ClustersSize = clusters.size() * sizeof(ClusterLODClusterGPU);
+    inputs.CandidatesBuffer = candBuf;
+    inputs.CandidatesSize = candidates.size() * sizeof(ClusterLODVisibleClusterGPU);
+    inputs.StateBuffer = stateBuf;
+    inputs.VisibleBuffer = visBuf;
+    inputs.VisibleSize = zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU);
+    inputs.RetryBuffer = retryBuf;
+    inputs.RetrySize = inputs.VisibleSize;
+    inputs.PageRequestsBuffer = reqBuf;
+    inputs.PageRequestsSize = 4u * sizeof(uint32);
+    inputs.HzbTexture = MakeZeroHzb();
+    inputs.HzbSampler = m_PointSampler;
+    inputs.CandidateCount = 4u;
+
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    m_Rasterizer.RecordCull(*cl, inputs);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(stateBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(reqBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->CopyBuffer(stateBuf, stateReadback, sizeof(ClusterLODCullStateGPU));
+    cl->CopyBuffer(reqBuf, reqReadback, 4u * sizeof(uint32));
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->WaitForIdle();
+
+    const auto* st = static_cast<const ClusterLODCullStateGPU*>(m_Device->MapBuffer(stateReadback));
+    ASSERT_NE(st, nullptr);
+    EXPECT_EQ(st->swCount, 2u); // cSmall + cMissing
+    EXPECT_EQ(st->hwCount, 1u); // cLarge
+    EXPECT_EQ(st->droppedCount, 0u);
+    m_Device->UnmapBuffer(stateReadback);
+
+    const auto* reqs = static_cast<const uint32*>(m_Device->MapBuffer(reqReadback));
+    ASSERT_NE(reqs, nullptr);
+    EXPECT_EQ(reqs[0], 0u);
+    EXPECT_GE(reqs[2], 2u);
+    m_Device->UnmapBuffer(reqReadback);
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, RasterSWAndResolveWriteNearestReverseZDepthAndNormalUv)
+{
+    constexpr uint32 kW = 64u;
+    constexpr uint32 kH = 64u;
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 500.0f);
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 1.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    ClusterLODCullViewGPU viewGpu{};
+    std::memcpy(viewGpu.viewProj, &viewProj[0][0], sizeof(viewGpu.viewProj));
+    ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(viewProj, viewGpu.frustumPlanes);
+    viewGpu.cameraPosAndNear[3] = 0.1f;
+    viewGpu.viewportAndError[0] = static_cast<float>(kW);
+    viewGpu.viewportAndError[1] = static_cast<float>(kH);
+    viewGpu.viewportAndError[2] = 10.0f;
+    viewGpu.viewportAndError[3] = proj[1][1] * static_cast<float>(kH) * 0.5f;
+    viewGpu.candidateAndHzb[0] = 2u;
+    viewGpu.extraParams[0] = kClusterLODSoftwareMaxDiameterPx;
+
+    ClusterLODInstanceGPU inst{};
+    inst.boundsScaleFlags[1] = 1.0f; // two-sided
+
+    // Two overlapping SW triangles centered on screen:
+    // Cluster 0 (farther, z=20m, normal +Y, uv=(0.25, 0.75))
+    // Cluster 1 (nearer, z=12m, normal -Z, uv=(0.8, 0.2)) covering a subset in the center.
+    ClusterLODClusterGPU cFar{};
+    cFar.boundSphere[2] = 20.0f; cFar.boundSphere[3] = 2.5f;
+    cFar.geomRange[0] = 0u; cFar.geomRange[1] = 3u; cFar.geomRange[2] = 0u; cFar.geomRange[3] = 1u;
+    cFar.lodErrorAndFlags[0] = 0.0f; cFar.lodErrorAndFlags[1] = 1.0e6f;
+
+    ClusterLODClusterGPU cNear{};
+    cNear.boundSphere[2] = 12.0f; cNear.boundSphere[3] = 1.2f;
+    cNear.geomRange[0] = 3u; cNear.geomRange[1] = 3u; cNear.geomRange[2] = 3u; cNear.geomRange[3] = 1u;
+    cNear.lodErrorAndFlags[0] = 0.0f; cNear.lodErrorAndFlags[1] = 1.0e6f;
+
+    const std::vector<ClusterLODVertexGPU> vertices = {
+        // Far triangle (z=20) spanning ~[-2.5, 2.5] around center
+        {{-2.5f, -2.5f, 20.0f, 0.25f}, {0.0f, 1.0f, 0.0f, 0.75f}},
+        {{ 2.5f, -2.5f, 20.0f, 0.25f}, {0.0f, 1.0f, 0.0f, 0.75f}},
+        {{ 0.0f,  2.5f, 20.0f, 0.25f}, {0.0f, 1.0f, 0.0f, 0.75f}},
+        // Near triangle (z=12) spanning center
+        {{-1.0f, -1.0f, 12.0f, 0.80f}, {0.0f, 0.0f, -1.0f, 0.20f}},
+        {{ 1.0f, -1.0f, 12.0f, 0.80f}, {0.0f, 0.0f, -1.0f, 0.20f}},
+        {{ 0.0f,  1.0f, 12.0f, 0.80f}, {0.0f, 0.0f, -1.0f, 0.20f}},
+    };
+    const std::vector<uint32> indices = {0u, 1u, 2u, 0u, 1u, 2u};
+    const std::vector<ClusterLODClusterGPU> clusters = {cFar, cNear};
+    const std::vector<ClusterLODVisibleClusterGPU> candidates = {{0u, 0u, 0u, 0u}, {0u, 1u, 0u, 0u}};
+    ClusterLODCullStateGPU initState{};
+    initState.visibleCapacity = 8u;
+    const std::vector<ClusterLODVisibleClusterGPU> zeroVis(8u);
+    const std::vector<uint32> zeroVisData(static_cast<size_t>(kW) * kH * 2u, 0u);
+    const std::vector<uint32> zeroReqs(4u, 0u);
+
+    auto createOutTex = [&](TextureFormat fmt) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kW; td.height = kH; td.mipLevels = 1; td.arrayLayers = 1;
+        td.format = static_cast<uint32>(fmt);
+        td.usage = static_cast<uint32>(TextureUsage::UnorderedAccess | TextureUsage::TransferSrc |
+                                          TextureUsage::ShaderResource);
+        const TextureHandle t = m_Device->CreateTexture(td);
+        m_Textures.push_back(t);
+        return t;
+    };
+    const TextureHandle depthOut = createOutTex(TextureFormat::R32_FLOAT);
+    const TextureHandle normUvOut = createOutTex(TextureFormat::R16G16B16A16_FLOAT);
+
+    const BufferHandle viewBuf = MakeBuffer(&viewGpu, sizeof(viewGpu), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+    const BufferHandle instBuf = MakeBuffer(&inst, sizeof(inst), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle clusBuf = MakeBuffer(clusters.data(), clusters.size() * sizeof(ClusterLODClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle candBuf = MakeBuffer(candidates.data(), candidates.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle vertBuf = MakeBuffer(vertices.data(), vertices.size() * sizeof(ClusterLODVertexGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle idxBuf = MakeBuffer(indices.data(), indices.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle stateBuf = MakeBuffer(&initState, sizeof(initState), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visListBuf = MakeBuffer(zeroVis.data(), zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle retryBuf = MakeBuffer(zeroVis.data(), zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                             BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle reqBuf = MakeBuffer(zeroReqs.data(), zeroReqs.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visDataBuf = MakeBuffer(zeroVisData.data(), zeroVisData.size() * sizeof(uint32),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+
+    const BufferHandle depthReadback = m_Device->CreateReadbackBuffer(static_cast<uint64>(kW) * kH * sizeof(float));
+    const BufferHandle normUvReadback = m_Device->CreateReadbackBuffer(static_cast<uint64>(kW) * kH * 4u * sizeof(uint16));
+    m_Buffers.push_back(depthReadback);
+    m_Buffers.push_back(normUvReadback);
+
+    ClusterLODSoftwareRasterInputs inputs{};
+    inputs.ViewBuffer = viewBuf;
+    inputs.InstancesBuffer = instBuf;
+    inputs.InstancesSize = sizeof(inst);
+    inputs.ClustersBuffer = clusBuf;
+    inputs.ClustersSize = clusters.size() * sizeof(ClusterLODClusterGPU);
+    inputs.CandidatesBuffer = candBuf;
+    inputs.CandidatesSize = candidates.size() * sizeof(ClusterLODVisibleClusterGPU);
+    inputs.VerticesBuffer = vertBuf;
+    inputs.VerticesSize = vertices.size() * sizeof(ClusterLODVertexGPU);
+    inputs.IndicesBuffer = idxBuf;
+    inputs.IndicesSize = indices.size() * sizeof(uint32);
+    inputs.StateBuffer = stateBuf;
+    inputs.VisibleBuffer = visListBuf;
+    inputs.VisibleSize = zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU);
+    inputs.RetryBuffer = retryBuf;
+    inputs.RetrySize = inputs.VisibleSize;
+    inputs.PageRequestsBuffer = reqBuf;
+    inputs.PageRequestsSize = zeroReqs.size() * sizeof(uint32);
+    inputs.VisBuffer = visDataBuf;
+    inputs.VisBufferSize = zeroVisData.size() * sizeof(uint32);
+    inputs.HzbTexture = MakeZeroHzb();
+    inputs.HzbSampler = m_PointSampler;
+    inputs.OutDepthTexture = depthOut;
+    inputs.OutNormalUvTexture = normUvOut;
+    inputs.CandidateCount = 2u;
+    inputs.MaxSwWorkgroups = 2u;
+    inputs.Width = kW;
+    inputs.Height = kH;
+
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(normUvOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordCull(*cl, inputs);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(stateBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visListBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    m_Rasterizer.RecordSoftwareRasterPass(*cl, inputs, 0u); // Depth atomicMax pass
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordSoftwareRasterPass(*cl, inputs, 1u); // ID stamp pass
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    m_Rasterizer.RecordResolve(*cl, inputs);
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthOut, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(normUvOut, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->CopyTextureSubresourceToBuffer(depthOut, 0u, 0u, depthReadback, kW, kH);
+    cl->CopyTextureSubresourceToBuffer(normUvOut, 0u, 0u, normUvReadback, kW, kH);
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->WaitForIdle();
+
+    const auto* depths = static_cast<const float*>(m_Device->MapBuffer(depthReadback));
+    const auto* halves = static_cast<const uint16*>(m_Device->MapBuffer(normUvReadback));
+    ASSERT_NE(depths, nullptr);
+    ASSERT_NE(halves, nullptr);
+
+    // Background corner pixel remains 0.
+    EXPECT_FLOAT_EQ(depths[0], 0.0f);
+
+    // Center pixel (32, 32) is covered by the NEAR triangle (z=12 -> Reverse-Z depth ~ 0.1/12 > z=20).
+    const size_t cPx = 32u * kW + 32u;
+    const float expectedNearDepth = (proj[2].z * 12.0f + proj[3].z) / 12.0f;
+    EXPECT_NEAR(depths[cPx], expectedNearDepth, 1.0e-3f);
+    EXPECT_NEAR(glm::unpackHalf1x16(halves[cPx * 4u + 2u]), 0.80f, 0.02f);
+    EXPECT_NEAR(glm::unpackHalf1x16(halves[cPx * 4u + 3u]), 0.20f, 0.02f);
+
+    m_Device->UnmapBuffer(normUvReadback);
+    m_Device->UnmapBuffer(depthReadback);
+}
+
+} // namespace

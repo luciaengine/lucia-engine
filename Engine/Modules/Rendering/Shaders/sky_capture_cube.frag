@@ -55,6 +55,10 @@ layout(set = 0, binding = 3) uniform sampler2D uTransLUT;
 // The cube skybox on world axes (+X, -X, +Y, -Y, +Z, -Z), read when environmentCube >= 0.5.
 layout(set = 0, binding = 4) uniform samplerCube uEnvironmentCube;
 
+// Upper-hemisphere equirectangular volumetric cloud panorama (.rgb = inscatter, .a = transmittance).
+// When clouds are inactive, bound to opaque black (0, 0, 0, 1) which is an exact identity composite.
+layout(set = 0, binding = 5) uniform sampler2D uCloudPanorama;
+
 vec3 RotateAroundY(vec3 dirWS, float radians)
 {
     float s = sin(radians);
@@ -145,6 +149,17 @@ void main()
                                          uAtmos.groundNightColor, uAtmos.belowHorizonDarkness,
                                          uAtmos.belowHorizonDarkColor, uAtmos.belowHorizonBlendSharpness,
                                          uAtmos.nightSkyHorizonColor);
+
+    if (dirWS.y > 0.0)
+    {
+        float safeZ = (abs(dirWS.x) + abs(dirWS.z) > 1.0e-6) ? dirWS.z : 1.0e-6;
+        float az = atan(dirWS.x, safeZ);
+        float el = asin(clamp(dirWS.y, 0.0, 1.0));
+        vec2 panoUv = vec2(az / (2.0 * GE_SKY_PI) + 0.5,
+                           clamp(1.0 - el / (0.5 * GE_SKY_PI), 0.001, 0.999));
+        vec4 cloudPano = texture(uCloudPanorama, panoUv);
+        skyColor = skyColor * clamp(cloudPano.a, 0.0, 1.0) + max(cloudPano.rgb, vec3(0.0));
+    }
 
     // Ground bounce. The physical below-horizon modes describe how the VISIBLE backdrop
     // is drawn -- ContinueHorizon folds the horizon haze up, PlanetGround paints a lit

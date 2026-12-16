@@ -29,6 +29,8 @@ struct MeshClusterLODConfig
     bool AllowPositionOnlyFallback = true;
     // Only for resident index cuts sharing all of the source vertex streams.
     bool KeepOptionalVertexStreams = false;
+    // Thin disconnected small pieces (leaves, blades, twigs) while enlarging survivors to preserve area.
+    bool PreserveThinPieceArea = true;
 };
 
 /// The group value of a unit made from source triangles.
@@ -67,7 +69,16 @@ struct MeshClusterLODDag
     Vector<MeshClusterLODDagGroup> Groups;
     // Sorted by group, then producer.
     Vector<MeshClusterLODDagUnit> Units;
+    // Enlarged survivor vertices appended by thin-piece thinning. Indices >= source.Vertices.size()
+    // index ExtraVertices[index - source.Vertices.size()] and parallel optional streams below.
+    Vector<Vertex> ExtraVertices;
+    Vector<float> ExtraColor0;
+    Vector<float> ExtraTexCoords1;
+    Vector<Vector<float>> ExtraTexCoords;
 };
+
+/// Appends `dag.ExtraVertices` (and any parallel extra attribute streams) to `mesh`, updating its bounds.
+void AppendMeshClusterLODExtraVertices(Mesh& mesh, const MeshClusterLODDag& dag);
 
 /// Builds the cluster DAG of one static triangle submesh: partition the clusters into groups,
 /// lock shared group borders, simplify each group to about half, re-cluster, until one cluster

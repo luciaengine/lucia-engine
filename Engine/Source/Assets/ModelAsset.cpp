@@ -859,7 +859,7 @@ uint32 ModelAsset::GenerateLODs(const MeshLODConfig& config, bool generateSkinne
         }
     }
     // The cook, Reimport LODs and the inspector call this without a PostLoad after it.
-    OrderShippedLevelsForVertexCache(m_Meshes, m_Materials);
+    OrderShippedLevelsForVertexCache(m_Meshes, m_Materials, /*orderLod0=*/m_ClusterLODManifest == nullptr);
     CalculateBoundingBox(); // also covers the Editor's direct regeneration path
     const double lodMs = std::chrono::duration<double, std::milli>(
                              std::chrono::steady_clock::now() - lodStart)
@@ -1049,7 +1049,7 @@ void ModelAsset::PostLoad()
 
     // The LOD chain is final here, whether parsed, authored, cooked or generated. No cache holds
     // LOD0 or an authored level, so this runs on every load.
-    OrderShippedLevelsForVertexCache(m_Meshes, m_Materials);
+    OrderShippedLevelsForVertexCache(m_Meshes, m_Materials, /*orderLod0=*/m_ClusterLODManifest == nullptr);
 
     // Footprint demotion of merge-inferred Mask must see the FINAL LOD set:
     // authored-slot and generated/cooked levels appended above draw triangles

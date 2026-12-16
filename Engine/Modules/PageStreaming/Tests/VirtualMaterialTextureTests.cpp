@@ -1,0 +1,340 @@
+#include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
+#include "PageStreaming/VirtualMaterial/VirtualMaterialResidency.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <vector>
+
+using namespace GameEngine;
+using namespace GameEngine::PageStreaming;
+
+namespace
+{
+
+VirtualMaterialCookInput MakePatternInput(uint32 bundleId, uint32 width, uint32 height,
+                                          VirtualMaterialEncoding encoding)
+{
+    const size_t pixels = static_cast<size_t>(width) * height;
+    static std::vector<uint8> sColor;
+    static std::vector<uint8> sNormal;
+    static std::vector<uint8> sOrm;
+
+    sColor.resize(pixels * 4u);
+    sNormal.resize(pixels * 4u);
+    sOrm.resize(pixels * 4u);
+
+    for (uint32 y = 0; y < height; ++y)
+    {
+        for (uint32 x = 0; x < width; ++x)
+        {
+            const size_t idx = (static_cast<size_t>(y) * width + x) * 4u;
+            sColor[idx + 0u] = static_cast<uint8>((x * 255u) / std::max(1u, width - 1u));
+            sColor[idx + 1u] = static_cast<uint8>((y * 255u) / std::max(1u, height - 1u));
+            sColor[idx + 2u] = static_cast<uint8>(((x ^ y) & 0xFFu));
+            sColor[idx + 3u] = 255u;
+
+            // High-frequency checker normals to exercise Toksvig variance preservation.
+            const bool flip = ((x + y) & 1u) != 0u;
+            sNormal[idx + 0u] = flip ? 180u : 76u;
+            sNormal[idx + 1u] = 128u;
+            sNormal[idx + 2u] = 240u;
+            sNormal[idx + 3u] = 255u;
+
+            sOrm[idx + 0u] = 255u;
+            sOrm[idx + 1u] = 32u; // low base roughness so mip variance visibly increases it
+            sOrm[idx + 2u] = 0u;
+            sOrm[idx + 3u] = 255u;
+        }
+    }
+
+    VirtualMaterialCookInput in;
+    in.BundleId = bundleId;
+    in.Width = width;
+    in.Height = height;
+    in.ColorRgba8 = sColor;
+    in.NormalRgba8 = sNormal;
+    in.OrmRgba8 = sOrm;
+    in.Encoding = encoding;
+    in.PreserveNormalVariance = true;
+    return in;
+}
+
+} // namespace
+
+TEST(VirtualMaterialCookerTest, GutterExtractionClampsEdgesAndCopiesNeighbors)
+{
+    constexpr uint32 kW = 200u;
+    constexpr uint32 kH = 160u;
+    std::vector<uint8> tex(static_cast<size_t>(kW) * kH * 4u);
+    for (uint32 y = 0; y < kH; ++y)
+    {
+        for (uint32 x = 0; x < kW; ++x)
+        {
+            const size_t i = (static_cast<size_t>(y) * kW + x) * 4u;
+            tex[i + 0u] = static_cast<uint8>(x & 0xFFu);
+            tex[i + 1u] = static_cast<uint8>(y & 0xFFu);
+            tex[i + 2u] = 77u;
+            tex[i + 3u] = 255u;
+        }
+    }
+
+    std::vector<uint8> page00(kVirtualPageRgba8PlaneBytes);
+    ExtractPaddedPageRgba8(tex, kW, kH, 0u, 0u, page00);
+
+    // Top-left gutter [-4..-1] clamps to texel (0, 0).
+    EXPECT_EQ(0u, page00[0]);
+    EXPECT_EQ(0u, page00[1]);
+
+    // Interior texel (127, 127) sits at (127 + 4, 127 + 4) = (131, 131).
+    const size_t interiorIdx = (131u * kVirtualPagePhysicalSize + 131u) * 4u;
+    EXPECT_EQ(127u, page00[interiorIdx + 0u]);
+    EXPECT_EQ(127u, page00[interiorIdx + 1u]);
+
+    // Right gutter of page (0, 0) at x = 132..135 copies neighbor texels 128..131 from mip.
+    const size_t rightGutterIdx = (10u * kVirtualPagePhysicalSize + 133u) * 4u;
+    EXPECT_EQ(129u, page00[rightGutterIdx + 0u]);
+
+    // Partial right-edge page (1, 0) clamps beyond width-1 (199).
+    std::vector<uint8> page10(kVirtualPageRgba8PlaneBytes);
+    ExtractPaddedPageRgba8(tex, kW, kH, 1u, 0u, page10);
+    const size_t clampedEdgeIdx = (10u * kVirtualPagePhysicalSize + 135u) * 4u;
+    EXPECT_EQ(199u, page10[clampedEdgeIdx + 0u]);
+}
+
+TEST(VirtualMaterialCookerTest, CookSerializeRoundTripMortonOrderAndHashRejection)
+{
+    const VirtualMaterialCookInput input =
+        MakePatternInput(42u, 300u, 190u, VirtualMaterialEncoding::Rgba8);
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(input, cooked, err)) << err;
+
+    EXPECT_EQ(kVirtualMaterialVersion, cooked.Header.Version);
+    EXPECT_EQ(221952u, VirtualMaterialPagePayloadBytes(VirtualMaterialEncoding::Rgba8));
+    // Odd extents: 300x190 -> 150x95 -> 75x47 (<=128 tail).
+    ASSERT_EQ(3u, cooked.Header.Mips.size());
+    EXPECT_EQ(300u, cooked.Header.Mips[0].Width);
+    EXPECT_EQ(190u, cooked.Header.Mips[0].Height);
+    EXPECT_EQ(3u, cooked.Header.Mips[0].PagesX);
+    EXPECT_EQ(2u, cooked.Header.Mips[0].PagesY);
+    EXPECT_EQ(150u, cooked.Header.Mips[1].Width);
+    EXPECT_EQ(95u, cooked.Header.Mips[1].Height);
+    EXPECT_EQ(2u, cooked.Header.TailStartMip);
+    EXPECT_EQ(75u, cooked.Header.Mips[2].Width);
+    EXPECT_EQ(47u, cooked.Header.Mips[2].Height);
+
+    // Directory entries inside mip 0 are ordered by strictly ascending Morton code.
+    const auto& m0 = cooked.Header.Mips[0];
+    for (uint32 i = 1u; i < m0.EntryCount; ++i)
+    {
+        EXPECT_LT(cooked.Header.Directory[m0.FirstEntryIndex + i - 1u].MortonCode,
+                  cooked.Header.Directory[m0.FirstEntryIndex + i].MortonCode);
+    }
+
+    // Toksvig normal variance increases coarsened ORM roughness relative to mip 0's 32.
+    const VirtualMaterialPageEntry* tailEntry = cooked.Header.FindPage(2u, 0u, 0u);
+    ASSERT_NE(nullptr, tailEntry);
+    const size_t tailOrmSampleIdx =
+        tailEntry->ByteOffset + kVirtualPageRgba8PlaneBytes * 2u +
+        (10u * kVirtualPagePhysicalSize + 10u) * 4u + 1u;
+    EXPECT_GT(cooked.PayloadBytes[tailOrmSampleIdx], 32u);
+
+    std::vector<uint8> container = SerializeVirtualMaterialBundle(cooked);
+    VirtualMaterialBundleHeader parsed;
+    ASSERT_TRUE(ReadVirtualMaterialBundleHeader(container, parsed, err)) << err;
+    EXPECT_EQ(cooked.Header.Directory.size(), parsed.Directory.size());
+
+    std::vector<uint8> pageBytes;
+    ASSERT_TRUE(ReadVirtualMaterialPagePayload(container, parsed, 0u, 2u, 1u, pageBytes, err))
+        << err;
+    EXPECT_EQ(221952u, pageBytes.size());
+
+    // Flip one byte in payload -> FNV-1a verification rejects corruption.
+    const VirtualMaterialPageEntry* corruptEntry = parsed.FindPage(0u, 2u, 1u);
+    ASSERT_NE(nullptr, corruptEntry);
+    container[corruptEntry->ByteOffset + 128u] ^= 0xFFu;
+    EXPECT_FALSE(ReadVirtualMaterialPagePayload(container, parsed, 0u, 2u, 1u, pageBytes, err));
+
+    // Also exercise BC7/BC5 payload size when bc7e is present in this build.
+    if (IsVirtualMaterialBc7Available())
+    {
+        const VirtualMaterialCookInput bcIn =
+            MakePatternInput(43u, 256u, 256u, VirtualMaterialEncoding::Bc7Bc5);
+        CookedVirtualMaterialBundle bcCooked;
+        ASSERT_TRUE(CookVirtualMaterialBundle(bcIn, bcCooked, err)) << err;
+        EXPECT_EQ(55488u, bcCooked.Header.Directory[0].ByteSize);
+    }
+}
+
+TEST(VirtualMaterialResidencyTest, PageTableFallbackPartialTileClampAndTrilinearCollapse)
+{
+    const VirtualMaterialCookInput input =
+        MakePatternInput(10u, 300u, 190u, VirtualMaterialEncoding::Rgba8);
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(input, cooked, err)) << err;
+
+    VirtualMaterialPageTableRing ring(3u);
+    ring.ConfigureBundle(cooked.Header);
+    // Tail mip 2 is resident in physical layer 7.
+    ring.SetMapping(10u, 2u, 0u, 0u, 7u, 2u);
+    ring.PublishFrame(1u);
+
+    // Missing mip 0 tile climbs all the way to pinned tail layer 7 at mip 2.
+    const VirtualMaterialResolvedPage fallback = ring.Resolve(10u, 0u, 2u, 1u, 1u);
+    EXPECT_EQ(7u, fallback.PhysicalLayer);
+    EXPECT_EQ(2u, fallback.ResidentMip);
+    EXPECT_TRUE(fallback.IsFallback);
+
+    // Trilinear pair between mip 0.4 and 1.4 both resolve to tail (7, mip 2) -> collapse!
+    const VirtualMaterialTrilinearSample tri =
+        ring.ResolveTrilinearPair(10u, 0.9f, 0.9f, 0.4f, 1u);
+    EXPECT_TRUE(tri.CollapseToSingleSample);
+    EXPECT_EQ(7u, tri.Fine.PhysicalLayer);
+    EXPECT_TRUE(tri.Fine.Valid);
+
+    // Partial right-edge tile at mip 0 clamps physical UV inside valid width (300 - 256 = 44 px).
+    ring.SetMapping(10u, 0u, 2u, 1u, 19u, 0u);
+    ring.PublishFrame(2u);
+    const VirtualMaterialPhysicalSample edgeSample =
+        ring.ResolvePhysicalSample(10u, 1.0f, 1.0f, 0u, 2u);
+    EXPECT_EQ(19u, edgeSample.PhysicalLayer);
+    EXPECT_EQ(0u, edgeSample.ResidentMip);
+    EXPECT_LT(edgeSample.PhysicalU, (4.0f + 44.0f) / 136.0f);
+    EXPECT_LT(edgeSample.PhysicalV, (4.0f + 62.0f) / 136.0f);
+
+    // Older frame 1 snapshot still sees fallback tail rather than frame 2's layer 19.
+    EXPECT_EQ(7u, ring.Resolve(10u, 0u, 2u, 1u, 1u).PhysicalLayer);
+}
+
+TEST(VirtualMaterialResidencyTest, SaturationQuarantineReloadAndDeviceRebuildSafety)
+{
+    const VirtualMaterialEncoding enc = IsVirtualMaterialBc7Available()
+                                            ? VirtualMaterialEncoding::Bc7Bc5
+                                            : VirtualMaterialEncoding::Rgba8;
+    const VirtualMaterialCookInput input = MakePatternInput(1u, 256u, 256u, enc);
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(input, cooked, err)) << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = enc;
+    budget.MaterialTextureBudgetBytes = 64ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 2u; // intentionally tiny 2-slot fine pool to test saturation
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+    budget.MaxReadsPerFrame = 8u;
+    budget.MaxUploadsPerFrame = 8u;
+    budget.MaxTableUpdatesPerFrame = 8u;
+
+    VirtualMaterialResidencyManager mgr(budget);
+    ASSERT_TRUE(mgr.AdmitBundle(cooked.Header));
+    EXPECT_EQ(2u, mgr.PoolPlan().PhysicalLayers);
+    ASSERT_TRUE(mgr.MarkTailResident(1u, 99u));
+    EXPECT_TRUE(mgr.IsBundleVirtualReady(1u));
+
+    // Frame 1: fill both pool slots with far tiles (distanceSq = 100).
+    const std::vector<VirtualMaterialPageKey> farFeedback{
+        VirtualMaterialPageKey{1u, 1u, 0u, 0u, 0u},
+        VirtualMaterialPageKey{1u, 1u, 0u, 1u, 0u},
+    };
+    mgr.SubmitFeedbackRequests(farFeedback, 100.0f);
+    const auto reqs1 = mgr.BeginFrame(1u);
+    ASSERT_EQ(2u, reqs1.size());
+    for (const auto& r : reqs1)
+        ASSERT_TRUE(mgr.CompleteUpload(r.Key, r.SlotGeneration));
+    mgr.EndFramePublish(1u);
+
+    const uint32 slotTile0 =
+        mgr.PageTables().Resolve(1u, 0u, 0u, 0u, 1u).PhysicalLayer;
+    EXPECT_NE(99u, slotTile0);
+
+    // Frame 2: sudden camera reversal requests closer tiles (distanceSq = 4). Eviction occurs,
+    // slot is quarantined (cannot be reused synchronously on frame 2), frame renders coarse tail!
+    const std::vector<VirtualMaterialPageKey> nearFeedback{
+        VirtualMaterialPageKey{1u, 1u, 0u, 0u, 1u},
+    };
+    mgr.SubmitFeedbackRequests(nearFeedback, 4.0f);
+    const auto reqs2 = mgr.BeginFrame(2u);
+    EXPECT_TRUE(reqs2.empty()); // evicted victim must wait 2 frames-in-flight in quarantine!
+    mgr.EndFramePublish(2u);
+    EXPECT_EQ(99u, mgr.PageTables().Resolve(1u, 0u, 0u, 1u, 2u).PhysicalLayer);
+
+    // Frame 4: after quarantine expires, closer tile acquires freed slot cleanly.
+    mgr.SubmitFeedbackRequests(nearFeedback, 4.0f);
+    const auto reqs4 = mgr.BeginFrame(4u);
+    ASSERT_EQ(1u, reqs4.size());
+    ASSERT_TRUE(mgr.CompleteUpload(reqs4[0].Key, reqs4[0].SlotGeneration));
+    mgr.EndFramePublish(4u);
+    EXPECT_NE(99u, mgr.PageTables().Resolve(1u, 0u, 0u, 1u, 4u).PhysicalLayer);
+
+    // Frame 5..7: saturate pool again (evicts far tile on frame 5, acquires on frame 7),
+    // reload source before upload lands -> late old-revision upload is rejected.
+    const std::vector<VirtualMaterialPageKey> extraFeedback{
+        VirtualMaterialPageKey{1u, 1u, 0u, 1u, 1u},
+    };
+    mgr.SubmitFeedbackRequests(extraFeedback, 2.0f);
+    EXPECT_TRUE(mgr.BeginFrame(5u).empty()); // triggers eviction into quarantine
+    mgr.EndFramePublish(5u);
+
+    mgr.SubmitFeedbackRequests(extraFeedback, 2.0f);
+    const auto reqs7 = mgr.BeginFrame(7u);
+    ASSERT_EQ(1u, reqs7.size());
+    mgr.ReloadBundle(1u, cooked.Header);
+    EXPECT_EQ(2u, mgr.BundleRevision(1u));
+    EXPECT_FALSE(mgr.CompleteUpload(reqs7[0].Key, reqs7[0].SlotGeneration));
+
+    // Device rebuild resets tail readiness & fine mappings until tail is re-pinned.
+    mgr.MarkTailResident(1u, 99u);
+    mgr.OnDeviceRebuild();
+    EXPECT_FALSE(mgr.IsBundleVirtualReady(1u));
+    EXPECT_EQ(kNoPage, mgr.PageTables().Resolve(1u, 0u, 0u, 1u).PhysicalLayer);
+}
+
+TEST(VirtualMaterialResidencyTest, BudgetFallbackDualAllocationRetirementAndDemandOrdering)
+{
+    const VirtualMaterialEncoding enc = IsVirtualMaterialBc7Available()
+                                            ? VirtualMaterialEncoding::Bc7Bc5
+                                            : VirtualMaterialEncoding::Rgba8;
+    const VirtualMaterialCookInput input = MakePatternInput(7u, 512u, 512u, enc);
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(input, cooked, err)) << err;
+
+    // Tiny budget rejects bundle -> caller uses conventional mip streaming.
+    VirtualMaterialPoolBudget tightBudget;
+    tightBudget.Encoding = enc;
+    tightBudget.MaterialTextureBudgetBytes = 512ull * 1024ull;
+    VirtualMaterialResidencyManager tightMgr(tightBudget);
+    EXPECT_FALSE(tightMgr.AdmitBundle(cooked.Header));
+    EXPECT_TRUE(tightMgr.PoolPlan().UseConventionalFallback);
+
+    // Healthy budget admits bundle with conventional duplicate allocation charged until retired.
+    VirtualMaterialPoolBudget okBudget;
+    okBudget.Encoding = enc;
+    okBudget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    okBudget.ProfileLayerCap = 64u;
+    okBudget.MinUsableLayers = 8u;
+    VirtualMaterialResidencyManager mgr(okBudget);
+    constexpr uint64 kConventionalBytes = 4ull * 1024ull * 1024ull;
+    ASSERT_TRUE(mgr.AdmitBundle(cooked.Header, kConventionalBytes));
+    EXPECT_EQ(kConventionalBytes, mgr.ReservedConventionalBytes());
+    ASSERT_TRUE(mgr.MarkTailResident(7u, 55u));
+
+    mgr.RetireConventionalAllocation(7u, 2u);
+    mgr.BeginFrame(1u);
+    EXPECT_EQ(kConventionalBytes, mgr.ReservedConventionalBytes());
+    mgr.BeginFrame(3u);
+    EXPECT_EQ(0u, mgr.ReservedConventionalBytes());
+
+    // Submit overlapping UV demand twice (deduplicated) for mip 0 -> coarser mip 1 ancestor first.
+    mgr.SubmitUvDemand(7u, 0.05f, 0.05f, 0.15f, 0.15f, 0u, 0.8f, 9.0f);
+    mgr.SubmitUvDemand(7u, 0.05f, 0.05f, 0.15f, 0.15f, 0u, 0.9f, 9.0f);
+    EXPECT_EQ(2u, mgr.QueuedDemandCount()); // mip 0 page (0,0) + coarser mip 1 ancestor (0,0)
+
+    const auto reqs = mgr.BeginFrame(4u);
+    ASSERT_EQ(2u, reqs.size());
+    EXPECT_EQ(1u, reqs[0].Key.MipLevel); // coarser ancestor ranked first
+    EXPECT_EQ(0u, reqs[1].Key.MipLevel);
+}

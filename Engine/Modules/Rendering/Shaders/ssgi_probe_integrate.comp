@@ -1,0 +1,122 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Evaluates spatially filtered L2 SH screen-space probes per resolve pixel using plane
+// and normal weights (2x2 inner quad with 4x4 outer-ring fallback) and layers the
+// result over DDGI diffuse irradiance.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "Includes/view_params.glsl"
+#include "Includes/ddgi_depth_normal.glsl"
+#include "Includes/ssgi_probe_common.glsl"
+#include "Includes/hdr_sanitize.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D uViewDepth;
+layout(set = 0, binding = 1) uniform sampler2D uResolveIrradiance;
+layout(set = 0, binding = 2) uniform sampler2D uResolveNormal;
+
+layout(std430, set = 0, binding = 3) readonly buffer SsgiProbesIn
+{
+    GE_SsgiProbe ge_ssgiProbes[];
+};
+
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uCombinedIrradiance;
+
+layout(push_constant) uniform SsgiIntegrateParams
+{
+    uint frameIndex;
+    float intensity;
+    uint pad0;
+    uint pad1;
+} pc;
+
+void AccumulateProbeRing(
+    ivec2 baseTile,
+    uvec2 grid,
+    vec3 posRel,
+    vec3 normal,
+    float invDist,
+    int minOffset,
+    int maxOffset,
+    bool skipInnerQuad,
+    inout vec3 accIrr,
+    inout float accWeight)
+{
+    for (int dy = minOffset; dy <= maxOffset; ++dy)
+    {
+        for (int dx = minOffset; dx <= maxOffset; ++dx)
+        {
+            if (skipInnerQuad && dx >= 0 && dx <= 1 && dy >= 0 && dy <= 1)
+                continue;
+            ivec2 t = baseTile + ivec2(dx, dy);
+            if (t.x < 0 || t.y < 0 || t.x >= int(grid.x) || t.y >= int(grid.y))
+                continue;
+            GE_SsgiProbe probe = ge_ssgiProbes[uint(t.y) * grid.x + uint(t.x)];
+            float w = GE_SsgiSurfaceWeight(probe, posRel, normal, invDist);
+            if (w <= 1.0e-5)
+                continue;
+            vec3 probeIrr = GE_SsgiShIrradiance(probe, normal);
+            if (!IsFiniteHDR(probeIrr))
+                continue;
+            accIrr += probeIrr * w;
+            accWeight += w;
+        }
+    }
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = imageSize(uCombinedIrradiance);
+    if (pixel.x >= outSize.x || pixel.y >= outSize.y)
+        return;
+
+    vec4 ddgiSample = texelFetch(uResolveIrradiance, pixel, 0);
+    float rawDepth = ddgiSample.a;
+    if (rawDepth <= 0.0)
+    {
+        imageStore(uCombinedIrradiance, pixel, vec4(0.0));
+        return;
+    }
+
+    vec3 ddgiIrr = IsFiniteHDR(ddgiSample.rgb) ? max(ddgiSample.rgb, vec3(0.0)) : vec3(0.0);
+    vec3 normalRaw = texelFetch(uResolveNormal, pixel, 0).xyz;
+    float normalLen = length(normalRaw);
+    if (normalLen < 1.0e-4)
+    {
+        imageStore(uCombinedIrradiance, pixel, vec4(ddgiIrr, rawDepth));
+        return;
+    }
+    vec3 normal = normalRaw / normalLen;
+
+    vec2 resolveTexel = 1.0 / vec2(outSize);
+    vec2 dtexel = 1.0 / vec2(max(textureSize(uViewDepth, 0), ivec2(1)));
+    vec2 uv = (floor((vec2(pixel) + 0.5) * resolveTexel / dtexel) + 0.5) * dtexel;
+    vec3 posRel = GE_DDGIPositionAt(uv, rawDepth, ge_invProj, ge_invViewRel);
+    float invDist = 1.0 / max(length(ge_cameraPosRel.xyz - posRel), 1.0e-4);
+
+    uvec2 grid = GE_SsgiProbeGridSize(uvec2(outSize));
+    ivec2 baseTile = ivec2(floor((vec2(pixel) + 0.5) / float(GE_SSGI_PROBE_TILE) - vec2(0.5)));
+
+    vec3 accIrr = vec3(0.0);
+    float accWeight = 0.0;
+    AccumulateProbeRing(baseTile, grid, posRel, normal, invDist, 0, 1, false, accIrr, accWeight);
+    if (accWeight < GE_SSGI_MATCH_FLOOR)
+        AccumulateProbeRing(baseTile, grid, posRel, normal, invDist, -1, 2, true, accIrr, accWeight);
+
+    vec3 outIrr = ddgiIrr;
+    if (accWeight > 1.0e-4)
+    {
+        vec3 ssgiIrr = accIrr / accWeight;
+        if (IsFiniteHDR(ssgiIrr))
+        {
+            float blend = clamp(pc.intensity, 0.0, 1.0);
+            outIrr = mix(ddgiIrr, ssgiIrr, blend);
+            if (pc.intensity > 1.0)
+                outIrr = max(ddgiIrr + (ssgiIrr - ddgiIrr) * pc.intensity, vec3(0.0));
+        }
+    }
+
+    imageStore(uCombinedIrradiance, pixel, vec4(Sanitize(outIrr), rawDepth));
+}

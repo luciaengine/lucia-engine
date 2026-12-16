@@ -2,9 +2,18 @@
 
 #include "Logger/Logger.h"
 
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <sstream>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace GameEngine::ThreeJsRuntime
 {
@@ -16,6 +25,23 @@ std::string StripQueryAndHash(std::string_view spec)
 {
     const size_t q = spec.find_first_of("?#");
     return std::string(q == std::string_view::npos ? spec : spec.substr(0, q));
+}
+
+bool HasRawQuery(std::string_view spec)
+{
+    const size_t q = spec.find('?');
+    if (q == std::string_view::npos)
+        return false;
+    const std::string_view query = spec.substr(q + 1);
+    return query == "raw" || query.rfind("raw&", 0) == 0;
+}
+
+std::string LowerExt(const std::filesystem::path& p)
+{
+    std::string ext = p.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
 }
 
 bool ReadUtf8File(const std::filesystem::path& path, std::string& outText, std::string& outError)
@@ -37,6 +63,2088 @@ bool ReadUtf8File(const std::filesystem::path& path, std::string& outText, std::
     return true;
 }
 
+bool IsTypeScriptExt(std::string_view ext)
+{
+    return ext == ".ts" || ext == ".mts" || ext == ".tsx";
+}
+
+std::filesystem::path ResolveLocalScriptPath(std::filesystem::path path, bool isRaw)
+{
+    if (isRaw || std::filesystem::exists(path))
+        return path.lexically_normal();
+
+    if (path.extension().empty())
+    {
+        static constexpr const char* kExts[] = {".js", ".mjs", ".ts", ".mts"};
+        for (const char* ext : kExts)
+        {
+            std::filesystem::path probe = path;
+            probe += ext;
+            if (std::filesystem::exists(probe))
+                return probe.lexically_normal();
+        }
+        static constexpr const char* kIndexFiles[] = {"index.js", "index.mjs", "index.ts", "index.mts"};
+        for (const char* idx : kIndexFiles)
+        {
+            std::filesystem::path probe = path / idx;
+            if (std::filesystem::exists(probe))
+                return probe.lexically_normal();
+        }
+    }
+    return path.lexically_normal();
+}
+
+bool IsTsIdentStart(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return std::isalpha(u) || c == '_' || c == '$' || u >= 0x80u;
+}
+
+bool IsTsIdentPart(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return std::isalnum(u) || c == '_' || c == '$' || u >= 0x80u;
+}
+
+std::string StripTypeScriptTypes(std::string_view src)
+{
+    std::string out;
+    out.reserve(src.size());
+    const size_t n = src.size();
+    size_t i = 0;
+
+    auto emitNewlinesInSpan = [&](size_t from, size_t to) {
+        for (size_t k = from; k < to; ++k)
+        {
+            if (src[k] == '\n')
+                out.push_back('\n');
+        }
+    };
+
+    auto skipWsAndCommentsCopy = [&](bool copyOut) {
+        while (i < n)
+        {
+            const char c = src[i];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+            {
+                if (copyOut || c == '\n')
+                    out.push_back(c);
+                ++i;
+                continue;
+            }
+            if (c == '/' && i + 1 < n && src[i + 1] == '/')
+            {
+                const size_t start = i;
+                i += 2;
+                while (i < n && src[i] != '\n')
+                    ++i;
+                if (copyOut)
+                    out.append(src.substr(start, i - start));
+                continue;
+            }
+            if (c == '/' && i + 1 < n && src[i + 1] == '*')
+            {
+                const size_t start = i;
+                i += 2;
+                while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/'))
+                    ++i;
+                i = (i + 1 < n) ? (i + 2) : n;
+                if (copyOut)
+                    out.append(src.substr(start, i - start));
+                else
+                    emitNewlinesInSpan(start, i);
+                continue;
+            }
+            break;
+        }
+    };
+
+    auto skipString = [&](char quote, bool copyOut) {
+        const size_t start = i++;
+        while (i < n)
+        {
+            const char ch = src[i++];
+            if (ch == '\\' && i < n)
+            {
+                ++i;
+                continue;
+            }
+            if (ch == quote)
+                break;
+        }
+        if (copyOut)
+            out.append(src.substr(start, i - start));
+        else
+            emitNewlinesInSpan(start, i);
+    };
+
+    auto skipBalanced = [&](char openCh, char closeCh, bool copyNewlines) {
+        int depth = 1;
+        ++i;
+        while (i < n && depth > 0)
+        {
+            const char ch = src[i];
+            if (ch == '\'' || ch == '"' || ch == '`')
+            {
+                skipString(ch, false);
+                continue;
+            }
+            if (ch == '/' && i + 1 < n && (src[i + 1] == '/' || src[i + 1] == '*'))
+            {
+                skipWsAndCommentsCopy(false);
+                continue;
+            }
+            if (ch == openCh)
+                ++depth;
+            else if (ch == closeCh)
+                --depth;
+            if (copyNewlines && ch == '\n')
+                out.push_back('\n');
+            ++i;
+        }
+    };
+
+    // Skips a TS type expression starting after `:`, `as`, etc., stopping before a terminator delimiter
+    // at zero local angle/paren/brace/bracket depth.
+    auto skipTypeAnnotation = [&](bool stopOnBrace, bool stopOnAssign, bool stopOnArrow, bool stopOnExprPunct) {
+        int dParen = 0;
+        int dBrace = 0;
+        int dBrack = 0;
+        int dAngle = 0;
+        while (i < n)
+        {
+            const char ch = src[i];
+            if (ch == '\n')
+            {
+                if (dParen == 0 && dBrace == 0 && dBrack == 0 && dAngle == 0)
+                {
+                    // Peek next non-space token: stop on statement end/start
+                    size_t p = i + 1;
+                    while (p < n && (src[p] == ' ' || src[p] == '\t'))
+                        ++p;
+                    if (p >= n || (src[p] != '|' && src[p] != '&'))
+                        break;
+                }
+                out.push_back('\n');
+                ++i;
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`')
+            {
+                skipString(ch, false);
+                continue;
+            }
+            if (ch == '/' && i + 1 < n && (src[i + 1] == '/' || src[i + 1] == '*'))
+            {
+                skipWsAndCommentsCopy(false);
+                continue;
+            }
+            if (dParen == 0 && dBrace == 0 && dBrack == 0 && dAngle == 0)
+            {
+                if (ch == ',' || ch == ';' || ch == ')' || ch == ']')
+                    break;
+                if (stopOnBrace && ch == '{')
+                    break;
+                if (stopOnArrow && ch == '=' && i + 1 < n && src[i + 1] == '>')
+                    break;
+                if (stopOnAssign && ch == '=' && !(i + 1 < n && src[i + 1] == '>'))
+                    break;
+                if (stopOnExprPunct && (ch == '.' || ch == '?' || ch == ':' || ch == '+' || ch == '-' ||
+                                        ch == '*' || ch == '/' || ch == '%' || ch == '!' || ch == '}'))
+                    break;
+            }
+            if (ch == '(')
+                ++dParen;
+            else if (ch == ')' && dParen > 0)
+                --dParen;
+            else if (ch == '{')
+                ++dBrace;
+            else if (ch == '}' && dBrace > 0)
+                --dBrace;
+            else if (ch == '[')
+                ++dBrack;
+            else if (ch == ']' && dBrack > 0)
+                --dBrack;
+            else if (ch == '<')
+                ++dAngle;
+            else if (ch == '>' && !(i > 0 && src[i - 1] == '='))
+            {
+                if (dAngle > 0)
+                    --dAngle;
+                else if (stopOnExprPunct && dParen == 0 && dBrace == 0 && dBrack == 0)
+                    break;
+            }
+            ++i;
+        }
+    };
+
+    std::vector<char> ctxStack; // '(', '{', '[', '?'
+    bool stmtBoundary = true;
+    bool inImportOrExportHeader = false;
+    bool inVarDecl = false;
+    size_t varDeclDepth = 0;
+    bool expectingIdentOrType = true;
+    bool lastWasIdent = false;
+    bool lastWasCloseParen = false;
+    bool lastWasCloseDelim = false;
+    bool classHeader = false;
+    std::string lastIdent;
+
+    while (i < n)
+    {
+        const char c = src[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+        {
+            out.push_back(c);
+            if (c == '\n')
+            {
+                if (inImportOrExportHeader && ctxStack.empty())
+                    inImportOrExportHeader = false;
+            }
+            ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < n && (src[i + 1] == '/' || src[i + 1] == '*'))
+        {
+            skipWsAndCommentsCopy(true);
+            continue;
+        }
+        if (c == '\'' || c == '"' || c == '`')
+        {
+            skipString(c, true);
+            stmtBoundary = false;
+            expectingIdentOrType = false;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = true;
+            continue;
+        }
+
+        if (c == '(')
+        {
+            ctxStack.push_back('(');
+            out.push_back(c);
+            ++i;
+            stmtBoundary = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+        if (c == ')')
+        {
+            if (!ctxStack.empty() && ctxStack.back() == '?')
+                ctxStack.pop_back();
+            if (!ctxStack.empty() && ctxStack.back() == '(')
+                ctxStack.pop_back();
+            out.push_back(c);
+            ++i;
+            stmtBoundary = false;
+            expectingIdentOrType = false;
+            lastWasIdent = false;
+            lastWasCloseParen = true;
+            lastWasCloseDelim = true;
+            continue;
+        }
+        if (c == '{')
+        {
+            ctxStack.push_back('{');
+            out.push_back(c);
+            ++i;
+            stmtBoundary = true;
+            classHeader = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+        if (c == '}')
+        {
+            while (!ctxStack.empty() && ctxStack.back() == '?')
+                ctxStack.pop_back();
+            if (!ctxStack.empty() && ctxStack.back() == '{')
+                ctxStack.pop_back();
+            out.push_back(c);
+            ++i;
+            stmtBoundary = true;
+            expectingIdentOrType = false;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = true;
+            continue;
+        }
+        if (c == '[')
+        {
+            ctxStack.push_back('[');
+            out.push_back(c);
+            ++i;
+            stmtBoundary = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+        if (c == ']')
+        {
+            if (!ctxStack.empty() && ctxStack.back() == '[')
+                ctxStack.pop_back();
+            out.push_back(c);
+            ++i;
+            stmtBoundary = false;
+            expectingIdentOrType = false;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = true;
+            continue;
+        }
+        if (c == ';')
+        {
+            while (!ctxStack.empty() && ctxStack.back() == '?')
+                ctxStack.pop_back();
+            out.push_back(c);
+            ++i;
+            stmtBoundary = true;
+            inImportOrExportHeader = false;
+            inVarDecl = false;
+            classHeader = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+        if (c == ',')
+        {
+            if (!ctxStack.empty() && ctxStack.back() == '?')
+                ctxStack.pop_back();
+            out.push_back(c);
+            ++i;
+            stmtBoundary = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+        if (c == '=')
+        {
+            out.push_back(c);
+            ++i;
+            if (i < n && src[i] == '>')
+            {
+                out.push_back('>');
+                ++i;
+            }
+            else if (inVarDecl && ctxStack.size() == varDeclDepth)
+            {
+                inVarDecl = false;
+            }
+            stmtBoundary = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+
+        // Optional param `?:` or ternary `?`
+        if (c == '?')
+        {
+            size_t pk = i + 1;
+            while (pk < n && (src[pk] == ' ' || src[pk] == '\t'))
+                ++pk;
+            const bool insideParam = !ctxStack.empty() && ctxStack.back() == '(';
+            if (insideParam && pk < n && src[pk] == ':' && (lastWasIdent || lastWasCloseDelim))
+            {
+                // `param?: Type` -> strip `?` and `: Type`
+                i = pk + 1;
+                skipTypeAnnotation(/*stopOnBrace=*/true, /*stopOnAssign=*/true, /*stopOnArrow=*/true, false);
+                continue;
+            }
+            ctxStack.push_back('?');
+            out.push_back(c);
+            ++i;
+            stmtBoundary = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+
+        // Colon `:` -> ternary, function return type, param type, or var type annotation
+        if (c == ':')
+        {
+            if (!ctxStack.empty() && ctxStack.back() == '?')
+            {
+                ctxStack.pop_back();
+                out.push_back(c);
+                ++i;
+                stmtBoundary = false;
+                expectingIdentOrType = true;
+                lastWasIdent = false;
+                lastWasCloseParen = false;
+                lastWasCloseDelim = false;
+                continue;
+            }
+            if (lastWasCloseParen)
+            {
+                ++i;
+                skipTypeAnnotation(/*stopOnBrace=*/true, /*stopOnAssign=*/false, /*stopOnArrow=*/true, false);
+                lastWasIdent = false;
+                lastWasCloseParen = false;
+                continue;
+            }
+            const bool inParenParam = !ctxStack.empty() && ctxStack.back() == '(' && (lastWasIdent || lastWasCloseDelim);
+            const bool inVarType = inVarDecl && ctxStack.size() == varDeclDepth && (lastWasIdent || lastWasCloseDelim);
+            if (inParenParam || inVarType)
+            {
+                ++i;
+                skipTypeAnnotation(/*stopOnBrace=*/false, /*stopOnAssign=*/true, /*stopOnArrow=*/false, false);
+                lastWasIdent = false;
+                continue;
+            }
+            out.push_back(c);
+            ++i;
+            stmtBoundary = false;
+            expectingIdentOrType = true;
+            lastWasIdent = false;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            continue;
+        }
+
+        // Generic type arguments on calls / functions / classes: `<T, U>` before `(` or `{` when not `<` comparison
+        if (c == '<' && (lastWasIdent || lastIdent == "new") && !expectingIdentOrType)
+        {
+            // Look ahead to check if balanced `<...>` is immediately followed by `(` or `{` or `extends`
+            size_t scan = i + 1;
+            int angle = 1;
+            bool ok = true;
+            while (scan < n && angle > 0)
+            {
+                const char sc = src[scan++];
+                if (sc == '\n' || sc == ';' || sc == '{' || sc == '}')
+                {
+                    ok = false;
+                    break;
+                }
+                if (sc == '<')
+                    ++angle;
+                else if (sc == '>')
+                    --angle;
+            }
+            if (ok && angle == 0)
+            {
+                while (scan < n && (src[scan] == ' ' || src[scan] == '\t'))
+                    ++scan;
+                if (scan < n && (src[scan] == '(' || src[scan] == '{'))
+                {
+                    emitNewlinesInSpan(i, scan);
+                    i = scan;
+                    continue;
+                }
+            }
+        }
+
+        if (IsTsIdentStart(c))
+        {
+            const size_t idStart = i;
+            while (i < n && IsTsIdentPart(src[i]))
+                ++i;
+            const std::string_view word = src.substr(idStart, i - idStart);
+
+            if (stmtBoundary && (word == "import" || word == "export"))
+            {
+                size_t pk = i;
+                while (pk < n && (src[pk] == ' ' || src[pk] == '\t'))
+                    ++pk;
+                if (pk + 4 <= n && src.substr(pk, 4) == "type" && (pk + 4 == n || !IsTsIdentPart(src[pk + 4])))
+                {
+                    size_t pk2 = pk + 4;
+                    while (pk2 < n && (src[pk2] == ' ' || src[pk2] == '\t'))
+                        ++pk2;
+                    if (pk2 < n && (IsTsIdentStart(src[pk2]) || src[pk2] == '{' || src[pk2] == '*'))
+                    {
+                        i = pk2;
+                        while (i < n && src[i] != ';')
+                        {
+                            if (src[i] == '\'' || src[i] == '"')
+                                skipString(src[i], false);
+                            else if (src[i] == '\n')
+                            {
+                                out.push_back('\n');
+                                ++i;
+                                if (word == "import")
+                                    break;
+                            }
+                            else
+                            {
+                                ++i;
+                            }
+                        }
+                        if (i < n && src[i] == ';')
+                            ++i;
+                        stmtBoundary = true;
+                        continue;
+                    }
+                }
+                inImportOrExportHeader = true;
+            }
+            else if (inImportOrExportHeader && !ctxStack.empty() && ctxStack.back() == '{' && word == "type")
+            {
+                size_t pk = i;
+                while (pk < n && (src[pk] == ' ' || src[pk] == '\t'))
+                    ++pk;
+                if (pk < n && IsTsIdentStart(src[pk]))
+                    continue;
+            }
+            else if (stmtBoundary && word == "interface")
+            {
+                while (i < n && src[i] != '{' && src[i] != ';')
+                {
+                    if (src[i] == '\n')
+                        out.push_back('\n');
+                    ++i;
+                }
+                if (i < n && src[i] == '{')
+                    skipBalanced('{', '}', true);
+                else if (i < n && src[i] == ';')
+                    ++i;
+                stmtBoundary = true;
+                continue;
+            }
+            else if (stmtBoundary && word == "type")
+            {
+                size_t pk = i;
+                while (pk < n && (src[pk] == ' ' || src[pk] == '\t'))
+                    ++pk;
+                if (pk < n && IsTsIdentStart(src[pk]))
+                {
+                    while (pk < n && IsTsIdentPart(src[pk]))
+                        ++pk;
+                    while (pk < n && (src[pk] == ' ' || src[pk] == '\t'))
+                        ++pk;
+                    if (pk < n && (src[pk] == '=' || src[pk] == '<'))
+                    {
+                        i = pk;
+                        int dB = 0, dP = 0, dK = 0;
+                        while (i < n)
+                        {
+                            const char ch = src[i];
+                            if (ch == '\'' || ch == '"' || ch == '`')
+                            {
+                                skipString(ch, false);
+                                continue;
+                            }
+                            if (dB == 0 && dP == 0 && dK == 0 && (ch == ';' || ch == '\n'))
+                            {
+                                if (ch == '\n')
+                                    out.push_back('\n');
+                                ++i;
+                                if (ch == ';')
+                                    break;
+                                size_t next = i;
+                                while (next < n && (src[next] == ' ' || src[next] == '\t'))
+                                    ++next;
+                                if (next < n && src[next] != '|' && src[next] != '&')
+                                    break;
+                                continue;
+                            }
+                            if (ch == '{')
+                                ++dB;
+                            else if (ch == '}' && dB > 0)
+                                --dB;
+                            else if (ch == '(')
+                                ++dP;
+                            else if (ch == ')' && dP > 0)
+                                --dP;
+                            else if (ch == '[')
+                                ++dK;
+                            else if (ch == ']' && dK > 0)
+                                --dK;
+                            if (ch == '\n')
+                                out.push_back('\n');
+                            ++i;
+                        }
+                        stmtBoundary = true;
+                        continue;
+                    }
+                }
+            }
+            else if (word == "as" && !inImportOrExportHeader && (lastWasIdent || lastWasCloseDelim))
+            {
+                skipTypeAnnotation(/*stopOnBrace=*/true, /*stopOnAssign=*/true, /*stopOnArrow=*/true,
+                                   /*stopOnExprPunct=*/true);
+                continue;
+            }
+            else if (classHeader && word == "implements")
+            {
+                while (i < n && src[i] != '{')
+                {
+                    if (src[i] == '\n')
+                        out.push_back('\n');
+                    ++i;
+                }
+                continue;
+            }
+            else if ((stmtBoundary || (!ctxStack.empty() && ctxStack.back() == '{')) &&
+                     (word == "public" || word == "private" || word == "protected" || word == "readonly"))
+            {
+                size_t pk = i;
+                while (pk < n && (src[pk] == ' ' || src[pk] == '\t'))
+                    ++pk;
+                if (pk < n && IsTsIdentStart(src[pk]))
+                    continue;
+            }
+
+            if (word == "class")
+                classHeader = true;
+            if (word == "let" || word == "const" || word == "var")
+            {
+                inVarDecl = true;
+                varDeclDepth = ctxStack.size();
+            }
+
+            out.append(word);
+            stmtBoundary = false;
+            expectingIdentOrType = (word == "return" || word == "typeof" || word == "new" || word == "await" ||
+                                    word == "const" || word == "let" || word == "var");
+            lastWasIdent = true;
+            lastWasCloseParen = false;
+            lastWasCloseDelim = false;
+            lastIdent = std::string(word);
+            continue;
+        }
+
+        out.push_back(c);
+        ++i;
+        stmtBoundary = false;
+        expectingIdentOrType = (c != '!' && c != '.');
+        lastWasIdent = false;
+        lastWasCloseParen = false;
+        lastWasCloseDelim = false;
+    }
+
+    return out;
+}
+
+const char* BuildVirtualModuleSource(std::string_view virtualSpec)
+{
+    if (virtualSpec == "__lucia_three_wrapper__")
+    {
+        return "import * as _threeRaw from 'three/__raw__';\n"
+               "export * from 'three/__raw__';\n"
+               "export const WebGLRenderer = globalThis.__LuciaNativeWebGLRenderer || _threeRaw.WebGLRenderer;\n";
+    }
+    if (virtualSpec == "__lucia_three_webgpu__")
+    {
+        return R"JS(
+import * as THREE from 'three';
+export * from 'three';
+
+function _resolveNodeColor(node) {
+    if (!node || typeof node !== 'object') return undefined;
+    if (node._color !== undefined) return node._color;
+    if (node.value !== undefined && (typeof node.value === 'number' || typeof node.value === 'string' || node.value.isColor)) {
+        return node.value;
+    }
+    return undefined;
+}
+
+export class WebGPURenderer extends THREE.WebGLRenderer {
+    constructor(params = {}) {
+        super(params);
+        this.isWebGPURenderer = true;
+    }
+    async init() {
+        return this;
+    }
+    renderAsync(scene, camera) {
+        this.render(scene, camera);
+        return Promise.resolve();
+    }
+    setAnimationLoopAsync(cb) {
+        this.setAnimationLoop(cb);
+        return Promise.resolve();
+    }
+}
+
+export class NodeMaterial extends THREE.MeshBasicMaterial {
+    constructor(params = {}) {
+        const mapped = { ...params };
+        const c = _resolveNodeColor(params.colorNode);
+        if (c !== undefined && mapped.color === undefined) mapped.color = c;
+        super(mapped);
+        this.isNodeMaterial = true;
+        this.colorNode = params.colorNode || null;
+        this.opacityNode = params.opacityNode || null;
+        this.positionNode = params.positionNode || null;
+    }
+}
+
+export class MeshBasicNodeMaterial extends NodeMaterial {}
+
+export class MeshStandardNodeMaterial extends THREE.MeshStandardMaterial {
+    constructor(params = {}) {
+        const mapped = { ...params };
+        const c = _resolveNodeColor(params.colorNode);
+        if (c !== undefined && mapped.color === undefined) mapped.color = c;
+        const em = _resolveNodeColor(params.emissiveNode);
+        if (em !== undefined && mapped.emissive === undefined) mapped.emissive = em;
+        super(mapped);
+        this.isMeshStandardNodeMaterial = true;
+        this.colorNode = params.colorNode || null;
+        this.roughnessNode = params.roughnessNode || null;
+        this.metalnessNode = params.metalnessNode || null;
+        this.emissiveNode = params.emissiveNode || null;
+        this.opacityNode = params.opacityNode || null;
+        this.positionNode = params.positionNode || null;
+    }
+}
+
+export class MeshPhysicalNodeMaterial extends THREE.MeshPhysicalMaterial {
+    constructor(params = {}) {
+        const mapped = { ...params };
+        const c = _resolveNodeColor(params.colorNode);
+        if (c !== undefined && mapped.color === undefined) mapped.color = c;
+        super(mapped);
+        this.isMeshPhysicalNodeMaterial = true;
+        this.colorNode = params.colorNode || null;
+    }
+}
+)JS";
+    }
+    if (virtualSpec == "__lucia_threert_three__")
+    {
+        return "export * from 'three/webgpu';\n";
+    }
+    if (virtualSpec == "__lucia_three_tsl__")
+    {
+        return R"JS(
+import * as THREE from 'three';
+
+function makeNode(extra = {}) {
+    const node = {
+        isNode: true,
+        ...extra,
+        toVar() { return node; },
+        add(v) { return makeNode({ op: 'add', args: [node, v] }); },
+        sub(v) { return makeNode({ op: 'sub', args: [node, v] }); },
+        mul(v) { return makeNode({ op: 'mul', args: [node, v] }); },
+        div(v) { return makeNode({ op: 'div', args: [node, v] }); },
+        mix(b, t) { return makeNode({ op: 'mix', args: [node, b, t] }); },
+        clamp(a = 0, b = 1) { return makeNode({ op: 'clamp', args: [node, a, b] }); },
+        saturate() { return makeNode({ op: 'saturate', args: [node] }); },
+        oneMinus() { return makeNode({ op: 'oneMinus', args: [node] }); },
+        negate() { return makeNode({ op: 'negate', args: [node] }); },
+        pow(e) { return makeNode({ op: 'pow', args: [node, e] }); },
+        sin() { return makeNode({ op: 'sin', args: [node] }); },
+        cos() { return makeNode({ op: 'cos', args: [node] }); },
+        abs() { return makeNode({ op: 'abs', args: [node] }); },
+        normalize() { return makeNode({ op: 'normalize', args: [node] }); },
+        length() { return makeNode({ op: 'length', args: [node] }); },
+        dot(b) { return makeNode({ op: 'dot', args: [node, b] }); },
+        cross(b) { return makeNode({ op: 'cross', args: [node, b] }); },
+        get xyz() { return makeNode({ swizzle: 'xyz', parent: node }); },
+        get rgb() { return makeNode({ swizzle: 'rgb', parent: node }); },
+        get x() { return makeNode({ swizzle: 'x', parent: node }); },
+        get y() { return makeNode({ swizzle: 'y', parent: node }); },
+        get z() { return makeNode({ swizzle: 'z', parent: node }); },
+        get w() { return makeNode({ swizzle: 'w', parent: node }); },
+    };
+    return node;
+}
+
+export const Fn = (fn) => (...args) => makeNode({ fn, args });
+export const color = (c = 0xffffff, g, b) => {
+    const col = (g !== undefined && b !== undefined) ? new THREE.Color(c, g, b) : new THREE.Color(c);
+    return makeNode({ kind: 'color', _color: col.getHex(), value: col });
+};
+export const float = (v = 0) => makeNode({ kind: 'float', value: Number(v) || 0 });
+export const int = (v = 0) => makeNode({ kind: 'int', value: v | 0 });
+export const uint = (v = 0) => makeNode({ kind: 'uint', value: v >>> 0 });
+export const bool = (v = false) => makeNode({ kind: 'bool', value: Boolean(v) });
+export const vec2 = (x = 0, y = x) => makeNode({ kind: 'vec2', value: new THREE.Vector2(x, y) });
+export const vec3 = (x = 0, y = x, z = x) => makeNode({ kind: 'vec3', value: new THREE.Vector3(x, y, z) });
+export const vec4 = (x = 0, y = x, z = x, w = x) => makeNode({ kind: 'vec4', value: new THREE.Vector4(x, y, z, w) });
+export const mat2 = () => makeNode({ kind: 'mat2' });
+export const mat3 = () => makeNode({ kind: 'mat3', value: new THREE.Matrix3() });
+export const mat4 = () => makeNode({ kind: 'mat4', value: new THREE.Matrix4() });
+export const uniform = (v) => makeNode({ kind: 'uniform', value: v });
+export const attribute = (name, type = 'vec3') => makeNode({ kind: 'attribute', name, type });
+export const varying = (node) => makeNode({ kind: 'varying', node });
+export const texture = (tex, uvNode) => makeNode({ kind: 'texture', texture: tex, uvNode });
+export const uv = (idx = 0) => makeNode({ kind: 'uv', idx });
+export const time = makeNode({ kind: 'time', value: 0 });
+export const frameId = makeNode({ kind: 'frameId', value: 0 });
+export const positionLocal = makeNode({ kind: 'positionLocal' });
+export const positionWorld = makeNode({ kind: 'positionWorld' });
+export const positionView = makeNode({ kind: 'positionView' });
+export const normalLocal = makeNode({ kind: 'normalLocal' });
+export const normalWorld = makeNode({ kind: 'normalWorld' });
+export const normalView = makeNode({ kind: 'normalView' });
+export const cameraPosition = makeNode({ kind: 'cameraPosition' });
+export const screenUV = makeNode({ kind: 'screenUV' });
+export const viewportCoordinate = makeNode({ kind: 'viewportCoordinate' });
+export const sin = (a) => makeNode({ op: 'sin', args: [a] });
+export const cos = (a) => makeNode({ op: 'cos', args: [a] });
+export const tan = (a) => makeNode({ op: 'tan', args: [a] });
+export const abs = (a) => makeNode({ op: 'abs', args: [a] });
+export const floor = (a) => makeNode({ op: 'floor', args: [a] });
+export const ceil = (a) => makeNode({ op: 'ceil', args: [a] });
+export const fract = (a) => makeNode({ op: 'fract', args: [a] });
+export const mod = (a, b) => makeNode({ op: 'mod', args: [a, b] });
+export const min = (a, b) => makeNode({ op: 'min', args: [a, b] });
+export const max = (a, b) => makeNode({ op: 'max', args: [a, b] });
+export const mix = (a, b, t) => makeNode({ op: 'mix', args: [a, b, t] });
+export const clamp = (x, a, b) => makeNode({ op: 'clamp', args: [x, a, b] });
+export const smoothstep = (a, b, x) => makeNode({ op: 'smoothstep', args: [a, b, x] });
+export const step = (edge, x) => makeNode({ op: 'step', args: [edge, x] });
+export const pow = (a, b) => makeNode({ op: 'pow', args: [a, b] });
+export const sqrt = (a) => makeNode({ op: 'sqrt', args: [a] });
+export const exp = (a) => makeNode({ op: 'exp', args: [a] });
+export const log = (a) => makeNode({ op: 'log', args: [a] });
+export const dot = (a, b) => makeNode({ op: 'dot', args: [a, b] });
+export const cross = (a, b) => makeNode({ op: 'cross', args: [a, b] });
+export const normalize = (a) => makeNode({ op: 'normalize', args: [a] });
+export const length = (a) => makeNode({ op: 'length', args: [a] });
+export const distance = (a, b) => makeNode({ op: 'distance', args: [a, b] });
+export const reflect = (i, n) => makeNode({ op: 'reflect', args: [i, n] });
+export const refract = (i, n, eta) => makeNode({ op: 'refract', args: [i, n, eta] });
+export const add = (a, b) => makeNode({ op: 'add', args: [a, b] });
+export const sub = (a, b) => makeNode({ op: 'sub', args: [a, b] });
+export const mul = (a, b) => makeNode({ op: 'mul', args: [a, b] });
+export const div = (a, b) => makeNode({ op: 'div', args: [a, b] });
+export const negate = (a) => makeNode({ op: 'negate', args: [a] });
+export const oneMinus = (a) => makeNode({ op: 'oneMinus', args: [a] });
+export const saturate = (a) => makeNode({ op: 'saturate', args: [a] });
+export const pass = (scene, camera) => makeNode({ kind: 'pass', scene, camera, getTextureNode: (n) => makeNode({ kind: 'passTex', name: n }) });
+export const mrt = (outputs = {}) => makeNode({ kind: 'mrt', outputs });
+export const output = makeNode({ kind: 'output' });
+export const emissive = makeNode({ kind: 'emissive' });
+export const velocity = makeNode({ kind: 'velocity' });
+export const motionBlur = (input, vel) => makeNode({ kind: 'motionBlur', input, vel });
+)JS";
+    }
+    if (virtualSpec == "__lucia_threert_scene__")
+    {
+        return R"JS(
+import * as THREE from 'three/webgpu';
+
+export function getCanvas() {
+    if (globalThis.__threertGpuCanvas) return globalThis.__threertGpuCanvas;
+    const c = document.createElement('canvas');
+    globalThis.__threertGpuCanvas = c;
+    return c;
+}
+
+export async function createRenderer(options = {}) {
+    const canvas = options.canvas || getCanvas();
+    const renderer = new THREE.WebGPURenderer({ antialias: true, ...options, canvas });
+    await renderer.init();
+    const w = canvas.width || globalThis.innerWidth || 1280;
+    const h = canvas.height || globalThis.innerHeight || 720;
+    renderer.setSize(w, h, false);
+    return renderer;
+}
+
+export function createScene() {
+    return new THREE.Scene();
+}
+
+export async function setupScene(options = {}) {
+    const canvas = options.canvas || getCanvas();
+    const renderer = await createRenderer({ ...options, canvas });
+    const scene = new THREE.Scene();
+    const w = canvas.width || globalThis.innerWidth || 1280;
+    const h = Math.max(1, canvas.height || globalThis.innerHeight || 720);
+    const camera = new THREE.PerspectiveCamera(options.fov || 60, w / h, options.near || 0.1, options.far || 2000);
+    return { canvas, renderer, scene, camera };
+}
+
+export async function runScene(onSetup, options = {}) {
+    const ctx = await setupScene(options);
+    if (typeof onSetup === 'function') {
+        await onSetup(ctx);
+    }
+    return ctx;
+}
+
+export default { getCanvas, createRenderer, createScene, setupScene, runScene };
+)JS";
+    }
+    return nullptr;
+}
+
+#ifdef GE_THREEJS_USE_JSC
+
+bool IsJsIdentStart(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return std::isalpha(u) || c == '_' || c == '$' || u >= 0x80u;
+}
+
+bool IsJsIdentPart(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return std::isalnum(u) || c == '_' || c == '$' || u >= 0x80u;
+}
+
+// Advances past whitespace and JS comments. Tracks newlines seen if requested.
+void SkipWsAndComments(std::string_view s, size_t& pos, size_t* newlineCount = nullptr, bool stopAtNewline = false)
+{
+    const size_t n = s.size();
+    while (pos < n)
+    {
+        const char c = s[pos];
+        if (c == '\n')
+        {
+            if (stopAtNewline)
+                return;
+            if (newlineCount)
+                ++(*newlineCount);
+            ++pos;
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f')
+        {
+            ++pos;
+            continue;
+        }
+        if (c == '/' && pos + 1 < n)
+        {
+            if (s[pos + 1] == '/')
+            {
+                pos += 2;
+                while (pos < n && s[pos] != '\n')
+                    ++pos;
+                continue;
+            }
+            if (s[pos + 1] == '*')
+            {
+                const size_t startPos = pos;
+                bool hasNl = false;
+                pos += 2;
+                while (pos + 1 < n && !(s[pos] == '*' && s[pos + 1] == '/'))
+                {
+                    if (s[pos] == '\n')
+                    {
+                        hasNl = true;
+                        if (newlineCount)
+                            ++(*newlineCount);
+                    }
+                    ++pos;
+                }
+                pos = (pos + 1 < n) ? (pos + 2) : n;
+                if (stopAtNewline && hasNl)
+                {
+                    pos = startPos;
+                    return;
+                }
+                continue;
+            }
+        }
+        break;
+    }
+}
+
+std::string ParseStringLiteralValue(std::string_view s, size_t& pos, size_t* newlineCount = nullptr)
+{
+    if (pos >= s.size() || (s[pos] != '\'' && s[pos] != '"'))
+        return {};
+    const char quote = s[pos++];
+    std::string out;
+    while (pos < s.size())
+    {
+        const char c = s[pos++];
+        if (c == quote)
+            return out;
+        if (c == '\\' && pos < s.size())
+        {
+            const char esc = s[pos++];
+            if (esc == '\n')
+            {
+                if (newlineCount)
+                    ++(*newlineCount);
+                continue;
+            }
+            if (esc == 'n')
+                out.push_back('\n');
+            else if (esc == 'r')
+                out.push_back('\r');
+            else if (esc == 't')
+                out.push_back('\t');
+            else
+                out.push_back(esc);
+            continue;
+        }
+        if (c == '\n' && newlineCount)
+            ++(*newlineCount);
+        out.push_back(c);
+    }
+    return out;
+}
+
+std::string ReadIdent(std::string_view s, size_t& pos)
+{
+    if (pos >= s.size() || !IsJsIdentStart(s[pos]))
+        return {};
+    const size_t start = pos++;
+    while (pos < s.size() && IsJsIdentPart(s[pos]))
+        ++pos;
+    return std::string(s.substr(start, pos - start));
+}
+
+bool KeywordFollowsRegex(std::string_view kw)
+{
+    return kw == "return" || kw == "throw" || kw == "case" || kw == "typeof" || kw == "void" || kw == "delete" ||
+           kw == "await" || kw == "yield" || kw == "else" || kw == "do" || kw == "in" || kw == "instanceof" ||
+           kw == "new" || kw == "export" || kw == "default" || kw == "of";
+}
+
+// Skips string / comment / regex literal at `pos` (does not skip template literal, handled via template stack).
+bool TrySkipNonCodeToken(std::string_view s, size_t& pos, std::string& out, bool expectRegex, bool& outWasComment)
+{
+    outWasComment = false;
+    const size_t n = s.size();
+    const char c = s[pos];
+    if (c == '\'' || c == '"')
+    {
+        const size_t start = pos++;
+        while (pos < n)
+        {
+            const char sc = s[pos++];
+            if (sc == c)
+                break;
+            if (sc == '\\' && pos < n)
+                ++pos;
+        }
+        out.append(s.substr(start, pos - start));
+        return true;
+    }
+    if (c == '/' && pos + 1 < n)
+    {
+        if (s[pos + 1] == '/')
+        {
+            outWasComment = true;
+            const size_t start = pos;
+            pos += 2;
+            while (pos < n && s[pos] != '\n')
+                ++pos;
+            out.append(s.substr(start, pos - start));
+            return true;
+        }
+        if (s[pos + 1] == '*')
+        {
+            outWasComment = true;
+            const size_t start = pos;
+            pos += 2;
+            while (pos + 1 < n && !(s[pos] == '*' && s[pos + 1] == '/'))
+                ++pos;
+            pos = (pos + 1 < n) ? (pos + 2) : n;
+            out.append(s.substr(start, pos - start));
+            return true;
+        }
+        if (expectRegex)
+        {
+            const size_t start = pos++;
+            bool inClass = false;
+            while (pos < n)
+            {
+                const char rc = s[pos++];
+                if (rc == '\\' && pos < n)
+                {
+                    ++pos;
+                    continue;
+                }
+                if (rc == '[')
+                    inClass = true;
+                else if (rc == ']')
+                    inClass = false;
+                else if (rc == '/' && !inClass)
+                    break;
+                else if (rc == '\n')
+                    break;
+            }
+            while (pos < n && std::isalpha(static_cast<unsigned char>(s[pos])))
+                ++pos;
+            out.append(s.substr(start, pos - start));
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string ConvertExportSpecifiersToAssignments(std::string_view listText)
+{
+    std::ostringstream oss;
+    size_t p = 0;
+    while (p < listText.size())
+    {
+        SkipWsAndComments(listText, p);
+        if (p >= listText.size())
+            break;
+        if (listText[p] == ',')
+        {
+            ++p;
+            continue;
+        }
+        std::string localName;
+        if (listText[p] == '\'' || listText[p] == '"')
+            localName = ParseStringLiteralValue(listText, p);
+        else
+            localName = ReadIdent(listText, p);
+        if (localName.empty())
+            break;
+
+        SkipWsAndComments(listText, p);
+        std::string exportName = localName;
+        if (p + 2 <= listText.size() && listText.substr(p, 2) == "as" &&
+            (p + 2 == listText.size() || !IsJsIdentPart(listText[p + 2])))
+        {
+            p += 2;
+            SkipWsAndComments(listText, p);
+            if (p < listText.size() && (listText[p] == '\'' || listText[p] == '"'))
+                exportName = ParseStringLiteralValue(listText, p);
+            else
+                exportName = ReadIdent(listText, p);
+        }
+        if (!exportName.empty())
+            oss << "__luciaDef(__exports," << nlohmann::json(exportName).dump() << ",()=>" << localName << ");";
+        SkipWsAndComments(listText, p);
+        if (p < listText.size() && listText[p] == ',')
+            ++p;
+    }
+    return oss.str();
+}
+
+std::string ConvertReexportSpecifiers(std::string_view listText, std::string_view srcObj)
+{
+    std::ostringstream oss;
+    size_t p = 0;
+    while (p < listText.size())
+    {
+        SkipWsAndComments(listText, p);
+        if (p >= listText.size())
+            break;
+        if (listText[p] == ',')
+        {
+            ++p;
+            continue;
+        }
+        std::string localName;
+        if (listText[p] == '\'' || listText[p] == '"')
+            localName = ParseStringLiteralValue(listText, p);
+        else
+            localName = ReadIdent(listText, p);
+        if (localName.empty())
+            break;
+
+        SkipWsAndComments(listText, p);
+        std::string exportName = localName;
+        if (p + 2 <= listText.size() && listText.substr(p, 2) == "as" &&
+            (p + 2 == listText.size() || !IsJsIdentPart(listText[p + 2])))
+        {
+            p += 2;
+            SkipWsAndComments(listText, p);
+            if (p < listText.size() && (listText[p] == '\'' || listText[p] == '"'))
+                exportName = ParseStringLiteralValue(listText, p);
+            else
+                exportName = ReadIdent(listText, p);
+        }
+        if (!exportName.empty())
+        {
+            oss << "__luciaDef(__exports," << nlohmann::json(exportName).dump() << ",()=>" << srcObj << "["
+                << nlohmann::json(localName).dump() << "]);";
+        }
+        SkipWsAndComments(listText, p);
+        if (p < listText.size() && listText[p] == ',')
+            ++p;
+    }
+    return oss.str();
+}
+
+std::string ConvertNamedImportsDestructure(std::string_view listText)
+{
+    std::ostringstream oss;
+    oss << "{";
+    size_t p = 0;
+    bool first = true;
+    while (p < listText.size())
+    {
+        SkipWsAndComments(listText, p);
+        if (p >= listText.size())
+            break;
+        if (listText[p] == ',')
+        {
+            ++p;
+            continue;
+        }
+        std::string imported;
+        if (listText[p] == '\'' || listText[p] == '"')
+            imported = ParseStringLiteralValue(listText, p);
+        else
+            imported = ReadIdent(listText, p);
+        if (imported.empty())
+            break;
+
+        SkipWsAndComments(listText, p);
+        std::string local = imported;
+        bool hasAlias = false;
+        if (p + 2 <= listText.size() && listText.substr(p, 2) == "as" &&
+            (p + 2 == listText.size() || !IsJsIdentPart(listText[p + 2])))
+        {
+            p += 2;
+            SkipWsAndComments(listText, p);
+            local = ReadIdent(listText, p);
+            hasAlias = true;
+        }
+        if (!first)
+            oss << ",";
+        first = false;
+        if (hasAlias || imported == "default")
+            oss << nlohmann::json(imported).dump() << ":" << local;
+        else
+            oss << local;
+
+        SkipWsAndComments(listText, p);
+        if (p < listText.size() && listText[p] == ',')
+            ++p;
+    }
+    oss << "}";
+    return oss.str();
+}
+
+// Parses a binding pattern after const/let/var (`id`, `{a, b: c}`, `[x, y]`) to collect exported identifier names.
+void CollectPatternBindingNames(std::string_view s, size_t& pos, std::vector<std::string>& outNames)
+{
+    SkipWsAndComments(s, pos);
+    if (pos >= s.size())
+        return;
+
+    if (s[pos] == '{')
+    {
+        int depth = 1;
+        ++pos;
+        while (pos < s.size() && depth > 0)
+        {
+            SkipWsAndComments(s, pos);
+            if (pos >= s.size())
+                break;
+            if (s[pos] == '}')
+            {
+                --depth;
+                ++pos;
+                break;
+            }
+            if (s[pos] == ',')
+            {
+                ++pos;
+                continue;
+            }
+            if (pos + 3 <= s.size() && s.substr(pos, 3) == "...")
+            {
+                pos += 3;
+                CollectPatternBindingNames(s, pos, outNames);
+                continue;
+            }
+            if (s[pos] == '[')
+            {
+                // Computed key `[expr]: target`
+                int br = 1;
+                ++pos;
+                while (pos < s.size() && br > 0)
+                {
+                    if (s[pos] == '[')
+                        ++br;
+                    else if (s[pos] == ']')
+                        --br;
+                    ++pos;
+                }
+                SkipWsAndComments(s, pos);
+                if (pos < s.size() && s[pos] == ':')
+                {
+                    ++pos;
+                    CollectPatternBindingNames(s, pos, outNames);
+                }
+                continue;
+            }
+            std::string key;
+            if (s[pos] == '\'' || s[pos] == '"')
+                key = ParseStringLiteralValue(s, pos);
+            else
+                key = ReadIdent(s, pos);
+            SkipWsAndComments(s, pos);
+            if (pos < s.size() && s[pos] == ':')
+            {
+                ++pos;
+                CollectPatternBindingNames(s, pos, outNames);
+            }
+            else if (!key.empty())
+            {
+                outNames.push_back(std::move(key));
+            }
+            // Skip default value `= expr` inside destructuring
+            SkipWsAndComments(s, pos);
+            if (pos < s.size() && s[pos] == '=')
+            {
+                ++pos;
+                int dParen = 0, dBrack = 0, dBrace = 0;
+                while (pos < s.size())
+                {
+                    const char ch = s[pos];
+                    if (ch == '\'' || ch == '"')
+                    {
+                        ParseStringLiteralValue(s, pos);
+                        continue;
+                    }
+                    if (ch == '(')
+                        ++dParen;
+                    else if (ch == ')')
+                        --dParen;
+                    else if (ch == '[')
+                        ++dBrack;
+                    else if (ch == ']')
+                        --dBrack;
+                    else if (ch == '{')
+                        ++dBrace;
+                    else if (ch == '}')
+                    {
+                        if (dParen == 0 && dBrack == 0 && dBrace == 0)
+                            break;
+                        --dBrace;
+                    }
+                    else if (ch == ',' && dParen == 0 && dBrack == 0 && dBrace == 0)
+                        break;
+                    ++pos;
+                }
+            }
+        }
+        return;
+    }
+
+    if (s[pos] == '[')
+    {
+        ++pos;
+        while (pos < s.size())
+        {
+            SkipWsAndComments(s, pos);
+            if (pos >= s.size())
+                break;
+            if (s[pos] == ']')
+            {
+                ++pos;
+                break;
+            }
+            if (s[pos] == ',')
+            {
+                ++pos;
+                continue;
+            }
+            if (pos + 3 <= s.size() && s.substr(pos, 3) == "...")
+                pos += 3;
+            CollectPatternBindingNames(s, pos, outNames);
+            SkipWsAndComments(s, pos);
+            if (pos < s.size() && s[pos] == '=')
+            {
+                ++pos;
+                int dParen = 0, dBrack = 0, dBrace = 0;
+                while (pos < s.size())
+                {
+                    const char ch = s[pos];
+                    if (ch == '\'' || ch == '"')
+                    {
+                        ParseStringLiteralValue(s, pos);
+                        continue;
+                    }
+                    if (ch == '(')
+                        ++dParen;
+                    else if (ch == ')')
+                        --dParen;
+                    else if (ch == '[')
+                        ++dBrack;
+                    else if (ch == ']')
+                    {
+                        if (dParen == 0 && dBrack == 0 && dBrace == 0)
+                            break;
+                        --dBrack;
+                    }
+                    else if (ch == '{')
+                        ++dBrace;
+                    else if (ch == '}')
+                        --dBrace;
+                    else if (ch == ',' && dParen == 0 && dBrack == 0 && dBrace == 0)
+                        break;
+                    ++pos;
+                }
+            }
+        }
+        return;
+    }
+
+    std::string id = ReadIdent(s, pos);
+    if (!id.empty())
+        outNames.push_back(std::move(id));
+}
+
+// Rewrites ES module import/export syntax and `import.meta` into a strict function body receiving
+// `(__luciaRequire, __exports, __luciaMeta)` while preserving line breaks cleanly.
+std::string TransformEsmToFactoryBody(std::string_view src)
+{
+    std::string out;
+    out.reserve(src.size() + 4096u);
+    std::string footer;
+
+    size_t modVarCounter = 0;
+    int braceDepth = 0;
+    int parenDepth = 0;
+    int bracketDepth = 0;
+    // Stack of paren/brace counts for `${...}` expressions inside template literals.
+    struct TemplateScope
+    {
+        int BraceDepth = 0;
+        bool ExpectRegex = true;
+    };
+    std::vector<TemplateScope> templateStack;
+
+    bool expectRegex = true;
+    bool afterDot = false;
+    bool stmtBoundary = true;
+
+    std::string pendingBlockExport;
+    std::vector<std::string> pendingVarExports;
+    bool inVarExportDecl = false;
+
+    const size_t n = src.size();
+    size_t pos = 0;
+
+    auto emitNewlines = [&](size_t count) {
+        for (size_t i = 0; i < count; ++i)
+            out.push_back('\n');
+    };
+
+    while (pos < n)
+    {
+        // Flush `export const/let/var` bindings when returning to top-level `;` or ASI newline
+        if (inVarExportDecl && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && templateStack.empty())
+        {
+            if (src[pos] == ';')
+            {
+                out.push_back(';');
+                ++pos;
+                for (const std::string& id : pendingVarExports)
+                    out += "__luciaDef(__exports," + nlohmann::json(id).dump() + ",()=>" + id + ");";
+                pendingVarExports.clear();
+                inVarExportDecl = false;
+                stmtBoundary = true;
+                expectRegex = true;
+                continue;
+            }
+            if (src[pos] == '\n' && expectRegex == false)
+            {
+                // Last token wasn't an infix operator or newline continuation — safe ASI point unless next non-ws is '.' or '[' etc.
+                size_t la = pos + 1;
+                SkipWsAndComments(src, la);
+                const char nextCh = (la < n) ? src[la] : '\0';
+                if (nextCh != '.' && nextCh != '[' && nextCh != '(' && nextCh != '?' && nextCh != ':' &&
+                    nextCh != '+' && nextCh != '-' && nextCh != '*' && nextCh != '/' && nextCh != '&' &&
+                    nextCh != '|' && nextCh != ',')
+                {
+                    out.push_back(';');
+                    for (const std::string& id : pendingVarExports)
+                        out += "__luciaDef(__exports," + nlohmann::json(id).dump() + ",()=>" + id + ");";
+                    pendingVarExports.clear();
+                    inVarExportDecl = false;
+                    stmtBoundary = true;
+                    expectRegex = true;
+                    out.push_back('\n');
+                    ++pos;
+                    continue;
+                }
+            }
+        }
+
+        // Template literal continuation when a `${...}` brace closes
+        if (!templateStack.empty() && src[pos] == '}' && braceDepth == templateStack.back().BraceDepth)
+        {
+            out.push_back('}');
+            ++pos;
+            while (pos < n)
+            {
+                const char tc = src[pos++];
+                out.push_back(tc);
+                if (tc == '`')
+                {
+                    expectRegex = false;
+                    templateStack.pop_back();
+                    break;
+                }
+                if (tc == '\\' && pos < n)
+                {
+                    out.push_back(src[pos++]);
+                    continue;
+                }
+                if (tc == '$' && pos < n && src[pos] == '{')
+                {
+                    out.push_back('{');
+                    ++pos;
+                    expectRegex = true;
+                    break;
+                }
+            }
+            continue;
+        }
+
+        const char c = src[pos];
+        if (c == '`')
+        {
+            out.push_back('`');
+            ++pos;
+            while (pos < n)
+            {
+                const char tc = src[pos++];
+                out.push_back(tc);
+                if (tc == '`')
+                {
+                    expectRegex = false;
+                    break;
+                }
+                if (tc == '\\' && pos < n)
+                {
+                    out.push_back(src[pos++]);
+                    continue;
+                }
+                if (tc == '$' && pos < n && src[pos] == '{')
+                {
+                    out.push_back('{');
+                    ++pos;
+                    templateStack.push_back({braceDepth, expectRegex});
+                    expectRegex = true;
+                    break;
+                }
+            }
+            afterDot = false;
+            stmtBoundary = false;
+            continue;
+        }
+
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f')
+        {
+            out.push_back(c);
+            ++pos;
+            continue;
+        }
+
+        bool wasComment = false;
+        if (TrySkipNonCodeToken(src, pos, out, expectRegex, wasComment))
+        {
+            if (!wasComment)
+            {
+                expectRegex = false;
+                stmtBoundary = false;
+                afterDot = false;
+            }
+            continue;
+        }
+
+        if (IsJsIdentStart(c))
+        {
+            const size_t idStart = pos;
+            const std::string ident = ReadIdent(src, pos);
+
+            if (!afterDot && ident == "import")
+            {
+                size_t scan = pos;
+                size_t nls = 0;
+                SkipWsAndComments(src, scan, &nls);
+                if (scan < n && src[scan] == '.')
+                {
+                    // Check `import.meta`
+                    size_t dotScan = scan + 1;
+                    SkipWsAndComments(src, dotScan, &nls);
+                    if (ReadIdent(src, dotScan) == "meta")
+                    {
+                        out += "__luciaMeta";
+                        emitNewlines(nls);
+                        pos = dotScan;
+                        expectRegex = false;
+                        afterDot = false;
+                        stmtBoundary = false;
+                        continue;
+                    }
+                }
+                else if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && stmtBoundary &&
+                         !(scan < n && src[scan] == '('))
+                {
+                    // Static top-level ES module import
+                    size_t nlTotal = nls;
+                    if (scan < n && (src[scan] == '\'' || src[scan] == '"'))
+                    {
+                        const std::string spec = ParseStringLiteralValue(src, scan, &nlTotal);
+                        SkipWsAndComments(src, scan, &nlTotal, /*stopAtNewline=*/true);
+                        if (scan < n && src[scan] == ';')
+                            ++scan;
+                        out += "__luciaRequire(" + nlohmann::json(spec).dump() + ");";
+                        emitNewlines(nlTotal);
+                        pos = scan;
+                        stmtBoundary = true;
+                        expectRegex = true;
+                        continue;
+                    }
+
+                    // Capture clause(s) before `from 'spec'`
+                    std::string defaultName;
+                    std::string nsName;
+                    std::string namedClause;
+
+                    if (scan < n && src[scan] == '*')
+                    {
+                        ++scan;
+                        SkipWsAndComments(src, scan, &nlTotal);
+                        if (ReadIdent(src, scan) == "as")
+                        {
+                            SkipWsAndComments(src, scan, &nlTotal);
+                            nsName = ReadIdent(src, scan);
+                        }
+                    }
+                    else if (scan < n && src[scan] == '{')
+                    {
+                        const size_t bStart = scan + 1;
+                        ++scan;
+                        while (scan < n && src[scan] != '}')
+                        {
+                            if (src[scan] == '\n')
+                                ++nlTotal;
+                            ++scan;
+                        }
+                        namedClause = std::string(src.substr(bStart, scan - bStart));
+                        if (scan < n && src[scan] == '}')
+                            ++scan;
+                    }
+                    else
+                    {
+                        defaultName = ReadIdent(src, scan);
+                        SkipWsAndComments(src, scan, &nlTotal);
+                        if (scan < n && src[scan] == ',')
+                        {
+                            ++scan;
+                            SkipWsAndComments(src, scan, &nlTotal);
+                            if (scan < n && src[scan] == '*')
+                            {
+                                ++scan;
+                                SkipWsAndComments(src, scan, &nlTotal);
+                                if (ReadIdent(src, scan) == "as")
+                                {
+                                    SkipWsAndComments(src, scan, &nlTotal);
+                                    nsName = ReadIdent(src, scan);
+                                }
+                            }
+                            else if (scan < n && src[scan] == '{')
+                            {
+                                const size_t bStart = scan + 1;
+                                ++scan;
+                                while (scan < n && src[scan] != '}')
+                                {
+                                    if (src[scan] == '\n')
+                                        ++nlTotal;
+                                    ++scan;
+                                }
+                                namedClause = std::string(src.substr(bStart, scan - bStart));
+                                if (scan < n && src[scan] == '}')
+                                    ++scan;
+                            }
+                        }
+                    }
+
+                    SkipWsAndComments(src, scan, &nlTotal);
+                    if (ReadIdent(src, scan) == "from")
+                    {
+                        SkipWsAndComments(src, scan, &nlTotal);
+                        const std::string spec = ParseStringLiteralValue(src, scan, &nlTotal);
+                        size_t semiScan = scan;
+                        SkipWsAndComments(src, semiScan, nullptr, /*stopAtNewline=*/true);
+                        if (semiScan < n && src[semiScan] == ';')
+                            scan = semiScan + 1;
+
+                        const std::string reqExpr = "__luciaRequire(" + nlohmann::json(spec).dump() + ")";
+                        if (!nsName.empty() && defaultName.empty() && namedClause.empty())
+                        {
+                            out += "const " + nsName + "=" + reqExpr + ";";
+                        }
+                        else if (!nsName.empty() && !defaultName.empty())
+                        {
+                            out += "const " + nsName + "=" + reqExpr + "," + defaultName + "=" + nsName + ".default;";
+                        }
+                        else
+                        {
+                            const std::string mVar = "_lucia_m" + std::to_string(modVarCounter++);
+                            out += "const " + mVar + "=" + reqExpr;
+                            if (!defaultName.empty())
+                                out += "," + defaultName + "=" + mVar + ".default";
+                            if (!namedClause.empty())
+                                out += "," + ConvertNamedImportsDestructure(namedClause) + "=" + mVar;
+                            out += ";";
+                        }
+                        emitNewlines(nlTotal);
+                        pos = scan;
+                        stmtBoundary = true;
+                        expectRegex = true;
+                        continue;
+                    }
+                }
+            }
+            else if (!afterDot && ident == "export" && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 &&
+                     stmtBoundary)
+            {
+                size_t scan = pos;
+                size_t nls = 0;
+                SkipWsAndComments(src, scan, &nls);
+
+                if (scan < n && src[scan] == '*')
+                {
+                    ++scan;
+                    SkipWsAndComments(src, scan, &nls);
+                    std::string nsAlias;
+                    if (ReadIdent(src, scan) == "as")
+                    {
+                        SkipWsAndComments(src, scan, &nls);
+                        nsAlias = ReadIdent(src, scan);
+                        SkipWsAndComments(src, scan, &nls);
+                        ReadIdent(src, scan); // consumes "from"
+                    }
+                    // else previous ReadIdent consumed "from"
+                    SkipWsAndComments(src, scan, &nls);
+                    const std::string spec = ParseStringLiteralValue(src, scan, &nls);
+                    size_t semiScan = scan;
+                    SkipWsAndComments(src, semiScan, nullptr, /*stopAtNewline=*/true);
+                    if (semiScan < n && src[semiScan] == ';')
+                        scan = semiScan + 1;
+                    const std::string reqExpr = "__luciaRequire(" + nlohmann::json(spec).dump() + ")";
+                    if (!nsAlias.empty())
+                        out += "__exports." + nsAlias + "=" + reqExpr + ";";
+                    else
+                        out += "__luciaExportAll(__exports," + reqExpr + ");";
+                    emitNewlines(nls);
+                    pos = scan;
+                    stmtBoundary = true;
+                    expectRegex = true;
+                    continue;
+                }
+
+                if (scan < n && src[scan] == '{')
+                {
+                    const size_t bStart = scan + 1;
+                    ++scan;
+                    while (scan < n && src[scan] != '}')
+                    {
+                        if (src[scan] == '\n')
+                            ++nls;
+                        ++scan;
+                    }
+                    const std::string listText(src.substr(bStart, scan - bStart));
+                    if (scan < n && src[scan] == '}')
+                        ++scan;
+
+                    size_t fromScan = scan;
+                    size_t fromNls = 0;
+                    SkipWsAndComments(src, fromScan, &fromNls, /*stopAtNewline=*/true);
+                    if (ReadIdent(src, fromScan) == "from")
+                    {
+                        nls += fromNls;
+                        SkipWsAndComments(src, fromScan, &nls);
+                        const std::string spec = ParseStringLiteralValue(src, fromScan, &nls);
+                        size_t semiScan = fromScan;
+                        SkipWsAndComments(src, semiScan, nullptr, /*stopAtNewline=*/true);
+                        if (semiScan < n && src[semiScan] == ';')
+                            fromScan = semiScan + 1;
+                        const std::string mVar = "_lucia_m" + std::to_string(modVarCounter++);
+                        out += "const " + mVar + "=__luciaRequire(" + nlohmann::json(spec).dump() + ");";
+                        out += ConvertReexportSpecifiers(listText, mVar);
+                        emitNewlines(nls);
+                        pos = fromScan;
+                    }
+                    else
+                    {
+                        size_t semiScan = scan;
+                        SkipWsAndComments(src, semiScan, nullptr, /*stopAtNewline=*/true);
+                        if (semiScan < n && src[semiScan] == ';')
+                            scan = semiScan + 1;
+                        footer += ConvertExportSpecifiersToAssignments(listText);
+                        emitNewlines(nls);
+                        pos = scan;
+                    }
+                    stmtBoundary = true;
+                    expectRegex = true;
+                    continue;
+                }
+
+                const size_t kwPos = scan;
+                const std::string kw = ReadIdent(src, scan);
+                if (kw == "default")
+                {
+                    SkipWsAndComments(src, scan, &nls);
+                    size_t declStart = scan;
+                    std::string declKw = ReadIdent(src, scan);
+                    bool isAsync = false;
+                    if (declKw == "async")
+                    {
+                        SkipWsAndComments(src, scan, &nls);
+                        std::string fnKw = ReadIdent(src, scan);
+                        if (fnKw == "function")
+                        {
+                            declKw = "function";
+                            isAsync = true;
+                        }
+                    }
+                    if (declKw == "function" || declKw == "class")
+                    {
+                        size_t nameScan = scan;
+                        SkipWsAndComments(src, nameScan);
+                        const std::string declName = ReadIdent(src, nameScan);
+                        if (!declName.empty())
+                        {
+                            emitNewlines(nls);
+                            out.append(isAsync ? "async function " : (declKw + " "));
+                            if (!isAsync)
+                                out += declName;
+                            else
+                                out += declName;
+                            pendingBlockExport = "__exports.default=" + declName + ";";
+                            pos = nameScan;
+                            stmtBoundary = false;
+                            expectRegex = false;
+                            continue;
+                        }
+                    }
+                    emitNewlines(nls);
+                    out += "__exports.default=";
+                    pos = declStart;
+                    stmtBoundary = false;
+                    expectRegex = true;
+                    continue;
+                }
+
+                bool isAsyncFn = false;
+                std::string effectiveKw = kw;
+                if (kw == "async")
+                {
+                    size_t scan2 = scan;
+                    SkipWsAndComments(src, scan2, &nls);
+                    if (ReadIdent(src, scan2) == "function")
+                    {
+                        effectiveKw = "function";
+                        scan = scan2;
+                        isAsyncFn = true;
+                    }
+                }
+                if (effectiveKw == "function" || effectiveKw == "class")
+                {
+                    SkipWsAndComments(src, scan, &nls);
+                    const std::string declName = ReadIdent(src, scan);
+                    emitNewlines(nls);
+                    out.append(isAsyncFn ? "async function " : (effectiveKw + " "));
+                    out.append(declName);
+                    if (!declName.empty())
+                        pendingBlockExport = "__exports." + declName + "=" + declName + ";";
+                    pos = scan;
+                    stmtBoundary = false;
+                    expectRegex = false;
+                    continue;
+                }
+                if (effectiveKw == "const" || effectiveKw == "let" || effectiveKw == "var")
+                {
+                    // Collect all top-level declared binding identifiers cleanly before `export`'s declarator initializer runs
+                    pendingVarExports.clear();
+                    size_t declCursor = scan;
+                    while (declCursor < n)
+                    {
+                        CollectPatternBindingNames(src, declCursor, pendingVarExports);
+                        // Advance to `,` (next declarator) or `;` / ASI newline
+                        int dp = 0, db = 0, dk = 0;
+                        bool foundComma = false;
+                        while (declCursor < n)
+                        {
+                            const char dc = src[declCursor];
+                            if (dc == '\'' || dc == '"')
+                            {
+                                ParseStringLiteralValue(src, declCursor);
+                                continue;
+                            }
+                            if (dc == '/' && declCursor + 1 < n && src[declCursor + 1] == '/')
+                            {
+                                while (declCursor < n && src[declCursor] != '\n')
+                                    ++declCursor;
+                                continue;
+                            }
+                            if (dc == '/' && declCursor + 1 < n && src[declCursor + 1] == '*')
+                            {
+                                declCursor += 2;
+                                while (declCursor + 1 < n && !(src[declCursor] == '*' && src[declCursor + 1] == '/'))
+                                    ++declCursor;
+                                declCursor = std::min(n, declCursor + 2);
+                                continue;
+                            }
+                            if (dc == '(')
+                                ++dp;
+                            else if (dc == ')' && dp > 0)
+                                --dp;
+                            else if (dc == '{')
+                                ++db;
+                            else if (dc == '}' && db > 0)
+                                --db;
+                            else if (dc == '[')
+                                ++dk;
+                            else if (dc == ']' && dk > 0)
+                                --dk;
+                            else if (dp == 0 && db == 0 && dk == 0)
+                            {
+                                if (dc == ',')
+                                {
+                                    ++declCursor;
+                                    foundComma = true;
+                                    break;
+                                }
+                                if (dc == ';')
+                                    break;
+                                if (dc == '\n')
+                                {
+                                    // Peek previous non-space? If simple stop at newline inside export scan? Only break if not trailing '=' / ','
+                                    size_t back = declCursor;
+                                    while (back > scan && (src[back - 1] == ' ' || src[back - 1] == '\t' || src[back - 1] == '\r'))
+                                        --back;
+                                    const char prevC = (back > scan) ? src[back - 1] : '\0';
+                                    if (prevC != '=' && prevC != '+' && prevC != '-' && prevC != '*' &&
+                                        prevC != '/' && prevC != '(' && prevC != '[' && prevC != '{' &&
+                                        prevC != ',' && prevC != '?' && prevC != ':')
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            ++declCursor;
+                        }
+                        if (!foundComma)
+                            break;
+                    }
+                    emitNewlines(nls);
+                    out.append(effectiveKw);
+                    inVarExportDecl = !pendingVarExports.empty();
+                    pos = scan;
+                    stmtBoundary = false;
+                    expectRegex = false;
+                    continue;
+                }
+                pos = kwPos;
+            }
+
+            out.append(src.substr(idStart, pos - idStart));
+            expectRegex = KeywordFollowsRegex(ident);
+            stmtBoundary = false;
+            afterDot = false;
+            continue;
+        }
+
+        out.push_back(c);
+        ++pos;
+
+        if (c == '{')
+        {
+            ++braceDepth;
+            expectRegex = true;
+            stmtBoundary = true;
+            afterDot = false;
+        }
+        else if (c == '}')
+        {
+            if (braceDepth > 0)
+                --braceDepth;
+            if (braceDepth == 0 && parenDepth == 0 && !pendingBlockExport.empty())
+            {
+                out.push_back(';');
+                out += pendingBlockExport;
+                pendingBlockExport.clear();
+                stmtBoundary = true;
+            }
+            expectRegex = true;
+            afterDot = false;
+        }
+        else if (c == '(')
+        {
+            ++parenDepth;
+            expectRegex = true;
+            stmtBoundary = false;
+            afterDot = false;
+        }
+        else if (c == ')')
+        {
+            if (parenDepth > 0)
+                --parenDepth;
+            expectRegex = false;
+            stmtBoundary = false;
+            afterDot = false;
+        }
+        else if (c == '[')
+        {
+            ++bracketDepth;
+            expectRegex = true;
+            stmtBoundary = false;
+            afterDot = false;
+        }
+        else if (c == ']')
+        {
+            if (bracketDepth > 0)
+                --bracketDepth;
+            expectRegex = false;
+            stmtBoundary = false;
+            afterDot = false;
+        }
+        else if (c == ';')
+        {
+            expectRegex = true;
+            stmtBoundary = true;
+            afterDot = false;
+        }
+        else if (c == '.')
+        {
+            afterDot = true;
+            expectRegex = false;
+            stmtBoundary = false;
+        }
+        else if (std::isdigit(static_cast<unsigned char>(c)))
+        {
+            expectRegex = false;
+            stmtBoundary = false;
+            afterDot = false;
+        }
+        else if (c == ',' || c == '=' || c == '?' || c == ':' || c == '!' || c == '~' || c == '&' || c == '|' ||
+                 c == '^' || c == '+' || c == '-' || c == '*' || c == '%' || c == '<' || c == '>' || c == '/')
+        {
+            expectRegex = true;
+            stmtBoundary = false;
+            afterDot = false;
+        }
+    }
+
+    if (inVarExportDecl && !pendingVarExports.empty())
+    {
+        out.push_back(';');
+        for (const std::string& id : pendingVarExports)
+            out += "__luciaDef(__exports," + nlohmann::json(id).dump() + ",()=>" + id + ");";
+    }
+    if (!footer.empty())
+    {
+        out.push_back('\n');
+        out += footer;
+    }
+    return out;
+}
+
+#endif // GE_THREEJS_USE_JSC
+
 } // namespace
 
 QuickJsRuntime::~QuickJsRuntime()
@@ -55,8 +2163,10 @@ bool QuickJsRuntime::Initialize(const ModuleLoaderConfig& config, std::string& o
         return false;
     }
     JS_SetMaxStackSize(m_Runtime, 8u * 1024u * 1024u);
+#ifndef GE_THREEJS_USE_JSC
     JS_SetModuleLoaderFunc(m_Runtime, NormalizeModuleName, LoadModule, this);
     JS_SetHostPromiseRejectionTracker(m_Runtime, OnPromiseRejection, this);
+#endif
     m_UnhandledRejection.clear();
 
     m_Context = JS_NewContext(m_Runtime);
@@ -67,6 +2177,38 @@ bool QuickJsRuntime::Initialize(const ModuleLoaderConfig& config, std::string& o
         m_Runtime = nullptr;
         return false;
     }
+
+#ifdef GE_THREEJS_USE_JSC
+    JSValue global = JS_GetGlobalObject(m_Context);
+    JS_SetPropertyStr(m_Context, global, "__luciaRuntimePtr",
+                      JS_NewInt64(m_Context, static_cast<int64_t>(reinterpret_cast<uintptr_t>(this))));
+    JS_SetPropertyStr(m_Context, global, "__luciaRequireNative",
+                      JS_NewCFunction(m_Context, JsRequireModule, "__luciaRequireNative", 2));
+    JS_FreeValue(m_Context, global);
+
+    static constexpr const char* kModuleBootstrap =
+        "globalThis.__luciaModuleCache = Object.create(null);\n"
+        "globalThis.__luciaDef = function(e, k, g) {\n"
+        "  Object.defineProperty(e, k, { enumerable: true, configurable: true, get: g });\n"
+        "};\n"
+        "globalThis.__luciaExportAll = function(dst, src) {\n"
+        "  if (!src) return;\n"
+        "  const keys = Object.keys(src);\n"
+        "  for (let i = 0; i < keys.length; ++i) {\n"
+        "    const k = keys[i];\n"
+        "    if (k !== 'default') {\n"
+        "      const desc = Object.getOwnPropertyDescriptor(src, k);\n"
+        "      if (desc) Object.defineProperty(dst, k, desc);\n"
+        "    }\n"
+        "  }\n"
+        "};\n";
+    if (!EvaluateScript(kModuleBootstrap, "<jsc-module-bootstrap>", outError))
+    {
+        Shutdown();
+        return false;
+    }
+#endif
+
     return true;
 }
 
@@ -86,13 +2228,38 @@ void QuickJsRuntime::Shutdown()
 
 std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::string_view moduleName) const
 {
+    const bool isRaw = HasRawQuery(moduleName);
     std::string clean = StripQueryAndHash(moduleName);
     if (clean.rfind("file://", 0) == 0)
         clean = clean.substr(7);
 
     // Import map entries
-    if (clean == "three" && !m_Config.ThreeRoot.empty())
+    if (clean == "three/__raw__" && !m_Config.ThreeRoot.empty())
         return (m_Config.ThreeRoot / "build" / "three.module.js").lexically_normal().string();
+    if (clean == "three" && !m_Config.ThreeRoot.empty())
+        return "__lucia_three_wrapper__";
+    if (clean == "@threert/three" && !m_Config.ThreeRoot.empty())
+        return "__lucia_threert_three__";
+    if (clean == "@threert/scene" && !m_Config.ThreeRoot.empty())
+        return "__lucia_threert_scene__";
+    if (clean == "three/webgpu" && !m_Config.ThreeRoot.empty())
+    {
+#ifdef GE_THREEJS_HAS_WGPU
+        const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
+        if (std::filesystem::exists(realWebGpu))
+            return realWebGpu.string();
+#endif
+        return "__lucia_three_webgpu__";
+    }
+    if (clean == "three/tsl" && !m_Config.ThreeRoot.empty())
+    {
+#ifdef GE_THREEJS_HAS_WGPU
+        const std::filesystem::path realWebGpu = (m_Config.ThreeRoot / "build" / "three.webgpu.js").lexically_normal();
+        if (std::filesystem::exists(realWebGpu))
+            return realWebGpu.string();
+#endif
+        return "__lucia_three_tsl__";
+    }
     if (clean == "three/addons" && !m_Config.ThreeRoot.empty())
         return (m_Config.ThreeRoot / "examples" / "jsm" / "Addons.js").lexically_normal().string();
     constexpr std::string_view kAddonsPrefix = "three/addons/";
@@ -108,17 +2275,198 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
         return (m_Config.WebLibraryRoot / clean.substr(kWebPrefix.size())).lexically_normal().string();
 
     // Relative specifiers
+    std::string resolved;
     if ((clean.rfind("./", 0) == 0 || clean.rfind("../", 0) == 0) && !baseName.empty())
     {
         std::string baseClean = StripQueryAndHash(baseName);
         if (baseClean.rfind("file://", 0) == 0)
             baseClean = baseClean.substr(7);
         const std::filesystem::path baseDir = std::filesystem::path(baseClean).parent_path();
-        return (baseDir / clean).lexically_normal().string();
+        resolved = (baseDir / clean).lexically_normal().string();
+    }
+    else
+    {
+        resolved = std::filesystem::path(clean).lexically_normal().string();
+    }
+    if (isRaw)
+        resolved += "?raw";
+    return resolved;
+}
+
+#ifdef GE_THREEJS_USE_JSC
+
+JSValue QuickJsRuntime::JsRequireModule(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue ptrVal = JS_GetPropertyStr(ctx, global, "__luciaRuntimePtr");
+    int64_t rawPtr = 0;
+    JS_ToInt64(ctx, &rawPtr, ptrVal);
+    JS_FreeValue(ctx, ptrVal);
+    JS_FreeValue(ctx, global);
+
+    auto* self = reinterpret_cast<QuickJsRuntime*>(static_cast<uintptr_t>(rawPtr));
+    if (!self || argc < 2)
+        return JS_ThrowReferenceError(ctx, "Invalid native module require call");
+
+    const char* baseStr = JS_ToCString(ctx, argv[0]);
+    const char* rawStr = JS_ToCString(ctx, argv[1]);
+    const std::string baseSpec = baseStr ? baseStr : "";
+    const std::string rawSpec = rawStr ? rawStr : "";
+    if (baseStr)
+        JS_FreeCString(ctx, baseStr);
+    if (rawStr)
+        JS_FreeCString(ctx, rawStr);
+
+    return self->LoadOrGetModuleJsc(baseSpec, rawSpec);
+}
+
+JSValue QuickJsRuntime::LoadOrGetModuleJsc(std::string_view baseSpec, std::string_view rawSpec)
+{
+    if (rawSpec.empty())
+        return JS_ThrowReferenceError(m_Context, "Empty module specifier");
+
+    const std::string resolvedSpec = ResolveSpecifier(baseSpec, rawSpec);
+
+    JSValue global = JS_GetGlobalObject(m_Context);
+    JSValue cacheObj = JS_GetPropertyStr(m_Context, global, "__luciaModuleCache");
+    JS_FreeValue(m_Context, global);
+
+    if (JS_IsObject(cacheObj))
+    {
+        JSValue cached = JS_GetPropertyStr(m_Context, cacheObj, resolvedSpec.c_str());
+        if (!JS_IsUndefined(cached) && !JS_IsNull(cached) && !JS_IsException(cached))
+        {
+            JS_FreeValue(m_Context, cacheObj);
+            return cached;
+        }
+        JS_FreeValue(m_Context, cached);
     }
 
-    return std::filesystem::path(clean).lexically_normal().string();
+    std::string wrapped;
+    std::string metaUrl;
+    if (const char* virtualSource = BuildVirtualModuleSource(resolvedSpec))
+    {
+        metaUrl = "file://" + resolvedSpec;
+        wrapped = "(function(__luciaRequire, __exports, __luciaMeta) {\n'use strict';\n" +
+                  TransformEsmToFactoryBody(virtualSource) + "\n})";
+    }
+    else
+    {
+        const bool isRaw = HasRawQuery(resolvedSpec);
+        std::filesystem::path path = ResolveLocalScriptPath(std::filesystem::path(StripQueryAndHash(resolvedSpec)), isRaw);
+        metaUrl = "file://" + path.string();
+
+        const std::string ext = isRaw ? std::string{} : LowerExt(path);
+        const bool isImage = (!isRaw && (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp"));
+        if (isImage)
+        {
+            const std::string source = "export default " + nlohmann::json(metaUrl).dump() + ";\n";
+            wrapped = "(function(__luciaRequire, __exports, __luciaMeta) {\n'use strict';\n" +
+                      TransformEsmToFactoryBody(source) + "\n})";
+        }
+        else if (isRaw)
+        {
+            std::string rawText;
+            std::string readError;
+            if (!ReadUtf8File(path, rawText, readError))
+            {
+                JS_FreeValue(m_Context, cacheObj);
+                return JS_ThrowReferenceError(m_Context, "%s", readError.c_str());
+            }
+            const std::string source = "export default " + nlohmann::json(rawText).dump() + ";\n";
+            wrapped = "(function(__luciaRequire, __exports, __luciaMeta) {\n'use strict';\n" +
+                      TransformEsmToFactoryBody(source) + "\n})";
+        }
+        else
+        {
+            struct CachedEsmFactory
+            {
+                uintmax_t FileSize = 0;
+                int64_t MtimeNs = 0;
+                std::string WrappedFactory;
+            };
+            static std::mutex s_EsmCacheMutex;
+            static std::unordered_map<std::string, CachedEsmFactory> s_EsmCache;
+
+            std::error_code fsEc;
+            const uintmax_t fileSize = std::filesystem::file_size(path, fsEc);
+            const auto mtime = std::filesystem::last_write_time(path, fsEc);
+            const int64_t mtimeNs = fsEc ? 0 : static_cast<int64_t>(mtime.time_since_epoch().count());
+            const std::string normKey = path.string();
+
+            if (!fsEc)
+            {
+                std::lock_guard<std::mutex> lock(s_EsmCacheMutex);
+                if (const auto hit = s_EsmCache.find(normKey);
+                    hit != s_EsmCache.end() && hit->second.FileSize == fileSize && hit->second.MtimeNs == mtimeNs)
+                {
+                    wrapped = hit->second.WrappedFactory;
+                }
+            }
+
+            if (wrapped.empty())
+            {
+                std::string rawText;
+                std::string readError;
+                if (!ReadUtf8File(path, rawText, readError))
+                {
+                    JS_FreeValue(m_Context, cacheObj);
+                    return JS_ThrowReferenceError(m_Context, "%s", readError.c_str());
+                }
+                const std::string processedText = IsTypeScriptExt(ext) ? StripTypeScriptTypes(rawText) : std::move(rawText);
+                wrapped = "(function(__luciaRequire, __exports, __luciaMeta) {\n'use strict';\n" +
+                          TransformEsmToFactoryBody(processedText) + "\n})";
+                if (!fsEc)
+                {
+                    std::lock_guard<std::mutex> lock(s_EsmCacheMutex);
+                    if (s_EsmCache.size() >= 128u)
+                        s_EsmCache.clear();
+                    s_EsmCache.emplace(normKey, CachedEsmFactory{fileSize, mtimeNs, wrapped});
+                }
+            }
+        }
+    }
+
+    JSValue exportsObj = JS_NewObject(m_Context);
+    if (JS_IsObject(cacheObj))
+        JS_SetPropertyStr(m_Context, cacheObj, resolvedSpec.c_str(), JS_DupValue(m_Context, exportsObj));
+    JS_FreeValue(m_Context, cacheObj);
+
+    JSValue factoryVal = JS_Eval(m_Context, wrapped.data(), wrapped.size(), resolvedSpec.c_str(), JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(factoryVal))
+    {
+        JS_FreeValue(m_Context, exportsObj);
+        return JS_EXCEPTION;
+    }
+
+    const std::string reqHelperExpr = "(function(base){ return function(s){ return __luciaRequireNative(base, s); }; })(" +
+                                      nlohmann::json(resolvedSpec).dump() + ")";
+    JSValue reqFn = JS_Eval(m_Context, reqHelperExpr.data(), reqHelperExpr.size(), "<require-bind>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(reqFn))
+    {
+        JS_FreeValue(m_Context, factoryVal);
+        JS_FreeValue(m_Context, exportsObj);
+        return JS_EXCEPTION;
+    }
+
+    JSValue metaObj = JS_NewObject(m_Context);
+    JS_SetPropertyStr(m_Context, metaObj, "url", JS_NewString(m_Context, metaUrl.c_str()));
+
+    JSValue callArgs[3] = {reqFn, exportsObj, metaObj};
+    JSValue callRes = JS_Call(m_Context, factoryVal, JS_UNDEFINED, 3, callArgs);
+    JS_FreeValue(m_Context, reqFn);
+    JS_FreeValue(m_Context, metaObj);
+    JS_FreeValue(m_Context, factoryVal);
+    if (JS_IsException(callRes))
+    {
+        JS_FreeValue(m_Context, exportsObj);
+        return JS_EXCEPTION;
+    }
+    JS_FreeValue(m_Context, callRes);
+    return exportsObj;
 }
+
+#else // QuickJS-NG
 
 char* QuickJsRuntime::NormalizeModuleName(JSContext* ctx, const char* baseName, const char* moduleName, void* opaque)
 {
@@ -142,21 +2490,45 @@ JSModuleDef* QuickJsRuntime::LoadModule(JSContext* ctx, const char* moduleName, 
         return nullptr;
     }
 
-    std::filesystem::path path(moduleName);
-    if (!std::filesystem::exists(path) && path.extension().empty())
+    const std::string_view modSpec(moduleName);
+    if (const char* virtualSource = BuildVirtualModuleSource(modSpec))
     {
-        std::filesystem::path withJs = path;
-        withJs += ".js";
-        if (std::filesystem::exists(withJs))
-            path = withJs;
+        JSValue compiled = JS_Eval(ctx, virtualSource, std::strlen(virtualSource), moduleName,
+                                   JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(compiled))
+            return nullptr;
+        auto* mod = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
+        JS_FreeValue(ctx, compiled);
+        return mod;
     }
 
+    const bool isRaw = HasRawQuery(modSpec);
+    std::filesystem::path path = ResolveLocalScriptPath(std::filesystem::path(StripQueryAndHash(modSpec)), isRaw);
+
     std::string source;
-    std::string readError;
-    if (!ReadUtf8File(path, source, readError))
+    if (!isRaw)
     {
-        JS_ThrowReferenceError(ctx, "%s", readError.c_str());
-        return nullptr;
+        const std::string ext = LowerExt(path);
+        if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp")
+        {
+            const std::string fileUrl = "file://" + path.lexically_normal().string();
+            source = "export default " + nlohmann::json(fileUrl).dump() + ";\n";
+        }
+    }
+
+    if (source.empty())
+    {
+        std::string rawText;
+        std::string readError;
+        if (!ReadUtf8File(path, rawText, readError))
+        {
+            JS_ThrowReferenceError(ctx, "%s", readError.c_str());
+            return nullptr;
+        }
+        if (isRaw)
+            source = "export default " + nlohmann::json(rawText).dump() + ";\n";
+        else
+            source = IsTypeScriptExt(LowerExt(path)) ? StripTypeScriptTypes(rawText) : std::move(rawText);
     }
 
     JSValue compiled =
@@ -174,35 +2546,6 @@ JSModuleDef* QuickJsRuntime::LoadModule(JSContext* ctx, const char* moduleName, 
     }
     JS_FreeValue(ctx, compiled);
     return mod;
-}
-
-std::string QuickJsRuntime::ConsumeException()
-{
-    if (!m_Context)
-        return {};
-    JSValue exc = JS_GetException(m_Context);
-    std::string message;
-    if (const char* str = JS_ToCString(m_Context, exc))
-    {
-        message = str;
-        JS_FreeCString(m_Context, str);
-    }
-    JSValue stack = JS_GetPropertyStr(m_Context, exc, "stack");
-    if (!JS_IsUndefined(stack) && !JS_IsException(stack))
-    {
-        if (const char* stackStr = JS_ToCString(m_Context, stack))
-        {
-            if (*stackStr)
-            {
-                message += '\n';
-                message += stackStr;
-            }
-            JS_FreeCString(m_Context, stackStr);
-        }
-    }
-    JS_FreeValue(m_Context, stack);
-    JS_FreeValue(m_Context, exc);
-    return message.empty() ? std::string("Unknown JS exception") : message;
 }
 
 void QuickJsRuntime::OnPromiseRejection(JSContext* ctx, JSValueConst /*promise*/, JSValueConst reason, bool isHandled,
@@ -238,6 +2581,37 @@ void QuickJsRuntime::OnPromiseRejection(JSContext* ctx, JSValueConst /*promise*/
     JS_FreeValue(ctx, stack);
     self->m_UnhandledRejection = msg;
     Logger::Log::Error("[ThreeJS] Unhandled Promise Rejection: {}", msg);
+}
+
+#endif // GE_THREEJS_USE_JSC
+
+std::string QuickJsRuntime::ConsumeException()
+{
+    if (!m_Context)
+        return {};
+    JSValue exc = JS_GetException(m_Context);
+    std::string message;
+    if (const char* str = JS_ToCString(m_Context, exc))
+    {
+        message = str;
+        JS_FreeCString(m_Context, str);
+    }
+    JSValue stack = JS_GetPropertyStr(m_Context, exc, "stack");
+    if (!JS_IsUndefined(stack) && !JS_IsException(stack))
+    {
+        if (const char* stackStr = JS_ToCString(m_Context, stack))
+        {
+            if (*stackStr)
+            {
+                message += '\n';
+                message += stackStr;
+            }
+            JS_FreeCString(m_Context, stackStr);
+        }
+    }
+    JS_FreeValue(m_Context, stack);
+    JS_FreeValue(m_Context, exc);
+    return message.empty() ? std::string("Unknown JS exception") : message;
 }
 
 bool QuickJsRuntime::DrainMicrotasks(std::string& outError)
@@ -287,9 +2661,26 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
     }
 
     const std::filesystem::path normalized = entryPath.lexically_normal();
+#ifdef GE_THREEJS_USE_JSC
+    if (!std::filesystem::exists(normalized))
+    {
+        outError = "Cannot open module file: " + normalized.string();
+        return false;
+    }
+    JSValue exportsVal = LoadOrGetModuleJsc(normalized.string(), normalized.string());
+    if (JS_IsException(exportsVal))
+    {
+        outError = ConsumeException();
+        return false;
+    }
+    JS_FreeValue(m_Context, exportsVal);
+    return DrainMicrotasks(outError);
+#else
     std::string source;
     if (!ReadUtf8File(normalized, source, outError))
         return false;
+    if (IsTypeScriptExt(LowerExt(normalized)))
+        source = StripTypeScriptTypes(source);
 
     const std::string filename = normalized.string();
     JSValue compiled =
@@ -324,6 +2715,7 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
     }
     JS_FreeValue(m_Context, result);
     return DrainMicrotasks(outError);
+#endif
 }
 
 bool QuickJsRuntime::EvaluateScript(std::string_view source, const char* filename, std::string& outError)

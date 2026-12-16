@@ -1,0 +1,123 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Resolves packed ClusterLOD SW visibility buffer into Reverse-Z depth (r32f) and
+// perspective-correct octahedral world normal + UV (rgba16f).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/octahedral_normal.glsl"
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;
+    vec4 viewportAndError;
+    uvec4 candidateAndHzb;
+    vec4 extraParams;
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer VerticesBlock
+{
+    ClusterLODVertexGPU vertices[];
+};
+
+layout(set = 0, binding = 4, std430) readonly buffer IndicesBlock
+{
+    uint indices[];
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer VisibleInBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+layout(set = 0, binding = 6, std430) readonly buffer VisBufferBlock
+{
+    uint visData[];
+};
+
+layout(set = 0, binding = 7, r32f) uniform writeonly image2D oDepthOut;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D oNormalUvOut;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(oDepthOut);
+    if (pixel.x >= size.x || pixel.y >= size.y)
+        return;
+
+    uint width = uint(size.x);
+    uint height = uint(size.y);
+    uint pixelCount = width * height;
+    uint px = uint(pixel.y) * width + uint(pixel.x);
+
+    uint depthBits = visData[px];
+    uint visId = visData[pixelCount + px];
+    if (visId == 0u || depthBits == 0u)
+    {
+        imageStore(oDepthOut, pixel, vec4(0.0));
+        imageStore(oNormalUvOut, pixel, vec4(0.0));
+        return;
+    }
+
+    uint visClusterIdx = GE_UnpackVisCluster(visId);
+    uint triIdx = GE_UnpackVisTri(visId);
+    ClusterLODVisibleClusterGPU entry = visible[visClusterIdx];
+    ClusterLODInstanceGPU inst = instances[entry.instanceIndex];
+    ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
+
+    uint idxBase = cluster.geomRange.z + triIdx * 3u;
+    uint vBase = cluster.geomRange.x;
+    ClusterLODVertexGPU v0 = vertices[vBase + indices[idxBase + 0u]];
+    ClusterLODVertexGPU v1 = vertices[vBase + indices[idxBase + 1u]];
+    ClusterLODVertexGPU v2 = vertices[vBase + indices[idxBase + 2u]];
+
+    vec4 c0 = uView.viewProj * (inst.modelMatrix * vec4(v0.posU.xyz, 1.0));
+    vec4 c1 = uView.viewProj * (inst.modelMatrix * vec4(v1.posU.xyz, 1.0));
+    vec4 c2 = uView.viewProj * (inst.modelMatrix * vec4(v2.posU.xyz, 1.0));
+
+    vec2 viewport = vec2(size);
+    vec2 s0 = GE_ClusterNdcToPixel(c0.xy / max(c0.w, 1.0e-5), viewport);
+    vec2 s1 = GE_ClusterNdcToPixel(c1.xy / max(c1.w, 1.0e-5), viewport);
+    vec2 s2 = GE_ClusterNdcToPixel(c2.xy / max(c2.w, 1.0e-5), viewport);
+    vec2 p = vec2(pixel) + 0.5;
+
+    float area2 = (s1.x - s0.x) * (s2.y - s0.y) - (s1.y - s0.y) * (s2.x - s0.x);
+    float invArea = abs(area2) > 1.0e-6 ? (1.0 / area2) : 0.0;
+    float l0 = ((s2.x - s1.x) * (p.y - s1.y) - (s2.y - s1.y) * (p.x - s1.x)) * invArea;
+    float l1 = ((s0.x - s2.x) * (p.y - s2.y) - (s0.y - s2.y) * (p.x - s2.x)) * invArea;
+    float l2 = 1.0 - l0 - l1;
+
+    // Perspective-correct interpolation via 1/w.
+    float pw0 = l0 / max(c0.w, 1.0e-5);
+    float pw1 = l1 / max(c1.w, 1.0e-5);
+    float pw2 = l2 / max(c2.w, 1.0e-5);
+    float invW = pw0 + pw1 + pw2;
+    float wScale = abs(invW) > 1.0e-8 ? (1.0 / invW) : 1.0;
+    float b0 = pw0 * wScale;
+    float b1 = pw1 * wScale;
+    float b2 = pw2 * wScale;
+
+    vec3 objN = normalize(v0.normalV.xyz * b0 + v1.normalV.xyz * b1 + v2.normalV.xyz * b2);
+    mat3 normalMat = transpose(inverse(mat3(inst.modelMatrix)));
+    vec3 worldN = normalize(normalMat * objN);
+    vec2 uv = vec2(v0.posU.w, v0.normalV.w) * b0 +
+              vec2(v1.posU.w, v1.normalV.w) * b1 +
+              vec2(v2.posU.w, v2.normalV.w) * b2;
+
+    imageStore(oDepthOut, pixel, vec4(uintBitsToFloat(depthBits), 0.0, 0.0, 0.0));
+    imageStore(oNormalUvOut, pixel, vec4(GE_OctEncode(worldN), uv));
+}

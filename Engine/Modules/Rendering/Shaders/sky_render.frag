@@ -4,6 +4,7 @@
 #include "Includes/moon_disc.glsl"
 #include "Includes/screen_position.glsl"
 #include "Includes/sky_composite.glsl"
+#include "Includes/sky_milky_way.glsl"
 #include "Includes/sun_disc.glsl"
 
 layout(location = 0) in vec2 vUV;
@@ -35,6 +36,9 @@ layout(set = 0, binding = 0) uniform SkyUBO
     vec3  eyeRadialWS;  float backdropBlurLod; // the unit direction from the planet's center to the eye, the sky's up;
                                                // the mip of uBackdropCube the backdrop reads, < 0 = the
                                                // equirectangular image
+    vec4  celestialRightAscension0;            // J2000 RA=0 axis in world space
+    vec4  celestialRightAscension6h;           // J2000 RA=6h axis in world space
+    vec4  celestialPole;                       // .xyz = North Celestial Pole in world space, .w = Milky Way intensity
 } uSky;
 
 layout(set = 0, binding = 1) uniform sampler2D uSkyViewLUT;
@@ -52,6 +56,7 @@ layout(set = 0, binding = 4) uniform sampler2D uMoonFullTexture;
 // the backdrop texture itself for a cube backdrop. The prefiltered cube holds the environment at the sky's turn,
 // intensity and exposure trim; the host folds those into skyboxParams.
 layout(set = 0, binding = 9) uniform samplerCube uBackdropCube;
+layout(set = 0, binding = 10) uniform sampler2D uMilkyWayMap;
 
 // The multiply that lands sky radiance in scene colour: the sky's exposure trim and P.
 float SkyStoreScale()
@@ -543,6 +548,24 @@ void main()
                                          uAtmos.groundNightColor, uAtmos.belowHorizonDarkness,
                                          uAtmos.belowHorizonDarkColor, uAtmos.belowHorizonBlendSharpness,
                                          uAtmos.nightSkyHorizonColor);
+
+    if (uSky.celestialPole.w > 0.0 && nightAmount > 0.001 && viewZenithCos > -0.02)
+    {
+        vec3 celDir = vec3(dot(dirWS, uSky.celestialRightAscension0.xyz),
+                           dot(dirWS, uSky.celestialRightAscension6h.xyz),
+                           dot(dirWS, uSky.celestialPole.xyz));
+        float celLenSq = dot(celDir, celDir);
+        if (celLenSq > 1.0e-5)
+        {
+            vec4 mwSample = GE_TAP_LOD0(uMilkyWayMap, GE_CelestialDirToUv(celDir * inversesqrt(celLenSq)));
+            vec3 mwRadiance = GE_MilkyWayDecode(mwSample);
+            float skyLum = dot(skyColor, vec3(0.2126, 0.7152, 0.0722));
+            float darkSkyFade = 1.0 / (1.0 + skyLum * 200.0);
+            float horizonFade = smoothstep(-0.02, 0.06, viewZenithCos);
+            skyColor += mwRadiance * transmittance * ((1.0 - moonCover) * nightAmount *
+                        horizonFade * darkSkyFade * uSky.celestialPole.w * 0.0018);
+        }
+    }
 
     // PlanetGround composites a sharp lit floor per-pixel (the LUT stores only the
     // folded horizon-haze backdrop for this mode). The per-fragment ray-sphere hit

@@ -1,5 +1,6 @@
 #include "Assets/ClusterLOD/MeshClusterLODGenerator.h"
 
+#include "FileSystem/FileReadQueue.h"
 #include "FileSystem/SharedFileRead.h"
 #include "AssetCore/DepEdge.h"
 #include "Assets/AssetDecodeCancellation.h"
@@ -1459,7 +1460,7 @@ TEST_F(MeshClusterLODAssetTest, ManagerDrainRejectsChangedGroupsIncludingItsInli
     const auto path = project / "Assets" / "generated.gecluster";
     ASSERT_TRUE(Cook(path)) << m_Error;
     JobSystem::WorkStealingThreadPool pool(2);
-    FileSystem::FileReadQueue readQueue(pool);
+    FileSystem::FileReadQueue readQueue{pool};
     AssetManager manager;
     ASSERT_TRUE(manager.Initialize(project / "Assets", &readQueue, project / "AssetDatabase.assetdb", project / ".Cache"));
     // Update drains completed reloads through its enabled hot-reload path.
@@ -1497,6 +1498,387 @@ TEST_F(MeshClusterLODAssetTest, ManagerDrainRejectsChangedGroupsIncludingItsInli
     EXPECT_FLOAT_EQ(model->GetMesh(0).Vertices.front().Normal[0], 0.0f);
     manager.Shutdown();
     pool.Shutdown();
+}
+
+namespace
+{
+
+Mesh MakeGrassBladeMeadow(uint32 count, bool reverseOrder = false)
+{
+    Mesh mesh;
+    mesh.Name = "GrassMeadow";
+    auto appendBlade = [&mesh](uint32 i)
+    {
+        const uint32 base = static_cast<uint32>(mesh.Vertices.size());
+        const float x = static_cast<float>(i % 20u) * 0.12f;
+        const float z = static_cast<float>(i / 20u) * 0.12f + static_cast<float>(i % 7u) * 0.015f;
+        const float xs[4] = {x, x + 0.01f, x, x + 0.01f};
+        const float ys[4] = {0.0f, 0.0f, 0.30f, 0.30f};
+        for (int k = 0; k < 4; ++k)
+        {
+            Vertex v{};
+            v.Position[0] = xs[k];
+            v.Position[1] = ys[k];
+            v.Position[2] = z;
+            v.Normal[2] = 1.0f;
+            v.Tangent[0] = 1.0f;
+            v.Tangent[3] = 1.0f;
+            v.TexCoords[0] = (k & 1) ? 1.0f : 0.0f;
+            v.TexCoords[1] = (k >= 2) ? 1.0f : 0.0f;
+            mesh.Vertices.push_back(v);
+        }
+        mesh.Indices.insert(mesh.Indices.end(), {base, base + 1, base + 2, base + 1, base + 3, base + 2});
+    };
+    if (reverseOrder)
+    {
+        for (uint32 i = count; i-- > 0;)
+            appendBlade(i);
+    }
+    else
+    {
+        for (uint32 i = 0; i < count; ++i)
+            appendBlade(i);
+    }
+    return mesh;
+}
+
+Mesh MakeCurvedTwigs(uint32 count)
+{
+    Mesh mesh;
+    mesh.Name = "Twigs";
+    constexpr uint32 kSides = 6;
+    constexpr uint32 kRings = 6;
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    constexpr float kPi = 3.14159265358979323846f;
+    for (uint32 i = 0; i < count; ++i)
+    {
+        const uint32 base = static_cast<uint32>(mesh.Vertices.size());
+        const float cx = static_cast<float>(i % 16u) * 0.25f;
+        const float cz = static_cast<float>(i / 16u) * 0.25f;
+        for (uint32 r = 0; r < kRings; ++r)
+        {
+            const float t = static_cast<float>(r) / static_cast<float>(kRings - 1);
+            const float by = t * 0.5f;
+            const float bz = cz + std::sin(t * kPi) * 0.1f;
+            for (uint32 k = 0; k < kSides; ++k)
+            {
+                const float angle = static_cast<float>(k) / static_cast<float>(kSides) * kTwoPi;
+                const float nx = std::cos(angle);
+                const float nz = std::sin(angle);
+                Vertex v{};
+                v.Position[0] = cx + nx * 0.01f;
+                v.Position[1] = by;
+                v.Position[2] = bz + nz * 0.01f;
+                v.Normal[0] = nx;
+                v.Normal[2] = nz;
+                v.Tangent[1] = 1.0f;
+                v.Tangent[3] = 1.0f;
+                mesh.Vertices.push_back(v);
+            }
+        }
+        for (uint32 r = 0; r + 1 < kRings; ++r)
+        {
+            for (uint32 k = 0; k < kSides; ++k)
+            {
+                const uint32 a = base + r * kSides + k;
+                const uint32 b = base + r * kSides + (k + 1) % kSides;
+                const uint32 c = b + kSides;
+                const uint32 d = a + kSides;
+                mesh.Indices.insert(mesh.Indices.end(), {a, d, c, a, c, b});
+            }
+        }
+    }
+    return mesh;
+}
+
+Mesh MakeFlatPebbles(uint32 count)
+{
+    Mesh mesh;
+    mesh.Name = "Pebbles";
+    for (uint32 i = 0; i < count; ++i)
+    {
+        const uint32 base = static_cast<uint32>(mesh.Vertices.size());
+        const float x = static_cast<float>(i % 16u) * 0.4f;
+        const float z = static_cast<float>(i / 16u) * 0.4f;
+        const float xs[4] = {x, x + 0.1f, x, x + 0.1f};
+        const float zs[4] = {z, z, z + 0.1f, z + 0.1f};
+        for (int k = 0; k < 4; ++k)
+        {
+            Vertex v{};
+            v.Position[0] = xs[k];
+            v.Position[2] = zs[k];
+            v.Normal[1] = 1.0f;
+            v.Tangent[0] = 1.0f;
+            v.Tangent[3] = 1.0f;
+            mesh.Vertices.push_back(v);
+        }
+        mesh.Indices.insert(mesh.Indices.end(), {base, base + 2, base + 1, base + 1, base + 2, base + 3});
+    }
+    return mesh;
+}
+
+double MeshArea(const Mesh& mesh, std::span<const uint32> indices)
+{
+    double area = 0.0;
+    for (size_t offset = 0; offset < indices.size(); offset += 3)
+    {
+        const auto& pa = mesh.Vertices[indices[offset]].Position;
+        const auto& pb = mesh.Vertices[indices[offset + 1]].Position;
+        const auto& pc = mesh.Vertices[indices[offset + 2]].Position;
+        const Mathematics::Vector3 e1{pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]};
+        const Mathematics::Vector3 e2{pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]};
+        area += 0.5 * static_cast<double>(Mathematics::Vector3::Cross(e1, e2).Length());
+    }
+    return area;
+}
+
+Vector<uint32> CollectDagLevelIndices(const MeshClusterLODDag& dag, uint32 depth)
+{
+    Vector<uint32> indices;
+    for (const auto& unit : dag.Units)
+    {
+        const auto& group = dag.Groups[unit.Group];
+        if (IsMeshClusterLODUnitInLevel(group.Depth, group.Terminal, depth))
+            indices.insert(indices.end(), unit.Indices.begin(), unit.Indices.end());
+    }
+    return indices;
+}
+
+} // namespace
+
+TEST(MeshClusterLODThinningTests, ThinPieceFoliageBladesHalveTrianglesAndPreserveAreaAndHeight)
+{
+    const Mesh meadow = MakeGrassBladeMeadow(80);
+    String error;
+
+    // Red-first: with PreserveThinPieceArea disabled, open-edge locking prevents blade reduction.
+    MeshClusterLODConfig withoutThin = TestConfig();
+    withoutThin.MeshletTriangles = 124;
+    withoutThin.MeshletsPerGroup = 16;
+    withoutThin.PreserveThinPieceArea = false;
+    MeshClusterLODDag unthinnedDag;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(meadow, withoutThin, unthinnedDag, error)) << error;
+    EXPECT_TRUE(unthinnedDag.ExtraVertices.empty());
+    EXPECT_EQ(CollectDagLevelIndices(unthinnedDag, 1).size(), meadow.Indices.size());
+
+    // With PreserveThinPieceArea enabled, triangles reduce ~50%, area & height hold, and extra vertices exist.
+    MeshClusterLODConfig withThin = withoutThin;
+    withThin.PreserveThinPieceArea = true;
+    MeshClusterLODDag thinnedDag;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(meadow, withThin, thinnedDag, error)) << error;
+    EXPECT_FALSE(thinnedDag.ExtraVertices.empty());
+
+    Mesh extended = meadow;
+    AppendMeshClusterLODExtraVertices(extended, thinnedDag);
+    const Vector<uint32> level1 = CollectDagLevelIndices(thinnedDag, 1);
+    EXPECT_LT(level1.size(), meadow.Indices.size());
+    EXPECT_LE(level1.size(), meadow.Indices.size() * 60 / 100);
+
+    const double sourceArea = MeshArea(meadow, meadow.Indices);
+    const double level1Area = MeshArea(extended, level1);
+    EXPECT_NEAR(level1Area / sourceArea, 1.0, 0.05);
+
+    float maxY = 0.0f;
+    for (const uint32 idx : level1)
+        maxY = std::max(maxY, extended.Vertices[idx].Position[1]);
+    EXPECT_NEAR(maxY, 0.30f, 1.0e-4f);
+
+    // Order-independence: reversing blade input order keeps the exact same surviving vertex positions.
+    const Mesh reversed = MakeGrassBladeMeadow(80, true);
+    MeshClusterLODDag reversedDag;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(reversed, withThin, reversedDag, error)) << error;
+    Mesh extendedRev = reversed;
+    AppendMeshClusterLODExtraVertices(extendedRev, reversedDag);
+    const Vector<uint32> level1Rev = CollectDagLevelIndices(reversedDag, 1);
+    ASSERT_EQ(level1Rev.size(), level1.size());
+
+    auto sortedVertexPositions = [](const Mesh& m, std::span<const uint32> idxList)
+    {
+        std::vector<std::array<float, 3>> pts;
+        pts.reserve(idxList.size());
+        for (const uint32 idx : idxList)
+        {
+            const auto& p = m.Vertices[idx].Position;
+            pts.push_back({p[0], p[1], p[2]});
+        }
+        std::sort(pts.begin(), pts.end());
+        return pts;
+    };
+    const auto ptsA = sortedVertexPositions(extended, level1);
+    const auto ptsB = sortedVertexPositions(extendedRev, level1Rev);
+    for (size_t i = 0; i < ptsA.size(); ++i)
+    {
+        EXPECT_NEAR(ptsA[i][0], ptsB[i][0], 1.0e-5f);
+        EXPECT_NEAR(ptsA[i][1], ptsB[i][1], 1.0e-5f);
+        EXPECT_NEAR(ptsA[i][2], ptsB[i][2], 1.0e-5f);
+    }
+}
+
+TEST(MeshClusterLODThinningTests, ThinPieceCurvedTwigsThickenRadiallyAndPreserveArea)
+{
+    const Mesh twigs = MakeCurvedTwigs(20);
+    MeshClusterLODConfig config;
+    config.MeshletsPerGroup = 16;
+    config.PreserveThinPieceArea = true;
+    MeshClusterLODDag dag;
+    String error;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(twigs, config, dag, error)) << error;
+    ASSERT_FALSE(dag.ExtraVertices.empty());
+
+    Mesh extended = twigs;
+    AppendMeshClusterLODExtraVertices(extended, dag);
+    const Vector<uint32> level1 = CollectDagLevelIndices(dag, 1);
+    ASSERT_LT(level1.size(), twigs.Indices.size());
+
+    const double sourceArea = MeshArea(twigs, twigs.Indices);
+    const double level1Area = MeshArea(extended, level1);
+    EXPECT_NEAR(level1Area / sourceArea, 1.0, 0.05);
+
+    // Every thinned twig group should move vertices radially by ~radius*(growth-1) <= 0.015m.
+    EXPECT_GT(dag.Groups.front().Error, 0.0f);
+    EXPECT_LT(dag.Groups.front().Error, 0.02f);
+}
+
+TEST(MeshClusterLODThinningTests, ThinPieceRoundPebblesScaleUniformlyInPlane)
+{
+    const Mesh pebbles = MakeFlatPebbles(20);
+    MeshClusterLODConfig config;
+    config.MeshletsPerGroup = 16;
+    config.PreserveThinPieceArea = true;
+    MeshClusterLODDag dag;
+    String error;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(pebbles, config, dag, error)) << error;
+    ASSERT_FALSE(dag.ExtraVertices.empty());
+
+    Mesh extended = pebbles;
+    AppendMeshClusterLODExtraVertices(extended, dag);
+    const Vector<uint32> level1 = CollectDagLevelIndices(dag, 1);
+    ASSERT_EQ(level1.size(), pebbles.Indices.size() / 2);
+
+    // Inspect the first surviving pebble (6 indices = 2 triangles).
+    float minX = std::numeric_limits<float>::max(), maxX = std::numeric_limits<float>::lowest();
+    float minZ = std::numeric_limits<float>::max(), maxZ = std::numeric_limits<float>::lowest();
+    for (size_t i = 0; i < 6; ++i)
+    {
+        const auto& p = extended.Vertices[level1[i]].Position;
+        minX = std::min(minX, p[0]);
+        maxX = std::max(maxX, p[0]);
+        minZ = std::min(minZ, p[2]);
+        maxZ = std::max(maxZ, p[2]);
+    }
+    const float width = maxX - minX;
+    const float depth = maxZ - minZ;
+    EXPECT_NEAR(width, 0.1f * std::sqrt(2.0f), 1.0e-3f);
+    EXPECT_NEAR(depth, width, 1.0e-4f);
+}
+
+TEST(MeshClusterLODThinningTests, ThinPieceMixedGroundAndBladesPreservesGroundBorders)
+{
+    Mesh mixed = MakeGrassBladeMeadow(64);
+    // Add one large connected ground strip (4x4 quads = 32 tris, > 12.5% of group or distinct component).
+    const uint32 baseV = static_cast<uint32>(mixed.Vertices.size());
+    for (uint32 rz = 0; rz <= 4; ++rz)
+    {
+        for (uint32 cx = 0; cx <= 4; ++cx)
+        {
+            Vertex v{};
+            v.Position[0] = static_cast<float>(cx) * 2.0f;
+            v.Position[1] = -0.05f;
+            v.Position[2] = static_cast<float>(rz) * 2.0f;
+            v.Normal[1] = 1.0f;
+            v.Tangent[0] = 1.0f;
+            v.Tangent[3] = 1.0f;
+            mixed.Vertices.push_back(v);
+        }
+    }
+    for (uint32 rz = 0; rz < 4; ++rz)
+    {
+        for (uint32 cx = 0; cx < 4; ++cx)
+        {
+            const uint32 a = baseV + rz * 5u + cx;
+            mixed.Indices.insert(mixed.Indices.end(), {a, a + 5u, a + 1u, a + 1u, a + 5u, a + 6u});
+        }
+    }
+
+    MeshClusterLODConfig config;
+    config.MeshletsPerGroup = 16;
+    config.PreserveThinPieceArea = true;
+    MeshClusterLODDag dag;
+    String error;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(mixed, config, dag, error)) << error;
+    EXPECT_FALSE(dag.ExtraVertices.empty());
+
+    Mesh extended = mixed;
+    AppendMeshClusterLODExtraVertices(extended, dag);
+    const Vector<uint32> level1 = CollectDagLevelIndices(dag, 1);
+    EXPECT_LT(level1.size(), mixed.Indices.size());
+
+    // Ground triangles (y == -0.05) stay in `rest` without enlargement and keep exact [0, 8] boundary bounds.
+    size_t groundTris = 0;
+    float minGroundX = std::numeric_limits<float>::max(), maxGroundX = std::numeric_limits<float>::lowest();
+    float minGroundZ = std::numeric_limits<float>::max(), maxGroundZ = std::numeric_limits<float>::lowest();
+    for (size_t offset = 0; offset < level1.size(); offset += 3)
+    {
+        if (extended.Vertices[level1[offset]].Position[1] < -0.01f)
+        {
+            ++groundTris;
+            for (size_t c = 0; c < 3; ++c)
+            {
+                const auto& p = extended.Vertices[level1[offset + c]].Position;
+                minGroundX = std::min(minGroundX, p[0]);
+                maxGroundX = std::max(maxGroundX, p[0]);
+                minGroundZ = std::min(minGroundZ, p[2]);
+                maxGroundZ = std::max(maxGroundZ, p[2]);
+            }
+        }
+    }
+    EXPECT_GT(groundTris, 0u);
+    EXPECT_FLOAT_EQ(minGroundX, 0.0f);
+    EXPECT_FLOAT_EQ(maxGroundX, 8.0f);
+    EXPECT_FLOAT_EQ(minGroundZ, 0.0f);
+    EXPECT_FLOAT_EQ(maxGroundZ, 8.0f);
+}
+
+TEST_F(MeshClusterLODAssetTest, ThinnedFoliageCookAndDecodeRoundtrip)
+{
+    Mesh meadow = MakeGrassBladeMeadow(400);
+    m_Source.SetMeshesForTest({std::move(meadow)});
+    const auto path = m_Temporary.Path() / "thinned_meadow.gecluster";
+    MeshClusterLODConfig config = TestConfig();
+    config.ResidentRatio = 0.25f;
+    config.ResidentRelativeError = 0.25f;
+    config.PreserveThinPieceArea = true;
+    ASSERT_TRUE(CookMeshClusterLODAsset(m_Source, path, config, m_Error)) << m_Error;
+
+    ModelAsset model(GUID::Generate(), path);
+    ASSERT_TRUE(model.Load());
+    const auto manifest = model.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    EXPECT_GT(manifest->Units.size(), 1u);
+
+    Vector<Mesh> unitMeshes;
+    ASSERT_TRUE(LoadUnits(path, model, unitMeshes, m_Error)) << m_Error;
+    ASSERT_EQ(unitMeshes.size(), manifest->Units.size());
+    for (const Mesh& unitMesh : unitMeshes)
+    {
+        EXPECT_FALSE(unitMesh.Vertices.empty());
+        EXPECT_FALSE(unitMesh.Indices.empty());
+        for (const uint32 idx : unitMesh.Indices)
+            ASSERT_LT(idx, unitMesh.Vertices.size());
+    }
+
+    // Verify SelectClusterLODCuts picks a valid cut when all units are ready.
+    std::vector<Engine::Renderer::ClusterLODCutGroup> cutGroups(manifest->Groups.size());
+    std::vector<Engine::Renderer::ClusterLODCutDecision> decisions(manifest->Groups.size());
+    for (size_t g = 0; g < manifest->Groups.size(); ++g)
+    {
+        cutGroups[g].Demand = (g % 2 == 0) ? 2.0 : 0.5;
+        cutGroups[g].UnitsReady = true;
+        cutGroups[g].ProducedReady = true;
+    }
+    const Engine::Renderer::ClusterLODCutInstance cutInst{manifest.get(), 0u, cutGroups, decisions};
+    const uint64 cutTris = Engine::Renderer::SelectClusterLODCuts(std::span(&cutInst, 1), 0, 0);
+    EXPECT_GT(cutTris, 0u);
 }
 
 } // namespace

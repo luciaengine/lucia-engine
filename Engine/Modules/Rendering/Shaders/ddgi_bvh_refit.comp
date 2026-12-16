@@ -24,6 +24,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 layout(std140, set = 0, binding = 0) uniform DDGIRefitParams
 {
     uvec4 uRange0;  // x=nodeBegin (pool), y=nodeCount, z=vertexBegin (pool), w=vertexCount
+    uvec4 uRange1;  // x=triangleIndicesBase (uint offset in BvhGeometry), yzw=0
 } RefitParams;
 
 layout(std430, set = 0, binding = 1) readonly buffer SkinnedVerts
@@ -31,14 +32,9 @@ layout(std430, set = 0, binding = 1) readonly buffer SkinnedVerts
     float ge_refitPosedVerts[];  // 8 floats per vertex, dense [0, vertexCount)
 };
 
-layout(std430, set = 0, binding = 2) buffer BvhNodes
+layout(std430, set = 0, binding = 2) buffer BvhGeometry
 {
-    uint ge_refitNodes[];  // 8 words per node, pool space
-};
-
-layout(std430, set = 0, binding = 3) readonly buffer BvhTriangleIndices
-{
-    uint ge_refitTriIndices[];  // pool-space vertex indices, 3 per triangle
+    uint ge_refitGeometry[];  // nodes [0..triIndicesBase), triangle indices [triIndicesBase..)
 };
 
 // coherent: phase B (thread 0) reads records phase A's OTHER invocations
@@ -74,22 +70,22 @@ vec3 FetchPosition(uint poolVertexIndex)
 
 void StoreBounds(uint nodeWordBase, vec3 mn, vec3 mx)
 {
-    ge_refitNodes[nodeWordBase + 0u] = floatBitsToUint(mn.x);
-    ge_refitNodes[nodeWordBase + 1u] = floatBitsToUint(mn.y);
-    ge_refitNodes[nodeWordBase + 2u] = floatBitsToUint(mn.z);
-    ge_refitNodes[nodeWordBase + 3u] = floatBitsToUint(mx.x);
-    ge_refitNodes[nodeWordBase + 4u] = floatBitsToUint(mx.y);
-    ge_refitNodes[nodeWordBase + 5u] = floatBitsToUint(mx.z);
+    ge_refitGeometry[nodeWordBase + 0u] = floatBitsToUint(mn.x);
+    ge_refitGeometry[nodeWordBase + 1u] = floatBitsToUint(mn.y);
+    ge_refitGeometry[nodeWordBase + 2u] = floatBitsToUint(mn.z);
+    ge_refitGeometry[nodeWordBase + 3u] = floatBitsToUint(mx.x);
+    ge_refitGeometry[nodeWordBase + 4u] = floatBitsToUint(mx.y);
+    ge_refitGeometry[nodeWordBase + 5u] = floatBitsToUint(mx.z);
 }
 
 void LoadBounds(uint nodeWordBase, out vec3 mn, out vec3 mx)
 {
-    mn = vec3(uintBitsToFloat(ge_refitNodes[nodeWordBase + 0u]),
-              uintBitsToFloat(ge_refitNodes[nodeWordBase + 1u]),
-              uintBitsToFloat(ge_refitNodes[nodeWordBase + 2u]));
-    mx = vec3(uintBitsToFloat(ge_refitNodes[nodeWordBase + 3u]),
-              uintBitsToFloat(ge_refitNodes[nodeWordBase + 4u]),
-              uintBitsToFloat(ge_refitNodes[nodeWordBase + 5u]));
+    mn = vec3(uintBitsToFloat(ge_refitGeometry[nodeWordBase + 0u]),
+              uintBitsToFloat(ge_refitGeometry[nodeWordBase + 1u]),
+              uintBitsToFloat(ge_refitGeometry[nodeWordBase + 2u]));
+    mx = vec3(uintBitsToFloat(ge_refitGeometry[nodeWordBase + 3u]),
+              uintBitsToFloat(ge_refitGeometry[nodeWordBase + 4u]),
+              uintBitsToFloat(ge_refitGeometry[nodeWordBase + 5u]));
 }
 
 void main()
@@ -113,12 +109,13 @@ void main()
 
     // Phase B: reverse pre-order bounds walk (child indices are always greater
     // than their parent's, so every child is final before its parent reads it).
+    uint triIndicesBase = RefitParams.uRange1.x;
     for (uint r = 0u; r < nodeCount; ++r)
     {
         uint i = nodeCount - 1u - r;               // local index
         uint node = nodeBegin + i;                 // pool index
         uint wordBase = node * kNodeStride;
-        uint leafWord = ge_refitNodes[wordBase + 7u];
+        uint leafWord = ge_refitGeometry[wordBase + 7u];
         if (leafWord != kInteriorLeafWord)
         {
             uint triOffset = leafWord & kTriangleOffsetMask;   // pool-space triangles
@@ -127,10 +124,10 @@ void main()
             vec3 mx = vec3(-3.402823e38);
             for (uint t = 0u; t < triCount; ++t)
             {
-                uint triBase = (triOffset + t) * 3u;
+                uint triBase = triIndicesBase + (triOffset + t) * 3u;
                 for (uint k = 0u; k < 3u; ++k)
                 {
-                    vec3 p = FetchPosition(ge_refitTriIndices[triBase + k]);
+                    vec3 p = FetchPosition(ge_refitGeometry[triBase + k]);
                     mn = min(mn, p);
                     mx = max(mx, p);
                 }
@@ -140,7 +137,7 @@ void main()
         else
         {
             uint left = node + 1u;                             // pool index
-            uint right = ge_refitNodes[left * kNodeStride + 6u]; // left's miss link, pool space
+            uint right = ge_refitGeometry[left * kNodeStride + 6u]; // left's miss link, pool space
             vec3 lmn, lmx, rmn, rmx;
             LoadBounds(left * kNodeStride, lmn, lmx);
             LoadBounds(right * kNodeStride, rmn, rmx);

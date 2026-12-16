@@ -99,6 +99,34 @@ TEST(SceneViewCameraRig, DollyCrossesTheOldPivotWithoutLosingMovement)
     EXPECT_NEAR(past.Position.Z - reverse.Position.Z, kStep, 1e-7);
 }
 
+TEST(SceneViewCameraRig, PastPivotDollyTravelsFasterThanNearPlaneFloor)
+{
+    using namespace GameEngine::Editor::CameraRig;
+
+    constexpr float kNearDistance = 0.125f;
+    constexpr float kDollySpeed = 0.01f;
+    constexpr float kDeltaY = -10.0f;
+
+    // Approaching from well outside the pivot keeps the normal distance-scaled step.
+    const double approachDelta = PerspectiveDollyDistanceDelta(10.0f, kDeltaY, kNearDistance, kDollySpeed);
+    EXPECT_DOUBLE_EQ(approachDelta, static_cast<double>(kDeltaY) * kDollySpeed * 10.0);
+
+    // Zooming out from the near-plane floor keeps the normal scale.
+    const double zoomOutDelta = PerspectiveDollyDistanceDelta(kNearDistance, -kDeltaY, kNearDistance, kDollySpeed);
+    EXPECT_DOUBLE_EQ(zoomOutDelta, static_cast<double>(-kDeltaY) * kDollySpeed * kMinimumNavigationScaleDistance);
+
+    // Dollying forward at/past the pivot moves faster than the near-plane floor.
+    const double pastPivotDelta = PerspectiveDollyDistanceDelta(kNearDistance, kDeltaY, kNearDistance, kDollySpeed);
+    const double oldFloorDelta = static_cast<double>(kDeltaY) * kDollySpeed * kMinimumNavigationScaleDistance;
+    EXPECT_LT(pastPivotDelta, oldFloorDelta * 2.0);
+    EXPECT_DOUBLE_EQ(pastPivotDelta, static_cast<double>(kDeltaY) * kDollySpeed * kMinimumPastPivotDollyScaleDistance);
+
+    // A step that crosses the pivot blends smoothly: normal scale to minimumDistance, faster past it.
+    const double crossingDelta = PerspectiveDollyDistanceDelta(0.15f, kDeltaY, kNearDistance, kDollySpeed);
+    EXPECT_LT(crossingDelta, oldFloorDelta);
+    EXPECT_GT(crossingDelta, pastPivotDelta);
+}
+
 TEST(SceneViewCameraRig, DollyOutHoldsWhenFramedBeyondMaximumDistance)
 {
     constexpr GameEngine::Mathematics::WorldPosition kPivot{0.0, 0.0, 10.0};

@@ -29,27 +29,17 @@
 //
 //   b2  DDGILightBuffer        (shared, ddgi_hit_shade.glsl)
 //   b3  ge_ddgiSkyIrradiance   (shared, ddgi_hit_shade.glsl)
-//   b5  DDGIVolumeParams       (UBO; one uvec4 longer than the HW kernel's)
+//   b5  DDGIVolumeParams       (UBO; two uvec4s longer than the HW kernel's)
 //   b6  uPrevIrradianceAtlas   (shared, ddgi_hit_shade.glsl)
 //   b7  DDGIRayBuffer
 //   b8  DDGIProbeStateRO       (shared, ddgi_hit_shade.glsl)
 //   b9  DDGISwPackedScene      (float: uber materials | instances | TLAS)
-//   b10 DDGISwNodes            (uint:  pooled BLAS nodes)
-//   b11 DDGISwTriangleIndices  (uint:  pooled triangle -> vertex indices)
-//   b12 DDGISwTriangleMaterials(uint:  pooled triangle -> mesh-default material
-//                               slot; used only where an instance record
-//                               declares no per-instance material of its own)
+//   b10 DDGISwGeometry         (uint: pooled BLAS nodes | triangle indices | triangle materials)
 //   b13 DDGISwVertexData       (float: pooled vertex records)
 //   b14 ge_ddgiMapAtlas        (shared, ddgi_hit_shade.glsl)
 //   b16 uPrevDepthAtlas        (shared, ddgi_hit_shade.glsl)
 //
-// SSBO COUNT: 8 (b2, b7, b8, b9, b10, b11, b12, b13) — one over the documented
-// web/compat budget of 7 per pass, which the M8 audit already recorded against
-// this kernel; b14/b16 are sampled textures, not storage buffers, so neither
-// the material maps nor the Chebyshev-weighted bounce fetch moves that number
-// (base colour and emissive share the one b14 atlas for exactly this reason).
-// The costed fix (pooling nodes/triangle indices/triangle materials into one
-// uint buffer with base offsets, 8 -> 6) remains open.
+// SSBO COUNT: 6 (b2, b7, b8, b9, b10, b13) — within the <=7 per-pass web/compat budget.
 
 #define GE_DDGI_SOFTWARE_TRACE 1
 #include "Includes/ddgi_hit_shade.glsl"
@@ -89,7 +79,8 @@ layout(std140, set = 0, binding = 5) uniform DDGIVolumeParams
     uvec4 uDispatch0;     // x=probeBase, y=raysPerProbe, z=frameIndex, w=lightCount
     vec4 uParams1;        // x=radianceClamp, y=chebyshevStrength, z=skyScale, w=classifyStrength
     ivec4 uGridMinCell;   // xyz = world cell of uGridMinWS (GE_DDGIGridInfo.minCell)
-    uvec4 uSwScene;       // x=tlasNodeCount, y=instanceBase, z=tlasBase (both float-element offsets), w=unused
+    uvec4 uSwScene;       // x=tlasNodeCount, y=instanceBase, z=tlasBase (float-element offsets), w=triangleIndicesBase
+    uvec4 uSwGeometry;    // x=triangleIndicesBase, y=triangleMaterialsBase (uint32-element offsets in DDGISwGeometry), zw=0
 } DDGIParams;
 
 layout(std430, set = 0, binding = 7) buffer DDGIRayBuffer
@@ -105,19 +96,9 @@ layout(std430, set = 0, binding = 9) readonly buffer DDGISwPackedScene
     float ge_ddgiSwPacked[];
 };
 
-layout(std430, set = 0, binding = 10) readonly buffer DDGISwNodes
+layout(std430, set = 0, binding = 10) readonly buffer DDGISwGeometry
 {
-    uint ge_ddgiSwNodes[];
-};
-
-layout(std430, set = 0, binding = 11) readonly buffer DDGISwTriangleIndices
-{
-    uint ge_ddgiSwTriangleIndices[];
-};
-
-layout(std430, set = 0, binding = 12) readonly buffer DDGISwTriangleMaterials
-{
-    uint ge_ddgiSwTriangleMaterials[];
+    uint ge_ddgiSwGeometry[];
 };
 
 layout(std430, set = 0, binding = 13) readonly buffer DDGISwVertexData
@@ -304,14 +285,14 @@ GE_DDGISwHit GE_DDGISwTrace(vec3 originWS, vec3 dirWS, float tMin, float tMax, b
                     break;
 
                 uint bnode = blasCursor * GE_DDGI_SW_NODE_STRIDE;
-                vec3 bMin = vec3(uintBitsToFloat(ge_ddgiSwNodes[bnode + 0u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 1u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 2u]));
-                vec3 bMax = vec3(uintBitsToFloat(ge_ddgiSwNodes[bnode + 3u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 4u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 5u]));
-                uint bMiss = ge_ddgiSwNodes[bnode + 6u];
-                uint leafWord = ge_ddgiSwNodes[bnode + 7u];
+                vec3 bMin = vec3(uintBitsToFloat(ge_ddgiSwGeometry[bnode + 0u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 1u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 2u]));
+                vec3 bMax = vec3(uintBitsToFloat(ge_ddgiSwGeometry[bnode + 3u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 4u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 5u]));
+                uint bMiss = ge_ddgiSwGeometry[bnode + 6u];
+                uint leafWord = ge_ddgiSwGeometry[bnode + 7u];
 
                 if (!GE_DDGISwSlabHit(bMin, bMax, originLS, invDirLS, best.T))
                 {
@@ -326,13 +307,15 @@ GE_DDGISwHit GE_DDGISwTrace(vec3 originWS, vec3 dirWS, float tMin, float tMax, b
 
                 uint triangleOffset = leafWord & GE_DDGI_SW_TRI_OFFSET_MASK;
                 uint triangleCount = leafWord >> GE_DDGI_SW_TRI_COUNT_SHIFT;
+                uint triIndicesBase = DDGIParams.uSwGeometry.x;
+                uint triMaterialsBase = DDGIParams.uSwGeometry.y;
                 for (uint i = 0u; i < triangleCount; ++i)
                 {
                     uint triangle = triangleOffset + i;
-                    uint indexBase = triangle * GE_DDGI_SW_TRI_STRIDE;
-                    uint vi0 = ge_ddgiSwTriangleIndices[indexBase + 0u];
-                    uint vi1 = ge_ddgiSwTriangleIndices[indexBase + 1u];
-                    uint vi2 = ge_ddgiSwTriangleIndices[indexBase + 2u];
+                    uint indexBase = triIndicesBase + triangle * GE_DDGI_SW_TRI_STRIDE;
+                    uint vi0 = ge_ddgiSwGeometry[indexBase + 0u];
+                    uint vi1 = ge_ddgiSwGeometry[indexBase + 1u];
+                    uint vi2 = ge_ddgiSwGeometry[indexBase + 2u];
                     vec3 p0 = GE_DDGISwVertexPosition(vi0);
                     vec3 p1 = GE_DDGISwVertexPosition(vi1);
                     vec3 p2 = GE_DDGISwVertexPosition(vi2);
@@ -381,7 +364,7 @@ GE_DDGISwHit GE_DDGISwTrace(vec3 originWS, vec3 dirWS, float tMin, float tMax, b
                               GE_DDGISwVertexUV(vi1) * u + GE_DDGISwVertexUV(vi2) * v;
                     best.MaterialSlot = instanceMaterial >= 0.0
                                             ? uint(instanceMaterial)
-                                            : ge_ddgiSwTriangleMaterials[triangle];
+                                            : ge_ddgiSwGeometry[triMaterialsBase + triangle];
                     // Instance record slot 16 (TlasPacker.h): this instance's
                     // emissive is already published as a sphere-proxy light.
                     best.GIEmitter = ge_ddgiSwPacked[record + 16u] > 0.5;

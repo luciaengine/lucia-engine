@@ -1,0 +1,50 @@
+#pragma once
+
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Rendering/Core/Handle.h"
+#include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
+#include "Rendering/Core/Pipeline/PipelineTypes.h"
+
+#include <string>
+
+namespace GameEngine::Rendering
+{
+class IDevice;
+} // namespace GameEngine::Rendering
+
+namespace GameEngine::Engine::Renderer::Pipeline::Nodes
+{
+
+// Per-view RenderGraph node wiring the GPU-instanced 3D rain streak & ground splash draw
+// (Shaders/rain_streaks.shaderpkg). Reads ViewParams, View.DepthResolved, LightBuffer, IBL
+// irradiance cube + EnvData, and uSceneColor (refraction + size), drawing additive rain streaks
+// and splashes into output when RainSettingsEffect is active with positive LensRainIntensity.
+class RainStreaksNode final : public IRenderPipelineNode
+{
+  public:
+    const char* GetTypeName() const override { return "RainStreaks"; }
+
+    bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
+    void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
+
+  private:
+    bool EnsurePipeline(Rendering::IDevice& device);
+
+    std::string m_Id;
+    std::string m_InputRef = Names::Res::SceneColor;
+    std::string m_OutputRef = Names::View::Resolve;
+    std::string m_DepthRef = Names::View::DepthResolved;
+    std::string m_ViewParamsRef = Names::Res::ViewParams;
+    std::string m_LightBufferRef = Names::Res::LightBuffer;
+
+    Rendering::IDevice* m_PipelineDevice = nullptr;
+    Rendering::GraphicsPipelineId m_PipelineId{};
+    Rendering::DescriptorSetLayoutDesc m_Set0Layout{};
+    Rendering::DescriptorSetDesc m_Set0Desc{};
+    bool m_PipelineAttempted = false;
+    bool m_PipelineReady = false;
+};
+
+} // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

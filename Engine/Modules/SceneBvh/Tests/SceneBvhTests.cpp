@@ -4,6 +4,7 @@
 #include "SceneBvh/MeshGeometryView.h"
 #include "SceneBvh/ThreadedBvh.h"
 #include "SceneBvh/ThreadedBvhBuilder.h"
+#include "SceneBvh/ThreadedBvhPool.h"
 #include "SceneBvh/ThreadedBvhRefit.h"
 #include "SceneBvh/TlasPacker.h"
 
@@ -1067,4 +1068,278 @@ TEST(TlasPackerTest, WorldBoundsEncloseEveryInstance)
     const float32* root = &packed.Buffer[packed.TlasBase];
     ExpectBoundsNear(AABB{{root[0], root[1], root[2]}, {root[3], root[4], root[5]}},
                      packed.WorldBounds, kBoundsEpsilon);
+}
+
+namespace
+{
+
+struct SceneTraceResult
+{
+    bool Hit = false;
+    float32 T = std::numeric_limits<float32>::max();
+    uint32 BoxTests = 0;
+};
+
+bool SlabHit(const AABB& bounds, const Vector3& origin, const Vector3& invDir, float32 bestT)
+{
+    float32 tNear = std::numeric_limits<float32>::lowest();
+    float32 tFar = std::numeric_limits<float32>::max();
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float32 t0 = (bounds.min[axis] - origin[axis]) * invDir[axis];
+        const float32 t1 = (bounds.max[axis] - origin[axis]) * invDir[axis];
+        tNear = std::max(tNear, std::min(t0, t1));
+        tFar = std::min(tFar, std::max(t0, t1));
+    }
+    return tFar >= std::max(tNear, 0.0f) && tNear < bestT;
+}
+
+SceneTraceResult TracePackedScene(const PackedTlas& packed, const PooledThreadedBvh& pool,
+                                  const Vector3& origin, const Vector3& dir)
+{
+    SceneTraceResult out;
+    if (packed.IsEmpty() || packed.TlasNodeCount == 0u)
+        return out;
+
+    auto safeInv = [](const Vector3& d) {
+        return Vector3(std::abs(d.x) < 1.0e-20f ? 1.0e20f : 1.0f / d.x,
+                       std::abs(d.y) < 1.0e-20f ? 1.0e20f : 1.0f / d.y,
+                       std::abs(d.z) < 1.0e-20f ? 1.0e20f : 1.0f / d.z);
+    };
+
+    const Vector3 invDirWS = safeInv(dir);
+    uint32 cursor = 0u;
+    while (cursor < packed.TlasNodeCount)
+    {
+        const float32* node = &packed.Buffer[packed.TlasBase + cursor * kTlasNodeStrideFloats];
+        const AABB bounds{{node[0], node[1], node[2]}, {node[3], node[4], node[5]}};
+        const uint32 miss = static_cast<uint32>(node[6]);
+        const uint32 offset = static_cast<uint32>(node[7]);
+        const uint32 count = static_cast<uint32>(node[8]);
+
+        ++out.BoxTests;
+        if (!SlabHit(bounds, origin, invDirWS, out.T))
+        {
+            cursor = miss;
+            continue;
+        }
+        if (count == 0u)
+        {
+            ++cursor;
+            continue;
+        }
+
+        for (uint32 s = 0u; s < count; ++s)
+        {
+            const float32* rec =
+                &packed.Buffer[packed.InstanceBase + (offset + s) * kUberMaterialStrideFloats];
+            const Vector3 originLS(rec[0] * origin.x + rec[1] * origin.y + rec[2] * origin.z + rec[3],
+                                   rec[4] * origin.x + rec[5] * origin.y + rec[6] * origin.z + rec[7],
+                                   rec[8] * origin.x + rec[9] * origin.y + rec[10] * origin.z + rec[11]);
+            const Vector3 dirLS(rec[0] * dir.x + rec[1] * dir.y + rec[2] * dir.z,
+                                rec[4] * dir.x + rec[5] * dir.y + rec[6] * dir.z,
+                                rec[8] * dir.x + rec[9] * dir.y + rec[10] * dir.z);
+            const Vector3 invDirLS = safeInv(dirLS);
+            uint32 blasCursor = static_cast<uint32>(rec[12]);
+            const uint32 blasEnd = static_cast<uint32>(rec[13]);
+
+            while (blasCursor < blasEnd)
+            {
+                const AABB bBounds = DecodeNodeBounds(pool.Nodes.data(), blasCursor);
+                const uint32 bMiss = DecodeNodeMissLink(pool.Nodes.data(), blasCursor);
+                const uint32 leafWord = DecodeNodeLeafWord(pool.Nodes.data(), blasCursor);
+                ++out.BoxTests;
+                if (!SlabHit(bBounds, originLS, invDirLS, out.T))
+                {
+                    blasCursor = bMiss;
+                    continue;
+                }
+                if (IsInteriorLeafWord(leafWord))
+                {
+                    ++blasCursor;
+                    continue;
+                }
+                const uint32 triOff = DecodeLeafTriangleOffset(leafWord);
+                const uint32 triCount = DecodeLeafTriangleCount(leafWord);
+                for (uint32 tIdx = 0u; tIdx < triCount; ++tIdx)
+                {
+                    const uint32 tri = triOff + tIdx;
+                    const uint32 i0 = pool.TriangleIndices[tri * 3u + 0u];
+                    const uint32 i1 = pool.TriangleIndices[tri * 3u + 1u];
+                    const uint32 i2 = pool.TriangleIndices[tri * 3u + 2u];
+                    const Vector3 p0(pool.VertexData[i0 * kVertexDataStrideFloats + 0u],
+                                     pool.VertexData[i0 * kVertexDataStrideFloats + 1u],
+                                     pool.VertexData[i0 * kVertexDataStrideFloats + 2u]);
+                    const Vector3 p1(pool.VertexData[i1 * kVertexDataStrideFloats + 0u],
+                                     pool.VertexData[i1 * kVertexDataStrideFloats + 1u],
+                                     pool.VertexData[i1 * kVertexDataStrideFloats + 2u]);
+                    const Vector3 p2(pool.VertexData[i2 * kVertexDataStrideFloats + 0u],
+                                     pool.VertexData[i2 * kVertexDataStrideFloats + 1u],
+                                     pool.VertexData[i2 * kVertexDataStrideFloats + 2u]);
+                    float32 t = 0.0f;
+                    if (RayTriangle(originLS, dirLS, p0, p1, p2, t) && t < out.T)
+                    {
+                        out.T = t;
+                        out.Hit = true;
+                    }
+                }
+                blasCursor = bMiss;
+            }
+        }
+        cursor = miss;
+    }
+    return out;
+}
+
+TestMesh MakeShellWithTwoWings()
+{
+    TestMesh mesh;
+    auto addQuadBox = [&](const Vector3& lo, const Vector3& hi) {
+        const uint32 base = static_cast<uint32>(mesh.Positions.size() / 3u);
+        const float32 verts[8][3] = {
+            {lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z},
+            {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z},
+        };
+        for (const auto& v : verts)
+            mesh.Positions.insert(mesh.Positions.end(), {v[0], v[1], v[2]});
+        const uint32 tris[12][3] = {
+            {0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4},
+            {2, 3, 7}, {2, 7, 6}, {0, 4, 7}, {0, 7, 3}, {1, 2, 6}, {1, 6, 5},
+        };
+        for (const auto& t : tris)
+            mesh.Indices.insert(mesh.Indices.end(), {base + t[0], base + t[1], base + t[2]});
+    };
+    // Two widely separated wings belonging to one large enclosing mesh.
+    addQuadBox(Vector3(-40.0f, -2.0f, -2.0f), Vector3(-34.0f, 4.0f, 4.0f));
+    addQuadBox(Vector3(34.0f, -2.0f, -2.0f), Vector3(40.0f, 4.0f, 4.0f));
+    return mesh;
+}
+
+} // namespace
+
+TEST(TlasPackerTest, TlasSahProducesValidBoundedCostOnSkewedCluster)
+{
+    std::vector<TlasInstance> instances;
+    // One massive cluster around x = 0 and a tiny distant cluster at x = 100.
+    for (uint32 i = 0; i < 32u; ++i)
+    {
+        instances.push_back(MakeInstance(Vector3(static_cast<float32>(i) * 0.25f, 0.0f, 0.0f),
+                                         Vector3(0.5f, 0.5f, 0.5f), 0u, 3u));
+    }
+    instances.push_back(MakeInstance(Vector3(100.0f, 0.0f, 0.0f), Vector3(0.5f, 0.5f, 0.5f), 0u, 3u));
+    instances.push_back(MakeInstance(Vector3(101.0f, 0.0f, 0.0f), Vector3(0.5f, 0.5f, 0.5f), 0u, 3u));
+
+    const PackedTlas packed = TlasPacker::Pack({}, instances);
+    ASSERT_FALSE(packed.IsEmpty());
+    const float32 sahCost = ComputeTlasSahCost(packed);
+    EXPECT_GT(sahCost, 0.0f);
+    // An SAH split isolates the far cluster early instead of dragging all 34 entries across 100m.
+    EXPECT_LT(sahCost, 6.0f);
+}
+
+TEST(TlasPackerTest, PartialRebraidingReducesTraversalStepsOnEnclosingShell)
+{
+    const TestMesh shell = MakeShellWithTwoWings();
+    const TestMesh prop = MakeGridMesh(4u, 77u);
+    const std::vector<ThreadedBvh> bvhs{
+        ThreadedBvhBuilder::Build(shell.Soup()),
+        ThreadedBvhBuilder::Build(prop.Soup()),
+    };
+    const std::vector<uint32_t> slots{0u, 0u};
+    const PooledThreadedBvh pool = PoolThreadedBvhs(bvhs, slots);
+    ASSERT_FALSE(pool.Nodes.empty());
+
+    std::vector<TlasInstance> instances;
+    // Instance 0: large two-wing enclosing shell spanning [-40, 40].
+    {
+        TlasInstance inst;
+        inst.WorldFromLocal = Mathematics::Matrix4x4::Identity();
+        inst.LocalBounds = bvhs[0].LocalBounds;
+        inst.BlasRoot = pool.Ranges[0].NodeBegin;
+        inst.BlasEnd = pool.Ranges[0].NodeEnd;
+        inst.InstanceId = 100u;
+        instances.push_back(inst);
+    }
+    // Interior small props inside the empty gap between the wings.
+    for (uint32 i = 0; i < 6u; ++i)
+    {
+        TlasInstance inst;
+        inst.WorldFromLocal = MakeTransform(Vector3(-10.0f + static_cast<float32>(i) * 4.0f, 0.0f, 0.0f),
+                                            Vector3(0.5f, 0.5f, 0.5f));
+        inst.LocalBounds = bvhs[1].LocalBounds;
+        inst.BlasRoot = pool.Ranges[1].NodeBegin;
+        inst.BlasEnd = pool.Ranges[1].NodeEnd;
+        inst.InstanceId = 200u + i;
+        instances.push_back(inst);
+    }
+
+    const PackedTlas baseline = TlasPacker::Pack({}, instances);
+    const PackedTlas rebraided =
+        TlasPacker::Pack({}, instances, pool.Nodes, TlasRebraidOptions{2.0f, 1.0e-4f});
+    ASSERT_FALSE(baseline.IsEmpty());
+    ASSERT_FALSE(rebraided.IsEmpty());
+
+    EXPECT_GT(rebraided.InstanceCount, baseline.InstanceCount);
+    EXPECT_LE(rebraided.InstanceCount, static_cast<uint32>(instances.size() * 2u));
+
+    auto sumInstanceRecordArea = [](const PackedTlas& p) {
+        float32 total = 0.0f;
+        for (uint32 node = 0; node < p.TlasNodeCount; ++node)
+        {
+            const float32* rec = &p.Buffer[p.TlasBase + node * kTlasNodeStrideFloats];
+            if (static_cast<uint32>(rec[8]) > 0u)
+            {
+                const AABB b{{rec[0], rec[1], rec[2]}, {rec[3], rec[4], rec[5]}};
+                total += b.SurfaceArea();
+            }
+        }
+        return total;
+    };
+    EXPECT_LT(sumInstanceRecordArea(rebraided), sumInstanceRecordArea(baseline));
+
+    // Trace 240 rays across the center gap and wings: exact hit parity + fewer box tests.
+    std::mt19937 rng(2026u);
+    std::uniform_real_distribution<float32> dirDist(-1.0f, 1.0f);
+    std::uniform_real_distribution<float32> xOriginDist(-12.0f, 12.0f);
+    uint64_t baselineBoxes = 0;
+    uint64_t rebraidedBoxes = 0;
+    for (int r = 0; r < 240; ++r)
+    {
+        const Vector3 origin(xOriginDist(rng), 0.5f, -5.0f);
+        Vector3 dir(dirDist(rng), dirDist(rng) * 0.25f, 1.0f);
+        const float32 len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+        dir = dir * (1.0f / len);
+
+        const SceneTraceResult a = TracePackedScene(baseline, pool, origin, dir);
+        const SceneTraceResult b = TracePackedScene(rebraided, pool, origin, dir);
+        ASSERT_EQ(a.Hit, b.Hit) << "ray " << r;
+        if (a.Hit)
+            EXPECT_NEAR(a.T, b.T, kParityEpsilon) << "ray " << r;
+        baselineBoxes += a.BoxTests;
+        rebraidedBoxes += b.BoxTests;
+    }
+    EXPECT_LT(rebraidedBoxes, baselineBoxes);
+}
+
+TEST(TlasPackerTest, AllowRebraidFalseKeepsSkinnedInstanceUnsplit)
+{
+    const TestMesh shell = MakeShellWithTwoWings();
+    const std::vector<ThreadedBvh> bvhs{ThreadedBvhBuilder::Build(shell.Soup())};
+    const std::vector<uint32_t> slots{0u};
+    const PooledThreadedBvh pool = PoolThreadedBvhs(bvhs, slots);
+
+    TlasInstance inst;
+    inst.WorldFromLocal = Mathematics::Matrix4x4::Identity();
+    inst.LocalBounds = bvhs[0].LocalBounds;
+    inst.BlasRoot = pool.Ranges[0].NodeBegin;
+    inst.BlasEnd = pool.Ranges[0].NodeEnd;
+    inst.AllowRebraid = false;
+
+    const PackedTlas packed =
+        TlasPacker::Pack({}, std::span<const TlasInstance>(&inst, 1u), pool.Nodes);
+    ASSERT_FALSE(packed.IsEmpty());
+    EXPECT_EQ(1u, packed.InstanceCount);
+    const float32* rec = &packed.Buffer[packed.InstanceBase];
+    EXPECT_FLOAT_EQ(static_cast<float32>(inst.BlasRoot), rec[12]);
+    EXPECT_FLOAT_EQ(static_cast<float32>(inst.BlasEnd), rec[13]);
 }

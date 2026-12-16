@@ -2,6 +2,7 @@
 
 #include "Assets/AssetDecodeCancellation.h"
 #include "Mathematics/Geometry.h"
+#include "MeshClusterLODThinning.h"
 
 #include <algorithm>
 #include <cmath>
@@ -293,13 +294,13 @@ void LockSourcePositions(const Mesh& mesh, Vector<uint32>& positions, Vector<uin
 }
 
 // True when every triangle has a positive area.
-bool AllTrianglesHaveArea(const Mesh& mesh, std::span<const uint32> indices)
+bool AllTrianglesHaveArea(std::span<const Vertex> vertices, std::span<const uint32> indices)
 {
     for (size_t offset = 0; offset < indices.size(); offset += 3)
     {
-        const auto& first = mesh.Vertices[indices[offset]].Position;
-        const auto& second = mesh.Vertices[indices[offset + 1]].Position;
-        const auto& third = mesh.Vertices[indices[offset + 2]].Position;
+        const auto& first = vertices[indices[offset]].Position;
+        const auto& second = vertices[indices[offset + 1]].Position;
+        const auto& third = vertices[indices[offset + 2]].Position;
         const Mathematics::Vector3 edgeA{second[0] - first[0], second[1] - first[1], second[2] - first[2]};
         const Mathematics::Vector3 edgeB{third[0] - first[0], third[1] - first[1], third[2] - first[2]};
         if (Mathematics::Vector3::Cross(edgeA, edgeB).LengthSquared() <= 0.0f)
@@ -365,7 +366,7 @@ struct Cluster
     ClusterBounds Bounds;
 };
 
-// One run of the DAG build over one source mesh. Every level indexes the source vertices.
+// One run of the DAG build over one source mesh. Every level indexes the working vertex pool.
 class DagBuilder
 {
   public:
@@ -374,25 +375,32 @@ class DagBuilder
     bool Build(MeshClusterLODDag& dag, String& error);
 
   private:
-    const float* Positions() const { return m_Mesh.Vertices.front().Position; }
+    const float* Positions() const { return m_Vertices.front().Position; }
 
     bool AdmitScratch(String& error) const;
     void Clusterize(std::span<const uint32> indices, uint32 producer, const ClusterBounds* bounds);
     Vector<uint32> Partition();
     void LockGroupBorders(std::span<const uint32> offsets);
-    bool Simplify(std::span<const uint32> merged, Vector<uint32>& output, float& error) const;
+    bool SimplifySubset(std::span<const uint32> subset, float ratio, Vector<uint32>& output, float& error) const;
+    bool Simplify(std::span<const uint32> merged, Vector<uint32>& output, float& error);
     bool SimplifySloppy(std::span<const uint32> merged, size_t target, Vector<uint32>& output, float& error) const;
     bool IsValidReduction(std::span<const uint32> merged, std::span<const uint32> simplified) const;
+    bool CommitThinnedVertices(const ClusterLODInternal::ThinnedPieceResult& thinned, Vector<uint32>& outIndices);
     bool EmitGroup(std::span<const Cluster> clusters, std::span<const uint32> clusterIndices,
                    const ClusterBounds& bounds, uint32 depth, bool terminal, String& error);
 
     const Mesh& m_Mesh;
     const MeshClusterLODConfig& m_Config;
+    Vector<Vertex> m_Vertices;
+    Vector<uint32> m_OriginalVertex;
     Vector<uint32> m_Positions;
     Vector<uint8> m_SourceLocks;
+    // Non-zero only for canonical positions shared by >1 group in the current partition.
+    Vector<uint8> m_GroupBorderLocks;
     // Per position for the current level, then per vertex for meshoptimizer.
     Vector<uint8> m_PositionLocks;
     Vector<uint8> m_VertexLocks;
+    Vector<uint32> m_ScratchPositionToLocal;
     Vector<float> m_Attributes;
     Vector<float> m_AttributeWeights;
     Vector<Cluster> m_Clusters;
@@ -432,7 +440,7 @@ void DagBuilder::Clusterize(std::span<const uint32> indices, uint32 producer, co
     Vector<uint32> vertices(indices.size());
     Vector<uint8> triangles(indices.size());
     const size_t count = meshopt_buildMeshletsFlex(meshlets.data(), vertices.data(), triangles.data(), indices.data(),
-                                                  indices.size(), Positions(), m_Mesh.Vertices.size(), sizeof(Vertex),
+                                                  indices.size(), Positions(), m_Vertices.size(), sizeof(Vertex),
                                                   m_Config.MeshletVertices, minimumTriangles, m_Config.MeshletTriangles,
                                                   0.0f, kMeshletSplitFactor);
     for (size_t index = 0; index < count; ++index)
@@ -449,7 +457,7 @@ void DagBuilder::Clusterize(std::span<const uint32> indices, uint32 producer, co
         else
         {
             const meshopt_Bounds sphere = meshopt_computeClusterBounds(
-                m_ClusterIndices.data() + cluster.IndexOffset, cluster.IndexCount, Positions(), m_Mesh.Vertices.size(),
+                m_ClusterIndices.data() + cluster.IndexOffset, cluster.IndexCount, Positions(), m_Vertices.size(),
                 sizeof(Vertex));
             cluster.Bounds = {{sphere.center[0], sphere.center[1], sphere.center[2]}, sphere.radius, 0.0f};
         }
@@ -477,7 +485,7 @@ Vector<uint32> DagBuilder::Partition()
     }
     Vector<uint32> partition(count);
     const size_t groups = meshopt_partitionClusters(partition.data(), referenced.data(), referenced.size(), counts.data(),
-                                                    count, Positions(), m_Mesh.Vertices.size(), sizeof(Vertex),
+                                                    count, Positions(), m_Vertices.size(), sizeof(Vertex),
                                                     m_Config.MeshletsPerGroup);
     Vector<uint32> offsets(groups + 1, 0);
     for (const uint32 group : partition)
@@ -497,7 +505,8 @@ Vector<uint32> DagBuilder::Partition()
 void DagBuilder::LockGroupBorders(std::span<const uint32> offsets)
 {
     m_PositionLocks = m_SourceLocks;
-    Vector<uint32> owner(m_Mesh.Vertices.size(), kMeshClusterLODUnusedVertex);
+    m_GroupBorderLocks.assign(m_SourceLocks.size(), 0);
+    Vector<uint32> owner(m_SourceLocks.size(), kMeshClusterLODUnusedVertex);
     for (uint32 group = 0; group + 1 < offsets.size(); ++group)
     {
         for (uint32 cluster = offsets[group]; cluster < offsets[group + 1]; ++cluster)
@@ -507,23 +516,27 @@ void DagBuilder::LockGroupBorders(std::span<const uint32> offsets)
             {
                 const uint32 position = m_Positions[m_ClusterIndices[source.IndexOffset + corner]];
                 if (owner[position] != kMeshClusterLODUnusedVertex && owner[position] != group)
+                {
                     m_PositionLocks[position] |= meshopt_SimplifyVertex_Lock;
+                    m_GroupBorderLocks[position] = 1;
+                }
                 owner[position] = group;
             }
         }
     }
+    m_VertexLocks.resize(m_Vertices.size());
     for (size_t vertex = 0; vertex < m_VertexLocks.size(); ++vertex)
         m_VertexLocks[vertex] = m_PositionLocks[m_Positions[vertex]];
 }
 
 // True when no triangle mixes tangent handedness: a normal map would shade it wrong.
-bool KeepsTangentHandedness(const Mesh& mesh, std::span<const uint32> indices)
+bool KeepsTangentHandedness(std::span<const Vertex> vertices, std::span<const uint32> indices)
 {
     for (size_t offset = 0; offset < indices.size(); offset += 3)
     {
-        const float handedness = mesh.Vertices[indices[offset]].Tangent[3];
-        if (mesh.Vertices[indices[offset + 1]].Tangent[3] != handedness ||
-            mesh.Vertices[indices[offset + 2]].Tangent[3] != handedness)
+        const float handedness = vertices[indices[offset]].Tangent[3];
+        if (vertices[indices[offset + 1]].Tangent[3] != handedness ||
+            vertices[indices[offset + 2]].Tangent[3] != handedness)
             return false;
     }
     return true;
@@ -533,8 +546,8 @@ bool KeepsTangentHandedness(const Mesh& mesh, std::span<const uint32> indices)
 // edges of the group: no seam and no group border opens, and every non-manifold edge stays.
 bool DagBuilder::IsValidReduction(std::span<const uint32> merged, std::span<const uint32> simplified) const
 {
-    return !simplified.empty() && simplified.size() < merged.size() && AllTrianglesHaveArea(m_Mesh, simplified) &&
-        (!KeepsTangentHandedness(m_Mesh, merged) || KeepsTangentHandedness(m_Mesh, simplified)) &&
+    return !simplified.empty() && simplified.size() < merged.size() && AllTrianglesHaveArea(m_Vertices, simplified) &&
+        (!KeepsTangentHandedness(m_Vertices, merged) || KeepsTangentHandedness(m_Vertices, simplified)) &&
         BorderEdges(simplified, m_Positions) == BorderEdges(merged, m_Positions);
 }
 
@@ -543,7 +556,7 @@ bool DagBuilder::IsValidReduction(std::span<const uint32> merged, std::span<cons
 bool DagBuilder::SimplifySloppy(std::span<const uint32> merged, size_t target, Vector<uint32>& output,
                                 float& error) const
 {
-    Vector<uint32> local(m_Mesh.Vertices.size(), kMeshClusterLODUnusedVertex);
+    Vector<uint32> local(m_Vertices.size(), kMeshClusterLODUnusedVertex);
     Vector<uint32> vertices;
     Vector<Mathematics::Vector3> positions;
     Vector<uint8> fixed;
@@ -555,7 +568,7 @@ bool DagBuilder::SimplifySloppy(std::span<const uint32> merged, size_t target, V
         {
             local[index] = static_cast<uint32>(vertices.size());
             vertices.push_back(index);
-            const auto& position = m_Mesh.Vertices[index].Position;
+            const auto& position = m_Vertices[index].Position;
             positions.push_back({position[0], position[1], position[2]});
             fixed.push_back((m_VertexLocks[index] & meshopt_SimplifyVertex_Lock) != 0 ? 1 : 0);
         }
@@ -580,37 +593,174 @@ bool DagBuilder::SimplifySloppy(std::span<const uint32> merged, size_t target, V
     return true;
 }
 
-// Simplifies one group to about half. False when the group does not reduce enough: then it is
-// terminal and keeps its clusters.
-bool DagBuilder::Simplify(std::span<const uint32> merged, Vector<uint32>& output, float& error) const
+bool DagBuilder::SimplifySubset(std::span<const uint32> subset, float ratio, Vector<uint32>& output,
+                                float& error) const
 {
-    const size_t target = std::max<size_t>(3, (static_cast<size_t>(merged.size() / 3 * kSimplifyRatio)) * 3);
+    const size_t target = std::max<size_t>(3, (static_cast<size_t>((subset.size() / 3) * ratio)) * 3);
     // The error is in mesh units, so every group of the mesh shares one scale.
     constexpr uint32 kOptions = meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPermissive |
                                 meshopt_SimplifyErrorClamped;
-    output.resize(merged.size());
+    output.resize(subset.size());
     error = 0.0f;
     output.resize(meshopt_simplifyWithAttributes(
-        output.data(), merged.data(), merged.size(), Positions(), m_Mesh.Vertices.size(), sizeof(Vertex),
+        output.data(), subset.data(), subset.size(), Positions(), m_Vertices.size(), sizeof(Vertex),
         m_Attributes.data(), m_AttributeWeights.size() * sizeof(float), m_AttributeWeights.data(),
         m_AttributeWeights.size(), m_VertexLocks.data(),
         target, std::numeric_limits<float>::max(), kOptions, &error));
     RemovePositionDegenerates(output, m_Positions);
     // Attribute-aware simplification can retain three distinct but collinear vertices. Deleting
     // only that triangle could break the locked shared border, so such a result is not used.
-    if (!std::isfinite(error) || error < 0.0f || !IsValidReduction(merged, output))
+    if (!std::isfinite(error) || error < 0.0f || !IsValidReduction(subset, output))
         output.clear();
     if (m_Config.AllowPositionOnlyFallback && (output.empty() || output.size() > target))
     {
         Vector<uint32> sloppy;
         float sloppyError = 0.0f;
-        if (SimplifySloppy(merged, target, sloppy, sloppyError) && (output.empty() || sloppy.size() < output.size()))
+        if (SimplifySloppy(subset, target, sloppy, sloppyError) && (output.empty() || sloppy.size() < output.size()))
         {
             output = std::move(sloppy);
             error = sloppyError;
         }
     }
-    return !output.empty() && output.size() <= static_cast<size_t>(merged.size() * kStuckRatio);
+    return !output.empty();
+}
+
+bool DagBuilder::CommitThinnedVertices(const ClusterLODInternal::ThinnedPieceResult& thinned,
+                                       Vector<uint32>& outIndices)
+{
+    if (thinned.NewVertices.empty() || thinned.Triangles.empty())
+        return false;
+    const uint64 newVertexCount = static_cast<uint64>(m_Vertices.size()) + thinned.NewVertices.size();
+    if (newVertexCount > m_Config.MaximumGeometryBytes / sizeof(Vertex))
+        return false;
+
+    const uint32 baseVertex = static_cast<uint32>(m_Vertices.size());
+    const uint32 basePos = static_cast<uint32>(m_SourceLocks.size());
+    const size_t attrStride = m_AttributeWeights.size();
+    m_Vertices.reserve(static_cast<size_t>(newVertexCount));
+    m_OriginalVertex.reserve(static_cast<size_t>(newVertexCount));
+    m_Positions.reserve(static_cast<size_t>(newVertexCount));
+    m_VertexLocks.reserve(static_cast<size_t>(newVertexCount));
+    m_Attributes.reserve(static_cast<size_t>(newVertexCount) * attrStride);
+    m_SourceLocks.resize(basePos + thinned.PositionGroupCount, 0);
+    m_PositionLocks.resize(basePos + thinned.PositionGroupCount, 0);
+    m_GroupBorderLocks.resize(basePos + thinned.PositionGroupCount, 0);
+    m_ScratchPositionToLocal.resize(basePos + thinned.PositionGroupCount, kMeshClusterLODUnusedVertex);
+
+    for (const auto& added : thinned.NewVertices)
+    {
+        Vertex v = m_Vertices[added.SourceVertex];
+        v.Position[0] = added.Position.x;
+        v.Position[1] = added.Position.y;
+        v.Position[2] = added.Position.z;
+        const uint32 newPosId = basePos + added.PositionGroup;
+        const uint8 sourceLock = m_SourceLocks[m_Positions[added.SourceVertex]] & meshopt_SimplifyVertex_Protect;
+        m_SourceLocks[newPosId] |= sourceLock;
+        m_PositionLocks[newPosId] |= sourceLock;
+        m_Vertices.push_back(v);
+        m_OriginalVertex.push_back(m_OriginalVertex[added.SourceVertex]);
+        m_Positions.push_back(newPosId);
+        m_VertexLocks.push_back(sourceLock);
+        const float* srcAttr = m_Attributes.data() + static_cast<size_t>(added.SourceVertex) * attrStride;
+        m_Attributes.insert(m_Attributes.end(), srcAttr, srcAttr + attrStride);
+    }
+
+    outIndices.clear();
+    outIndices.reserve(thinned.Triangles.size());
+    for (const uint32 localIdx : thinned.Triangles)
+        outIndices.push_back(baseVertex + localIdx);
+    return AllTrianglesHaveArea(m_Vertices, outIndices);
+}
+
+// Simplifies one group to about half. False when the group does not reduce enough: then it is
+// terminal and keeps its clusters.
+bool DagBuilder::Simplify(std::span<const uint32> merged, Vector<uint32>& output, float& error)
+{
+    if (m_Config.PreserveThinPieceArea)
+    {
+        if (m_ScratchPositionToLocal.size() < m_SourceLocks.size())
+            m_ScratchPositionToLocal.resize(m_SourceLocks.size(), kMeshClusterLODUnusedVertex);
+        ClusterLODInternal::ThinPieceSet thinSet = ClusterLODInternal::FindThinPieces(
+            merged, m_Positions, m_GroupBorderLocks, m_ScratchPositionToLocal);
+        if (!thinSet.Pieces.empty())
+            ClusterLODInternal::SetAsideWideThinPieces(merged, m_Vertices, m_Positions, thinSet);
+        if (!thinSet.Pieces.empty())
+        {
+            size_t pieceTriangles = 0;
+            for (const auto& piece : thinSet.Pieces)
+                pieceTriangles += piece.size();
+            const size_t pieceTarget = std::max<size_t>(
+                1, static_cast<size_t>(static_cast<double>(pieceTriangles) * kSimplifyRatio));
+            const ClusterLODInternal::ThinnedPieceResult thinned = ClusterLODInternal::ThinClusterPieces(
+                merged, m_Vertices, m_Positions, thinSet, pieceTarget);
+
+            // Validate triangle areas before appending new vertices to the working pool.
+            bool thinnedValid = !thinned.Triangles.empty() && !thinned.NewVertices.empty() &&
+                static_cast<uint64>(m_Vertices.size()) + thinned.NewVertices.size() <=
+                    m_Config.MaximumGeometryBytes / sizeof(Vertex);
+            for (size_t offset = 0; thinnedValid && offset < thinned.Triangles.size(); offset += 3)
+            {
+                const auto& a = thinned.NewVertices[thinned.Triangles[offset]].Position;
+                const auto& b = thinned.NewVertices[thinned.Triangles[offset + 1]].Position;
+                const auto& c = thinned.NewVertices[thinned.Triangles[offset + 2]].Position;
+                if (Mathematics::Vector3::Cross(b - a, c - a).LengthSquared() <= 0.0f)
+                    thinnedValid = false;
+            }
+
+            if (thinnedValid)
+            {
+                Vector<uint32> restIndices;
+                restIndices.reserve(thinSet.RestTriangles.size() * 3);
+                for (const uint32 tri : thinSet.RestTriangles)
+                {
+                    restIndices.push_back(merged[static_cast<size_t>(tri) * 3 + 0]);
+                    restIndices.push_back(merged[static_cast<size_t>(tri) * 3 + 1]);
+                    restIndices.push_back(merged[static_cast<size_t>(tri) * 3 + 2]);
+                }
+
+                Vector<uint32> restSimplified;
+                float restError = 0.0f;
+                if (!restIndices.empty())
+                {
+                    // When thinning drives reduction, keep `rest` (e.g. thick branches among twigs)
+                    // within the thinning error budget so it does not hold foliage detail back.
+                    const float budget = std::max(thinned.Error, 1.0e-6f);
+                    for (const float ratio : {kSimplifyRatio, 0.75f, 0.9f})
+                    {
+                        Vector<uint32> candidate;
+                        float candidateError = 0.0f;
+                        if (SimplifySubset(restIndices, ratio, candidate, candidateError) &&
+                            candidateError <= budget)
+                        {
+                            restSimplified = std::move(candidate);
+                            restError = candidateError;
+                            break;
+                        }
+                    }
+                    if (restSimplified.empty())
+                        restSimplified = std::move(restIndices);
+                }
+
+                const size_t combinedSize = thinned.Triangles.size() + restSimplified.size();
+                if (combinedSize > 0 && combinedSize <= static_cast<size_t>(merged.size() * kStuckRatio))
+                {
+                    Vector<uint32> thinnedIndices;
+                    if (CommitThinnedVertices(thinned, thinnedIndices))
+                    {
+                        output = std::move(thinnedIndices);
+                        output.insert(output.end(), restSimplified.begin(), restSimplified.end());
+                        error = std::max(thinned.Error, restError);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    if (!SimplifySubset(merged, kSimplifyRatio, output, error))
+        return false;
+    return output.size() <= static_cast<size_t>(merged.size() * kStuckRatio);
 }
 
 // Appends one group and its units: the clusters of one producer join one unit.
@@ -642,7 +792,7 @@ bool DagBuilder::EmitGroup(std::span<const Cluster> clusters, std::span<const ui
                        clusterIndices.begin() + cluster->IndexOffset + cluster->IndexCount);
         m_UnitIndices += cluster->IndexCount;
     }
-    const uint64 bytes = m_Mesh.Vertices.size() * sizeof(Vertex) + m_UnitIndices * sizeof(uint32);
+    const uint64 bytes = m_Vertices.size() * sizeof(Vertex) + m_UnitIndices * sizeof(uint32);
     const uint64 metadata = m_Dag.Groups.size() * sizeof(MeshClusterLODDagGroup) +
         m_Dag.Units.size() * sizeof(MeshClusterLODDagUnit) + m_MeshletCount * sizeof(uint16);
     if (bytes > m_Config.MaximumGeometryBytes || metadata > m_Config.MaximumMetadataBytes)
@@ -671,12 +821,16 @@ bool DagBuilder::Build(MeshClusterLODDag& dag, String& error)
         addStream(stream, 2);
     if (!AdmitScratch(error))
         return false;
+    m_Vertices = m_Mesh.Vertices;
+    m_OriginalVertex.resize(m_Vertices.size());
+    for (uint32 i = 0; i < static_cast<uint32>(m_Vertices.size()); ++i)
+        m_OriginalVertex[i] = i;
     LockSourcePositions(m_Mesh, m_Positions, m_SourceLocks);
-    m_VertexLocks.resize(m_Mesh.Vertices.size());
-    m_Attributes.reserve(m_Mesh.Vertices.size() * m_AttributeWeights.size());
-    for (size_t index = 0; index < m_Mesh.Vertices.size(); ++index)
+    m_VertexLocks.resize(m_Vertices.size());
+    m_Attributes.reserve(m_Vertices.size() * m_AttributeWeights.size());
+    for (size_t index = 0; index < m_Vertices.size(); ++index)
     {
-        const Vertex& vertex = m_Mesh.Vertices[index];
+        const Vertex& vertex = m_Vertices[index];
         m_Attributes.insert(m_Attributes.end(), std::begin(vertex.Normal), std::end(vertex.Normal));
         m_Attributes.insert(m_Attributes.end(), std::begin(vertex.TexCoords), std::end(vertex.TexCoords));
         for (const auto& [stream, width] : extra)
@@ -738,6 +892,31 @@ bool DagBuilder::Build(MeshClusterLODDag& dag, String& error)
         error = "Cluster generation cancelled";
         return false;
     }
+    if (m_Vertices.size() > m_Mesh.Vertices.size())
+    {
+        const size_t baseCount = m_Mesh.Vertices.size();
+        const size_t extraCount = m_Vertices.size() - baseCount;
+        m_Dag.ExtraVertices.assign(m_Vertices.begin() + baseCount, m_Vertices.end());
+        auto copyStream = [this, baseCount, extraCount](const Vector<float>& src, size_t width, Vector<float>& dst)
+        {
+            if (src.empty())
+                return;
+            dst.reserve(extraCount * width);
+            for (size_t i = baseCount; i < m_Vertices.size(); ++i)
+            {
+                const uint32 orig = m_OriginalVertex[i];
+                dst.insert(dst.end(), src.data() + orig * width, src.data() + (orig + 1) * width);
+            }
+        };
+        copyStream(m_Mesh.Color0, 4, m_Dag.ExtraColor0);
+        copyStream(m_Mesh.TexCoords1, 2, m_Dag.ExtraTexCoords1);
+        if (!m_Mesh.ExtraTexCoords.empty())
+        {
+            m_Dag.ExtraTexCoords.resize(m_Mesh.ExtraTexCoords.size());
+            for (size_t s = 0; s < m_Mesh.ExtraTexCoords.size(); ++s)
+                copyStream(m_Mesh.ExtraTexCoords[s], 2, m_Dag.ExtraTexCoords[s]);
+        }
+    }
     dag = std::move(m_Dag);
     return true;
 }
@@ -798,6 +977,31 @@ Mesh CompactMeshClusterLODTriangles(const Mesh& source, std::span<const uint32> 
         result.MaxBounds[axis] = bounds.max[axis];
     }
     return result;
+}
+
+void AppendMeshClusterLODExtraVertices(Mesh& mesh, const MeshClusterLODDag& dag)
+{
+    if (dag.ExtraVertices.empty())
+        return;
+    mesh.Vertices.insert(mesh.Vertices.end(), dag.ExtraVertices.begin(), dag.ExtraVertices.end());
+    if (!mesh.Color0.empty() && !dag.ExtraColor0.empty())
+        mesh.Color0.insert(mesh.Color0.end(), dag.ExtraColor0.begin(), dag.ExtraColor0.end());
+    if (!mesh.TexCoords1.empty() && !dag.ExtraTexCoords1.empty())
+        mesh.TexCoords1.insert(mesh.TexCoords1.end(), dag.ExtraTexCoords1.begin(), dag.ExtraTexCoords1.end());
+    for (size_t s = 0; s < mesh.ExtraTexCoords.size() && s < dag.ExtraTexCoords.size(); ++s)
+    {
+        if (!mesh.ExtraTexCoords[s].empty() && !dag.ExtraTexCoords[s].empty())
+            mesh.ExtraTexCoords[s].insert(mesh.ExtraTexCoords[s].end(),
+                                          dag.ExtraTexCoords[s].begin(), dag.ExtraTexCoords[s].end());
+    }
+    for (const Vertex& v : dag.ExtraVertices)
+    {
+        for (size_t axis = 0; axis < 3; ++axis)
+        {
+            mesh.MinBounds[axis] = std::min(mesh.MinBounds[axis], v.Position[axis]);
+            mesh.MaxBounds[axis] = std::max(mesh.MaxBounds[axis], v.Position[axis]);
+        }
+    }
 }
 
 bool GenerateMeshClusterLODDag(const Mesh& mesh, const MeshClusterLODConfig& config, MeshClusterLODDag& dag,

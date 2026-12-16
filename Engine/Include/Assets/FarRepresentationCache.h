@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -27,7 +28,7 @@ class ModelAsset;
 
 /// Bump when the bake changes what it writes for the same inputs: the capture shape, the frame grid,
 /// the finish, the encoder settings, the match check. Folded into the config hash, so every older file misses.
-inline constexpr uint32 kFarBakeVersion = 8u;
+inline constexpr uint32 kFarBakeVersion = 9u;
 
 /// The inputs of the match check's ladder of sizes (designs/rendering/far-representation.md, 2f). Size k is
 /// SwitchSizePx * 2^(k / StepsPerOctave), from k = TopStep down to the last size at or above FloorPx.
@@ -154,9 +155,20 @@ struct FarFormLayout
     /// The sphere that every frame is fitted to, in the model's own frame.
     Mathematics::Vector3 SphereCenter;
     float SphereRadius = 0.0f;
+    /// Half-extents of the tight model-space AABB around SphereCenter; zero means fall back to full SphereRadius.
+    Mathematics::Vector3 HalfExtents;
     /// Per drawn submesh with vertices, in submesh order, its extreme LOD0 vertices. The file stores them after the
     /// maps, so a read of the header alone leaves this empty.
     Vector<FarFormPartReach> Parts;
+
+    /// True when finite positive tight half-extents (bounded by SphereRadius) are set.
+    bool HasTightHalfExtents() const
+    {
+        auto validAxis = [limit = SphereRadius * 1.001f](float extent)
+        { return std::isfinite(extent) && extent >= 0.0f && extent <= limit; };
+        return SphereRadius > 0.0f && validAxis(HalfExtents.x) && validAxis(HalfExtents.y) &&
+               validAxis(HalfExtents.z) && (HalfExtents.x > 0.0f || HalfExtents.y > 0.0f || HalfExtents.z > 0.0f);
+    }
 };
 
 /// Levels of one frame's chain from frameSize down to 4 texels, so no BC7 block straddles two frames.

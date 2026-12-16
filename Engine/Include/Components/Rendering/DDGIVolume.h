@@ -445,6 +445,18 @@ struct DDGIVolume {
     // @ge-tooltip Fraction of this volume's extents the fine cascade covers (e.g. 0.35 = a sub-box 35% the size, centered the same). Clamped 0.05-0.9. Smaller = denser probes in a smaller region.
     // @ge-range 0.05 0.9
     float32 FineCascadeExtentFraction = 0.35f;
+
+    // Screen-space sparse-probe Contact GI layered in front of DDGI using the
+    // nearest-surface Reverse-Z Hi-Z pyramid, falling back smoothly to DDGI for
+    // misses, off-screen rays, and beyond ContactGIMaxDistance.
+    // @ge-tooltip Adds short-range screen-space indirect bounce and contact illumination layered in front of DDGI probes, falling back cleanly to DDGI off-screen and beyond max distance.
+    bool ContactGIEnabled = true;
+    // @ge-tooltip Strength of the near-field screen-space Contact GI layer. 0 disables it; 1 uses full energy-conserving screen bounce; values above 1 boost near-field bounce contrast.
+    // @ge-range 0 2
+    float32 ContactGIIntensity = 1.0f;
+    // @ge-tooltip Maximum screen-space trace distance in meters before falling back to DDGI probes.
+    // @ge-range 0.5 32
+    float32 ContactGIMaxDistance = 8.0f;
 };
 
 } // namespace Components

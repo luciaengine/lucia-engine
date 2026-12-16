@@ -37,6 +37,24 @@ struct LightmapBounceLight
     glm::vec3 Radiance{1};
     float Range = 10;
     float InnerAngle = 0.5f, OuterAngle = 0.8f;
+    // Switchable lighting circuit id for relightable multi-channel GI response bakes.
+    uint32_t CircuitIndex = 0;
+};
+struct LightmapCircuitResponse
+{
+    uint32_t CircuitIndex = 0;
+    // Linear HDR RGB irradiance / PI, row-major, matching IndirectRGB layout.
+    std::vector<float> IndirectRGB;
+};
+struct LightmapRelightWeights
+{
+    glm::vec3 SkyTint{1.0f};
+    glm::vec3 DirectionalTint{1.0f};
+    glm::vec3 EmissiveTint{1.0f};
+    // Optional per-circuit RGB multipliers keyed by CircuitIndex; missing entries default to (1,1,1) unless
+    // DefaultCircuitTint is overridden (e.g. (0,0,0) for switched-off circuits).
+    std::vector<std::pair<uint32_t, glm::vec3>> CircuitTints;
+    glm::vec3 DefaultCircuitTint{1.0f};
 };
 inline constexpr uint32_t kMaxLightmapResolution = 8192;
 
@@ -76,6 +94,10 @@ struct ShadowLightmapBakeOptions
     // Variance-guided diffuse filtering respects UV charts and surface geometry.
     // Directional visibility is never blurred. Disable for reference/raw bakes.
     bool Denoise = true;
+    // When true and IndirectSamples > 0, decomposes baked GI into relightable linear basis
+    // channels (sky visibility, sky bounce, directional bounce, emissive, and per-circuit lights)
+    // in the same path-tracing pass with zero extra ray casts.
+    bool BakeResponseLayers = false;
     glm::vec3 LightRadiance{1.0f};
     glm::vec3 EnvironmentRadiance{0.0f};
     // Optional scene-linear environment radiance by world-space direction.
@@ -102,6 +124,13 @@ struct ShadowLightmapBakeResult
     // Contains sky, emissive surfaces and bounced directional light. The
     // receiver's direct directional lighting remains realtime.
     std::vector<float> IndirectRGB;
+    // Relightable GI basis channels (populated when options.BakeResponseLayers && options.IndirectSamples > 0).
+    // SkyVisibility stores first-bounce direct sky escape fraction in [0,255].
+    std::vector<uint8_t> SkyVisibility;
+    std::vector<float> SkyBounceRGB;
+    std::vector<float> DirectionalBounceRGB;
+    std::vector<float> EmissiveRGB;
+    std::vector<LightmapCircuitResponse> CircuitResponses;
     uint32_t CoveredTexels = 0;
     uint64_t TracedRays = 0;
     uint64_t GpuTracedRays = 0;
@@ -120,4 +149,10 @@ bool BakeShadowLightmap(const ShadowLightmapMesh& receiver,
 // multiplies the bake by live visibility fading to 1. fade is [0,1].
 enum class ShadowLightmapMode : uint32_t { None, Replace, Overlay, Only };
 float BlendShadowLightmap(float realtime, float baked, float fade, ShadowLightmapMode mode);
+
+// Linearly recombines relightable GI basis layers into a composite HDR IndirectRGB buffer
+// without rebaking. Returns false if the bake result does not contain response layers.
+bool ComposeLightmapResponses(const ShadowLightmapBakeResult& bake,
+                              const LightmapRelightWeights& weights,
+                              std::vector<float>& outIndirectRGB);
 }

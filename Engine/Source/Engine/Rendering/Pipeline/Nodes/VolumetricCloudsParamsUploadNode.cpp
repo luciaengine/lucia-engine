@@ -12,6 +12,29 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
 using namespace ::GameEngine::Rendering;
 
+namespace
+{
+// Hashes sun and cloud volume lighting inputs only (excluding camera motion/noise origin)
+// so pure camera movement stays Converged while sun/weather scrubbing triggers fast preview -> refine.
+uint64_t HashCloudLightingDigest(const VolumetricCloudsParamsUBO& ubo)
+{
+    uint64_t h = 14695981039346656037ull;
+    h = MixQuantizedSkyDigest(h, ubo.sunDirX, 1e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.sunDirY, 1e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.sunDirZ, 1e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.sunColorR, 5e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.sunColorG, 5e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.sunColorB, 5e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.sunIntensity, 1e-2f);
+    h = MixQuantizedSkyDigest(h, ubo.densityMultiplier, 5e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.densityOffset, 1e-2f);
+    h = MixQuantizedSkyDigest(h, ubo.cloudScale, 5e-3f);
+    h = MixQuantizedSkyDigest(h, ubo.altitude, 1.0f);
+    h = MixQuantizedSkyDigest(h, ubo.thickness, 1.0f);
+    return h;
+}
+} // namespace
+
 bool VolumetricCloudsParamsUploadNode::Initialize(std::string nodeId, std::string nodeJson,
                                                   std::string* outError)
 {
@@ -69,6 +92,11 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     ubo.sunColorG = sun.Color.g;
     ubo.sunColorB = sun.Color.b;
     ubo.sunIntensity = sun.Intensity;
+
+    const uint32_t viewKey = static_cast<uint32_t>(d.View.id);
+    const ProgressiveSkyRefineDecision refine =
+        m_ViewRefine.GetOrInsert(viewKey).Advance(HashCloudLightingDigest(ubo));
+    ApplyProgressiveRefineToCloudParams(refine, ubo.stepSize, ubo.historyWeight, ubo.numStepsLight);
 
     *alloc.Ptr = ubo;
     d.PublishBuffer(m_BufferRef,

@@ -3,6 +3,7 @@
 namespace GameEngine
 {
 class UIElement;
+class UIManager;
 }
 
 namespace GameEngine::Input
@@ -30,5 +31,10 @@ void DisconnectRuntimeInput(Input::InputSystem& runtimeInput);
 /// onto the viewport, and `uiContentScale`, the pixels the Game View draws per layout unit.
 /// Called every frame for the window whose Game View is the active tab.
 void PublishPlaySurfaceSize(Input::InputSystem& runtimeInput, const UIElement& gameViewport, float uiContentScale);
+
+/// True while an editor element outside the Game View viewport holds mouse capture
+/// (such as a Scene View camera fly/orbit/pan drag), so gameplay input does not steal
+/// keys or pointer motion from the active editor gesture.
+bool ShouldSuppressPlaySurfaceForCapture(const UIManager* ui);
 
 } // namespace GameEngine::Editor

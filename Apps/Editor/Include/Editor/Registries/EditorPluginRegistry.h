@@ -22,13 +22,41 @@ namespace GameEngine
 struct EditorContext;
 class UIElement;
 class UIManager;
+namespace Rendering::RenderGraph
+{
+class RGFrame;
+struct RGTexture;
 }
+} // namespace GameEngine
 
 namespace GameEngine::Editor
 {
 class EditorChangeNotifications;
 class EditorModuleRegistries;
 class UndoRedoService;
+
+struct EditorSceneViewCameraSnapshot
+{
+    double Eye[3] = {0.0, 0.0, 0.0};
+    double Right[3] = {1.0, 0.0, 0.0};
+    double Up[3] = {0.0, 1.0, 0.0};
+    double Forward[3] = {0.0, 0.0, 1.0};
+    float FovYDeg = 60.0f;
+    float OrthoHalfHeight = 5.0f;
+    float NearClip = 0.1f;
+    float FarClip = 2000.0f;
+    std::uint32_t ViewportWidth = 1280;
+    std::uint32_t ViewportHeight = 720;
+    bool Orthographic = false;
+};
+
+struct EditorViewportState
+{
+    bool SceneViewVisible = false;
+    bool GameViewVisible = false;
+    bool GameViewHasInputFocus = false;
+    bool SceneViewMouseCaptured = false;
+};
 
 struct HierarchyContextMenuContext
 {
@@ -88,9 +116,28 @@ struct NativePanelHost
 
 struct EditorHostServices
 {
+    using RenderGraphTickFn =
+        std::function<void(uint64_t windowId, UIManager* ui, Rendering::RenderGraph::RGFrame& frame)>;
+    using RenderGraphReleaseFn = std::function<void()>;
+
     EditorChangeNotifications* ChangeNotifications = nullptr;
+    std::function<uint64_t(RenderGraphTickFn tick, RenderGraphReleaseFn release)> RegisterRenderGraphTick;
+    std::function<void(uint64_t handle)> UnregisterRenderGraphTick;
     std::function<std::vector<uint64_t>()> SelectedEntityIds;
     std::function<bool()> CanWriteScene;
+    std::function<bool()> IsPlayingOrPaused;
+    std::function<bool()> IsPaused;
+    std::function<bool(uint64_t windowId, uint32_t& outW, uint32_t& outH)> GetViewportSize;
+    std::function<bool(uint64_t windowId, EditorViewportState& outState)> GetViewportState;
+    std::function<void(uint64_t windowId, bool active)> SetExternalGameViewActive;
+    std::function<void(uint64_t windowId, bool active)> SetExternalViewportOverride;
+    std::function<bool(uint64_t windowId, EditorSceneViewCameraSnapshot& outCamera)> GetSceneViewCamera;
+    std::function<void(uint64_t windowId, double eyeX, double eyeY, double eyeZ, float yawDeg, float pitchDeg,
+                       float distance)>
+        SetSceneViewCameraPose;
+    std::function<void(uint64_t windowId, Rendering::RenderGraph::RGFrame& frame,
+                       Rendering::RenderGraph::RGTexture colorTarget)>
+        DeclareExternalSceneOverlaysRG;
     std::function<bool(std::string_view)> IsModuleAvailable;
     // Empty while a Lucia modal covers this window or the manager is unmounted.
     std::function<NativePanelHost(UIManager*)> NativeHostForPanel;
@@ -100,6 +147,16 @@ struct EditorHostServices
 /// calls it once per editor update, on the main thread, until it returns true with the answer
 /// in `result`. The work ends on its own deadline: the server does not time it out.
 using DeferredCommandPoll = std::function<bool(nlohmann::json& result)>;
+
+enum class EditorPlayModePhase : uint8_t
+{
+    Edit = 0,
+    EnteringPlay,
+    Play,
+    Paused,
+    ExitingPlay,
+    ChangeReview,
+};
 
 class IEditorPlugin
 {
@@ -112,6 +169,11 @@ public:
     virtual void OnEditorAttach(const EditorHostServices&) {}
     virtual void OnEditorUpdate() {}
     virtual void OnSceneInvalidated() {}
+    virtual void OnPlayModeStateChanged(EditorPlayModePhase phase)
+    {
+        if (phase == EditorPlayModePhase::EnteringPlay || phase == EditorPlayModePhase::ExitingPlay)
+            OnSceneInvalidated();
+    }
     virtual void OnEditorShutdown() {}
     virtual bool TryInvokeCommand(std::string_view, const nlohmann::json&, nlohmann::json&) { return false; }
     /// Starts a command that answers later: sets `poll` and returns true for a method the plugin
@@ -157,6 +219,7 @@ public:
     void AttachHost(EditorHostServices services);
     void Update();
     void InvalidateScene();
+    void NotifyPlayModeStateChanged(EditorPlayModePhase phase);
     void Shutdown();
     bool TryInvokeCommand(std::string_view method, const nlohmann::json& parameters,
                           nlohmann::json& result);

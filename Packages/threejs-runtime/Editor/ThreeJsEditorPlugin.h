@@ -1,12 +1,23 @@
 #pragma once
 
+#include "ECS/Entity.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "Types/ScopedSubscription.h"
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
+
+namespace GameEngine
+{
+class UIManager;
+namespace Rendering::RenderGraph
+{
+class RGFrame;
+}
+} // namespace GameEngine
 
 namespace GameEngine::ThreeJsRuntime
 {
@@ -23,21 +34,74 @@ public:
     void OnEditorAttach(const Editor::EditorHostServices& host) override;
     void OnEditorUpdate() override;
     void OnSceneInvalidated() override;
+    void OnPlayModeStateChanged(Editor::EditorPlayModePhase phase) override;
     void OnEditorShutdown() override;
     bool TryInvokeCommand(std::string_view method, const nlohmann::json& params, nlohmann::json& outResult) override;
+    bool ContributesSelectionMask() const override { return true; }
+    void CollectSelectionMaskParts(ECS::World& world, ECS::EntityHandle entity,
+                                   std::vector<Editor::SelectionMaskPart>& outParts) override;
 
 private:
     bool StartSession(const std::filesystem::path& entryScript, const std::filesystem::path& explicitThree,
                       const std::filesystem::path& explicitWeb, int32_t width, int32_t height,
-                      double devicePixelRatio, std::string& outError);
+                      double devicePixelRatio, std::string& outError, ECS::EntityHandle existingRoot = {},
+                      bool fromAutoBoot = false);
+    void StopSession(bool userInitiated);
+    void TryAutoStartFromWorld();
+    void NotifyMirrorStructureChanged();
+    void NotifyRootComponentEdited(ECS::EntityHandle rootEntity);
+    void TickRenderGraph(uint64_t windowId, UIManager* ui, Rendering::RenderGraph::RGFrame& frame);
+    void ForwardInputToSession();
+    void ReleaseForwardedInputs();
+    void ClearExternalViewportOverride();
+    void AttachSceneMirrorIfNeeded();
+    void SyncEditCameraToSession();
+    bool ShouldUseSceneViewCameraInPlayMode(const Editor::EditorViewportState& vpState, bool cameraChanged);
 
+    Editor::EditorHostServices m_Host{};
     std::unique_ptr<ThreeJsSession> m_Session;
     std::chrono::steady_clock::time_point m_LastUpdate{};
     bool m_HasLastUpdate = false;
     bool m_Attached = false;
+    bool m_ExternalViewportActive = false;
+    bool m_SeededSceneViewCamera = false;
+    bool m_WasInPlayMode = false;
+    bool m_NeedsPausedRedraw = false;
+    bool m_PausedByPlayMode = false;
+    bool m_InPlayModePhase = false;
+    bool m_RunningBeforePlay = false;
+    bool m_ResumeAfterEnterPlay = false;
+    bool m_ResumeAfterExitPlay = false;
+    bool m_PlayModeSceneViewActive = false;
+    bool m_LastUsedSceneViewCamera = false;
+    bool m_HasLastSceneViewCamera = false;
+    Editor::EditorSceneViewCameraSnapshot m_LastSceneViewCamera{};
     std::shared_ptr<bool> m_Alive;
     ScopedSubscription m_RunDemoMenuItem;
     ScopedSubscription m_StopMenuItem;
+    uint64_t m_RenderGraphTick = 0;
+
+    uint32_t m_LastViewportW = 0;
+    uint32_t m_LastViewportH = 0;
+
+    ECS::EntityHandle m_MirrorRootEntity{};
+    ECS::EntityHandle m_ManuallyStoppedRoot{};
+    std::string m_FailedAutoStartKey;
+    std::filesystem::path m_LastEntry;
+    std::filesystem::path m_LastThreeRoot;
+    std::filesystem::path m_LastWebRoot;
+    int32_t m_LastWidth = 1280;
+    int32_t m_LastHeight = 720;
+    double m_LastDpr = 1.0;
+    bool m_HasLastStart = false;
+    bool m_PendingPlayModeRestart = false;
+
+    static constexpr size_t kTrackedKeyCount = 17;
+    std::array<bool, kTrackedKeyCount> m_PrevKeyDown{};
+    bool m_PrevMouseLeft = false;
+    float m_PrevMouseX = 0.0f;
+    float m_PrevMouseY = 0.0f;
+    bool m_HasPrevMousePos = false;
 };
 
 } // namespace GameEngine::ThreeJsRuntime

@@ -451,6 +451,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/CrtEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/FastBlurEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeatDistortionEffectInspector.cpp
+	Source/Inspectors/PostProcessEffects/MotionBlurEffectInspector.cpp
     Source/Inspectors/PostProcessEffects/RainSettingsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/VhsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeightFogEffectInspector.cpp
@@ -2060,6 +2061,15 @@ if(TARGET ThreeJsRuntimeCore)
 		PREBUILT_SUBDIR Binaries/Editor)
 	target_link_libraries(GePkgModule_ThreeJsEditor PRIVATE ThreeJsRuntimeCore)
 	target_compile_definitions(GePkgModule_ThreeJsEditor PRIVATE GE_THREEJS_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	if(TARGET ThreeJsRuntimeTests)
+		target_sources(ThreeJsRuntimeTests PRIVATE
+			${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Editor/ThreeJsEditorPlugin.cpp)
+		target_include_directories(ThreeJsRuntimeTests PRIVATE
+			${CMAKE_SOURCE_DIR}/Apps/Editor/Include)
+		target_compile_definitions(ThreeJsRuntimeTests PRIVATE
+			GE_THREEJS_HAS_EDITOR_SDK=1)
+		target_link_libraries(ThreeJsRuntimeTests PRIVATE EditorSDK)
+	endif()
 endif()
 if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     target_sources(EditorSDK PRIVATE
@@ -2568,10 +2578,12 @@ if(ENABLE_SCRIPTING)
 				COMMAND ${CMAKE_COMMAND}
 					"-DGE_APP_BUNDLE=${_editor_bundle}"
 					"-DGE_APP_EXECUTABLE=${_editor_bundle}/Contents/MacOS/Editor"
+					"-DGE_CODESIGN_ENTITLEMENTS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
 					-P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
 				DEPENDS "${_stage_stamp}"
 					"${_editor_bundle}/Contents/Resources/Assets/.stage-assets.stamp"
 					"${_editor_bundle}/Contents/Resources/Assets/Shaders/.stage-shaders.stamp"
+					"${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
 					"${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
 				COMMENT "Signing Editor.app after stamped resource staging"
 				VERBATIM)
@@ -3178,6 +3190,7 @@ if(APPLE)
 			COMMAND ${CMAKE_COMMAND}
 					-DGE_APP_BUNDLE=$<TARGET_BUNDLE_DIR:Editor>
 					-DGE_CODESIGN_IDENTITY=${GE_MAC_CODESIGN_IDENTITY}
+					-DGE_CODESIGN_ENTITLEMENTS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements
 					-P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
 			COMMENT "Re-signing Editor.app after all post-build staging (macOS)"
 			VERBATIM

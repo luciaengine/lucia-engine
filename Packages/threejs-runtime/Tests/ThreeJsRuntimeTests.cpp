@@ -1,28 +1,53 @@
 #include "Core/BrowserShims.h"
+#include "Core/GlslTranspiler.h"
 #include "Core/NativeAbiBridge.h"
 #include "Core/QuickJsRuntime.h"
+#include "Core/ThreeJsSceneComponent.h"
+#include "Core/ThreeJsSceneSchema.h"
 #include "Core/ThreeJsSession.h"
+#include "Core/WebAudioEngine.h"
+#ifdef GE_THREEJS_HAS_EDITOR_SDK
+#include "Core/Engine.h"
+#include "Editor/Registries/EditorPluginRegistry.h"
+#include "Editor/ThreeJsEditorPlugin.h"
+#endif
 
+#include "Components/Hierarchy.h"
+#include "Components/Name.h"
+#include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Light.h"
+#include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/RuntimeOnlyEntity.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Engine/PageResources/PageReflection.h"
 #include "Engine/PageResources/PageResourceContext.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Scene/SceneIO.h"
 #include "SharedHeadlessDevice.h"
 
 #include <nlohmann/json.hpp>
 
+#include <stb_image_write.h>
+
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace
 {
@@ -443,5 +468,3424 @@ TEST(ThreeJsRuntimeTests, OpenWaterOceanDemoRunsAndAnimatesNatively)
                                                .MinTextures = 1,
                                                .MinChangedMeshes = 1});
 }
+
+std::string ReadTextFile(const std::filesystem::path& p)
+{
+    std::ifstream ifs(p, std::ios::binary);
+    if (!ifs.is_open())
+        return {};
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    return oss.str();
+}
+
+void CompileTranspiledPairToSpirV(const std::string& debugName, const TranspiledProgram& prog,
+                                 const std::filesystem::path& cacheRoot)
+{
+    ASSERT_TRUE(prog.Success) << debugName << ": transpile failed: " << prog.Error;
+    ASSERT_FALSE(prog.VertexGlsl450.empty()) << debugName;
+    ASSERT_FALSE(prog.FragmentGlsl450.empty()) << debugName;
+
+    Rendering::ShaderProgramCompileRequest req{};
+    req.debugName = debugName;
+    req.cacheRoot = cacheRoot;
+
+    Rendering::ShaderStageCompileSpec vs{};
+    vs.stage = "vs";
+    vs.sourcePath = debugName + ".vert";
+    vs.inlineSource = prog.VertexGlsl450;
+    Rendering::ShaderStageCompileSpec fs{};
+    fs.stage = "fs";
+    fs.sourcePath = debugName + ".frag";
+    fs.inlineSource = prog.FragmentGlsl450;
+    req.stages = {vs, fs};
+
+    Rendering::ShaderProgramCompileResult result{};
+    std::string error;
+    const bool ok =
+        Rendering::ShaderCompileService::CompileProgramToCache(req, Rendering::ShaderSourceKind::SpirV, result, &error);
+    ASSERT_TRUE(ok) << debugName << " compile failed: " << error << "\n--- VS ---\n"
+                    << prog.VertexGlsl450 << "\n--- FS ---\n"
+                    << prog.FragmentGlsl450;
+    EXPECT_TRUE(result.stageBytes.count("vs") != 0 && !result.stageBytes.at("vs").empty()) << debugName;
+    EXPECT_TRUE(result.stageBytes.count("fs") != 0 && !result.stageBytes.at("fs").empty()) << debugName;
+    EXPECT_FALSE(result.meta.Sets.empty()) << debugName;
+}
+
+TEST(ThreeJsRuntimeTests, WebAudioEngineSynthesizesOscillatorNoiseFilterPanAndCompressor)
+{
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_webaudio_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    QuickJsRuntime runtime;
+    ModuleLoaderConfig loaderConfig;
+    loaderConfig.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    loaderConfig.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    loaderConfig.ProjectRoot = tempDir;
+
+    std::string error;
+    ASSERT_TRUE(runtime.Initialize(loaderConfig, error)) << error;
+
+    BrowserShims shims;
+    VirtualViewportConfig viewport{1280, 720, 1.0, /*EnableHardwareAudio=*/false};
+    ASSERT_TRUE(shims.Install(runtime, viewport, tempDir, error)) << error;
+
+    constexpr const char* kAudioScript = R"JS(
+        const ctx = new AudioContext({ latencyHint: 'interactive' });
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -12;
+        comp.ratio.value = 4;
+        const master = ctx.createGain();
+        master.gain.setValueAtTime(0.01, 0);
+        master.gain.linearRampToValueAtTime(0.75, 0.02);
+        master.connect(comp).connect(ctx.destination);
+
+        // Panned oscillator to the right channel
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = 0.85;
+        panner.connect(master);
+
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, 0);
+        osc.frequency.exponentialRampToValueAtTime(440, 0.05);
+        osc.connect(panner);
+        osc.start(0);
+
+        // Filtered looping noise buffer mixed gently on center
+        const buf = ctx.createBuffer(2, ctx.sampleRate / 10, ctx.sampleRate);
+        const ch0 = buf.getChannelData(0);
+        const ch1 = buf.getChannelData(1);
+        for (let i = 0; i < ch0.length; ++i) {
+            const v = ((i * 37) % 101) / 100 - 0.5;
+            ch0[i] = v * 0.1;
+            ch1[i] = v * 0.1;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 800;
+        filter.Q.value = 1.5;
+        src.connect(filter).connect(master);
+        src.start(0);
+
+        globalThis.__audioStateBefore = ctx.state;
+        globalThis.__audioNodes = [master, comp, panner, osc, src, filter];
+    )JS";
+
+    ASSERT_TRUE(runtime.EvaluateScript(kAudioScript, "<webaudio-test>", error)) << error;
+    ASSERT_TRUE(runtime.DrainMicrotasks(error)) << error;
+
+    EXPECT_TRUE(shims.AudioEngine().IsRunning());
+    EXPECT_GE(shims.AudioEngine().ActiveNodeCount(), 7u);
+    EXPECT_EQ(shims.AudioEngine().ActiveSourceCount(), 2u);
+
+    constexpr uint32_t kTotalFrames = 4800; // 100 ms @ 48 kHz
+    std::vector<float> pcm(kTotalFrames * 2u, 0.0f);
+    shims.AudioEngine().RenderFrames(pcm.data(), kTotalFrames);
+
+    double sumSqL = 0.0;
+    double sumSqR = 0.0;
+    for (uint32_t i = kTotalFrames / 2u; i < kTotalFrames; ++i)
+    {
+        const float l = pcm[i * 2u + 0u];
+        const float r = pcm[i * 2u + 1u];
+        ASSERT_TRUE(std::isfinite(l) && std::isfinite(r));
+        ASSERT_LE(std::abs(l), 1.0f);
+        ASSERT_LE(std::abs(r), 1.0f);
+        sumSqL += static_cast<double>(l) * l;
+        sumSqR += static_cast<double>(r) * r;
+    }
+    const double nFrames = static_cast<double>(kTotalFrames / 2u);
+    const double rmsL = std::sqrt(sumSqL / nFrames);
+    const double rmsR = std::sqrt(sumSqR / nFrames);
+    EXPECT_GT(rmsR, 0.05);
+    EXPECT_GT(rmsR, rmsL * 1.5); // pan = +0.85 biases energy cleanly to the right channel
+
+    ASSERT_TRUE(runtime.EvaluateScript("globalThis.__audioCtxSuspendOk = true;", "<webaudio-suspend>", error));
+    EXPECT_TRUE(shims.AudioEngine().Suspend());
+    EXPECT_FALSE(shims.AudioEngine().IsRunning());
+    shims.AudioEngine().RenderFrames(pcm.data(), 256);
+    for (uint32_t i = 0; i < 512; ++i)
+        EXPECT_FLOAT_EQ(pcm[i], 0.0f);
+
+    shims.Shutdown();
+    runtime.Shutdown();
+}
+
+TEST(ThreeJsRuntimeTests, GlslTranspilerCompilesAllStormPassageShadersToSpirV)
+{
+    if (!Rendering::ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "ShaderCompileService compiler unavailable";
+
+    const std::filesystem::path cacheRoot =
+        std::filesystem::temp_directory_path() / "lucia_threejs_glsl_transpile_cache";
+    std::error_code ec;
+    std::filesystem::remove_all(cacheRoot, ec);
+    std::filesystem::create_directories(cacheRoot, ec);
+
+    // 1. Always verify built-in MeshDepthMaterial and core PBR/custom GLSL construct parity.
+    CompileTranspiledPairToSpirV("ThreeJs.MeshDepthMaterial", GlslTranspiler::BuildMeshDepthProgram(), cacheRoot);
+
+    const std::string fullscreenVs = R"GLSL(
+        varying vec2 vUv;
+        void main() {
+            vUv = position.xy * .5 + .5;
+            gl_Position = vec4(position.xy, 0., 1.);
+        }
+    )GLSL";
+
+    // 2. Locate storm-passage clone (if present) and compile ALL 14 actual storm-passage shaders.
+    std::filesystem::path stormRoot;
+    if (const char* envDir = std::getenv("GE_STORM_PASSAGE_DIR"); envDir && *envDir)
+        stormRoot = envDir;
+    if (stormRoot.empty())
+    {
+        const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+        const std::filesystem::path candidate = sourceRoot.parent_path().parent_path() / "storm-passage";
+        if (std::filesystem::is_directory(candidate / "src", ec))
+            stormRoot = candidate;
+    }
+    if (stormRoot.empty() || !std::filesystem::is_directory(stormRoot / "src", ec))
+    {
+        // Still verify synthetic instanced + multi-attribute + sampler2D transpile if storm-passage is absent.
+        const std::string instancedVs = R"GLSL(
+            attribute float part;
+            uniform float uTime;
+            varying vec2 vUv;
+            void main() {
+                vec4 world = instanceMatrix * vec4(position, 1.0);
+                vUv = uv + vec2(uTime * part, 0.0);
+                gl_Position = projectionMatrix * viewMatrix * world;
+            }
+        )GLSL";
+        const std::string instancedFs = R"GLSL(
+            uniform sampler2D uMap;
+            varying vec2 vUv;
+            void main() {
+                gl_FragColor = texture2D(uMap, vUv);
+            }
+        )GLSL";
+        CompileTranspiledPairToSpirV("StormFallback.Instanced", GlslTranspiler::Transpile(instancedVs, instancedFs),
+                                     cacheRoot);
+        return;
+    }
+
+    const std::filesystem::path src = stormRoot / "src";
+    const std::string common = ReadTextFile(src / "render/common.glsl");
+    const std::string wake = R"GLSL(
+        vec3 wakeField(sampler2D field, vec2 uv) {
+            vec2 d = abs(uv - .5);
+            return texture2D(field,uv).rgb * (1.-smoothstep(.402,.497,max(d.x,d.y)));
+        }
+    )GLSL";
+    const std::string refraction = ReadTextFile(src / "depth/refraction.glsl");
+
+    // 2.1 Sky dome
+    CompileTranspiledPairToSpirV(
+        "Storm.Sky",
+        GlslTranspiler::Transpile(
+            "varying vec3 vRay;\nvoid main(){ vRay = position; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); }",
+            common + ReadTextFile(src / "atmosphere/sky.glsl")),
+        cacheRoot);
+
+    // 2.2 Boat hull/cabin/radar/wipers
+    CompileTranspiledPairToSpirV(
+        "Storm.BoatFinish",
+        GlslTranspiler::Transpile(
+            R"GLSL(
+                uniform mat3 toHull;
+                uniform vec3 uHull;
+                attribute vec3 albedo, surface;
+                varying vec3 vTint, vFinish, vNormal, vWorld, vLocal, vAxis;
+                void main() {
+                    vTint=albedo; vFinish=surface;
+                    vNormal=mat3(modelMatrix)*normal;
+                    vWorld=(modelMatrix*vec4(position,1.)).xyz;
+                    vLocal=toHull*(vWorld-uHull);
+                    vAxis=toHull*vNormal;
+                    gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
+                }
+            )GLSL",
+            common + ReadTextFile(src / "boat/shadow.glsl") + ReadTextFile(src / "boat/finish.glsl")),
+        cacheRoot);
+
+    // 2.3 Ocean derivative pre-pass
+    CompileTranspiledPairToSpirV(
+        "Storm.OceanDerivative",
+        GlslTranspiler::Transpile(fullscreenVs, R"GLSL(
+            varying vec2 vUv;
+            uniform sampler2D field;
+            uniform float spacing;
+            void main() {
+                vec2 d = vec2(1.0/128.0,0.);
+                vec4 p = texture2D(field, vUv);
+                vec3 dx = texture2D(field,vUv+d.xy).grb - texture2D(field,vUv-d.xy).grb;
+                vec3 dz = texture2D(field,vUv+d.yx).grb - texture2D(field,vUv-d.yx).grb;
+                dx *= .5/spacing; dz *= .5/spacing; dx.x += 1.; dz.z += 1.;
+                vec3 norm = cross(dz,dx);
+                float jac = norm.y;
+                vec2 slope = norm.xz / max(.24, jac);
+                gl_FragColor = vec4(clamp(slope * .31 + .5, 0., 1.), clamp(.94-jac*.63,0.,1.),p.a);
+            }
+        )GLSL"),
+        cacheRoot);
+
+    // 2.4 & 2.5 Ocean surface (linear & encoded defines)
+    const std::string oceanVs = common + wake + ReadTextFile(src / "ocean/surface.vert.glsl");
+    const std::string oceanFs = common + wake + ReadTextFile(src / "ocean/surface.frag.glsl");
+    GlslTranspileOptions oceanLinearOpts;
+    oceanLinearOpts.Defines = {{"SPAN0", "256.0"}, {"SPAN1", "48.0"}, {"SPAN2", "11.0"}};
+    CompileTranspiledPairToSpirV("Storm.OceanSurface.Linear", GlslTranspiler::Transpile(oceanVs, oceanFs, oceanLinearOpts),
+                                 cacheRoot);
+    GlslTranspileOptions oceanEncodedOpts;
+    oceanEncodedOpts.Defines = {{"SPAN0", "256.0"},
+                                {"SPAN1", "48.0"},
+                                {"SPAN2", "11.0"},
+                                {"ENCODED", "1"},
+                                {"SCALES", "vec3(1.0,0.4,0.1)"}};
+    CompileTranspiledPairToSpirV("Storm.OceanSurface.Encoded",
+                                 GlslTranspiler::Transpile(oceanVs, oceanFs, oceanEncodedOpts), cacheRoot);
+
+    // 2.6 Rain streaks
+    CompileTranspiledPairToSpirV(
+        "Storm.Rain",
+        GlslTranspiler::Transpile(
+            common + R"GLSL(
+                attribute vec4 seed;
+                varying vec2 line;
+                varying vec4 tint;
+                void main(){
+                    vec3 extent=vec3(54.,31.,54.);
+                    vec3 fall=vec3(-9.-seed.w*2.1,-19.-seed.w*6.,6.2+seed.w*2.);
+                    vec3 delta = seed.xyz*extent + fall*uTime - cameraPosition;
+                    delta.x += sin(uTime*1.03+seed.z*5.)*.59;
+                    vec3 center=mod(delta,extent)-extent*.5;
+                    vec3 world=cameraPosition+center;
+                    vec3 pos=mat3(viewMatrix)*center;
+                    vec3 vel=mat3(viewMatrix)*fall;
+                    float d=-pos.z;
+                    float duration=.006 + seed.w*seed.w*.008;
+                    vec2 hat = normalize(vec2(vel.y,-vel.x)+.0001);
+                    vec3 p = pos + vel * (position.y*duration*.5);
+                    float pixel = max(.01,d)/(uSize.y*projectionMatrix[1][1]);
+                    float radius = max(.0021,pixel*(.9+seed.w*.66));
+                    p.xy+=hat*position.x*radius;
+                    line=position.xy;
+                    float alpha=smoothstep(.98,3.34,d)*(1.-smoothstep(16.,26.,length(center)));
+                    float lit = exp(-.64*min(length(world-uDeckL),length(world-uDeckR)));
+                    tint = vec4(vec3(.34,.456,.64)*(.62+uFlash*1.24)+vec3(2.7,1.2,.3)*lit,
+                        alpha*(.041+.112*seed.w*seed.w)*(.62+uStorm*.49));
+                    tint.rgb+=searchlight(world)*searchColor*5.32;
+                    gl_Position = projectionMatrix*vec4(p,1.);
+                }
+            )GLSL",
+            R"GLSL(
+                varying vec2 line;
+                varying vec4 tint;
+                void main(){
+                    float alpha=(1.-abs(line.x))*(1.-line.y*line.y);
+                    gl_FragColor=vec4(tint.rgb,tint.a*alpha);
+                }
+            )GLSL"),
+        cacheRoot);
+
+    // 2.7 Lightning bolts
+    CompileTranspiledPairToSpirV(
+        "Storm.Lightning",
+        GlslTranspiler::Transpile(
+            R"GLSL(
+                attribute float side, intensity;
+                varying float vSide,vPower;
+                void main(){
+                    vSide=side; vPower=intensity;
+                    gl_Position=projectionMatrix * modelViewMatrix *vec4(position,1.);
+                }
+            )GLSL",
+            R"GLSL(
+                uniform float uCurrent;
+                varying float vSide,vPower;
+                void main(){
+                    float glow=.11*exp(-4.*vSide*vSide)+2.43*exp(-50.*vSide*vSide);
+                    gl_FragColor=vec4(vec3(.735,.815,1.) * glow * uCurrent * vPower,1.);
+                }
+            )GLSL"),
+        cacheRoot);
+
+    // 2.8 & 2.9 Spindrift & Spray plume (Points)
+    const std::string sprayVs = common + ReadTextFile(src / "atmosphere/spindrift.vert.glsl");
+    const std::string sprayFs = ReadTextFile(src / "atmosphere/spindrift.frag.glsl");
+    GlslTranspileOptions sprayOpts;
+    sprayOpts.IsPoints = true;
+    CompileTranspiledPairToSpirV("Storm.Spindrift", GlslTranspiler::Transpile(sprayVs, sprayFs, sprayOpts), cacheRoot);
+    sprayOpts.Defines = {{"PLUME", "1"}};
+    CompileTranspiledPairToSpirV("Storm.SprayPlume", GlslTranspiler::Transpile(sprayVs, sprayFs, sprayOpts), cacheRoot);
+
+    // 2.10 Underwater Whale
+    CompileTranspiledPairToSpirV(
+        "Storm.Whale",
+        GlslTranspiler::Transpile(refraction + ReadTextFile(src / "depth/whale.vert.glsl"),
+                                  ReadTextFile(src / "depth/whale.frag.glsl")),
+        cacheRoot);
+
+    // 2.11 Underwater Instanced Jellyfish
+    CompileTranspiledPairToSpirV(
+        "Storm.Jellyfish",
+        GlslTranspiler::Transpile(refraction + ReadTextFile(src / "depth/jellyfish.vert.glsl"),
+                                  ReadTextFile(src / "depth/jellyfish.frag.glsl")),
+        cacheRoot);
+
+    // 2.12 Underwater Abyss Ruins
+    CompileTranspiledPairToSpirV(
+        "Storm.Abyss",
+        GlslTranspiler::Transpile(refraction + ReadTextFile(src / "depth/abyss.vert.glsl"),
+                                  ReadTextFile(src / "depth/abyss.frag.glsl")),
+        cacheRoot);
+
+    // 2.13 Bloom Blur post-pass
+    CompileTranspiledPairToSpirV(
+        "Storm.BloomBlur",
+        GlslTranspiler::Transpile(fullscreenVs, R"GLSL(
+            varying vec2 vUv;
+            uniform sampler2D source;
+            uniform vec2 size;
+            uniform float cut;
+            void main() {
+                vec2 d = .84/size;
+                vec3 c = texture2D(source,vUv+d).rgb + texture2D(source,vUv-d).rgb +
+                         texture2D(source,vUv+vec2(d.x,-d.y)).rgb + texture2D(source,vUv+vec2(-d.x,d.y)).rgb;
+                c = min(c*.25,vec3(12.));
+                float power = max(max(c.r,c.g),c.b);
+                c *= mix(1.,smoothstep(.32,1.48,power),cut);
+                gl_FragColor = vec4(c,1.);
+            }
+        )GLSL"),
+        cacheRoot);
+
+    // 2.14 Film post composite pass
+    CompileTranspiledPairToSpirV(
+        "Storm.FilmPost",
+        GlslTranspiler::Transpile(fullscreenVs, "varying vec2 vUv;\n" + ReadTextFile(src / "render/film.glsl")),
+        cacheRoot);
+
+    std::filesystem::remove_all(cacheRoot, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGLRendererMultiPassRenderTargetAndReadback)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless IDevice unavailable";
+    if (!Rendering::ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "ShaderCompileService compiler unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_webgl_multipass_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "multipass.mjs";
+    {
+        FILE* f = std::fopen(entryJs.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128, false);
+
+const rt = new THREE.WebGLRenderTarget(128, 128, {
+    type: THREE.HalfFloatType,
+    depthBuffer: false,
+});
+
+const camera = new THREE.Camera();
+const geom = new THREE.BufferGeometry();
+geom.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+
+const pass1Scene = new THREE.Scene();
+const mat1 = new THREE.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = position.xy * 0.5 + 0.5;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+    `,
+    fragmentShader: `
+        varying vec2 vUv;
+        void main() {
+            gl_FragColor = vec4(0.8, 0.2 + 0.4 * vUv.x, 0.1, 1.0);
+        }
+    `,
+});
+pass1Scene.add(new THREE.Mesh(geom, mat1));
+
+const pass2Scene = new THREE.Scene();
+const mat2 = new THREE.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+        uSrc: { value: rt.texture },
+        uTint: { value: new THREE.Vector3(0.5, 1.0, 2.0) },
+    },
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = position.xy * 0.5 + 0.5;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+    `,
+    fragmentShader: `
+        varying vec2 vUv;
+        uniform sampler2D uSrc;
+        uniform vec3 uTint;
+        void main() {
+            vec3 c = texture2D(uSrc, vUv).rgb * uTint;
+            gl_FragColor = vec4(c, 1.0);
+        }
+    `,
+});
+pass2Scene.add(new THREE.Mesh(geom, mat2));
+
+renderer.setRenderTarget(rt);
+renderer.render(pass1Scene, camera);
+renderer.setRenderTarget(null);
+renderer.render(pass2Scene, camera);
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport.Width = 128;
+    config.Viewport.Height = 128;
+    config.Viewport.EnableHardwareAudio = false;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().LastError.empty()) << session.GetStatus().LastError;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    EXPECT_EQ(outW, 128u);
+    EXPECT_EQ(outH, 128u);
+    ASSERT_EQ(rgba.size(), static_cast<size_t>(128 * 128 * 4));
+
+    // Pixel at left vs right should differ in green due to gradient, with ~0.4 R, 0.2..0.6 G, 0.2 B
+    const size_t leftIdx = (64u * 128u + 16u) * 4u;
+    const size_t rightIdx = (64u * 128u + 112u) * 4u;
+    EXPECT_GT(rgba[leftIdx + 0], 60u);
+    EXPECT_GT(rgba[rightIdx + 1], rgba[leftIdx + 1] + 40u);
+    EXPECT_GT(rgba[leftIdx + 2], 30u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, StormPassageRunsRendersAndSynthesizesAudioHeadlessly)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless IDevice unavailable";
+    if (!Rendering::ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "ShaderCompileService compiler unavailable";
+
+    const char* envEntry = std::getenv("GE_STORM_PASSAGE_NATIVE_ENTRY");
+    if (!envEntry || !*envEntry)
+        GTEST_SKIP() << "Set GE_STORM_PASSAGE_NATIVE_ENTRY to run storm-passage integration test";
+    const std::filesystem::path stormEntry(envEntry);
+    if (!std::filesystem::exists(stormEntry))
+        GTEST_SKIP() << "Bundled storm-passage native entry not present: " << stormEntry.string();
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path cacheDir =
+        std::filesystem::temp_directory_path() / "lucia_storm_passage_shader_cache";
+    std::error_code ec;
+    std::filesystem::create_directories(cacheDir, ec);
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = stormEntry;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = stormEntry.parent_path();
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = cacheDir;
+    config.Viewport.Width = 640;
+    config.Viewport.Height = 360;
+    config.Viewport.DevicePixelRatio = 1.0;
+    config.Viewport.EnableHardwareAudio = false;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    // Step initial frames so async TextureLoader image decodes and launch() rAF complete
+    for (int i = 0; i < 4; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(18));
+        ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    }
+
+    // Unlock StormAudio via a user gesture (KeyW keydown in controls.ts calls sound.unlock())
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        R"JS(
+            window.dispatchEvent({
+                type: 'keydown',
+                code: 'KeyW',
+                ctrlKey: false,
+                metaKey: false,
+                altKey: false,
+                repeat: false,
+                target: document.body,
+                preventDefault() {}
+            });
+            globalThis.__stormFailureText = document.getElementById('failure').textContent || '';
+        )JS",
+        "<storm-gesture>", error))
+        << error;
+
+    // Advance several active simulation frames and step the headless audio clock alongside each tick
+    // so sound.update() ramps master gain up and ocean/boat render cleanly.
+    std::vector<float> stepPcm(800u * 2u, 0.0f);
+    for (int i = 0; i < 15; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(18));
+        ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+        session.Shims().AudioEngine().RenderFrames(stepPcm.data(), 800u);
+    }
+
+    const ThreeJsSessionStatus status = session.GetStatus();
+    EXPECT_TRUE(status.LastError.empty()) << status.LastError;
+
+    // Verify no JS failure fallback was shown
+    std::string failureText;
+    JSValue global = JS_GetGlobalObject(session.JsRuntime().Context());
+    JSValue failVal = JS_GetPropertyStr(session.JsRuntime().Context(), global, "__stormFailureText");
+    if (const char* s = JS_ToCString(session.JsRuntime().Context(), failVal))
+    {
+        failureText = s;
+        JS_FreeCString(session.JsRuntime().Context(), s);
+    }
+    JS_FreeValue(session.JsRuntime().Context(), failVal);
+    JS_FreeValue(session.JsRuntime().Context(), global);
+    EXPECT_TRUE(failureText.empty()) << "Storm passage reported launch failure: " << failureText;
+
+    // Verify StormAudio procedurally synthesizes stereo audio
+    EXPECT_TRUE(session.Shims().AudioEngine().IsRunning());
+    constexpr uint32_t kAudioFrames = 4096;
+    std::vector<float> pcm(static_cast<size_t>(kAudioFrames) * 2u, 0.0f);
+    session.Shims().AudioEngine().RenderFrames(pcm.data(), kAudioFrames);
+    double sumSqL = 0.0;
+    double sumSqR = 0.0;
+    for (uint32_t i = 0; i < kAudioFrames; ++i)
+    {
+        const float l = pcm[i * 2u + 0u];
+        const float r = pcm[i * 2u + 1u];
+        sumSqL += static_cast<double>(l) * l;
+        sumSqR += static_cast<double>(r) * r;
+    }
+    const double rmsL = std::sqrt(sumSqL / static_cast<double>(kAudioFrames));
+    const double rmsR = std::sqrt(sumSqR / static_cast<double>(kAudioFrames));
+    EXPECT_GT(rmsL, 0.001) << "Expected synthesized storm audio on left channel";
+    EXPECT_GT(rmsR, 0.001) << "Expected synthesized storm audio on right channel";
+
+    // Read back rendered GPU frame and verify varied non-black pixels
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    EXPECT_EQ(outW, 640u);
+    EXPECT_EQ(outH, 360u);
+    ASSERT_EQ(rgba.size(), static_cast<size_t>(outW * outH * 4u));
+
+    double lumSum = 0.0;
+    double lumSqSum = 0.0;
+    const size_t pxCount = static_cast<size_t>(outW) * outH;
+    uint32_t nonBlack = 0;
+    for (size_t i = 0; i < pxCount; ++i)
+    {
+        const double r = rgba[i * 4 + 0] / 255.0;
+        const double g = rgba[i * 4 + 1] / 255.0;
+        const double b = rgba[i * 4 + 2] / 255.0;
+        if (rgba[i * 4 + 0] > 4 || rgba[i * 4 + 1] > 4 || rgba[i * 4 + 2] > 4)
+            ++nonBlack;
+        const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        lumSum += lum;
+        lumSqSum += lum * lum;
+    }
+    const double meanLum = lumSum / static_cast<double>(pxCount);
+    const double varLum = std::max(0.0, lumSqSum / static_cast<double>(pxCount) - meanLum * meanLum);
+    const double stdLum = std::sqrt(varLum);
+    EXPECT_GT(nonBlack, pxCount / 4u);
+    EXPECT_GT(stdLum, 0.02);
+
+    if (const char* envPng = std::getenv("GE_STORM_PASSAGE_PNG_OUT"); envPng && *envPng)
+    {
+        const std::filesystem::path pngOut(envPng);
+        std::filesystem::create_directories(pngOut.parent_path(), ec);
+        ASSERT_NE(stbi_write_png(pngOut.string().c_str(), static_cast<int>(outW), static_cast<int>(outH), 4,
+                                 rgba.data(), static_cast<int>(outW * 4u)),
+                  0);
+    }
+
+    session.Stop();
+}
+
+TEST(ThreeJsRuntimeTests, StormPassageRunsOnMetalHeadlessDevice)
+{
+    Rendering::DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = Rendering::GraphicsAPI::Metal;
+    metalDesc.enableSwapchain = false;
+    auto metalDev = Rendering::DeviceFactory::CreateDevice(metalDesc);
+    if (!metalDev || !metalDev->Initialize(metalDesc) || metalDev->GetAPI() != Rendering::GraphicsAPI::Metal)
+        GTEST_SKIP() << "Metal IDevice unavailable on this platform";
+
+    const char* envEntry = std::getenv("GE_STORM_PASSAGE_NATIVE_ENTRY");
+    if (!envEntry || !*envEntry)
+        GTEST_SKIP() << "Set GE_STORM_PASSAGE_NATIVE_ENTRY to run Metal4 storm-passage test";
+    const std::filesystem::path stormEntry(envEntry);
+    if (!std::filesystem::exists(stormEntry))
+        GTEST_SKIP() << "Bundled storm-passage native entry not present: " << stormEntry.string();
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path cacheDir =
+        std::filesystem::temp_directory_path() / "lucia_storm_passage_metal_cache";
+    std::error_code ec;
+    std::filesystem::create_directories(cacheDir, ec);
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = stormEntry;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = stormEntry.parent_path();
+    config.DeviceOverride = metalDev.get();
+    config.ShaderCacheRoot = cacheDir;
+    config.Viewport.Width = 640;
+    config.Viewport.Height = 360;
+    config.Viewport.DevicePixelRatio = 1.0;
+    config.Viewport.EnableHardwareAudio = false;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(18));
+        ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    }
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    EXPECT_EQ(outW, 640u);
+    EXPECT_EQ(outH, 360u);
+
+    uint32_t nonBlack = 0;
+    for (size_t i = 0; i < static_cast<size_t>(outW) * outH; ++i)
+    {
+        if (rgba[i * 4 + 0] > 4 || rgba[i * 4 + 1] > 4 || rgba[i * 4 + 2] > 4)
+            ++nonBlack;
+    }
+    EXPECT_GT(nonBlack, (static_cast<size_t>(outW) * outH) / 4u);
+
+    session.Stop();
+    metalDev->Shutdown();
+}
+
+TEST(ThreeJsRuntimeTests, InterleavedPointsParticlesRenderOnVulkanAndMetal)
+{
+    if (!Rendering::ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "ShaderCompileService compiler unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_interleaved_points_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "entry.mjs";
+    {
+        FILE* f = std::fopen(entryJs.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer();
+renderer.setSize(128, 128, false);
+renderer.setClearColor(new THREE.Color(0, 0, 0), 1);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 10);
+
+const stride = 8;
+const data = new Float32Array(16 * stride);
+const ib = new THREE.InterleavedBuffer(data, stride);
+ib.setUsage(THREE.DynamicDrawUsage);
+
+const geom = new THREE.BufferGeometry();
+geom.setAttribute('position', new THREE.InterleavedBufferAttribute(ib, 3, 0));
+geom.setAttribute('birth', new THREE.InterleavedBufferAttribute(ib, 1, 3));
+geom.setAttribute('appearance', new THREE.InterleavedBufferAttribute(ib, 4, 4));
+
+const writeParticle = (slot, x, y, birth, r, g, b, a) => {
+    const o = slot * stride;
+    data[o + 0] = x; data[o + 1] = y; data[o + 2] = 0.0;
+    data[o + 3] = birth;
+    data[o + 4] = r; data[o + 5] = g; data[o + 6] = b; data[o + 7] = a;
+};
+
+// First batch: slot 0 red left, slot 1 green right, slot 2 expired at top (must cull)
+writeParticle(0, -0.5,  0.0, 1.0, 1.0, 0.0, 0.0, 1.0);
+writeParticle(1,  0.5,  0.0, 1.0, 0.0, 1.0, 0.0, 1.0);
+writeParticle(2,  0.0,  0.5, 9.0, 1.0, 1.0, 0.0, 1.0);
+ib.addUpdateRange(0, 3 * stride);
+ib.needsUpdate = true;
+geom.setDrawRange(0, 3);
+
+const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 1.0 } },
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: `
+        uniform float uTime;
+        attribute float birth;
+        attribute vec4 appearance;
+        varying vec4 vColor;
+        void main() {
+            if (abs(uTime - birth) > 0.5) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                gl_PointSize = 1.0;
+                return;
+            }
+            vColor = appearance;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+            gl_PointSize = 36.0;
+        }
+    `,
+    fragmentShader: `
+        varying vec4 vColor;
+        void main() {
+            vec2 p = gl_PointCoord - 0.5;
+            if (length(p) > 0.45) discard;
+            gl_FragColor = vColor;
+        }
+    `,
+});
+const pts = new THREE.Points(geom, mat);
+pts.frustumCulled = false;
+scene.add(pts);
+
+renderer.render(scene, camera);
+
+// Incremental updateRange commit for slot 3 (blue bottom) + partial drawRange advance
+writeParticle(3, 0.0, -0.5, 1.0, 0.0, 0.0, 1.0, 1.0);
+ib.clearUpdateRanges();
+ib.addUpdateRange(3 * stride, stride);
+ib.needsUpdate = true;
+geom.setDrawRange(0, 4);
+
+renderer.render(scene, camera);
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    auto runOnDevice = [&](Rendering::IDevice* device, const char* backendLabel) {
+        ECS::World world;
+        ThreeJsSessionConfig config;
+        config.EntryScript = entryJs;
+        config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+        config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+        config.ProjectRoot = tempDir;
+        config.DeviceOverride = device;
+        config.ShaderCacheRoot = tempDir / (std::string("shader-cache-") + backendLabel);
+        config.Viewport.Width = 128;
+        config.Viewport.Height = 128;
+        config.Viewport.EnableHardwareAudio = false;
+
+        ThreeJsSession session;
+        std::string error;
+        ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << backendLabel << ": " << error;
+        EXPECT_TRUE(session.GetStatus().LastError.empty()) << backendLabel << ": " << session.GetStatus().LastError;
+
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error))
+            << backendLabel << ": " << error;
+        ASSERT_EQ(rgba.size(), static_cast<size_t>(128 * 128 * 4));
+
+        auto px = [&](uint32_t x, uint32_t y) {
+            const size_t i = (static_cast<size_t>(y) * 128u + x) * 4u;
+            return std::array<uint8_t, 4>{rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]};
+        };
+
+        const auto leftRed = px(32, 64);
+        EXPECT_GT(leftRed[0], 200u) << backendLabel;
+        EXPECT_LT(leftRed[1], 20u) << backendLabel;
+        EXPECT_LT(leftRed[2], 20u) << backendLabel;
+
+        // Circular discard via gl_PointCoord: corner at (+16, +16) from (32, 64) is outside radius 16.2
+        const auto cornerDiscarded = px(48, 80);
+        EXPECT_LT(cornerDiscarded[0], 20u) << backendLabel;
+
+        const auto rightGreen = px(96, 64);
+        EXPECT_LT(rightGreen[0], 20u) << backendLabel;
+        EXPECT_GT(rightGreen[1], 200u) << backendLabel;
+        EXPECT_LT(rightGreen[2], 20u) << backendLabel;
+
+        // Slot 2 has birth=9.0 -> must be rejected by shader
+        const auto topCulled = px(64, 32);
+        EXPECT_LT(topCulled[0], 20u) << backendLabel;
+        EXPECT_LT(topCulled[1], 20u) << backendLabel;
+        EXPECT_LT(topCulled[2], 20u) << backendLabel;
+
+        // Slot 3 was uploaded via incremental addUpdateRange(3 * stride, stride)
+        const auto bottomBlue = px(64, 96);
+        EXPECT_LT(bottomBlue[0], 20u) << backendLabel;
+        EXPECT_LT(bottomBlue[1], 20u) << backendLabel;
+        EXPECT_GT(bottomBlue[2], 200u) << backendLabel;
+
+        session.Stop();
+    };
+
+    if (Rendering::IDevice* vkDev = SharedHeadlessDevice())
+        runOnDevice(vkDev, "Vulkan");
+
+    Rendering::DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = Rendering::GraphicsAPI::Metal;
+    metalDesc.enableSwapchain = false;
+    if (auto metalDev = Rendering::DeviceFactory::CreateDevice(metalDesc);
+        metalDev && metalDev->Initialize(metalDesc) && metalDev->GetAPI() == Rendering::GraphicsAPI::Metal)
+    {
+        runOnDevice(metalDev.get(), "Metal");
+        metalDev->Shutdown();
+    }
+
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, WebAudioFastPathsMatchExactBehavior)
+{
+    // 1) Compressor below threshold must leave a quiet signal unattenuated (fast-path bypass)
+    {
+        WebAudioEngine engine;
+        ASSERT_TRUE(engine.Initialize(/*enableHardwareOutput=*/false, 48000));
+        ASSERT_TRUE(engine.Resume());
+
+        const uint32_t osc = engine.CreateNode(AudioNodeType::Oscillator);
+        engine.SetOscillatorType(osc, OscillatorWaveform::Sine);
+        engine.SetParamValue(osc, AudioParamId::Frequency, 440.0f);
+        engine.SetParamValue(osc, AudioParamId::Detune, 0.0f);
+
+        const uint32_t gain = engine.CreateNode(AudioNodeType::Gain);
+        engine.SetParamValue(gain, AudioParamId::Gain, 0.1f); // -20 dB peak
+
+        const uint32_t comp = engine.CreateNode(AudioNodeType::DynamicsCompressor);
+        engine.SetParamValue(comp, AudioParamId::Threshold, -6.0f);
+        engine.SetParamValue(comp, AudioParamId::Knee, 4.0f);
+        engine.SetParamValue(comp, AudioParamId::Ratio, 8.0f);
+
+        engine.Connect(osc, gain);
+        engine.Connect(gain, comp);
+        engine.Connect(comp, engine.DestinationNodeId());
+        engine.StartSource(osc, 0.0);
+
+        std::vector<float> pcm(4800 * 2, 0.0f);
+        engine.RenderFrames(pcm.data(), 4800);
+        float maxAbs = 0.0f;
+        for (float s : pcm)
+        {
+            ASSERT_TRUE(std::isfinite(s));
+            maxAbs = std::max(maxAbs, std::abs(s));
+        }
+        EXPECT_NEAR(maxAbs, 0.1f, 0.002f);
+        engine.Shutdown();
+    }
+
+    // 2) Compressor above threshold attenuates; constant StereoPanner pans left; looping BufferSource wraps cleanly
+    {
+        WebAudioEngine engine;
+        ASSERT_TRUE(engine.Initialize(/*enableHardwareOutput=*/false, 48000));
+        ASSERT_TRUE(engine.Resume());
+
+        const uint32_t bufId = engine.CreateBuffer(1, 64, 48000);
+        std::vector<float> monoSamples(64, 0.8f);
+        ASSERT_TRUE(engine.SetBufferChannelData(bufId, 0, monoSamples.data(), monoSamples.size()));
+
+        const uint32_t src = engine.CreateNode(AudioNodeType::BufferSource);
+        engine.SetSourceBuffer(src, bufId);
+        engine.SetSourceLoop(src, true, 0.0, 0.0);
+        engine.SetParamValue(src, AudioParamId::PlaybackRate, 1.0f);
+
+        const uint32_t panner = engine.CreateNode(AudioNodeType::StereoPanner);
+        engine.SetParamValue(panner, AudioParamId::Pan, -1.0f);
+
+        const uint32_t comp = engine.CreateNode(AudioNodeType::DynamicsCompressor);
+        engine.SetParamValue(comp, AudioParamId::Threshold, -20.0f);
+        engine.SetParamValue(comp, AudioParamId::Knee, 0.0f);
+        engine.SetParamValue(comp, AudioParamId::Ratio, 10.0f);
+        engine.SetParamValue(comp, AudioParamId::Attack, 0.001f);
+
+        engine.Connect(src, panner);
+        engine.Connect(panner, comp);
+        engine.Connect(comp, engine.DestinationNodeId());
+        engine.StartSource(src, 0.0);
+
+        std::vector<float> pcm(4800 * 2, 0.0f);
+        engine.RenderFrames(pcm.data(), 4800);
+        double energyL = 0.0;
+        double energyR = 0.0;
+        for (size_t i = 0; i < 4800; ++i)
+        {
+            ASSERT_TRUE(std::isfinite(pcm[i * 2 + 0]));
+            ASSERT_TRUE(std::isfinite(pcm[i * 2 + 1]));
+            energyL += static_cast<double>(pcm[i * 2 + 0]) * pcm[i * 2 + 0];
+            energyR += static_cast<double>(pcm[i * 2 + 1]) * pcm[i * 2 + 1];
+        }
+        EXPECT_GT(energyL, 1.0);
+        EXPECT_LT(energyR, 1e-6);
+        EXPECT_LT(std::abs(pcm.back()), 0.5f); // hard-compressed well below unattenuated 0.8
+
+        engine.SetOutputMuted(true);
+        EXPECT_TRUE(engine.IsOutputMuted());
+        EXPECT_FLOAT_EQ(engine.LastOutputRms(), 0.0f);
+        engine.SetOutputMuted(false);
+        EXPECT_FALSE(engine.IsOutputMuted());
+
+        engine.Shutdown();
+    }
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGLTextureFlipAndNoDepthPassRenderCleanly)
+{
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_tex_nodepth_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path mainPath = tempDir / "main.mjs";
+    {
+        FILE* f = std::fopen(mainPath.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128, false);
+const rt = new THREE.WebGLRenderTarget(128, 128);
+
+// Initial texture upload (immediately overwritten in the same frame to verify in-place coalescing).
+const data = new Uint8Array([
+    0, 255, 0, 255,   0, 255, 0, 255,
+    0, 255, 0, 255,   0, 255, 0, 255,
+]);
+const tex = new THREE.DataTexture(data, 2, 2);
+tex.magFilter = THREE.NearestFilter;
+tex.minFilter = THREE.NearestFilter;
+tex.needsUpdate = true;
+
+const quadGeo = new THREE.PlaneGeometry(2, 2);
+const pass1Scene = new THREE.Scene();
+const pass1Cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const pass1Mat = new THREE.RawShaderMaterial({
+    vertexShader: `
+        attribute vec3 position;
+        attribute vec2 uv;
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: `
+        precision highp float;
+        uniform sampler2D uTex;
+        varying vec2 vUv;
+        void main() { gl_FragColor = texture2D(uTex, vUv); }
+    `,
+    uniforms: { uTex: { value: tex } },
+    depthTest: true,
+    depthWrite: true,
+});
+pass1Scene.add(new THREE.Mesh(quadGeo, pass1Mat));
+
+const pass2Scene = new THREE.Scene();
+const pass2Mat = new THREE.RawShaderMaterial({
+    vertexShader: `
+        attribute vec3 position;
+        attribute vec2 uv;
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: `
+        precision highp float;
+        uniform sampler2D uRt;
+        varying vec2 vUv;
+        void main() { gl_FragColor = texture2D(uRt, vUv); }
+    `,
+    uniforms: { uRt: { value: rt.texture } },
+    depthTest: false,
+    depthWrite: false,
+});
+pass2Scene.add(new THREE.Mesh(quadGeo, pass2Mat));
+
+renderer.setRenderTarget(rt);
+renderer.render(pass1Scene, pass1Cam);
+
+// Overwrite DataTexture in-place before final pass: row 0 (bottom) = RED, row 1 (top) = BLUE.
+data.set([
+    255, 0, 0, 255,   255, 0, 0, 255,
+    0, 0, 255, 255,   0, 0, 255, 255,
+]);
+tex.needsUpdate = true;
+
+renderer.setRenderTarget(rt);
+renderer.render(pass1Scene, pass1Cam);
+
+// Fullscreen no-depth pass onto primary target
+renderer.setRenderTarget(null);
+renderer.render(pass2Scene, pass1Cam);
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    auto runOnDevice = [&](Rendering::IDevice* dev, const char* backendLabel) {
+        ECS::World world;
+
+        ThreeJsSessionConfig config;
+        config.EntryScript = mainPath;
+        config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+        config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+        config.ProjectRoot = tempDir;
+        config.ShaderCacheRoot = tempDir / (std::string("shader-cache-") + backendLabel);
+        config.Viewport = {1280, 720, 1.0, false};
+        config.DeviceOverride = dev;
+        config.AutoExecuteStandaloneWebGL = true;
+
+        ThreeJsSession session;
+        std::string error;
+        ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << backendLabel << ": " << error;
+        EXPECT_TRUE(session.GetStatus().LastError.empty()) << backendLabel << ": " << session.GetStatus().LastError;
+
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << backendLabel << ": " << error;
+        ASSERT_EQ(outW, 128u);
+        ASSERT_EQ(outH, 128u);
+
+        auto px = [&](uint32_t x, uint32_t y) {
+            const size_t idx = (static_cast<size_t>(y) * outW + x) * 4u;
+            return std::array<uint8_t, 4>{rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]};
+        };
+
+        // Top row (y=16) must be BLUE, bottom row (y=112) must be RED.
+        const auto topPx = px(64, 16);
+        EXPECT_LT(topPx[0], 20u) << backendLabel;
+        EXPECT_GT(topPx[2], 200u) << backendLabel;
+
+        const auto botPx = px(64, 112);
+        EXPECT_GT(botPx[0], 200u) << backendLabel;
+        EXPECT_LT(botPx[2], 20u) << backendLabel;
+
+        session.Stop();
+    };
+
+    if (Rendering::IDevice* vkDev = SharedHeadlessDevice())
+        runOnDevice(vkDev, "Vulkan");
+
+    Rendering::DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = Rendering::GraphicsAPI::Metal;
+    metalDesc.enableSwapchain = false;
+    if (auto metalDev = Rendering::DeviceFactory::CreateDevice(metalDesc);
+        metalDev && metalDev->Initialize(metalDesc) && metalDev->GetAPI() == Rendering::GraphicsAPI::Metal)
+    {
+        runOnDevice(metalDev.get(), "Metal");
+        metalDev->Shutdown();
+    }
+
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsSceneMirrorSyncsHierarchyTransformsBoundsAndTwoWayEdits)
+{
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() /
+        ("lucia_threejs_mirror_test_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path mainPath = tempDir / "main.mjs";
+    {
+        FILE* f = std::fopen(mainPath.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128, false);
+renderer.setClearColor(new THREE.Color(0x000000), 1.0);
+
+const scene = new THREE.Scene();
+scene.name = 'MainTestScene';
+
+const hullGroup = new THREE.Group();
+hullGroup.name = 'HullGroup';
+hullGroup.position.set(2, 3, -5);
+scene.add(hullGroup);
+
+const hullGeo = new THREE.BoxGeometry(2, 4, 6);
+const hullMat = new THREE.ShaderMaterial({
+    vertexShader: `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }`,
+});
+const hullMesh = new THREE.Mesh(hullGeo, hullMat);
+hullMesh.name = 'HullMesh';
+hullGroup.add(hullMesh);
+
+const cam = new THREE.PerspectiveCamera(60, 1.0, 0.2, 250);
+cam.name = 'MainCam';
+cam.position.set(12, 3, 2);
+cam.lookAt(12, 3, -5);
+scene.add(cam);
+
+globalThis.__mirrorProbe = () => ({
+    worldX: hullGroup.matrixWorld.elements[12],
+    groupX: hullGroup.position.x,
+    groupY: hullGroup.position.y,
+    groupZ: hullGroup.position.z,
+});
+
+function animate() {
+    requestAnimationFrame(animate);
+    renderer.render(scene, cam);
+}
+animate();
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    Rendering::IDevice* dev = SharedHeadlessDevice();
+    ASSERT_NE(dev, nullptr);
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = mainPath;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {1280, 720, 1.0, false};
+    config.DeviceOverride = dev;
+    config.AutoExecuteStandaloneWebGL = true;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 4u);
+
+    auto findByName = [&](std::string_view targetName) -> ECS::EntityHandle {
+        ECS::EntityHandle found{};
+        world.Query<ECS::Read<Components::Name>>().Each(
+            [&](ECS::EntityHandle entity, const Components::Name& name) {
+                if (name.View() == targetName)
+                    found = entity;
+            });
+        return found;
+    };
+
+    const ECS::EntityHandle rootEnt = findByName("Three.js Scene");
+    const ECS::EntityHandle groupEnt = findByName("HullGroup");
+    const ECS::EntityHandle meshEnt = findByName("HullMesh");
+    const ECS::EntityHandle camEnt = findByName("MainCam");
+    ASSERT_TRUE(world.IsValid(rootEnt));
+    ASSERT_TRUE(world.IsValid(groupEnt));
+    ASSERT_TRUE(world.IsValid(meshEnt));
+    ASSERT_TRUE(world.IsValid(camEnt));
+
+    EXPECT_FALSE(world.HasComponent<Components::RuntimeOnlyEntity>(rootEnt));
+    for (const ECS::EntityHandle childEnt : {groupEnt, meshEnt, camEnt})
+    {
+        const auto* rt = world.GetComponent<Components::RuntimeOnlyEntity>(childEnt);
+        ASSERT_NE(rt, nullptr);
+        EXPECT_TRUE(rt->Active);
+        EXPECT_TRUE(rt->VisibleInHierarchy);
+    }
+    EXPECT_TRUE(session.WebGLBridge().HasInitialAppCamera());
+    EXPECT_NEAR(session.WebGLBridge().InitialAppCamera().NearClip, 0.2f, 1e-4f);
+    EXPECT_NEAR(session.WebGLBridge().InitialAppCamera().FarClip, 250.0f, 1e-2f);
+
+    const auto* groupParent = world.GetComponent<Components::Parent>(groupEnt);
+    const auto* meshParent = world.GetComponent<Components::Parent>(meshEnt);
+    ASSERT_NE(groupParent, nullptr);
+    ASSERT_NE(meshParent, nullptr);
+    EXPECT_EQ(groupParent->Entity, rootEnt);
+    EXPECT_EQ(meshParent->Entity, groupEnt);
+
+    const auto* groupTf = world.GetComponent<Components::Transform>(groupEnt);
+    ASSERT_NE(groupTf, nullptr);
+    EXPECT_NEAR(groupTf->Position.X, 2.0, 1e-4);
+    EXPECT_NEAR(groupTf->Position.Y, 3.0, 1e-4);
+    EXPECT_NEAR(groupTf->Position.Z, 5.0, 1e-4); // Z reflected into Lucia LH
+
+    const auto* meshBounds = world.GetComponent<Components::LocalBounds>(meshEnt);
+    ASSERT_NE(meshBounds, nullptr);
+    EXPECT_NEAR(meshBounds->Box.center.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(meshBounds->Box.center.y, 0.0f, 1e-4f);
+    EXPECT_NEAR(meshBounds->Box.center.z, 0.0f, 1e-4f);
+    EXPECT_NEAR(meshBounds->Box.halfExtents.x, 1.0f, 1e-4f);
+    EXPECT_NEAR(meshBounds->Box.halfExtents.y, 2.0f, 1e-4f);
+    EXPECT_NEAR(meshBounds->Box.halfExtents.z, 3.0f, 1e-4f);
+    EXPECT_TRUE(session.SceneMirror().IsPickableEntity(meshEnt));
+
+    const auto* ecsCam = world.GetComponent<Components::Camera>(camEnt);
+    ASSERT_NE(ecsCam, nullptr);
+    EXPECT_NEAR(ecsCam->FovY, 60.0f, 1e-3f);
+    EXPECT_NEAR(ecsCam->NearZ, 0.2f, 1e-3f);
+    EXPECT_NEAR(ecsCam->FarZ, 250.0f, 1e-3f);
+
+    // Edit mirrored ECS entity position: cube moves from x=2 to x=12 directly in front of MainCam!
+    auto* mutGroupTf = world.GetComponentForWrite<Components::Transform>(groupEnt);
+    ASSERT_NE(mutGroupTf, nullptr);
+    mutGroupTf->Position.X += 10.0;
+
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+
+    const auto* tfAfter = world.GetComponent<Components::Transform>(groupEnt);
+    ASSERT_NE(tfAfter, nullptr);
+    EXPECT_NEAR(tfAfter->Position.X, 12.0, 1e-4);
+
+    // JS rendered matrixWorld reflects x=12 without compounding, and center pixel shows GREEN HullMesh.
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        "if (Math.abs(globalThis.__mirrorProbe().worldX - 12.0) > 1e-3 || "
+        "Math.abs(globalThis.__mirrorProbe().groupX - 2.0) > 1e-3) throw new Error('Mirror edit mismatch');",
+        "<verify-mirror>", error))
+        << error;
+    {
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+        const size_t idx = (64u * outW + 64u) * 4u;
+        EXPECT_GT(rgba[idx + 1], 200u); // visible green mesh centered at x=12
+    }
+
+    // Disabling the mirrored entity hides the mesh in the Three.js render pass.
+    ECS::Entity(&world, meshEnt).SetEnabled(false);
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    EXPECT_FALSE(ECS::Entity(&world, meshEnt).IsEnabled());
+    {
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+        const size_t idx = (64u * outW + 64u) * 4u;
+        EXPECT_LT(rgba[idx + 1], 20u); // hidden mesh reveals black clear
+    }
+
+    session.Stop();
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 0u);
+    EXPECT_FALSE(world.IsValid(rootEnt));
+    EXPECT_FALSE(world.IsValid(groupEnt));
+    EXPECT_FALSE(world.IsValid(meshEnt));
+    EXPECT_FALSE(world.IsValid(camEnt));
+
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, EditCameraOverrideRendersFromExternalLuciaCamera)
+{
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() /
+        ("lucia_threejs_editcam_test_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path mainPath = tempDir / "main.mjs";
+    {
+        FILE* f = std::fopen(mainPath.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128, false);
+renderer.setClearColor(new THREE.Color(0x0000ff), 1.0);
+
+const scene = new THREE.Scene();
+const cube = new THREE.Mesh(
+    new THREE.BoxGeometry(8, 8, 8),
+    new THREE.ShaderMaterial({
+        vertexShader: `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }`,
+    })
+);
+cube.position.set(0, 0, -5);
+scene.add(cube);
+
+const cam = new THREE.PerspectiveCamera(60, 1.0, 0.1, 100.0);
+cam.position.set(0, 0, 5);
+cam.lookAt(0, 0, -5);
+scene.add(cam);
+
+function animate() {
+    requestAnimationFrame(animate);
+    renderer.render(scene, cam);
+}
+animate();
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    Rendering::IDevice* dev = SharedHeadlessDevice();
+    ASSERT_NE(dev, nullptr);
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = mainPath;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {1280, 720, 1.0, false};
+    config.DeviceOverride = dev;
+    config.AutoExecuteStandaloneWebGL = true;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.WebGLBridge().HasInitialAppCamera());
+
+    auto centerPx = [&]() -> std::array<uint8_t, 4> {
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        if (!session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error) || outW != 128u || outH != 128u)
+            return {0, 0, 0, 0};
+        const size_t idx = (64u * outW + 64u) * 4u;
+        return {rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]};
+    };
+
+    // Frame 0 uses app camera looking at red cube (-Z) -> center pixel must be bright RED.
+    const auto appPx = centerPx();
+    EXPECT_GT(appPx[0], 200u);
+    EXPECT_LT(appPx[2], 30u);
+
+    // Override camera to look in +Z (away from cube): center pixel must become clear BLUE.
+    EditCameraOverride ov{};
+    ov.Enabled = true;
+    // Rotate 180 degrees around Y: right = (-1,0,0), up = (0,1,0), back = (0,0,-1), eye = (0,0,5).
+    ov.ViewMatrix[0] = -1.0f;
+    ov.ViewMatrix[5] = 1.0f;
+    ov.ViewMatrix[10] = -1.0f;
+    ov.ViewMatrix[14] = 5.0f;
+    ov.ViewMatrix[15] = 1.0f;
+    ov.CameraPosition[2] = 5.0f;
+    ov.CameraPosition[3] = 1.0f;
+    const float tanHalf = std::tan(60.0f * 0.5f * 3.14159265f / 180.0f);
+    const float n = 0.1f;
+    const float f = 100.0f;
+    std::fill(std::begin(ov.ProjectionMatrix), std::end(ov.ProjectionMatrix), 0.0f);
+    ov.ProjectionMatrix[0] = 1.0f / tanHalf;
+    ov.ProjectionMatrix[5] = 1.0f / tanHalf;
+    ov.ProjectionMatrix[10] = -(f + n) / (f - n);
+    ov.ProjectionMatrix[11] = -1.0f;
+    ov.ProjectionMatrix[14] = -(2.0f * f * n) / (f - n);
+
+    session.WebGLBridge().SetEditCameraOverride(ov);
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+
+    const auto editPx = centerPx();
+    EXPECT_LT(editPx[0], 30u);
+    EXPECT_GT(editPx[2], 200u);
+
+    // Clearing override restores app camera looking back at the red cube.
+    session.WebGLBridge().ClearEditCameraOverride();
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+
+    const auto restoredPx = centerPx();
+    EXPECT_GT(restoredPx[0], 200u);
+    EXPECT_LT(restoredPx[2], 30u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsSceneEditsPersistAcrossSceneSaveAndReload)
+{
+    RegisterThreeJsSceneComponentAndSchema();
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() /
+        ("lucia_threejs_persist_test_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path mainPath = tempDir / "main.mjs";
+    const std::filesystem::path scenePath = tempDir / "SavedThreeJs.scene";
+    {
+        FILE* f = std::fopen(mainPath.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128, false);
+renderer.setClearColor(new THREE.Color(0x000000), 1.0);
+
+const scene = new THREE.Scene();
+const hullGroup = new THREE.Group();
+hullGroup.name = 'HullGroup';
+hullGroup.position.set(2, 0, 0);
+scene.add(hullGroup);
+
+const hullMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(2, 2, 2),
+    new THREE.ShaderMaterial({
+        vertexShader: `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }`,
+    })
+);
+hullMesh.name = 'HullMesh';
+hullGroup.add(hullMesh);
+
+const extraMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(2, 2, 2),
+    new THREE.ShaderMaterial({
+        vertexShader: `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }`,
+    })
+);
+extraMesh.name = 'ExtraMesh';
+extraMesh.position.set(12, 0, 0);
+scene.add(extraMesh);
+
+const cam = new THREE.PerspectiveCamera(60, 1.0, 0.1, 100.0);
+cam.name = 'MainCam';
+cam.position.set(12, 0, 5);
+cam.lookAt(12, 0, 0);
+scene.add(cam);
+
+globalThis.__persistProbe = () => ({
+    worldX: hullMesh.matrixWorld.elements[12],
+    hullVisible: hullMesh.visible,
+    extraVisible: extraMesh.visible,
+});
+
+function animate() {
+    requestAnimationFrame(animate);
+    renderer.render(scene, cam);
+}
+animate();
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    Rendering::IDevice* dev = SharedHeadlessDevice();
+    ASSERT_NE(dev, nullptr);
+
+    // 1. Author worldA with "Three.js Scene" root carrying Components::ThreeJsScene
+    ECS::World worldA;
+    const ECS::EntityHandle rootA = worldA.CreateEntity();
+    ASSERT_TRUE(worldA.IsValid(rootA));
+    worldA.AddComponentImmediate(rootA, Components::Transform{});
+    worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
+    Components::ThreeJsScene sceneCompA{};
+    CopyFixedString(sceneCompA.EntryScript, Components::ThreeJsScene::kPathCapacity, mainPath.string());
+    sceneCompA.AutoStart = true;
+    worldA.AddComponentImmediate(rootA, sceneCompA);
+
+    ThreeJsSessionConfig configA;
+    configA.EntryScript = mainPath;
+    configA.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    configA.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    configA.ProjectRoot = tempDir;
+    configA.ShaderCacheRoot = tempDir / "shader-cache-a";
+    configA.Viewport = {128, 128, 1.0, false};
+    configA.DeviceOverride = dev;
+    configA.AutoExecuteStandaloneWebGL = true;
+    configA.MirrorRootEntity = rootA;
+
+    ThreeJsSession sessionA;
+    std::string error;
+    ASSERT_TRUE(sessionA.Start(configA, worldA, nullptr, nullptr, error)) << error;
+
+    auto findByName = [](ECS::World& w, std::string_view targetName) -> ECS::EntityHandle {
+        ECS::EntityHandle found{};
+        w.Query<ECS::Read<Components::Name>>().IncludeDisabled().Each(
+            [&](ECS::EntityHandle entity, const Components::Name& name) {
+                if (name.View() == targetName)
+                    found = entity;
+            });
+        return found;
+    };
+
+    const ECS::EntityHandle groupA = findByName(worldA, "HullGroup");
+    const ECS::EntityHandle meshA = findByName(worldA, "HullMesh");
+    const ECS::EntityHandle extraA = findByName(worldA, "ExtraMesh");
+    ASSERT_TRUE(worldA.IsValid(groupA));
+    ASSERT_TRUE(worldA.IsValid(meshA));
+    ASSERT_TRUE(worldA.IsValid(extraA));
+
+    EXPECT_FALSE(worldA.HasComponent<Components::RuntimeOnlyEntity>(rootA));
+    for (const ECS::EntityHandle ch : {groupA, meshA, extraA})
+    {
+        const auto* rt = worldA.GetComponent<Components::RuntimeOnlyEntity>(ch);
+        ASSERT_NE(rt, nullptr);
+        EXPECT_TRUE(rt->VisibleInHierarchy);
+    }
+
+    // Move HullGroup (2 -> 12), hide HullMesh, and delete ExtraMesh.
+    auto* tfGroupA = worldA.GetComponentForWrite<Components::Transform>(groupA);
+    ASSERT_NE(tfGroupA, nullptr);
+    tfGroupA->Position.X += 10.0;
+    ECS::Entity(&worldA, meshA).SetEnabled(false);
+    worldA.DestroyEntityImmediate(extraA);
+
+    ASSERT_TRUE(sessionA.Tick(1.0f / 60.0f, error)) << error;
+    ASSERT_TRUE(sessionA.Tick(1.0f / 60.0f, error)) << error;
+
+    const auto* savedCompA = worldA.GetComponent<Components::ThreeJsScene>(rootA);
+    ASSERT_NE(savedCompA, nullptr);
+    EXPECT_EQ(savedCompA->OverrideCount, 3u);
+
+    // Save worldA to .scene and verify proxy entities are NOT serialized into the file.
+    Scene::SceneWriteOptions writeOpts{};
+    writeOpts.ensureSceneEntityTags = true;
+    const Scene::SceneIOResult writeRes = Scene::WriteSceneFile(worldA, scenePath, writeOpts);
+    ASSERT_TRUE(static_cast<bool>(writeRes)) << (writeRes.Error ? writeRes.Error->message : "unknown save error");
+
+    std::ifstream inScene(scenePath);
+    ASSERT_TRUE(inScene.is_open());
+    std::stringstream ss;
+    ss << inScene.rdbuf();
+    const std::string sceneText = ss.str();
+    EXPECT_NE(sceneText.find("ThreeJsScene.entryScript"), std::string::npos);
+    EXPECT_NE(sceneText.find("ThreeJsScene.overrides.count = 3"), std::string::npos);
+    EXPECT_NE(sceneText.find("Name.value = \"Three.js Scene\""), std::string::npos);
+    EXPECT_EQ(sceneText.find("Name.value = \"HullGroup\""), std::string::npos);
+    EXPECT_EQ(sceneText.find("Name.value = \"HullMesh\""), std::string::npos);
+    EXPECT_EQ(sceneText.find("Name.value = \"ExtraMesh\""), std::string::npos);
+    EXPECT_EQ(sceneText.find("Name.value = \"MainCam\""), std::string::npos);
+
+    sessionA.Stop();
+    EXPECT_TRUE(worldA.IsValid(rootA)); // Authored root survives mirror Shutdown()
+
+    // 2. Load SavedThreeJs.scene into brand-new worldB and verify authored root + overrides restored cleanly.
+    ECS::World worldB;
+    const Scene::SceneInstantiateResult readRes = Scene::ReadSceneInto(worldB, scenePath);
+    ASSERT_TRUE(static_cast<bool>(readRes)) << (readRes.Error ? readRes.Error->message : "unknown read error");
+
+    const ECS::EntityHandle rootB = findByName(worldB, "Three.js Scene");
+    ASSERT_TRUE(worldB.IsValid(rootB));
+    EXPECT_FALSE(worldB.HasComponent<Components::RuntimeOnlyEntity>(rootB));
+    EXPECT_FALSE(worldB.IsValid(findByName(worldB, "HullGroup")));
+    EXPECT_FALSE(worldB.IsValid(findByName(worldB, "HullMesh")));
+
+    const auto* loadedCompB = worldB.GetComponent<Components::ThreeJsScene>(rootB);
+    ASSERT_NE(loadedCompB, nullptr);
+    EXPECT_EQ(ViewFixedString(loadedCompB->EntryScript, Components::ThreeJsScene::kPathCapacity), mainPath.string());
+    EXPECT_TRUE(loadedCompB->AutoStart);
+    EXPECT_EQ(loadedCompB->OverrideCount, 3u);
+
+    // 3. Boot sessionB against loaded rootB: overrides replay immediately with zero 1-frame flash.
+    ThreeJsSessionConfig configB = configA;
+    configB.ShaderCacheRoot = tempDir / "shader-cache-b";
+    configB.MirrorRootEntity = rootB;
+
+    ThreeJsSession sessionB;
+    ASSERT_TRUE(sessionB.Start(configB, worldB, nullptr, nullptr, error)) << error;
+
+    const ECS::EntityHandle groupB = findByName(worldB, "HullGroup");
+    const ECS::EntityHandle meshB = findByName(worldB, "HullMesh");
+    const ECS::EntityHandle extraB = findByName(worldB, "ExtraMesh");
+    ASSERT_TRUE(worldB.IsValid(groupB));
+    ASSERT_TRUE(worldB.IsValid(meshB));
+    EXPECT_FALSE(worldB.IsValid(extraB)); // Deleted node stays deleted across save/load!
+
+    const auto* tfGroupB = worldB.GetComponent<Components::Transform>(groupB);
+    ASSERT_NE(tfGroupB, nullptr);
+    EXPECT_NEAR(tfGroupB->Position.X, 12.0, 1e-3);
+    EXPECT_FALSE(ECS::Entity(&worldB, meshB).IsEnabled()); // Visibility override preserved!
+
+    ASSERT_TRUE(sessionB.JsRuntime().EvaluateScript(
+        "const p = globalThis.__persistProbe(); "
+        "if (Math.abs(p.worldX - 12.0) > 1e-3) throw new Error('Expected worldX=12, got ' + p.worldX);",
+        "<verify-persist>", error))
+        << error;
+
+    // Both HullMesh (hidden) and ExtraMesh (deleted) stay absent -> center pixel stays black.
+    {
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(sessionB.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+        const size_t idx = (64u * outW + 64u) * 4u;
+        EXPECT_LT(rgba[idx + 0], 20u);
+        EXPECT_LT(rgba[idx + 1], 20u);
+    }
+
+    // Re-enabling HullMesh makes the moved GREEN box at X=12 appear centered in front of MainCam!
+    ECS::Entity(&worldB, meshB).SetEnabled(true);
+    ASSERT_TRUE(sessionB.Tick(1.0f / 60.0f, error)) << error;
+    {
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(sessionB.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+        const size_t idx = (64u * outW + 64u) * 4u;
+        EXPECT_GT(rgba[idx + 1], 200u);
+    }
+
+    sessionB.Stop();
+    EXPECT_TRUE(worldB.IsValid(rootB));
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, VirtualClockPauseFreezesAnimationAndResumesWithoutJump)
+{
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() /
+        ("lucia_threejs_clockpause_test_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path mainPath = tempDir / "main.mjs";
+    {
+        FILE* f = std::fopen(mainPath.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(64, 64, false);
+
+const scene = new THREE.Scene();
+const box = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.ShaderMaterial({
+        vertexShader: `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `void main() { gl_FragColor = vec4(1.0); }`,
+    })
+);
+box.name = 'AnimatedBox';
+scene.add(box);
+
+const cam = new THREE.PerspectiveCamera(60, 1.0, 0.1, 100.0);
+cam.name = 'MainCam';
+cam.position.set(0, 0, 5);
+scene.add(cam);
+
+const clock = new THREE.Clock();
+let simTime = 0;
+let lastMs = 0;
+
+globalThis.__clockProbe = () => ({
+    simTime,
+    elapsed: clock.getElapsedTime(),
+    rotY: box.rotation.y,
+    worldX: box.matrixWorld.elements[12],
+});
+
+function animate(ms) {
+    const first = lastMs === 0;
+    const delta = first ? 1 / 60 : Math.max(0, (ms - lastMs) * 0.001);
+    lastMs = ms;
+    const dt = clock.getDelta();
+    simTime += delta + dt * 0.0;
+    box.rotation.y = simTime;
+    box.position.x = simTime;
+    renderer.render(scene, cam);
+    requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    Rendering::IDevice* dev = SharedHeadlessDevice();
+    ASSERT_NE(dev, nullptr);
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = mainPath;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, false};
+    config.DeviceOverride = dev;
+    config.AutoExecuteStandaloneWebGL = true;
+    config.StartPaused = true;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().ClockPaused);
+    EXPECT_GE(session.GetStatus().FrameCount, 1u);
+
+    auto readProbe = [&](double& outSim, double& outElapsed, double& outRotY, double& outWorldX) {
+        ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+            "globalThis.__cp = globalThis.__clockProbe();", "<probe>", error))
+            << error;
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue cp = JS_GetPropertyStr(ctx, g, "__cp");
+        auto getF = [&](const char* key) {
+            JSValue v = JS_GetPropertyStr(ctx, cp, key);
+            double d = 0.0;
+            JS_ToFloat64(ctx, &d, v);
+            JS_FreeValue(ctx, v);
+            return d;
+        };
+        outSim = getF("simTime");
+        outElapsed = getF("elapsed");
+        outRotY = getF("rotY");
+        outWorldX = getF("worldX");
+        JS_FreeValue(ctx, cp);
+        JS_FreeValue(ctx, g);
+    };
+
+    double initSim = 0.0, initElapsed = 0.0, initRotY = 0.0, initWorldX = 0.0;
+    readProbe(initSim, initElapsed, initRotY, initWorldX);
+
+    // Tick 5 times while paused with real wall-time delays: animation must stay frozen.
+    for (int i = 0; i < 5; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        ASSERT_TRUE(session.Tick(0.0f, error)) << error;
+    }
+    double pSim = 0.0, pElapsed = 0.0, pRotY = 0.0, pWorldX = 0.0;
+    readProbe(pSim, pElapsed, pRotY, pWorldX);
+    EXPECT_DOUBLE_EQ(pSim, initSim);
+    EXPECT_DOUBLE_EQ(pElapsed, initElapsed);
+    EXPECT_DOUBLE_EQ(pRotY, initRotY);
+
+    // Mirror edits still apply live while virtual clock is frozen!
+    ECS::EntityHandle boxEnt{};
+    world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle e, const Components::Name& name) {
+        if (name.View() == "AnimatedBox")
+            boxEnt = e;
+    });
+    ASSERT_TRUE(world.IsValid(boxEnt));
+    auto* boxTf = world.GetComponentForWrite<Components::Transform>(boxEnt);
+    ASSERT_NE(boxTf, nullptr);
+    boxTf->Position.X += 5.0;
+    ASSERT_TRUE(session.Tick(0.0f, error)) << error;
+    readProbe(pSim, pElapsed, pRotY, pWorldX);
+    EXPECT_NEAR(pWorldX, initWorldX + 5.0, 1e-3);
+    EXPECT_DOUBLE_EQ(pSim, initSim);
+
+    // Unpause (Play): animation advances smoothly without jumping over the ~90ms paused wall time!
+    session.Shims().SetClockPaused(false);
+    EXPECT_FALSE(session.GetStatus().ClockPaused);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    double runSim = 0.0, runElapsed = 0.0, runRotY = 0.0, runWorldX = 0.0;
+    readProbe(runSim, runElapsed, runRotY, runWorldX);
+    EXPECT_GT(runSim, initSim + 0.015);
+    EXPECT_LT(runSim, initSim + 0.25); // no jump across paused wall time
+    EXPECT_GT(runElapsed, initElapsed + 0.015);
+
+    // Re-pause (Pause button): settle one frame at T_pause, then verify subsequent ticks stay frozen cleanly.
+    session.Shims().SetClockPaused(true);
+    EXPECT_TRUE(session.GetStatus().ClockPaused);
+    ASSERT_TRUE(session.Tick(0.0f, error)) << error;
+    readProbe(initSim, initElapsed, initRotY, initWorldX);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    ASSERT_TRUE(session.Tick(0.0f, error)) << error;
+    readProbe(pSim, pElapsed, pRotY, pWorldX);
+    EXPECT_DOUBLE_EQ(pSim, initSim);
+    EXPECT_DOUBLE_EQ(pElapsed, initElapsed);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGLReversedZResolvesThinLayerSeparationAndAnisotropy)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless IDevice unavailable";
+    if (!Rendering::ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "ShaderCompileService compiler unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_reversed_z_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "reversed_z.mjs";
+    {
+        FILE* f = std::fopen(entryJs.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128, false);
+
+// 1. Depth-only shadow target (PerspectiveCamera near=1, far=11 -> quad at z=-5 writes Forward-Z ~0.88)
+const depthTex = new THREE.DepthTexture(64, 64);
+depthTex.minFilter = depthTex.magFilter = THREE.NearestFilter;
+const depthRt = new THREE.WebGLRenderTarget(64, 64, { depthTexture: depthTex });
+const depthCam = new THREE.PerspectiveCamera(60, 1.0, 1.0, 11.0);
+depthCam.position.set(0, 0, 0);
+const depthScene = new THREE.Scene();
+const depthQuad = new THREE.Mesh(
+    new THREE.PlaneGeometry(40, 40),
+    new THREE.MeshDepthMaterial()
+);
+depthQuad.position.set(0, 0, -5.0);
+depthScene.add(depthQuad);
+
+// 2. Repeating texture with anisotropy = 4 to exercise ConfigureTexture/ResolveSampler anisotropy wiring
+const texData = new Uint8Array([
+    255, 255, 255, 255,  64, 64, 64, 255,
+    64, 64, 64, 255,     255, 255, 255, 255,
+]);
+const anisoTex = new THREE.DataTexture(texData, 2, 2, THREE.RGBAFormat);
+anisoTex.wrapS = anisoTex.wrapT = THREE.RepeatWrapping;
+anisoTex.minFilter = THREE.LinearMipmapLinearFilter;
+anisoTex.magFilter = THREE.LinearFilter;
+anisoTex.generateMipmaps = true;
+anisoTex.anisotropy = 4;
+anisoTex.needsUpdate = true;
+
+// 3. Main PerspectiveCamera matching storm-passage (near=0.11, far=1900)
+const cam = new THREE.PerspectiveCamera(44, 1.0, 0.11, 1900.0);
+cam.position.set(0, 0, 0);
+const mainScene = new THREE.Scene();
+
+const frontMat = new THREE.ShaderMaterial({
+    uniforms: {
+        uDepth: { value: depthTex },
+        uTex: { value: anisoTex },
+    },
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        uniform sampler2D uDepth;
+        uniform sampler2D uTex;
+        varying vec2 vUv;
+        void main() {
+            float d = texture2D(uDepth, vec2(0.5, 0.5)).r;
+            float t = texture2D(uTex, vUv * 4.0).r;
+            gl_FragColor = vec4(0.0, 0.85 + 0.1 * t, d, 1.0);
+        }
+    `,
+});
+const backMat = new THREE.ShaderMaterial({
+    vertexShader: `
+        void main() {
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        void main() {
+            gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);
+        }
+    `,
+});
+
+const frontQuad = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), frontMat);
+frontQuad.position.set(0, 0, -220.000);
+frontQuad.renderOrder = 0;
+
+// 7 mm behind frontQuad (matching storm-passage cabin.ts glass vs rubber separation), drawn AFTER frontQuad
+const backQuad = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), backMat);
+backQuad.position.set(0, 0, -220.007);
+backQuad.renderOrder = 1;
+
+mainScene.add(frontQuad);
+mainScene.add(backQuad);
+
+renderer.setRenderTarget(depthRt);
+renderer.render(depthScene, depthCam);
+renderer.setRenderTarget(null);
+renderer.render(mainScene, cam);
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport.Width = 128;
+    config.Viewport.Height = 128;
+    config.Viewport.EnableHardwareAudio = false;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().LastError.empty()) << session.GetStatus().LastError;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+    ASSERT_EQ(rgba.size(), static_cast<size_t>(128 * 128 * 4));
+
+    // Center pixel must come from frontQuad (green + Forward-Z depth in B ~ 0.88*255), NEVER backQuad (red).
+    const size_t centerIdx = (64u * 128u + 64u) * 4u;
+    EXPECT_LT(rgba[centerIdx + 0], 20u);
+    EXPECT_GT(rgba[centerIdx + 1], 200u);
+    EXPECT_GT(rgba[centerIdx + 2], 195u);
+    EXPECT_LT(rgba[centerIdx + 2], 245u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGLColorPlusDepthAndMrtRenderTargets)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_mrt_depth_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.mjs";
+    {
+        FILE* f = std::fopen(entryJs.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        static constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128);
+
+// Part A: Simultaneous color + depthTexture render target
+const sceneA = new THREE.Scene();
+const camA = new THREE.PerspectiveCamera(60, 1, 0.5, 20);
+camA.position.z = 4;
+camA.updateMatrixWorld();
+
+const quadMatA = new THREE.ShaderMaterial({
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        void main() {
+            gl_FragColor = vec4(0.95, 0.1, 0.1, 1.0);
+        }
+    `,
+});
+const meshA = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), quadMatA);
+sceneA.add(meshA);
+
+const rtColorDepth = new THREE.WebGLRenderTarget(128, 128, {
+    depthBuffer: true,
+});
+rtColorDepth.depthTexture = new THREE.DepthTexture(128, 128);
+
+// Part B: 2-attachment MRT render target using gl_FragData[0..1]
+const mrtScene = new THREE.Scene();
+const mrtCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+mrtCam.position.z = 1;
+const mrtMat = new THREE.ShaderMaterial({
+    vertexShader: `
+        void main() {
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        void main() {
+            gl_FragData[0] = vec4(0.9, 0.05, 0.05, 1.0);
+            gl_FragData[1] = vec4(0.05, 0.1, 0.92, 1.0);
+        }
+    `,
+});
+mrtScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mrtMat));
+
+const rtMrt = new THREE.WebGLRenderTarget(128, 128, {
+    count: 2,
+    depthBuffer: false,
+});
+
+// Composite pass sampling rtColorDepth (color.r + depth.r) on left half,
+// and rtMrt (textures[0].r + textures[1].b) on right half.
+const compScene = new THREE.Scene();
+const compMat = new THREE.ShaderMaterial({
+    uniforms: {
+        tCdColor: { value: rtColorDepth.texture },
+        tCdDepth: { value: rtColorDepth.depthTexture },
+        tMrt0: { value: rtMrt.textures[0] },
+        tMrt1: { value: rtMrt.textures[1] },
+    },
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        uniform sampler2D tCdColor;
+        uniform sampler2D tCdDepth;
+        uniform sampler2D tMrt0;
+        uniform sampler2D tMrt1;
+        varying vec2 vUv;
+        void main() {
+            if (vUv.x < 0.5) {
+                float r = texture2D(tCdColor, vUv).r;
+                float d = texture2D(tCdDepth, vUv).r;
+                gl_FragColor = vec4(r, 0.0, d, 1.0);
+            } else {
+                float m0 = texture2D(tMrt0, vUv).r;
+                float m1 = texture2D(tMrt1, vUv).b;
+                gl_FragColor = vec4(m0, m1, 0.0, 1.0);
+            }
+        }
+    `,
+});
+compScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compMat));
+
+globalThis.__render = () => {
+    renderer.setRenderTarget(rtColorDepth);
+    renderer.render(sceneA, camA);
+    renderer.setRenderTarget(rtMrt);
+    renderer.render(mrtScene, mrtCam);
+    renderer.setRenderTarget(null);
+    renderer.render(compScene, mrtCam);
+};
+globalThis.__render();
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport.Width = 128;
+    config.Viewport.Height = 128;
+    config.Viewport.EnableHardwareAudio = false;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().LastError.empty()) << session.GetStatus().LastError;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+
+    // Left half: simultaneous color R (~0.95) and non-trivial Forward-Z depth in B
+    const size_t leftIdx = (64u * 128u + 32u) * 4u;
+    EXPECT_GT(rgba[leftIdx + 0], 210u);
+    EXPECT_LT(rgba[leftIdx + 1], 20u);
+    EXPECT_GT(rgba[leftIdx + 2], 40u);
+    EXPECT_LT(rgba[leftIdx + 2], 250u);
+
+    // Right half: MRT attachment 0 (.r in R) + MRT attachment 1 (.b in G)
+    const size_t rightIdx = (64u * 128u + 96u) * 4u;
+    EXPECT_GT(rgba[rightIdx + 0], 200u);
+    EXPECT_GT(rgba[rightIdx + 1], 200u);
+    EXPECT_LT(rgba[rightIdx + 2], 20u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGLMotionBlurPassBlursMovingCameraPreservesStatic)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_motion_blur_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.mjs";
+    {
+        FILE* f = std::fopen(entryJs.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        static constexpr const char* kScript = R"JS(
+import * as THREE from 'three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(128, 128);
+renderer.setClearColor(0x000000, 1.0);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 50);
+camera.position.set(0, 0, 5);
+camera.updateMatrixWorld();
+
+const whiteQuad = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.2, 6.0),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+);
+scene.add(whiteQuad);
+
+globalThis.__cam = camera;
+globalThis.__render = () => {
+    camera.updateMatrixWorld();
+    renderer.render(scene, camera);
+};
+globalThis.__render();
+)JS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport.Width = 128;
+    config.Viewport.Height = 128;
+    config.Viewport.EnableHardwareAudio = false;
+
+    ThreeJsSession session;
+    std::string error;
+    WebGLMotionBlurSettings mb{};
+    mb.Enabled = true;
+    mb.Intensity = 1.0f;
+    mb.MaxVelocityPixels = 32.0f;
+    mb.SampleCount = 12;
+    mb.VelocityThreshold = 0.5f;
+    mb.DepthWeight = 0.0f;
+    session.WebGLRenderer().SetMotionBlurSettings(mb);
+
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().LastError.empty()) << session.GetStatus().LastError;
+
+    // Frame 1 at identical static camera pose -> zero velocity, edges must remain sharp
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("globalThis.__render();", "<mb-static>", error)) << error;
+    ASSERT_TRUE(session.WebGLRenderer().ExecuteStandalone(error)) << error;
+
+    std::vector<uint8_t> staticRgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(staticRgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+
+    int staticIntermediateCount = 0;
+    for (uint32_t x = 0; x < 128u; ++x)
+    {
+        const uint8_t r = staticRgba[(64u * 128u + x) * 4u];
+        if (r > 15u && r < 240u)
+            ++staticIntermediateCount;
+    }
+    EXPECT_LE(staticIntermediateCount, 2) << "static camera should not introduce motion blur";
+
+    // Frame 2 with camera shifted horizontally -> velocity present across edge, creating intermediate blur pixels
+    ASSERT_TRUE(
+        session.JsRuntime().EvaluateScript("globalThis.__cam.position.x = 0.6; globalThis.__render();", "<mb-move>",
+                                           error))
+        << error;
+    ASSERT_TRUE(session.WebGLRenderer().ExecuteStandalone(error)) << error;
+
+    std::vector<uint8_t> movedRgba;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(movedRgba, outW, outH, error)) << error;
+
+    int movedIntermediateCount = 0;
+    for (uint32_t x = 0; x < 128u; ++x)
+    {
+        const uint8_t r = movedRgba[(64u * 128u + x) * 4u];
+        if (r > 15u && r < 240u)
+            ++movedIntermediateCount;
+    }
+    EXPECT_GT(movedIntermediateCount, staticIntermediateCount + 2)
+        << "moving camera must blur the high-contrast edge";
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, ThreeRtPathAndWebGpuSamplesRunNatively)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_threert_ts_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryTs = tempDir / "scene.ts";
+    {
+        FILE* f = std::fopen(entryTs.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        static constexpr const char* kScript = R"TS(
+import type { Scene } from 'three';
+import * as THREE from '@threert/three';
+import { getCanvas, setupScene } from '@threert/scene';
+import { WebGPURenderer, MeshBasicNodeMaterial } from 'three/webgpu';
+import { color, float, pass } from 'three/tsl';
+
+interface RenderOpts {
+    hex: number;
+    useAlpha?: boolean;
+}
+
+type ColorCode = number;
+
+function pickHex(opts: RenderOpts, fallback: number = 0x11cc44): ColorCode {
+    return (opts.hex ? opts.hex : fallback) as number;
+}
+
+const canvas = getCanvas();
+const ctx2d = document.createElement('canvas').getContext('2d');
+if (ctx2d) {
+    ctx2d.fillStyle = '#00ff44';
+    ctx2d.fillRect(0, 0, 16, 16);
+}
+
+const renderer = new WebGPURenderer({ canvas });
+const scene: Scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+camera.position.z = 2;
+
+const tint: ColorCode = pickHex({ hex: 0x22dd55 });
+const mat = new MeshBasicNodeMaterial({ colorNode: color(tint) });
+const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), mat);
+scene.add(mesh);
+
+const _p = pass(scene, camera);
+const _f = float(1.0).mul(0.5);
+void setupScene;
+void _p;
+void _f;
+
+(async () => {
+    await renderer.init();
+    await renderer.renderAsync(scene, camera);
+    if (typeof __native !== 'undefined' && __native.sys && typeof __native.sys.exit === 'function') {
+        __native.sys.exit(42);
+    }
+})();
+)TS";
+        std::fwrite(kScript, 1, std::strlen(kScript), f);
+        std::fclose(f);
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryTs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport.Width = 128;
+    config.Viewport.Height = 128;
+    config.Viewport.EnableHardwareAudio = false;
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().LastError.empty()) << session.GetStatus().LastError;
+
+    // Drain microtasks to finish async `await renderer.init(); await renderer.renderAsync(...)`
+    ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+
+    const size_t centerIdx = (64u * 128u + 64u) * 4u;
+    EXPECT_GT(rgba[centerIdx + 1], 170u);
+    EXPECT_LT(rgba[centerIdx + 0], 80u);
+
+    EXPECT_TRUE(session.JsRuntime().EvaluateScript(
+        "if (globalThis.__threertExitCode !== 42) throw new Error('exit code mismatch: ' + globalThis.__threertExitCode);",
+        "<check-threert-exit>", error))
+        << error;
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, PlatformShimsWebpDecodeWorkerAndAudioWorklet)
+{
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_phase3_shims_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    // 4x4 lossless VP8L WebP: top 2 rows pure red (255,0,0,255), bottom 2 rows pure blue (0,0,255,255).
+    static constexpr uint8_t kWebp4x4[] = {
+        0x52, 0x49, 0x46, 0x46, 0x1e, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56,
+        0x50, 0x38, 0x4c, 0x12, 0x00, 0x00, 0x00, 0x2f, 0x03, 0xc0, 0x00, 0x00, 0x0f,
+        0x10, 0xf3, 0xbf, 0xff, 0xf3, 0x1f, 0x0e, 0xe6, 0x21, 0xa2, 0xff, 0x31,
+    };
+    {
+        std::ofstream wf(tempDir / "test.webp", std::ios::binary | std::ios::trunc);
+        wf.write(reinterpret_cast<const char*>(kWebp4x4), sizeof(kWebp4x4));
+        std::ofstream worker(tempDir / "square_worker.js", std::ios::binary | std::ios::trunc);
+        worker << R"JS(
+self.onmessage = function(ev) {
+    const arr = ev.data.values;
+    const out = new Float32Array(arr.length);
+    for (let i = 0; i < arr.length; ++i) out[i] = arr[i] * arr[i];
+    self.postMessage({ squared: out });
+};
+)JS";
+        std::ofstream worklet(tempDir / "tone_worklet.js", std::ios::binary | std::ios::trunc);
+        worklet << R"JS(
+class ToneGenProcessor extends AudioWorkletProcessor {
+    process(_inputs, outputs) {
+        const L = outputs[0][0];
+        const R = outputs[0][1];
+        for (let i = 0; i < L.length; ++i) {
+            L[i] = 0.5;
+            R[i] = -0.5;
+        }
+        return true;
+    }
+}
+registerProcessor('tone-gen', ToneGenProcessor);
+)JS";
+    }
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+globalThis.__phase3Result = { webpOk: false, readerOk: false, workerOk: false, topRed: 0, botBlue: 0 };
+
+(async () => {
+    // 1. WebP decode via Image + Apple ImageIO + orientation check
+    await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            globalThis.__phase3Result.topRed = img.__luciaRgba[0];
+            const lastRowIdx = (3 * 4) * 4;
+            globalThis.__phase3Result.botBlue = img.__luciaRgba[lastRowIdx + 2];
+            globalThis.__phase3Result.webpOk =
+                img.width === 4 && img.height === 4 &&
+                img.__luciaRgba[0] > 220 && img.__luciaRgba[2] < 30 &&
+                img.__luciaRgba[lastRowIdx + 2] > 220 && img.__luciaRgba[lastRowIdx + 0] < 30;
+            resolve();
+        };
+        img.onerror = () => reject(new Error('webp Image.onload failed'));
+        img.src = 'test.webp';
+    });
+
+    // 2. fetch + Response.body.getReader()
+    const resp = await fetch('test.webp');
+    const reader = resp.body.getReader();
+    let totalBytes = 0;
+    while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        totalBytes += chunk.value.byteLength;
+    }
+    globalThis.__phase3Result.readerOk = resp.ok && totalBytes === 38 && resp.headers.get('content-type') === 'image/webp';
+
+    // 2b. DOM innerHTML fragment parsing, dataset kebab-to-camelCase, descendant querySelector
+    const panel = document.createElement('div');
+    panel.id = 'panel';
+    panel.innerHTML = '<button data-rex-bytes="24899632"><i></i>Rainforest</button><div class="hero"><img src="test.webp" /></div>';
+    document.body.appendChild(panel);
+    const btn = panel.firstElementChild;
+    btn.firstChild.style.background = '#224466';
+    const queriedImg = document.querySelector('#panel img');
+    globalThis.__phase3Result.domOk =
+        btn.firstChild.tagName === 'I' &&
+        btn.firstChild.style.background === '#224466' &&
+        btn.lastChild.textContent === 'Rainforest' &&
+        btn.dataset.rexBytes === '24899632' &&
+        btn.getAttribute('data-rex-bytes') === '24899632' &&
+        queriedImg !== null && queriedImg.tagName === 'IMG';
+
+    // 3. Web Worker with Float32Array payload
+    const w = new Worker('square_worker.js');
+    w.onmessage = (ev) => {
+        const sq = ev.data && ev.data.squared;
+        globalThis.__phase3Result.workerOk =
+            sq instanceof Float32Array && sq.length === 4 &&
+            sq[0] === 1 && sq[1] === 4 && sq[2] === 9 && sq[3] === 16;
+        w.terminate();
+    };
+    w.postMessage({ values: new Float32Array([1, 2, 3, 4]) });
+
+    // 4. AudioWorklet
+    const ac = new AudioContext();
+    await ac.audioWorklet.addModule('tone_worklet.js');
+    const awNode = new AudioWorkletNode(ac, 'tone-gen');
+    awNode.connect(ac.destination);
+})();
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.Viewport = {64, 64, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    bool workerDone = false;
+    for (int i = 0; i < 60 && !workerDone; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue r = JS_GetPropertyStr(ctx, g, "__phase3Result");
+        JSValue wv = JS_GetPropertyStr(ctx, r, "workerOk");
+        workerDone = (JS_ToBool(ctx, wv) > 0);
+        JS_FreeValue(ctx, wv);
+        JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, g);
+    }
+    EXPECT_TRUE(workerDone);
+
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        "if (!globalThis.__phase3Result.webpOk) throw new Error('webp decode/orient failed: ' + JSON.stringify(globalThis.__phase3Result));"
+        "if (!globalThis.__phase3Result.readerOk) throw new Error('fetch stream reader failed');"
+        "if (!globalThis.__phase3Result.domOk) throw new Error('DOM innerHTML/dataset/querySelector check failed');",
+        "<verify-phase3-shims>", error))
+        << error;
+
+    // Pump AudioWorklet output through WebAudioEngine deterministically
+    std::vector<float> audioOut(768u * 2u, 0.0f);
+    session.Shims().AudioEngine().RenderFrames(audioOut.data(), 768u);
+    EXPECT_GT(session.Shims().AudioEngine().LastOutputRms(), 0.25f);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGL2RunsRealThreeJsPbrAndOnBeforeCompile)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    if (!std::filesystem::exists(sourceRoot / "Apps/WebLibrary/ts/node_modules/three/build/three.module.js"))
+        GTEST_SKIP() << "three.module.js not present";
+
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_phase3_webgl2_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as THREE from 'three/__raw__';
+
+const canvas = document.createElement('canvas');
+const gl = canvas.getContext('webgl2');
+if (!(gl instanceof WebGL2RenderingContext)) {
+    throw new Error('Expected native WebGL2RenderingContext');
+}
+// Verify initial default 1280x720 FBO allocation is complete and writable without prior resize.
+if (canvas.width !== 1280 || canvas.height !== 720) {
+    throw new Error('Expected default 1280x720 canvas, got ' + canvas.width + 'x' + canvas.height);
+}
+if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw new Error('Default 1280x720 framebuffer incomplete: 0x' + gl.checkFramebufferStatus(gl.FRAMEBUFFER).toString(16));
+}
+gl.clearColor(0.85, 0.15, 0.1, 1.0);
+gl.clear(gl.COLOR_BUFFER_BIT);
+const initPx = new Uint8Array(4);
+gl.readPixels(640, 360, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, initPx);
+if (gl.getError() !== 0 || initPx[0] < 180 || initPx[3] !== 255) {
+    throw new Error('Default 1280x720 FBO readPixels failed: ' + Array.from(initPx).join(','));
+}
+
+canvas.width = 128;
+canvas.height = 128;
+
+const renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false });
+renderer.setSize(128, 128, false);
+renderer.shadowMap.enabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+camera.position.set(0, 0, 2);
+
+const ambient = new THREE.AmbientLight(0xffffff, 0.8);
+scene.add(ambient);
+const dir = new THREE.DirectionalLight(0xffffff, 1.5);
+dir.position.set(0, 0, 2);
+scene.add(dir);
+
+// DataArrayTexture exercises texStorage3D / texSubImage3D + sampler2DArray
+const arrayData = new Uint8Array(2 * 2 * 2 * 4);
+for (let i = 0; i < 4; ++i) {
+    arrayData[i * 4 + 0] = 255; arrayData[i * 4 + 3] = 255; // layer 0: red
+    arrayData[16 + i * 4 + 2] = 255; arrayData[16 + i * 4 + 3] = 255; // layer 1: blue
+}
+const arrTex = new THREE.DataArrayTexture(arrayData, 2, 2, 2);
+arrTex.needsUpdate = true;
+
+// Real Three.js PBR MeshStandardMaterial + onBeforeCompile hook!
+const topMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.1 });
+topMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\ngl_FragColor = vec4(0.95, 0.15, 0.10, 1.0);'
+    );
+};
+const botMat = new THREE.MeshStandardMaterial({ color: 0x1a55ee, roughness: 0.5, metalness: 0.0 });
+botMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uArr = { value: arrTex };
+    shader.fragmentShader = 'uniform sampler2DArray uArr;\n' + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\ngl_FragColor = texture(uArr, vec3(0.5, 0.5, 1.0));'
+    );
+};
+
+const topMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.0), topMat);
+topMesh.position.set(0, 0.5, 0);
+scene.add(topMesh);
+
+const botMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.0), botMat);
+botMesh.position.set(0, -0.5, 0);
+scene.add(botMesh);
+
+renderer.render(scene, camera);
+const err = gl.getError();
+if (err !== 0) {
+    throw new Error('WebGL2 GL error after PBR render: 0x' + err.toString(16));
+}
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {1280, 720, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.WebGL2Context().IsActive());
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+
+    // Top row (y = 24): PBR + onBeforeCompile red
+    const size_t topIdx = (24u * 128u + 64u) * 4u;
+    EXPECT_GT(rgba[topIdx + 0], 200u);
+    EXPECT_LT(rgba[topIdx + 2], 50u);
+
+    // Bottom row (y = 104): sampler2DArray layer 1 blue via onBeforeCompile
+    const size_t botIdx = (104u * 128u + 64u) * 4u;
+    EXPECT_GT(rgba[botIdx + 2], 200u);
+    EXPECT_LT(rgba[botIdx + 0], 50u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGpuBridgeCompilesWgslAndRendersOnWgpuNative)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_phase3_webgpu_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+globalThis.__wgpuResult = { computeOk: false, rendered: false };
+
+(async () => {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) throw new Error('navigator.gpu.requestAdapter returned null');
+    const dev = await adapter.requestDevice();
+
+    // 1. WGSL Compute shader verification
+    const computeMod = dev.createShaderModule({
+        code: `
+            @group(0) @binding(0) var<storage, read_write> outBuf: array<u32>;
+            @compute @workgroup_size(4)
+            fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+                outBuf[id.x] = (id.x + 1u) * 11u;
+            }
+        `
+    });
+    const outGpuBuf = dev.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    const stagingBuf = dev.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const bgl = dev.createBindGroupLayout({
+        entries: [{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }],
+    });
+    const pl = dev.createPipelineLayout({ bindGroupLayouts: [bgl] });
+    const cp = dev.createComputePipeline({
+        layout: pl,
+        compute: { module: computeMod, entryPoint: 'main' },
+    });
+    const bg = dev.createBindGroup({
+        layout: bgl,
+        entries: [{ binding: 0, resource: { buffer: outGpuBuf } }],
+    });
+
+    // 2. WGSL Render shader into canvas.getContext('webgpu')
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('webgpu');
+    const fmt = navigator.gpu.getPreferredCanvasFormat();
+    ctx.configure({ device: dev, format: fmt });
+
+    const renderMod = dev.createShaderModule({
+        code: `
+            @vertex fn vsMain(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+                var pos = array<vec2<f32>, 3>(
+                    vec2<f32>(-1.0, -1.0),
+                    vec2<f32>(3.0, -1.0),
+                    vec2<f32>(-1.0, 3.0)
+                );
+                return vec4<f32>(pos[idx], 0.0, 1.0);
+            }
+            @fragment fn fsMain() -> @location(0) vec4<f32> {
+                return vec4<f32>(0.1, 0.9, 0.4, 1.0);
+            }
+        `
+    });
+    const rp = dev.createRenderPipeline({
+        layout: 'auto',
+        vertex: { module: renderMod, entryPoint: 'vsMain' },
+        fragment: { module: renderMod, entryPoint: 'fsMain', targets: [{ format: fmt }] },
+        primitive: { topology: 'triangle-list' },
+    });
+
+    const enc = dev.createCommandEncoder();
+    const cpass = enc.beginComputePass();
+    cpass.setPipeline(cp);
+    cpass.setBindGroup(0, bg);
+    cpass.dispatchWorkgroups(1);
+    cpass.end();
+    enc.copyBufferToBuffer(outGpuBuf, 0, stagingBuf, 0, 16);
+
+    const rpass = enc.beginRenderPass({
+        colorAttachments: [{
+            view: ctx.getCurrentTexture().createView(),
+            loadOp: 'clear',
+            storeOp: 'store',
+            clearValue: [0, 0, 0, 1],
+        }],
+    });
+    rpass.setPipeline(rp);
+    rpass.draw(3);
+    rpass.end();
+    dev.queue.submit([enc.finish()]);
+
+    await stagingBuf.mapAsync(GPUMapMode.READ);
+    const arr = new Uint32Array(stagingBuf.getMappedRange());
+    globalThis.__wgpuResult.computeOk = (arr[0] === 11 && arr[1] === 22 && arr[2] === 33 && arr[3] === 44);
+    stagingBuf.unmap();
+    globalThis.__wgpuResult.rendered = true;
+})();
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+    EXPECT_TRUE(session.WebGpuBridge().IsActive());
+
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        "if (!globalThis.__wgpuResult.computeOk) throw new Error('WebGPU compute failed');"
+        "if (!globalThis.__wgpuResult.rendered) throw new Error('WebGPU render failed');",
+        "<verify-wgpu>", error))
+        << error;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 64u);
+    ASSERT_EQ(outH, 64u);
+    const size_t centerIdx = (32u * 64u + 32u) * 4u;
+    EXPECT_LT(rgba[centerIdx + 0], 50u);
+    EXPECT_GT(rgba[centerIdx + 1], 200u);
+    EXPECT_GT(rgba[centerIdx + 2], 80u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGLRendererHardwarePathTracerRendersShadowsAndIndirectLight)
+{
+    Rendering::DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = Rendering::GraphicsAPI::Metal;
+    metalDesc.enableSwapchain = false;
+    auto metalDev = Rendering::DeviceFactory::CreateDevice(metalDesc);
+    if (!metalDev || !metalDev->Initialize(metalDesc) || metalDev->GetAPI() != Rendering::GraphicsAPI::Metal)
+        GTEST_SKIP() << "Metal IDevice unavailable";
+    if (!metalDev->GetCapabilities().supportsRayQuery || metalDev->GetAccelerationStructureBackend() == nullptr)
+        GTEST_SKIP() << "Hardware ray-query acceleration structures unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    if (!std::filesystem::exists(sourceRoot / "Apps/WebLibrary/ts/node_modules/three/build/three.module.js"))
+        GTEST_SKIP() << "three.module.js not present";
+
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_phase4_pathtracer_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as THREE from 'three';
+
+const canvas = document.createElement('canvas');
+canvas.width = 128;
+canvas.height = 128;
+
+const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    pathTracing: { enabled: true, maxBounces: 3, samplesPerPixel: 2, accumulate: true, skyIntensity: 0.35 }
+});
+renderer.setSize(128, 128, false);
+
+const stats = renderer.getPathTracingStats();
+if (!stats || !stats.supported) {
+    throw new Error('Expected path tracing supported on Metal ray-query device');
+}
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1.0, 0.1, 100);
+camera.position.set(0, 6.5, 7.5);
+camera.lookAt(0, 0.2, 0);
+
+const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(24, 24),
+    new THREE.MeshStandardMaterial({ color: 0xe6e6e6, roughness: 0.85, metalness: 0.0 })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+// Shadow-casting tall box near origin
+const occluder = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 3.2, 1.8),
+    new THREE.MeshStandardMaterial({ color: 0xd9483b, roughness: 0.5, metalness: 0.0 })
+);
+occluder.position.set(0, 1.6, 0);
+scene.add(occluder);
+
+// Metallic reflective sphere + colored back wall
+const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.9, 20, 14),
+    new THREE.MeshStandardMaterial({ color: 0x3b88ee, roughness: 0.12, metalness: 0.9 })
+);
+sphere.position.set(2.4, 0.9, 0.2);
+scene.add(sphere);
+
+const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(16, 6),
+    new THREE.MeshStandardMaterial({ color: 0x33aa55, roughness: 0.7, metalness: 0.0 })
+);
+wall.position.set(0, 3.0, -4.5);
+scene.add(wall);
+
+// Strong low-angle sun from +X casting a hard shadow to -X behind the box
+const sun = new THREE.DirectionalLight(0xfff4e0, 4.5);
+sun.position.set(6, 3.0, 0.5);
+scene.add(sun);
+
+const amb = new THREE.AmbientLight(0x405060, 0.35);
+scene.add(amb);
+
+function renderFrame() {
+    renderer.render(scene, camera);
+    requestAnimationFrame(renderFrame);
+}
+renderFrame();
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = metalDev.get();
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {128, 128, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+    EXPECT_TRUE(session.WebGLRenderer().IsPathTracingSupported());
+
+    for (int i = 0; i < 3; ++i)
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+
+    EXPECT_TRUE(session.WebGLRenderer().PathTracingSettings().Enabled);
+    EXPECT_GE(session.WebGLRenderer().PathTracingAccumulatedSamples(), 4u);
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 128u);
+    ASSERT_EQ(outH, 128u);
+
+    auto regionLum = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
+        double sum = 0.0;
+        uint32_t cnt = 0;
+        for (uint32_t y = y0; y < y1; ++y)
+        {
+            for (uint32_t x = x0; x < x1; ++x)
+            {
+                const size_t i = (static_cast<size_t>(y) * outW + x) * 4u;
+                sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+                ++cnt;
+            }
+        }
+        return cnt > 0 ? sum / cnt : 0.0;
+    };
+
+    // Lower-right ground is directly lit by sun; left strip behind/beside box (y=64..72, x=12..44) sits inside box shadow
+    const double litGroundLum = regionLum(92, 92, 118, 114);
+    const double shadowGroundLum = regionLum(12, 64, 44, 72);
+    EXPECT_GT(litGroundLum, 70.0);
+    EXPECT_LT(shadowGroundLum * 1.5, litGroundLum);
+
+    session.Stop();
+    EXPECT_FALSE(session.WebGLRenderer().PathTracingSettings().Enabled);
+    metalDev->Shutdown();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, RealThreeJsWebGpuRendererCompilesTslToWgslOnWgpuNative)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    if (!std::filesystem::exists(sourceRoot / "Apps/WebLibrary/ts/node_modules/three/build/three.webgpu.js"))
+        GTEST_SKIP() << "three.webgpu.js not present";
+
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_phase4_real_tsl_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.mjs";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as THREE from 'three/webgpu';
+import { Fn, color, uv, mix } from 'three/tsl';
+
+const canvas = document.createElement('canvas');
+canvas.width = 64;
+canvas.height = 64;
+
+const renderer = new THREE.WebGPURenderer({ canvas, antialias: false });
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+camera.position.set(0, 0, 2);
+
+const tslMat = new THREE.MeshBasicNodeMaterial();
+tslMat.colorNode = Fn(() => mix(color(0xff2222), color(0x2244ff), uv().y))();
+
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tslMat);
+scene.add(quad);
+
+globalThis.__realTslState = { ok: false, err: '' };
+
+(async () => {
+    try {
+        await renderer.init();
+        renderer.setSize(64, 64, false);
+        await renderer.renderAsync(scene, camera);
+        globalThis.__realTslState.ok = true;
+    } catch (e) {
+        globalThis.__realTslState.err = String(e && (e.message || e)) + '\n' + (e && e.stack ? e.stack : '');
+    }
+})();
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    bool done = false;
+    for (int i = 0; i < 40 && !done; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue st = JS_GetPropertyStr(ctx, g, "__realTslState");
+        JSValue okv = JS_GetPropertyStr(ctx, st, "ok");
+        JSValue errv = JS_GetPropertyStr(ctx, st, "err");
+        done = (JS_ToBool(ctx, okv) > 0);
+        if (const char* es = JS_ToCString(ctx, errv))
+        {
+            if (*es)
+            {
+                FAIL() << "Real WebGPURenderer / TSL failed: " << es;
+            }
+            JS_FreeCString(ctx, es);
+        }
+        JS_FreeValue(ctx, errv);
+        JS_FreeValue(ctx, okv);
+        JS_FreeValue(ctx, st);
+        JS_FreeValue(ctx, g);
+    }
+    EXPECT_TRUE(done);
+    EXPECT_TRUE(session.WebGpuBridge().IsActive());
+    EXPECT_GT(session.WebGpuBridge().CompiledShaderModuleCount(), 0u);
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 64u);
+    ASSERT_EQ(outH, 64u);
+
+    // uv().y == 1 at top -> blue (0x2244ff), uv().y == 0 at bottom -> red (0xff2222)
+    const size_t topIdx = (2u * 64u + 32u) * 4u;
+    const size_t botIdx = (61u * 64u + 32u) * 4u;
+    EXPECT_GT(rgba[topIdx + 2], 180u);
+    EXPECT_LT(rgba[topIdx + 0], 100u);
+    EXPECT_GT(rgba[botIdx + 0], 180u);
+    EXPECT_LT(rgba[botIdx + 2], 100u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+#ifdef GE_THREEJS_HAS_EDITOR_SDK
+TEST(ThreeJsRuntimeTests, EditorPluginKeepsSessionRunningAcrossPlayModeAndPausesOnPause)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path entryScript =
+        std::filesystem::temp_directory_path() / "lucia_threejs_playmode_test.mjs";
+    {
+        std::ofstream out(entryScript);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+(async () => {
+    const abi = await globalThis.__luciaNativeHost.loadCore();
+    const label = new TextEncoder().encode("#playmode");
+    const ptr = abi._malloc(label.length + 1);
+    abi.HEAPU8.set(label, ptr);
+    abi.HEAPU8[ptr + label.length] = 0;
+    await abi.ge_create(ptr, 0);
+    abi._free(ptr);
+    abi.ge_entity_create();
+    let ticks = 0;
+    function loop() {
+        ++ticks;
+        abi.ge_tick(0);
+        requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+})();
+)JS";
+    }
+
+    auto& engine = EngineCore::GetInstance();
+    ThreeJsEditorPlugin plugin;
+    struct EngineCleanupGuard
+    {
+        ThreeJsEditorPlugin& Plugin;
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Script;
+        bool EngineInitialized = false;
+        bool LoopEnabled = false;
+        ~EngineCleanupGuard()
+        {
+            Plugin.OnEditorShutdown();
+            std::error_code ec;
+            std::filesystem::remove(Script, ec);
+            if (LoopEnabled)
+                Engine.DisableRenderingLoop();
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+        }
+    } guard{plugin, engine, renderServices, entryScript};
+
+    ASSERT_TRUE(engine.Initialize(ApplicationConfig{}));
+    guard.EngineInitialized = true;
+    ASSERT_TRUE(engine.EnableRenderingLoop(&renderServices));
+    guard.LoopEnabled = true;
+
+    plugin.OnEditorAttach({});
+
+    nlohmann::json runResult;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", entryScript.string()}}, runResult));
+    ASSERT_TRUE(runResult.value("running", false)) << runResult.dump();
+    EXPECT_GE(runResult.value("entities", 0u), 1u);
+
+    // Entering Play Mode clears transient Three.js entities before PlayModeManager snapshots the world.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::EnteringPlay);
+    nlohmann::json status;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+
+    // Once Play starts, the Three.js session restarts cleanly inside Play Mode and keeps ticking.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("running", false)) << "Three.js session must resume running in Play Mode";
+    EXPECT_GE(status.value("entities", 0u), 1u);
+
+    const uint64_t framesAfterPlayStart = status.value("frameCount", 0ull);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_GT(status.value("frameCount", 0ull), framesAfterPlayStart);
+
+    // Pausing Play Mode freezes Three.js ticking while keeping its entities alive for Scene View navigation.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Paused);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    const uint64_t framesAtPause = status.value("frameCount", 0ull);
+    EXPECT_TRUE(status.value("running", false));
+    plugin.OnEditorUpdate();
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause);
+
+    // Resuming Play Mode continues ticking from the paused frame without restarting.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause + 1);
+
+    // Exiting Play Mode tears down play entities before snapshot restore, then restores the Edit session.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::ExitingPlay);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Edit);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("running", false));
+    EXPECT_GE(status.value("entities", 0u), 1u);
+
+    // A real scene invalidation (opening another scene) stops permanently and does not resurrect on Play.
+    plugin.OnSceneInvalidated();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::EnteringPlay);
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("running", true));
+}
+
+TEST(ThreeJsRuntimeTests, EditorPluginUsesSceneViewCameraDuringPlayModeForWebGLSession)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path entryScript =
+        std::filesystem::temp_directory_path() / "lucia_threejs_playmode_webgl_nav_test.mjs";
+    {
+        std::ofstream out(entryScript);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+const viewScratch = new Float32Array(16);
+const projScratch = new Float32Array(16);
+const camPosScratch = new Float32Array(4);
+globalThis.__lastEditOverride = false;
+globalThis.__lastCamX = 0;
+function loop() {
+    __luciaPullMirrorEdits();
+    __luciaGlSubmitPass({
+        rtId: 0,
+        width: 128,
+        height: 128,
+        clearColor: true,
+        clearDepth: false,
+        clearRgba: [0, 0, 0, 1],
+        draws: []
+    });
+    const hasEdit = Boolean(__luciaFillEditCamera(viewScratch, projScratch, camPosScratch));
+    globalThis.__lastEditOverride = hasEdit;
+    if (hasEdit)
+        globalThis.__lastCamX = camPosScratch[0];
+    requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+)JS";
+    }
+
+    auto& engine = EngineCore::GetInstance();
+    ThreeJsEditorPlugin plugin;
+    struct EngineCleanupGuard
+    {
+        ThreeJsEditorPlugin& Plugin;
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Script;
+        bool EngineInitialized = false;
+        bool LoopEnabled = false;
+        ~EngineCleanupGuard()
+        {
+            Plugin.OnEditorShutdown();
+            std::error_code ec;
+            std::filesystem::remove(Script, ec);
+            if (LoopEnabled)
+                Engine.DisableRenderingLoop();
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+        }
+    } guard{plugin, engine, renderServices, entryScript};
+
+    ASSERT_TRUE(engine.Initialize(ApplicationConfig{}));
+    guard.EngineInitialized = true;
+    ASSERT_TRUE(engine.EnableRenderingLoop(&renderServices));
+    guard.LoopEnabled = true;
+
+    bool isPlaying = false;
+    bool isPaused = false;
+    Editor::EditorViewportState vpState{};
+    vpState.SceneViewVisible = true;
+    vpState.GameViewVisible = false;
+
+    Editor::EditorSceneViewCameraSnapshot camSnap{};
+    camSnap.Eye[0] = 1.0;
+    camSnap.Eye[1] = 2.0;
+    camSnap.Eye[2] = -5.0;
+    camSnap.Forward[0] = 0.0;
+    camSnap.Forward[1] = 0.0;
+    camSnap.Forward[2] = 1.0;
+
+    Editor::EditorHostServices host{};
+    host.IsPlayingOrPaused = [&] { return isPlaying; };
+    host.IsPaused = [&] { return isPaused; };
+    host.GetViewportState = [&](uint64_t, Editor::EditorViewportState& outState) {
+        outState = vpState;
+        return true;
+    };
+    host.GetSceneViewCamera = [&](uint64_t, Editor::EditorSceneViewCameraSnapshot& outCam) {
+        outCam = camSnap;
+        return true;
+    };
+
+    plugin.OnEditorAttach(host);
+
+    nlohmann::json status;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", entryScript.string()}}, status));
+    ASSERT_TRUE(status.value("running", false)) << status.dump();
+    EXPECT_TRUE(status.value("webglActive", false));
+
+    // Edit Mode always drives the WebGL session from the Scene View camera.
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+
+    // Entering Play Mode with the Game View tab active yields camera control to the Three.js app.
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::EnteringPlay);
+    isPlaying = true;
+    isPaused = false;
+    vpState.SceneViewVisible = false;
+    vpState.GameViewVisible = true;
+    vpState.GameViewHasInputFocus = true;
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("running", false));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+
+    // Switching to the Scene View tab during Play Mode restores Scene View camera override while keeping Play live.
+    vpState.SceneViewVisible = true;
+    vpState.GameViewVisible = false;
+    vpState.GameViewHasInputFocus = false;
+    const uint64_t framesBeforeSceneTab = status.value("frameCount", 0ull);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+    EXPECT_GT(status.value("frameCount", 0ull), framesBeforeSceneTab);
+
+    // Pausing Play Mode on the Scene View tab freezes ticks while stationary and redraws immediately when navigating.
+    isPaused = true;
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Paused);
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    const uint64_t framesAtPause = status.value("frameCount", 0ull);
+    EXPECT_TRUE(status.value("paused", false));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause);
+
+    camSnap.Eye[0] = 6.5;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause + 1);
+    EXPECT_TRUE(status.value("clockPaused", false));
+
+    // Switching back to the Game View tab while paused triggers one redraw back to the Game camera.
+    vpState.SceneViewVisible = false;
+    vpState.GameViewVisible = true;
+    vpState.GameViewHasInputFocus = true;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+    EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause + 2);
+
+    // Side-by-side layout: follow Scene View capture or camera motion, and return to Game View on Game View focus.
+    isPaused = false;
+    plugin.OnPlayModeStateChanged(Editor::EditorPlayModePhase::Play);
+    vpState.SceneViewVisible = true;
+    vpState.GameViewVisible = true;
+    vpState.GameViewHasInputFocus = true;
+    vpState.SceneViewMouseCaptured = false;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+
+    vpState.SceneViewMouseCaptured = true;
+    vpState.GameViewHasInputFocus = false;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+
+    vpState.SceneViewMouseCaptured = false;
+    vpState.GameViewHasInputFocus = true;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_FALSE(status.value("usingSceneViewCamera", true));
+
+    camSnap.Eye[2] = -12.0;
+    plugin.OnEditorUpdate();
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
+    EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+}
+#endif
 
 } // namespace

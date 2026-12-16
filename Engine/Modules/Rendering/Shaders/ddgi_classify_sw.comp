@@ -29,14 +29,10 @@
 //   b0  DDGIClassifyParams   (UBO)
 //   b1  DDGIProbeState       (read AND written — self-only per probe)
 //   b9  DDGISwPackedScene    (float: uber materials | instances | TLAS)
-//   b10 DDGISwNodes          (uint:  pooled BLAS nodes)
-//   b11 DDGISwTriangleIndices(uint:  pooled triangle -> vertex indices)
+//   b10 DDGISwGeometry       (uint: pooled BLAS nodes | triangle indices | triangle materials)
 //   b13 DDGISwVertexData     (float: pooled vertex records)
 //
-// SSBO COUNT: 5 (b1, b9, b10, b11, b13) — inside the documented <=7 per-pass
-// web/compat budget. Classification needs neither material records nor UVs,
-// so the triangle-material buffer ddgi_trace_sw.comp binds at b12 is absent
-// here rather than bound and ignored.
+// SSBO COUNT: 5 (b1, b3, b9, b10, b13) — inside the <=7 per-pass web/compat budget.
 
 #include "Includes/ddgi_common.glsl"
 
@@ -78,7 +74,7 @@ layout(std140, set = 0, binding = 0) uniform DDGIClassifyParams
     vec4 uParams0;       // x = minCellWS
     uvec4 uDispatch0;    // x = probeBase, y = probesThisTick, z = frameIndex (ray-set rotation)
     ivec4 uGridMinCell;  // xyz = world cell of uGridMinWS (GE_DDGIGridInfo.minCell)
-    uvec4 uSwScene;      // x = tlasNodeCount, y = instanceBase, z = tlasBase (float-element offsets), w unused
+    uvec4 uSwScene;      // x = tlasNodeCount, y = instanceBase, z = tlasBase (float offsets), w = triangleIndicesBase (uint offset in DDGISwGeometry)
 } DDGIParams;
 
 // Pre-scroll cell record (Includes/ddgi_common.glsl's GE_DDGIProbeCellId);
@@ -98,14 +94,9 @@ layout(std430, set = 0, binding = 9) readonly buffer DDGISwPackedScene
     float ge_ddgiSwPacked[];
 };
 
-layout(std430, set = 0, binding = 10) readonly buffer DDGISwNodes
+layout(std430, set = 0, binding = 10) readonly buffer DDGISwGeometry
 {
-    uint ge_ddgiSwNodes[];
-};
-
-layout(std430, set = 0, binding = 11) readonly buffer DDGISwTriangleIndices
-{
-    uint ge_ddgiSwTriangleIndices[];
+    uint ge_ddgiSwGeometry[];
 };
 
 layout(std430, set = 0, binding = 13) readonly buffer DDGISwVertexData
@@ -246,14 +237,14 @@ GE_DDGIClassifyHit GE_DDGISwClassifyTrace(vec3 originWS, vec3 dirWS, float tMin,
                     break;
 
                 uint bnode = blasCursor * GE_DDGI_SW_NODE_STRIDE;
-                vec3 bMin = vec3(uintBitsToFloat(ge_ddgiSwNodes[bnode + 0u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 1u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 2u]));
-                vec3 bMax = vec3(uintBitsToFloat(ge_ddgiSwNodes[bnode + 3u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 4u]),
-                                 uintBitsToFloat(ge_ddgiSwNodes[bnode + 5u]));
-                uint bMiss = ge_ddgiSwNodes[bnode + 6u];
-                uint leafWord = ge_ddgiSwNodes[bnode + 7u];
+                vec3 bMin = vec3(uintBitsToFloat(ge_ddgiSwGeometry[bnode + 0u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 1u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 2u]));
+                vec3 bMax = vec3(uintBitsToFloat(ge_ddgiSwGeometry[bnode + 3u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 4u]),
+                                 uintBitsToFloat(ge_ddgiSwGeometry[bnode + 5u]));
+                uint bMiss = ge_ddgiSwGeometry[bnode + 6u];
+                uint leafWord = ge_ddgiSwGeometry[bnode + 7u];
 
                 if (!GE_DDGISwSlabHit(bMin, bMax, originLS, invDirLS, best.T))
                 {
@@ -268,12 +259,13 @@ GE_DDGIClassifyHit GE_DDGISwClassifyTrace(vec3 originWS, vec3 dirWS, float tMin,
 
                 uint triangleOffset = leafWord & GE_DDGI_SW_TRI_OFFSET_MASK;
                 uint triangleCount = leafWord >> GE_DDGI_SW_TRI_COUNT_SHIFT;
+                uint triIndicesBase = DDGIParams.uSwScene.w;
                 for (uint i = 0u; i < triangleCount; ++i)
                 {
-                    uint indexBase = (triangleOffset + i) * GE_DDGI_SW_TRI_STRIDE;
-                    vec3 p0 = GE_DDGISwVertexPosition(ge_ddgiSwTriangleIndices[indexBase + 0u]);
-                    vec3 p1 = GE_DDGISwVertexPosition(ge_ddgiSwTriangleIndices[indexBase + 1u]);
-                    vec3 p2 = GE_DDGISwVertexPosition(ge_ddgiSwTriangleIndices[indexBase + 2u]);
+                    uint indexBase = triIndicesBase + (triangleOffset + i) * GE_DDGI_SW_TRI_STRIDE;
+                    vec3 p0 = GE_DDGISwVertexPosition(ge_ddgiSwGeometry[indexBase + 0u]);
+                    vec3 p1 = GE_DDGISwVertexPosition(ge_ddgiSwGeometry[indexBase + 1u]);
+                    vec3 p2 = GE_DDGISwVertexPosition(ge_ddgiSwGeometry[indexBase + 2u]);
 
                     // Moller-Trumbore, two-sided — a classification ray MUST
                     // see back faces, they are the entire signal.

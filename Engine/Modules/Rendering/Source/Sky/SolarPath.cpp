@@ -225,5 +225,30 @@ float SolarMidnightElevationDegrees(const SolarPathAngles& angles)
     return static_cast<float>(std::abs(altitude + declination) - 90.0);
 }
 
+CelestialBasis MakeCelestialBasis(const SolarSite& site, float timeOfDayHours)
+{
+    const SolarFrame frame = MakeSolarFrame(EarthPathAngles(site));
+    const double dayOffset = static_cast<double>(SanitisedDay(site.DayOfYear) - kMarchEquinoxDay);
+    const double hours = std::isfinite(timeOfDayHours) ? static_cast<double>(timeOfDayHours) : 12.0;
+    const double siderealTurns = dayOffset / kTropicalYearDays + (hours - 12.0) / 24.0;
+    const double lst = siderealTurns * 2.0 * kPi;
+    const float c = static_cast<float>(std::cos(lst));
+    const float s = static_cast<float>(std::sin(lst));
+
+    CelestialBasis basis{};
+    basis.RightAscension0 = {
+        c * frame.Meridian[0] - s * frame.East[0],
+        c * frame.Meridian[1] - s * frame.East[1],
+        c * frame.Meridian[2] - s * frame.East[2],
+    };
+    basis.RightAscension6h = {
+        s * frame.Meridian[0] + c * frame.East[0],
+        s * frame.Meridian[1] + c * frame.East[1],
+        s * frame.Meridian[2] + c * frame.East[2],
+    };
+    basis.Pole = frame.Pole;
+    return basis;
+}
+
 } // namespace Rendering
 } // namespace GameEngine

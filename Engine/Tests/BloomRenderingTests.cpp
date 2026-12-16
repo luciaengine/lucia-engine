@@ -855,4 +855,58 @@ TEST_F(BloomRendering, AntiFlickerSkipsNeighbourFetchesBelowShoulderAndStillBoun
     EXPECT_LT(boundedEnergy, unboundedEnergy * 0.5);
     EXPECT_NEAR(Energy(bounded, 1) / boundedEnergy, 0.25, 1e-4);
 }
+
+TEST_F(BloomRendering, CasClampsToNeighborhoodWithoutEdgeHalos)
+{
+    constexpr uint32_t w = 32, h = 16;
+    std::vector<Pixel> stepPixels(w * h, {0.0f, 0.0f, 0.0f, 1.0f});
+    for (uint32_t y = 0; y < h; ++y)
+    {
+        for (uint32_t x = w / 2; x < w; ++x)
+            stepPixels[y * w + x] = {1.0f, 1.0f, 1.0f, 1.0f};
+    }
+    const Params casOn{{"casStrength", 1.0f}, {"casStackOrder", int32_t(1)}};
+    const auto stepResult = Read(Render("post_fx_ldr_stack", w, h, {{"uSceneColor", Upload(w, h, stepPixels)}}, casOn));
+    for (size_t i = 0; i < stepResult.size(); ++i)
+    {
+        EXPECT_GE(stepResult[i][0], 0.0f) << "pixel " << i << " undershot below 0.0 (dark halo)";
+        EXPECT_LE(stepResult[i][0], 1.0f) << "pixel " << i << " overshot above 1.0 (bright halo)";
+    }
+
+    // Soft blurred edge [0.2, 0.25, 0.75, 0.8] must steepen toward local endpoints without exceeding [0.2, 0.8].
+    std::vector<Pixel> edgePixels(w * h, {0.2f, 0.2f, 0.2f, 1.0f});
+    for (uint32_t y = 0; y < h; ++y)
+    {
+        edgePixels[y * w + 15] = {0.25f, 0.25f, 0.25f, 1.0f};
+        edgePixels[y * w + 16] = {0.75f, 0.75f, 0.75f, 1.0f};
+        for (uint32_t x = 17; x < w; ++x)
+            edgePixels[y * w + x] = {0.8f, 0.8f, 0.8f, 1.0f};
+    }
+    const auto edgeResult = Read(Render("post_fx_ldr_stack", w, h, {{"uSceneColor", Upload(w, h, edgePixels)}}, casOn));
+    const float sharpenedLow = edgeResult[8 * w + 15][0];
+    const float sharpenedHigh = edgeResult[8 * w + 16][0];
+    EXPECT_GE(sharpenedLow, 0.2f);
+    EXPECT_LT(sharpenedLow, 0.25f) << "CAS should pull blurred dark transition toward 0.2";
+    EXPECT_LE(sharpenedHigh, 0.8f);
+    EXPECT_GT(sharpenedHigh, 0.75f) << "CAS should pull blurred bright transition toward 0.8";
+
+    // HDR values > 1.0 must stay clamped within [low, high] and remain finite.
+    std::vector<Pixel> hdrPixels(w * h, {1.2f, 1.2f, 1.2f, 1.0f});
+    for (uint32_t y = 0; y < h; ++y)
+    {
+        hdrPixels[y * w + 15] = {1.5f, 1.5f, 1.5f, 1.0f};
+        hdrPixels[y * w + 16] = {3.5f, 3.5f, 3.5f, 1.0f};
+        for (uint32_t x = 17; x < w; ++x)
+            hdrPixels[y * w + x] = {4.0f, 4.0f, 4.0f, 1.0f};
+    }
+    const auto hdrResult = Read(Render("post_fx_ldr_stack", w, h, {{"uSceneColor", Upload(w, h, hdrPixels)}}, casOn));
+    for (size_t i = 0; i < hdrResult.size(); ++i)
+    {
+        EXPECT_TRUE(std::isfinite(hdrResult[i][0]));
+        EXPECT_GE(hdrResult[i][0], 1.2f);
+        EXPECT_LE(hdrResult[i][0], 4.0f);
+    }
+    EXPECT_LT(hdrResult[8 * w + 15][0], 1.5f);
+    EXPECT_GT(hdrResult[8 * w + 16][0], 3.5f);
+}
 } // namespace

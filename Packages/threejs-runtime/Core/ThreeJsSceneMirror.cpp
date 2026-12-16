@@ -1,0 +1,739 @@
+#include "ThreeJsSceneMirror.h"
+#include "ThreeJsSceneComponent.h"
+
+#include "Assets/ModelAsset.h"
+#include "Components/Hierarchy.h"
+#include "Components/Name.h"
+#include "Components/Rendering/Camera.h"
+#include "Components/Rendering/LocalBounds.h"
+#include "Components/RuntimeOnlyEntity.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/RenderServices.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <unordered_set>
+
+namespace GameEngine::ThreeJsRuntime
+{
+
+namespace
+{
+
+// Convert Three.js RH column-major 4x4 matrix into Lucia LH via Z-reflection S = diag(1, 1, -1):
+// M_lucia = S * M_three * S (keeps det > 0 and orthonormal handedness matching Lucia).
+void ConvertThreeMatrixToLuciaTransform(const float m[16], Components::Transform& outTf)
+{
+    outTf.Position = Mathematics::WorldPosition{
+        static_cast<double>(m[12]),
+        static_cast<double>(m[13]),
+        static_cast<double>(-m[14]),
+    };
+
+    float* b = outTf.Basis.Data();
+    b[0] = m[0];
+    b[1] = m[1];
+    b[2] = -m[2];
+
+    b[3] = m[4];
+    b[4] = m[5];
+    b[5] = -m[6];
+
+    b[6] = -m[8];
+    b[7] = -m[9];
+    b[8] = m[10];
+    outTf.Padding = 0u;
+}
+
+void DecomposeRhMatrixBasisToQuatScale(const float col0[3], const float col1[3], const float col2[3], float outQuat[4],
+                                       float outScale[3])
+{
+    outScale[0] = std::sqrt(col0[0] * col0[0] + col0[1] * col0[1] + col0[2] * col0[2]);
+    outScale[1] = std::sqrt(col1[0] * col1[0] + col1[1] * col1[1] + col1[2] * col1[2]);
+    outScale[2] = std::sqrt(col2[0] * col2[0] + col2[1] * col2[1] + col2[2] * col2[2]);
+
+    const float det = col0[0] * (col1[1] * col2[2] - col1[2] * col2[1]) -
+                      col1[0] * (col0[1] * col2[2] - col0[2] * col2[1]) +
+                      col2[0] * (col0[1] * col1[2] - col0[2] * col1[1]);
+    if (det < 0.0f)
+        outScale[0] = -outScale[0];
+
+    const float sx = std::abs(outScale[0]) > 1e-6f ? outScale[0] : 1.0f;
+    const float sy = std::abs(outScale[1]) > 1e-6f ? outScale[1] : 1.0f;
+    const float sz = std::abs(outScale[2]) > 1e-6f ? outScale[2] : 1.0f;
+
+    const float r00 = col0[0] / sx, r10 = col0[1] / sx, r20 = col0[2] / sx;
+    const float r01 = col1[0] / sy, r11 = col1[1] / sy, r21 = col1[2] / sy;
+    const float r02 = col2[0] / sz, r12 = col2[1] / sz, r22 = col2[2] / sz;
+
+    const float trace = r00 + r11 + r22;
+    float qx = 0.0f, qy = 0.0f, qz = 0.0f, qw = 1.0f;
+    if (trace > 0.0f)
+    {
+        const float s = 0.5f / std::sqrt(trace + 1.0f);
+        qw = 0.25f / s;
+        qx = (r21 - r12) * s;
+        qy = (r02 - r20) * s;
+        qz = (r10 - r01) * s;
+    }
+    else if (r00 > r11 && r00 > r22)
+    {
+        const float s = 2.0f * std::sqrt(1.0f + r00 - r11 - r22);
+        qw = (r21 - r12) / s;
+        qx = 0.25f * s;
+        qy = (r01 + r10) / s;
+        qz = (r02 + r20) / s;
+    }
+    else if (r11 > r22)
+    {
+        const float s = 2.0f * std::sqrt(1.0f + r11 - r00 - r22);
+        qw = (r02 - r20) / s;
+        qx = (r01 + r10) / s;
+        qy = 0.25f * s;
+        qz = (r12 + r21) / s;
+    }
+    else
+    {
+        const float s = 2.0f * std::sqrt(1.0f + r22 - r00 - r11);
+        qw = (r10 - r01) / s;
+        qx = (r02 + r20) / s;
+        qy = (r12 + r21) / s;
+        qz = 0.25f * s;
+    }
+
+    const float qLen = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    const float invQ = (qLen > 1e-6f) ? (1.0f / qLen) : 1.0f;
+    outQuat[0] = qx * invQ;
+    outQuat[1] = qy * invQ;
+    outQuat[2] = qz * invQ;
+    outQuat[3] = qw * invQ;
+}
+
+void ExtractRhTrsFromLuciaTransform(const Components::Transform& tf, float outPos[3], float outQuat[4],
+                                    float outScale[3])
+{
+    outPos[0] = static_cast<float>(tf.Position.X);
+    outPos[1] = static_cast<float>(tf.Position.Y);
+    outPos[2] = static_cast<float>(-tf.Position.Z);
+
+    const float* b = tf.Basis.Data();
+    // Apply S * B * S to bring LH basis back to Three.js RH basis
+    const float c0[3] = {b[0], b[1], -b[2]};
+    const float c1[3] = {b[3], b[4], -b[5]};
+    const float c2[3] = {-b[6], -b[7], b[8]};
+    DecomposeRhMatrixBasisToQuatScale(c0, c1, c2, outQuat, outScale);
+}
+
+void QuatMulXyzw(const float a[4], const float b[4], float out[4])
+{
+    const float ax = a[0], ay = a[1], az = a[2], aw = a[3];
+    const float bx = b[0], by = b[1], bz = b[2], bw = b[3];
+    out[0] = aw * bx + ax * bw + ay * bz - az * by;
+    out[1] = aw * by - ax * bz + ay * bw + az * bx;
+    out[2] = aw * bz + ax * by - ay * bx + az * bw;
+    out[3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+
+bool TransformsDiffer(const Components::Transform& a, const Components::Transform& b, double eps)
+{
+    if (std::abs(a.Position.X - b.Position.X) > eps || std::abs(a.Position.Y - b.Position.Y) > eps ||
+        std::abs(a.Position.Z - b.Position.Z) > eps)
+    {
+        return true;
+    }
+    const float* ba = a.Basis.Data();
+    const float* bb = b.Basis.Data();
+    for (int i = 0; i < 9; ++i)
+    {
+        if (std::abs(ba[i] - bb[i]) > static_cast<float>(eps))
+            return true;
+    }
+    return false;
+}
+
+bool WorldTransformsDiffer(const Components::WorldTransform& a, const Components::Transform& b, double eps)
+{
+    if (std::abs(a.Position.X - b.Position.X) > eps || std::abs(a.Position.Y - b.Position.Y) > eps ||
+        std::abs(a.Position.Z - b.Position.Z) > eps)
+    {
+        return true;
+    }
+    const float* ba = a.Basis.Data();
+    const float* bb = b.Basis.Data();
+    for (int i = 0; i < 9; ++i)
+    {
+        if (std::abs(ba[i] - bb[i]) > static_cast<float>(eps))
+            return true;
+    }
+    return false;
+}
+
+std::atomic<uint64_t> s_NextMirrorSessionSalt{1};
+
+} // namespace
+
+ThreeJsSceneMirror::~ThreeJsSceneMirror()
+{
+    Shutdown();
+}
+
+void ThreeJsSceneMirror::Attach(ECS::World* world, Engine::Renderer::RenderServices* renderServices,
+                                ECS::EntityHandle authoredRoot, std::function<void()> onStructureChanged,
+                                std::function<void(ECS::EntityHandle)> onRootComponentEdited)
+{
+    Shutdown();
+    m_World = world;
+    m_RenderServices = renderServices;
+    m_GuidSalt = s_NextMirrorSessionSalt.fetch_add(1, std::memory_order_relaxed);
+    m_RootEntity = authoredRoot;
+    m_OwnsRootEntity = !authoredRoot.IsValid();
+    m_PendingResetJsOverrides = true;
+    m_OnStructureChanged = std::move(onStructureChanged);
+    m_OnRootComponentEdited = std::move(onRootComponentEdited);
+}
+
+void ThreeJsSceneMirror::Shutdown()
+{
+    const bool hadEntities = !m_Nodes.empty() || (m_OwnsRootEntity && m_RootEntity.IsValid());
+    if (m_RenderServices)
+    {
+        auto& meshReg = m_RenderServices->GetMeshGPURegistry();
+        for (const auto& [geoId, regMesh] : m_RegisteredMeshes)
+        {
+            (void)geoId;
+            if (!regMesh.Guid.IsNull())
+                meshReg.UnregisterSubmesh(Rendering::MeshGPUKey{regMesh.Guid, 0});
+        }
+    }
+    m_RegisteredMeshes.clear();
+
+    if (m_World)
+    {
+        for (const auto& [mirrorId, tracked] : m_Nodes)
+        {
+            if (tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
+                m_World->DestroyEntityImmediate(tracked.Entity);
+        }
+        if (m_OwnsRootEntity && m_RootEntity.IsValid() && m_World->IsValid(m_RootEntity))
+            m_World->DestroyEntityImmediate(m_RootEntity);
+    }
+    m_Nodes.clear();
+    m_EntityBitsToMirrorId.clear();
+    m_AppliedSavedOverrideIds.clear();
+    m_PendingReplayOverrides.clear();
+    m_RootEntity = {};
+    m_OwnsRootEntity = false;
+    m_PendingResetJsOverrides = false;
+    if (hadEntities && m_OnStructureChanged)
+        m_OnStructureChanged();
+    m_World = nullptr;
+    m_RenderServices = nullptr;
+    m_OnStructureChanged = nullptr;
+    m_OnRootComponentEdited = nullptr;
+}
+
+void ThreeJsSceneMirror::RegisterOutlineGeometry(uint32_t geoId, const float* positions, uint32_t vertexCount,
+                                                 const uint32_t* indices, uint32_t indexCount)
+{
+    if (!m_RenderServices || geoId == 0 || !positions || vertexCount < 3)
+        return;
+    if (m_RegisteredMeshes.find(geoId) != m_RegisteredMeshes.end())
+        return;
+
+    Mesh mesh;
+    mesh.Name = "ThreeJsMirrorMesh";
+    mesh.PrimitiveTopology = MeshPrimitiveTopology::Triangles;
+    mesh.Vertices.resize(vertexCount);
+    for (uint32_t i = 0; i < vertexCount; ++i)
+    {
+        Vertex& v = mesh.Vertices[i];
+        v.Position[0] = positions[i * 3u + 0u];
+        v.Position[1] = positions[i * 3u + 1u];
+        v.Position[2] = -positions[i * 3u + 2u];
+        v.Normal[0] = 0.0f;
+        v.Normal[1] = 1.0f;
+        v.Normal[2] = 0.0f;
+        v.TexCoords[0] = 0.0f;
+        v.TexCoords[1] = 0.0f;
+        v.Tangent[0] = 0.0f;
+        v.Tangent[1] = 0.0f;
+        v.Tangent[2] = 0.0f;
+        v.Tangent[3] = 1.0f;
+    }
+
+    const uint32_t rawCount = (indices && indexCount >= 3u) ? indexCount : vertexCount;
+    const uint32_t triCount = rawCount / 3u;
+    if (triCount == 0u)
+        return;
+    mesh.Indices.reserve(triCount * 3u);
+    for (uint32_t t = 0; t < triCount; ++t)
+    {
+        const uint32_t i0 = (indices && indexCount >= 3u) ? indices[t * 3u + 0u] : (t * 3u + 0u);
+        const uint32_t i1 = (indices && indexCount >= 3u) ? indices[t * 3u + 1u] : (t * 3u + 1u);
+        const uint32_t i2 = (indices && indexCount >= 3u) ? indices[t * 3u + 2u] : (t * 3u + 2u);
+        if (i0 < vertexCount && i1 < vertexCount && i2 < vertexCount)
+        {
+            // Z-reflection reverses triangle winding: emit (i0, i2, i1)
+            mesh.Indices.push_back(i0);
+            mesh.Indices.push_back(i2);
+            mesh.Indices.push_back(i1);
+        }
+    }
+    if (mesh.Indices.size() < 3u)
+        return;
+
+    GUID::Data bytes{};
+    std::memcpy(bytes.data(), &m_GuidSalt, sizeof(uint64_t));
+    const uint64_t hi = 0x544A534D45534800ull ^ static_cast<uint64_t>(geoId);
+    std::memcpy(bytes.data() + sizeof(uint64_t), &hi, sizeof(uint64_t));
+    const GUID guid(bytes);
+
+    const Rendering::MeshGPUHandle gpu =
+        m_RenderServices->GetMeshGPURegistry().RegisterSubmesh(Rendering::MeshGPUKey{guid, 0u}, mesh, true);
+    if (gpu.IsValid())
+        m_RegisteredMeshes.emplace(geoId, RegisteredMesh{guid, gpu.id});
+}
+
+void ThreeJsSceneMirror::EnsureRootEntity()
+{
+    if (!m_World || !m_OwnsRootEntity)
+        return;
+    if (m_RootEntity.IsValid() && m_World->IsValid(m_RootEntity))
+        return;
+
+    m_RootEntity = m_World->CreateEntity();
+    if (!m_RootEntity.IsValid())
+        return;
+    m_World->AddComponentImmediate(m_RootEntity, Components::Transform{});
+    m_World->AddComponentImmediate(m_RootEntity, Components::Name{Components::MakeName("Three.js Scene")});
+    if (auto* wt = m_World->GetComponentForWrite<Components::WorldTransform>(m_RootEntity))
+    {
+        wt->Position = Mathematics::WorldPosition{};
+        wt->Basis = Mathematics::Matrix3x3::Identity();
+        ++wt->Version;
+    }
+}
+
+void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrides)
+{
+    bool resetIgnored = false;
+    PullUserEdits(outOverrides, resetIgnored);
+}
+
+void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides)
+{
+    outOverrides.clear();
+    outResetJsOverrides = m_PendingResetJsOverrides;
+    m_PendingResetJsOverrides = false;
+
+    if (!m_PendingReplayOverrides.empty())
+    {
+        outOverrides = std::move(m_PendingReplayOverrides);
+        m_PendingReplayOverrides.clear();
+    }
+
+    if (!m_World || m_Nodes.empty())
+        return;
+
+    Components::ThreeJsScene* sceneComp =
+        (m_RootEntity.IsValid() && m_World->IsValid(m_RootEntity))
+            ? m_World->GetComponentForWrite<Components::ThreeJsScene>(m_RootEntity)
+            : nullptr;
+    bool persistedAnyEdit = false;
+
+    std::vector<uint32_t> deletedIds;
+    for (auto& [mirrorId, tracked] : m_Nodes)
+    {
+        if (!tracked.Entity.IsValid() || !m_World->IsValid(tracked.Entity))
+        {
+            UserNodeOverride ov{};
+            ov.MirrorId = mirrorId;
+            ov.Deleted = true;
+            outOverrides.push_back(ov);
+            deletedIds.push_back(mirrorId);
+
+            if (sceneComp && !tracked.NodePath.empty())
+            {
+                if (auto* entry = FindOrAddNodeOverride(*sceneComp, tracked.NodePath))
+                {
+                    entry->Deleted = true;
+                    persistedAnyEdit = true;
+                }
+            }
+            continue;
+        }
+
+        UserNodeOverride ov{};
+        ov.MirrorId = mirrorId;
+        bool anyChange = false;
+
+        const bool curEnabled = ECS::Entity(m_World, tracked.Entity).IsEnabled();
+        if (curEnabled != tracked.LastEnabled)
+        {
+            ov.HasVisibilityOverride = true;
+            ov.Visible = curEnabled;
+            tracked.LastEnabled = curEnabled;
+            anyChange = true;
+        }
+
+        if (const auto* curTf = m_World->GetComponent<Components::Transform>(tracked.Entity))
+        {
+            if (TransformsDiffer(*curTf, tracked.LastWrittenTransform, 1e-4))
+            {
+                float prevPos[3]{}, prevQuat[4]{}, prevScale[3]{};
+                float curPos[3]{}, curQuat[4]{}, curScale[3]{};
+                ExtractRhTrsFromLuciaTransform(tracked.LastWrittenTransform, prevPos, prevQuat, prevScale);
+                ExtractRhTrsFromLuciaTransform(*curTf, curPos, curQuat, curScale);
+
+                ov.HasTransformDelta = true;
+                ov.DeltaPos[0] = curPos[0] - prevPos[0];
+                ov.DeltaPos[1] = curPos[1] - prevPos[1];
+                ov.DeltaPos[2] = curPos[2] - prevPos[2];
+
+                const float invPrevQuat[4] = {-prevQuat[0], -prevQuat[1], -prevQuat[2], prevQuat[3]};
+                QuatMulXyzw(curQuat, invPrevQuat, ov.DeltaQuat);
+                const float qLen = std::sqrt(ov.DeltaQuat[0] * ov.DeltaQuat[0] + ov.DeltaQuat[1] * ov.DeltaQuat[1] +
+                                             ov.DeltaQuat[2] * ov.DeltaQuat[2] + ov.DeltaQuat[3] * ov.DeltaQuat[3]);
+                if (qLen > 1e-6f)
+                {
+                    const float invL = 1.0f / qLen;
+                    ov.DeltaQuat[0] *= invL;
+                    ov.DeltaQuat[1] *= invL;
+                    ov.DeltaQuat[2] *= invL;
+                    ov.DeltaQuat[3] *= invL;
+                }
+
+                ov.ScaleMult[0] = (std::abs(prevScale[0]) > 1e-5f) ? (curScale[0] / prevScale[0]) : 1.0f;
+                ov.ScaleMult[1] = (std::abs(prevScale[1]) > 1e-5f) ? (curScale[1] / prevScale[1]) : 1.0f;
+                ov.ScaleMult[2] = (std::abs(prevScale[2]) > 1e-5f) ? (curScale[2] / prevScale[2]) : 1.0f;
+
+                tracked.LastWrittenTransform = *curTf;
+                anyChange = true;
+            }
+        }
+
+        if (anyChange)
+        {
+            outOverrides.push_back(ov);
+            if (sceneComp && !tracked.NodePath.empty())
+            {
+                if (auto* entry = FindOrAddNodeOverride(*sceneComp, tracked.NodePath))
+                {
+                    if (ov.HasVisibilityOverride)
+                    {
+                        entry->HasVisibilityOverride = true;
+                        entry->Visible = ov.Visible;
+                    }
+                    if (ov.HasTransformDelta)
+                        ComposeTransformOverride(*entry, ov.DeltaPos, ov.DeltaQuat, ov.ScaleMult);
+                    persistedAnyEdit = true;
+                }
+            }
+        }
+    }
+
+    for (const uint32_t deadId : deletedIds)
+    {
+        if (const auto it = m_Nodes.find(deadId); it != m_Nodes.end())
+        {
+            m_EntityBitsToMirrorId.erase(it->second.Entity.Bits());
+            m_Nodes.erase(it);
+        }
+    }
+
+    if (persistedAnyEdit && m_OnRootComponentEdited && m_RootEntity.IsValid() && m_World->IsValid(m_RootEntity))
+        m_OnRootComponentEdited(m_RootEntity);
+}
+
+void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
+{
+    if (!m_World)
+        return;
+
+    bool structureChanged = false;
+    const bool rootWasValid = m_RootEntity.IsValid() && m_World->IsValid(m_RootEntity);
+    EnsureRootEntity();
+    if (!m_RootEntity.IsValid() || !m_World->IsValid(m_RootEntity))
+        return;
+    if (!rootWasValid)
+        structureChanged = true;
+
+    std::unordered_set<uint32_t> activeIds;
+    activeIds.reserve(nodes.size());
+    std::unordered_map<uint32_t, std::unordered_map<std::string, uint32_t>> siblingNameCounts;
+    std::unordered_map<uint32_t, std::string> nodeSegment;
+    std::unordered_map<uint32_t, uint32_t> nodeParent;
+    for (const MirrorNodeDesc& desc : nodes)
+    {
+        activeIds.insert(desc.MirrorId);
+        nodeParent[desc.MirrorId] = desc.ParentMirrorId;
+        const std::string baseName = desc.Name.empty() ? std::string("Node") : desc.Name;
+        const uint32_t dupIdx = siblingNameCounts[desc.ParentMirrorId][baseName]++;
+        nodeSegment[desc.MirrorId] =
+            (dupIdx == 0) ? baseName : (baseName + "[" + std::to_string(dupIdx) + "]");
+    }
+
+    std::unordered_map<uint32_t, std::string> nodeFullPath;
+    auto resolveNodePath = [&](uint32_t mirrorId) -> const std::string& {
+        if (const auto cached = nodeFullPath.find(mirrorId); cached != nodeFullPath.end())
+            return cached->second;
+        std::vector<std::string> parts;
+        std::unordered_set<uint32_t> visited;
+        uint32_t cur = mirrorId;
+        while (cur != 0 && visited.insert(cur).second)
+        {
+            const auto segIt = nodeSegment.find(cur);
+            if (segIt == nodeSegment.end())
+                break;
+            parts.push_back(segIt->second);
+            const auto pIt = nodeParent.find(cur);
+            cur = (pIt != nodeParent.end()) ? pIt->second : 0u;
+        }
+        std::string full;
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+        {
+            if (!full.empty())
+                full += '/';
+            full += *it;
+        }
+        return nodeFullPath.emplace(mirrorId, std::move(full)).first->second;
+    };
+
+    const Components::ThreeJsScene* sceneComp = m_World->GetComponent<Components::ThreeJsScene>(m_RootEntity);
+
+    // Destroy proxy entities whose Three.js nodes were removed
+    std::vector<uint32_t> removedIds;
+    for (const auto& [mirrorId, tracked] : m_Nodes)
+    {
+        if (activeIds.find(mirrorId) == activeIds.end())
+            removedIds.push_back(mirrorId);
+    }
+    for (const uint32_t deadId : removedIds)
+    {
+        auto it = m_Nodes.find(deadId);
+        if (it == m_Nodes.end())
+            continue;
+        if (it->second.Entity.IsValid() && m_World->IsValid(it->second.Entity))
+            m_World->DestroyEntityImmediate(it->second.Entity);
+        m_EntityBitsToMirrorId.erase(it->second.Entity.Bits());
+        m_Nodes.erase(it);
+        structureChanged = true;
+    }
+
+    // Pass 1: ensure entities exist and sync Transform / Name / LocalBounds / Camera / Visibility
+    for (const MirrorNodeDesc& desc : nodes)
+    {
+        auto [it, inserted] = m_Nodes.try_emplace(desc.MirrorId);
+        TrackedNode& tracked = it->second;
+
+        if (inserted || !tracked.Entity.IsValid() || !m_World->IsValid(tracked.Entity))
+        {
+            tracked.Entity = m_World->CreateEntity();
+            if (!tracked.Entity.IsValid())
+                continue;
+            m_World->AddComponentImmediate(tracked.Entity, Components::Transform{});
+            m_World->AddComponentImmediate(tracked.Entity,
+                                           Components::RuntimeOnlyEntity{.Active = true, .VisibleInHierarchy = true});
+            m_EntityBitsToMirrorId[tracked.Entity.Bits()] = desc.MirrorId;
+            tracked.ParentMirrorId = UINT32_MAX; // force parent assignment in pass 2
+            tracked.OutlineGeoId = desc.OutlineGeoId;
+            tracked.LastName.clear();
+            tracked.HasBounds = false;
+            tracked.LastEnabled = true;
+            structureChanged = true;
+        }
+        tracked.OutlineGeoId = desc.OutlineGeoId;
+        tracked.NodePath = resolveNodePath(desc.MirrorId);
+
+        if (sceneComp && m_AppliedSavedOverrideIds.find(desc.MirrorId) == m_AppliedSavedOverrideIds.end())
+        {
+            m_AppliedSavedOverrideIds.insert(desc.MirrorId);
+            if (const auto* saved = FindNodeOverride(*sceneComp, tracked.NodePath))
+            {
+                UserNodeOverride replay{};
+                replay.MirrorId = desc.MirrorId;
+                replay.HasTransformDelta = saved->HasTransformDelta;
+                std::memcpy(replay.DeltaPos, saved->DeltaPos, sizeof(replay.DeltaPos));
+                std::memcpy(replay.DeltaQuat, saved->DeltaQuat, sizeof(replay.DeltaQuat));
+                std::memcpy(replay.ScaleMult, saved->ScaleMult, sizeof(replay.ScaleMult));
+                replay.HasVisibilityOverride = saved->HasVisibilityOverride;
+                replay.Visible = saved->Visible;
+                replay.Deleted = saved->Deleted;
+                m_PendingReplayOverrides.push_back(replay);
+            }
+        }
+
+        if (tracked.LastName != desc.Name)
+        {
+            m_World->AddComponentImmediate(tracked.Entity, Components::Name{Components::MakeName(desc.Name)});
+            tracked.LastName = desc.Name;
+        }
+
+        if (tracked.LastEnabled != desc.Visible)
+        {
+            ECS::Entity(m_World, tracked.Entity).SetEnabled(desc.Visible);
+            tracked.LastEnabled = desc.Visible;
+            structureChanged = true;
+        }
+
+        Components::Transform localTf{};
+        ConvertThreeMatrixToLuciaTransform(desc.LocalMatrix, localTf);
+        if (TransformsDiffer(localTf, tracked.LastWrittenTransform, 1e-5))
+        {
+            if (auto* tf = m_World->GetComponentForWrite<Components::Transform>(tracked.Entity))
+                *tf = localTf;
+            else
+                m_World->AddComponentImmediate(tracked.Entity, localTf);
+            tracked.LastWrittenTransform = localTf;
+        }
+
+        Components::Transform worldTf{};
+        ConvertThreeMatrixToLuciaTransform(desc.WorldMatrix, worldTf);
+        if (auto* wt = m_World->GetComponentForWrite<Components::WorldTransform>(tracked.Entity))
+        {
+            if (WorldTransformsDiffer(*wt, worldTf, 1e-5))
+            {
+                wt->Position = worldTf.Position;
+                wt->Basis = worldTf.Basis;
+                ++wt->Version;
+            }
+        }
+
+        if (desc.HasBounds)
+        {
+            const bool boundsChanged =
+                !tracked.HasBounds ||
+                std::abs(tracked.BoundsMin[0] - desc.BoundsMin[0]) > 1e-4f ||
+                std::abs(tracked.BoundsMin[1] - desc.BoundsMin[1]) > 1e-4f ||
+                std::abs(tracked.BoundsMin[2] - desc.BoundsMin[2]) > 1e-4f ||
+                std::abs(tracked.BoundsMax[0] - desc.BoundsMax[0]) > 1e-4f ||
+                std::abs(tracked.BoundsMax[1] - desc.BoundsMax[1]) > 1e-4f ||
+                std::abs(tracked.BoundsMax[2] - desc.BoundsMax[2]) > 1e-4f;
+            if (boundsChanged)
+            {
+                const Mathematics::Vector3 minL(desc.BoundsMin[0], desc.BoundsMin[1], -desc.BoundsMax[2]);
+                const Mathematics::Vector3 maxL(desc.BoundsMax[0], desc.BoundsMax[1], -desc.BoundsMin[2]);
+                Components::LocalBounds lb{};
+                lb.Box.center = (minL + maxL) * 0.5f;
+                const Mathematics::Vector3 half = (maxL - minL) * 0.5f;
+                lb.Box.halfExtents = Mathematics::Vector3(std::max(half.x, 0.05f), std::max(half.y, 0.05f),
+                                                          std::max(half.z, 0.05f));
+                lb.DynamicObject = true;
+                lb.CastShadows = false;
+                m_World->AddComponentImmediate(tracked.Entity, lb);
+                std::memcpy(tracked.BoundsMin, desc.BoundsMin, sizeof(tracked.BoundsMin));
+                std::memcpy(tracked.BoundsMax, desc.BoundsMax, sizeof(tracked.BoundsMax));
+                tracked.HasBounds = true;
+            }
+        }
+        else if (tracked.HasBounds)
+        {
+            if (m_World->HasComponent<Components::LocalBounds>(tracked.Entity))
+                m_World->RemoveComponentImmediate<Components::LocalBounds>(tracked.Entity);
+            tracked.HasBounds = false;
+        }
+
+        if (desc.IsCamera)
+        {
+            const auto* existingCam = m_World->GetComponent<Components::Camera>(tracked.Entity);
+            const bool camDiff = !existingCam || existingCam->Perspective != desc.CameraPerspective ||
+                                 std::abs(existingCam->FovY - desc.CameraFovY) > 1e-3f ||
+                                 std::abs(existingCam->NearZ - desc.CameraNear) > 1e-4f ||
+                                 std::abs(existingCam->FarZ - desc.CameraFar) > 1e-2f ||
+                                 std::abs(existingCam->OrthographicSize - desc.CameraOrthoSize) > 1e-3f;
+            if (camDiff)
+            {
+                Components::Camera cam = existingCam ? *existingCam : Components::Camera{};
+                cam.Perspective = desc.CameraPerspective;
+                cam.FovY = std::clamp(desc.CameraFovY, 1.0f, 179.0f);
+                cam.NearZ = std::max(0.001f, desc.CameraNear);
+                cam.FarZ = std::max(cam.NearZ + 1.0f, desc.CameraFar);
+                cam.OrthographicSize = std::max(0.01f, desc.CameraOrthoSize);
+                m_World->AddComponentImmediate(tracked.Entity, cam);
+            }
+        }
+    }
+
+    // Pass 2: assign Parent & HierarchyOrder now that every mirrorId exists
+    for (const MirrorNodeDesc& desc : nodes)
+    {
+        auto it = m_Nodes.find(desc.MirrorId);
+        if (it == m_Nodes.end() || !it->second.Entity.IsValid())
+            continue;
+        TrackedNode& tracked = it->second;
+
+        ECS::EntityHandle parentHandle = m_RootEntity;
+        if (desc.ParentMirrorId != 0)
+        {
+            if (const auto pit = m_Nodes.find(desc.ParentMirrorId);
+                pit != m_Nodes.end() && pit->second.Entity.IsValid() && m_World->IsValid(pit->second.Entity))
+            {
+                parentHandle = pit->second.Entity;
+            }
+        }
+
+        const auto* existingParent = m_World->GetComponent<Components::Parent>(tracked.Entity);
+        const bool parentDiff = !existingParent || existingParent->Entity != parentHandle;
+        if (parentDiff || tracked.ParentMirrorId != desc.ParentMirrorId)
+        {
+            m_World->AddComponentImmediate(tracked.Entity, Components::Parent{parentHandle});
+            tracked.ParentMirrorId = desc.ParentMirrorId;
+            structureChanged = true;
+        }
+
+        const auto* existingOrder = m_World->GetComponent<Components::HierarchyOrder>(tracked.Entity);
+        if (!existingOrder || existingOrder->order != desc.SiblingOrder)
+            m_World->AddComponentImmediate(tracked.Entity, Components::HierarchyOrder{desc.SiblingOrder});
+    }
+
+    if (structureChanged && m_OnStructureChanged)
+        m_OnStructureChanged();
+}
+
+void ThreeJsSceneMirror::EnumeratePickableEntities(const std::function<void(ECS::EntityHandle)>& emit) const
+{
+    if (!m_World || !emit)
+        return;
+    for (const auto& [mirrorId, tracked] : m_Nodes)
+    {
+        (void)mirrorId;
+        if (tracked.HasBounds && tracked.LastEnabled && tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
+            emit(tracked.Entity);
+    }
+}
+
+bool ThreeJsSceneMirror::IsPickableEntity(ECS::EntityHandle entity) const
+{
+    if (!m_World || !entity.IsValid() || !m_World->IsValid(entity))
+        return false;
+    const auto idIt = m_EntityBitsToMirrorId.find(entity.Bits());
+    if (idIt == m_EntityBitsToMirrorId.end())
+        return false;
+    const auto nodeIt = m_Nodes.find(idIt->second);
+    return nodeIt != m_Nodes.end() && nodeIt->second.HasBounds && nodeIt->second.LastEnabled;
+}
+
+uint64_t ThreeJsSceneMirror::GetMeshGpuHandleId(ECS::EntityHandle entity) const
+{
+    if (!m_World || !entity.IsValid() || !m_World->IsValid(entity))
+        return 0;
+    const auto idIt = m_EntityBitsToMirrorId.find(entity.Bits());
+    if (idIt == m_EntityBitsToMirrorId.end())
+        return 0;
+    const auto nodeIt = m_Nodes.find(idIt->second);
+    if (nodeIt == m_Nodes.end() || nodeIt->second.OutlineGeoId == 0)
+        return 0;
+    const auto meshIt = m_RegisteredMeshes.find(nodeIt->second.OutlineGeoId);
+    return (meshIt != m_RegisteredMeshes.end()) ? meshIt->second.GpuHandleId : 0;
+}
+
+size_t ThreeJsSceneMirror::OwnedEntityCount() const
+{
+    return m_Nodes.size() + (m_RootEntity.IsValid() ? 1u : 0u);
+}
+
+} // namespace GameEngine::ThreeJsRuntime

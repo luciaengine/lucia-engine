@@ -141,9 +141,14 @@ struct SkyUBOGPU
     // stars. The render pass fills it; the sky-view LUT pass leaves it zero and its shader does not declare it.
     // backdropBlurLod: the prefiltered environment cube's mip the image backdrop is drawn from; < 0 draws it sharp.
     Mathematics::Vector3 eyeRadial; float backdropBlurLod;
+    // Celestial coordinate frame in world space for Milky Way / deep-sky orientation.
+    // celestialPole.w holds milkyWayIntensity (<= 0 disables Milky Way compositing).
+    Mathematics::Vector4 celestialRightAscension0;
+    Mathematics::Vector4 celestialRightAscension6h;
+    Mathematics::Vector4 celestialPole;
 };
 
-static_assert(sizeof(SkyUBOGPU) == 288, "SkyUBOGPU must match GLSL SkyUBO std140 layout");
+static_assert(sizeof(SkyUBOGPU) == 336, "SkyUBOGPU must match GLSL SkyUBO std140 layout");
 static_assert(offsetof(SkyUBOGPU, sunColor) == 112, "SkyUBO sunColor offset mismatch");
 static_assert(offsetof(SkyUBOGPU, starModel) == 160, "SkyUBO starModel offset mismatch");
 static_assert(offsetof(SkyUBOGPU, skyboxParams) == 176, "SkyUBO skyboxParams offset mismatch");
@@ -266,7 +271,12 @@ class SkyRenderer
             uint32_t HeightFogBackdrop = 8; // uHeightFogBackdrop (sampler): the backdrop the fog's sky colour reads
             // Both variants:
             uint32_t BackdropCube = 9; // uBackdropCube (cube sampler): the cube the backdrop reads
+            uint32_t MilkyWay = 10;    // uMilkyWayMap (2D sampler): prebaked equirectangular Milky Way
         } SkyRender;
+        struct
+        {
+            uint32_t Out = 0; // uMilkyWayOut (storage image, RGBA8)
+        } MilkyWayBake;
         struct
         {
             uint32_t Stars = 0;      // sb (SSBO)
@@ -333,6 +343,7 @@ class SkyRenderer
     TextureHandle GetSkyViewLutTexture() const { return m_SkyViewLutTex; }
     TextureHandle GetMultiscatterLutTexture() const { return m_MultiscatterLutTex; }
     TextureHandle EnsureMoonFullTexture();
+    TextureHandle EnsureMilkyWayTexture();
     SamplerHandle GetLinearSampler() const { return m_LinearSampler; }
     // Sampler for the sky-view LUT reads only: Repeat on u so the full-circle
     // azimuth wraps seamlessly across u=0/1, ClampToEdge on v for the elevation
@@ -519,6 +530,7 @@ class SkyRenderer
     TextureHandle m_SurfaceSkyViewLutTex;
     TextureHandle m_MultiscatterLutTex;
     TextureHandle m_MoonFullTexture;
+    TextureHandle m_MilkyWayTexture;
     SamplerHandle m_LinearSampler;
     SamplerHandle m_SkyViewSampler;
 
@@ -531,6 +543,9 @@ class SkyRenderer
     PipelineDesc m_SkyHorizonMeanPipe;
     PipelineDesc m_SkyBackdropBlurRingPipe;
     PipelineDesc m_SkyIrradianceTablePipe;
+    PipelineDesc m_MilkyWayBakePipe;
+    PipelineHandle m_MilkyWayBakePipeline;
+    bool m_HasMilkyWayBake = false;
     SkyDrawPipeline m_SkyRender;
     SkyDrawPipeline m_SkyRenderFog;
     SkyDrawPipeline m_StarBillboard;

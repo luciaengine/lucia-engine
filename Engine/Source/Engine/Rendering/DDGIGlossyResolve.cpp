@@ -13,7 +13,9 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/PassPhase.h"
+#include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGFullscreen.h"
 
 namespace GameEngine::Engine::Renderer
 {
@@ -52,6 +54,42 @@ struct BlurPush
     float TemporalAlpha;
 };
 
+// Matches ssgi_probe_trace.comp's SsgiTraceParams push block.
+struct SsgiTracePush
+{
+    uint32_t FrameIndex;
+    uint32_t PrevSceneValid;
+    float MaxDistance;
+    float Thickness;
+    Mathematics::Rect ViewportRect;
+};
+static_assert(sizeof(SsgiTracePush) == 32, "must match ssgi_probe_trace.comp SsgiTraceParams");
+
+// Matches ssgi_probe_project.comp's SsgiProjectParams push block.
+struct SsgiProjectPush
+{
+    uint32_t FrameIndex;
+    uint32_t Mode;
+    int32_t StepTiles;
+    uint32_t Pad;
+};
+static_assert(sizeof(SsgiProjectPush) == 16, "must match ssgi_probe_project.comp SsgiProjectParams");
+
+// Matches ssgi_probe_integrate.comp's SsgiIntegrateParams push block.
+struct SsgiIntegratePush
+{
+    uint32_t FrameIndex;
+    float Intensity;
+    uint32_t Pad0;
+    uint32_t Pad1;
+};
+static_assert(sizeof(SsgiIntegratePush) == 16, "must match ssgi_probe_integrate.comp SsgiIntegrateParams");
+
+constexpr uint32_t kSsgiProbeTile = 8u;
+constexpr uint32_t kSsgiProbeRays = 4u;
+// GE_SsgiProbe std430 layout: position(16) + normal(16) + 9 * vec4 sh(144) = 176 bytes.
+constexpr uint64_t kSsgiProbeBytes = 176ull;
+
 // History retention for the resolve's temporal accumulation (see the blur
 // shader). Averages the DDGI solve's per-frame probe-batch bursts out of the
 // resolve so a sparse Manual-fit field stops jittering on bright surfaces;
@@ -78,7 +116,11 @@ bool DDGIProbeFeature::DeclareGlossyResolveForView(
     uint32_t viewId, float viewExposureScale, const char* passName,
     Rendering::RenderGraph::RGTexture& outLobes,
     Rendering::RenderGraph::RGTexture& outIrradiance, Rendering::RenderGraph::RGTexture& outGatherNormal,
-    Rendering::RenderGraph::RGTexture& outShadingNormal)
+    Rendering::RenderGraph::RGTexture& outShadingNormal,
+    Rendering::RenderGraph::RGTexture contactGIHiZ,
+    Rendering::RenderGraph::RGBuffer exposureHistoryRG,
+    Rendering::BufferHandle exposureHistory, uint64_t exposureHistoryOffset, uint64_t exposureHistorySize,
+    const Mathematics::Rect& viewportRect)
 {
     // NOT gated on EnableGlossy. This pass resolves the diffuse irradiance as
     // well as the two specular lobes, and Includes/ibl.glsl deliberately keeps
@@ -383,6 +425,287 @@ bool DDGIProbeFeature::DeclareGlossyResolveForView(
             cl->Dispatch((w + 7) / 8, (h + 7) / 8, 1);
         });
 
+    // Screen-space sparse-probe Contact GI (Solstice): layers near-field HZB
+    // screen bounce in front of DDGI resolve irradiance before the spatial/temporal
+    // resolve blur so World / ForwardPlus IBL consumes it with zero extra forward cost.
+    RG::RGTexture blurIrradianceInput = irradiance;
+    if (IsContactGIActive() && contactGIHiZ.IsValid() && exposureHistory.IsValid() &&
+        LoadKernel("Shaders/ssgi_probe_trace.shaderpkg", m_SsgiTrace, "SSGI.ProbeTrace") &&
+        LoadKernel("Shaders/ssgi_probe_project.shaderpkg", m_SsgiProject, "SSGI.ProbeProject") &&
+        LoadKernel("Shaders/ssgi_probe_integrate.shaderpkg", m_SsgiIntegrate, "SSGI.ProbeIntegrate"))
+    {
+        const uint32_t gridX = std::max(1u, (w + kSsgiProbeTile - 1u) / kSsgiProbeTile);
+        const uint32_t gridY = std::max(1u, (h + kSsgiProbeTile - 1u) / kSsgiProbeTile);
+        const uint32_t probeCount = gridX * gridY;
+        const uint64_t probeBufBytes = static_cast<uint64_t>(probeCount) * kSsgiProbeBytes;
+
+        Rendering::TextureDesc rayDesc{};
+        rayDesc.width = gridX * kSsgiProbeRays;
+        rayDesc.height = gridY * kSsgiProbeRays;
+        rayDesc.depth = 1;
+        rayDesc.mipLevels = 1;
+        rayDesc.arrayLayers = 1;
+        rayDesc.sampleCount = 1;
+        rayDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
+        rayDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess |
+                                              Rendering::TextureUsage::ShaderResource);
+        rayDesc.debugName = "DDGIContactGI.TracedRays";
+        const RG::RGTexture tracedRays =
+            frame.CreateTexture((std::string(passName) + ".ContactGITraced").c_str(), rayDesc);
+
+        Rendering::TextureDesc combinedDesc = td;
+        combinedDesc.width = w;
+        combinedDesc.height = h;
+        combinedDesc.arrayLayers = 1;
+        combinedDesc.debugName = "DDGIContactGI.CombinedIrradiance";
+        const RG::RGTexture combinedIrr =
+            frame.CreateTexture((std::string(passName) + ".ContactGICombined").c_str(), combinedDesc);
+
+        Rendering::BufferDesc probeBufDesc{};
+        probeBufDesc.size = static_cast<size_t>(probeBufBytes);
+        probeBufDesc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
+        probeBufDesc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+        probeBufDesc.debugName = "DDGIContactGI.ProbesA";
+        const RG::RGBuffer probesA =
+            frame.CreateBuffer((std::string(passName) + ".ContactGIProbesA").c_str(), probeBufDesc);
+        probeBufDesc.debugName = "DDGIContactGI.ProbesB";
+        const RG::RGBuffer probesB =
+            frame.CreateBuffer((std::string(passName) + ".ContactGIProbesB").c_str(), probeBufDesc);
+
+        // Previous frame's scene color ping-ponged by frame parity, matching the
+        // irradiance/normal history parity.
+        Rendering::TextureDesc sceneDesc{};
+        sceneDesc.width = renderWidth;
+        sceneDesc.height = renderHeight;
+        sceneDesc.depth = 1;
+        sceneDesc.mipLevels = 1;
+        sceneDesc.arrayLayers = 1;
+        sceneDesc.sampleCount = 1;
+        sceneDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
+        sceneDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
+                                                Rendering::TextureUsage::ShaderResource);
+        const std::string scenePoolA = "DDGIContactGI.SceneColorA." + std::to_string(viewId);
+        sceneDesc.debugName = scenePoolA.c_str();
+        bool sceneAFresh = false;
+        const RG::RGTexture sceneA = frame.ImportPersistentTexture(scenePoolA.c_str(), sceneDesc, &sceneAFresh);
+        const std::string scenePoolB = "DDGIContactGI.SceneColorB." + std::to_string(viewId);
+        sceneDesc.debugName = scenePoolB.c_str();
+        bool sceneBFresh = false;
+        const RG::RGTexture sceneB = frame.ImportPersistentTexture(scenePoolB.c_str(), sceneDesc, &sceneBFresh);
+
+        if (tracedRays.IsValid() && combinedIrr.IsValid() && probesA.IsValid() && probesB.IsValid() &&
+            sceneA.IsValid() && sceneB.IsValid())
+        {
+            const RG::RGTexture prevSceneRead = evenFrame ? sceneA : sceneB;
+            const bool prevSceneFresh = evenFrame ? sceneAFresh : sceneBFresh;
+            const bool prevSceneValid =
+                !prevSceneFresh && frame.FrameIndex() > 0ull &&
+                ContactGISceneWrittenFrame(viewId) == frame.FrameIndex() - 1ull;
+
+            const uint32_t ssgiFrameIndex = static_cast<uint32_t>(frame.FrameIndex() & 0xFFFFFFFFu);
+            const Rendering::SamplerHandle linearClamp =
+                textures.GetSampler(Rendering::SamplerPreset::LinearClamp);
+            const float thickness = std::max(0.08f, m_Volume.ContactGIMaxDistance * 0.025f);
+
+            // Pass 1: Trace 4x4 stratified rays/probe against View.ContactGIHiZ.
+            {
+                const Rendering::ComputePipelineId tracePipe = m_SsgiTrace.PipelineId;
+                const Rendering::DescriptorSetLayoutDesc traceLayout = m_SsgiTrace.Set0Layout;
+                const Rendering::ShaderMeta* traceMeta = m_SsgiTrace.Meta.get();
+                const SsgiTracePush tracePush{ssgiFrameIndex, prevSceneValid ? 1u : 0u,
+                                              m_Volume.ContactGIMaxDistance, thickness, viewportRect};
+                const uint32_t rayW = gridX * kSsgiProbeRays;
+                const uint32_t rayH = gridY * kSsgiProbeRays;
+                frame.AddComputePass(
+                    (std::string(passName) + ".ContactGITrace").c_str(), Rendering::PassPhase::kDefault,
+                    [=](RG::RGPassBuilder& p)
+                    {
+                        p.UsePipeline(tracePipe);
+                        p.Read(viewDepth, RG::RGTextureRead::SampledCompute);
+                        p.Read(contactGIHiZ, RG::RGTextureRead::SampledCompute);
+                        p.Read(irradiance, RG::RGTextureRead::SampledCompute);
+                        p.Read(gatherNormal, RG::RGTextureRead::SampledCompute);
+                        p.Read(prevSceneRead, RG::RGTextureRead::SampledCompute);
+                        p.Read(irrHistoryRead, RG::RGTextureRead::SampledCompute);
+                        if (exposureHistoryRG.IsValid())
+                            p.Read(exposureHistoryRG, RG::RGBufferRead::Storage);
+                        p.Write(tracedRays, RG::RGTextureWrite::Storage);
+                    },
+                    [viewDepth, contactGIHiZ, irradiance, gatherNormal, prevSceneRead, irrHistoryRead, tracedRays,
+                     viewParams, viewParamsOffset, viewParamsSize, exposureHistory, exposureHistoryOffset,
+                     exposureHistorySize, depthSampler, linearClamp, tracePipe, traceLayout, traceMeta,
+                     tracePush, rayW, rayH](RG::RGContext& ctx)
+                    {
+                        auto* dev = ctx.GetDevice();
+                        auto* cl = ctx.Cmd;
+                        if (!dev || !cl || !traceMeta)
+                            return;
+                        const auto depthTex = ctx.GetTexture(viewDepth);
+                        const auto hzbTex = ctx.GetTexture(contactGIHiZ);
+                        const auto irrTex = ctx.GetTexture(irradiance);
+                        const auto normTex = ctx.GetTexture(gatherNormal);
+                        const auto sceneTex = ctx.GetTexture(prevSceneRead);
+                        const auto prevIrrTex = ctx.GetTexture(irrHistoryRead);
+                        const auto raysOutTex = ctx.GetTexture(tracedRays);
+                        if (!depthTex.IsValid() || !hzbTex.IsValid() || !irrTex.IsValid() ||
+                            !normTex.IsValid() || !sceneTex.IsValid() || !prevIrrTex.IsValid() ||
+                            !raysOutTex.IsValid())
+                            return;
+
+                        Rendering::DescriptorSetDesc dsDesc{};
+                        dsDesc.layout = traceLayout;
+                        dsDesc.transient = true;
+                        dsDesc.debugName = "DDGI.ContactGITrace.Set0";
+                        auto ds = dev->CreateDescriptorSet(dsDesc);
+                        Rendering::NamedDescriptorWriter wd(dev, ds, *traceMeta, 0);
+                        wd.AddCombinedImageSampler("uViewDepth", depthTex, depthSampler);
+                        wd.AddCombinedImageSampler("uDepthPyramid", hzbTex, depthSampler);
+                        wd.AddCombinedImageSampler("uResolveIrradiance", irrTex, depthSampler);
+                        wd.AddCombinedImageSampler("uResolveNormal", normTex, depthSampler);
+                        wd.AddCombinedImageSampler("uPrevSceneColor", sceneTex, linearClamp);
+                        wd.AddCombinedImageSampler("uPrevIrradiance", prevIrrTex, depthSampler);
+                        wd.AddStorageBuffer("uExposure", exposureHistory, exposureHistoryOffset,
+                                            exposureHistorySize);
+                        wd.AddUniformBuffer("ViewParams", viewParams, viewParamsOffset, viewParamsSize);
+                        wd.Flush();
+                        Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *traceMeta, "uTracedRays",
+                                                                        raysOutTex);
+
+                        Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(tracePipe);
+                        if (!pipe.IsValid())
+                            return;
+                        cl->SetPipeline(pipe);
+                        cl->BindDescriptorSet(0, ds, pipe);
+                        cl->SetPushConstants(tracePush);
+                        cl->Dispatch((rayW + 7u) / 8u, (rayH + 7u) / 8u, 1u);
+                    });
+            }
+
+            // Pass 2..4: Project rays -> SH (probesA) -> Filter step 1 (probesB) -> Filter step 2 (probesA).
+            const Rendering::ComputePipelineId projectPipe = m_SsgiProject.PipelineId;
+            const Rendering::DescriptorSetLayoutDesc projectLayout = m_SsgiProject.Set0Layout;
+            const Rendering::ShaderMeta* projectMeta = m_SsgiProject.Meta.get();
+            auto addProjectPass = [&](const char* suffix, uint32_t mode, int32_t stepTiles,
+                                      RG::RGBuffer inProbes, RG::RGBuffer outProbes)
+            {
+                const SsgiProjectPush projPush{ssgiFrameIndex, mode, stepTiles, 0u};
+                frame.AddComputePass(
+                    (std::string(passName) + suffix).c_str(), Rendering::PassPhase::kDefault,
+                    [=](RG::RGPassBuilder& p)
+                    {
+                        p.UsePipeline(projectPipe);
+                        p.Read(irradiance, RG::RGTextureRead::SampledCompute);
+                        p.Read(gatherNormal, RG::RGTextureRead::SampledCompute);
+                        p.Read(tracedRays, RG::RGTextureRead::SampledCompute);
+                        p.Read(inProbes, RG::RGBufferRead::Storage);
+                        p.Write(outProbes, RG::RGBufferWrite::Storage);
+                    },
+                    [irradiance, gatherNormal, tracedRays, inProbes, outProbes, viewParams,
+                     viewParamsOffset, viewParamsSize, depthSampler, probeBufBytes, projectPipe,
+                     projectLayout, projectMeta, projPush, gridX, gridY](RG::RGContext& ctx)
+                    {
+                        auto* dev = ctx.GetDevice();
+                        auto* cl = ctx.Cmd;
+                        if (!dev || !cl || !projectMeta)
+                            return;
+                        const auto irrTex = ctx.GetTexture(irradiance);
+                        const auto normTex = ctx.GetTexture(gatherNormal);
+                        const auto raysTex = ctx.GetTexture(tracedRays);
+                        const auto inBuf = ctx.GetBuffer(inProbes);
+                        const auto outBuf = ctx.GetBuffer(outProbes);
+                        if (!irrTex.IsValid() || !normTex.IsValid() || !raysTex.IsValid() ||
+                            !inBuf.IsValid() || !outBuf.IsValid())
+                            return;
+
+                        Rendering::DescriptorSetDesc dsDesc{};
+                        dsDesc.layout = projectLayout;
+                        dsDesc.transient = true;
+                        dsDesc.debugName = "DDGI.ContactGIProject.Set0";
+                        auto ds = dev->CreateDescriptorSet(dsDesc);
+                        Rendering::NamedDescriptorWriter wd(dev, ds, *projectMeta, 0);
+                        wd.AddCombinedImageSampler("uResolveIrradiance", irrTex, depthSampler);
+                        wd.AddCombinedImageSampler("uResolveNormal", normTex, depthSampler);
+                        wd.AddCombinedImageSampler("uTracedRays", raysTex, depthSampler);
+                        wd.AddStorageBuffer("SsgiProbesIn", inBuf, 0, probeBufBytes);
+                        wd.AddStorageBuffer("SsgiProbesOut", outBuf, 0, probeBufBytes);
+                        wd.AddUniformBuffer("ViewParams", viewParams, viewParamsOffset, viewParamsSize);
+                        wd.Flush();
+
+                        Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(projectPipe);
+                        if (!pipe.IsValid())
+                            return;
+                        cl->SetPipeline(pipe);
+                        cl->BindDescriptorSet(0, ds, pipe);
+                        cl->SetPushConstants(projPush);
+                        cl->Dispatch((gridX + 7u) / 8u, (gridY + 7u) / 8u, 1u);
+                    });
+            };
+            addProjectPass(".ContactGIProject", 0u, 1, probesB, probesA);
+            addProjectPass(".ContactGIFilter1", 1u, 1, probesA, probesB);
+            addProjectPass(".ContactGIFilter2", 1u, 2, probesB, probesA);
+
+            // Pass 5: Integrate filtered screen probes with DDGI irradiance.
+            {
+                const Rendering::ComputePipelineId intPipe = m_SsgiIntegrate.PipelineId;
+                const Rendering::DescriptorSetLayoutDesc intLayout = m_SsgiIntegrate.Set0Layout;
+                const Rendering::ShaderMeta* intMeta = m_SsgiIntegrate.Meta.get();
+                const SsgiIntegratePush intPush{ssgiFrameIndex, m_Volume.ContactGIIntensity, 0u, 0u};
+                frame.AddComputePass(
+                    (std::string(passName) + ".ContactGIIntegrate").c_str(), Rendering::PassPhase::kDefault,
+                    [=](RG::RGPassBuilder& p)
+                    {
+                        p.UsePipeline(intPipe);
+                        p.Read(viewDepth, RG::RGTextureRead::SampledCompute);
+                        p.Read(irradiance, RG::RGTextureRead::SampledCompute);
+                        p.Read(gatherNormal, RG::RGTextureRead::SampledCompute);
+                        p.Read(probesA, RG::RGBufferRead::Storage);
+                        p.Write(combinedIrr, RG::RGTextureWrite::Storage);
+                    },
+                    [viewDepth, irradiance, gatherNormal, probesA, combinedIrr, viewParams,
+                     viewParamsOffset, viewParamsSize, depthSampler, probeBufBytes, intPipe,
+                     intLayout, intMeta, intPush, w, h](RG::RGContext& ctx)
+                    {
+                        auto* dev = ctx.GetDevice();
+                        auto* cl = ctx.Cmd;
+                        if (!dev || !cl || !intMeta)
+                            return;
+                        const auto depthTex = ctx.GetTexture(viewDepth);
+                        const auto irrTex = ctx.GetTexture(irradiance);
+                        const auto normTex = ctx.GetTexture(gatherNormal);
+                        const auto probesBuf = ctx.GetBuffer(probesA);
+                        const auto combinedTex = ctx.GetTexture(combinedIrr);
+                        if (!depthTex.IsValid() || !irrTex.IsValid() || !normTex.IsValid() ||
+                            !probesBuf.IsValid() || !combinedTex.IsValid())
+                            return;
+
+                        Rendering::DescriptorSetDesc dsDesc{};
+                        dsDesc.layout = intLayout;
+                        dsDesc.transient = true;
+                        dsDesc.debugName = "DDGI.ContactGIIntegrate.Set0";
+                        auto ds = dev->CreateDescriptorSet(dsDesc);
+                        Rendering::NamedDescriptorWriter wd(dev, ds, *intMeta, 0);
+                        wd.AddCombinedImageSampler("uViewDepth", depthTex, depthSampler);
+                        wd.AddCombinedImageSampler("uResolveIrradiance", irrTex, depthSampler);
+                        wd.AddCombinedImageSampler("uResolveNormal", normTex, depthSampler);
+                        wd.AddStorageBuffer("SsgiProbesIn", probesBuf, 0, probeBufBytes);
+                        wd.AddUniformBuffer("ViewParams", viewParams, viewParamsOffset, viewParamsSize);
+                        wd.Flush();
+                        Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *intMeta,
+                                                                        "uCombinedIrradiance", combinedTex);
+
+                        Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(intPipe);
+                        if (!pipe.IsValid())
+                            return;
+                        cl->SetPipeline(pipe);
+                        cl->BindDescriptorSet(0, ds, pipe);
+                        cl->SetPushConstants(intPush);
+                        cl->Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1u);
+                    });
+                blurIrradianceInput = combinedIrr;
+            }
+        }
+    }
+
     // 3x3 tent over both lobes at resolve resolution (see
     // ddgi_glossy_resolve_blur.comp for why the pre-blur exists). One
     // dispatch handles both textures.
@@ -406,7 +729,7 @@ bool DDGIProbeFeature::DeclareGlossyResolveForView(
             // The kernel rejects taps whose depth disagrees with the centre's,
             // so it needs the same 1-sample depth the resolve reconstructed from.
             p.Read(viewDepth, RG::RGTextureRead::Sampled);
-            p.Read(irradiance, RG::RGTextureRead::Sampled);
+            p.Read(blurIrradianceInput, RG::RGTextureRead::Sampled);
             // Lobes take the spatial blur only (reflections would ghost).
             p.Write(lobesBlur, RG::RGTextureWrite::Storage);
             // Reproject last frame's irradiance (read) into this frame's buffer
@@ -414,7 +737,7 @@ bool DDGIProbeFeature::DeclareGlossyResolveForView(
             p.Read(irrHistoryRead, RG::RGTextureRead::Sampled);
             p.Write(irrHistoryWrite, RG::RGTextureWrite::Storage);
         },
-        [rough, glossy, irradiance, lobesBlur, irrHistoryRead, irrHistoryWrite,
+        [rough, glossy, blurIrradianceInput, lobesBlur, irrHistoryRead, irrHistoryWrite,
          viewParams, viewParamsOffset, viewParamsSize, viewDepth, depthSampler,
          blurPipelineId, blurSet0Layout, blurMeta, blurSampler, lobes, irrHistoryAbsent, w,
          h](RG::RGContext& ctx)
@@ -427,7 +750,7 @@ bool DDGIProbeFeature::DeclareGlossyResolveForView(
             const auto glossyIn = ctx.GetTexture(glossy);
             const auto lobesOut = ctx.GetTexture(lobesBlur);
             const auto depthTex = ctx.GetTexture(viewDepth);
-            const auto irradianceIn = ctx.GetTexture(irradiance);
+            const auto irradianceIn = ctx.GetTexture(blurIrradianceInput);
             const auto historyIn = ctx.GetTexture(irrHistoryRead);
             const auto irradianceOut = ctx.GetTexture(irrHistoryWrite);
             if (!roughIn.IsValid() || !glossyIn.IsValid() || !lobesOut.IsValid() ||
@@ -493,6 +816,96 @@ uint64_t DDGIProbeFeature::GlossyResolveNormalWrittenFrame(uint32_t viewId) cons
         if (v.ViewId == viewId)
             return v.NormalWrittenFrame;
     return 0ull;
+}
+
+uint64_t DDGIProbeFeature::ContactGISceneWrittenFrame(uint32_t viewId) const
+{
+    for (const auto& v : m_GlossyResolveViews)
+        if (v.ViewId == viewId)
+            return v.SceneColorWrittenFrame;
+    return ~0ull;
+}
+
+void DDGIProbeFeature::MarkContactGISceneWritten(uint32_t viewId, uint64_t frameIndex)
+{
+    for (auto& v : m_GlossyResolveViews)
+    {
+        if (v.ViewId == viewId)
+        {
+            v.SceneColorWrittenFrame = frameIndex;
+            return;
+        }
+    }
+    m_GlossyResolveViews.push_back({viewId, 0ull, frameIndex});
+}
+
+void DDGIProbeFeature::DeclareContactGISceneHistoryCapture(
+    Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
+    Rendering::RenderGraph::RGTexture sourceColor, uint32_t viewId,
+    uint32_t renderWidth, uint32_t renderHeight)
+{
+    if (!m_Device || !IsContactGIActive() || !sourceColor.IsValid() ||
+        renderWidth == 0 || renderHeight == 0)
+        return;
+    const RG::RGResourceDesc srcDesc = frame.Graph().ResourceDesc(sourceColor.Id);
+    if (srcDesc.SampleCount > 1u)
+        return;
+
+    if (!m_ContactGICopyPipeline.IsValid())
+    {
+        Rendering::PipelineDesc copyPipeDesc{};
+        if (!RG::LoadCopyPipelineDesc(m_Device->PreferredShaderSource(), "DDGIContactGI.Copy",
+                                      "DDGIContactGI.Copy.Set0", m_ContactGICopyLayout, copyPipeDesc))
+            return;
+        m_ContactGICopyPipeline =
+            Rendering::PipelineDescTranslator::InternGraphics(*m_Device, copyPipeDesc);
+        if (!m_ContactGICopyPipeline.IsValid())
+            return;
+    }
+    if (!m_ContactGICopySampler.IsValid())
+        m_ContactGICopySampler = services.Textures().GetSampler(Rendering::SamplerPreset::LinearClamp);
+    if (!m_ContactGICopySampler.IsValid())
+        return;
+
+    Rendering::TextureDesc sceneDesc{};
+    sceneDesc.width = renderWidth;
+    sceneDesc.height = renderHeight;
+    sceneDesc.depth = 1;
+    sceneDesc.mipLevels = 1;
+    sceneDesc.arrayLayers = 1;
+    sceneDesc.sampleCount = 1;
+    sceneDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
+    sceneDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
+                                            Rendering::TextureUsage::ShaderResource);
+    const bool evenFrame = (frame.FrameIndex() & 1ull) == 0ull;
+    const std::string writePool =
+        std::string(evenFrame ? "DDGIContactGI.SceneColorB." : "DDGIContactGI.SceneColorA.") +
+        std::to_string(viewId);
+    sceneDesc.debugName = writePool.c_str();
+    const RG::RGTexture sceneWrite = frame.ImportPersistentTexture(writePool.c_str(), sceneDesc);
+    if (!sceneWrite.IsValid())
+        return;
+
+    const std::string copyName = "DDGIContactGI.Copy." + std::to_string(viewId);
+    RG::AddCopyPass(frame, sourceColor, sceneWrite, copyName.c_str(),
+                    Rendering::PassPhase::kWorldRender, m_ContactGICopyPipeline,
+                    Rendering::GraphicsPipelineId{}, &m_ContactGICopyLayout, nullptr,
+                    m_ContactGICopySampler, renderWidth, renderHeight);
+
+    // Keep the persistent snapshot live even when later passes read no other copy of it,
+    // transitioning it into ShaderResource for next frame's Contact GI trace.
+    frame.AddPass(
+        ("DDGIContactGI.Settle." + std::to_string(viewId)).c_str(),
+        Rendering::PassPhase::kWorldRender,
+        [sceneWrite](RG::RGPassBuilder& p)
+        {
+            p.Read(sceneWrite, RG::RGTextureRead::SampledCompute);
+            p.PreventCulling();
+        },
+        [](RG::RGContext&) {});
+
+    frame.MarkPersistentTextureInitialized(sceneWrite);
+    MarkContactGISceneWritten(viewId, frame.FrameIndex());
 }
 
 }  // namespace GameEngine::Engine::Renderer

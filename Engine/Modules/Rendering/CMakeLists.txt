@@ -1522,6 +1522,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(sky_transmittance_lut sky_transmittance_lut.comp)
     _ge_add_shaderpkg_compute(sky_multiscatter_lut sky_multiscatter_lut.comp)
     _ge_add_shaderpkg_compute(sky_view_lut sky_view_lut.comp)
+    _ge_add_shaderpkg_compute(sky_milky_way_bake sky_milky_way_bake.comp)
     ge_compile_shader(
         OUTPUT ${SHADER_OUTPUT_DIR}/sky_view_lut_half.comp.spv
         SOURCE ${SHADER_SOURCE_DIR}/sky_view_lut.comp
@@ -1539,6 +1540,9 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(forest_splat_cull forest_splat_cull.comp)
     _ge_add_shaderpkg_compute(forest_placement_occlusion_cull forest_placement_occlusion_cull.comp)
     _ge_add_shaderpkg_compute(forest_splat_occlusion_cull forest_splat_occlusion_cull.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_cull cluster_lod_cull.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_raster_sw cluster_lod_raster_sw.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_resolve cluster_lod_vis_resolve.comp)
     # Ocean. The module asks ShaderCompileService for these by name; without a
     # cooked package the request falls through to a runtime GLSL compile, which
     # only a developer desktop can serve.
@@ -1591,6 +1595,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(volumetric_clouds_march fullscreen_noinput.vert volumetric_clouds_march.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_resolve fullscreen_noinput.vert volumetric_clouds_resolve.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_composite fullscreen_noinput.vert volumetric_clouds_composite.frag)
+    _ge_add_shaderpkg_compute(volumetric_clouds_shadow volumetric_clouds_shadow.comp)
+    _ge_add_shaderpkg_compute(volumetric_clouds_panorama volumetric_clouds_panorama.comp)
 
     # RT shadow-mask lane (DirectionalShadowMode::RayTraced): ray-query mask pass
     # plus its plane-aware spatial denoise (plain compute, generic glob rule).
@@ -1622,6 +1628,9 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(ddgi_glossy_upload ddgi_glossy_upload.comp)
     _ge_add_shaderpkg_compute(ddgi_glossy_resolve ddgi_glossy_resolve.comp)
     _ge_add_shaderpkg_compute(ddgi_glossy_resolve_blur ddgi_glossy_resolve_blur.comp)
+    _ge_add_shaderpkg_compute(ssgi_probe_trace ssgi_probe_trace.comp)
+    _ge_add_shaderpkg_compute(ssgi_probe_project ssgi_probe_project.comp)
+    _ge_add_shaderpkg_compute(ssgi_probe_integrate ssgi_probe_integrate.comp)
     _ge_add_shaderpkg_compute(ddgi_map_atlas_blit ddgi_map_atlas_blit.comp)
     _ge_add_shaderpkg_compute(ddgi_skin_positions ddgi_skin_positions.comp)
     _ge_add_shaderpkg_compute(ddgi_bvh_refit ddgi_bvh_refit.comp)
@@ -1649,6 +1658,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(heat_distortion fullscreen_noinput.vert heat_distortion.frag)
     _ge_add_shaderpkg_graphics(camera_rain fullscreen_noinput.vert camera_rain.frag)
     _ge_add_shaderpkg_graphics(rain_streaks rain_streaks.vert rain_streaks.frag)
+    _ge_add_shaderpkg_graphics(lightning_bolt lightning_bolt.vert lightning_bolt.frag)
     _ge_add_shaderpkg_graphics(depth_pixelation fullscreen_noinput.vert depth_pixelation.frag)
     _ge_add_shaderpkg_compute(sssr_classify sssr_classify.comp)
     _ge_add_shaderpkg_compute(sssr_prepare_args sssr_prepare_args.comp)
@@ -1768,6 +1778,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # TAAU adds the upscale resolve variant (internal->display) + the display
     # depth reconstitution for overlay depth testing.
     _ge_add_shaderpkg_compute(taa_resolve taa_resolve.comp)
+    _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)

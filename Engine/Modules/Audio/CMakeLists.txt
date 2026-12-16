@@ -10,6 +10,10 @@ set(AUDIO_SOURCES
     Source/AudioDecoderConfig.cpp
     Source/AudioSystem.cpp
     Source/MiniaudioBackend.cpp
+    Source/ProceduralAudioSynth.cpp
+    Source/PhysicsAudioRouter.cpp
+    Source/AcousticScene.cpp
+    Source/AudioDiff.cpp
     Source/DeviceOutput.h
     Source/miniaudio_impl.c
 )
@@ -65,4 +69,36 @@ endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_link_libraries(Audio PRIVATE "-framework AVFoundation")
+endif()
+
+if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
+    find_package(GTest REQUIRED)
+    add_executable(AudioAcousticsTests
+        Tests/AudioAcousticsTests.cpp
+        Source/ProceduralAudioSynth.cpp
+        Source/PhysicsAudioRouter.cpp
+        Source/AcousticScene.cpp
+        Source/AudioDiff.cpp
+        ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/Audio/PhysicsAudioBridge.cpp
+    )
+    target_include_directories(AudioAcousticsTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Modules/Physics/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Modules/GenerationalVector/Include
+    )
+    target_link_libraries(AudioAcousticsTests PRIVATE
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(AudioAcousticsTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(AudioAcousticsTests)
+    ge_stage_runtime_dependencies(AudioAcousticsTests)
+    add_test(NAME AudioAcousticsTests COMMAND AudioAcousticsTests)
 endif()

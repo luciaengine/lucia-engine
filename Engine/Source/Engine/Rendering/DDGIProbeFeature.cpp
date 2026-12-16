@@ -295,6 +295,15 @@ void DDGIProbeFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     m_GlossyUpload = {};
     m_MapBlit = {};
     m_SwRefit = {};
+    m_GlossyResolve = {};
+    m_GlossyResolveBlur = {};
+    m_SsgiTrace = {};
+    m_SsgiProject = {};
+    m_SsgiIntegrate = {};
+    m_ContactGICopyPipeline = {};
+    m_ContactGICopyLayout = {};
+    m_ContactGICopySampler = {};
+    m_GlossyResolveViews.clear();
 
     // The skinned cache is device-scoped end to end — posed buffers,
     // per-instance BLAS handles, its own compute pipeline and its
@@ -353,6 +362,8 @@ void DDGIProbeFeature::SetActiveVolume(const DDGIVolumeDesc& desc)
                                          Components::DDGIDepthResolution::Fine);
     clamped.ConvergedSolve = std::clamp(clamped.ConvergedSolve, Components::DDGIConvergedSolve::Continuous,
                                         Components::DDGIConvergedSolve::Throttle);
+    clamped.ContactGIIntensity = std::clamp(clamped.ContactGIIntensity, 0.0f, 2.0f);
+    clamped.ContactGIMaxDistance = std::clamp(clamped.ContactGIMaxDistance, 0.5f, 32.0f);
 
     // A placement-mode flip re-clears both grids. Leaving Adaptive would
     // otherwise strand the relocation offsets and inactive flags its classify
@@ -1214,6 +1225,7 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                 swp.SwScene[0] = shared.SwTlasNodeCount;
                 swp.SwScene[1] = shared.SwInstanceBase;
                 swp.SwScene[2] = shared.SwTlasBase;
+                swp.SwScene[3] = shared.SwTriangleIndicesBase;
                 *classifyUb.Ptr = swp;
 
                 const Rendering::ComputePipelineId classifyPipe = m_ClassifySw.PipelineId;
@@ -1221,7 +1233,7 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                 const Rendering::ShaderMeta* classifyMeta = m_ClassifySw.Meta.get();
                 frame.AddComputePass(
                     names.ClassifySW, Rendering::PassPhase::kEarlySetup,
-                    [swNodesRG = shared.SwNodesRG, swVertexDataRG = shared.SwVertexDataRG,
+                    [swGeometryU32RG = shared.SwGeometryU32RG, swVertexDataRG = shared.SwVertexDataRG,
                      swPackedSceneRG = shared.SwPackedSceneRG, probeCellRG, probeStateRG, &classifyPipe](RG::RGPassBuilder& p)
                     {
                         p.UsePipeline(classifyPipe);
@@ -1229,8 +1241,8 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                         p.Read(swPackedSceneRG, RG::RGBufferRead::Storage);
                         // Order after the skinned BVH refit's writes — the
                         // classify walk traverses the same pooled tree.
-                        if (swNodesRG.IsValid())
-                            p.Read(swNodesRG, RG::RGBufferRead::Storage);
+                        if (swGeometryU32RG.IsValid())
+                            p.Read(swGeometryU32RG, RG::RGBufferRead::Storage);
                         if (swVertexDataRG.IsValid())
                             p.Read(swVertexDataRG, RG::RGBufferRead::Storage);
                         p.Write(probeCellRG, RG::RGBufferWrite::Storage);
@@ -1239,9 +1251,8 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                     [classifyUb, probeStateBuf, probeStateBytes, probeCellBuf, probeCellBytes, classifyPipe,
                      classifyLayout, classifyMeta,
                      probesThisTick, swPackedScene = shared.SwPackedScene,
-                     swPackedSceneBytes = shared.SwPackedSceneBytes, swNodes = shared.SwNodes,
-                     swNodesBytes = shared.SwNodesBytes, swTriangleIndices = shared.SwTriangleIndices,
-                     swTriangleIndicesBytes = shared.SwTriangleIndicesBytes,
+                     swPackedSceneBytes = shared.SwPackedSceneBytes, swGeometryU32 = shared.SwGeometryU32,
+                     swGeometryU32Bytes = shared.SwGeometryU32Bytes,
                      swVertexData = shared.SwVertexData,
                      swVertexDataBytes = shared.SwVertexDataBytes](RG::RGContext& ctx)
                     {
@@ -1261,9 +1272,7 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                         wd.AddStorageBuffer("DDGIProbeState", probeStateBuf, 0, probeStateBytes);
                         wd.AddStorageBuffer("DDGIProbeCellRW", probeCellBuf, 0, probeCellBytes);
                         wd.AddStorageBuffer("DDGISwPackedScene", swPackedScene, 0, swPackedSceneBytes);
-                        wd.AddStorageBuffer("DDGISwNodes", swNodes, 0, swNodesBytes);
-                        wd.AddStorageBuffer("DDGISwTriangleIndices", swTriangleIndices, 0,
-                                            swTriangleIndicesBytes);
+                        wd.AddStorageBuffer("DDGISwGeometry", swGeometryU32, 0, swGeometryU32Bytes);
                         wd.AddStorageBuffer("DDGISwVertexData", swVertexData, 0, swVertexDataBytes);
                         wd.Flush();
                         Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(classifyPipe);
@@ -1371,9 +1380,10 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
     struct TraceSwParamsUBO
     {
         TraceParamsUBO Base;
-        uint32_t SwScene[4];  // x=tlasNodeCount, y=instanceBase, z=tlasBase, w=unused
+        uint32_t SwScene[4];     // x=tlasNodeCount, y=instanceBase, z=tlasBase, w=triangleIndicesBase
+        uint32_t SwGeometry[4];  // x=triangleIndicesBase, y=triangleMaterialsBase, zw=0
     };
-    static_assert(sizeof(TraceSwParamsUBO) == 128,
+    static_assert(sizeof(TraceSwParamsUBO) == 144,
                   "must match ddgi_trace_sw.comp's DDGIVolumeParams");
 
     TraceParamsUBO tp{};
@@ -1601,6 +1611,9 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
         swp.SwScene[0] = shared.SwTlasNodeCount;
         swp.SwScene[1] = shared.SwInstanceBase;
         swp.SwScene[2] = shared.SwTlasBase;
+        swp.SwScene[3] = shared.SwTriangleIndicesBase;
+        swp.SwGeometry[0] = shared.SwTriangleIndicesBase;
+        swp.SwGeometry[1] = shared.SwTriangleMaterialsBase;
         *traceUb.Ptr = swp;
 
         const Rendering::ComputePipelineId tracePipe = m_TraceSw.PipelineId;
@@ -1610,7 +1623,7 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
         frame.AddComputePass(
             names.TraceSW, Rendering::PassPhase::kDefault,
             [mapAtlasRG, mapAtlasTracked, rayRG, irradianceRG, depthAtlasRG, probeStateRG,
-             swNodesRG = shared.SwNodesRG, swVertexDataRG = shared.SwVertexDataRG,
+             swGeometryU32RG = shared.SwGeometryU32RG, swVertexDataRG = shared.SwVertexDataRG,
              swPackedSceneRG = shared.SwPackedSceneRG, skyIrradianceRG, &tracePipe](RG::RGPassBuilder& p)
             {
                 p.UsePipeline(tracePipe);
@@ -1625,8 +1638,8 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                 p.Read(irradianceRG, RG::RGTextureRead::Sampled);
                 p.Read(depthAtlasRG, RG::RGTextureRead::Sampled);
                 // Order after the skinned BVH refit's writes.
-                if (swNodesRG.IsValid())
-                    p.Read(swNodesRG, RG::RGBufferRead::Storage);
+                if (swGeometryU32RG.IsValid())
+                    p.Read(swGeometryU32RG, RG::RGBufferRead::Storage);
                 if (swVertexDataRG.IsValid())
                     p.Read(swVertexDataRG, RG::RGBufferRead::Storage);
             },
@@ -1636,11 +1649,8 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
              lightBuffer = shared.LightBuffer, lightOffset = shared.LightOffset,
              lightBytesCopy = shared.LightBytes, probeStateBufTrace, probeStateBytesTrace,
              swPackedScene = shared.SwPackedScene, swPackedSceneBytes = shared.SwPackedSceneBytes,
-             swNodes = shared.SwNodes, swNodesBytes = shared.SwNodesBytes,
-             swTriangleIndices = shared.SwTriangleIndices,
-             swTriangleIndicesBytes = shared.SwTriangleIndicesBytes,
-             swTriangleMaterials = shared.SwTriangleMaterials,
-             swTriangleMaterialsBytes = shared.SwTriangleMaterialsBytes, swVertexData = shared.SwVertexData,
+             swGeometryU32 = shared.SwGeometryU32, swGeometryU32Bytes = shared.SwGeometryU32Bytes,
+             swVertexData = shared.SwVertexData,
              swVertexDataBytes = shared.SwVertexDataBytes, mapAtlas = shared.MapAtlas,
              mapSampler = shared.MapSampler, traceExecuted](RG::RGContext& ctx)
             {
@@ -1667,10 +1677,7 @@ void DDGIProbeFeature::DeclareCascadeGridPasses(Rendering::RenderGraph::RGFrame&
                 wd.AddStorageBuffer("DDGIRayBuffer", rayBuf, 0, traceRayBytes);
                 wd.AddStorageBuffer("DDGIProbeStateRO", probeStateBufTrace, 0, probeStateBytesTrace);
                 wd.AddStorageBuffer("DDGISwPackedScene", swPackedScene, 0, swPackedSceneBytes);
-                wd.AddStorageBuffer("DDGISwNodes", swNodes, 0, swNodesBytes);
-                wd.AddStorageBuffer("DDGISwTriangleIndices", swTriangleIndices, 0, swTriangleIndicesBytes);
-                wd.AddStorageBuffer("DDGISwTriangleMaterials", swTriangleMaterials, 0,
-                                    swTriangleMaterialsBytes);
+                wd.AddStorageBuffer("DDGISwGeometry", swGeometryU32, 0, swGeometryU32Bytes);
                 wd.AddStorageBuffer("DDGISwVertexData", swVertexData, 0, swVertexDataBytes);
                 // Textured base colour and emission — the layer indices and uv
                 // transform already ride in the packed uber-material records,
@@ -2697,7 +2704,7 @@ void DDGIProbeFeature::DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& fr
                                              bool solveWillRun)
 {
     namespace RG = Rendering::RenderGraph;
-    m_TickSwNodesRG = {};
+    m_TickSwGeometryU32RG = {};
     m_TickSwVertexDataRG = {};
     if (!m_SkinnedGeometry || !solveWillRun || !m_SwRefit.PipelineId.IsValid())
         return;
@@ -2710,13 +2717,15 @@ void DDGIProbeFeature::DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& fr
     m_SkinnedGeometry->Tick(frame, instances, palette.GetBuffer(), palette.GetBufferBytes(),
                             /*hardwareLane=*/false);
 
-    // Mirrors ddgi_bvh_refit.comp's DDGIRefitParams (std140 uvec4).
+    // Mirrors ddgi_bvh_refit.comp's DDGIRefitParams (std140 uvec4[2]).
     struct RefitParamsUBO
     {
         uint32_t NodeBegin = 0;
         uint32_t NodeCount = 0;
         uint32_t VertexBegin = 0;
         uint32_t VertexCount = 0;
+        uint32_t TriangleIndicesBase = 0;
+        uint32_t Pad[3]{};
     };
     struct RefitDispatch
     {
@@ -2724,6 +2733,7 @@ void DDGIProbeFeature::DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& fr
         Rendering::BufferHandle Posed{};
         uint64_t PosedBytes = 0;
     };
+    const DDGISceneService::SceneBuffers& sw = m_SceneService->GetSceneBuffers();
     auto dispatches = std::make_shared<std::vector<RefitDispatch>>();
     std::vector<RG::RGBuffer> posedHandles;
     for (const DDGISceneService::SkinnedRefitRange& range : ranges)
@@ -2740,6 +2750,7 @@ void DDGIProbeFeature::DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& fr
         d.Ub.Ptr->NodeCount = range.NodeCount;
         d.Ub.Ptr->VertexBegin = range.VertexBegin;
         d.Ub.Ptr->VertexCount = range.VertexCount;
+        d.Ub.Ptr->TriangleIndicesBase = sw.TriangleIndicesBase;
         d.Posed = posed.Buffer;
         d.PosedBytes = posed.Bytes;
         dispatches->push_back(d);
@@ -2748,33 +2759,30 @@ void DDGIProbeFeature::DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& fr
     if (dispatches->empty())
         return;
 
-    const DDGISceneService::SceneBuffers& sw = m_SceneService->GetSceneBuffers();
-    RG::RGBuffer nodesRG = frame.ImportExternalBuffer("DDGI.SwNodes", sw.Nodes, sw.NodesBytes);
+    RG::RGBuffer geomRG = frame.ImportExternalBuffer("DDGI.SwGeometryU32", sw.GeometryU32, sw.GeometryU32Bytes);
     RG::RGBuffer vertsRG =
         frame.ImportExternalBuffer("DDGI.SwVertexData", sw.VertexData, sw.VertexDataBytes);
 
     const Rendering::ComputePipelineId refitPipe = m_SwRefit.PipelineId;
     const Rendering::DescriptorSetLayoutDesc refitLayout = m_SwRefit.Set0Layout;
     const Rendering::ShaderMeta* refitMeta = m_SwRefit.Meta.get();
-    const Rendering::BufferHandle triIndices = sw.TriangleIndices;
-    const uint64_t triIndicesBytes = sw.TriangleIndicesBytes;
-    const Rendering::BufferHandle nodesBuf = sw.Nodes;
-    const uint64_t nodesBytes = sw.NodesBytes;
+    const Rendering::BufferHandle geomBuf = sw.GeometryU32;
+    const uint64_t geomBytes = sw.GeometryU32Bytes;
     const Rendering::BufferHandle vertsBuf = sw.VertexData;
     const uint64_t vertsBytes = sw.VertexDataBytes;
     frame.AddComputePass(
         "DDGI.SwSkinnedRefit", Rendering::PassPhase::kEarlySetup,
-        [nodesRG, vertsRG, posedHandles, &refitPipe](RG::RGPassBuilder& p)
+        [geomRG, vertsRG, posedHandles, &refitPipe](RG::RGPassBuilder& p)
         {
             p.UsePipeline(refitPipe);
             p.PreventCulling();
-            p.Write(nodesRG, RG::RGBufferWrite::Storage);
+            p.Write(geomRG, RG::RGBufferWrite::Storage);
             p.Write(vertsRG, RG::RGBufferWrite::Storage);
             for (RG::RGBuffer b : posedHandles)
                 p.Read(b, RG::RGBufferRead::Storage);
         },
-        [dispatches, refitPipe, refitLayout, refitMeta, triIndices, triIndicesBytes, nodesBuf,
-         nodesBytes, vertsBuf, vertsBytes](RG::RGContext& ctx)
+        [dispatches, refitPipe, refitLayout, refitMeta, geomBuf,
+         geomBytes, vertsBuf, vertsBytes](RG::RGContext& ctx)
         {
             auto* dev = ctx.GetDevice();
             auto* cl = ctx.Cmd;
@@ -2795,8 +2803,7 @@ void DDGIProbeFeature::DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& fr
                 wd.AddUniformBuffer("RefitParams", d.Ub.Buffer, d.Ub.Offset,
                                     sizeof(RefitParamsUBO));
                 wd.AddStorageBuffer("SkinnedVerts", d.Posed, 0, d.PosedBytes);
-                wd.AddStorageBuffer("BvhNodes", nodesBuf, 0, nodesBytes);
-                wd.AddStorageBuffer("BvhTriangleIndices", triIndices, 0, triIndicesBytes);
+                wd.AddStorageBuffer("BvhGeometry", geomBuf, 0, geomBytes);
                 wd.AddStorageBuffer("BvhVertexData", vertsBuf, 0, vertsBytes);
                 wd.Flush();
                 cl->BindDescriptorSet(0, ds, pipe);
@@ -2804,7 +2811,7 @@ void DDGIProbeFeature::DeclareSwSkinnedRefit(Rendering::RenderGraph::RGFrame& fr
             }
         });
 
-    m_TickSwNodesRG = nodesRG;
+    m_TickSwGeometryU32RG = geomRG;
     m_TickSwVertexDataRG = vertsRG;
 }
 
@@ -3247,7 +3254,7 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
     const bool solveWillRun = m_Volume.ContinuousSolve || !cameraMoving;
     // Per-tick RG handles: a lane that does not re-import must not leak last
     // frame's resource ids into this frame's pass declarations.
-    m_TickSwNodesRG = {};
+    m_TickSwGeometryU32RG = {};
     m_TickSwVertexDataRG = {};
 
     if (useHardware)
@@ -3524,7 +3531,7 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
     // The ray budget of this solve tick. A timing of the DDGI passes is comparable only at an equal budget.
     Debug::DebugMetrics::Get().PushSample("DDGI/RaysPerTick", static_cast<float>(shared.RaysPerTickBudget));
 #endif
-    shared.SwNodesRG = m_TickSwNodesRG;
+    shared.SwGeometryU32RG = m_TickSwGeometryU32RG;
     shared.SwPackedSceneRG = swPackedSceneRG;
     shared.SwVertexDataRG = m_TickSwVertexDataRG;
     if (m_TickSkinnedRowMapBuffer.IsValid() && m_TickSkinnedGeomRowsBuffer.IsValid())
@@ -3567,18 +3574,16 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
     {
         const DDGISceneService::SceneBuffers& sw = m_SceneService->GetSceneBuffers();
         shared.SwPackedScene = sw.PackedScene;
-        shared.SwNodes = sw.Nodes;
-        shared.SwTriangleIndices = sw.TriangleIndices;
-        shared.SwTriangleMaterials = sw.TriangleMaterials;
+        shared.SwGeometryU32 = sw.GeometryU32;
         shared.SwVertexData = sw.VertexData;
         shared.SwPackedSceneBytes = sw.PackedSceneBytes;
-        shared.SwNodesBytes = sw.NodesBytes;
-        shared.SwTriangleIndicesBytes = sw.TriangleIndicesBytes;
-        shared.SwTriangleMaterialsBytes = sw.TriangleMaterialsBytes;
+        shared.SwGeometryU32Bytes = sw.GeometryU32Bytes;
         shared.SwVertexDataBytes = sw.VertexDataBytes;
         shared.SwTlasNodeCount = sw.TlasNodeCount;
         shared.SwInstanceBase = sw.InstanceBase;
         shared.SwTlasBase = sw.TlasBase;
+        shared.SwTriangleIndicesBase = sw.TriangleIndicesBase;
+        shared.SwTriangleMaterialsBase = sw.TriangleMaterialsBase;
     }
 
     uint32_t c0ProbeBase = 0;

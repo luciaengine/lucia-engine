@@ -212,11 +212,14 @@ struct MeshLODGenStats {
 uint32 GenerateMeshLODsInto(Mesh& mesh, const MeshLODConfig& config = {},
                             MeshLODGenStats* outStats = nullptr);
 
-/// @brief Reorder the triangles of LOD0 and every ExtraLODs level of each triangle-list submesh for the
-/// vertex cache, after the LOD chain is final. Triangles, winding and vertices stay the same. A submesh
-/// whose material (MaterialIndex into `materials`) is Blend keeps its authored order.
+/// @brief Reorder the triangles of LOD0 (when `orderLod0` is true) and every ExtraLODs level of each
+/// triangle-list submesh for the vertex cache, after the LOD chain is final. Triangles, winding and
+/// vertices stay the same. A submesh whose material (MaterialIndex into `materials`) is Blend keeps
+/// its authored order. Pass `orderLod0 = false` for cluster-LOD models whose LOD0 index buffer is
+/// partitioned by `MeshClusterLODManifest::Unit` ranges.
 void OrderShippedLevelsForVertexCache(Vector<Mesh>& meshes,
-                                      const Vector<ImportedMaterialData>& materials);
+                                      const Vector<ImportedMaterialData>& materials,
+                                      bool orderLod0 = true);
 
 /**
  * @brief Test seam for the attribute-honest shell rebuild.

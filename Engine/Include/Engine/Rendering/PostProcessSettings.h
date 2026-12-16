@@ -248,6 +248,12 @@ struct PostProcessSettings
     float32 DofApertureRoundness = 1.0f;
     float32 DofApertureRotation = 0.0f;
     float32 DofAnamorphicSqueeze = 1.0f;
+
+    float32 MotionBlurIntensity = 0.0f;
+    float32 MotionBlurMaxVelocityPixels = 32.0f;
+    int32   MotionBlurSampleCount = 12;
+    float32 MotionBlurVelocityThreshold = 0.5f;
+    float32 MotionBlurDepthWeight = 1.0f;
     int32 FilmSimulationDustEnabled = 0;
     float32 FilmSimulationDustAmount = 0.3f;
     float32 FilmSimulationDustIntensity = 0.25f;
@@ -717,6 +723,7 @@ struct PostProcessSettings
     bool IsCrtActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsFastBlurActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsDofActive(float32 epsilon = 1.0f / 1024.0f) const;
+    bool IsMotionBlurActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeatDistortionActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeightFogActive(float32 epsilon = 1.0f / 1024.0f) const;
     // The height fog runs and takes its colour from the sky (it reads the sky backdrop).

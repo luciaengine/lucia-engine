@@ -61,6 +61,7 @@ set(ENGINE_SOURCES
     Source/Assets/SparseMorphTarget.cpp
     Source/Assets/MeshLODGenerator.cpp
     Source/Assets/ClusterLOD/MeshClusterLODGenerator.cpp
+    Source/Assets/ClusterLOD/MeshClusterLODThinning.cpp
     Source/Assets/ClusterLOD/MeshClusterLODAsset.cpp
     Source/Assets/MeshLODGeometry.cpp
     Source/Assets/MeshLODCache.cpp
@@ -198,15 +199,20 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/Systems/RegisterRenderingSystems.cpp
     Source/Engine/Weather/RainShelter.cpp
     Source/Engine/Weather/WeatherSystem.cpp
+    Source/Engine/Weather/LightningSystem.cpp
     Source/Engine/Rendering/Systems/SkyEnvironmentSystem.cpp
     Source/Engine/Rendering/Systems/SkySunDrivenFields.cpp
     Source/Engine/Rendering/Systems/AmbientLightSystem.cpp
     Source/Engine/Rendering/Systems/DDGIVolumeSystem.cpp
 
     # Audio ECS integration sources (engine-owned, ECS-dependent)
+    Source/Engine/Audio/PhysicsAudioBridge.cpp
     Source/Engine/Audio/Systems/AudioListenerSystem.cpp
     Source/Engine/Audio/Systems/AudioEmitterSystem.cpp
     Source/Engine/Audio/Systems/RegisterAudioSystems.cpp
+
+    # LevelDesign runtime conversion bridge
+    Source/Engine/LevelDesign/LevelMeshConversion.cpp
 
     # Engine-level UI integration helpers
     Source/Engine/UI/FontResolver.cpp
@@ -301,6 +307,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/PostProcessVolume.h
     Include/Components/Rendering/WindVolume.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
+    Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
     Include/Components/Rendering/PostProcessEffects/CrtEffect.h
     Include/Components/Rendering/PostProcessEffects/VhsEffect.h
@@ -376,6 +383,9 @@ set(ENGINE_HEADERS
 
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
+    Include/Engine/Audio/PhysicsAudioBridge.h
+    Include/Engine/LevelDesign/LevelMeshConversion.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
 
 	# ECS System Headers - Now using ECS library
 	# (ECS header files moved to ECS library)
@@ -523,9 +533,11 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowPageRequests.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowWorldPass.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowSunMask.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.cpp
 	Source/Engine/Rendering/Impostors/ImpostorAtlasCache.cpp
 	Source/Engine/Rendering/Impostors/ImpostorBaker.cpp
 	Source/Engine/Rendering/Impostors/ImpostorFrameCamera.cpp
@@ -545,6 +557,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/SceneProbeWorldEpochs.cpp
 	Source/Engine/Rendering/MirrorCaptureView.cpp
 	Source/Engine/Rendering/ProbeCaptureWorldPass.cpp
+	Source/Engine/Rendering/ContactShadowMap.cpp
 	Source/Engine/Rendering/PlanarReflectionMath.cpp
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
@@ -574,6 +587,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/AONode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AutoExposureNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/TemporalAANode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SmaaNode.cpp
@@ -598,6 +612,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/ClearColorBackdrop.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SunGlareRenderNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/RainStreaksNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp
@@ -1398,7 +1413,7 @@ set(GE_ENGINE_MODULES
     Pathfinding PathfindingECS AI AIECS SpatialGrid SpatialGridECS Wind WindECS Terrain PageStreaming TerrainECS TerrainGrass CBTTerrain CBTTerrainECS Ocean Spline SplineGeometry SplineLayout SplineECS SplineRecipes MarkupECS Graph
     Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
     Sprite2D TileMap TileMapECS Localization
-    PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
+    Networking ProceduralMaterial LevelDesign PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
 target_link_libraries(Engine
     PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )
@@ -2040,6 +2055,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         Tests/OceanPresetOverrideTests.cpp
         Tests/OceanScheduleTests.cpp
         Tests/OceanPlanarReflectionKeywordsTests.cpp
+        Tests/WaterRippleSimulationTests.cpp
         )
     target_link_libraries(OceanQueryTests PRIVATE Engine GTest::gtest GTest::gtest_main)
     target_include_directories(OceanQueryTests PRIVATE
@@ -2615,11 +2631,19 @@ endif()
             # Engine/Tests: TestDeviceHelper.h and StagedTestPaths.h.
             target_include_directories(EngineVirtualShadowTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Tests")
 
+            # Virtual material textures: GPU physical pools, page-table ring upload & shader lookup.
+            ge_add_render_services_test(EngineVirtualMaterialTests
+                Tests/VirtualMaterialGpuTests.cpp)
+            target_include_directories(EngineVirtualMaterialTests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
+                "${CMAKE_SOURCE_DIR}/Engine/Modules/PageStreaming/Include")
+
             # Cluster LOD at run time: fine page residency, selection, graph leases and retirement.
             ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)
 
             ge_add_render_services_test(EngineClusterLODTests
-                Tests/ClusterLODRuntimeTests.cpp)
+                Tests/ClusterLODRuntimeTests.cpp
+                Tests/ClusterLODSoftwareRasterTests.cpp)
             # Engine/Tests: test helpers. Tests: TestTempDir.h. Modules/Rendering/Source: the Vulkan test access.
             target_include_directories(EngineClusterLODTests PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
@@ -2631,6 +2655,7 @@ endif()
             # color grade's white balance and the vignette in their shaders.
             ge_add_render_services_test(EnginePostProcessTests
                 Tests/ColorGradeShaderTests.cpp
+                Tests/ContactShadowMapTests.cpp
                 Tests/TemporalAAJitterTests.cpp
                 Tests/PlanarReflectionTests.cpp
                 Tests/PlanarCompositeComputeTests.cpp
@@ -2656,6 +2681,8 @@ endif()
                 Tests/BloomExposureUnitsContractTests.cpp
                 Tests/PreExposureSourceContractTests.cpp
                 Tests/PreExposureReaderTests.cpp
+                Tests/HzbScreenTraceTests.cpp
+                Tests/VolumetricCloudsWorldCouplingTests.cpp
                 Tests/LensFlareImporterTests.cpp)
             target_include_directories(EnginePostProcessTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests) # TestTempDir.h
             # Engine/Source: the private header the cloud tests reach (Engine/Rendering/VolumetricCloudsParamsUBO.h).
@@ -2702,6 +2729,9 @@ endif()
                 Tests/DDGIVolumeExtentsTests.cpp
                 Tests/DDGIDepthNormalComputeTests.cpp
                 Tests/DDGIBlendComputeTests.cpp
+                Tests/ScreenSpaceGIComputeTests.cpp
+                Tests/SkyMilkyWayComputeTests.cpp
+                Tests/LightningSystemTests.cpp
                 Tests/DDGIParallaxComputeTests.cpp
                 Tests/DDGIMomentPairComputeTests.cpp
                 Tests/DDGIClassifyComputeTests.cpp

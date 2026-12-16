@@ -3106,9 +3106,11 @@ void SceneViewController::UpdateDolly(float deltaY)
         m_OrbitPivot = Editor::CameraRig::OrbitPivotFromCamera(m_CamPos, m_CamYawDeg, m_CamPitchDeg, m_CamDistance);
 
     // At the minimum distance the pivot moves forward with the camera, so the camera can pass it.
+    const float minDist = GetSceneViewMinOrbitDistance();
+    const double distanceDelta =
+        Editor::CameraRig::PerspectiveDollyDistanceDelta(m_CamDistance, deltaY, minDist, kDollySpeed);
     const Editor::CameraRig::PerspectiveDollyPose pose = Editor::CameraRig::DollyPerspective(
-        m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance,
-        static_cast<double>(deltaY) * kDollySpeed * dollyScale, GetSceneViewMinOrbitDistance(),
+        m_OrbitPivot, m_CamYawDeg, m_CamPitchDeg, m_CamDistance, distanceDelta, minDist,
         Editor::SceneViewSettings::Get().GetMaxDistance());
     m_CamDistance = pose.Distance;
     m_OrbitPivot = pose.Pivot;
@@ -3722,6 +3724,137 @@ void SceneViewController::RequestFrame()
         m_ViewId, Editor::SceneViewLayerFilter::Get().Layers(EngineCore::GetInstance().GetWorkspaceRoot()));
     // Extraction marks a view current only for its own world.
     rs.Views().SetViewWorldId(m_ViewId, GetWorld().GetWorldId());
+}
+
+void SceneViewController::PrepareExternalFrameCamera(std::uint32_t width, std::uint32_t height,
+                                                     Engine::Renderer::RenderServices* rs)
+{
+    if (!rs)
+        return;
+
+    const std::uint32_t w = width > 1 ? width : 2;
+    const std::uint32_t h = height > 1 ? height : 2;
+    if (w != m_LastW || h != m_LastH)
+    {
+        m_LastW = w;
+        m_LastH = h;
+        ApplyPixelPerfectIfActive();
+    }
+
+    if (m_CameraId == 0)
+        m_CameraId = rs->Views().AllocateCamera("Scene View Camera");
+
+    if (m_OutlinePipelinesRequestedSamples != 1u)
+    {
+        if (auto* dev = rs->GetDevice())
+        {
+            m_Outline.RequestMaskPipelines(*dev, Rendering::Passes::OutlineRenderer::MaskFormat({}), 1u);
+            m_OutlinePipelinesRequestedSamples = 1u;
+        }
+    }
+
+    const auto sceneAspect =
+        ResolveEditorSceneViewCameraAspect(&GetWorld(), w, h, m_Is2DMode || m_Orthographic);
+    const float viewportW = static_cast<float>(w);
+    const float viewportH = static_cast<float>(h);
+    float aspect = viewportW / viewportH;
+    if (sceneAspect)
+        aspect = sceneAspect->projectionAspect;
+
+    Mathematics::WorldPosition eye = m_CamPos;
+    if (m_Is2DMode && Editor::SceneViewSettings::Get().GetPixelPerfect2D())
+    {
+        const float halfHeight = m_CamDistance * 0.5f;
+        Editor::SnapOrthoWindowToTexelGrid(eye.X, eye.Y, halfHeight * aspect, halfHeight,
+                                           m_PixelPerfectWorldUnitsPerTexel);
+    }
+    const Matrix4x4 viewM = Editor::CameraRig::BuildViewMatrixLH(eye, m_CamYawDeg, m_CamPitchDeg);
+
+    float nearClip = 0.1f;
+    float farClip = 200.0f;
+    GetSceneViewClipPlanes(&GetWorld(), m_CamPos, m_CamDistance, nearClip, farClip);
+
+    Matrix4x4 projM;
+    if (m_Is2DMode || m_Orthographic)
+    {
+        const float halfH = m_CamDistance * 0.5f;
+        const float halfW = halfH * aspect;
+        projM = GameEngine::Mathematics::MakeOrthographicLH_ZO_ReverseZ(
+            -halfW, halfW, -halfH, halfH, nearClip, farClip);
+    }
+    else
+    {
+        const float fovDeg = GetSceneViewFieldOfViewDeg();
+        const float fovRad = ToRadians(fovDeg);
+        projM = GameEngine::Mathematics::MakePerspectiveLH_ZO_ReverseZ(fovRad, aspect,
+                                                                       nearClip, farClip);
+    }
+    const Matrix4x4 viewProjM = projM * viewM;
+
+    CameraData cam{};
+    cam.view = viewM;
+    cam.proj = projM;
+    cam.viewProj = viewProjM;
+    cam.cameraPos.w = m_Is2DMode ? 1.0f : 0.0f;
+    GameEngine::Engine::Renderer::SetCameraEye(cam, eye);
+
+    m_FrameCameraData = cam;
+    m_FrameCameraViewportW = w;
+    m_FrameCameraViewportH = h;
+    m_HasFrameCameraData = true;
+
+    rs->Views().SetCameraData(m_CameraId, cam, {nearClip, farClip});
+    rs->Views().SetCameraVolumeLayers(m_CameraId, Rendering::RenderLayerMask::All());
+    rs->Views().SetCameraExposure(m_CameraId, SceneViewLensExposure(&GetWorld()));
+}
+
+void SceneViewController::GetExternalCameraBasisAndLens(std::uint32_t width, std::uint32_t height,
+                                                        double outEye[3], double outRight[3], double outUp[3],
+                                                        double outForward[3], float& outFovYDeg,
+                                                        float& outOrthoHalfHeight, float& outNearClip,
+                                                        float& outFarClip, bool& outOrthographic) const
+{
+    const std::uint32_t w = width > 1 ? width : 2;
+    const std::uint32_t h = height > 1 ? height : 2;
+    const auto sceneAspect =
+        ResolveEditorSceneViewCameraAspect(&GetWorld(), w, h, m_Is2DMode || m_Orthographic);
+    float aspect = static_cast<float>(w) / static_cast<float>(h);
+    if (sceneAspect)
+        aspect = sceneAspect->projectionAspect;
+
+    Mathematics::WorldPosition eye = m_CamPos;
+    if (m_Is2DMode && Editor::SceneViewSettings::Get().GetPixelPerfect2D())
+    {
+        const float halfHeight = m_CamDistance * 0.5f;
+        Editor::SnapOrthoWindowToTexelGrid(eye.X, eye.Y, halfHeight * aspect, halfHeight,
+                                           m_PixelPerfectWorldUnitsPerTexel);
+    }
+
+    const Vector3 f = static_cast<Vector3>(Editor::CameraRig::LookDirection(m_CamYawDeg, m_CamPitchDeg));
+    Vector3 right = Vector3::Cross(Vector3(0.0f, 1.0f, 0.0f), f).NormalizeOrZero();
+    if (Vector3::Dot(right, right) < 1.0e-6f)
+        right = Vector3(1.0f, 0.0f, 0.0f);
+    const Vector3 up = Vector3::Cross(f, right).NormalizeOrZero();
+
+    outEye[0] = eye.X;
+    outEye[1] = eye.Y;
+    outEye[2] = eye.Z;
+    outRight[0] = right.x;
+    outRight[1] = right.y;
+    outRight[2] = right.z;
+    outUp[0] = up.x;
+    outUp[1] = up.y;
+    outUp[2] = up.z;
+    outForward[0] = f.x;
+    outForward[1] = f.y;
+    outForward[2] = f.z;
+
+    outNearClip = 0.1f;
+    outFarClip = 200.0f;
+    GetSceneViewClipPlanes(&GetWorld(), m_CamPos, m_CamDistance, outNearClip, outFarClip);
+    outFovYDeg = GetSceneViewFieldOfViewDeg();
+    outOrthoHalfHeight = m_CamDistance * 0.5f;
+    outOrthographic = m_Is2DMode || m_Orthographic;
 }
 
 } // namespace GameEngine

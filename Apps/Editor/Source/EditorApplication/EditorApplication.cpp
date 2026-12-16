@@ -227,6 +227,7 @@
 #include "SceneView/SceneViewEntityLinks.h"
 #include "SceneView/SceneViewRenderCoordinator.h"
 #include "SceneView/SceneViewController.h"
+#include "Rendering/Core/ReverseZ.h"
 #include "SceneView/SceneViewport/SceneViewport.h"
 #include "SceneView/SceneViewport/SceneViewportRegistry.h"
 
@@ -1119,12 +1120,20 @@ static bool RecordWindowWorldViews(EditorApplication::EditorWindowContext* ctx,
     if (useRGScene)
     {
         std::vector<Engine::Renderer::Pipeline::ViewTargetsRG> targets;
+        const bool skipWorldForExternal = ctx->externalViewportOverride;
         // Scene first: targets[0] is the scene entry (DeclareOverlaysRG
         // indexes it).
         const bool sceneDeclared =
-            Editor::SceneViewRenderCoordinator::CollectRG(ctx, *rg2Frame, targets);
+            !skipWorldForExternal && Editor::SceneViewRenderCoordinator::CollectRG(ctx, *rg2Frame, targets);
         bool gameDeclared = false;
-        if (useRGGame)
+        if (skipWorldForExternal)
+        {
+            if (gvPanel)
+                gvPanel->SetNoCameraOverlayVisible(false);
+            gameRGHandled = true;
+            sceneViewportReady = true;
+        }
+        else if (useRGGame)
         {
             Engine::Renderer::Pipeline::ViewTargetsRG gameVt{};
             ECS::World* gameWorld = EngineCore::GetInstance().EnsurePrimaryWorld();
@@ -1344,14 +1353,256 @@ void EditorApplication::AttachEditorPluginHost()
         return {};
     };
 #endif
+    services.RegisterRenderGraphTick = [this](Editor::RenderGraphTickRegistry::TickFn tick,
+                                              Editor::RenderGraphTickRegistry::ReleaseFn release) -> uint64_t {
+        return m_RenderGraphTicks.Register(std::move(tick), std::move(release));
+    };
+    services.UnregisterRenderGraphTick = [this](uint64_t handle) {
+        m_RenderGraphTicks.Unregister(handle);
+    };
+    services.IsPlayingOrPaused = [this] { return m_PlayMode && m_PlayMode->IsPlayingOrPaused(); };
+    services.IsPaused = [this] { return m_PlayMode && m_PlayMode->IsPaused(); };
+    services.GetViewportSize = [this](uint64_t windowId, uint32_t& outW, uint32_t& outH) -> bool {
+        if (m_IsShuttingDown)
+            return false;
+        for (const auto& context : m_Windows)
+        {
+            if (!context || context->windowId != windowId || !context->ui)
+                continue;
+            const bool playing = m_PlayMode && m_PlayMode->IsPlayingOrPaused();
+            if (playing)
+            {
+                if (GameViewPanel* gvPanel = context->mountedViewPanels.GameView(context->ui.get()))
+                {
+                    if (Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                            context->ui.get(), gvPanel->GetViewportElement(), outW, outH) &&
+                        outW >= 2 && outH >= 2)
+                        return true;
+                }
+            }
+            if (SceneViewPanel* svPanel = context->mountedViewPanels.SceneView(context->ui.get()))
+            {
+                if (Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                        context->ui.get(), svPanel->GetViewportElement(), outW, outH) &&
+                    outW >= 2 && outH >= 2)
+                    return true;
+            }
+            if (context->scene && context->scene->GetLastPresentedWidth() >= 2 &&
+                context->scene->GetLastPresentedHeight() >= 2)
+            {
+                outW = context->scene->GetLastPresentedWidth();
+                outH = context->scene->GetLastPresentedHeight();
+                return true;
+            }
+        }
+        return false;
+    };
+    services.GetViewportState = [this](uint64_t windowId, Editor::EditorViewportState& outState) -> bool {
+        outState = {};
+        if (m_IsShuttingDown)
+            return false;
+        for (const auto& context : m_Windows)
+        {
+            if (!context || !context->ui)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
+                continue;
+            uint32_t w = 0;
+            uint32_t h = 0;
+            if (SceneViewPanel* svPanel = context->mountedViewPanels.SceneView(context->ui.get()))
+            {
+                outState.SceneViewVisible =
+                    Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                        context->ui.get(), svPanel->GetViewportElement(), w, h) &&
+                    w >= 2 && h >= 2;
+            }
+            if (GameViewPanel* gvPanel = context->mountedViewPanels.GameView(context->ui.get()))
+            {
+                outState.GameViewVisible =
+                    Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                        context->ui.get(), gvPanel->GetViewportElement(), w, h) &&
+                    w >= 2 && h >= 2;
+                outState.GameViewHasInputFocus = outState.GameViewVisible && gvPanel->HoldsKeyboard();
+            }
+            outState.SceneViewMouseCaptured =
+                outState.SceneViewVisible && Editor::ShouldSuppressPlaySurfaceForCapture(context->ui.get());
+            return true;
+        }
+        return false;
+    };
+    services.SetExternalGameViewActive = [this](uint64_t windowId, bool active) {
+        if (m_IsShuttingDown || !active)
+            return;
+        for (const auto& context : m_Windows)
+        {
+            if (!context || context->windowId != windowId || !context->ui)
+                continue;
+            if (GameViewPanel* gvPanel = context->mountedViewPanels.GameView(context->ui.get()))
+            {
+                gvPanel->SetNoCameraOverlayVisible(false);
+                if (UIElement* vp = gvPanel->GetViewportElement())
+                    UI::Layout::BindViewportTexture(*vp, "game_main");
+            }
+        }
+    };
+    services.SetExternalViewportOverride = [this](uint64_t windowId, bool active) {
+        if (m_IsShuttingDown)
+            return;
+        for (const auto& context : m_Windows)
+        {
+            if (!context)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
+                continue;
+            context->externalViewportOverride = active;
+            if (active && context->ui)
+            {
+                if (SceneViewPanel* svPanel = context->mountedViewPanels.SceneView(context->ui.get()))
+                {
+                    if (UIElement* vp = svPanel->GetViewportElement())
+                        UI::Layout::BindViewportTexture(*vp, "scene_main");
+                }
+                if (GameViewPanel* gvPanel = context->mountedViewPanels.GameView(context->ui.get()))
+                {
+                    gvPanel->SetNoCameraOverlayVisible(false);
+                    if (UIElement* vp = gvPanel->GetViewportElement())
+                        UI::Layout::BindViewportTexture(*vp, "game_main");
+                }
+            }
+        }
+    };
+    services.GetSceneViewCamera = [this](uint64_t windowId, Editor::EditorSceneViewCameraSnapshot& outCamera) -> bool {
+        if (m_IsShuttingDown)
+            return false;
+        for (const auto& context : m_Windows)
+        {
+            if (!context || !context->scene)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
+                continue;
+            uint32_t w = 0;
+            uint32_t h = 0;
+            if (context->ui)
+            {
+                if (SceneViewPanel* svPanel = context->mountedViewPanels.SceneView(context->ui.get()))
+                {
+                    Editor::SceneViewRenderCoordinator::TryResolveRenderableViewportSize(
+                        context->ui.get(), svPanel->GetViewportElement(), w, h);
+                }
+            }
+            if (w < 2 || h < 2)
+            {
+                w = context->scene->GetLastPresentedWidth();
+                h = context->scene->GetLastPresentedHeight();
+            }
+            if (w < 2 || h < 2)
+            {
+                w = 1280;
+                h = 720;
+            }
+            context->scene->GetExternalCameraBasisAndLens(
+                w, h, outCamera.Eye, outCamera.Right, outCamera.Up, outCamera.Forward, outCamera.FovYDeg,
+                outCamera.OrthoHalfHeight, outCamera.NearClip, outCamera.FarClip, outCamera.Orthographic);
+            outCamera.ViewportWidth = w;
+            outCamera.ViewportHeight = h;
+            return true;
+        }
+        return false;
+    };
+    services.SetSceneViewCameraPose = [this](uint64_t windowId, double eyeX, double eyeY, double eyeZ, float yawDeg,
+                                             float pitchDeg, float distance) {
+        if (m_IsShuttingDown)
+            return;
+        for (const auto& context : m_Windows)
+        {
+            if (!context || !context->scene)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
+                continue;
+            SceneViewCameraPose pose = context->scene->GetCameraPose();
+            pose.Position = Mathematics::WorldPosition(eyeX, eyeY, eyeZ);
+            pose.YawDeg = yawDeg;
+            pose.PitchDeg = pitchDeg;
+            pose.Distance = std::max(0.25f, distance);
+            pose.Is2D = false;
+            context->scene->SetCameraPose(pose);
+            if (context->ui)
+            {
+                if (SceneViewPanel* svPanel = context->mountedViewPanels.SceneView(context->ui.get()))
+                    svPanel->SetYawPitch(pose.YawDeg, pose.PitchDeg);
+            }
+            return;
+        }
+    };
+    services.DeclareExternalSceneOverlaysRG = [this](uint64_t windowId, Rendering::RenderGraph::RGFrame& frame,
+                                                     Rendering::RenderGraph::RGTexture colorTarget) {
+        if (m_IsShuttingDown || !colorTarget.IsValid())
+            return;
+        auto* rs = EngineCore::GetInstance().GetRenderServices();
+        if (!rs)
+            return;
+        for (const auto& context : m_Windows)
+        {
+            if (!context || !context->scene)
+                continue;
+            if (windowId != 0 && context->windowId != windowId)
+                continue;
+            const Rendering::RenderGraph::RGResourceDesc outDesc = frame.Graph().ResourceDesc(colorTarget.Id);
+            const uint32_t w = outDesc.Width;
+            const uint32_t h = outDesc.Height;
+            if (w < 2 || h < 2)
+                return;
+
+            context->scene->PrepareExternalFrameCamera(w, h, rs);
+
+            Rendering::TextureDesc depthDesc{};
+            depthDesc.width = w;
+            depthDesc.height = h;
+            depthDesc.depth = 1;
+            depthDesc.mipLevels = 1;
+            depthDesc.arrayLayers = 1;
+            depthDesc.sampleCount = 1;
+            depthDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
+            depthDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::DepthStencil) |
+                              static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource);
+            depthDesc.debugName = "Editor.ExternalSceneOverlayDepth";
+            const Rendering::RenderGraph::RGTexture dummyDepth =
+                frame.CreateTexture("Editor.ExternalSceneOverlayDepth", depthDesc);
+
+            frame.AddPass(
+                "Editor.ExternalSceneOverlayDepthClear", Rendering::PassPhase::kOverlay,
+                [dummyDepth](Rendering::RenderGraph::RGPassBuilder& p) {
+                    Rendering::RenderGraph::RGAttachmentOps ops{};
+                    ops.Load = Rendering::RenderGraph::RGLoadOp::Clear;
+                    ops.Store = Rendering::RenderGraph::RGStoreOp::Store;
+                    ops.Clear.Depth = Rendering::ReverseZ::kClearFar;
+                    p.AttachDepth(dummyDepth, ops, Rendering::RenderGraph::RGDepthAccess::ReadWrite);
+                },
+                [](Rendering::RenderGraph::RGContext&) {});
+
+            context->scene->DeclareOverlaysRG(frame, colorTarget, dummyDepth, rs);
+            return;
+        }
+    };
     Editor::EditorPluginRegistry::Get().AttachHost(std::move(services));
 }
 
 void EditorApplication::OnPlayModeStateChanged(Editor::PlayModeState state)
 {
     UpdatePlayModeToolbar(state);
-    if (state == Editor::PlayModeState::EnteringPlay || state == Editor::PlayModeState::ExitingPlay)
-        Editor::EditorPluginRegistry::Get().InvalidateScene();
+    auto toPluginPhase = [](Editor::PlayModeState s) {
+        switch (s)
+        {
+        case Editor::PlayModeState::Edit:         return Editor::EditorPlayModePhase::Edit;
+        case Editor::PlayModeState::EnteringPlay: return Editor::EditorPlayModePhase::EnteringPlay;
+        case Editor::PlayModeState::Play:         return Editor::EditorPlayModePhase::Play;
+        case Editor::PlayModeState::Paused:       return Editor::EditorPlayModePhase::Paused;
+        case Editor::PlayModeState::ExitingPlay:  return Editor::EditorPlayModePhase::ExitingPlay;
+        case Editor::PlayModeState::ChangeReview: return Editor::EditorPlayModePhase::ChangeReview;
+        }
+        return Editor::EditorPlayModePhase::Edit;
+    };
+    Editor::EditorPluginRegistry::Get().NotifyPlayModeStateChanged(toPluginPhase(state));
     if (m_PlayModeGameViewFocus)
         m_PlayModeGameViewFocus->OnPlayModeStateChanged(state);
 
@@ -8034,6 +8285,8 @@ WindowInputRouterConfig::PlaySurface EditorApplication::GetPlaySurface(Platform:
         if (!win || win->window.get() != window || !win->docking)
             continue;
         if (!win->docking->IsPanelActiveTab(EditorPanelIds::GameView))
+            return surface;
+        if (Editor::ShouldSuppressPlaySurfaceForCapture(win->ui.get()))
             return surface;
         surface.gameplaySink = m_RuntimeInput.get();
         surface.gameUi = win->gameView ? win->gameView->GetGameUI() : nullptr;

@@ -26,6 +26,7 @@
 #include "Inspectors/PostProcessEffects/ExposureAdjustmentEffectInspector.h"
 #include "Inspectors/PostProcessEffects/FastBlurEffectInspector.h"
 #include "Inspectors/PostProcessEffects/FilmSimulationEffectInspector.h"
+#include "Inspectors/PostProcessEffects/MotionBlurEffectInspector.h"
 #include "Inspectors/PostProcessEffects/HeatDistortionEffectInspector.h"
 #include "Inspectors/PostProcessEffects/RainSettingsEffectInspector.h"
 #include "Inspectors/PostProcessEffects/HeightFogEffectInspector.h"
@@ -127,6 +128,7 @@ void RegisterBuiltInInspectors()
     RegisterCrtEffectInspector();
     RegisterFastBlurEffectInspector();
     RegisterHeatDistortionEffectInspector();
+    RegisterMotionBlurEffectInspector();
     RegisterRainSettingsEffectInspector();
     RegisterVhsEffectInspector();
     RegisterHeightFogEffectInspector();

@@ -1,10 +1,14 @@
 #pragma once
 
-#include <quickjs.h>
+#include "NativeWorkerManager.h"
+#include "WebAudioEngine.h"
+
+#include "JsEngineApi.h"
 
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -19,6 +23,7 @@ struct VirtualViewportConfig
     int32_t Width = 1280;
     int32_t Height = 720;
     double DevicePixelRatio = 1.0;
+    bool EnableHardwareAudio = false;
 };
 
 /// Minimal browser/DOM/Web API shims installed into QuickJS-NG so upstream Three.js + @openengine/web
@@ -39,11 +44,21 @@ public:
     void ResizeViewport(int32_t width, int32_t height, double devicePixelRatio);
     bool StepFrame(QuickJsRuntime& runtime, std::string& outError);
 
+    void SetClockPaused(bool paused);
+    bool IsClockPaused() const { return m_ClockPaused; }
+    bool HasPendingRaf() const { return !m_RafCallbacks.empty(); }
     double NowMs() const;
     int32_t ViewportWidth() const { return m_Viewport.Width; }
     int32_t ViewportHeight() const { return m_Viewport.Height; }
     double DevicePixelRatio() const { return m_Viewport.DevicePixelRatio; }
     const std::vector<std::string>& RecordedLogs() const { return m_Logs; }
+    WebAudioEngine& AudioEngine() { return m_AudioEngine; }
+    const WebAudioEngine& AudioEngine() const { return m_AudioEngine; }
+    NativeWorkerManager& WorkerManager() { return m_WorkerManager; }
+    const NativeWorkerManager& WorkerManager() const { return m_WorkerManager; }
+
+    bool ReadOrFetchBytes(std::string_view url, std::vector<uint8_t>& outBytes, int& outStatus,
+                          std::unordered_map<std::string, std::string>& outHeaders, std::string& outError) const;
 
 private:
     struct RafEntry
@@ -81,6 +96,32 @@ private:
     static JSValue JsDecodeImage(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsCreateObjectUrl(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsRevokeObjectUrl(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsRandomBytes(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+
+    // Web Audio bindings -> m_AudioEngine
+    static JSValue JsAudioState(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioResume(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioSuspend(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioClose(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioCurrentTime(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioCreateBuffer(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioSetBufferChannel(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioCreateNode(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioConnect(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioDisconnect(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioSetParam(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioScheduleParam(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioCancelParam(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioSetNodeOption(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioStartSource(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioStopSource(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioPushWorkletSamples(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+
+    // Fetch & Web Worker bindings
+    static JSValue JsFetchRaw(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsWorkerCreate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsWorkerPostMessage(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsWorkerTerminate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
 
     std::filesystem::path ResolveLocalPath(std::string_view url) const;
     bool DecodeImageBytes(const uint8_t* bytes, size_t byteCount, DecodedImage& outImage) const;
@@ -89,15 +130,20 @@ private:
     JSContext* m_Context = nullptr;
     VirtualViewportConfig m_Viewport;
     std::filesystem::path m_BaseDir;
-    std::chrono::steady_clock::time_point m_StartTime;
+    std::chrono::steady_clock::time_point m_LastWallTime;
+    double m_VirtualNowMs = 16.0;
+    bool m_ClockPaused = false;
 
     uint32_t m_NextRafId = 1;
     uint32_t m_NextTimerId = 1;
     uint32_t m_NextBlobId = 1;
     std::vector<RafEntry> m_RafCallbacks;
     std::vector<TimerEntry> m_Timers;
+    mutable std::mutex m_BlobMutex;
     std::unordered_map<std::string, std::vector<uint8_t>> m_BlobUrls;
     std::vector<std::string> m_Logs;
+    WebAudioEngine m_AudioEngine;
+    NativeWorkerManager m_WorkerManager;
 };
 
 } // namespace GameEngine::ThreeJsRuntime

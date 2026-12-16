@@ -508,7 +508,7 @@ TEST(DDGIRecordLayout, EveryKernelReadsTheMinCellWhereTheFeatureWritesIt)
                                                  {"ddgi_classify", "DDGIParams", 80, 96},
                                                  {"ddgi_classify_sw", "DDGIParams", 80, 112},
                                                  {"ddgi_trace_hw", "DDGIParams", 96, 112},
-                                                 {"ddgi_trace_sw", "DDGIParams", 96, 128},
+                                                 {"ddgi_trace_sw", "DDGIParams", 96, 144},
                                                  {"ddgi_glossy_resolve", "DDGIVolume", 112, 128},
                                                  {"ddgi_glossy_resolve", "DDGIVolumeFine", 112, 128}}};
     for (const Expected& record : kRecords)
@@ -531,6 +531,36 @@ TEST(DDGIRecordLayout, EveryKernelReadsTheMinCellWhereTheFeatureWritesIt)
                                        [](const Member& member) { return member.Name == "uGridMinCell"; });
         ASSERT_NE(cell, binding->Block->Members.end()) << "no uGridMinCell";
         EXPECT_EQ(cell->Offset, record.CellOffset);
+    }
+}
+
+TEST(DDGIRecordLayout, SoftwareKernelsFitWebGpuStorageBufferBudget)
+{
+    struct Budget
+    {
+        const char* Kernel;
+        uint32_t ExpectedStorageBuffers;
+    };
+    constexpr std::array<Budget, 2> kBudgets{{{"ddgi_trace_sw", 6u}, {"ddgi_classify_sw", 5u}}};
+    for (const Budget& budget : kBudgets)
+    {
+        SCOPED_TRACE(budget.Kernel);
+        ShaderPackage package{};
+        std::string error;
+        ASSERT_TRUE(LoadShaderPkg(std::string("Shaders/") + budget.Kernel + ".shaderpkg", ShaderSourceKind::SpirV,
+                                  package, &error))
+            << error;
+        uint32_t storageBufferCount = 0;
+        for (const auto& set : package.meta.Sets)
+        {
+            for (const auto& binding : set.Bindings)
+            {
+                if (binding.Type == ShaderMetaBindingType::kStorageBuffer)
+                    ++storageBufferCount;
+            }
+        }
+        EXPECT_LE(storageBufferCount, 7u);
+        EXPECT_EQ(storageBufferCount, budget.ExpectedStorageBuffers);
     }
 }
 

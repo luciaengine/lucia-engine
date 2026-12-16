@@ -64,6 +64,24 @@ inline Mathematics::WorldPosition OrbitPivotFromCamera(const Mathematics::WorldP
 
 // Keep a usable input gain when the perspective pivot is close to the camera.
 inline constexpr float kMinimumNavigationScaleDistance = 0.5f;
+// Faster floor once forward dolly pushes past the minimum orbit distance.
+inline constexpr float kMinimumPastPivotDollyScaleDistance = 2.5f;
+
+inline double PerspectiveDollyDistanceDelta(float distance, float deltaY, float minimumDistance,
+                                            float dollySpeed = 0.01f)
+{
+    const float baseScale = std::max(distance, kMinimumNavigationScaleDistance);
+    const double baseDelta = static_cast<double>(deltaY) * dollySpeed * baseScale;
+    if (deltaY < 0.0f && distance + baseDelta < minimumDistance)
+    {
+        const double toMin = std::max(0.0, static_cast<double>(distance) - minimumDistance);
+        const double remainingFraction =
+            (baseDelta < 0.0 && toMin < -baseDelta) ? (1.0 - toMin / -baseDelta) : 0.0;
+        const float pastPivotScale = std::max(baseScale, kMinimumPastPivotDollyScaleDistance);
+        return -toMin + static_cast<double>(deltaY) * dollySpeed * pastPivotScale * remainingFraction;
+    }
+    return baseDelta;
+}
 
 inline double PanWorldUnitsPerPixel(float distance, bool orthographic, float viewportHeightPx)
 {

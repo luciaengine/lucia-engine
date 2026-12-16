@@ -1061,7 +1061,15 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
         const uint32 residentDepth = ChooseResidentDepth(dag, mesh.Indices.size() / 3, config.ResidentRatio,
                                                          config.ResidentRelativeError * extent);
         TruncateAtResidentDepth(dag, residentDepth);
-        Mesh coarse = BuildResidentVertices(mesh, dag, residentDepth, remap);
+        Mesh extendedMesh;
+        const Mesh* activeMesh = &mesh;
+        if (!dag.ExtraVertices.empty())
+        {
+            extendedMesh = mesh;
+            AppendMeshClusterLODExtraVertices(extendedMesh, dag);
+            activeMesh = &extendedMesh;
+        }
+        Mesh coarse = BuildResidentVertices(*activeMesh, dag, residentDepth, remap);
         if (!names.Insert(coarse.Name))
             coarse.Name = std::format("{} {}", mesh.Name, meshCount);
         if (coarse.Name != mesh.Name && !names.Insert(coarse.Name))
@@ -1098,18 +1106,18 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
             return false;
         }
         geometryBytes += coarse.Vertices.size() * sizeof(Vertex);
-        pageRemap.assign(mesh.Vertices.size(), kMeshClusterLODUnusedVertex);
+        pageRemap.assign(activeMesh->Vertices.size(), kMeshClusterLODUnusedVertex);
         for (const MeshClusterLODDagUnit& dagUnit : dag.Units)
         {
             const MeshClusterLODDagGroup& group = dag.Groups[dagUnit.Group];
             const bool streamed = !IsResident(group.Depth, group.Terminal, residentDepth);
             MeshClusterLODManifest::Unit unit;
             unit.IndexCount = static_cast<uint32>(dagUnit.Indices.size());
-            SetBoundsOfIndices(mesh, dagUnit.Indices, unit);
+            SetBoundsOfIndices(*activeMesh, dagUnit.Indices, unit);
             Mesh page;
             if (streamed)
             {
-                page = CompactMeshClusterLODTriangles(mesh, dagUnit.Indices, pageRemap, pageVertices);
+                page = CompactMeshClusterLODTriangles(*activeMesh, dagUnit.Indices, pageRemap, pageVertices);
                 unit.VertexCount = static_cast<uint32>(page.Vertices.size());
             }
             const uint64 bytes = streamed ? page.Vertices.size() * sizeof(Vertex) + page.Indices.size() * sizeof(uint32)

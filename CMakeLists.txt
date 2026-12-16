@@ -533,7 +533,7 @@ option(BUILD_BENCHMARKS "Build benchmark executables" OFF)
 # across backends; only the provider behind the GE_PlatformProviderV1 table
 # changes. Future values: Steam, Xbox, PlayStation, ...
 set(GE_PLATFORM_BACKEND "Local" CACHE STRING "Platform services provider linked into this build")
-set(_ge_known_platform_backends Local)
+set(_ge_known_platform_backends Local Steam)
 set_property(CACHE GE_PLATFORM_BACKEND PROPERTY STRINGS ${_ge_known_platform_backends})
 if(NOT GE_PLATFORM_BACKEND IN_LIST _ge_known_platform_backends)
     message(FATAL_ERROR "Unknown GE_PLATFORM_BACKEND '${GE_PLATFORM_BACKEND}'. Known backends: ${_ge_known_platform_backends}")
@@ -1252,6 +1252,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/Text)
     add_subdirectory(Engine/Modules/Rendering)
     add_subdirectory(Engine/Modules/Graph)
+    add_subdirectory(Engine/Modules/ProceduralMaterial)
     add_subdirectory(Engine/Modules/UI)
     # Phase 6 (web Player): the Engine umbrella and the world modules it
     # splices. Scripting compiles its stub path (no nethost on wasm;
@@ -1259,6 +1260,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/PluginAPI)
     add_subdirectory(Engine/Modules/Scripting)
     add_subdirectory(Engine/Modules/NativeScripting)
+    add_subdirectory(Engine/Modules/Networking)
     add_subdirectory(Engine/Modules/PlatformServices)
     add_subdirectory(Engine/Modules/PlatformProviders/${GE_PLATFORM_BACKEND})
     add_subdirectory(Engine/Modules/Scene)
@@ -1290,6 +1292,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/Wind)
     add_subdirectory(Engine/Modules/WindECS)
     add_subdirectory(Engine/Modules/MeshPicking)
+    add_subdirectory(Engine/Modules/LevelDesign)
     # This list must cover every entry of Engine/CMakeLists.txt's
     # GE_ENGINE_MODULES: Engine splices each one's objects in, so a module
     # added there but not added here fails at generate time with only
@@ -1330,6 +1333,7 @@ add_subdirectory(Engine/Modules/Serialization)
 add_subdirectory(Engine/Modules/Sprite2D)      # Sprite frame assets and 2D playback
 # Noise depends on Types: shared CPU noise primitives for terrain and any other sampler
 add_subdirectory(Engine/Modules/Noise)
+add_subdirectory(Engine/Modules/ProceduralMaterial)
 # BlockCompression depends on Types: the engine's own BC7 and BC4 block codecs (owns bc7e)
 add_subdirectory(Engine/Modules/BlockCompression)
 add_subdirectory(Engine/Modules/Animation)     # Animation pose, graph nodes, retargeting primitives
@@ -1352,6 +1356,7 @@ add_subdirectory(Engine/Modules/Platform)       # Platform abstractions stub
 # FileSystem depends on Logger + JobSystem + Platform: filesystem operations
 # whose std::filesystem spelling is wrong on at least one platform (OPFS).
 add_subdirectory(Engine/Modules/FileSystem)
+add_subdirectory(Engine/Modules/Networking)
 add_subdirectory(Engine/Modules/PlatformServices) # Platform-blind services facade (accounts/saves/achievements)
 add_subdirectory(Engine/Modules/PlatformProviders/${GE_PLATFORM_BACKEND}) # Selected platform provider
 add_subdirectory(Engine/Modules/Memory)         # Memory manager stub
@@ -1385,6 +1390,7 @@ add_subdirectory(Engine/Modules/WindECS)
 # CPU mesh picking primitives (BVH, ray-triangle). The scene raycast over them
 # (asset lookup, terrain raymarch, scene walk) is Engine/Source/Scene/SceneRaycast.cpp.
 add_subdirectory(Engine/Modules/MeshPicking)
+add_subdirectory(Engine/Modules/LevelDesign)
 
 # Scene-level CPU spatial index (TLAS over per-entity AABBs). Shared by
 # picking, marquee select, AI line-of-sight, audio occlusion, streaming.

@@ -54,6 +54,7 @@ MeasureComponent: editor-only, no mirror (@ge-editor-only)
 MeshGPUData: engine-internal, no mirror (@ge-engine-internal)
 MeshRenderer: game data, a full mirror
 MorphTargetWeights: game data, a full mirror
+MotionBlurEffect: game data, a full mirror
 Name: game data, a full mirror
 NavigationAgent: game data, a full mirror
 NavigationSource: game data, a full mirror

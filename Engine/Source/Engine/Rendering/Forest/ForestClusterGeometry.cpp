@@ -54,6 +54,7 @@ bool BuildForestClusterGeometry(Mesh& geometry, bool masked, std::vector<ForestC
     MeshClusterLODDag dag;
     if (!GenerateMeshClusterLODDag(geometry, config, dag, error))
         return false;
+    AppendMeshClusterLODExtraVertices(geometry, dag);
 
     const float extent = std::max({geometry.MaxBounds[0] - geometry.MinBounds[0],
                                    geometry.MaxBounds[1] - geometry.MinBounds[1],

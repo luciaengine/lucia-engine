@@ -11,7 +11,7 @@ using System.Runtime.InteropServices;
 
 namespace GameEngine.Scripting
 {
-    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    [StructLayout(LayoutKind.Explicit, Size = 52)]
     [BuiltInComponent("GameEngine::Components::PlanarReflection")]
     public partial struct PlanarReflection : IComponent
     {
@@ -34,5 +34,20 @@ namespace GameEngine.Scripting
 
         [FieldOffset(12)]
         public uint CullMask;
+
+        [FieldOffset(16)]
+        public float MaxDistance;
+
+        [FieldOffset(20)]
+        public float MaxRenderFar;
+
+        [FieldOffset(24)]
+        public bool UseVisibilityBounds;
+
+        [FieldOffset(28)]
+        public Vector3 VisibilityBoundsMin;
+
+        [FieldOffset(40)]
+        public Vector3 VisibilityBoundsMax;
     }
 }

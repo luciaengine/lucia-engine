@@ -1,0 +1,167 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Two-phase GPU ClusterLOD frustum + error-threshold + HZB occlusion cull and dual-ended
+// SW/HW split: small clusters (<= 40 px projected diameter) append from front for compute
+// rasterization while larger clusters append from back for indirect hardware draw.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;  // xyz=camera pos, w=near plane
+    vec4 viewportAndError;  // x=width, y=height, z=errorThresholdPx, w=projYScale
+    uvec4 candidateAndHzb;  // x=candidateCount, y=phase (0 or 1), z=hzbEnabled (0 or 1), w=hzbMipCount
+    vec4 extraParams;       // x=swMaxDiameterPx
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer CandidatesBlock
+{
+    ClusterLODVisibleClusterGPU candidates[];
+};
+
+layout(set = 0, binding = 4) uniform sampler2D uHzb;
+
+layout(set = 0, binding = 5, std430) buffer CullStateBlock
+{
+    ClusterLODCullStateGPU state;
+};
+
+layout(set = 0, binding = 6, std430) buffer VisibleOutBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+layout(set = 0, binding = 7, std430) buffer RetryOutBlock
+{
+    ClusterLODVisibleClusterGPU retry[];
+};
+
+layout(set = 0, binding = 8, std430) buffer PageRequestsBlock
+{
+    uint pageRequests[];
+};
+
+bool TestHzbOccluded(vec3 worldCenter, float worldRadius)
+{
+    vec4 clipCenter = uView.viewProj * vec4(worldCenter, 1.0);
+    if (clipCenter.w <= uView.cameraPosAndNear.w + worldRadius)
+        return false;
+
+    vec3 ndcCenter = clipCenter.xyz / clipCenter.w;
+    vec2 centerUv = vec2(ndcCenter.x * 0.5 + 0.5, 0.5 - ndcCenter.y * 0.5);
+    float halfExtentUv = (worldRadius / max(clipCenter.w - worldRadius, uView.cameraPosAndNear.w)) * 0.5;
+    vec2 uvMin = centerUv - vec2(halfExtentUv);
+    vec2 uvMax = centerUv + vec2(halfExtentUv);
+    if (any(lessThan(uvMin, vec2(0.0))) || any(greaterThan(uvMax, vec2(1.0))))
+        return false;
+
+    vec2 hzbSize = max(vec2(textureSize(uHzb, 0)), vec2(1.0));
+    vec2 rectPx = (uvMax - uvMin) * hzbSize;
+    int maxMip = max(int(uView.candidateAndHzb.w) - 1, 0);
+    int mip = clamp(int(ceil(log2(max(max(rectPx.x, rectPx.y), 1.0)))), 0, maxMip);
+
+    float farthest = min(
+        min(textureLod(uHzb, uvMin, float(mip)).r, textureLod(uHzb, uvMax, float(mip)).r),
+        min(textureLod(uHzb, vec2(uvMin.x, uvMax.y), float(mip)).r,
+            textureLod(uHzb, vec2(uvMax.x, uvMin.y), float(mip)).r));
+
+    // Conservative nearest sphere depth in Reverse-Z: sample toward camera along clip-space front.
+    vec4 frontClip = uView.viewProj * vec4(
+        worldCenter - normalize(worldCenter - uView.cameraPosAndNear.xyz) * worldRadius, 1.0);
+    float nearest = frontClip.w > 1.0e-5 ? (frontClip.z / frontClip.w) : 1.0;
+    return nearest + 1.0e-5 < farthest;
+}
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    uint count = (uView.candidateAndHzb.y == 0u) ? uView.candidateAndHzb.x : state.retryCount;
+    if (idx >= count)
+        return;
+
+    ClusterLODVisibleClusterGPU cand =
+        (uView.candidateAndHzb.y == 0u) ? candidates[idx] : retry[idx];
+
+    ClusterLODInstanceGPU inst = instances[cand.instanceIndex];
+    ClusterLODClusterGPU cluster = clusters[cand.clusterIndex];
+
+    vec3 worldCenter = (inst.modelMatrix * vec4(cluster.boundSphere.xyz, 1.0)).xyz;
+    float worldRadius = cluster.boundSphere.w * max(abs(inst.boundsScaleFlags.x), 1.0e-5);
+
+    for (int i = 0; i < 6; ++i)
+    {
+        if (dot(uView.frustumPlanes[i].xyz, worldCenter) + uView.frustumPlanes[i].w < -worldRadius)
+            return;
+    }
+
+    float nearPlane = max(uView.cameraPosAndNear.w, 0.01);
+    float closestDist = max(length(worldCenter - uView.cameraPosAndNear.xyz) - worldRadius, nearPlane);
+    float projScale = uView.viewportAndError.w;
+    float lodScale = max(abs(inst.boundsScaleFlags.w), 1.0e-5) * projScale / closestDist;
+
+    float selfErrPx = cluster.lodErrorAndFlags.x * lodScale;
+    float parentErrPx = cluster.lodErrorAndFlags.y * lodScale;
+    uint clusterFlags = floatBitsToUint(cluster.lodErrorAndFlags.w);
+    bool childrenMissing = (clusterFlags & GE_CLOD_CLUSTER_FLAG_CHILDREN_MISSING) != 0u;
+    uint pageIndex = floatBitsToUint(cluster.lodErrorAndFlags.z);
+    float errThreshold = uView.viewportAndError.z;
+
+    if (childrenMissing && selfErrPx > errThreshold && pageIndex < uint(pageRequests.length()))
+    {
+        uint prio = min(0x00FFFFFFu, max(GE_CLOD_REQUEST_LOWEST_LOAD, uint(selfErrPx * GE_CLOD_REQUEST_PER_PIXEL)));
+        atomicMax(pageRequests[pageIndex], prio);
+    }
+
+    bool cutAccepts = (selfErrPx <= errThreshold || childrenMissing) && (parentErrPx > errThreshold);
+    if (!cutAccepts)
+        return;
+
+    if (uView.candidateAndHzb.z != 0u && TestHzbOccluded(worldCenter, worldRadius))
+    {
+        if (uView.candidateAndHzb.y == 0u)
+        {
+            uint retrySlot = atomicAdd(state.retryCount, 1u);
+            if (retrySlot < uint(retry.length()))
+                retry[retrySlot] = cand;
+            else
+                atomicAdd(state.droppedCount, 1u);
+            if (pageIndex < uint(pageRequests.length()))
+                atomicMax(pageRequests[pageIndex], GE_CLOD_REQUEST_KEEP);
+        }
+        return;
+    }
+
+    float projDiameterPx = 2.0 * (worldRadius / closestDist) * projScale;
+    bool useSw = (projDiameterPx <= uView.extraParams.x) &&
+                 (cluster.geomRange.y <= GE_CLOD_MAX_CLUSTER_VERTICES) &&
+                 (cluster.geomRange.w <= GE_CLOD_MAX_CLUSTER_TRIANGLES);
+
+    // Reserve from shared totalClaimed before claiming a front (SW) or back (HW) index so
+    // the dual-ended ranges can never collide under concurrent workgroups.
+    uint claimed = atomicAdd(state.totalClaimed, 1u);
+    if (claimed >= state.visibleCapacity || claimed >= uint(visible.length()))
+    {
+        atomicAdd(state.droppedCount, 1u);
+        return;
+    }
+
+    uint outSlot = useSw ? atomicAdd(state.swCount, 1u)
+                         : (state.visibleCapacity - 1u - atomicAdd(state.hwCount, 1u));
+    cand.flags = useSw ? 1u : 0u;
+    visible[outSlot] = cand;
+}

@@ -15,6 +15,7 @@
 #include "Components/Rendering/PostProcessEffects/DepthOfFieldEffect.h"
 #include "Components/Rendering/PostProcessEffects/ExposureAdjustmentEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
+#include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/ScreenSpaceReflectionsEffect.h"
 #include "Components/Rendering/PostProcessEffects/VignetteEffect.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
@@ -281,7 +282,9 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "depthPixelationDebugRanges", "depthPixelationDistanceMode", "depthPixelationFarDivisor", "depthPixelationFarResolution",
     "depthPixelationIntensity", "depthPixelationMiddleDivisor", "depthPixelationMiddleEnd", "depthPixelationMiddleResolution",
     "depthPixelationNearDivisor", "depthPixelationNearEnd", "depthPixelationNearResolution", "depthPixelationResolutionMode",
-    "depthPixelationSimpleScreenSpace", "depthPixelationSkyDivisor", "depthPixelationSkyResolution", "depthPixelationStabilizationMode"
+    "depthPixelationSimpleScreenSpace", "depthPixelationSkyDivisor", "depthPixelationSkyResolution", "depthPixelationStabilizationMode",
+    "motionBlurActive", "motionBlurIntensity", "motionBlurMaxVelocityPixels", "motionBlurSampleCount",
+    "motionBlurVelocityThreshold", "motionBlurDepthWeight"
 };
 
     GameEngine::FlatSet<std::string> expected;
@@ -355,7 +358,7 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 239u + 40u + 4u); // shared + pixelation + rain
+    EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u); // shared + pixelation + rain + motion blur
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 3 AO + 7 SSSR + 5 exposure adjustment + 35 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
@@ -395,8 +398,8 @@ TEST(PostProcessSettingsWrite, RegistryGatesReadTheirPredicatesByName)
             }
         });
 
-    // 45 gates in total: 34 decided by one effect, 11 in the core table.
-    EXPECT_EQ(gateCount, 34u);
+    // 46 gates in total: 35 decided by one effect, 11 in the core table.
+    EXPECT_EQ(gateCount, 35u);
     EXPECT_EQ(R::PostProcessEffectRegistry::FindGate("fogGlowActive"), nullptr)
         << "a gate combining effects belongs in the core table, not one effect's registration";
 }
@@ -441,8 +444,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 429u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 429u);
+    EXPECT_EQ(checked, 434u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 434u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2353,7 +2356,7 @@ constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
 // member appended after the anchor it is measured from.
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
-static_assert(kPadBeforeLutGuid == 0, "layout moved: re-derive the pad pins");
+static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
 // The struct ends on eight-byte alignment for its GUID words, so four padding
 // bytes follow the final clamp weight. Pin them so an unlisted field cannot hide.
 static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
@@ -2404,7 +2407,13 @@ constexpr std::size_t kDepthPixelationFieldBytes =
     sizeof(PostProcessSettings::DepthPixelationDebugRanges);
 constexpr std::size_t kRainFieldBytes = sizeof(int32) + 3 * sizeof(float32) + sizeof(PostProcessSettings::LensRainIntensity);
 constexpr std::size_t kCameraResolvedFieldBytes = sizeof(PostProcessSettings::DayCycleExposureEv);
-static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
+constexpr std::size_t kMotionBlurFieldBytes =
+    sizeof(PostProcessSettings::MotionBlurIntensity) +
+    sizeof(PostProcessSettings::MotionBlurMaxVelocityPixels) +
+    sizeof(PostProcessSettings::MotionBlurSampleCount) +
+    sizeof(PostProcessSettings::MotionBlurVelocityThreshold) +
+    sizeof(PostProcessSettings::MotionBlurDepthWeight);
+static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
 
@@ -4017,7 +4026,7 @@ TEST(PostProcessExtractHooks, EveryDescriptorRegistersExtractAndFogOrderHolds)
             ++index;
             ++count;
         });
-    EXPECT_EQ(count, 25u);
+    EXPECT_EQ(count, 26u);
     ASSERT_GE(volumetricIndex, 0);
     ASSERT_GE(heightIndex, 0);
     EXPECT_LT(volumetricIndex, heightIndex)
@@ -4048,7 +4057,7 @@ TEST(PostProcessEffectRegistry, EveryDescriptorIsFactoryCreatable)
             EXPECT_TRUE(world.HasComponent(entity, d.Type)) << d.ComponentName;
         });
 
-    EXPECT_EQ(count, 25u);
+    EXPECT_EQ(count, 26u);
 }
 
 #if GTEST_HAS_DEATH_TEST
@@ -4577,4 +4586,42 @@ TEST(PostProcessBloomControls, ModernRadiusUsesFixedFootprintsAndFadesTheLastOct
     EXPECT_EQ(s.BloomOctaves, 5);
     EXPECT_NEAR(s.BloomOctaveBlend, (0.5f - 0.001f) / 0.999f, 1e-6f);
     EXPECT_FLOAT_EQ(s.BloomSampleScale, 1.0f);
+}
+
+TEST(PostProcessMotionBlurControls, EffectExtractsBlendsAndReadsActiveState)
+{
+    using Effect = GameEngine::Components::MotionBlurEffect;
+    GameEngine::ECS::World world;
+    const auto entity = world.CreateEntity();
+    Effect effect{};
+    effect.Intensity = 0.75f;
+    effect.MaxVelocityPixels = 48.0f;
+    effect.SampleCount = 16;
+    effect.VelocityThreshold = 1.25f;
+    effect.DepthWeight = 0.6f;
+    world.AddComponentImmediate(entity, effect);
+
+    const auto extracted = ExtractAllEffects(world, entity).Settings;
+    EXPECT_FLOAT_EQ(extracted.MotionBlurIntensity, 0.75f);
+    EXPECT_FLOAT_EQ(extracted.MotionBlurMaxVelocityPixels, 48.0f);
+    EXPECT_EQ(extracted.MotionBlurSampleCount, 16);
+    EXPECT_FLOAT_EQ(extracted.MotionBlurVelocityThreshold, 1.25f);
+    EXPECT_FLOAT_EQ(extracted.MotionBlurDepthWeight, 0.6f);
+    EXPECT_TRUE(extracted.IsMotionBlurActive());
+
+    PostProcessSettings off{};
+    EXPECT_FALSE(off.IsMotionBlurActive());
+
+    const PostProcessSettings quarter = BlendPostProcessSettings(off, extracted, 0.25f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(quarter.MotionBlurIntensity, 0.1875f, 1e-5f);
+    EXPECT_EQ(quarter.MotionBlurSampleCount, off.MotionBlurSampleCount);
+
+    const PostProcessSettings dominant = BlendPostProcessSettings(off, extracted, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(dominant.MotionBlurIntensity, 0.375f, 1e-5f);
+    EXPECT_EQ(dominant.MotionBlurSampleCount, 16);
+    EXPECT_TRUE(dominant.IsMotionBlurActive());
+
+    float intensityVal = 0.0f;
+    EXPECT_TRUE(extracted.TryReadField("motionBlurIntensity", intensityVal));
+    EXPECT_FLOAT_EQ(intensityVal, 0.75f);
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <quickjs.h>
+#include "JsEngineApi.h"
 
 #include <filesystem>
 #include <string>
@@ -48,10 +48,15 @@ public:
     std::string ConsumeException();
 
 private:
+#ifdef GE_THREEJS_USE_JSC
+    static JSValue JsRequireModule(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    JSValue LoadOrGetModuleJsc(std::string_view baseSpec, std::string_view rawSpec);
+#else
     static void OnPromiseRejection(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool isHandled,
                                    void* opaque);
     static char* NormalizeModuleName(JSContext* ctx, const char* baseName, const char* moduleName, void* opaque);
     static JSModuleDef* LoadModule(JSContext* ctx, const char* moduleName, void* opaque);
+#endif
     std::string ResolveSpecifier(std::string_view baseName, std::string_view moduleName) const;
 
     ModuleLoaderConfig m_Config;

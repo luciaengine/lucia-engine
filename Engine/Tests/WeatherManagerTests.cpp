@@ -7,6 +7,9 @@
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Components/Weather/WeatherReceiver.h"
 #include "Components/Rendering/Particles.h"
+#include "Components/Rendering/Ocean.h"
+#include "Components/Rendering/PostProcessEffects/AtmosphericCloudLayer.h"
+#include "Components/Rendering/PostProcessEffects/VolumetricClouds.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
 #include "Engine/Weather/WeatherSystem.h"
 #include "ECS/ECSTemplates.h"
@@ -261,4 +264,63 @@ TEST(WeatherManager, UnresolvedMeshGuidsDoNotForceFullRainShelterRescanEveryCall
     EXPECT_EQ(moved.ScanCount, scan1 + 1);
     EXPECT_FALSE(moved.Covers({0.0f, 1.0f, 0.0f}));
     EXPECT_TRUE(moved.Covers({10.0f, 1.0f, 0.0f}));
+}
+
+TEST(WeatherManager, WeatherDrivesFullVolumetricCloudMorphologyFromClearToStorm)
+{
+    ECS::World world;
+    Components::WeatherManager manager{};
+    manager.Condition = Components::WeatherCondition::Clear;
+    manager.TransitionSeconds = 0.0f;
+    auto managerEntity = world.Create(manager);
+
+    auto receiverEntity = world.Create(
+        Components::WeatherReceiver{},
+        Components::VolumetricClouds{},
+        Components::AtmosphericCloudLayer{});
+
+    Engine::WeatherSystem system;
+    system.Update(world, 0.0f);
+
+    const auto clearClouds = *receiverEntity.Get<Components::VolumetricClouds>();
+    EXPECT_FLOAT_EQ(clearClouds.DensityMultiplier, 0.0f);
+    EXPECT_LT(clearClouds.DensityOffset, -4.5f);
+
+    auto* mutableManager = managerEntity.GetForWrite<Components::WeatherManager>();
+    mutableManager->Condition = Components::WeatherCondition::Storm;
+    system.Update(world, 0.0f);
+
+    const auto stormClouds = *receiverEntity.Get<Components::VolumetricClouds>();
+    EXPECT_GT(stormClouds.DensityMultiplier, 0.9f);
+    EXPECT_GT(stormClouds.DensityOffset, clearClouds.DensityOffset);
+    EXPECT_GT(stormClouds.Thickness, clearClouds.Thickness);
+    EXPECT_LT(stormClouds.Altitude, clearClouds.Altitude);
+    EXPECT_GT(stormClouds.LightAbsorptionTowardSun, clearClouds.LightAbsorptionTowardSun);
+    EXPECT_LT(stormClouds.DarknessThreshold, clearClouds.DarknessThreshold);
+    EXPECT_LT(stormClouds.BaseBrightness, clearClouds.BaseBrightness);
+    EXPECT_GT(stormClouds.BaseSpeed, clearClouds.BaseSpeed);
+}
+
+TEST(WeatherManager, WeatherDrivesOceanWindSpeed)
+{
+    ECS::World world;
+    Components::WeatherManager manager{};
+    manager.Condition = Components::WeatherCondition::Clear;
+    manager.TransitionSeconds = 0.0f;
+    auto managerEntity = world.Create(manager);
+
+    auto receiverEntity = world.Create(
+        Components::WeatherReceiver{},
+        Components::OceanRenderer{});
+
+    Engine::WeatherSystem system;
+    system.Update(world, 0.0f);
+    const float calmWind = receiverEntity.Get<Components::OceanRenderer>()->GlobalWindSpeed;
+
+    managerEntity.GetForWrite<Components::WeatherManager>()->Condition = Components::WeatherCondition::Storm;
+    system.Update(world, 0.0f);
+    const float stormWind = receiverEntity.Get<Components::OceanRenderer>()->GlobalWindSpeed;
+
+    EXPECT_GT(stormWind, calmWind);
+    EXPECT_LE(stormWind, 40.0f);
 }

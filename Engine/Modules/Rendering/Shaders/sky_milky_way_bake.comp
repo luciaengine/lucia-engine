@@ -1,0 +1,24 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Bakes the J2000 Milky Way equirectangular map once into an RGBA8 texture with sqrt encoding
+// over [0, GE_MILKY_WAY_RANGE] for precision in the faint spiral arms and dust lanes.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "Includes/sky_milky_way.glsl"
+
+layout(set = 0, binding = 0, rgba8) uniform writeonly image2D uMilkyWayOut;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uMilkyWayOut);
+    if (pixel.x >= size.x || pixel.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    vec4 mw = GE_MilkyWayEvaluate(GE_CelestialUvToDir(uv));
+    vec3 encoded = sqrt(clamp(mw.rgb / GE_MILKY_WAY_RANGE, vec3(0.0), vec3(1.0)));
+    imageStore(uMilkyWayOut, pixel, vec4(encoded, clamp(mw.a, 0.0, 1.0)));
+}

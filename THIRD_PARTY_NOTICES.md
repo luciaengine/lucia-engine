@@ -44,14 +44,48 @@ The `foil` package bundles `foil-core` from [codepawl/foil](https://github.com/c
 
 The `threejs-runtime` package embeds [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (0.16.2) for native ECMAScript execution. It is licensed under the MIT and Unicode-3.0 licenses.
 
+## Solstice (`SamG-Coder/solstice`)
+
+Portions of Lucia Engine's rendering, cluster LOD thinning, screen-space GI/tracing, sky/cloud, and weather effects include adaptations from [SamG-Coder/solstice](https://github.com/SamG-Coder/solstice).
+
+Solstice is licensed under the MIT License (`Copyright (c) 2026 SamG-Coder`). See [Solstice-MIT.txt](Licenses/Solstice-MIT.txt) for the full license notice.
+
 ## SmartImposter (`SamG-Coder/SmartImposter`)
 
-Lucia Engine's stochastic single-frame far impostor sampling in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl` includes adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
+Lucia Engine's stochastic single-frame far impostor sampling and tight projected card cropping in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl` include adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
 
 ```text
 MIT License
 
 Copyright (c) 2026 SamG-Coder
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Falcon Engine
+
+Portions and adaptations in `Engine/Modules/SceneBvh/`, `Engine/Modules/Networking/`, `Engine/Modules/PlatformProviders/Steam/`, `Engine/Modules/Audio/`, `Engine/Modules/ProceduralMaterial/`, `Engine/Modules/LevelDesign/`, and `Engine/Modules/PageStreaming/` (`VirtualMaterial`) originate from [Tebarem/falcon](https://github.com/Tebarem/falcon) under the MIT License:
+
+```text
+MIT License
+
+Copyright (c) 2026 Tebarem
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -113,6 +113,18 @@ struct TlasInstance
 
     // The caller's id of this instance, below kMaxTlasInstances: the record holds it as f32.
     uint32 InstanceId = 0;
+
+    // False keeps dynamic/skinned instances unsplit when partial rebraiding runs.
+    bool AllowRebraid = true;
+};
+
+struct TlasRebraidOptions
+{
+    // Cap expanded TLAS instance records at MaxRecordMultiplier * instances.size().
+    float32 MaxRecordMultiplier = 2.0f;
+
+    // Stop splitting entries smaller than MinAreaFraction * total scene surface area.
+    float32 MinAreaFraction = 1.0e-4f;
 };
 
 struct PackedTlas
@@ -135,8 +147,8 @@ struct PackedTlas
     bool IsEmpty() const { return Buffer.empty(); }
 };
 
-// Builds a threaded TLAS over per-instance world AABBs and packs it, the
-// instance records and the uber-material table into one float buffer.
+// Builds a binned-SAH threaded TLAS over per-instance world AABBs and packs it,
+// the instance records and the uber-material table into one float buffer.
 class TlasPacker
 {
 public:
@@ -144,6 +156,18 @@ public:
     // instance count exceeds the format's ceiling. Rejections are logged.
     static PackedTlas Pack(std::span<const UberMaterial> materials,
                            std::span<const TlasInstance> instances);
+
+    // Packs with Benthin et al. (2017) partial rebraiding: large instances whose
+    // pooled BLAS root is an interior node split into their left/right BLAS
+    // child subtrees so enclosing shells do not force unrelated rays into huge
+    // overlapping boxes.
+    static PackedTlas Pack(std::span<const UberMaterial> materials,
+                           std::span<const TlasInstance> instances,
+                           std::span<const uint32> pooledBlasNodes,
+                           const TlasRebraidOptions& options = {});
 };
+
+// Computes normalized SAH traversal + leaf cost over a packed TLAS (0 if empty).
+float32 ComputeTlasSahCost(const PackedTlas& packed);
 
 } // namespace GameEngine::SceneBvh

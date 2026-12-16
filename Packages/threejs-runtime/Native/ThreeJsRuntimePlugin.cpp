@@ -1,5 +1,6 @@
 #include "ThreeJsRuntimePlugin.h"
 
+#include "Core/ThreeJsSceneSchema.h"
 #include "Core/ThreeJsSession.h"
 #include "PluginAPI/EnginePlugin.h"
 
@@ -16,6 +17,10 @@ public:
         static const Plugins::PluginDescriptor descriptor{"threejs-runtime", "Three.js Native Runtime", "0.1.0", true};
         return descriptor;
     }
+
+    void RegisterEngineComponents() override { RegisterThreeJsSceneComponent(); }
+
+    void RegisterSceneSchemas() override { RegisterThreeJsSceneSchema(); }
 
     void OnRuntimeInitialized(Plugins::EnginePluginContext& context) override
     {
