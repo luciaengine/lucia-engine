@@ -355,6 +355,10 @@ void NativeWebGLRenderer::Shutdown()
             m_Device->DestroyBuffer(m_TexUploadRing[i]);
         m_TexUploadRing[i] = {};
         m_TexUploadRingCapacity[i] = 0;
+        if (m_ExternalPresentRing[i].IsValid())
+            m_Device->DestroyBuffer(m_ExternalPresentRing[i]);
+        m_ExternalPresentRing[i] = {};
+        m_ExternalPresentRingCapacity[i] = 0;
         for (const auto buf : m_RetiredStagingBuffers[i])
         {
             if (buf.IsValid())
@@ -1899,11 +1903,21 @@ void NativeWebGLRenderer::PresentExternalRgba8(const uint8_t* rgba8, uint32_t wi
 {
     if (!rgba8 || width == 0 || height == 0)
         return;
+    const size_t byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    std::vector<uint8_t> copy(rgba8, rgba8 + byteCount);
+    PresentExternalRgba8(std::move(copy), width, height, flipY);
+}
+
+void NativeWebGLRenderer::PresentExternalRgba8(std::vector<uint8_t>&& rgba8, uint32_t width, uint32_t height,
+                                               bool flipY)
+{
+    const size_t byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    if (width == 0 || height == 0 || rgba8.size() < byteCount)
+        return;
     m_HasUsedWebGL = true;
     m_OutputWidth = width;
     m_OutputHeight = height;
-    const size_t byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
-    m_ExternalPresentBytes.assign(rgba8, rgba8 + byteCount);
+    m_ExternalPresentBytes = std::move(rgba8);
     m_ExternalPresentWidth = width;
     m_ExternalPresentHeight = height;
     m_ExternalPresentFlipY = flipY;
@@ -1964,12 +1978,20 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
             const uint32_t dstPitch = AlignUp(srcPitch, rowAlign);
             const size_t stagingBytes = static_cast<size_t>(dstPitch) * h;
 
-            Rendering::BufferDesc sb{};
-            sb.size = stagingBytes;
-            sb.usage = static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc);
-            sb.memoryUsage = Rendering::BufferMemoryUsage::Upload;
-            sb.debugName = "ThreeJs.ExternalPresentStage";
-            Rendering::BufferHandle stage = m_Device->CreateBuffer(sb);
+            Rendering::BufferHandle& stage = m_ExternalPresentRing[m_ActiveRingSlot];
+            size_t& stageCap = m_ExternalPresentRingCapacity[m_ActiveRingSlot];
+            if (!stage.IsValid() || stageCap < stagingBytes)
+            {
+                if (stage.IsValid())
+                    m_Device->DestroyBuffer(stage);
+                Rendering::BufferDesc sb{};
+                sb.size = stagingBytes;
+                sb.usage = static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc);
+                sb.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+                sb.debugName = "ThreeJs.ExternalPresentStage";
+                stage = m_Device->CreateBuffer(sb);
+                stageCap = stage.IsValid() ? stagingBytes : 0u;
+            }
             if (stage.IsValid())
             {
                 if (void* mapped = m_Device->MapBuffer(stage))
@@ -1994,7 +2016,6 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
                 cmd.CopyBufferToTextureSubresource(stage, m_PrimaryColorTex, 0, 0, w, h, 0, dstPitch, 1, stagingBytes,
                                                    0, 0, m_PrimaryColorState);
                 m_PrimaryColorState = Rendering::ResourceState::CopyDest;
-                m_RetiredStagingBuffers[m_ActiveRingSlot].push_back(stage);
             }
         }
         m_HasPendingExternalPresent = false;

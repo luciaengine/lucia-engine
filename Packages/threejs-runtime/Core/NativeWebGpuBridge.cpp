@@ -554,9 +554,192 @@ struct NativeWebGpuBridge::Impl
     bool CanvasAcquiredSinceSubmit = false;
     bool FrameDirty = false;
     std::unordered_map<uint32_t, uint32_t> DefaultTextureViews;
-    WGPUBuffer ReadbackBuffer = nullptr;
-    uint64_t ReadbackBufferSize = 0;
+    struct ReadbackSlot
+    {
+        WGPUBuffer Buffer = nullptr;
+        uint64_t BufferSize = 0;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t RowPitch = 0;
+        WGPUTextureFormat Format = WGPUTextureFormat_RGBA8Unorm;
+        uint64_t SubmitSeq = 0;
+        bool MapPending = false;
+        bool MapReady = false;
+        bool Mapped = false;
+        WGPUMapAsyncStatus MapStatus = WGPUMapAsyncStatus_Success;
+    };
+    ReadbackSlot ReadbackSlots[2]{};
+    uint64_t ReadbackSeq = 0;
+    bool HasPresentedFrame = false;
+    std::mutex ErrorMutex;
+    std::vector<std::string> PendingUncapturedErrors;
     std::string LastError;
+
+    struct ShaderCompilationMsg
+    {
+        std::string Type;
+        std::string Message;
+        uint64_t LineNum = 1;
+        uint64_t LinePos = 1;
+        uint64_t Offset = 0;
+        uint64_t Length = 0;
+    };
+    struct UserErrorScopeEntry
+    {
+        WGPUErrorFilter Filter = WGPUErrorFilter_Validation;
+        bool HasCaptured = false;
+        WGPUErrorType CapturedType = WGPUErrorType_NoError;
+        std::string CapturedMessage;
+    };
+    std::unordered_map<uint32_t, std::vector<ShaderCompilationMsg>> ShaderCompilationMessages;
+    std::vector<UserErrorScopeEntry> UserErrorScopes;
+
+    static void ParseWgslLineCol(std::string_view msg, uint64_t& outLine, uint64_t& outCol)
+    {
+        outLine = 1;
+        outCol = 1;
+        auto parseDigitsAt = [&](size_t pos, uint64_t& outVal) -> size_t {
+            if (pos >= msg.size() || msg[pos] < '0' || msg[pos] > '9')
+                return pos;
+            uint64_t v = 0;
+            while (pos < msg.size() && msg[pos] >= '0' && msg[pos] <= '9')
+            {
+                v = v * 10u + static_cast<uint64_t>(msg[pos] - '0');
+                ++pos;
+            }
+            outVal = v;
+            return pos;
+        };
+        const size_t wgslPos = msg.find("wgsl:");
+        size_t searchStart = (wgslPos != std::string_view::npos) ? (wgslPos + 4u) : 0u;
+        for (size_t i = searchStart; i < msg.size(); ++i)
+        {
+            if (msg[i] != ':')
+                continue;
+            uint64_t line = 0;
+            const size_t afterLine = parseDigitsAt(i + 1u, line);
+            if (afterLine > i + 1u && afterLine < msg.size() && msg[afterLine] == ':')
+            {
+                uint64_t col = 0;
+                const size_t afterCol = parseDigitsAt(afterLine + 1u, col);
+                if (afterCol > afterLine + 1u && line >= 1u && col >= 1u)
+                {
+                    outLine = line;
+                    outCol = col;
+                    return;
+                }
+            }
+        }
+    }
+
+    void ResetReadbackSlot(int slotIdx, bool unmapIfMapped)
+    {
+        auto& slot = ReadbackSlots[slotIdx];
+        if (unmapIfMapped && slot.Mapped && slot.Buffer)
+            wgpuBufferUnmap(slot.Buffer);
+        slot.MapPending = false;
+        slot.MapReady = false;
+        slot.Mapped = false;
+        slot.MapStatus = WGPUMapAsyncStatus_Success;
+    }
+
+    bool EnqueueCanvasReadback()
+    {
+        if (!Device || !Queue || !CanvasTexture || CanvasWidth == 0 || CanvasHeight == 0)
+            return false;
+
+        wgpuDevicePoll(Device, 0, nullptr);
+
+        // Prefer an idle slot; if none is idle, recycle an already-completed slot rather than blocking.
+        int chosen = -1;
+        for (int i = 0; i < 2; ++i)
+        {
+            if (!ReadbackSlots[i].MapPending && !ReadbackSlots[i].MapReady && !ReadbackSlots[i].Mapped)
+            {
+                chosen = i;
+                break;
+            }
+        }
+        if (chosen < 0)
+        {
+            uint64_t oldestSeq = UINT64_MAX;
+            for (int i = 0; i < 2; ++i)
+            {
+                if (ReadbackSlots[i].MapReady && ReadbackSlots[i].SubmitSeq < oldestSeq)
+                {
+                    oldestSeq = ReadbackSlots[i].SubmitSeq;
+                    chosen = i;
+                }
+            }
+            if (chosen < 0)
+                return false;
+            ResetReadbackSlot(chosen, true);
+        }
+
+        const uint32_t w = CanvasWidth;
+        const uint32_t h = CanvasHeight;
+        const uint32_t srcPitch = w * 4u;
+        const uint32_t rowPitch = (srcPitch + 255u) & ~255u;
+        const uint64_t totalBytes = static_cast<uint64_t>(rowPitch) * h;
+
+        auto& slot = ReadbackSlots[chosen];
+        if (!slot.Buffer || slot.BufferSize < totalBytes)
+        {
+            if (slot.Buffer)
+            {
+                wgpuBufferRelease(slot.Buffer);
+                slot.Buffer = nullptr;
+                slot.BufferSize = 0;
+            }
+            WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+            bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+            bd.size = totalBytes;
+            slot.Buffer = wgpuDeviceCreateBuffer(Device, &bd);
+            if (!slot.Buffer)
+                return false;
+            slot.BufferSize = totalBytes;
+        }
+
+        WGPUCommandEncoderDescriptor ed = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(Device, &ed);
+        WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture = CanvasTexture;
+        WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        dst.buffer = slot.Buffer;
+        dst.layout.bytesPerRow = rowPitch;
+        dst.layout.rowsPerImage = h;
+        WGPUExtent3D copySz{w, h, 1u};
+        wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &copySz);
+
+        WGPUCommandBufferDescriptor cbd = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
+        WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, &cbd);
+        wgpuQueueSubmit(Queue, 1, &cb);
+        wgpuCommandBufferRelease(cb);
+        wgpuCommandEncoderRelease(enc);
+
+        slot.Width = w;
+        slot.Height = h;
+        slot.RowPitch = rowPitch;
+        slot.Format = CanvasFormat;
+        slot.SubmitSeq = ++ReadbackSeq;
+        slot.MapPending = true;
+        slot.MapReady = false;
+        slot.Mapped = false;
+        slot.MapStatus = WGPUMapAsyncStatus_Success;
+
+        WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+        mci.mode = WGPUCallbackMode_AllowSpontaneous;
+        mci.userdata1 = &slot;
+        mci.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* ud1, void*) {
+            auto* s = static_cast<ReadbackSlot*>(ud1);
+            s->MapStatus = status;
+            s->MapPending = false;
+            s->MapReady = true;
+            s->Mapped = (status == WGPUMapAsyncStatus_Success);
+        };
+        wgpuBufferMapAsync(slot.Buffer, WGPUMapMode_Read, 0, totalBytes, mci);
+        return true;
+    }
 #endif
 };
 
@@ -574,77 +757,98 @@ size_t NativeWebGpuBridge::CompiledShaderModuleCount() const
 #endif
 }
 
-bool NativeWebGpuBridge::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight)
+std::vector<std::string> NativeWebGpuBridge::DrainUncapturedErrors()
+{
+    std::vector<std::string> out;
+#ifdef GE_THREEJS_HAS_WGPU
+    if (!m_Impl)
+        return out;
+    std::lock_guard<std::mutex> lock(m_Impl->ErrorMutex);
+    out.swap(m_Impl->PendingUncapturedErrors);
+#endif
+    return out;
+}
+
+std::string NativeWebGpuBridge::LastError() const
 {
 #ifdef GE_THREEJS_HAS_WGPU
-    if (!m_Impl || !m_Impl->FrameDirty || !m_Impl->Device || !m_Impl->Queue || !m_Impl->CanvasTexture ||
-        m_Impl->CanvasWidth == 0 || m_Impl->CanvasHeight == 0)
-    {
+    if (!m_Impl)
+        return {};
+    std::lock_guard<std::mutex> lock(m_Impl->ErrorMutex);
+    return m_Impl->LastError;
+#else
+    return {};
+#endif
+}
+
+bool NativeWebGpuBridge::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight,
+                                           bool forceSync)
+{
+#ifdef GE_THREEJS_HAS_WGPU
+    if (!m_Impl || !m_Impl->Device || !m_Impl->Queue)
         return false;
+
+    const bool needInitialOrSync = forceSync || !m_Impl->HasPresentedFrame;
+    if (m_Impl->FrameDirty && needInitialOrSync)
+    {
+        const bool anyInFlight = m_Impl->ReadbackSlots[0].MapPending || m_Impl->ReadbackSlots[1].MapPending ||
+                                 m_Impl->ReadbackSlots[0].MapReady || m_Impl->ReadbackSlots[1].MapReady;
+        if (!anyInFlight)
+            m_Impl->EnqueueCanvasReadback();
     }
 
-    const uint32_t w = m_Impl->CanvasWidth;
-    const uint32_t h = m_Impl->CanvasHeight;
+    wgpuDevicePoll(m_Impl->Device, 0, nullptr);
+
+    auto pickLatestReady = [this]() -> int {
+        int best = -1;
+        uint64_t bestSeq = 0;
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& slot = m_Impl->ReadbackSlots[i];
+            if (!slot.MapReady)
+                continue;
+            if (slot.MapStatus != WGPUMapAsyncStatus_Success)
+            {
+                m_Impl->ResetReadbackSlot(i, false);
+                continue;
+            }
+            if (best < 0 || slot.SubmitSeq > bestSeq)
+            {
+                best = i;
+                bestSeq = slot.SubmitSeq;
+            }
+        }
+        return best;
+    };
+
+    int readyIdx = pickLatestReady();
+    if (readyIdx < 0 && needInitialOrSync)
+    {
+        for (int pass = 0; pass < 8; ++pass)
+        {
+            if (!m_Impl->ReadbackSlots[0].MapPending && !m_Impl->ReadbackSlots[1].MapPending)
+                break;
+            wgpuDevicePoll(m_Impl->Device, 1, nullptr);
+            readyIdx = pickLatestReady();
+            if (readyIdx >= 0)
+                break;
+        }
+    }
+
+    if (readyIdx < 0)
+        return false;
+
+    auto& slot = m_Impl->ReadbackSlots[readyIdx];
+    const uint32_t w = slot.Width;
+    const uint32_t h = slot.Height;
     const uint32_t srcPitch = w * 4u;
-    const uint32_t rowPitch = (srcPitch + 255u) & ~255u;
+    const uint32_t rowPitch = slot.RowPitch;
     const uint64_t totalBytes = static_cast<uint64_t>(rowPitch) * h;
 
-    if (!m_Impl->ReadbackBuffer || m_Impl->ReadbackBufferSize < totalBytes)
-    {
-        if (m_Impl->ReadbackBuffer)
-        {
-            wgpuBufferRelease(m_Impl->ReadbackBuffer);
-            m_Impl->ReadbackBuffer = nullptr;
-            m_Impl->ReadbackBufferSize = 0;
-        }
-        WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
-        bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
-        bd.size = totalBytes;
-        m_Impl->ReadbackBuffer = wgpuDeviceCreateBuffer(m_Impl->Device, &bd);
-        if (!m_Impl->ReadbackBuffer)
-            return false;
-        m_Impl->ReadbackBufferSize = totalBytes;
-    }
-    WGPUBuffer readback = m_Impl->ReadbackBuffer;
-
-    WGPUCommandEncoderDescriptor ed = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
-    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(m_Impl->Device, &ed);
-
-    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-    src.texture = m_Impl->CanvasTexture;
-    WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
-    dst.buffer = readback;
-    dst.layout.bytesPerRow = rowPitch;
-    dst.layout.rowsPerImage = h;
-    WGPUExtent3D copySz{w, h, 1u};
-    wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &copySz);
-
-    WGPUCommandBufferDescriptor cbd = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
-    WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, &cbd);
-    wgpuQueueSubmit(m_Impl->Queue, 1, &cb);
-    wgpuCommandBufferRelease(cb);
-    wgpuCommandEncoderRelease(enc);
-
-    struct MapWait
-    {
-        bool Done = false;
-        WGPUMapAsyncStatus Status = WGPUMapAsyncStatus_Success;
-    } wait;
-    WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
-    mci.mode = WGPUCallbackMode_AllowSpontaneous;
-    mci.userdata1 = &wait;
-    mci.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* ud1, void*) {
-        auto* mw = static_cast<MapWait*>(ud1);
-        mw->Status = status;
-        mw->Done = true;
-    };
-    wgpuBufferMapAsync(readback, WGPUMapMode_Read, 0, totalBytes, mci);
-    wgpuDevicePoll(m_Impl->Device, 1, nullptr);
-
     bool ok = false;
-    if (wait.Done && wait.Status == WGPUMapAsyncStatus_Success)
+    if (slot.Buffer && w > 0 && h > 0)
     {
-        const void* mapped = wgpuBufferGetConstMappedRange(readback, 0, totalBytes);
+        const void* mapped = wgpuBufferGetConstMappedRange(slot.Buffer, 0, totalBytes);
         if (mapped)
         {
             const auto* srcBytes = static_cast<const uint8_t*>(mapped);
@@ -656,23 +860,39 @@ bool NativeWebGpuBridge::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32
                 const uint8_t* row = srcBytes + static_cast<size_t>(y) * rowPitch;
                 uint8_t* dstRow = outRgba.data() + static_cast<size_t>(y) * srcPitch;
                 std::memcpy(dstRow, row, srcPitch);
-                if (m_Impl->CanvasFormat == WGPUTextureFormat_BGRA8Unorm ||
-                    m_Impl->CanvasFormat == WGPUTextureFormat_BGRA8UnormSrgb)
+                if (slot.Format == WGPUTextureFormat_BGRA8Unorm ||
+                    slot.Format == WGPUTextureFormat_BGRA8UnormSrgb)
                 {
                     for (uint32_t x = 0; x < w; ++x)
                         std::swap(dstRow[x * 4u + 0u], dstRow[x * 4u + 2u]);
                 }
             }
-            wgpuBufferUnmap(readback);
             ok = true;
+            m_Impl->HasPresentedFrame = true;
         }
     }
-    m_Impl->FrameDirty = false;
+
+    m_Impl->ResetReadbackSlot(readyIdx, true);
+    for (int i = 0; i < 2; ++i)
+    {
+        if (i != readyIdx && m_Impl->ReadbackSlots[i].MapReady)
+            m_Impl->ResetReadbackSlot(i, true);
+    }
+
+    if (m_Impl->FrameDirty && !m_Impl->ReadbackSlots[0].MapPending && !m_Impl->ReadbackSlots[1].MapPending)
+    {
+        if (!m_Impl->EnqueueCanvasReadback())
+            m_Impl->FrameDirty = false;
+    }
+    if (!m_Impl->ReadbackSlots[0].MapPending && !m_Impl->ReadbackSlots[1].MapPending)
+        m_Impl->FrameDirty = false;
+
     return ok;
 #else
     (void)outRgba;
     (void)outWidth;
     (void)outHeight;
+    (void)forceSync;
     return false;
 #endif
 }
@@ -804,7 +1024,11 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         ddesc.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void* ud1, void*) {
             const std::string errMsg(msg.data ? msg.data : "", msg.length);
             if (auto* impl = static_cast<NativeWebGpuBridge::Impl*>(ud1))
+            {
+                std::lock_guard<std::mutex> lock(impl->ErrorMutex);
                 impl->LastError = errMsg;
+                impl->PendingUncapturedErrors.push_back(errMsg);
+            }
             Logger::Log::Error("[NativeWebGpu] Error type={} msg='{}'", static_cast<int>(type), errMsg);
         };
         WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
@@ -1057,18 +1281,193 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
     addC("__luciaWgpuCreateShaderModule", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
         if (!b || !b->m_Impl || !b->m_Impl->Device || argc < 1) return JS_NULL;
+        auto* im = b->m_Impl;
         const std::string code = JsPropStr(ctx, argv[0], "code");
         WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
         wgsl.code = ToSv(code);
         WGPUShaderModuleDescriptor smd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
         smd.nextInChain = &wgsl.chain;
-        WGPUShaderModule mod = wgpuDeviceCreateShaderModule(b->m_Impl->Device, &smd);
-        if (!mod) return JS_NULL;
-        const uint32_t id = b->m_Impl->NextId++;
-        b->m_Impl->ShaderModules[id] = mod;
-        ++b->m_Impl->CompiledShaderCount;
+
+        wgpuDevicePushErrorScope(im->Device, WGPUErrorFilter_Validation);
+        WGPUShaderModule mod = wgpuDeviceCreateShaderModule(im->Device, &smd);
+        struct ScopeWait
+        {
+            bool Done = false;
+            WGPUPopErrorScopeStatus Status = WGPUPopErrorScopeStatus_Success;
+            WGPUErrorType Type = WGPUErrorType_NoError;
+            std::string Message;
+        } wait;
+        WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+        pci.mode = WGPUCallbackMode_AllowSpontaneous;
+        pci.userdata1 = &wait;
+        pci.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView msg, void* ud1, void*) {
+            auto* w = static_cast<ScopeWait*>(ud1);
+            w->Status = status;
+            w->Type = type;
+            w->Message.assign(msg.data ? msg.data : "", msg.length);
+            w->Done = true;
+        };
+        wgpuDevicePopErrorScope(im->Device, pci);
+        for (int pass = 0; pass < 8 && !wait.Done; ++pass)
+            wgpuDevicePoll(im->Device, 1, nullptr);
+
+        const bool hasErr = wait.Done && wait.Status == WGPUPopErrorScopeStatus_Success &&
+                            wait.Type != WGPUErrorType_NoError;
+        if (!mod && !hasErr)
+            return JS_NULL;
+
+        const uint32_t id = im->NextId++;
+        if (mod)
+        {
+            im->ShaderModules[id] = mod;
+            ++im->CompiledShaderCount;
+        }
+        if (hasErr)
+        {
+            NativeWebGpuBridge::Impl::ShaderCompilationMsg entry;
+            entry.Type = "error";
+            entry.Message = wait.Message;
+            NativeWebGpuBridge::Impl::ParseWgslLineCol(wait.Message, entry.LineNum, entry.LinePos);
+            im->ShaderCompilationMessages[id].push_back(std::move(entry));
+
+            auto filterMatches = [](WGPUErrorFilter filter, WGPUErrorType type) -> bool {
+                if (type == WGPUErrorType_Validation) return filter == WGPUErrorFilter_Validation;
+                if (type == WGPUErrorType_OutOfMemory) return filter == WGPUErrorFilter_OutOfMemory;
+                if (type == WGPUErrorType_Internal) return filter == WGPUErrorFilter_Internal;
+                return false;
+            };
+            bool capturedByUserScope = false;
+            for (auto it = im->UserErrorScopes.rbegin(); it != im->UserErrorScopes.rend(); ++it)
+            {
+                if (!filterMatches(it->Filter, wait.Type))
+                    continue;
+                if (!it->HasCaptured)
+                {
+                    it->HasCaptured = true;
+                    it->CapturedType = wait.Type;
+                    it->CapturedMessage = wait.Message;
+                }
+                capturedByUserScope = true;
+                break;
+            }
+            if (!capturedByUserScope)
+            {
+                {
+                    std::lock_guard<std::mutex> lock(im->ErrorMutex);
+                    im->LastError = wait.Message;
+                    im->PendingUncapturedErrors.push_back(wait.Message);
+                }
+                Logger::Log::Error("[NativeWebGpu] WGSL compile error: {}", wait.Message);
+            }
+        }
         return MakeGpuHandle(ctx, id);
     }, 1);
+
+    addC("__luciaWgpuShaderGetCompilationInfo", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        JSValue out = JS_NewObject(ctx);
+        JSValue arr = JS_NewArray(ctx);
+        JS_SetPropertyStr(ctx, out, "messages", arr);
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || argc < 1)
+            return out;
+        auto it = b->m_Impl->ShaderCompilationMessages.find(ExtractGpuId(ctx, argv[0]));
+        if (it == b->m_Impl->ShaderCompilationMessages.end() || it->second.empty())
+            return out;
+
+        JSValue msgArr = JS_GetPropertyStr(ctx, out, "messages");
+        for (uint32_t i = 0; i < static_cast<uint32_t>(it->second.size()); ++i)
+        {
+            const auto& item = it->second[i];
+            JSValue entry = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, entry, "type", JS_NewString(ctx, item.Type.c_str()));
+            JS_SetPropertyStr(ctx, entry, "message", JS_NewString(ctx, item.Message.c_str()));
+            JS_SetPropertyStr(ctx, entry, "lineNum", JS_NewInt64(ctx, static_cast<int64_t>(item.LineNum)));
+            JS_SetPropertyStr(ctx, entry, "linePos", JS_NewInt64(ctx, static_cast<int64_t>(item.LinePos)));
+            JS_SetPropertyStr(ctx, entry, "offset", JS_NewInt64(ctx, static_cast<int64_t>(item.Offset)));
+            JS_SetPropertyStr(ctx, entry, "length", JS_NewInt64(ctx, static_cast<int64_t>(item.Length)));
+            JS_SetPropertyUint32(ctx, msgArr, i, entry);
+        }
+        JS_FreeValue(ctx, msgArr);
+        return out;
+    }, 1);
+
+    addC("__luciaWgpuDevicePushErrorScope", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || !b->m_Impl->Device)
+            return JS_UNDEFINED;
+        std::string filterStr = "validation";
+        if (argc >= 1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0]))
+        {
+            if (const char* s = JS_ToCString(ctx, argv[0]))
+            {
+                filterStr = s;
+                JS_FreeCString(ctx, s);
+            }
+        }
+        WGPUErrorFilter filter = WGPUErrorFilter_Validation;
+        if (filterStr == "out-of-memory")
+            filter = WGPUErrorFilter_OutOfMemory;
+        else if (filterStr == "internal")
+            filter = WGPUErrorFilter_Internal;
+        b->m_Impl->UserErrorScopes.push_back(NativeWebGpuBridge::Impl::UserErrorScopeEntry{filter});
+        wgpuDevicePushErrorScope(b->m_Impl->Device, filter);
+        return JS_UNDEFINED;
+    }, 1);
+
+    addC("__luciaWgpuDevicePopErrorScope", [](JSContext* ctx, JSValueConst, int, JSValueConst*) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || !b->m_Impl->Device)
+            return JS_NULL;
+        NativeWebGpuBridge::Impl::UserErrorScopeEntry capturedEntry{};
+        if (!b->m_Impl->UserErrorScopes.empty())
+        {
+            capturedEntry = std::move(b->m_Impl->UserErrorScopes.back());
+            b->m_Impl->UserErrorScopes.pop_back();
+        }
+        struct PopWait
+        {
+            bool Done = false;
+            WGPUPopErrorScopeStatus Status = WGPUPopErrorScopeStatus_Success;
+            WGPUErrorType Type = WGPUErrorType_NoError;
+            std::string Message;
+        } wait;
+        WGPUPopErrorScopeCallbackInfo pci = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+        pci.mode = WGPUCallbackMode_AllowSpontaneous;
+        pci.userdata1 = &wait;
+        pci.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView msg, void* ud1, void*) {
+            auto* w = static_cast<PopWait*>(ud1);
+            w->Status = status;
+            w->Type = type;
+            w->Message.assign(msg.data ? msg.data : "", msg.length);
+            w->Done = true;
+        };
+        wgpuDevicePopErrorScope(b->m_Impl->Device, pci);
+        for (int pass = 0; pass < 8 && !wait.Done; ++pass)
+            wgpuDevicePoll(b->m_Impl->Device, 1, nullptr);
+
+        WGPUErrorType resolvedType =
+            (wait.Done && wait.Status == WGPUPopErrorScopeStatus_Success) ? wait.Type : WGPUErrorType_NoError;
+        std::string resolvedMsg = std::move(wait.Message);
+        if (resolvedType == WGPUErrorType_NoError && capturedEntry.HasCaptured)
+        {
+            resolvedType = capturedEntry.CapturedType;
+            resolvedMsg = std::move(capturedEntry.CapturedMessage);
+        }
+        if (resolvedType == WGPUErrorType_NoError)
+            return JS_NULL;
+
+        JSValue err = JS_NewObject(ctx);
+        const char* kind = "unknown";
+        if (resolvedType == WGPUErrorType_Validation)
+            kind = "validation";
+        else if (resolvedType == WGPUErrorType_OutOfMemory)
+            kind = "out-of-memory";
+        else if (resolvedType == WGPUErrorType_Internal)
+            kind = "internal";
+        JS_SetPropertyStr(ctx, err, "kind", JS_NewString(ctx, kind));
+        JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, resolvedMsg.c_str()));
+        return err;
+    }, 0);
 
     addC("__luciaWgpuCreateSampler", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
@@ -2052,8 +2451,8 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             }
         }
         if (b->m_Impl->CanvasAcquiredSinceSubmit) {
-            b->m_Impl->FrameDirty = true;
             b->m_Impl->CanvasAcquiredSinceSubmit = false;
+            b->m_Impl->FrameDirty = !b->m_Impl->EnqueueCanvasReadback();
         }
         return JS_UNDEFINED;
     }, 1);
@@ -2076,11 +2475,11 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         'GPUBuffer', 'GPUTexture', 'GPUTextureView', 'GPUSampler', 'GPUShaderModule',
         'GPUBindGroup', 'GPUBindGroupLayout', 'GPUPipelineLayout', 'GPURenderPipeline',
         'GPUComputePipeline', 'GPUDevice', 'GPUAdapter', 'GPUCommandEncoder',
-        'GPUCommandBuffer', 'GPUQuerySet',
+        'GPUCommandBuffer', 'GPUQuerySet', 'GPUValidationError', 'GPUOutOfMemoryError', 'GPUInternalError',
     ];
     for (const name of wgpuTypes) {
         if (typeof g[name] !== 'function') {
-            g[name] = function() {};
+            g[name] = function(msg) { this.message = msg || ''; };
         }
     }
 
@@ -2142,16 +2541,41 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             maxSamplersPerShaderStage: 16, maxStorageBuffersPerShaderStage: 8, maxUniformBuffersPerShaderStage: 12,
         },
         lost: new Promise(() => {}),
-        addEventListener() {},
-        removeEventListener() {},
-        pushErrorScope() {},
-        async popErrorScope() { return null; },
+        _listeners: Object.create(null),
+        addEventListener(type, fn) {
+            if (!type || typeof fn !== 'function') return;
+            const k = String(type);
+            if (!this._listeners[k]) this._listeners[k] = [];
+            if (!this._listeners[k].includes(fn)) this._listeners[k].push(fn);
+        },
+        removeEventListener(type, fn) {
+            const list = this._listeners[String(type)];
+            if (!list) return;
+            const i = list.indexOf(fn);
+            if (i >= 0) list.splice(i, 1);
+        },
+        dispatchEvent(ev) {
+            if (!ev || !ev.type) return true;
+            const list = (this._listeners[String(ev.type)] || []).slice();
+            for (const fn of list) fn.call(this, ev);
+            return true;
+        },
+        pushErrorScope(filter) { __luciaWgpuDevicePushErrorScope(filter || 'validation'); },
+        async popErrorScope() {
+            const raw = __luciaWgpuDevicePopErrorScope();
+            if (!raw) return null;
+            if (raw.kind === 'validation') return new g.GPUValidationError(raw.message);
+            if (raw.kind === 'out-of-memory') return new g.GPUOutOfMemoryError(raw.message);
+            return new g.GPUInternalError(raw.message);
+        },
         createBuffer(d) { return wrapBuffer(__luciaWgpuCreateBuffer(d)); },
         createTexture(d) { return wrapTexture(__luciaWgpuCreateTexture(d)); },
         createSampler(d) { return withProto(__luciaWgpuCreateSampler(d || {}), g.GPUSampler); },
         createShaderModule(d) {
             const m = __luciaWgpuCreateShaderModule(d);
-            return withProto(Object.assign(m || {}, { async getCompilationInfo() { return { messages: [] }; } }), g.GPUShaderModule);
+            return withProto(Object.assign(m || {}, {
+                async getCompilationInfo() { return __luciaWgpuShaderGetCompilationInfo(m); },
+            }), g.GPUShaderModule);
         },
         createBindGroupLayout(d) { return withProto(__luciaWgpuCreateBindGroupLayout(d), g.GPUBindGroupLayout); },
         createPipelineLayout(d) { return withProto(__luciaWgpuCreatePipelineLayout(d), g.GPUPipelineLayout); },
@@ -2259,6 +2683,11 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         };
         return ctxState;
     };
+
+    g.__luciaDispatchWebGpuError = function(msg) {
+        const err = new g.GPUValidationError(String(msg || ''));
+        gpuDevice.dispatchEvent({ type: 'uncapturederror', error: err, target: gpuDevice });
+    };
 })(globalThis);
 )JS";
 
@@ -2295,14 +2724,33 @@ void NativeWebGpuBridge::Shutdown()
         for (auto& [id, t] : m_Impl->Textures) {
             if (t && t != m_Impl->CanvasTexture) wgpuTextureRelease(t);
         }
+        if (m_Impl->Device)
+        {
+            for (int pass = 0; pass < 8; ++pass)
+            {
+                if (!m_Impl->ReadbackSlots[0].MapPending && !m_Impl->ReadbackSlots[1].MapPending)
+                    break;
+                wgpuDevicePoll(m_Impl->Device, 1, nullptr);
+            }
+        }
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& slot = m_Impl->ReadbackSlots[i];
+            if (slot.Mapped && slot.Buffer)
+                wgpuBufferUnmap(slot.Buffer);
+            if (slot.Buffer)
+                wgpuBufferRelease(slot.Buffer);
+            slot = {};
+        }
         for (auto& [id, b] : m_Impl->Buffers) if (b) wgpuBufferRelease(b);
-        if (m_Impl->ReadbackBuffer) wgpuBufferRelease(m_Impl->ReadbackBuffer);
         if (m_Impl->CanvasTexture) wgpuTextureRelease(m_Impl->CanvasTexture);
         if (m_Impl->Queue) wgpuQueueRelease(m_Impl->Queue);
         if (m_Impl->Device) wgpuDeviceRelease(m_Impl->Device);
         if (m_Impl->Adapter) wgpuAdapterRelease(m_Impl->Adapter);
         if (m_Impl->Instance) wgpuInstanceRelease(m_Impl->Instance);
 #endif
+        m_Impl->ShaderCompilationMessages.clear();
+        m_Impl->UserErrorScopes.clear();
         delete m_Impl;
         m_Impl = nullptr;
     }
