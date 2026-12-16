@@ -11,6 +11,7 @@
 #include "PlayMode/PlayButtonMenu.h"
 #include "UI/Controls/Button.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -141,19 +142,21 @@ TEST_F(EditorTopToolbarTest, PlayMenuAudioToggleUpdatesToolbarTooltip)
     const std::vector<ContextMenuManipulator::Item> items = Editor::PlayButtonMenuItems(
         audio, [&toolbar](bool enabled) { toolbar.SetAudioEnabled(enabled); });
 
-    ASSERT_EQ(items.size(), 1u);
-    EXPECT_EQ(items[0].Path, kAudioEnabledLabel);
-    ASSERT_TRUE(items[0].State);
-    ASSERT_TRUE(items[0].OnActivate);
-    EXPECT_TRUE(items[0].State().Checked);
+    ASSERT_EQ(items.size(), 12u);
+    const auto audioIt = std::ranges::find_if(
+        items, [](const ContextMenuManipulator::Item& item) { return item.Path == kAudioEnabledLabel; });
+    ASSERT_NE(audioIt, items.end());
+    ASSERT_TRUE(audioIt->State);
+    ASSERT_TRUE(audioIt->OnActivate);
+    EXPECT_TRUE(audioIt->State().Checked);
     EXPECT_EQ(playButton->GetTooltip(), kPlayEnabledTooltip);
 
-    items[0].OnActivate();
-    EXPECT_FALSE(items[0].State().Checked);
+    audioIt->OnActivate();
+    EXPECT_FALSE(audioIt->State().Checked);
     EXPECT_EQ(playButton->GetTooltip(), kPlayMutedTooltip);
 
-    items[0].OnActivate();
-    EXPECT_TRUE(items[0].State().Checked);
+    audioIt->OnActivate();
+    EXPECT_TRUE(audioIt->State().Checked);
     EXPECT_EQ(playButton->GetTooltip(), kPlayEnabledTooltip);
 }
 
