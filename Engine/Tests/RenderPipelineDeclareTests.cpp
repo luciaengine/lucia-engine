@@ -19146,7 +19146,7 @@ TEST(RenderPipelineDeclareTests,
     setup.SubmitLight = true;
     setup.Resources.push_back(
         {"CloudParams",
-         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":448}})"});
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":464}})"});
     setup.Passes.push_back(
         {"VolumetricCloudsParamsUpload", "VolumetricCloudsParamsUpload",
          R"({"id":"VolumetricCloudsParamsUpload","type":"VolumetricCloudsParamsUpload","buffer":"CloudParams"})"});

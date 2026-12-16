@@ -463,4 +463,48 @@ TEST(TailfinCloudNoiseTests, SubpixelSequenceAndSkyPaletteRespondToSunAndWeather
     EXPECT_LT(night.CloudTopAmbient.b, noon.CloudTopAmbient.b);
 }
 
+TEST(TailfinCloudNoiseTests, LensRainIntensityDoesNotInjectCloudRainColumnStreams)
+{
+    PostProcessSettings settings{};
+    settings.CloudsDensityMultiplier = 1.0f;
+    settings.CloudsThickness = 1800.0f;
+    settings.CloudsAltitude = 750.0f;
+    settings.LensRainIntensity = 0.65f;
+
+    VolumetricCloudsParamsUBO ubo{};
+    FillVolumetricCloudsParamsUBO(settings, ubo);
+    EXPECT_FLOAT_EQ(ubo.rainColumn, 0.0f);
+}
+
+TEST(TailfinCloudNoiseTests, QualityTiersScaleMarchDetailAndLocalLightParams)
+{
+    struct ExpectedTier
+    {
+        int32 quality;
+        int32 maxSteps;
+        float stepScale;
+        float detailLodScale;
+        float localLightDist;
+    };
+    const ExpectedTier cases[] = {
+        {0, 32, 1.35f, 0.55f, 0.0f},
+        {1, 48, 1.0f, 1.0f, 4500.0f},
+        {2, 72, 0.78f, 1.45f, 12000.0f},
+        {3, 96, 0.62f, 1.82f, 24000.0f},
+        {-2, 32, 1.35f, 0.55f, 0.0f},
+        {99, 96, 0.62f, 1.82f, 24000.0f},
+    };
+    for (const ExpectedTier& c : cases)
+    {
+        PostProcessSettings settings{};
+        settings.CloudsQuality = c.quality;
+        VolumetricCloudsParamsUBO ubo{};
+        FillVolumetricCloudsParamsUBO(settings, ubo);
+        EXPECT_EQ(ubo.marchMaxSteps, c.maxSteps);
+        EXPECT_FLOAT_EQ(ubo.marchStepScale, c.stepScale);
+        EXPECT_FLOAT_EQ(ubo.detailLodScale, c.detailLodScale);
+        EXPECT_FLOAT_EQ(ubo.localLightDist, c.localLightDist);
+    }
+}
+
 } // namespace

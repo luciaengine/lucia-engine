@@ -624,6 +624,7 @@ struct PostProcessSettings
     float32 CloudsBaseSpeed = 1.0f;
     float32 CloudsDetailSpeed = 2.0f;
     float32 CloudsHistoryWeight = 0.85f;
+    int32   CloudsQuality = 1; // Components::VolumetricCloudsQuality: 0=Low, 1=Medium, 2=High, 3=Ultra
 
     // Screen-space GTAO / optional hardware RTAO (AmbientOcclusion node).
     // Intensity == 0 disables the effect.

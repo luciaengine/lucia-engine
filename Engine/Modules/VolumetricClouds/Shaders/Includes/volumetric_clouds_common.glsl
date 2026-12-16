@@ -11,7 +11,7 @@ const float GE_CLOUD_TAU = 6.28318530718;
 const float GE_CLOUD_PLANET_RADIUS = 6371000.0;
 const float GE_CLOUD_CURVATURE_FACTOR = 0.5 / GE_CLOUD_PLANET_RADIUS;
 const float GE_CLOUD_MAX_DIST = 115000.0;
-const int GE_CLOUD_MARCH_ITERS = 132;
+const int GE_CLOUD_MARCH_ITERS = 96;
 
 const float GE_CLOUD_WEATHER_SPAN = 64000.0;
 const float GE_CLOUD_INV_WEATHER_SPAN = 1.0 / GE_CLOUD_WEATHER_SPAN;
@@ -25,7 +25,7 @@ const float GE_CLOUD_CLUSTER_SCALE = 2.15;
 const float GE_CLOUD_NEAR_SPAN = 256.0 * 160.0;
 const float GE_CLOUD_FAR_SPAN = 208.0 * 1200.0;
 
-// Exact std140 mirror of GameEngine::Engine::Renderer::VolumetricCloudsParamsUBO (448 bytes).
+// Exact std140 mirror of GameEngine::Engine::Renderer::VolumetricCloudsParamsUBO (464 bytes).
 #define GE_CLOUD_PARAMS_FIELDS \
     float radius; \
     float altitude; \
@@ -138,7 +138,11 @@ const float GE_CLOUD_FAR_SPAN = 208.0 * 1200.0;
     float groundBounceColorB; \
     float lightningAxisX; \
     float lightningAxisY; \
-    float lightningAxisZ;
+    float lightningAxisZ; \
+    int marchMaxSteps; \
+    float marchStepScale; \
+    float detailLodScale; \
+    float localLightDist;
 
 vec2 TailfinEvalCloudDomainWarpXZ(vec2 xz)
 {
@@ -399,21 +403,24 @@ float TailfinMoisture(vec3 p,
     float erodeScale = clamp(detailNoiseWeight / 0.1, 0.0, 2.5);
 
     vec4 large = textureLod(detailTex, flow * (1.0 / 2970.0), 0.0);
-    vec3 plume = TailfinRotate(flow) * (1.0 / 946.0) + (large.gba - 0.5) * 0.13;
-    vec4 medium = textureLod(detailTex, plume, 0.0);
-    float humidity = field.r - 0.5 +
-                     ((large.r - 0.5) * 0.455 + (medium.r - 0.5) * 0.237) * erodeScale;
-
-    if (lod < 76.0 && humidity > -0.16 && humidity < 0.42)
+    float humidity = field.r - 0.5 + ((large.r - 0.5) * 0.455) * erodeScale;
+    if (lod < 90.0)
     {
-        vec4 fine = textureLod(detailTex, flow.zxy * (1.0 / 269.0) + (medium.gba - 0.5) * 0.168, 0.0);
-        float weight = 1.0 - smoothstep(16.0, 76.0, lod);
-        humidity += (fine.r - 0.5) * 0.138 * weight * erodeScale;
-        if (lod < 23.0)
+        vec3 plume = TailfinRotate(flow) * (1.0 / 946.0) + (large.gba - 0.5) * 0.13;
+        vec4 medium = textureLod(detailTex, plume, 0.0);
+        humidity += (medium.r - 0.5) * 0.237 * erodeScale;
+
+        if (lod < 26.0 && humidity > -0.16 && humidity < 0.42)
         {
-            vec4 spray = textureLod(detailTex, TailfinRotate(flow.yzx) * (1.0 / 78.0) + (fine.gba - 0.5) * 0.202, 0.0);
-            float tiny = 1.0 - smoothstep(5.0, 23.0, lod);
-            humidity += (spray.r - 0.5) * 0.076 * tiny * erodeScale;
+            vec4 fine = textureLod(detailTex, flow.zxy * (1.0 / 269.0) + (medium.gba - 0.5) * 0.168, 0.0);
+            float weight = 1.0 - smoothstep(8.0, 26.0, lod);
+            humidity += (fine.r - 0.5) * 0.138 * weight * erodeScale;
+            if (lod < 7.0)
+            {
+                vec4 spray = textureLod(detailTex, TailfinRotate(flow.yzx) * (1.0 / 78.0) + (fine.gba - 0.5) * 0.202, 0.0);
+                float tiny = 1.0 - smoothstep(2.0, 7.0, lod);
+                humidity += (spray.r - 0.5) * 0.076 * tiny * erodeScale;
+            }
         }
     }
 

@@ -77,11 +77,32 @@ void FillVolumetricCloudsParamsUBO(const PostProcessSettings& settings,
     out.overcastMix = std::clamp(highCover * stratusHint, 0.0f, 0.98f);
     out.skyCover = out.overcastMix;
     out.sunVisibility = std::clamp(1.0f - out.overcastMix * 0.75f - out.stormDarkening * 0.15f, 0.05f, 1.0f);
-    out.rainColumn = Math::Clamp01(settings.LensRainIntensity);
+    // Lucia renders rain via RainStreaks and WeatherManager; do not turn camera
+    // lens-rain intensity into 50 km vertical cloud-curtain streams.
+    out.rainColumn = 0.0f;
     out.aerialExtinction = 0.0000068f + (0.000022f - 0.0000068f) * std::max(out.overcastMix, out.stormDarkening * 0.7f);
     out.heroClearance = 0.0f;
     out.imcCoreStrength = 0.0f;
     out.localInCloud = 0.0f;
+
+    struct CloudQualityTierParams
+    {
+        int32 marchMaxSteps;
+        float marchStepScale;
+        float detailLodScale;
+        float localLightDist;
+    };
+    static constexpr CloudQualityTierParams kQualityTiers[] = {
+        {32, 1.35f, 0.55f, 0.0f},     // Low
+        {48, 1.0f, 1.0f, 4500.0f},    // Medium
+        {72, 0.78f, 1.45f, 12000.0f}, // High
+        {96, 0.62f, 1.82f, 24000.0f}, // Ultra
+    };
+    const CloudQualityTierParams& tier = kQualityTiers[std::clamp(settings.CloudsQuality, 0, 3)];
+    out.marchMaxSteps = tier.marchMaxSteps;
+    out.marchStepScale = tier.marchStepScale;
+    out.detailLodScale = tier.detailLodScale;
+    out.localLightDist = tier.localLightDist;
 }
 
 void FillVolumetricCloudsNoiseOrigin(const Mathematics::Vector3Int& renderOriginSector,

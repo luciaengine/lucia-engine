@@ -2275,8 +2275,8 @@
       "extent": {
         "basis": "resolve",
         "scale": [
-          0.75,
-          0.75
+          0.5,
+          0.5
         ]
       },
       "format": "R16G16B16A16_FLOAT",

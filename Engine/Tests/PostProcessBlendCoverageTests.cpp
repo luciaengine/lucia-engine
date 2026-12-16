@@ -21,6 +21,7 @@
 #include "Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h"
 #include "Components/Rendering/PostProcessEffects/ScreenSpaceReflectionsEffect.h"
 #include "Components/Rendering/PostProcessEffects/VignetteEffect.h"
+#include "Components/Rendering/PostProcessEffects/VolumetricClouds.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
 #include "Components/Rendering/Look.h"
 #include "Engine/Rendering/ColorGradeParamsUBO.h"
@@ -368,9 +369,9 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // golden name list above.
     EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u + 5u + 8u); // shared + pixelation + rain + motion blur + local exposure + subsurface scattering
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
-    // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 35 volumetric clouds.
+    // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
-    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u); // shared + rain + outline + RT AO/SSR blend-only controls
+    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u + 1u); // shared + rain + outline + RT AO/SSR + CloudsQuality blend-only controls
 }
 
 // Every gate an effect registers is readable by name, listed once, and reads
@@ -452,8 +453,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 454u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 454u);
+    EXPECT_EQ(checked, 455u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 455u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -1460,12 +1461,15 @@ TEST(PostProcessVolumetricClouds, PortsTailfinCloudsWithCascadesAndTemporalResol
     EXPECT_NE(marchSource.find("kBaseScale"), std::string::npos);
     EXPECT_NE(marchSource.find("TailfinCloudPhase"), std::string::npos);
     EXPECT_NE(marchSource.find("EvalCloudShafts"), std::string::npos);
+    EXPECT_NE(marchSource.find("float groundT = GE_CLOUD_MAX_DIST;"), std::string::npos);
+    EXPECT_NE(marchSource.find("lightDir, directSun,"), std::string::npos);
 
     const std::string resolveSource = readText(resolveShader);
     EXPECT_NE(resolveSource.find("ViewParams.ge_prevViewProjRel"), std::string::npos);
     EXPECT_NE(resolveSource.find("cloudsHistoryValid"), std::string::npos);
     EXPECT_NE(resolveSource.find("SampleCatmullRom5"), std::string::npos);
     EXPECT_NE(resolveSource.find("ClipHistoryToAABB"), std::string::npos);
+    EXPECT_NE(resolveSource.find("smoothBoost"), std::string::npos);
 
     const std::string frontMaskSource = readText(frontMaskShader);
     EXPECT_NE(frontMaskSource.find("TailfinIntersectLayer"), std::string::npos);
@@ -2310,6 +2314,7 @@ using GameEngine::uint64;
     X(CloudsBaseSpeed) \
     X(CloudsDetailSpeed) \
     X(CloudsHistoryWeight) \
+    X(CloudsQuality) \
     X(AOIntensity) \
     X(AORadius) \
     X(AOThickness) \
@@ -2348,7 +2353,7 @@ constexpr std::size_t kFieldCount = 0 PP_BLEND_LOCK_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kExactFieldCount = 0 PP_BLEND_LOCK_EXACT_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kToleranceFieldCount = 0 PP_BLEND_LOCK_TOLERANCE_FIELDS(PP_LOCK_COUNT);
 #undef PP_LOCK_COUNT
-static_assert(kFieldCount == 412, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
+static_assert(kFieldCount == 413, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
 static_assert(kToleranceFieldCount == 1, "the ULP-pinned set is Exposure alone");
 static_assert(kExactFieldCount + kToleranceFieldCount == kFieldCount,
               "the lock partition must cover every member exactly once");
@@ -2378,9 +2383,8 @@ constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// The struct ends on eight-byte alignment for its GUID words, leaving 4 bytes of trailing
-// alignment padding after the 4-byte SubsurfaceHalfKernelTaps int32.
-static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// Adding CloudsQuality (int32) before the uint64 GUID arrays ends SubsurfaceHalfKernelTaps on an eight-byte boundary with zero trailing padding.
+static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2801,6 +2805,7 @@ void RefCopyVolumetricCloudsFields(PostProcessSettings& dst, const PostProcessSe
     dst.CloudsBaseSpeed = src.CloudsBaseSpeed;
     dst.CloudsDetailSpeed = src.CloudsDetailSpeed;
     dst.CloudsHistoryWeight = src.CloudsHistoryWeight;
+    dst.CloudsQuality = src.CloudsQuality;
 }
 
 PostProcessSettings BlendReference(
@@ -3241,6 +3246,7 @@ PostProcessSettings BlendReference(
     out.CloudsBaseSpeed = lerp(a.CloudsBaseSpeed, b.CloudsBaseSpeed, w);
     out.CloudsDetailSpeed = lerp(a.CloudsDetailSpeed, b.CloudsDetailSpeed, w);
     out.CloudsHistoryWeight = lerp(a.CloudsHistoryWeight, b.CloudsHistoryWeight, w);
+    out.CloudsQuality = (w >= 0.5f) ? b.CloudsQuality : a.CloudsQuality;
     if (!bContributesVolumetricFog)
     {
         RefCopyVolumetricFogFields(out, a);
@@ -4836,4 +4842,24 @@ TEST(PostProcessRayTracingControls, AoAndSssrRtFieldsExtractClampAndBlend)
     EXPECT_NEAR(dominant.RtRoughnessCutoff, 0.55f, 1e-6f);
     EXPECT_NEAR(dominant.RtMaxRayDistance, 160.0f, 1e-5f);
     EXPECT_NEAR(dominant.RtRayBias, 0.03f, 1e-6f);
+}
+
+TEST(PostProcessExtractHooks, VolumetricCloudsQualityClampsOutOfRangeValues)
+{
+    using Clouds = GameEngine::Components::VolumetricClouds;
+    GameEngine::ECS::World world;
+
+    const auto lowEntity = world.CreateEntity();
+    Clouds low{};
+    low.Enabled = true;
+    low.Quality = static_cast<GameEngine::Components::VolumetricCloudsQuality>(-5);
+    world.AddComponentImmediate(lowEntity, low);
+    EXPECT_EQ(ExtractAllEffects(world, lowEntity).Settings.CloudsQuality, 0);
+
+    const auto highEntity = world.CreateEntity();
+    Clouds high{};
+    high.Enabled = true;
+    high.Quality = static_cast<GameEngine::Components::VolumetricCloudsQuality>(99);
+    world.AddComponentImmediate(highEntity, high);
+    EXPECT_EQ(ExtractAllEffects(world, highEntity).Settings.CloudsQuality, Clouds::kQualityLast);
 }

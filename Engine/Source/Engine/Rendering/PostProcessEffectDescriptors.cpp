@@ -1090,6 +1090,7 @@ constexpr EffectSettingsField kVolumetricCloudsSettings[]{
     PP_BLEND_IN(CloudsBaseSpeed, VolumetricClouds),
     PP_BLEND_IN(CloudsDetailSpeed, VolumetricClouds),
     PP_BLEND_IN(CloudsHistoryWeight, VolumetricClouds),
+    PP_BLEND_IN(CloudsQuality, VolumetricClouds),
 };
 
 // Volumetric fog is consumed through ToVolumetricFogSettings / the froxel UBO,
@@ -2568,6 +2569,8 @@ void RegisterBuiltInPostProcessEffectDescriptors()
             s.CloudsBaseSpeed = clouds->BaseSpeed;
             s.CloudsDetailSpeed = clouds->DetailSpeed;
             s.CloudsHistoryWeight = std::clamp(clouds->HistoryWeight, 0.0f, 0.98f);
+            s.CloudsQuality = std::clamp(static_cast<int32>(clouds->Quality), 0,
+                                         Components::VolumetricClouds::kQualityLast);
         },
         .NeutralizeSettings =
             +[](Engine::Renderer::PostProcessSettings& settings)

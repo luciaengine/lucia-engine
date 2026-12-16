@@ -84,7 +84,7 @@ vec3 EvalLightningScatter(vec3 posRel)
 
 vec4 EvalLocalLight(vec3 pWeather,
                     float blend,
-                    float lod,
+                    float tSample,
                     float lightJitter,
                     float density,
                     vec4 field,
@@ -94,35 +94,22 @@ vec4 EvalLocalLight(vec3 pWeather,
     vec2 farCenter = vec2(CloudParams.farCenterRelX, CloudParams.farCenterRelZ);
     vec4 broad = TailfinSampleCascade(uNearLight, uFarLight, pWeather, blend, nearCenter, farCenter,
                                       CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
-    float optical = 0.0;
-    float vertical = 0.0;
-    if (lightDir.y > -0.069)
-    {
-        float start = lightJitter - 0.5;
-        vec3 nearSun = pWeather + lightDir * (start * 16.0 + 26.0);
-        vec3 farSun = pWeather + lightDir * (start * 70.0 + 106.0);
-        vec4 farField = TailfinSampleCascade(uNearField, uFarField, farSun, blend, nearCenter, farCenter,
-                                             CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
-        vec4 nearField = mix(field, farField, 0.245);
-        float nearDensity = TailfinMoisture(nearSun, lod, nearField, uDetailNoise,
-                                            CloudParams.overcastMix, CloudParams.stormDarkening,
-                                            CloudParams.cloudDensityMult, CloudParams.detailNoiseScale,
-                                            CloudParams.detailNoiseWeight);
-        float farDensity = farField.a * CloudParams.cloudDensityMult;
-        optical = (density * 6.0 + nearDensity * 62.0 + farDensity * 112.0) * CloudParams.cloudSigma;
+    if (CloudParams.localLightDist <= 1.0 || tSample > CloudParams.localLightDist || lightDir.y <= -0.069)
+        return broad;
 
-        vec3 above = pWeather + vec3(0.0, start * 34.0 + 64.0, 0.0);
-        float sky = TailfinSampleCascade(uNearField, uFarField, above, blend, nearCenter, farCenter,
-                                         CloudParams.cascadeBaseY, CloudParams.cascadeHeightY).a *
-                    CloudParams.cloudDensityMult;
-        vertical = sky * 19.0 * CloudParams.cloudSigma;
-    }
+    float start = lightJitter - 0.5;
+    vec3 localSun = pWeather + lightDir * (start * 24.0 + 55.0);
+    float sunDensity = TailfinSampleCascade(uNearField, uFarField, localSun, blend, nearCenter, farCenter,
+                                            CloudParams.cascadeBaseY, CloudParams.cascadeHeightY).a *
+                       CloudParams.cloudDensityMult;
+    float optical = (density * 24.0 + sunDensity * 135.0) * CloudParams.cloudSigma;
+    float vertical = field.a * CloudParams.cloudDensityMult * 19.0 * CloudParams.cloudSigma;
     return broad * exp(vec4(optical * -1.38, optical * -0.39, -vertical, optical * -0.093));
 }
 
 float EvalRainVeil(vec3 pWeather, float blend)
 {
-    if (CloudParams.rainColumn <= 0.01)
+    if (CloudParams.rainColumn <= 0.01 || pWeather.y <= 0.0)
         return 0.0;
     float depth = max(CloudParams.cloudTop - CloudParams.cloudBase, 1.0);
     float source = CloudParams.cloudBase + depth * 0.28;
@@ -140,6 +127,7 @@ float EvalRainVeil(vec3 pWeather, float blend)
     vec4 streaks = textureLod(uWeatherMap, shear * vec2(0.00013, 0.00038), 0.0);
     float veil = smoothstep(0.27, 0.94, sourceWater) *
                  smoothstep(0.0, depth * 0.14, drop) *
+                 smoothstep(0.0, 120.0, pWeather.y) *
                  smoothstep(0.16, 0.78, streaks.r * 0.61 + streaks.g * 0.39);
     return veil * CloudParams.rainColumn;
 }
@@ -152,21 +140,20 @@ vec4 EvalCloudShafts(vec3 rayOriginRel,
                      float originY,
                      vec3 sunDir,
                      vec3 directSun,
-                     vec3 midSkyColor,
-                     vec3 horizonColor,
                      vec3 cloudBaseAmbient,
                      vec3 cloudTopAmbient)
 {
     float span = endT - startT;
-    if (span <= 240.0 || (sunDir.y <= -0.07 && CloudParams.rainColumn <= 0.0))
+    if (span <= 240.0 || (sunDir.y <= -0.07 && CloudParams.rainColumn <= 0.01))
         return vec4(0.0, 0.0, 0.0, 1.0);
 
-    int taps = (CloudParams.rainColumn > 0.01) ? 19 : 7;
-    float stepLen = span / float(taps);
     float mu = max(0.0, dot(rayDir, sunDir));
-    float mie = pow(mu, 7.0) * 1.34 + pow(mu, 34.0) * 3.08 + 0.19;
-    vec3 amber = directSun * mie;
-    vec3 haze = midSkyColor * 0.52 + horizonColor * 0.08;
+    float forwardMie = pow(mu, 7.0) * 0.42 + pow(mu, 34.0) * 1.15;
+    if (CloudParams.rainColumn <= 0.01 && (CloudParams.localLightDist <= 1.0 || forwardMie < 0.004))
+        return vec4(0.0, 0.0, 0.0, 1.0);
+
+    int taps = (CloudParams.rainColumn > 0.01) ? 19 : clamp((CloudParams.marchMaxSteps + 4) / 7, 5, 11);
+    float stepLen = span / float(taps);
     vec3 rainColor = cloudBaseAmbient * 0.72 + cloudTopAmbient * 0.22 +
                      vec3(0.39, 0.54, 0.88) * CloudParams.lightningIntensity;
 
@@ -184,18 +171,30 @@ vec4 EvalCloudShafts(vec3 rayOriginRel,
         float dist = startT + (float(i) + dither) * stepLen;
         vec3 sampleRel = rayOriginRel + rayDir * dist;
         vec3 pWeather = ToWeatherSpace(sampleRel, originY);
+        if (pWeather.y <= 0.0)
+            continue;
         float visibility = TailfinSunlight(uNearLight, uFarLight, pWeather, sunDir, camWeatherXZ,
                                            CloudParams.cloudBase, nearCenter, farCenter,
                                            CloudParams.cascadeBaseY, CloudParams.cascadeHeightY);
         float blend = TailfinCascadeWeightRel(sampleRel.xz, ViewParams.ge_cameraPosRel.xz);
-        float rainLoad = EvalRainVeil(pWeather, blend) * 0.000175;
-        float air = exp(max(0.0, pWeather.y) * (-1.0 / 4900.0)) * CloudParams.aerialExtinction * 1.13;
-        float sigma = air + rainLoad;
-        float t = exp(-sigma * stepLen);
-        float wet = clamp(rainLoad / max(1e-8, sigma), 0.0, 1.0);
-        vec3 scattered = mix(haze, rainColor, wet) + amber * visibility;
-        light += scattered * trans * (1.0 - t);
-        trans *= t;
+        float rainLoad = (CloudParams.rainColumn > 0.01) ? EvalRainVeil(pWeather, blend) * 0.000175 : 0.0;
+        float air = exp(max(0.0, pWeather.y) * (-1.0 / 4900.0)) * CloudParams.aerialExtinction * 0.35;
+        float groundFade = smoothstep(0.0, 120.0, pWeather.y);
+        vec3 shaftGlow = directSun * forwardMie * visibility * groundFade;
+        if (rainLoad > 0.0)
+        {
+            float sigma = air + rainLoad;
+            float t = exp(-sigma * stepLen);
+            float wet = clamp(rainLoad / max(1e-8, sigma), 0.0, 1.0);
+            vec3 scattered = rainColor * wet + shaftGlow;
+            light += scattered * trans * (1.0 - t);
+            trans *= t;
+        }
+        else
+        {
+            // Keep clear sky transmittance intact so composite height fog never doubles over SkyRenderer.
+            light += shaftGlow * trans * (1.0 - exp(-air * stepLen));
+        }
     }
     return vec4(light, trans);
 }
@@ -278,7 +277,12 @@ void main()
         float aerosol = lowAltitudeHaze * 0.7 + towardSun * 0.18;
 
         float pixelAngle = abs(ViewParams.ge_invProj[1][1]) * 2.0 * invMarchRes.y;
-        float maxCoarseStep = clamp(marchSpan / 14.0, 380.0, 1500.0);
+        int maxIters = clamp(CloudParams.marchMaxSteps, 16, GE_CLOUD_MARCH_ITERS);
+        float stepScale = clamp(CloudParams.marchStepScale, 0.45, 3.0);
+        float detailLodScale = max(CloudParams.detailLodScale, 0.25);
+        float qualityNorm = clamp((stepScale - 0.62) / (1.35 - 0.62), 0.0, 1.0);
+        float transCutoff = mix(0.014, 0.06, qualityNorm);
+        float maxCoarseStep = clamp(marchSpan / mix(12.0, 8.5, qualityNorm), 480.0 * stepScale, 1800.0 * stepScale);
         float t = tStart;
         float emptyRun = 0.0;
 
@@ -287,11 +291,12 @@ void main()
 
         for (int iter = 0; iter < GE_CLOUD_MARCH_ITERS; ++iter)
         {
-            if (t >= tEnd || transmittance < 0.012)
+            if (iter >= maxIters || t >= tEnd || transmittance < transCutoff)
                 break;
 
             float footprint = t * pixelAngle;
-            float fineStep = clamp(max(footprint * 2.4, t * 0.0054), 17.0, 210.0) * strideScale;
+            float fineStep = clamp(max(footprint * (3.8 * stepScale), t * (0.014 * stepScale)),
+                                   38.0 * stepScale, 320.0 * stepScale) * strideScale;
             float curStep = min(maxCoarseStep, fineStep * min(4.1, emptyRun * 0.8 + 1.0));
             float stepLen = min(curStep, tEnd - t);
             float tSample = t + stepLen * jitter;
@@ -305,13 +310,13 @@ void main()
             if (field.r < 0.268)
             {
                 float empty = 1.0 - smoothstep(0.051, 0.268, field.r);
-                float skip = min(maxCoarseStep, max(curStep, empty * 564.0 + 104.0));
+                float skip = min(maxCoarseStep, max(curStep, (empty * 920.0 + 220.0) * stepScale));
                 emptyRun = 2.0;
                 t += skip * skipScale;
             }
             else
             {
-                float detailLod = max(footprint, fineStep * 0.18);
+                float detailLod = max(footprint, fineStep * 0.18) / detailLodScale;
                 float distFade = 1.0 - smoothstep(76000.0, 114000.0, tSample);
                 float featherSpan = mix(15.0, 154.0, smoothstep(250.0, 2450.0, sceneDist));
                 float depthFeather = sky ? 1.0 : smoothstep(0.0, featherSpan, sceneDist - tSample);
@@ -323,15 +328,10 @@ void main()
 
                 if (dens > 0.000047)
                 {
-                    if (stepLen > fineStep * 2.0 && dens > 0.065)
-                    {
-                        emptyRun = 0.0;
-                        continue;
-                    }
                     float pathLength = mix(stepLen, min(stepLen, fineStep), jitter);
                     emptyRun = 0.0;
 
-                    vec4 light = EvalLocalLight(parcel, blend, detailLod, lightJitter, dens, field, lightDir);
+                    vec4 light = EvalLocalLight(parcel, blend, tSample, lightJitter, dens, field, lightDir);
                     vec3 scatterCol = TailfinCloudRadiance(
                         phase, light, field, directSun, dens, lightDir,
                         CloudParams.stormDarkening, CloudParams.skyCover,
@@ -372,17 +372,23 @@ void main()
         }
     }
 
+    float groundT = GE_CLOUD_MAX_DIST;
+    if (rdWorld.y < -1e-4 && roWorldY > 0.0)
+    {
+        float aGround = (1.0 - rdWorld.y * rdWorld.y) * GE_CLOUD_CURVATURE_FACTOR;
+        float discGround = rdWorld.y * rdWorld.y + 4.0 * aGround * roWorldY;
+        groundT = (roWorldY * 2.0) / max(1e-6, sqrt(max(discGround, 0.0)) - rdWorld.y);
+    }
     float airStart = (roWorldY > slabMax) ? tStart : 0.0;
-    float airExit = (rdWorld.y > 0.0) ? tEnd : GE_CLOUD_MAX_DIST;
-    float front = mix(min(sceneDist, 51000.0), hitDistM, 1.0 - finalT);
-    float airEnd = min(airExit, min(sceneDist, min(front, 51000.0)));
+    float maxAirSpan = min(sceneDist, min(groundT, 32000.0));
+    float front = mix(maxAirSpan, hitDistM, 1.0 - finalT);
+    float airEnd = min(maxAirSpan, front);
     if (airEnd > airStart + 240.0 && CloudParams.imcCoreStrength < 0.05)
     {
         float b = texelFetch(uBlueNoise, ivec2(gl_FragCoord.yx) & 63, 0).b;
         float shaftPhase = fract(b + CloudParams.temporalFrame * 0.618034);
         vec4 air = EvalCloudShafts(roRel, rdWorld, airStart, airEnd, shaftPhase, originY,
-                                   lightDir, sunCol, midSkyColor, horizonColor,
-                                   cloudBaseAmbient, cloudTopAmbient);
+                                   lightDir, directSun, cloudBaseAmbient, cloudTopAmbient);
         accumLight = accumLight * air.a + air.rgb;
         finalT *= air.a;
     }

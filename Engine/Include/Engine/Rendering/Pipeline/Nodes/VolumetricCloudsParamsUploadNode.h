@@ -28,6 +28,10 @@ class VolumetricCloudsParamsUploadNode final : public IRenderPipelineNode
         uint32_t FrameIndex = 0u;
         Mathematics::Vector3 LastForward{0.0f, 0.0f, 1.0f};
         bool HasLastForward = false;
+        double LastCamX = 0.0;
+        double LastCamY = 0.0;
+        double LastCamZ = 0.0;
+        bool HasLastCamPos = false;
         float LastWindX = 0.0f;
         float LastWindZ = 0.0f;
         bool HasLastWind = false;

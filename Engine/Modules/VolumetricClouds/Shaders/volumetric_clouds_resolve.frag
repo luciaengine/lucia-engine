@@ -126,11 +126,15 @@ void main()
     float centerDist = LinearDistFromDepth(vUV, centerDepth);
     float centerLogDist = log2(centerDist + 1.0);
     float fgBypass = smoothstep(4.6, 6.0, centerLogDist);
+    float userHistory = clamp(CloudParams.historyWeight, 0.0, 0.98);
+    float smoothBoost = clamp((userHistory - 0.85) / 0.13, 0.0, 1.0);
     float temporalReady = (pc.cloudsHistoryValid > 0.5 ? 1.0 : 0.0) * (1.0 - CloudParams.motionFactor * 0.6);
-    float sharpness = mix(1.39, 2.88, temporalReady);
+    float sharpness = mix(1.15, 2.25, temporalReady) * mix(1.0, 0.72, smoothBoost);
 
     vec3 m1 = vec3(0.0);
     vec3 m2 = vec3(0.0);
+    float m1T = 0.0;
+    float m2T = 0.0;
     float minT = 1.0;
     float maxT = 0.0;
     float minLogD = centerLogDist;
@@ -163,6 +167,8 @@ void main()
             vec3 tapY = RgbToYCoCg(tap.rgb * KarisScale(tap.rgb));
             m1 += tapY * valid;
             m2 += tapY * tapY * valid;
+            m1T += tap.a * valid;
+            m2T += tap.a * tap.a * valid;
             validWeight += valid;
             if (valid > 0.05)
             {
@@ -177,6 +183,8 @@ void main()
     float count = max(validWeight, 0.001);
     vec3 meanY = m1 / count;
     vec3 varY = max(vec3(0.0), m2 / count - meanY * meanY);
+    float meanT = m1T / count;
+    float stdT = sqrt(max(0.0, m2T / count - meanT * meanT) + 1e-6);
     vec4 denoisedCurr = (spatialWeight > 0.00008)
                             ? (spatialAccum / max(spatialWeight, 0.00008))
                             : vec4(0.0, 0.0, 0.0, 1.0);
@@ -196,9 +204,10 @@ void main()
                                            CloudParams.cloudTop + 160.0);
         float tStart = min(layer.x, centerDist);
         float tEnd = min(layer.y, centerDist);
-        float hitDistM = (denoisedCurr.a > 0.997)
+        float slabSpan = max(tEnd - tStart, 0.0);
+        float hitDistM = (denoisedCurr.a > 0.997 || slabSpan <= 1.0)
                              ? GE_CLOUD_MAX_DIST
-                             : clamp(tStart + max(tEnd - tStart, 0.0) * 0.36, 40.0, GE_CLOUD_MAX_DIST);
+                             : clamp(tStart + slabSpan * 0.36, 40.0, GE_CLOUD_MAX_DIST);
 
         vec3 worldCloudPosRel = ViewParams.ge_cameraPosRel.xyz + rayDir * hitDistM +
                                 vec3(CloudParams.windAdvectStepX, 0.0, CloudParams.windAdvectStepZ);
@@ -207,7 +216,8 @@ void main()
         {
             vec2 prevNdc = prevClip.xy / max(abs(prevClip.w), 0.0001) + ViewParams.ge_taaJitter.zw;
             vec2 prevUV = vec2(prevNdc.x * 0.5 + 0.5, 1.0 - (prevNdc.y * 0.5 + 0.5));
-            if (prevUV.x > 0.002 && prevUV.x < 0.998 && prevUV.y > 0.002 && prevUV.y < 0.998)
+            vec2 guard = max(vec2(0.002), 2.0 / max(resolveSize, vec2(1.0)));
+            if (all(greaterThan(prevUV, guard)) && all(lessThan(prevUV, vec2(1.0) - guard)))
             {
                 vec3 stdY = sqrt(varY + vec3(1e-7));
                 float depthEdgeSpan = maxLogD - minLogD;
@@ -215,7 +225,14 @@ void main()
                 float isFgDepthEdge = smoothstep(0.32, 1.0, depthEdgeSpan) * nearEdgeMask;
 
                 float flashRelax = clamp(CloudParams.lightningIntensity, 0.0, 1.0);
-                float gamma = mix(1.88, 0.75, max(isFgDepthEdge, flashRelax * 0.55));
+                float imcLiveMotion = CloudParams.localInCloud * 0.18;
+                float screenMotionPx = length((prevUV - vUV) * resolveSize);
+                float pixelMotion = smoothstep(0.5, 6.0, screenMotionPx);
+                float motion = max(max(CloudParams.motionFactor, imcLiveMotion), pixelMotion);
+
+                float stillGamma = mix(1.65, 2.35, smoothBoost);
+                float motionGamma = mix(0.75, 1.15, smoothBoost);
+                float gamma = mix(stillGamma, motionGamma, max(max(isFgDepthEdge, flashRelax * 0.55), motion));
                 vec3 boxMinY = meanY - stdY * gamma;
                 vec3 boxMaxY = meanY + stdY * gamma;
 
@@ -223,17 +240,19 @@ void main()
                 vec3 prevY = RgbToYCoCg(prev.rgb * KarisScale(prev.rgb));
                 vec3 clippedY = ClipHistoryToAABB(prevY, boxMinY, boxMaxY);
                 vec3 clippedRgb = max(vec3(0.0), InvKarisRgb(YCoCgToRgb(clippedY)));
-                float tSlack = 0.015 * (1.0 - isFgDepthEdge);
-                float clippedT = clamp(prev.a, max(0.0, minT - tSlack), min(1.0, maxT + tSlack));
 
-                float imcLiveMotion = CloudParams.localInCloud * 0.18;
+                float tMinBound = max(minT, meanT - stdT * gamma);
+                float tMaxBound = min(maxT, meanT + stdT * gamma);
+                float tSlack = mix(0.012, 0.028, smoothBoost) * (1.0 - isFgDepthEdge) * (1.0 - motion);
+                float clippedT = clamp(prev.a, max(0.0, tMinBound - tSlack), min(1.0, tMaxBound + tSlack));
+
                 vec2 pixelDelta = center - rawPixel;
                 float confidence = smoothstep(0.02, 0.42, dot(pixelDelta, pixelDelta));
-                float baseAlpha = mix(confidence * 0.075 + 0.858, 0.72,
-                                      max(CloudParams.motionFactor, imcLiveMotion));
-                float userCap = clamp(CloudParams.historyWeight / 0.85, 0.0, 1.0);
+                float stillAlpha = (userHistory <= 0.0001) ? 0.0 : clamp(userHistory + confidence * 0.04, 0.0, 0.97);
+                float movingAlpha = mix(0.16, 0.42, smoothBoost) * clamp(userHistory / 0.85, 0.0, 1.0);
+                float baseAlpha = mix(stillAlpha, movingAlpha, motion);
                 float edgeAlpha = baseAlpha * mix(1.0, 0.26, isFgDepthEdge);
-                float temporalAlpha = edgeAlpha * fgBypass * (1.0 - flashRelax * 0.41) * userCap;
+                float temporalAlpha = edgeAlpha * fgBypass * (1.0 - flashRelax * 0.41);
 
                 result = vec4(mix(denoisedCurr.rgb, clippedRgb, temporalAlpha),
                               clamp(mix(denoisedCurr.a, clippedT, temporalAlpha), 0.0, 1.0));

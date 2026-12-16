@@ -42,9 +42,12 @@ void main()
     float skyPath = 0.0;
     float dist = 180.0;
     float stepLen = 84.0;
+    int lightSteps = clamp(CloudParams.numStepsLight * 2 + 2, 6, 24);
 
-    for (int i = 0; i < 18; ++i)
+    for (int i = 0; i < 24; ++i)
     {
+        if (i >= lightSteps)
+            break;
         float t = dist + stepLen * 0.5;
         vec3 uv = start + dir * t;
         float edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));

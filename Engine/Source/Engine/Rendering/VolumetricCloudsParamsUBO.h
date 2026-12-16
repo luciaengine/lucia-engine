@@ -13,7 +13,7 @@ namespace GameEngine::Engine::Renderer
 {
 
 // std140 layout shared by CloudParamsBlock in Includes/volumetric_clouds_common.glsl
-// and VolumetricCloudsParamsUploadNode. Scalar members only (112 scalars = 448 bytes),
+// and VolumetricCloudsParamsUploadNode. Scalar members only (116 scalars = 464 bytes),
 // so field order here IS the GPU ABI — keep in lockstep with CloudParamsBlock.
 struct VolumetricCloudsParamsUBO
 {
@@ -136,10 +136,16 @@ struct VolumetricCloudsParamsUBO
     float lightningAxisX = 0.0f;
     float lightningAxisY = -1.0f;
     float lightningAxisZ = 0.0f;
+
+    // Quality tier controls (448..460)
+    int32 marchMaxSteps = 48;
+    float marchStepScale = 1.0f;
+    float detailLodScale = 1.0f;
+    float localLightDist = 4500.0f;
 };
 
-static_assert(sizeof(VolumetricCloudsParamsUBO) == 448,
-              "VolumetricCloudsParamsUBO must be 448 bytes");
+static_assert(sizeof(VolumetricCloudsParamsUBO) == 464,
+              "VolumetricCloudsParamsUBO must be 464 bytes");
 
 /// Noise tiles per meter of the cloud shape volume at CloudScale 1. Mirror of kBaseScale in
 /// volumetric_clouds_march.frag.

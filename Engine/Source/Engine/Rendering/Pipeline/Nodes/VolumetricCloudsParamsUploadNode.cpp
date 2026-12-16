@@ -173,6 +173,7 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
 
     if (camera)
     {
+        float rotMotion = 0.0f;
         const auto& m = camera->viewRel.GetGLM();
         const Mathematics::Vector3 fwd =
             Mathematics::Vector3(m[0][2], m[1][2], m[2][2]).NormalizeOrZero();
@@ -180,10 +181,27 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
         {
             const float cosAngle = std::clamp(Mathematics::Vector3::Dot(fwd, ts.LastForward), -1.0f, 1.0f);
             const float turn = std::acos(cosAngle);
-            ubo.motionFactor = Math::Clamp01(turn / 0.09f);
+            rotMotion = Math::Clamp01(turn / 0.02f);
         }
         ts.LastForward = fwd;
         ts.HasLastForward = true;
+
+        float transMotion = 0.0f;
+        if (ts.HasLastCamPos)
+        {
+            const double dx = camWorldX - ts.LastCamX;
+            const double dy = camWorldY - ts.LastCamY;
+            const double dz = camWorldZ - ts.LastCamZ;
+            const float posDelta = static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
+            const float refDist = std::max(120.0f, std::abs(static_cast<float>(camWorldY) - ubo.cloudBase));
+            transMotion = Math::Clamp01(posDelta / (refDist * 0.06f));
+        }
+        ts.LastCamX = camWorldX;
+        ts.LastCamY = camWorldY;
+        ts.LastCamZ = camWorldZ;
+        ts.HasLastCamPos = true;
+
+        ubo.motionFactor = std::max(rotMotion, transMotion);
     }
 
     // Update Tailfin sky/cloud palette in Lucia's scene-linear radiance units.
@@ -223,7 +241,10 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
 
     const ProgressiveSkyRefineDecision refine =
         m_ViewRefine.GetOrInsert(viewKey).Advance(HashCloudLightingDigest(ubo));
+    const float baseStepSize = std::max(ubo.stepSize, 0.5f);
     ApplyProgressiveRefineToCloudParams(refine, ubo.stepSize, ubo.historyWeight, ubo.numStepsLight);
+    const float refineScale = std::clamp(ubo.stepSize / baseStepSize, 1.0f, 3.0f);
+    ubo.marchStepScale = std::clamp(ubo.marchStepScale * refineScale, 0.45f, 3.0f);
 
     *alloc.Ptr = ubo;
     d.PublishBuffer(m_BufferRef,
