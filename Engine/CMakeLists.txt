@@ -2952,6 +2952,19 @@ endif()
                 ge_set_output_tests(EngineScreenSpaceShadowTests)
                 ge_stage_runtime_dependencies(EngineScreenSpaceShadowTests)
                 add_test(NAME EngineScreenSpaceShadowTests COMMAND $<TARGET_FILE:EngineScreenSpaceShadowTests>)
+
+                add_executable(NextGenRenderPassesGpuTests
+                    Tests/NextGenRenderPassesGpuTests.cpp
+                    Tests/EngineTestShaderSetup.cpp)
+                target_link_libraries(NextGenRenderPassesGpuTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+                target_compile_definitions(NextGenRenderPassesGpuTests PRIVATE
+                    ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+                set_target_properties(NextGenRenderPassesGpuTests PROPERTIES
+                    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+                add_dependencies(NextGenRenderPassesGpuTests CompileShaderPkgs)
+                ge_set_output_tests(NextGenRenderPassesGpuTests)
+                ge_stage_runtime_dependencies(NextGenRenderPassesGpuTests)
+                add_test(NAME NextGenRenderPassesGpuTests COMMAND $<TARGET_FILE:NextGenRenderPassesGpuTests>)
             endif()
 
 			endif()

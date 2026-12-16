@@ -1,0 +1,96 @@
+---
+title: Contact shadows
+description: Ground objects onto horizontal planes with 2D analytical footprint contact shadows composited with GTAO.
+---
+
+Contact shadows darken horizontal surfaces directly beneath props, furniture, and characters. They complement [GTAO](gtao.mdx) by grounding objects cleanly even when thin contact gaps sit below screen-space depth precision or when GTAO is turned off.
+
+## How contact shadows work
+
+`ContactShadowSystem` gathers up to four `ContactShadowReceiver` planes per world and all `ContactShadowCaster` footprints within each receiver's vertical capture band (`MaxCasterGapY`). `ContactShadowFeature` bakes an `R8_UNORM` visibility map per receiver, caches static casters, and skips GPU uploads when neither static nor dynamic casters change.
+
+During the frame, `AONode` runs `Engine/Modules/Rendering/Shaders/contact_shadow_apply.comp` over the view depth buffer:
+
+- When GTAO is active (`AOIntensity > 0`), contact shadows multiply directly into the existing GTAO visibility channel using `min()`.
+- When GTAO is disabled (`AOIntensity == 0`), `AONode` still activates the ambient-occlusion binding and outputs standalone contact-shadow visibility with neutral bent normals.
+- Each receiver evaluates only fragments within `HeightTolerance` of its `ReceiverY` elevation and fades smoothly across `EdgeFadeUV`, so stacked floors and tabletops do not bleed shadows onto other levels.
+
+## Receiver properties
+
+Add `ContactShadowReceiver` to an entity placed at the center and elevation of a floor, deck, courtyard, or tabletop. Its `WorldTransform` Y position sets the receiver plane elevation, and its XZ scale multiplies `HalfExtents`.
+
+| Property | Default | Effect |
+|---|---|---|
+| `HalfExtents` | `(10, 10)` | Half-width in X and half-length in Z in local meters. |
+| `MaxCasterGapY` | `2.0` | Maximum height in meters above the plane from which casters project shadows. |
+| `TexelsPerMeter` | `8.0` | Visibility map resolution density (`1` to `64` texels per meter). |
+| `Strength` | `1.0` | Shadow darkening multiplier (`0` to `1`). |
+| `HeightTolerance` | `0.25` | Maximum vertical distance from the plane where fragments receive this map. |
+| `EdgeFadeUV` | `0.05` | Border feather width in UV space (`0.001` to `0.5`). |
+
+## Caster properties
+
+Add `ContactShadowCaster` to props, furniture, vehicles, or characters that rest on or hover near a receiver plane.
+
+| Property | Default | Effect |
+|---|---|---|
+| `HalfExtents` | `(0.5, 0.5)` | Half-footprint size in X and Z in local meters. |
+| `Height` | `1.0` | Caster height in meters used for gap attenuation. |
+| `Opacity` | `0.65` | Maximum shadow opacity (`0` to `1`). |
+| `Softness` | `0.25` | Footprint penumbra falloff radius in meters. |
+| `Dynamic` | `false` | Marks moving casters so static footprints remain cached between frames. |
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Set up a receiver plane and a dynamic caster"
+Components::ContactShadowReceiver floorReceiver{};
+floorReceiver.HalfExtents = {12.0f, 12.0f};
+floorReceiver.MaxCasterGapY = 2.0f;
+floorReceiver.TexelsPerMeter = 12.0f;
+floorReceiver.Strength = 0.85f;
+world.AddComponentImmediate(floorEntity, floorReceiver);
+
+Components::ContactShadowCaster propCaster{};
+propCaster.HalfExtents = {0.45f, 0.45f};
+propCaster.Opacity = 0.75f;
+propCaster.Softness = 0.2f;
+propCaster.Dynamic = true;
+world.AddComponentImmediate(propEntity, propCaster);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Configure ContactShadowReceiver and ContactShadowCaster in C#"
+var floorReceiver = new ContactShadowReceiver
+{
+    HalfExtents = new Vector2(12f, 12f),
+    MaxCasterGapY = 2f,
+    TexelsPerMeter = 12f,
+    Strength = 0.85f,
+};
+
+var propCaster = new ContactShadowCaster
+{
+    HalfExtents = new Vector2(0.45f, 0.45f),
+    Opacity = 0.75f,
+    Softness = 0.2f,
+    Dynamic = true,
+};
+```
+
+::::
+:::::
+
+## Multi-floor setups and gizmos
+
+A world supports up to four concurrent `ContactShadowReceiver` planes. Place separate receivers on a ground floor, a mezzanine, and a hero tabletop with distinct elevations so each plane keeps tight `HeightTolerance` and tailored `TexelsPerMeter`.
+
+Selecting a `ContactShadowReceiver` entity in the Editor draws its orange footprint rectangle at the receiver plane plus its upper `MaxCasterGapY` capture ceiling in the Scene View.
+
+:::note[Static caching keeps idle scenes free]
+
+Leave `Dynamic` set to `false` on walls, crates, and stationary furniture. When no dynamic caster moves, `ContactShadowFeature` keeps the existing GPU texture resident without re-rasterizing or re-uploading.
+
+:::
