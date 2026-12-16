@@ -368,6 +368,22 @@ bool IsShadowProximityKeyingEnabled()
 // path's always-refresh subset stay identical.
 // Field-based (not record-based) because the fast path has no record — it
 // writes the same caches from fresh component reads.
+bool CanUseTransformScatter(const GPUInstance& prev, const GPUInstance& next)
+{
+    constexpr uint32 kMirroredBit = 1u << 4u; // kInstanceFlagMirrored
+    return prev.meshIndex == next.meshIndex &&
+           prev.materialIndex == next.materialIndex &&
+           (prev.flags & ~kMirroredBit) == (next.flags & ~kMirroredBit) &&
+           prev.renderLayerMask == next.renderLayerMask &&
+           prev.lodBias == next.lodBias &&
+           prev.skinPaletteOffset == next.skinPaletteOffset &&
+           prev.runtimeId == next.runtimeId &&
+           prev.normalMatrixCol1.w == next.normalMatrixCol1.w &&
+           prev.normalMatrixCol2.w == next.normalMatrixCol2.w &&
+           std::memcmp(&prev.custom0, &next.custom0, sizeof(Vector4)) == 0 &&
+           std::memcmp(&next.prevTransform, &prev.transform, sizeof(Matrix4x4)) == 0;
+}
+
 void WriteLastCaches(Components::MeshGPUData& meshGpu, uint32 mshIdx, uint32 matIdx,
                      uint64 meshUploadSequence, uint32 transformVersion, uint32 flags,
                      uint32 skinPaletteOffset, float lodBias, uint32 runtimeId,
@@ -1242,10 +1258,20 @@ void ProcessRecordsParallel(
             break;
         case Op::Update:
         {
+            const GPUInstance& currentRow = scene.GetInstances()[prep.stableInstanceIndex];
             const bool recentlyChanged = RecentlyChangedCasters::MarkChanged(prep.payload);
-            trackRowWrite(prep.stableInstanceIndex, recentlyChanged, scene.GetInstances()[prep.stableInstanceIndex],
+            trackRowWrite(prep.stableInstanceIndex, recentlyChanged, currentRow,
                           prep.payload, RecentlyChangedCasters::RowWrite::Update);
-            scene.UpdateInstance(prep.stableInstanceIndex, prep.payload);
+            if (!prep.continuityBreak && CanUseTransformScatter(currentRow, prep.payload))
+            {
+                scene.UpdateInstanceTransform(prep.stableInstanceIndex, prep.payload.transform,
+                                              prep.payload.boundingCenter, prep.payload.boundingRadius,
+                                              prep.payload.sectorPacked[0], prep.payload.sectorPacked[1]);
+            }
+            else
+            {
+                scene.UpdateInstance(prep.stableInstanceIndex, prep.payload);
+            }
             if (prep.hasFarSphere)
                 scene.SetInstanceFarSphere(prep.stableInstanceIndex, prep.farSphere);
             if (prep.continuityBreak)
@@ -2375,7 +2401,15 @@ uint32 RenderExtractionSystem::RefreshAlwaysRefreshSubset(ECS::World& world, GPU
         // lodBias / runtimeId); submission-visible edits — material, mesh
         // handle, layer mask, shadow flags — stamp MeshRenderer/LocalBounds
         // and escalate via the E5 probes before any stale replay (D5).
-        scene.UpdateInstance(meshGpu->instanceIndex, payload);
+        if (nonTransformInputsUnchanged && CanUseTransformScatter(previousInstance, payload))
+        {
+            scene.UpdateInstanceTransform(meshGpu->instanceIndex, payload.transform, payload.boundingCenter,
+                                          payload.boundingRadius, payload.sectorPacked[0], payload.sectorPacked[1]);
+        }
+        else
+        {
+            scene.UpdateInstance(meshGpu->instanceIndex, payload);
+        }
         if (!nonTransformInputsUnchanged)
             scene.BumpInstanceContinuityStamp(meshGpu->instanceIndex);
         if (prevDiffers || paletteOffsets.Active())

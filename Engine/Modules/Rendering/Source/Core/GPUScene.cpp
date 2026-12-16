@@ -324,6 +324,7 @@ bool GPUScene::Initialize(uint32_t instanceRowLimit, uint32_t maxMeshes, bool cu
     // GPUScene owns only the GPU culling compute pipeline; HZB and per-view
     // visibility resources live under GPUCullingPipeline.
     RequestCullingPipeline();
+    EnsureTransformStreamInitialized();
 
     Logger::Log::Debug("GPUScene: initialized");
     return true;
@@ -397,6 +398,15 @@ void GPUScene::Shutdown()
         }
     }
 
+    m_TransformStream.Shutdown();
+    m_TransformStreamInitAttempted = false;
+    for (uint32_t s = 0; s < kMaxFramesInFlight; ++s)
+    {
+        m_PendingTransformRecords[s].clear();
+        m_PendingScatterHotSlots[s].clear();
+        m_InstanceNeedsPrevSyncBits[s].clear();
+    }
+
     // Clear CPU data
     m_Instances.clear();
     m_ScatterHot.clear();
@@ -451,6 +461,8 @@ void GPUScene::ReprovisionAfterDeviceRebuild()
         m_CascadeCullingPipelineAttempted[v] = false;
     }
     RequestCullingPipeline();
+    m_TransformStreamInitAttempted = false;
+    EnsureTransformStreamInitialized();
 
     // Force a full re-upload of the retained CPU mirror. UpdateGPUBuffers only
     // touches the current slot, so mark every slot fully dirty: the first frame
@@ -469,22 +481,134 @@ void GPUScene::ReprovisionAfterDeviceRebuild()
 
 namespace
 {
-// Sets instance `instanceIndex`'s dirty bit in one slot's bit array and
-// reports whether its word was clean before, which is when the word joins the
-// slot's dirty-word list (exactly once: bits are only cleared at the flush).
-// Atomic, because UpdateInstances' concurrent ranges can share a word.
 bool SetInstanceDirtyBit(std::vector<uint64_t>& bits, uint32_t instanceIndex)
 {
     const uint64_t bit = 1ull << (instanceIndex % 64u);
     return std::atomic_ref<uint64_t>(bits[instanceIndex / 64u]).fetch_or(bit, std::memory_order_relaxed) == 0ull;
 }
+
+bool TestBit(const std::vector<uint64_t>& bits, uint32_t index)
+{
+    const uint32_t word = index / 64u;
+    if (word >= bits.size())
+        return false;
+    return (bits[word] & (1ull << (index % 64u))) != 0ull;
+}
+
+void SetBit(std::vector<uint64_t>& bits, uint32_t index)
+{
+    const uint32_t word = index / 64u;
+    if (word >= bits.size())
+        bits.resize(word + 1u, 0ull);
+    bits[word] |= (1ull << (index % 64u));
+}
+
+void ClearBit(std::vector<uint64_t>& bits, uint32_t index)
+{
+    const uint32_t word = index / 64u;
+    if (word < bits.size())
+        bits[word] &= ~(1ull << (index % 64u));
+}
+
+float ComputeTransformDeterminant3x3(const Mathematics::Matrix4x4& m)
+{
+    const float* d = m.Data();
+    const float m00 = d[0], m10 = d[1], m20 = d[2];
+    const float m01 = d[4], m11 = d[5], m21 = d[6];
+    const float m02 = d[8], m12 = d[9], m22 = d[10];
+    return m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20) +
+           m02 * (m10 * m21 - m11 * m20);
+}
+
+void ComputeNormalColumnsFromTransform(const Mathematics::Matrix4x4& m, float det, Vector3& col0,
+                                       Vector4& col1, Vector4& col2)
+{
+    if (std::abs(det) <= 1.0e-10f)
+    {
+        col0 = Vector3(1.0f, 0.0f, 0.0f);
+        col1.x = 0.0f;
+        col1.y = 1.0f;
+        col1.z = 0.0f;
+        col2.x = 0.0f;
+        col2.y = 0.0f;
+        col2.z = 1.0f;
+        return;
+    }
+    const float* d = m.Data();
+    const float m00 = d[0], m10 = d[1], m20 = d[2];
+    const float m01 = d[4], m11 = d[5], m21 = d[6];
+    const float m02 = d[8], m12 = d[9], m22 = d[10];
+    const float invDet = 1.0f / det;
+    col0 = Vector3((m11 * m22 - m12 * m21) * invDet, (m12 * m20 - m10 * m22) * invDet,
+                   (m10 * m21 - m11 * m20) * invDet);
+    col1.x = (m02 * m21 - m01 * m22) * invDet;
+    col1.y = (m00 * m22 - m02 * m20) * invDet;
+    col1.z = (m01 * m20 - m00 * m21) * invDet;
+    col2.x = (m01 * m12 - m02 * m11) * invDet;
+    col2.y = (m02 * m10 - m00 * m12) * invDet;
+    col2.z = (m00 * m11 - m01 * m10) * invDet;
+}
 } // namespace
+
+void GPUScene::EnsureTransformStreamInitialized()
+{
+    if (m_TransformStream.IsInitialized() || m_TransformStreamInitAttempted || !m_Device)
+        return;
+    m_TransformStreamInitAttempted = true;
+    m_TransformStream.Initialize(*m_Device);
+}
+
+void GPUScene::ClearPendingTransformForSlot(uint32_t slot, uint32_t instanceIndex)
+{
+    auto& pending = m_PendingTransformRecords[slot];
+    if (!pending.empty())
+    {
+        for (size_t i = 0; i < pending.size(); ++i)
+        {
+            if ((pending[i].slotAndSpan & 0x00FFFFFFu) == instanceIndex)
+            {
+                pending[i] = pending.back();
+                pending.pop_back();
+                break;
+            }
+        }
+    }
+    auto& hotPending = m_PendingScatterHotSlots[slot];
+    if (!hotPending.empty())
+    {
+        for (size_t i = 0; i < hotPending.size(); ++i)
+        {
+            if (hotPending[i] == instanceIndex)
+            {
+                hotPending[i] = hotPending.back();
+                hotPending.pop_back();
+                break;
+            }
+        }
+    }
+}
+
+void GPUScene::MarkInstanceDirtySingleSlot(uint32_t slot, uint32_t instanceIndex)
+{
+    if (m_InstanceDirtyAllSlots[slot])
+        return;
+    const uint32_t word = instanceIndex / 64u;
+    auto& bits = m_InstanceDirtyBits[slot];
+    if (word >= bits.size())
+        bits.resize(word + 1u, 0ull);
+    if (SetInstanceDirtyBit(bits, instanceIndex))
+        m_InstanceDirtyWords[slot].push_back(word);
+    m_InstancesDirtySlots[slot] = true;
+    ClearBit(m_InstanceNeedsPrevSyncBits[slot], instanceIndex);
+}
 
 void GPUScene::MarkInstanceDirtyAllSlots(uint32_t instanceIndex)
 {
     const uint32_t word = instanceIndex / 64u;
     for (uint32_t s = 0; s < m_FramesInFlight; ++s)
     {
+        ClearPendingTransformForSlot(s, instanceIndex);
+        ClearBit(m_InstanceNeedsPrevSyncBits[s], instanceIndex);
         if (m_InstanceDirtyAllSlots[s])
             continue;
         auto& bits = m_InstanceDirtyBits[s];
@@ -622,6 +746,113 @@ void GPUScene::UpdateInstance(uint32_t instanceIndex, const GPUInstance& instanc
     ApplyInstanceBoundsChange(boundsChange);
     MarkInstanceDirtyAllSlots(instanceIndex);
     for (uint32_t s = 0; s < m_FramesInFlight; ++s) m_InstancesDirtySlots[s] = true;
+}
+
+bool GPUScene::UpdateInstanceTransform(const uint32_t instanceIndex, const Mathematics::Matrix4x4& transform,
+                                       const Mathematics::Vector3& boundingCenter, const float boundingRadius,
+                                       const uint32_t sectorPacked0, const uint32_t sectorPacked1)
+{
+    assert(!m_RowBatchInFlight.load(std::memory_order_relaxed) &&
+           "GPUScene::UpdateInstanceTransform during UpdateInstances: no other mutator may run");
+    if (instanceIndex >= m_Instances.size())
+    {
+        Logger::Log::Warning("GPUScene: Invalid instance index {}", instanceIndex);
+        return false;
+    }
+
+    GPUInstance& dst = m_Instances[instanceIndex];
+    if (std::memcmp(&dst.transform, &transform, sizeof(Mathematics::Matrix4x4)) == 0 &&
+        dst.boundingCenter.x == boundingCenter.x && dst.boundingCenter.y == boundingCenter.y &&
+        dst.boundingCenter.z == boundingCenter.z && dst.boundingRadius == boundingRadius &&
+        dst.sectorPacked[0] == sectorPacked0 && dst.sectorPacked[1] == sectorPacked1)
+    {
+        return false;
+    }
+
+    constexpr uint32_t kMirroredFlag = 1u << 4u; // kInstanceFlagMirrored
+    const float det = ComputeTransformDeterminant3x3(transform);
+    const bool newMirrored = det < 0.0f;
+    const uint32_t oldFlags = dst.flags;
+    const uint32_t newFlags = newMirrored ? (oldFlags | kMirroredFlag) : (oldFlags & ~kMirroredFlag);
+
+    if (((oldFlags & kMirroredFlag) != 0u) != newMirrored)
+    {
+        m_BatchRegistry.OnInstanceUpdated(dst.materialIndex, dst.meshIndex, (oldFlags & kMirroredFlag) != 0u,
+                                          dst.materialIndex, dst.meshIndex, newMirrored);
+    }
+
+    GPUInstance candidate = dst;
+    candidate.prevTransform = dst.transform;
+    candidate.transform = transform;
+    ComputeNormalColumnsFromTransform(transform, det, candidate.normalMatrixCol0, candidate.normalMatrixCol1,
+                                      candidate.normalMatrixCol2);
+    candidate.flags = newFlags;
+    candidate.boundingCenter = boundingCenter;
+    candidate.boundingRadius = boundingRadius;
+    candidate.sectorPacked[0] = sectorPacked0;
+    candidate.sectorPacked[1] = sectorPacked1;
+
+    InstanceBoundsChange boundsChange;
+    CollectInstanceBoundsChange(boundsChange, instanceIndex, dst, candidate);
+    dst = candidate;
+
+    if (m_ScatterHotEnabled && instanceIndex < m_ScatterHot.size())
+        m_ScatterHot[instanceIndex] = MakeScatterHot(dst);
+    m_InstancesDirty = true;
+    ApplyInstanceBoundsChange(boundsChange);
+    ++m_ContentEpoch;
+
+    EnsureTransformStreamInitialized();
+    const bool slotHasFullBit =
+        m_InstanceDirtyAllSlots[m_FrameSlot] || TestBit(m_InstanceDirtyBits[m_FrameSlot], instanceIndex);
+    if (m_TransformStream.IsInitialized() && !slotHasFullBit &&
+        !TestBit(m_InstanceNeedsPrevSyncBits[m_FrameSlot], instanceIndex))
+    {
+        auto& pending = m_PendingTransformRecords[m_FrameSlot];
+        bool updatedExisting = false;
+        const RetainedTransformRecordGPU rec = PackRetainedTransformRecord(
+            instanceIndex, 1u, transform, boundingCenter, boundingRadius, sectorPacked0, sectorPacked1,
+            kRetainedTransformDefaultFlags);
+        for (RetainedTransformRecordGPU& existing : pending)
+        {
+            if ((existing.slotAndSpan & 0x00FFFFFFu) == instanceIndex)
+            {
+                existing = rec;
+                updatedExisting = true;
+                break;
+            }
+        }
+        if (!updatedExisting)
+            pending.push_back(rec);
+
+        if (m_ScatterHotEnabled)
+            m_PendingScatterHotSlots[m_FrameSlot].push_back(instanceIndex);
+
+        for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+        {
+            if (s != m_FrameSlot && !m_InstanceDirtyAllSlots[s])
+                SetBit(m_InstanceNeedsPrevSyncBits[s], instanceIndex);
+        }
+        return true;
+    }
+
+    if (m_TransformStream.IsInitialized())
+    {
+        ClearPendingTransformForSlot(m_FrameSlot, instanceIndex);
+        MarkInstanceDirtySingleSlot(m_FrameSlot, instanceIndex);
+        for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+        {
+            if (s != m_FrameSlot && !m_InstanceDirtyAllSlots[s])
+                SetBit(m_InstanceNeedsPrevSyncBits[s], instanceIndex);
+        }
+    }
+    else
+    {
+        MarkInstanceDirtyAllSlots(instanceIndex);
+        for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+            m_InstancesDirtySlots[s] = true;
+    }
+    return false;
 }
 
 void GPUScene::SetInstanceFarSphere(uint32_t instanceIndex, const GPUFarSphere& sphere)
@@ -1141,6 +1372,28 @@ void GPUScene::EndFrame()
 
 // ── RenderGraph arm ──────────────────────────────────────────────────────────────────
 
+bool GPUScene::DeclarePendingTransformScatter(RenderGraph::RGFrame& frame, const GPUSceneFrameRG& sceneRG,
+                                            const int32_t phase)
+{
+    auto& pending = m_PendingTransformRecords[m_FrameSlot];
+    if (pending.empty() || !m_TransformStream.IsInitialized() || !sceneRG.Instances.IsValid())
+        return false;
+
+    const uint32_t capacity = m_Frames[m_FrameSlot].instanceCapacity;
+    if (!m_TransformStream.DeclareScatterPass(frame, sceneRG.Instances, pending, capacity,
+                                              "GPUScene.RetainedTransformScatter", phase))
+    {
+        return false;
+    }
+
+    const uint64_t recordCount = static_cast<uint64_t>(pending.size());
+    m_TransformScatterRecordCountTotal.fetch_add(recordCount, std::memory_order_relaxed);
+    m_TransformScatterBytesTotal.fetch_add(recordCount * sizeof(RetainedTransformRecordGPU),
+                                           std::memory_order_relaxed);
+    pending.clear();
+    return true;
+}
+
 GPUScene::GPUSceneFrameRG GPUScene::ImportFrameResources(RenderGraph::RGFrame& frame) const
 {
     GPUSceneFrameRG out;
@@ -1346,7 +1599,8 @@ void GPUScene::CreateInstanceBuffers(uint32_t slot)
         const size_t kMinInstanceBufferSize = 1024;
         // ShaderDeviceAddress: instanced vertex shaders read this through GL_EXT_buffer_reference
         // (instance_io.glsl GE_INSTANCED path). Without BDA, consumers bind it as an SSBO.
-        uint32_t usage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Storage | BufferUsage::TransferDst);
+        uint32_t usage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Storage |
+                                               BufferUsage::TransferDst | BufferUsage::TransferSrc);
         if (m_Device->GetCapabilities().supportsBufferDeviceAddress)
             usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
         frame.instanceBuffer = CreateSlotBuffer(*m_Device, kMinInstanceBufferSize, sizeof(GPUInstance),
@@ -1494,6 +1748,10 @@ void GPUScene::UpdateGPUBuffers()
         if (m_InstanceDirtyAllSlots[m_FrameSlot])
         {
             uploadRange(0u, instanceTotal);
+            m_PendingTransformRecords[m_FrameSlot].clear();
+            m_PendingScatterHotSlots[m_FrameSlot].clear();
+            std::fill(m_InstanceNeedsPrevSyncBits[m_FrameSlot].begin(),
+                      m_InstanceNeedsPrevSyncBits[m_FrameSlot].end(), 0ull);
         }
         else
         {
@@ -1533,10 +1791,42 @@ void GPUScene::UpdateGPUBuffers()
             m_Device->UpdateBufferRanges(GetFarSphereBuffer(), m_FarSphereUploadRanges);
         m_InstanceUploadBytesTotal.fetch_add(uploadedBytes, std::memory_order_relaxed);
         for (uint32_t word : m_InstanceDirtyWords[m_FrameSlot])
+        {
             m_InstanceDirtyBits[m_FrameSlot][word] = 0;
+            if (word < m_InstanceNeedsPrevSyncBits[m_FrameSlot].size())
+                m_InstanceNeedsPrevSyncBits[m_FrameSlot][word] = 0;
+        }
         m_InstanceDirtyWords[m_FrameSlot].clear();
         m_InstanceDirtyAllSlots[m_FrameSlot] = false;
         m_InstancesDirtySlots[m_FrameSlot] = false;
+    }
+
+    if (!m_PendingScatterHotSlots[m_FrameSlot].empty())
+    {
+        if (m_ScatterHotEnabled && GetScatterHotBuffer().IsValid())
+        {
+            auto& hotSlots = m_PendingScatterHotSlots[m_FrameSlot];
+            std::sort(hotSlots.begin(), hotSlots.end());
+            hotSlots.erase(std::unique(hotSlots.begin(), hotSlots.end()), hotSlots.end());
+            m_ScatterHotUploadRanges.clear();
+            uint64_t hotBytesTotal = 0;
+            const uint32_t instanceTotal = static_cast<uint32_t>(m_ScatterHot.size());
+            for (const uint32_t idx : hotSlots)
+            {
+                if (idx >= instanceTotal)
+                    continue;
+                const size_t hotOffset = static_cast<size_t>(idx) * sizeof(GPUInstanceScatterHot);
+                m_ScatterHotUploadRanges.push_back(
+                    {hotOffset, sizeof(GPUInstanceScatterHot), m_ScatterHot.data() + idx});
+                hotBytesTotal += sizeof(GPUInstanceScatterHot);
+            }
+            if (!m_ScatterHotUploadRanges.empty())
+            {
+                m_Device->UpdateBufferRanges(GetScatterHotBuffer(), m_ScatterHotUploadRanges);
+                m_InstanceUploadBytesTotal.fetch_add(hotBytesTotal, std::memory_order_relaxed);
+            }
+        }
+        m_PendingScatterHotSlots[m_FrameSlot].clear();
     }
 
     // The mesh GPU table holds exactly m_MaxMeshes rows (CreateBuffers sizes it
