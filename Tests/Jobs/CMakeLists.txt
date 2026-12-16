@@ -46,7 +46,10 @@ add_executable(JobSystemTests ${JOB_SYSTEM_TEST_SOURCES})
 target_sources(JobSystemTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Memory/Source/AllocationHook.cpp)
 target_include_directories(JobSystemTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Memory/Testing)
 # The blocking-capability contract uses Platform's header-only thread helper.
-target_include_directories(JobSystemTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Include)
+target_include_directories(JobSystemTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/Engine/Include
+    ${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include
+)
 
 # C6326 fires on EXPECT_EQ(constant, constant) — gtest expands the macro into
 # a helper whose both operands SAL-analyses as constant when the test uses
@@ -88,6 +91,7 @@ set_tests_properties(JobSystemUnitTests PROPERTIES
 if(ENABLE_SCRIPTING)
     add_executable(ScriptsProjectFileTests ScriptsProjectFileTests.cpp)
     target_compile_features(ScriptsProjectFileTests PRIVATE cxx_std_20)
+    target_include_directories(ScriptsProjectFileTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests)
     target_link_libraries(ScriptsProjectFileTests PRIVATE Engine GTest::gtest GTest::gtest_main)
     ge_set_output_tests(ScriptsProjectFileTests)
     ge_stage_runtime_dependencies(ScriptsProjectFileTests)
