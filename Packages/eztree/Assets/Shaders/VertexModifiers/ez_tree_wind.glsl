@@ -32,6 +32,8 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
 
     float heightScale = max(Mat.uParams2.z, 0.001);
     float height01 = clamp((position.y - Mat.uParams2.w) / heightScale, 0.0, 1.0);
+    if (height01 <= 0.0)
+        return position;
     float trunkWeight = height01 * height01 * (3.0 - 2.0 * height01);
     float branchWeight = pow(height01, 1.35);
 
@@ -44,9 +46,12 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     baseWind.gustScale = max(Mat.uParams2.y, 0.001);
     vec3 treeWorld = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
     GE_ResolvedWind resolved = GE_ResolveWeatherWind(treeWorld, baseWind);
-    vec3 wind = vec3(dot(resolved.velocity, normalize(basis[0])),
-                     dot(resolved.velocity, normalize(basis[1])),
-                     dot(resolved.velocity, normalize(basis[2]))) * strengthScale;
+    vec3 invBasisLen = vec3(inversesqrt(dot(basis[0], basis[0])),
+                            inversesqrt(dot(basis[1], basis[1])),
+                            inversesqrt(dot(basis[2], basis[2])));
+    vec3 wind = vec3(dot(resolved.velocity, basis[0]),
+                     dot(resolved.velocity, basis[1]),
+                     dot(resolved.velocity, basis[2])) * invBasisLen * strengthScale;
 
     float time = inst.deformationTimeSeconds * resolved.frequency;
     float spatialScale = resolved.gustScale;
@@ -72,12 +77,15 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     float edgeFlutter = 0.35;
 #endif
 
-    float windMagnitude = length(wind);
-    if (windMagnitude <= 0.0001)
+    float windMagSq = dot(wind, wind);
+    if (windMagSq <= 1e-8)
         return position;
 
-    vec3 windDir = wind / windMagnitude;
-    vec3 lateralDir = normalize(vec3(-windDir.z, 0.0, windDir.x) + vec3(0.0001, 0.0, 0.0));
+    float invWindMag = inversesqrt(windMagSq);
+    float windMagnitude = windMagSq * invWindMag;
+    vec3 windDir = wind * invWindMag;
+    vec2 lateralXZ = vec2(-windDir.z, windDir.x) + vec2(0.0001, 0.0);
+    vec3 lateralDir = vec3(lateralXZ.x, 0.0, lateralXZ.y) * inversesqrt(dot(lateralXZ, lateralXZ));
 
     float slowGust = sin(time * 0.37 + spatial * 0.55 + treeSeed * 6.2831);
     float mainWave = sin(time + spatial + slowGust * 0.45);

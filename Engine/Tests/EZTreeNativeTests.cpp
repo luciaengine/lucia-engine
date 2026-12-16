@@ -26,7 +26,12 @@
 #include "EZTreeECS/Systems/EZTreeExtractionSystem.h"
 #include "EZTreeECS/Systems/RegisterEZTreeSystems.h"
 #include "PluginAPI/EnginePlugin.h"
+#include "Rendering/Materials/MaterialBuildContext.h"
+#include "Rendering/Materials/MaterialBuildService.h"
+#include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "StagedTestPaths.h"
 #include "TemporaryWorkspaceEngineFixture.h"
 #include "Types/StringUtils.h"
 
@@ -35,6 +40,8 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -1105,4 +1112,109 @@ TEST_F(TreeWithoutDeviceTest, AFrameOverATreeRunsItsSystems)
     const auto* composed = world->GetComponent<Components::WorldTransform>(entity);
     ASSERT_NE(composed, nullptr);
     EXPECT_NE(composed->Version, 0u) << "the frame did not run the transform hierarchy system";
+}
+
+namespace
+{
+
+std::string ReadShaderSourceFile(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    return std::string{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+bool FragmentSpirVCallsFunction(const Rendering::MaterialBuildResult& built, const std::string& fn)
+{
+    if (!built.package)
+        return false;
+    const auto it = built.package->stageBytes.find("fs");
+    if (it == built.package->stageBytes.end())
+        return false;
+    const std::string needle = fn + "(";
+    return std::search(it->second.begin(), it->second.end(), needle.begin(), needle.end()) != it->second.end();
+}
+
+} // namespace
+
+TEST(EZTreeShaderContract, LeavesDepthOnlySkipsShadingMapsAndWindGuardsGlobalVolumes)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string leaves = ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/Surfaces/ez_tree_leaves.glsl");
+    const std::string wind = ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl");
+    const std::string weather =
+        ReadShaderSourceFile(repoRoot / "Engine/Modules/Rendering/Shaders/Includes/weather_wind_resolve.glsl");
+    ASSERT_FALSE(leaves.empty());
+    ASSERT_FALSE(wind.empty());
+    ASSERT_FALSE(weather.empty());
+
+    // Leaves must gate shading-only texture fetches behind !GE_DEPTH_ONLY_FRAGMENT && !GE_MOTION_VECTORS
+    // and branch on uniform Mat.AlbedoCoverageKept to skip derivative/tail math when coverage is baked.
+    const size_t guardPos = leaves.find("#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)");
+    const size_t baseColorPos = leaves.find("o.baseColor");
+    const size_t mrPos = leaves.find("texture(metallicRoughnessMap");
+    const size_t aoPos = leaves.find("texture(aoMap");
+    const size_t normalPos = leaves.find("texture(normalMap");
+    EXPECT_NE(guardPos, std::string::npos);
+    EXPECT_GT(baseColorPos, guardPos);
+    EXPECT_GT(mrPos, guardPos);
+    EXPECT_GT(aoPos, guardPos);
+    EXPECT_GT(normalPos, guardPos);
+    EXPECT_NE(leaves.find("if (Mat.AlbedoCoverageKept != 0u)"), std::string::npos);
+
+    // Wind modifier must early-out rigid base vertices and avoid repeated normalize()/length().
+    const size_t heightGatePos = wind.find("if (height01 <= 0.0)");
+    EXPECT_NE(heightGatePos, std::string::npos);
+    const size_t resolvePos = wind.find("GE_ResolveWeatherWind");
+    EXPECT_LT(heightGatePos, resolvePos);
+    EXPECT_NE(wind.find("inversesqrt"), std::string::npos);
+
+    // Weather wind lookup must read spatially varying UBO vectors only for bounded volumes (gust.w < 0.5).
+    const size_t globalCheckPos = weather.find("if (gust.w < 0.5)");
+    const size_t centerLoadPos = weather.find("vec4 center = GE_WEATHER_LIGHT.uWeatherWind[base];");
+    ASSERT_NE(globalCheckPos, std::string::npos);
+    ASSERT_NE(centerLoadPos, std::string::npos);
+    EXPECT_GT(centerLoadPos, globalCheckPos);
+
+    if (!Rendering::ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "no shader compiler in this build";
+
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+                          ("ge_eztree_shader_contract_" + GUID::Generate().ToString());
+    std::filesystem::create_directories(tempRoot);
+    struct TempGuard
+    {
+        std::filesystem::path Path;
+        ~TempGuard()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(Path, ec);
+        }
+    } guard{tempRoot};
+
+    MaterialDocument doc = EZTreeECS::MakeLeafRuntimeMaterialShape();
+
+    Rendering::MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.CacheRoot = tempRoot / "Shaders";
+    context.PackageShaderDirs.push_back(
+        ApplicationPaths::GetExecutableDirectory() / "TestData" / "Packages" / "eztree" / "Assets" / "Shaders");
+
+    const Rendering::MaterialKeyword baseKeywords =
+        Rendering::MaterialKeyword::AlphaTest | Rendering::MaterialKeyword::Instanced |
+        Rendering::MaterialKeyword::HasVertexMod;
+    const Rendering::VertexAttributeFlags meshFlags = Rendering::VertexAttributeFlags::StandardMesh |
+                                                      Rendering::VertexAttributeFlags::HasTangent |
+                                                      Rendering::VertexAttributeFlags::HasUV1;
+
+    const auto colorBuilt = Rendering::BuildMaterialToShaderPackage(
+        doc, tempRoot / "leaves.material", "ez_tree_leaves_color", context, Rendering::ShaderSourceKind::SpirV,
+        baseKeywords | Rendering::MaterialKeyword::ForwardPlus, meshFlags);
+    ASSERT_NE(colorBuilt.package, nullptr);
+    EXPECT_TRUE(FragmentSpirVCallsFunction(colorBuilt, "GE_DecodeTangentNormal"));
+
+    const auto depthBuilt = Rendering::BuildMaterialToShaderPackage(
+        doc, tempRoot / "leaves.material", "ez_tree_leaves_depth", context, Rendering::ShaderSourceKind::SpirV,
+        baseKeywords | Rendering::MaterialKeyword::DepthOnlyFragment, meshFlags);
+    ASSERT_NE(depthBuilt.package, nullptr);
+    EXPECT_FALSE(FragmentSpirVCallsFunction(depthBuilt, "GE_DecodeTangentNormal"));
 }

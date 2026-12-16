@@ -42,33 +42,52 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
 
     vec2 uvAlbedo = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
-    vec2 uvMR = GE_TransformUV(sIn.uv0, sIn.textureST[2], sIn.textureST2[2]);
-    vec2 uvNormal = GE_TransformUV(sIn.uv0, sIn.textureST[1], sIn.textureST2[1]);
 
     // A far leaf reads the last levels, where the filtered alpha falls under the cutoff. There the
     // coverage test compares the alpha with the leaf's seed (UV1.x). The alpha of that test keeps at
     // least 32 texels across, so a passing leaf keeps a leaf shape. The color keeps the sampler's
     // own level, because a finer color level makes far leaves grainy. Depth-only variants read no
     // color, so they make one sample. An albedo map that keeps its alpha coverage in each mip
-    // (TextureCook) needs neither: the cutoff test at the sampler's own level keeps the coverage.
-    vec2 uvDx = dFdx(uvAlbedo);
-    vec2 uvDy = dFdy(uvAlbedo);
-    bool coverageKept = Mat.AlbedoCoverageKept != 0u;
-    float footprint = GE_MaskCoverageMajorFootprint(uvDx, uvDy, GE_MATERIAL_MIP_BIAS);
-    float tailWeight = coverageKept ? 0.0 : GE_MaskCoverageTailWeight(footprint);
-    bool boundShape = !coverageKept && footprint > kFoliageShapeFootprint;
-    float shapeGradient = kFoliageShapeFootprint * exp2(-GE_MATERIAL_MIP_BIAS);
-    vec2 shapeDx = boundShape ? vec2(shapeGradient, 0.0) : uvDx;
-    vec2 shapeDy = boundShape ? vec2(0.0, shapeGradient) : uvDy;
-    vec4 shapeSample = textureGrad(albedoMap, uvAlbedo, shapeDx, shapeDy);
-    vec4 albedo = shapeSample;
-    if (boundShape)
-        albedo = textureGrad(albedoMap, uvAlbedo, uvDx, uvDy);
+    // (TextureCook) needs neither: skip derivatives/tail math and read the mip-filtered alpha directly.
+    float tailWeight = 0.0;
+    vec4 shapeSample;
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+    vec2 uvDx = vec2(0.0);
+    vec2 uvDy = vec2(0.0);
+    bool boundShape = false;
+#endif
+    if (Mat.AlbedoCoverageKept != 0u)
+    {
+        shapeSample = texture(albedoMap, uvAlbedo);
+    }
+    else
+    {
+#if defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS)
+        vec2 uvDx = dFdx(uvAlbedo);
+        vec2 uvDy = dFdy(uvAlbedo);
+        bool boundShape = false;
+#else
+        uvDx = dFdx(uvAlbedo);
+        uvDy = dFdy(uvAlbedo);
+#endif
+        float footprint = GE_MaskCoverageMajorFootprint(uvDx, uvDy, GE_MATERIAL_MIP_BIAS);
+        tailWeight = GE_MaskCoverageTailWeight(footprint);
+        boundShape = footprint > kFoliageShapeFootprint;
+        float shapeGradient = kFoliageShapeFootprint * exp2(-GE_MATERIAL_MIP_BIAS);
+        vec2 shapeDx = boundShape ? vec2(shapeGradient, 0.0) : uvDx;
+        vec2 shapeDy = boundShape ? vec2(0.0, shapeGradient) : uvDy;
+        shapeSample = textureGrad(albedoMap, uvAlbedo, shapeDx, shapeDy);
+    }
+    o.opacity = GE_MaskCoverageLeafOpacity(GE_EZTreeLeafAlpha(shapeSample), Mat.uBaseColor.a,
+                                              clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, sIn.uv1.x);
+
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+    vec2 uvMR = GE_TransformUV(sIn.uv0, sIn.textureST[2], sIn.textureST2[2]);
+    vec2 uvNormal = GE_TransformUV(sIn.uv0, sIn.textureST[1], sIn.textureST2[1]);
+    vec4 albedo = boundShape ? textureGrad(albedoMap, uvAlbedo, uvDx, uvDy) : shapeSample;
     float colorTrust = max(smoothstep(0.45, 0.95, GE_EZTreeLeafAlpha(albedo)), tailWeight);
     vec3 leafColor = mix(Mat.uBaseColor.rgb, albedo.rgb, colorTrust);
     o.baseColor = leafColor * Mat.uBaseColor.rgb;
-    o.opacity = GE_MaskCoverageLeafOpacity(GE_EZTreeLeafAlpha(shapeSample), Mat.uBaseColor.a,
-                                              clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, sIn.uv1.x);
 
     vec4 mr = texture(metallicRoughnessMap, uvMR);
     o.roughness = mr.g * Mat.uParams0.y;
@@ -85,6 +104,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.normalWS = normalize(sIn.TBN * tn);
 #else
     o.normalWS = normalize(sIn.normalWS);
+#endif
 #endif
 
     return o;

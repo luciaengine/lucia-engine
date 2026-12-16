@@ -37,19 +37,20 @@ GE_ResolvedWind GE_ResolveWeatherWind(vec3 world, GE_ResolvedWind wind)
     for (int i = 0; i < count; ++i)
     {
         int base = i * 7;
-        vec4 center = GE_WEATHER_LIGHT.uWeatherWind[base];
-        vec4 axisX = GE_WEATHER_LIGHT.uWeatherWind[base + 1];
-        vec4 axisY = GE_WEATHER_LIGHT.uWeatherWind[base + 2];
-        vec4 axisZ = GE_WEATHER_LIGHT.uWeatherWind[base + 3];
         vec4 target = GE_WEATHER_LIGHT.uWeatherWind[base + 4];
         vec4 gust = GE_WEATHER_LIGHT.uWeatherWind[base + 5];
         vec4 mode = GE_WEATHER_LIGHT.uWeatherWind[base + 6];
-        vec3 delta = world - center.xyz;
-        vec3 p = vec3(dot(delta, axisX.xyz), dot(delta, axisY.xyz), dot(delta, axisZ.xyz));
-        vec3 extent = max(vec3(axisX.w, axisY.w, axisZ.w), vec3(0.001));
-        float distanceOutside = 0.0;
+        float spatial = 1.0;
         if (gust.w < 0.5)
         {
+            vec4 center = GE_WEATHER_LIGHT.uWeatherWind[base];
+            vec4 axisX = GE_WEATHER_LIGHT.uWeatherWind[base + 1];
+            vec4 axisY = GE_WEATHER_LIGHT.uWeatherWind[base + 2];
+            vec4 axisZ = GE_WEATHER_LIGHT.uWeatherWind[base + 3];
+            vec3 delta = world - center.xyz;
+            vec3 p = vec3(dot(delta, axisX.xyz), dot(delta, axisY.xyz), dot(delta, axisZ.xyz));
+            vec3 extent = max(vec3(axisX.w, axisY.w, axisZ.w), vec3(0.001));
+            float distanceOutside = 0.0;
             if (mode.x < 0.5)
                 distanceOutside = length(max(abs(p) - extent, vec3(0.0)));
             else if (mode.x < 1.5)
@@ -65,9 +66,9 @@ GE_ResolvedWind GE_ResolveWeatherWind(vec3 world, GE_ResolvedWind wind)
                 distanceOutside = mode.x < 2.5 ? max(0.0, length(vec2(length(p.xz), y)) - radius) :
                     length(vec2(max(length(p.xz) - radius, 0.0), y));
             }
+            spatial = distanceOutside <= 0.0 ? 1.0 :
+                      1.0 - smoothstep(0.0, max(center.w, 0.00001), distanceOutside);
         }
-        float spatial = distanceOutside <= 0.0 ? 1.0 :
-                        1.0 - smoothstep(0.0, max(center.w, 0.00001), distanceOutside);
         float influence = target.w * spatial;
         if (influence <= 0.0) continue;
         if (mode.y > 0.5)
