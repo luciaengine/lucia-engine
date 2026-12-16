@@ -301,7 +301,6 @@ jobs:
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
       VCPKG_MAX_CONCURRENCY: '3'
-      VCPKG_INSTALL_OPTIONS: --clean-packages-after-build;--clean-buildtrees-after-build
     steps:
       - uses: actions/checkout@v4
         with:
@@ -329,8 +328,7 @@ jobs:
           set -euo pipefail
           cmake --preset macos-arm64-ninja -B build/web-host -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF -DBUILD_TOOLS=ON -DBUILD_EDITOR=OFF -DBUILD_PLAYER=OFF \
-            -DENABLE_SCRIPTING=OFF -DVCPKG_MANIFEST_FEATURES=web-validation-tools \
-            "-DVCPKG_INSTALL_OPTIONS=$VCPKG_INSTALL_OPTIONS"
+            -DENABLE_SCRIPTING=OFF -DVCPKG_MANIFEST_FEATURES=web-validation-tools
           cmake --build build/web-host --target ComponentScanner CompileShaderPkgs MaterialVariantCook
       - name: Build the managed Web Editor
         shell: bash
@@ -345,8 +343,7 @@ jobs:
           cmake --preset wasm-release -B build/web-editor -DGE_WEB_MANAGED_EDITOR=ON \
             -DGE_COMPONENT_SCANNER_EXECUTABLE="$PWD/build/web-host/bin/Release/Tools/ComponentScanner" \
             -DGE_WEB_SHADERPKG_DIR="$PWD/build/web-host/Shaders" \
-            -DGE_WEB_MATERIAL_COOK="$PWD/build/web-host/bin/Release/Tools/MaterialVariantCook" \
-            "-DVCPKG_INSTALL_OPTIONS=$VCPKG_INSTALL_OPTIONS"
+            -DGE_WEB_MATERIAL_COOK="$PWD/build/web-host/bin/Release/Tools/MaterialVariantCook"
           cmake --build build/web-editor --target WebEditor
       - name: Save vcpkg binary cache
         if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
