@@ -395,3 +395,53 @@ TEST(TerrainGrassRecipeRow, CancelledDialogsLeaveComponentUnchanged)
     EXPECT_EQ(undo.GetUndoCount(), 0u);
     EXPECT_FLOAT_EQ(world.GetComponent<Components::TerrainGrass>(terrain)->BladeHeight, 0.61f);
 }
+
+TEST(TerrainGrassRecipeRow, QuickPickDropdownLoadsDiscoveredRecipeInOneUndoStep)
+{
+    TestUtils::ScopedTempDir tempDir(TestUtils::MakeUniqueTempDirectory("grass-recipe-quickpick"));
+    {
+        std::ofstream first(tempDir.Path() / "alpha_meadow.grass");
+        first << R"({"name":"Alpha Meadow","bladeHeight":0.88,"bladesPerSquareMeter":55.0})";
+    }
+    {
+        std::ofstream second(tempDir.Path() / "coastal_dune.grass");
+        second << R"({"name":"Coastal Dune","bladeHeight":1.35,"bladesPerSquareMeter":28.0})";
+    }
+
+    ECS::World world;
+    Editor::EditorChangeNotifications notifications;
+    Editor::UndoRedoService undo;
+    UIElement parent;
+    const ECS::EntityHandle terrain = world.CreateEntity();
+    Components::TerrainGrass initial{};
+    initial.BladeHeight = 0.40f;
+    world.AddComponentImmediate(terrain, initial);
+
+    int refreshes = 0;
+    AddTerrainGrassRecipeRow(
+        &parent, &world, terrain, &notifications, &undo, [&refreshes]() { ++refreshes; },
+        GrassRecipeDialogs{.SearchDirs = {tempDir.Path()}});
+
+    Dropdown* quickPick = FindFirst<Dropdown>(parent);
+    ASSERT_NE(quickPick, nullptr);
+    quickPick->SetSelectedIndexWithoutNotify(0);
+    EXPECT_EQ(quickPick->GetSelectedLabel(), "alpha_meadow");
+    quickPick->SetSelectedIndexWithoutNotify(1);
+    EXPECT_EQ(quickPick->GetSelectedLabel(), "coastal_dune");
+    quickPick->SetSelectedIndexWithoutNotify(2);
+    EXPECT_EQ(quickPick->GetSelectedIndex(), -1);
+
+    quickPick->SetSelectedIndex(1);
+
+    const auto* updated = world.GetComponent<Components::TerrainGrass>(terrain);
+    ASSERT_NE(updated, nullptr);
+    EXPECT_FLOAT_EQ(updated->BladeHeight, 1.35f);
+    EXPECT_FLOAT_EQ(updated->BladesPerSquareMeter, 28.0f);
+    EXPECT_EQ(refreshes, 1);
+    EXPECT_EQ(undo.GetUndoCount(), 1u);
+
+    undo.Undo();
+    const auto* reverted = world.GetComponent<Components::TerrainGrass>(terrain);
+    ASSERT_NE(reverted, nullptr);
+    EXPECT_FLOAT_EQ(reverted->BladeHeight, 0.40f);
+}

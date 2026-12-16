@@ -12,7 +12,10 @@
 #include "Logger/Logger.h"
 #include "Platform/Shell.h"
 #include "TerrainGrass/TerrainGrassRecipe.h"
+#include "Types/FlatSet.h"
+#include "UI/Controls/Dropdown.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -27,33 +30,109 @@ namespace
 
 constexpr const char* kRecipeTooltip =
     "Load or save reusable procedural .grass recipe files (JSON or key = value) in one undo step.";
+constexpr const char* kQuickPickTooltip =
+    "Quick-pick a discovered .grass procedural recipe from Foliage/ or Examples/Foliage/ in one undo step.";
 
-std::filesystem::path DefaultGrassRecipeDirectory()
+std::vector<std::filesystem::path> DefaultGrassRecipeSearchDirs()
 {
+    std::vector<std::filesystem::path> dirs;
     std::error_code ec;
-    auto firstExisting = [&ec](const std::filesystem::path& candidate) -> std::filesystem::path
+    auto appendIfDir = [&dirs, &ec](const std::filesystem::path& candidate)
     {
         if (!candidate.empty() && std::filesystem::is_directory(candidate, ec))
-            return candidate;
-        return {};
+            dirs.push_back(candidate);
     };
 
     auto& engine = EngineCore::GetInstance();
     if (engine.IsInitialized())
     {
         const std::filesystem::path projectRoot = engine.GetResolvedAssetRoot();
-        if (auto dir = firstExisting(projectRoot / "Foliage"); !dir.empty())
-            return dir;
-        if (auto dir = firstExisting(projectRoot / "Examples" / "Foliage"); !dir.empty())
-            return dir;
-        if (auto dir = firstExisting(projectRoot); !dir.empty())
-            return dir;
+        appendIfDir(projectRoot / "Foliage");
+        appendIfDir(projectRoot / "Examples" / "Foliage");
     }
 
     const std::filesystem::path installAssets = ApplicationPaths::GetInstallAssetsRoot();
-    if (auto dir = firstExisting(installAssets / "Examples" / "Foliage"); !dir.empty())
-        return dir;
-    return firstExisting(installAssets);
+    appendIfDir(installAssets / "Examples" / "Foliage");
+    return dirs;
+}
+
+std::filesystem::path DefaultGrassRecipeDirectory()
+{
+    const auto dirs = DefaultGrassRecipeSearchDirs();
+    if (!dirs.empty())
+        return dirs.front();
+
+    std::error_code ec;
+    auto& engine = EngineCore::GetInstance();
+    if (engine.IsInitialized())
+    {
+        const std::filesystem::path projectRoot = engine.GetResolvedAssetRoot();
+        if (!projectRoot.empty() && std::filesystem::is_directory(projectRoot, ec))
+            return projectRoot;
+    }
+
+    const std::filesystem::path installAssets = ApplicationPaths::GetInstallAssetsRoot();
+    if (!installAssets.empty() && std::filesystem::is_directory(installAssets, ec))
+        return installAssets;
+    return {};
+}
+
+std::vector<TerrainGrass::GrassRecipeInfo> DiscoverGrassRecipes(const std::vector<std::filesystem::path>& customDirs)
+{
+    const std::vector<std::filesystem::path> dirs =
+        customDirs.empty() ? DefaultGrassRecipeSearchDirs() : customDirs;
+    std::vector<TerrainGrass::GrassRecipeInfo> discovered;
+    FlatSet<std::string> seenPaths;
+    std::error_code ec;
+    for (const std::filesystem::path& dir : dirs)
+    {
+        for (auto& info : TerrainGrass::ListTerrainGrassRecipes(dir))
+        {
+            std::filesystem::path canonical = std::filesystem::weakly_canonical(info.Path, ec);
+            if (ec || canonical.empty())
+                canonical = info.Path.lexically_normal();
+            if (seenPaths.Insert(canonical.generic_string()))
+            {
+                info.Path = canonical;
+                discovered.push_back(std::move(info));
+            }
+        }
+    }
+    std::sort(discovered.begin(), discovered.end(),
+              [](const TerrainGrass::GrassRecipeInfo& a, const TerrainGrass::GrassRecipeInfo& b)
+              { return a.Name < b.Name; });
+    return discovered;
+}
+
+bool ApplyGrassRecipeFromPath(const std::filesystem::path& path,
+                              ECS::World* world,
+                              ECS::EntityHandle terrain,
+                              Editor::EditorChangeNotifications* notifications,
+                              Editor::UndoRedoService* undo,
+                              const std::function<void()>& requestRefresh)
+{
+    if (!world || !terrain.IsValid() || !world->IsValid(terrain) || path.empty())
+        return false;
+
+    Components::TerrainGrass loaded{};
+    if (const auto* existing = world->GetComponent<Components::TerrainGrass>(terrain))
+        loaded = *existing;
+
+    TerrainGrass::GrassRecipeMetadata meta{};
+    std::string error;
+    if (!TerrainGrass::LoadTerrainGrassRecipeFile(path, loaded, &meta, &error))
+    {
+        Logger::Log::Error("TerrainGrass: failed to load recipe '{}': {}", path.string(), error);
+        return false;
+    }
+
+    const std::string label = meta.Name.empty() ? path.stem().string() : meta.Name;
+    InspectorDrag::CommitComponentWithUndo<Components::TerrainGrass>(
+        world, terrain, notifications, undo, "Load grass recipe: " + label,
+        [&loaded](Components::TerrainGrass& grass) { grass = loaded; });
+    if (requestRefresh)
+        requestRefresh();
+    return true;
 }
 
 std::filesystem::path NormalizeGrassSavePath(std::filesystem::path path)
@@ -62,6 +141,35 @@ std::filesystem::path NormalizeGrassSavePath(std::filesystem::path path)
         path.replace_extension(".grass");
     return path;
 }
+
+class GrassRecipeDropdown final : public Dropdown
+{
+  public:
+    GrassRecipeDropdown(const std::vector<TerrainGrass::GrassRecipeInfo>& recipes,
+                        ECS::World* world,
+                        ECS::EntityHandle terrain,
+                        Editor::EditorChangeNotifications* notifications,
+                        Editor::UndoRedoService* undo,
+                        std::function<void()> requestRefresh)
+    {
+        std::vector<Option> options;
+        options.reserve(recipes.size());
+        for (const auto& info : recipes)
+            options.push_back(Option{info.Path.string(), info.Name});
+
+        AddClass("inspector-dropdown");
+        SetNoSelectionText("Choose recipe...");
+        SetOptions(options, -1);
+        SetOnValueChanged(
+            [this, world, terrain, notifications, undo, refresh = std::move(requestRefresh)](const std::string& pathStr)
+            {
+                if (pathStr.empty())
+                    return;
+                ApplyGrassRecipeFromPath(std::filesystem::path(pathStr), world, terrain, notifications, undo, refresh);
+                SetSelectedIndexWithoutNotify(-1);
+            });
+    }
+};
 
 } // namespace
 
@@ -75,6 +183,15 @@ void AddTerrainGrassRecipeRow(UIElement* parent,
 {
     if (!parent)
         return;
+
+    const std::vector<TerrainGrass::GrassRecipeInfo> recipes = DiscoverGrassRecipes(dialogs.SearchDirs);
+    if (!recipes.empty())
+    {
+        InspectorUI::AddFieldRow(
+            parent, "Grass Recipe",
+            std::make_unique<GrassRecipeDropdown>(recipes, world, terrain, notifications, undo, requestRefresh),
+            kQuickPickTooltip);
+    }
 
     const bool customSelect = static_cast<bool>(dialogs.SelectFile);
     std::vector<InspectorUI::ActionButtonSpec> buttons;
@@ -91,26 +208,9 @@ void AddTerrainGrassRecipeRow(UIElement* parent,
             if (picked.empty())
                 return;
 
-            Components::TerrainGrass loaded{};
-            if (const auto* existing = world->GetComponent<Components::TerrainGrass>(terrain))
-                loaded = *existing;
-            TerrainGrass::GrassRecipeMetadata meta{};
-            std::string error;
-            const bool ok = TerrainGrass::LoadTerrainGrassRecipeFile(picked, loaded, &meta, &error);
+            ApplyGrassRecipeFromPath(picked, world, terrain, notifications, undo, requestRefresh);
             if (!customSelect)
                 Platform::ReleaseTransientFiles({picked});
-            if (!ok)
-            {
-                Logger::Log::Error("TerrainGrass: failed to load recipe '{}': {}", picked.string(), error);
-                return;
-            }
-
-            const std::string label = meta.Name.empty() ? picked.stem().string() : meta.Name;
-            InspectorDrag::CommitComponentWithUndo<Components::TerrainGrass>(
-                world, terrain, notifications, undo, "Load grass recipe: " + label,
-                [&loaded](Components::TerrainGrass& grass) { grass = loaded; });
-            if (requestRefresh)
-                requestRefresh();
         }});
     buttons.push_back(InspectorUI::ActionButtonSpec{
         "Save Recipe...",

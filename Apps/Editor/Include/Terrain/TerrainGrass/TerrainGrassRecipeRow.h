@@ -14,11 +14,12 @@ class EditorChangeNotifications;
 class UndoRedoService;
 } // namespace Editor
 
-/// Overridable file dialogs for unit tests driving TerrainGrass recipe load/save.
+/// Overridable file dialogs and search folders for unit tests driving TerrainGrass recipe load/save.
 struct GrassRecipeDialogs
 {
     std::function<std::filesystem::path(const std::filesystem::path& initialDir)> SelectFile;
     std::function<std::filesystem::path(const std::filesystem::path& initialDir)> SaveFile;
+    std::vector<std::filesystem::path> SearchDirs;
 };
 
 /// Adds a "Recipe" row below the TerrainGrass preset picker allowing users to load or save
