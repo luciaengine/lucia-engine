@@ -12,25 +12,23 @@ namespace GameEngine::Engine::Renderer
 {
 namespace
 {
-// Extracts axis scales from the column lengths of WorldTransform::Basis (column-major 3x3).
-Mathematics::Vector3 ExtractBasisScale(const Components::WorldTransform& transform)
+// Extracts axis scales from the column lengths of WorldTransform::Basis.
+Mathematics::Vector3 ResolveContactShadowScale(const Components::WorldTransform& transform)
 {
-    const float* b = transform.Basis.Data();
-    const float sx = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
-    const float sy = std::sqrt(b[3] * b[3] + b[4] * b[4] + b[5] * b[5]);
-    const float sz = std::sqrt(b[6] * b[6] + b[7] * b[7] + b[8] * b[8]);
+    const glm::mat3& m = transform.Basis.GetGLM();
+    const float sx = glm::length(m[0]);
+    const float sy = glm::length(m[1]);
+    const float sz = glm::length(m[2]);
     return {sx > 1e-6f ? sx : 1.0f, sy > 1e-6f ? sy : 1.0f, sz > 1e-6f ? sz : 1.0f};
 }
 
 // Extracts counter-clockwise yaw around +Y from the entity's WorldTransform basis.
 float ExtractYawRadians(const Components::WorldTransform& transform)
 {
-    const float* basis = transform.Basis.Data();
-    const float fwdX = basis[6];
-    const float fwdZ = basis[8];
-    if (fwdX * fwdX + fwdZ * fwdZ < 1e-8f)
+    const glm::vec3 fwd = transform.Basis.GetGLM()[2];
+    if (fwd.x * fwd.x + fwd.z * fwd.z < 1e-8f)
         return 0.0f;
-    return std::atan2(fwdX, fwdZ);
+    return std::atan2(fwd.x, fwd.z);
 }
 } // namespace
 
@@ -45,7 +43,7 @@ ContactShadowWorldSnapshot ContactShadowSystem::ResolveWorld(ECS::World& world)
             if (entity.Bits() >= bestReceiverBits)
                 return;
             bestReceiverBits = entity.Bits();
-            const Mathematics::Vector3 scale = ExtractBasisScale(transform);
+            const Mathematics::Vector3 scale = ResolveContactShadowScale(transform);
             const float cx = static_cast<float>(transform.Position.X);
             const float cy = static_cast<float>(transform.Position.Y);
             const float cz = static_cast<float>(transform.Position.Z);
@@ -77,7 +75,7 @@ ContactShadowWorldSnapshot ContactShadowSystem::ResolveWorld(ECS::World& world)
         .Without<ECS::Disabled>()
         .Each([&](ECS::EntityHandle entity, const Components::ContactShadowCaster& caster,
                   const Components::WorldTransform& transform) {
-            const Mathematics::Vector3 scale = ExtractBasisScale(transform);
+            const Mathematics::Vector3 scale = ResolveContactShadowScale(transform);
             ContactShadowFootprint fp{};
             fp.Center = {static_cast<float>(transform.Position.X), static_cast<float>(transform.Position.Y),
                          static_cast<float>(transform.Position.Z)};

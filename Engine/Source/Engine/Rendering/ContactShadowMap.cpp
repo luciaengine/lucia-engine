@@ -13,12 +13,6 @@ bool Finite(float v) { return std::isfinite(v); }
 bool Finite2(const Mathematics::Vector2& v) { return Finite(v.x) && Finite(v.y); }
 bool Finite3(const Mathematics::Vector3& v) { return Finite(v.x) && Finite(v.y) && Finite(v.z); }
 
-float Smoothstep01(float x)
-{
-    const float t = Math::Clamp01(x);
-    return t * t * (3.0f - 2.0f * t);
-}
-
 // Signed Euclidean distance in 2D to an axis-aligned box centered at the origin with half-extents (hx, hz).
 // Negative inside the box, zero on the boundary, positive outside.
 float SignedDistanceBox2D(float lx, float lz, float hx, float hz)
@@ -27,7 +21,8 @@ float SignedDistanceBox2D(float lx, float lz, float hx, float hz)
     const float dz = std::abs(lz) - hz;
     const float ox = std::max(dx, 0.0f);
     const float oz = std::max(dz, 0.0f);
-    return std::sqrt(ox * ox + oz * oz) + std::min(std::max(dx, dz), 0.0f);
+    const float insideDist = std::max(dx, dz);
+    return std::sqrt(ox * ox + oz * oz) + std::min(insideDist, 0.0f);
 }
 } // namespace
 
@@ -96,7 +91,7 @@ void ContactShadowMap::RasterizeInto(std::span<const ContactShadowFootprint> foo
         const float gapY = std::max(0.0f, fp.Center.y - m_Desc.ReceiverY);
         if (gapY >= m_Desc.MaxCasterGapY)
             continue;
-        const float heightFactor = 1.0f - Smoothstep01(gapY / m_Desc.MaxCasterGapY);
+        const float heightFactor = 1.0f - Math::SmoothStep(0.0f, 1.0f, gapY / m_Desc.MaxCasterGapY);
         const float effectiveOpacity = opacity * heightFactor;
         if (effectiveOpacity <= 1e-4f)
             continue;
@@ -141,7 +136,7 @@ void ContactShadowMap::RasterizeInto(std::span<const ContactShadowFootprint> foo
                 if (sd >= penumbra)
                     continue;
                 // Smooth falloff from full effectiveOpacity inside the footprint to 0 at sd == penumbra.
-                const float falloff = (sd <= 0.0f) ? 1.0f : (1.0f - Smoothstep01(sd * invPenumbra));
+                const float falloff = (sd <= 0.0f) ? 1.0f : (1.0f - Math::SmoothStep(0.0f, 1.0f, sd * invPenumbra));
                 const float contrib = effectiveOpacity * falloff;
                 float& dst = targetOcclusion[rowBase + static_cast<size_t>(tx)];
                 // Multiplicative visibility accumulation: vis_new = vis_old * (1 - contrib).
@@ -194,9 +189,9 @@ float ContactShadowMap::SampleWorld(float worldX, float worldZ) const
     const float o01 = m_CompositeOcclusion[static_cast<size_t>(z1) * m_Width + x0];
     const float o11 = m_CompositeOcclusion[static_cast<size_t>(z1) * m_Width + x1];
 
-    const float o0 = o00 + (o10 - o00) * tx;
-    const float o1 = o01 + (o11 - o01) * tx;
-    const float occlusion = Math::Clamp01(o0 + (o1 - o0) * tz);
+    const float o0 = Math::Lerp(o00, o10, tx);
+    const float o1 = Math::Lerp(o01, o11, tx);
+    const float occlusion = Math::Clamp01(Math::Lerp(o0, o1, tz));
     return 1.0f - occlusion;
 }
 

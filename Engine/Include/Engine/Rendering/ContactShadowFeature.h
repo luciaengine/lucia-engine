@@ -5,10 +5,11 @@
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Types/FlatMap.h"
 
 #include <cstdint>
-#include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
@@ -45,7 +46,7 @@ struct ContactShadowGpuBinding
 class ContactShadowFeature final : public IRenderFeature
 {
 public:
-    ~ContactShadowFeature() override;
+    ~ContactShadowFeature() override = default;
 
     void SyncWorld(RenderServices& services, uint64_t worldId, const ContactShadowWorldSnapshot& snapshot);
     void ClearWorld(uint64_t worldId);
@@ -74,16 +75,13 @@ private:
         uint64_t Revision = 0u;
         uint64_t UploadedRevision = 0u;
         std::vector<uint8_t> PendingBytes;
-        Rendering::TextureHandle GpuTexture{};
-        uint32_t GpuWidth = 0u;
-        uint32_t GpuHeight = 0u;
+        std::string PoolName;
+        Rendering::TextureHandle LastPhysicalHandle{};
     };
-
-    void ReleaseGpuTexture(WorldState& state);
 
     RenderServices* m_Services = nullptr;
     mutable std::mutex m_Mutex;
-    std::map<uint64_t, WorldState> m_Worlds;
+    FlatMap<uint64_t, WorldState> m_Worlds;
 };
 
 } // namespace GameEngine::Engine::Renderer

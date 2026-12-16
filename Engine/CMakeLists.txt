@@ -2782,6 +2782,7 @@ endif()
                 Tests/OceanShaderPackageTests.cpp
                 Tests/OceanSplineRasterTests.cpp
                 Tests/WaterRippleFeatureGpuTests.cpp
+                Tests/ContactShadowApplyGpuTests.cpp
                 Tests/LightPhotometryTests.cpp
                 Tests/AmbientLightSystemTests.cpp
                 Tests/IblShaderContractTests.cpp

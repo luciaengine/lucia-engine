@@ -1,0 +1,50 @@
+#version 450
+
+// Applies the per-world analytical 2D footprint contact-shadow map (R8_UNORM visibility)
+// into View.GTAO (rgba16f: rgb = bent normal or zero sentinel, a = visibility).
+// Works both standalone (when GTAO/RTAO is disabled) and composited on top of GTAO/RTAO.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(set = 0, binding = 1) uniform sampler2D uContactShadowMap;
+layout(set = 0, binding = 2) uniform sampler2D uAOIn;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uAOOut;
+
+layout(push_constant) uniform ContactShadowPC
+{
+    vec4 boundsXZ;       // minX, minZ, 1 / spanX, 1 / spanZ
+    vec4 receiverParams; // receiverY, heightTolerance, edgeFadeUV, strength
+    uint hasAOIn;        // 1 = composite with uAOIn, 0 = standalone (0,0,0,vis)
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} pc;
+
+#include "AmbientOcclusion/gtao_geometry.glsl"
+#include "Includes/contact_shadow_sample.glsl"
+#include "Includes/view_origin.glsl"
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uAOOut);
+    if (px.x >= size.x || px.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(size);
+    vec4 baseAO = (pc.hasAOIn != 0u) ? textureLod(uAOIn, uv, 0.0) : vec4(0.0, 0.0, 0.0, 1.0);
+
+    float rawDepth = texelFetch(uDepth, px, 0).r;
+    if (rawDepth <= 0.0)
+    {
+        imageStore(uAOOut, px, baseAO);
+        return;
+    }
+
+    vec3 viewPos = GE_GtaoPosition(uv, rawDepth);
+    vec3 relativePos = (ge_invViewRel * vec4(viewPos, 1.0)).xyz;
+    vec3 worldPos = GE_ViewAbsolutePoint(relativePos);
+    float vis = GE_SampleContactShadow(uContactShadowMap, worldPos, pc.boundsXZ, pc.receiverParams);
+    imageStore(uAOOut, px, vec4(baseAO.rgb, min(baseAO.a, vis)));
+}

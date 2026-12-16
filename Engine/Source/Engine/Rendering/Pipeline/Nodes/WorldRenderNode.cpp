@@ -3,6 +3,7 @@
 
 #include "Core/Time.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
+#include "Engine/Rendering/ContactShadowFeature.h"
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h" // complete type for the feature's inline source members
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
@@ -89,9 +90,10 @@ Rendering::WorldPassViewState ReadWorldPassViewState(Engine::Renderer::RenderSer
 {
     Rendering::WorldPassViewState state;
     const PostProcessSettings& pp = services.GetEffectivePostProcessSettings(view.id, view.worldId);
-    // GTAO is consumed only when an AO PostProcessVolume is active for this view; mirror
-    // AONode's gate so the StandardPBR variant (and the ge_gtao bind) match the producer.
-    state.AmbientOcclusion = pp.IsAOActive();
+    // GTAO is consumed when an AO PostProcessVolume or a ContactShadowReceiver is active for this
+    // view; mirror AONode's gate so the StandardPBR variant (and the ge_gtao bind) match the producer.
+    const auto* contactShadow = services.GetFeature<Engine::Renderer::ContactShadowFeature>();
+    state.AmbientOcclusion = pp.IsAOActive() || (contactShadow && contactShadow->HasReceiver(view.worldId));
     // The height fog is evaluated in every surface's own shader (forward_fog.glsl).
     state.HeightFog = HeightFogKeyword(pp, heightFogParamsPublished) != Rendering::MaterialKeyword::None;
     // DDGI replaces the IBL diffuse term (ibl.glsl), so only an IBL pass takes it, and only while a

@@ -42,6 +42,7 @@ class AONode final : public IRenderPipelineNode
     static Rendering::EffectiveAOMode SelectMode(const PostProcessSettings& settings,
                                                  const Rendering::IDevice* device);
     bool HasRtaoPipeline() const { return m_RtaoPipeline.IsValid(); }
+    bool HasContactShadowPipeline() const { return m_ContactShadowShader.Pipeline.IsValid(); }
 
   private:
     void LoadShaders(Rendering::IDevice* device);
@@ -97,6 +98,7 @@ class AONode final : public IRenderPipelineNode
     bool m_Temporal = true;
     bool m_LoadAttempted = false;
     std::array<Shader, StageCount> m_Shaders{};
+    Shader m_ContactShadowShader{};
     Rendering::ComputePipelineId m_RtaoPipeline{};
     Rendering::DescriptorSetDesc m_RtaoSet0{.debugName = "RTAO.Set0", .transient = true};
     Rendering::TlasSlotHandle m_RtaoTlasSlot{};
