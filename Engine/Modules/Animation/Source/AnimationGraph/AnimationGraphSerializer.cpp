@@ -10,6 +10,7 @@
 #include "Animation/Nodes/Blend2Node.h"
 #include "Animation/Nodes/BlendSpace1DNode.h"
 #include "Animation/Nodes/BlendSpace2DNode.h"
+#include "Animation/Nodes/BoneSpringNode.h"
 #include "Animation/Nodes/ClipPlayerNode.h"
 #include "Animation/Nodes/FABRIKNode.h"
 #include "Animation/Nodes/LayeredBlendNode.h"
@@ -43,6 +44,7 @@ static constexpr const char* kTypeAdditiveBlend = "AdditiveBlend";
 static constexpr const char* kTypeTwoBoneIK = "TwoBoneIK";
 static constexpr const char* kTypeFABRIK = "FABRIK";
 static constexpr const char* kTypeLookAt = "LookAt";
+static constexpr const char* kTypeBoneSpring = "BoneSpring";
 
 static constexpr int32_t kFormatVersion = 1;
 
@@ -306,6 +308,53 @@ json AnimationGraphSerializer::SerializeNode(const AnimGraphNode* node)
         j["maxAngle"] = lookAt->GetMaxAngle();
         j["source"] = SerializeNode(lookAt->GetSource());
     }
+    else if (auto* spring = dynamic_cast<const BoneSpringNode*>(node))
+    {
+        j["type"] = kTypeBoneSpring;
+        j["weight"] = spring->GetWeight();
+        j["parentIndices"] = spring->GetParentIndices();
+
+        const BoneSpringEnvironment& env = spring->GetEnvironment();
+        j["environment"] = {
+            {"gravity", {env.Gravity.x, env.Gravity.y, env.Gravity.z}},
+            {"windVelocity", {env.WindVelocity.x, env.WindVelocity.y, env.WindVelocity.z}},
+            {"maxStepDeltaTime", env.MaxStepDeltaTime},
+            {"maxSubsteps", env.MaxSubsteps},
+            {"teleportDistanceThreshold", env.TeleportDistanceThreshold},
+        };
+
+        json configsJson = json::array();
+        for (const BoneSpringConfig& cfg : spring->GetSolver().GetConfigs())
+        {
+            configsJson.push_back({
+                {"boneIndex", cfg.BoneIndex},
+                {"tipOffset", {cfg.TipOffset.x, cfg.TipOffset.y, cfg.TipOffset.z}},
+                {"stiffness", cfg.Stiffness},
+                {"damping", cfg.Damping},
+                {"mass", cfg.Mass},
+                {"gravityScale", cfg.GravityScale},
+                {"windScale", cfg.WindScale},
+                {"maxAngleRadians", cfg.MaxAngleRadians},
+                {"collisionRadius", cfg.CollisionRadius},
+                {"stretchLimit", cfg.StretchLimit},
+            });
+        }
+        j["configs"] = std::move(configsJson);
+
+        json collidersJson = json::array();
+        for (const BoneSpringCollider& col : spring->GetSolver().GetColliders())
+        {
+            collidersJson.push_back({
+                {"shape", (col.Type == BoneSpringCollider::Shape::Sphere) ? "Sphere" : "Capsule"},
+                {"attachBoneIndex", col.AttachBoneIndex},
+                {"pointA", {col.PointA.x, col.PointA.y, col.PointA.z}},
+                {"pointB", {col.PointB.x, col.PointB.y, col.PointB.z}},
+                {"radius", col.Radius},
+            });
+        }
+        j["colliders"] = std::move(collidersJson);
+        j["source"] = SerializeNode(spring->GetSource());
+    }
 
     return j;
 }
@@ -534,6 +583,95 @@ std::unique_ptr<AnimGraphNode> AnimationGraphSerializer::DeserializeNode(const j
                 j["aimAxis"][0].get<float>(),
                 j["aimAxis"][1].get<float>(),
                 j["aimAxis"][2].get<float>()));
+        }
+
+        if (j.contains("source"))
+        {
+            auto sourceNode = DeserializeNode(j["source"]);
+            if (sourceNode)
+                node->SetSource(std::move(sourceNode));
+        }
+        return node;
+    }
+
+    if (type == kTypeBoneSpring)
+    {
+        auto readVec3 = [](const json& arr, const Mathematics::Vector3& fallback) -> Mathematics::Vector3
+        {
+            if (arr.is_array() && arr.size() == 3)
+            {
+                return Mathematics::Vector3(
+                    arr[0].get<float>(),
+                    arr[1].get<float>(),
+                    arr[2].get<float>());
+            }
+            return fallback;
+        };
+
+        auto node = std::make_unique<BoneSpringNode>();
+        node->SetWeight(j.value("weight", 1.0f));
+        if (j.contains("parentIndices") && j["parentIndices"].is_array())
+            node->SetParentIndices(j["parentIndices"].get<std::vector<int32_t>>());
+
+        if (j.contains("environment") && j["environment"].is_object())
+        {
+            const json& envJ = j["environment"];
+            BoneSpringEnvironment env{};
+            if (envJ.contains("gravity"))
+                env.Gravity = readVec3(envJ["gravity"], env.Gravity);
+            if (envJ.contains("windVelocity"))
+                env.WindVelocity = readVec3(envJ["windVelocity"], env.WindVelocity);
+            env.MaxStepDeltaTime = envJ.value("maxStepDeltaTime", env.MaxStepDeltaTime);
+            env.MaxSubsteps = envJ.value("maxSubsteps", env.MaxSubsteps);
+            env.TeleportDistanceThreshold = envJ.value("teleportDistanceThreshold", env.TeleportDistanceThreshold);
+            node->SetEnvironment(env);
+        }
+
+        if (j.contains("configs") && j["configs"].is_array())
+        {
+            std::vector<BoneSpringConfig> configs;
+            configs.reserve(j["configs"].size());
+            for (const json& cfgJ : j["configs"])
+            {
+                if (!cfgJ.is_object())
+                    continue;
+                BoneSpringConfig cfg{};
+                cfg.BoneIndex = cfgJ.value("boneIndex", 0u);
+                if (cfgJ.contains("tipOffset"))
+                    cfg.TipOffset = readVec3(cfgJ["tipOffset"], cfg.TipOffset);
+                cfg.Stiffness = cfgJ.value("stiffness", cfg.Stiffness);
+                cfg.Damping = cfgJ.value("damping", cfg.Damping);
+                cfg.Mass = cfgJ.value("mass", cfg.Mass);
+                cfg.GravityScale = cfgJ.value("gravityScale", cfg.GravityScale);
+                cfg.WindScale = cfgJ.value("windScale", cfg.WindScale);
+                cfg.MaxAngleRadians = cfgJ.value("maxAngleRadians", cfg.MaxAngleRadians);
+                cfg.CollisionRadius = cfgJ.value("collisionRadius", cfg.CollisionRadius);
+                cfg.StretchLimit = cfgJ.value("stretchLimit", cfg.StretchLimit);
+                configs.push_back(cfg);
+            }
+            node->SetConfigs(configs);
+        }
+
+        if (j.contains("colliders") && j["colliders"].is_array())
+        {
+            std::vector<BoneSpringCollider> colliders;
+            colliders.reserve(j["colliders"].size());
+            for (const json& colJ : j["colliders"])
+            {
+                if (!colJ.is_object())
+                    continue;
+                BoneSpringCollider col{};
+                const std::string shapeStr = colJ.value("shape", "Capsule");
+                col.Type = (shapeStr == "Sphere") ? BoneSpringCollider::Shape::Sphere : BoneSpringCollider::Shape::Capsule;
+                col.AttachBoneIndex = colJ.value("attachBoneIndex", -1);
+                if (colJ.contains("pointA"))
+                    col.PointA = readVec3(colJ["pointA"], col.PointA);
+                if (colJ.contains("pointB"))
+                    col.PointB = readVec3(colJ["pointB"], col.PointB);
+                col.Radius = colJ.value("radius", col.Radius);
+                colliders.push_back(col);
+            }
+            node->SetColliders(colliders);
         }
 
         if (j.contains("source"))

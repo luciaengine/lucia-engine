@@ -18,7 +18,8 @@ void BoneSpringNode::SetParentIndices(const std::vector<int32_t>& parentIndices)
 
 void BoneSpringNode::SetConfigs(const std::span<const BoneSpringConfig> configs)
 {
-    m_Solver.Configure(configs);
+    const std::vector<BoneSpringCollider> prevColliders = m_Solver.GetColliders();
+    m_Solver.Configure(configs, prevColliders);
 }
 
 void BoneSpringNode::SetColliders(const std::span<const BoneSpringCollider> colliders)
