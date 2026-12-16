@@ -225,4 +225,7 @@ TEST(ProgressiveSkyRefine, TransitionsThroughPreviewRefiningAndConvergedOnLighti
     EXPECT_FLOAT_EQ(stepSize, 11.0f);
     EXPECT_FLOAT_EQ(historyWeight, 0.85f);
     EXPECT_EQ(lightSteps, 8);
+    EXPECT_EQ(ProgressiveSkyViewMarchSteps(first), 64u);
+    EXPECT_EQ(ProgressiveSkyViewMarchSteps(preview), 32u);
+    EXPECT_EQ(ProgressiveSkyViewMarchSteps(converged), 64u);
 }

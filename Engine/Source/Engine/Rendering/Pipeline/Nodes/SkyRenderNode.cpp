@@ -222,7 +222,9 @@ static void FillSkyUBOFromSettings(const Rendering::SkySettings& settings, SkyUB
 }
 
 // The sky UBO a sky-view LUT is baked with, for the LUT's eye position.
-static SkyUBOGPU MakeSkyViewLutSkyUbo(const Rendering::SkySettings& settings, const Mathematics::Vector3& eyePosition)
+// starsUndoCompensation maps to skyPad0 in sky_view_lut.comp and carries the march step count.
+static SkyUBOGPU MakeSkyViewLutSkyUbo(const Rendering::SkySettings& settings, const Mathematics::Vector3& eyePosition,
+                                      uint32_t marchSteps = 64u)
 {
     SkyUBOGPU ubo{};
     FillSkyUBOFromSettings(settings, ubo);
@@ -233,6 +235,7 @@ static SkyUBOGPU MakeSkyViewLutSkyUbo(const Rendering::SkySettings& settings, co
     // (moonDirection / moonIntensity), so neither carries the handover.
     ubo.sunColor = Mathematics::Vector3(settings.sunSourceColor.r, settings.sunSourceColor.g, settings.sunSourceColor.b);
     ubo.sunIntensity = settings.sunSourceIntensity;
+    ubo.starsUndoCompensation = static_cast<float>(marchSteps);
     return ubo;
 }
 
@@ -305,12 +308,16 @@ static float SkyViewLutEyeAltitude(const Rendering::SkySettings& settings, const
 
 // A sky-view LUT's digest: the settings digest and the LUT's eye. On the flat planet a camera
 // moving inside its band leaves the digest unchanged; on a spherical planet a turn of the local up
-// changes it. Two LUTs with the same eye have the same digest.
-static uint64_t SkyViewLutDigest(uint64_t settingsDigest, const Rendering::SkyViewLutEye& eye)
+// changes it. Full-quality (64-step) LUTs with the same eye share the same digest; preview-step
+// bakes carry a distinct digest so the pass refines automatically to 64 steps when scrubbing stops.
+static uint64_t SkyViewLutDigest(uint64_t settingsDigest, const Rendering::SkyViewLutEye& eye,
+                                 uint32_t marchSteps = 64u)
 {
     uint64_t h = settingsDigest;
     MixDigest(h, &eye.Band, sizeof(eye.Band));
     MixDigest(h, &eye.Position, sizeof(eye.Position));
+    if (marchSteps != 64u)
+        MixDigest(h, &marchSteps, sizeof(marchSteps));
     return h;
 }
 
@@ -642,10 +649,13 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
     // sampled-persisted across frames. Dedup-by-handle makes the per-view
     // draw's re-imports land on these same ids.
     const uint64_t digest = ComputeSkyLutSettingsDigest(settings);
+    const Rendering::ProgressiveSkyRefineDecision refineDecision =
+        renderer.AdvanceSkyViewRefine(digest, ctx.Frame.FrameIndex());
+    const uint32_t cameraMarchSteps = Rendering::ProgressiveSkyViewMarchSteps(refineDecision);
     const Rendering::SkyPlanet planet = settings.planet;
     const Mathematics::Vector3 lutCamera = ResolveSkyViewLutCamera(rs, planet);
     const Rendering::SkyViewLutEye lutEye = Rendering::ResolveSkyViewLutEye(lutCamera, planet);
-    const uint64_t skyViewDigest = SkyViewLutDigest(digest, lutEye);
+    const uint64_t skyViewDigest = SkyViewLutDigest(digest, lutEye, cameraMarchSteps);
     const bool transCurrent = renderer.IsTransmittanceCurrentFor(planet);
     const bool multiscatterCurrent = renderer.IsMultiscatterCurrentFor(digest);
     const bool skyViewCurrent = renderer.SkyViewLutState(Rendering::SkyViewLut::Camera).IsCurrentFor(skyViewDigest);
@@ -796,8 +806,8 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
                 p.Read(multiscatter, RenderGraph::RGTextureRead::Sampled);
                 p.Write(skyView, RenderGraph::RGTextureWrite::Storage);
             },
-            [this, rendererPtr, skyPtr, lutEye](RenderGraph::RGContext& c)
-            { RecordCameraSkyViewLut(c, *rendererPtr, skyPtr->GetSettings(), lutEye); });
+            [this, rendererPtr, skyPtr, lutEye, cameraMarchSteps](RenderGraph::RGContext& c)
+            { RecordCameraSkyViewLut(c, *rendererPtr, skyPtr->GetSettings(), lutEye, cameraMarchSteps); });
         // Every later import of a computed LUT claims ShaderResource, so the frame that writes it ends in ShaderReadOnly.
         ctx.Frame.MarkOutput(skyView, RenderGraph::RGImageLayout::ShaderReadOnly);
     }
@@ -1014,7 +1024,8 @@ void SkyRenderNode::PatchHeightFogParamsWithSkyHorizonMean(
 }
 
 void SkyRenderNode::RecordCameraSkyViewLut(RenderGraph::RGContext& c, Rendering::SkyRenderer& renderer,
-                                           const Rendering::SkySettings& s, const Rendering::SkyViewLutEye& eye) const
+                                           const Rendering::SkySettings& s, const Rendering::SkyViewLutEye& eye,
+                                           uint32_t marchSteps) const
 {
     auto* dev = c.GetDevice();
     if (!dev)
@@ -1023,12 +1034,12 @@ void SkyRenderNode::RecordCameraSkyViewLut(RenderGraph::RGContext& c, Rendering:
     void* pSky = dev->MapBuffer(bSky);
     if (!pSky)
         return;
-    const SkyUBOGPU skyUbo = MakeSkyViewLutSkyUbo(s, eye.Position);
+    const SkyUBOGPU skyUbo = MakeSkyViewLutSkyUbo(s, eye.Position, marchSteps);
     std::memcpy(pSky, &skyUbo, sizeof(skyUbo));
     dev->UnmapBuffer(bSky);
     if (RecordSkyViewLut(c, renderer, s, renderer.GetSkyViewLutTexture(), bSky, 0))
         renderer.SkyViewLutState(Rendering::SkyViewLut::Camera)
-            .MarkComputed(SkyViewLutDigest(ComputeSkyLutSettingsDigest(s), eye), SkyViewLutEyeUp(s, eye),
+            .MarkComputed(SkyViewLutDigest(ComputeSkyLutSettingsDigest(s), eye, marchSteps), SkyViewLutEyeUp(s, eye),
                           SkyViewLutEyeAltitude(s, eye));
 }
 

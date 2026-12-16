@@ -229,6 +229,10 @@ void SkyRenderer::ReprovisionAfterDeviceRebuild()
     // recomputes into its fresh texture.
     m_CameraSkyViewLutState.Reset();
     m_SurfaceSkyViewLutState.Reset();
+    m_SkyViewRefineState.Reset();
+    m_LastSkyViewRefineDecision = {};
+    m_LastSkyViewRefineFrame = 0;
+    m_HasSkyViewRefineFrame = false;
     m_MultiscatterComputedOnce = false;
     m_SkyHorizonMeanId = {};
     m_SkyBackdropBlurRingId = {};

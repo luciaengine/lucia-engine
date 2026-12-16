@@ -114,7 +114,8 @@ class SkyRenderNode final : public IRenderPipelineNode
     // Bakes the camera's sky-view LUT, which the sky draws, for `settings` and `eye`, then stamps
     // their digest on it.
     void RecordCameraSkyViewLut(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
-                                const Rendering::SkySettings& settings, const Rendering::SkyViewLutEye& eye) const;
+                                const Rendering::SkySettings& settings, const Rendering::SkyViewLutEye& eye,
+                                uint32_t marchSteps = 64u) const;
     // Bakes the sky-view LUT `lut` for `settings` with the sky UBO at `skyBuffer` + `skyOffset`, which
     // holds the LUT's eye. Returns false when nothing was dispatched.
     bool RecordSkyViewLut(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,

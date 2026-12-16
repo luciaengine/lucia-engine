@@ -9,6 +9,7 @@
 #include "Rendering/Sky/SkySettings.h"
 #include "Rendering/Sky/SkySystem.h"
 #include "Rendering/Sky/StarCatalog.h"
+#include "Rendering/Sky/ProgressiveSkyRefine.h"
 #include "Rendering/Sky/SkyViewLutDigestState.h"
 
 #include <cstddef>
@@ -410,6 +411,21 @@ class SkyRenderer
         return lut == SkyViewLut::Surface ? m_SurfaceSkyViewLutState : m_CameraSkyViewLutState;
     }
 
+    /// Advances the progressive refinement controller for the camera sky-view LUT (deduplicated per
+    /// frame index so multiple pipelines in one frame share the same refinement stage).
+    ProgressiveSkyRefineDecision AdvanceSkyViewRefine(uint64_t settingsDigest, uint64_t frameIndex)
+    {
+        if (m_HasSkyViewRefineFrame && frameIndex == m_LastSkyViewRefineFrame &&
+            m_SkyViewRefineState.HasDigest() && m_SkyViewRefineState.LastDigest() == settingsDigest)
+            return m_LastSkyViewRefineDecision;
+        m_HasSkyViewRefineFrame = true;
+        m_LastSkyViewRefineFrame = frameIndex;
+        m_LastSkyViewRefineDecision = m_SkyViewRefineState.Advance(settingsDigest);
+        return m_LastSkyViewRefineDecision;
+    }
+    const ProgressiveSkyRefineDecision& GetLastSkyViewRefineDecision() const { return m_LastSkyViewRefineDecision; }
+    uint32_t CurrentSkyViewMarchSteps() const { return ProgressiveSkyViewMarchSteps(m_LastSkyViewRefineDecision); }
+
     /// Creates the surface sky-view LUT (the sky over the ground under the camera) on first use. The
     /// renderer owns it beside its digest state, so every window reads the one texture the state
     /// describes. False when the device cannot create it.
@@ -581,6 +597,10 @@ class SkyRenderer
     float m_TransmittanceAtmosphereHeight = 0.0f;
     SkyViewLutDigestState m_CameraSkyViewLutState;
     SkyViewLutDigestState m_SurfaceSkyViewLutState;
+    ProgressiveSkyRefineState m_SkyViewRefineState;
+    ProgressiveSkyRefineDecision m_LastSkyViewRefineDecision{};
+    uint64_t m_LastSkyViewRefineFrame = 0;
+    bool m_HasSkyViewRefineFrame = false;
     float m_SurfaceBakeAltitude = 0.0f;
     // The height the walk moves toward: SkyLightingBakeAltitude held against its own last value.
     float m_SurfaceBakeTarget = 0.0f;

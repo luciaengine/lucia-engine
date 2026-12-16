@@ -112,4 +112,14 @@ inline void ApplyProgressiveRefineToCloudParams(const ProgressiveSkyRefineDecisi
         numStepsLight = std::max(2, numStepsLight / 2);
 }
 
+/// Resolves the raymarch step count for a progressive sky-view LUT dispatch.
+/// Uses full baseSteps when Converged or Refining; halves during interactive Preview.
+inline uint32_t ProgressiveSkyViewMarchSteps(const ProgressiveSkyRefineDecision& decision,
+                                             uint32_t baseSteps = 64u)
+{
+    if (decision.Stage == SkyRefineStage::Preview)
+        return std::max(16u, baseSteps / 2u);
+    return baseSteps;
+}
+
 } // namespace GameEngine::Rendering
