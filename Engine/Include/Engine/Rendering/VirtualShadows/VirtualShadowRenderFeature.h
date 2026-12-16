@@ -90,10 +90,6 @@ class VirtualShadowRenderFeature final : public IRenderFeature
 
   private:
     struct MinMaxState;
-    struct MinMaxDeleter
-    {
-        void operator()(MinMaxState* ptr) const;
-    };
     struct ViewState;
     struct PreparedPage;
 
@@ -116,7 +112,7 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     uint32_t m_LoggedPoolLimit = 0;
     FlatMap<Rendering::ViewId, std::unique_ptr<ViewState>> m_Views;
     std::vector<std::unique_ptr<ViewState>> m_RetiredViews;
-    std::unique_ptr<MinMaxState, MinMaxDeleter> m_MinMax{nullptr, MinMaxDeleter{}};
+    std::shared_ptr<MinMaxState> m_MinMax;
     std::unique_ptr<VirtualShadowSunMask> m_SunMask;
 };
 } // namespace GameEngine::Engine::Renderer

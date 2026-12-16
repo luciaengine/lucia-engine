@@ -138,17 +138,12 @@ constexpr const char* kMinMaxShader = "Shaders/virtual_shadow_tile_minmax.shader
 constexpr uint32_t kMinMaxCellsPerAxis = kVirtualShadowPageTexels / 16u;
 } // namespace
 
-void VirtualShadowRenderFeature::MinMaxDeleter::operator()(MinMaxState* ptr) const
-{
-    delete ptr;
-}
-
 bool VirtualShadowRenderFeature::EnsureMinMaxPipeline()
 {
     if (!m_Device)
         return false;
     if (!m_MinMax)
-        m_MinMax.reset(new MinMaxState());
+        m_MinMax = std::make_shared<MinMaxState>();
     if (!m_MinMax->Pipeline.IsValid())
     {
         Rendering::ShaderPackage package{};
