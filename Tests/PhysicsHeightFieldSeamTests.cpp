@@ -119,7 +119,7 @@ protected:
         settings.numThreads = 1;
         settings.maxBodies = settings.maxBodyPairs = settings.maxContactConstraints = 1024;
         settings.tempAllocatorBytes = 16u * 1024u * 1024u;
-        world = std::make_unique<PhysicsWorld>(settings);
+        world = std::make_unique<PhysicsWorld>(settings, nullptr);
     }
 
     // One page with its first sample at (originX, originZ). Its apron is the surface one sample past each border.

@@ -36,7 +36,6 @@
 #include "PhysicsECS/ContactSurfaceTable.h"
 #include "AssetCore/AssetEvents.h"
 
-#include "Logger/Logger.h"
 #include "Mathematics/RectInt.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/HeightFieldDataProvider.h"
@@ -45,19 +44,11 @@
 #include "PhysicsECS/PhysicsEntityEventCallbacks.h"
 #include "PhysicsECS/PhysicsScriptApi.h"
 #include "PhysicsECS/PhysicsWorldService.h"
-#include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/HeightFieldColliderShape.h"
 #include "PhysicsECS/Components/KinematicBody.h"
 #include "PhysicsECS/Components/MeshColliderShape.h"
 
-#include "Physics/PhysicsWorld.h"
-#include "PhysicsECS/HeightFieldDataProvider.h"
-#include "PhysicsECS/PhysicsEntityEventCallbacks.h"
-#include "PhysicsECS/PhysicsWorldService.h"
-#include "PhysicsECS/PhysicsScriptApi.h"
-#include "PhysicsECS/Components/CharacterController.h"
-#include "PhysicsECS/Components/HeightFieldColliderShape.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
 #include "PhysicsECS/Components/PhysicsColliderOwner.h"
@@ -71,7 +62,6 @@
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PhysicsECS/Systems/PhysicsWorldHooks.h"
 #include "PhysicsECS/Systems/PhysicsWritebackSystem.h"
-#include "PhysicsECS/Components/KinematicBody.h"
 #include "ECS/ChangeFilter.h"
 #include "PhysicsECS/Systems/RegisterPhysicsSystems.h"
 
@@ -107,8 +97,6 @@
 #include "ECSModules/Rendering/Systems/RegisterRenderingSystems.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Scene/SceneIO.h"
-#include "TestTempDir.h"
-#include "Memory/AllocationCountScope.h"
 #include "Memory/Testing/EngineAllocationsCounted.h"
 
 #include <algorithm>
@@ -116,8 +104,6 @@
 #include <cctype>
 #include <cmath>
 #include <compare>
-#include <cstddef>
-#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1025,7 +1011,7 @@ GameEngine::float32 HighestRollOverAWrappedDomeMesh(MeshFloorWrap wrap)
     constexpr float32 kDt = 1.0f / 60.0f;
     const auto domeHeight = [](float32 x, float32 z) { return -(x * x + z * z) / (2.0f * kCurvatureRadius); };
 
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     MeshShapeDef mesh;
     constexpr int32 kSide = 2 * kHalfCells + 1;
     for (int32 z = -kHalfCells; z <= kHalfCells; ++z)
@@ -5048,6 +5034,7 @@ bool GroundUnder(GameEngine::float32 x, GameEngine::float32 z, GameEngine::float
     q.origin = {x, 10000.0f, z};
     q.direction = Vector3(0.0f, -1.0f, 0.0f);
     q.maxDistance = 20000.0f;
+    q.filter.layerMask = 1u << static_cast<uint32>(Layers::Static);
     RayCastResult hit{};
     if (!GameEngine::PhysicsECS::PhysicsWorldService::Get().RayCast(q, hit) || !hit.HasHit())
         return false;
@@ -5290,7 +5277,7 @@ TEST(Physics, APageBodyHoldsTheSamplesOneStepPastItsBordersAsItsApron)
     ASSERT_EQ(pageData.apron.size(), Physics::HeightFieldApronSize(kGrid));
 
     const PagedTE::TiledTerrainData* tiled = PagedTE::TerrainService::Get().GetTiledTerrainData(terrain.Paged.Tiled);
-    const Terrain::HeightfieldData& tile = tiled->Tiles.at(PagedTE::TileCoord{0, 0})->Heightfield;
+    const Terrain::HeightfieldData& tile = tiled->Tiles.at(PagedTE::TileCoord{0, 0})->Heightfield();
     constexpr uint32 kFirst = 128u;
     constexpr uint32 kBefore = kFirst - 1u;
     constexpr uint32 kPast = kFirst + kGrid;
@@ -8724,7 +8711,7 @@ void StepFor(PhysicsWorld& world, int32 steps)
 
 TEST(PhysicsOneWay, BodyFallingOntoPlatformComesToRestOnIt)
 {
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     OneWayContext ctx;
     world.SetContactModifyCallback(&OneWayPredicate, &ctx);
 
@@ -8742,7 +8729,7 @@ TEST(PhysicsOneWay, BodyFallingOntoPlatformComesToRestOnIt)
 
 TEST(PhysicsOneWay, BodyMovingUpwardPassesThrough)
 {
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     OneWayContext ctx;
     world.SetContactModifyCallback(&OneWayPredicate, &ctx);
 
@@ -8762,7 +8749,7 @@ TEST(PhysicsOneWay, DropThroughReleasesABodyAlreadyResting)
     // called again the next update if a contact persists": a rejection decided
     // only at validate time would never be revisited, so a body already resting
     // on the platform could never drop through it.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     OneWayContext ctx;
     world.SetContactModifyCallback(&OneWayPredicate, &ctx);
 
@@ -8778,9 +8765,9 @@ TEST(PhysicsOneWay, DropThroughReleasesABodyAlreadyResting)
     // drop-through is a gameplay-side decision the engine cannot observe, so
     // waking the body is the caller's obligation; see SetContactModifyCallback.
     ctx.DropThrough = true;
-    AABB wakeBox;
-    wakeBox.min = Vector3(-5.0f, -2.0f, -5.0f);
-    wakeBox.max = Vector3(5.0f, 2.0f, 5.0f);
+    WorldBox wakeBox;
+    wakeBox.Center = WorldPosition{0.0, 0.0, 0.0};
+    wakeBox.HalfExtents = Vector3(5.0f, 2.0f, 5.0f);
     world.ActivateBodiesInAABB(wakeBox);
 
     StepFor(world, 120);
@@ -8796,7 +8783,7 @@ TEST(PhysicsOneWay, DropThroughReleasesAnAwakeBodyWithoutANewContactPair)
     // sub-shape pair to validate. Jolt documents that validate "may not be
     // called again the next update if a contact persists", so only the
     // Added/Persisted site can still act — this is what makes it load-bearing.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     int begins = 0;
     int ends = 0;
     int triggers = 0;
@@ -8842,7 +8829,7 @@ TEST(PhysicsOneWay, ValidateAndManifoldReportTheSameNormalDirection)
     // The two call sites derive the normal differently — penetration axis at
     // validate, manifold normal at added/persisted. Assert they agree instead
     // of assuming it.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     OneWayContext ctx;
     world.SetContactModifyCallback(&OneWayPredicate, &ctx);
 
@@ -8859,7 +8846,7 @@ TEST(PhysicsOneWay, ValidateAndManifoldReportTheSameNormalDirection)
 
 TEST(PhysicsOneWay, ClearingTheCallbackRestoresPlainCollision)
 {
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     world.SetContactModifyCallback(nullptr, nullptr);
 
     ASSERT_TRUE(MakeOneWayPlatform(world, 0.0f).IsValid());
@@ -9022,7 +9009,7 @@ float32 MeasureBounceHeight(const GameEngine::Physics::PhysicsMaterial& floorMat
 {
     using namespace GameEngine::Physics;
 
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     MaterialTable table{{PhysicsMaterial{}, floorMaterial, ballMaterial}};
     world.SetContactModifyCallback(&MaterialPredicate, &table);
 
@@ -9094,7 +9081,7 @@ TEST(PhysicsMaterialCombine, FrictionChangesMeasuredSlideDistance)
 
     auto slideDistance = [](float32 floorFriction)
     {
-        PhysicsWorld world(SmallDeterministicSettings());
+        PhysicsWorld world(SmallDeterministicSettings(), nullptr);
         PhysicsMaterial floorMaterial{};
         floorMaterial.friction = floorFriction;
         MaterialTable table{{PhysicsMaterial{}, floorMaterial, PhysicsMaterial{}}};
@@ -9449,7 +9436,7 @@ TEST(ContactSurfaceTable, SetBodyContactFlagsChangesWhatThePredicateSees)
 {
     // The drop-through switch has to be settable after body creation; without
     // it the flag could only ever be authored, never toggled by gameplay.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     ContactSurfaceTable::Install(world);
 
     ASSERT_TRUE(MakeOneWayPlatform(world, 0.0f).IsValid());
@@ -9460,9 +9447,9 @@ TEST(ContactSurfaceTable, SetBodyContactFlagsChangesWhatThePredicateSees)
     ASSERT_NEAR(world.GetBodyTransform(ball).position.Y, 0.5f, 0.1f);
 
     world.SetBodyContactFlags(ball, kContactFlagIgnoreOneWay);
-    AABB wake;
-    wake.min = Vector3(-8.0f, -8.0f, -8.0f);
-    wake.max = Vector3(8.0f, 8.0f, 8.0f);
+    WorldBox wake;
+    wake.Center = WorldPosition{0.0, 0.0, 0.0};
+    wake.HalfExtents = Vector3(8.0f, 8.0f, 8.0f);
     world.ActivateBodiesInAABB(wake);
 
     StepFor(world, 180);
@@ -9476,7 +9463,7 @@ namespace
 // default contact predicate is in the loop.
 float32 MeasureUnmaterialedSlide(bool installPredicate)
 {
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     if (installPredicate)
         ContactSurfaceTable::Install(world);
 
@@ -10094,7 +10081,7 @@ void TeleportDeck(PhysicsWorld& world, BodyHandle deck, const Vector3& velocity,
 
 TEST(PhysicsMovingPlatform, MoveKinematicArrivesAtTheTargetPose)
 {
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     const BodyHandle deck = MakeKinematicDeck(world, 0.0f);
     ASSERT_TRUE(deck.IsValid());
 
@@ -10114,7 +10101,7 @@ TEST(PhysicsMovingPlatform, AMovedPlatformCarriesADynamicRider)
     // The engine grows no carrying mechanism: a kinematic body that is given
     // velocity rather than teleported transfers motion through ordinary contact
     // friction, and Jolt does the rest. This measures that it really happens.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     const BodyHandle deck = MakeKinematicDeck(world, 0.0f);
     const BodyHandle rider = MakeRider(world, Vector3(0.0f, 0.30f, 0.0f));
     ASSERT_TRUE(deck.IsValid());
@@ -10147,7 +10134,7 @@ TEST(PhysicsMovingPlatform, ATeleportedPlatformDoesNotCarryItsRider)
     // The control for the test above, and the reason MoveKinematic exists:
     // relocating the body covers the same ground with the same poses, but the
     // solver sees no velocity to transfer, so nothing carries the rider.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     const BodyHandle deck = MakeKinematicDeck(world, 0.0f);
     const BodyHandle rider = MakeRider(world, Vector3(0.0f, 0.30f, 0.0f));
 
@@ -10169,7 +10156,7 @@ TEST(PhysicsMovingPlatform, PointVelocityOnTheDeckIsWhatARiderMustAdd)
 {
     // A character that sweeps itself instead of being simulated has no contact
     // to draw motion from; this query is the whole engine-side obligation.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     const BodyHandle deck = MakeKinematicDeck(world, 0.0f);
 
     DriveDeck(world, deck, Vector3(2.0f, 0.0f, 0.0f), 10);
@@ -10186,7 +10173,7 @@ TEST(PhysicsMovingPlatform, PointVelocityIncludesTheAngularTerm)
 {
     // A point off the axis of a spinning deck moves even though the deck's
     // linear velocity is zero — the case a naive GetLinearVelocity would miss.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     const BodyHandle deck = MakeKinematicDeck(world, 0.0f);
 
     constexpr float32 kOmega = 2.0f; // rad/s about +Y
@@ -10237,7 +10224,7 @@ TEST(PhysicsMovingPlatform, PointVelocityIncludesTheAngularTerm)
 
 TEST(PhysicsMovingPlatform, PointVelocityOfAStaticOrInvalidBodyIsZero)
 {
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     const BodyHandle platform = MakeOneWayPlatform(world, 0.0f); // static
     const Vector3 v = world.GetPointVelocity(platform, GameEngine::Mathematics::WorldPosition{1.0f, 0.0f, 1.0f});
     EXPECT_NEAR(v.x, 0.0f, 1e-6f);
@@ -10303,7 +10290,7 @@ TEST(PhysicsMovingPlatform, AOneWayPlatformStillCarriesItsRiderWhileMoving)
     // The two features have to compose: the contact-modify seam decides whether
     // the contact exists at all, and the contact is what carries the rider. A
     // platform that is both one-way and moving exercises both on the same pair.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     MovingOneWayContext ctx;
     world.SetContactModifyCallback(&MovingOneWayPredicate, &ctx);
 
@@ -10347,7 +10334,7 @@ TEST(PhysicsMovingPlatform, AOneWayPlatformStillCarriesItsRiderWhileMoving)
 TEST(PhysicsMovingPlatform, AMovingOneWayPlatformIsStillOpenFromBelow)
 {
     // The other half of composing: moving must not make it solid from below.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     MovingOneWayContext ctx;
     world.SetContactModifyCallback(&MovingOneWayPredicate, &ctx);
 
@@ -10368,7 +10355,7 @@ TEST(PhysicsMovingPlatform, ARiderParkedThroughAnEndpointPauseIsPickedUpAgain)
     // A rider resting on a stopped platform goes to sleep, and a sleeping body
     // generates no contacts. If nothing woke it, an endpoint pause would leave
     // the rider behind every time the platform set off again.
-    PhysicsWorld world(SmallDeterministicSettings());
+    PhysicsWorld world(SmallDeterministicSettings(), nullptr);
     const BodyHandle deck = MakeKinematicDeck(world, 0.0f);
     const BodyHandle rider = MakeRider(world, Vector3(0.0f, 0.30f, 0.0f));
 

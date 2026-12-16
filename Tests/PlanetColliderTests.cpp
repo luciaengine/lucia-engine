@@ -92,7 +92,7 @@ PlanetPageBodyInput MakeBodyInput(const BodyPlanet& planet, const LatticeHeights
 // A body sample's planet-local point: the plane point of grid sample (column, row) moved `height`
 // meters along the chart's Up.
 Mathematics::Vector3F64 BodySamplePoint(const PlanetChart& chart, const PlanetPageBodyRect& rect, float64 radius,
-                                        uint32 column, uint32 row, float64 height)
+                                        float64 column, float64 row, float64 height)
 {
     constexpr float64 kLast = kFinestPageGridSamples - 1u;
     const float64 x = rect.MinX + rect.SizeX * column / kLast;
@@ -193,11 +193,14 @@ TEST(PlanetPageBody, ApronSamplesLieOnTheSphereOneSamplePastEachBorder)
     constexpr int32 kPast = static_cast<int32>(kGrid);
     using Physics::HeightFieldApronIndex;
     using Physics::HeightFieldBorder;
-    const PlanetPageBodyInput input = MakeBodyInput(LatticeHeights{kHeight, 0.0, 0.0});
+    const PlanetPageBodyInput input = MakeBodyInput(kSmallPlanet, LatticeHeights{kHeight, 0.0, 0.0});
     std::vector<float32> apron(Physics::HeightFieldApronSize(kGrid));
     ASSERT_TRUE(FillPlanetPageBodyApron(input, apron));
-    const PlanetChart chart = MakePlanetChartOfPage(input.Layout, kRadius, kBodyPage.Face, kBodyPage.X, kBodyPage.Z);
-    const PlanetPageBodyRect rect = PlanetPageBodyRectOf(input.Layout, kRadius, chart, kBodyPage.X, kBodyPage.Z);
+    const PlanetChart chart =
+        MakePlanetChartOfPage(input.Layout, kSmallPlanet.Radius, kSmallPlanet.Page.Face, kSmallPlanet.Page.X,
+                              kSmallPlanet.Page.Z);
+    const PlanetPageBodyRect rect =
+        PlanetPageBodyRectOf(input.Layout, kSmallPlanet.Radius, chart, kSmallPlanet.Page.X, kSmallPlanet.Page.Z);
     // Each apron sample with its grid column and row.
     struct ApronSample
     {
@@ -221,8 +224,9 @@ TEST(PlanetPageBody, ApronSamplesLieOnTheSphereOneSamplePastEachBorder)
     float64 worst = 0.0;
     for (const ApronSample& sample : placed)
     {
-        const WidePoint point = BodySamplePoint(chart, rect, sample.Column, sample.Row, sample.Height);
-        worst = std::max(worst, std::abs(point.Length() - kRadius - kHeight));
+        const Mathematics::Vector3F64 point =
+            BodySamplePoint(chart, rect, kSmallPlanet.Radius, sample.Column, sample.Row, sample.Height);
+        worst = std::max(worst, std::abs(point.Length() - kSmallPlanet.Radius - kHeight));
     }
     EXPECT_LT(worst, kSurfaceTolerance) << "worst distance from the sphere of radius R + H, meters";
 }
