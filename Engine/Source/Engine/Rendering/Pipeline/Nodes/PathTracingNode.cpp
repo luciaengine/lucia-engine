@@ -72,8 +72,14 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    const RenderGraph::RGTexture sceneDepth =
+        pt.HybridGBufferPrimary ? d.ViewDepthResolved : RenderGraph::RGTexture{};
+    const RenderGraph::RGTexture motionVectors =
+        pt.HybridGBufferPrimary ? m_MotionVectors.Declare(d) : RenderGraph::RGTexture{};
+
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
-        d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt);
+        d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,
+        sceneDepth, motionVectors);
     if (produced.Id == output.Id)
         d.MarkPreExposed(output);
     d.PublishTexture(m_OutputKey, produced);

@@ -34,6 +34,10 @@ struct PathTracingEffect {
     float32 RadianceClamp              {32.0f};
     bool    AdaptiveResolution         {true};
     float32 InteractiveResolutionScale {0.65f};
+    bool    RadianceCache              {true};
+    bool    RestirGi                   {true};
+    bool    CheckerboardTracing        {false};
+    bool    HybridGBufferPrimary       {true};
 };
 
 } // namespace Components

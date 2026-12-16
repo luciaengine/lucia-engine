@@ -2286,6 +2286,10 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     pt->InteractiveResolutionScale,
                     Components::PathTracingEffect::kInteractiveScaleMin,
                     Components::PathTracingEffect::kInteractiveScaleMax);
+                out.PathTracing.RadianceCache = pt->RadianceCache;
+                out.PathTracing.RestirGi = pt->RestirGi;
+                out.PathTracing.CheckerboardTracing = pt->CheckerboardTracing;
+                out.PathTracing.HybridGBufferPrimary = pt->HybridGBufferPrimary;
             }
         },
     });

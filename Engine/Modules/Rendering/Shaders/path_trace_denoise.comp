@@ -5,7 +5,9 @@
 // from path_trace.comp, preserves sky/ocean/terrain background pixels verbatim from
 // uSourceHdr, and re-modulates dual-lobe albedos + pre-exposure into uOutputHdr.
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
+
+shared uint s_AnyHit;
 
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #define GE_EXPOSURE_HISTORY_NAME uExposure
@@ -157,8 +159,9 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
     float cLum = Luminance(cColor);
     float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
     float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
+    float gradBoost = 1.0 + clamp(mom.w, 0.0, 1.0) * 0.65;
     float stdDev = sqrt(max(cVar, 0.0));
-    float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper);
+    float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper * gradBoost);
 
     if (isSpecular && cRough < 0.22)
     {
@@ -363,14 +366,24 @@ void main()
         return;
     }
 
-    if (gl_GlobalInvocationID.x >= uDims.x || gl_GlobalInvocationID.y >= uDims.y)
-        return;
-
+    bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
     ivec2 dims = traceDims;
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    uint pxIdx = uint(p.y * dims.x + p.x);
+    uint pxIdx = inBounds ? uint(p.y * dims.x + p.x) : 0u;
 
-    vec4 cg0 = ge_dnGuide[pxIdx * 3u + 0u];
+    vec4 cg0 = inBounds ? ge_dnGuide[pxIdx * 3u + 0u] : vec4(0.0, 0.0, 0.0, -1.0);
+    if (gl_LocalInvocationIndex == 0u)
+        s_AnyHit = 0u;
+    memoryBarrierShared();
+    barrier();
+    if (inBounds && cg0.w > 0.0)
+        atomicOr(s_AnyHit, 1u);
+    memoryBarrierShared();
+    barrier();
+
+    if (!inBounds)
+        return;
+
     vec4 cg1 = ge_dnGuide[pxIdx * 3u + 1u];
     vec4 cg2 = ge_dnGuide[pxIdx * 3u + 2u];
     vec3 cN = cg0.xyz;
@@ -383,7 +396,7 @@ void main()
     vec4 diffRes = ge_dnIn[pxIdx * 2u + 0u];
     vec4 specRes = ge_dnIn[pxIdx * 2u + 1u];
 
-    if (cDepth > 0.0)
+    if (s_AnyHit != 0u && cDepth > 0.0)
     {
         float zL = ReadDepthClamped(p - ivec2(1, 0), dims);
         float zR = ReadDepthClamped(p + ivec2(1, 0), dims);
