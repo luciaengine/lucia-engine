@@ -11,12 +11,14 @@
 #include "Engine/Build/GameConfig.h"
 #include "Engine/Rendering/Web/CookedProgramFetches.h"
 #include "Logger/Logger.h"
+#include "Platform/BrowserFetch.h"
 #include "Platform/WebEnvironment.h"
 #include "Scripting/ScriptsConfig.h"
 
 #include <emscripten/emscripten.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 
@@ -109,6 +111,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE int GeStartWebPlayer()
     GameEngine::ScriptsConfig scriptsConfig;
     scriptsConfig.disableClr = true;
     GameEngine::EngineCore::GetInstance().SetScriptsConfig(scriptsConfig);
+
+    // Mount streamed external stores before Engine::Initialize initializes AssetManager
+    // unless the page URL already provided an explicit GE_HTTP_RANGE_BASE_URL override.
+    if (!dist.HttpRangeStreamFolder.empty())
+    {
+        const std::string streamUrl = GameEngine::Platform::Web::LocateBesideModule(dist.HttpRangeStreamFolder);
+        if (!streamUrl.empty())
+        {
+            setenv("GE_HTTP_RANGE_BASE_URL", streamUrl.c_str(), /*overwrite=*/0);
+            Logger::Log::Info("WebPlayer: configured HTTP Range stream root '{}' -> '{}'",
+                              appConfig.AssetDirectory, streamUrl);
+        }
+    }
 
     // Materials compile while the application starts, so the fetcher is in place first.
     g_CookedPrograms.Install();

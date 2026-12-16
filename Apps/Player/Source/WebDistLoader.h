@@ -11,6 +11,7 @@ struct WebDistInfo
 {
     std::string ProjectName;
     std::string EntryScene;
+    std::string HttpRangeStreamFolder;
 };
 
 /// Fetch this page's export dist and unpack it into `root`.

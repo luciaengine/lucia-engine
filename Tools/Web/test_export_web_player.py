@@ -196,5 +196,84 @@ class ShaderProgramFolderTests(unittest.TestCase):
         self.assertEqual([path for path in shaders if "aa11" in path], [])
 
 
+class ExternalStreamStoreTests(unittest.TestCase):
+    kClusterPage = "Assets/Models/Rock.cluster/page_0001.bin"
+    kLargeTexture = "Assets/Textures/Big.ktx2"
+    kSmallTexture = "Assets/Textures/Small.ktx2"
+    kScene = "Assets/Scenes/Main.scene"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="ge_web_stream_stores_"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.packed: dict[str, list[str]] = {}
+
+    def StageProject(self, project, contentList, staging, gameConfig):
+        WriteFile(staging / "game.config", '{"gameName": "StreamTest", "startupScene": "Scenes/Main.scene"}')
+        WriteFile(staging / self.kClusterPage, "CLUSTER_PAGE_PAYLOAD")
+        WriteFile(staging / self.kLargeTexture, "X" * 1024)
+        WriteFile(staging / self.kSmallTexture, "TINY")
+        WriteFile(staging / self.kScene, "[scene]")
+
+    def CookVariants(self, materialCook, project, engineShaders, shadercook, staging):
+        (staging / export_web_player.kVariantCacheDir).mkdir(parents=True, exist_ok=True)
+        (staging / export_web_player.kProgramIndexPath).write_bytes(
+            ProgramIndexFixture(["engine/lit.glsl"], packages=()))
+
+    def Pack(self, tool, staging, paths, pack):
+        self.packed[pack.name] = list(paths)
+        pack.write_bytes(b"")
+
+    def RunExport(self, streamExternal: bool, minBytes: int = 512) -> Path:
+        out = self.root / ("dist_stream" if streamExternal else "dist_pack")
+        args = argparse.Namespace(out=out, project=self.root / "project", content_list=None, game_config=None,
+                                  engine_shaders=None, font=None, shaderpkg_dir=None,
+                                  material_cook=self.root / "MaterialVariantCook", shadercook=None,
+                                  template=self.root / "template", stream_external_stores=streamExternal,
+                                  stream_min_bytes=minBytes)
+        module = export_web_player
+        with mock.patch.object(module, "CopyProjectContent", self.StageProject), \
+                mock.patch.object(module, "CopyEngineRuntimeAssets"), \
+                mock.patch.object(module.builtin_shader_cook, "CookBuiltinPackages", return_value=[]), \
+                mock.patch.object(module.builtin_shader_cook, "CookStageShaders", return_value=[]), \
+                mock.patch.object(module, "CookMaterialVariants", self.CookVariants), \
+                mock.patch.object(module.content_archive, "FindToolBeside", return_value=Path("tool")), \
+                mock.patch.object(module.content_archive, "Pack", self.Pack), \
+                mock.patch.object(module.content_archive, "Check"), \
+                mock.patch.object(module.content_archive, "Paths", lambda tool, pack: self.packed[pack.name]), \
+                mock.patch.object(module.web_player_aot, "game_sources", return_value=[]), \
+                mock.patch.object(module, "CopyTemplate"):
+            module.Export(args)
+        return out
+
+    def testStreamExternalStoresMovesClusterAndLargeKtx2OutOfContentPack(self):
+        out = self.RunExport(streamExternal=True, minBytes=512)
+        streamDir = out / export_web_player.kStreamFolder
+        self.assertEqual((streamDir / "Models/Rock.cluster/page_0001.bin").read_text(), "CLUSTER_PAGE_PAYLOAD")
+        self.assertEqual((streamDir / "Textures/Big.ktx2").read_text(), "X" * 1024)
+        self.assertFalse((streamDir / "Textures/Small.ktx2").exists())
+
+        content = self.packed[export_web_player.kContentPackName]
+        self.assertNotIn(self.kClusterPage, content)
+        self.assertNotIn(self.kLargeTexture, content)
+        self.assertIn(self.kSmallTexture, content)
+        self.assertIn(self.kScene, content)
+
+        manifest = json.loads((out / export_web_player.kManifestName).read_text())
+        self.assertEqual(manifest["httpRangeStream"], {
+            "folder": export_web_player.kStreamFolder,
+            "files": 2,
+            "bytes": len("CLUSTER_PAGE_PAYLOAD") + 1024,
+        })
+
+    def testWithoutFlagExternalStoresRemainInContentPack(self):
+        out = self.RunExport(streamExternal=False, minBytes=512)
+        self.assertFalse((out / export_web_player.kStreamFolder).exists())
+        content = self.packed[export_web_player.kContentPackName]
+        self.assertIn(self.kClusterPage, content)
+        self.assertIn(self.kLargeTexture, content)
+        manifest = json.loads((out / export_web_player.kManifestName).read_text())
+        self.assertNotIn("httpRangeStream", manifest)
+
+
 if __name__ == "__main__":
     unittest.main()
