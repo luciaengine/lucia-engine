@@ -122,6 +122,12 @@ bool OceanShadowSim::Initialize(IDevice *device)
     m_LoadFailed = !m_Pipeline.IsValid() || !m_Sampler.IsValid();
     return !m_LoadFailed;
 }
+
+void OceanShadowSim::RequestPipelineAhead(IDevice &device)
+{
+    if (m_Settings.Enabled && Initialize(&device) && m_Pipeline.IsValid())
+        device.RequestComputePipeline(m_Pipeline);
+}
 void OceanShadowSim::SetSurfaceInputs(TextureHandle displacement, SamplerHandle displacementSampler,
                                       const RenderGraph::RGTexture& displacementRG,
                                       float weight, float maxVerticalDisplacement, uint32 fftCascadeCount,

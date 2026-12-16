@@ -2,7 +2,9 @@
 #include <gtest/gtest.h>
 
 #include "Ocean/OceanRasterDepthCapture.h"
+#include "Ocean/OceanRenderFeature.h"
 #include "Ocean/OceanSeabedDepth.h"
+#include "HeldPipelineBuilds.h"
 #include "Mathematics/HalfFloat.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -643,6 +645,34 @@ TEST_F(RasterCapturePreparationTest, SeabedUsesTheDeclaredRasterSnapshot)
 TEST_F(RasterCapturePreparationTest, InvalidationRejectsTheAbortedCapture)
 {
     CheckRasterCapture(CheckInvalidatedRetry);
+}
+TEST_F(RasterCapturePreparationTest, RequestViewSimulationPipelinesPrewarmsRasterDepthShadowsAndSplinesWithoutBlocking)
+{
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(m_Device.get()));
+    {
+        auto& ocean = services.EnsureFeature<OceanRenderFeature>();
+        ASSERT_TRUE(ocean.Initialize(m_Device.get()));
+        ocean.SetRasterDepthCaptureSettings(OceanRasterDepthCaptureSettings{.Enabled = true});
+        ocean.GetShadows().SetSettings(OceanShadowSettings{.Enabled = true});
+        OceanRibbonStyle style{};
+        style.Width = 4.0f;
+        style.Depth = 2.0f;
+        style.DepthSaturation = 10.0f;
+        style.Flags = 1u;
+        ocean.GetSplineRaster().SetTriangles(BuildOceanRibbon({{0, 0, 0, 1, 0}, {16, 0, 0, 1, 0}}, style));
+
+        Testing::HeldPipelineBuilds held(*m_Device, Testing::HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        ocean.RequestViewSimulationPipelines();
+        const size_t scheduled = held.RunAll();
+        const std::set<std::string> warm = Testing::HeldPipelineBuilds::WarmComputePipelineNames(*m_Device);
+        EXPECT_GE(scheduled, 3u);
+        EXPECT_TRUE(warm.contains("Ocean.RasterDepthConvert"));
+        EXPECT_TRUE(warm.contains("Ocean.Shadows"));
+        EXPECT_TRUE(warm.contains("ocean_spline_raster_depth"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+    }
+    services.Shutdown();
 }
 #if defined(__APPLE__)
 class MetalRasterCapturePreparationTest : public RasterCapturePreparationTest

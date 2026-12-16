@@ -241,6 +241,24 @@ bool OceanSprayGPU::Initialize(IDevice *device)
     m_LoadFailed = !m_Draw.IsValid() || !m_Simulate.IsValid() || !m_Cull.IsValid() || !m_Sampler.IsValid();
     return !m_LoadFailed;
 }
+
+void OceanSprayGPU::RequestPipelinesAhead(IDevice &device, const PipelineFormatKey *drawFormats)
+{
+    if (!Enabled() || !Initialize(&device))
+        return;
+    if (m_Simulate.IsValid())
+        device.RequestComputePipeline(m_Simulate);
+    if (m_Cull.IsValid())
+        device.RequestComputePipeline(m_Cull);
+    if (drawFormats && drawFormats->ColorCount > 0u && m_Draw.IsValid())
+    {
+        PipelineFormatKey key{};
+        key.ColorFormats[0] = drawFormats->ColorFormats[0];
+        key.ColorCount = 1u;
+        key.RasterizationSamples = 1u;
+        device.RequestGraphicsPipeline(m_Draw, key);
+    }
+}
 OceanSprayGPU::History &OceanSprayGPU::HistoryForView(Engine::Renderer::ViewRegistry &views, ViewId view)
 {
     if (!m_ViewReleased)

@@ -124,6 +124,52 @@ bool DeviceTemporalUpscale::EnsureLoaded(IDevice* device)
     return m_LinearSampler.IsValid() && m_PreparePipelineId.IsValid() && m_RestorePipelineId.IsValid() && m_Sampler.IsValid();
 }
 
+bool DeviceTemporalUpscale::EnsurePrepareDepthLoaded(IDevice* device)
+{
+    if (!device)
+        return false;
+    if (!m_PrepareDepthPipelineId.IsValid())
+        m_PrepareDepthPipelineId = MaterialHelper::InternComputePackage(
+            *device, "Shaders/temporal_upscale_prepare_depth.shaderpkg", "TemporalUpscalePrepareDepth",
+            m_PrepareDepthMeta, m_PrepareDepthSet0Layout);
+    return m_PrepareDepthPipelineId.IsValid();
+}
+
+bool DeviceTemporalUpscale::EnsureUnpackGbufferLoaded(IDevice* device)
+{
+    if (!device)
+        return false;
+    if (!m_UnpackGbufferPipelineId.IsValid())
+        m_UnpackGbufferPipelineId = MaterialHelper::InternComputePackage(
+            *device, "Shaders/temporal_denoised_gbuffer_unpack.shaderpkg", "TemporalDenoisedGbufferUnpack",
+            m_UnpackGbufferMeta, m_UnpackGbufferSet0Layout);
+    return m_UnpackGbufferPipelineId.IsValid() && m_UnpackGbufferMeta != nullptr;
+}
+
+void DeviceTemporalUpscale::RequestPipelinesAhead(IDevice& device, uint32_t viewId, bool includePreparedDepth,
+                                                  bool includeDenoisedUnpack)
+{
+    if (!EnsureLoaded(&device))
+        return;
+    if (m_PreparePipelineId.IsValid())
+        device.RequestComputePipeline(m_PreparePipelineId);
+    if (m_RestorePipelineId.IsValid())
+        device.RequestComputePipeline(m_RestorePipelineId);
+
+    const auto* existing = m_Upscalers.Find(viewId);
+    const bool needsPreparedDepth =
+        includePreparedDepth ||
+        (existing != nullptr && *existing && (*existing)->Upscaler && (*existing)->Upscaler->RequiresPreparedDepth());
+    if (needsPreparedDepth && EnsurePrepareDepthLoaded(&device))
+        device.RequestComputePipeline(m_PrepareDepthPipelineId);
+
+    const bool needsDenoisedUnpack =
+        includeDenoisedUnpack ||
+        ::GameEngine::Rendering::Passes::GetDenoisedUpscaleMode() != ::GameEngine::Rendering::Passes::DenoisedUpscaleMode::Off;
+    if (needsDenoisedUnpack && EnsureUnpackGbufferLoaded(&device))
+        device.RequestComputePipeline(m_UnpackGbufferPipelineId);
+}
+
 std::shared_ptr<DeviceTemporalUpscale::ViewUpscaler> DeviceTemporalUpscale::AcquireUpscaler(IDevice& device, uint32_t viewId,
                                                                          const TemporalUpscalerDesc& desc,
                                                                          bool& outCreated)
@@ -194,15 +240,7 @@ bool DeviceTemporalUpscale::TryDeclareDenoised(ViewDeclare& d, const Inputs& inp
         return false;
 
     IDevice* device = d.Services.GetDevice();
-    if (device == nullptr)
-        return false;
-    if (!m_UnpackGbufferPipelineId.IsValid())
-    {
-        m_UnpackGbufferPipelineId = MaterialHelper::InternComputePackage(
-            *device, "Shaders/temporal_denoised_gbuffer_unpack.shaderpkg", "TemporalDenoisedGbufferUnpack",
-            m_UnpackGbufferMeta, m_UnpackGbufferSet0Layout);
-    }
-    if (!m_UnpackGbufferPipelineId.IsValid() || !m_UnpackGbufferMeta)
+    if (!EnsureUnpackGbufferLoaded(device))
         return false;
 
     TemporalDenoisedUpscalerDesc desc{};
@@ -401,11 +439,7 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
     RenderGraph::RGTexture preparedDepth{};
     if (upscaler->Upscaler->RequiresPreparedDepth())
     {
-        if (!m_PrepareDepthPipelineId.IsValid())
-            m_PrepareDepthPipelineId = MaterialHelper::InternComputePackage(*device,
-                "Shaders/temporal_upscale_prepare_depth.shaderpkg", "TemporalUpscalePrepareDepth",
-                m_PrepareDepthMeta, m_PrepareDepthSet0Layout);
-        if (!m_PrepareDepthPipelineId.IsValid())
+        if (!EnsurePrepareDepthLoaded(device))
             return false;
         preparedDepth = d.Frame.CreateTexture("TemporalUpscale.Depth", StorageTextureDesc(
             inputs.RenderWidth, inputs.RenderHeight, TextureFormat::R32_FLOAT, "TemporalUpscale.Depth"));

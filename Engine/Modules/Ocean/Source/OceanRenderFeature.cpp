@@ -1887,6 +1887,12 @@ void OceanRenderFeature::RequestViewSimulationPipelines()
         m_Device->RequestComputePipeline(m_Albedo.GetPipelineId());
     if (m_FoamReady && m_FoamSim.GetPendingSubstepCount() > 0u)
         m_Device->RequestComputePipeline(m_FoamSim.GetPipelineId());
+    if (m_RasterDepthCaptureSettings.Enabled)
+        m_RasterDepthCapture.RequestPipelineAhead(*m_Device);
+    m_Shadows.RequestPipelineAhead(*m_Device);
+    m_SplineRaster.RequestPipelinesAhead(*m_Device);
+    if (m_FoamReady)
+        m_SprayGPU.RequestPipelinesAhead(*m_Device);
 }
 
 void OceanRenderFeature::RequestWaveSimulationPipelines()
@@ -1906,13 +1912,19 @@ bool OceanRenderFeature::RequestSurfacePipeline(Engine::Renderer::RenderServices
                                                 const ::GameEngine::Rendering::PipelineFormatKey& formats)
 {
     EnsureForwardContributor(rs);
-    return m_ForwardContributor->RequestSurfacePipeline(viewId, passKeywords, formats);
+    const bool requested = m_ForwardContributor->RequestSurfacePipeline(viewId, passKeywords, formats);
+    if (requested && m_Device && m_FoamReady && m_SprayGPU.Enabled())
+        m_SprayGPU.RequestPipelinesAhead(*m_Device, &formats);
+    return requested;
 }
 
 bool OceanRenderFeature::RequestBoundSurfacePipeline(::GameEngine::Rendering::ViewId viewId,
                                                      const ::GameEngine::Rendering::PipelineFormatKey& formats)
 {
-    return m_ForwardContributor && m_ForwardContributor->RequestBoundSurfacePipeline(viewId, formats);
+    const bool requested = m_ForwardContributor && m_ForwardContributor->RequestBoundSurfacePipeline(viewId, formats);
+    if (requested && m_Device && m_FoamReady && m_SprayGPU.Enabled())
+        m_SprayGPU.RequestPipelinesAhead(*m_Device, &formats);
+    return requested;
 }
 
 bool OceanRenderFeature::BuildSurfaceCommandForView(

@@ -1,5 +1,6 @@
 #if defined(RENDERING_HAS_VULKAN)
 #include "Engine/Rendering/Pipeline/DeviceTemporalUpscale.h"
+#include "HeldPipelineBuilds.h"
 #include "VulkanQueue/TemporalFeatureLifetime.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/CommandList.h"
@@ -98,7 +99,7 @@ TEST(DeviceTemporalUpscaleTests, VulkanSelectsAProviderForEligibleHardware)
     EXPECT_EQ(device->CreateTemporalUpscaler(desc), nullptr);
 }
 
-void CheckRenderedScene(IDevice& device, bool expectTemporalHistory)
+void CheckRenderedScene(IDevice& device, DeviceTemporalUpscale& upscale, bool expectTemporalHistory)
 {
     RenderServices services;
     ASSERT_TRUE(services.Initialize(&device));
@@ -106,7 +107,6 @@ void CheckRenderedScene(IDevice& device, bool expectTemporalHistory)
     RenderGraph::RGTransientPool transient(&device);
     RenderGraph::RGUploadRing ring(&device, 2, 65536);
     RenderGraph::RGFrame frame(&device, &persistent, &transient, &ring);
-    DeviceTemporalUpscale upscale;
     ASSERT_TRUE(device.BeginFrame());
     frame.BeginFrame(1);
 
@@ -174,6 +174,36 @@ void CheckRenderedScene(IDevice& device, bool expectTemporalHistory)
     device.UnmapBuffer(readback);
     device.DestroyBuffer(readback);
     EXPECT_EQ(upscale.Declare(declare, inputs), expectTemporalHistory);
+}
+
+void CheckRenderedScene(IDevice& device, bool expectTemporalHistory)
+{
+    DeviceTemporalUpscale upscale;
+    CheckRenderedScene(device, upscale, expectTemporalHistory);
+}
+
+TEST(DeviceTemporalUpscaleTests, RequestPipelinesAheadPrewarmsComputePipelinesWithoutBlocking)
+{
+    DeviceWithFailingUpscaler device;
+    DeviceDesc deviceDesc{};
+    deviceDesc.enableSwapchain = false;
+    deviceDesc.enableDebugLayer = false;
+    deviceDesc.enableDynamicRendering = true;
+    if (!device.Initialize(deviceDesc))
+        GTEST_SKIP() << "requires a Vulkan device";
+    Testing::HeldPipelineBuilds held(device, Testing::HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+    DeviceTemporalUpscale upscale;
+    upscale.RequestPipelinesAhead(device, 0u, true, true);
+    const size_t scheduled = held.RunAll();
+    const std::set<std::string> warm = Testing::HeldPipelineBuilds::WarmComputePipelineNames(device);
+    EXPECT_GE(scheduled, 4u);
+    EXPECT_TRUE(warm.contains("TemporalUpscalePrepare"));
+    EXPECT_TRUE(warm.contains("TemporalUpscaleRestore"));
+    EXPECT_TRUE(warm.contains("TemporalUpscalePrepareDepth"));
+    EXPECT_TRUE(warm.contains("TemporalDenoisedGbufferUnpack"));
+    EXPECT_EQ(held.TakeBlockingCount(), 0u);
+    CheckRenderedScene(device, upscale, false);
+    EXPECT_EQ(held.TakeBlockingCount(), 0u);
 }
 
 TEST(DeviceTemporalUpscaleTests, FailedEncodePresentsScenePixelsAndRefusesTheNextFrame)

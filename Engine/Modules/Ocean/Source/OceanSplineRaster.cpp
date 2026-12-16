@@ -484,6 +484,22 @@ bool OceanSplineRaster::Initialize(IDevice *device, uint32 field)
     m_LoadFailed[field] = !m_Pipelines[field].IsValid();
     return m_Pipelines[field].IsValid();
 }
+
+void OceanSplineRaster::RequestPipelinesAhead(IDevice &device)
+{
+    std::array<ComputePipelineId, 4> ids{};
+    uint32 count = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        for (uint32 field = 0; field < 4u; ++field)
+        {
+            if ((m_Flags & (1u << field)) != 0u && Initialize(&device, field) && m_Pipelines[field].IsValid())
+                ids[count++] = m_Pipelines[field];
+        }
+    }
+    for (uint32 i = 0; i < count; ++i)
+        device.RequestComputePipeline(ids[i]);
+}
 void OceanSplineRaster::BinTriangles(uint32 field, const OceanCascadeLayoutGPU &layout, uint32 resolution,
                                      TileBins &bins) const
 {

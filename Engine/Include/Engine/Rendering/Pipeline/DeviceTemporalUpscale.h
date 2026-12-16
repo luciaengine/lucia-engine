@@ -69,6 +69,11 @@ class DeviceTemporalUpscale
     /// own resolve.
     bool Declare(ViewDeclare& d, const Inputs& inputs);
 
+    /// Schedules declare-time compilation of the compute pipelines this upscaler binds.
+    void RequestPipelinesAhead(Rendering::IDevice& device, uint32_t viewId = 0u,
+                               bool includePreparedDepth = false,
+                               bool includeDenoisedUnpack = false);
+
     /// Drops the view's upscaler, after a frame of the view that did not upscale through it.
     void Forget(uint32_t viewId);
 
@@ -112,6 +117,8 @@ class DeviceTemporalUpscale
     };
 
     bool EnsureLoaded(Rendering::IDevice* device);
+    bool EnsurePrepareDepthLoaded(Rendering::IDevice* device);
+    bool EnsureUnpackGbufferLoaded(Rendering::IDevice* device);
     std::shared_ptr<ViewUpscaler> AcquireUpscaler(Rendering::IDevice& device, uint32_t viewId,
                                                   const Rendering::TemporalUpscalerDesc& desc,
                                                   bool& outCreated);

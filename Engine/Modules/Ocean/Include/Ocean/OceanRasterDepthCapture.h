@@ -56,6 +56,8 @@ public:
     OceanRasterDepthCapture();
     ~OceanRasterDepthCapture();
 
+    void RequestPipelineAhead(Rendering::IDevice& device);
+
     // Captures the footprint centered on `eye`, snapped to the world texel grid in the eye's anchor frame.
     bool DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d,
                         const OceanSnapEye& eye, float32 seaLevel,

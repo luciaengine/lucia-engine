@@ -73,6 +73,7 @@ class OceanSplineRaster
     bool Declare(Rendering::RenderGraph::RGFrame &frame, Rendering::IDevice *device, uint32 field,
                  Rendering::RenderGraph::RGTexture target, const OceanCascadeLayoutGPU &layout,
                  uint32 resolution);
+    void RequestPipelinesAhead(Rendering::IDevice &device);
     size_t GetTriangleCount() const
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
