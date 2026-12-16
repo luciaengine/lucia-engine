@@ -1,0 +1,139 @@
+---
+title: Lakes and water ripples
+description: Render bounded clear-water alpine lakes and interactive shallow-water ripple pools, alone or coupled together.
+---
+
+The ocean module renders two bounded water features alongside or without an infinite `OceanSurface`: clear-water lakes (`LakeSurface`) and interactive shallow-water ripple simulations (`WaterRipplePool`). Both features run inside the post-world `OceanRenderNode` pass and require no changes to `ForwardPlus.rendergraph`.
+
+## Alpine lakes
+
+Add `LakeSurface` to an entity to render a bounded elliptical or rectangular lake centered on its `WorldTransform`. The entity's Y position sets the water elevation, its yaw rotates the basin footprint, and its XZ scale multiplies `HalfExtents`.
+
+A lake renders with three-band spectral clear-water absorption, refracted bed caustics, screen-space refraction, shoreline swash foam, optional planar mirror reflections, and an optional intake whirlpool funnel.
+
+| Property | Default | Effect |
+|---|---|---|
+| `Shape` | `Ellipse` | Basin footprint shape (`Ellipse` or `Rectangle`). |
+| `HalfExtents` | `(40, 30)` | Half-width in X and half-length in Z in local meters. |
+| `GridDivisions` | `96` | Surface quad tessellation per horizontal axis (`16` to `192`). |
+| `Clarity` | `1.0` | Spectral absorption clarity multiplier. Higher values yield clearer deep water. |
+| `WindSpeed` | `1.0` | Scales capillary ripples, directional swells, and anisotropic solar glitter. |
+| `CausticsStrength` | `1.0` | Intensity of refracted sun caustics on submerged beds. |
+| `PlanarReflections` | `true` | Captures a mirrored planar reflection pass across the lake plane. |
+| `WhirlpoolEnabled` | `false` | Enables a vortex depression, swirling foam, and radial normal perturbation. |
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Create an alpine lake entity"
+ECS::EntityHandle lake = world.CreateEntity();
+Components::Transform xf{};
+xf.Position = {0.0, 2.5, 0.0};
+world.AddComponentImmediate(lake, xf);
+
+Components::LakeSurface surface{};
+surface.Shape = Components::LakeShape::Ellipse;
+surface.HalfExtents = {35.0f, 22.0f};
+surface.Clarity = 1.4f;
+surface.PlanarReflections = true;
+world.AddComponentImmediate(lake, surface);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Configure a LakeSurface component"
+var lake = new LakeSurface
+{
+    Shape = LakeShape.Ellipse,
+    HalfExtents = new Vector2(35f, 22f),
+    Clarity = 1.4f,
+    PlanarReflections = true,
+};
+```
+
+::::
+:::::
+
+## Interactive water ripple pools
+
+Add `WaterRipplePool` to an entity to simulate a 2D shallow-water heightfield over a bounded XZ rectangle. `WaterRippleSystem` steps active pools at a fixed cadence, skips GPU uploads while a pool is quiescent, and bakes packed RGBA8 normal and height textures for GPU consumers.
+
+A pool operates in two modes controlled by `RenderStandaloneSurface`:
+
+- **Standalone surface (`RenderStandaloneSurface = true`):** `OceanRenderNode` draws a displaced, normal-mapped water quad with Fresnel sky reflection and sun glints. Use this mode for ponds, fountains, and basins that do not have a `LakeSurface`.
+- **Perturbation volume (`RenderStandaloneSurface = false`):** The pool skips drawing its own quad and feeds its ripple map into overlapping `LakeSurface` shaders and ground puddle shaders.
+
+| Property | Default | Effect |
+|---|---|---|
+| `HalfExtents` | `(4, 4)` | Half-size of the simulated pool in local meters. |
+| `Resolution` | `128` | Heightfield grid resolution per axis (`16` to `512`). |
+| `WaveSpeed` | `1.6` | Wave propagation speed in meters per second. |
+| `Damping` | `1.4` | Exponential wave energy decay per second. |
+| `MaxAmplitude` | `0.25` | Maximum vertical wave displacement in meters. |
+| `InteractionHeightBand` | `1.0` | Vertical distance above or below water Y where bodies disturb the pool. |
+| `AutoSplashPhysicsBodies` | `true` | Automatically splashes moving non-static `PhysicsBody` and `CharacterController` entities. |
+| `RenderStandaloneSurface` | `true` | Draws a standalone shallow-water surface quad for the pool. |
+
+## Coupling ripples to a lake
+
+Place a `WaterRipplePool` over the playable shoreline or dock area of a `LakeSurface` and set `RenderStandaloneSurface` to `false`. `LakeRenderFeature` automatically binds the nearest active pool texture per lake and blends its dynamic normals and crest foam into `Engine/Modules/Rendering/Shaders/lake_surface.frag`.
+
+:::tip[Keep ripple resolution focused on the active area]
+
+A `256` by `256` pool covering a `36` by `36` meter dock or wading zone gives sharp wakes at low CPU and GPU cost while the surrounding `LakeSurface` can span hundreds of meters.
+
+:::
+
+## Injecting splashes and wakes
+
+Moving entities disturb a `WaterRipplePool` in three ways:
+
+1. **Automatic physics tracking:** When `AutoSplashPhysicsBodies` is enabled, `WaterRippleSystem` tracks every active dynamic or kinematic `PhysicsBody` and `CharacterController` inside the pool bounds. Crossing the water plane vertically injects a plunge splash, and horizontal movement injects a wake trail. Static physics bodies are ignored.
+2. **Explicit splasher tag:** Add `WaterRippleSplasher` to any non-physics entity (such as animated character feet or scripted boats) to control `SplashRadius`, `SplashStrength`, and `MinMoveDistance` directly.
+3. **Direct feature call:** Call `WaterRippleFeature::InjectSplash` from C++ gameplay code to trigger one-shot impacts such as raindrops or projectiles.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Attach a pool and splasher in C++"
+Components::WaterRipplePool pool{};
+pool.HalfExtents = {12.0f, 12.0f};
+pool.Resolution = 192u;
+pool.RenderStandaloneSurface = false;
+pool.AutoSplashPhysicsBodies = true;
+world.AddComponentImmediate(poolEntity, pool);
+
+Components::WaterRippleSplasher splasher{};
+splasher.SplashRadius = 0.45f;
+splasher.SplashStrength = 0.14f;
+splasher.MinMoveDistance = 0.03f;
+world.AddComponentImmediate(boatEntity, splasher);
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Configure a WaterRipplePool and WaterRippleSplasher in C#"
+var pool = new WaterRipplePool
+{
+    HalfExtents = new Vector2(12f, 12f),
+    Resolution = 192,
+    RenderStandaloneSurface = 0,
+    AutoSplashPhysicsBodies = 1,
+};
+
+var splasher = new WaterRippleSplasher
+{
+    SplashRadius = 0.45f,
+    SplashStrength = 0.14f,
+    MinMoveDistance = 0.03f,
+};
+```
+
+::::
+:::::
+
+## Scene View gizmos
+
+Selecting a `LakeSurface` or `WaterRipplePool` entity draws its world-space bounds in the Scene View. `WaterRipplePool` also displays its vertical `InteractionHeightBand` above and below the water plane so you can verify which characters and physics bodies reach the water.
