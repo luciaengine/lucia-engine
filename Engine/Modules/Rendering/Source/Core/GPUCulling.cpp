@@ -1081,6 +1081,7 @@ bool GPUCullingPipeline::ScheduleCascadeGroupInto(RenderGraph::RGFrame& frame, G
         group.cascadeCount > kMaxCullingViewsPerDispatch || sliceOffsetsElements.size() != group.cascadeCount)
         return false;
     const GPUScene::GPUSceneFrameRG sceneRG = scene.ImportFrameResources(frame);
+    scene.DeclarePendingTransformScatter(frame, sceneRG, static_cast<int32_t>(PassPhase::kEarlySetup));
     // The owner frame shares the upload that EndFrame bound. Another frame stream needs its own.
     const CullDeformationMargins margins =
         m_VisibilityFrame.IsFor(frame) ? FrameDeformationMargins(frame) : UploadDeformationMargins(frame);
@@ -1393,6 +1394,7 @@ void GPUCullingPipeline::EndFrameRG()
 
     m_FrameVisRG = frame->ImportExternalBuffer("GPUCulling.Visibility", m_VisibilityBufferU);
     const GPUScene::GPUSceneFrameRG sceneRG = scene->ImportFrameResources(*frame);
+    scene->DeclarePendingTransformScatter(*frame, sceneRG, static_cast<int32_t>(PassPhase::kEarlySetup));
 
     // ── Idle recompute elision (lever #2): when the complete dispatch input
     // set is byte-identical for kElisionSettleFrames consecutive frames, the
@@ -1701,6 +1703,7 @@ void GPUCullingPipeline::ScheduleOcclusionCullPass(RenderGraph::RGFrame& frame, 
         cd.hzbMipCount = pyramid.MipCount;
 
         const GPUScene::GPUSceneFrameRG sceneRG = scene->ImportFrameResources(frame); // dedup'd
+        scene->DeclarePendingTransformScatter(frame, sceneRG, static_cast<int32_t>(PassPhase::kEarlySetup));
         const size_t kMinInstanceBufferSize = 1024;
         const uint32_t instanceBytes = static_cast<uint32_t>(
             std::max(kMinInstanceBufferSize,

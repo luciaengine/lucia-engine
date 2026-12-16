@@ -14,6 +14,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/LodSelectConstants.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RetainedTransformStream.h"
 #include "Mathematics/Geometry.h"
 #include "Mathematics/Vector3Int.h"
 #include "Mathematics/WorldPosition.h"
@@ -508,6 +509,11 @@ class GPUScene
     /// in a frame that refused no row.
     uint32_t AddInstance(const GPUInstance& instance);
     void UpdateInstance(uint32_t instanceIndex, const GPUInstance& instance);
+    /// Fast transform-only update: updates CPU mirror and queues a compact 80-byte GPU scatter
+    /// record when RetainedTransformStream is active, avoiding a full 240-byte CPU row upload.
+    bool UpdateInstanceTransform(uint32_t instanceIndex, const Mathematics::Matrix4x4& transform,
+                                 const Mathematics::Vector3& boundingCenter, float boundingRadius,
+                                 uint32_t sectorPacked0, uint32_t sectorPacked1);
     void RemoveInstance(uint32_t instanceIndex);
 
     // One row write of UpdateInstances.
@@ -684,7 +690,8 @@ class GPUScene
     bool IsDirty() const
     {
         return m_InstancesDirtySlots[m_FrameSlot]
-            || m_MeshesDirtySlots[m_FrameSlot];
+            || m_MeshesDirtySlots[m_FrameSlot]
+            || !m_PendingScatterHotSlots[m_FrameSlot].empty();
     }
 
     /**
@@ -760,6 +767,21 @@ class GPUScene
     };
     // One call per RGFrame per frame (dedup-by-physical makes repeats harmless).
     GPUSceneFrameRG ImportFrameResources(RenderGraph::RGFrame& frame) const;
+
+    /// Declares GPUScene.RetainedTransformScatter when compact transform records are pending for
+    /// the current frame slot. Clears pending records once declared so repeated calls are no-ops.
+    bool DeclarePendingTransformScatter(RenderGraph::RGFrame& frame, const GPUSceneFrameRG& sceneRG,
+                                        int32_t phase);
+    bool IsRetainedTransformStreamReady() const { return m_TransformStream.IsInitialized(); }
+    uint64_t GetTransformScatterRecordCountTotal() const
+    {
+        return m_TransformScatterRecordCountTotal.load(std::memory_order_relaxed);
+    }
+    uint64_t GetTransformScatterBytesTotal() const
+    {
+        return m_TransformScatterBytesTotal.load(std::memory_order_relaxed);
+    }
+    size_t GetPendingTransformScatterCount() const { return m_PendingTransformRecords[m_FrameSlot].size(); }
 
     void ScheduleCullingPassForRange(RenderGraph::RGFrame& frame, const GPUSceneFrameRG& sceneRG,
                                      RenderGraph::RGBuffer visibility, uint32_t visibilityTotalBytes,
@@ -1013,6 +1035,16 @@ class GPUScene
     // first upload of each slot is a full one, and by anything that
     // invalidates the whole array wholesale).
     bool m_InstanceDirtyAllSlots[kMaxFramesInFlight]{};
+    std::vector<uint64_t> m_InstanceNeedsPrevSyncBits[kMaxFramesInFlight];
+    std::vector<RetainedTransformRecordGPU> m_PendingTransformRecords[kMaxFramesInFlight];
+    std::vector<uint32_t> m_PendingScatterHotSlots[kMaxFramesInFlight];
+    RetainedTransformStream m_TransformStream;
+    bool m_TransformStreamInitAttempted = false;
+    std::atomic<uint64_t> m_TransformScatterRecordCountTotal{0};
+    std::atomic<uint64_t> m_TransformScatterBytesTotal{0};
+    void EnsureTransformStreamInitialized();
+    void ClearPendingTransformForSlot(uint32_t slot, uint32_t instanceIndex);
+    void MarkInstanceDirtySingleSlot(uint32_t slot, uint32_t instanceIndex);
     void MarkInstanceDirtyAllSlots(uint32_t instanceIndex);
     // UpdateInstances' outcome per write from its concurrent row phase: the
     // row's batch key before and after the copy. The serial pass reads it only
