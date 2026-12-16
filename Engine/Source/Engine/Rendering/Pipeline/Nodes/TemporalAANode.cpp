@@ -949,6 +949,10 @@ void TemporalAANode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
                       (ahead.OutputWidth != ahead.RenderWidth || ahead.OutputHeight != ahead.RenderHeight);
     if (taau)
     {
+        if (Passes::IsTemporalSuperResolutionEnabled())
+            ahead.Services.EnsureFeature<TemporalSuperResolutionFeature>().RequestPipelinesAhead(*device, true);
+        else
+            m_DeviceUpscale.RequestPipelinesAhead(*device, static_cast<uint32_t>(ahead.View.id));
         LoadTaauShaders(device);
         if (m_UpscalePipelineId.IsValid())
             device->RequestComputePipeline(m_UpscalePipelineId);

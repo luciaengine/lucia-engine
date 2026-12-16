@@ -1,6 +1,10 @@
 #if defined(RENDERING_HAS_VULKAN)
 #include "Engine/Rendering/Pipeline/DeviceTemporalUpscale.h"
+#include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "HeldPipelineBuilds.h"
+#include "Rendering/Passes/TemporalAAOptions.h"
+#include "TestCameraEye.h"
 #include "VulkanQueue/TemporalFeatureLifetime.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/CommandList.h"
@@ -204,6 +208,141 @@ TEST(DeviceTemporalUpscaleTests, RequestPipelinesAheadPrewarmsComputePipelinesWi
     EXPECT_EQ(held.TakeBlockingCount(), 0u);
     CheckRenderedScene(device, upscale, false);
     EXPECT_EQ(held.TakeBlockingCount(), 0u);
+}
+
+namespace
+{
+class ScopedTsrOption
+{
+  public:
+    explicit ScopedTsrOption(bool enabled) : m_Previous(Passes::IsTemporalSuperResolutionEnabled())
+    {
+        Passes::SetTemporalSuperResolutionEnabled(enabled);
+    }
+    ~ScopedTsrOption() { Passes::SetTemporalSuperResolutionEnabled(m_Previous); }
+    ScopedTsrOption(const ScopedTsrOption&) = delete;
+    ScopedTsrOption& operator=(const ScopedTsrOption&) = delete;
+
+  private:
+    bool m_Previous = false;
+};
+
+void VerifyTemporalAANodeTaauPrewarm(bool tsrEnabled)
+{
+    ScopedTsrOption tsrScope(tsrEnabled);
+    DeviceWithFailingUpscaler device;
+    DeviceDesc deviceDesc{};
+    deviceDesc.enableSwapchain = false;
+    deviceDesc.enableDebugLayer = false;
+    deviceDesc.enableDynamicRendering = true;
+    if (!device.Initialize(deviceDesc))
+        GTEST_SKIP() << "requires a Vulkan device";
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(&device));
+
+        const CameraId camId = rs.Views().AllocateCamera("TaaPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("TaaPrewarmView", camId, ViewPurpose::Game);
+        rs.Views().SetViewWorldPaused(viewId, false);
+        rs.Views().SetViewAntiAliasing(viewId, true, AntiAliasingMode::TAA, 8u);
+        rs.Views().SetViewRenderScale(viewId, 0.5f);
+
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::Identity();
+        camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.1f, 500.0f);
+        camera.viewProj = camera.proj * camera.view;
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.1f, 500.0f});
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "TaaTaauPrewarmTest";
+        bp.worldColorResolveTargetRef = "SceneColor";
+        bp.resources.push_back(
+            {"SceneColor",
+             R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+        bp.resources.push_back(
+            {"ExposureHistory",
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":16},"zeroOnCreate":true})"});
+        bp.resources.push_back(
+            {"HDRTaa",
+             R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+        bp.passes.push_back(
+            {"DepthResolve", "DepthResolve", true, true, R"({"id":"DepthResolve","type":"DepthResolve"})"});
+        bp.passes.push_back(
+            {"Taa", "TemporalAA", true, true, R"({"id":"Taa","type":"TemporalAA","input":"SceneColor","output":"HDRTaa"})"});
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        Testing::HeldPipelineBuilds held(device, Testing::HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        RenderGraph::RGResourcePool persistent(&device);
+        RenderGraph::RGTransientPool transient(&device);
+        RenderGraph::RGUploadRing ring(&device, 3, 65536);
+        RenderGraph::RGFrame frame(&device, &persistent, &transient, &ring);
+        frame.BeginFrame(0u);
+
+        TextureDesc colorDesc{};
+        colorDesc.width = 16u;
+        colorDesc.height = 16u;
+        colorDesc.depth = 1u;
+        colorDesc.mipLevels = 1u;
+        colorDesc.arrayLayers = 1u;
+        colorDesc.sampleCount = 1u;
+        colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                TextureUsage::UnorderedAccess);
+        colorDesc.persistent = true;
+        colorDesc.debugName = "TaaPre.Color";
+        const RenderGraph::RGTexture color = frame.ImportPersistentTexture("TaaPre.Color", colorDesc);
+
+        TextureDesc depthDesc = colorDesc;
+        depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+        depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+        depthDesc.debugName = "TaaPre.Depth";
+        const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("TaaPre.Depth", depthDesc);
+
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        const std::vector<Pipeline::ViewTargetsRG> targets = {Pipeline::ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+        (void)held.TakeBlockingCount();
+        instance.Declare(frame, targets, views);
+        const size_t scheduled = held.RunAll();
+        frame.MarkOutput(color);
+        frame.Execute();
+        device.WaitForIdle();
+
+        const std::set<std::string> warm = Testing::HeldPipelineBuilds::WarmComputePipelineNames(device);
+        EXPECT_GE(scheduled, tsrEnabled ? 3u : 4u);
+        EXPECT_TRUE(warm.contains("TAAResolveUpscale"));
+        if (tsrEnabled)
+        {
+            EXPECT_TRUE(warm.contains("TSR_Resolve"));
+            EXPECT_TRUE(warm.contains("TSR_RCAS"));
+        }
+        else
+        {
+            EXPECT_TRUE(warm.contains("TemporalUpscalePrepare"));
+            EXPECT_TRUE(warm.contains("TemporalUpscaleRestore"));
+        }
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device.Shutdown();
+}
+} // namespace
+
+TEST(DeviceTemporalUpscaleTests, TemporalAANodePrewarmsDeviceUpscalePipelinesForTaauWithoutBlocking)
+{
+    VerifyTemporalAANodeTaauPrewarm(false);
+}
+
+TEST(DeviceTemporalUpscaleTests, TemporalAANodePrewarmsTemporalSuperResolutionPipelinesWhenEnabledWithoutBlocking)
+{
+    VerifyTemporalAANodeTaauPrewarm(true);
 }
 
 TEST(DeviceTemporalUpscaleTests, FailedEncodePresentsScenePixelsAndRefusesTheNextFrame)
