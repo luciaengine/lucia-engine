@@ -267,6 +267,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
 
     uint32_t directionalProjectionCount = 0;
     float directionalMaxDistance = 0.0f;
+    Mathematics::Vector4 directionalLevelMaxDistance{};
     if (const auto* sun = SelectPrimaryDirectional(lights); sun && cascades && shadows.ViewNeedsCascades)
     {
         const uint32_t side = VirtualSide(options.DirectionalResolution);
@@ -300,6 +301,18 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
         directionalProjectionCount = static_cast<uint32_t>(set.Rows.size());
         if (directionalProjectionCount > 0 && cascades->MaxShadowDistance > 0.0f)
             directionalMaxDistance = cascades->MaxShadowDistance * (1.0f + 1e-4f);
+        const uint32_t capCount = std::min(directionalProjectionCount, 4u);
+        for (uint32_t i = 0; i + 1u < capCount; ++i)
+        {
+            if (const auto& nextGrid = set.Layout.Projections[i + 1u].DirectionalGrid)
+            {
+                const float nextWorldPerTexel =
+                    static_cast<float>(nextGrid->PageWorldSize / kVirtualShadowPageTexels);
+                directionalLevelMaxDistance[i] = ComputeVirtualShadowDirectionalLevelMaxDistance(
+                    nextWorldPerTexel, camera.proj[0][0], camera.proj[1][1], camera.proj[3][3],
+                    width, height, directionalMaxDistance);
+            }
+        }
     }
 
     std::vector<const ExtractedLight*> clusteredLights;
@@ -376,7 +389,8 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     const uint32_t projectionCount = static_cast<uint32_t>(set.Rows.size());
     const uint32_t dispatchZ = ComputeVirtualShadowMarkDispatchZ(set.Rows, directionalProjectionCount, wordCount);
     std::memcpy(projectionUpload.Ptr, set.Rows.data(), projectionBytes);
-    *params.Ptr = {width, height, projectionCount, wordCount, x, y, directionalProjectionCount, directionalMaxDistance, {}, {}};
+    *params.Ptr = {width, height, projectionCount, wordCount, x, y, directionalProjectionCount,
+                   directionalMaxDistance, {}, {}, directionalLevelMaxDistance};
     for (uint32_t axis = 0; axis < 4; ++axis)
     {
         params.Ptr->CameraInverseW[axis] = inverseViewProjection[axis][3];

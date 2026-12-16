@@ -64,6 +64,7 @@ kNotCookedForWeb: dict[str, str] = {
     "sun_glare_report_ms": "the editor's get_sun_glare debug method loads it on request; the glare draws without it",
     "planar_reflection_demand": "PlanarReflectionNode builds the demand map only off the compat profile; the web capture covers the whole mirror",
     "planar_reflection_visibility": "PlanarReflectionNode culls the reflected view only off the compat profile; the web capture draws every instance",
+    "cluster_lod_vis_shade_bindless": "uses bindless descriptor indexing unsupported on WebGPU; cluster_lod_vis_shade runs",
 }
 
 

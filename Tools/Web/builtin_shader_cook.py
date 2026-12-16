@@ -129,6 +129,8 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
                                      "fs": "volumetric_clouds_front_mask.frag"},
     "volumetric_clouds_composite": {"vs": "fullscreen_noinput.vert",
                                     "fs": "volumetric_clouds_composite.frag"},
+    "volumetric_clouds_shadow": {"cs": "volumetric_clouds_shadow.comp"},
+    "volumetric_clouds_panorama": {"cs": "volumetric_clouds_panorama.comp"},
     # FidelityFX depth of field (Packages/fidelityfx-dof): requested by
     # FidelityFXDofNode, active only when the package is mounted. The node
     # degrades to passthrough with one warning per missing stage, so a cook
@@ -227,6 +229,8 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "vhs_rf_dropouts": {"vs": "fullscreen_noinput.vert", "fs": "vhs_rf_dropouts.frag"},
     "vhs_signal_glitches": {"vs": "fullscreen_noinput.vert", "fs": "vhs_signal_glitches.frag"},
     "camera_rain": {"vs": "fullscreen_noinput.vert", "fs": "camera_rain.frag"},
+    "rain_streaks": {"vs": "rain_streaks.vert", "fs": "rain_streaks.frag"},
+    "lightning_bolt": {"vs": "lightning_bolt.vert", "fs": "lightning_bolt.frag"},
     "spatial_upscale": {"vs": "fullscreen_noinput.vert", "fs": "spatial_upscale.frag"},
     "depth_pixelation": {"vs": "fullscreen_noinput.vert", "fs": "depth_pixelation.frag"},
     "sky_render_fog": {"vs": "fullscreen_noinput.vert", "fs": ("sky_render.frag", ["GE_SKY_HEIGHT_FOG"])},
@@ -259,6 +263,17 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "ddgi_glossy_resolve": {"cs": "ddgi_glossy_resolve.comp"},
     "ddgi_glossy_resolve_blur": {"cs": "ddgi_glossy_resolve_blur.comp"},
     "ddgi_skin_positions": {"cs": "ddgi_skin_positions.comp"},
+    "ssgi_probe_trace": {"cs": "ssgi_probe_trace.comp"},
+    "ssgi_probe_project": {"cs": "ssgi_probe_project.comp"},
+    "ssgi_probe_integrate": {"cs": "ssgi_probe_integrate.comp"},
+    "cluster_lod_cull": {"cs": "cluster_lod_cull.comp"},
+    "cluster_lod_dag_traverse": {"cs": "cluster_lod_dag_traverse.comp"},
+    "cluster_lod_build_indirect": {"cs": "cluster_lod_build_indirect.comp"},
+    "cluster_lod_raster_sw": {"cs": "cluster_lod_raster_sw.comp"},
+    "cluster_lod_raster_hw": {"cs": "cluster_lod_raster_hw.comp"},
+    "cluster_lod_vis_resolve": {"cs": "cluster_lod_vis_resolve.comp"},
+    "cluster_lod_vis_classify": {"cs": "cluster_lod_vis_classify.comp"},
+    "cluster_lod_vis_shade": {"cs": "cluster_lod_vis_shade.comp"},
     "decal_projector_ms": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector_ms.frag"},
     "decal_projector": {"vs": "fullscreen_noinput.vert", "fs": "decal_projector.frag"},
     # Ocean. Every one of these was missing, so the module reported six compile
@@ -302,8 +317,11 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "editor_lines": {"vs": "lines.vert", "fs": "lines.frag"},
 }
 
-# The web library also ships software DDGI (its post-FX packages are already in kPackages).
-kLibraryPackages = {name: stages for name, stages in kEditorPackages.items() if name.startswith("ddgi_")}
+# The web library also ships software DDGI and SSGI probes (its post-FX packages are already in kPackages).
+kLibraryPackages = {
+    name: stages for name, stages in kEditorPackages.items()
+    if name.startswith("ddgi_") or name.startswith("ssgi_probe_")
+}
 
 # Stage shaders with no package: name as the runtime asks for it (minus the
 # .spv), then the GLSL source and any defines beyond kWebDefines. Same runtime

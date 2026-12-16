@@ -35,6 +35,7 @@ layout(set = 0, binding = 3, std140) uniform ShadowMarkParams
     uvec4 ViewportOffset;
     vec4 CameraInverseW;
     vec4 DirectionalDepthClip;
+    vec4 DirectionalLevelMaxDistance;
 };
 
 // Match kVirtualShadowPageTexels and kVirtualLocalShadowPagesPerAxis.
@@ -118,10 +119,19 @@ void MarkProjectionReceiver(VirtualShadowProjection projection, vec4 receiver, f
         MarkPages(projection, uvLow, uvHigh, mip, wordOffset, wordCount);
 }
 
-bool LoadReceiver(uvec2 pixel, bool directional, out vec4 receiver, out float invW)
+bool ExceedsDirectionalLevelMaxDistance(uint level, float linearDepth)
+{
+    if (level >= 4u || linearDepth < 0.0)
+        return false;
+    float levelMax = DirectionalLevelMaxDistance[level];
+    return levelMax > 0.0 && linearDepth > levelMax;
+}
+
+bool LoadReceiver(uvec2 pixel, bool directional, out vec4 receiver, out float invW, out float linearDepth)
 {
     receiver = vec4(0.0);
     invW = 0.0;
+    linearDepth = -1.0;
     if (any(greaterThanEqual(pixel, ExtentAndCounts.xy)))
         return false;
     float depth = texelFetch(DepthTex, ivec2(ViewportOffset.xy + pixel), 0).r;
@@ -135,10 +145,10 @@ bool LoadReceiver(uvec2 pixel, bool directional, out vec4 receiver, out float in
     if (directional)
     {
         float maxDistance = uintBitsToFloat(ViewportOffset.w);
-        if (maxDistance > 0.0 && invW > 0.0)
+        if (invW > 0.0)
         {
-            float linearDepth = dot(DirectionalDepthClip, receiver) / invW;
-            if (linearDepth < 0.0 || linearDepth > maxDistance)
+            linearDepth = dot(DirectionalDepthClip, receiver) / invW;
+            if (maxDistance > 0.0 && (linearDepth < 0.0 || linearDepth > maxDistance))
                 return false;
         }
     }
@@ -201,10 +211,13 @@ void main()
 
         vec4 receiver;
         float invW;
-        if (LoadReceiver(gl_GlobalInvocationID.xy, true, receiver, invW))
+        float linearDepth;
+        if (LoadReceiver(gl_GlobalInvocationID.xy, true, receiver, invW, linearDepth))
         {
             for (uint d = 0u; d < dirCount; ++d)
             {
+                if (ExceedsDirectionalLevelMaxDistance(d, linearDepth))
+                    continue;
                 VirtualShadowProjection projection = Projections[d];
                 MarkProjectionReceiver(projection, receiver, invW,
                                        (projection.FirstPage >> 5u) - dirFirstWord, wordCount);
@@ -240,7 +253,10 @@ void main()
 
     vec4 receiver;
     float invW;
-    if (LoadReceiver(gl_GlobalInvocationID.xy, projIndex < dirCount, receiver, invW))
+    float linearDepth;
+    bool isDirectional = projIndex < dirCount;
+    if (LoadReceiver(gl_GlobalInvocationID.xy, isDirectional, receiver, invW, linearDepth) &&
+        (!isDirectional || !ExceedsDirectionalLevelMaxDistance(projIndex, linearDepth)))
         MarkProjectionReceiver(projection, receiver, invW, 0u, wordCount);
     barrier();
 

@@ -9,8 +9,10 @@
 #include "Components/PolyhavenPlaceholder.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/LensFlareSource.h"
+#include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/Lake.h"
 #include "Components/Rendering/Ocean.h"
+#include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Rendering/ReflectionProbe.h"
@@ -574,9 +576,16 @@ void ApplyHierarchyEntityIconClasses(ECS::World* world, UIElement* row, ECS::Ent
         return;
     }
 
-    if (world->GetComponent<Components::LakeSurface>(handle) != nullptr)
+    if (world->GetComponent<Components::LakeSurface>(handle) != nullptr ||
+        world->GetComponent<Components::WaterRipplePool>(handle) != nullptr)
     {
         row->AddClass("hierarchy-entity-lake");
+        return;
+    }
+
+    if (world->GetComponent<Components::ContactShadowReceiver>(handle) != nullptr)
+    {
+        row->AddClass("hierarchy-entity-light-ambient");
         return;
     }
 

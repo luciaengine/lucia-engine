@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -42,10 +43,35 @@ struct alignas(16) VirtualShadowMarkParamsGPU
     Mathematics::Vector4 CameraInverseW;
     // View-depth row folded with inverse camera VP for directional distance cutoff.
     Mathematics::Vector4 DirectionalDepthClip;
+    // Per-directional-level screen-resolution distance caps in view meters (<= 0 means uncapped).
+    Mathematics::Vector4 DirectionalLevelMaxDistance{};
 };
-static_assert(sizeof(VirtualShadowMarkParamsGPU) == 64);
+static_assert(sizeof(VirtualShadowMarkParamsGPU) == 80);
 static_assert(offsetof(VirtualShadowMarkParamsGPU, CameraInverseW) == 32);
 static_assert(offsetof(VirtualShadowMarkParamsGPU, DirectionalDepthClip) == 48);
+static_assert(offsetof(VirtualShadowMarkParamsGPU, DirectionalLevelMaxDistance) == 64);
+
+inline constexpr float kVirtualShadowFineLevelOversample = 1.5f;
+
+/// Returns the linear view distance cutoff (in meters) for a fine directional clip level
+/// whose next coarser sibling provides `nextLevelWorldPerTexel` meters per shadow texel,
+/// or 0 when the view is orthographic / inputs are invalid (uncapped).
+inline float ComputeVirtualShadowDirectionalLevelMaxDistance(float nextLevelWorldPerTexel, float proj00,
+                                                             float proj11, float proj33,
+                                                             uint32_t viewportWidth, uint32_t viewportHeight,
+                                                             float globalMaxDistance)
+{
+    if (!(nextLevelWorldPerTexel > 0.0f) || viewportWidth == 0u || viewportHeight == 0u ||
+        std::abs(proj33) > 0.5f || !(std::abs(proj00) > 1e-6f) || !(std::abs(proj11) > 1e-6f))
+        return 0.0f;
+    const float pixelSlope = std::min(
+        2.0f / (std::abs(proj00) * static_cast<float>(viewportWidth)),
+        2.0f / (std::abs(proj11) * static_cast<float>(viewportHeight)));
+    const float distance = kVirtualShadowFineLevelOversample * nextLevelWorldPerTexel / pixelSlope;
+    if (!std::isfinite(distance) || distance <= 0.0f)
+        return 0.0f;
+    return globalMaxDistance > 0.0f ? std::min(distance, globalMaxDistance) : distance;
+}
 
 inline constexpr uint32_t kVirtualShadowMarkMaxPagesPerAxis = 128u;
 inline constexpr uint32_t kVirtualShadowMarkMaxProjectionPages =

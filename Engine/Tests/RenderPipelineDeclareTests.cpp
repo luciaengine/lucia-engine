@@ -47,6 +47,7 @@
 #include "Mathematics/HalfFloat.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 #include "Engine/Rendering/FogSunLightingResolver.h"
+#include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Engine/Rendering/PathTracingService.h"
 #include "Engine/Rendering/RTShadowMaskService.h"
@@ -48066,6 +48067,516 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
         EXPECT_GT(evenPx[0] + evenPx[1] + evenPx[2], 0.05f);
         EXPECT_GT(oddPx[0] + oddPx[1] + oddPx[2], 0.05f);
 
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMegakernelAndDispatchesIndirect)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    std::vector<std::string> errors;
+    {
+        GameEngine::TestLog::ScopedEngineLogCapture errorCapture(&errors, Logger::LogLevel::Error);
+
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTWfCam");
+        const ViewId viewId = rs.Views().AllocateView("PTWfView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_wf_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const float aspect = 1.0f;
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(60.0f), aspect, 0.1f, 100.0f);
+        CameraData cam{};
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 0.2f, -3.0f), Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 0.2f, -3.0f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        MaterialDocument diffDoc{};
+        diffDoc.lightingModel = "StandardPBR";
+        diffDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        diffDoc.properties["baseColor"] = std::vector<float>{0.82f, 0.24f, 0.18f, 1.0f};
+        diffDoc.properties["roughness"] = 0.85f;
+        diffDoc.properties["metallic"] = 0.0f;
+        Material* diffMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), diffDoc);
+        ASSERT_NE(diffMat, nullptr);
+
+        MaterialDocument glassDoc{};
+        glassDoc.lightingModel = "StandardPBR";
+        glassDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        glassDoc.properties["baseColor"] = std::vector<float>{0.95f, 0.98f, 1.0f, 1.0f};
+        glassDoc.properties["roughness"] = 0.04f;
+        glassDoc.properties["metallic"] = 0.0f;
+        glassDoc.properties["transmissionFactor"] = 0.95f;
+        glassDoc.properties["ior"] = 1.50f;
+        Material* glassMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), glassDoc);
+        ASSERT_NE(glassMat, nullptr);
+
+        Mesh wall{};
+        wall.Name = "PT.WF.Wall";
+        Vertex v[4]{};
+        v[0].Position[0] = -2.0f; v[0].Position[1] = -2.0f; v[0].Position[2] = 0.5f;
+        v[1].Position[0] = 2.0f;  v[1].Position[1] = -2.0f; v[1].Position[2] = 0.5f;
+        v[2].Position[0] = 2.0f;  v[2].Position[1] = 2.0f;  v[2].Position[2] = 0.5f;
+        v[3].Position[0] = -2.0f; v[3].Position[1] = 2.0f;  v[3].Position[2] = 0.5f;
+        for (int k = 0; k < 4; ++k)
+            v[k].Normal[2] = -1.0f;
+        wall.Vertices = {v[0], v[1], v[2], v[3]};
+        wall.Indices = {0, 1, 2, 0, 2, 3};
+        const MeshGPUHandle wallMh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, wall, false);
+        const MeshGPUEntry* wallEntry = rs.GetMeshGPURegistry().Find(wallMh);
+        ASSERT_NE(wallEntry, nullptr);
+
+        auto addInst = [&](uint32_t meshIdx, uint32_t matIdx, float tx, float tz) {
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::MakeTranslation(Mathematics::Vector3(tx, 0.0f, tz));
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = meshIdx;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 5.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+        addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, 0.0f);
+        addInst(wallEntry->gpuMeshIndex, glassMat->GetGpuSceneMaterialIndex(), 0.8f, -1.0f);
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[0] = 0.25f;
+        sun.directionWS[1] = -0.60f;
+        sun.directionWS[2] = 0.76f;
+        sun.intensity = 8.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 0.96f;
+        sun.color[2] = 0.92f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 1u;
+        rs.SubmitLight(1u, sun);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+        uint64_t frameIndex = 1;
+
+        auto runMode = [&](bool wavefront) -> ViewReadbackResult {
+            ViewReadbackResult outImg{};
+            int executed = 0;
+            for (int iter = 0; iter < 16 && executed < 3; ++iter)
+            {
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                ptService.Schedule(frame, 100u, &rs.Materials());
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTWF.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTWF.DstHdr", hdrDesc);
+
+                    TextureDesc depthDesc = ColorTargetDesc();
+                    depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+                    depthDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+                    const auto depthTex = frame.ImportPersistentTexture("PTWF.Depth", depthDesc);
+
+                    frame.AddPass(
+                        "PTWF.Clear", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps sOps{};
+                            sOps.Load = RenderGraph::RGLoadOp::Clear;
+                            sOps.Store = RenderGraph::RGStoreOp::Store;
+                            sOps.Clear.Color = ColorLinear(0.05f, 0.08f, 0.14f, 1.0f);
+                            p.AttachColor(0, srcHdr, sOps);
+                            RenderGraph::RGAttachmentOps dOps{};
+                            dOps.Load = RenderGraph::RGLoadOp::Clear;
+                            dOps.Store = RenderGraph::RGStoreOp::Store;
+                            dOps.Clear.Color = ColorLinear(0.5f, 0.0f, 0.0f, 1.0f);
+                            p.AttachColor(1, depthTex, dOps);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTWF.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTWF.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 3;
+                    cfg.SamplesPerPixel = 1;
+                    cfg.Accumulate = true;
+                    cfg.Denoise = true;
+                    cfg.DenoiseIterations = 2;
+                    cfg.InternalResolutionScale = 0.75f;
+                    cfg.TemporalUpscale = true;
+                    cfg.WavefrontSorting = wavefront;
+                    cfg.HybridGBufferPrimary = false;
+
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                                                                  cfg, depthTex);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTWF.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    ViewReadbackResult rb{};
+                    if (ticket->TryGet(rb))
+                    {
+                        outImg = rb;
+                        ++executed;
+                    }
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            return outImg;
+        };
+
+        ptService.ResetAccumulation();
+        const ViewReadbackResult megaImg = runMode(false);
+        ptService.ResetAccumulation();
+        const ViewReadbackResult wfImg = runMode(true);
+        Logger::Log::Flush();
+
+        ASSERT_EQ(megaImg.width, 64u);
+        ASSERT_EQ(wfImg.width, 64u);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readLum = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) {
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            float sum = 0.0f;
+            for (size_t c = 0; c < 3u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                sum += Mathematics::HalfToFloat(bits);
+            }
+            return sum;
+        };
+        const float megaCenter = readLum(megaImg, 24u, 32u);
+        const float wfCenter = readLum(wfImg, 24u, 32u);
+        const float wfGlass = readLum(wfImg, 48u, 32u);
+        EXPECT_GT(megaCenter, 0.05f);
+        EXPECT_GT(wfCenter, 0.05f);
+        EXPECT_GT(wfGlass, 0.03f);
+        EXPECT_GT(wfCenter, megaCenter * 0.25f);
+        EXPECT_LT(wfCenter, megaCenter * 4.0f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndHeightFog)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    std::vector<std::string> errors;
+    {
+        GameEngine::TestLog::ScopedEngineLogCapture errorCapture(&errors, Logger::LogLevel::Error);
+
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTOutCam");
+        const ViewId viewId = rs.Views().AllocateView("PTOutView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_outdoor_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(60.0f), 1.0f, 0.1f, 200.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 6.0f, -10.0f), Mathematics::Vector3(0.0f, 0.0f, 12.0f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 6.0f, -10.0f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 200.0f});
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[0] = 0.25f;
+        sun.directionWS[1] = -0.75f;
+        sun.directionWS[2] = 0.61f;
+        sun.intensity = 9.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 0.97f;
+        sun.color[2] = 0.92f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 1u;
+        rs.SubmitLight(1u, sun);
+
+        // Prepare a Forest extra mesh instance with 0 regular GPUScene instances
+        MaterialDocument treeMatDoc{};
+        treeMatDoc.lightingModel = "StandardPBR";
+        treeMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        treeMatDoc.properties["baseColor"] = std::vector<float>{0.15f, 0.65f, 0.18f, 1.0f};
+        treeMatDoc.properties["roughness"] = 0.7f;
+        Material* treeMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), treeMatDoc);
+        ASSERT_NE(treeMat, nullptr);
+
+        Mesh treeQuad{};
+        treeQuad.Name = "PT.ForestTree";
+        Vertex tv[4]{};
+        tv[0].Position[0] = -1.2f; tv[0].Position[1] = 0.0f; tv[0].Position[2] = 2.0f;
+        tv[1].Position[0] = 1.2f;  tv[1].Position[1] = 0.0f; tv[1].Position[2] = 2.0f;
+        tv[2].Position[0] = 1.2f;  tv[2].Position[1] = 4.0f; tv[2].Position[2] = 2.0f;
+        tv[3].Position[0] = -1.2f; tv[3].Position[1] = 4.0f; tv[3].Position[2] = 2.0f;
+        for (int k = 0; k < 4; ++k)
+            tv[k].Normal[2] = -1.0f;
+        treeQuad.Vertices = {tv[0], tv[1], tv[2], tv[3]};
+        treeQuad.Indices = {0, 1, 2, 0, 2, 3};
+        const MeshGPUHandle treeMh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, treeQuad, false);
+        const MeshGPUEntry* treeEntry = rs.GetMeshGPURegistry().Find(treeMh);
+        ASSERT_NE(treeEntry, nullptr);
+
+        Rendering::GPUInstance forestInst{};
+        forestInst.transform = Mathematics::Matrix4x4::Identity();
+        forestInst.prevTransform = forestInst.transform;
+        forestInst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+        forestInst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+        forestInst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+        forestInst.renderLayerMask = 0xFFFFFFFFu;
+        forestInst.meshIndex = treeEntry->gpuMeshIndex;
+        forestInst.materialIndex = treeMat->GetGpuSceneMaterialIndex();
+        forestInst.boundingRadius = 5.0f;
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+        uint64_t frameIndex = 1;
+
+        auto renderScenario = [&](const Engine::Renderer::PathTracingOutdoorDesc& outdoor,
+                                  const std::vector<Rendering::GPUInstance>& extraInst,
+                                  bool enableFog) -> ViewReadbackResult {
+            ViewReadbackResult outImg{};
+            int executed = 0;
+            for (int iter = 0; iter < 16 && executed < 2; ++iter)
+            {
+                ptService.SetExtraInstances(extraInst);
+                ptService.SetOutdoorOverride(&outdoor);
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                ptService.Schedule(frame, 200u + static_cast<uint64_t>(enableFog ? 10 : 0), &rs.Materials());
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTOut.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTOut.DstHdr", hdrDesc);
+
+                    frame.AddPass(
+                        "PTOut.Clear", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Store = RenderGraph::RGStoreOp::Store;
+                            ops.Clear.Color = ColorLinear(0.05f, 0.08f, 0.14f, 1.0f);
+                            p.AttachColor(0, srcHdr, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTOut.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTOut.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Pipeline::PipelineBufferBindingRG fogBinding{};
+                    if (enableFog)
+                    {
+                        auto fogUb = frame.AllocUpload<HeightFogParamsUBO>();
+                        HeightFogParamsUBO fog{};
+                        fog.intensity = 1.0f;
+                        fog.density = 0.85f;
+                        fog.maxDistance = 40.0f;
+                        fog.flags = HeightFogFlagDistanceEnabled;
+                        fog.emissiveR = 0.90f;
+                        fog.emissiveG = 0.25f;
+                        fog.emissiveB = 0.15f;
+                        fog.maxOpacity = 0.95f;
+                        *fogUb.Ptr = fog;
+                        fogBinding.Buffer = fogUb.Buffer;
+                        fogBinding.Offset = fogUb.Offset;
+                        fogBinding.Size = sizeof(HeightFogParamsUBO);
+                    }
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 2;
+                    cfg.SamplesPerPixel = 1;
+                    cfg.Accumulate = false;
+                    cfg.Denoise = true;
+                    cfg.DenoiseIterations = 2;
+                    cfg.WavefrontSorting = true;
+                    cfg.HybridGBufferPrimary = false;
+
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                                                                  cfg, {}, {}, {}, nullptr, fogBinding, {}, &outdoor);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTOut.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    ViewReadbackResult rb{};
+                    if (ticket->TryGet(rb))
+                    {
+                        outImg = rb;
+                        ++executed;
+                    }
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            return outImg;
+        };
+
+        // 1. Terrain heightfield only (0 static meshes)
+        Engine::Renderer::PathTracingOutdoorDesc terrainOnly{};
+        terrainOnly.HasTerrain = true;
+        terrainOnly.TerrainCornerX = -40.0f;
+        terrainOnly.TerrainCornerZ = -40.0f;
+        terrainOnly.TerrainSizeX = 80.0f;
+        terrainOnly.TerrainSizeZ = 80.0f;
+        terrainOnly.TerrainOriginY = 0.0f;
+        terrainOnly.TerrainHeightScale = 1.0f;
+        terrainOnly.TerrainMinY = -0.5f;
+        terrainOnly.TerrainMaxY = 0.5f;
+        terrainOnly.TerrainHeightNormalized = false;
+        const ViewReadbackResult terrImg = renderScenario(terrainOnly, {}, false);
+
+        // 2. Terrain + Ocean Water plane above it
+        Engine::Renderer::PathTracingOutdoorDesc terrainAndWater = terrainOnly;
+        terrainAndWater.HasWater = true;
+        terrainAndWater.WaterY = 0.5f;
+        const ViewReadbackResult waterImg = renderScenario(terrainAndWater, {}, false);
+
+        // 3. Terrain + Forest extra instance + HeightFog
+        const ViewReadbackResult forestClearImg = renderScenario(terrainOnly, {forestInst}, false);
+        const ViewReadbackResult forestFogImg = renderScenario(terrainOnly, {forestInst}, true);
+        Logger::Log::Flush();
+
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readPixel = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) {
+            std::array<float, 3> rgb{};
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            for (size_t c = 0; c < 3u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                rgb[c] = Mathematics::HalfToFloat(bits);
+            }
+            return rgb;
+        };
+
+        ASSERT_EQ(terrImg.width, 64u);
+        ASSERT_EQ(waterImg.width, 64u);
+        ASSERT_EQ(forestClearImg.width, 64u);
+        ASSERT_EQ(forestFogImg.width, 64u);
+
+        const auto tPx = readPixel(terrImg, 32u, 44u);
+        const auto wPx = readPixel(waterImg, 32u, 44u);
+        const auto fPx = readPixel(forestClearImg, 32u, 32u);
+        const auto fogPx = readPixel(forestFogImg, 32u, 44u);
+
+        EXPECT_GT(tPx[0] + tPx[1] + tPx[2], 0.02f);
+        EXPECT_GT(wPx[0] + wPx[1] + wPx[2], 0.02f);
+        EXPECT_GT(fPx[1], fPx[0]); // green foliage hit in TLAS from SetExtraInstances
+        EXPECT_GT(fogPx[0], tPx[0] + 0.01f); // warm red-tinted height fog in-scattering over distant terrain
+
+        ptService.SetOutdoorOverride(nullptr);
+        ptService.SetExtraInstances({});
         rs.Shutdown();
     }
     device->Shutdown();

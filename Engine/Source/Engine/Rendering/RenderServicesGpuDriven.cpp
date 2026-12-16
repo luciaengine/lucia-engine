@@ -7,6 +7,7 @@
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Engine/Rendering/PathTracingService.h"
+#include "Forest/ForestPlacementFeature.h"
 #include "Engine/Rendering/RTShadowMaskService.h"
 #include "Rendering/Core/PassPhase.h"
 
@@ -572,6 +573,16 @@ void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
         return;
     if (!m_PathTracing)
         m_PathTracing = std::make_unique<PathTracingService>(sceneAS, m_GpuScene.get(), &GetMeshGPURegistry());
+    std::vector<Rendering::GPUInstance> extraInstances;
+    if (const auto* forests = GetFeature<ForestPlacementFeature>())
+    {
+        for (const auto& [worldId, settings] : m_WorldPathTracingSettings)
+        {
+            if (settings.Enabled)
+                forests->CollectPathTracingNearInstances(worldId, *this, extraInstances);
+        }
+    }
+    m_PathTracing->SetExtraInstances(std::move(extraInstances));
     m_PathTracing->Schedule(frame, m_GpuScene->GetContentEpoch(), &Materials(),
                             m_SkinPaletteAtlas.GetBuffer(), m_SkinPaletteAtlas.GetBufferBytes());
 }

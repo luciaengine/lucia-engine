@@ -856,4 +856,220 @@ TEST_F(VirtualShadowPageMarkTest, SinglePassDirectionalFallsBackWhenWordSpanExce
     EXPECT_EQ(actual[kFarWord], 1u << 0);
 }
 
+TEST(VirtualShadowPageMarkHelperTest, DirectionalLevelMaxDistanceCapsPerspectiveAndSkipsOrtho)
+{
+    using GameEngine::Engine::Renderer::ComputeVirtualShadowDirectionalLevelMaxDistance;
+    using GameEngine::Engine::Renderer::kVirtualShadowFineLevelOversample;
+
+    // 90 deg vertical FOV (proj11 = 1.0), 1920x1080 -> horizontal proj00 = 9/16.
+    // pixelSlope = min(2 / (9/16 * 1920), 2 / (1 * 1080)) = 2 / 1080.
+    const float proj11 = 1.0f;
+    const float proj00 = 9.0f / 16.0f;
+    const float nextLevelWorldPerTexel = 0.0625f; // 6.25 cm texel -> ~50.625 m at 1080p * 1.5
+    const float expected = kVirtualShadowFineLevelOversample * nextLevelWorldPerTexel / (2.0f / 1080.0f);
+    EXPECT_NEAR(ComputeVirtualShadowDirectionalLevelMaxDistance(
+                    nextLevelWorldPerTexel, proj00, proj11, 0.0f, 1920u, 1080u, 200.0f),
+                expected, 1e-4f);
+
+    // Clamps to globalMaxDistance when coarser level already covers past it.
+    EXPECT_FLOAT_EQ(ComputeVirtualShadowDirectionalLevelMaxDistance(
+                        nextLevelWorldPerTexel, proj00, proj11, 0.0f, 1920u, 1080u, 25.0f),
+                    25.0f);
+
+    // Scales inversely with viewport height and directly with nextLevelWorldPerTexel.
+    const float doubled = ComputeVirtualShadowDirectionalLevelMaxDistance(
+        nextLevelWorldPerTexel * 2.0f, proj00, proj11, 0.0f, 1920u, 1080u, 500.0f);
+    EXPECT_NEAR(doubled, expected * 2.0f, 1e-4f);
+
+    // Orthographic projections (proj33 == 1) and invalid inputs return 0 (uncapped).
+    EXPECT_FLOAT_EQ(ComputeVirtualShadowDirectionalLevelMaxDistance(
+                        nextLevelWorldPerTexel, proj00, proj11, 1.0f, 1920u, 1080u, 200.0f),
+                    0.0f);
+    EXPECT_FLOAT_EQ(ComputeVirtualShadowDirectionalLevelMaxDistance(
+                        0.0f, proj00, proj11, 0.0f, 1920u, 1080u, 200.0f),
+                    0.0f);
+    EXPECT_FLOAT_EQ(ComputeVirtualShadowDirectionalLevelMaxDistance(
+                        nextLevelWorldPerTexel, proj00, proj11, 0.0f, 0u, 1080u, 200.0f),
+                    0.0f);
+}
+
+TEST_F(VirtualShadowPageMarkTest, FineDirectionalLevelsSkipMarkingPastPerLevelDistanceCap)
+{
+    m_Device = CreateVulkanDeviceFast();
+    if (!m_Device)
+        GTEST_SKIP() << "No graphics device available";
+    RecordProperty("graphics_api", static_cast<int>(m_Device->GetAPI()));
+
+    ShaderPackage pkg{};
+    std::string error;
+    ASSERT_TRUE(LoadShaderPkg("Shaders/virtual_shadow_mark.shaderpkg", m_Device->PreferredShaderSource(), pkg, &error))
+        << error;
+    auto shader = pkg.stageBytes.find("cs");
+    ASSERT_NE(shader, pkg.stageBytes.end());
+
+    constexpr std::array types{DescriptorType::CombinedImageSampler, DescriptorType::StorageBuffer,
+                               DescriptorType::StorageBuffer, DescriptorType::UniformBuffer};
+    DescriptorSetLayoutDesc layout{};
+    for (uint32_t binding = 0; binding < types.size(); ++binding)
+    {
+        DescriptorBinding descriptor{};
+        descriptor.binding = binding;
+        descriptor.type = types[binding];
+        descriptor.count = 1;
+        descriptor.shaderStages = kShaderStageCompute;
+        layout.bindings.push_back(descriptor);
+    }
+    ComputePipelineDesc pipelineDesc{};
+    pipelineDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(shader->second));
+    pipelineDesc.DescriptorSetLayouts.push_back(m_Device->InternDescriptorSetLayout(layout));
+    pipelineDesc.DebugName = "VirtualShadowPageMarkLevelCapTest";
+    const auto pipeline = m_Device->GetOrCreateComputePipeline(m_Device->InternComputePipeline(pipelineDesc));
+    ASSERT_TRUE(pipeline.IsValid());
+
+    constexpr uint32_t kWidth = 16;
+    constexpr uint32_t kHeight = 16;
+    constexpr uint32_t kDirectional = 4;
+    constexpr uint32_t kPagesPerProjection = 16;
+
+    // Reverse-Z perspective near=10, far=500 ->
+    //   depth 0.50 -> ~19.6m -> page (0,0) bit 0
+    //   depth 0.20 -> ~46.3m -> page (1,1) bit 5
+    //   depth 0.05 -> ~144.9m -> page (3,3) bit 15
+    const auto proj = GameEngine::Mathematics::Matrix4x4::PerspectiveReverseZ(1.5707963f, 1.0f, 10.0f, 500.0f);
+    const auto invProj = GameEngine::Mathematics::Inverse(proj);
+    std::vector<float> depth(kWidth * kHeight, 0.0f);
+    depth[2 * kWidth + 2] = 0.5f;
+    depth[6 * kWidth + 6] = 0.2f;
+    depth[13 * kWidth + 13] = 0.05f;
+    const size_t depthBytes = depth.size() * sizeof(float);
+
+    TextureDesc td{};
+    td.width = td.height = kWidth;
+    td.depth = td.mipLevels = td.sampleCount = td.arrayLayers = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+    td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    td.debugName = "VirtualShadowPageMarkLevelCapTest.Depth";
+    m_Depth = m_Device->CreateTexture(td);
+    m_Sampler = m_Device->CreateSampler(SamplerDesc::PointClamp("VirtualShadowPageMarkLevelCapTest"));
+    ASSERT_TRUE(m_Depth.IsValid() && m_Sampler.IsValid());
+
+    const auto upload = MakeBuffer(depthBytes, BufferUsage::TransferSrc, BufferMemoryUsage::Upload);
+    ASSERT_TRUE(upload.IsValid());
+    ASSERT_NO_FATAL_FAILURE(Upload(upload, depth.data(), depthBytes));
+
+    const auto runCase = [&](bool forceFallback, std::vector<uint32_t>& outMasks)
+    {
+        constexpr uint32_t kStrideWords = 1u;
+        const uint32_t strideStepWords =
+            forceFallback ? (GameEngine::Engine::Renderer::kVirtualShadowMarkMaxProjectionWords + 1u) : kStrideWords;
+        const uint32_t wordCount = forceFallback ? (kDirectional * strideStepWords)
+                                                 : ((kDirectional * kPagesPerProjection + 31u) / 32u);
+
+        std::array<VirtualShadowMarkProjectionGPU, kDirectional> projections{};
+        for (uint32_t i = 0; i < kDirectional; ++i)
+        {
+            auto& p = projections[i];
+            p.ViewClipToLightClip.Data()[0] = p.ViewClipToLightClip.Data()[5] = 1.0f;
+            p.ViewClipToLightClip.Data()[10] = p.ViewClipToLightClip.Data()[15] = 1.0f;
+            p.FirstPage = forceFallback ? (i * strideStepWords * 32u) : (i * kPagesPerProjection);
+            p.PagesPerAxis = 4;
+            p.LastMip = 0;
+        }
+        const VirtualShadowMarkParamsGPU params{
+            kWidth,
+            kHeight,
+            kDirectional,
+            wordCount,
+            0u,
+            0u,
+            kDirectional,
+            200.0f,
+            {invProj[0][3], invProj[1][3], invProj[2][3], invProj[3][3]},
+            {invProj[0][2], invProj[1][2], invProj[2][2], invProj[3][2]},
+            {30.0f, 60.0f, 120.0f, 0.0f},
+        };
+
+        const uint32_t dispatchZ =
+            GameEngine::Engine::Renderer::ComputeVirtualShadowMarkDispatchZ(projections, kDirectional, wordCount);
+        ASSERT_EQ(dispatchZ, forceFallback ? kDirectional : 1u);
+
+        const size_t requestBytes = wordCount * sizeof(uint32_t);
+        const auto projectionBuffer = MakeBuffer(sizeof(projections), BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const auto paramsBuffer = MakeBuffer(sizeof(params), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+        const auto requests =
+            MakeBuffer(requestBytes, BufferUsage::Storage | BufferUsage::TransferDst, BufferMemoryUsage::Readback);
+        ASSERT_TRUE(projectionBuffer.IsValid() && paramsBuffer.IsValid() && requests.IsValid());
+        ASSERT_NO_FATAL_FAILURE(Upload(projectionBuffer, projections.data(), sizeof(projections)));
+        ASSERT_NO_FATAL_FAILURE(Upload(paramsBuffer, &params, sizeof(params)));
+
+        DescriptorSetDesc ds{};
+        ds.layout = layout;
+        DescriptorSetHandle set = m_Device->CreateDescriptorSet(ds);
+        ASSERT_TRUE(set.IsValid());
+        m_Device->UpdateCombinedImageSamplerBinding(set, 0, m_Depth, m_Sampler);
+        m_Device->UpdateStorageBufferBinding(set, 1, projectionBuffer, 0, sizeof(projections));
+        m_Device->UpdateStorageBufferBinding(set, 2, requests, 0, requestBytes);
+        DescriptorSetUpdate uniform{};
+        uniform.binding = 3;
+        uniform.type = DescriptorType::UniformBuffer;
+        uniform.buffers = {paramsBuffer};
+        uniform.bufferOffsets = {0};
+        uniform.bufferRanges = {sizeof(params)};
+        m_Device->UpdateDescriptorSet(set, uniform);
+
+        auto commands = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        ASSERT_NE(commands, nullptr);
+        commands->Begin();
+        commands->CopyBufferToTextureSubresource(upload, m_Depth, 0, 0, kWidth, kHeight);
+        commands->Barrier(ResourceBarrier::CreateTextureBarrier(m_Depth, ResourceState::CopyDest,
+                                                                ResourceState::ShaderResource));
+        commands->FillBuffer(requests, 0, requestBytes, 0);
+        commands->Barrier(ResourceBarrier::CreateBufferBarrier(requests, ResourceState::CopyDest,
+                                                               ResourceState::UnorderedAccess));
+        commands->SetPipeline(pipeline);
+        commands->BindDescriptorSet(0, set, pipeline);
+        commands->Dispatch((kWidth + 7) / 8, (kHeight + 7) / 8, dispatchZ);
+        commands->End();
+        m_Device->ExecuteCommandLists({commands.get()});
+        m_Device->WaitForIdle();
+        m_Device->DestroyDescriptorSet(set);
+
+        std::vector<uint32_t> words(wordCount, 0u);
+        void* mapped = m_Device->MapBuffer(requests);
+        ASSERT_NE(mapped, nullptr);
+        std::memcpy(words.data(), mapped, requestBytes);
+        m_Device->UnmapBuffer(requests);
+
+        outMasks.assign(kDirectional, 0u);
+        for (uint32_t i = 0; i < kDirectional; ++i)
+        {
+            for (uint32_t page = 0; page < kPagesPerProjection; ++page)
+            {
+                const uint32_t addr = projections[i].FirstPage + page;
+                if ((words[addr / 32u] & (1u << (addr % 32u))) != 0u)
+                    outMasks[i] |= 1u << page;
+            }
+        }
+    };
+
+    const uint32_t expected0 = (1u << 0);
+    const uint32_t expected1 = (1u << 0) | (1u << 5);
+    const uint32_t expected2 = (1u << 0) | (1u << 5);
+    const uint32_t expected3 = (1u << 0) | (1u << 5) | (1u << 15);
+
+    std::vector<uint32_t> singlePassMasks;
+    ASSERT_NO_FATAL_FAILURE(runCase(false, singlePassMasks));
+    EXPECT_EQ(singlePassMasks[0], expected0);
+    EXPECT_EQ(singlePassMasks[1], expected1);
+    EXPECT_EQ(singlePassMasks[2], expected2);
+    EXPECT_EQ(singlePassMasks[3], expected3);
+
+    std::vector<uint32_t> fallbackMasks;
+    ASSERT_NO_FATAL_FAILURE(runCase(true, fallbackMasks));
+    EXPECT_EQ(fallbackMasks[0], expected0);
+    EXPECT_EQ(fallbackMasks[1], expected1);
+    EXPECT_EQ(fallbackMasks[2], expected2);
+    EXPECT_EQ(fallbackMasks[3], expected3);
+}
+
 } // namespace

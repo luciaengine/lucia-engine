@@ -1,0 +1,788 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+// Wavefront Path Tracing Stage 3 (8x4 Wave32):
+// ReSTIR GI spatiotemporal reuse, albedo demodulation, dual-lobe temporal reprojection
+// (diffuse surface + specular virtual-hit parallax + ReBLUR view-angle anti-lag),
+// inactive checkerboard fill, and direct HDR+HeightFog output when denoise == false.
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
+
+#include "Includes/path_trace_core.glsl"
+#include "Includes/path_trace_wf_common.glsl"
+
+void main()
+{
+    bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
+    uint lid = gl_LocalInvocationIndex;
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    uint pxIdx = inBounds ? (uint(p.y) * uDims.x + uint(p.x)) : 0u;
+    uint spp = max(1u, uTraceCfg.y);
+    bool useRestirGi = ((uFlags.z & 8u) != 0u);
+    uint prevW = max(1u, uPrevDims.x);
+    uint prevH = max(1u, uPrevDims.y);
+
+    vec4 cg0 = inBounds ? ge_ptGuide[pxIdx * 3u + 0u] : vec4(0.0, 0.0, 0.0, -1.0);
+    vec4 cg1 = inBounds ? ge_ptGuide[pxIdx * 3u + 1u] : vec4(0.0);
+    vec4 cg2 = inBounds ? ge_ptGuide[pxIdx * 3u + 2u] : vec4(1.0);
+
+    vec3 gNormal = cg0.xyz;
+    float gDepth = cg0.w;
+    vec3 gDiffAlbedo = cg1.xyz;
+    vec3 gSpecAlbedo = cg2.xyz;
+    float gSpecRough = cg2.w;
+
+    GE_PTWfState st;
+    vec3 frameDiff = vec3(0.0);
+    vec3 frameSpec = vec3(0.0);
+    vec3 gPrevHitPos = vec3(0.0);
+    float gBounce1Dist = -1.0;
+    uint stateFlags = 0u;
+    if (inBounds)
+    {
+        st = ge_wfState[pxIdx];
+        frameDiff = st.FrameDiff.rgb;
+        frameSpec = st.FrameSpec.rgb;
+        gPrevHitPos = st.PrevHitAndFlags.xyz;
+        gBounce1Dist = st.SampleDiff.w;
+        stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
+    }
+
+    bool traceThisPixel = inBounds && ((stateFlags & kWfStateTracePixel) != 0u);
+    bool gIsGlass = ((stateFlags & kWfStateIsGlass) != 0u);
+    bool gHasGbufferProxy = ((stateFlags & kWfStateGbufferProxy) != 0u);
+
+    vec2 curFullUv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
+    vec2 ndc = vec2(curFullUv.x * 2.0 - 1.0, 1.0 - curFullUv.y * 2.0);
+    vec4 vNear = uInvProj * vec4(ndc, 1.0, 1.0);
+    vec4 vMid  = uInvProj * vec4(ndc, 0.5, 1.0);
+    vNear.xyz /= vNear.w;
+    vMid.xyz  /= vMid.w;
+    vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
+    vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
+    vec3 gHitPos = (gDepth > 0.0) ? (ro + rd * gDepth) : vec3(0.0);
+
+    // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
+    GE_PTGiReservoir outGiReservoir;
+    outGiReservoir.PosAndM = vec4(0.0);
+    outGiReservoir.NormAndW = vec4(0.0);
+    outGiReservoir.RadAndCnt = vec4(0.0);
+
+    bool s0HasGiCandidate = false;
+    vec3 s0AfterTp = vec3(0.0);
+    vec3 s0DiffDelta = vec3(0.0);
+    vec3 s0GiPos = vec3(0.0);
+    vec3 s0GiNorm = vec3(0.0, 1.0, 0.0);
+    vec3 s0GiRad = vec3(0.0);
+    float s0GiW = 0.0;
+    float s0GiM = 0.0;
+    bool s0GiUsedReuse = false;
+    uint seed = pxIdx * 3191u + uTraceCfg.z * 7919u + 131u;
+
+    if (useRestirGi)
+    {
+        bool b1Valid = ((stateFlags & kWfStateB1Valid) != 0u);
+        bool primaryOpaque = ((stateFlags & kWfStatePrimaryOpaque) != 0u);
+        bool spSpec = ((stateFlags & kWfStatePrimarySpSpec) != 0u);
+        if (traceThisPixel && primaryOpaque && !spSpec && !gIsGlass && b1Valid && gDepth > 0.0)
+        {
+            vec3 b1Pos = st.B1Pos.xyz;
+            vec3 b1Norm = st.B1Norm.xyz;
+            vec3 giDir0 = b1Pos - gHitPos;
+            float giDist0 = length(giDir0);
+            if (giDist0 > 0.004)
+            {
+                giDir0 /= giDist0;
+                float cos0 = max(1e-4, dot(gNormal, giDir0));
+                vec3 dDelta = max(vec3(0.0), st.SampleDiff.rgb - st.B0StartDiff.rgb);
+                vec3 b0Tp = max(st.B0AfterTp.rgb, vec3(1e-4));
+                vec3 giLi0 = clamp(dDelta / b0Tp, vec3(0.0), vec3(max(1.0, uScalarParams.y)));
+                float giPdf0 = cos0 / kPi;
+                s0HasGiCandidate = true;
+                s0AfterTp = st.B0AfterTp.rgb;
+                s0DiffDelta = dDelta;
+                s0GiPos = b1Pos;
+                s0GiNorm = b1Norm;
+                s0GiRad = giLi0;
+                s0GiW = 1.0 / max(1e-4, giPdf0);
+                s0GiM = 1.0;
+
+                float targetPdf0 = Luminance(s0GiRad) * cos0 * max(0.0, dot(s0GiNorm, -giDir0));
+                float wSumGi = targetPdf0 * s0GiW;
+                float mGi = 1.0;
+
+                if (uFlags.x == 0u && uFlags.y != 0u)
+                {
+                    int prevIdx = -1;
+                    if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
+                    {
+                        prevIdx = int(pxIdx);
+                    }
+                    else
+                    {
+                        vec2 prevUv;
+                        if (ComputePrevUv(curFullUv, gPrevHitPos, prevUv))
+                        {
+                            ivec2 pp = clamp(ivec2(round(prevUv * vec2(prevW, prevH) - vec2(0.5))),
+                                             ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
+                            prevIdx = pp.y * int(prevW) + pp.x;
+                        }
+                    }
+                    if (prevIdx >= 0)
+                    {
+                        vec4 pg0 = ge_ptPrevGuide[uint(prevIdx) * 3u + 0u];
+                        GE_PTGiReservoir prevGi = ge_ptPrevGiReservoirs[uint(prevIdx)];
+                        float expD = length(gPrevHitPos - uPrevCameraPos.xyz);
+                        if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
+                            abs(expD - pg0.w) <= max(0.08 * expD, 0.08) &&
+                            prevGi.RadAndCnt.w > 0.5 && prevGi.PosAndM.w > 0.0 && prevGi.NormAndW.w > 0.0)
+                        {
+                            vec3 pVec = prevGi.PosAndM.xyz - gHitPos;
+                            float pDist = length(pVec);
+                            if (pDist > 0.01)
+                            {
+                                vec3 pDir = pVec / pDist;
+                                float pCos = max(0.0, dot(gNormal, pDir));
+                                float pSenderCos = max(0.0, dot(prevGi.NormAndW.xyz, -pDir));
+                                vec3 oldVec = prevGi.PosAndM.xyz - gPrevHitPos;
+                                float oldDist = max(0.01, length(oldVec));
+                                float oldSenderCos = max(1e-3, dot(prevGi.NormAndW.xyz, -oldVec / oldDist));
+                                float jac = clamp((pSenderCos / oldSenderCos) * (oldDist * oldDist) / (pDist * pDist), 0.1, 10.0);
+                                float tPdfPrev = Luminance(prevGi.RadAndCnt.rgb) * pCos * pSenderCos;
+                                float pM = clamp(prevGi.PosAndM.w, 0.0, 12.0);
+                                float wPrev = tPdfPrev * prevGi.NormAndW.w * pM * jac;
+                                wSumGi += wPrev;
+                                mGi += pM;
+                                if (wPrev > 0.0 && Rand01(seed) * max(1e-6, wSumGi) < wPrev)
+                                {
+                                    s0GiPos = prevGi.PosAndM.xyz;
+                                    s0GiNorm = prevGi.NormAndW.xyz;
+                                    s0GiRad = prevGi.RadAndCnt.rgb;
+                                    s0GiUsedReuse = true;
+                                    targetPdf0 = tPdfPrev;
+                                }
+                            }
+                        }
+                    }
+                }
+                s0GiM = min(mGi, 16.0);
+                s0GiW = (targetPdf0 > 1e-6 && s0GiM > 0.0) ? (wSumGi / (s0GiM * targetPdf0)) : 0.0;
+            }
+        }
+
+        s_WgGiRes[lid].PosAndM = vec4(s0GiPos, s0HasGiCandidate ? s0GiM : 0.0);
+        s_WgGiRes[lid].NormAndW = vec4(s0GiNorm, s0HasGiCandidate ? s0GiW : 0.0);
+        s_WgGiRes[lid].RadAndCnt = vec4(s0GiRad, s0HasGiCandidate ? 1.0 : 0.0);
+        s_WgPosD[lid] = vec4(gHitPos, traceThisPixel ? gDepth : -1.0);
+        s_WgNormR[lid] = vec4(gNormal, gSpecRough);
+        s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
+        memoryBarrierShared();
+        barrier();
+
+        if (traceThisPixel && s0HasGiCandidate)
+        {
+            vec3 selDir0 = s0GiPos - gHitPos;
+            float selDist0 = max(1e-3, length(selDir0));
+            selDir0 /= selDist0;
+            float tPdf = Luminance(s0GiRad) * max(0.0, dot(gNormal, selDir0)) * max(0.0, dot(s0GiNorm, -selDir0));
+            float wSum = tPdf * s0GiW * s0GiM;
+            float mSum = s0GiM;
+
+            ivec2 localP = ivec2(gl_LocalInvocationID.xy);
+            for (uint si = 0u; si < 2u; ++si)
+            {
+                int dx = int(floor(Rand01(seed) * 5.0)) - 2;
+                int dy = int(floor(Rand01(seed) * 3.0)) - 1;
+                ivec2 np = localP + ivec2(dx, dy);
+                if (np.x < 0 || np.y < 0 || np.x >= 8 || np.y >= 4 || (dx == 0 && dy == 0))
+                    continue;
+                uint nLid = uint(np.y) * 8u + uint(np.x);
+                vec4 nPosD = s_WgPosD[nLid];
+                GE_PTGiReservoir qGi = s_WgGiRes[nLid];
+                if (nPosD.w <= 0.0 || qGi.RadAndCnt.w < 0.5 || qGi.PosAndM.w <= 0.0 || qGi.NormAndW.w <= 0.0)
+                    continue;
+                vec4 nNormR = s_WgNormR[nLid];
+                vec4 nDiffAl = s_WgDiffAl[nLid];
+                if (dot(gNormal, nNormR.xyz) <= 0.90 ||
+                    abs(gDepth - nPosD.w) > max(0.08 * gDepth, 0.08) ||
+                    length(gDiffAlbedo - nDiffAl.xyz) >= 0.35)
+                    continue;
+
+                vec3 qVec = qGi.PosAndM.xyz - gHitPos;
+                float qDist = length(qVec);
+                if (qDist <= 0.01)
+                    continue;
+                vec3 qDir = qVec / qDist;
+                float qCos = max(0.0, dot(gNormal, qDir));
+                float qSenderCos = max(0.0, dot(qGi.NormAndW.xyz, -qDir));
+                vec3 oldVec = qGi.PosAndM.xyz - nPosD.xyz;
+                float oldDist = max(0.01, length(oldVec));
+                float oldSenderCos = max(1e-3, dot(qGi.NormAndW.xyz, -oldVec / oldDist));
+                float jac = clamp((qSenderCos / oldSenderCos) * (oldDist * oldDist) / (qDist * qDist), 0.1, 10.0);
+                float qTPdf = Luminance(qGi.RadAndCnt.rgb) * qCos * qSenderCos;
+                float qM = min(qGi.PosAndM.w, 8.0);
+                float wQ = qTPdf * qGi.NormAndW.w * qM * jac;
+                wSum += wQ;
+                mSum += qM;
+                if (wQ > 0.0 && Rand01(seed) * max(1e-6, wSum) < wQ)
+                {
+                    s0GiPos = qGi.PosAndM.xyz;
+                    s0GiNorm = qGi.NormAndW.xyz;
+                    s0GiRad = qGi.RadAndCnt.rgb;
+                    s0GiUsedReuse = true;
+                    tPdf = qTPdf;
+                }
+            }
+
+            float finalM = min(mSum, 24.0);
+            float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (finalM * tPdf)) : 0.0;
+            if (s0GiUsedReuse && finalW > 0.0)
+            {
+                vec3 fVec = s0GiPos - gHitPos;
+                float fDist = length(fVec);
+                vec3 fDir = fVec / max(fDist, 1e-4);
+                bool occ = (fDist > 0.008) && TraceShadowRay(gHitPos + gNormal * 0.003, fDir, fDist - 0.005);
+                if (!occ)
+                {
+                    float fCos = max(0.0, dot(gNormal, fDir));
+                    vec3 giRepl = s0AfterTp * (fCos / kPi) * s0GiRad * finalW;
+                    float clampLim = max(1.0, uScalarParams.y);
+                    frameDiff = max(vec3(0.0), frameDiff - clamp(s0DiffDelta, vec3(0.0), vec3(clampLim)) +
+                                               clamp(giRepl, vec3(0.0), vec3(clampLim)));
+                }
+                else
+                {
+                    finalW = 0.0;
+                    finalM = min(finalM, 4.0);
+                }
+            }
+            outGiReservoir.PosAndM = vec4(s0GiPos, finalM);
+            outGiReservoir.NormAndW = vec4(s0GiNorm, finalW);
+            outGiReservoir.RadAndCnt = vec4(s0GiRad, 1.0);
+        }
+    }
+
+    if (inBounds)
+    {
+        frameDiff /= float(spp);
+        frameSpec /= float(spp);
+        if (gDepth > 0.0 && traceThisPixel)
+        {
+            frameDiff = (gDiffAlbedo.r > 1e-4 || gDiffAlbedo.g > 1e-4 || gDiffAlbedo.b > 1e-4)
+                ? (frameDiff / max(gDiffAlbedo, vec3(0.04)))
+                : vec3(0.0);
+            frameSpec /= max(gSpecAlbedo, vec3(0.04));
+        }
+        else if (gDepth > 0.0 && !traceThisPixel)
+        {
+            frameSpec /= max(gSpecAlbedo, vec3(0.04));
+        }
+    }
+
+    s_WgDiffOut[lid] = vec4(frameDiff, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
+    s_WgSpecOut[lid] = vec4(frameSpec, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
+    s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
+    s_WgNormR[lid] = vec4(gNormal, gSpecRough);
+    s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
+    memoryBarrierShared();
+    barrier();
+
+    float curDiffLum = Luminance(frameDiff);
+    float curSpecLum = Luminance(frameSpec);
+
+    vec3 outDiffMean = frameDiff;
+    vec3 outSpecMean = frameSpec;
+    float outDiffCount = 1.0;
+    float outSpecCount = 1.0;
+    float outDiffM1 = curDiffLum;
+    float outDiffM2 = curDiffLum * curDiffLum;
+    float outSpecM1 = curSpecLum;
+    float outSpecM2 = curSpecLum * curSpecLum;
+    float outDiffGrad = 0.0;
+    float outSpecGrad = 0.0;
+    bool cbHadHistory = false;
+
+    bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
+    if (inBounds && uFlags.x == 0u && uFlags.y != 0u && gDepth > 0.0)
+    {
+        if (sameResStatic)
+        {
+            vec4 prevDiffA = ge_ptPrevAccum[pxIdx * 2u + 0u];
+            vec4 prevSpecA = ge_ptPrevAccum[pxIdx * 2u + 1u];
+            vec4 prevDiffM = ge_ptPrevMoments[pxIdx * 2u + 0u];
+            vec4 prevSpecM = ge_ptPrevMoments[pxIdx * 2u + 1u];
+            cbHadHistory = true;
+
+            if (traceThisPixel)
+            {
+                outDiffGrad = clamp(abs(curDiffLum - prevDiffM.x) / max(max(curDiffLum, prevDiffM.x), 0.08), 0.0, 1.0);
+                outSpecGrad = clamp(abs(curSpecLum - prevSpecM.x) / max(max(curSpecLum, prevSpecM.x), 0.08), 0.0, 1.0);
+
+                outDiffCount = max(1.0, prevDiffA.a + 1.0);
+                float alphaD = mix(1.0 / outDiffCount, max(1.0 / outDiffCount, 0.35), smoothstep(0.45, 1.0, outDiffGrad));
+                outDiffMean = mix(prevDiffA.rgb, frameDiff, alphaD);
+                float mAlphaD = max(alphaD, 0.05);
+                outDiffM1 = mix(prevDiffM.x, curDiffLum, mAlphaD);
+                outDiffM2 = mix(prevDiffM.y, curDiffLum * curDiffLum, mAlphaD);
+
+                outSpecCount = max(1.0, prevSpecA.a + 1.0);
+                float alphaS = mix(1.0 / outSpecCount, max(1.0 / outSpecCount, 0.35), smoothstep(0.45, 1.0, outSpecGrad));
+                outSpecMean = mix(prevSpecA.rgb, frameSpec, alphaS);
+                float mAlphaS = max(alphaS, 0.05);
+                outSpecM1 = mix(prevSpecM.x, curSpecLum, mAlphaS);
+                outSpecM2 = mix(prevSpecM.y, curSpecLum * curSpecLum, mAlphaS);
+            }
+            else
+            {
+                outDiffMean = prevDiffA.rgb;
+                outDiffCount = max(1.0, prevDiffA.a);
+                outDiffM1 = prevDiffM.x;
+                outDiffM2 = prevDiffM.y;
+                outSpecMean = prevSpecA.rgb;
+                outSpecCount = max(1.0, prevSpecA.a);
+                outSpecM1 = prevSpecM.x;
+                outSpecM2 = prevSpecM.y;
+            }
+        }
+        else
+        {
+            vec3 histDiffRgb = vec3(0.0);
+            float histDiffCount = 0.0;
+            vec2 histDiffMom = vec2(0.0);
+            float totalDiffW = 0.0;
+
+            vec3 histSpecRgb = vec3(0.0);
+            float histSpecCount = 0.0;
+            vec2 histSpecMom = vec2(0.0);
+            float totalSpecW = 0.0;
+
+            float expectedPrevSurfDepth = length(gPrevHitPos - uPrevCameraPos.xyz);
+            bool surfaceMovedSelf = length(gPrevHitPos - gHitPos) > 1e-4;
+
+            vec2 prevUv;
+            if (ComputePrevUv(curFullUv, gPrevHitPos, prevUv))
+            {
+                if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0)
+                {
+                    vec2 prevPx = prevUv * vec2(prevW, prevH) - vec2(0.5);
+                    ivec2 basePx = ivec2(floor(prevPx));
+                    vec2 frac = fract(prevPx);
+                    float bWeights[4] = float[4](
+                        (1.0 - frac.x) * (1.0 - frac.y),
+                        frac.x * (1.0 - frac.y),
+                        (1.0 - frac.x) * frac.y,
+                        frac.x * frac.y
+                    );
+                    ivec2 bOffsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+                    float depthTol = max(0.06 * expectedPrevSurfDepth, 0.05);
+
+                    for (int ti = 0; ti < 4; ++ti)
+                    {
+                        ivec2 q = basePx + bOffsets[ti];
+                        if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
+                            continue;
+                        uint qIdx = uint(q.y) * prevW + uint(q.x);
+                        vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
+                        vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
+                        vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                        if (pg0.w <= 0.0 ||
+                            dot(gNormal, pg0.xyz) <= 0.88 ||
+                            abs(expectedPrevSurfDepth - pg0.w) > depthTol ||
+                            (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
+                            abs(gSpecRough - pg2.w) >= 0.25)
+                            continue;
+
+                        float w = bWeights[ti];
+                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                        vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                        histDiffRgb += paD.rgb * w;
+                        histDiffCount += paD.a * w;
+                        histDiffMom += pmD.xy * w;
+                        totalDiffW += w;
+                    }
+
+                    if (totalDiffW <= 1e-4)
+                    {
+                        ivec2 centerPx = clamp(ivec2(round(prevPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
+                        float wideTol = max(0.08 * expectedPrevSurfDepth, 0.08);
+                        for (int dy = -1; dy <= 1; ++dy)
+                        {
+                            for (int dx = -1; dx <= 1; ++dx)
+                            {
+                                ivec2 q = centerPx + ivec2(dx, dy);
+                                if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
+                                    continue;
+                                uint qIdx = uint(q.y) * prevW + uint(q.x);
+                                vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
+                                vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
+                                vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                                if (pg0.w <= 0.0 ||
+                                    dot(gNormal, pg0.xyz) <= 0.88 ||
+                                    abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
+                                    (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
+                                    abs(gSpecRough - pg2.w) >= 0.25)
+                                    continue;
+                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                                vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                                histDiffRgb += paD.rgb;
+                                histDiffCount += paD.a;
+                                histDiffMom += pmD.xy;
+                                totalDiffW += 1.0;
+                            }
+                        }
+                        if (totalDiffW > 1e-4)
+                        {
+                            histDiffRgb /= totalDiffW;
+                            histDiffCount = min(histDiffCount / totalDiffW, 4.0);
+                            histDiffMom /= totalDiffW;
+                            totalDiffW = 1.0;
+                        }
+                    }
+                }
+            }
+
+            float parallaxW = (!surfaceMovedSelf && gBounce1Dist > 0.0)
+                ? clamp((1.0 - gSpecRough) * (1.0 - gSpecRough), 0.0, 1.0)
+                : 0.0;
+            vec3 virtualPos = uCameraPos.xyz + normalize(gHitPos - uCameraPos.xyz) * (gDepth + max(0.0, gBounce1Dist));
+            vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
+            vec2 specPrevUv = vec2(-1.0);
+            bool hasSpecUv = false;
+            if (parallaxW > 0.05)
+            {
+                vec4 vClip = uPrevViewProj * vec4(specReprojPos, 1.0);
+                if (vClip.w > 1e-4)
+                {
+                    vec2 vNdc = vClip.xy / vClip.w;
+                    specPrevUv = vec2(vNdc.x * 0.5 + 0.5, 0.5 - vNdc.y * 0.5);
+                    hasSpecUv = (specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0);
+                }
+            }
+            if (!hasSpecUv)
+                hasSpecUv = ComputePrevUv(curFullUv, gPrevHitPos, specPrevUv);
+
+            if (hasSpecUv && specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0)
+            {
+                vec2 sPx = specPrevUv * vec2(prevW, prevH) - vec2(0.5);
+                ivec2 sBase = ivec2(floor(sPx));
+                vec2 sFrac = fract(sPx);
+                float sWeights[4] = float[4](
+                    (1.0 - sFrac.x) * (1.0 - sFrac.y),
+                    sFrac.x * (1.0 - sFrac.y),
+                    (1.0 - sFrac.x) * sFrac.y,
+                    sFrac.x * sFrac.y
+                );
+                ivec2 sOffsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+                float sDepthTol = (parallaxW > 0.05)
+                    ? max(0.15 * expectedPrevSurfDepth, 0.15)
+                    : max(0.06 * expectedPrevSurfDepth, 0.05);
+                for (int si = 0; si < 4; ++si)
+                {
+                    ivec2 q = sBase + sOffsets[si];
+                    if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
+                        continue;
+                    uint qIdx = uint(q.y) * prevW + uint(q.x);
+                    vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
+                    vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
+                    vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                    if (pg0.w <= 0.0 ||
+                        dot(gNormal, pg0.xyz) <= 0.90 ||
+                        abs(expectedPrevSurfDepth - pg0.w) > sDepthTol ||
+                        (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
+                        abs(gSpecRough - pg2.w) >= 0.18)
+                        continue;
+                    float w = sWeights[si];
+                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                    vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                    histSpecRgb += paS.rgb * w;
+                    histSpecCount += paS.a * w;
+                    histSpecMom += pmS.xy * w;
+                    totalSpecW += w;
+                }
+
+                if (totalSpecW <= 1e-4)
+                {
+                    ivec2 sCenter = clamp(ivec2(round(sPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
+                    float sWideTol = max(0.12 * expectedPrevSurfDepth, 0.10);
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            ivec2 q = sCenter + ivec2(dx, dy);
+                            if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
+                                continue;
+                            uint qIdx = uint(q.y) * prevW + uint(q.x);
+                            vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
+                            vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                            if (pg0.w <= 0.0 ||
+                                dot(gNormal, pg0.xyz) <= 0.88 ||
+                                abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
+                                abs(gSpecRough - pg2.w) >= 0.22)
+                                continue;
+                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                            vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                            histSpecRgb += paS.rgb;
+                            histSpecCount += paS.a;
+                            histSpecMom += pmS.xy;
+                            totalSpecW += 1.0;
+                        }
+                    }
+                    if (totalSpecW > 1e-4)
+                    {
+                        histSpecRgb /= totalSpecW;
+                        histSpecCount = min(histSpecCount / totalSpecW, 4.0);
+                        histSpecMom /= totalSpecW;
+                        totalSpecW = 1.0;
+                    }
+                }
+            }
+
+            if (totalDiffW > 1e-4 || totalSpecW > 1e-4)
+            {
+                if (totalDiffW > 1e-4)
+                {
+                    histDiffRgb /= totalDiffW;
+                    histDiffCount /= totalDiffW;
+                    histDiffMom /= totalDiffW;
+                }
+                if (totalSpecW > 1e-4)
+                {
+                    histSpecRgb /= totalSpecW;
+                    histSpecCount /= totalSpecW;
+                    histSpecMom /= totalSpecW;
+                }
+                cbHadHistory = (totalDiffW > 1e-4);
+
+                if ((uFlags.w & 3u) != 0u)
+                {
+                    ivec2 lp = ivec2(gl_LocalInvocationID.xy);
+                    vec3 sumD = vec3(0.0), sumD2 = vec3(0.0);
+                    vec3 sumS = vec3(0.0), sumS2 = vec3(0.0);
+                    float boxCnt = 0.0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            ivec2 np = lp + ivec2(dx, dy);
+                            if (np.x < 0 || np.y < 0 || np.x >= 8 || np.y >= 4)
+                                continue;
+                            uint nLid = uint(np.y) * 8u + uint(np.x);
+                            vec4 nPosD = s_WgPosD[nLid];
+                            if (nPosD.w <= 0.0 || s_WgDiffOut[nLid].w < 0.0)
+                                continue;
+                            if (dot(gNormal, s_WgNormR[nLid].xyz) < 0.80 || abs(gDepth - nPosD.w) > max(0.12 * gDepth, 0.12))
+                                continue;
+                            vec3 cD = s_WgDiffOut[nLid].rgb;
+                            vec3 cS = s_WgSpecOut[nLid].rgb;
+                            sumD += cD;
+                            sumD2 += cD * cD;
+                            sumS += cS;
+                            sumS2 += cS * cS;
+                            boxCnt += 1.0;
+                        }
+                    }
+                    if (boxCnt >= 3.0)
+                    {
+                        if (totalDiffW > 1e-4)
+                        {
+                            vec3 meanD = sumD / boxCnt;
+                            vec3 stdD = sqrt(max(vec3(0.0), (sumD2 / boxCnt) - meanD * meanD));
+                            histDiffRgb = clamp(histDiffRgb, max(vec3(0.0), meanD - 2.5 * stdD), meanD + 2.5 * stdD + vec3(0.02));
+                        }
+                        if (totalSpecW > 1e-4)
+                        {
+                            vec3 meanS = sumS / boxCnt;
+                            vec3 stdS = sqrt(max(vec3(0.0), (sumS2 / boxCnt) - meanS * meanS));
+                            histSpecRgb = clamp(histSpecRgb, max(vec3(0.0), meanS - 2.5 * stdS), meanS + 2.5 * stdS + vec3(0.02));
+                        }
+                    }
+                }
+
+                vec3 curV = normalize(uCameraPos.xyz - gHitPos);
+                vec3 prevV = normalize(uPrevCameraPos.xyz - gPrevHitPos);
+                float viewAngleDelta = acos(clamp(dot(curV, prevV), -1.0, 1.0));
+                float baseMaxSpecHist = mix(3.0, 18.0, smoothstep(0.06, 0.35, gSpecRough));
+                float antiLagSpecHist = max(2.0, 6.0 / (1.0 + viewAngleDelta * 45.0 * (1.0 - gSpecRough)));
+                float maxSpecHist = mix(baseMaxSpecHist, min(baseMaxSpecHist, antiLagSpecHist),
+                                        smoothstep(0.002, 0.04, viewAngleDelta));
+
+                if (traceThisPixel)
+                {
+                    if (totalDiffW > 1e-4)
+                    {
+                        outDiffGrad = clamp(abs(curDiffLum - histDiffMom.x) / max(max(curDiffLum, histDiffMom.x), 0.08), 0.0, 1.0);
+                        outDiffCount = clamp(histDiffCount + 1.0, 1.0, 24.0);
+                        float alphaD = mix(1.0 / outDiffCount, max(1.0 / outDiffCount, 0.45), smoothstep(0.35, 1.0, outDiffGrad));
+                        if (histDiffCount >= 3.0)
+                        {
+                            float hLumD = max(histDiffMom.x, 0.05);
+                            float hStdD = sqrt(max(0.0, histDiffMom.y - histDiffMom.x * histDiffMom.x));
+                            float capD = hLumD + max(4.0 * hStdD, 1.5 * hLumD + 0.5);
+                            if (curDiffLum > capD && curDiffLum > 1e-4)
+                            {
+                                frameDiff *= (capD / curDiffLum);
+                                curDiffLum = capD;
+                            }
+                        }
+                        outDiffMean = mix(histDiffRgb, frameDiff, alphaD);
+                        float mAlphaD = max(alphaD, 0.10);
+                        outDiffM1 = mix(histDiffMom.x, curDiffLum, mAlphaD);
+                        outDiffM2 = mix(histDiffMom.y, curDiffLum * curDiffLum, mAlphaD);
+                    }
+
+                    if (totalSpecW > 1e-4)
+                    {
+                        outSpecGrad = clamp(abs(curSpecLum - histSpecMom.x) / max(max(curSpecLum, histSpecMom.x), 0.08), 0.0, 1.0);
+                        outSpecCount = clamp(histSpecCount + 1.0, 1.0, maxSpecHist);
+                        float alphaS = mix(1.0 / outSpecCount, max(1.0 / outSpecCount, 0.45), smoothstep(0.35, 1.0, outSpecGrad));
+                        if (histSpecCount >= 3.0)
+                        {
+                            float hLumS = max(histSpecMom.x, 0.05);
+                            float hStdS = sqrt(max(0.0, histSpecMom.y - histSpecMom.x * histSpecMom.x));
+                            float capS = hLumS + max(4.0 * hStdS, 1.5 * hLumS + 0.5);
+                            if (curSpecLum > capS && curSpecLum > 1e-4)
+                            {
+                                frameSpec *= (capS / curSpecLum);
+                                curSpecLum = capS;
+                            }
+                        }
+                        outSpecMean = mix(histSpecRgb, frameSpec, alphaS);
+                        float mAlphaS = max(alphaS, 0.12);
+                        outSpecM1 = mix(histSpecMom.x, curSpecLum, mAlphaS);
+                        outSpecM2 = mix(histSpecMom.y, curSpecLum * curSpecLum, mAlphaS);
+                    }
+                }
+                else
+                {
+                    if (totalDiffW > 1e-4)
+                    {
+                        outDiffMean = histDiffRgb;
+                        outDiffCount = max(1.0, histDiffCount);
+                        outDiffM1 = histDiffMom.x;
+                        outDiffM2 = histDiffMom.y;
+                    }
+                    if (totalSpecW > 1e-4)
+                    {
+                        outSpecMean = histSpecRgb;
+                        outSpecCount = min(max(1.0, histSpecCount), maxSpecHist);
+                        outSpecM1 = histSpecMom.x;
+                        outSpecM2 = histSpecMom.y;
+                    }
+                }
+            }
+        }
+    }
+
+    if ((uFlags.z & 16u) != 0u)
+    {
+        s_WgDiffOut[lid] = vec4(outDiffMean, inBounds ? outDiffCount : -1.0);
+        s_WgSpecOut[lid] = vec4(outSpecMean, inBounds ? outDiffM1 : -1.0);
+        s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
+        s_WgNormR[lid] = vec4(gNormal, gSpecRough);
+        s_WgDiffAl[lid] = vec4(gDiffAlbedo, outSpecM1);
+        s_WgSpecAl[lid] = vec4(gSpecAlbedo, gBounce1Dist);
+        memoryBarrierShared();
+        barrier();
+
+        if (inBounds && !traceThisPixel && gDepth > 0.0)
+        {
+            ivec2 lp = ivec2(gl_LocalInvocationID.xy);
+            const ivec2 card[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+            vec3 sumNbrD = vec3(0.0);
+            vec3 sumNbrS = vec3(0.0);
+            vec3 sumAlD = vec3(0.0);
+            vec3 sumAlS = vec3(0.0);
+            float sumB1 = 0.0;
+            float sumM1D = 0.0;
+            float sumM1S = 0.0;
+            float sumW = 0.0;
+            for (int ci = 0; ci < 4; ++ci)
+            {
+                ivec2 np = lp + card[ci];
+                if (np.x < 0 || np.y < 0 || np.x >= 8 || np.y >= 4)
+                    continue;
+                uint nLid = uint(np.y) * 8u + uint(np.x);
+                vec4 nPosD = s_WgPosD[nLid];
+                vec4 nd = s_WgDiffOut[nLid];
+                if (nPosD.w <= 0.0 || nd.w < 0.0)
+                    continue;
+                vec4 nNormR = s_WgNormR[nLid];
+                vec4 nDiffAl = s_WgDiffAl[nLid];
+                vec4 nSpecAl = s_WgSpecAl[nLid];
+                float wN = pow(max(0.0, dot(gNormal, nNormR.xyz)), 8.0);
+                float wZ = exp(-abs(gDepth - nPosD.w) / max(0.06 * gDepth, 0.05));
+                float wA = gHasGbufferProxy ? 1.0 : ((length(gDiffAlbedo - nDiffAl.xyz) < 0.45) ? 1.0 : 0.2);
+                float w = max(1e-4, wN * wZ * wA);
+                sumNbrD += nd.rgb * w;
+                vec4 ns = s_WgSpecOut[nLid];
+                sumNbrS += ns.rgb * w;
+                sumAlD += nDiffAl.xyz * w;
+                sumAlS += nSpecAl.xyz * w;
+                sumB1 += max(0.0, nSpecAl.w) * w;
+                sumM1D += max(0.0, ns.w) * w;
+                sumM1S += max(0.0, nDiffAl.w) * w;
+                sumW += w;
+            }
+            if (sumW > 1e-4)
+            {
+                if (gHasGbufferProxy)
+                {
+                    gDiffAlbedo = sumAlD / sumW;
+                    gSpecAlbedo = sumAlS / sumW;
+                    if (gBounce1Dist < 0.0)
+                        gBounce1Dist = sumB1 / sumW;
+                }
+                vec3 nbrD = sumNbrD / sumW;
+                vec3 nbrS = sumNbrS / sumW;
+                if (cbHadHistory)
+                {
+                    outDiffMean = mix(outDiffMean, nbrD, 0.35);
+                    outSpecMean = mix(outSpecMean, nbrS, 0.35);
+                }
+                else
+                {
+                    outDiffMean = nbrD;
+                    outSpecMean = nbrS;
+                    float m1d = sumM1D / sumW;
+                    float m1s = sumM1S / sumW;
+                    outDiffM1 = m1d;
+                    outDiffM2 = m1d * m1d;
+                    outSpecM1 = m1s;
+                    outSpecM2 = m1s * m1s;
+                }
+            }
+        }
+    }
+
+    if (!inBounds)
+        return;
+
+    ge_ptAccum[pxIdx * 2u + 0u] = vec4(outDiffMean, outDiffCount);
+    ge_ptAccum[pxIdx * 2u + 1u] = vec4(outSpecMean, outSpecCount);
+    ge_ptMoments[pxIdx * 2u + 0u] = vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad);
+    ge_ptMoments[pxIdx * 2u + 1u] = vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad);
+
+    float packedHitMeta = gIsGlass ? -1.0 : max(0.0, gBounce1Dist);
+    ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
+    ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
+    ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+    ge_ptGiReservoirs[pxIdx] = outGiReservoir;
+
+    if ((uFlags.z & 1u) == 0u)
+    {
+        if (gDepth <= 0.0)
+        {
+            imageStore(uOutputHdr, p, textureLod(uSourceHdr, curFullUv, 0.0));
+        }
+        else
+        {
+            vec3 sceneLin = outDiffMean * gDiffAlbedo + outSpecMean * gSpecAlbedo;
+            sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv);
+            imageStore(uOutputHdr, p, vec4(sceneLin * GE_PreExposure(), 1.0));
+        }
+    }
+}

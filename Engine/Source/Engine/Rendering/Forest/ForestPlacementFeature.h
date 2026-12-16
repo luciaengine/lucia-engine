@@ -18,6 +18,7 @@
 
 namespace GameEngine { class AssetManager; }
 
+namespace GameEngine::Rendering { struct GPUInstance; }
 namespace GameEngine::Engine::Renderer
 {
 
@@ -127,6 +128,10 @@ public:
     void RecordOverviewStages(ForestPlacementSession& session, const ForwardEmitContext& context,
                               std::span<const DrawSubCommand> draws);
     std::optional<ForestStageCounts> ReadStageCounts(Rendering::ViewId view, uint64 world) const;
+    /// Collects near-mesh tree part instances for PathTracingService TLAS injection.
+    void CollectPathTracingNearInstances(uint64 worldId, const RenderServices& services,
+                                         std::vector<Rendering::GPUInstance>& outInstances,
+                                         uint32 maxTrees = 512) const;
 
 private:
     friend struct ForestPlacementFeatureTestAccess;

@@ -117,6 +117,7 @@ void RegisterPathTracingEffectInspector()
                 p.RestirGi = true;
                 p.CheckerboardTracing = true;
                 p.HybridGBufferPrimary = true;
+                p.WavefrontSorting = true;
                 p.InternalResolutionScale = 0.65f;
                 p.TemporalUpscale = true;
                 p.AdaptiveResolution = true;
@@ -135,6 +136,7 @@ void RegisterPathTracingEffectInspector()
                 p.RestirGi = true;
                 p.CheckerboardTracing = false;
                 p.HybridGBufferPrimary = true;
+                p.WavefrontSorting = true;
                 p.InternalResolutionScale = 0.75f;
                 p.TemporalUpscale = true;
                 p.AdaptiveResolution = true;
@@ -153,6 +155,7 @@ void RegisterPathTracingEffectInspector()
                 p.RestirGi = true;
                 p.CheckerboardTracing = false;
                 p.HybridGBufferPrimary = true;
+                p.WavefrontSorting = true;
                 p.InternalResolutionScale = 1.0f;
                 p.TemporalUpscale = false;
                 p.AdaptiveResolution = false;
@@ -279,6 +282,14 @@ void RegisterPathTracingEffectInspector()
                     [v](PT& p) { p.HybridGBufferPrimary = v; });
             },
             "Use raster depth and motion vectors to skip sky primary rays, tighten primary trace intervals, and reproject movers.");
+
+        AddToggleRow(ctx.Parent, "Wavefront Ray Sorting", effect->WavefrontSorting,
+            [w, e, n, undo](bool v)
+            {
+                CommitComponentWithUndo<PT>(w, e, n, undo, "Toggle Path Tracing Wavefront Sorting",
+                    [v](PT& p) { p.WavefrontSorting = v; });
+            },
+            "Split secondary bounces into compacted diffuse, glossy, and delta/transmission queues to cut VGPR pressure and divergence on RDNA 2 / mobile GPUs.");
 
         InspectorUI::AddActionButton(ctx.Parent, "pt-reset-accum-row", "Reset Accumulation",
             []()

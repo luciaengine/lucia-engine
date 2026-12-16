@@ -2300,6 +2300,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.PathTracing.RestirGi = pt->RestirGi;
                 out.PathTracing.CheckerboardTracing = pt->CheckerboardTracing;
                 out.PathTracing.HybridGBufferPrimary = pt->HybridGBufferPrimary;
+                out.PathTracing.WavefrontSorting = pt->WavefrontSorting;
             }
         },
     });

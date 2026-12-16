@@ -537,8 +537,13 @@ if(GLSLC_EXECUTABLE)
         # clear) are plain compute and stay in the generic COMPUTE_SHADERS glob.
         list(REMOVE_ITEM COMPUTE_SHADERS ddgi_trace_hw.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS ddgi_classify.comp)
-        # path_trace.comp uses GL_EXT_ray_query + GL_EXT_buffer_reference (needs vulkan1.3/spv1.6).
+        # path_trace*.comp use GL_EXT_ray_query + GL_EXT_buffer_reference (need vulkan1.3/spv1.6).
         list(REMOVE_ITEM COMPUTE_SHADERS path_trace.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_raygen.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_diffuse.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_glossy.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_delta.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_resolve.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS rtao_trace.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS rt_reflections_trace.comp)
 
@@ -813,19 +818,26 @@ if(GLSLC_EXECUTABLE)
             COMMENT "Compiling compute shader (vulkan1.3): ddgi_classify.comp")
     endif()
 
-    set(PATH_TRACE_COMP_SRC "")
-    foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
-        if(EXISTS "${_shader_dir}/path_trace.comp")
-            set(PATH_TRACE_COMP_SRC "${_shader_dir}/path_trace.comp")
-            break()
+    foreach(_pt_rq_shader IN ITEMS
+            path_trace.comp
+            path_trace_wf_raygen.comp
+            path_trace_wf_diffuse.comp
+            path_trace_wf_glossy.comp
+            path_trace_wf_delta.comp
+            path_trace_wf_resolve.comp)
+        set(_PT_RQ_SRC "")
+        foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+            if(EXISTS "${_shader_dir}/${_pt_rq_shader}")
+                set(_PT_RQ_SRC "${_shader_dir}/${_pt_rq_shader}")
+                break()
+            endif()
+        endforeach()
+        if(_PT_RQ_SRC)
+            ge_compile_shader(VULKAN13
+                OUTPUT ${SHADER_OUTPUT_DIR}/${_pt_rq_shader}.spv SOURCE ${_PT_RQ_SRC}
+                COMMENT "Compiling compute shader (vulkan1.3): ${_pt_rq_shader}")
         endif()
     endforeach()
-    if(PATH_TRACE_COMP_SRC)
-        set(PATH_TRACE_COMP_SPV ${SHADER_OUTPUT_DIR}/path_trace.comp.spv)
-        ge_compile_shader(VULKAN13
-            OUTPUT ${PATH_TRACE_COMP_SPV} SOURCE ${PATH_TRACE_COMP_SRC}
-            COMMENT "Compiling compute shader (vulkan1.3): path_trace.comp")
-    endif()
 
     if(EXISTS "${GE_AMBIENT_OCCLUSION_SHADER_DIR}/rtao_trace.comp")
         ge_compile_shader(VULKAN13
@@ -1937,6 +1949,12 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(virtual_material_feedback virtual_material_feedback.comp)
     _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
     _ge_add_shaderpkg_compute(path_trace path_trace.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_raygen path_trace_wf_raygen.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_prep path_trace_wf_prep.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_diffuse path_trace_wf_diffuse.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_glossy path_trace_wf_glossy.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_delta path_trace_wf_delta.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_resolve path_trace_wf_resolve.comp)
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
