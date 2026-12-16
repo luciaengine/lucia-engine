@@ -1,0 +1,75 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room World Distance Field far sun-shadow sphere tracer.
+// Traces soft-penumbra directional visibility beyond VSM range and writes
+// scalar visibility into rgba16f image2D.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct WdfCascade {
+    vec4 minAndVoxelSize;
+    vec4 centerAndExtent;
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer WdfCascadesSSBO {
+    WdfCascade cascades[];
+} wdfCascades;
+
+layout(set = 0, binding = 1, std430) restrict readonly buffer WorldDFBufferSSBO {
+    float distances[];
+} worldDF;
+
+layout(set = 0, binding = 2) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 3) uniform sampler2D uNormalTex;
+
+layout(set = 0, binding = 4, std430) restrict readonly buffer WdfSunShadowParamsSSBO {
+    mat4 invViewProj;
+    vec4 sunDirAndTanAngle; // xyz = direction TO sun (normalized), w = tan(angularRadius)
+    vec4 params;            // x = resolution, y = cascadeCount, z = sdfMaxDist, w = maxTraceDistance
+} sunParams;
+
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uOutShadow;
+
+#include "Includes/world_df_sample.glsl"
+
+vec3 reconstructWorldPos(vec2 uv, float reverseZDepth) {
+    vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, reverseZDepth, 1.0);
+    vec4 wp = sunParams.invViewProj * clip;
+    return wp.xyz / wp.w;
+}
+
+void main() {
+    ivec2 outSize = imageSize(uOutShadow);
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= outSize.x || gid.y >= outSize.y)
+        return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(outSize);
+    float depth = textureLod(uDepthTex, uv, 0.0).r;
+    if (depth <= 1e-6) {
+        imageStore(uOutShadow, gid, vec4(1.0, 1.0, 1.0, 1.0));
+        return;
+    }
+
+    vec3 normal = normalize(textureLod(uNormalTex, uv, 0.0).xyz);
+    vec3 sunDir = normalize(sunParams.sunDirAndTanAngle.xyz);
+    float tanAngle = sunParams.sunDirAndTanAngle.w;
+
+    uint res = uint(sunParams.params.x);
+    uint cascadeCount = uint(sunParams.params.y);
+    float sdfMaxDist = sunParams.params.z;
+    float maxTraceDist = max(sunParams.params.w, 1.0);
+
+    vec3 worldPos = reconstructWorldPos(uv, depth);
+    float baseDist = 0.0;
+    float baseVoxel = 0.25;
+    ge_SampleWorldDF(worldPos, cascadeCount, res, sdfMaxDist, baseDist, baseVoxel);
+
+    vec3 origin = worldPos + normal * (1.75 * baseVoxel);
+    float vis = ge_TraceWorldDFShadow(origin, sunDir, 0.5 * baseVoxel, maxTraceDist,
+                                      tanAngle, cascadeCount, res, sdfMaxDist);
+
+    imageStore(uOutShadow, gid, vec4(vis, 0.0, 0.0, 1.0));
+}
