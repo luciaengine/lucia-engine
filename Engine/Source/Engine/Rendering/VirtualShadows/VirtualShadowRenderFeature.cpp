@@ -6,6 +6,7 @@
 #include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Engine/Rendering/ShadowFrameInfo.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSunMask.h"
 #include "Logger/Logger.h"
 #include "Rendering/Camera/CameraDerivation.h"
@@ -144,6 +145,7 @@ struct VirtualShadowRenderFeature::ViewState
     uint64_t CapturedSequence = 0;
     bool DirectionalPagesResident = false;
     Rendering::TextureHandle PhysicalAtlas{};
+    Rendering::TextureHandle PhysicalMinMaxAtlas{};
     RenderGraph::RGReadbackRing<FeedbackSnapshot> Feedback;
     VirtualShadowPageCache Cache;
     VirtualShadowFeedbackLayout Previous;
@@ -161,6 +163,9 @@ VirtualShadowRenderFeature::VirtualShadowRenderFeature() = default;
 
 VirtualShadowRenderFeature::~VirtualShadowRenderFeature()
 {
+    ResetMinMax(true);
+    if (m_SoftwareRaster)
+        m_SoftwareRaster->Shutdown();
     for (auto& [view, state] : m_Views)
         state->Feedback.Destroy(m_Device);
     for (auto& state : m_RetiredViews)
@@ -264,6 +269,7 @@ void VirtualShadowRenderFeature::OnScheduleCulling(const FeatureCullingContext& 
 
 void VirtualShadowRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
 {
+    ResetMinMax(false);
     // Device teardown already freed these buffers. Forget their old handles.
     for (auto& [view, state] : m_Views)
         state->Feedback.Destroy(nullptr);
@@ -272,8 +278,24 @@ void VirtualShadowRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     m_Views.Clear();
     m_RetiredViews.clear();
     m_Device = device;
+    if (m_SoftwareRaster)
+    {
+        m_SoftwareRaster->Shutdown();
+        m_SoftwareRaster.reset();
+    }
     if (m_SunMask)
         m_SunMask->OnDeviceRebuilt(device);
+}
+
+VirtualShadowSoftwareRasterizer* VirtualShadowRenderFeature::EnsureSoftwareRasterizer()
+{
+    if (!m_Device)
+        return nullptr;
+    if (!m_SoftwareRaster)
+        m_SoftwareRaster = std::make_unique<VirtualShadowSoftwareRasterizer>();
+    if (!m_SoftwareRaster->IsInitialized() && !m_SoftwareRaster->Initialize(*m_Device))
+        return nullptr;
+    return m_SoftwareRaster.get();
 }
 
 RenderGraph::RGTexture VirtualShadowRenderFeature::DeclareSunMask(RenderGraph::RGFrame& frame,
@@ -569,10 +591,31 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
         const auto physical = atlas.IsValid() ? frame.PhysicalTexture(atlas) : Rendering::TextureHandle{};
         if (physical.IsValid())
         {
-            if (state.PhysicalAtlas != physical)
+            RenderGraph::RGTexture minMaxAtlas{};
+            Rendering::TextureHandle physicalMinMax{};
+            constexpr uint32_t kMinMaxUsage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource) |
+                                            static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess);
+            if (m_Device->IsTextureFormatSupported(Rendering::TextureFormat::R32G32_FLOAT, kMinMaxUsage))
+            {
+                Rendering::TextureDesc minMaxDesc{};
+                minMaxDesc.width = minMaxDesc.height = kVirtualShadowPageTexels / 16u;
+                minMaxDesc.arrayLayers = state.PhysicalPages;
+                minMaxDesc.depth = minMaxDesc.mipLevels = minMaxDesc.sampleCount = 1;
+                minMaxDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R32G32_FLOAT);
+                minMaxDesc.usage = kMinMaxUsage;
+                minMaxDesc.flags = Rendering::TextureCreateFlags::ForceArrayView;
+                const std::string minMaxName = "VirtualShadowDepthMinMax.View" + std::to_string(view);
+                minMaxDesc.debugName = minMaxName.c_str();
+                minMaxAtlas = frame.ImportPersistentTexture(minMaxName.c_str(), minMaxDesc);
+                physicalMinMax = minMaxAtlas.IsValid() ? frame.PhysicalTexture(minMaxAtlas) : Rendering::TextureHandle{};
+                if (!physicalMinMax.IsValid())
+                    minMaxAtlas = {};
+            }
+            if (state.PhysicalAtlas != physical || state.PhysicalMinMaxAtlas != physicalMinMax)
             {
                 state.Cache.InvalidateAll();
                 state.PhysicalAtlas = physical;
+                state.PhysicalMinMaxAtlas = physicalMinMax;
                 ++state.AtlasGeneration;
                 std::ranges::fill(state.Certificates, std::nullopt);
             }
@@ -580,8 +623,10 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
             const auto* work = frame.AllocatePassData<std::vector<VirtualShadowPageWork>>(
                 state.Cache.Plan(demand, sequence, completed, retirementReserve));
             frame.MarkOutput(atlas, RenderGraph::RGImageLayout::ShaderReadOnly);
-            state.Plan = {*work, state.PhysicalPages - retirementReserve, atlas, physical, state.Generation,
-                          state.AtlasGeneration, {}};
+            if (minMaxAtlas.IsValid())
+                frame.MarkOutput(minMaxAtlas, RenderGraph::RGImageLayout::ShaderReadOnly);
+            state.Plan = {*work, state.PhysicalPages - retirementReserve, atlas, minMaxAtlas, physical, physicalMinMax,
+                          state.Generation, state.AtlasGeneration, {}};
             state.Plan.For.Stamp(frame);
             state.DirectionalPagesResident =
                 state.CapturedSequence > 0 && VirtualShadowDirectionalCoarsestDemandedLevelResident(*work);

@@ -134,6 +134,12 @@ class Metal4CommandList : public CommandList
     /// names, such as those of acceleration-structure builds.
     void StageBarrier(MTL::Stages after, MTL::Stages before);
 
+    /// Ends open encoders, inserts a queue-wide visibility barrier, and returns the active Metal 4
+    /// command buffer for an external encoder (MetalFX4). Null when not recording.
+    MTL4::CommandBuffer* BeginExternalEncoding();
+    /// Inserts a queue-wide visibility barrier after external encoding (MetalFX4) completes.
+    void EndExternalEncoding();
+
     /// Ends recording and hands the recording to the caller. Null when Begin did not run.
     std::unique_ptr<Metal4Recording> Detach();
     bool IsRecording() const { return m_IsRecording; }

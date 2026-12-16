@@ -67,7 +67,7 @@ static bool GetImageDimensions(const std::filesystem::path& path, int& outWidth,
     }
 
     if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp" && 
-        ext != ".tga" && ext != ".gif" && ext != ".hdr" && ext != ".psd")
+        ext != ".tga" && ext != ".gif" && ext != ".hdr" && ext != ".exr" && ext != ".webp" && ext != ".psd")
         return false;
     
     const Image::ImageHeader header = Image::ReadImageHeader(path);

@@ -172,6 +172,15 @@ class RGGraph
     // others (RGCrossFrameAccesses). A resource without one is not ordered across frames.
     void SetCrossFramePhysical(RGResourceId id, uint64_t physical);
 
+    // Intra-frame transient aliasing: maps `resource` onto `canonical`'s barrier cell range so
+    // transitions and WAW/WAR barriers track the shared physical resource across disjoint lifetimes.
+    void ResetResourceAliases();
+    void SetResourceAlias(RGResourceId resource, RGResourceId canonical);
+    RGResourceId CanonicalResource(RGResourceId r) const
+    {
+        return r < m_ResourceAliasOf.size() ? m_ResourceAliasOf[r] : r;
+    }
+
     // The value each physical queue's timeline has signaled. BuildSubmissionPlan drops a cross-frame
     // wait on a value at or below it: that work has finished.
     void SetCompletedTimelineValues(const uint64_t (&completedValues)[kQueueCount])
@@ -408,6 +417,7 @@ class RGGraph
     std::vector<RGImageLayout> m_ResourceInitLayout; // parallel; layout for imported resources
     std::vector<RGImageLayout> m_ResourceExportLayout; // parallel; Undefined = no export contract
     std::vector<uint64_t> m_ResourceCrossFramePhysical; // parallel; 0 = not ordered across frames
+    std::vector<RGResourceId> m_ResourceAliasOf;       // parallel; id itself unless aliased onto another transient
     std::vector<RGPassRec> m_Passes;
     std::vector<RGAccessRecord> m_Accesses;
     std::vector<std::pair<RGPassId, RGPassId>> m_OrderingEdges; // {before, after}

@@ -443,7 +443,7 @@ void RealNumberField<T>::EnableDragToChange()
     {
         if (!m_DragPending && !m_DraggingValue)
             return;
-        MoveDragToChange(e.X, e.ButtonDown);
+        MoveDragToChange(e.X, e.ButtonDown, e.Mods);
         e.Stop();
     });
     editor->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e)
@@ -475,18 +475,23 @@ void RealNumberField<T>::BeginDragToChange(float mouseX)
     m_DraggingValue = false;
     m_DragStartX = mouseX;
     m_DragStartValue = this->GetValue();
+    m_DragScrub.Reset(mouseX, static_cast<float64>(m_DragStartValue));
 }
 
 template <typename T>
-void RealNumberField<T>::UpdateDragToChange(float mouseX)
+void RealNumberField<T>::UpdateDragToChange(float mouseX, int eventMods)
 {
     constexpr float kDragToChangeThresholdPx = 4.0f;
     if (!m_DragPending && !m_DraggingValue)
         return;
 
-    const float deltaX = mouseX - m_DragStartX;
-    if (!m_DraggingValue && std::fabs(deltaX) <= kDragToChangeThresholdPx)
+    const int mods = UI::ResolveDragModifierKeys(this, eventMods);
+    if (!m_DragScrub.Advance(mouseX, kDragToChangeThresholdPx, mods,
+                             RealNumberFieldDetail::kDragToChangeBaseSensitivity,
+                             /*allowVelocityAccel=*/true))
+    {
         return;
+    }
 
     if (!m_DraggingValue)
     {
@@ -496,19 +501,20 @@ void RealNumberField<T>::UpdateDragToChange(float mouseX)
     }
     m_DraggingValue = true;
 
-    T newValue = m_DragStartValue + static_cast<T>(RealNumberFieldDetail::DragToChangeDelta(this, deltaX));
-    if (RealNumberFieldDetail::DragToChangeSnapsToWholeNumbers(this))
-        newValue = std::round(newValue);
-    this->SetValue(ClampToValueRange(newValue));
+    T newValue = ClampToValueRange(static_cast<T>(m_DragScrub.CurrentValue));
+    m_DragScrub.CurrentValue = static_cast<float64>(newValue);
+    if (RealNumberFieldDetail::DragToChangeSnapsToWholeNumbers(this, eventMods))
+        newValue = ClampToValueRange(std::round(newValue));
+    this->SetValue(newValue);
     this->NotifyValueChanging();
 }
 
 template <typename T>
-void RealNumberField<T>::MoveDragToChange(float mouseX, bool buttonDown)
+void RealNumberField<T>::MoveDragToChange(float mouseX, bool buttonDown, int eventMods)
 {
     if (buttonDown)
     {
-        UpdateDragToChange(mouseX);
+        UpdateDragToChange(mouseX, eventMods);
         return;
     }
     // The release went to another element. A drag commits the value it reached, as a release does; a press that

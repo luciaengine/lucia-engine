@@ -52,7 +52,7 @@ Solstice is licensed under the MIT License (`Copyright (c) 2026 SamG-Coder`). Se
 
 ## SmartImposter (`SamG-Coder/SmartImposter`)
 
-Lucia Engine's stochastic single-frame far impostor sampling, tight projected card cropping, atlas-level rectangular frame cropping, thin-shell multi-step parallax march, GPU coverage-weighted mipmap pyramid (`far_mip.comp`), GPU block compression (`far_bcenc.comp`), demand-streamed base/full-res far atlases, height-proportional LOD switch scaling, broadened crown transmission + grazing leaf sheen, and mip-relaxed foliage/grass alpha cutoff in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl`, `Engine/Modules/Rendering/Shaders/Includes/standard_pbr.glsl`, `Engine/Modules/Rendering/Shaders/Includes/mask_coverage.glsl`, `Engine/Modules/Rendering/Shaders/Surfaces/forest_canopy.glsl`, `Engine/Modules/TerrainGrass/Shaders/TerrainGrass/terrain_grass_surface.glsl`, `Engine/Modules/Rendering/Shaders/far_mip.comp`, `Engine/Modules/Rendering/Shaders/far_bcenc.comp`, `Engine/Include/Assets/FarRepresentationCache.h`, `Engine/Source/Assets/FarRepresentationCache.cpp`, and `Engine/Source/Engine/Rendering/FarRepresentation/` include adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
+Lucia Engine's stochastic single-frame far impostor sampling, tight projected card cropping, atlas-level rectangular frame cropping, thin-shell multi-step parallax march, GPU coverage-weighted mipmap pyramid (`far_mip.comp`), GPU block compression (`far_bcenc.comp`), demand-streamed base/full-res far atlases, height-proportional LOD switch scaling, broadened crown transmission + grazing leaf sheen, mip-relaxed foliage/grass alpha cutoff, and sheared-height mid-range lawn grass impostor atlas (`GrassLawnAtlas`, `terrain_lawn_impostor.glsl`) in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl`, `Engine/Modules/Rendering/Shaders/Includes/standard_pbr.glsl`, `Engine/Modules/Rendering/Shaders/Includes/mask_coverage.glsl`, `Engine/Modules/Rendering/Shaders/Includes/terrain_lawn_impostor.glsl`, `Engine/Modules/CBTTerrain/Shaders/CBT/cbt_surface.glsl`, `Engine/Modules/Terrain/Include/Terrain/GrassLawnAtlas.h`, `Engine/Modules/Terrain/Source/GrassLawnAtlas.cpp`, `Engine/Modules/Rendering/Shaders/Surfaces/forest_canopy.glsl`, `Engine/Modules/TerrainGrass/Shaders/TerrainGrass/terrain_grass_surface.glsl`, `Engine/Modules/Rendering/Shaders/far_mip.comp`, `Engine/Modules/Rendering/Shaders/far_bcenc.comp`, `Engine/Include/Assets/FarRepresentationCache.h`, `Engine/Source/Assets/FarRepresentationCache.cpp`, and `Engine/Source/Engine/Rendering/FarRepresentation/` include adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
 
 ```text
 MIT License
@@ -133,5 +133,52 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Sierra Water
+
+Portions and adaptations of the alpine lake surface system in `Engine/Modules/Ocean/Include/Ocean/LakeSimulationMath.h`, `Engine/Modules/Ocean/Source/LakeSurfaceAtlas.cpp`, `Engine/Modules/Rendering/Shaders/lake_surface.vert`, and `Engine/Modules/Rendering/Shaders/lake_surface.frag` (procedural tileable slope/Worley surface atlas, clear-water three-band spectral absorption, refracted bed caustics, fetch-limited directional lake swell modes, polarization-aware dielectric Fresnel, anisotropic sun glitter, shoreline swash foam, and optional whirlpool intake vortex deformation and shading; MIT-licensed source code only) originate from [Sierra Water](https://patch.gg/rehan/sierra-water) (commit `f154e614c21097bb628c3a3f6ab4616e44db8ed8`) under the MIT License (see [SierraWater-MIT.txt](Licenses/SierraWater-MIT.txt)):
+
+```text
+MIT License
+
+Copyright (c) 2026 Rehan and Sierra Water contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Tailfin (`felixpy/tailfin`)
+
+Lucia Engine's volumetric clouds (procedural 3D Worley/Perlin-Worley/curl detail and 2D weather textures, void-and-cluster blue-noise sampling, two-cascade field and optical-path light baking, sky/cloud lighting palette curves, volumetric raymarch with crepuscular shafts and rain curtains, Catmull-Rom YCoCg temporal resolve, cloud shadow map, and reflection panorama) in `Engine/Source/Engine/Rendering/TailfinCloudNoise.{h,cpp}`, `Engine/Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsVolumeNode.cpp`, `Engine/Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.cpp`, and `Engine/Modules/VolumetricClouds/` include adaptations from [felixpy/tailfin](https://github.com/felixpy/tailfin) (commit `e2657eb5ff35d0496da327ee2622bd157b9dbe47`).
+
+Tailfin is licensed under the MIT License (`Copyright (c) 2026 Felix Yang`). See [Tailfin-MIT.txt](Licenses/Tailfin-MIT.txt) and [Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md](Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md) for the full license notice and adaptation notes.
+
+## tinyNeDO (`wrong-nebula/tinyNeDO`)
+
+The `tinynedo` package includes adaptations of [wrong-nebula/tinyNeDO](Packages/tinynedo/NOTICE), based on [Neural Deformable Optimizer (NeDO)](https://github.com/zhojyu/nedo) by Jingyu Zhou et al., under the Apache License, Version 2.0 (`Copyright 2026 wrong-nebula`). See [LICENSE](Packages/tinynedo/LICENSE) and [NOTICE](Packages/tinynedo/NOTICE).
+
+## FFmpeg
+
+Lucia Engine optionally integrates [FFmpeg](https://ffmpeg.org/) under the GNU Lesser General Public License, Version 2.1 (LGPL-2.1), configured without GPL or nonfree components:
+
+- **Windows & Linux builds (`video` feature):** Dynamically link LGPL-2.1 FFmpeg shared libraries (`avcodec`, `avformat`, `swscale`; Linux additionally links BSD-2 `openh264`, Windows uses Media Foundation) from the pinned dependency manifest (`vcpkg.json` and `vcpkg-configuration.json`).
+- **macOS Apple Silicon Editor builds (`editor-workspaces` feature):** When bundling the Editroom workspace, an LGPL-2.1 `ffmpeg` command-line binary is distributed as an external helper executable invoked as a separate process.
+
+In accordance with LGPL-2.1 Section 6, the corresponding FFmpeg source reference, pinned dependency manifest (`vcpkg.json`, `vcpkg-configuration.json`), and build scripts (`cmake/`) are available at `https://github.com/luciaengine/lucia-engine`, and upstream FFmpeg source archives are available at `https://ffmpeg.org/download.html`, enabling users to inspect, modify, or replace the dynamically linked LGPL-2.1 shared libraries.
 
 Other third-party components retain their respective licenses and notices included with their source.

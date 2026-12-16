@@ -769,4 +769,52 @@ void ShadowMapNode::DeclareForView(ViewDeclare& d)
     }
 }
 
+void ShadowMapNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    Rendering::IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    const auto* feature = ahead.Services.GetFeature<ShadowMapRenderFeature>();
+    if (!feature || !feature->IsInitialized())
+        return;
+
+    if (!ahead.View.worldPaused)
+    {
+        const uint64_t worldId = ahead.View.worldId;
+        const auto lights = ahead.Services.GetWorldLights(worldId);
+        const ExtractedLight* primary = SelectPrimaryDirectional(lights);
+        const bool hasShadowSun = primary && primary->castsShadows != 0;
+        const bool hasCamera = ahead.View.cameraId != 0 && ahead.Services.Views().FindCameraData(ahead.View.cameraId) != nullptr;
+        if (hasShadowSun && hasCamera)
+        {
+            if (ShadowMapRenderFeature::SupportsSdsm(device) &&
+                ahead.Services.ViewNeedsShadowCascadePasses(ahead.View.id))
+                m_ReceiverReduce.RequestPipelineAhead(*device, ahead.DepthSampleCount() > 1u);
+
+            if (feature->ResolveRequestedFilterQuality(ahead.Services, ahead.View.id) == ShadowFilterQuality::MSM4 &&
+                m_MsmCascadeComputePipelineId.IsValid())
+                device->RequestComputePipeline(m_MsmCascadeComputePipelineId);
+        }
+
+        if (feature->GetShowThumbnails() && m_OverlayPipelineId.IsValid())
+        {
+            std::optional<Rendering::PipelineFormatKey> key =
+                ahead.SingleColorTargetKey(Names::Output::FinalColor);
+            if (!key)
+                key = ahead.SingleColorTargetKey(Names::View::Resolve);
+            if (key)
+                device->RequestGraphicsPipeline(m_OverlayPipelineId, *key);
+        }
+    }
+
+    const auto* virtualShadows = ahead.Services.GetFeature<VirtualShadowRenderFeature>();
+    if (virtualShadows && virtualShadows->IsEnabled() && !ahead.Services.GetProfile().IsCompat() &&
+        device->GetAPI() != Rendering::GraphicsAPI::WebGPU &&
+        (ahead.View.purpose == Rendering::ViewPurpose::Game ||
+         ahead.View.purpose == Rendering::ViewPurpose::EditorScene))
+    {
+        m_VirtualPageRequests.RequestPipelineAhead(*device);
+    }
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

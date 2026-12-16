@@ -4,6 +4,7 @@
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Camera/CameraDerivation.h"
+#include "Rendering/Camera/CameraOptics.h"
 #include "TileMapECS/TileMapPixelGrid.h"
 
 #include <algorithm>
@@ -295,6 +296,22 @@ void ApplyActiveCameraAspect(RenderServices& rs,
                              uint32_t viewportWidth,
                              uint32_t viewportHeight)
 {
+    LensDistortionParams lens{};
+    lens.Enabled = activeCamera.params.LensDistortionEnabled;
+    lens.K1 = activeCamera.params.LensK1;
+    lens.K2 = activeCamera.params.LensK2;
+    lens.K3 = activeCamera.params.LensK3;
+    lens.P1 = activeCamera.params.LensP1;
+    lens.P2 = activeCamera.params.LensP2;
+    lens.PrincipalOffsetX = activeCamera.params.LensPrincipalOffsetX;
+    lens.PrincipalOffsetY = activeCamera.params.LensPrincipalOffsetY;
+
+    StereoCameraParams stereo{};
+    stereo.Enabled = activeCamera.params.StereoEnabled;
+    stereo.IpdMeters = activeCamera.params.StereoIpdMeters;
+    stereo.ConvergenceMeters = activeCamera.params.StereoConvergenceMeters;
+    rs.Views().SetCameraOptics(cameraId, lens, stereo);
+
     const Rendering::CameraRanges ranges = activeCamera.ToCameraRanges();
     const bool pixelPerfect = activeCamera.params.PixelPerfect && !activeCamera.params.Perspective;
     if (pixelPerfect)

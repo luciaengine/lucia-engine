@@ -20,20 +20,6 @@ namespace GameEngine::LevelDesign
 namespace
 {
 
-void WriteFloat32(LittleEndianWriter& w, float32 v)
-{
-    w.Write<uint32>(std::bit_cast<uint32>(v));
-}
-
-bool ReadFloat32(LittleEndianReader& r, float32& out)
-{
-    uint32 bits = 0;
-    if (!r.Read(bits))
-        return false;
-    out = std::bit_cast<float32>(bits);
-    return true;
-}
-
 void WriteString(LittleEndianWriter& w, std::string_view s, std::vector<uint8>& out)
 {
     w.Write<uint32>(static_cast<uint32>(s.size()));
@@ -177,9 +163,9 @@ std::vector<uint8> PolyMesh::SerializeBinary() const
     w.Write<uint32>(static_cast<uint32>(Positions.size()));
     for (const auto& p : Positions)
     {
-        WriteFloat32(w, p.x);
-        WriteFloat32(w, p.y);
-        WriteFloat32(w, p.z);
+        w.WriteFloat32(p.x);
+        w.WriteFloat32(p.y);
+        w.WriteFloat32(p.z);
     }
 
     w.Write<uint32>(static_cast<uint32>(Corners.size()));
@@ -194,11 +180,11 @@ std::vector<uint8> PolyMesh::SerializeBinary() const
         w.Write<uint32>(f.MaterialSlot);
         w.Write<uint32>(f.SmoothingGroup);
         out.push_back(static_cast<uint8>(f.Uv.Mode));
-        WriteFloat32(w, f.Uv.Offset.x);
-        WriteFloat32(w, f.Uv.Offset.y);
-        WriteFloat32(w, f.Uv.Scale.x);
-        WriteFloat32(w, f.Uv.Scale.y);
-        WriteFloat32(w, f.Uv.RotationDeg);
+        w.WriteFloat32(f.Uv.Offset.x);
+        w.WriteFloat32(f.Uv.Offset.y);
+        w.WriteFloat32(f.Uv.Scale.x);
+        w.WriteFloat32(f.Uv.Scale.y);
+        w.WriteFloat32(f.Uv.RotationDeg);
     }
 
     w.Write<uint32>(static_cast<uint32>(Materials.size()));
@@ -208,15 +194,15 @@ std::vector<uint8> PolyMesh::SerializeBinary() const
     w.Write<uint32>(static_cast<uint32>(CornerUvs.size()));
     for (const auto& uv : CornerUvs)
     {
-        WriteFloat32(w, uv.x);
-        WriteFloat32(w, uv.y);
+        w.WriteFloat32(uv.x);
+        w.WriteFloat32(uv.y);
     }
 
     w.Write<uint32>(static_cast<uint32>(CornerUv1.size()));
     for (const auto& uv : CornerUv1)
     {
-        WriteFloat32(w, uv.x);
-        WriteFloat32(w, uv.y);
+        w.WriteFloat32(uv.x);
+        w.WriteFloat32(uv.y);
     }
 
     w.Write<uint32>(static_cast<uint32>(VertexColors.size()));
@@ -225,7 +211,7 @@ std::vector<uint8> PolyMesh::SerializeBinary() const
 
     for (const std::string& lm : LayerMaterials)
         WriteString(w, lm, out);
-    WriteFloat32(w, LayerBlend);
+    w.WriteFloat32(LayerBlend);
     return out;
 }
 
@@ -244,7 +230,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     parsed.Positions.resize(posCount);
     for (auto& p : parsed.Positions)
     {
-        if (!ReadFloat32(r, p.x) || !ReadFloat32(r, p.y) || !ReadFloat32(r, p.z))
+        if (!r.ReadFloat32(p.x) || !r.ReadFloat32(p.y) || !r.ReadFloat32(p.z))
             return false;
     }
 
@@ -267,9 +253,9 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
         const uint8* modeByte = nullptr;
         if (!r.Read(f.FirstCorner) || !r.Read(f.CornerCount) || !r.Read(f.MaterialSlot) ||
             !r.Read(f.SmoothingGroup) || !r.Take(1u, modeByte) ||
-            !ReadFloat32(r, f.Uv.Offset.x) || !ReadFloat32(r, f.Uv.Offset.y) ||
-            !ReadFloat32(r, f.Uv.Scale.x) || !ReadFloat32(r, f.Uv.Scale.y) ||
-            !ReadFloat32(r, f.Uv.RotationDeg))
+            !r.ReadFloat32(f.Uv.Offset.x) || !r.ReadFloat32(f.Uv.Offset.y) ||
+            !r.ReadFloat32(f.Uv.Scale.x) || !r.ReadFloat32(f.Uv.Scale.y) ||
+            !r.ReadFloat32(f.Uv.RotationDeg))
         {
             return false;
         }
@@ -292,7 +278,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     parsed.CornerUvs.resize(uv0Count);
     for (auto& uv : parsed.CornerUvs)
     {
-        if (!ReadFloat32(r, uv.x) || !ReadFloat32(r, uv.y))
+        if (!r.ReadFloat32(uv.x) || !r.ReadFloat32(uv.y))
             return false;
     }
 
@@ -302,7 +288,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
     parsed.CornerUv1.resize(uv1Count);
     for (auto& uv : parsed.CornerUv1)
     {
-        if (!ReadFloat32(r, uv.x) || !ReadFloat32(r, uv.y))
+        if (!r.ReadFloat32(uv.x) || !r.ReadFloat32(uv.y))
             return false;
     }
 
@@ -321,7 +307,7 @@ bool PolyMesh::DeserializeBinary(std::span<const uint8> bytes)
         if (!ReadString(r, lm))
             return false;
     }
-    if (!ReadFloat32(r, parsed.LayerBlend) || !r.AtEnd())
+    if (!r.ReadFloat32(parsed.LayerBlend) || !r.AtEnd())
         return false;
 
     *this = std::move(parsed);

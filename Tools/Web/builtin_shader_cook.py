@@ -119,12 +119,14 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     # and the scene viewport draws nothing. They cook regardless of whether the
     # effect is switched on, because validation runs on the graph, not the
     # effect's state.
-    "volumetric_clouds_shape_noise": {"cs": "volumetric_clouds_shape_noise.comp"},
-    "volumetric_clouds_detail_noise": {"cs": "volumetric_clouds_detail_noise.comp"},
+    "volumetric_clouds_field_bake": {"cs": "volumetric_clouds_field_bake.comp"},
+    "volumetric_clouds_light_bake": {"cs": "volumetric_clouds_light_bake.comp"},
     "volumetric_clouds_march": {"vs": "fullscreen_noinput.vert",
                                 "fs": "volumetric_clouds_march.frag"},
     "volumetric_clouds_resolve": {"vs": "fullscreen_noinput.vert",
                                   "fs": "volumetric_clouds_resolve.frag"},
+    "volumetric_clouds_front_mask": {"vs": "fullscreen_noinput.vert",
+                                     "fs": "volumetric_clouds_front_mask.frag"},
     "volumetric_clouds_composite": {"vs": "fullscreen_noinput.vert",
                                     "fs": "volumetric_clouds_composite.frag"},
     # FidelityFX depth of field (Packages/fidelityfx-dof): requested by

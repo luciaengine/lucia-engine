@@ -91,3 +91,11 @@
 .dropdown-icon--terrain-shape-base {
 	background-image: url("editor:Icons/Dropdown/terrain-shape-base.svg");
 }
+
+.dropdown-icon--platform-steam-deck {
+	background-image: url("editor:Icons/SettingsSteamDeck.svg");
+}
+
+.dropdown-icon--platform-steam-machine {
+	background-image: url("editor:Icons/SettingsSteamMachine.svg");
+}

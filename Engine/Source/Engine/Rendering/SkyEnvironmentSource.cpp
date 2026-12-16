@@ -658,10 +658,15 @@ void SkyEnvironmentSource::AddCaptureFacePass(RenderGraph::RGFrame& frame, const
         "Sky_Transmittance_LUT", GetSky()->GetRenderer().GetTransmittanceLutTexture(),
         ResourceState::ShaderResource);
     const RenderGraph::RGTexture skybox = ImportSkybox(frame);
+    const RenderGraph::RGTexture cloudPano =
+        m_CloudPanorama.IsValid()
+            ? frame.ImportExternalTexture("VolumetricClouds_Panorama", m_CloudPanorama,
+                                          ResourceState::ShaderResource)
+            : RenderGraph::RGTexture{};
     const SkyEnvironmentSource* self = this;
     frame.AddPass(
         name, phase,
-        [this, cube, skyView, transLut, skybox, face](RenderGraph::RGPassBuilder& p)
+        [this, cube, skyView, transLut, skybox, cloudPano, face](RenderGraph::RGPassBuilder& p)
         {
             p.UsePipeline(m_CapturePipelineId);
             RenderGraph::RGAttachmentOps ops{};
@@ -681,6 +686,8 @@ void SkyEnvironmentSource::AddCaptureFacePass(RenderGraph::RGFrame& frame, const
             // A skybox that a pass of this frame renders is read after that pass.
             if (skybox.IsValid())
                 p.Read(skybox, RenderGraph::RGTextureRead::Sampled);
+            if (cloudPano.IsValid())
+                p.Read(cloudPano, RenderGraph::RGTextureRead::Sampled);
             // The cube's readers can sit outside the graph (a bake's convolves), so nothing anchors its
             // producers against cull.
             p.PreventCulling();

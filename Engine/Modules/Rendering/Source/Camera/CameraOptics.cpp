@@ -233,5 +233,27 @@ StereoRigViews DeriveStereoViews(const Mathematics::Vector3& centerPosition,
     return rig;
 }
 
+void UnprojectDistortedScreenUvToRay(const Mathematics::Vector2& distortedUv,
+                                     float32 aspectRatio,
+                                     float32 tanHalfFovY,
+                                     const LensDistortionParams& params,
+                                     const Mathematics::Matrix4x4& invView,
+                                     Mathematics::Vector3& outOrigin,
+                                     Mathematics::Vector3& outDir)
+{
+    const float32 safeAspect = std::max(aspectRatio, 1.0e-4f);
+    const float32 safeTan = std::max(tanHalfFovY, 1.0e-4f);
+    const Mathematics::Vector2 undistortedUv =
+        UndistortScreenUv(distortedUv, safeAspect, safeTan, params);
+    const float32 ndcX = undistortedUv.x * 2.0f - 1.0f;
+    const float32 ndcY = 1.0f - undistortedUv.y * 2.0f;
+
+    const glm::vec3 dirView = glm::normalize(glm::vec3(ndcX * safeTan * safeAspect, ndcY * safeTan, 1.0f));
+    const glm::vec4 worldDir4 = invView.GetGLM() * glm::vec4(dirView, 0.0f);
+    outOrigin = Mathematics::Vector3{invView[3][0], invView[3][1], invView[3][2]};
+    outDir = Mathematics::Vector3{worldDir4.x, worldDir4.y, worldDir4.z}.NormalizeOr(
+        Mathematics::Vector3{0.0f, 0.0f, 1.0f});
+}
+
 } // namespace Rendering
 } // namespace GameEngine

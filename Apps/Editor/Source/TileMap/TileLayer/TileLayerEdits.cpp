@@ -7,7 +7,6 @@
 #include "TileMapECS/TileMapRuntimeStore.h"
 
 #include <algorithm>
-#include <cstring>
 #include <utility>
 
 namespace GameEngine
@@ -61,10 +60,7 @@ ECS::EntityHandle CreateLayerEntity(ECS::World& world, const GUID& mapGuid, uint
     if (!entity.IsValid())
         return entity;
 
-    Components::Name entityName{};
-    std::memset(entityName.value, 0, sizeof(entityName.value));
-    std::strncpy(entityName.value, name.c_str(), sizeof(entityName.value) - 1);
-    world.AddComponentImmediate(entity, entityName);
+    world.AddComponentImmediate(entity, Components::MakeName(name));
 
     if (const auto* transform = templateRef != nullptr
                                     ? world.GetComponent<Components::Transform>(templateEntity)

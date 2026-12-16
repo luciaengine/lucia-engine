@@ -71,21 +71,13 @@ static inline void Host_DebugWrite(const char* msg)
 
 static std::atomic<int32_t> g_dbgUnloadDomainCount{0};
 
-#if defined(NETHOST_AVAILABLE)
-#if defined(__APPLE__)
-static std::filesystem::path ResolveBundledDotnetRoot()
+static bool IsValidBundledDotnetRoot(const std::filesystem::path& root)
 {
-    const auto resources = GameEngine::ApplicationPaths::GetBundleResourcesDirectory(
-        GameEngine::ApplicationPaths::GetExecutableDirectory());
-    if (resources.empty())
-        return {};
-
-    const auto root = resources / "Dotnet";
     std::error_code error;
-    return std::filesystem::is_directory(root, error) ? root : std::filesystem::path{};
+    return std::filesystem::is_directory(root / "host" / "fxr", error);
 }
-#endif
 
+#if defined(NETHOST_AVAILABLE)
 static std::filesystem::path ResolveCoreBridgePath(const std::filesystem::path& preferred)
 {
     // The engine managed directory first, then the host's preferred path. Empty when neither exists.
@@ -149,6 +141,31 @@ void SetCoreBridgeInitResultOverrideForTests(int32_t code)
 
 namespace GameEngine
 {
+
+std::filesystem::path CoreCLRHost::ResolveBundledDotnetRoot(const std::filesystem::path& executableDirectory)
+{
+    const std::filesystem::path exeDir = executableDirectory.empty()
+                                             ? GameEngine::ApplicationPaths::GetExecutableDirectory()
+                                             : executableDirectory;
+    if (exeDir.empty())
+        return {};
+
+#if defined(__APPLE__)
+    const auto resources = GameEngine::ApplicationPaths::GetBundleResourcesDirectory(exeDir);
+    if (!resources.empty())
+    {
+        const auto bundleRoot = resources / "Dotnet";
+        if (IsValidBundledDotnetRoot(bundleRoot))
+            return bundleRoot;
+    }
+#endif
+
+    const auto siblingRoot = exeDir / "Dotnet";
+    if (IsValidBundledDotnetRoot(siblingRoot))
+        return siblingRoot;
+
+    return {};
+}
 
 CoreCLRHost::CoreCLRHost()
     : m_Initialized(false)
@@ -1356,12 +1373,10 @@ bool CoreCLRHost::LoadHostfxr()
     size_t bufferSize = sizeof(hostfxrPath) / sizeof(char_t);
 
     const get_hostfxr_parameters* discovery = nullptr;
-#if defined(__APPLE__)
     const auto dotnetRoot = ResolveBundledDotnetRoot();
     get_hostfxr_parameters bundledDiscovery{sizeof(get_hostfxr_parameters), nullptr, dotnetRoot.c_str()};
     if (!dotnetRoot.empty())
         discovery = &bundledDiscovery;
-#endif
     int result = get_hostfxr_path(hostfxrPath, &bufferSize, discovery);
     if (result != 0)
     {
@@ -1471,12 +1486,10 @@ bool CoreCLRHost::InitializeHostfxr([[maybe_unused]] const std::filesystem::path
     const auto configPath = actualConfigPath;
 
     const hostfxr_initialize_parameters* initialization = nullptr;
-#if defined(__APPLE__)
     const auto dotnetRoot = ResolveBundledDotnetRoot();
     hostfxr_initialize_parameters bundledInitialization{sizeof(hostfxr_initialize_parameters), nullptr, dotnetRoot.c_str()};
     if (!dotnetRoot.empty())
         initialization = &bundledInitialization;
-#endif
     int32 result = m_InitForConfig(configPath.c_str(), initialization, &m_HostfxrContext);
     if (!initialization && (result != 0 || !m_HostfxrContext))
     {

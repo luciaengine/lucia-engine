@@ -22,6 +22,7 @@ class MotionBlurNode final : public IRenderPipelineNode
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
     void LoadShader(GameEngine::Rendering::IDevice* device);

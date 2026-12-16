@@ -1,0 +1,45 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uGridIn;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uGridOut;
+
+layout(push_constant) uniform LocalExposureBlurPC
+{
+    uint gridX;
+    uint gridY;
+    uint gridZ;
+    uint axis;
+    float zBlurStrength;
+} pc;
+
+void main()
+{
+    const uint gx = gl_WorkGroupID.x;
+    const uint gy = gl_WorkGroupID.y;
+    const uint gz = gl_LocalInvocationID.x;
+    if (gx >= pc.gridX || gy >= pc.gridY || gz >= pc.gridZ)
+        return;
+
+    const float kSpatialWeights[5] = float[5](1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0);
+    const float zb = clamp(pc.zBlurStrength, 0.0, 1.0);
+    const float kZWeights[3] = float[3](0.25 * zb, 1.0 - 0.5 * zb, 0.25 * zb);
+
+    vec2 accum = vec2(0.0);
+    for (int ds = -2; ds <= 2; ++ds)
+    {
+        const int sx = clamp(int(gx) + (pc.axis == 0u ? ds : 0), 0, int(pc.gridX) - 1);
+        const int sy = clamp(int(gy) + (pc.axis != 0u ? ds : 0), 0, int(pc.gridY) - 1);
+        const float sw = kSpatialWeights[ds + 2];
+        for (int dz = -1; dz <= 1; ++dz)
+        {
+            const int sz = clamp(int(gz) + dz, 0, int(pc.gridZ) - 1);
+            const vec2 v = texelFetch(uGridIn, ivec2(sx * int(pc.gridZ) + sz, sy), 0).rg;
+            accum += v * (sw * kZWeights[dz + 1]);
+        }
+    }
+
+    const ivec2 dstCoord = ivec2(int(gx * pc.gridZ + gz), int(gy));
+    imageStore(uGridOut, dstCoord, vec4(accum, 0.0, 0.0));
+}

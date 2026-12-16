@@ -151,8 +151,7 @@ void main()
     pass.colorTargets[0] = target;
     pass.colorTargetCount = 1;
     pass.clearColor[0] = true;
-    pass.clearColorValue[0].r = 1.0f;
-    pass.clearColorValue[0].a = 1.0f;
+    pass.clearColorValue[0] = GameEngine::ColorLinear{1.0f, 0.0f, 0.0f, 1.0f};
     commands->Begin();
     if (indirect)
     {

@@ -42,6 +42,8 @@ add_library(Ocean OBJECT
     Source/OceanDynWavesReadback.cpp
     Source/WaterRippleSimulation.cpp
     Source/WaterRippleFeature.cpp
+    Source/LakeSurfaceAtlas.cpp
+    Source/LakeRenderFeature.cpp
     Source/VesselWash.cpp
     Source/OceanClipSim.cpp
     Source/OceanAlbedoSim.cpp
@@ -57,6 +59,7 @@ add_library(Ocean OBJECT
     Source/Systems/OceanExtractionSystem.cpp
     Source/Systems/OceanBuoyancySystem.cpp
     Source/Systems/WaterRippleSystem.cpp
+    Source/Systems/LakeExtractionSystem.cpp
     Source/Systems/RegisterOceanSystems.cpp
 )
 

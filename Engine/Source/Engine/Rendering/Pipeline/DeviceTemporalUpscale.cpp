@@ -166,6 +166,8 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
     desc.OutputWidth = inputs.OutputWidth;
     desc.OutputHeight = inputs.OutputHeight;
     desc.DepthFormat = static_cast<TextureFormat>(d.Frame.Graph().ResourceDesc(inputs.Depth.Id).Format);
+    if (inputs.ReactiveMask.IsValid())
+        desc.ReactiveMaskFormat = static_cast<TextureFormat>(d.Frame.Graph().ResourceDesc(inputs.ReactiveMask.Id).Format);
     bool created = false;
     const auto upscaler =
         AcquireUpscaler(*device, static_cast<uint32_t>(d.View.id), desc, created);
@@ -216,6 +218,7 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
     frame.PreExposure = referencePreExposure;
     frame.Reset = created || !inputs.HistoryValid;
     const RenderGraph::RGTexture depth = preparedDepth.IsValid() ? preparedDepth : inputs.Depth;
+    const RenderGraph::RGTexture reactiveMask = inputs.ReactiveMask;
     d.Frame.AddComputePass(
         d.PassName("TemporalUpscale").c_str(), Rendering::PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& p)
@@ -224,10 +227,12 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
             p.Read(depth, RenderGraph::RGTextureRead::Sampled);
             p.Read(motion, RenderGraph::RGTextureRead::Sampled);
             p.Read(exposure, RenderGraph::RGTextureRead::Sampled);
+            if (reactiveMask.IsValid())
+                p.Read(reactiveMask, RenderGraph::RGTextureRead::Sampled);
             p.Write(upscaled, RenderGraph::RGTextureWrite::Storage);
             p.OnSubmitted([upscaler, status] { upscaler->HasSubmittedHistory = status->Encoded; });
         },
-        [upscaler, status, frame, color, depth, motion, exposure, upscaled](RenderGraph::RGContext& ctx)
+        [upscaler, status, frame, color, depth, motion, reactiveMask, exposure, upscaled](RenderGraph::RGContext& ctx)
         {
             if (ctx.Cmd == nullptr || !status->Prepared || upscaler->Failed)
             {
@@ -240,6 +245,8 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
             encoded.Color = ctx.GetTexture(color);
             encoded.Depth = ctx.GetTexture(depth);
             encoded.Motion = ctx.GetTexture(motion);
+            if (reactiveMask.IsValid())
+                encoded.ReactiveMask = ctx.GetTexture(reactiveMask);
             encoded.Exposure = ctx.GetTexture(exposure);
             encoded.Output = ctx.GetTexture(upscaled);
             status->Encoded = upscaler->Upscaler->Encode(*ctx.Cmd, encoded);

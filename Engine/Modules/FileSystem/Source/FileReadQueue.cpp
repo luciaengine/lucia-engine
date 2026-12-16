@@ -6,6 +6,7 @@
 #include "JobSystem/JobChannel.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Platform/Thread.h"
+#include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 #include "Types/PathUtils.h"
 
@@ -17,6 +18,7 @@
 #include <exception>
 #include <mutex>
 #include <optional>
+#include <system_error>
 #include <utility>
 
 namespace GameEngine::FileSystem
@@ -262,6 +264,164 @@ void Publish(::JobSystem::WorkStealingThreadPool& jobSystem, QueuedBatch& batch)
     jobSystem.EnqueueWork([continuation = std::move(batch.Continuation)]() { continuation(); }, batch.Priority);
 }
 
+std::string NormalizeMountRoot(const std::filesystem::path& root)
+{
+    std::string text = PathToUtf8(NormalizeDirectory(root));
+    while (text.size() > 1 && text.back() == '/')
+        text.pop_back();
+    return text;
+}
+
+std::string PercentEncodeUrlPath(std::string_view rel)
+{
+    constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(rel.size());
+    for (unsigned char c : rel)
+    {
+        const bool unreserved = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+                                c == '_' || c == '~' || c == '/';
+        if (unreserved)
+        {
+            out.push_back(static_cast<char>(c));
+        }
+        else
+        {
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0x0Fu]);
+            out.push_back(kHex[c & 0x0Fu]);
+        }
+    }
+    return out;
+}
+
+struct HttpRangeMountEntry
+{
+    std::string NormalizedRoot;
+    HttpRangeMountDesc Desc;
+    std::mutex ReadersMutex;
+    FlatMap<std::string, std::shared_ptr<ProgressiveHttpRangeReader>> Readers;
+
+    std::shared_ptr<ProgressiveHttpRangeReader> GetOrCreateReader(const std::string& url)
+    {
+        std::lock_guard lock(ReadersMutex);
+        if (const auto* existing = Readers.Find(url))
+            return *existing;
+        auto reader = std::make_shared<ProgressiveHttpRangeReader>(
+            url, Desc.Transport, Desc.ReaderCacheBudgetBytes, Desc.MinFetchBytes);
+        Readers.InsertOrAssign(url, reader);
+        return reader;
+    }
+};
+
+struct ResolvedRemoteTarget
+{
+    std::shared_ptr<HttpRangeMountEntry> Mount;
+    std::string Url;
+};
+
+ResolvedRemoteTarget ResolveHttpMount(const std::vector<std::shared_ptr<HttpRangeMountEntry>>& mounts,
+                                      const std::filesystem::path& path)
+{
+    const std::string normalized = PathToUtf8(path.lexically_normal());
+    std::shared_ptr<HttpRangeMountEntry> bestMount;
+    std::string_view bestRel;
+    std::size_t bestLen = 0;
+
+    for (const auto& mount : mounts)
+    {
+        const std::string& root = mount->NormalizedRoot;
+        if (root.empty() || root.size() < bestLen)
+            continue;
+        if (normalized == root)
+        {
+            bestMount = mount;
+            bestRel = {};
+            bestLen = root.size();
+            continue;
+        }
+        if (root == "/")
+        {
+            if (normalized.size() > 1 && normalized.front() == '/')
+            {
+                const std::string_view rel(normalized.data() + 1, normalized.size() - 1);
+                if (IsContainedRelativePath(rel))
+                {
+                    bestMount = mount;
+                    bestRel = rel;
+                    bestLen = root.size();
+                }
+            }
+            continue;
+        }
+        if (normalized.size() > root.size() + 1 && normalized.starts_with(root) && normalized[root.size()] == '/')
+        {
+            const std::string_view rel = std::string_view(normalized).substr(root.size() + 1);
+            if (IsContainedRelativePath(rel))
+            {
+                bestMount = mount;
+                bestRel = rel;
+                bestLen = root.size();
+            }
+        }
+    }
+
+    if (!bestMount)
+        return {};
+    std::string url = bestMount->Desc.BaseUrl;
+    if (!bestRel.empty())
+    {
+        url.push_back('/');
+        url.append(PercentEncodeUrlPath(bestRel));
+    }
+    return {std::move(bestMount), std::move(url)};
+}
+
+FileReadResult MapHttpResponseToResult(const FileRead& read, const std::string& url, HttpRangeResponse& resp)
+{
+    const std::filesystem::path& path = *read.Path;
+    if (resp.Status == HttpRangeResultStatus::Complete)
+    {
+        const uint64 gotBytes = resp.Bytes.Size();
+        if (gotBytes > read.MaximumBytes)
+        {
+            return Fail("the file " + PathToUtf8(path) + " exceeds the read byte limit (" +
+                        std::to_string(gotBytes) + " > " + std::to_string(read.MaximumBytes) + ")");
+        }
+        if (read.Bytes != FileRead::kToEnd && gotBytes != read.Bytes)
+        {
+            return Fail("Short read: " + PathToUtf8(path) + " has no bytes " +
+                        std::to_string(read.Offset) + " to " + std::to_string(read.Offset + read.Bytes));
+        }
+        FileReadResult result;
+        result.Status = FileReadStatus::Complete;
+        result.Facts.Size = resp.TotalSize > 0 ? resp.TotalSize : (read.Offset + gotBytes);
+        if (read.Want == ReadWant::Fnv1a64)
+            result.Digest = Hashing::Fnv1a64(resp.Bytes.Data(), resp.Bytes.Size());
+        else
+            result.Bytes = std::move(resp.Bytes);
+        return result;
+    }
+
+    if (resp.Status == HttpRangeResultStatus::OutOfRange)
+    {
+        return Fail(read.Bytes == FileRead::kToEnd
+                        ? "Short read: " + PathToUtf8(path) + " has no bytes from byte " +
+                              std::to_string(read.Offset) + " to its end"
+                        : "Short read: " + PathToUtf8(path) + " has no bytes " + std::to_string(read.Offset) +
+                              " to " + std::to_string(read.Offset + read.Bytes));
+    }
+    if (resp.HttpStatus == 404)
+    {
+        FileReadResult result;
+        result.Status = FileReadStatus::Absent;
+        result.Error = "no file is at " + PathToUtf8(path) + " (" + url + ")";
+        return result;
+    }
+    return Fail(resp.Error.empty() ? ("the remote file " + url + " could not be read") : resp.Error);
+}
+
 } // namespace
 
 struct FileReadQueue::State
@@ -275,9 +435,84 @@ struct FileReadQueue::State
     std::mutex Mutex;
     std::array<std::deque<QueuedBatch>, ::JobSystem::kJobPriorityCount> Levels; // under Mutex, by JobPriority
     ReadHooks Hooks;                                                             // under Mutex
+    std::vector<std::shared_ptr<HttpRangeMountEntry>> HttpMounts;                // under Mutex
     std::atomic<bool> Closed{false};
 
     bool Stopped() const { return Closed.load(std::memory_order_acquire) || Pool.IsShuttingDown(); }
+
+    void ExecuteRemoteGroup(const std::shared_ptr<HttpRangeMountEntry>& mount,
+                            const std::string& url,
+                            const std::vector<std::size_t>& indices,
+                            const QueuedBatch& batch,
+                            const ReadHooks& hooks)
+    {
+        std::vector<std::size_t> batchIndices;
+        std::vector<HttpRangeRequest> batchRequests;
+        std::vector<std::size_t> singleIndices;
+        batchIndices.reserve(indices.size());
+        batchRequests.reserve(indices.size());
+
+        for (const std::size_t index : indices)
+        {
+            const FileRead& read = batch.Reads[index];
+            if (hooks.BeforeEachTry)
+                hooks.BeforeEachTry(read);
+
+            if (Stopped() || (batch.Cancel && batch.Cancel->load(std::memory_order_acquire)))
+            {
+                batch.Results[index] = Cancelled();
+                if (hooks.AfterEachTry)
+                    hooks.AfterEachTry(read, batch.Results[index]);
+                continue;
+            }
+            if (read.Bytes != FileRead::kToEnd && read.Bytes > read.MaximumBytes)
+            {
+                batch.Results[index] = Fail("the file " + PathToUtf8(*read.Path) + " exceeds the read byte limit (" +
+                                            std::to_string(read.Bytes) + " > " + std::to_string(read.MaximumBytes) + ")");
+                if (hooks.AfterEachTry)
+                    hooks.AfterEachTry(read, batch.Results[index]);
+                continue;
+            }
+            if (read.Bytes != FileRead::kToEnd)
+            {
+                batchIndices.push_back(index);
+                batchRequests.push_back({read.Offset, read.Bytes});
+            }
+            else
+            {
+                singleIndices.push_back(index);
+            }
+        }
+
+        if (batchIndices.empty() && singleIndices.empty())
+            return;
+
+        const std::shared_ptr<ProgressiveHttpRangeReader> reader = mount->GetOrCreateReader(url);
+
+        if (!batchIndices.empty())
+        {
+            std::vector<HttpRangeResponse> responses = reader->ReadBatch(
+                batchRequests, mount->Desc.MaxCoalesceGapBytes, mount->Desc.MaxCoalesceBatchBytes);
+            for (std::size_t i = 0; i < batchIndices.size(); ++i)
+            {
+                const std::size_t origIdx = batchIndices[i];
+                const FileRead& read = batch.Reads[origIdx];
+                batch.Results[origIdx] = MapHttpResponseToResult(read, url, responses[i]);
+                if (hooks.AfterEachTry)
+                    hooks.AfterEachTry(read, batch.Results[origIdx]);
+            }
+        }
+
+        for (const std::size_t origIdx : singleIndices)
+        {
+            const FileRead& read = batch.Reads[origIdx];
+            const uint64 chunkBytes = std::max<uint64>(mount->Desc.MaxCoalesceBatchBytes, 65536ull);
+            HttpRangeResponse resp = reader->ReadToEnd(read.Offset, read.MaximumBytes, chunkBytes);
+            batch.Results[origIdx] = MapHttpResponseToResult(read, url, resp);
+            if (hooks.AfterEachTry)
+                hooks.AfterEachTry(read, batch.Results[origIdx]);
+        }
+    }
 
     // One job per submitted batch, so a level is never empty here. The job reads the head of the first
     // non-empty level, which is not always the batch its Submit queued.
@@ -285,6 +520,7 @@ struct FileReadQueue::State
     {
         QueuedBatch batch;
         ReadHooks hooks;
+        std::vector<std::shared_ptr<HttpRangeMountEntry>> mounts;
         {
             std::lock_guard lock(Mutex);
             const auto level = std::ranges::find_if(kReadOrder, [this](::JobSystem::JobPriority priority)
@@ -294,16 +530,81 @@ struct FileReadQueue::State
             batch = std::move(queued.front());
             queued.pop_front();
             hooks = Hooks;
+            mounts = HttpMounts;
         }
+
+        if (mounts.empty())
+        {
+            for (std::size_t index = 0; index < batch.Reads.size(); ++index)
+            {
+                if (Stopped() || (batch.Cancel && batch.Cancel->load(std::memory_order_acquire)))
+                {
+                    batch.Results[index] = Cancelled();
+                    continue;
+                }
+                batch.Results[index] = ReadCatching(batch.Reads[index], hooks, batch.Cancel.get());
+            }
+            Publish(Pool, batch);
+            return;
+        }
+
+        struct GroupKey
+        {
+            std::shared_ptr<HttpRangeMountEntry> Mount;
+            std::string Url;
+            bool operator<(const GroupKey& other) const
+            {
+                if (Mount.get() != other.Mount.get())
+                    return Mount.get() < other.Mount.get();
+                return Url < other.Url;
+            }
+        };
+        FlatMap<GroupKey, std::vector<std::size_t>> remoteGroups;
+
         for (std::size_t index = 0; index < batch.Reads.size(); ++index)
         {
             if (Stopped() || (batch.Cancel && batch.Cancel->load(std::memory_order_acquire)))
             {
-                batch.Results[index] = FileReadResult{};
-                batch.Results[index].Status = FileReadStatus::Cancelled;
+                batch.Results[index] = Cancelled();
                 continue;
             }
-            batch.Results[index] = ReadCatching(batch.Reads[index], hooks, batch.Cancel.get());
+            const FileRead& read = batch.Reads[index];
+            ResolvedRemoteTarget remote =
+                read.Path ? ResolveHttpMount(mounts, *read.Path) : ResolvedRemoteTarget{};
+            if (!remote.Mount)
+            {
+                batch.Results[index] = ReadCatching(read, hooks, batch.Cancel.get());
+                continue;
+            }
+            if (remote.Mount->Desc.FallbackToRemoteWhenLocalMissing && read.Path)
+            {
+                std::error_code ec;
+                std::filesystem::path extendedPath;
+                if (std::filesystem::is_regular_file(SystemPathOf(*read.Path, extendedPath), ec))
+                {
+                    batch.Results[index] = ReadCatching(read, hooks, batch.Cancel.get());
+                    continue;
+                }
+            }
+            remoteGroups.GetOrInsert({std::move(remote.Mount), std::move(remote.Url)}).push_back(index);
+        }
+
+        for (const auto& [key, indices] : remoteGroups)
+        {
+            try
+            {
+                ExecuteRemoteGroup(key.Mount, key.Url, indices, batch, hooks);
+            }
+            catch (const std::exception& exception)
+            {
+                for (const std::size_t index : indices)
+                    batch.Results[index] = Fail("the remote read of " + key.Url + " threw: " + exception.what());
+            }
+            catch (...)
+            {
+                for (const std::size_t index : indices)
+                    batch.Results[index] = Fail("the remote read of " + key.Url + " threw an unknown exception");
+            }
         }
         Publish(Pool, batch);
     }
@@ -340,6 +641,87 @@ void FileReadQueue::Submit(std::span<const FileRead> reads, std::span<FileReadRe
     }
     // Outside the mutex: an inline job system, or a Submit after the shutdown gate, runs the job here.
     m_Channel->Enqueue([state = m_State]() { state->ReadOneBatch(); });
+}
+
+bool FileReadQueue::MountHttpRangeRoot(HttpRangeMountDesc desc)
+{
+    if (desc.LocalRoot.empty() || desc.BaseUrl.empty())
+        return false;
+    while (!desc.BaseUrl.empty() && desc.BaseUrl.back() == '/')
+        desc.BaseUrl.pop_back();
+    if (desc.BaseUrl.empty())
+        return false;
+    if (!desc.Transport)
+    {
+#if defined(__EMSCRIPTEN__)
+        desc.Transport = CreateEmscriptenFetchRangeTransport();
+#else
+        return false;
+#endif
+    }
+
+    auto entry = std::make_shared<HttpRangeMountEntry>();
+    entry->NormalizedRoot = NormalizeMountRoot(desc.LocalRoot);
+    entry->Desc = std::move(desc);
+
+    std::lock_guard lock(m_State->Mutex);
+    for (auto& existing : m_State->HttpMounts)
+    {
+        if (existing->NormalizedRoot == entry->NormalizedRoot)
+        {
+            existing = std::move(entry);
+            return true;
+        }
+    }
+    m_State->HttpMounts.push_back(std::move(entry));
+    return true;
+}
+
+bool FileReadQueue::UnmountHttpRangeRoot(const std::filesystem::path& localRoot)
+{
+    const std::string normalized = NormalizeMountRoot(localRoot);
+    std::lock_guard lock(m_State->Mutex);
+    const std::size_t before = m_State->HttpMounts.size();
+    std::erase_if(m_State->HttpMounts,
+                  [&normalized](const auto& mount) { return mount->NormalizedRoot == normalized; });
+    return m_State->HttpMounts.size() != before;
+}
+
+void FileReadQueue::ClearHttpRangeMounts()
+{
+    std::vector<std::shared_ptr<HttpRangeMountEntry>> mounts;
+    {
+        std::lock_guard lock(m_State->Mutex);
+        mounts.swap(m_State->HttpMounts);
+    }
+    for (const auto& mount : mounts)
+    {
+        std::lock_guard lock(mount->ReadersMutex);
+        mount->Readers.Clear();
+    }
+}
+
+HttpRangeStreamStats FileReadQueue::GetHttpRangeStats() const
+{
+    std::vector<std::shared_ptr<HttpRangeMountEntry>> mounts;
+    {
+        std::lock_guard lock(m_State->Mutex);
+        mounts = m_State->HttpMounts;
+    }
+    HttpRangeStreamStats stats{};
+    for (const auto& mount : mounts)
+    {
+        std::lock_guard lock(mount->ReadersMutex);
+        for (const auto& [url, reader] : mount->Readers)
+        {
+            (void)url;
+            ++stats.ActiveReaders;
+            stats.CachedBytes += reader->CachedBytes();
+            stats.TransportFetches += reader->TransportFetches();
+            stats.CacheHits += reader->CacheHits();
+        }
+    }
+    return stats;
 }
 
 void FileReadQueue::SetBeforeReadHookForTests(std::function<void(const FileRead&)> hook)

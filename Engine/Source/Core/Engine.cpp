@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <mutex>
@@ -56,7 +57,9 @@
 #include "Rendering/ShaderCache/MetalPipelineArchive.h"
 #include "Rendering/ShaderCache/ShaderStageRecord.h"
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
 
 // Rendering hot-reload bridge (Engine side)
 #include "Engine/RenderingHotReloadBridge.h"
@@ -115,7 +118,9 @@
 #include "Scene/SceneSchemaRegistry.h" // built-in schema registration, C12 load-abort purge
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
+#include "Engine/World/ProceduralWorldSystems.h"
 #include "Engine/Rendering/2D/Systems/SpriteAnimationSystem.h"
 #include "Engine/Rendering/RenderWorldHooks.h"
 #include "Engine/Video/VideoTextureSystem.h"
@@ -643,11 +648,9 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
     bool numThreadsFromEnv = false;
     if (const char* env = std::getenv("GE_JOB_THREADS"))
     {
-        char* end = nullptr;
-        const unsigned long v = std::strtoul(env, &end, 10);
-        if (end != env && v > 0)
+        if (const auto parsed = ParseUnsigned(TrimWhitespaceView(env)); parsed && *parsed > 0)
         {
-            numThreads = static_cast<size_t>(v);
+            numThreads = static_cast<size_t>(*parsed);
             numThreadsFromEnv = true;
         }
     }
@@ -682,6 +685,35 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
     m_StartupChannel = MakeUnique<JobSystem::JobChannel>(
         *m_JobSystem, JobSystem::JobChannelDesc{.Name = "Engine startup", .MaxRunning = 2});
     m_FileReadQueue = MakeUnique<FileSystem::FileReadQueue>(*m_JobSystem);
+#if defined(__EMSCRIPTEN__)
+    if (const char* httpRangeBaseUrl = std::getenv("GE_HTTP_RANGE_BASE_URL");
+        httpRangeBaseUrl && httpRangeBaseUrl[0] != '\0')
+    {
+        auto parseEnvU64 = [](const char* name, uint64 fallback, uint64 lo, uint64 hi) -> uint64
+        {
+            const char* raw = std::getenv(name);
+            if (!raw || raw[0] == '\0')
+                return fallback;
+            const auto parsed = ParseUnsigned(raw);
+            if (!parsed)
+                return fallback;
+            return std::clamp<uint64>(static_cast<uint64>(*parsed), lo, hi);
+        };
+        const uint64 cacheMb = parseEnvU64("GE_HTTP_RANGE_CACHE_MB", 16ull, 1ull, 256ull);
+        const uint64 readaheadKb = parseEnvU64("GE_HTTP_RANGE_READAHEAD_KB", 64ull, 0ull, 1024ull);
+        FileSystem::HttpRangeMountDesc mount{};
+        mount.LocalRoot = resolvedAssetRoot;
+        mount.BaseUrl = httpRangeBaseUrl;
+        mount.ReaderCacheBudgetBytes = cacheMb * 1024ull * 1024ull;
+        mount.MinFetchBytes = readaheadKb * 1024ull;
+        mount.FallbackToRemoteWhenLocalMissing = true;
+        if (m_FileReadQueue->MountHttpRangeRoot(std::move(mount)))
+        {
+            Logger::Log::Info("[Startup] Mounted HTTP Range streaming root '{}' -> '{}' (cache={} MB, readahead={} KB)",
+                              PathToUtf8(resolvedAssetRoot), httpRangeBaseUrl, cacheMb, readaheadKb);
+        }
+    }
+#endif
     if (m_StartupJobsHook)
     {
         const std::function<void(JobSystem::JobChannel&)> hook = std::move(m_StartupJobsHook);
@@ -1502,6 +1534,9 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
         "SpriteAnimation", ECS::SystemPhase::Extraction, 7,
         {"TransformHierarchy"}, renderServices);
     // After the late hierarchy pass: a flare on a lamp under a moved body follows the lamp in the frame.
+    schedule.Add<Engine::Renderer::GaussianSplatExtractionSystem>(
+        "GaussianSplatExtraction", ECS::SystemPhase::Extraction, 7,
+        {"TransformHierarchyLate"}, renderServices);
     schedule.Add<Engine::Renderer::LensFlareExtractionSystem>(
         "LensFlareExtraction", ECS::SystemPhase::Extraction, 7,
         {"TransformHierarchyLate", "Camera"}, renderServices);
@@ -1517,6 +1552,14 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
     PathfindingECS::AddPathfindingSystemsToSchedule(schedule);
     SpatialGridECS::AddSpatialGridSystemsToSchedule(schedule);
     WindECS::AddWindSystemsToSchedule(schedule);
+    schedule.Add<Engine::WorldSystems::FlockUpdateSystem>(
+        "FlockUpdate", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<Engine::WorldSystems::DownwashUpdateSystem>(
+        "DownwashUpdate", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
+    schedule.Add<Engine::WorldSystems::VesselWakeSystem>(
+        "VesselWake", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
+    schedule.Add<Engine::WorldSystems::ConveyorBeltSystem>(
+        "ConveyorBelt", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
     AIECS::AiRegistry::Get().AddSystemsToSchedule(schedule);
 }
 

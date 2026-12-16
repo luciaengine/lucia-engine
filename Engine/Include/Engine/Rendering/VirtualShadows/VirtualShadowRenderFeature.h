@@ -19,8 +19,10 @@ struct FeatureDeclareContext;
 class RenderServices;
 struct VirtualShadowFeedbackLayout;
 struct VirtualShadowPageWork;
+class VirtualShadowSoftwareRasterizer;
 class VirtualShadowSunMask;
 struct VirtualShadowSunMaskRequest;
+struct VsmSwRenderGraphInputs;
 
 /// Owns per-view virtual depth residency and submission certificates.
 /// Declaration, preparation, submission and view release are serialized by the renderer.
@@ -35,7 +37,9 @@ class VirtualShadowRenderFeature final : public IRenderFeature
         /// Active resident row limit of this plan; rows of Work from this index on are outside the resident slice and have no tile.
         uint32_t ResidentPages = 0;
         Rendering::RenderGraph::RGTexture Atlas;
+        Rendering::RenderGraph::RGTexture MinMaxAtlas;
         Rendering::TextureHandle PhysicalAtlas;
+        Rendering::TextureHandle PhysicalMinMaxAtlas;
         uint64_t ViewGeneration = 0;
         uint64_t AtlasGeneration = 0;
         Rendering::RenderGraph::RGFrameStamp For;
@@ -70,6 +74,13 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     Rendering::RenderGraph::RGTexture DeclareSunMask(Rendering::RenderGraph::RGFrame& frame,
                                                      const VirtualShadowSunMaskRequest& request);
 
+    /// Returns the compute software rasterizer (initializes lazily if device is set).
+    VirtualShadowSoftwareRasterizer* EnsureSoftwareRasterizer();
+
+    /// Declare compute software rasterization and per-tile Reverse-Z depth merge into `plan.Atlas`.
+    bool DeclareSoftwareRasterPages(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId view,
+                                    const RasterPlan& plan, const VsmSwRenderGraphInputs& inputs);
+
     /// Called by the table's single preparation task before publishing a resident mapping.
     bool ValidatePage(Rendering::ViewId view, const RasterPlan& plan,
                       const VirtualShadowPageWork& work, const DepthProducerState& producer);
@@ -87,8 +98,12 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
 
   private:
+    struct MinMaxState;
     struct ViewState;
     struct PreparedPage;
+
+    bool EnsureMinMaxPipeline();
+    void ResetMinMax(bool destroyDeviceResources);
 
     ViewState* FindView(Rendering::ViewId view, const RasterPlan& plan);
     // The pool size of a new view: the configured pages, at most the device's array layer limit.
@@ -106,6 +121,8 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     uint32_t m_LoggedPoolLimit = 0;
     FlatMap<Rendering::ViewId, std::unique_ptr<ViewState>> m_Views;
     std::vector<std::unique_ptr<ViewState>> m_RetiredViews;
+    std::shared_ptr<MinMaxState> m_MinMax;
+    std::unique_ptr<VirtualShadowSoftwareRasterizer> m_SoftwareRaster;
     std::unique_ptr<VirtualShadowSunMask> m_SunMask;
 };
 } // namespace GameEngine::Engine::Renderer

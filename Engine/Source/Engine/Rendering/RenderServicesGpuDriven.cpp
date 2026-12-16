@@ -582,6 +582,20 @@ void RenderServices::ResetPathTracingAccumulation()
         m_PathTracing->ResetAccumulation();
 }
 
+Rendering::TlasSlotHandle RenderServices::GetRTShadowTlasSlot() const
+{
+    if (m_RTShadowMask && m_RTShadowMask->CanDeclareMaskPass())
+        return m_RTShadowMask->GetTlasSlot();
+    return {};
+}
+
+Rendering::RenderGraph::RGTexture RenderServices::GetViewRTShadowMask(
+    const Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
+{
+    const ViewFrameRG* vf = FindViewFrameRGFor(frame, viewId);
+    return vf ? vf->RTShadowMask : Rendering::RenderGraph::RGTexture{};
+}
+
 uint32_t RenderServices::WorldKeyForView(Rendering::ViewId viewId) const
 {
     const Rendering::ViewDesc* v = m_ViewRegistry.FindViewDesc(viewId);

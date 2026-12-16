@@ -1,0 +1,108 @@
+#version 450
+
+// Scatters compact 80-byte RetainedTransformRecordGPU records into retained 240-byte
+// GPUInstance rows on GPU: shifts prevTransform, writes transform, computes transposed
+// inverse normal matrix, and optionally updates mirrored-winding flag and bounding sphere,
+// while preserving material, mesh, render-layer mask, weathering, and custom0 fields.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct GPUInstance
+{
+#include "Includes/gpu_instance_fields.glsl"
+};
+
+struct RetainedTransformRecordGPU
+{
+    vec4 row0;
+    vec4 row1;
+    vec4 row2;
+    vec4 boundingSphere;
+    uint sectorPacked0;
+    uint sectorPacked1;
+    uint slotAndSpan;
+    uint flags;
+};
+
+layout(set = 0, binding = 0, std430) readonly buffer RecordsBlock
+{
+    RetainedTransformRecordGPU records[];
+};
+
+layout(set = 0, binding = 1, std430) buffer InstancesBlock
+{
+    GPUInstance instances[];
+};
+
+layout(push_constant) uniform RetainedTransformScatterPC
+{
+    uint recordCount;
+    uint instanceCapacity;
+    uint pad0;
+    uint pad1;
+} pc;
+
+const uint kRetainedTransformShiftPrev = 1u;
+const uint kRetainedTransformUpdateMirroredFlag = 2u;
+const uint kRetainedTransformUpdateBounds = 4u;
+const uint kInstanceFlagMirrored = 1u << 4u;
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.recordCount)
+        return;
+
+    RetainedTransformRecordGPU rec = records[idx];
+    uint head = rec.slotAndSpan & 0x00FFFFFFu;
+    uint span = (rec.slotAndSpan >> 24u) + 1u;
+
+    mat4 newTransform = mat4(
+        vec4(rec.row0.x, rec.row1.x, rec.row2.x, 0.0),
+        vec4(rec.row0.y, rec.row1.y, rec.row2.y, 0.0),
+        vec4(rec.row0.z, rec.row1.z, rec.row2.z, 0.0),
+        vec4(rec.row0.w, rec.row1.w, rec.row2.w, 1.0));
+
+    mat3 upper = mat3(newTransform);
+    float det = determinant(upper);
+    mat3 normalMat = abs(det) > 1.0e-10 ? transpose(inverse(upper)) : mat3(1.0);
+    bool mirrored = det < 0.0;
+
+    bool shiftPrev = (rec.flags & kRetainedTransformShiftPrev) != 0u;
+    bool updateMirror = (rec.flags & kRetainedTransformUpdateMirroredFlag) != 0u;
+    bool updateBounds = (rec.flags & kRetainedTransformUpdateBounds) != 0u;
+
+    for (uint s = 0u; s < span; ++s)
+    {
+        uint slot = head + s;
+        if (slot >= pc.instanceCapacity)
+            break;
+
+        if (shiftPrev)
+        {
+            instances[slot].prevTransform = instances[slot].transform;
+        }
+        instances[slot].transform = newTransform;
+        instances[slot].normalMatrixCol0 = normalMat[0];
+        instances[slot].normalMatrixCol1.xyz = normalMat[1];
+        instances[slot].normalMatrixCol2.xyz = normalMat[2];
+
+        if (updateBounds)
+        {
+            instances[slot].boundingCenter = rec.boundingSphere.xyz;
+            instances[slot].boundingRadius = rec.boundingSphere.w;
+            instances[slot].sectorPacked0 = rec.sectorPacked0;
+            instances[slot].sectorPacked1 = rec.sectorPacked1;
+        }
+
+        if (updateMirror)
+        {
+            uint instFlags = instances[slot].flags;
+            if (mirrored)
+                instFlags |= kInstanceFlagMirrored;
+            else
+                instFlags &= ~kInstanceFlagMirrored;
+            instances[slot].flags = instFlags;
+        }
+    }
+}

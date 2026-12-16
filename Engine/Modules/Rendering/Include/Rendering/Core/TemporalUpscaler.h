@@ -22,6 +22,8 @@ struct TemporalUpscalerDesc
     TextureFormat DepthFormat = TextureFormat::D32_FLOAT;
     TextureFormat MotionFormat = TextureFormat::R16G16_FLOAT;
     TextureFormat OutputFormat = TextureFormat::R16G16B16A16_FLOAT;
+    /// Optional reactive mask texture format; TextureFormat::Unknown disables the reactive mask.
+    TextureFormat ReactiveMaskFormat = TextureFormat::Unknown;
 
     bool operator==(const TemporalUpscalerDesc&) const = default;
 };
@@ -37,6 +39,8 @@ struct TemporalUpscalerFrame
     /// 1x1 R16_FLOAT: the exposure the display applies to Color / PreExposure. The upscaler blends in
     /// that exposed space, so fine detail keeps its brightness. Invalid: an exposure of 1.
     TextureHandle Exposure;
+    /// Optional reactive mask at the input extent; invalid leaves reactive weighting inactive.
+    TextureHandle ReactiveMask;
     /// How far this frame's projection jitter moved the image, in input pixels, +X right and +Y
     /// down: a surface at unjittered position p is drawn at p + (JitterX, JitterY).
     float JitterX = 0.0f;

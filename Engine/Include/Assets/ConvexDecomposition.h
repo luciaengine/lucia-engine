@@ -2,9 +2,15 @@
 
 #include "Assets/ModelAsset.h"
 #include "Mathematics/Vector3.h"
+#include "Physics/PhysicsShapes.h"
 #include "Types/Types.h"
 
 #include <vector>
+
+namespace GameEngine::Physics
+{
+class PhysicsWorld;
+}
 
 namespace GameEngine
 {
@@ -29,5 +35,10 @@ struct ConvexHullPart
 /// voxelized concavity splitting, suitable for building Jolt CompoundShapeDefs.
 std::vector<ConvexHullPart> DecomposeMeshToConvexHulls(const Mesh& mesh,
                                                        const ConvexDecompositionSettings& settings = {});
+
+/// Decomposes `mesh` and registers each hull in `physicsWorld` as a CompoundShapeDef child.
+Physics::CompoundShapeDef BuildConvexCompoundFromMesh(Physics::PhysicsWorld& physicsWorld,
+                                                      const Mesh& mesh,
+                                                      const ConvexDecompositionSettings& settings = {});
 
 } // namespace GameEngine

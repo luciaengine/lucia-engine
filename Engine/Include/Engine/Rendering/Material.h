@@ -346,6 +346,8 @@ class Material
 
     void SetVirtualMaterialBundleId(uint32_t bundleId);
     uint32_t GetVirtualMaterialBundleId() const { return m_VirtualMaterialBundleId; }
+    void SetVirtualMaterialBundlePath(std::string path);
+    const std::string& GetVirtualMaterialBundlePath() const { return m_VirtualMaterialBundlePath; }
 
     // Per-texture UV transform. Legacy scale/offset setter stores:
     // {scaleX, 0, offsetX, 0, 0, scaleY, offsetY, 0} per slot.
@@ -703,6 +705,7 @@ class Material
     bool m_AlbedoCoverageKept = false;
     bool m_HasBindlessDefaults = false;
     uint32_t m_VirtualMaterialBundleId = 0;
+    std::string m_VirtualMaterialBundlePath;
 
     // Per-texture UV affine transform rows:
     // [m00, m01, offsetX, unused, m10, m11, offsetY, unused] per slot.

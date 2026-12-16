@@ -1,5 +1,6 @@
 #include "Scripting/SpriteAnimationABI.h"
 
+#include "AssetCore/GUID.h"
 #include "Components/Animation/AnimatedSprite2D.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
@@ -9,6 +10,7 @@
 #include "JobSystem/JobCounter.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Rendering/Common/Utils.h"
+#include "Scripting/ScriptManager.h"
 
 #include <chrono>
 #include <filesystem>
@@ -23,6 +25,49 @@ GE_Handle WorldHandle(ECS::World& world)
 {
     return static_cast<GE_Handle>(reinterpret_cast<uintptr_t>(&world));
 }
+
+struct ScopedEngineMainThread
+{
+    std::filesystem::path OriginalDirectory = std::filesystem::current_path();
+    std::filesystem::path Workspace;
+    bool OwnsEngine = false;
+
+    ScopedEngineMainThread()
+    {
+        auto& engine = EngineCore::GetInstance();
+        if (engine.HasEverInitialized())
+            return;
+
+        Workspace = std::filesystem::temp_directory_path() / ("ge-sprite-abi-" + GUID::Generate().ToString());
+        std::filesystem::create_directories(Workspace / "Assets");
+
+        ScriptsConfig scripts{};
+        scripts.disableClr = true;
+        scripts.enableHotReload = false;
+        scripts.enableAsyncHotReload = false;
+        scripts.enableAutoProjectGeneration = false;
+        engine.SetScriptsConfig(scripts);
+
+        ApplicationConfig config{};
+        config.WorkspaceDirectory = Workspace.string();
+        config.EnableEditor = false;
+        OwnsEngine = engine.Initialize(config);
+        EXPECT_TRUE(OwnsEngine);
+    }
+
+    ~ScopedEngineMainThread()
+    {
+        if (!OwnsEngine)
+            return;
+        EngineCore::GetInstance().Shutdown();
+        Rendering::Utils::SetShaderFileLoader(nullptr);
+        Rendering::Utils::SetShaderPathResolver(&Testing::EngineTestShaderPathResolver);
+        std::error_code error;
+        std::filesystem::current_path(OriginalDirectory, error);
+        if (!Workspace.empty())
+            std::filesystem::remove_all(Workspace, error);
+    }
+};
 }
 
 TEST(SpriteAnimationEventsAbi, PollConsumesTheSnapshotOnceAndEmptyPollsDoNotWrite)
@@ -64,8 +109,9 @@ TEST(SpriteAnimationEventsAbi, InvalidArgumentsAndDeadEntitiesHaveNoPayload)
     EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, id, nullptr), GE_Result_InvalidArg);
     EXPECT_EQ(GE_SpriteAnimation_PollEvents(0, id, &events), GE_Result_InvalidArg);
     EXPECT_EQ(events.flags, 0u);
-    EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, 0, &events), GE_Result_InvalidArg);
-    EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, id + (uint64{1} << 32), &events), GE_Result_NotFound);
+    const uint64 staleId = ECS::EntityHandle(entity.GetHandle().Index, entity.GetHandle().Version + 1u).Bits();
+    EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, staleId, &events), GE_Result_NotFound);
+    EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, ECS::EntityHandle{}.Bits(), &events), GE_Result_NotFound);
     world.DestroyEntityImmediate(entity.GetHandle());
     EXPECT_EQ(GE_SpriteAnimation_PollEvents(handle, id, &events), GE_Result_NotFound);
     EXPECT_EQ(events.flags, 0u);
@@ -90,52 +136,10 @@ TEST(SpriteAnimationEventsAbi, SeekingBeforePollingPreservesThePublishedEventTim
     EXPECT_FLOAT_EQ(events.timeSeconds, 0.75f);
 }
 
-namespace
-{
-class ScopedTestEngine
-{
-  public:
-    ScopedTestEngine()
-    {
-        m_Workspace = std::filesystem::temp_directory_path() / ("ge-sprite-abi-" + GUID::Generate().ToString());
-        std::error_code ec;
-        std::filesystem::create_directories(m_Workspace / "Assets", ec);
-        auto& engine = EngineCore::GetInstance();
-        ScriptsConfig scripts;
-        scripts.disableClr = true;
-        scripts.enableHotReload = false;
-        scripts.enableAsyncHotReload = false;
-        scripts.enableAutoProjectGeneration = false;
-        engine.SetScriptsConfig(scripts);
-        ApplicationConfig config;
-        config.WorkspaceDirectory = m_Workspace.string();
-        config.EnableEditor = false;
-        m_Initialized = engine.Initialize(config);
-    }
-
-    ~ScopedTestEngine()
-    {
-        EngineCore::GetInstance().Shutdown();
-        Rendering::Utils::SetShaderFileLoader(nullptr);
-        Rendering::Utils::SetShaderPathResolver(&Testing::EngineTestShaderPathResolver);
-        std::error_code ec;
-        std::filesystem::current_path(m_OriginalDirectory, ec);
-        std::filesystem::remove_all(m_Workspace, ec);
-    }
-
-    bool Initialized() const { return m_Initialized; }
-
-  private:
-    std::filesystem::path m_OriginalDirectory = std::filesystem::current_path();
-    std::filesystem::path m_Workspace;
-    bool m_Initialized = false;
-};
-} // namespace
-
 TEST(SpriteAnimationEventsAbi, WorkerPollIsRefusedAndLeavesEventsForTheMainThread)
 {
-    ScopedTestEngine engine;
-    ASSERT_TRUE(engine.Initialized());
+    ScopedEngineMainThread engineGuard;
+    EngineCore::GetInstance().GetScriptManager().MarkMainThread();
     ECS::World world;
     Components::AnimatedSprite2D sprite;
     sprite.PendingPlaybackEvents = 4;

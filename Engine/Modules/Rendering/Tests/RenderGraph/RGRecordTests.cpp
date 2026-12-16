@@ -1598,3 +1598,283 @@ TEST(RGRecord, CopyTextureLayerCopiesOneDepthLayer)
         EXPECT_EQ(stats.ErrorCount, 0u) << VuidSummary(stats);
     }
 }
+
+TEST(RGRecord, RGPassBuilderForwardsVrsImageAndRasterizationRateMap)
+{
+    auto dev = MakeDevice(/*debugLayer=*/false);
+    if (!dev)
+        GTEST_SKIP() << "no device available";
+
+    // 1. Verify Compile() emits a ShadingRateImage layout transition when AttachShadingRateImage is used.
+    {
+        FramePools pools(dev.get());
+        RGFrame frame(dev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+
+        TextureDesc rateDesc{};
+        rateDesc.width = 4;
+        rateDesc.height = 4;
+        rateDesc.format = static_cast<uint32_t>(TextureFormat::R8_UINT);
+        rateDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShadingRateImage);
+        const RGTexture rateTex = frame.CreateTexture("VRS.Rate", rateDesc);
+
+        TextureDesc colorDesc{};
+        colorDesc.width = 64;
+        colorDesc.height = 64;
+        colorDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+        const RGTexture colorTex = frame.CreateTexture("VRS.Color", colorDesc);
+
+        frame.AddPass(
+            "VRS.Gen", 0,
+            [&](RGPassBuilder& p) { p.Write(rateTex, RGTextureWrite::Storage); },
+            [](RGContext&) {});
+        frame.AddPass(
+            "VRS.Raster", 0,
+            [&](RGPassBuilder& p)
+            {
+                p.AttachColor(0, colorTex, {.Load = RGLoadOp::Clear, .Store = RGStoreOp::Store});
+                p.AttachShadingRateImage(rateTex, 16u, 16u);
+            },
+            [](RGContext&) {});
+        frame.MarkOutput(colorTex);
+
+        auto& graph = const_cast<RGGraph&>(frame.Graph());
+        graph.Compile();
+        graph.Schedule();
+        graph.GenerateBarriers(RGGraph::kIdentityQueueMap);
+        bool foundShadingRateTransition = false;
+        for (const RGBarrier& b : frame.Graph().Barriers())
+        {
+            if (b.IsTexture && b.Resource == rateTex.Id && b.NewLayout == RGImageLayout::ShadingRateImage)
+            {
+                foundShadingRateTransition = true;
+                EXPECT_EQ(ToResourceState(b.NewLayout), ResourceState::ShadingRateImage);
+            }
+        }
+        EXPECT_TRUE(foundShadingRateTransition);
+    }
+
+    // 2. On Metal (or any device with RasterizationRateMap support), verify SetRasterizationRateMap
+    // executes inside RGFrame::Execute() and renders to the physical rate-map target dimensions.
+    DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = GraphicsAPI::Metal;
+    auto metalDev = DeviceFactory::CreateDevice(metalDesc);
+    if (metalDev && metalDev->Initialize(metalDesc) && metalDev->GetCapabilities().supportsRasterizationRateMap)
+    {
+        const auto rateDesc = RasterizationRateMapDesc::CreateFoveated(128, 128, 16, 0.45f, 0.5f);
+        auto rateMap = metalDev->CreateRasterizationRateMap(rateDesc);
+        ASSERT_NE(rateMap, nullptr);
+
+        FramePools metalPools(metalDev.get());
+        RGFrame metalFrame(metalDev.get(), &metalPools.Persistent, &metalPools.Transient, &metalPools.Ring);
+        metalFrame.BeginFrame(0);
+
+        const uint32_t physW = rateMap->PhysicalWidth();
+        const uint32_t physH = rateMap->PhysicalHeight();
+        TextureDesc physColorDesc{};
+        physColorDesc.width = physW;
+        physColorDesc.height = physH;
+        physColorDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        physColorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                      TextureUsage::TransferSrc);
+        const RGTexture colorTex = metalFrame.CreateTexture("VRS.MetalColor", physColorDesc);
+        const BufferHandle readback = metalDev->CreateReadbackBuffer(static_cast<size_t>(physW) * physH * 4u, "VRS.RB");
+
+        metalFrame.AddPass(
+            "VRS.MetalClear", 0,
+            [&](RGPassBuilder& p)
+            {
+                RGAttachmentOps ops{};
+                ops.Load = RGLoadOp::Clear;
+                ops.Store = RGStoreOp::Store;
+                ops.Clear.Color = GameEngine::ColorLinear(0.25f, 0.75f, 0.5f, 1.0f);
+                p.AttachColor(0, colorTex, ops);
+                p.SetRasterizationRateMap(rateMap.get());
+            },
+            [](RGContext&) {});
+        metalFrame.AddPass(
+            "VRS.MetalCopy", 0,
+            [&](RGPassBuilder& p)
+            {
+                p.Read(colorTex, RGTextureRead::CopySrc);
+                p.PreventCulling();
+            },
+            [colorTex, readback, physW, physH](RGContext& ctx)
+            {
+                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(colorTex), readback, physW, physH);
+            });
+
+        metalFrame.Execute();
+        metalDev->WaitForIdle();
+
+        const auto* px = static_cast<const uint8_t*>(metalDev->MapBuffer(readback));
+        ASSERT_NE(px, nullptr);
+        EXPECT_NEAR(px[0], 64u, 2u);
+        EXPECT_NEAR(px[1], 191u, 2u);
+        EXPECT_NEAR(px[2], 128u, 2u);
+        metalDev->UnmapBuffer(readback);
+        metalDev->DestroyBuffer(readback);
+        metalDev->Shutdown();
+    }
+}
+
+TEST(RGRecord, AsyncComputePlacesNextGenComputePassesOnComputeQueueBesideGraphics)
+{
+    // 1. Structural async-compute scheduling verification: VRS + GI ScreenProbe compute work
+    // that runs beside an independent graphics pass (SkyAndOcean) keeps RGQueue::Compute and
+    // synchronizes via cross-queue timeline semaphore waits.
+    {
+        RGGraph g;
+        auto mkTex = [&](const char* name)
+        {
+            RGResourceDesc d{};
+            d.Kind = RGResourceKind::Texture;
+            d.Width = 64;
+            d.Height = 64;
+            d.Format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+            d.Usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                            TextureUsage::UnorderedAccess);
+            d.Name = name;
+            return g.CreateResource(d);
+        };
+
+        const RGResourceId prepassDepth = mkTex("Async.PrepassDepth");
+        const RGResourceId skyColor = mkTex("Async.SkyColor");
+        const RGResourceId vrsRate = mkTex("Async.VRSRate");
+        const RGResourceId giIndirect = mkTex("Async.GIIndirect");
+        const RGResourceId finalColor = mkTex("Async.FinalColor");
+        g.MarkExternal(finalColor);
+
+        const RGPassId depthPass = g.AddPass({"DepthPrepass", 0, RGQueue::Graphics});
+        g.Write(depthPass, prepassDepth, RGAccess::DepthWrite);
+
+        const RGPassId vrsPass = g.AddPass({"VRS.Generate", 0, RGQueue::Compute});
+        g.Read(vrsPass, prepassDepth, RGAccess::Sampled);
+        g.Write(vrsPass, vrsRate, RGAccess::StorageWrite);
+
+        const RGPassId giPass = g.AddPass({"GI.ScreenProbesTrace", 0, RGQueue::Compute});
+        g.Read(giPass, prepassDepth, RGAccess::Sampled);
+        g.Read(giPass, vrsRate, RGAccess::Sampled);
+        g.Write(giPass, giIndirect, RGAccess::StorageWrite);
+
+        const RGPassId skyPass = g.AddPass({"SkyAndOcean", 0, RGQueue::Graphics});
+        g.Write(skyPass, skyColor, RGAccess::ColorAttachment);
+
+        const RGPassId worldPass = g.AddPass({"World", 0, RGQueue::Graphics});
+        g.Read(worldPass, skyColor, RGAccess::ColorLoad);
+        g.Read(worldPass, vrsRate, RGAccess::ShadingRateImage);
+        g.Read(worldPass, giIndirect, RGAccess::Sampled);
+        g.Write(worldPass, finalColor, RGAccess::ColorAttachment);
+
+        g.Compile();
+        g.Schedule();
+        g.PlaceQueues(RGGraph::kIdentityQueueMap);
+        g.GenerateBarriers(RGGraph::kIdentityQueueMap);
+        g.BuildSubmissionPlan(RGGraph::kIdentityQueueMap);
+
+        EXPECT_EQ(g.PassExecutionQueue(vrsPass), RGQueue::Compute);
+        EXPECT_EQ(g.PassExecutionQueue(giPass), RGQueue::Compute);
+        EXPECT_EQ(g.PassExecutionQueue(worldPass), RGQueue::Graphics);
+
+        bool foundComputeSubmission = false;
+        bool foundWorldWaitsOnCompute = false;
+        const uint32_t worldSubIdx = g.PassSubmission(worldPass);
+        const uint32_t vrsSubIdx = g.PassSubmission(vrsPass);
+        ASSERT_LT(worldSubIdx, g.Submissions().size());
+        ASSERT_LT(vrsSubIdx, g.Submissions().size());
+        for (const RGSubmission& sub : g.Submissions())
+        {
+            if (sub.Queue == RGQueue::Compute)
+                foundComputeSubmission = true;
+        }
+        const RGSubmission& worldSub = g.Submissions()[worldSubIdx];
+        for (uint32_t w = 0u; w < worldSub.WaitCount; ++w)
+        {
+            if (worldSub.Waits[w].Queue == g.Submissions()[vrsSubIdx].PhysicalQueue)
+                foundWorldWaitsOnCompute = true;
+        }
+        EXPECT_TRUE(foundComputeSubmission);
+        EXPECT_TRUE(foundWorldWaitsOnCompute);
+    }
+
+    // 2. Execute multi-queue AddPass (Graphics) + AddComputePass (Compute) live on Metal
+    // (dedicated async compute queue on Metal 3 & 4) and verify clean synchronization + readback.
+    DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = GraphicsAPI::Metal;
+    auto metalDev = DeviceFactory::CreateDevice(metalDesc);
+    if (metalDev && metalDev->Initialize(metalDesc))
+    {
+        FramePools pools(metalDev.get());
+        RGFrame frame(metalDev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+
+        TextureDesc td{};
+        td.width = 16;
+        td.height = 16;
+        td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                          TextureUsage::TransferSrc);
+        const RGTexture gfxTex = frame.CreateTexture("AsyncMetal.Gfx", td);
+
+        BufferDesc bd{};
+        bd.size = 64;
+        bd.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst | BufferUsage::TransferSrc);
+        bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        const RGBuffer compBuf = frame.CreateBuffer("AsyncMetal.Comp", bd);
+        const BufferHandle rbTex = metalDev->CreateReadbackBuffer(16u * 16u * 4u, "AsyncMetal.TexRB");
+        const BufferHandle rbBuf = metalDev->CreateReadbackBuffer(64u, "AsyncMetal.BufRB");
+
+        frame.AddPass(
+            "AsyncMetal.ClearGfx", 0,
+            [&](RGPassBuilder& p)
+            {
+                RGAttachmentOps ops{};
+                ops.Load = RGLoadOp::Clear;
+                ops.Store = RGStoreOp::Store;
+                ops.Clear.Color = GameEngine::ColorLinear(0.5f, 0.25f, 0.75f, 1.0f);
+                p.AttachColor(0, gfxTex, ops);
+            },
+            [](RGContext&) {});
+        frame.AddComputePass(
+            "AsyncMetal.ComputeFill", 0,
+            [&](RGPassBuilder& p) { p.Write(compBuf, RGBufferWrite::CopyDst); },
+            [compBuf](RGContext& ctx)
+            {
+                if (ctx.Cmd)
+                    ctx.Cmd->FillBuffer(ctx.GetBuffer(compBuf), 0u, 64u, 0x11223344u);
+            });
+        frame.AddPass(
+            "AsyncMetal.JoinReadback", 0,
+            [&](RGPassBuilder& p)
+            {
+                p.Read(gfxTex, RGTextureRead::CopySrc);
+                p.Read(compBuf, RGBufferRead::CopySrc);
+                p.PreventCulling();
+            },
+            [gfxTex, compBuf, rbTex, rbBuf](RGContext& ctx)
+            {
+                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(gfxTex), rbTex, 16u, 16u);
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(compBuf), rbBuf, 64u, 0u, 0u);
+            });
+
+        frame.Execute();
+        metalDev->WaitForIdle();
+
+        const auto* px = static_cast<const uint8_t*>(metalDev->MapBuffer(rbTex));
+        ASSERT_NE(px, nullptr);
+        EXPECT_NEAR(px[0], 128u, 2u);
+        EXPECT_NEAR(px[1], 64u, 2u);
+        EXPECT_NEAR(px[2], 191u, 2u);
+        metalDev->UnmapBuffer(rbTex);
+
+        const auto* words = static_cast<const uint32_t*>(metalDev->MapBuffer(rbBuf));
+        ASSERT_NE(words, nullptr);
+        EXPECT_EQ(words[0], 0x11223344u);
+        metalDev->UnmapBuffer(rbBuf);
+
+        metalDev->DestroyBuffer(rbTex);
+        metalDev->DestroyBuffer(rbBuf);
+        metalDev->Shutdown();
+    }
+}

@@ -36,6 +36,7 @@
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LensFlareSource.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Lake.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/Particles.h"
 #include "Components/Rendering/DDGIVolume.h"
@@ -238,6 +239,7 @@ constexpr uint32_t kCmdCreatePlanet5km = 0x4148;    // "Planet (5 km)"
 constexpr uint32_t kCmdCreatePlanet50km = 0x4149;   // "Planet (50 km)"
 constexpr uint32_t kCmdCreatePostProcessVolume = 0x4141;
 constexpr uint32_t kCmdCreateOcean = 0x4143;
+constexpr uint32_t kCmdCreateLake = HierarchyCommandIds::kCmdCreateLake;
 constexpr uint32_t kCmdCreateParticleEmitter = 0x4142;
 constexpr uint32_t kCmdCreateWindVolume = 0x4144;
 constexpr uint32_t kCmdCreateReflectionProbe = 0x4145;
@@ -1403,6 +1405,7 @@ HierarchyPanel::HierarchyPanel()
         builder.AddItem("Create/Terrain/Planet (50 km)", kCmdCreatePlanet50km, MenuItemFlag_None, -86, kIconPlanet);
         builder.AddItem("Create/Camera", kCmdCreateCamera, MenuItemFlag_None, -86, kIconCamera);
         builder.AddItem("Create/Ocean", kCmdCreateOcean, MenuItemFlag_None, -85, EditorIcons::kOcean);
+        builder.AddItem("Create/Lake", kCmdCreateLake, MenuItemFlag_None, -84, EditorIcons::kLake);
         builder.AddItem("Create/Sky Environment", kCmdCreateSkyEnvironment, MenuItemFlag_None, -85, kIconSkyEnvironment);
         builder.AddItem("Create/Decal Projector", HierarchyCommandIds::kCmdCreateDecalProjector, MenuItemFlag_None, -84, EditorIcons::kDecalProjector);
         builder.AddItem("Create/Reflection Probe", kCmdCreateReflectionProbe, MenuItemFlag_None, -84, EditorIcons::kProbe);
@@ -2993,6 +2996,33 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
         world->AddComponentImmediate(h, Components::OceanSurface{});
         world->AddComponentImmediate(h, Components::OceanWaveSpectrum{});
+
+        if (m_Selection)
+            m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));
+
+        NotifyWorldStructure(m_ChangeNotifications, world);
+
+        if (m_OnSelectEntity)
+            m_OnSelectEntity(h);
+        if (m_OnEntityCreated)
+            m_OnEntityCreated(h);
+
+        return true;
+    }
+    case kCmdCreateLake:
+    {
+        ECS::World* world = m_World;
+        if (!world)
+            return true;
+
+        ECS::EntityHandle h = world->CreateEntity();
+        if (!h.IsValid())
+            return true;
+
+        world->AddComponentImmediate(h, MakeIdentityTransform());
+        world->AddComponentImmediate(h, MakeName("Lake"));
+        world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
+        world->AddComponentImmediate(h, Components::LakeSurface{});
 
         if (m_Selection)
             m_Selection->SetSingle(Editor::EncodeHierarchyTreeId(h));

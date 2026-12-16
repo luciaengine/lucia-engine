@@ -1228,7 +1228,13 @@ void main()
     vec2 normalVarUv = GE_TransformUV(si.uv0, si.textureST[1], si.textureST2[1]);
     vec2 normalVarDx = GE_DFDX(normalVarUv);
     vec2 normalVarDy = GE_DFDY(normalVarUv);
-    if (ge_MatData.NormalVarianceIndex != 0u)
+#if defined(GE_VIRTUAL_MATERIAL_TEXTURES)
+    bool hasResolvedVirtualBundle = (ge_MatData.VirtualMaterialBundleId != 0u) &&
+                                    (GE_VirtualMaterialFindBundleBaseWord(ge_MatData.VirtualMaterialBundleId) != 0xFFFFFFFFu);
+#else
+    const bool hasResolvedVirtualBundle = false;
+#endif
+    if (!hasResolvedVirtualBundle && ge_MatData.NormalVarianceIndex != 0u)
     {
         GE_MaterialTexture normalVarTex = GE_MaterialTexture(
             ge_MatData.NormalVarianceIndex,

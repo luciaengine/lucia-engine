@@ -573,12 +573,36 @@ struct NativeWebGpuBridge::Impl
 
     WGPUTexture CanvasTexture = nullptr;
     uint32_t CanvasTextureId = 0;
+    uint64_t CanvasTextureGeneration = 0;
     WGPUTextureFormat CanvasFormat = WGPUTextureFormat_RGBA8Unorm;
     uint32_t CanvasWidth = 0;
     uint32_t CanvasHeight = 0;
     bool CanvasAcquiredSinceSubmit = false;
     bool FrameDirty = false;
+    bool ZeroCopyPreferred = false;
+    void* ExpectedNativeDevice = nullptr;
+    WGPUSubmissionIndex LastSubmissionIndex = 0;
+    bool HasSubmissionIndex = false;
+    bool ZeroCopyFrameReady = false;
+    bool ZeroCopyActive = false;
+    uint64_t ZeroCopyFrames = 0;
+    uint64_t CpuReadbackFrames = 0;
     std::unordered_map<uint32_t, uint32_t> DefaultTextureViews;
+
+    bool CanZeroCopyPresent() const
+    {
+        if (!ZeroCopyPreferred || !Device || !Queue || !CanvasTexture || CanvasWidth == 0 || CanvasHeight == 0)
+            return false;
+        if (CanvasFormat != WGPUTextureFormat_RGBA8Unorm)
+            return false;
+        void* nativeDev = wgpuDeviceGetNativeMetalDevice(Device);
+        void* nativeTex = wgpuTextureGetNativeMetalTexture(CanvasTexture);
+        if (!nativeDev || !nativeTex)
+            return false;
+        if (ExpectedNativeDevice != nullptr && nativeDev != ExpectedNativeDevice)
+            return false;
+        return true;
+    }
     struct ReadbackSlot
     {
         WGPUBuffer Buffer = nullptr;
@@ -806,6 +830,89 @@ std::string NativeWebGpuBridge::LastError() const
 #endif
 }
 
+void NativeWebGpuBridge::SetZeroCopyPreferred(bool enabled, void* expectedNativeDevice)
+{
+    if (!m_Impl)
+        return;
+#ifdef GE_THREEJS_HAS_WGPU
+    m_Impl->ZeroCopyPreferred = enabled;
+    m_Impl->ExpectedNativeDevice = expectedNativeDevice;
+    if (!enabled)
+    {
+        m_Impl->ZeroCopyFrameReady = false;
+        m_Impl->ZeroCopyActive = false;
+    }
+#else
+    (void)enabled;
+    (void)expectedNativeDevice;
+#endif
+}
+
+bool NativeWebGpuBridge::IsZeroCopyActive() const
+{
+#ifdef GE_THREEJS_HAS_WGPU
+    return m_Impl ? m_Impl->ZeroCopyActive : false;
+#else
+    return false;
+#endif
+}
+
+uint64_t NativeWebGpuBridge::ZeroCopyFrameCount() const
+{
+#ifdef GE_THREEJS_HAS_WGPU
+    return m_Impl ? m_Impl->ZeroCopyFrames : 0u;
+#else
+    return 0u;
+#endif
+}
+
+uint64_t NativeWebGpuBridge::CpuReadbackFrameCount() const
+{
+#ifdef GE_THREEJS_HAS_WGPU
+    return m_Impl ? m_Impl->CpuReadbackFrames : 0u;
+#else
+    return 0u;
+#endif
+}
+
+bool NativeWebGpuBridge::TryConsumeDirtyFrameZeroCopy(WebGpuNativeTextureInfo& outInfo)
+{
+#ifdef GE_THREEJS_HAS_WGPU
+    if (!m_Impl || !m_Impl->ZeroCopyFrameReady || !m_Impl->CanZeroCopyPresent())
+        return false;
+
+    outInfo.NativeDevice = wgpuDeviceGetNativeMetalDevice(m_Impl->Device);
+    outInfo.NativeQueue = wgpuQueueGetNativeMetalCommandQueue(m_Impl->Queue);
+    outInfo.NativeTexture = wgpuTextureGetNativeMetalTexture(m_Impl->CanvasTexture);
+    if (!outInfo.NativeDevice || !outInfo.NativeTexture)
+        return false;
+    if (outInfo.NativeQueue == nullptr)
+    {
+        // wgpu-hal v29 returns nullptr for wgpuQueueGetNativeMetalCommandQueue; wait on
+        // the WebGPU submission before handing the shared MTLTexture to MetalDevice.
+        if (m_Impl->HasSubmissionIndex)
+            wgpuDevicePoll(m_Impl->Device, 1, &m_Impl->LastSubmissionIndex);
+        else
+            wgpuDevicePoll(m_Impl->Device, 1, nullptr);
+    }
+    outInfo.Width = m_Impl->CanvasWidth;
+    outInfo.Height = m_Impl->CanvasHeight;
+    outInfo.IsBgra = (m_Impl->CanvasFormat == WGPUTextureFormat_BGRA8Unorm ||
+                      m_Impl->CanvasFormat == WGPUTextureFormat_BGRA8UnormSrgb);
+    outInfo.Generation = m_Impl->CanvasTextureGeneration;
+
+    m_Impl->ZeroCopyFrameReady = false;
+    m_Impl->FrameDirty = false;
+    m_Impl->HasPresentedFrame = true;
+    m_Impl->ZeroCopyActive = true;
+    ++m_Impl->ZeroCopyFrames;
+    return true;
+#else
+    (void)outInfo;
+    return false;
+#endif
+}
+
 bool NativeWebGpuBridge::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight,
                                            bool forceSync)
 {
@@ -894,6 +1001,8 @@ bool NativeWebGpuBridge::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32
             }
             ok = true;
             m_Impl->HasPresentedFrame = true;
+            m_Impl->ZeroCopyActive = false;
+            ++m_Impl->CpuReadbackFrames;
         }
     }
 
@@ -1286,6 +1395,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             b->m_Impl->CanvasWidth = w;
             b->m_Impl->CanvasHeight = h;
             b->m_Impl->CanvasFormat = fmt;
+            ++b->m_Impl->CanvasTextureGeneration;
             if (b->m_Impl->CanvasTexture)
                 b->m_Impl->Textures[cid] = b->m_Impl->CanvasTexture;
         }
@@ -2455,7 +2565,10 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             JS_FreeValue(ctx, el);
         }
         if (!cbs.empty())
-            wgpuQueueSubmit(b->m_Impl->Queue, cbs.size(), cbs.data());
+        {
+            b->m_Impl->LastSubmissionIndex = wgpuQueueSubmitForIndex(b->m_Impl->Queue, cbs.size(), cbs.data());
+            b->m_Impl->HasSubmissionIndex = true;
+        }
         for (uint32_t id : ids) {
             if (auto it = b->m_Impl->CommandBuffers.find(id); it != b->m_Impl->CommandBuffers.end()) {
                 wgpuCommandBufferRelease(it->second);
@@ -2464,7 +2577,13 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         }
         if (b->m_Impl->CanvasAcquiredSinceSubmit) {
             b->m_Impl->CanvasAcquiredSinceSubmit = false;
-            b->m_Impl->FrameDirty = !b->m_Impl->EnqueueCanvasReadback();
+            if (b->m_Impl->CanZeroCopyPresent()) {
+                b->m_Impl->ZeroCopyFrameReady = true;
+                b->m_Impl->FrameDirty = true;
+            } else {
+                b->m_Impl->ZeroCopyFrameReady = false;
+                b->m_Impl->FrameDirty = !b->m_Impl->EnqueueCanvasReadback();
+            }
         }
         return JS_UNDEFINED;
     }, 1);

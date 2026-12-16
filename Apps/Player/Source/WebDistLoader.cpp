@@ -139,6 +139,29 @@ bool LoadWebDist(const std::filesystem::path& root, WebDistInfo& outInfo, std::s
     outInfo.ProjectName = manifest.value("project", std::string{});
     outInfo.EntryScene = manifest.value("entryScene", std::string{});
 
+    if (const auto streamIt = manifest.find("httpRangeStream"); streamIt != manifest.end())
+    {
+        if (!streamIt->is_object())
+        {
+            outError = std::string(kManifestName) + " has invalid httpRangeStream metadata";
+            return false;
+        }
+        const std::string folder = streamIt->value("folder", std::string{});
+        const std::filesystem::path folderPath(folder);
+        bool validFolder = !folder.empty() && !folderPath.is_absolute();
+        for (const auto& part : folderPath)
+        {
+            if (part == "..")
+                validFolder = false;
+        }
+        if (!validFolder)
+        {
+            outError = std::string(kManifestName) + " declares an invalid httpRangeStream folder";
+            return false;
+        }
+        outInfo.HttpRangeStreamFolder = folder;
+    }
+
     const auto packs = manifest.find("packs");
     if (packs == manifest.end() || !packs->is_array() || packs->empty())
     {

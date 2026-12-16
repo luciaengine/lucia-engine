@@ -1,0 +1,63 @@
+---
+title: Steam release
+description: How Lucia Engine packages and ships desktop builds for SteamPipe.
+---
+
+# Steam release
+
+Lucia Engine ships on Steam as a **DRM-free SteamPipe application** (the same model as Godot and Blender). No proprietary Steamworks SDK binaries live in this MIT repository; Steam manages installation, patching, and branch promotion across Windows, macOS, and Linux.
+
+## What Steam builds include
+
+1. **Private `.NET 10` runtime bundled inside the Editor.** Steam users do not have to install `.NET 10` manually: `Tools/Steam/prepare_dotnet_runtime.py` extracts the minimal `host/fxr/10.*` and `shared/Microsoft.NETCore.App/10.*` tree, CMake stages it via `-DGE_EDITOR_DOTNET_ROOT=<dir>` (`Apps/Editor/Dotnet/` on Windows and Linux; `Editor.app/Contents/Resources/Dotnet/` on macOS), and `CoreCLRHost::ResolveBundledDotnetRoot()` prefers it automatically on all desktop platforms.
+2. **External self-updaters disabled.** Steam builds configure with `-DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF`. CMake refuses to combine `GE_STEAM_DISTRIBUTION=ON` with `GE_ENABLE_EDITOR_UPDATES=ON`, and `Tools/Steam/stage_steam_depots.py` rejects `Editor.app` / `Player.app` bundles containing `Contents/Frameworks/Sparkle.framework` or `SUFeedURL`. Embedded macOS creative workspace hosts (`Editroom.app` / `Compositor.app`) suppress their own updates inside Lucia (and can be omitted via vcpkg manifest features if a minimal Steam build is desired).
+3. **Read-only install directory.** Steam's install folder is shared/read-only on multi-user systems; Editor preferences, logs, caches, and default projects live under user data/cache paths (see [Paths and Settings](../PathsAndSettings.md)).
+
+## Steamworks Partner Portal setup
+
+Create one Steam **Application** (type: *Application* or *Game* with Software/Tools classification) with four depots:
+
+| Depot | Platform / Architecture | Launch executable |
+| --- | --- | --- |
+| Windows x64 | Windows 64-bit | `Apps\Editor\Editor.exe` |
+| macOS Apple Silicon | macOS 64-bit (ARM64) | `Editor.app` |
+| macOS Intel | macOS 64-bit (x86_64) | `Editor.app` |
+| Linux x64 | Linux + SteamOS 64-bit | `Apps/Editor/Editor` |
+
+- **Windows Common Redistributables:** enable **Microsoft VC++ 2022 Redistributable (x64)** under *Installation → Redistributables*.
+- **Linux runtime:** set **Steam Linux Runtime 3.0 (sniper)** under *Installation → Linux Runtime*. `Apps/Editor/launch-linux-editor.sh` exports `DOTNET_ROOT` to the bundled `Dotnet/` directory and sets `GE_VK_USE_DESCRIPTOR_BUFFER=0` automatically.
+- **Steam branches:** upload first to `staging` (set `steam_branch: staging`), smoke-test through the Steam client, then promote to `beta` or `default`.
+
+## Local SteamPipe dry run
+
+Prepare a minimal `.NET 10` runtime, build `Editor` and `Player` with Steam flags, and stage + validate the depot locally:
+
+```bash
+python3 Tools/Steam/prepare_dotnet_runtime.py --output /tmp/lucia-dotnet
+cmake --preset macos-arm64-ninja -B build/steam-release \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON \
+  -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
+  -DGE_EDITOR_DOTNET_ROOT=/tmp/lucia-dotnet
+cmake --build build/steam-release --target Editor Player -j 8
+
+python3 Tools/Steam/stage_steam_depots.py \
+  --output /tmp/lucia-steampipe \
+  --macos-arm64 build/steam-release/bin/Release \
+  --require-bundled-dotnet
+```
+
+This writes validated depot content under `/tmp/lucia-steampipe/content/`, SteamPipe VDF scripts (`app_build.vdf` and `depot_<platform>.vdf`) under `/tmp/lucia-steampipe/scripts/`, and a summary manifest at `/tmp/lucia-steampipe/steam-manifest.json`.
+
+## Automated CI workflow and secrets
+
+`.github/workflows/steam-release.yml` builds and validates all four depots on demand. To upload directly to Steamworks (`upload_to_steam: true`), configure these repository secrets:
+
+- `STEAM_APP_ID`
+- `STEAM_DEPOT_WINDOWS_X64`, `STEAM_DEPOT_MACOS_ARM64`, `STEAM_DEPOT_MACOS_X64`, `STEAM_DEPOT_LINUX_X64`
+- `STEAM_USERNAME` and `STEAM_CONFIG_VDF` (base64-encoded SteamCMD `config.vdf` token for a dedicated Steam build account)
+
+## Pre-launch checklist outside this repository
+
+- Register the Steamworks AppID and configure the four depots and launch options above.
+- Configure Developer ID signing + notarization for macOS (`Editor.app` and `Player.app`) and Authenticode signing for Windows (`Editor.exe` and `Player.exe`) so Gatekeeper and SmartScreen do not warn on Steam-installed binaries.
+- Upload Store capsules, screenshots, and trailers in Steamworks Partner Portal.

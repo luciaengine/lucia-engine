@@ -111,7 +111,7 @@ TEST(TransferLayoutTracking, AClearOfAnImageMovesItsTrackedLayout)
 
     auto clear = device->CreateCommandList(IDevice::QueueType::Graphics);
     clear->Begin();
-    const GameEngine::ColorLinear black(0.f, 0.f, 0.f, 1.f);
+    const GameEngine::ColorLinear black{0.0f, 0.0f, 0.0f, 1.0f};
     clear->ClearColorImageSubresource(texture, 0, 0, black);
     Submit(*device, *clear);
     EXPECT_EQ(vulkan->GetTrackedImageLayout(texture), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);

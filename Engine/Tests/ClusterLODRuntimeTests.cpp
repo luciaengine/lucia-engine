@@ -6,6 +6,8 @@
 #include "Assets/MeshLODGenerator.h"
 #include "ClusterLODTestMesh.h"
 #include "Components/Rendering/DDGIVolume.h"
+#include "Components/Rendering/PlanarReflection.h"
+#include "Components/Rendering/ReflectionProbe.h"
 #include "Components/Hierarchy.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/HLODVolume.h"
@@ -1536,6 +1538,69 @@ TEST_F(ClusterLODRuntimeTest, OwnerDestructionClearsOrdinarySourceCloneAndReject
     old.Execute();
     EXPECT_TRUE(old.Stats().ExecutionRejected);
     old.DiscardRecordedPasses();
+}
+
+TEST_F(ClusterLODRuntimeTest, MixedConsumerWorldBuildsGpuSnapshotWithoutMutatingCoarseEcsHandles)
+{
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+    m_World.Create().Set<Components::DDGIVolume>({}).Set<Components::WorldTransform>({});
+    m_World.Create().Set<Components::ReflectionProbe>({}).Set<Components::WorldTransform>({});
+    m_World.Create().Set<Components::PlanarReflection>({}).Set<Components::WorldTransform>({});
+    m_World.ProcessCommands();
+
+    m_Feature->SetGpuSoftwareRasterEnabled(true);
+    Prepare();
+
+    // Legacy ECS mesh handle mutation stays safely blocked for DDGI/probe compatibility.
+    EXPECT_EQ(CurrentHandle(), m_Coarse);
+
+    // GPU SW rasterizer snapshot + page request state still operate in the mixed world.
+    const auto snap = m_Feature->GetCachedGpuSceneSnapshot(m_World.GetWorldId());
+    ASSERT_NE(snap, nullptr);
+    EXPECT_TRUE(snap->Valid());
+    EXPECT_FALSE(snap->Instances.empty());
+    EXPECT_FALSE(snap->Nodes.empty());
+    EXPECT_FALSE(snap->Clusters.empty());
+
+    const uint32 reqs[2] = {0u, 32u};
+    m_Feature->ApplyGpuPageRequests(m_World.GetWorldId(), reqs);
+    const auto recorded = m_Feature->GetRecordedGpuPageRequests(m_World.GetWorldId());
+    ASSERT_EQ(recorded.size(), 2u);
+    EXPECT_EQ(recorded[1], 32u);
+
+    m_Feature->SetGpuSoftwareRasterEnabled(false);
+}
+
+TEST_F(ClusterLODRuntimeTest, StreamsFinePageOverMountedHttpRangeTransportWhenLocalPageFileAbsent)
+{
+    TestUtils::ScopedTempDir remoteDir(TestUtils::MakeUniqueTempDirectory("clod-http-remote"));
+    const std::filesystem::path localStoreDir = m_Temporary.Path() / ".cluster";
+    const std::filesystem::path remoteStoreDir = remoteDir.Path() / ".cluster";
+    ASSERT_TRUE(std::filesystem::exists(localStoreDir));
+    std::filesystem::copy(
+        localStoreDir, remoteStoreDir,
+        std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::remove_all(localStoreDir);
+    ASSERT_FALSE(std::filesystem::exists(localStoreDir));
+
+    ASSERT_TRUE(m_ReadQueue->MountHttpRangeRoot(FileSystem::HttpRangeMountDesc{
+        .LocalRoot = m_Temporary.Path(),
+        .BaseUrl = "https://cdn.example.invalid/assets",
+        .Transport = FileSystem::CreateDirectoryBackedRangeTransport(
+            remoteDir.Path(), "https://cdn.example.invalid/assets"),
+        .ReaderCacheBudgetBytes = 4ull * 1024ull * 1024ull,
+        .MinFetchBytes = 65536ull,
+        .FallbackToRemoteWhenLocalMissing = true,
+    }));
+
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+    ExpectFine();
+
+    const FileSystem::HttpRangeStreamStats stats = m_ReadQueue->GetHttpRangeStats();
+    EXPECT_GE(stats.ActiveReaders, 1u);
+    EXPECT_GE(stats.TransportFetches, 1u);
+    EXPECT_GT(stats.CachedBytes, 0u);
+    m_ReadQueue->ClearHttpRangeMounts();
 }
 
 } // namespace

@@ -657,6 +657,7 @@ TEST(DeviceDiagnostics, OwnershipTransferSuppression_AssertZero_SingleQueue)
 
 namespace
 {
+
 DescriptorSetHandle CreateStorageDescriptor(IDevice& dev, BufferHandle buffer, size_t range, const char* debugName)
 {
     DescriptorSetLayoutDesc setLayout{};

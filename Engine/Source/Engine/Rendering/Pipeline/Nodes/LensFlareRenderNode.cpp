@@ -538,4 +538,22 @@ void LensFlareRenderNode::DeclareForView(ViewDeclare& d)
         });
 }
 
+void LensFlareRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused || ahead.View.cameraId == 0)
+        return;
+    const auto* feature = ahead.Services.GetFeature<LensFlareRenderFeature>();
+    if (!feature || !feature->IsInitialized() || !feature->HasFlares())
+        return;
+    const GraphicsPipelineId pipe = feature->GetPipelineId();
+    if (!pipe.IsValid())
+        return;
+    std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef);
+    if (!key)
+        key = ahead.SingleColorTargetKey(Names::View::Color);
+    if (key)
+        device->RequestGraphicsPipeline(pipe, *key);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

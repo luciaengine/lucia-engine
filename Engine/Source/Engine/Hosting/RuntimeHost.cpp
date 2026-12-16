@@ -538,7 +538,8 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
             // The scene that loads can bring the camera: the world is checked when the load ends.
             m_WarnedNoCamera = false;
         }
-        else if (!m_WarnedNoCamera)
+        else if (!m_WarnedNoCamera &&
+                 (!rs->HasExternalRuntimePresentCallback() || rs->IsRuntimeExternalPresentManagedByEditor()))
         {
             m_WarnedNoCamera = true;
             Logger::Log::Warning("Runtime: no enabled Camera in the scene — nothing will be drawn");
@@ -552,7 +553,9 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
     ColorLinear clear = useBlackClear ? ColorLinear(0, 0, 0, 1) : ColorLinear(0.02f, 0.02f, 0.02f, 1);
     if (singleView)
         clear = singleView->Clear.value_or(ColorLinear(0.0f, 0.0f, 0.0f, 0.0f));
-    if (m_ViewId != 0 || composited)
+    const bool hasExternalPresent =
+        rs->HasExternalRuntimePresentCallback() && !rs->IsRuntimeExternalPresentManagedByEditor();
+    if (m_ViewId != 0 || composited || hasExternalPresent)
         RenderFrameRG(*rs, *device, w, h, clear, composited, deltaTime);
 
     // Present MUST follow a successful BeginFrame to return the swapchain image.
@@ -572,7 +575,7 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // slot whose GPU work is complete once BeginFrame returns).
     m_RenderGraphStream.Frame->BeginFrame(m_RGFrameIndex++);
 
-    if (!composited)
+    if (!composited && m_ViewId != 0)
     {
         Rendering::ViewClearConfig clear{};
         clear.clearColor = true;
@@ -611,172 +614,104 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     const RenderGraph::RGTexture backbuffer =
         presents ? m_RenderGraphStream.Frame->ImportBackbuffer() : RenderGraph::RGTexture{};
 
-    // The host view's window-size targets at the view's own sample count; under MSAA the resolve is the sampleable
-    // FinalColor of every blueprint. A composited frame without a covering menu draws only the recorded views.
-    Engine::Renderer::Pipeline::ViewTargetsRG vt{};
-    if (!composited || sceneCoveredByUI)
-        vt = Engine::Renderer::Pipeline::ImportViewTargetsRG(
-            *m_RenderGraphStream.Frame, m_ViewId, {"RuntimeHost.Color", "RuntimeHost.Depth", "RuntimeHost.Resolve"},
-            w, h, m_ViewSampleCount, device.GetCapabilities().preferredDepthAndStencilFormat);
-
-    // A ready Fullscreen menu clears the whole target, so every per-view pass behind it
-    // draws pixels nothing will ever see. Keeping the view out of the spine's
-    // ViewTargets span drops all of them — the pipeline declares per-view passes from
-    // the caller's targets, so with none it declares none — and the composite takes the
-    // raw view target in place of a pipeline output. No clear pass replaces the scene:
-    // the menu composites with RGLoadOp::Clear (the same CoversTargetOpaque verdict
-    // drives it), so the UI's own clear IS the background.
-    //
-    // The GPU-driven prologue (skinning, view culling, the bucketer) is NOT skipped:
-    // the spine schedules it from the view registry, not from this span. Dropping the
-    // per-view scene and post work is the win here; deactivating the view itself is a
-    // larger change with its own history and is not part of it.
-    //
-    // The editor Game View deliberately does NOT do this: its viewport is a WYSIWYG
-    // preview of the scene being authored, and a menu-covered frame there must still
-    // show what is behind the menu when the user hides or moves it.
-    Engine::Renderer::RenderServices::FrameGraphBuildParamsRG params{};
-    if (composited && !sceneCoveredByUI)
-        m_HostViews->DeclareTargets(*m_RenderGraphStream.Frame, params);
-    else if (!sceneCoveredByUI)
-        params.ViewTargets = std::span<const Engine::Renderer::Pipeline::ViewTargetsRG>(&vt, 1);
-    params.BuildWorldDrawListsIfReady = false; // the ECS loop builds keys during Update
-    params.DeltaTime = deltaTime;
-    if (auto* pipeline = rs.Spine().PipelineInstanceForFrame(*m_RenderGraphStream.Frame))
-    {
-        const std::weak_ptr<uint8_t> lifetime = m_UiPostProcessLifetime;
-        pipeline->SetBeforePostProcessCallback(this, [this, lifetime, hasHudDocuments](
-            Engine::Renderer::Pipeline::ViewDeclare& d) {
-            if (lifetime.expired() || !hasHudDocuments || !m_IncludeUIInPostProcessing ||
-                d.View.id != m_ViewId || !d.ViewColor.IsValid() ||
-                m_UiCompositedFrame == d.Frame.FrameIndex())
-                return;
-            auto* services = EngineCore::GetInstance().GetRenderServices();
-            auto* device = services ? services->GetDevice() : nullptr;
-            if (!device)
-                return;
-            const auto& desc = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
-            // Keep the UI pending for the resolved/final target: its pipelines
-            // cannot draw into a multisampled attachment.
-            if (desc.SampleCount > 1)
-                return;
-            m_GameUI->UpdateAndRender(d.Frame, d.ViewColor,
-                UI::UITargetSpace::ForPipelineOutput(services->GetPipelineOutputSpaceRG(),
-                                                     device->GetActiveHdrOutputMode()),
-                desc.Width, desc.Height);
-            m_UiCompositedFrame = d.Frame.FrameIndex();
-        });
-    }
-    rs.Spine().BuildFrameGraph(*m_RenderGraphStream.Frame, params);
-
-    // Covered: the single-sample view target the menu owns (the resolve when MSAA is
-    // on, else the colour target) — the pipeline produced no output for a view it
-    // never rendered, and must not be asked to fake one. The finalize below still runs
-    // on it: it encodes whatever the target held last, the menu's Clear then overwrites
-    // every pixel of that, and in exchange a covered frame reaches the swapchain
-    // through the exact same encoded-blend chain — and the same dither and deband — as
-    // every other SDR frame.
-    Engine::Renderer::RenderServices::PipelineOutputRG out{};
-    if (sceneCoveredByUI)
-    {
-        out.Out = vt.Resolve.IsValid() ? vt.Resolve : vt.Color;
-        out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
-    }
-    else if (composited)
-    {
-        // A transient image: it has no physical texture before the frame executes.
-        out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame);
-    }
-    else
-    {
-        out = rs.GetPipelineOutputRG(*m_RenderGraphStream.Frame, m_ViewId);
-    }
-
-    // Volume lever for the deband, resolved before the finalize declares: the
-    // game world's resolved post settings own the gate and GE_DEBAND env
-    // overrides are applied inside the pass. Shared by the screen chain and the
-    // composite hook's consumers so recordings keep matching the display.
     const float debandLsb = Engine::Renderer::ResolveViewDebandThresholdLsb(&rs);
-    // The swapchain format this frame presents into, resolved from the host's
-    // own window target once per frame — never cached (a swapchain recreate
-    // between frames would leave a cached value sizing to a dead surface).
-    // Shared by the finalize and the composite hook, so a consumer's
-    // requantize decision and the screen's step are one dataflow.
     const Rendering::TextureFormat presentedFormat =
         device.GetWindowTargetSwapchainFormat(m_RenderCtx->GetWindowTarget());
 
-    // What the terminal pass and the composite hook's readbacks consume, and the
-    // space it holds.
-    //
-    // Linear chain (no HUD, or any active HDR output mode): the pipeline's
-    // FinalColor, with the terminal pass owning the single OETF and the single
-    // quantization step for every output config.
-    //
-    // SDR HUD chain: the world FINALIZES FIRST — OETF, deband and TPDF dither
-    // at the swapchain's real step — and the HUD then blends on top of encoded
-    // values. No dither reaches the HUD, so chrome lands on the screen through
-    // a single ROP rounding; the terminal pass degenerates to a transfer that
-    // applies neither a transfer function nor a filter, storing raw into a
-    // UNORM swapchain and D(c) into an _SRGB one so its ROP round-trips
-    // (FinalizeContract.h).
-    //
-    // The editor's game view runs this same order: its world finalizes at its
-    // own resolve and its HUD composites onto the encoded bytes, so a runtime HUD
-    // scrim and an editor game-view HUD scrim over the same sky blend against
-    // the same kind of dst value (#767 slice iv).
-    RenderGraph::RGTexture presentSrc = out.Out;
+    RenderGraph::RGTexture presentSrc{};
     auto finalizeInput = Rendering::Passes::FinalizeInputSpace::Linear;
+    Engine::Renderer::RenderServices::PipelineOutputRG out{};
 
-    // Game UI: composite UIDocument entities onto the frame BEFORE the terminal
-    // pass and the composite hook — the runtime HUD.
-    if (out.Out.IsValid())
+    bool usedExternalRuntimePresent = false;
+    if (!sceneCoveredByUI && !rs.IsRuntimeExternalPresentManagedByEditor() &&
+        rs.HasExternalRuntimePresentCallback())
     {
+        const Engine::Renderer::RenderServices::ExternalRuntimePresentResult ext =
+            rs.InvokeExternalRuntimePresent(*m_RenderGraphStream.Frame, w, h);
+        if (ext.Active && ext.Color.IsValid())
         {
-            // The HUD's declared blend space. SDR frames declare EncodedSrgb:
-            // the world is FINALIZED first — sRGB OETF, deband, and a TPDF
-            // dither sized to the SWAPCHAIN's step, not this composite's — and
-            // the HUD then blends on those encoded values. That is the browser
-            // compositing model every stylesheet was authored against, so
-            // HUD-over-scene lands where Chrome lands.
-            //
-            // What the reorder buys is where the dither ends up: it is applied
-            // strictly UNDER the HUD, so a flat chrome fill reaches the screen
-            // through one ROP rounding and nothing else. A fullscreen filter
-            // over the composited frame cannot tell chrome from world content
-            // and grains both.
-            //
-            // The composite stays FP16 on purpose. At 8 bits every overlapping
-            // translucent HUD layer would take its own ROP rounding and the
-            // error would accumulate as sqrt(N) — repeated 8-bit blending can
-            // GENERATE banding in a HUD gradient that the FP16 path never had.
-            // FP16 carries the dithered encoded values losslessly, and the
-            // single quantization of the frame is the terminal transfer's ROP
-            // store into the swapchain.
-            //
-            // Under an active HDR output mode nothing changes: the HUD keeps the
-            // PRODUCER's stamped space (#784) and the terminal pass keeps the
-            // single OETF, because the Finalize contract refuses encoded
-            // presentation under HDR. HDR's quantizer is 1/1023 (or absent, on
-            // scRGB), which is where the chrome-grain argument stops biting.
-            // The shared policy declares it, so the engine carries one
-            // implementation of the encode decision for every host.
-            //
-            // No host refusal: every SDR frame finalizes, HUD or not.
-            // A document-less frame has nothing to composite, but that buys it
-            // nothing to decline FOR — it would reach the terminal with a LINEAR
-            // source, which selects the passthrough arm, which forces the dither
-            // and the deband to zero. On a hardware-sRGB swapchain that frame
-            // would present un-dithered and un-debanded. One fullscreen encode
-            // buys both filters in the encoded domain, the only domain either is
-            // correct in.
+            presentSrc = ext.Color;
+            finalizeInput = ext.IsEncodedSrgb
+                                ? Rendering::Passes::FinalizeInputSpace::EncodedSrgb
+                                : Rendering::Passes::FinalizeInputSpace::Linear;
+            usedExternalRuntimePresent = true;
+            if (hasHudDocuments && m_UiCompositedFrame != m_RenderGraphStream.Frame->FrameIndex())
+            {
+                const auto& uiDesc = m_RenderGraphStream.Frame->Graph().ResourceDesc(presentSrc.Id);
+                const auto uiSpace = UI::UITargetSpace::ForPipelineOutput(
+                    ext.IsEncodedSrgb ? UI::UITextureSpace::SdrFinalized() : rs.GetPipelineOutputSpaceRG(),
+                    device.GetActiveHdrOutputMode());
+                m_GameUI->UpdateAndRender(*m_RenderGraphStream.Frame, presentSrc, uiSpace,
+                                          uiDesc.Width, uiDesc.Height);
+            }
+        }
+    }
+
+    if (!usedExternalRuntimePresent && (m_ViewId != 0 || composited || sceneCoveredByUI))
+    {
+        // The host view's window-size targets at the view's own sample count; under MSAA the resolve is the sampleable
+        // FinalColor of every blueprint. A composited frame without a covering menu draws only the recorded views.
+        Engine::Renderer::Pipeline::ViewTargetsRG vt{};
+        if (!composited || sceneCoveredByUI)
+            vt = Engine::Renderer::Pipeline::ImportViewTargetsRG(
+                *m_RenderGraphStream.Frame, m_ViewId, {"RuntimeHost.Color", "RuntimeHost.Depth", "RuntimeHost.Resolve"},
+                w, h, m_ViewSampleCount, device.GetCapabilities().preferredDepthAndStencilFormat);
+
+        Engine::Renderer::RenderServices::FrameGraphBuildParamsRG params{};
+        if (composited && !sceneCoveredByUI)
+            m_HostViews->DeclareTargets(*m_RenderGraphStream.Frame, params);
+        else if (!sceneCoveredByUI)
+            params.ViewTargets = std::span<const Engine::Renderer::Pipeline::ViewTargetsRG>(&vt, 1);
+        params.BuildWorldDrawListsIfReady = false; // the ECS loop builds keys during Update
+        params.DeltaTime = deltaTime;
+        if (auto* pipeline = rs.Spine().PipelineInstanceForFrame(*m_RenderGraphStream.Frame))
+        {
+            const std::weak_ptr<uint8_t> lifetime = m_UiPostProcessLifetime;
+            pipeline->SetBeforePostProcessCallback(this, [this, lifetime, hasHudDocuments](
+                Engine::Renderer::Pipeline::ViewDeclare& d) {
+                if (lifetime.expired() || !hasHudDocuments || !m_IncludeUIInPostProcessing ||
+                    d.View.id != m_ViewId || !d.ViewColor.IsValid() ||
+                    m_UiCompositedFrame == d.Frame.FrameIndex())
+                    return;
+                auto* services = EngineCore::GetInstance().GetRenderServices();
+                auto* dev = services ? services->GetDevice() : nullptr;
+                if (!dev)
+                    return;
+                const auto& desc = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
+                if (desc.SampleCount > 1)
+                    return;
+                m_GameUI->UpdateAndRender(d.Frame, d.ViewColor,
+                    UI::UITargetSpace::ForPipelineOutput(services->GetPipelineOutputSpaceRG(),
+                                                         dev->GetActiveHdrOutputMode()),
+                    desc.Width, desc.Height);
+                m_UiCompositedFrame = d.Frame.FrameIndex();
+            });
+        }
+        rs.Spine().BuildFrameGraph(*m_RenderGraphStream.Frame, params);
+
+        if (sceneCoveredByUI)
+        {
+            out.Out = vt.Resolve.IsValid() ? vt.Resolve : vt.Color;
+            out.Physical = m_RenderGraphStream.Frame->PhysicalTexture(out.Out);
+        }
+        else if (composited)
+        {
+            out.Out = m_HostViews->CanvasImage(*m_RenderGraphStream.Frame);
+        }
+        else
+        {
+            out = rs.GetPipelineOutputRG(*m_RenderGraphStream.Frame, m_ViewId);
+        }
+
+        presentSrc = out.Out;
+        if (out.Out.IsValid())
+        {
             const Engine::Renderer::ViewFinalizeResult view =
                 Engine::Renderer::DeclareViewFinalize(*m_RenderGraphStream.Frame, out.Out,
                                                       backbuffer.IsValid() ? backbuffer : out.Out,
                                                       rs.GetPipelineOutputSpaceRG(), "RuntimeHost",
                                                       debandLsb, presentedFormat,
                                                       /*hostRefusal=*/false);
-            // Engaged exactly when a pass was declared, so it answers "did the
-            // finalize run" without inferring it from the image or the space.
             if (view.Step.has_value())
             {
                 presentSrc = view.Image;
@@ -784,12 +719,7 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
             }
             if (hasHudDocuments && m_UiCompositedFrame != m_RenderGraphStream.Frame->FrameIndex())
             {
-                // The HUD lays out at the extent of the image it composites onto.
                 const auto& uiDesc = m_RenderGraphStream.Frame->Graph().ResourceDesc(view.Image.Id);
-                // The HUD's target is whatever the chain finished with, and its
-                // blend space is that image's PRODUCER stamp — never the display's.
-                // The pointer arrived at the window callbacks, through the router's
-                // play-surface leg, so rendering neither samples nor synthesises it.
                 m_GameUI->UpdateAndRender(*m_RenderGraphStream.Frame, view.Image,
                                           UI::UITargetSpace::ForPipelineOutput(
                                               view.Space, device.GetActiveHdrOutputMode()),
@@ -826,9 +756,16 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         // step; the pass degenerates to a transfer and the HUD reaches the
         // screen byte-clean) and on the linear chain Destination (this pass
         // still owns the OETF and the step).
-        const auto terminalQuantizer = Rendering::Passes::SelectTransferQuantizer(
-            finalizeInput == Rendering::Passes::FinalizeInputSpace::EncodedSrgb, presentedFormat,
-            presentedFormat);
+        const auto& presentDesc = m_RenderGraphStream.Frame->Graph().ResourceDesc(presentSrc.Id);
+        const auto& backbufferDesc = m_RenderGraphStream.Frame->Graph().ResourceDesc(backbuffer.Id);
+        const bool externalRescale =
+            usedExternalRuntimePresent &&
+            (presentDesc.Width != backbufferDesc.Width || presentDesc.Height != backbufferDesc.Height);
+        const auto terminalQuantizer = externalRescale
+            ? Rendering::Passes::FinalizeQuantizer::Destination
+            : Rendering::Passes::SelectTransferQuantizer(
+                  finalizeInput == Rendering::Passes::FinalizeInputSpace::EncodedSrgb, presentedFormat,
+                  presentedFormat);
         const bool terminalOwnsStep =
             terminalQuantizer != Rendering::Passes::FinalizeQuantizer::None;
         Rendering::Passes::AddSRGBEncodePassRG(

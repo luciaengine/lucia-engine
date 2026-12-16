@@ -1,10 +1,10 @@
 #pragma once
 
+#include "Core/ThreeJsInputForwarder.h"
 #include "ECS/Entity.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "Types/ScopedSubscription.h"
 
-#include <array>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -63,10 +63,6 @@ private:
     void NotifyMirrorStructureChanged();
     void NotifyRootComponentEdited(ECS::EntityHandle rootEntity);
     void TickRenderGraph(uint64_t windowId, UIManager* ui, Rendering::RenderGraph::RGFrame& frame);
-    void ForwardInputToSession();
-    void ReleaseForwardedInputs();
-    void EnsureScrollActionsRegistered(Input::InputSystem& input);
-    void SetScrollContextEnabled(bool enabled);
     void StartEntryFileWatcher(const std::filesystem::path& entryScript);
     void StopEntryFileWatcher();
     void ClearExternalViewportOverride();
@@ -116,17 +112,7 @@ private:
     bool m_HasLastStart = false;
     bool m_PendingPlayModeRestart = false;
 
-    static constexpr size_t kTrackedKeyCount = 23;
-    std::array<bool, kTrackedKeyCount> m_PrevKeyDown{};
-    std::array<bool, 3> m_PrevMouseButtons{};
-    float m_PrevMouseX = 0.0f;
-    float m_PrevMouseY = 0.0f;
-    bool m_HasPrevMousePos = false;
-    bool m_ScrollContextRegistered = false;
-    std::chrono::steady_clock::time_point m_LastLeftClickTime{};
-    float m_LastLeftClickX = 0.0f;
-    float m_LastLeftClickY = 0.0f;
-    bool m_HasLastLeftClick = false;
+    ThreeJsInputForwarder m_InputForwarder;
 
     std::unique_ptr<FileWatcher> m_EntryWatcher;
     std::filesystem::path m_WatchedDir;

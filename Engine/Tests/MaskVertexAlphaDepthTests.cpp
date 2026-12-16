@@ -1978,3 +1978,165 @@ TEST(StandardPbrDepthContract, DepthOnlyAndMotionReturnBeforeShadingMaps)
     checkNoNormalDecode(MaterialKeyword::DepthOnlyFragment);
     checkNoNormalDecode(MaterialKeyword::MotionVectors);
 }
+
+TEST(MaskVertexAlphaDepth, DepthPrepassOrdersOpaqueEntitiesAndContributorsBeforeAlphaMask)
+{
+    const std::filesystem::path shaderDir = TestPaths::StagedRenderingShadersDir();
+    ASSERT_TRUE(std::filesystem::exists(shaderDir)) << "staged shader tree not found: " << shaderDir.string();
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "Vulkan device unavailable";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+    ASSERT_NE(rs.GetGPUScene(), nullptr);
+
+    const std::filesystem::path cacheRoot =
+        std::filesystem::temp_directory_path() / ("ge_depth_order_" + GUID::Generate().ToString());
+    struct TempGuard
+    {
+        std::filesystem::path Path;
+        ~TempGuard()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(Path, ec);
+        }
+    } guard{cacheRoot};
+
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = shaderDir;
+    context.CacheRoot = cacheRoot / "Shaders";
+    context.IncludeDirs = {shaderDir};
+    rs.Materials().SetMaterialBuildContext(context);
+
+    // Register Mask first so its material index sits before Opaque when unpartitioned.
+    Material* maskMat = rs.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(), StandardDocument("OrderTestMask", MaterialAlphaMode::Mask));
+    Material* opaqueMat = rs.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(), StandardDocument("OrderTestOpaque", MaterialAlphaMode::Opaque));
+    Material* contribMat = rs.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(), StandardDocument("OrderTestContrib", MaterialAlphaMode::Opaque));
+    ASSERT_NE(maskMat, nullptr);
+    ASSERT_NE(opaqueMat, nullptr);
+    ASSERT_NE(contribMat, nullptr);
+
+    const MeshGPUHandle cardHandle = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, MakeCardMesh());
+    const MeshGPUHandle floorHandle = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, MakeFloorMesh());
+    const MeshGPUHandle contribHandle = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, MakeFloorMesh());
+    const MeshGPUEntry* cardEntry = rs.GetMeshGPURegistry().Find(cardHandle);
+    const MeshGPUEntry* floorEntry = rs.GetMeshGPURegistry().Find(floorHandle);
+    ASSERT_NE(cardEntry, nullptr);
+    ASSERT_NE(floorEntry, nullptr);
+
+    const CameraId cameraId = rs.Views().AllocateCamera("DepthOrder.Camera");
+    CameraData camera{};
+    camera.view = Mathematics::Matrix4x4::Identity();
+    camera.proj = Mathematics::Matrix4x4::Identity();
+    camera.viewProj = Mathematics::Matrix4x4::Identity();
+    rs.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.1f, 1000.0f});
+    const ViewId viewId = rs.Views().AllocateView("DepthOrder.View", cameraId);
+    rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+    rs.Views().SetViewWorldId(viewId, kWorldId);
+
+    const uint32_t maskInst = AddInstance(rs, *cardEntry, *maskMat, MakeCardMesh());
+    const uint32_t opaqueInst = AddInstance(rs, *floorEntry, *opaqueMat, MakeFloorMesh());
+    const std::array<WorldSubmissionRecord, 2> submissions{{
+        {viewId, cardHandle, maskMat, maskInst, RenderLayerMask::All(), {}},
+        {viewId, floorHandle, opaqueMat, opaqueInst, RenderLayerMask::All(), {}},
+    }};
+
+    DrawCommand contribCmd{};
+    contribCmd.Material = contribMat;
+    contribCmd.Geometry.Mesh = contribHandle;
+    contribCmd.InstanceCount = 1u;
+
+    FramePools pools(device.get());
+    RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    std::vector<PreparedDepthDrawSummary> observedDraws;
+    for (int frameIndex = 0; frameIndex < kMaxFrames; ++frameIndex)
+    {
+        frame.BeginFrame(static_cast<uint64_t>(frameIndex));
+        rs.BeginWorldDrawFrame();
+        rs.GetPerFrameWritePool().BeginFrame(static_cast<uint32_t>(frameIndex));
+        rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(submissions));
+        rs.BuildWorldBatchKeys();
+        rs.EmitDepthCommand(viewId, DepthPassType::Prepass, contribCmd);
+        rs.Materials().FinalizeFrameBuffers();
+        if (rs.GetGPUScene()->IsDirty())
+            rs.GetGPUScene()->FlushGPUBuffers();
+
+        auto camUpload = frame.AllocUpload<CameraData>();
+        ASSERT_TRUE(camUpload.Valid());
+        *camUpload.Ptr = rs.Views().ResolveJitteredCameraData(viewId, frame.FrameIndex(), kTargetSize, kTargetSize);
+        const auto declareInputs = rs.MakeFeatureDeclareContext(frame, viewId, 1u, kTargetSize, nullptr, {});
+
+        rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
+        rs.ScheduleWorldBucketerDispatches(frame);
+
+        DepthOnlyPassParamsRG params{};
+        params.ViewId = viewId;
+        params.PassType = DepthPassType::Prepass;
+        params.ViewportWidth = kTargetSize;
+        params.ViewportHeight = kTargetSize;
+        params.RasterizationSamples = 1u;
+        params.Resources = rs.BuildShadowPassResources(
+            declareInputs.Seam, frame, viewId, camUpload.Buffer, camUpload.Offset);
+        auto* prepared = AllocatePreparedDepthOnlyPass(frame, std::move(params));
+        const auto target = frame.ImportPersistentTexture(
+            "DepthOrder.Target",
+            TargetDesc(Rendering::TextureFormat::D32_FLOAT,
+                       static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
+        frame.AddPass("DepthOrder.Prepass", PassPhase::kWorldRender,
+            [prepared, &rs, &declareInputs, target](RenderGraph::RGPassBuilder& builder)
+            {
+                if (declareInputs.DrawStreamOrdering.IsValid())
+                    builder.Read(declareInputs.DrawStreamOrdering, RenderGraph::RGBufferRead::Indirect);
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Clear;
+                ops.Store = RenderGraph::RGStoreOp::Store;
+                ops.Clear.Depth = 0.0f;
+                builder.AttachDepth(target, ops, RenderGraph::RGDepthAccess::ReadWrite);
+                builder.PreventCulling();
+                builder.Prepare([prepared, &rs](RenderGraph::RGPrepareContext& prep)
+                {
+                    return PrepareDepthOnlyPass(prep, *prepared, rs.MakeDepthDrawServices());
+                });
+            },
+            [prepared](RenderGraph::RGContext& ctx) { RecordPreparedDepthOnlyPass(ctx, *prepared); });
+        frame.MarkOutput(target);
+        frame.Execute();
+        device->WaitForIdle();
+
+        observedDraws = SummarizePreparedDepthDraws(*prepared);
+        const size_t entityCount = static_cast<size_t>(std::count_if(
+            observedDraws.begin(), observedDraws.end(), [](const auto& d) { return d.Entity; }));
+        const size_t contribCount = observedDraws.size() - entityCount;
+        if (entityCount >= 2u && contribCount >= 1u &&
+            std::any_of(observedDraws.begin(), observedDraws.end(), [](const auto& d) {
+                return d.Entity && d.AlphaMode == MaterialAlphaMode::Mask;
+            }) &&
+            std::any_of(observedDraws.begin(), observedDraws.end(), [](const auto& d) {
+                return d.Entity && d.AlphaMode == MaterialAlphaMode::Opaque;
+            }))
+            break;
+    }
+
+    std::string summaryText;
+    for (const auto& d : observedDraws)
+        summaryText += (d.Entity ? "E:" : "C:") +
+                       std::string(d.AlphaMode == MaterialAlphaMode::Mask ? "Mask " : "Opaque ");
+    ASSERT_GE(observedDraws.size(), 3u) << summaryText;
+    const auto firstMask = std::find_if(observedDraws.begin(), observedDraws.end(), [](const auto& d) {
+        return d.AlphaMode == MaterialAlphaMode::Mask;
+    });
+    ASSERT_NE(firstMask, observedDraws.end()) << summaryText;
+    EXPECT_TRUE(std::all_of(observedDraws.begin(), firstMask, [](const auto& d) {
+        return d.AlphaMode == MaterialAlphaMode::Opaque;
+    })) << "opaque entity and contributor draws must precede alpha-mask draws in DepthPrepass: " << summaryText;
+    EXPECT_TRUE(std::all_of(firstMask, observedDraws.end(), [](const auto& d) {
+        return d.AlphaMode == MaterialAlphaMode::Mask;
+    })) << summaryText;
+
+    rs.Shutdown();
+    device->Shutdown();
+}

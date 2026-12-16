@@ -18,6 +18,7 @@ namespace GameEngine
 {
 
 using Components::VolumetricCloudsPreset;
+using Components::VolumetricCloudsQuality;
 
 static constexpr EnumEntry<VolumetricCloudsPreset> kCloudPresets[] = {
     {VolumetricCloudsPreset::Custom, "Custom"},
@@ -27,6 +28,13 @@ static constexpr EnumEntry<VolumetricCloudsPreset> kCloudPresets[] = {
     {VolumetricCloudsPreset::Thunderhead, "Thunderhead"},
     {VolumetricCloudsPreset::CirrusVeil, "Cirrus Veil"},
     {VolumetricCloudsPreset::BrokenCeiling, "Broken Ceiling"},
+};
+
+static constexpr EnumEntry<VolumetricCloudsQuality> kCloudQualities[] = {
+    {VolumetricCloudsQuality::Low, "Low"},
+    {VolumetricCloudsQuality::Medium, "Medium"},
+    {VolumetricCloudsQuality::High, "High"},
+    {VolumetricCloudsQuality::Ultra, "Ultra"},
 };
 
 void RegisterVolumetricCloudsInspector()
@@ -67,6 +75,21 @@ void RegisterVolumetricCloudsInspector()
                     });
             });
         }
+
+        auto* qualityField = InspectorUI::AddEnumRow(ctx.Parent, "Quality", kCloudQualities, clouds->Quality,
+            "Raymarch step count, detail octave distance, local sun self-shadow range, and crepuscular shafts. Low targets handheld GPUs, Medium is balanced, and High or Ultra increase fidelity at higher GPU cost.");
+        if (qualityField)
+        {
+            qualityField->SetOnValueChanged([w, e, n, undo](VolumetricCloudsQuality quality) {
+                CommitComponentWithUndo<Clouds>(w, e, n, undo, "Change Clouds Quality",
+                    [quality](Clouds& u) { u.Quality = quality; });
+            });
+        }
+
+        AddComponentFloatRowWithDrag<Clouds>(ctx.Parent, "Temporal Smoothing", clouds->HistoryWeight, w, e, n,
+            undo, "Change Clouds Temporal Smoothing",
+            [](Clouds& u, float v) { u.HistoryWeight = std::clamp(v, 0.0f, 0.98f); },
+            0.85f, "Temporal accumulation and denoising strength (0 = raw per-frame march, 0.85 = balanced, up to 0.98 = smoother clouds with gentler motion clamping).", {}, 0.0f, 0.98f);
 
         // Volume (viewer-centered disc)
         AddComponentFloatRowWithDrag<Clouds>(ctx.Parent, "Radius (m)", clouds->Radius, w, e, n,
@@ -216,11 +239,6 @@ void RegisterVolumetricCloudsInspector()
             undo, "Change Clouds Detail Speed",
             [](Clouds& u, float v) { u.DetailSpeed = v; },
             2.0f, "Detail noise scroll speed");
-
-        AddComponentFloatRowWithDrag<Clouds>(ctx.Parent, "History Weight", clouds->HistoryWeight, w, e, n,
-            undo, "Change Clouds History Weight",
-            [](Clouds& u, float v) { u.HistoryWeight = std::clamp(v, 0.0f, 0.98f); },
-            0.85f, "Temporal accumulation strength (0 = no history reuse)", {}, 0.0f, 0.98f);
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<Clouds>(std::move(fn));

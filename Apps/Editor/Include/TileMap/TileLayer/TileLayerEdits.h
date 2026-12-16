@@ -27,15 +27,8 @@ namespace Editor
 {
 
 /**
- * @brief The layer-level edits the tile palette performs, on the map in the
- * runtime store and on the entities that draw its layers.
- *
- * A tilemap layer lives in two places: its cells, name and lock in the
- * `.tilemap` asset, and its visibility, depth and transform on the scene entity
- * whose TileMapLayerRef draws it. Every operation here keeps the two in step,
- * and none of them touches UI, so the undo commands and the palette's layer
- * list share one implementation. Callers rebuild their views from the store's
- * StructureVersion, which every mutating operation bumps.
+ * @brief Layer-level tile palette edits shared by UI and undo commands (no UI touched).
+ * Keeps asset cells/lock and scene TileMapLayerRef state in sync, bumping StructureVersion.
  */
 namespace TileLayerEdits
 {
@@ -44,12 +37,7 @@ namespace TileLayerEdits
 // template without colliding with the next authored layer's ZOffset.
 constexpr float32 kLayerZStepPx = 0.05f;
 
-/**
- * Everything needed to bring a deleted layer back: the layer itself (a value
- * copy, so its cells come with it), where it sat, and the components of the
- * entity that drew it. Entity handles are not stable across destroy/recreate,
- * so the entity is rebuilt from its components rather than resurrected.
- */
+/** Snapshot of a deleted layer's value data and its drawing entity's components for recreation. */
 struct LayerRestoreData
 {
     GUID Map;
@@ -94,10 +82,7 @@ struct LayerStateSnapshot
 ECS::EntityHandle FindLayerEntity(ECS::World& world, const GUID& mapGuid, uint32 layerId);
 
 /**
- * Creates the entity that draws `layerId`, just in front of `templateEntity`
- * (whose transform and layer settings it copies when valid). A layer with no
- * entity is invisible and unpaintable, so every path that adds a layer to the
- * asset also adds its entity to the scene.
+ * Creates the drawing entity ahead of `templateEntity` so the new layer is visible and paintable.
  */
 ECS::EntityHandle CreateLayerEntity(ECS::World& world, const GUID& mapGuid, uint32 layerId,
                                     const std::string& name, ECS::EntityHandle templateEntity);
@@ -123,10 +108,7 @@ bool SetLayersTileSet(TileMapECS::TileMapRuntimeStore& store, const GUID& mapGui
                       const std::vector<uint32>& layers, const GUID& tileSet);
 
 /**
- * Moves `movedLayer` before or after `targetLayer` in `order` (frontmost first)
- * and deals the layers' existing depths back down the new order, so the set of
- * ZOffsets is preserved and only their assignment changes. Returns true when
- * any depth moved.
+ * Moves `movedLayer` before or after `targetLayer` in `order`, preserving the ZOffsets set.
  */
 bool ApplyLayerOrder(ECS::World& world, TileMapECS::TileMapRuntimeStore& store,
                      const GUID& mapGuid, std::vector<uint32> order, uint32 movedLayer,

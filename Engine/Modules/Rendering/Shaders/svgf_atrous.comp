@@ -1,0 +1,109 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uColorVarIn;
+layout(set = 0, binding = 1) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 2) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D oColorVarOut;
+
+layout(push_constant) uniform SvgfAtrousPC
+{
+    uvec2 screenSize;
+    uint stepSize;
+    float phiDepth;
+    float phiNormal;
+    float phiLuma;
+    vec2 _pad;
+} pc;
+
+float GE_SvgfLuminance(vec3 c)
+{
+    return dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+}
+
+float GE_ComputeFilteredVariance(ivec2 pixel, ivec2 maxPx)
+{
+    const float kGauss[3] = float[3](0.25, 0.5, 0.25);
+    float sum = 0.0;
+    float wSum = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const ivec2 q = clamp(pixel + ivec2(dx, dy), ivec2(0), maxPx);
+            const float w = kGauss[dx + 1] * kGauss[dy + 1];
+            sum += max(texelFetch(uColorVarIn, q, 0).a, 0.0) * w;
+            wSum += w;
+        }
+    }
+    return (wSum > 0.0) ? (sum / wSum) : 0.0;
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.screenSize.x) || pixel.y >= int(pc.screenSize.y))
+        return;
+
+    const vec4 centerCV = texelFetch(uColorVarIn, pixel, 0);
+    const vec4 centerWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const vec4 centerNR = texelFetch(uNormalRoughness, pixel, 0);
+    const float centerNLen = length(centerNR.xyz);
+    if (centerWD.w <= 0.0 || centerNLen < 0.1)
+    {
+        imageStore(oColorVarOut, pixel, centerCV);
+        return;
+    }
+
+    const ivec2 maxPx = ivec2(pc.screenSize) - ivec2(1);
+    const float zP = centerWD.w;
+    const vec3 nP = centerNR.xyz / centerNLen;
+    const float lumaP = GE_SvgfLuminance(centerCV.rgb);
+    const float varP = GE_ComputeFilteredVariance(pixel, maxPx);
+
+    const float safeDepthScale =
+        max(pc.phiDepth * max(zP, 1e-3) * float(max(pc.stepSize, 1u)), 1e-4);
+    const float lumaDenom = max(pc.phiLuma * sqrt(max(varP, 0.0)) + 1e-4, 1e-4);
+    const float kKernel[3] = float[3](0.25, 0.5, 0.25);
+
+    vec3 sumColor = max(centerCV.rgb, vec3(0.0));
+    float sumVar = max(centerCV.a, 0.0);
+    float sumW = 1.0;
+
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            if (dx == 0 && dy == 0)
+                continue;
+
+            const ivec2 q = pixel + ivec2(dx, dy) * int(pc.stepSize);
+            if (q.x < 0 || q.y < 0 || q.x > maxPx.x || q.y > maxPx.y)
+                continue;
+
+            const vec4 qWD = texelFetch(uWorldPosDepth, q, 0);
+            const vec4 qNR = texelFetch(uNormalRoughness, q, 0);
+            const float qNLen = length(qNR.xyz);
+            if (qWD.w <= 0.0 || qNLen < 0.1)
+                continue;
+
+            const vec4 qCV = texelFetch(uColorVarIn, q, 0);
+            const vec3 nQ = qNR.xyz / qNLen;
+            const float lumaQ = GE_SvgfLuminance(qCV.rgb);
+
+            const float wZ = exp(-abs(qWD.w - zP) / safeDepthScale);
+            const float wN = pow(clamp(dot(nP, nQ), 0.0, 1.0), max(pc.phiNormal, 1.0));
+            const float wL = exp(-abs(lumaQ - lumaP) / lumaDenom);
+            const float kernelW = kKernel[dx + 1] * kKernel[dy + 1] * 4.0;
+            const float w = kernelW * wZ * wN * wL;
+
+            sumColor += max(qCV.rgb, vec3(0.0)) * w;
+            sumVar += max(qCV.a, 0.0) * (w * w);
+            sumW += w;
+        }
+    }
+
+    const float invW = 1.0 / max(sumW, 1e-5);
+    imageStore(oColorVarOut, pixel, vec4(sumColor * invW, sumVar * (invW * invW)));
+}

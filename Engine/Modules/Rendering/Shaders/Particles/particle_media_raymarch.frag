@@ -8,7 +8,7 @@ layout(location = 0) out vec4 oColor;
 layout(set = 0, binding = 0) uniform sampler3D uDensityAlbedoVolume;
 layout(set = 0, binding = 1) uniform sampler2D uSceneDepth;
 
-layout(push_constant) uniform ParticleMediaPC {
+layout(std140, set = 0, binding = 2) uniform ParticleMediaParams {
     mat4 invViewProj;
     vec4 cameraPosMaxDist; // xyz, w = max distance
     vec4 boundsMinExt;     // xyz = bounds min, w = extinction

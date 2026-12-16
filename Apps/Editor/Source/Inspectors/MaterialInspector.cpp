@@ -2603,6 +2603,18 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
     }
 
     // ========================================================================
+    // [>] Virtual Material section (.vmat bundle authoring & live residency)
+    // ========================================================================
+    Editor::AddMaterialVirtualMaterialSection(
+        root, mat, doc,
+        [root, mat, openPicker, undo, inlineEmbed, openAsset](const MaterialDocument& updatedDoc,
+                                                              const std::string& stepName,
+                                                              const std::string& rowTitle)
+        {
+            SaveAsOneUndoStep(root, mat, updatedDoc, stepName, rowTitle, openPicker, undo, inlineEmbed, openAsset);
+        });
+
+    // ========================================================================
     // [>] Shader Diagnostics section (collapsed unless errors)
     // ========================================================================
     {

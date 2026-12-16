@@ -26,6 +26,7 @@ struct CameraData;
 
 namespace GameEngine::Engine::Renderer
 {
+class RenderServices;
 struct ViewLetterbox;
 }
 
@@ -53,6 +54,7 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
     // The camera's viewport inside the render target, in target UV. A
     // letterboxed view rasterizes the world into a sub-rectangle of a
@@ -148,6 +150,12 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     Rendering::TextureHandle m_BlueNoiseTexture{};
     Rendering::ComputePipelineId m_RtReflPipeline{};
     Rendering::DescriptorSetDesc m_RtReflSet0{.debugName = "RTReflections.Set0", .transient = true};
+    Rendering::TlasSlotHandle m_RtReflTlasSlot{};
+    RenderServices* m_RtReflServices = nullptr;
+    Rendering::BufferHandle m_RtReflInstanceBuf{};
+    size_t m_RtReflInstanceCap = 0u;
+    Rendering::BufferHandle m_RtReflMatBuf{};
+    size_t m_RtReflMatCap = 0u;
     FlatMap<uint32_t, ViewHistory> m_ViewHistory;
 };
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

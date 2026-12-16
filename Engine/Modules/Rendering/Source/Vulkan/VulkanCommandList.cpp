@@ -2828,6 +2828,27 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
         ri.layerCount = 1;
         if (desc.useSecondaryCommandBuffers)
             ri.flags |= VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+
+        VkRenderingFragmentShadingRateAttachmentInfoKHR shadingRateAttach{};
+        if (desc.shadingRateImage.IsValid() && m_Device->GetCapabilities().supportsVariableRateShadingImage)
+        {
+            VkImageView vrsView = m_Device->GetVkImageView(desc.shadingRateImage);
+            if (vrsView != VK_NULL_HANDLE)
+            {
+                const auto& caps = m_Device->GetCapabilities();
+                shadingRateAttach.sType = VK_STRUCTURE_TYPE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR;
+                shadingRateAttach.imageView = vrsView;
+                shadingRateAttach.imageLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+                shadingRateAttach.shadingRateAttachmentTexelSize.width =
+                    desc.shadingRateTexelWidth > 0u ? desc.shadingRateTexelWidth : std::max(1u, caps.vrsTileWidth);
+                shadingRateAttach.shadingRateAttachmentTexelSize.height =
+                    desc.shadingRateTexelHeight > 0u ? desc.shadingRateTexelHeight : std::max(1u, caps.vrsTileHeight);
+                shadingRateAttach.pNext = ri.pNext;
+                ri.pNext = &shadingRateAttach;
+                m_SubresourceLayouts[MakeSubKey(desc.shadingRateImage, 0u, 0u)] =
+                    VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+            }
+        }
         m_DynamicRenderingBegun = true;
 
         // Seed subresource layout tracking for attachments so subsequent copies use correct oldLayout
@@ -3200,6 +3221,44 @@ void VulkanCommandList::SetDepthBounds(float minDepth, float maxDepth)
         return;
     }
     vkCmdSetDepthBounds(m_CommandBuffer, minDepth, maxDepth);
+}
+
+void VulkanCommandList::SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner,
+                                       ShadingRateCombiner attachmentCombiner)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || m_Device == nullptr)
+    {
+        return;
+    }
+    PFN_vkCmdSetFragmentShadingRateKHR fn = m_Device->GetCmdSetFragmentShadingRateKHR();
+    if (fn == nullptr)
+    {
+        return;
+    }
+
+    uint32_t w = 1u;
+    uint32_t h = 1u;
+    DecodeFragmentShadingRate(rate, w, h);
+    const VkExtent2D fragSize{w, h};
+
+    auto toVkCombiner = [](ShadingRateCombiner op) -> VkFragmentShadingRateCombinerOpKHR
+    {
+        switch (op)
+        {
+        case ShadingRateCombiner::Keep: return VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+        case ShadingRateCombiner::Replace: return VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
+        case ShadingRateCombiner::Min: return VK_FRAGMENT_SHADING_RATE_COMBINER_OP_MIN_KHR;
+        case ShadingRateCombiner::Max: return VK_FRAGMENT_SHADING_RATE_COMBINER_OP_MAX_KHR;
+        case ShadingRateCombiner::Mul: return VK_FRAGMENT_SHADING_RATE_COMBINER_OP_MUL_KHR;
+        }
+        return VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+    };
+
+    const VkFragmentShadingRateCombinerOpKHR combiners[2] = {
+        toVkCombiner(primitiveCombiner),
+        toVkCombiner(attachmentCombiner),
+    };
+    fn(m_CommandBuffer, &fragSize, combiners);
 }
 
 void VulkanCommandList::CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset, size_t dstOffset)

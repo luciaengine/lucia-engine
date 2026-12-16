@@ -61,6 +61,7 @@ class TemporalAANode final : public IRenderPipelineNode
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
     /// The TAA upscaling resolve's package for a device. Both forms write the same pixels: the tile form
     /// where the device prefers shared-memory neighborhoods, else the form that reads each texel per pixel.
@@ -108,6 +109,9 @@ class TemporalAANode final : public IRenderPipelineNode
     bool DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::ViewAntiAliasing& state,
                               Rendering::RenderGraph::RGTexture input, uint32_t renderWidth,
                               uint32_t renderHeight, uint32_t outWidth, uint32_t outHeight);
+    bool DeclareTemporalSuperResolution(ViewDeclare& d, const ViewRegistry::ViewAntiAliasing& state,
+                                        Rendering::RenderGraph::RGTexture input, uint32_t renderWidth,
+                                        uint32_t renderHeight, uint32_t outWidth, uint32_t outHeight);
     void LoadShaders(IDevice* device);
     void LoadTaauShaders(IDevice* device); // lazy, first TAAU frame
 

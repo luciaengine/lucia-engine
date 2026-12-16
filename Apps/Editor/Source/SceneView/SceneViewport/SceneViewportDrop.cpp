@@ -10,6 +10,7 @@
 #include "Assets/Polyhaven/PolyhavenPlaceholderFactory.h"
 #include "Assets/Polyhaven/PolyhavenService.h"
 #include "Components/Name.h"
+#include "Components/Rendering/GaussianSplatRenderer.h"
 #include "Components/Rendering/LensFlareSource.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
@@ -33,6 +34,7 @@
 #include "SceneView/SceneViewport/SceneViewport.h"
 #include "SceneView/SceneViewport/SceneViewportDropServices.h"
 #include "SceneView/SceneViewport/SceneViewportEdits.h"
+#include "Types/StringUtils.h"
 #include "UI/Interaction/DragDrop/DragDropManager.h"
 #include "UI/Interaction/Payload.h"
 #include "UI/UIManager.h"
@@ -863,6 +865,27 @@ void SceneViewportDrop::PlaceDroppedFiles(ECS::World& dropWorld, const std::vect
 
         if (isModel)
         {
+            if (EqualsIgnoreCase(ext, ".sog"))
+            {
+                ECS::EntityHandle splatEntity = world->CreateEntity();
+                if (splatEntity.IsValid())
+                {
+                    world->AddComponentImmediate(splatEntity, Components::MakeName(absPath.stem().string()));
+                    Components::Transform transform{};
+                    transform.SetIdentity();
+                    transform.Position = worldPos;
+                    world->AddComponentImmediate(splatEntity, transform);
+
+                    Components::GaussianSplatRenderer splat{};
+                    splat.SetAssetPath(absPath.string());
+                    world->AddComponentImmediate(splatEntity, splat);
+
+                    Editor::AppendUnorderedRootsToHierarchyEnd(*world, std::span(&splatEntity, 1));
+                    droppedRoots.push_back(splatEntity);
+                }
+                continue;
+            }
+
             Engine::Renderer::RenderServices* renderServices = ResolveRenderServices();
             if (!renderServices)
                 continue;

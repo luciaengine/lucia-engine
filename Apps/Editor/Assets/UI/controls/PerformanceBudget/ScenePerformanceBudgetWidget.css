@@ -1,0 +1,104 @@
+/* Scene View toolbar performance budget widget: target platform dropdown,
+   FPS budget slider, frame-rate likelihood bar, and over-budget warning button. */
+
+.perf-budget-toolbar {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	column-gap: 6px;
+	flex-shrink: 0;
+}
+
+.perf-budget-platform-dropdown {
+	width: 144px;
+	min-width: 144px;
+	flex-shrink: 0;
+}
+
+.perf-budget-fps-group {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	column-gap: 4px;
+	flex-shrink: 0;
+}
+
+.perf-budget-fps-slider {
+	width: 72px;
+	height: 22px;
+	flex-shrink: 0;
+}
+
+.perf-budget-fps-label {
+	font-family: var(--ui_font_mono);
+	font-size: var(--ui_font_size_small);
+	color: var(--ui_color_text_dim);
+	min-width: 44px;
+	text-align: left;
+}
+
+.perf-budget-estimate-group {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	column-gap: 5px;
+	flex-shrink: 0;
+}
+
+.perf-budget-likelihood-bar {
+	width: 58px;
+	height: 6px;
+	flex-shrink: 0;
+	--ui_color_progress_track: var(--ui_color_bg_field);
+	--ui_progress_radius: 3px;
+}
+
+.perf-budget-bar-good {
+	--ui_color_progress_fill: var(--ui_color_accent_green);
+}
+
+.perf-budget-bar-tight {
+	--ui_color_progress_fill: var(--ui_color_warning_badge);
+}
+
+.perf-budget-bar-over {
+	--ui_color_progress_fill: var(--ui_color_error_text);
+}
+
+.perf-budget-likelihood-label {
+	font-family: var(--ui_font_mono);
+	font-size: var(--ui_font_size_small);
+	color: var(--ui_color_text);
+	min-width: 34px;
+	text-align: right;
+}
+
+.perf-budget-warning-btn {
+	width: 24px;
+	height: 24px;
+	min-width: 24px;
+	min-height: 24px;
+	padding: 0;
+	border-radius: var(--ui_radius_sm);
+	border-width: 1px;
+	border-color: var(--ui_color_warning_badge);
+	background-color: var(--ui_color_warning_background);
+	background-image: url("editor:Icons/warning-triangle.svg");
+	background-size: 14px 14px;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: var(--ui_color_warning_badge);
+	flex-shrink: 0;
+}
+
+.perf-budget-warning-btn:hover {
+	border-color: var(--ui_color_warning_badge_hover);
+	background-color: var(--ui_color_warning_background);
+	background-image-tint: var(--ui_color_warning_badge_hover);
+}
+
+.perf-budget-warning-btn:active {
+	border-color: var(--ui_color_warning_badge_pressed);
+	background-color: var(--ui_color_warning_background);
+	background-image-tint: var(--ui_color_warning_badge_pressed);
+}

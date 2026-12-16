@@ -5,6 +5,7 @@
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/VectorOps.h"
+#include "Rendering/Camera/CameraOptics.h"
 #include "SceneView/SceneViewEvents.h"
 
 #include <cmath>
@@ -58,8 +59,8 @@ Mathematics::WorldRay RayThroughPixel(const ScenePointerCamera& camera, const Vi
         return ray;
 
     // View-local pixels to normalized device coordinates in [-1, 1], UI y down to NDC y up.
-    const float ndcX = (2.0f * viewX) / viewW - 1.0f;
-    const float ndcY = 1.0f - (2.0f * viewY) / viewH;
+    float ndcX = (2.0f * viewX) / viewW - 1.0f;
+    float ndcY = 1.0f - (2.0f * viewY) / viewH;
     const float aspect = viewW / viewH;
 
     if (camera.OrthoHeight > 0.0f)
@@ -73,6 +74,14 @@ Mathematics::WorldRay RayThroughPixel(const ScenePointerCamera& camera, const Vi
     }
 
     const float tanHalfFovY = TanHalfFieldOfView(camera);
+    if (camera.LensDistortion.Enabled)
+    {
+        const Mathematics::Vector2 distortedUv{viewX / viewW, viewY / viewH};
+        const Mathematics::Vector2 undistortedUv =
+            Rendering::UndistortScreenUv(distortedUv, aspect, tanHalfFovY, camera.LensDistortion);
+        ndcX = undistortedUv.x * 2.0f - 1.0f;
+        ndcY = 1.0f - undistortedUv.y * 2.0f;
+    }
     const float tanHalfFovX = tanHalfFovY * aspect;
     const Vector3 dirCamera = Vector3(ndcX * tanHalfFovX, ndcY * tanHalfFovY, 1.0f).NormalizeOrZero();
     ray.Direction =

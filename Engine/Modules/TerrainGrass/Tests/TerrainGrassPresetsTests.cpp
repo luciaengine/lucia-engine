@@ -6,10 +6,12 @@
 #include <gtest/gtest.h>
 
 #include "TerrainGrass/TerrainGrassPresets.h"
+#include "TerrainGrass/TerrainGrassRecipe.h"
 
 #include "Types/Color.h"
 
 #include <algorithm>
+#include <filesystem>
 
 namespace GameEngine::TerrainGrass
 {
@@ -169,6 +171,109 @@ TEST(TerrainGrassPresets, APresetWritesItsLookAndNoSceneDialAndAnEditAwayFromItR
     ApplyTerrainGrassPreset(grass, Components::TerrainGrassPreset::Custom);
     EXPECT_EQ(grass.Preset, Components::TerrainGrassPreset::Custom);
     EXPECT_EQ(grass.TipColor, 0xFF123456u);
+}
+
+TEST(TerrainGrassPresets, GrassRecipeParsesJsonNestedAndFlatAndClampsFields)
+{
+    constexpr std::string_view kJson = R"json({
+        "name": "MarshReeds",
+        "description": "Tall coastal reeds",
+        "basePreset": "Steppe",
+        "renderMode": "Blend",
+        "density": {
+            "bladesPerSquareMeter": 9999.0,
+            "range": 180.0
+        },
+        "blade": {
+            "bladeHeight": 1.35,
+            "bladeWidth": 0.04,
+            "bladeSegments": 99
+        },
+        "color": {
+            "rootColor": "auto",
+            "tipColor": "#556B2F",
+            "backlightColor": [0.6, 0.8, 0.2]
+        }
+    })json";
+
+    Components::TerrainGrass grass{};
+    GrassRecipeMetadata meta{};
+    std::string error;
+    ASSERT_TRUE(ParseTerrainGrassRecipe(kJson, grass, &meta, &error)) << error;
+    EXPECT_EQ(meta.Name, "MarshReeds");
+    EXPECT_EQ(meta.Description, "Tall coastal reeds");
+    EXPECT_EQ(meta.BasePreset, "Steppe");
+    EXPECT_EQ(grass.RenderMode, Components::TerrainGrassRenderMode::Blend);
+    EXPECT_EQ(grass.Preset, Components::TerrainGrassPreset::Custom);
+    EXPECT_LE(grass.BladesPerSquareMeter, 256.0f);
+    EXPECT_EQ(grass.BladeSegments, Components::kMaxTerrainGrassBladeSegments);
+    EXPECT_FLOAT_EQ(grass.BladeHeight, 1.35f);
+    EXPECT_EQ(grass.RootColor, Components::kTerrainGrassAutoRootColor);
+    EXPECT_EQ(grass.TipColor, 0xFF556B2Fu);
+    EXPECT_EQ(grass.BacklightColor, 0xFF99CC33u);
+}
+
+TEST(TerrainGrassPresets, GrassRecipeParsesKeyValueFormatAndRoundTripsJson)
+{
+    constexpr std::string_view kKv = R"kv(
+        # Solstice-style key = value .grass recipe
+        name = FenSedge
+        basePreset = Lawn
+        blade_height = 0.88
+        blade_width = 0.025
+        blades_per_square_meter = 42.0
+        wind_strength = 1.4
+        tip_color = #6E8B3D
+        root_color = #2E3B18
+    )kv";
+
+    Components::TerrainGrass parsed{};
+    GrassRecipeMetadata meta{};
+    std::string error;
+    ASSERT_TRUE(ParseTerrainGrassRecipe(kKv, parsed, &meta, &error)) << error;
+    EXPECT_EQ(meta.Name, "FenSedge");
+    EXPECT_FLOAT_EQ(parsed.BladeHeight, 0.88f);
+    EXPECT_FLOAT_EQ(parsed.BladesPerSquareMeter, 42.0f);
+    EXPECT_FLOAT_EQ(parsed.WindStrength, 1.4f);
+    EXPECT_EQ(parsed.TipColor, 0xFF6E8B3Du);
+    EXPECT_EQ(parsed.RootColor, 0xFF2E3B18u);
+
+    const std::string jsonText = SerializeTerrainGrassRecipe(parsed, meta);
+    Components::TerrainGrass roundTrip{};
+    GrassRecipeMetadata rtMeta{};
+    ASSERT_TRUE(ParseTerrainGrassRecipe(jsonText, roundTrip, &rtMeta, &error)) << error;
+    EXPECT_EQ(rtMeta.Name, meta.Name);
+    EXPECT_FLOAT_EQ(roundTrip.BladeHeight, parsed.BladeHeight);
+    EXPECT_FLOAT_EQ(roundTrip.BladesPerSquareMeter, parsed.BladesPerSquareMeter);
+    EXPECT_FLOAT_EQ(roundTrip.WindStrength, parsed.WindStrength);
+    EXPECT_EQ(roundTrip.TipColor, parsed.TipColor);
+    EXPECT_EQ(roundTrip.RootColor, parsed.RootColor);
+}
+
+TEST(TerrainGrassPresets, CommittedExampleGrassRecipesDiscoverAndLoad)
+{
+    const std::filesystem::path foliageDir =
+        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Apps" / "Editor" / "Assets" / "Examples" / "Foliage";
+    const auto recipes = ListTerrainGrassRecipes(foliageDir);
+    ASSERT_GE(recipes.size(), 2u);
+
+    bool foundCoastal = false;
+    bool foundAlpine = false;
+    for (const auto& info : recipes)
+    {
+        Components::TerrainGrass grass{};
+        GrassRecipeMetadata meta{};
+        std::string error;
+        ASSERT_TRUE(LoadTerrainGrassRecipeFile(info.Path, grass, &meta, &error)) << error;
+        EXPECT_GT(grass.BladesPerSquareMeter, 0.0f);
+        EXPECT_GT(grass.BladeHeight, 0.0f);
+        if (info.Name == "CoastalStormGrass")
+            foundCoastal = true;
+        if (info.Name == "AlpineMeadow")
+            foundAlpine = true;
+    }
+    EXPECT_TRUE(foundCoastal);
+    EXPECT_TRUE(foundAlpine);
 }
 
 } // namespace GameEngine::TerrainGrass

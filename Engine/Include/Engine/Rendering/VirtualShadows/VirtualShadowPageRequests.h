@@ -37,6 +37,7 @@ class VirtualShadowPageRequests
     void DeclareForView(Pipeline::ViewDeclare& view, VirtualShadowRenderFeature& feature,
                         const FeatureDeclareContext& shadows, Rendering::SamplerHandle compareSampler,
                         const Directional& directional);
+    void RequestPipelineAhead(Rendering::IDevice& device);
 
   private:
     bool EnsurePipeline(Rendering::IDevice& device);

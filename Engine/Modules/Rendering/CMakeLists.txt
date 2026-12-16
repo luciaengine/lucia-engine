@@ -302,6 +302,18 @@ if(GLSLC_EXECUTABLE)
     if(EXISTS "${GE_VOLUMETRIC_CLOUDS_SHADER_DIR}")
         list(APPEND GE_SHADER_SOURCE_DIRS "${GE_VOLUMETRIC_CLOUDS_SHADER_DIR}")
     endif()
+    set(GE_GAUSSIAN_SPLATTING_SHADER_DIR "${SHADER_SOURCE_DIR}/GaussianSplatting")
+    if(EXISTS "${GE_GAUSSIAN_SPLATTING_SHADER_DIR}")
+        list(APPEND GE_SHADER_SOURCE_DIRS "${GE_GAUSSIAN_SPLATTING_SHADER_DIR}")
+    endif()
+    set(GE_PARTICLES_SHADER_DIR "${SHADER_SOURCE_DIR}/Particles")
+    if(EXISTS "${GE_PARTICLES_SHADER_DIR}")
+        list(APPEND GE_SHADER_SOURCE_DIRS "${GE_PARTICLES_SHADER_DIR}")
+    endif()
+    set(GE_WORLD_SPACE_UI_SHADER_DIR "${SHADER_SOURCE_DIR}/WorldSpaceUI")
+    if(EXISTS "${GE_WORLD_SPACE_UI_SHADER_DIR}")
+        list(APPEND GE_SHADER_SOURCE_DIRS "${GE_WORLD_SPACE_UI_SHADER_DIR}")
+    endif()
     set(SHADER_OUTPUT_DIR ${CMAKE_BINARY_DIR}/Shaders)
     file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
 
@@ -370,6 +382,7 @@ if(GLSLC_EXECUTABLE)
         minimal_test.comp
         pc_compute.comp
         compute_write_image.comp
+        compute_rw_target.comp
         spec_constants.comp
         brdf_lut.comp
         ubo_copy.comp
@@ -516,6 +529,9 @@ if(GLSLC_EXECUTABLE)
         # rt_shadow_mask.comp uses GL_EXT_ray_query (needs SPIR-V >= 1.4); same
         # dedicated vulkan1.3/spv1.6 treatment as the scatter shader.
         list(REMOVE_ITEM COMPUTE_SHADERS rt_shadow_mask.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS restir_di_initial_rt.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS restir_di_resolve_rt.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS cluster_lod_vis_shade_bindless.comp)
         # ddgi_trace_hw.comp and ddgi_classify.comp use GL_EXT_ray_query too —
         # same reason, same treatment. The other DDGI kernels (blend/upload/
         # clear) are plain compute and stay in the generic COMPUTE_SHADERS glob.
@@ -737,6 +753,21 @@ if(GLSLC_EXECUTABLE)
             COMMENT "Compiling compute shader (vulkan1.3): rt_shadow_mask.comp")
     endif()
 
+    foreach(_rt_restir_shader IN ITEMS restir_di_initial_rt.comp restir_di_resolve_rt.comp cluster_lod_vis_shade_bindless.comp)
+        set(_rt_restir_src "")
+        foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+            if(EXISTS "${_shader_dir}/${_rt_restir_shader}")
+                set(_rt_restir_src "${_shader_dir}/${_rt_restir_shader}")
+                break()
+            endif()
+        endforeach()
+        if(_rt_restir_src)
+            ge_compile_shader(VULKAN13
+                OUTPUT ${SHADER_OUTPUT_DIR}/${_rt_restir_shader}.spv SOURCE ${_rt_restir_src}
+                COMMENT "Compiling compute shader (vulkan1.3): ${_rt_restir_shader}")
+        endif()
+    endforeach()
+
     # The terrain shadow bake's paged arm (TerrainShadowBake): the same source with
     # GE_TERRAIN_SHADOW_PAGED reads the ground through the CBT's shared page resolve,
     # CBT/cbt_page.glsl under the CBT module's shader root.
@@ -916,6 +947,7 @@ set(RENDERING_CORE_SOURCES
 	    # and compiled inline with VulkanDevice.cpp which provides the Vulkan context
 		    Source/Core/GPUScene.cpp
 		    Source/Core/GPUCulling.cpp
+		    Source/Core/RetainedTransformStream.cpp
 		    Source/Core/PrevVisibleResetTracker.cpp
 		    Source/Core/GPUDrawStreamBuilder.cpp
 		    Source/Core/GPUDrawStreamLateShadowLists.cpp
@@ -947,6 +979,7 @@ set(RENDERING_CORE_SOURCES
 	    Source/Passes/SRGBEncodePass.cpp
     Source/Passes/MsaaColorResolvePass.cpp
     Source/Passes/TemporalAAOptions.cpp
+    Source/Passes/NextGenRenderOptions.cpp
     Source/Passes/TemporalDither.cpp
     Source/Passes/TonemapPass.cpp
     Source/Passes/HdrColorFxPass.cpp
@@ -1043,6 +1076,8 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalQueryPool.cpp
     Source/Metal/MetalSubmitQueue.cpp
     Source/Metal/MetalAccelerationStructures.cpp
+    Source/Metal/MetalRasterizationRateMap.cpp
+    Source/Metal/MetalSpatialUpscaler.cpp
     Source/Metal/MetalTemporalUpscaler.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountResources.cpp
     Source/Metal/MetalIndirectCommandArena.cpp
@@ -1533,6 +1568,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(letterbox_overlay fullscreen_noinput.vert letterbox_overlay.frag)
     # Outline effect: mask draws (static, skinned, alpha-tested) and the composite.
     _ge_add_shaderpkg_graphics(outline_composite fullscreen_noinput.vert outline_composite.frag)
+    _ge_add_shaderpkg_compute(outline_tile_classify outline_tile_classify.comp)
+    _ge_add_shaderpkg_graphics(outline_tile_composite outline_tile_quad.vert outline_composite.frag)
     _ge_add_shaderpkg_graphics(outline_mask outline_mask.vert outline_mask.frag)
     _ge_add_shaderpkg_graphics(outline_mask_skinned outline_mask_skinned.vert outline_mask.frag)
     _ge_add_shaderpkg_graphics(outline_mask_alpha outline_mask_alpha.vert outline_mask_alpha.frag)
@@ -1550,6 +1587,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(sky_render_fog fullscreen_noinput.vert sky_render_fog.frag)
     _ge_add_shaderpkg_graphics(decal_projector_ms fullscreen_noinput.vert decal_projector_ms.frag)
     _ge_add_shaderpkg_graphics(decal_projector fullscreen_noinput.vert decal_projector.frag)
+    _ge_add_shaderpkg_graphics(water_ripple_pool water_ripple_pool.vert water_ripple_pool.frag)
+    _ge_add_shaderpkg_graphics(lake_surface lake_surface.vert lake_surface.frag)
     _ge_add_shaderpkg_graphics(lens_flare lens_flare.vert lens_flare.frag)
     _ge_add_shaderpkg_graphics(tilemap tilemap.vert tilemap.frag)
     _ge_add_shaderpkg_graphics(sprite2d sprite2d.vert sprite2d.frag)
@@ -1583,8 +1622,14 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(forest_placement_occlusion_cull forest_placement_occlusion_cull.comp)
     _ge_add_shaderpkg_compute(forest_splat_occlusion_cull forest_splat_occlusion_cull.comp)
     _ge_add_shaderpkg_compute(cluster_lod_cull cluster_lod_cull.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_dag_traverse cluster_lod_dag_traverse.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_build_indirect cluster_lod_build_indirect.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_sw cluster_lod_raster_sw.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_raster_hw cluster_lod_raster_hw.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_resolve cluster_lod_vis_resolve.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_classify cluster_lod_vis_classify.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_shade cluster_lod_vis_shade.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_shade_bindless cluster_lod_vis_shade_bindless.comp)
     _ge_add_shaderpkg_compute(far_resolve far_resolve.comp)
     _ge_add_shaderpkg_compute(far_dilate_jfa far_dilate_jfa.comp)
     _ge_add_shaderpkg_compute(far_dilate_apply far_dilate_apply.comp)
@@ -1655,14 +1700,15 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(volumetric_fog_integrate volumetric_fog_integrate.comp)
     _ge_add_shaderpkg_compute(volumetric_fog_temporal volumetric_fog_temporal.comp)
     _ge_add_shaderpkg_graphics(volumetric_fog_composite fullscreen_noinput.vert volumetric_fog_composite.frag)
-    _ge_add_shaderpkg_compute(volumetric_clouds_shape_noise volumetric_clouds_shape_noise.comp)
-    _ge_add_shaderpkg_compute(volumetric_clouds_detail_noise volumetric_clouds_detail_noise.comp)
-    _ge_add_shaderpkg_compute(volumetric_clouds_noise_normalize volumetric_clouds_noise_normalize.comp)
+    _ge_add_shaderpkg_compute(volumetric_clouds_field_bake volumetric_clouds_field_bake.comp)
+    _ge_add_shaderpkg_compute(volumetric_clouds_light_bake volumetric_clouds_light_bake.comp)
+    _ge_add_shaderpkg_graphics(volumetric_clouds_front_mask fullscreen_noinput.vert volumetric_clouds_front_mask.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_march fullscreen_noinput.vert volumetric_clouds_march.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_resolve fullscreen_noinput.vert volumetric_clouds_resolve.frag)
     _ge_add_shaderpkg_graphics(volumetric_clouds_composite fullscreen_noinput.vert volumetric_clouds_composite.frag)
     _ge_add_shaderpkg_compute(volumetric_clouds_shadow volumetric_clouds_shadow.comp)
     _ge_add_shaderpkg_compute(volumetric_clouds_panorama volumetric_clouds_panorama.comp)
+    _ge_add_shaderpkg_compute(compute_rw_target compute_rw_target.comp)
 
     # RT shadow-mask lane (DirectionalShadowMode::RayTraced): ray-query mask pass
     # plus its plane-aware spatial denoise (plain compute, generic glob rule).
@@ -1707,6 +1753,31 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(cluster_depth_minmax_t16 cluster_depth_minmax_t16.comp)
     _ge_add_shaderpkg_compute(cluster_depth_minmax_t8 cluster_depth_minmax_t8.comp)
     _ge_add_shaderpkg_compute(shadow_minmax_reduce shadow_minmax_reduce.comp)
+    _ge_add_shaderpkg_compute(vrs_generate vrs_generate.comp)
+    _ge_add_shaderpkg_compute(local_exposure_grid local_exposure_grid.comp)
+    _ge_add_shaderpkg_compute(local_exposure_blur local_exposure_blur.comp)
+    _ge_add_shaderpkg_compute(local_exposure_apply local_exposure_apply.comp)
+    _ge_add_shaderpkg_compute(ssss_blur ssss_blur.comp)
+    _ge_add_shaderpkg_compute(avboit_bounds avboit_bounds.comp)
+    _ge_add_shaderpkg_compute(avboit_accumulate avboit_accumulate.comp)
+    _ge_add_shaderpkg_compute(avboit_resolve avboit_resolve.comp)
+    _ge_add_shaderpkg_compute(restir_di_initial restir_di_initial.comp)
+    _ge_add_shaderpkg_compute(restir_di_initial_rt restir_di_initial_rt.comp)
+    _ge_add_shaderpkg_compute(restir_di_spatial restir_di_spatial.comp)
+    _ge_add_shaderpkg_compute(restir_di_resolve restir_di_resolve.comp)
+    _ge_add_shaderpkg_compute(restir_di_resolve_rt restir_di_resolve_rt.comp)
+    _ge_add_shaderpkg_compute(restir_di_denoise restir_di_denoise.comp)
+    _ge_add_shaderpkg_compute(gi_hashgrid_inject gi_hashgrid_inject.comp)
+    _ge_add_shaderpkg_compute(gi_hashgrid_resolve gi_hashgrid_resolve.comp)
+    _ge_add_shaderpkg_compute(gi_screen_probes_trace gi_screen_probes_trace.comp)
+    _ge_add_shaderpkg_compute(gi_screen_probes_interpolate gi_screen_probes_interpolate.comp)
+    _ge_add_shaderpkg_compute(svgf_temporal svgf_temporal.comp)
+    _ge_add_shaderpkg_compute(svgf_atrous svgf_atrous.comp)
+    _ge_add_shaderpkg_compute(restir_specular_trace restir_specular_trace.comp)
+    _ge_add_shaderpkg_compute(restir_specular_reuse restir_specular_reuse.comp)
+    _ge_add_shaderpkg_compute(restir_specular_resolve restir_specular_resolve.comp)
+    _ge_add_shaderpkg_compute(tsr_resolve tsr_resolve.comp)
+    _ge_add_shaderpkg_compute(tsr_rcas tsr_rcas.comp)
     _ge_add_shaderpkg_graphics(cluster_debug_overlay fullscreen_noinput.vert cluster_debug_overlay.frag)
     _ge_add_shaderpkg_graphics(shadow_debug_overlay fullscreen_noinput.vert shadow_debug_overlay.frag)
     _ge_add_shaderpkg_graphics(tonemap fullscreen_noinput.vert tonemap.frag)
@@ -1814,9 +1885,26 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(draw_command_scatter_compact draw_command_scatter_compact.comp)
     _ge_add_shaderpkg_compute(draw_command_scatter_stats draw_command_scatter_stats.comp)
     _ge_add_shaderpkg_compute(draw_command_scatter_compact_stats draw_command_scatter_compact_stats.comp)
+    _ge_add_shaderpkg_compute(retained_transform_scatter retained_transform_scatter.comp)
+    _ge_add_shaderpkg_compute(anim_crowd_pose_blend anim_crowd_pose_blend.comp)
+    _ge_add_shaderpkg_compute(skinned_meshlet_bounds skinned_meshlet_bounds.comp)
+    _ge_add_shaderpkg_compute(world_df_update world_df_update.comp)
+    _ge_add_shaderpkg_compute(dfao dfao.comp)
+    _ge_add_shaderpkg_compute(sun_far_shadow sun_far_shadow.comp)
+    _ge_add_shaderpkg_compute(ground_fog_sim ground_fog_sim.comp)
+    _ge_add_shaderpkg_compute(ground_fog_march ground_fog_march.comp)
+    _ge_add_shaderpkg_compute(ground_fog_filter ground_fog_filter.comp)
+    _ge_add_shaderpkg_compute(weather_contact_field weather_contact_field.comp)
+    _ge_add_shaderpkg_compute(rain_surface_splash rain_surface_splash.comp)
+    _ge_add_shaderpkg_compute(rain_drip rain_drip.comp)
+    _ge_add_shaderpkg_compute(texture_paint_brush texture_paint_brush.comp)
+    _ge_add_shaderpkg_compute(texture_paint_seam_dilate texture_paint_seam_dilate.comp)
     _ge_add_shaderpkg_compute(depth_reduce depth_reduce.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_mark virtual_shadow_mark.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_sun_mask virtual_shadow_sun_mask.comp)
+    _ge_add_shaderpkg_compute(virtual_shadow_tile_minmax virtual_shadow_tile_minmax.comp)
+    _ge_add_shaderpkg_compute(virtual_shadow_sw_raster virtual_shadow_sw_raster.comp)
+    _ge_add_shaderpkg_graphics(virtual_shadow_sw_merge fullscreen_noinput.vert virtual_shadow_sw_merge.frag)
     if(BUILD_TESTING)
         _ge_add_shaderpkg_compute(virtual_shadow_lookup_test virtual_shadow_lookup_test.comp)
         _ge_add_shaderpkg_compute(ddgi_resolve_upsample_test ddgi_resolve_upsample_test.comp)
@@ -1845,9 +1933,12 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # TAAU adds the upscale resolve variant (internal->display) + the display
     # depth reconstitution for overlay depth testing.
     _ge_add_shaderpkg_compute(taa_resolve taa_resolve.comp)
+    _ge_add_shaderpkg_compute(virtual_material_feedback virtual_material_feedback.comp)
     _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
     _ge_add_shaderpkg_compute(path_trace path_trace.comp)
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
+    _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
+    _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)
@@ -3578,7 +3669,9 @@ if(RENDERING_BUILD_TESTS)
             Tests/MetalPresentModeLogFieldTests.cpp
             Tests/MetalShippedLibraryTests.cpp
             Tests/MetalShippedPipelineTests.cpp
+            Tests/MetalSpatialUpscalerTests.cpp
             Tests/MetalTemporalUpscalerTests.cpp
+            Tests/MetalVrsTests.cpp
             Tests/MetalInvariantPositionTests.cpp
             Tests/MetalObjectLifetimeTests.cpp
             Tests/MetalCommandListAllocationTests.cpp)

@@ -2,6 +2,7 @@
 
 #include "Device.h"
 #include "Rendering/Core/ReverseZ.h"
+#include "Rendering/Core/VariableRateShading.h"
 #include "Types/Color.h"
 #include <cstdint>
 
@@ -117,6 +118,13 @@ struct RenderPassDesc
     // False: the pass records no DrawIndexedIndirectCount. The render graph sets it from the pass's indirect reads;
     // Metal then skips the indirect-count translation and asserts in debug builds on such a draw.
     bool mayDrawIndirectCount = true;
+
+    // Variable Rate Shading attachments (optional). Vulkan uses shadingRateImage + texel size;
+    // Metal uses rasterizationRateMap.
+    TextureHandle shadingRateImage = INVALID_TEXTURE_HANDLE;
+    uint32_t shadingRateTexelWidth = 0;
+    uint32_t shadingRateTexelHeight = 0;
+    const IRasterizationRateMap* rasterizationRateMap = nullptr;
 };
 
 // Lightweight capability helpers for resolve modes.
@@ -562,6 +570,15 @@ class CommandList
 
     // Depth bounds (requires depth-bounds testing support and, on some backends, appropriate dynamic state enablement)
     virtual void SetDepthBounds(float minDepth, float maxDepth) = 0;
+
+    // Variable Rate Shading per-draw rate and combiners (no-op when unsupported).
+    virtual void SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner = ShadingRateCombiner::Keep,
+                                ShadingRateCombiner imageCombiner = ShadingRateCombiner::Keep)
+    {
+        (void)rate;
+        (void)primitiveCombiner;
+        (void)imageCombiner;
+    }
 
     // Synchronization
     struct PassResourceUse

@@ -847,6 +847,34 @@ GraphicsPipelineId VolumetricFogRenderer::EnsureCompositePipeline(IDevice& devic
     return m_CompositePipelineId;
 }
 
+void VolumetricFogRenderer::RequestPipelinesAhead(
+    IDevice& device, const VolumetricFogSettings& settings,
+    const std::optional<PipelineFormatKey>& compositeKey)
+{
+    if (!m_Initialized)
+        return;
+    const std::initializer_list<std::pair<const PipelineDesc&, ComputePipelineId&>> coreCompute = {
+        {m_CullPipeline, m_CullPipelineId},
+        {m_MediaPipeline, m_MediaPipelineId},
+        {m_LightingPipeline, m_LightingPipelineId},
+        {m_IntegratePipeline, m_IntegratePipelineId},
+    };
+    for (const auto& [desc, id] : coreCompute)
+        if (const ComputePipelineId pipe = EnsureComputePipeline(device, desc, id); pipe.IsValid())
+            device.RequestComputePipeline(pipe);
+    if (settings.filterEnabled)
+        if (const ComputePipelineId pipe = EnsureComputePipeline(device, m_FilterPipeline, m_FilterPipelineId);
+            pipe.IsValid())
+            device.RequestComputePipeline(pipe);
+    if (settings.temporalEnabled && settings.temporalBlend > 0.0f)
+        if (const ComputePipelineId pipe = EnsureComputePipeline(device, m_TemporalPipeline, m_TemporalPipelineId);
+            pipe.IsValid())
+            device.RequestComputePipeline(pipe);
+    if (compositeKey)
+        if (const GraphicsPipelineId composite = EnsureCompositePipeline(device); composite.IsValid())
+            device.RequestGraphicsPipeline(composite, *compositeKey);
+}
+
 void VolumetricFogRenderer::SetSettings(ViewId viewId, const VolumetricFogSettings& settings)
 {
     PerViewState& state = m_PerView.GetOrInsert(viewId);

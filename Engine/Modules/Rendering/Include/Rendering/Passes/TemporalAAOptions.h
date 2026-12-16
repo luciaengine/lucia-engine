@@ -19,6 +19,11 @@ namespace Passes {
 bool IsTaaSubpixelCorrectionEnabled();
 void SetTaaSubpixelCorrectionEnabled(bool enabled);
 
+// Cross-platform Temporal Super-Resolution (TSR + RCAS) toggle for render-scale
+// < 1 temporal upscaling (env override GE_USE_TSR=1 or SetTemporalSuperResolutionEnabled).
+bool IsTemporalSuperResolutionEnabled();
+void SetTemporalSuperResolutionEnabled(bool enabled);
+
 } // namespace Passes
 } // namespace Rendering
 } // namespace GameEngine

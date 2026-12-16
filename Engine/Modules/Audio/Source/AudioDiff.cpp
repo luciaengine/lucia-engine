@@ -3,6 +3,8 @@
 
 #include "Audio/AudioDiff.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include "Types/LittleEndianReader.h"
 #include "Types/LittleEndianWriter.h"
 
@@ -50,7 +52,7 @@ float32 ComputeBandEnergy(std::span<const float32> samples, uint32 sampleRate,
     for (uint32 b = 0; b < bins; ++b)
     {
         const float32 frac = (static_cast<float32>(b) + 0.5f) / static_cast<float32>(bins);
-        const float32 freq = lo + (hi - lo) * frac;
+        const float32 freq = Math::Lerp(lo, hi, frac);
         const float64 omega =
             2.0 * std::numbers::pi_v<float64> * static_cast<float64>(freq) /
             static_cast<float64>(sampleRate);

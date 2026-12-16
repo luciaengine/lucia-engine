@@ -118,6 +118,7 @@ static uint32_t ImageFormatToEngineFormat(SpvImageFormat f) {
         case SpvImageFormatR8:       return static_cast<uint32_t>(TextureFormat::R8_UNORM);
         case SpvImageFormatRg8:      return static_cast<uint32_t>(TextureFormat::R8G8_UNORM);
         case SpvImageFormatR16ui:    return static_cast<uint32_t>(TextureFormat::R16_UINT);
+        case SpvImageFormatR8ui:     return static_cast<uint32_t>(TextureFormat::R8_UINT);
         default: return 0;
     }
 }

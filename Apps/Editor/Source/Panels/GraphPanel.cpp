@@ -382,7 +382,9 @@ int GetVariableFieldModifierKeys(UIElement* element)
 float ApplyVariableFieldDragPrecision(float deltaX, int mods)
 {
     if ((mods & Input::kModShift) != 0)
-        deltaX *= 0.1f;
+        return deltaX * 0.1f;
+    if ((mods & Input::kModControl) != 0)
+        return deltaX * 10.0f;
     return deltaX;
 }
 
@@ -472,7 +474,7 @@ private:
         const int mods = GetVariableFieldModifierKeys(this);
         const float adjustedDeltaX = ApplyVariableFieldDragPrecision(deltaX, mods);
         float newValue = m_ScrubStartValue + adjustedDeltaX * InspectorDrag::kInspectorDragFloatSensitivity;
-        if (Input::IsPrimaryShortcutModifier(mods))
+        if (Input::IsPrimaryShortcutModifier(mods) && (mods & Input::kModControl) == 0)
             newValue = std::round(newValue);
         SetValue(newValue);
         NotifyValueChanging();

@@ -85,6 +85,9 @@ private:
     void UpdateProjectionButtonState();
     void UpdateRotationGizmoButtonState();
     void UpdateRenderStagesButtonState();
+    void UpdatePerformanceBudgetButtonState();
+    /// Shows or hides the bottom performance budget toolbar and syncs its top-toolbar toggle.
+    void ApplyPerformanceBudgetToolbarVisible(bool visible);
     /// Shows the tool mode buttons in the floating overlay (true) or in the docked
     /// toolbar row (false), and marks the Tool Overlay toggle to match.
     void ApplyToolOverlayVisible(bool visible);
@@ -135,6 +138,7 @@ private:
     UIElement::WeakRef<Button> m_ProjectionButton;
     UIElement::WeakRef<Button> m_RotationGizmoButton;
     UIElement::WeakRef<Button> m_RenderStagesButton;
+    UIElement::WeakRef<Button> m_PerformanceBudgetButton;
 };
 
 } // namespace GameEngine

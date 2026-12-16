@@ -114,6 +114,15 @@ ge_set_output_tests(IKAllocationTests)
 ge_stage_runtime_dependencies(IKAllocationTests)
 gtest_discover_tests(IKAllocationTests)
 
+add_executable(BoneSpringTests
+    BoneSpringTests.cpp
+)
+target_compile_features(BoneSpringTests PUBLIC cxx_std_20)
+target_link_libraries(BoneSpringTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(BoneSpringTests)
+ge_stage_runtime_dependencies(BoneSpringTests)
+gtest_discover_tests(BoneSpringTests)
+
 add_executable(SkeletonProfileTests
     SkeletonProfileTests.cpp
 )

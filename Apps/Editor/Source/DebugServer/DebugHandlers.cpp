@@ -65,8 +65,7 @@
 #include "DebugServer/MaterialMipStreamDebugHandlers.h"
 #include "DebugServer/MemoryDebugHandlers.h"
 #include "DebugServer/PerformDropRequest.h"
-#include "DebugServer/ScrollSequence.h"
-#include "DebugServer/ScrollTargetResolution.h"
+#include "DebugServer/Scroll/ScrollSequence.h"
 #include "DebugServer/SkyDebugHandlers.h"
 #include "DebugServer/ThumbnailDebugHandlers.h"
 #include "DebugServer/InjectedInput.h"
@@ -1728,6 +1727,7 @@ const char* RgLayoutName(RG::RGImageLayout l)
     case RG::RGImageLayout::ShaderReadOnly:  return "ShaderReadOnly";
     case RG::RGImageLayout::TransferSrc:     return "TransferSrc";
     case RG::RGImageLayout::TransferDst:     return "TransferDst";
+    case RG::RGImageLayout::ShadingRateImage: return "ShadingRateImage";
     case RG::RGImageLayout::Present:         return "Present";
     }
     return "?";
@@ -1748,6 +1748,7 @@ const char* RgAccessName(RG::RGAccess a)
     case RG::RGAccess::IndexRead:       return "Index";
     case RG::RGAccess::VertexRead:      return "Vertex";
     case RG::RGAccess::CopySrc:         return "CopySrc";
+    case RG::RGAccess::ShadingRateImage: return "ShadingRateImage";
     case RG::RGAccess::DepthRead:       return "DepthRead";
     case RG::RGAccess::ColorLoad:       return "ColorLoad";
     case RG::RGAccess::AccelerationStructureRead: return "AccelerationStructureRead";

@@ -26,8 +26,8 @@
 #include "Inspectors/PostProcessEffects/ExposureAdjustmentEffectInspector.h"
 #include "Inspectors/PostProcessEffects/FastBlurEffectInspector.h"
 #include "Inspectors/PostProcessEffects/FilmSimulationEffectInspector.h"
-#include "Inspectors/PostProcessEffects/MotionBlurEffectInspector.h"
 #include "Inspectors/PostProcessEffects/HeatDistortionEffectInspector.h"
+#include "Inspectors/PostProcessEffects/PostProcessAdvancedEffectInspectors.h"
 #include "Inspectors/PostProcessEffects/RainSettingsEffectInspector.h"
 #include "Inspectors/PostProcessEffects/HeightFogEffectInspector.h"
 #include "Inspectors/HumanoidRigInspector.h"
@@ -38,6 +38,7 @@
 #include "Inspectors/Navigation/NavigationAgentInspector.h"
 #include "Inspectors/Navigation/NavigationSurfaceInspector.h"
 #include "Inspectors/MeshRendererInspector.h"
+#include "Inspectors/GaussianSplatRendererInspector.h"
 #include "Inspectors/ModelInspector.h"
 #include "Inspectors/NativeSourceInspector.h"
 #include "Inspectors/OceanDepthCacheSourceInspector.h"
@@ -53,7 +54,6 @@
 #include "Inspectors/ScriptInspector.h"
 #include "Inspectors/ShaderInspector.h"
 #include "Inspectors/PostProcessEffects/ShadowSettingsEffectInspector.h"
-#include "Inspectors/PostProcessEffects/PathTracingEffectInspector.h"
 #include "Inspectors/SkeletonProfileInspector.h"
 #include "Inspectors/SkinnedMeshRendererInspector.h"
 #include "Sky/SkyEnvironment/SkyEnvironmentInspector.h"
@@ -70,7 +70,7 @@
 #include "Inspectors/PostProcessEffects/VignetteEffectInspector.h"
 #include "Inspectors/PostProcessEffects/VolumetricFogEffectInspector.h"
 #include "Inspectors/WindVolumeInspector.h"
-#include "SceneView/Gizmos/PlanarBoundsGizmos.h"
+#include "SceneView/ComponentGizmoRegistry.h"
 #include "Inspectors/ForestStandInspector.h"
 #include "SceneView/SceneViewEye.h"
 #include "Terrain/TerrainHeightmapInspector.h"
@@ -89,6 +89,7 @@ void RegisterBuiltInInspectors()
 {
     RegisterTransformInspector();
     RegisterMeshRendererInspector();
+    RegisterGaussianSplatRendererInspector();
     Editor::RegisterFarRepresentationMark();
     RegisterSkinnedMeshRendererInspector();
     RegisterAnimatorInspector();
@@ -145,6 +146,7 @@ void RegisterBuiltInInspectors()
     RegisterVolumetricCloudsInspector();
     RegisterVolumetricFogEffectInspector();
     RegisterPhysicsBodyInspector();
+    RegisterPhysicsAdvancedInspectors();
     RegisterCharacterControllerInspector();
     RegisterPhysicsColliderInspectors();
     RegisterTerrainInspector();

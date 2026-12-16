@@ -1,14 +1,20 @@
 #pragma once
 
 #include <atomic>
+#include <charconv>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
 #include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 
@@ -24,6 +30,7 @@ class RGFrame;
 
 namespace GameEngine::Engine::Renderer
 {
+class MaterialSystem;
 
 // Shared BLAS pool + multi-slot TLAS plumbing for every ray-query consumer
 // (the DirectionalShadowMode::RayTraced shadow-mask lane, GI probe tracing).
@@ -214,6 +221,36 @@ class SceneAccelerationStructureService
     std::vector<uint32_t> CollectPendingDynamicRefits();
     uint32_t GetDynamicBlasSourceCount() const { return static_cast<uint32_t>(m_DynamicBlasSources.Size()); }
 
+    struct RtInstanceMaterialGPU
+    {
+        Mathematics::Vector4 AlbedoRoughness{0.65f, 0.65f, 0.65f, 0.5f};
+        Mathematics::Vector4 EmissiveMetallic{0.0f, 0.0f, 0.0f, 0.0f};
+    };
+    static_assert(sizeof(RtInstanceMaterialGPU) == 32u,
+                  "RtInstanceMaterialGPU must match std430 layout in rt_reflections_trace.comp");
+
+    struct SceneTlasBuildResult
+    {
+        uint32_t InstanceCount = 0u;
+        Rendering::BufferHandle MaterialTableBuffer{};
+        size_t MaterialTableBytes = 0u;
+        Rendering::RenderGraph::RGAccelerationStructure TlasRG{};
+        bool TlasBuilt = false;
+    };
+
+    /// Builds/updates a caller's TLAS slot plus a parallel per-instance RT material SSBO,
+    /// recording any pending BLAS builds and dirty dynamic BLAS refits into `frame`.
+    SceneTlasBuildResult DeclareSceneTlasAndMaterialsRG(Rendering::RenderGraph::RGFrame& frame,
+                                                        Rendering::TlasSlotHandle slot,
+                                                        Rendering::BufferHandle& ioInstanceBuffer,
+                                                        size_t& ioInstanceCapacity,
+                                                        Rendering::BufferHandle& ioMaterialBuffer,
+                                                        size_t& ioMaterialCapacity,
+                                                        const char* passName,
+                                                        const MaterialSystem* materials = nullptr);
+
+    void RetireBufferDeferred(Rendering::BufferHandle& buffer);
+
   private:
     // Identity of the registry entry a BLAS was derived from — see
     // RTShadowMaskService's original comment (unchanged reasoning, just no
@@ -322,5 +359,62 @@ class SceneAccelerationStructureService
     FlatMap<uint32_t, DynamicBlasSource> m_DynamicBlasSources;
     uint64_t m_FrameClock = 0;  // advanced by BeginFrame
 };
+
+inline constexpr size_t kRenderViewNameCapacity = 64u;
+
+inline void FormatViewName(char (&out)[kRenderViewNameCapacity], std::string_view prefix,
+                           uint32_t viewId, std::string_view suffix) noexcept
+{
+    char* cursor = out;
+    char* const end = out + kRenderViewNameCapacity - 1u;
+    auto appendStr = [&](std::string_view sv)
+    {
+        const size_t avail = static_cast<size_t>(end - cursor);
+        const size_t n = sv.size() < avail ? sv.size() : avail;
+        if (n > 0u)
+        {
+            std::memcpy(cursor, sv.data(), n);
+            cursor += n;
+        }
+    };
+    auto appendU32 = [&](uint32_t v)
+    {
+        auto res = std::to_chars(cursor, end, v);
+        if (res.ec == std::errc{})
+            cursor = res.ptr;
+    };
+    appendStr(prefix);
+    appendU32(viewId);
+    appendStr(suffix);
+    *cursor = '\0';
+}
+
+inline void FormatIndexedViewName(char (&out)[kRenderViewNameCapacity], std::string_view prefix,
+                                  uint32_t index, std::string_view mid, uint32_t viewId) noexcept
+{
+    char* cursor = out;
+    char* const end = out + kRenderViewNameCapacity - 1u;
+    auto appendStr = [&](std::string_view sv)
+    {
+        const size_t avail = static_cast<size_t>(end - cursor);
+        const size_t n = sv.size() < avail ? sv.size() : avail;
+        if (n > 0u)
+        {
+            std::memcpy(cursor, sv.data(), n);
+            cursor += n;
+        }
+    };
+    auto appendU32 = [&](uint32_t v)
+    {
+        auto res = std::to_chars(cursor, end, v);
+        if (res.ec == std::errc{})
+            cursor = res.ptr;
+    };
+    appendStr(prefix);
+    appendU32(index);
+    appendStr(mid);
+    appendU32(viewId);
+    *cursor = '\0';
+}
 
 }  // namespace GameEngine::Engine::Renderer

@@ -103,9 +103,48 @@
 
 namespace JobSystem { class WorkStealingThreadPool; }
 
+namespace GameEngine::GaussianSplatting
+{
+struct SplatCloud;
+}
+
 // Explicit imports from the Rendering module (CodingStyle: no namespace-scope using-directives in headers).
 namespace GameEngine::Engine::Renderer
 {
+
+struct WorldSpaceUIQuadSubmission
+{
+    uint64 EntityBits = 0;
+    uint64 OwnerToken = 0;
+    Mathematics::WorldPosition CenterWS{};
+    Mathematics::Vector3 RightDirWS{1.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 UpDirWS{0.0f, 1.0f, 0.0f};
+    float WidthMeters = 1.0f;
+    float HeightMeters = 1.0f;
+    uint32 PixelWidth = 512u;
+    uint32 PixelHeight = 512u;
+    bool DoubleSided = true;
+    bool Lit = false;
+    Mathematics::Vector4 TintOpacity{1.0f, 1.0f, 1.0f, 1.0f};
+    Rendering::TextureHandle PanelTexture{};
+    std::function<bool(Rendering::RenderGraph::RGFrame&, Rendering::RenderGraph::RGTexture)> RenderPanelFn{};
+};
+
+struct GaussianSplatSubmission
+{
+    std::shared_ptr<const GaussianSplatting::SplatCloud> Cloud;
+    Mathematics::Matrix4x4 WorldMatrix{glm::mat4(1.0f)};
+    float OpacityScale = 1.0f;
+};
+
+struct ParticleMediaStamp
+{
+    Mathematics::Vector3 PositionWS{0.0f, 0.0f, 0.0f};
+    float RadiusMeters = 1.0f;
+    float Density = 1.0f;
+    float TemperatureKelvin = 0.0f;
+    Mathematics::Vector3 ScatteringAlbedo{1.0f, 1.0f, 1.0f};
+};
 using ::GameEngine::Rendering::GPUDrawStreamBuilder;
 namespace RenderGraph = ::GameEngine::Rendering::RenderGraph;
 using ::GameEngine::Rendering::BindlessResourceManager;
@@ -845,6 +884,11 @@ class RenderServices
         Rendering::RenderGraph::RGTexture DDGIResolveIrradiance{};
         // The normal each DDGIResolveIrradiance texel was gathered for (ge_ddgiResolveGatherNormal).
         Rendering::RenderGraph::RGTexture DDGIResolveGatherNormal{};
+        // Optional Variable Rate Shading attachments applied on world & forward passes when active.
+        Rendering::RenderGraph::RGTexture ShadingRateImage{};
+        uint32_t ShadingRateTexelWidth = 16u;
+        uint32_t ShadingRateTexelHeight = 16u;
+        const Rendering::IRasterizationRateMap* RasterizationRateMap = nullptr;
         // Feature-owned MRT slices (the SSR G-buffer today). The world pass
         // attaches them verbatim and carries no knowledge of what a slice
         // stores — formats, clears and locations belong to the contributing
@@ -1155,12 +1199,19 @@ class RenderServices
                                       const VirtualMaterialViewInputs& inputs);
     bool HasVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
     bool HasRTShadowMask() const { return m_RTShadowMask != nullptr; }
+    Rendering::TlasSlotHandle GetRTShadowTlasSlot() const;
+    Rendering::RenderGraph::RGTexture GetViewRTShadowMask(
+        const Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
     void PublishPcssPyramid(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                             Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture pyramid);
     // Publish the MSM moments array the cascade passes write this frame, so the world arms declare
     // the sampled read that orders those writes before the draw. PRODUCER arms only.
     void PublishMsmMoments(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                            Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture moments);
+    /// Publish the overhead cloud transmittance map computed this frame so world arms declare the
+    /// StorageWrite->Sampled barrier before bindless shader sampling.
+    void PublishCloudShadowMapRG(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+                                 Rendering::RenderGraph::RGTexture map);
 
     // Max simultaneously-shadowed point lights per view (design §5 product call;
     // default kDefaultPointShadowBudget). Set by ShadowMapNode from its config.
@@ -1305,6 +1356,24 @@ class RenderServices
     // The declare sequence of the spine currently being declared — nodes pass
     // it to the feature-side Acquire APIs that queue CPU-readback pendings.
     uint64_t RGDeclareSeq() const { return m_FrameOrchestrator.RGDeclareSeq(); }
+
+    struct ExternalRuntimePresentResult
+    {
+        Rendering::RenderGraph::RGTexture Color{};
+        bool IsEncodedSrgb = true;
+        bool Active = false;
+    };
+    using ExternalRuntimePresentFn =
+        std::function<ExternalRuntimePresentResult(Rendering::RenderGraph::RGFrame& frame,
+                                                   uint32_t width, uint32_t height)>;
+
+    void SetExternalRuntimePresentCallback(const void* owner, ExternalRuntimePresentFn fn);
+    void ClearExternalRuntimePresentCallback(const void* owner);
+    bool HasExternalRuntimePresentCallback() const { return static_cast<bool>(m_ExternalRuntimePresentFn); }
+    ExternalRuntimePresentResult InvokeExternalRuntimePresent(Rendering::RenderGraph::RGFrame& frame,
+                                                              uint32_t width, uint32_t height) const;
+    void SetRuntimeExternalPresentManagedByEditor(bool managed) { m_RuntimeExternalPresentManagedByEditor = managed; }
+    bool IsRuntimeExternalPresentManagedByEditor() const { return m_RuntimeExternalPresentManagedByEditor; }
 
     // Small zero-filled buffer bound as a placeholder for any reflected set0
     // storage/uniform-buffer binding a render-graph node fails to wire. Keeps
@@ -1626,6 +1695,16 @@ class RenderServices
     void SetWorldVolumetricFogVolumes(uint64 worldId, std::vector<VolumetricFogLocalVolume> volumes);
     std::span<const VolumetricFogLocalVolume> GetWorldVolumetricFogVolumes(uint64 worldId) const;
     std::span<const VolumetricFogLocalVolume> GetEffectiveVolumetricFogVolumes(Rendering::ViewId viewId, uint64 worldId) const;
+
+    void SetWorldSpaceUIQuads(uint64 worldId, uint64 ownerToken, std::vector<WorldSpaceUIQuadSubmission> quads);
+    void ClearWorldSpaceUIQuadsForOwner(uint64 ownerToken);
+    std::vector<WorldSpaceUIQuadSubmission> GetWorldSpaceUIQuads(uint64 worldId) const;
+
+    void SubmitGaussianSplats(uint64 worldId, GaussianSplatSubmission submission);
+    std::span<const GaussianSplatSubmission> GetWorldGaussianSplats(uint64 worldId) const;
+
+    void SubmitParticleMediaStamp(uint64 worldId, const ParticleMediaStamp& stamp);
+    std::span<const ParticleMediaStamp> GetWorldParticleMediaStamps(uint64 worldId) const;
 
     // Write a per-view light buffer from the view's world light list, allocating
     // the buffer on first call. The buffer is bound as LightUBO for that view's
@@ -2263,11 +2342,14 @@ class RenderServices
     std::unordered_map<Rendering::ViewId, DepthPixelationViews> m_DepthPixelationViews;
     std::unordered_map<uint64, PostProcessSettings> m_WorldPostProcess;
     FlatMap<uint64, std::vector<VolumetricFogLocalVolume>> m_WorldVolumetricFogVolumes;
+    FlatMap<uint64, std::vector<WorldSpaceUIQuadSubmission>> m_WorldSpaceUIQuads;
+    FlatMap<uint64, std::vector<GaussianSplatSubmission>> m_WorldGaussianSplats;
+    FlatMap<uint64, std::vector<ParticleMediaStamp>> m_WorldParticleMediaStamps;
     static const PostProcessSettings kDefaultPostProcess;
     // Per-world resolved directional-shadow overrides (cleared at start of each frame).
     std::unordered_map<uint64, ResolvedShadowSettings> m_WorldShadowSettings;
     static const ResolvedShadowSettings kDefaultShadowSettings;
-    std::unordered_map<uint64, ResolvedPathTracingSettings> m_WorldPathTracingSettings;
+    FlatMap<uint64, ResolvedPathTracingSettings> m_WorldPathTracingSettings;
     static const ResolvedPathTracingSettings kDefaultPathTracingSettings;
 
     // This frame's mover instances (see FrameMoverRecord above). The mutex
@@ -2315,6 +2397,7 @@ class RenderServices
         Rendering::RenderGraph::RGTexture AreaShadowMap{};  // pool import
         Rendering::RenderGraph::RGTexture SpotShadowMap{};  // pool import
         Rendering::RenderGraph::RGTexture PointShadowMap{}; // pool import, budget*6 atlas layers (M1)
+        Rendering::RenderGraph::RGTexture CloudShadowMap{}; // overhead volumetric cloud transmittance map
         // IBL bake outputs (engine-shared, feature-owned physicals). Imported here
         // ONCE per (view, frame); dedup-by-handle lands these on the SAME ids the
         // IBLGen bake's writes produced, forming the bake->world StorageWrite->Sampled
@@ -2349,6 +2432,13 @@ class RenderServices
         Rendering::RenderGraph::RGFrame::TypedUpload<DeformationMotionParamsGPU>
             DeformationMotion{};
         Rendering::RenderGraph::RGFrame::TypedUpload<SpotShadowDataGPU> SpotShadowData{};
+        struct WaterRipplePoolGPU
+        {
+            Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
+            Mathematics::Vector4 WaterParams{0.0f, 1.0f, 2.0f, 0.0f};
+        };
+        Rendering::RenderGraph::RGTexture WaterRipplePoolTex{};
+        Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).
         struct UploadedBuffer
@@ -2691,6 +2781,10 @@ class RenderServices
         uint64_t NextHandle = 1;
     };
     std::shared_ptr<DrawProducerBlock> m_DrawProducers = std::make_shared<DrawProducerBlock>();
+
+    const void* m_ExternalRuntimePresentOwner = nullptr;
+    ExternalRuntimePresentFn m_ExternalRuntimePresentFn;
+    bool m_RuntimeExternalPresentManagedByEditor = false;
 };
 
 } // namespace Engine::Renderer

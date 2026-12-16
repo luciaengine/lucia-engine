@@ -51,7 +51,7 @@ GraphParamSpec ChoiceParam(std::string name, std::string def, std::vector<std::s
     return p;
 }
 
-GraphParamSpec ColorParam(std::string name, std::array<float32, 4> def)
+GraphParamSpec ColorParam(std::string name, ColorLinear def)
 {
     GraphParamSpec p;
     p.Name = std::move(name);
@@ -59,6 +59,15 @@ GraphParamSpec ColorParam(std::string name, std::array<float32, 4> def)
     p.DefaultValue.Kind = GraphParamKind::Color;
     p.DefaultValue.ColorValue = def;
     return p;
+}
+
+ColorLinear ReadJsonColor(const nlohmann::json& j)
+{
+    return ColorLinear(
+        j[0].get<float32>(),
+        j[1].get<float32>(),
+        j[2].get<float32>(),
+        j.size() > 3u ? j[3].get<float32>() : 1.0f);
 }
 
 GraphParamSpec StopsParam(std::string name)
@@ -317,16 +326,15 @@ bool ParseMaterialGraphJson(std::string_view jsonText, MaterialGraphDocument& ou
     {
         const auto& m = root["material"];
         if (m.contains("baseColor") && m["baseColor"].is_array() && m["baseColor"].size() >= 3u)
-        {
-            for (size_t i = 0; i < std::min<size_t>(4u, m["baseColor"].size()); ++i)
-                doc.Material.BaseColor[i] = m["baseColor"][i].get<float32>();
-        }
+            doc.Material.BaseColor = ReadJsonColor(m["baseColor"]);
         doc.Material.Metallic = m.value("metallic", 0.0f);
         doc.Material.Roughness = m.value("roughness", 0.5f);
         if (m.contains("emissive") && m["emissive"].is_array() && m["emissive"].size() >= 3u)
         {
-            for (size_t i = 0; i < 3u; ++i)
-                doc.Material.Emissive[i] = m["emissive"][i].get<float32>();
+            doc.Material.Emissive = Mathematics::Vector3(
+                m["emissive"][0].get<float32>(),
+                m["emissive"][1].get<float32>(),
+                m["emissive"][2].get<float32>());
         }
         doc.Material.EmissiveStrength = m.value("emissiveStrength", 1.0f);
         doc.Material.NormalScale = m.value("normalScale", 1.0f);
@@ -336,8 +344,9 @@ bool ParseMaterialGraphJson(std::string_view jsonText, MaterialGraphDocument& ou
         doc.Material.DoubleSided = m.value("doubleSided", false);
         if (m.contains("size") && m["size"].is_array() && m["size"].size() >= 2u)
         {
-            doc.Material.WorldSizeMeters[0] = m["size"][0].get<float32>();
-            doc.Material.WorldSizeMeters[1] = m["size"][1].get<float32>();
+            doc.Material.WorldSizeMeters = Mathematics::Vector2(
+                m["size"][0].get<float32>(),
+                m["size"][1].get<float32>());
         }
         doc.Material.Parallax = m.value("parallax", 0.0f);
     }
@@ -422,9 +431,7 @@ bool ParseMaterialGraphJson(std::string_view jsonText, MaterialGraphDocument& ou
                         outError = "Expected RGBA array for '" + pname + "'";
                         return false;
                     }
-                    parsed.ColorValue = {0.0f, 0.0f, 0.0f, 1.0f};
-                    for (size_t i = 0; i < std::min<size_t>(4u, pval.size()); ++i)
-                        parsed.ColorValue[i] = pval[i].get<float32>();
+                    parsed.ColorValue = ReadJsonColor(pval);
                     break;
                 case GraphParamKind::Stops:
                     if (!pval.is_array() || pval.empty())
@@ -437,11 +444,7 @@ bool ParseMaterialGraphJson(std::string_view jsonText, MaterialGraphDocument& ou
                         GradientStop stop;
                         stop.Position = s.value("pos", s.value("position", 0.0f));
                         if (s.contains("color") && s["color"].is_array() && s["color"].size() >= 3u)
-                        {
-                            stop.Color = {0.0f, 0.0f, 0.0f, 1.0f};
-                            for (size_t i = 0; i < std::min<size_t>(4u, s["color"].size()); ++i)
-                                stop.Color[i] = s["color"][i].get<float32>();
-                        }
+                            stop.Color = ReadJsonColor(s["color"]);
                         parsed.StopsValue.push_back(stop);
                     }
                     break;

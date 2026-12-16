@@ -1,0 +1,59 @@
+#version 460
+
+// Per-frame temporal decay and eviction pass for PathTracingService's
+// world-space spatial hash radiance cache.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct GE_PTRadCacheEntry
+{
+    uvec4 KeyAndRgb;    // x = 32-bit key (0 = empty), yzw = fixed-point RGB * 1024
+    uvec4 CountAndMeta; // x = sampleCount, y = lastFrame, z = 0, w = 0
+};
+
+layout(std140, set = 0, binding = 0) uniform PtCacheDecayParams
+{
+    uvec4 uParams; // x = entryCount, y = frameIndex, z = hardReset, w = fastDecay
+};
+
+layout(std430, set = 0, binding = 1) buffer PTRadianceCacheBuffer
+{
+    GE_PTRadCacheEntry ge_ptRadCache[];
+};
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uParams.x)
+        return;
+
+    if (uParams.z != 0u)
+    {
+        ge_ptRadCache[idx].KeyAndRgb = uvec4(0u);
+        ge_ptRadCache[idx].CountAndMeta = uvec4(0u);
+        return;
+    }
+
+    uvec4 km = ge_ptRadCache[idx].CountAndMeta;
+    uint key = ge_ptRadCache[idx].KeyAndRgb.x;
+    if (key == 0u || km.x == 0u || (uParams.y - km.y) > 12u)
+    {
+        ge_ptRadCache[idx].KeyAndRgb = uvec4(0u);
+        ge_ptRadCache[idx].CountAndMeta = uvec4(0u);
+        return;
+    }
+
+    uint thresh = (uParams.w != 0u) ? 2u : 4u;
+    if (km.x > thresh)
+    {
+        uvec4 kr = ge_ptRadCache[idx].KeyAndRgb;
+        uint num = (uParams.w != 0u) ? 12u : 15u;
+        uint den = 16u;
+        kr.y = (kr.y * num) / den;
+        kr.z = (kr.z * num) / den;
+        kr.w = (kr.w * num) / den;
+        uint newCnt = max(1u, (km.x * num) / den);
+        ge_ptRadCache[idx].KeyAndRgb = kr;
+        ge_ptRadCache[idx].CountAndMeta.x = newCnt;
+    }
+}

@@ -73,6 +73,16 @@ Dropdown* AddMaterialBlendRow(UIElement* parent, const MaterialDocument& doc);
 // material without a modifier.
 void AddMaterialDeformationRows(UIElement* parent, const Engine::Renderer::Material& runtime);
 
+// Persists an edited MaterialDocument (`updatedDoc`) through the inspector's undo/redo save path.
+using SaveMaterialDocumentFn =
+    std::function<void(const MaterialDocument& updatedDoc, const std::string& stepName, const std::string& rowTitle)>;
+
+// Appends the Virtual Material collapsible section: editable `.vmat` bundle path, bundle id
+// and live residency diagnostics readout, plus a "Cook .vmat Bundle" action button.
+void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, const MaterialDocument& doc,
+                                       const SaveMaterialDocumentFn& saveDoc);
+
+
 // Makes a slider row inactive: its value is unused in the material's current state (Relief Depth
 // while the relief is refused), so the row stays, showing the value, but takes no edit and reads as
 // switched off. The row, its label, its slider and its typed field each carry the disabled state,

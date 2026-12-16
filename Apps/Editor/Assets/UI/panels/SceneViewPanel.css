@@ -20,6 +20,19 @@
 	border-bottom-color: var(--ui_color_border);
 }
 
+.sceneview-bottom-toolbar {
+	justify-content: flex-start;
+	border-bottom-width: 0;
+	border-top-width: 1px;
+	border-top-color: var(--ui_color_border);
+	border-radius: 0px 0px 6px 6px;
+	padding: 3px 6px 4px 6px;
+}
+
+.sceneview-bottom-toolbar.hidden {
+	display: none;
+}
+
 .sceneview-toolbar-buttons {
 	display: flex;
 	flex-direction: row;
@@ -597,6 +610,13 @@ button.camera-settings-icon,
 
 .render-stages-icon {
 	background-image: url("editor:Icons/stats.svg");
+	background-size: 16px 16px;
+	background-repeat: no-repeat;
+	background-position: center;
+}
+
+.performance-budget-icon {
+	background-image: url("editor:Icons/SettingsPerformance.svg");
 	background-size: 16px 16px;
 	background-repeat: no-repeat;
 	background-position: center;

@@ -1,9 +1,12 @@
 #pragma once
 
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Ocean/WaterRippleSimulation.h"
+#include "Rendering/Core/Device.h"
 #include "Rendering/Core/Handle.h"
+#include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/FlatMap.h"
 
@@ -16,6 +19,10 @@
 namespace GameEngine::Engine::Renderer
 {
 class RenderServices;
+namespace Pipeline
+{
+struct ViewDeclare;
+}
 }
 
 namespace GameEngine::Ocean
@@ -50,13 +57,14 @@ struct WaterRippleGpuBinding
     Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
     /// (waterY, maxAmplitude, normalStrength, peakAmplitude)
     Mathematics::Vector4 WaterParams{0.0f, 0.25f, 2.0f, 0.0f};
+    float InteractionHeightBand = 1.0f;
     uint64_t Revision = 0u;
     bool UploadedThisFrame = false;
 };
 
 /// Per-world shallow-water pool ripple feature: manages WaterRippleSimulation instances keyed by
-/// (worldId, poolEntityBits), steps active pools, skips quiescent pools, and uploads RGBA8_UNORM
-/// normal+height textures lazily via RenderGraph.
+/// (worldId, poolEntityBits), steps active pools, skips quiescent pools, uploads RGBA8_UNORM
+/// normal+height textures lazily via RenderGraph, and renders active pools into the view.
 class WaterRippleFeature final : public Engine::Renderer::IRenderFeature
 {
 public:
@@ -73,9 +81,20 @@ public:
     float SampleHeightWorld(uint64_t worldId, uint64_t poolEntityBits, float worldX, float worldZ) const;
     uint64_t GetRevision(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPool(uint64_t worldId, uint64_t poolEntityBits) const;
+    bool HasPoolsInWorld(uint64_t worldId) const;
 
     bool DeclareUploadRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                          uint64_t poolEntityBits, WaterRippleGpuBinding& outBinding);
+    bool DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                             std::vector<WaterRippleGpuBinding>& outBindings);
+    bool DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                     const Mathematics::Vector3& focusPosWS, WaterRippleGpuBinding& outBinding);
+
+    /// Pre-warms the shallow-water pool graphics pipeline for `formats`.
+    void RequestPoolRenderPipeline(Rendering::IDevice& device, const Rendering::PipelineFormatKey& formats);
+    /// Uploads active pools for `d.View.worldId` and renders their displaced shallow-water surfaces
+    /// into `d.ViewColor` (depth-tested against `d.ViewDepth`).
+    void DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDeclare& d);
 
 private:
     struct PoolKey
@@ -99,9 +118,19 @@ private:
         Rendering::TextureHandle LastPhysicalHandle{};
     };
 
+    bool DeclarePoolUploadLocked(Rendering::RenderGraph::RGFrame& frame, Rendering::IDevice& device,
+                                 PoolState& state, WaterRippleGpuBinding& outBinding);
+    bool EnsureRenderPipeline(Rendering::IDevice& device);
+
     Engine::Renderer::RenderServices* m_Services = nullptr;
     mutable std::mutex m_Mutex;
     FlatMap<PoolKey, PoolState> m_Pools;
+
+    Rendering::IDevice* m_PipelineDevice = nullptr;
+    Rendering::GraphicsPipelineId m_PoolPipelineId{};
+    Rendering::DescriptorSetDesc m_PoolSet0Desc{};
+    bool m_PipelineAttempted = false;
+    bool m_PipelineReady = false;
 };
 
 } // namespace GameEngine::Ocean

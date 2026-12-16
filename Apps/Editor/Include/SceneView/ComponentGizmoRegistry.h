@@ -42,4 +42,7 @@ private:
     std::vector<std::pair<ECS::ComponentTypeId, ComponentGizmoDraw>> m_Draws;
 };
 
+/// Registers Scene View gizmos for ContactShadowReceiver and WaterRipplePool.
+void RegisterPlanarBoundsGizmos();
+
 } // namespace GameEngine::Editor::SceneTools

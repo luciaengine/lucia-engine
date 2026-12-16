@@ -1,7 +1,8 @@
 #include "ThreeJsRuntimePlugin.h"
 
+#include "Core/ThreeJsRuntimeSystem.h"
 #include "Core/ThreeJsSceneSchema.h"
-#include "Core/ThreeJsSession.h"
+#include "ECS/SystemScheduling.h"
 #include "PluginAPI/EnginePlugin.h"
 
 namespace GameEngine::ThreeJsRuntime
@@ -22,12 +23,24 @@ public:
 
     void RegisterSceneSchemas() override { RegisterThreeJsSceneSchema(); }
 
+    void AddSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
+                              Plugins::EnginePluginContext& context) override
+    {
+        builder.Add<ThreeJsRuntimeSystem>("ThreeJsRuntime", ECS::SystemPhase::Early, 0, {},
+                                          context.RenderServices);
+    }
+
     void OnRuntimeInitialized(Plugins::EnginePluginContext& context) override
     {
         m_RenderServices = context.RenderServices;
     }
 
-    void OnRuntimeShutdown() override { m_RenderServices = nullptr; }
+    void OnRuntimeShutdown() override
+    {
+        if (m_RenderServices)
+            m_RenderServices->ClearExternalRuntimePresentCallback(nullptr);
+        m_RenderServices = nullptr;
+    }
 
 private:
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;

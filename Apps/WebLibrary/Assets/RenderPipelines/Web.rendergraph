@@ -266,118 +266,46 @@
     },
     {
       "enabled": true,
-      "id": "CloudShapeNoiseBake",
-      "buffers": {
-        "NoiseMinMax": "CloudShapeNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageWrite"
-      },
-      "dispatch": {
-        "x": 16,
-        "y": 16,
-        "z": 16
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_shape_noise.shaderpkg",
-      "targetTexture": "CloudShapeNoise",
-      "type": "ComputeShader"
-    },
-    {
-      "enabled": true,
-      "id": "CloudShapeNoiseNormalize",
-      "buffers": {
-        "NoiseMinMax": "CloudShapeNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageRead"
-      },
-      "dispatch": {
-        "x": 16,
-        "y": 16,
-        "z": 16
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
-      "targetTexture": "CloudShapeNoise",
-      "targetTextureReadWrite": true,
-      "type": "ComputeShader",
-      "shaderSourceOverrides": {
-        "wgsl": null
-      }
-    },
-    {
-      "enabled": true,
-      "id": "CloudDetailNoiseBake",
-      "buffers": {
-        "NoiseMinMax": "CloudDetailNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageWrite"
-      },
-      "dispatch": {
-        "x": 4,
-        "y": 4,
-        "z": 4
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_detail_noise.shaderpkg",
-      "targetTexture": "CloudDetailNoise",
-      "type": "ComputeShader"
-    },
-    {
-      "enabled": true,
-      "id": "CloudDetailNoiseNormalize",
-      "buffers": {
-        "NoiseMinMax": "CloudDetailNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageRead"
-      },
-      "dispatch": {
-        "x": 4,
-        "y": 4,
-        "z": 4
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
-      "targetTexture": "CloudDetailNoise",
-      "targetTextureReadWrite": true,
-      "type": "ComputeShader",
-      "shaderSourceOverrides": {
-        "wgsl": null
-      }
-    },
-    {
-      "enabled": true,
       "id": "VolumetricCloudsParamsUpload",
       "buffer": "CloudParams",
       "type": "VolumetricCloudsParamsUpload"
     },
     {
       "enabled": true,
+      "id": "VolumetricCloudsVolume",
+      "cloudParams": "CloudParams",
+      "shapeNoise": "CloudShapeNoise",
+      "detailNoise": "CloudDetailNoise",
+      "weatherMap": "CloudWeatherMap",
+      "blueNoise": "CloudBlueNoise",
+      "nearField": "CloudNearField",
+      "nearLight": "CloudNearLight",
+      "farField": "CloudFarField",
+      "farLight": "CloudFarLight",
+      "type": "VolumetricCloudsVolume"
+    },
+    {
+      "enabled": true,
       "id": "VolumetricCloudsMarch",
       "inputs": {
         "uDepth": "View.DepthResolved",
-        "uShapeNoise": "CloudShapeNoise",
-        "uDetailNoise": "CloudDetailNoise"
+        "uNearField": "CloudNearField",
+        "uNearLight": "CloudNearLight",
+        "uFarField": "CloudFarField",
+        "uFarLight": "CloudFarLight",
+        "uDetailNoise": "CloudDetailNoise",
+        "uWeatherMap": "CloudWeatherMap",
+        "uBlueNoise": "CloudBlueNoise"
       },
       "inputUsages": {
         "uDepth": "Sampled",
-        "uShapeNoise": "Sampled",
-        "uDetailNoise": "Sampled"
+        "uNearField": "Sampled",
+        "uNearLight": "Sampled",
+        "uFarField": "Sampled",
+        "uFarLight": "Sampled",
+        "uDetailNoise": "Sampled",
+        "uWeatherMap": "Sampled",
+        "uBlueNoise": "Sampled"
       },
       "buffers": {
         "ViewParams": "ViewParams",
@@ -387,18 +315,6 @@
         "ViewParams": "ConstantBuffer",
         "CloudParams": "ConstantBuffer"
       },
-      "shaderSourceOverrides": {
-        "wgsl": {
-          "buffers": {
-            "ShapeNoiseMinMax": "CloudShapeNoiseMinMax",
-            "DetailNoiseMinMax": "CloudDetailNoiseMinMax"
-          },
-          "bufferUsages": {
-            "ShapeNoiseMinMax": "StorageRead",
-            "DetailNoiseMinMax": "StorageRead"
-          }
-        }
-      },
       "output": "CloudMarch",
       "ppOverrides": true,
       "pushConstants": {
@@ -406,8 +322,13 @@
       },
       "samplers": {
         "uDepth": "LinearClamp",
-        "uShapeNoise": "LinearRepeat",
-        "uDetailNoise": "LinearRepeat"
+        "uNearField": "LinearClamp",
+        "uNearLight": "LinearClamp",
+        "uFarField": "LinearClamp",
+        "uFarLight": "LinearClamp",
+        "uDetailNoise": "LinearRepeat",
+        "uWeatherMap": "LinearRepeat",
+        "uBlueNoise": "PointClamp"
       },
       "shaderPkg": "Shaders/volumetric_clouds_march.shaderpkg",
       "skipWhen": {
@@ -419,7 +340,11 @@
       "enabled": true,
       "id": "VolumetricCloudsResolve",
       "inputs": {
-        "uMarch": "CloudMarch"
+        "uMarch": "CloudMarch",
+        "uDepth": "View.DepthResolved"
+      },
+      "inputUsages": {
+        "uDepth": "Sampled"
       },
       "buffers": {
         "ViewParams": "ViewParams",
@@ -435,7 +360,8 @@
       },
       "samplers": {
         "uMarch": "LinearClamp",
-        "uHistory": "LinearClamp"
+        "uHistory": "LinearClamp",
+        "uDepth": "LinearClamp"
       },
       "temporalHistory": {
         "binding": "uHistory",
@@ -447,6 +373,30 @@
         "volumetricCloudsActive": 0.0
       },
       "type": "TemporalFullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricCloudsFrontMask",
+      "inputs": {
+        "uClouds": "CloudResolve"
+      },
+      "buffers": {
+        "ViewParams": "ViewParams",
+        "CloudParams": "CloudParams"
+      },
+      "bufferUsages": {
+        "ViewParams": "ConstantBuffer",
+        "CloudParams": "ConstantBuffer"
+      },
+      "output": "CloudFrontMask",
+      "samplers": {
+        "uClouds": "LinearClamp"
+      },
+      "shaderPkg": "Shaders/volumetric_clouds_front_mask.shaderpkg",
+      "skipWhen": {
+        "volumetricCloudsActive": 0.0
+      },
+      "type": "FullscreenShader"
     },
     {
       "enabled": true,
@@ -496,7 +446,7 @@
       "type": "VolumetricFog"
     },
     {
-      "clouds": "CloudResolve",
+      "clouds": "CloudFrontMask",
       "draws": [
         "lateTransparents"
       ],
@@ -2273,67 +2223,14 @@
   ],
   "pipelineName": "Web Library",
   "resources": {
-    "CloudShapeNoise": {
-      "extent": {
-        "width": 128,
-        "height": 128,
-        "depth": 128
-      },
-      "format": "R16G16B16A16_FLOAT",
-      "kind": "Texture",
-      "scope": "Frame",
-      "size": {
-        "variables": {}
-      },
-      "usage": [
-        "Storage",
-        "ShaderResource"
-      ]
-    },
-    "CloudDetailNoise": {
-      "extent": {
-        "width": 32,
-        "height": 32,
-        "depth": 32
-      },
-      "format": "R16G16B16A16_FLOAT",
-      "kind": "Texture",
-      "scope": "Frame",
-      "size": {
-        "variables": {}
-      },
-      "usage": [
-        "Storage",
-        "ShaderResource"
-      ]
-    },
-    "CloudShapeNoiseMinMax": {
-      "kind": "Buffer",
-      "memoryUsage": "DeviceLocal",
-      "scope": "Frame",
-      "size": {
-        "bytes": 32,
-        "variables": {}
-      },
-      "usage": [
-        "Storage"
-      ],
-      "zeroOnCreate": true
-    },
-    "CloudDetailNoiseMinMax": {
-      "kind": "Buffer",
-      "memoryUsage": "DeviceLocal",
-      "scope": "Frame",
-      "size": {
-        "bytes": 32,
-        "variables": {}
-      },
-      "usage": [
-        "Storage"
-      ],
-      "zeroOnCreate": true
-    },
     "CloudMarch": {
+      "extent": {
+        "basis": "resolve",
+        "scale": [
+          0.5,
+          0.5
+        ]
+      },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
       "scope": "PerView",
@@ -2346,6 +2243,25 @@
       ]
     },
     "CloudResolve": {
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "CloudFrontMask": {
+      "extent": {
+        "basis": "resolve",
+        "scale": [
+          0.5,
+          0.5
+        ]
+      },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
       "scope": "PerView",

@@ -142,6 +142,7 @@ class RTShadowMaskService
     // Diagnostics for tests / status queries.
     uint32_t GetBlasCount() const;
     uint32_t GetLastTlasInstanceCount() const { return m_LastInstanceCount; }
+    Rendering::TlasSlotHandle GetTlasSlot() const { return m_TlasSlot; }
 
   private:
     friend struct RTShadowMaskServiceTestAccess;

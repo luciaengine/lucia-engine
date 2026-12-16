@@ -1,0 +1,195 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uNoisyIn;
+layout(set = 0, binding = 1) uniform sampler2D uPrevColor;
+layout(set = 0, binding = 2) uniform sampler2D uPrevMoments;
+layout(set = 0, binding = 3) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 4) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 5) uniform sampler2D uMotionVectors;
+layout(set = 0, binding = 6) uniform sampler2D uPrevWorldPosDepth;
+layout(set = 0, binding = 7) uniform sampler2D uPrevNormalRoughness;
+
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D oAccumColor;
+layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D oAccumMoments;
+
+layout(push_constant) uniform SvgfTemporalPC
+{
+    uvec2 screenSize;
+    uint hasHistory;
+    float minAlpha;
+    float minMomentsAlpha;
+    float maxHistoryLen;
+    float depthThresh;
+    float normalThresh;
+    float planeThresh;
+    float _pad0;
+} pc;
+
+float GE_SvgfLuminance(vec3 c)
+{
+    return dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+}
+
+bool GE_SvgfTapValid(
+    vec3 curPos,
+    vec3 curN,
+    float curZ,
+    vec4 prevWD,
+    vec4 prevNR)
+{
+    if (prevWD.w <= 0.0)
+        return false;
+
+    const float relDepthDiff = abs(prevWD.w - curZ) / max(curZ, 1e-3);
+    if (relDepthDiff > pc.depthThresh)
+        return false;
+
+    const float prevNLen = length(prevNR.xyz);
+    if (prevNLen < 0.1)
+        return false;
+    const vec3 prevN = prevNR.xyz / prevNLen;
+    if (dot(curN, prevN) < pc.normalThresh)
+        return false;
+
+    const float planeDist = abs(dot(curPos - prevWD.xyz, curN)) / max(curZ, 1e-3);
+    if (planeDist > pc.planeThresh)
+        return false;
+
+    return true;
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.screenSize.x) || pixel.y >= int(pc.screenSize.y))
+        return;
+
+    const vec3 noisy = max(texelFetch(uNoisyIn, pixel, 0).rgb, vec3(0.0));
+    const vec4 curWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const vec4 curNR = texelFetch(uNormalRoughness, pixel, 0);
+    const float curNLen = length(curNR.xyz);
+
+    if (curWD.w <= 0.0 || curNLen < 0.1)
+    {
+        imageStore(oAccumColor, pixel, vec4(noisy, 0.0));
+        imageStore(oAccumMoments, pixel, vec4(0.0));
+        return;
+    }
+
+    const vec3 curPos = curWD.xyz;
+    const vec3 curN = curNR.xyz / curNLen;
+    const float curZ = curWD.w;
+    const float luma = GE_SvgfLuminance(noisy);
+
+    vec3 accumColor = noisy;
+    vec2 accumMoments = vec2(luma, luma * luma);
+    float historyLen = 1.0;
+    bool accepted = false;
+
+    if (pc.hasHistory != 0u)
+    {
+        const vec2 uv = (vec2(pixel) + vec2(0.5)) / vec2(pc.screenSize);
+        const vec2 motion = texelFetch(uMotionVectors, pixel, 0).xy;
+        const vec2 prevUV = uv - motion;
+        if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0)
+        {
+            const vec2 prevPixelF = prevUV * vec2(pc.screenSize) - vec2(0.5);
+            const ivec2 basePx = ivec2(floor(prevPixelF));
+            const vec2 f = prevPixelF - vec2(basePx);
+            const float bilinearWeights[4] = float[4](
+                (1.0 - f.x) * (1.0 - f.y),
+                f.x * (1.0 - f.y),
+                (1.0 - f.x) * f.y,
+                f.x * f.y
+            );
+            const ivec2 offsets[4] = ivec2[4](
+                ivec2(0, 0),
+                ivec2(1, 0),
+                ivec2(0, 1),
+                ivec2(1, 1)
+            );
+
+            vec3 histSum = vec3(0.0);
+            vec4 momSum = vec4(0.0);
+            float wSum = 0.0;
+            const ivec2 maxPx = ivec2(pc.screenSize) - ivec2(1);
+
+            for (int i = 0; i < 4; ++i)
+            {
+                const ivec2 q = clamp(basePx + offsets[i], ivec2(0), maxPx);
+                const vec4 prevWD = texelFetch(uPrevWorldPosDepth, q, 0);
+                const vec4 prevNR = texelFetch(uPrevNormalRoughness, q, 0);
+                if (GE_SvgfTapValid(curPos, curN, curZ, prevWD, prevNR))
+                {
+                    const float w = bilinearWeights[i];
+                    histSum += max(texelFetch(uPrevColor, q, 0).rgb, vec3(0.0)) * w;
+                    momSum += texelFetch(uPrevMoments, q, 0) * w;
+                    wSum += w;
+                }
+            }
+
+            if (wSum > 1e-4)
+            {
+                const float invW = 1.0 / wSum;
+                const vec3 histColor = histSum * invW;
+                const vec4 prevMom = momSum * invW;
+
+                historyLen = min(prevMom.b + 1.0, max(pc.maxHistoryLen, 1.0));
+                const float colorAlpha = max(1.0 / historyLen, clamp(pc.minAlpha, 0.01, 1.0));
+                const float momAlpha = max(1.0 / historyLen, clamp(pc.minMomentsAlpha, 0.01, 1.0));
+
+                accumColor = mix(histColor, noisy, colorAlpha);
+                accumMoments.x = mix(prevMom.r, luma, momAlpha);
+                accumMoments.y = mix(prevMom.g, luma * luma, momAlpha);
+                accepted = true;
+            }
+        }
+    }
+
+    float variance = max(0.0, accumMoments.y - accumMoments.x * accumMoments.x);
+
+    // For disoccluded or early frames, augment temporal variance with local 3x3 spatial variance (SVGF 4.1).
+    if (!accepted || historyLen < 4.0)
+    {
+        float sumM1 = 0.0;
+        float sumM2 = 0.0;
+        float wTotal = 0.0;
+        const ivec2 maxPx = ivec2(pc.screenSize) - ivec2(1);
+        for (int dy = -1; dy <= 1; ++dy)
+        {
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                const ivec2 q = clamp(pixel + ivec2(dx, dy), ivec2(0), maxPx);
+                const vec4 qWD = texelFetch(uWorldPosDepth, q, 0);
+                const vec4 qNR = texelFetch(uNormalRoughness, q, 0);
+                if (qWD.w > 0.0 && length(qNR.xyz) > 0.1)
+                {
+                    const float relZ = abs(qWD.w - curZ) / max(curZ, 1e-3);
+                    const float ndot = dot(curN, normalize(qNR.xyz));
+                    if (relZ < pc.depthThresh && ndot > pc.normalThresh)
+                    {
+                        const float qLuma = GE_SvgfLuminance(texelFetch(uNoisyIn, q, 0).rgb);
+                        sumM1 += qLuma;
+                        sumM2 += qLuma * qLuma;
+                        wTotal += 1.0;
+                    }
+                }
+            }
+        }
+        if (wTotal > 1.0)
+        {
+            const float spatialMean = sumM1 / wTotal;
+            const float spatialVar = max(0.0, (sumM2 / wTotal) - spatialMean * spatialMean);
+            variance = max(variance, spatialVar);
+        }
+        else if (!accepted)
+        {
+            variance = max(variance, 1.0);
+        }
+    }
+
+    imageStore(oAccumColor, pixel, vec4(accumColor, variance));
+    imageStore(oAccumMoments, pixel, vec4(accumMoments.x, accumMoments.y, historyLen, variance));
+}

@@ -40,6 +40,15 @@ void PathTracingNode::Declare(RenderPipelineInstance& /*instance*/, const Pipeli
 {
 }
 
+void PathTracingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    const ResolvedPathTracingSettings& pt = ahead.Services.GetWorldPathTracingSettings(ahead.View.worldId);
+    PathTracingService* ptService = ahead.Services.GetPathTracingService();
+    if (!pt.Enabled || !ptService || !ahead.Services.Views().FindCameraData(ahead.View.cameraId))
+        return;
+    ptService->RequestPipelinesAhead(pt);
+}
+
 void PathTracingNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture source = d.ResolveTexture(m_InputKey);
@@ -63,8 +72,14 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    const RenderGraph::RGTexture sceneDepth =
+        pt.HybridGBufferPrimary ? d.ViewDepthResolved : RenderGraph::RGTexture{};
+    const RenderGraph::RGTexture motionVectors =
+        pt.HybridGBufferPrimary ? m_MotionVectors.Declare(d) : RenderGraph::RGTexture{};
+
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
-        d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt);
+        d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,
+        sceneDepth, motionVectors);
     if (produced.Id == output.Id)
         d.MarkPreExposed(output);
     d.PublishTexture(m_OutputKey, produced);

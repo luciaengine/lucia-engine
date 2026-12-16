@@ -1,15 +1,22 @@
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h"
 
+#include "Assets/MaterialAsset.h"
+#include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialBinder.h"
 #include "Engine/Rendering/MaterialSsboLayout.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ViewReadbackUtils.h"
+#include "Image/Encode.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialResidency.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUInstanceWorldKey.h"
@@ -22,11 +29,14 @@
 #include "Rendering/Geometry/VertexAttributeFlags.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
 #include "Rendering/Materials/MaterialBuildService.h"
+#include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Rendering/Materials/Shader/ShaderReflection.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include <nlohmann/json.hpp>
 #include "StagedTestPaths.h"
 #include "TestCameraEye.h"
 #include "TestDeviceHelper.h"
@@ -36,12 +46,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 using namespace GameEngine;
@@ -1678,4 +1691,1222 @@ TEST(VirtualMaterialGpuTest, FileBackedStreamingSharedWorldPoolAndDiagnostics)
     feature.CollectRetiredResources();
     EXPECT_EQ(0u, feature.ActiveViewCount());
     EXPECT_EQ(0u, feature.RetiredViewCount());
+}
+
+TEST(VirtualMaterialGpuTest, Bc7Bc5CompressedPoolUploadAndSampleMatchesExpectedColor)
+{
+    if (!IsVirtualMaterialBc7Available())
+        GTEST_SKIP() << "BC7 virtual material encoder unavailable in this build";
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "Shader compiler unavailable in this build";
+
+    LiveVirtualMaterialHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "No Vulkan device available";
+
+    std::vector<uint8_t> spv;
+    std::string err;
+    ASSERT_TRUE(CompileVirtualMaterialCompute(kDirectoryLookupProbeShaderSource,
+                                              "virtual_material_bc7_probe", spv, nullptr, err))
+        << err;
+
+    const uint32_t width = 256u;
+    const uint32_t height = 256u;
+    const size_t pixelCount = static_cast<size_t>(width) * height;
+    std::vector<uint8_t> color(pixelCount * 4u);
+    std::vector<uint8_t> normal(pixelCount * 4u);
+    std::vector<uint8_t> orm(pixelCount * 4u);
+    for (size_t i = 0; i < pixelCount; ++i)
+    {
+        color[i * 4u + 0u] = 210u;
+        color[i * 4u + 1u] = 80u;
+        color[i * 4u + 2u] = 140u;
+        color[i * 4u + 3u] = 255u;
+        normal[i * 4u + 0u] = 128u;
+        normal[i * 4u + 1u] = 128u;
+        normal[i * 4u + 2u] = 255u;
+        normal[i * 4u + 3u] = 255u;
+        orm[i * 4u + 0u] = 255u;
+        orm[i * 4u + 1u] = 128u;
+        orm[i * 4u + 2u] = 0u;
+        orm[i * 4u + 3u] = 255u;
+    }
+
+    VirtualMaterialCookInput cookIn{};
+    cookIn.BundleId = 19u;
+    cookIn.Width = width;
+    cookIn.Height = height;
+    cookIn.ColorRgba8 = color;
+    cookIn.NormalRgba8 = normal;
+    cookIn.OrmRgba8 = orm;
+    cookIn.Encoding = VirtualMaterialEncoding::Bc7Bc5;
+
+    CookedVirtualMaterialBundle cooked{};
+    ASSERT_TRUE(CookVirtualMaterialBundle(cookIn, cooked, err)) << err;
+    EXPECT_EQ(VirtualMaterialEncoding::Bc7Bc5, cooked.Header.Encoding);
+
+    auto& feature = harness.Services.EnsureFeature<VirtualMaterialRenderFeature>();
+    VirtualMaterialPoolBudget budget{};
+    budget.Encoding = VirtualMaterialEncoding::Bc7Bc5;
+    budget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 32u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+    budget.MaxReadsPerFrame = 8u;
+    budget.MaxUploadsPerFrame = 8u;
+    budget.MaxTableUpdatesPerFrame = 16u;
+    ASSERT_TRUE(feature.ConfigureView(harness.View, budget, 4u));
+    ASSERT_TRUE(feature.AdmitBundle(harness.View, harness.MakeRegistration(cooked)));
+
+    // Frame 1: tail upload.
+    harness.Frame->BeginFrame(1u);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(1u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    // Frame 2: fine page (0,0) at mip 0 upload into BC7/BC5 physical pool.
+    feature.SubmitUvDemand(harness.View, 19u, 0.0f, 0.0f, 1.0f, 1.0f, 0u, 1.0f, 1.0f);
+    // Frame 2: submit demand once tail is resident so fine mip 0 streams in cleanly.
+    feature.SubmitWorldDrawDemand(harness.View, harness.Services);
+    harness.Frame->BeginFrame(2u);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(2u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    ASSERT_NE(feature.ViewPool(harness.View), nullptr);
+    EXPECT_EQ(VirtualMaterialGpuFormat::Bc7Bc5, feature.ViewPool(harness.View)->Format());
+
+    BufferDesc inDesc{};
+    inDesc.size = sizeof(ProbeInputGpu);
+    inDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    inDesc.memoryUsage = BufferMemoryUsage::Upload;
+    BufferHandle inBuf = harness.Device->CreateBuffer(inDesc);
+    ASSERT_TRUE(inBuf.IsValid());
+
+    BufferDesc outDesc{};
+    outDesc.size = sizeof(ProbeOutputGpu);
+    outDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    outDesc.memoryUsage = BufferMemoryUsage::Readback;
+    BufferHandle outBuf = harness.Device->CreateBuffer(outDesc);
+    ASSERT_TRUE(outBuf.IsValid());
+
+    void* inMapped = harness.Device->MapBuffer(inBuf);
+    ASSERT_NE(inMapped, nullptr);
+    const ProbeInputGpu probeInput{0.5f, 0.5f, 0.0f, 19.0f};
+    std::memcpy(inMapped, &probeInput, sizeof(probeInput));
+    harness.Device->UnmapBuffer(inBuf);
+
+    const DescriptorSetLayoutDesc setLayout{
+        .bindings = {
+            DescriptorBinding{73u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+            DescriptorBinding{74u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{75u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{76u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{77u, DescriptorType::Sampler, 1u, kShaderStageCompute},
+            DescriptorBinding{78u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+            DescriptorBinding{79u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        },
+        .debugName = "VirtualMaterialBc7Probe.Set0",
+    };
+
+    ComputePipelineDesc pipeDesc{};
+    pipeDesc.DebugName = "VirtualMaterialBc7Probe";
+    pipeDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(spv));
+    pipeDesc.DescriptorSetLayouts.push_back(harness.Device->InternDescriptorSetLayout(setLayout));
+    const PipelineHandle pipe =
+        harness.Device->GetOrCreateComputePipeline(harness.Device->InternComputePipeline(pipeDesc));
+    ASSERT_TRUE(pipe.IsValid());
+
+    harness.Frame->BeginFrame(3u);
+    const VirtualMaterialViewInputs inputs =
+        feature.DeclareForView(*harness.Frame, harness.View, harness.Services);
+    ASSERT_TRUE(inputs.IsValid());
+
+    const RenderGraph::RGBuffer outRg =
+        harness.Frame->ImportExternalBuffer("VM.Bc7Out", outBuf, outDesc.size);
+    harness.Frame->MarkOutput(outRg);
+
+    const RenderGraph::RGFrame* activeFrame = harness.Frame.get();
+    harness.Frame->AddComputePass(
+        "VM.Bc7Sample", 10,
+        [inputs, outRg](RenderGraph::RGPassBuilder& b)
+        {
+            ReadVirtualMaterialInputs(b, inputs, MaterialKeyword::VirtualMaterialTextures);
+            b.Write(outRg, RenderGraph::RGBufferWrite::Storage);
+            b.PreventCulling();
+        },
+        [activeFrame, pipe, setLayout, inputs, inBuf, outBuf, inSize = inDesc.size,
+         outSize = outDesc.size](RenderGraph::RGContext& ctx)
+        {
+            ResolvedPassResources resolved{};
+            BindVirtualMaterialInputs(*activeFrame, inputs, MaterialKeyword::VirtualMaterialTextures,
+                                      resolved);
+            IDevice* dev = ctx.GetDevice();
+            ASSERT_NE(dev, nullptr);
+
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = setLayout;
+            dsDesc.transient = true;
+            const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+            ASSERT_TRUE(ds.IsValid());
+
+            const auto table = FindResolvedBuffer(resolved, "VirtualMaterialPageTableBuffer");
+            const auto col = FindResolvedTexture(resolved, "ge_virtualMaterialColorPoolTex");
+            const auto norm = FindResolvedTexture(resolved, "ge_virtualMaterialNormalPoolTex");
+            const auto orm = FindResolvedTexture(resolved, "ge_virtualMaterialOrmPoolTex");
+            const auto smp = FindResolvedTexture(resolved, "ge_virtualMaterialSampler");
+            const std::array<DescriptorWrite, 7> writes{{
+                {.Binding = 73u,
+                 .Type = DescriptorType::StorageBuffer,
+                 .Buffer = table.Buffer,
+                 .Offset = table.Offset,
+                 .Range = table.Range},
+                {.Binding = 74u, .Type = DescriptorType::Texture, .Texture = col.Texture},
+                {.Binding = 75u, .Type = DescriptorType::Texture, .Texture = norm.Texture},
+                {.Binding = 76u, .Type = DescriptorType::Texture, .Texture = orm.Texture},
+                {.Binding = 77u, .Type = DescriptorType::Sampler, .Sampler = smp.Sampler},
+                {.Binding = 78u,
+                 .Type = DescriptorType::StorageBuffer,
+                 .Buffer = inBuf,
+                 .Offset = 0u,
+                 .Range = inSize},
+                {.Binding = 79u,
+                 .Type = DescriptorType::StorageBuffer,
+                 .Buffer = outBuf,
+                 .Offset = 0u,
+                 .Range = outSize},
+            }};
+            dev->WriteDescriptorSet(ds, writes);
+            ctx.Cmd->SetPipeline(pipe);
+            ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
+            ctx.Cmd->Dispatch(1u, 1u, 1u);
+            dev->DestroyDescriptorSet(ds);
+        });
+    harness.ExecuteSubmittedFrame(3u, feature);
+    harness.Device->WaitForIdle();
+
+    const auto* outMapped = static_cast<const ProbeOutputGpu*>(harness.Device->MapBuffer(outBuf));
+    ASSERT_NE(outMapped, nullptr);
+    EXPECT_EQ(1u, outMapped->Meta[3]);
+    EXPECT_EQ(0u, outMapped->Meta[2]);
+    EXPECT_NEAR(SrgbByteToLinear(210u), outMapped->Color[0], 0.08f);
+    EXPECT_NEAR(SrgbByteToLinear(80u), outMapped->Color[1], 0.08f);
+    EXPECT_NEAR(SrgbByteToLinear(140u), outMapped->Color[2], 0.08f);
+    harness.Device->UnmapBuffer(outBuf);
+
+    harness.Device->DestroyBuffer(inBuf);
+    harness.Device->DestroyBuffer(outBuf);
+}
+
+TEST(VirtualMaterialGpuTest, StandardPbrForwardPassSamplesVirtualMaterialAndRefinesFromTailToFine)
+{
+    const std::filesystem::path shaderRoot =
+        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "Rendering" /
+        "Shaders";
+    const std::filesystem::path stagedShaderDir = TestPaths::StagedRenderingShadersDir();
+    if (!std::filesystem::exists(stagedShaderDir) || !std::filesystem::exists(shaderRoot))
+        GTEST_SKIP() << "Rendering shader tree not found";
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "Shader compiler unavailable in this build";
+
+    // 1. Verify full `Surfaces/standard_pbr.glsl` compiles with directory mip bias + debug overlay.
+    const TestUtils::ScopedTempDir composeCache{
+        TestUtils::MakeUniqueTempDirectory("ge_vmt_stdpbr_raster")};
+    {
+        MaterialDocument doc{};
+        doc.materialName = "VirtualMaterialStdPbrRaster";
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        MaterialBuildContext buildContext{};
+        buildContext.AdapterShaderDir = stagedShaderDir;
+        buildContext.CacheRoot = composeCache.Path() / "StdPbr";
+        const MaterialBuildResult composed = BuildMaterialToShaderPackage(
+            doc, composeCache.Path() / "VirtualMaterialStdPbrRaster.material",
+            "VirtualMaterialStdPbrRaster", buildContext, ShaderSourceKind::SpirV,
+            MaterialKeyword::ForwardPlus | MaterialKeyword::VirtualMaterialTextures,
+            VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal |
+                VertexAttributeFlags::HasUV0);
+        ASSERT_TRUE(composed.success);
+        ASSERT_NE(composed.package, nullptr);
+    }
+
+    // 2. Drive the live WorldPass raster pipeline (`AddWorldPassForView` -> `BindVirtualMaterialInputs`)
+    // and read back tail -> fine -> debug overlay frames via `RequestTextureReadbackRG`.
+    const char* kRasterVertSource = R"(#version 460
+layout(location = 0) out vec2 vUV;
+void main()
+{
+    const vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
+    vUV = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+    const char* kRasterFragSource = R"(#version 460
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+
+#define GE_VIRTUAL_MATERIAL_TEXTURES
+#include "Includes/virtual_material_lookup.glsl"
+
+layout(std140, set = 0, binding = 0) uniform ProbeBundleParams
+{
+    uvec4 BundleInfo;
+};
+
+void main()
+{
+    bool resolved = false;
+    const GE_VirtualMaterialSample s = GE_VirtualMaterialSampleByBundleId(
+        BundleInfo.x, vUV, vec2(0.0), vec2(0.0), GE_VirtualMaterialGetDirectoryMipBias(), resolved);
+    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(BundleInfo.x);
+    vec3 col = resolved ? s.Color.rgb : vec3(0.0);
+    col = GE_VirtualMaterialApplyDebugOverlay(s, resolved, baseWord, vUV, col);
+    outColor = vec4(col, 1.0);
+}
+)";
+
+    ShaderProgramCompileRequest progReq{};
+    progReq.debugName = "vm_raster_probe";
+    progReq.baseDirectory = shaderRoot;
+    progReq.cacheRoot = composeCache.Path() / "FragCache";
+    progReq.includeDirs = {shaderRoot / "Includes"};
+    ShaderStageCompileSpec vsSpec{};
+    vsSpec.stage = "vs";
+    vsSpec.sourcePath = shaderRoot / "vm_raster_probe.vert";
+    vsSpec.inlineSource = kRasterVertSource;
+    ShaderStageCompileSpec fsSpec{};
+    fsSpec.stage = "fs";
+    fsSpec.sourcePath = shaderRoot / "vm_raster_probe.frag";
+    fsSpec.inlineSource = kRasterFragSource;
+    progReq.stages = {vsSpec, fsSpec};
+    ShaderProgramCompileResult progRes{};
+    std::string compErr;
+    ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(progReq, ShaderSourceKind::SpirV,
+                                                            progRes, &compErr))
+        << compErr;
+    const auto itVs = progRes.stageBytes.find("vs");
+    const auto itFs = progRes.stageBytes.find("fs");
+    ASSERT_NE(itVs, progRes.stageBytes.end());
+    ASSERT_NE(itFs, progRes.stageBytes.end());
+    const ShaderMeta rasterMeta = std::move(progRes.meta);
+
+    LiveVirtualMaterialHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "No Vulkan device available";
+
+    GraphicsPipelineDesc gpDesc{};
+    gpDesc.VertexShader = std::make_shared<const std::vector<uint8_t>>(itVs->second);
+    gpDesc.PixelShader = std::make_shared<const std::vector<uint8_t>>(itFs->second);
+    gpDesc.Rasterization.cullMode = CullModeFlagBits::None;
+    gpDesc.ColorBlend.attachments.emplace_back();
+    for (const auto& setLayout : MaterialBuilder::BuildSetLayouts(rasterMeta))
+        gpDesc.DescriptorSetLayouts.push_back(harness.Device->InternDescriptorSetLayout(setLayout));
+    const GraphicsPipelineId rasterPipeId = harness.Device->InternGraphicsPipeline(gpDesc);
+    ASSERT_TRUE(rasterPipeId.IsValid());
+
+    const std::array<uint16_t, 3> triIndices{0u, 1u, 2u};
+    BufferDesc ibDesc{};
+    ibDesc.size = sizeof(triIndices);
+    ibDesc.usage = static_cast<uint32_t>(BufferUsage::Index | BufferUsage::TransferDst);
+    ibDesc.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle ibBuf = harness.Device->CreateBuffer(ibDesc);
+    ASSERT_TRUE(ibBuf.IsValid());
+    harness.Device->UpdateBuffer(ibBuf, 0u, sizeof(triIndices), triIndices.data());
+
+    const uint32_t bundleUboData[4]{11u, 0u, 0u, 0u};
+    BufferDesc uboDesc{};
+    uboDesc.size = sizeof(bundleUboData);
+    uboDesc.usage = static_cast<uint32_t>(BufferUsage::Uniform | BufferUsage::TransferDst);
+    uboDesc.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle uboBuf = harness.Device->CreateBuffer(uboDesc);
+    ASSERT_TRUE(uboBuf.IsValid());
+    harness.Device->UpdateBuffer(uboBuf, 0u, sizeof(bundleUboData), bundleUboData);
+
+    // Distinct fine (blue) vs tail (red) page bundle via custom PayloadProvider.
+    const CookedVirtualMaterialBundle blueRef =
+        CookUniformColorBundle(11u, 256u, 256u, 20u, 40u, 220u);
+    const CookedVirtualMaterialBundle redRef =
+        CookUniformColorBundle(11u, 256u, 256u, 220u, 30u, 30u);
+    std::vector<uint8_t> blueMip0Payload;
+    std::vector<uint8_t> redTailPayload;
+    std::string payloadErr;
+    ASSERT_TRUE(ReadVirtualMaterialPagePayload(blueRef.PayloadBytes, blueRef.Header, 0u, 0u, 0u,
+                                               blueMip0Payload, payloadErr));
+    ASSERT_TRUE(ReadVirtualMaterialPagePayload(redRef.PayloadBytes, redRef.Header,
+                                               redRef.Header.TailStartMip, 0u, 0u, redTailPayload,
+                                               payloadErr));
+
+    auto& feature = harness.Services.EnsureFeature<VirtualMaterialRenderFeature>();
+    VirtualMaterialBundleRegistration reg{};
+    reg.Header = blueRef.Header;
+    reg.PayloadProvider = [blueMip0Payload, redTailPayload, tailMip = blueRef.Header.TailStartMip](
+                              const VirtualMaterialPageKey& key,
+                              std::vector<uint8_t>& outPayload) -> bool
+    {
+        outPayload = (key.MipLevel >= tailMip) ? redTailPayload : blueMip0Payload;
+        return !outPayload.empty();
+    };
+    ASSERT_TRUE(feature.AdmitBundle(harness.View, reg));
+
+    uint32_t paramsBinding = 0u;
+    DescriptorType paramsType = DescriptorType::UniformBuffer;
+    ASSERT_TRUE(TryGetSet0BindingByName(rasterMeta, "ProbeBundleParams", paramsBinding, paramsType));
+    (void)paramsBinding;
+    (void)paramsType;
+    const StringId paramsBindingName = HashStringId("ProbeBundleParams");
+    const DrawBindings::BufferEntry paramsOverride{paramsBindingName, uboBuf, 0u, sizeof(bundleUboData)};
+
+    const GUID matGuid = GUID::Generate();
+    Material* mat = harness.Services.Materials().RegisterMaterialFromDocument(
+        matGuid, MaterialDocument::CreateDefaultPBR("VmRasterProbe"));
+    ASSERT_NE(mat, nullptr);
+    mat->SetVirtualMaterialBundleId(11u);
+
+    DrawCommand drawCmd{};
+    drawCmd.Material = mat;
+    drawCmd.InternedPipeline = rasterPipeId;
+    drawCmd.PipelineMeta = &rasterMeta;
+    drawCmd.Geometry.AltGeom.IB = ibBuf;
+    drawCmd.Geometry.AltGeom.IndexType = IndexType::Uint16;
+    drawCmd.Bindings.Buffers = {&paramsOverride, 1u};
+    drawCmd.IndexCount = 3u;
+    drawCmd.InstanceCount = 1u;
+
+    const auto renderAndReadbackPixel = [&harness, &feature, &drawCmd](
+                                            uint64_t frameIdx, std::array<uint8_t, 4>& outRgba)
+    {
+        ASSERT_TRUE(harness.Device->BeginFrame());
+        harness.Frame->BeginFrame(frameIdx);
+        harness.Services.Materials().BeginFrame();
+        harness.Services.BeginWorldDrawFrame();
+        harness.Services.GetPerFrameWritePool().BeginFrame(static_cast<uint32_t>(frameIdx));
+        harness.Services.BuildWorldBatchKeys();
+        harness.Services.Materials().FinalizeFrameBuffers();
+
+        TextureDesc targetDesc{};
+        targetDesc.width = 4u;
+        targetDesc.height = 4u;
+        targetDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        targetDesc.usage =
+            static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                  TextureUsage::TransferSrc);
+        const RenderGraph::RGTexture target =
+            harness.Frame->CreateTexture("VmRaster.Color", targetDesc);
+
+        harness.Services.EmitForwardCommand(harness.View, drawCmd, ForwardDrawDepth::ColourPass);
+        RenderServices::WorldPassTargetsRG passTargets{};
+        passTargets.Color = target;
+        ASSERT_TRUE(harness.Services
+                        .AddWorldPassForView(*harness.Frame, harness.View, passTargets,
+                                             MaterialKeyword::None)
+                        .Pass.IsValid());
+
+        const auto ticket =
+            RequestTextureReadbackRG(harness.Device.get(), *harness.Frame, target, "VmRaster.Read");
+        ASSERT_TRUE(ticket);
+
+        harness.ExecuteSubmittedFrame(frameIdx, feature);
+        OnFrameSubmittedReadbacksRG(*harness.Frame, harness.Frame->SubmissionToken());
+        harness.Device->Present();
+        harness.Device->WaitForIdle();
+        feature.CollectRetiredResources();
+
+        ViewReadbackResult rb{};
+        ASSERT_TRUE(ticket->TryGet(rb));
+        ASSERT_GE(rb.pixels.size(), 4u);
+        outRgba = {rb.pixels[0], rb.pixels[1], rb.pixels[2], rb.pixels[3]};
+    };
+
+    // Frame 1: tail resident only -> red-dominant.
+    std::array<uint8_t, 4> pxTail{};
+    ASSERT_NO_FATAL_FAILURE(renderAndReadbackPixel(1u, pxTail));
+    EXPECT_TRUE(feature.ViewResidency(harness.View)->IsBundleVirtualReady(11u));
+    EXPECT_GT(pxTail[0], pxTail[2] + 60u);
+
+    // Frame 2: fine mip 0 streams in -> blue-dominant.
+    feature.SubmitUvDemand(harness.View, 11u, 0.0f, 0.0f, 1.0f, 1.0f, 0u, 1.0f, 1.0f);
+    std::array<uint8_t, 4> pxFine{};
+    ASSERT_NO_FATAL_FAILURE(renderAndReadbackPixel(2u, pxFine));
+    EXPECT_GT(pxFine[2], pxFine[0] + 60u);
+
+    // Frame 3: FallbackTint debug overlay shifts fine page towards green.
+    feature.SetDebugMode(harness.View, VirtualMaterialDebugMode::FallbackTint);
+    EXPECT_EQ(VirtualMaterialDebugMode::FallbackTint, feature.GetDebugMode(harness.View));
+    std::array<uint8_t, 4> pxOverlay{};
+    ASSERT_NO_FATAL_FAILURE(renderAndReadbackPixel(3u, pxOverlay));
+    EXPECT_GT(pxOverlay[1], pxFine[1] + 50u);
+
+    harness.Services.Materials().Registry().Unregister(matGuid);
+    harness.Device->DestroyBuffer(ibBuf);
+    harness.Device->DestroyBuffer(uboBuf);
+}
+
+TEST(VirtualMaterialGpuTest, TileFeedbackComputePassStreamsPagesFromDepthAndActiveInstances)
+{
+    LiveVirtualMaterialHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "No Vulkan device available";
+    if (!harness.Services.Textures().IsBindlessEnabled())
+        GTEST_SKIP() << "Bindless unavailable — MaterialParams packing requires it";
+
+    // Reverse-Z perspective camera looking down -Z from origin.
+    CameraData camData{};
+    camData.view = Matrix4x4::Identity();
+    const float nearZ = 0.1f;
+    const float farZ = 100.0f;
+    const float f = 1.0f / std::tan(0.5f * 1.04719755f); // 60 deg FOV
+    glm::mat4 proj(0.0f);
+    proj[0][0] = f;
+    proj[1][1] = f;
+    proj[2][2] = nearZ / (farZ - nearZ);
+    proj[2][3] = -1.0f;
+    proj[3][2] = (farZ * nearZ) / (farZ - nearZ);
+    camData.proj = Matrix4x4(proj);
+    camData.viewProj = camData.proj * camData.view;
+    harness.Services.Views().SetCameraData(
+        harness.Camera, ::GameEngine::Tests::TestCameraWithEye(camData), {nearZ, farZ});
+
+    auto& feature = harness.Services.EnsureFeature<VirtualMaterialRenderFeature>();
+    const CookedVirtualMaterialBundle cooked =
+        CookUniformColorBundle(29u, 256u, 256u, 110u, 220u, 130u);
+
+    MaterialDocument doc{};
+    doc.materialName = "VirtualMaterialTileFeedbackProbe";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    const GUID matGuid = GUID::Generate();
+    Material* mat = harness.Services.Materials().RegisterMaterialFromDocument(matGuid, doc);
+    ASSERT_NE(mat, nullptr);
+    ASSERT_TRUE(feature.AdmitMaterialBundle(harness.View, *mat, harness.MakeRegistration(cooked)));
+
+    harness.Services.BeginWorldDrawFrame();
+    harness.Services.GetPerFrameWritePool().BeginFrame(0u);
+    harness.Services.BuildWorldBatchKeys();
+    harness.Services.Materials().FinalizeFrameBuffers();
+    const uint32_t gpuMatIndex = mat->GetGpuSceneMaterialIndex();
+    ASSERT_NE(gpuMatIndex, Material::kInvalidSSBOIndex);
+
+    GPUScene& scene = *harness.Services.GetGPUScene();
+    GPUInstance instance{};
+    instance.meshIndex = 0u;
+    instance.materialIndex = gpuMatIndex;
+    instance.flags = PackWorldKey16(42u) << 16u;
+    instance.renderLayerMask = RenderLayerMask::Default().Bits;
+    instance.boundingCenter = Mathematics::Vector3(0.0f, 0.0f, -5.0f);
+    instance.boundingRadius = 4.0f;
+    scene.AddInstance(instance);
+
+    // Depth texture cleared to exact reverse-Z NDC depth of z = -5.0 (~0.02).
+    const float z = 5.0f;
+    const float reverseZDepth = ((proj[2][2] * -z) + proj[3][2]) / z;
+    TextureDesc depthDesc{};
+    depthDesc.width = 32u;
+    depthDesc.height = 32u;
+    depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+    depthDesc.usage =
+        static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    TextureHandle depthTex = harness.Device->CreateTexture(depthDesc);
+    ASSERT_TRUE(depthTex.IsValid());
+
+    const std::vector<float> depthPixels(32u * 32u, reverseZDepth);
+    BufferDesc stagingDesc{};
+    stagingDesc.size = depthPixels.size() * sizeof(float);
+    stagingDesc.usage = static_cast<uint32_t>(BufferUsage::TransferSrc);
+    stagingDesc.memoryUsage = BufferMemoryUsage::Upload;
+    BufferHandle depthStaging = harness.Device->CreateBuffer(stagingDesc);
+    ASSERT_TRUE(depthStaging.IsValid());
+    void* mapped = harness.Device->MapBuffer(depthStaging);
+    ASSERT_NE(mapped, nullptr);
+    std::memcpy(mapped, depthPixels.data(), stagingDesc.size);
+    harness.Device->UnmapBuffer(depthStaging);
+
+    {
+        auto cmd = harness.Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cmd->Begin();
+        cmd->Barrier(ResourceBarrier::CreateTextureBarrier(
+            depthTex, ResourceState::Undefined, ResourceState::CopyDest));
+        cmd->CopyBufferToTextureSubresource(
+            depthStaging, depthTex, 0u, 0u, 32u, 32u, 0u, 32u * sizeof(float), 1u, 0u, 0u, 0u,
+            ResourceState::CopyDest);
+        cmd->Barrier(ResourceBarrier::CreateTextureBarrier(
+            depthTex, ResourceState::CopyDest, ResourceState::ShaderResource));
+        cmd->End();
+        harness.Device->ExecuteCommandLists({cmd.get()});
+        harness.Device->WaitForIdle();
+    }
+
+    // Frame 1: declare pools/tables + run GPU compute tile feedback pass.
+    harness.Frame->BeginFrame(1u);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    const RenderGraph::RGTexture rgDepth = harness.Frame->ImportExternalTexture(
+        "VM.TileFeedbackDepth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT,
+        1u, 1u);
+    ASSERT_TRUE(
+        feature.RecordTileFeedbackPass(*harness.Frame, harness.View, harness.Services, rgDepth, 8u, 128u));
+    harness.ExecuteSubmittedFrame(1u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    // Frame 2: DeclareForView drains completed GPU tile feedback and streams the requested page.
+    harness.Frame->BeginFrame(2u);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    EXPECT_GE(feature.TotalFeedbackRequestsProcessed(harness.View), 1u);
+    harness.ExecuteSubmittedFrame(2u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    EXPECT_GT(feature.ViewResidency(harness.View)->ResidentFinePageCount(), 0u);
+
+    harness.Services.Materials().Registry().Unregister(matGuid);
+    harness.Device->DestroyTexture(depthTex);
+    harness.Device->DestroyBuffer(depthStaging);
+}
+
+TEST(VirtualMaterialGpuTest, AuthoredMaterialBundleCooksFromImageFilesAndAutoAdmits)
+{
+    const TestUtils::ScopedTempDir tempDir{
+        TestUtils::MakeUniqueTempDirectory("ge_vmt_authored_cook")};
+    const std::filesystem::path albedoPng = tempDir.Path() / "brick_albedo.png";
+    const std::filesystem::path normalPng = tempDir.Path() / "brick_normal.png";
+    const std::filesystem::path vmatPath = tempDir.Path() / "Materials" / "brick.vmat";
+
+    std::vector<uint8_t> albedoRgba(256u * 256u * 4u);
+    for (size_t i = 0; i < 256u * 256u; ++i)
+    {
+        albedoRgba[i * 4u + 0u] = 185u;
+        albedoRgba[i * 4u + 1u] = 70u;
+        albedoRgba[i * 4u + 2u] = 55u;
+        albedoRgba[i * 4u + 3u] = 255u;
+    }
+    // Author normal at 128x128 to exercise Image::ResampleRgba8 alignment to 256x256.
+    std::vector<uint8_t> normalRgba(128u * 128u * 4u);
+    for (size_t i = 0; i < 128u * 128u; ++i)
+    {
+        normalRgba[i * 4u + 0u] = 128u;
+        normalRgba[i * 4u + 1u] = 128u;
+        normalRgba[i * 4u + 2u] = 255u;
+        normalRgba[i * 4u + 3u] = 255u;
+    }
+    ASSERT_TRUE(Image::WritePngFile(albedoPng, albedoRgba, 256u, 256u));
+    ASSERT_TRUE(Image::WritePngFile(normalPng, normalRgba, 128u, 128u));
+
+    VirtualMaterialFileCookRequest cookReq{};
+    cookReq.BundleId = 53u;
+    cookReq.AlbedoPath = albedoPng;
+    cookReq.NormalPath = normalPng;
+    cookReq.OutputVmatPath = vmatPath;
+    cookReq.Encoding = VirtualMaterialEncoding::Rgba8;
+    cookReq.FallbackToRgba8 = true;
+    std::string cookErr;
+    ASSERT_TRUE(CookVirtualMaterialBundleFromFiles(cookReq, cookErr)) << cookErr;
+    EXPECT_TRUE(std::filesystem::exists(vmatPath));
+
+    // Verify default MaterialDocument omits virtualMaterialBundle fields when unset.
+    const MaterialDocument defaultDoc = MaterialDocument::CreateDefaultPBR("DefaultCheck");
+    const nlohmann::json defaultJson = SerializeMaterialDocument(defaultDoc);
+    EXPECT_FALSE(defaultJson.contains("virtualMaterialBundle"));
+    EXPECT_FALSE(defaultJson.contains("virtualMaterialBundleId"));
+
+    // Verify MaterialDocument serializes and parses virtualMaterialBundle cleanly.
+    MaterialDocument authoredDoc = MaterialDocument::CreateDefaultPBR("BrickVirtual");
+    authoredDoc.virtualMaterialBundle = "Materials/brick.vmat";
+    authoredDoc.virtualMaterialBundleId = 53u;
+    const std::string authoredText = SerializeMaterialDocument(authoredDoc).dump(2);
+
+    const GUID matGuid = GUID::Generate();
+    MaterialAsset parsedAsset(matGuid, tempDir.Path() / "Materials" / "brick.material");
+    ASSERT_TRUE(parsedAsset.LoadFromData(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(authoredText.data()), authoredText.size())));
+    EXPECT_EQ("Materials/brick.vmat", parsedAsset.GetDocument().virtualMaterialBundle);
+    EXPECT_EQ(53u, parsedAsset.GetDocument().virtualMaterialBundleId);
+
+    LiveVirtualMaterialHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "No Vulkan device available";
+    if (!harness.Services.Textures().IsBindlessEnabled())
+        GTEST_SKIP() << "Bindless unavailable — MaterialParams packing requires it";
+
+    Material* mat = harness.Services.Materials().RegisterMaterialFromDocument(
+        matGuid, parsedAsset.GetDocument());
+    ASSERT_NE(mat, nullptr);
+    EXPECT_EQ("Materials/brick.vmat", mat->GetVirtualMaterialBundlePath());
+
+    // Simulate zero explicit bundle id so auto-admission reads id from disk header too.
+    mat->SetVirtualMaterialBundleId(0u);
+
+    harness.Services.BeginWorldDrawFrame();
+    harness.Services.GetPerFrameWritePool().BeginFrame(0u);
+    harness.Services.BuildWorldBatchKeys();
+    harness.Services.Materials().FinalizeFrameBuffers();
+
+    GPUScene& scene = *harness.Services.GetGPUScene();
+    GPUInstance instance{};
+    instance.meshIndex = 0u;
+    instance.materialIndex = mat->GetGpuSceneMaterialIndex();
+    instance.flags = PackWorldKey16(42u) << 16u;
+    instance.renderLayerMask = RenderLayerMask::Default().Bits;
+    instance.boundingCenter = Mathematics::Vector3(0.0f, 0.0f, -4.0f);
+    instance.boundingRadius = 4.0f;
+    scene.AddInstance(instance);
+
+    auto& feature = harness.Services.EnsureFeature<VirtualMaterialRenderFeature>();
+    feature.SetAssetRoot(tempDir.Path());
+
+    // SubmitWorldDrawDemand auto-admits Materials/brick.vmat and assigns BundleId = 53 from header.
+    feature.SubmitWorldDrawDemand(harness.View, harness.Services);
+    EXPECT_TRUE(feature.HasAdmittedBundles(harness.View));
+    EXPECT_EQ(53u, mat->GetVirtualMaterialBundleId());
+
+    harness.Frame->BeginFrame(1u);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(1u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+    EXPECT_TRUE(feature.ViewResidency(harness.View)->IsBundleVirtualReady(53u));
+
+    // Frame 2: submit demand once tail is resident so fine mip 0 streams in cleanly.
+    feature.SubmitWorldDrawDemand(harness.View, harness.Services);
+    harness.Frame->BeginFrame(2u);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(2u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    const VirtualMaterialResolvedPage fineResolved =
+        feature.ViewResidency(harness.View)->PageTables().Resolve(53u, 0u, 0u, 0u, 2u);
+    EXPECT_NE(fineResolved.PhysicalLayer, kNoPage);
+    EXPECT_EQ(0u, fineResolved.ResidentMip);
+
+    harness.Services.Materials().Registry().Unregister(matGuid);
+}
+
+TEST(VirtualMaterialGpuTest, ShaderVariantsWithAlphaTestAndNormalVarianceCompileCleanly)
+{
+    const std::filesystem::path shaderDir = TestPaths::StagedRenderingShadersDir();
+    if (!std::filesystem::exists(shaderDir))
+        GTEST_SKIP() << "Staged engine shader tree not found";
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "Shader compiler unavailable in this build";
+
+    const TestUtils::ScopedTempDir cacheRoot{
+        TestUtils::MakeUniqueTempDirectory("ge_vmt_alphatest_normvar_compose")};
+
+    MaterialDocument doc{};
+    doc.materialName = "VirtualMaterialCutoutAndNormal";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    MaterialBuildContext buildContext{};
+    buildContext.AdapterShaderDir = shaderDir;
+    buildContext.CacheRoot = cacheRoot.Path() / "Shaders";
+
+    const MaterialBuildResult cutoutResult = BuildMaterialToShaderPackage(
+        doc, cacheRoot.Path() / "VirtualMaterialCutoutAndNormal.material",
+        "VirtualMaterialCutoutAndNormal", buildContext, ShaderSourceKind::SpirV,
+        MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows | MaterialKeyword::IBL |
+            MaterialKeyword::AlphaTest | MaterialKeyword::VirtualMaterialTextures,
+        VertexAttributeFlags::HasPosition | VertexAttributeFlags::HasNormal |
+            VertexAttributeFlags::HasUV0 | VertexAttributeFlags::HasTangent);
+    ASSERT_TRUE(cutoutResult.success);
+    ASSERT_NE(cutoutResult.package, nullptr);
+
+    uint32_t tableBinding = 0u;
+    DescriptorType tableType = DescriptorType::UniformBuffer;
+    EXPECT_TRUE(TryGetSet0BindingByName(cutoutResult.package->meta,
+                                        "VirtualMaterialPageTableBuffer", tableBinding, tableType));
+    EXPECT_EQ(73u, tableBinding);
+}
+
+TEST(VirtualMaterialGpuTest, GpuLookupRepeatWrapModeAndAnisotropicGradSampling)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "Shader compiler unavailable in this build";
+
+    LiveVirtualMaterialHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "No Vulkan device available";
+
+    const char* kWrapGradProbeSource = R"(#version 450
+
+#define GE_VIRTUAL_MATERIAL_TEXTURES 1
+#include "virtual_material_lookup.glsl"
+
+struct ProbeInput
+{
+    vec4 UvBundle;   // xy = uv, z = mipBias, w = uint bundleId
+    vec4 Gradients;  // xy = uvDx, zw = uvDy
+};
+
+struct ProbeOutput
+{
+    vec4 Color;
+    uvec4 Meta; // x=FineLayer, y=CoarseLayer, z=FineMip, w=resolved
+};
+
+layout(std430, set = 0, binding = 78) readonly buffer InBuffer
+{
+    ProbeInput ProbeInputs[];
+};
+
+layout(std430, set = 0, binding = 79) writeonly buffer OutBuffer
+{
+    ProbeOutput ProbeOutputs[];
+};
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+void main()
+{
+    const uint idx = gl_GlobalInvocationID.x;
+    const ProbeInput inputData = ProbeInputs[idx];
+    const uint bundleId = uint(inputData.UvBundle.w + 0.5);
+    bool resolved = false;
+    const GE_VirtualMaterialSample s = GE_VirtualMaterialSampleByBundleId(
+        bundleId, inputData.UvBundle.xy, inputData.Gradients.xy, inputData.Gradients.zw,
+        inputData.UvBundle.z, resolved);
+    ProbeOutputs[idx].Color = s.Color;
+    ProbeOutputs[idx].Meta = uvec4(s.FineLayer, s.CoarseLayer, s.FineMip, resolved ? 1u : 0u);
+}
+)";
+
+    std::vector<uint8_t> spv;
+    std::string err;
+    ASSERT_TRUE(CompileVirtualMaterialCompute(kWrapGradProbeSource, "virtual_material_wrap_grad_probe",
+                                              spv, nullptr, err))
+        << err;
+
+    auto cookHorizontalGradient = [](uint32 bundleId, VirtualMaterialWrapMode wrapMode)
+    {
+        constexpr uint32 kW = 256u;
+        constexpr uint32 kH = 256u;
+        const size_t pixels = static_cast<size_t>(kW) * kH;
+        std::vector<uint8> color(pixels * 4u);
+        std::vector<uint8> normal(pixels * 4u);
+        std::vector<uint8> orm(pixels * 4u);
+        for (uint32 y = 0; y < kH; ++y)
+        {
+            for (uint32 x = 0; x < kW; ++x)
+            {
+                const size_t idx = (static_cast<size_t>(y) * kW + x) * 4u;
+                const bool rightHalf = (x >= kW / 2u);
+                color[idx + 0u] = rightHalf ? 230u : 20u;
+                color[idx + 1u] = 40u;
+                color[idx + 2u] = rightHalf ? 20u : 220u;
+                color[idx + 3u] = 255u;
+                normal[idx + 0u] = 128u;
+                normal[idx + 1u] = 128u;
+                normal[idx + 2u] = 255u;
+                normal[idx + 3u] = 255u;
+                orm[idx + 0u] = 255u;
+                orm[idx + 1u] = 128u;
+                orm[idx + 2u] = 0u;
+                orm[idx + 3u] = 255u;
+            }
+        }
+        VirtualMaterialCookInput in;
+        in.BundleId = bundleId;
+        in.Width = kW;
+        in.Height = kH;
+        in.ColorRgba8 = color;
+        in.NormalRgba8 = normal;
+        in.OrmRgba8 = orm;
+        in.Encoding = VirtualMaterialEncoding::Rgba8;
+        in.WrapMode = wrapMode;
+        in.PreserveNormalVariance = false;
+        CookedVirtualMaterialBundle cooked;
+        std::string cookErr;
+        EXPECT_TRUE(CookVirtualMaterialBundle(in, cooked, cookErr)) << cookErr;
+        return cooked;
+    };
+
+    const CookedVirtualMaterialBundle clampBundle =
+        cookHorizontalGradient(10u, VirtualMaterialWrapMode::Clamp);
+    // Bundle 5000 exercises sparse binary-search fallback in the V2 directory alongside dense ID 10.
+    const CookedVirtualMaterialBundle repeatBundle =
+        cookHorizontalGradient(5000u, VirtualMaterialWrapMode::Repeat);
+
+    auto& feature = harness.Services.EnsureFeature<VirtualMaterialRenderFeature>();
+    ASSERT_TRUE(feature.AdmitBundle(harness.View, harness.MakeRegistration(clampBundle)));
+    ASSERT_TRUE(feature.AdmitBundle(harness.View, harness.MakeRegistration(repeatBundle)));
+
+    struct alignas(16) WrapGradInGpu
+    {
+        float U = 0.0f;
+        float V = 0.0f;
+        float MipBias = 0.0f;
+        float BundleId = 0.0f;
+        float DxX = 0.0f;
+        float DxY = 0.0f;
+        float DyX = 0.0f;
+        float DyY = 0.0f;
+    };
+    struct alignas(16) WrapGradOutGpu
+    {
+        float Color[4]{};
+        uint32 Meta[4]{};
+    };
+
+    const std::array<WrapGradInGpu, 4> probes{{
+        {-0.05f, 0.5f, 0.0f, 10.0f, 0.04f, 0.0f, 0.0f, 0.002f},   // Clamp left -> blue
+        {1.05f, 0.5f, 0.0f, 10.0f, 0.04f, 0.0f, 0.0f, 0.002f},    // Clamp right -> red
+        {-0.05f, 0.5f, 0.0f, 5000.0f, 0.04f, 0.0f, 0.0f, 0.002f}, // Repeat -0.05 -> 0.95 -> red
+        {1.05f, 0.5f, 0.0f, 5000.0f, 0.04f, 0.0f, 0.0f, 0.002f},  // Repeat 1.05 -> 0.05 -> blue
+    }};
+
+    BufferDesc inDesc{};
+    inDesc.size = sizeof(probes);
+    inDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    inDesc.memoryUsage = BufferMemoryUsage::Upload;
+    BufferHandle inBuf = harness.Device->CreateBuffer(inDesc);
+    ASSERT_TRUE(inBuf.IsValid());
+    harness.Device->UpdateBuffer(inBuf, 0u, inDesc.size, probes.data());
+
+    BufferDesc outDesc{};
+    outDesc.size = sizeof(WrapGradOutGpu) * probes.size();
+    outDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    outDesc.memoryUsage = BufferMemoryUsage::Readback;
+    BufferHandle outBuf = harness.Device->CreateBuffer(outDesc);
+    ASSERT_TRUE(outBuf.IsValid());
+
+    const DescriptorSetLayoutDesc setLayout{
+        .bindings = {
+            DescriptorBinding{73u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+            DescriptorBinding{74u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{75u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{76u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{77u, DescriptorType::Sampler, 1u, kShaderStageCompute},
+            DescriptorBinding{78u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+            DescriptorBinding{79u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        },
+        .debugName = "VirtualMaterialWrapGradProbe.Set0",
+    };
+
+    ComputePipelineDesc pipeDesc{};
+    pipeDesc.DebugName = "VirtualMaterialWrapGradProbe";
+    pipeDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(spv));
+    pipeDesc.DescriptorSetLayouts.push_back(harness.Device->InternDescriptorSetLayout(setLayout));
+    const PipelineHandle pipeline = harness.Device->GetOrCreateComputePipeline(
+        harness.Device->InternComputePipeline(pipeDesc));
+    ASSERT_TRUE(pipeline.IsValid());
+
+    // Frame 1: pin tails.
+    harness.Frame->BeginFrame(1u);
+    feature.DeclareFrameStage(*harness.Frame, harness.Services);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(1u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    // Frame 2: dispatch anisotropic grad & wrap probe.
+    harness.Frame->BeginFrame(2u);
+    feature.DeclareFrameStage(*harness.Frame, harness.Services);
+    const VirtualMaterialViewInputs inputs =
+        feature.DeclareForView(*harness.Frame, harness.View, harness.Services);
+    ASSERT_TRUE(inputs.IsValid());
+
+    const auto outRg = harness.Frame->ImportExternalBuffer("WrapGradOut", outBuf, outDesc.size);
+    harness.Frame->MarkOutput(outRg);
+    const RenderGraph::RGFrame* activeFrame = harness.Frame.get();
+    harness.Frame->AddPass(
+        "ProbeWrapAndGrad", PassPhase::kPostProcess,
+        [&inputs, outRg](RenderGraph::RGPassBuilder& builder)
+        {
+            ReadVirtualMaterialInputs(builder, inputs, MaterialKeyword::VirtualMaterialTextures);
+            builder.Write(outRg, RenderGraph::RGBufferWrite::Storage);
+        },
+        [activeFrame, inputs, setLayout, pipeline, inBuf, outBuf,
+         inSize = inDesc.size, outSize = outDesc.size](RenderGraph::RGContext& context)
+        {
+            ResolvedPassResources resolved{};
+            BindVirtualMaterialInputs(*activeFrame, inputs, MaterialKeyword::VirtualMaterialTextures,
+                                      resolved);
+            IDevice* dev = context.GetDevice();
+            DescriptorSetDesc setDesc{};
+            setDesc.layout = setLayout;
+            setDesc.transient = true;
+            const DescriptorSetHandle set = dev->CreateDescriptorSet(setDesc);
+            ASSERT_TRUE(set.IsValid());
+            const auto table = FindResolvedBuffer(resolved, "VirtualMaterialPageTableBuffer");
+            const auto col = FindResolvedTexture(resolved, "ge_virtualMaterialColorPoolTex");
+            const auto norm = FindResolvedTexture(resolved, "ge_virtualMaterialNormalPoolTex");
+            const auto orm = FindResolvedTexture(resolved, "ge_virtualMaterialOrmPoolTex");
+            const auto smp = FindResolvedTexture(resolved, "ge_virtualMaterialSampler");
+            const std::array<DescriptorWrite, 7> writes{{
+                {.Binding = 73u, .Type = DescriptorType::StorageBuffer, .Buffer = table.Buffer,
+                 .Offset = table.Offset, .Range = table.Range},
+                {.Binding = 74u, .Type = DescriptorType::Texture, .Texture = col.Texture},
+                {.Binding = 75u, .Type = DescriptorType::Texture, .Texture = norm.Texture},
+                {.Binding = 76u, .Type = DescriptorType::Texture, .Texture = orm.Texture},
+                {.Binding = 77u, .Type = DescriptorType::Sampler, .Sampler = smp.Sampler},
+                {.Binding = 78u, .Type = DescriptorType::StorageBuffer, .Buffer = inBuf, .Offset = 0u,
+                 .Range = inSize},
+                {.Binding = 79u, .Type = DescriptorType::StorageBuffer, .Buffer = outBuf, .Offset = 0u,
+                 .Range = outSize},
+            }};
+            dev->WriteDescriptorSet(set, writes);
+            context.Cmd->SetPipeline(pipeline);
+            context.Cmd->BindDescriptorSet(0u, set, pipeline);
+            context.Cmd->Dispatch(4u, 1u, 1u);
+            dev->DestroyDescriptorSet(set);
+        });
+
+    harness.ExecuteSubmittedFrame(2u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    const void* outMapped = harness.Device->MapBuffer(outBuf);
+    ASSERT_NE(outMapped, nullptr);
+    const auto* results = reinterpret_cast<const WrapGradOutGpu*>(outMapped);
+    EXPECT_EQ(1u, results[0].Meta[3]);
+    EXPECT_EQ(1u, results[1].Meta[3]);
+    EXPECT_EQ(1u, results[2].Meta[3]);
+    EXPECT_EQ(1u, results[3].Meta[3]);
+    // Clamp -0.05 -> left blue, Clamp 1.05 -> right red.
+    EXPECT_GT(results[0].Color[2], results[0].Color[0] + 0.1f);
+    EXPECT_GT(results[1].Color[0], results[1].Color[2] + 0.1f);
+    // Repeat -0.05 -> wraps to right red, Repeat 1.05 -> wraps to left blue.
+    EXPECT_GT(results[2].Color[0], results[2].Color[2] + 0.1f);
+    EXPECT_GT(results[3].Color[2], results[3].Color[0] + 0.1f);
+    harness.Device->UnmapBuffer(outBuf);
+
+    harness.Device->DestroyBuffer(inBuf);
+    harness.Device->DestroyBuffer(outBuf);
+}
+
+TEST(VirtualMaterialGpuTest, AsyncBackgroundFetchAndSkippedUnchangedPageTableUploads)
+{
+    LiveVirtualMaterialHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "No Vulkan device available";
+
+    JobSystem::WorkStealingThreadPool workerPool(2u);
+    auto& feature = harness.Services.EnsureFeature<VirtualMaterialRenderFeature>();
+    feature.SetJobSystem(&workerPool);
+    feature.SetAsyncPageFetchEnabled(true);
+
+    const CookedVirtualMaterialBundle refBundle = CookUniformColorBundle(31u, 256u, 256u, 50u, 200u, 80u);
+    std::atomic<uint32_t> providerCalls{0u};
+    VirtualMaterialBundleRegistration asyncReg{};
+    asyncReg.Header = refBundle.Header;
+    asyncReg.PayloadProvider = [&refBundle, &providerCalls](
+                                   const VirtualMaterialPageKey& key,
+                                   std::vector<uint8_t>& outPayload) -> bool
+    {
+        providerCalls.fetch_add(1u, std::memory_order_relaxed);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::string err;
+        return ReadVirtualMaterialPagePayload(refBundle.PayloadBytes, refBundle.Header,
+                                              key.MipLevel, key.PageX, key.PageY, outPayload, err);
+    };
+    ASSERT_TRUE(feature.AdmitBundle(harness.View, asyncReg));
+
+    // Frame 1: DeclareForView dispatches PayloadProvider asynchronously without blocking upload.
+    harness.Frame->BeginFrame(1u);
+    feature.DeclareFrameStage(*harness.Frame, harness.Services);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(1u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    feature.WaitForPendingFetches();
+    EXPECT_GE(providerCalls.load(std::memory_order_relaxed), 1u);
+
+    // Frame 2: ready async tail payload drains and uploads.
+    harness.Frame->BeginFrame(2u);
+    feature.DeclareFrameStage(*harness.Frame, harness.Services);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(2u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+    EXPECT_EQ(1u, feature.TotalPagesUploaded(harness.View));
+    ASSERT_TRUE(feature.ViewResidency(harness.View)->IsBundleVirtualReady(31u));
+
+    // Parked frames across the entire ring skip redundant PackFrameTableWordsWithDirectory + CopyBuffer.
+    for (uint64_t f = 3u; f <= 10u; ++f)
+    {
+        harness.Frame->BeginFrame(f);
+        feature.DeclareFrameStage(*harness.Frame, harness.Services);
+        ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+        harness.ExecuteSubmittedFrame(f, feature);
+        harness.Device->WaitForIdle();
+        feature.CollectRetiredResources();
+    }
+
+    const auto report = feature.ReportDiagnostics();
+    ASSERT_FALSE(report.Views.empty());
+    EXPECT_GT(report.Views[0].SkippedUnchangedTableUploads, 0u);
+    feature.SetJobSystem(nullptr);
+}
+
+TEST(VirtualMaterialGpuTest, TailGrowthMigratesLivePhysicalLayersNonDestructively)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "Shader compiler unavailable in this build";
+
+    LiveVirtualMaterialHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "No Vulkan device available";
+
+    std::vector<uint8_t> spv;
+    std::string err;
+    ASSERT_TRUE(CompileVirtualMaterialCompute(kDirectoryLookupProbeShaderSource,
+                                              "virtual_material_migration_probe", spv, nullptr, err))
+        << err;
+
+    auto& feature = harness.Services.EnsureFeature<VirtualMaterialRenderFeature>();
+    VirtualMaterialPoolBudget budget{};
+    budget.Encoding = VirtualMaterialEncoding::Rgba8;
+    budget.MaterialTextureBudgetBytes = 64ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 4u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+    budget.MaxReadsPerFrame = 8u;
+    budget.MaxUploadsPerFrame = 8u;
+    budget.MaxTableUpdatesPerFrame = 16u;
+    // Start with only 1 tail layer reserved so adding a 2nd bundle grows tail layers (1 -> 2).
+    ASSERT_TRUE(feature.ConfigureView(harness.View, budget, 1u, 42u));
+
+    const CookedVirtualMaterialBundle bundleRed = CookUniformColorBundle(1u, 256u, 256u, 220u, 30u, 30u);
+    ASSERT_TRUE(feature.AdmitBundle(harness.View, harness.MakeRegistration(bundleRed)));
+
+    // Frame 1: upload red tail.
+    harness.Frame->BeginFrame(1u);
+    feature.DeclareFrameStage(*harness.Frame, harness.Services);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(1u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    // Frame 2: upload fine mip 0 for red bundle.
+    const std::vector<VirtualMaterialPageKey> fineReq{
+        VirtualMaterialPageKey{1u, 1u, 0u, 0u, 0u},
+    };
+    feature.SubmitFeedbackRequests(harness.View, fineReq, 1.0f);
+    harness.Frame->BeginFrame(2u);
+    feature.DeclareFrameStage(*harness.Frame, harness.Services);
+    ASSERT_TRUE(feature.DeclareForView(*harness.Frame, harness.View, harness.Services).IsValid());
+    harness.ExecuteSubmittedFrame(2u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+    ASSERT_EQ(1u, feature.ViewResidency(harness.View)->ResidentFinePageCount());
+
+    // Frame 3: admit green bundle, overflowing ReservedTailLayers (1 -> 2) and triggering live migration.
+    const CookedVirtualMaterialBundle bundleGreen =
+        CookUniformColorBundle(2u, 256u, 256u, 30u, 210u, 45u);
+    ASSERT_TRUE(feature.AdmitBundle(harness.View, harness.MakeRegistration(bundleGreen)));
+
+    harness.Frame->BeginFrame(3u);
+    feature.DeclareFrameStage(*harness.Frame, harness.Services);
+    const VirtualMaterialViewInputs inputs =
+        feature.DeclareForView(*harness.Frame, harness.View, harness.Services);
+    ASSERT_TRUE(inputs.IsValid());
+
+    const auto diagAfterResize = feature.ReportDiagnostics();
+    ASSERT_FALSE(diagAfterResize.Views.empty());
+    EXPECT_EQ(1u, diagAfterResize.Views[0].PoolMigrationCount);
+    EXPECT_EQ(1u, feature.ViewResidency(harness.View)->ResidentFinePageCount());
+
+    BufferDesc inDesc{};
+    inDesc.size = sizeof(ProbeInputGpu) * 2u;
+    inDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    inDesc.memoryUsage = BufferMemoryUsage::Upload;
+    BufferHandle inBuf = harness.Device->CreateBuffer(inDesc);
+    ASSERT_TRUE(inBuf.IsValid());
+    const std::array<ProbeInputGpu, 2> probes{{
+        {0.15f, 0.15f, 0.0f, 1.0f}, // Bundle 1 migrated fine mip 0 -> still red
+        {0.5f, 0.5f, 1.0f, 2.0f},   // Bundle 2 new tail -> green
+    }};
+    harness.Device->UpdateBuffer(inBuf, 0u, inDesc.size, probes.data());
+
+    BufferDesc outDesc{};
+    outDesc.size = sizeof(ProbeOutputGpu) * 2u;
+    outDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    outDesc.memoryUsage = BufferMemoryUsage::Readback;
+    BufferHandle outBuf = harness.Device->CreateBuffer(outDesc);
+    ASSERT_TRUE(outBuf.IsValid());
+
+    const DescriptorSetLayoutDesc setLayout{
+        .bindings = {
+            DescriptorBinding{73u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+            DescriptorBinding{74u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{75u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{76u, DescriptorType::Texture, 1u, kShaderStageCompute},
+            DescriptorBinding{77u, DescriptorType::Sampler, 1u, kShaderStageCompute},
+            DescriptorBinding{78u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+            DescriptorBinding{79u, DescriptorType::StorageBuffer, 1u, kShaderStageCompute},
+        },
+        .debugName = "VirtualMaterialMigrationProbe.Set0",
+    };
+
+    ComputePipelineDesc pipeDesc{};
+    pipeDesc.DebugName = "VirtualMaterialMigrationProbe";
+    pipeDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(spv));
+    pipeDesc.DescriptorSetLayouts.push_back(harness.Device->InternDescriptorSetLayout(setLayout));
+    const PipelineHandle pipeline = harness.Device->GetOrCreateComputePipeline(
+        harness.Device->InternComputePipeline(pipeDesc));
+    ASSERT_TRUE(pipeline.IsValid());
+
+    const auto outRg = harness.Frame->ImportExternalBuffer("MigrationOut", outBuf, outDesc.size);
+    harness.Frame->MarkOutput(outRg);
+    const RenderGraph::RGFrame* activeFrame = harness.Frame.get();
+    harness.Frame->AddPass(
+        "ProbeMigratedLayers", PassPhase::kPostProcess,
+        [&inputs, outRg](RenderGraph::RGPassBuilder& builder)
+        {
+            ReadVirtualMaterialInputs(builder, inputs, MaterialKeyword::VirtualMaterialTextures);
+            builder.Write(outRg, RenderGraph::RGBufferWrite::Storage);
+        },
+        [activeFrame, inputs, setLayout, pipeline, inBuf, outBuf,
+         inSize = inDesc.size, outSize = outDesc.size](RenderGraph::RGContext& context)
+        {
+            ResolvedPassResources resolved{};
+            BindVirtualMaterialInputs(*activeFrame, inputs, MaterialKeyword::VirtualMaterialTextures,
+                                      resolved);
+            IDevice* dev = context.GetDevice();
+            DescriptorSetDesc setDesc{};
+            setDesc.layout = setLayout;
+            setDesc.transient = true;
+            const DescriptorSetHandle set = dev->CreateDescriptorSet(setDesc);
+            ASSERT_TRUE(set.IsValid());
+            const auto table = FindResolvedBuffer(resolved, "VirtualMaterialPageTableBuffer");
+            const auto col = FindResolvedTexture(resolved, "ge_virtualMaterialColorPoolTex");
+            const auto norm = FindResolvedTexture(resolved, "ge_virtualMaterialNormalPoolTex");
+            const auto orm = FindResolvedTexture(resolved, "ge_virtualMaterialOrmPoolTex");
+            const auto smp = FindResolvedTexture(resolved, "ge_virtualMaterialSampler");
+            const std::array<DescriptorWrite, 7> writes{{
+                {.Binding = 73u, .Type = DescriptorType::StorageBuffer, .Buffer = table.Buffer,
+                 .Offset = table.Offset, .Range = table.Range},
+                {.Binding = 74u, .Type = DescriptorType::Texture, .Texture = col.Texture},
+                {.Binding = 75u, .Type = DescriptorType::Texture, .Texture = norm.Texture},
+                {.Binding = 76u, .Type = DescriptorType::Texture, .Texture = orm.Texture},
+                {.Binding = 77u, .Type = DescriptorType::Sampler, .Sampler = smp.Sampler},
+                {.Binding = 78u, .Type = DescriptorType::StorageBuffer, .Buffer = inBuf, .Offset = 0u,
+                 .Range = inSize},
+                {.Binding = 79u, .Type = DescriptorType::StorageBuffer, .Buffer = outBuf, .Offset = 0u,
+                 .Range = outSize},
+            }};
+            dev->WriteDescriptorSet(set, writes);
+            context.Cmd->SetPipeline(pipeline);
+            context.Cmd->BindDescriptorSet(0u, set, pipeline);
+            context.Cmd->Dispatch(2u, 1u, 1u);
+            dev->DestroyDescriptorSet(set);
+        });
+
+    harness.ExecuteSubmittedFrame(3u, feature);
+    harness.Device->WaitForIdle();
+    feature.CollectRetiredResources();
+
+    const void* outMapped = harness.Device->MapBuffer(outBuf);
+    ASSERT_NE(outMapped, nullptr);
+    const auto* results = reinterpret_cast<const ProbeOutputGpu*>(outMapped);
+    EXPECT_EQ(1u, results[0].Meta[3]);
+    EXPECT_EQ(1u, results[1].Meta[3]);
+    EXPECT_EQ(0u, results[0].Meta[2]); // Migrated fine mip 0 stayed resident!
+    EXPECT_GT(results[0].Color[0], results[0].Color[1] + 0.1f);
+    EXPECT_GT(results[1].Color[1], results[1].Color[0] + 0.1f);
+    harness.Device->UnmapBuffer(outBuf);
+
+    harness.Device->DestroyBuffer(inBuf);
+    harness.Device->DestroyBuffer(outBuf);
 }

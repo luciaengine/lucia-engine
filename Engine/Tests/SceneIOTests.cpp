@@ -4608,6 +4608,10 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     pt.DenoiseIterations = 4;
     pt.SkyIntensity = 0.75f;
     pt.RadianceClamp = 48.0f;
+    pt.RadianceCache = false;
+    pt.RestirGi = false;
+    pt.CheckerboardTracing = true;
+    pt.HybridGBufferPrimary = false;
     w1.AddComponentImmediate(e, pt);
     ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
 
@@ -4626,6 +4630,10 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     EXPECT_EQ(pt2->DenoiseIterations, 4);
     EXPECT_FLOAT_EQ(pt2->SkyIntensity, 0.75f);
     EXPECT_FLOAT_EQ(pt2->RadianceClamp, 48.0f);
+    EXPECT_FALSE(pt2->RadianceCache);
+    EXPECT_FALSE(pt2->RestirGi);
+    EXPECT_TRUE(pt2->CheckerboardTracing);
+    EXPECT_FALSE(pt2->HybridGBufferPrimary);
 }
 
 // A scene whose DebandEffect predates thresholdLsb (no such line) loads the
@@ -4931,6 +4939,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripVolumetricClouds)
 
     Components::VolumetricClouds clouds{};
     clouds.Enabled = true;
+    clouds.Quality = Components::VolumetricCloudsQuality::High;
     clouds.Radius = 7250.0f;
     clouds.Altitude = 1250.0f;
     clouds.Thickness = 480.0f;
@@ -4949,6 +4958,14 @@ TEST(SceneIO, SaveThenLoad_RoundTripVolumetricClouds)
     clouds.ForwardScattering = 0.5f;
     clouds.HistoryWeight = 0.9f;
     w1.AddComponentImmediate(e, clouds);
+
+    const ECS::EntityHandle eClamped = w1.CreateEntity();
+    ASSERT_TRUE(eClamped.IsValid());
+    w1.AddComponentImmediate(eClamped, Components::SceneEntityTag{{'v', 'c', 'l', 'm', 'p', '\0'}});
+    Components::VolumetricClouds clampedClouds{};
+    clampedClouds.Quality = static_cast<Components::VolumetricCloudsQuality>(99);
+    w1.AddComponentImmediate(eClamped, clampedClouds);
+
     ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
 
     ECS::World w2;
@@ -4959,6 +4976,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripVolumetricClouds)
     const auto* loaded = w2.GetComponent<Components::VolumetricClouds>(e2);
     ASSERT_NE(loaded, nullptr);
     EXPECT_TRUE(loaded->Enabled);
+    EXPECT_EQ(loaded->Quality, Components::VolumetricCloudsQuality::High);
     EXPECT_FLOAT_EQ(loaded->Radius, 7250.0f);
     EXPECT_FLOAT_EQ(loaded->Altitude, 1250.0f);
     EXPECT_FLOAT_EQ(loaded->Thickness, 480.0f);
@@ -4972,6 +4990,12 @@ TEST(SceneIO, SaveThenLoad_RoundTripVolumetricClouds)
     EXPECT_FLOAT_EQ(loaded->DetailNoiseWeights[2], 0.75f);
     EXPECT_FLOAT_EQ(loaded->ForwardScattering, 0.5f);
     EXPECT_FLOAT_EQ(loaded->HistoryWeight, 0.9f);
+
+    const ECS::EntityHandle eClamped2 = FindByTag(w2, "vclmp");
+    ASSERT_TRUE(eClamped2.IsValid());
+    const auto* loadedClamped = w2.GetComponent<Components::VolumetricClouds>(eClamped2);
+    ASSERT_NE(loadedClamped, nullptr);
+    EXPECT_EQ(loadedClamped->Quality, Components::VolumetricCloudsQuality::Ultra);
 }
 
 // Enabled=false is the state that gates the whole effect off, and it is the
@@ -17952,6 +17976,10 @@ TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
         EXPECT_EQ(stormWorld.GetComponent<Components::WeatherManager>(weather)->Condition, Components::WeatherCondition::Storm);
         EXPECT_TRUE(stormWorld.IsComponentEnabled(terrain, ECS::GetComponentTypeId<Components::Terrain>()));
         EXPECT_TRUE(stormWorld.IsComponentEnabled(ocean, ECS::GetComponentTypeId<Components::OceanRenderer>()));
+        const auto* grass = stormWorld.GetComponent<Components::TerrainGrass>(terrain);
+        ASSERT_NE(grass, nullptr);
+        EXPECT_GT(grass->BladesPerSquareMeter, 20.0f);
+        EXPECT_GT(grass->BladeHeight, 0.4f);
 
         Engine::WeatherSystem weatherSystem;
         weatherSystem.Update(stormWorld, 1.0f);

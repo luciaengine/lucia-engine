@@ -724,6 +724,7 @@ TEST(TerrainGrassRegionGpuTearDown, RemovesTheShaderCacheFolder)
             return;
         cache = fixture.Cache.Path();
         std::filesystem::create_directories(cache / "cache");
+
         fixture.TearDown();
     }
 

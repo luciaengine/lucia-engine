@@ -11,6 +11,9 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Editor/Settings/AxisLayoutSerializer.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Input/KeyCodes.h"
@@ -462,6 +465,42 @@ void VramPanel::RefreshList(Rendering::IDevice* device, Rendering::RenderGraph::
                 e.Details = buf;
             }
             next.push_back(std::move(e));
+        }
+    }
+
+    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+    {
+        if (const auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        {
+            const auto report = vm->ReportDiagnostics();
+            std::vector<uint64_t> seenSharedPools;
+            for (const auto& view : report.Views)
+            {
+                if (view.EstimatedPoolVramBytes == 0 && view.BundleCount == 0)
+                    continue;
+                if (view.SharedPool && view.WorldId != 0)
+                {
+                    if (std::find(seenSharedPools.begin(), seenSharedPools.end(), view.WorldId) !=
+                        seenSharedPools.end())
+                        continue;
+                    seenSharedPools.push_back(view.WorldId);
+                }
+
+                Entry e;
+                e.Name = (view.SharedPool && view.WorldId != 0)
+                             ? ("VirtualMaterial Pool (World " + std::to_string(view.WorldId) + ")")
+                             : ("VirtualMaterial Pool (View " + std::to_string(view.ViewId) + ")");
+                e.Type = "Texture";
+                e.Lifetime = view.SharedPool ? "Persistent (World)" : "Persistent (View)";
+                e.SizeBytes = view.EstimatedPoolVramBytes;
+
+                e.Details = std::to_string(view.BundleCount) + " bundles, " + std::to_string(view.FineLayers) +
+                            " fine / " + std::to_string(view.TailLayers) + " tail layers, " +
+                            std::to_string(view.ResidentFinePages) + " resident (" +
+                            std::to_string(view.TotalPagesUploaded) + " uploads, " +
+                            Rendering::VirtualMaterialDebugModeToToken(view.DebugMode) + ")";
+                next.push_back(std::move(e));
+            }
         }
     }
 

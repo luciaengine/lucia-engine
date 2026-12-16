@@ -321,3 +321,42 @@ TEST(PointerLockTests, EscapeCancelsAVector3FieldLabelDragAndRestoresTheComponen
     EXPECT_EQ(changed, 1);
     EXPECT_EQ(fx.LockEvents, (std::vector<bool>{true, false}));
 }
+
+// A locked value drag keeps a visible resize cursor gizmo at the lock anchor,
+// and hides it again once the drag releases or cancels.
+TEST(PointerLockTests, PointerLockShowsAndClearsResizeCursorGizmo)
+{
+    PointerLockFixture fx;
+    const bool inited = fx.Init();
+    REQUIRE_POINTER_LOCK_FIXTURE(fx, inited);
+
+    EXPECT_EQ(fx.Ui->GetPointerLockGizmoCountForTesting(), 0u);
+    EXPECT_EQ(fx.Ui->PeekPointerLockGizmoForTesting(0), nullptr);
+
+    fx.PressAtCentre();
+    EXPECT_EQ(fx.Ui->GetPointerLockGizmoCountForTesting(), 0u);
+
+    const float lockX = fx.CentreX() + 12.0f;
+    fx.MoveTo(lockX);
+    ASSERT_EQ(fx.LockEvents, (std::vector<bool>{true}));
+    ASSERT_EQ(fx.Ui->GetPointerLockGizmoCountForTesting(), 6u);
+    for (uint16_t i = 0; i < 6u; ++i)
+    {
+        const UI::UIPrimitive* prim = fx.Ui->PeekPointerLockGizmoForTesting(i);
+        ASSERT_NE(prim, nullptr);
+        EXPECT_NEAR(prim->X + prim->W * 0.5f, lockX, 12.0f);
+        EXPECT_NEAR(prim->Y + prim->H * 0.5f, fx.CentreY(), 8.0f);
+    }
+
+    // Moving further while locked keeps the gizmo anchored where the lock began.
+    fx.MoveTo(lockX + 120.0f);
+    ASSERT_EQ(fx.Ui->GetPointerLockGizmoCountForTesting(), 6u);
+    const UI::UIPrimitive* shaft = fx.Ui->PeekPointerLockGizmoForTesting(0);
+    ASSERT_NE(shaft, nullptr);
+    EXPECT_NEAR(shaft->X + shaft->W * 0.5f, lockX, 1.0f);
+
+    fx.Release();
+    EXPECT_EQ(fx.LockEvents, (std::vector<bool>{true, false}));
+    EXPECT_EQ(fx.Ui->GetPointerLockGizmoCountForTesting(), 0u);
+    EXPECT_EQ(fx.Ui->PeekPointerLockGizmoForTesting(0), nullptr);
+}

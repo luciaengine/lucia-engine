@@ -11,6 +11,8 @@ struct Vector2;
 struct Ray3D;
 } // namespace GameEngine::Mathematics
 
+#include "Rendering/Camera/CameraOptics.h"
+
 namespace GameEngine::Editor::SceneTools
 {
 
@@ -29,6 +31,7 @@ struct ScenePointerCamera
     /// The full visible height in meters of an orthographic or 2D view; 0 for a perspective view.
     float OrthoHeight = 0.0f;
     bool IsEditor2D = false;
+    Rendering::LensDistortionParams LensDistortion{};
 };
 
 /// The origin of the render-origin sector of `eye`: the anchor of a pointer event that no press holds.

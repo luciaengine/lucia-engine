@@ -53,7 +53,7 @@ namespace GameEngine.Scripting
         CustomNative = 6,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 564)]
+    [StructLayout(LayoutKind.Explicit, Size = 580)]
     [BuiltInComponent("GameEngine::Components::OceanSurface")]
     public partial struct OceanSurface : IComponent
     {
@@ -374,9 +374,12 @@ namespace GameEngine.Scripting
 
         [FieldOffset(548)]
         public AssetGuid NormalTexture;
+
+        [FieldOffset(564)]
+        public AssetGuid SprayTexture;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 228)]
+    [StructLayout(LayoutKind.Explicit, Size = 232)]
     [BuiltInComponent("GameEngine::Components::OceanRenderer")]
     public partial struct OceanRenderer : IComponent
     {
@@ -511,6 +514,9 @@ namespace GameEngine.Scripting
 
         [FieldOffset(224)]
         public bool CombineCascade;
+
+        [FieldOffset(228)]
+        public uint FFTResolution;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 8)]

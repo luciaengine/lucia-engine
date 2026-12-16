@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Physics",
-  "hash": "0x1dad1e799464748c",
+  "hash": "0x5e92e05a4e3321ca",
   "constants": [
     {
       "id": "Physics.kAllLayers",
@@ -124,6 +124,29 @@
       ]
     },
     {
+      "id": "Physics.AddRagdollImpulse",
+      "name": "AddRagdollImpulse",
+      "cpp": "GameEngine::PhysicsECS::Script::AddRagdollImpulse",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 209,
+      "doc": "Applies a world-space impulse to an entity's PhysicsRagdoll / PhysicsBody.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "impulse",
+          "kind": "Vec3"
+        }
+      ]
+    },
+    {
       "id": "Physics.BoxOverlap",
       "name": "BoxOverlap",
       "cpp": "GameEngine::PhysicsECS::Script::BoxOverlap",
@@ -227,6 +250,63 @@
       ]
     },
     {
+      "id": "Physics.GetVehicleGear",
+      "name": "GetVehicleGear",
+      "cpp": "GameEngine::PhysicsECS::Script::GetVehicleGear",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 205,
+      "doc": "Returns the current transmission gear of an entity's WheeledVehicle, or 0.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Int32"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "Physics.GetVehicleRpm",
+      "name": "GetVehicleRpm",
+      "cpp": "GameEngine::PhysicsECS::Script::GetVehicleRpm",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 201,
+      "doc": "Returns the current engine RPM of an entity's WheeledVehicle, or 0.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "Physics.GetVehicleSpeedMps",
+      "name": "GetVehicleSpeedMps",
+      "cpp": "GameEngine::PhysicsECS::Script::GetVehicleSpeedMps",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 185,
+      "doc": "Returns the current forward speed in meters per second of an entity's WheeledVehicle, or 0.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        }
+      ]
+    },
+    {
       "id": "Physics.IsGrounded",
       "name": "IsGrounded",
       "cpp": "GameEngine::PhysicsECS::Script::IsGrounded",
@@ -242,6 +322,33 @@
         {
           "name": "entity",
           "kind": "Entity"
+        }
+      ]
+    },
+    {
+      "id": "Physics.PinClothVertex",
+      "name": "PinClothVertex",
+      "cpp": "GameEngine::PhysicsECS::Script::PinClothVertex",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 197,
+      "doc": "Pins or unpins a single vertex on an entity's ClothSurface simulation mesh.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "vertexIndex",
+          "kind": "UInt32"
+        },
+        {
+          "name": "pinned",
+          "kind": "Bool"
         }
       ]
     },
@@ -363,6 +470,52 @@
       ]
     },
     {
+      "id": "Physics.SetClothWind",
+      "name": "SetClothWind",
+      "cpp": "GameEngine::PhysicsECS::Script::SetClothWind",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 213,
+      "doc": "Sets the world-space aerodynamic wind velocity acting on an entity's ClothSurface.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "windVelocity",
+          "kind": "Vec3"
+        }
+      ]
+    },
+    {
+      "id": "Physics.SetConstraintEnabled",
+      "name": "SetConstraintEnabled",
+      "cpp": "GameEngine::PhysicsECS::Script::SetConstraintEnabled",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 189,
+      "doc": "Enables or disables the active Jolt constraint on an entity's PhysicsConstraint component.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "enabled",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
       "id": "Physics.SetDesiredVelocity",
       "name": "SetDesiredVelocity",
       "cpp": "GameEngine::PhysicsECS::Script::SetDesiredVelocity",
@@ -405,6 +558,65 @@
         {
           "name": "velocity",
           "kind": "Vec3"
+        }
+      ]
+    },
+    {
+      "id": "Physics.SetRagdollActive",
+      "name": "SetRagdollActive",
+      "cpp": "GameEngine::PhysicsECS::Script::SetRagdollActive",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 193,
+      "doc": "Toggles active simulation of an entity's PhysicsRagdoll component.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "active",
+          "kind": "Bool"
+        }
+      ]
+    },
+    {
+      "id": "Physics.SetVehicleControls",
+      "name": "SetVehicleControls",
+      "cpp": "GameEngine::PhysicsECS::Script::SetVehicleControls",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 176,
+      "doc": "Sets throttle, steer, brake, and handbrake inputs on an entity's WheeledVehicle component.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Void"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "throttle",
+          "kind": "Float"
+        },
+        {
+          "name": "steer",
+          "kind": "Float"
+        },
+        {
+          "name": "brake",
+          "kind": "Float"
+        },
+        {
+          "name": "handBrake",
+          "kind": "Float",
+          "default": "0"
         }
       ]
     }

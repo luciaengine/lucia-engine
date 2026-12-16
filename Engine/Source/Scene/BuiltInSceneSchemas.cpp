@@ -7339,6 +7339,7 @@ class VolumetricCloudsSchema final : public ISceneComponentSchema
             return;
         outLines.push_back(std::string("VolumetricClouds.enabled = ") + (c->Enabled ? "true" : "false"));
         outLines.push_back(std::string("VolumetricClouds.preset = ") + std::to_string(static_cast<int32>(c->Preset)));
+        outLines.push_back(std::string("VolumetricClouds.quality = ") + std::to_string(static_cast<int32>(c->Quality)));
         outLines.push_back(std::string("VolumetricClouds.radius = ") + FormatFloat(c->Radius));
         outLines.push_back(std::string("VolumetricClouds.altitude = ") + FormatFloat(c->Altitude));
         outLines.push_back(std::string("VolumetricClouds.thickness = ") + FormatFloat(c->Thickness));
@@ -7400,6 +7401,14 @@ class VolumetricCloudsSchema final : public ISceneComponentSchema
             if (!ParseInteger(value, v, outError))
                 return false;
             c.Preset = static_cast<Components::VolumetricCloudsPreset>(v);
+        }
+        else if (property == "quality")
+        {
+            int32_t v = 0;
+            if (!ParseInteger(value, v, outError))
+                return false;
+            v = std::clamp<int32_t>(v, 0, Components::VolumetricClouds::kQualityLast);
+            c.Quality = static_cast<Components::VolumetricCloudsQuality>(v);
         }
         else if (property == "radius")
         {

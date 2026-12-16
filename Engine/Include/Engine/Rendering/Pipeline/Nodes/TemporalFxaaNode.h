@@ -63,6 +63,7 @@ class TemporalFxaaNode final : public IRenderPipelineNode
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
     // Whether the ping-pong history about to be read holds a frame this view
     // rendered at the current extent. historyFresh comes from

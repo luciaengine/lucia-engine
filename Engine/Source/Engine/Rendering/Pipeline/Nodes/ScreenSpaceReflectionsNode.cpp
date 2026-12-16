@@ -5,13 +5,16 @@
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
+#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SceneAccelerationStructureService.h"
 
 #include "Core/Time.h"
 #include "Logger/Logger.h"
 #include "Mathematics/MatrixOps.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Common/Math.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
@@ -79,6 +82,16 @@ std::optional<uint32_t> SssrFramePin()
     }();
     return value;
 }
+struct RtReflectPushConstantsCPU
+{
+    Mathematics::Matrix4x4 InvViewProj;
+    Mathematics::Vector4 CameraPosRoughCutoff;
+    Mathematics::Vector4 SunDirMaxDist;
+    Mathematics::Vector4 SunColorRayBias;
+    uint32_t FrameIndex = 0u;
+};
+static_assert(sizeof(RtReflectPushConstantsCPU) == 116u,
+              "Must match RtReflectPC in rt_reflections_trace.comp");
 } // namespace
 
 ReflectionMode ScreenSpaceReflectionsNode::SelectReflectionMode(
@@ -91,6 +104,18 @@ ReflectionMode ScreenSpaceReflectionsNode::SelectReflectionMode(
 
 ScreenSpaceReflectionsNode::~ScreenSpaceReflectionsNode()
 {
+    if (m_RtReflServices)
+    {
+        if (auto* sceneAS = m_RtReflServices->EnsureSceneAccelerationStructureService())
+        {
+            if (m_RtReflTlasSlot.IsValid())
+                sceneAS->ReleaseTlasChannel(m_RtReflTlasSlot);
+            sceneAS->RetireBufferDeferred(m_RtReflInstanceBuf);
+            sceneAS->RetireBufferDeferred(m_RtReflMatBuf);
+        }
+    }
+    m_RtReflInstanceCap = 0u;
+    m_RtReflMatCap = 0u;
     if (!m_Device)
         return;
     if (m_BlueNoiseTexture.IsValid())
@@ -211,6 +236,27 @@ void ScreenSpaceReflectionsNode::DeclareForView(ViewDeclare& d)
     // history state is dropped: the next frame that declares the chain starts it from scratch.
     if (!DeclareChain(d))
         m_ViewHistory.Erase(static_cast<uint32_t>(d.View.id));
+}
+
+void ScreenSpaceReflectionsNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    LoadShaders(device);
+    const PostProcessSettings settings =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsSSSRActive() || !m_ShadersLoaded || ahead.View.worldPaused ||
+        ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+        return;
+    for (size_t i = 0; i < ProgramCount; ++i)
+        if (m_Programs[i].Pipeline.IsValid())
+            device->RequestComputePipeline(m_Programs[i].Pipeline);
+    m_TraceDepthResolve.RequestPipelinesAhead(ahead);
+    m_TracePyramid.RequestBuildPipelines(*device, ahead.RenderWidth, ahead.RenderHeight);
+    if (SelectReflectionMode(settings, device) != Rendering::ReflectionMode::ScreenSpace &&
+        m_RtReflPipeline.IsValid())
+        device->RequestComputePipeline(m_RtReflPipeline);
 }
 
 bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
@@ -627,63 +673,185 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                 ctx.Cmd->Dispatch(1, 1, 1);
         });
 
-    d.Frame.AddPass(
-        d.PassName("Intersect").c_str(), PassPhase::kDefault,
-        [&](RenderGraph::RGPassBuilder& p)
+    const ReflectionMode effectiveReflectionMode = SelectReflectionMode(settings, d.Services.GetDevice());
+    const bool wantsRtRefl =
+        (effectiveReflectionMode == ReflectionMode::RayTraced ||
+         effectiveReflectionMode == ReflectionMode::Hybrid) &&
+        m_RtReflPipeline.IsValid();
+    bool dispatchedRtRefl = false;
+    if (wantsRtRefl)
+    {
+        SceneAccelerationStructureService::SceneTlasBuildResult tlasRes{};
+        if (auto* sceneAS = d.Services.EnsureSceneAccelerationStructureService();
+            sceneAS && sceneAS->GetBackend())
         {
-            p.UsePipeline(m_Programs[Intersect].Pipeline);
-            p.Read(input, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(motionVectors, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(hzb, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(normalRoughness, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(specularWeight, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(specularRadiance, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(sceneHistoryRead, RenderGraph::RGTextureRead::SampledCompute);
-            p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
-            p.Read(rayList, RenderGraph::RGBufferRead::Storage);
-            // Two accesses on one buffer: the dispatch grid as indirect args, and
-            // the ray count the shader gates its lanes on as an SSBO. The graph ORs
-            // both into the barrier scope; declaring only the indirect access would
-            // leave the shader read unsynchronized.
-            p.Read(indirectArgs, RenderGraph::RGBufferRead::Indirect);
-            p.Read(indirectArgs, RenderGraph::RGBufferRead::Storage);
-            p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
-            p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
-        },
-        [=, this](RenderGraph::RGContext& ctx)
+            if (!m_RtReflTlasSlot.IsValid())
+            {
+                m_RtReflTlasSlot = sceneAS->AcquireTlasChannel("RTReflections");
+                m_RtReflServices = &d.Services;
+            }
+            if (m_RtReflTlasSlot.IsValid())
+            {
+                tlasRes = sceneAS->DeclareSceneTlasAndMaterialsRG(
+                    d.Frame, m_RtReflTlasSlot, m_RtReflInstanceBuf, m_RtReflInstanceCap, m_RtReflMatBuf,
+                    m_RtReflMatCap, "RTReflections.ASBuild", &d.Services.Materials());
+            }
+        }
+
+        if (m_RtReflTlasSlot.IsValid() && tlasRes.TlasBuilt && tlasRes.InstanceCount > 0u &&
+            tlasRes.MaterialTableBuffer.IsValid())
         {
-            auto* device = ctx.GetDevice();
-            if (!device || !ctx.Cmd) return;
-            auto set = NewSet(device, Intersect, "SSSR.Intersect.Set0");
-            const auto& meta = *m_Programs[Intersect].Meta;
-            NamedDescriptorWriter writer(device, set, meta, 0);
-            writer.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(input), m_LinearSampler);
-            writer.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), m_PointSampler);
-            writer.AddCombinedImageSampler("uHZB", ctx.GetTexture(hzb), m_PointSampler);
-            writer.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness),
-                                           m_PointSampler);
-            writer.AddCombinedImageSampler("uBlueNoise", m_BlueNoiseTexture, m_PointSampler);
-            writer.AddCombinedImageSampler("uSpecularWeight", ctx.GetTexture(specularWeight), m_PointSampler);
-            writer.AddCombinedImageSampler("uSpecularRadiance", ctx.GetTexture(specularRadiance), m_PointSampler);
-            writer.AddCombinedImageSampler("uPrevScene", ctx.GetTexture(sceneHistoryRead),
-                                           m_LinearSampler);
-            writer.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
-            writer.AddStorageBuffer("RayList", ctx.GetBuffer(rayList), 0, rayBytes);
-            writer.AddStorageBuffer("Args", ctx.GetBuffer(indirectArgs), 0, kArgsBytes);
-            writer.AddCombinedImageSampler("uMotionVectors", ctx.GetTexture(motionVectors),
-                                           m_PointSampler);
-            writer.AddUniformBuffer("ViewParams", viewParams.Buffer, viewParams.Offset,
-                                    viewParams.Size);
-            writer.Flush();
-            Detail::BindStorageImageByName(device, set, meta, "uRadiance",
-                                           ctx.GetTexture(radiance));
-            Detail::BindStorageImageByName(device, set, meta, "uHitData",
-                                           ctx.GetTexture(hitData));
-            if (BeginProgram(ctx, Intersect, set, settings, frameIndex, historyValid, viewportRect, false)
-                    .IsValid())
-                ctx.Cmd->DispatchIndirect(ctx.GetBuffer(indirectArgs), 0);
-        });
+            Mathematics::Vector3 sunToLight{0.4f, 0.8f, 0.4f};
+            Mathematics::Vector3 sunColor{1.0f, 0.96f, 0.90f};
+            if (const ExtractedLight* sun =
+                    SelectPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
+            {
+                sunToLight =
+                    Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
+                        .NormalizeOr(sunToLight);
+                sunColor = Mathematics::Vector3{sun->color[0], sun->color[1], sun->color[2]} *
+                           sun->intensity;
+            }
+
+            RtReflectPushConstantsCPU rtPc{};
+            rtPc.InvViewProj = Mathematics::Inverse(currentSample.Camera.viewProjRel);
+            rtPc.CameraPosRoughCutoff = Mathematics::Vector4{
+                currentSample.Camera.cameraPos.x, currentSample.Camera.cameraPos.y,
+                currentSample.Camera.cameraPos.z,
+                std::clamp(settings.RtRoughnessCutoff, 0.02f, 1.0f)};
+            rtPc.SunDirMaxDist = Mathematics::Vector4{
+                sunToLight.x, sunToLight.y, sunToLight.z,
+                std::max(settings.RtMaxRayDistance, 1.0f)};
+            rtPc.SunColorRayBias = Mathematics::Vector4{
+                sunColor.x, sunColor.y, sunColor.z,
+                std::max(settings.RtRayBias, 0.0001f)};
+            rtPc.FrameIndex = frameIndex;
+
+            const TlasSlotHandle tlasSlot = m_RtReflTlasSlot;
+            const RenderGraph::RGAccelerationStructure tlasRG = tlasRes.TlasRG;
+            const BufferHandle matBuf = tlasRes.MaterialTableBuffer;
+            const size_t matBytes = tlasRes.MaterialTableBytes;
+            d.Frame.AddComputePass(
+                d.PassName("RTReflections").c_str(), PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    p.UsePipeline(m_RtReflPipeline);
+                    if (tlasRG.IsValid())
+                        p.Read(tlasRG);
+                    p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
+                    p.Read(normalRoughness, RenderGraph::RGTextureRead::SampledCompute);
+                    p.Read(input, RenderGraph::RGTextureRead::SampledCompute);
+                    p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
+                    p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
+                },
+                [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, matBuf, matBytes, rtPc, gx, gy](
+                    RenderGraph::RGContext& ctx)
+                {
+                    auto* device = ctx.GetDevice();
+                    if (!device || !ctx.Cmd)
+                        return;
+                    const auto pipe = ctx.GetOrCreatePipelineVariant(m_RtReflPipeline);
+                    if (!pipe.IsValid())
+                        return;
+                    auto set = device->CreateDescriptorSet(m_RtReflSet0);
+                    if (!set.IsValid())
+                        return;
+                    const auto depthTex = ctx.GetTexture(depth);
+                    const auto nrTex = ctx.GetTexture(normalRoughness);
+                    const auto envTex = ctx.GetTexture(input);
+                    const auto radTex = ctx.GetTexture(radiance);
+                    const auto hitTex = ctx.GetTexture(hitData);
+                    if (!depthTex.IsValid() || !nrTex.IsValid() || !envTex.IsValid() ||
+                        !radTex.IsValid() || !hitTex.IsValid())
+                        return;
+
+                    DescriptorSetUpdate tlasUpd{};
+                    tlasUpd.binding = 0u;
+                    tlasUpd.type = DescriptorType::AccelerationStructure;
+                    tlasUpd.accelerationStructures = {tlasSlot};
+                    device->UpdateDescriptorSet(set, tlasUpd);
+                    device->UpdateCombinedImageSamplers(
+                        set, 1u, std::vector<Rendering::TextureHandle>{depthTex},
+                        std::vector<Rendering::SamplerHandle>{m_PointSampler});
+                    device->UpdateCombinedImageSamplers(
+                        set, 2u, std::vector<Rendering::TextureHandle>{nrTex},
+                        std::vector<Rendering::SamplerHandle>{m_PointSampler});
+                    device->UpdateCombinedImageSamplers(
+                        set, 3u, std::vector<Rendering::TextureHandle>{envTex},
+                        std::vector<Rendering::SamplerHandle>{m_LinearSampler});
+                    device->UpdateStorageImageBinding(set, 4u, radTex);
+                    device->UpdateStorageImageBinding(set, 5u, hitTex);
+                    device->UpdateStorageBufferBinding(set, 6u, matBuf, 0u, matBytes);
+
+                    ctx.Cmd->SetPipeline(pipe);
+                    ctx.Cmd->SetPushConstants(rtPc);
+                    ctx.Cmd->BindDescriptorSet(0u, set, pipe);
+                    ctx.Cmd->Dispatch(gx, gy, 1u);
+                });
+            dispatchedRtRefl = true;
+        }
+    }
+
+    if (!dispatchedRtRefl)
+    {
+        d.Frame.AddPass(
+            d.PassName("Intersect").c_str(), PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(m_Programs[Intersect].Pipeline);
+                p.Read(input, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(motionVectors, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(hzb, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(normalRoughness, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(specularWeight, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(specularRadiance, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(sceneHistoryRead, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
+                p.Read(rayList, RenderGraph::RGBufferRead::Storage);
+                // Two accesses on one buffer: the dispatch grid as indirect args, and
+                // the ray count the shader gates its lanes on as an SSBO. The graph ORs
+                // both into the barrier scope; declaring only the indirect access would
+                // leave the shader read unsynchronized.
+                p.Read(indirectArgs, RenderGraph::RGBufferRead::Indirect);
+                p.Read(indirectArgs, RenderGraph::RGBufferRead::Storage);
+                p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
+                p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
+            },
+            [=, this](RenderGraph::RGContext& ctx)
+            {
+                auto* device = ctx.GetDevice();
+                if (!device || !ctx.Cmd) return;
+                auto set = NewSet(device, Intersect, "SSSR.Intersect.Set0");
+                const auto& meta = *m_Programs[Intersect].Meta;
+                NamedDescriptorWriter writer(device, set, meta, 0);
+                writer.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(input), m_LinearSampler);
+                writer.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), m_PointSampler);
+                writer.AddCombinedImageSampler("uHZB", ctx.GetTexture(hzb), m_PointSampler);
+                writer.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness),
+                                               m_PointSampler);
+                writer.AddCombinedImageSampler("uBlueNoise", m_BlueNoiseTexture, m_PointSampler);
+                writer.AddCombinedImageSampler("uSpecularWeight", ctx.GetTexture(specularWeight), m_PointSampler);
+                writer.AddCombinedImageSampler("uSpecularRadiance", ctx.GetTexture(specularRadiance), m_PointSampler);
+                writer.AddCombinedImageSampler("uPrevScene", ctx.GetTexture(sceneHistoryRead),
+                                               m_LinearSampler);
+                writer.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
+                writer.AddStorageBuffer("RayList", ctx.GetBuffer(rayList), 0, rayBytes);
+                writer.AddStorageBuffer("Args", ctx.GetBuffer(indirectArgs), 0, kArgsBytes);
+                writer.AddCombinedImageSampler("uMotionVectors", ctx.GetTexture(motionVectors),
+                                               m_PointSampler);
+                writer.AddUniformBuffer("ViewParams", viewParams.Buffer, viewParams.Offset,
+                                        viewParams.Size);
+                writer.Flush();
+                Detail::BindStorageImageByName(device, set, meta, "uRadiance",
+                                               ctx.GetTexture(radiance));
+                Detail::BindStorageImageByName(device, set, meta, "uHitData",
+                                               ctx.GetTexture(hitData));
+                if (BeginProgram(ctx, Intersect, set, settings, frameIndex, historyValid, viewportRect, false)
+                        .IsValid())
+                    ctx.Cmd->DispatchIndirect(ctx.GetBuffer(indirectArgs), 0);
+            });
+    }
 
     d.Frame.AddPass(
         d.PassName("Reproject").c_str(), PassPhase::kDefault,
@@ -1021,6 +1189,7 @@ void ScreenSpaceReflectionsNode::LoadShaders(IDevice* device)
                 mk(3u, DescriptorType::CombinedImageSampler, "uEnvFallback"),
                 mk(4u, DescriptorType::StorageImage, "uRadianceOut"),
                 mk(5u, DescriptorType::StorageImage, "uHitDataOut"),
+                mk(6u, DescriptorType::StorageBuffer, "RtMaterialTable"),
             };
             m_RtReflSet0.layout = set0;
             ComputePipelineDesc rtDesc{};

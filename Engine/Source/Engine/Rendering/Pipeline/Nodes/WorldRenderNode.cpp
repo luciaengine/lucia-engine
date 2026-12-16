@@ -13,9 +13,11 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <nlohmann/json.hpp>
 
@@ -110,6 +112,42 @@ Rendering::WorldPassViewState ReadWorldPassViewState(Engine::Renderer::RenderSer
     return state;
 }
 
+void ResolveViewVrsTargets(const ViewDeclare& d,
+                           Rendering::RenderGraph::RGTexture& outShadingRate,
+                           uint32_t& outTileW,
+                           uint32_t& outTileH,
+                           const Rendering::IRasterizationRateMap*& outRateMap)
+{
+    const auto mode = ::GameEngine::Rendering::Passes::GetVrsMode();
+    if (mode == ::GameEngine::Rendering::Passes::VrsMode::Off)
+        return;
+
+    IDevice* dev = d.Services.GetDevice();
+    if (!dev)
+        return;
+    const auto& caps = dev->GetCapabilities();
+    if (caps.supportsVariableRateShadingImage)
+    {
+        const RenderGraph::RGTexture rateImg = d.ResolveTexture(Names::View::VRSRateImage);
+        if (rateImg.IsValid())
+        {
+            outShadingRate = rateImg;
+            outTileW = caps.vrsTileWidth > 0u ? caps.vrsTileWidth : 16u;
+            outTileH = caps.vrsTileHeight > 0u ? caps.vrsTileHeight : 16u;
+        }
+    }
+    if (caps.supportsRasterizationRateMap && d.RenderWidth > 0u && d.RenderHeight > 0u)
+    {
+        VariableRateShadingSettings vrsSettings{};
+        vrsSettings.Enabled = true;
+        vrsSettings.FoveationRadius = (mode == ::GameEngine::Rendering::Passes::VrsMode::Foveated)
+                                          ? ::GameEngine::Rendering::Passes::GetVrsFoveationRadius()
+                                          : 0.70f;
+        outRateMap = d.Services.EnsureFeature<VariableRateShadingFeature>().AcquireFoveatedRateMap(
+            *dev, d.RenderWidth, d.RenderHeight, vrsSettings);
+    }
+}
+
 bool WorldRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::string* /*outError*/)
 {
     m_Id = std::move(nodeId);
@@ -140,6 +178,9 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     {
         virtualMaterials->SubmitWorldDrawDemand(d.View.id, d.Services);
         virtualMaterials->DeclareForView(d.Frame, d.View.id, d.Services);
+        const auto feedbackDepth = d.ViewDepthResolved.IsValid() ? d.ViewDepthResolved : d.ViewDepth;
+        if (feedbackDepth.IsValid() && virtualMaterials->HasAdmittedBundles(d.View.id))
+            virtualMaterials->RecordTileFeedbackPass(d.Frame, d.View.id, d.Services, feedbackDepth);
     }
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
@@ -177,6 +218,8 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     t.GTAO = d.ResolveTexture(Names::View::GTAO);
     t.SkyBackdrop = d.ResolveTexture(Names::Res::SkyBackdrop);
     t.ResolveFromPipeline = d.ResolveFromPipeline;
+    ResolveViewVrsTargets(d, t.ShadingRateImage, t.ShadingRateTexelWidth, t.ShadingRateTexelHeight,
+                          t.RasterizationRateMap);
     // Peel transmissive glass into the dedicated post-grab transmissive pass when this view has any
     // AND this pipeline actually has that pass; otherwise glass renders inline here via the env-cube
     // fallback (thumbnails, single-material previews, or any pipeline without the transmissive node)

@@ -93,7 +93,7 @@ namespace GameEngine.Scripting
         public float AnchorEndY;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 4656)]
+    [StructLayout(LayoutKind.Explicit, Size = 4660)]
     [BuiltInComponent("GameEngine::Components::SkyEnvironment")]
     public partial struct SkyEnvironment : IComponent
     {
@@ -424,5 +424,8 @@ namespace GameEngine.Scripting
 
         [FieldOffset(4652)]
         public float StarSpikeLength;
+
+        [FieldOffset(4656)]
+        public float MilkyWayIntensity;
     }
 }

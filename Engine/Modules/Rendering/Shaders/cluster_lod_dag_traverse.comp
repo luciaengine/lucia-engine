@@ -1,0 +1,203 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// GPU breadth-first DAG level traversal for ClusterLOD hierarchies: frustum + optional HZB
+// occlusion cull per node, projected error refinement decision, ping-pong child queue expansion,
+// streaming page request emission on uninstalled internal nodes, and coarse fallback emission.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;  // xyz=camera pos, w=near plane
+    vec4 viewportAndError;  // x=width, y=height, z=errorThresholdPx, w=projYScale
+    uvec4 candidateAndHzb;  // x=candidateCount, y=phase, z=hzbEnabled, w=hzbMipCount
+    vec4 extraParams;       // x=swMaxDiameterPx
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer NodesBlock
+{
+    ClusterLODNodeGPU nodes[];
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer QueueInBlock
+{
+    ClusterLODDagQueueItemGPU queueIn[];
+};
+
+layout(set = 0, binding = 4) uniform sampler2D uHzb;
+
+layout(set = 0, binding = 5, std430) buffer DagStateBlock
+{
+    ClusterLODDagStateGPU dagState;
+};
+
+layout(set = 0, binding = 6, std430) buffer QueueOutBlock
+{
+    ClusterLODDagQueueItemGPU queueOut[];
+};
+
+layout(set = 0, binding = 7, std430) buffer CandidatesOutBlock
+{
+    ClusterLODVisibleClusterGPU candidatesOut[];
+};
+
+layout(set = 0, binding = 8, std430) buffer PageRequestsBlock
+{
+    uint pageRequests[];
+};
+
+layout(set = 0, binding = 9, std430) buffer VisitedBlock
+{
+    uint visitedNodes[];
+};
+
+bool TestNodeHzbOccluded(vec3 worldCenter, float worldRadius)
+{
+    vec4 clipCenter = uView.viewProj * vec4(worldCenter, 1.0);
+    if (clipCenter.w <= uView.cameraPosAndNear.w + worldRadius)
+        return false;
+
+    vec3 ndcCenter = clipCenter.xyz / clipCenter.w;
+    vec2 centerUv = vec2(ndcCenter.x * 0.5 + 0.5, 0.5 - ndcCenter.y * 0.5);
+    float halfExtentUv = (worldRadius / max(clipCenter.w - worldRadius, uView.cameraPosAndNear.w)) * 0.5;
+    vec2 uvMin = centerUv - vec2(halfExtentUv);
+    vec2 uvMax = centerUv + vec2(halfExtentUv);
+    if (any(lessThan(uvMin, vec2(0.0))) || any(greaterThan(uvMax, vec2(1.0))))
+        return false;
+
+    vec2 hzbSize = max(vec2(textureSize(uHzb, 0)), vec2(1.0));
+    vec2 rectPx = (uvMax - uvMin) * hzbSize;
+    int maxMip = max(int(uView.candidateAndHzb.w) - 1, 0);
+    int mip = clamp(int(ceil(log2(max(max(rectPx.x, rectPx.y), 1.0)))), 0, maxMip);
+
+    float farthest = min(
+        min(textureLod(uHzb, uvMin, float(mip)).r, textureLod(uHzb, uvMax, float(mip)).r),
+        min(textureLod(uHzb, vec2(uvMin.x, uvMax.y), float(mip)).r,
+            textureLod(uHzb, vec2(uvMax.x, uvMin.y), float(mip)).r));
+
+    vec4 frontClip = uView.viewProj * vec4(
+        worldCenter - normalize(worldCenter - uView.cameraPosAndNear.xyz) * worldRadius, 1.0);
+    float nearest = frontClip.w > 1.0e-5 ? (frontClip.z / frontClip.w) : 1.0;
+    return nearest + 1.0e-5 < farthest;
+}
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= dagState.inCount)
+        return;
+
+    ClusterLODDagQueueItemGPU item = queueIn[idx];
+    ClusterLODInstanceGPU inst = instances[item.instanceIndex];
+    ClusterLODNodeGPU node = nodes[item.nodeIndex];
+    uint groupsPerInst = floatBitsToUint(uView.extraParams.y);
+    uint localGroup = node.pageInfo.w;
+    if (groupsPerInst > 0u && localGroup < groupsPerInst)
+    {
+        uint visitIdx = item.instanceIndex * groupsPerInst + localGroup;
+        if (visitIdx < uint(visitedNodes.length()) && atomicExchange(visitedNodes[visitIdx], 1u) != 0u)
+            return;
+    }
+
+    float uniformScale = max(abs(inst.boundsScaleFlags.x), 1.0e-5);
+    vec3 worldCenter = (inst.modelMatrix * vec4(node.boundSphere.xyz, 1.0)).xyz;
+    float worldRadius = node.boundSphere.w * uniformScale;
+
+    for (int i = 0; i < 6; ++i)
+    {
+        if (dot(uView.frustumPlanes[i].xyz, worldCenter) + uView.frustumPlanes[i].w < -worldRadius)
+            return;
+    }
+
+    if (uView.candidateAndHzb.z != 0u && TestNodeHzbOccluded(worldCenter, worldRadius))
+    {
+        uint occludedPage = node.pageInfo.x;
+        if (occludedPage < uint(pageRequests.length()))
+            atomicMax(pageRequests[occludedPage], GE_CLOD_REQUEST_KEEP);
+        return;
+    }
+
+    vec3 worldLodCenter = (inst.modelMatrix * vec4(node.lodSphere.xyz, 1.0)).xyz;
+    float nearPlane = max(uView.cameraPosAndNear.w, 0.01);
+    float closestDist = max(length(worldLodCenter - uView.cameraPosAndNear.xyz) - worldRadius, nearPlane);
+    float projScale = uView.viewportAndError.w;
+    float lodScale = max(abs(inst.boundsScaleFlags.w), 1.0e-5) * projScale / closestDist;
+    float childErrPx = node.lodSphere.w * lodScale;
+    float errThreshold = uView.viewportAndError.z;
+
+    uint flagsAndCount = node.childAndPage.w;
+    bool isLeaf = (flagsAndCount & GE_CLOD_NODE_FLAG_LEAF) != 0u;
+    bool installed = (flagsAndCount & GE_CLOD_NODE_FLAG_INSTALLED) != 0u;
+    uint clusterCount = flagsAndCount & GE_CLOD_NODE_CLUSTER_COUNT_MASK;
+    uint permClusterCount = min(node.pageInfo.z, clusterCount);
+    uint childCount = node.childAndPage.y;
+    uint pageIndex = node.pageInfo.x;
+
+    bool descended = false;
+    bool wantsRefine = !isLeaf && (childErrPx > errThreshold) && (childCount > 0u);
+    if (wantsRefine)
+    {
+        if (installed)
+        {
+            uint outCap = min(dagState.maxQueueCapacity, uint(queueOut.length()));
+            uint base = atomicAdd(dagState.outCount, childCount);
+            for (uint c = 0u; c < childCount; ++c)
+            {
+                if (base + c < outCap)
+                {
+                    ClusterLODDagQueueItemGPU childItem;
+                    childItem.instanceIndex = item.instanceIndex;
+                    childItem.nodeIndex = node.childAndPage.x + c;
+                    childItem.flags = 0u;
+                    childItem.reserved = 0u;
+                    queueOut[base + c] = childItem;
+                }
+                else
+                {
+                    atomicAdd(dagState.droppedCount, 1u);
+                }
+            }
+            if (pageIndex < uint(pageRequests.length()))
+                atomicMax(pageRequests[pageIndex], GE_CLOD_REQUEST_KEEP);
+            descended = true;
+        }
+        else if (pageIndex < uint(pageRequests.length()))
+        {
+            uint prio = min(0x00FFFFFFu, max(GE_CLOD_REQUEST_LOWEST_LOAD, uint(childErrPx * GE_CLOD_REQUEST_PER_PIXEL)));
+            atomicMax(pageRequests[pageIndex], prio);
+        }
+    }
+
+    uint emitCount = descended ? permClusterCount : clusterCount;
+    if (emitCount == 0u)
+        return;
+
+    uint candCap = min(dagState.maxCandidateCapacity, uint(candidatesOut.length()));
+    uint candBase = atomicAdd(dagState.candidateCount, emitCount);
+    for (uint i = 0u; i < emitCount; ++i)
+    {
+        if (candBase + i < candCap)
+        {
+            ClusterLODVisibleClusterGPU cand;
+            cand.instanceIndex = item.instanceIndex;
+            cand.clusterIndex = node.childAndPage.z + i;
+            cand.flags = GE_CLOD_CANDIDATE_FLAG_PRE_SELECTED;
+            cand.reserved = 0u;
+            candidatesOut[candBase + i] = cand;
+        }
+        else
+        {
+            atomicAdd(dagState.droppedCount, 1u);
+        }
+    }
+}

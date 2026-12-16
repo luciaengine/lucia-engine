@@ -3,6 +3,7 @@
 
 #include "Networking/SteamTransport.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Networking/SteamClient.h"
 #include "Types/FlatMap.h"
 #include "Types/ParseNumber.h"
@@ -223,7 +224,7 @@ class SteamTransportImpl final : public INetTransport
                 kSteamResultOk)
             {
                 out.RttMs = static_cast<float32>(rt.PingMs);
-                out.LossPercent = (1.0f - std::clamp(rt.ConnectionQualityLocal, 0.0f, 1.0f)) * 100.0f;
+                out.LossPercent = (1.0f - Math::Clamp01(rt.ConnectionQualityLocal)) * 100.0f;
             }
         }
         return out;

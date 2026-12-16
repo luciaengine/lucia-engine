@@ -1,0 +1,34 @@
+<UIElement class="perf-budget-panel-root">
+  <UIElement id="PerfBudgetStatusBanner" class="perf-budget-status-banner">
+    <UIElement id="PerfBudgetStatusIcon" class="perf-budget-status-icon" />
+    <Label id="PerfBudgetStatusHeadline" class="perf-budget-status-headline" text="Select a target platform in the Scene View toolbar" />
+  </UIElement>
+
+  <UIElement id="PerfBudgetSummaryCard" class="perf-budget-summary-card">
+    <Label id="PerfBudgetPlatformSummary" class="perf-budget-platform-summary" />
+    <UIElement class="perf-budget-resolution-row">
+      <Label class="perf-budget-resolution-label" text="Resolution" />
+      <Dropdown id="PerfBudgetResolutionDropdown" class="perf-budget-resolution-dropdown" />
+    </UIElement>
+    <Label id="PerfBudgetTimingSummary" class="perf-budget-timing-summary" />
+    <UIElement class="perf-budget-summary-likelihood-row">
+      <ProgressBar id="PerfBudgetPanelLikelihoodBar" class="perf-budget-panel-likelihood-bar" />
+      <Label id="PerfBudgetPanelLikelihoodValue" class="perf-budget-panel-likelihood-value" text="--%" />
+    </UIElement>
+    <Label class="perf-budget-disclaimer" text="Estimate based on scene complexity and live engine metrics." />
+  </UIElement>
+
+  <ScrollView id="PerfBudgetScroll" class="perf-budget-scroll" />
+
+  <Foldout id="PerfBudgetPromptFoldout" class="perf-budget-prompt-foldout">
+    <ScrollView id="PerfBudgetPromptScroll" class="perf-budget-prompt-scroll" />
+  </Foldout>
+
+  <Label id="PerfBudgetActionFeedback" class="perf-budget-feedback hidden" />
+
+  <UIElement class="perf-budget-footer">
+    <Button id="PerfBudgetCancelBtn" class="button secondary small perf-budget-cancel-btn" text="Cancel" />
+    <Button id="PerfBudgetCopyPromptBtn" class="button secondary small perf-budget-copy-prompt-btn" text="Copy AI Prompt" />
+    <Button id="PerfBudgetAskAiBtn" class="button primary small perf-budget-ask-ai-btn" text="Ask AI to fix" />
+  </UIElement>
+</UIElement>

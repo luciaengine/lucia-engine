@@ -1,10 +1,13 @@
 #include "TerrainECS/TerrainRenderFeature.h"
+#include "Terrain/GrassLawnAtlas.h"
 #include "Terrain/TerrainMaterialRecord.h"
 #include "GpuSplatBakePasses.h"
 #include "Mathematics/Interpolation.h"
 #include "TerrainECS/TerrainAtlas.h"
 #include "TerrainECS/TerrainColorMap/TerrainColorMap.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
+#include "Rendering/Utils/TextureUploadHelpers.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/Device.h"
@@ -297,6 +300,11 @@ void TerrainRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
                 entry = TextureEntry{};
     m_HeightChanges.clear();
     m_CompatLayerTextures = {};
+    m_GrassLawnMap0 = {};
+    m_GrassLawnMap1 = {};
+    m_GrassLawnMap0Bindless = 0;
+    m_GrassLawnMap1Bindless = 0;
+    m_GrassLawnAttempted = false;
     // The terrains stay described; only their device handles go (the extraction republishes
     // them with live ones once it has uploaded again).
     for (TerrainInstanceInfo& terrain : m_ActiveTerrains)
@@ -612,6 +620,74 @@ void TerrainRenderFeature::RegisterSplatmapBindless(TerrainHandle handle,
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     RegisterBindless(m_Splatmaps, handle, rs);
+}
+
+void TerrainRenderFeature::EnsureGrassLawnAtlas(Engine::Renderer::RenderServices& rs)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_GrassLawnMap0Bindless != 0 && m_GrassLawnMap1Bindless != 0)
+        return;
+    Engine::Renderer::TextureService& textures = rs.Textures();
+    if (!textures.IsBindlessEnabled())
+        return;
+    if (!m_GrassLawnAttempted)
+    {
+        m_GrassLawnAttempted = true;
+        const Terrain::GrassLawnAtlasData atlas = Terrain::BakeGrassLawnAtlas();
+        if (!atlas.IsValid())
+            return;
+
+        auto makeMips = [&atlas](const std::vector<std::vector<uint8>>& levels)
+        {
+            std::vector<Rendering::TextureMipUploadEntry> entries;
+            entries.reserve(atlas.MipCount);
+            for (uint32 level = 0; level < atlas.MipCount; ++level)
+            {
+                entries.push_back({levels[level].data(), levels[level].size(), atlas.LevelWidth(level),
+                                   atlas.LevelHeight(level)});
+            }
+            return entries;
+        };
+
+        std::string refusal;
+        const auto mips0 = makeMips(atlas.Map0Mips);
+        const auto mips1 = makeMips(atlas.Map1Mips);
+        Rendering::TextureHandle map0 =
+            textures.CreateTextureFromMips(Rendering::TextureFormat::RGBA8_UNORM, mips0, "Terrain:GrassLawnMap0", refusal);
+        Rendering::TextureHandle map1;
+        if (map0.IsValid())
+        {
+            map1 = textures.CreateTextureFromMips(Rendering::TextureFormat::RGBA8_UNORM, mips1, "Terrain:GrassLawnMap1",
+                                                  refusal);
+        }
+        if (!map0.IsValid() || !map1.IsValid())
+        {
+            if (map0.IsValid())
+                textures.DiscardTextureDeferred(map0);
+            if (map1.IsValid())
+                textures.DiscardTextureDeferred(map1);
+            Logger::Log::Warning("TerrainRenderFeature: failed to upload sheared lawn atlas ({})", refusal);
+            return;
+        }
+        m_GrassLawnMap0 = map0;
+        m_GrassLawnMap1 = map1;
+    }
+    if (m_GrassLawnMap0.IsValid() && m_GrassLawnMap0Bindless == 0)
+        m_GrassLawnMap0Bindless = textures.GetBindlessIndex(m_GrassLawnMap0);
+    if (m_GrassLawnMap1.IsValid() && m_GrassLawnMap1Bindless == 0)
+        m_GrassLawnMap1Bindless = textures.GetBindlessIndex(m_GrassLawnMap1);
+}
+
+uint32 TerrainRenderFeature::GetGrassLawnMap0Bindless() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_GrassLawnMap0Bindless;
+}
+
+uint32 TerrainRenderFeature::GetGrassLawnMap1Bindless() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_GrassLawnMap1Bindless;
 }
 
 void TerrainRenderFeature::UploadNormalmap(TerrainHandle handle,

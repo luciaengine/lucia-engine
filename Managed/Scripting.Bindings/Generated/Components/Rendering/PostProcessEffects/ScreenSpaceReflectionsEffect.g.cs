@@ -18,7 +18,7 @@ namespace GameEngine.Scripting
         High = 2,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    [StructLayout(LayoutKind.Explicit, Size = 48)]
     [BuiltInComponent("GameEngine::Components::ScreenSpaceReflectionsEffect")]
     public partial struct ScreenSpaceReflectionsEffect : IComponent
     {
@@ -60,5 +60,17 @@ namespace GameEngine.Scripting
 
         [FieldOffset(28)]
         public bool MultiBounce;
+
+        [FieldOffset(32)]
+        public uint ReflectionMode;
+
+        [FieldOffset(36)]
+        public float RtRoughnessCutoff;
+
+        [FieldOffset(40)]
+        public float RtMaxRayDistance;
+
+        [FieldOffset(44)]
+        public float RtRayBias;
     }
 }

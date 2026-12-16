@@ -812,6 +812,21 @@ const char* kDomShimScriptPart1 = R"JS(
         }
         focus() {}
         blur() {}
+        requestPointerLock() {
+            const doc = this.ownerDocument || global.document;
+            if (doc) {
+                doc._pendingPointerLockElement = this;
+                const p = new Promise((resolve, reject) => {
+                    if (!doc._pointerLockResolvers) doc._pointerLockResolvers = [];
+                    doc._pointerLockResolvers.push({ resolve, reject });
+                });
+                if (typeof global.__luciaSetPointerLockRequested === 'function') {
+                    global.__luciaSetPointerLockRequested(true);
+                }
+                return p;
+            }
+            return Promise.resolve();
+        }
         click() {
             this.dispatchEvent({ type: 'click', detail: 0, target: this });
         }
@@ -1170,6 +1185,10 @@ const char* kDomShimScriptPart1 = R"JS(
             this.baseURI = __luciaBaseUri;
             this.activeElement = null;
             this.pointerLockElement = null;
+            this.onpointerlockchange = null;
+            this.onpointerlockerror = null;
+            this._pendingPointerLockElement = null;
+            this._pointerLockResolvers = [];
             this.fullscreenElement = null;
             this.fullscreenEnabled = false;
             this.head = new HTMLElementShim('head');
@@ -1178,7 +1197,22 @@ const char* kDomShimScriptPart1 = R"JS(
             this.body.ownerDocument = this;
             this.documentElement = this.body;
         }
-        exitPointerLock() { this.pointerLockElement = null; }
+        exitPointerLock() {
+            this._pendingPointerLockElement = null;
+            const resolvers = this._pointerLockResolvers ? this._pointerLockResolvers.splice(0) : [];
+            for (const entry of resolvers) {
+                entry.reject(new Error('Pointer lock exited before activation'));
+            }
+            if (typeof global.__luciaSetPointerLockRequested === 'function') {
+                global.__luciaSetPointerLockRequested(false);
+            }
+            if (this.pointerLockElement !== null) {
+                this.pointerLockElement = null;
+                const ev = { type: 'pointerlockchange', target: this };
+                if (typeof this.onpointerlockchange === 'function') this.onpointerlockchange(ev);
+                this.dispatchEvent(ev);
+            }
+        }
         exitFullscreen() { this.fullscreenElement = null; }
         getElementsByTagName(tag) { return this.body.querySelectorAll(String(tag || '*')); }
         createTextNode(text) { return { nodeType: 3, textContent: String(text || '') }; }
@@ -1242,7 +1276,9 @@ const char* kDomShimScriptPart1 = R"JS(
             return null;
         }
     }
+)JS";
 
+const char* kDomShimScriptPart2 = R"JS(
     class HeadersShim {
         constructor(init) {
             this._map = new Map();
@@ -1542,9 +1578,6 @@ const char* kDomShimScriptPart1 = R"JS(
         start(when = 0) { __luciaAudioStartSource(this._id, Number(when) || 0, 0, -1); }
         stop(when = 0) { __luciaAudioStopSource(this._id, Number(when) || 0); }
     }
-)JS";
-
-const char* kDomShimScriptPart2 = R"JS(
     class AudioBufferSourceNodeShim extends AudioNodeShim {
         constructor(context) {
             super(context, __luciaAudioCreateNode(6));
@@ -2014,6 +2047,99 @@ const char* kDomShimScriptPart2 = R"JS(
             },
         },
     };
+    class GamepadShim {
+        constructor(index, id) {
+            this.index = index | 0;
+            this.id = id || 'Lucia Standard Gamepad (STANDARD GAMEPAD)';
+            this.connected = true;
+            this.mapping = 'standard';
+            this.timestamp = global.performance ? global.performance.now() : 0;
+            this.axes = [0, 0, 0, 0];
+            this.buttons = [];
+            for (let i = 0; i < 17; ++i) {
+                this.buttons.push({ pressed: false, touched: false, value: 0 });
+            }
+            this.vibrationActuator = null;
+        }
+    }
+
+    class GamepadEventShim {
+        constructor(type, init = {}) {
+            this.type = String(type || 'gamepadconnected');
+            this.gamepad = init.gamepad ?? null;
+            this.bubbles = false;
+            this.cancelable = false;
+            this.target = global;
+            this.currentTarget = global;
+            this.timeStamp = global.performance ? global.performance.now() : 0;
+        }
+    }
+
+    class TouchShim {
+        constructor(init = {}) {
+            this.identifier = init.identifier | 0;
+            this.target = init.target ?? null;
+            this.clientX = Number(init.clientX ?? 0);
+            this.clientY = Number(init.clientY ?? 0);
+            this.pageX = Number(init.pageX ?? this.clientX);
+            this.pageY = Number(init.pageY ?? this.clientY);
+            this.screenX = Number(init.screenX ?? this.clientX);
+            this.screenY = Number(init.screenY ?? this.clientY);
+            this.radiusX = Number(init.radiusX ?? 1);
+            this.radiusY = Number(init.radiusY ?? 1);
+            this.rotationAngle = Number(init.rotationAngle ?? 0);
+            this.force = Number(init.force ?? 1);
+        }
+    }
+
+    class TouchListShim {
+        constructor(items = []) {
+            const list = Array.isArray(items) ? items : Array.from(items || []);
+            this._items = list;
+            this.length = list.length;
+            for (let i = 0; i < list.length; ++i) {
+                this[i] = list[i];
+            }
+        }
+        item(index) {
+            const idx = index | 0;
+            return idx >= 0 && idx < this._items.length ? this._items[idx] : null;
+        }
+        [Symbol.iterator]() { return this._items.values(); }
+    }
+
+    class TouchEventShim {
+        constructor(type, init = {}) {
+            this.type = String(type || 'touchstart');
+            this.touches = init.touches instanceof TouchListShim ? init.touches : new TouchListShim(init.touches || []);
+            this.targetTouches = init.targetTouches instanceof TouchListShim ? init.targetTouches : new TouchListShim(init.targetTouches || []);
+            this.changedTouches = init.changedTouches instanceof TouchListShim ? init.changedTouches : new TouchListShim(init.changedTouches || []);
+            this.shiftKey = Boolean(init.shiftKey);
+            this.ctrlKey = Boolean(init.ctrlKey);
+            this.altKey = Boolean(init.altKey);
+            this.metaKey = Boolean(init.metaKey);
+            this.bubbles = true;
+            this.cancelable = true;
+            this.defaultPrevented = false;
+            this._stopPropagation = false;
+            this.target = init.target ?? null;
+            this.currentTarget = this.target;
+            this.timeStamp = global.performance ? global.performance.now() : 0;
+        }
+        preventDefault() { this.defaultPrevented = true; }
+        stopPropagation() { this._stopPropagation = true; }
+        stopImmediatePropagation() { this._stopPropagation = true; }
+    }
+
+    global.Gamepad = GamepadShim;
+    global.GamepadEvent = GamepadEventShim;
+    global.Touch = TouchShim;
+    global.TouchList = TouchListShim;
+    global.TouchEvent = TouchEventShim;
+
+    const _gamepads = [null, null, null, null];
+    const _activeTouches = new Map();
+
     global.navigator = {
         userAgent: 'LuciaEngine/Native',
         platform: 'MacIntel',
@@ -2022,7 +2148,140 @@ const char* kDomShimScriptPart2 = R"JS(
         hardwareConcurrency: 8,
         deviceMemory: 8,
         maxTouchPoints: 0,
+        getGamepads() { return _gamepads.slice(); },
         connection: { effectiveType: '4g', downlink: 10, rtt: 50 },
+    };
+    global.ongamepadconnected = null;
+    global.ongamepaddisconnected = null;
+
+    global.__luciaSyncPointerLock = (active, isError = false) => {
+        const doc = global.document;
+        if (!doc) return;
+        const resolvers = doc._pointerLockResolvers ? doc._pointerLockResolvers.splice(0) : [];
+        if (isError) {
+            doc._pendingPointerLockElement = null;
+            const err = new Error('Pointer lock request failed');
+            for (const entry of resolvers) entry.reject(err);
+            const ev = { type: 'pointerlockerror', target: doc };
+            if (typeof doc.onpointerlockerror === 'function') doc.onpointerlockerror(ev);
+            doc.dispatchEvent(ev);
+            return;
+        }
+        if (active) {
+            const targetEl = doc._pendingPointerLockElement || doc.querySelector('canvas') || doc.body;
+            doc._pendingPointerLockElement = null;
+            const changed = doc.pointerLockElement !== targetEl;
+            doc.pointerLockElement = targetEl;
+            for (const entry of resolvers) entry.resolve();
+            if (changed) {
+                const ev = { type: 'pointerlockchange', target: doc };
+                if (typeof doc.onpointerlockchange === 'function') doc.onpointerlockchange(ev);
+                doc.dispatchEvent(ev);
+            }
+        } else {
+            doc._pendingPointerLockElement = null;
+            for (const entry of resolvers) entry.reject(new Error('Pointer lock released'));
+            if (doc.pointerLockElement !== null) {
+                doc.pointerLockElement = null;
+                const ev = { type: 'pointerlockchange', target: doc };
+                if (typeof doc.onpointerlockchange === 'function') doc.onpointerlockchange(ev);
+                doc.dispatchEvent(ev);
+            }
+        }
+    };
+
+    global.__luciaUpdateGamepad = (index, connected, axes, buttonValues) => {
+        const idx = index | 0;
+        if (idx < 0 || idx >= _gamepads.length) return;
+        const now = global.performance ? global.performance.now() : 0;
+        if (connected) {
+            const wasConnected = Boolean(_gamepads[idx] && _gamepads[idx].connected);
+            const gp = _gamepads[idx] || new GamepadShim(idx);
+            gp.connected = true;
+            gp.timestamp = now;
+            if (Array.isArray(axes)) {
+                gp.axes = [
+                    Number(axes[0] ?? 0),
+                    Number(axes[1] ?? 0),
+                    Number(axes[2] ?? 0),
+                    Number(axes[3] ?? 0),
+                ];
+            }
+            if (Array.isArray(buttonValues)) {
+                for (let b = 0; b < 17; ++b) {
+                    const v = Number(buttonValues[b] ?? 0);
+                    gp.buttons[b] = { pressed: v > 0.1, touched: v > 0.01, value: v };
+                }
+            }
+            _gamepads[idx] = gp;
+            if (!wasConnected) {
+                const ev = new GamepadEventShim('gamepadconnected', { gamepad: gp });
+                if (typeof global.ongamepadconnected === 'function') global.ongamepadconnected(ev);
+                windowEvents.dispatchEvent(ev);
+            }
+        } else if (_gamepads[idx]) {
+            const prev = _gamepads[idx];
+            prev.connected = false;
+            prev.timestamp = now;
+            _gamepads[idx] = null;
+            const ev = new GamepadEventShim('gamepaddisconnected', { gamepad: prev });
+            if (typeof global.ongamepaddisconnected === 'function') global.ongamepaddisconnected(ev);
+            windowEvents.dispatchEvent(ev);
+        }
+    };
+
+    global.__luciaSetMaxTouchPoints = (n) => {
+        global.navigator.maxTouchPoints = Math.max(0, n | 0);
+    };
+
+    global.__luciaDispatchTouchEvent = (type, changedRaw, mods = {}) => {
+        const doc = global.document;
+        const target = (doc && doc.querySelector && doc.querySelector('canvas')) || (doc ? doc.body : null);
+        if (!target) return false;
+        const listRaw = Array.isArray(changedRaw) ? changedRaw : [];
+        if (listRaw.length > 0 && global.navigator.maxTouchPoints < 10) {
+            global.navigator.maxTouchPoints = 10;
+        }
+        const changedList = [];
+        for (const pt of listRaw) {
+            const id = pt.identifier | 0;
+            const t = new TouchShim({
+                identifier: id,
+                target,
+                clientX: pt.clientX,
+                clientY: pt.clientY,
+                radiusX: pt.radiusX,
+                radiusY: pt.radiusY,
+                force: pt.force,
+            });
+            changedList.push(t);
+            if (type === 'touchstart' || type === 'touchmove') {
+                _activeTouches.set(id, t);
+            } else if (type === 'touchend' || type === 'touchcancel') {
+                _activeTouches.delete(id);
+            }
+        }
+        const activeList = Array.from(_activeTouches.values());
+        const ev = new TouchEventShim(type, {
+            target,
+            touches: new TouchListShim(activeList),
+            targetTouches: new TouchListShim(activeList.filter((t) => t.target === target)),
+            changedTouches: new TouchListShim(changedList),
+            shiftKey: Boolean(mods.shiftKey),
+            ctrlKey: Boolean(mods.ctrlKey),
+            altKey: Boolean(mods.altKey),
+            metaKey: Boolean(mods.metaKey),
+        });
+        target.dispatchEvent(ev);
+        if (!ev._stopPropagation && doc && doc !== target) {
+            ev.currentTarget = doc;
+            doc.dispatchEvent(ev);
+        }
+        if (!ev._stopPropagation) {
+            ev.currentTarget = global;
+            windowEvents.dispatchEvent(ev);
+        }
+        return !ev.defaultPrevented;
     };
     global.location = { href: __luciaBaseUri, search: '', hash: '', pathname: '/', origin: 'null', protocol: 'file:' };
     global.window = global;
@@ -2982,6 +3241,15 @@ JSValue BrowserShims::JsAudioPushWorkletSamples(JSContext* ctx, JSValueConst /*t
     return JS_UNDEFINED;
 }
 
+JSValue BrowserShims::JsSetPointerLockRequested(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (!self || argc < 1)
+        return JS_UNDEFINED;
+    self->m_PointerLockRequested = (JS_ToBool(ctx, argv[0]) > 0);
+    return JS_UNDEFINED;
+}
+
 JSValue BrowserShims::JsWorkerCreate(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
 {
     BrowserShims* self = FromContext(ctx);
@@ -3128,6 +3396,8 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
                       JS_NewCFunction(m_Context, JsWorkerPostMessage, "__luciaWorkerPostMessage", 2));
     JS_SetPropertyStr(m_Context, global, "__luciaWorkerTerminate",
                       JS_NewCFunction(m_Context, JsWorkerTerminate, "__luciaWorkerTerminate", 1));
+    JS_SetPropertyStr(m_Context, global, "__luciaSetPointerLockRequested",
+                      JS_NewCFunction(m_Context, JsSetPointerLockRequested, "__luciaSetPointerLockRequested", 1));
 
     JSValue vp = JS_NewObject(m_Context);
     JS_SetPropertyStr(m_Context, vp, "width", JS_NewInt32(m_Context, viewport.Width));
@@ -3163,6 +3433,9 @@ void BrowserShims::Shutdown()
     }
     m_VirtualNowMs = 16.0;
     m_ClockPaused = false;
+    m_PointerLockRequested = false;
+    m_PointerLockActive = false;
+    m_MaxTouchPoints = 0;
     if (m_Runtime && m_Runtime->Runtime())
         JS_SetRuntimeOpaque(m_Runtime->Runtime(), nullptr);
     m_Context = nullptr;
@@ -3198,6 +3471,148 @@ void BrowserShims::ResizeViewport(int32_t width, int32_t height, double devicePi
     }
     JS_FreeValue(m_Context, notifyFn);
     JS_FreeValue(m_Context, global);
+}
+
+void BrowserShims::SetPointerLockActive(bool active, bool error)
+{
+    m_PointerLockActive = active && !error;
+    if (error || !active)
+        m_PointerLockRequested = false;
+    if (!m_Context || !m_Runtime)
+        return;
+    JSValue global = JS_GetGlobalObject(m_Context);
+    JSValue syncFn = JS_GetPropertyStr(m_Context, global, "__luciaSyncPointerLock");
+    if (JS_IsFunction(m_Context, syncFn))
+    {
+        JSValue args[2] = {JS_NewBool(m_Context, active ? 1 : 0), JS_NewBool(m_Context, error ? 1 : 0)};
+        JSValue res = JS_Call(m_Context, syncFn, global, 2, args);
+        if (JS_IsException(res))
+        {
+            JSValue ex = JS_GetException(m_Context);
+            JS_FreeValue(m_Context, ex);
+        }
+        JS_FreeValue(m_Context, res);
+    }
+    JS_FreeValue(m_Context, syncFn);
+    JS_FreeValue(m_Context, global);
+    std::string microErr;
+    m_Runtime->DrainMicrotasks(microErr);
+}
+
+void BrowserShims::UpdateGamepad(int index, bool connected, const std::array<float, 4>& axes,
+                                 const std::array<float, 17>& buttonValues)
+{
+    if (!m_Context || !m_Runtime || index < 0 || index >= 4)
+        return;
+    JSValue global = JS_GetGlobalObject(m_Context);
+    JSValue fn = JS_GetPropertyStr(m_Context, global, "__luciaUpdateGamepad");
+    if (JS_IsFunction(m_Context, fn))
+    {
+        JSValue jsAxes = JS_NewArray(m_Context);
+        for (uint32_t i = 0; i < 4; ++i)
+            JS_SetPropertyUint32(m_Context, jsAxes, i, JS_NewFloat64(m_Context, static_cast<double>(axes[i])));
+        JSValue jsButtons = JS_NewArray(m_Context);
+        for (uint32_t i = 0; i < 17; ++i)
+            JS_SetPropertyUint32(m_Context, jsButtons, i, JS_NewFloat64(m_Context, static_cast<double>(buttonValues[i])));
+        JSValue args[4] = {
+            JS_NewInt32(m_Context, index),
+            JS_NewBool(m_Context, connected ? 1 : 0),
+            jsAxes,
+            jsButtons,
+        };
+        JSValue res = JS_Call(m_Context, fn, global, 4, args);
+        if (JS_IsException(res))
+        {
+            JSValue ex = JS_GetException(m_Context);
+            JS_FreeValue(m_Context, ex);
+        }
+        JS_FreeValue(m_Context, res);
+        JS_FreeValue(m_Context, jsAxes);
+        JS_FreeValue(m_Context, jsButtons);
+    }
+    JS_FreeValue(m_Context, fn);
+    JS_FreeValue(m_Context, global);
+    std::string microErr;
+    m_Runtime->DrainMicrotasks(microErr);
+}
+
+void BrowserShims::SetMaxTouchPoints(int maxTouchPoints)
+{
+    m_MaxTouchPoints = std::max(0, maxTouchPoints);
+    if (!m_Context)
+        return;
+    JSValue global = JS_GetGlobalObject(m_Context);
+    JSValue fn = JS_GetPropertyStr(m_Context, global, "__luciaSetMaxTouchPoints");
+    if (JS_IsFunction(m_Context, fn))
+    {
+        JSValue arg = JS_NewInt32(m_Context, m_MaxTouchPoints);
+        JSValue res = JS_Call(m_Context, fn, global, 1, &arg);
+        if (JS_IsException(res))
+        {
+            JSValue ex = JS_GetException(m_Context);
+            JS_FreeValue(m_Context, ex);
+        }
+        JS_FreeValue(m_Context, res);
+    }
+    JS_FreeValue(m_Context, fn);
+    JS_FreeValue(m_Context, global);
+}
+
+bool BrowserShims::DispatchTouchEvent(std::string_view type, const std::vector<TouchPoint>& changedTouches, bool shiftKey,
+                                      bool ctrlKey, bool altKey, bool metaKey)
+{
+    if (!m_Context || !m_Runtime)
+        return false;
+    bool result = false;
+    JSValue global = JS_GetGlobalObject(m_Context);
+    JSValue fn = JS_GetPropertyStr(m_Context, global, "__luciaDispatchTouchEvent");
+    if (JS_IsFunction(m_Context, fn))
+    {
+        JSValue jsTouches = JS_NewArray(m_Context);
+        for (uint32_t i = 0; i < changedTouches.size(); ++i)
+        {
+            const TouchPoint& pt = changedTouches[i];
+            JSValue obj = JS_NewObject(m_Context);
+            JS_SetPropertyStr(m_Context, obj, "identifier", JS_NewInt32(m_Context, pt.Identifier));
+            JS_SetPropertyStr(m_Context, obj, "clientX", JS_NewFloat64(m_Context, static_cast<double>(pt.ClientX)));
+            JS_SetPropertyStr(m_Context, obj, "clientY", JS_NewFloat64(m_Context, static_cast<double>(pt.ClientY)));
+            JS_SetPropertyStr(m_Context, obj, "radiusX", JS_NewFloat64(m_Context, static_cast<double>(pt.RadiusX)));
+            JS_SetPropertyStr(m_Context, obj, "radiusY", JS_NewFloat64(m_Context, static_cast<double>(pt.RadiusY)));
+            JS_SetPropertyStr(m_Context, obj, "force", JS_NewFloat64(m_Context, static_cast<double>(pt.Force)));
+            JS_SetPropertyUint32(m_Context, jsTouches, i, obj);
+        }
+        JSValue mods = JS_NewObject(m_Context);
+        JS_SetPropertyStr(m_Context, mods, "shiftKey", JS_NewBool(m_Context, shiftKey ? 1 : 0));
+        JS_SetPropertyStr(m_Context, mods, "ctrlKey", JS_NewBool(m_Context, ctrlKey ? 1 : 0));
+        JS_SetPropertyStr(m_Context, mods, "altKey", JS_NewBool(m_Context, altKey ? 1 : 0));
+        JS_SetPropertyStr(m_Context, mods, "metaKey", JS_NewBool(m_Context, metaKey ? 1 : 0));
+        JSValue args[3] = {
+            JS_NewStringLen(m_Context, type.data(), type.size()),
+            jsTouches,
+            mods,
+        };
+        JSValue res = JS_Call(m_Context, fn, global, 3, args);
+        if (JS_IsException(res))
+        {
+            JSValue ex = JS_GetException(m_Context);
+            JS_FreeValue(m_Context, ex);
+        }
+        else
+        {
+            result = (JS_ToBool(m_Context, res) > 0);
+        }
+        JS_FreeValue(m_Context, res);
+        JS_FreeValue(m_Context, args[0]);
+        JS_FreeValue(m_Context, jsTouches);
+        JS_FreeValue(m_Context, mods);
+    }
+    JS_FreeValue(m_Context, fn);
+    JS_FreeValue(m_Context, global);
+    std::string microErr;
+    m_Runtime->DrainMicrotasks(microErr);
+    if (!changedTouches.empty() && m_MaxTouchPoints < 10)
+        m_MaxTouchPoints = 10;
+    return result;
 }
 
 bool BrowserShims::StepFrame(QuickJsRuntime& runtime, std::string& outError)

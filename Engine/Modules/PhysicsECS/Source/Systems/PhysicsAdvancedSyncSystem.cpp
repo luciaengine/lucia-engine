@@ -260,7 +260,7 @@ void SyncVehicles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t ge
                                           ? (1.0f - 2.0f * (static_cast<float32>(p) / static_cast<float32>(pairs - 1u)))
                                           : 0.0f;
                     const float32 zPos = veh.chassisHalfLength * t;
-                    const bool frontSteer = (p == 0u);
+                    const bool frontSteer = !veh.tracked && (p == 0u);
                     for (int side : {-1, 1})
                     {
                         Physics::WheelSettings w{};
@@ -290,10 +290,17 @@ void SyncVehicles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t ge
             {
                 Physics::VehicleInput in{};
                 in.throttle = veh.enabled ? veh.throttle : 0.0f;
-                in.steer = veh.enabled ? veh.steer : 0.0f;
+                in.steer = veh.enabled && !veh.tracked ? veh.steer : 0.0f;
                 in.brake = veh.enabled ? veh.brake : 1.0f;
                 in.handBrake = veh.handBrake;
                 pw.SetVehicleInput(veh.handle, in);
+
+                if (veh.enabled && veh.tracked && std::abs(veh.steer) > 1.0e-3f &&
+                    body.initialized && pw.IsBodyValid(body.body))
+                {
+                    // Skid-steer differential yaw torque for tracked vehicles.
+                    pw.AddTorque(body.body, Physics::Vector3{0.0f, veh.steer * veh.maxTorque * 2.5f, 0.0f});
+                }
             }
         });
 }
@@ -448,6 +455,44 @@ Physics::ClothMesh* PhysicsAdvancedSyncSystem::FindRuntimeClothMesh(std::uint64_
     return store.Meshes.Find(runtimeId);
 }
 
+bool PhysicsAdvancedSyncSystem::CopyClothVertices(std::uint64_t runtimeId,
+                                                  std::vector<Mathematics::Vector3>& outPositions)
+{
+    outPositions.clear();
+    if (runtimeId == 0u)
+        return false;
+    auto& store = GetStore();
+    std::lock_guard<std::mutex> lock(store.Mutex);
+    const Physics::ClothMesh* mesh = store.Meshes.Find(runtimeId);
+    if (!mesh)
+        return false;
+    outPositions = mesh->GetPositions();
+    return !outPositions.empty();
+}
+
+bool PhysicsAdvancedSyncSystem::GetVehicleWheelTelemetry(Physics::VehicleHandle handle,
+                                                         std::uint32_t wheelCount,
+                                                         std::vector<VehicleWheelTelemetry>& outWheels)
+{
+    outWheels.clear();
+    auto* pw = PhysicsWorldService::TryGet();
+    if (!pw || !handle.IsValid() || !pw->IsVehicleValid(handle))
+        return false;
+    const std::uint32_t clamped = std::clamp(wheelCount, 2u, 8u);
+    outWheels.reserve(clamped);
+    for (std::uint32_t i = 0u; i < clamped; ++i)
+    {
+        const Physics::WheelState ws = pw->GetWheelState(handle, i);
+        VehicleWheelTelemetry wt{};
+        wt.hasContact = ws.hasContact;
+        wt.suspensionLength = ws.suspensionLength;
+        wt.steerAngle = ws.steerAngle;
+        wt.rotationAngle = ws.rotationAngle;
+        outWheels.push_back(wt);
+    }
+    return true;
+}
+
 void PhysicsAdvancedSyncSystem::ClearRuntimeState()
 {
     auto& store = GetStore();
@@ -505,6 +550,19 @@ void PhysicsAdvancedWritebackSystem::Update(ECS::World& world, float32 /*deltaTi
                 veh.currentGear = st.currentGear;
                 if (body.initialized && pw->IsBodyValid(body.body))
                     veh.speedMps = pw->GetLinearVelocity(body.body).Length();
+
+                const uint32 wheels = std::clamp(veh.wheelCount, 2u, 8u);
+                uint32 grounded = 0u;
+                float32 rotSum = 0.0f;
+                for (uint32 wi = 0u; wi < wheels; ++wi)
+                {
+                    const Physics::WheelState ws = pw->GetWheelState(veh.handle, wi);
+                    if (ws.hasContact)
+                        ++grounded;
+                    rotSum += ws.rotationAngle;
+                }
+                veh.groundedWheelCount = grounded;
+                veh.averageWheelRotation = wheels > 0u ? (rotSum / static_cast<float32>(wheels)) : 0.0f;
             });
     }
 

@@ -304,6 +304,23 @@ void EditorPanelRegistry::OpenPanel(std::string_view panelId) const
     m_PanelOpener(std::string(panelId));
 }
 
+void EditorPanelRegistry::SetPanelCloser(PanelCloser closer)
+{
+    m_PanelCloser = std::move(closer);
+}
+
+void EditorPanelRegistry::ClosePanel(std::string_view panelId) const
+{
+    if (!m_PanelCloser)
+    {
+        Logger::Log::Error("EditorPanelRegistry: ClosePanel('{}') before the editor installed a "
+                           "closer; ignored",
+                           panelId);
+        return;
+    }
+    m_PanelCloser(std::string(panelId));
+}
+
 void EditorPanelRegistry::SetConsumers(Consumers consumers)
 {
     m_Consumers = std::move(consumers);

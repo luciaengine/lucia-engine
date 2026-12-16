@@ -102,44 +102,49 @@ def use_native_opfs_callbacks(source):
     return source
 
 
-def split_editor_data(source, archive, framework):
-    """Keep only picker assets in the preload that blocks editor startup."""
-    package_call = re.search(r"^  loadPackage\(", source, re.MULTILINE)
-    if package_call is None:
-        raise ValueError("The pinned .NET editor preload manifest is missing")
-    start = package_call.end()
+def verify_editor_data(source, archive, framework):
+    """Validate the single preload package manifest and stage dotnet.native.data."""
+    package_calls = list(re.finditer(r"^  loadPackage\(", source, re.MULTILINE))
+    if len(package_calls) != 1:
+        raise ValueError(f"Expected one .NET editor preload package, found {len(package_calls)}")
+    start = package_calls[0].end()
     metadata, length = json.JSONDecoder().raw_decode(source[start:])
     end = start + length
     if not source.startswith(");", end) or metadata["remote_package_size"] != archive.stat().st_size:
         raise ValueError("The .NET preload manifest does not match the data file")
+    if not metadata.get("files"):
+        raise ValueError("The .NET editor preload is incomplete")
+    shutil.copyfile(archive, framework / "dotnet.native.data")
+    return source
 
-    startup_files = []
-    shader_files = []
-    startup_name = framework / "dotnet.native.data"
-    shader_name = framework / "dotnet.native.shaders.data"
-    with archive.open("rb") as data, startup_name.open("wb") as startup, shader_name.open("wb") as shaders:
-        for entry in metadata["files"]:
-            begin = int(entry["start"])
-            finish = int(entry["end"])
-            if (begin != entry["start"] or finish != entry["end"] or
-                    begin != data.tell() or not begin <= finish <= metadata["remote_package_size"]):
-                raise ValueError("Invalid .NET preload entry: " + entry["filename"])
-            deferred = entry["filename"].startswith("/.Cache/Shaders/")
-            output, entries = (shaders, shader_files) if deferred else (startup, startup_files)
-            output_start = output.tell()
-            output.write(data.read(finish - begin))
-            entries.append({**entry, "start": output_start, "end": output.tell()})
-        if data.tell() != metadata["remote_package_size"] or not startup_files or not shader_files:
-            raise ValueError("The .NET editor preload is incomplete")
-        startup_metadata = {"files": startup_files, "remote_package_size": startup.tell()}
-        shader_metadata = {"files": shader_files, "remote_package_size": shaders.tell()}
 
-    shader_call = f'\n  loadPackage({json.dumps(shader_metadata)}, "{shader_name.name}");'
-    return source[:start] + json.dumps(startup_metadata) + source[end:end + 2] + shader_call + source[end + 2:]
+def stage_shader_programs(material_cache, destination):
+    """Stage each cooked <key>/program.shaderpkg as <destination>/<key>.shaderpkg."""
+    destination.mkdir(parents=True, exist_ok=True)
+    expected = set()
+    for program in sorted(material_cache.glob("*/program.shaderpkg")):
+        name = program.parent.name + ".shaderpkg"
+        expected.add(name)
+        target = destination / name
+        if (not target.is_file() or target.stat().st_size != program.stat().st_size
+                or target.stat().st_mtime_ns < program.stat().st_mtime_ns):
+            shutil.copyfile(program, target)
+    if not expected:
+        raise ValueError(f"No cooked shader programs found under {material_cache}")
+    for existing in destination.glob("*.shaderpkg"):
+        if existing.name not in expected:
+            existing.unlink()
+
+
+EAGER_ASSEMBLIES = frozenset({
+    "Lucia.Web.Editor.wasm",
+    "System.Runtime.wasm",
+    "System.Linq.wasm",
+})
 
 
 def defer_script_compiler(boot):
-    """Move the C# compiler and its reference archive out of the boot download."""
+    """Move assemblies unused at editor startup out of the boot download."""
     start = boot.index("/*json-start*/") + len("/*json-start*/")
     end = boot.index("/*json-end*/", start)
     config = json.loads(boot[start:end])
@@ -151,11 +156,17 @@ def defer_script_compiler(boot):
         "GameEngine.Scripting.Web.wasm",
     )
     eager = resources["assembly"]
-    compiler = {asset["virtualPath"]: asset for asset in eager if asset["virtualPath"] in script_assemblies}
-    if compiler.keys() != set(script_assemblies):
+    by_name = {asset["virtualPath"]: asset for asset in eager}
+    missing = [name for name in script_assemblies if name not in by_name]
+    if missing:
         raise ValueError("The .NET boot configuration is missing a browser script compiler assembly")
-    resources["assembly"] = [asset for asset in eager if asset["virtualPath"] not in compiler]
-    config["luciaScriptCompiler"] = [compiler[name] for name in script_assemblies]
+    script_set = set(script_assemblies)
+    resources["assembly"] = [asset for asset in eager if asset["virtualPath"] in EAGER_ASSEMBLIES]
+    deferred_bcl = [
+        asset for asset in eager
+        if asset["virtualPath"] not in EAGER_ASSEMBLIES and asset["virtualPath"] not in script_set
+    ]
+    config["luciaScriptCompiler"] = deferred_bcl + [by_name[name] for name in script_assemblies]
     return boot[:start] + json.dumps(config, indent=2) + boot[end:]
 
 
@@ -269,7 +280,7 @@ def patch_glue(framework, archive):
     boot = loader.read_text()
     native, = (path for path in framework.glob("dotnet.native.*.js") if path.name in boot)
     source = native.read_text()
-    patched = split_editor_data(source, archive, framework)
+    patched = verify_editor_data(source, archive, framework)
     patched = preserve_mono_exports(patched, "GeStartEditor", "GeTickEditor")
     # The SDK replaces Module fields during runtime setup. Resolve against the native module
     # URL and retain the download locally until Emscripten installs it into WasmFS.
@@ -281,26 +292,13 @@ def patch_glue(framework, archive):
       return await response.arrayBuffer();
     }
 """ + patched[end:]
-    # Both packs use the SDK's WasmFS installer. Start the deferred fetch only
-    # when the editor requests a project, and retry a failed download on demand.
-    patched = replace_once(patched, "async function loadPackage(metadata) {",
-                           "async function loadPackage(metadata, deferredPackage) {")
-    patched = replace_once(patched, 'var REMOTE_PACKAGE_BASE = "dotnet.native.data";',
-                           'var REMOTE_PACKAGE_BASE = deferredPackage ?? "dotnet.native.data";')
-    patched = replace_once(patched, "if (!fetched) {\n      // Note that",
-                           "if (!fetched && !deferredPackage) {\n      // Note that")
-    # Fetch outside the frame, then publish the cache between native calls.
+    # Fetch outside the frame, then publish into WasmFS before GeStartEditor runs.
     patched = replace_once(patched, "async function runWithFS(Module) {",
                            "async function prepareWithFS(Module) {")
     first_directory = patched.index('      Module["FS_createPath"](')
     process_signature = "      async function processPackageData(arrayBuffer) {\n"
     process = patched.index(process_signature, first_directory)
     directories = patched[first_directory:process]
-    directories = re.sub(
-        r'(?m)^      (Module\["FS_createPath"\]\("/\.Cache/Shaders.*)$',
-        r'      if (deferredPackage) \1',
-        directories,
-    )
     patched = (
         patched[:first_directory]
         + "      function processPackageData(arrayBuffer) {\n"
@@ -317,25 +315,10 @@ def patch_glue(framework, archive):
         throw new Error("Editor data size does not match this build.");
       }
       return () => processPackageData(bytes);""")
-    # The picker can compile a shader before opening a project. Preserve that
-    # cache entry when the cooked archive contains the same path.
-    patched = replace_once(
-        patched,
-        '          Module["FS_createDataFile"](name, null, data, true, true, true);',
-        """          try {
-            Module["FS_createDataFile"](name, null, data, true, true, true);
-          } catch (error) {
-            const alreadyExists = 20; // WasmFS EEXIST
-            if (!deferredPackage || error.errno !== alreadyExists) throw error;
-          }""",
-    )
     # Mono installs preRun itself. Install only with the final runtime Module.
     start = patched.index("    // Detect whether the module JS file has already been loaded.")
     end = patched.index("\n  }\n  loadPackage", start)
-    patched = patched[:start] + """    if (deferredPackage)
-      globalThis.gePrepareEditorShaders = activeModule => prepareWithFS(activeModule);
-    else
-      globalThis.geInstallEditorAssets = async activeModule => (await prepareWithFS(activeModule))();""" + patched[end:]
+    patched = patched[:start] + """    globalThis.geInstallEditorAssets = async activeModule => (await prepareWithFS(activeModule))();""" + patched[end:]
     patched, count = re.subn(
         r'(?m)^\s*Module\["(?:add|remove)RunDependency"\]\("datafile_[^\n]+\n', "\n", patched
     )
@@ -379,12 +362,18 @@ def patch_glue(framework, archive):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-symbols", action="store_true")
-    parser.add_argument("--dotnet", required=True)
-    parser.add_argument("--project", required=True, type=Path)
-    parser.add_argument("--shaderpkg-dir", required=True, type=Path)
-    parser.add_argument("--material-cache", required=True, type=Path)
+    parser.add_argument("--stage-shader-programs", nargs=2, type=Path, metavar=("CACHE", "DEST"))
+    parser.add_argument("--dotnet")
+    parser.add_argument("--project", type=Path)
+    parser.add_argument("--shaderpkg-dir", type=Path)
+    parser.add_argument("--material-cache", type=Path)
     parser.add_argument("link", nargs=argparse.REMAINDER)
     config = parser.parse_args()
+    if config.stage_shader_programs is not None:
+        stage_shader_programs(config.stage_shader_programs[0], config.stage_shader_programs[1])
+        return
+    if not (config.dotnet and config.project and config.shaderpkg_dir and config.material_cache):
+        parser.error("expected --dotnet, --project, --shaderpkg-dir, and --material-cache")
     if len(config.link) < 2 or config.link[0] != "--":
         parser.error("expected '-- em++ ...' after launcher options")
 
@@ -416,10 +405,30 @@ def main():
         check=True,
     )
 
-    stage_editor(build, output, shell, project)
+    stage_editor(build, output, shell, project, config.material_cache)
 
 
-def stage_editor(build, output, shell, project):
+def preload_tags(framework):
+    """Return HTML preload links for the critical boot module and binary payloads."""
+    boot_text = (framework / "dotnet.js").read_text()
+    start = boot_text.index("/*json-start*/") + len("/*json-start*/")
+    end = boot_text.index("/*json-end*/", start)
+    resources = json.loads(boot_text[start:end]).get("resources", {})
+    tags = [
+        '<link rel="modulepreload" href="WebEditorManaged.mjs">',
+        '<link rel="modulepreload" href="_framework/dotnet.js">',
+    ]
+    for key in ("jsModuleRuntime", "jsModuleNative"):
+        for entry in resources.get(key, []):
+            tags.append(f'<link rel="modulepreload" href="_framework/{entry["name"]}">')
+    for entry in resources.get("wasmNative", []):
+        tags.append(f'<link rel="preload" href="_framework/{entry["name"]}" as="fetch" crossorigin="anonymous">')
+    if (framework / "dotnet.native.data").is_file():
+        tags.append('<link rel="preload" href="_framework/dotnet.native.data" as="fetch" crossorigin="anonymous">')
+    return "\n".join(tags)
+
+
+def stage_editor(build, output, shell, project, material_cache):
     # Leave the SDK publish output intact. Incremental publish can reuse its
     # fingerprinted loader and runtime without copying them again.
     framework = build / "publish" / "wwwroot" / "_framework"
@@ -429,8 +438,10 @@ def stage_editor(build, output, shell, project):
     if len(native_packages) != 1:
         raise ValueError("Expected one .NET native editor data package")
     patch_glue(staged_framework, native_packages[0])
+    stage_shader_programs(material_cache, staged_framework / "shader-programs")
     shutil.copy2(project.with_name("main.mjs"), output.with_name("WebEditorManaged.mjs"))
-    html = replace_once(shell.read_text(), "{{{ SCRIPT }}}",
+    html = replace_once(shell.read_text(), "</head>", preload_tags(staged_framework) + "\n</head>")
+    html = replace_once(html, "{{{ SCRIPT }}}",
                         '<script type="module" src="WebEditorManaged.mjs"></script>')
     output.write_text(html)
 

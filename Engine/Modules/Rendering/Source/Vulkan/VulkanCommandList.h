@@ -167,6 +167,9 @@ namespace Rendering {
         // Depth bounds
         void SetDepthBounds(float minDepth, float maxDepth) override;
 
+        // Variable rate shading
+        void SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner, ShadingRateCombiner attachmentCombiner) override;
+
         // Resource operations
         void CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset = 0, size_t dstOffset = 0) override;
         void CopyTexture(TextureHandle src, TextureHandle dst) override;

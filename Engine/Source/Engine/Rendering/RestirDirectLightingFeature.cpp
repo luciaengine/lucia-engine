@@ -1,0 +1,552 @@
+#include "Engine/Rendering/RestirDirectLightingFeature.h"
+
+#include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
+#include "Logger/Logger.h"
+#include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/NamedDescriptorWriter.h"
+#include "Rendering/Core/NamedPushConstantWriter.h"
+#include "Rendering/Materials/MaterialHelper.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Mathematics/HalfFloat.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <string>
+#include <vector>
+
+namespace GameEngine::Engine::Renderer
+{
+using namespace ::GameEngine::Rendering;
+
+RestirDirectLightingFeature::RestirDirectLightingFeature() = default;
+RestirDirectLightingFeature::~RestirDirectLightingFeature() = default;
+
+void RestirDirectLightingFeature::OnDeviceRebuilt(IDevice* device)
+{
+    ResetCachedResources();
+    m_Device = device;
+}
+
+void RestirDirectLightingFeature::ResetCachedResources()
+{
+    m_LoadAttempted = false;
+    m_ShadersReady = false;
+    m_RtShadersReady = false;
+    for (auto& prog : m_Programs)
+    {
+        prog.Pipeline = {};
+        prog.Meta.reset();
+        prog.Set0Layout = {};
+    }
+    m_PointSampler = {};
+}
+
+bool RestirDirectLightingFeature::EnsureResources(IDevice& device)
+{
+    if (m_Device != &device)
+    {
+        ResetCachedResources();
+        m_Device = &device;
+    }
+    if (m_ShadersReady)
+        return true;
+    if (m_LoadAttempted)
+        return false;
+    m_LoadAttempted = true;
+
+    constexpr std::array<const char*, ProgramCount> paths = {
+        "Shaders/restir_di_initial.shaderpkg",
+        "Shaders/restir_di_spatial.shaderpkg",
+        "Shaders/restir_di_resolve.shaderpkg",
+        "Shaders/restir_di_denoise.shaderpkg",
+        "Shaders/restir_di_initial_rt.shaderpkg",
+        "Shaders/restir_di_resolve_rt.shaderpkg",
+    };
+    constexpr std::array<const char*, ProgramCount> names = {
+        "ReSTIR_DI_Initial",
+        "ReSTIR_DI_Spatial",
+        "ReSTIR_DI_Resolve",
+        "ReSTIR_DI_Denoise",
+        "ReSTIR_DI_InitialRT",
+        "ReSTIR_DI_ResolveRT",
+    };
+
+    bool baseOk = true;
+    bool rtOk = device.GetCapabilities().supportsRayQuery;
+    for (size_t i = 0; i < ProgramCount; ++i)
+    {
+        const bool isRtVariant = (i >= InitialRT);
+        if (isRtVariant && !device.GetCapabilities().supportsRayQuery)
+            continue;
+
+        ShaderPackage pkg{};
+        std::string error;
+        if (!LoadShaderPkg(paths[i], device.PreferredShaderSource(), pkg, &error))
+        {
+            if (isRtVariant)
+                rtOk = false;
+            else
+                baseOk = false;
+            Logger::Log::Warning("RestirDirectLightingFeature: failed to load {}: {}", paths[i], error);
+            continue;
+        }
+        const auto cs = pkg.stageBytes.find("cs");
+        if (cs == pkg.stageBytes.end() || cs->second.empty())
+        {
+            if (isRtVariant)
+                rtOk = false;
+            else
+                baseOk = false;
+            continue;
+        }
+
+        ComputeProgram& prog = m_Programs[i];
+        prog.Meta = std::make_unique<ShaderMeta>(std::move(pkg.meta));
+        ComputePipelineDesc desc{};
+        desc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(cs->second));
+        desc.DebugName = names[i];
+        auto patchLayout = [&](uint32_t setIndex, DescriptorSetLayoutDesc& layout)
+        {
+            if (setIndex != 0u)
+                return;
+            for (auto& binding : layout.bindings)
+            {
+                if (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture)
+                    binding.imageFilterableFloat = true;
+            }
+            prog.Set0Layout = layout;
+        };
+        if (!MaterialHelper::ApplyShaderMetaToComputeDesc(
+                device, *prog.Meta, desc, MaterialBuilder::MergeMode::Auto, {true, 128}, patchLayout, &error))
+        {
+            if (isRtVariant)
+                rtOk = false;
+            else
+                baseOk = false;
+            Logger::Log::Warning("RestirDirectLightingFeature: layout failed for {}: {}", paths[i], error);
+            continue;
+        }
+        prog.Pipeline = device.InternComputePipeline(std::move(desc));
+        if (!prog.Pipeline.IsValid())
+        {
+            if (isRtVariant)
+                rtOk = false;
+            else
+                baseOk = false;
+        }
+    }
+
+    if (!m_PointSampler.IsValid())
+        m_PointSampler = device.CreateSampler(SamplerDesc::PointClamp("ReSTIR.PointClamp"));
+
+    m_RtShadersReady = rtOk;
+    m_ShadersReady = baseOk && m_PointSampler.IsValid();
+    return m_ShadersReady;
+}
+
+RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    const RestirDiInputs& inputs,
+    const RestirDiSettings& settings,
+    RenderGraph::RGTexture explicitOutput,
+    RenderGraph::RGBuffer explicitReservoirsOut)
+{
+    if (!settings.Enabled || inputs.Width == 0u || inputs.Height == 0u ||
+        !inputs.WorldPosDepth.IsValid() || !inputs.NormalRoughness.IsValid() ||
+        !inputs.AlbedoMetallic.IsValid() || !inputs.LightBuffer.IsValid() || inputs.LightBufferBytes == 0u)
+    {
+        return {};
+    }
+    if (!EnsureResources(device))
+        return {};
+
+    const uint32_t width = inputs.Width;
+    const uint32_t height = inputs.Height;
+    const uint64_t pixelCount = static_cast<uint64_t>(width) * height;
+    const uint64_t reservoirBytes = pixelCount * sizeof(RestirReservoir);
+    const uint32_t groupsX = (width + 7u) / 8u;
+    const uint32_t groupsY = (height + 7u) / 8u;
+
+    BufferDesc resDesc{};
+    resDesc.size = reservoirBytes;
+    resDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    resDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    resDesc.debugName = "ReSTIR.Reservoirs";
+
+    const bool doSpatial = settings.EnableSpatialReuse && settings.SpatialNeighbors > 0u;
+    const RenderGraph::RGBuffer initialRes =
+        (!doSpatial && explicitReservoirsOut.IsValid())
+            ? explicitReservoirsOut
+            : frame.CreateBuffer("ReSTIR.InitialReservoirs", resDesc);
+    const RenderGraph::RGBuffer finalRes = doSpatial
+        ? (explicitReservoirsOut.IsValid() ? explicitReservoirsOut : frame.CreateBuffer("ReSTIR.SpatialReservoirs", resDesc))
+        : initialRes;
+
+    TextureDesc colorDesc{};
+    colorDesc.width = width;
+    colorDesc.height = height;
+    colorDesc.mipLevels = 1u;
+    colorDesc.arrayLayers = 1u;
+    colorDesc.sampleCount = 1u;
+    colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                            TextureUsage::TransferSrc);
+    colorDesc.debugName = "ReSTIR.DirectLighting";
+
+    const RenderGraph::RGTexture resolvedTex = settings.EnableDenoise
+        ? frame.CreateTexture("ReSTIR.RawDirect", colorDesc)
+        : (explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("ReSTIR.DirectLighting", colorDesc));
+
+    const bool hasHistory = settings.EnableTemporalReuse && inputs.PrevReservoirs.IsValid() &&
+                            inputs.PrevWorldPosDepth.IsValid() && inputs.PrevNormalRoughness.IsValid();
+    const uint32_t candidateCount = std::max(1u, settings.CandidateCount);
+    const uint32_t maxTemporalM = std::max(1u, settings.MaxTemporalM);
+    const uint32_t frameIndex = settings.FrameIndex;
+    const RenderGraph::RGTexture worldPosDepth = inputs.WorldPosDepth;
+    const RenderGraph::RGTexture normalRoughness = inputs.NormalRoughness;
+    const RenderGraph::RGTexture albedoMetallic = inputs.AlbedoMetallic;
+    const RenderGraph::RGBuffer lightBuffer = inputs.LightBuffer;
+    const uint64_t lightBufferBytes = inputs.LightBufferBytes;
+    const RenderGraph::RGBuffer prevReservoirs = inputs.PrevReservoirs;
+    const RenderGraph::RGTexture prevWorldPosDepth = inputs.PrevWorldPosDepth;
+    const RenderGraph::RGTexture prevNormalRoughness = inputs.PrevNormalRoughness;
+    const RenderGraph::RGTexture shadowVisibilityMask = inputs.ShadowVisibilityMask;
+    const TlasSlotHandle tlasSlot = inputs.TlasSlot;
+    const RenderGraph::RGAccelerationStructure tlasRG = inputs.TlasRG;
+    const bool useShadowMask = settings.EnableVisibility && shadowVisibilityMask.IsValid();
+    const RenderGraph::RGBuffer effectivePrevReservoirs = hasHistory
+        ? prevReservoirs
+        : Pipeline::Nodes::Detail::CreateZeroFallbackBuffer(
+              frame, "ReSTIR.FallbackReservoir", sizeof(RestirReservoir));
+    RenderGraph::RGTexture fallbackGbuffer;
+    auto getFallbackGbuffer = [&]() -> RenderGraph::RGTexture
+    {
+        if (!fallbackGbuffer.IsValid())
+            fallbackGbuffer = Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+                frame, "ReSTIR.FallbackGBuffer", TextureFormat::R16G16B16A16_FLOAT);
+        return fallbackGbuffer;
+    };
+    const RenderGraph::RGTexture effectivePrevWorldPos =
+        hasHistory ? prevWorldPosDepth : getFallbackGbuffer();
+    const RenderGraph::RGTexture effectivePrevNormalRough =
+        hasHistory ? prevNormalRoughness : getFallbackGbuffer();
+    RenderGraph::RGTexture effectiveShadowMask = shadowVisibilityMask;
+    if (!useShadowMask)
+    {
+        RenderGraph::RGClearValue whiteClear{};
+        whiteClear.Color = ColorLinear{1.0f, 1.0f, 1.0f, 1.0f};
+        effectiveShadowMask = Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+            frame, "ReSTIR.FallbackWhite", TextureFormat::R16G16B16A16_FLOAT, whiteClear);
+    }
+    const bool useRayQuery =
+        settings.EnableRayQueryVisibility && tlasSlot.IsValid() && device.GetCapabilities().supportsRayQuery &&
+        m_RtShadersReady;
+    const bool useScreenShadows = !useRayQuery && settings.EnableScreenSpaceShadows;
+    const Program initialProg = useRayQuery ? InitialRT : Initial;
+    const Program resolveProg = useRayQuery ? ResolveRT : Resolve;
+
+    auto visUpload = frame.AllocUpload<RestirVisibilityParamsGPU>();
+    if (!visUpload.Valid())
+        return {};
+    visUpload.Ptr->ViewProj = settings.ViewProj;
+    visUpload.Ptr->ShadowParams = glm::vec4(
+        useShadowMask ? 1.0f : 0.0f,
+        useScreenShadows ? 1.0f : 0.0f,
+        std::max(0.25f, settings.ShadowRayMaxDistance),
+        std::max(0.05f, settings.ShadowRayThickness));
+    visUpload.Ptr->ShadowCounts = glm::uvec4(
+        std::clamp(settings.ShadowRaySteps, 4u, 32u),
+        useRayQuery ? 1u : 0u,
+        std::bit_cast<uint32_t>(std::max(1e-4f, settings.RayQueryNormalBias)),
+        0u);
+    const BufferHandle visParamsBuf = visUpload.Buffer;
+    const uint64_t visParamsOffset = visUpload.Offset;
+
+    // 1. Initial RIS candidates + Temporal Reservoir Resampling + Visibility check
+    frame.AddComputePass(
+        "ReSTIR.Initial", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_Programs[initialProg].Pipeline);
+            builder.Read(worldPosDepth, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(albedoMetallic, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(lightBuffer, RenderGraph::RGBufferRead::Storage);
+            builder.Read(effectivePrevReservoirs, RenderGraph::RGBufferRead::Storage);
+            builder.Read(effectivePrevWorldPos, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectivePrevNormalRough, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveShadowMask, RenderGraph::RGTextureRead::Sampled);
+            if (useRayQuery && tlasRG.IsValid())
+                builder.Read(tlasRG);
+            builder.Write(initialRes, RenderGraph::RGBufferWrite::Storage);
+        },
+        [this, initialProg, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes,
+         effectivePrevReservoirs, effectivePrevWorldPos, effectivePrevNormalRough, effectiveShadowMask, useRayQuery,
+         tlasSlot, visParamsBuf, visParamsOffset, initialRes, hasHistory, reservoirBytes, width, height,
+         candidateCount, maxTemporalM, frameIndex, groupsX, groupsY](RenderGraph::RGContext& ctx)
+        {
+            IDevice* dev = ctx.GetDevice();
+            CommandList* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const ComputeProgram& prog = m_Programs[initialProg];
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = prog.Set0Layout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "ReSTIR.Initial.Set0";
+            const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+            wd.AddCombinedImageSampler("uWorldPosDepth", ctx.GetTexture(worldPosDepth), m_PointSampler);
+            wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_PointSampler);
+            wd.AddCombinedImageSampler("uAlbedoMetallic", ctx.GetTexture(albedoMetallic), m_PointSampler);
+            wd.AddStorageBuffer("uLights", ctx.GetBuffer(lightBuffer), 0u, lightBufferBytes);
+            wd.AddStorageBuffer("uPrevReservoirs", ctx.GetBuffer(effectivePrevReservoirs), 0u,
+                                hasHistory ? reservoirBytes : sizeof(RestirReservoir));
+            wd.AddCombinedImageSampler("uPrevWorldPosDepth", ctx.GetTexture(effectivePrevWorldPos), m_PointSampler);
+            wd.AddCombinedImageSampler("uPrevNormalRoughness", ctx.GetTexture(effectivePrevNormalRough), m_PointSampler);
+            wd.AddStorageBuffer("uOutReservoirs", ctx.GetBuffer(initialRes), 0u, reservoirBytes);
+            wd.AddCombinedImageSampler("uShadowMask", ctx.GetTexture(effectiveShadowMask), m_PointSampler);
+            wd.AddUniformBuffer("uVisParams", visParamsBuf, visParamsOffset, sizeof(RestirVisibilityParamsGPU));
+            if (useRayQuery && !wd.TryAddAccelerationStructure("uTlas", tlasSlot))
+                return;
+            wd.Flush();
+
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+            if (!pipe.IsValid())
+                return;
+            cl->SetPipeline(pipe);
+            if (prog.Meta && !prog.Meta->PushConstants.empty())
+            {
+                NamedPushConstantWriter pc(*prog.Meta, prog.Meta->PushConstants[0].Name);
+                if (pc.IsValid())
+                {
+                    pc.Add("width", width);
+                    pc.Add("height", height);
+                    pc.Add("candidateCount", candidateCount);
+                    pc.Add("maxTemporalM", maxTemporalM);
+                    pc.Add("frameIndex", frameIndex);
+                    pc.Add("hasHistory", hasHistory ? 1u : 0u);
+                    pc.Add("_pad0", 0u);
+                    pc.Add("_pad1", 0u);
+                    pc.Flush(cl);
+                }
+            }
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->Dispatch(groupsX, groupsY, 1u);
+        });
+
+    // 2. Optional unbiased spatial reservoir reuse
+    if (doSpatial)
+    {
+        const uint32_t neighborCount = std::min(7u, settings.SpatialNeighbors);
+        const float radiusPx = std::max(1.0f, settings.SpatialRadiusPixels);
+        frame.AddComputePass(
+            "ReSTIR.Spatial", PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.UsePipeline(m_Programs[Spatial].Pipeline);
+                builder.Read(worldPosDepth, RenderGraph::RGTextureRead::Sampled);
+                builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
+                builder.Read(albedoMetallic, RenderGraph::RGTextureRead::Sampled);
+                builder.Read(lightBuffer, RenderGraph::RGBufferRead::Storage);
+                builder.Read(initialRes, RenderGraph::RGBufferRead::Storage);
+                builder.Write(finalRes, RenderGraph::RGBufferWrite::Storage);
+            },
+            [this, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes, initialRes,
+             finalRes, reservoirBytes, width, height, neighborCount, radiusPx, frameIndex, groupsX,
+             groupsY](RenderGraph::RGContext& ctx)
+            {
+                IDevice* dev = ctx.GetDevice();
+                CommandList* cl = ctx.Cmd;
+                if (!dev || !cl)
+                    return;
+                const ComputeProgram& prog = m_Programs[Spatial];
+                DescriptorSetDesc dsDesc{};
+                dsDesc.layout = prog.Set0Layout;
+                dsDesc.transient = true;
+                dsDesc.debugName = "ReSTIR.Spatial.Set0";
+                const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+                if (!ds.IsValid())
+                    return;
+
+                NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+                wd.AddCombinedImageSampler("uWorldPosDepth", ctx.GetTexture(worldPosDepth), m_PointSampler);
+                wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_PointSampler);
+                wd.AddCombinedImageSampler("uAlbedoMetallic", ctx.GetTexture(albedoMetallic), m_PointSampler);
+                wd.AddStorageBuffer("uLights", ctx.GetBuffer(lightBuffer), 0u, lightBufferBytes);
+                wd.AddStorageBuffer("uInReservoirs", ctx.GetBuffer(initialRes), 0u, reservoirBytes);
+                wd.AddStorageBuffer("uOutReservoirs", ctx.GetBuffer(finalRes), 0u, reservoirBytes);
+                wd.Flush();
+
+                const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+                if (!pipe.IsValid())
+                    return;
+                cl->SetPipeline(pipe);
+                if (prog.Meta && !prog.Meta->PushConstants.empty())
+                {
+                    NamedPushConstantWriter pc(*prog.Meta, prog.Meta->PushConstants[0].Name);
+                    if (pc.IsValid())
+                    {
+                        pc.Add("width", width);
+                        pc.Add("height", height);
+                        pc.Add("neighborCount", neighborCount);
+                        pc.Add("radiusPx", radiusPx);
+                        pc.Add("frameIndex", frameIndex);
+                        pc.Add("_pad0", 0u);
+                        pc.Add("_pad1", 0u);
+                        pc.Add("_pad2", 0u);
+                        pc.Flush(cl);
+                    }
+                }
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Dispatch(groupsX, groupsY, 1u);
+            });
+    }
+
+    // 3. Final direct radiance shading pass from chosen reservoir samples
+    frame.AddComputePass(
+        "ReSTIR.Resolve", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_Programs[resolveProg].Pipeline);
+            builder.Read(worldPosDepth, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(albedoMetallic, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(lightBuffer, RenderGraph::RGBufferRead::Storage);
+            builder.Read(finalRes, RenderGraph::RGBufferRead::Storage);
+            builder.Read(effectiveShadowMask, RenderGraph::RGTextureRead::Sampled);
+            if (useRayQuery && tlasRG.IsValid())
+                builder.Read(tlasRG);
+            builder.Write(resolvedTex, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, resolveProg, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes, finalRes,
+         resolvedTex, effectiveShadowMask, useRayQuery, tlasSlot, visParamsBuf, visParamsOffset,
+         reservoirBytes, width, height, groupsX, groupsY](RenderGraph::RGContext& ctx)
+        {
+            IDevice* dev = ctx.GetDevice();
+            CommandList* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const ComputeProgram& prog = m_Programs[resolveProg];
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = prog.Set0Layout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "ReSTIR.Resolve.Set0";
+            const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+            wd.AddCombinedImageSampler("uWorldPosDepth", ctx.GetTexture(worldPosDepth), m_PointSampler);
+            wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_PointSampler);
+            wd.AddCombinedImageSampler("uAlbedoMetallic", ctx.GetTexture(albedoMetallic), m_PointSampler);
+            wd.AddStorageBuffer("uLights", ctx.GetBuffer(lightBuffer), 0u, lightBufferBytes);
+            wd.AddStorageBuffer("uReservoirs", ctx.GetBuffer(finalRes), 0u, reservoirBytes);
+            wd.AddCombinedImageSampler("uShadowMask", ctx.GetTexture(effectiveShadowMask), m_PointSampler);
+            wd.AddUniformBuffer("uVisParams", visParamsBuf, visParamsOffset, sizeof(RestirVisibilityParamsGPU));
+            if (useRayQuery && !wd.TryAddAccelerationStructure("uTlas", tlasSlot))
+                return;
+            wd.Flush();
+            Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "uDirectOut",
+                                                            ctx.GetTexture(resolvedTex));
+
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+            if (!pipe.IsValid())
+                return;
+            cl->SetPipeline(pipe);
+            if (prog.Meta && !prog.Meta->PushConstants.empty())
+            {
+                NamedPushConstantWriter pc(*prog.Meta, prog.Meta->PushConstants[0].Name);
+                if (pc.IsValid())
+                {
+                    pc.Add("width", width);
+                    pc.Add("height", height);
+                    pc.Add("_pad0", 0u);
+                    pc.Add("_pad1", 0u);
+                    pc.Flush(cl);
+                }
+            }
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->Dispatch(groupsX, groupsY, 1u);
+        });
+
+    RenderGraph::RGTexture outColor = resolvedTex;
+    if (settings.EnableDenoise)
+    {
+        const RenderGraph::RGTexture ping = frame.CreateTexture("ReSTIR.DenoisePing", colorDesc);
+        const RenderGraph::RGTexture finalOut =
+            explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("ReSTIR.DirectLighting", colorDesc);
+
+        auto addDenoisePass = [this, worldPosDepth, normalRoughness, width, height, groupsX, groupsY](
+            RenderGraph::RGFrame& rgFrame, const char* passName, uint32_t stepSize,
+            RenderGraph::RGTexture inTex, RenderGraph::RGTexture dstTex)
+        {
+            rgFrame.AddComputePass(
+                passName, PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& builder)
+                {
+                    builder.UsePipeline(m_Programs[Denoise].Pipeline);
+                    builder.Read(inTex, RenderGraph::RGTextureRead::Sampled);
+                    builder.Read(worldPosDepth, RenderGraph::RGTextureRead::Sampled);
+                    builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
+                    builder.Write(dstTex, RenderGraph::RGTextureWrite::Storage);
+                },
+                [this, inTex, worldPosDepth, normalRoughness, dstTex, width, height, stepSize, groupsX,
+                 groupsY](RenderGraph::RGContext& ctx)
+                {
+                    IDevice* dev = ctx.GetDevice();
+                    CommandList* cl = ctx.Cmd;
+                    if (!dev || !cl)
+                        return;
+                    const ComputeProgram& prog = m_Programs[Denoise];
+                    DescriptorSetDesc dsDesc{};
+                    dsDesc.layout = prog.Set0Layout;
+                    dsDesc.transient = true;
+                    dsDesc.debugName = "ReSTIR.Denoise.Set0";
+                    const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+                    if (!ds.IsValid())
+                        return;
+
+                    NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+                    wd.AddCombinedImageSampler("uDirectIn", ctx.GetTexture(inTex), m_PointSampler);
+                    wd.AddCombinedImageSampler("uWorldPosDepth", ctx.GetTexture(worldPosDepth), m_PointSampler);
+                    wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_PointSampler);
+                    wd.Flush();
+                    Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "uDirectOut",
+                                                                    ctx.GetTexture(dstTex));
+
+                    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+                    if (!pipe.IsValid())
+                        return;
+                    cl->SetPipeline(pipe);
+                    if (prog.Meta && !prog.Meta->PushConstants.empty())
+                    {
+                        NamedPushConstantWriter pc(*prog.Meta, prog.Meta->PushConstants[0].Name);
+                        if (pc.IsValid())
+                        {
+                            pc.Add("width", width);
+                            pc.Add("height", height);
+                            pc.Add("stepSize", stepSize);
+                            pc.Add("_pad0", 0u);
+                            pc.Flush(cl);
+                        }
+                    }
+                    cl->BindDescriptorSet(0u, ds, pipe);
+                    cl->Dispatch(groupsX, groupsY, 1u);
+                });
+        };
+
+        addDenoisePass(frame, "ReSTIR.Denoise0", 1u, resolvedTex, ping);
+        addDenoisePass(frame, "ReSTIR.Denoise1", 2u, ping, finalOut);
+        outColor = finalOut;
+    }
+
+    return {outColor, finalRes};
+}
+
+} // namespace GameEngine::Engine::Renderer

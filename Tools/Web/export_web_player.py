@@ -91,6 +91,9 @@ kManifestName = "player-manifest.json"
 kManifestSchemaVersion = 1
 kContentPackName = "content.gepak"
 kShaderPackName = "shaders.gepak"
+kStreamFolder = "stream-assets"
+kDefaultStreamMinBytes = 262144
+kStreamableExtensions = (".ktx2", ".gecluster", ".clusterpage")
 
 # Engine shader sources the material pipeline composes against at runtime: it
 # still resolves and hashes them to address the cooked cache, so a dist without
@@ -288,6 +291,43 @@ def MoveIndexedPrograms(staging: Path, programs: Path) -> int:
     return len(packages)
 
 
+def IsStreamableAsset(relPosix: str, sizeBytes: int, minBytes: int) -> bool:
+    """True when a staged Assets/ file belongs in the external HTTP Range stream directory."""
+    parts = Path(relPosix).parts
+    if not parts or parts[0] != "Assets":
+        return False
+    if any(part == ".cluster" or part.endswith(".cluster") for part in parts[1:-1]):
+        return True
+    return minBytes > 0 and sizeBytes >= minBytes and relPosix.lower().endswith(kStreamableExtensions)
+
+
+def ExtractExternalStreamStores(staging: Path, outDir: Path,
+                                minBytes: int = kDefaultStreamMinBytes) -> tuple[int, int]:
+    """Moves external cluster stores and large streamed textures out of `staging/Assets` into
+    `<outDir>/stream-assets/` so they are fetched on demand via HTTP Range instead of content.gepak."""
+    assetsDir = staging / "Assets"
+    if not assetsDir.is_dir():
+        return 0, 0
+    streamRoot = outDir / kStreamFolder
+    movedFiles = 0
+    movedBytes = 0
+    for source in sorted(path for path in assetsDir.rglob("*") if path.is_file()):
+        relPosix = source.relative_to(staging).as_posix()
+        size = source.stat().st_size
+        if not IsStreamableAsset(relPosix, size, minBytes):
+            continue
+        relFromAssets = source.relative_to(assetsDir)
+        destination = streamRoot / relFromAssets
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(source, destination)
+        movedFiles += 1
+        movedBytes += size
+    for directory in sorted((path for path in assetsDir.rglob("*") if path.is_dir()), reverse=True):
+        if not any(directory.iterdir()):
+            directory.rmdir()
+    return movedFiles, movedBytes
+
+
 def SplitStagedFiles(staging: Path) -> tuple[list[str], list[str]]:
     """Partition the staged tree into the content pack and the shader pack.
 
@@ -359,6 +399,12 @@ def Export(args: argparse.Namespace) -> None:
     # The shader pack keeps the program index; the Player fetches each program when a material first needs it.
     MoveIndexedPrograms(staging, outDir / kProgramFolder)
 
+    streamFiles = 0
+    streamBytes = 0
+    if getattr(args, "stream_external_stores", False):
+        streamFiles, streamBytes = ExtractExternalStreamStores(
+            staging, outDir, getattr(args, "stream_min_bytes", kDefaultStreamMinBytes))
+
     contentFiles, shaderFiles = SplitStagedFiles(staging)
     manifestPacks = [
         WritePack(archiveTool, staging, outDir, kContentPackName, "content", contentFiles),
@@ -381,6 +427,12 @@ def Export(args: argparse.Namespace) -> None:
         "packs": manifestPacks,
         "managedAssemblies": assemblies,
     }
+    if streamFiles > 0:
+        manifest["httpRangeStream"] = {
+            "folder": kStreamFolder,
+            "files": streamFiles,
+            "bytes": streamBytes,
+        }
     (outDir / kManifestName).write_text(json.dumps(manifest, indent=2) + "\n")
 
     shutil.rmtree(staging)
@@ -390,6 +442,8 @@ def Export(args: argparse.Namespace) -> None:
     for pack in manifestPacks:
         print(f"  {pack['file']}: {pack['entries']} entries, {pack['bytes']} bytes, "
               f"{pack['fnv1a64']}")
+    if streamFiles > 0:
+        print(f"  {kStreamFolder}: {streamFiles} external stream file(s), {streamBytes} bytes (HTTP Range)")
     print(f"  {total} bytes of content; serve with "
           f"python3 Tools/Web/serve.py --root {outDir}")
 
@@ -422,6 +476,12 @@ def main() -> int:
                         default=kRepoRoot / "Tools" / "ShaderCook" / "shadercook.py")
     parser.add_argument("--font", type=Path, default=kRepoRoot / kFallbackFont,
                         help="UI fallback font to bundle")
+    parser.add_argument("--stream-external-stores", action="store_true",
+                        help="move .cluster/* stores and large streamed textures out of content.gepak "
+                             "into stream-assets/ for on-demand HTTP Range fetching")
+    parser.add_argument("--stream-min-bytes", type=int, default=kDefaultStreamMinBytes,
+                        help="minimum file size in bytes before standalone .ktx2/.gecluster assets "
+                             "move to stream-assets/ when --stream-external-stores is set")
     args = parser.parse_args()
 
     try:

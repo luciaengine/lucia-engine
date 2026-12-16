@@ -99,6 +99,8 @@ struct TerrainParamsEntry
     float WetDarkening;
     float WetGloss;
     float GrassGroundRoughness;
+    uint GrassLawnMap0Bindless;
+    uint GrassLawnMap1Bindless;
 };
 
 struct DrawIndexedIndirectCommand

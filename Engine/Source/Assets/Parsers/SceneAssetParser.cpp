@@ -1,5 +1,6 @@
 #include "Assets/Parsers/SceneAssetParser.h"
 #include "Assets/Parsers/ParserExtractionHelpers.h"
+#include "Assets/AssetManager.h"
 #include "../../Scene/SceneSectionHeader.h"
 
 #include "AssetCore/DepEdge.h"
@@ -258,9 +259,19 @@ SceneAssetParser::AssetReferenceText MakeReference(std::string_view guid, std::s
     return {guid == kNullGuid ? std::string() : std::string(guid), ParserExtraction::NormalizeAuthoredPath(path)};
 }
 
+bool HasWebScriptExtension(std::string_view value)
+{
+    auto endsWithCaseInsensitive = [value](std::string_view suffix) {
+        return value.size() > suffix.size() && EndsWithIgnoreCase(value, suffix);
+    };
+    return endsWithCaseInsensitive(".html") || endsWithCaseInsensitive(".htm") ||
+           endsWithCaseInsensitive(".js") || endsWithCaseInsensitive(".mjs");
+}
+
 // The reference a field value names: a GUID, the canonical `[path="..." guid="..."]` form
-// (FormatAssetReferenceForSave; an empty `[]` is a cleared slot), or a path with a separator. Plain identifiers
-// (primitive names, enum strings, numbers, tuples) name no asset.
+// (FormatAssetReferenceForSave; an empty `[]` is a cleared slot), a path with a separator,
+// or a standalone Three.js / web entry script filename. Plain identifiers (primitive names,
+// enum strings, numbers, tuples) name no asset.
 SceneAssetParser::AssetReferenceText ReadReferenceValue(std::string_view value)
 {
     if (ParserExtraction::LooksLikeGuid(value))
@@ -270,9 +281,113 @@ SceneAssetParser::AssetReferenceText ReadReferenceValue(std::string_view value)
         const std::string_view refBody = value.substr(1, value.size() - 2);
         return MakeReference(FindBracketAttr(refBody, "guid"), FindBracketAttr(refBody, "path"));
     }
-    if (value.find('/') != std::string_view::npos || value.find('\\') != std::string_view::npos)
+    if (value.find('/') != std::string_view::npos || value.find(kWindowsPathSeparator) != std::string_view::npos ||
+        HasWebScriptExtension(value))
+    {
+        if (HasWebScriptExtension(value) && value.size() > 7)
+        {
+            if (StartsWithIgnoreCase(value, "Assets") &&
+                (value[6] == '/' || value[6] == kWindowsPathSeparator))
+                return MakeReference({}, value.substr(7));
+        }
         return MakeReference({}, value);
+    }
     return {};
+}
+
+bool IsDirectoryRootField(std::string_view fieldLocator)
+{
+    const std::string_view bare = WithoutOverrideAddress(fieldLocator);
+    return EqualsIgnoreCase(bare, "ThreeJsScene.threeRoot") ||
+           EqualsIgnoreCase(bare, "ThreeJsScene.webLibraryRoot");
+}
+
+std::filesystem::path ResolveDirectoryRootTarget(const std::filesystem::path& scenePath, std::string_view authored)
+{
+    std::string_view trimmed = TrimWhitespaceView(authored);
+    if (trimmed.empty())
+        return {};
+    if (StartsWithIgnoreCase(trimmed, "http://") || StartsWithIgnoreCase(trimmed, "https://"))
+        return {};
+    if (trimmed.rfind("file://", 0) == 0)
+        trimmed.remove_prefix(7);
+
+    std::string normalized = ParserExtraction::NormalizeAuthoredPath(trimmed);
+    if (normalized.size() > 7 && StartsWithIgnoreCase(normalized, "Assets") && normalized[6] == '/')
+        normalized.erase(0, 7);
+    const std::filesystem::path rel = PathFromUtf8IfValid(normalized).value_or(std::filesystem::path{});
+    if (rel.empty())
+        return {};
+
+    std::error_code ec;
+    auto checkDir = [&ec](const std::filesystem::path& dir) -> std::filesystem::path {
+        if (!dir.empty() && std::filesystem::is_directory(dir, ec))
+            return dir.lexically_normal();
+        return {};
+    };
+
+    if (rel.is_absolute())
+        return checkDir(rel);
+
+    if (AssetManager* am = AssetManager::GetThreadCurrent())
+    {
+        if (const std::filesystem::path found = checkDir(am->GetRegistry().GetAssetRoot() / rel); !found.empty())
+            return found;
+    }
+
+    for (std::filesystem::path cur = scenePath.parent_path(); !cur.empty() && cur != cur.parent_path();
+         cur = cur.parent_path())
+    {
+        if (EqualsIgnoreCase(PathToUtf8(cur.filename()), "Assets"))
+        {
+            if (const std::filesystem::path found = checkDir(cur / rel); !found.empty())
+                return found;
+            break;
+        }
+    }
+
+    return checkDir(scenePath.parent_path() / rel);
+}
+
+bool TryEmitDirectoryRootDependencies(const GUID& referrer,
+                                      const AssetMetadata& metadata,
+                                      DepEdgeKind kind,
+                                      const std::string& fieldLocator,
+                                      std::string_view authored,
+                                      uint32_t& ordinal,
+                                      DepEdgeSink& sink)
+{
+    const std::filesystem::path dir = ResolveDirectoryRootTarget(metadata.Path, authored);
+    if (dir.empty())
+        return false;
+
+    std::vector<std::filesystem::path> files;
+    std::error_code walkEc;
+    const std::filesystem::recursive_directory_iterator end;
+    for (auto it = std::filesystem::recursive_directory_iterator(
+             dir, std::filesystem::directory_options::skip_permission_denied, walkEc);
+         !walkEc && it != end; it.increment(walkEc))
+    {
+        std::error_code entryEc;
+        if (!it->is_regular_file(entryEc))
+            continue;
+        if (EqualsIgnoreCase(PathToUtf8(it->path().extension()), ".meta"))
+            continue;
+        files.push_back(it->path().lexically_normal());
+    }
+    std::sort(files.begin(), files.end());
+    for (const std::filesystem::path& file : files)
+    {
+        DepEdge edge;
+        edge.Referrer = referrer;
+        edge.Kind = kind;
+        edge.FieldLocator = fieldLocator;
+        edge.TargetPath = PathToUtf8(file);
+        edge.Ordinal = ordinal++;
+        if (IsValidDepEdge(edge))
+            sink.Emit(std::move(edge));
+    }
+    return true;
 }
 
 } // namespace
@@ -356,7 +471,14 @@ bool SceneAssetParser::ExtractDependencies(const GUID& referrer,
         edge.Referrer = referrer;
         edge.Kind = m_Type == AssetType::Prefab ? DepEdgeKind::PrefabComponent : DepEdgeKind::SceneEntityComponent;
         edge.FieldLocator = currentSection + "." + std::string(lhs);
-        const AssetReferenceText reference = ReadReferenceValue(UnquoteIfPresent(rhs));
+        const std::string_view unquotedRhs = UnquoteIfPresent(rhs);
+        if (IsDirectoryRootField(lhs) &&
+            TryEmitDirectoryRootDependencies(referrer, metadata, edge.Kind, edge.FieldLocator, unquotedRhs, ordinal,
+                                             sink))
+        {
+            continue;
+        }
+        const AssetReferenceText reference = ReadReferenceValue(unquotedRhs);
         EmitAssetRefEdges(edge, reference.Guid, reference.Path, ordinal, sink);
     }
 

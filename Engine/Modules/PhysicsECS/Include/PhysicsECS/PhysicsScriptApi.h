@@ -171,4 +171,45 @@ SubscriptionId SubscribeTriggerExit(ECS::EntityHandle scope, ScriptCallback<Trig
 // @ge-script-event
 void UnsubscribeTriggerExit(SubscriptionId subscription);
 
+/// Sets throttle, steer, brake, and handbrake inputs on an entity's WheeledVehicle component.
+// @ge-script @ge-context
+void SetVehicleControls(ECS::World& world,
+                        ECS::EntityHandle entity,
+                        float throttle,
+                        float steer,
+                        float brake,
+                        float handBrake = 0.0f);
+
+/// Returns the current forward speed in meters per second of an entity's WheeledVehicle, or 0.
+// @ge-script @ge-context
+float GetVehicleSpeedMps(ECS::World& world, ECS::EntityHandle entity);
+
+/// Enables or disables the active Jolt constraint on an entity's PhysicsConstraint component.
+// @ge-script @ge-context
+void SetConstraintEnabled(ECS::World& world, ECS::EntityHandle entity, bool enabled);
+
+/// Toggles active simulation of an entity's PhysicsRagdoll component.
+// @ge-script @ge-context
+void SetRagdollActive(ECS::World& world, ECS::EntityHandle entity, bool active);
+
+/// Pins or unpins a single vertex on an entity's ClothSurface simulation mesh.
+// @ge-script @ge-context
+void PinClothVertex(ECS::World& world, ECS::EntityHandle entity, std::uint32_t vertexIndex, bool pinned);
+
+/// Returns the current engine RPM of an entity's WheeledVehicle, or 0.
+// @ge-script @ge-context
+float GetVehicleRpm(ECS::World& world, ECS::EntityHandle entity);
+
+/// Returns the current transmission gear of an entity's WheeledVehicle, or 0.
+// @ge-script @ge-context
+std::int32_t GetVehicleGear(ECS::World& world, ECS::EntityHandle entity);
+
+/// Applies a world-space impulse to an entity's PhysicsRagdoll / PhysicsBody.
+// @ge-script @ge-context
+void AddRagdollImpulse(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 impulse);
+
+/// Sets the world-space aerodynamic wind velocity acting on an entity's ClothSurface.
+// @ge-script @ge-context
+void SetClothWind(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 windVelocity);
+
 } // namespace GameEngine::PhysicsECS::Script

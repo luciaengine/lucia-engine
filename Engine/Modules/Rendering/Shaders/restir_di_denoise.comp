@@ -1,0 +1,70 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uDirectIn;
+layout(set = 0, binding = 1) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 2) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uDirectOut;
+
+layout(push_constant) uniform RestirDenoisePC
+{
+    uint width;
+    uint height;
+    uint stepSize;
+    uint _pad0;
+} pc;
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
+        return;
+
+    const vec4 centerColor = texelFetch(uDirectIn, pixel, 0);
+    const vec4 cWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const vec4 cNR = texelFetch(uNormalRoughness, pixel, 0);
+    const float cNLen = length(cNR.xyz);
+    if (cWD.w <= 0.0 || cNLen < 0.1)
+    {
+        imageStore(uDirectOut, pixel, centerColor);
+        return;
+    }
+
+    const vec3 cN = cNR.xyz / cNLen;
+    const float cZ = cWD.w;
+    const float kKernel[3] = float[3](0.375, 0.25, 0.0625);
+    const int stepPx = int(max(pc.stepSize, 1u));
+
+    vec3 accum = vec3(0.0);
+    float weightSum = 0.0;
+
+    for (int dy = -2; dy <= 2; ++dy)
+    {
+        const float ky = kKernel[abs(dy)];
+        for (int dx = -2; dx <= 2; ++dx)
+        {
+            const float kx = kKernel[abs(dx)];
+            const ivec2 nPix = clamp(pixel + ivec2(dx, dy) * stepPx, ivec2(0),
+                                     ivec2(int(pc.width) - 1, int(pc.height) - 1));
+            const vec4 nWD = texelFetch(uWorldPosDepth, nPix, 0);
+            const vec4 nNR = texelFetch(uNormalRoughness, nPix, 0);
+            const float nNLen = length(nNR.xyz);
+            if (nWD.w <= 0.0 || nNLen < 0.1)
+                continue;
+
+            const vec3 nN = nNR.xyz / nNLen;
+            const float wNormal = pow(max(dot(nN, cN), 0.0), 32.0);
+            const float wDepth = exp(-abs(nWD.w - cZ) / max(cZ * 0.05, 1e-3));
+            const float w = kx * ky * wNormal * wDepth;
+            if (w <= 1e-6)
+                continue;
+
+            accum += texelFetch(uDirectIn, nPix, 0).rgb * w;
+            weightSum += w;
+        }
+    }
+
+    const vec3 outRgb = (weightSum > 1e-6) ? (accum / weightSum) : centerColor.rgb;
+    imageStore(uDirectOut, pixel, vec4(outRgb, centerColor.a));
+}

@@ -456,6 +456,44 @@ TextureHandle MetalDevice::CreateTexture(const TextureDesc& desc)
     return FromGeneric<TextureTag>(m_Textures.Create(std::move(wrapper)));
 }
 
+TextureHandle MetalDevice::ImportExternalNativeTexture(const ExternalNativeTextureDesc& desc)
+{
+    if (m_Device == nullptr || desc.NativeTexture == nullptr)
+    {
+        return INVALID_TEXTURE_HANDLE;
+    }
+    if (desc.NativeDevice != nullptr && desc.NativeDevice != static_cast<void*>(m_Device))
+    {
+        return INVALID_TEXTURE_HANDLE;
+    }
+
+    auto* mtlTex = static_cast<MTL::Texture*>(desc.NativeTexture);
+    mtlTex->retain();
+
+    const uint32_t w = desc.Width != 0 ? desc.Width : static_cast<uint32_t>(mtlTex->width());
+    const uint32_t h = desc.Height != 0 ? desc.Height : static_cast<uint32_t>(mtlTex->height());
+
+    MetalTexture wrapper{};
+    wrapper.texture = mtlTex;
+    wrapper.format = desc.Format;
+    wrapper.width = std::max(1u, w);
+    wrapper.height = std::max(1u, h);
+    wrapper.depth = static_cast<uint32_t>(std::max<NS::UInteger>(1, mtlTex->depth()));
+    wrapper.mipLevels = static_cast<uint32_t>(std::max<NS::UInteger>(1, mtlTex->mipmapLevelCount()));
+    wrapper.arrayLayers = static_cast<uint32_t>(std::max<NS::UInteger>(1, mtlTex->arrayLength()));
+    wrapper.sampleCount = static_cast<uint32_t>(std::max<NS::UInteger>(1, mtlTex->sampleCount()));
+    wrapper.usage = desc.Usage;
+    wrapper.isExternal = true;
+    if (desc.DebugName != nullptr)
+    {
+        wrapper.debugName = desc.DebugName;
+    }
+
+    AddAllocationResidency(mtlTex);
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    return FromGeneric<TextureTag>(m_Textures.Create(std::move(wrapper)));
+}
+
 void MetalDevice::DestroyTexture(TextureHandle handle)
 {
     EvictCachedDescriptorSetsUsing(handle);
@@ -565,7 +603,7 @@ size_t MetalDevice::DebugGetBufferBytes() const
 // The one rule for which textures the total, the list and the per-handle read count.
 static bool CountsAsTexture(const MetalTexture& texture)
 {
-    return !texture.isSwapchainSlot && texture.texture != nullptr;
+    return !texture.isSwapchainSlot && !texture.isExternal && texture.texture != nullptr;
 }
 
 size_t MetalDevice::DebugGetTextureBytes() const

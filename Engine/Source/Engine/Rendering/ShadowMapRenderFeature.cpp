@@ -21,6 +21,7 @@
 #include "Mathematics/WorldPosition.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -55,6 +56,13 @@ void RebaseDirectionalShadowData(ShadowDataGPU& data, const CameraData& source, 
     data.terrainShadowGrid0[2] -= originDelta.x;
     data.terrainShadowGrid0[3] -= originDelta.z;
     data.terrainShadowGrid3[2] -= originDelta.y;
+    data.cloudShadowRect[0] -= originDelta.x;
+    data.cloudShadowRect[1] -= originDelta.z;
+    if (data.cloudShadowSource[2] != 0u)
+    {
+        const float rebasedFloor = std::bit_cast<float>(data.cloudShadowSource[1]) - originDelta.y;
+        data.cloudShadowSource[1] = std::bit_cast<uint32_t>(rebasedFloor);
+    }
     for (auto& matrix : data.shadowVP)
     {
         matrix = matrix * translation;
@@ -1807,6 +1815,7 @@ void ShadowMapRenderFeature::BuildShadowDataGPU(const CascadeFrameData& cascadeF
     out.shadowFilterParams[3] = 0.0f;
 
     WriteTerrainShadowMap(viewId, rs, rgFrame.FrameIndex(), out);
+    WriteCloudShadowMap(viewId, rgFrame.FrameIndex(), out);
 }
 
 ShadowMapRenderFeature::PublishedTerrainShadow& ShadowMapRenderFeature::TerrainShadowEntry(ViewId viewId)
@@ -1840,6 +1849,67 @@ void ShadowMapRenderFeature::AttachShadowDataUpload(ViewId viewId, uint64_t fram
     PublishedTerrainShadow& entry = TerrainShadowEntry(viewId);
     entry.Upload = upload;
     entry.UploadStamp = frameStamp;
+    PublishedCloudShadow& cloudEntry = CloudShadowEntry(viewId);
+    cloudEntry.Upload = upload;
+    cloudEntry.UploadStamp = frameStamp;
+    if (upload && cloudEntry.HasMap && cloudEntry.MapStamp == frameStamp)
+        WriteCloudShadowMap(viewId, frameStamp, *upload);
+}
+
+ShadowMapRenderFeature::PublishedCloudShadow& ShadowMapRenderFeature::CloudShadowEntry(ViewId viewId)
+{
+    for (PublishedCloudShadow& entry : m_CloudShadows)
+        if (entry.View == viewId)
+            return entry;
+    m_CloudShadows.push_back({});
+    m_CloudShadows.back().View = viewId;
+    return m_CloudShadows.back();
+}
+
+void ShadowMapRenderFeature::PublishCloudShadowMap(ViewId viewId, uint64_t frameStamp,
+                                                   const CloudShadowMapInfo& map, RenderServices& rs)
+{
+    TrackViewReleases(rs);
+    PublishedCloudShadow& entry = CloudShadowEntry(viewId);
+    entry.HasMap = true;
+    entry.MapStamp = frameStamp;
+    entry.Map = map;
+    if (entry.Upload && entry.UploadStamp == frameStamp)
+        WriteCloudShadowMap(viewId, frameStamp, *entry.Upload);
+}
+
+const ShadowMapRenderFeature::CloudShadowMapInfo* ShadowMapRenderFeature::FindCloudShadowMap(
+    ViewId viewId, uint64_t frameStamp) const
+{
+    for (const PublishedCloudShadow& entry : m_CloudShadows)
+        if (entry.View == viewId)
+            return entry.HasMap && entry.MapStamp == frameStamp ? &entry.Map : nullptr;
+    return nullptr;
+}
+
+void ShadowMapRenderFeature::WriteCloudShadowMap(ViewId viewId, uint64_t frameStamp,
+                                                 ShadowDataGPU& out) const
+{
+    const CloudShadowMapInfo* published = FindCloudShadowMap(viewId, frameStamp);
+    if (!published || published->BindlessIndex == 0u || published->ExtentMeters <= 0.0f ||
+        published->Strength <= 0.0f)
+    {
+        out.cloudShadowRect = Mathematics::Vector4(0.0f, 0.0f, 0.0f, 0.0f);
+        out.cloudShadowSource[0] = 0u;
+        out.cloudShadowSource[1] = 0u;
+        out.cloudShadowSource[2] = 0u;
+        out.cloudShadowSource[3] = 0u;
+        return;
+    }
+
+    const CloudShadowMapInfo& map = *published;
+    out.cloudShadowRect = Mathematics::Vector4(
+        map.CenterXRel, map.CenterZRel, 1.0f / std::max(2.0f * map.ExtentMeters, 1.0f),
+        Math::Clamp01(map.Strength));
+    out.cloudShadowSource[0] = map.BindlessIndex;
+    out.cloudShadowSource[1] = std::bit_cast<uint32_t>(map.CloudFloorRel);
+    out.cloudShadowSource[2] = 1u;
+    out.cloudShadowSource[3] = 0u;
 }
 
 void ShadowMapRenderFeature::TrackViewReleases(RenderServices& rs)
@@ -1875,7 +1945,8 @@ void ShadowMapRenderFeature::ReleaseView(ViewId viewId, RenderServices& rs)
 
     m_StaticCasterLayerByView.Erase(viewId);
     std::erase_if(m_TerrainShadows, [viewId](const PublishedTerrainShadow& entry) { return entry.View == viewId; });
-    m_PointShadowDeclareState.erase(viewId);
+    std::erase_if(m_CloudShadows, [viewId](const PublishedCloudShadow& entry) { return entry.View == viewId; });
+    m_PointShadowDeclareState.Erase(viewId);
     m_ViewPcssRawDepthReady.Erase(viewId);
     m_ViewTransmittanceActive.Erase(viewId);
     m_MinMaxPyramid.ReleaseView(viewId);

@@ -18,6 +18,8 @@ file(WRITE "${_share}/renderdoc-app-api-upstream/RENDERDOC_APP_API_UPSTREAM.json
 # Remove only the outputs asserted below so a previous successful run cannot mask an omission.
 file(REMOVE "${_out}/vcpkg/transitive-only-port/copyright"
             "${_out}/vcpkg/transitive-only-port/LICENSES/nested/part.txt"
+            "${_out}/TinyNeDO/NOTICE"
+            "${_out}/LuciaEngine/THIRD_PARTY_NOTICES.md"
             "${_out}/THIRD_PARTY_NOTICES.md")
 execute_process(COMMAND "${CMAKE_COMMAND}"
     "-DGE_SOURCE_DIR=${SOURCE}" "-DGE_NOTICES_DEST=${_out}"
@@ -54,14 +56,24 @@ expect_copy("${SOURCE}/Engine/Modules/TerrainECS/Source/Erosion/ErosionFilter.cp
             "${_out}/Runevision-Erosion-Filter/ErosionFilter.cpp")
 expect_copy("${SOURCE}/ThirdParty/SpeedballGi/LICENSE.md" "${_out}/Speedball-GI/LICENSE.md")
 expect_copy("${SOURCE}/Engine/Source/ThirdParty/miniz/LICENSE" "${_out}/miniz/LICENSE")
-expect_copy("${SOURCE}/Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/LICENSE"
-            "${_out}/SebLague-Clouds/LICENSE")
+expect_copy("${SOURCE}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE"
+            "${_out}/Tailfin-Clouds/LICENSE")
 expect_copy("${SOURCE}/ThirdParty/GTAO/LICENSE.txt" "${_out}/GTAO/LICENSE.txt")
 expect_copy("${SOURCE}/ThirdParty/fdlibm/LICENSE.txt" "${_out}/fdlibm/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/film-simulation/LICENSE.txt"
             "${_out}/AMD-FidelityFX-Lens-Film-Grain/LICENSE.txt")
 expect_copy("${SOURCE}/ThirdParty/Slug/LICENSE-MIT" "${_out}/Slug/LICENSE-MIT")
 expect_copy("${SOURCE}/ThirdParty/Slug/NOTICE" "${_out}/Slug/NOTICE")
+expect_copy("${SOURCE}/Packages/tinynedo/LICENSE" "${_out}/TinyNeDO/LICENSE")
+expect_copy("${SOURCE}/Packages/tinynedo/NOTICE" "${_out}/TinyNeDO/NOTICE")
+expect_copy("${SOURCE}/ThirdParty/BakingLabAces/LICENSE.txt" "${_out}/BakingLab-ACES/LICENSE.txt")
+expect_copy("${SOURCE}/ThirdParty/GT7ToneMapper/LICENSE.txt" "${_out}/GT7-ToneMapper/LICENSE.txt")
+expect_copy("${SOURCE}/Licenses/Solstice-MIT.txt" "${_out}/Solstice/LICENSE.txt")
+expect_copy("${SOURCE}/Packages/foil/Licenses/Foil-MIT.txt" "${_out}/Foil/LICENSE.txt")
+expect_copy("${SOURCE}/Packages/foil/Licenses/NOTICE.txt" "${_out}/Foil/NOTICE.txt")
+expect_copy("${SOURCE}/Packages/unity-import/Tools/UnityConverter.LICENSE.txt" "${_out}/UnityConverter/UnityConverter.LICENSE.txt")
+expect_copy("${SOURCE}/Packages/open-pencil/Preview/Screenshot-LICENSE.txt" "${_out}/OpenPencil/LICENSE.txt")
+expect_copy("${SOURCE}/THIRD_PARTY_NOTICES.md" "${_out}/LuciaEngine/THIRD_PARTY_NOTICES.md")
 file(READ "${_out}/THIRD_PARTY_NOTICES.md" _book)
 string(FIND "${_book}" "````\nCopyright transitive-only-port" _fenced)
 if(_fenced EQUAL -1)

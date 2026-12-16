@@ -236,6 +236,7 @@
 #include "Terrain/TerrainPanel/TerrainPanel.h"
 #include "EditorChangeNotifications.h"
 #include "DayCycle/DayCycleWindow/DayCycleWindowRegistration.h"
+#include "PerformanceBudget/PerformanceBudgetPanel.h"
 #include "Markups/MarkupEditorBridge.h"
 #include "Markups/MarkupEditorSurfaces.h"
 #include "SceneView/BuiltInSceneViewTools.h"
@@ -1801,6 +1802,7 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                                    [this]() { return m_PlayMode && m_PlayMode->IsPlayingOrPaused(); });
     Editor::ScribePanel::Register(m_UndoRedo.get());
     Editor::TerrainPanel::Register(m_UndoRedo.get(), *m_ChangeNotifications);
+    Editor::PerformanceBudgetPanel::Register();
     m_SceneEditor = std::make_unique<GameEngine::Editor::SceneEditorController>();
     m_SceneEditor->RegisterCommands();
     // Manual save reads the same write inhibit the autosave tick does
@@ -3399,6 +3401,7 @@ bool EditorApplication::Initialize()
                           ? m_Windows[0]->renderCtx->GetRenderServices()
                           : nullptr;
             Editor::SeedDefaultSceneEntities(*world, rs);
+            Editor::SceneViewSettings::Get().MatchGameCameraForScene();
 
             // Optional: additional test cubes for debugging (GE_EDITOR_BOOTSTRAP_WORLD=1).
             const char* env = std::getenv("GE_EDITOR_BOOTSTRAP_WORLD");
@@ -5326,6 +5329,8 @@ void EditorApplication::AttachPackagePanelConsumers()
     };
     Editor::EditorPanelRegistry::Get().SetPanelOpener(
         [this](const std::string& panelId) { OpenPanel(panelId); });
+    Editor::EditorPanelRegistry::Get().SetPanelCloser(
+        [this](const std::string& panelId) { ClosePanel(panelId); });
     Editor::EditorPanelRegistry::Get().SetConsumers(std::move(consumers));
 
     // Installed scene/asset services package modules reach through
@@ -9378,6 +9383,23 @@ void EditorApplication::OpenPanel(const std::string& panelId, const std::string&
         m_PanelManager->ShowOrActivatePanelAtDefaultPlacement(main, panelId);
     else
         m_PanelManager->ShowOrActivatePanel(main, panelId, preferredLeafId);
+}
+
+void EditorApplication::ClosePanel(const std::string& panelId)
+{
+    if (panelId.empty())
+        return;
+    m_DeferredPreUiActions.EnqueueUnique("editor.close-panel:" + panelId, [this, panelId]() {
+        if (m_DockDnd && m_DockDnd->FloatingFrames().Dismiss(panelId))
+            return;
+        if (!m_PanelManager)
+            return;
+        for (const auto& win : m_Windows)
+        {
+            if (win)
+                m_PanelManager->ClosePanelTab(win.get(), panelId);
+        }
+    });
 }
 
 bool EditorApplication::CanUndo() const

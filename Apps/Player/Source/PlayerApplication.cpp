@@ -469,7 +469,10 @@ bool PlayerApplication::Initialize()
     if (auto* renderCtx = m_Host->GetRenderDeviceContext())
     {
         if (auto* rs = renderCtx->GetRenderServices())
+        {
             Engine::Renderer::PrimitiveGenerator::RegisterAll(*rs);
+            m_GameConfig.virtualMaterials.ApplyTo(*rs, EngineCore::GetInstance().GetResolvedAssetRoot());
+        }
     }
 
     // Register the plugin scene schemas before any scene loads (EngineCore

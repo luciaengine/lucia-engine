@@ -1,0 +1,138 @@
+#include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
+
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RestirDirectLightingFeature.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+
+namespace GameEngine::Engine::Renderer::Pipeline::Nodes
+{
+using namespace ::GameEngine::Rendering;
+
+bool RestirDirectLightingNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
+{
+    m_Id = std::move(nodeId);
+    if (nodeJson.empty())
+        return true;
+
+    try
+    {
+        const nlohmann::json j = nlohmann::json::parse(nodeJson);
+        if (j.contains("passthrough") && j["passthrough"].is_string())
+            m_PassthroughKey = j["passthrough"].get<std::string>();
+        if (j.contains("worldPos") && j["worldPos"].is_string())
+            m_WorldPosKey = j["worldPos"].get<std::string>();
+        if (j.contains("normalRoughness") && j["normalRoughness"].is_string())
+            m_NormalRoughnessKey = j["normalRoughness"].get<std::string>();
+        if (j.contains("albedoMetallic") && j["albedoMetallic"].is_string())
+            m_AlbedoMetallicKey = j["albedoMetallic"].get<std::string>();
+        if (j.contains("shadowMask") && j["shadowMask"].is_string())
+            m_ShadowMaskKey = j["shadowMask"].get<std::string>();
+        if (j.contains("lightBuffer") && j["lightBuffer"].is_string())
+            m_LightBufferKey = j["lightBuffer"].get<std::string>();
+        if (j.contains("output") && j["output"].is_string())
+            m_OutputKey = j["output"].get<std::string>();
+        if (j.contains("candidateCount") && j["candidateCount"].is_number_unsigned())
+            m_CandidateCount = std::clamp(j["candidateCount"].get<uint32_t>(), 1u, 64u);
+        if (j.contains("enableDenoise") && j["enableDenoise"].is_boolean())
+            m_EnableDenoise = j["enableDenoise"].get<bool>();
+        if (j.contains("forceEnabled") && j["forceEnabled"].is_boolean())
+            m_ForceEnabled = j["forceEnabled"].get<bool>();
+    }
+    catch (const std::exception& e)
+    {
+        if (outError)
+            *outError = std::string("JSON parse failed: ") + e.what();
+        return false;
+    }
+    return true;
+}
+
+void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
+{
+    auto stitchPassthrough = [&]()
+    {
+        const RenderGraph::RGTexture passthrough =
+            !m_PassthroughKey.empty() ? d.ResolveTexture(m_PassthroughKey) : d.ResolveTexture(m_AlbedoMetallicKey);
+        if (passthrough.IsValid())
+        {
+            d.PublishTexture(m_OutputKey, passthrough);
+            if (d.IsPreExposed(passthrough))
+                d.MarkPreExposed(passthrough);
+        }
+    };
+
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetDirectLightingMode() ==
+            ::GameEngine::Rendering::Passes::DirectLightingMode::RestirDI;
+    if (!active)
+    {
+        stitchPassthrough();
+        return;
+    }
+
+    const RenderGraph::RGTexture worldPos = d.ResolveTexture(m_WorldPosKey);
+    const RenderGraph::RGTexture normalRoughness = d.ResolveTexture(m_NormalRoughnessKey);
+    const RenderGraph::RGTexture albedoMetallic = d.ResolveTexture(m_AlbedoMetallicKey);
+    const PipelineBufferBindingRG lightBuf = d.ResolveBuffer(m_LightBufferKey);
+    IDevice* device = d.Services.GetDevice();
+    if (!device || !worldPos.IsValid() || !normalRoughness.IsValid() || !albedoMetallic.IsValid() ||
+        !lightBuf.Graph.IsValid() || lightBuf.Size == 0u || d.RenderWidth == 0u || d.RenderHeight == 0u)
+    {
+        stitchPassthrough();
+        return;
+    }
+
+    RestirDiInputs inputs{};
+    inputs.WorldPosDepth = worldPos;
+    inputs.NormalRoughness = normalRoughness;
+    inputs.AlbedoMetallic = albedoMetallic;
+    inputs.ShadowVisibilityMask =
+        m_ShadowMaskKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_ShadowMaskKey);
+    if (!inputs.ShadowVisibilityMask.IsValid())
+        inputs.ShadowVisibilityMask = d.Services.GetViewRTShadowMask(d.Frame, d.View.id);
+    inputs.LightBuffer = lightBuf.Graph;
+    inputs.LightBufferBytes = lightBuf.Size;
+    inputs.Width = d.RenderWidth;
+    inputs.Height = d.RenderHeight;
+
+    RestirDiSettings settings{};
+    settings.Enabled = true;
+    settings.CandidateCount = m_CandidateCount;
+    settings.EnableDenoise = m_EnableDenoise;
+    settings.EnableVisibility = inputs.ShadowVisibilityMask.IsValid();
+    settings.FrameIndex = static_cast<uint32_t>(d.Frame.FrameIndex());
+    if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
+        settings.ViewProj = cam->viewProjRel.GetGLM();
+
+    const TlasSlotHandle tlasSlot = d.Services.GetRTShadowTlasSlot();
+    if (tlasSlot.IsValid() && device->GetCapabilities().supportsRayQuery)
+    {
+        inputs.TlasSlot = tlasSlot;
+        inputs.TlasRG = d.Frame.ImportAccelerationStructure("ReSTIR.TLAS", tlasSlot);
+        settings.EnableRayQueryVisibility = true;
+    }
+
+    const RenderGraph::RGTexture explicitOut = d.ResolveTexture(m_OutputKey);
+    auto& feature = d.Services.EnsureFeature<RestirDirectLightingFeature>();
+    const RestirDiOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, settings, explicitOut);
+    if (out.DirectLighting.IsValid())
+    {
+        const RenderGraph::RGTexture passthrough =
+            !m_PassthroughKey.empty() ? d.ResolveTexture(m_PassthroughKey) : d.ResolveTexture(m_AlbedoMetallicKey);
+        if (passthrough.IsValid() && d.IsPreExposed(passthrough))
+            d.MarkPreExposed(out.DirectLighting);
+        d.PublishTexture(m_OutputKey, out.DirectLighting);
+    }
+    else
+    {
+        stitchPassthrough();
+    }
+}
+
+} // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

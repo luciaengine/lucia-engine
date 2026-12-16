@@ -3432,10 +3432,11 @@ void RenderPipelineInstance::RequestPipelinesAhead(const Rendering::RenderGraph:
 {
     // The live frame renders at the split extent when the split's target imports succeed.
     const ViewRasterExtent extent = FindViewRasterExtent(frame, view, vt, FindRenderScaleSplitNodes());
-    const ViewPipelinesAhead ahead(m_Rs, view, extent.SplitWidth, extent.SplitHeight, frame, vt, *this);
+    const ViewPipelinesAhead ahead(m_Rs, view, extent.SplitWidth, extent.SplitHeight, extent.Width, extent.Height,
+                                   frame, vt, *this);
     for (const auto& nb : m_Blueprint.passes)
     {
-        if (!nb.enabled || !nb.perView)
+        if (!nb.enabled)
             continue;
         const auto* node = m_Nodes.Find(nb.id);
         if (node && *node)
@@ -3596,6 +3597,12 @@ uint32_t ViewPipelinesAhead::DepthSampleCount() const
     // the split depth at the colour's sample count.
     return m_Targets.Depth.IsValid() ? std::max(m_Frame.Graph().ResourceDesc(m_Targets.Depth.Id).SampleCount, 1u)
                                      : 1u;
+}
+
+Rendering::TextureFormat ViewPipelinesAhead::DepthFormat() const
+{
+    return m_Targets.Depth.IsValid() ? static_cast<Rendering::TextureFormat>(m_Frame.Graph().ResourceDesc(m_Targets.Depth.Id).Format)
+                                     : Rendering::TextureFormat::D32_FLOAT;
 }
 
 bool ViewPipelinesAhead::PublishesBuffer(std::string_view name) const

@@ -6,6 +6,7 @@
 #include "Physics/ClothSimulation.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/ClothSurface.h"
+#include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsConstraint.h"
 #include "PhysicsECS/Components/PhysicsRagdoll.h"
 #include "PhysicsECS/Components/WheeledVehicle.h"
@@ -65,6 +66,68 @@ void PinClothVertex(ECS::World& world, ECS::EntityHandle entity, std::uint32_t v
             if (vertexIndex < mesh->VertexCount())
                 mesh->PinVertex(vertexIndex, pinned);
         }
+    }
+}
+
+float32 GetVehicleRpm(ECS::World& world, ECS::EntityHandle entity)
+{
+    if (const auto* veh = world.GetComponent<Components::WheeledVehicle>(entity))
+        return veh->engineRpm;
+    return 0.0f;
+}
+
+std::int32_t GetVehicleGear(ECS::World& world, ECS::EntityHandle entity)
+{
+    if (const auto* veh = world.GetComponent<Components::WheeledVehicle>(entity))
+        return veh->currentGear;
+    return 0;
+}
+
+void AddRagdollImpulse(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 impulse)
+{
+    auto* pw = PhysicsWorldService::TryGet();
+    if (!pw)
+        return;
+
+    if (const auto* body = world.GetComponent<Components::PhysicsBody>(entity);
+        body && body->initialized && pw->IsBodyValid(body->body))
+    {
+        pw->AddImpulse(body->body, impulse);
+    }
+
+    if (const auto* rag = world.GetComponent<Components::PhysicsRagdoll>(entity);
+        rag && rag->active && rag->initialized && pw->IsRagdollValid(rag->handle))
+    {
+        std::vector<Physics::Transform> transforms;
+        if (pw->GetRagdollBodyTransforms(rag->handle, transforms) && !transforms.empty())
+        {
+            const float32 invMass = 1.0f / std::max(rag->partMass, 1.0f);
+            const Mathematics::Vector3 deltaPos = impulse * (invMass * 0.02f);
+            Physics::RagdollPose pose{};
+            pose.rootOffset = transforms[0].position + deltaPos;
+            pose.bodyPositions.reserve(transforms.size());
+            pose.bodyRotations.reserve(transforms.size());
+            for (const Physics::Transform& t : transforms)
+            {
+                const Mathematics::WorldPosition shifted = t.position + deltaPos;
+                pose.bodyPositions.push_back(Mathematics::Vector3{
+                    static_cast<float32>(shifted.X - pose.rootOffset.X),
+                    static_cast<float32>(shifted.Y - pose.rootOffset.Y),
+                    static_cast<float32>(shifted.Z - pose.rootOffset.Z)});
+                pose.bodyRotations.push_back(t.rotation);
+            }
+            pw->DriveRagdollToPoseKinematics(rag->handle, pose, 0.02f);
+        }
+    }
+}
+
+void SetClothWind(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 windVelocity)
+{
+    if (auto* cloth = world.GetComponentForWrite<Components::ClothSurface>(entity))
+    {
+        cloth->windX = windVelocity.x;
+        cloth->windY = windVelocity.y;
+        cloth->windZ = windVelocity.z;
     }
 }
 

@@ -2,10 +2,16 @@
 
 #include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Engine/Rendering/FeatureDeclareContext.h"
+#include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
+#include "Logger/Logger.h"
+#include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/ReverseZ.h"
+#include "Rendering/Materials/MaterialHelper.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +24,15 @@
 namespace GameEngine::Engine::Renderer
 {
 namespace RenderGraph = Rendering::RenderGraph;
+struct VirtualShadowRenderFeature::MinMaxState
+{
+    Rendering::ComputePipelineId Pipeline;
+    Rendering::DescriptorSetLayoutDesc Layout;
+    Rendering::ShaderMeta Meta;
+    Rendering::SamplerHandle Sampler;
+    bool LoggedFailure = false;
+};
+
 struct VirtualShadowRenderFeature::PreparedPage
 {
     VirtualShadowPageWork Work;
@@ -116,6 +131,66 @@ bool VirtualShadowRenderFeature::PreparePageTable(RenderGraph::RGPrepareContext&
             words[page.TableIndex] = page.Work.Tile;
     }
     return true;
+}
+
+namespace
+{
+constexpr const char* kMinMaxShader = "Shaders/virtual_shadow_tile_minmax.shaderpkg";
+constexpr uint32_t kMinMaxCellsPerAxis = kVirtualShadowPageTexels / 16u;
+} // namespace
+
+bool VirtualShadowRenderFeature::EnsureMinMaxPipeline()
+{
+    if (!m_Device)
+        return false;
+    if (!m_MinMax)
+        m_MinMax = std::make_shared<MinMaxState>();
+    if (!m_MinMax->Pipeline.IsValid())
+    {
+        Rendering::ShaderPackage package{};
+        std::string error;
+        if (!Rendering::LoadShaderPkg(kMinMaxShader, m_Device->PreferredShaderSource(), package, &error))
+        {
+            if (!m_MinMax->LoggedFailure)
+                Logger::Log::Warning("VirtualShadowDepthMinMax: {}", error);
+            m_MinMax->LoggedFailure = true;
+            return false;
+        }
+        auto stage = package.stageBytes.find("cs");
+        if (stage == package.stageBytes.end() || stage->second.empty())
+            return false;
+        m_MinMax->Meta = std::move(package.meta);
+        Rendering::ComputePipelineDesc desc{};
+        desc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(stage->second));
+        desc.DebugName = "VirtualShadowDepthMinMax";
+        if (!Rendering::MaterialHelper::ApplyShaderMetaToComputeDesc(
+                *m_Device, m_MinMax->Meta, desc, Rendering::MaterialBuilder::MergeMode::Auto, {false, 0},
+                [this](uint32_t set, Rendering::DescriptorSetLayoutDesc& layout)
+                {
+                    if (set == 0)
+                        m_MinMax->Layout = layout;
+                },
+                &error))
+        {
+            if (!m_MinMax->LoggedFailure)
+                Logger::Log::Error("VirtualShadowDepthMinMax: {}", error);
+            m_MinMax->LoggedFailure = true;
+            return false;
+        }
+        m_MinMax->Pipeline = m_Device->InternComputePipeline(std::move(desc));
+    }
+    if (!m_MinMax->Pipeline.IsValid() || !m_Device->GetOrCreateComputePipeline(m_MinMax->Pipeline).IsValid())
+        return false;
+    if (!m_MinMax->Sampler.IsValid())
+        m_MinMax->Sampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("VirtualShadowDepthMinMax"));
+    return m_MinMax->Sampler.IsValid();
+}
+
+void VirtualShadowRenderFeature::ResetMinMax(bool destroyDeviceResources)
+{
+    if (destroyDeviceResources && m_Device && m_MinMax && m_MinMax->Sampler.IsValid())
+        m_Device->DestroySampler(m_MinMax->Sampler);
+    m_MinMax.reset();
 }
 
 RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFrame& frame,
@@ -275,10 +350,13 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                 recording.Cmd->CopyBuffer(staging.Buffer, destination, bytes, staging.Offset, 0);
         });
 
+    std::vector<uint32_t> dirtyTiles;
+    dirtyTiles.reserve(pages->size());
     for (auto& page : *pages)
     {
         if (!page.Render)
             continue;
+        dirtyTiles.push_back(page.Work.Tile);
         auto* packet = &page;
         const std::string passName = "VirtualShadowDepth.View" + std::to_string(view) +
                                      ".Tile" + std::to_string(page.Work.Tile);
@@ -308,6 +386,128 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                 packet->Recorded = true;
             });
     }
+    if (!dirtyTiles.empty() && plan.MinMaxAtlas.IsValid() && EnsureMinMaxPipeline())
+    {
+        const size_t dirtyBytes = dirtyTiles.size() * sizeof(uint32_t);
+        const auto dirtyUpload = frame.AllocUpload(dirtyBytes);
+        if (dirtyUpload.Valid())
+        {
+            std::memcpy(dirtyUpload.Ptr, dirtyTiles.data(), dirtyBytes);
+            const std::string minMaxPassName = "VirtualShadowDepthMinMax.View" + std::to_string(view);
+            const uint32_t tileCount = static_cast<uint32_t>(dirtyTiles.size());
+            frame.AddComputePass(minMaxPassName.c_str(), Rendering::PassPhase::kEarlySetup,
+                [this, plan](RenderGraph::RGPassBuilder& builder)
+                {
+                    builder.UsePipeline(m_MinMax->Pipeline);
+                    builder.Read(plan.Atlas, RenderGraph::RGTextureRead::Sampled);
+                    builder.Write(plan.MinMaxAtlas, RenderGraph::RGTextureWrite::Storage);
+                },
+                [this, plan, dirtyUpload, dirtyBytes, tileCount, ready](RenderGraph::RGContext& recording)
+                {
+                    auto* device = recording.GetDevice();
+                    auto* command = recording.Cmd;
+                    if (!*ready || !device || !command)
+                        return;
+                    const auto pipeline = recording.GetOrCreatePipelineVariant(m_MinMax->Pipeline);
+                    const auto atlas = recording.GetTexture(plan.Atlas);
+                    const auto minMaxAtlas = recording.GetTexture(plan.MinMaxAtlas);
+                    if (!pipeline.IsValid() || !atlas.IsValid() || !minMaxAtlas.IsValid())
+                        return;
+                    Rendering::DescriptorSetDesc setDesc{};
+                    setDesc.layout = m_MinMax->Layout;
+                    setDesc.transient = true;
+                    setDesc.debugName = "VirtualShadowDepthMinMax.Set0";
+                    const auto set = device->CreateDescriptorSet(setDesc);
+                    if (!set.IsValid())
+                        return;
+                    Rendering::NamedDescriptorWriter writer(device, set, m_MinMax->Meta, 0);
+                    if (!writer.TryAddCombinedImageSampler("uAtlas", atlas, m_MinMax->Sampler) ||
+                        !writer.TryAddStorageBuffer("DirtyTiles", dirtyUpload.Buffer, dirtyUpload.Offset,
+                                                    dirtyBytes))
+                        return;
+                    writer.Flush();
+                    Pipeline::Nodes::Detail::BindStorageImageByName(device, set, m_MinMax->Meta, "uMinMax",
+                                                                    minMaxAtlas);
+                    command->SetMarker("VirtualShadowDepthMinMax");
+                    command->SetPipeline(pipeline);
+                    command->BindDescriptorSet(0, set, pipeline);
+                    command->Dispatch(kMinMaxCellsPerAxis, kMinMaxCellsPerAxis, tileCount);
+                });
+        }
+    }
     return table;
+}
+
+bool VirtualShadowRenderFeature::DeclareSoftwareRasterPages(RenderGraph::RGFrame& frame, Rendering::ViewId view,
+    const RasterPlan& plan, const VsmSwRenderGraphInputs& inputs)
+{
+    if (!plan.For.IsFor(frame) || !plan.Atlas.IsValid() || inputs.workItemCount == 0u || inputs.pageSlots.empty() ||
+        !inputs.pageViews.IsValid() || !inputs.instances.IsValid() || !inputs.clusters.IsValid() ||
+        !inputs.vertices.IsValid() || !inputs.indices.IsValid() || !inputs.workItems.IsValid() ||
+        !inputs.dispatchState.IsValid() || !inputs.depthScratch.IsValid())
+        return false;
+
+    auto* rasterizer = EnsureSoftwareRasterizer();
+    if (!rasterizer)
+        return false;
+
+    const uint32_t pageTexels = inputs.pageTexels > 0u ? inputs.pageTexels : kVirtualShadowPageTexels;
+    const std::string rasterPassName = "VirtualShadowSwRaster.View" + std::to_string(view);
+    const std::string viewPrefix = "VirtualShadowSwMerge.View" + std::to_string(view) + ".Tile";
+
+    frame.AddComputePass(rasterPassName.c_str(), Rendering::PassPhase::kEarlySetup,
+        [rasterizer, inputs](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(rasterizer->RasterPipelineId());
+            builder.Read(inputs.pageViews, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.instances, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.clusters, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.vertices, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.indices, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.workItems, RenderGraph::RGBufferRead::Storage);
+            builder.Read(inputs.dispatchState, RenderGraph::RGBufferRead::Storage);
+            builder.Write(inputs.depthScratch, RenderGraph::RGBufferWrite::Storage);
+        },
+        [rasterizer, inputs, pageTexels](RenderGraph::RGContext& recording)
+        {
+            if (!recording.Cmd)
+                return;
+            VsmSwRasterBindings bindings{};
+            bindings.pageViews = {recording.GetBuffer(inputs.pageViews), 0u, 0u};
+            bindings.instances = {recording.GetBuffer(inputs.instances), 0u, 0u};
+            bindings.clusters = {recording.GetBuffer(inputs.clusters), 0u, 0u};
+            bindings.vertices = {recording.GetBuffer(inputs.vertices), 0u, 0u};
+            bindings.indices = {recording.GetBuffer(inputs.indices), 0u, 0u};
+            bindings.workItems = {recording.GetBuffer(inputs.workItems), 0u, 0u};
+            bindings.dispatchState = {recording.GetBuffer(inputs.dispatchState), 0u, 0u};
+            bindings.depthScratch = {recording.GetBuffer(inputs.depthScratch), 0u, 0u};
+            rasterizer->RecordRasterize(*recording.Cmd, bindings, inputs.workItemCount, pageTexels);
+        });
+
+    for (const VsmSwPageSlotTarget& target : inputs.pageSlots)
+    {
+        const std::string mergeName = viewPrefix + std::to_string(target.physicalTile);
+        frame.AddPass(mergeName.c_str(), Rendering::PassPhase::kEarlySetup,
+            [rasterizer, plan, inputs, target](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.UsePipeline(rasterizer->MergePipelineId());
+                builder.Read(inputs.depthScratch, RenderGraph::RGBufferRead::Storage);
+                RenderGraph::RGAttachmentOps depthOps{};
+                depthOps.Load = RenderGraph::RGLoadOp::Load;
+                depthOps.Store = RenderGraph::RGStoreOp::Store;
+                builder.AttachDepth(plan.Atlas, depthOps, RenderGraph::RGDepthAccess::ReadWrite,
+                    RenderGraph::RGRange{.BaseLayer = target.physicalTile, .LayerCount = 1u});
+            },
+            [rasterizer, inputs, target, pageTexels](RenderGraph::RGContext& recording)
+            {
+                if (!recording.Cmd)
+                    return;
+                const VsmSwMergeBindings bindings{
+                    .depthScratch = {recording.GetBuffer(inputs.depthScratch), 0u, 0u},
+                };
+                rasterizer->RecordMerge(*recording.Cmd, bindings, target.pageSlot, pageTexels);
+            });
+    }
+    return true;
 }
 } // namespace GameEngine::Engine::Renderer

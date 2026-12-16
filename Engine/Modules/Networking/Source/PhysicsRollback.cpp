@@ -20,30 +20,16 @@ bool Vec3Equal(const Mathematics::Vector3& a, const Mathematics::Vector3& b)
     return a.x == b.x && a.y == b.y && a.z == b.z;
 }
 
-void WriteFloat32(LittleEndianWriter& w, float32 v)
-{
-    w.Write<uint32>(std::bit_cast<uint32>(v));
-}
-
-bool ReadFloat32(LittleEndianReader& r, float32& out)
-{
-    uint32 bits = 0;
-    if (!r.Read(bits))
-        return false;
-    out = std::bit_cast<float32>(bits);
-    return true;
-}
-
 void WriteVec3(LittleEndianWriter& w, const Mathematics::Vector3& v)
 {
-    WriteFloat32(w, v.x);
-    WriteFloat32(w, v.y);
-    WriteFloat32(w, v.z);
+    w.WriteFloat32(v.x);
+    w.WriteFloat32(v.y);
+    w.WriteFloat32(v.z);
 }
 
 bool ReadVec3(LittleEndianReader& r, Mathematics::Vector3& out)
 {
-    return ReadFloat32(r, out.x) && ReadFloat32(r, out.y) && ReadFloat32(r, out.z);
+    return r.ReadFloat32(out.x) && r.ReadFloat32(out.y) && r.ReadFloat32(out.z);
 }
 
 } // namespace
@@ -162,10 +148,10 @@ std::vector<uint8> PhysicsSnapshotBuffer::Encode(const PhysicsWorldSnapshot& sna
         w.Write<uint64>(b.BodyId);
         WriteVec3(w, b.Position);
         const glm::quat& q = b.Orientation.GetGLM();
-        WriteFloat32(w, q.w);
-        WriteFloat32(w, q.x);
-        WriteFloat32(w, q.y);
-        WriteFloat32(w, q.z);
+        w.WriteFloat32(q.w);
+        w.WriteFloat32(q.x);
+        w.WriteFloat32(q.y);
+        w.WriteFloat32(q.z);
         WriteVec3(w, b.LinearVelocity);
         WriteVec3(w, b.AngularVelocity);
         w.Write<uint32>(b.Flags);
@@ -200,8 +186,8 @@ bool PhysicsSnapshotBuffer::Decode(std::span<const uint8> bytes, PhysicsWorldSna
         float32 qy = 0.0f;
         float32 qz = 0.0f;
         const uint8* awakeByte = nullptr;
-        if (!r.Read(b.BodyId) || !ReadVec3(r, b.Position) || !ReadFloat32(r, qw) ||
-            !ReadFloat32(r, qx) || !ReadFloat32(r, qy) || !ReadFloat32(r, qz) ||
+        if (!r.Read(b.BodyId) || !ReadVec3(r, b.Position) || !r.ReadFloat32(qw) ||
+            !r.ReadFloat32(qx) || !r.ReadFloat32(qy) || !r.ReadFloat32(qz) ||
             !ReadVec3(r, b.LinearVelocity) || !ReadVec3(r, b.AngularVelocity) ||
             !r.Read(b.Flags) || !r.Take(1u, awakeByte))
         {

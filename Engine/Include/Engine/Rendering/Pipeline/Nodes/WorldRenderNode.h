@@ -8,6 +8,7 @@
 
 namespace GameEngine::Rendering
 {
+class IRasterizationRateMap;
 struct WorldPassViewState;
 } // namespace GameEngine::Rendering
 
@@ -25,6 +26,14 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 // and material prewarm reads it from the active blueprint so the variants it
 // compiles match the keywords the world draw will actually request.
 Rendering::MaterialKeyword ParseWorldPassKeywords(const std::string& passJson);
+
+// Resolves per-view VRS attachment (Vulkan shading rate image / Metal foveated rasterization rate map)
+// when VRS is active for the view. No-op when VRS mode is Off.
+void ResolveViewVrsTargets(const ViewDeclare& d,
+                           Rendering::RenderGraph::RGTexture& outShadingRate,
+                           uint32_t& outTileW,
+                           uint32_t& outTileH,
+                           const Rendering::IRasterizationRateMap*& outRateMap);
 
 // The sky light keyword of a colour pass with `passKeywords` in `view` (decided once per frame per view by
 // ImageBasedLightingFeature::DecideSkyLightPassKeyword); None without the feature. Each IBL colour pass asks it.

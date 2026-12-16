@@ -683,6 +683,33 @@ void RegisterMeshRendererInspector()
                 }
             }, "Write per-pixel motion vectors for TAA / motion blur");
         BindFieldRow(ctx, rendererType, InspectorUI::RowOfControl(motionVectors), "motionVectors");
+
+        auto commitVariant = [getWorld, e, n, extras](int v)
+        {
+            auto* w = getWorld ? getWorld() : nullptr;
+            if (!w) return;
+            const uint8 clamped = static_cast<uint8>(std::clamp(v, 0, 255));
+            if (auto* comp = w->GetComponent<Components::MeshRenderer>(e))
+            {
+                Components::MeshRenderer updated = *comp;
+                updated.materialVariant = clamped;
+                Editor::CommitComponentUpdate(w, e, n, updated);
+            }
+            for (auto& ex : extras)
+            {
+                auto* c = w->GetComponent<Components::MeshRenderer>(ex);
+                if (!c) continue;
+                Components::MeshRenderer u = *c;
+                u.materialVariant = clamped;
+                Editor::CommitComponentUpdate(w, ex, n, u);
+            }
+        };
+        IntField* materialVariant = InspectorDrag::AddIntRowWithDrag(
+            ctx.Parent, "Material Variant", static_cast<int>(mr->materialVariant),
+            [](int) {}, commitVariant, 0,
+            "1-based glTF KHR_materials_variants override index (0 = Default)");
+        if (materialVariant)
+            BindFieldRow(ctx, rendererType, InspectorUI::RowOfControl(materialVariant), "materialVariant");
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<Components::MeshRenderer>(std::move(fn));

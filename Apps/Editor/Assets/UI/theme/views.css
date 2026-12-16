@@ -644,6 +644,11 @@
 	background-image: url("editor:Icons/ocean.svg");
 }
 
+/* Scene hierarchy: lake (LakeSurface) */
+.entity-icon.hierarchy-entity-lake {
+	background-image: url("editor:Icons/lake.svg");
+}
+
 /* Prefab instance root glyph. In the Hierarchy its row sets the tint (teal, or red for a missing file). */
 .entity-icon.hierarchy-entity-prefab {
 	background-image: url("editor:Icons/Cube.svg");

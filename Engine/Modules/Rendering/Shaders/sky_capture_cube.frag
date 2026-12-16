@@ -157,7 +157,8 @@ void main()
         float el = asin(clamp(dirWS.y, 0.0, 1.0));
         vec2 panoUv = vec2(az / (2.0 * GE_SKY_PI) + 0.5,
                            clamp(1.0 - el / (0.5 * GE_SKY_PI), 0.001, 0.999));
-        vec4 cloudPano = texture(uCloudPanorama, panoUv);
+        // Cube capture branches on dirWS.y and wraps atan across -pi/+pi; sample mip 0 directly for WGSL uniformity and seam-free UVs.
+        vec4 cloudPano = textureLod(uCloudPanorama, panoUv, 0.0);
         skyColor = skyColor * clamp(cloudPano.a, 0.0, 1.0) + max(cloudPano.rgb, vec3(0.0));
     }
 

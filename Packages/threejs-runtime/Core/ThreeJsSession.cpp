@@ -1,4 +1,5 @@
 #include "ThreeJsSession.h"
+#include "ThreeJsSceneComponent.h"
 #include "ThreeJsSceneSchema.h"
 
 #include "Engine/Rendering/RenderServices.h"
@@ -104,6 +105,9 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
         config.DeviceOverride ? config.DeviceOverride : (renderServices ? renderServices->GetDevice() : nullptr);
     if (gpuDevice != nullptr)
     {
+        const bool supportsNativeZeroCopy = gpuDevice->GetAPI() == Rendering::GraphicsAPI::Metal;
+        m_WebGpuBridge.SetZeroCopyPreferred(supportsNativeZeroCopy, gpuDevice->GetNativeDeviceHandle());
+
         const std::filesystem::path shaderCache =
             !config.ShaderCacheRoot.empty()
                 ? config.ShaderCacheRoot
@@ -188,10 +192,33 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
 
     std::vector<uint8_t> externalRgba;
     uint32_t externalW = 0, externalH = 0;
+    WebGpuNativeTextureInfo zeroCopyTex{};
     if (m_WebGL2Context.ConsumeDirtyFrame(externalRgba, externalW, externalH))
+    {
         m_WebGLRenderer.PresentExternalRgba8(std::move(externalRgba), externalW, externalH, true);
+    }
+    else if (m_WebGpuBridge.TryConsumeDirtyFrameZeroCopy(zeroCopyTex))
+    {
+        Rendering::IDevice::ExternalNativeTextureDesc extDesc{};
+        extDesc.NativeDevice = zeroCopyTex.NativeDevice;
+        extDesc.NativeTexture = zeroCopyTex.NativeTexture;
+        extDesc.Width = zeroCopyTex.Width;
+        extDesc.Height = zeroCopyTex.Height;
+        extDesc.Format = zeroCopyTex.IsBgra ? Rendering::TextureFormat::BGRA8_UNORM
+                                          : Rendering::TextureFormat::RGBA8_UNORM;
+        extDesc.Usage = Rendering::TextureUsage::ShaderResource | Rendering::TextureUsage::TransferSrc;
+        extDesc.DebugName = "ThreeJs.WebGpuCanvasZeroCopy";
+        if (!m_WebGLRenderer.PresentExternalNativeTexture(extDesc, zeroCopyTex.NativeQueue, zeroCopyTex.Generation))
+        {
+            m_WebGpuBridge.SetZeroCopyPreferred(false);
+            if (m_WebGpuBridge.ConsumeDirtyFrame(externalRgba, externalW, externalH, m_AutoExecuteStandaloneWebGL))
+                m_WebGLRenderer.PresentExternalRgba8(std::move(externalRgba), externalW, externalH, false);
+        }
+    }
     else if (m_WebGpuBridge.ConsumeDirtyFrame(externalRgba, externalW, externalH, m_AutoExecuteStandaloneWebGL))
+    {
         m_WebGLRenderer.PresentExternalRgba8(std::move(externalRgba), externalW, externalH, false);
+    }
 
     if (const auto wgpuErrors = m_WebGpuBridge.DrainUncapturedErrors(); !wgpuErrors.empty())
     {
@@ -222,6 +249,35 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
     }
     ++m_FrameCount;
     return true;
+}
+
+void ThreeJsSession::SyncNativePathTracingFromComponent(const Components::ThreeJsScene& comp)
+{
+    const bool externalActive = m_WebGL2Context.IsActive() || m_WebGpuBridge.IsActive();
+    const bool useUnified = comp.PathTracingEnabled && (comp.UseNativePathTracer || externalActive);
+
+    NativePathTracingSyncConfig ptCfg{};
+    ptCfg.PathTracingEnabled = useUnified;
+    ptCfg.MaxBounces = static_cast<int32_t>(std::clamp(comp.PathTracingMaxBounces, 1u, 12u));
+    ptCfg.SamplesPerPixel = static_cast<int32_t>(std::clamp(comp.PathTracingSamplesPerPixel, 1u, 16u));
+    ptCfg.Accumulate = comp.PathTracingAccumulate;
+    ptCfg.Denoise = comp.PathTracingDenoise;
+    ptCfg.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
+    ptCfg.DenoiseIterations = static_cast<int32_t>(std::clamp(comp.PathTracingDenoiseIterations, 1u, 5u));
+    ptCfg.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
+    m_SceneMirror.SetNativePathTracingMode(useUnified, ptCfg);
+
+    WebGLPathTracingSettings glPt{};
+    glPt.Enabled = comp.PathTracingEnabled && !useUnified;
+    glPt.MaxBounces = std::clamp(comp.PathTracingMaxBounces, 1u, 12u);
+    glPt.SamplesPerPixel = std::clamp(comp.PathTracingSamplesPerPixel, 1u, 16u);
+    glPt.Accumulate = comp.PathTracingAccumulate;
+    glPt.Exposure = std::max(0.05f, comp.PathTracingExposure);
+    glPt.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
+    glPt.Denoise = comp.PathTracingDenoise;
+    glPt.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
+    glPt.DenoiseIterations = std::clamp(comp.PathTracingDenoiseIterations, 1u, 5u);
+    m_WebGLRenderer.SetPathTracingSettings(glPt);
 }
 
 void ThreeJsSession::RecordGpuTimingSample(double gpuMs)
@@ -263,8 +319,12 @@ ThreeJsSessionStatus ThreeJsSession::GetStatus() const
     status.WebGL2Active = m_WebGL2Context.IsActive();
     status.WebGpuActive = m_WebGpuBridge.IsActive();
     status.WebGpuShaderModules = m_WebGpuBridge.CompiledShaderModuleCount();
-    status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported();
-    status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled;
+    status.WebGpuZeroCopyActive = m_WebGpuBridge.IsZeroCopyActive();
+    status.WebGpuZeroCopyFrames = m_WebGpuBridge.ZeroCopyFrameCount();
+    status.WebGpuCpuReadbackFrames = m_WebGpuBridge.CpuReadbackFrameCount();
+    status.NativePathTracingActive = m_SceneMirror.IsNativePathTracingActive();
+    status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported() || status.NativePathTracingActive;
+    status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled || status.NativePathTracingActive;
     status.PathTracingDenoise = m_WebGLRenderer.PathTracingSettings().Denoise;
     status.PathTracingSamples = m_WebGLRenderer.PathTracingAccumulatedSamples();
     status.ClockPaused = m_Shims.IsClockPaused();

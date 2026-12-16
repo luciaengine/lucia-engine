@@ -2,20 +2,31 @@
 
 #include "Core/Engine.h"
 #include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "JobSystem/ParallelAlgorithms.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
+#include "Mathematics/MatrixOps.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
+#include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/GPUInstanceWorldKey.h"
 #include "Rendering/Core/GPUScene.h"
+#include "Rendering/Core/NamedDescriptorWriter.h"
+#include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGReadbackRing.h"
+#include "Rendering/Materials/MaterialHelper.h"
+#include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 namespace GameEngine::Engine::Renderer
@@ -27,6 +38,33 @@ namespace
 
 constexpr uint32_t kMinReservedTableWords = 256u;
 constexpr uint32_t kFeedbackHeaderUints = 4u;
+constexpr uint32_t kMaxFeedbackInstances = 256u;
+
+struct FeedbackInstanceGpu
+{
+    Mathematics::Vector4 CenterAndRadius{};
+    Mathematics::Vector4 WorldExtentAndPad{};
+    uint32_t BundleInfo[4]{};
+};
+static_assert(sizeof(FeedbackInstanceGpu) == 48u);
+
+struct FeedbackParamsGpu
+{
+    Mathematics::Matrix4x4 InvViewProjRel{};
+    Mathematics::Vector4 CameraProjScaleAndPad{};
+    uint32_t ScreenDimsAndFrame[4]{};
+    uint32_t Counts[4]{};
+};
+static_assert(sizeof(FeedbackParamsGpu) == 112u);
+
+uint32_t NonZeroGuidBundleId(const GUID& guid)
+{
+    uint8 raw[GUID::kSize]{};
+    if (!guid.IsNull())
+        guid.WriteBytes(raw);
+    return PageStreaming::DeriveVirtualMaterialBundleId(
+        guid.IsNull() ? std::span<const uint8>{} : std::span<const uint8>{raw});
+}
 
 struct FeedbackReadbackPayload
 {
@@ -41,7 +79,7 @@ struct PageFetchJob
     uint32_t SlotGeneration = 0;
     uint32_t PhysicalLayer = PageStreaming::kNoPage;
     PageStreaming::VirtualMaterialBundleHeader Header{};
-    std::vector<uint8_t> PayloadBytes{};
+    std::shared_ptr<const std::vector<uint8_t>> SharedPayloadBytes{};
     VirtualMaterialPayloadProviderFn PayloadProvider{};
     std::vector<uint8_t> FetchedPayload{};
     bool Succeeded = false;
@@ -52,14 +90,34 @@ PageStreaming::VirtualMaterialPoolBudget DefaultViewBudget(
 {
     PageStreaming::VirtualMaterialPoolBudget budget{};
     budget.Encoding = encoding;
-    budget.MaterialTextureBudgetBytes = 64ull * 1024ull * 1024ull;
-    budget.ProfileLayerCap = 64u;
-    budget.MinUsableLayers = 2u;
+    budget.MaterialTextureBudgetBytes = 256ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap =
+        encoding == PageStreaming::VirtualMaterialEncoding::Bc7Bc5 ? 1024u : 128u;
+    if (device != nullptr)
+    {
+        const uint32_t maxLayers = std::max<uint32_t>(
+            12u, device->GetCapabilities().maxTextureArrayLayers);
+        const uint32_t tailReserve =
+            maxLayers <= 64u ? std::max<uint32_t>(4u, maxLayers / 4u) : 64u;
+        const uint32_t maxFine = std::max<uint32_t>(8u, maxLayers - tailReserve);
+        budget.ProfileLayerCap = std::min(budget.ProfileLayerCap, maxFine);
+    }
+    budget.MinUsableLayers = 4u;
     budget.FramesInFlight = device ? std::max(1u, device->GetFramesInFlight()) : 3u;
-    budget.MaxReadsPerFrame = 8u;
-    budget.MaxUploadsPerFrame = 8u;
-    budget.MaxTableUpdatesPerFrame = 16u;
+    budget.MaxReadsPerFrame = 32u;
+    budget.MaxUploadsPerFrame = 16u;
+    budget.MaxTableUpdatesPerFrame = 32u;
     return budget;
+}
+
+uint32_t ResolveDefaultReservedTailLayers(const Rendering::IDevice* device)
+{
+    if (!device)
+        return 64u;
+    const uint32_t maxLayers = device->GetCapabilities().maxTextureArrayLayers;
+    if (maxLayers <= 64u)
+        return std::max<uint32_t>(4u, maxLayers / 4u);
+    return 64u;
 }
 
 uint32_t BundleTableWordRequirement(const PageStreaming::VirtualMaterialBundleHeader& header)
@@ -137,16 +195,19 @@ struct VirtualMaterialRenderFeature::PoolContext
     uint64_t WorldId = 0;
     bool IsShared = false;
     PageStreaming::VirtualMaterialPoolBudget Budget{};
-    uint32_t ReservedTailLayers = 8u;
+    uint32_t ReservedTailLayers = 64u;
     bool BudgetConfigured = false;
     bool HasCustomFormat = false;
     PageStreaming::VirtualMaterialResidencyManager Residency;
     VirtualMaterialGpuPool Pool{};
     uint32_t AllocatedFineLayers = 0;
     uint32_t AllocatedTailLayers = 0;
+    VirtualMaterialDebugMode DebugMode = VirtualMaterialDebugMode::None;
+    float MipBias = 0.0f;
     Rendering::BufferHandle FallbackTableBuffer{};
     FlatMap<uint32_t, BundleRecord> Bundles{};
     FlatMap<uint32_t, VirtualMaterialGpuBundleTableRange> ActiveBundleRanges{};
+    std::vector<uint64_t> SlotTableVersions{};
     std::vector<RetiredPoolHandles> PendingRetiredPools{};
     std::vector<PendingFrameBatch> PendingBatches{};
     RenderGraph::RGFrame* DeclaredFrame = nullptr;
@@ -156,6 +217,8 @@ struct VirtualMaterialRenderFeature::PoolContext
     uint32_t FeedbackCapacity = 0;
     uint64_t TotalPagesUploaded = 0;
     uint64_t TotalFeedbackRequestsProcessed = 0;
+    uint64_t SkippedUnchangedTableUploads = 0;
+    uint64_t PoolMigrationCount = 0;
     uint64_t ActiveUploadRingBytes = 0;
 
     bool HasLiveGpuWork() const
@@ -205,6 +268,7 @@ struct VirtualMaterialRenderFeature::PoolContext
             record.TailLayer = PageStreaming::kNoPage;
         }
         ActiveBundleRanges.Clear();
+        SlotTableVersions.clear();
         DeclaredFrame = nullptr;
         DeclaredFrameIndex = 0;
         DeclaredInputs = {};
@@ -258,6 +322,7 @@ VirtualMaterialRenderFeature::VirtualMaterialRenderFeature() = default;
 
 VirtualMaterialRenderFeature::~VirtualMaterialRenderFeature()
 {
+    WaitForPendingFetches();
     std::vector<Rendering::BufferHandle> buffersToDestroy;
     std::vector<RetiredPoolHandles> poolsToDestroy;
     Rendering::IDevice* device = nullptr;
@@ -273,6 +338,7 @@ VirtualMaterialRenderFeature::~VirtualMaterialRenderFeature()
         m_Views.Clear();
         m_SharedWorldPools.Clear();
         m_RetiredPools.clear();
+        ResetFeedbackPipeline(device);
     }
     FlushRetiredResources(device, buffersToDestroy, poolsToDestroy);
 }
@@ -280,7 +346,38 @@ VirtualMaterialRenderFeature::~VirtualMaterialRenderFeature()
 void VirtualMaterialRenderFeature::Initialize(Rendering::IDevice* device)
 {
     std::lock_guard lock(m_Mutex);
+    ResetFeedbackPipeline(m_Device);
     m_Device = device;
+}
+
+void VirtualMaterialRenderFeature::SetJobSystem(JobSystem::WorkStealingThreadPool* pool)
+{
+    WaitForPendingFetches();
+    std::lock_guard lock(m_Mutex);
+    m_JobPool = pool;
+}
+
+void VirtualMaterialRenderFeature::SetAsyncPageFetchEnabled(bool enabled)
+{
+    std::lock_guard lock(m_Mutex);
+    m_AsyncPageFetchEnabled = enabled;
+}
+
+bool VirtualMaterialRenderFeature::IsAsyncPageFetchEnabled() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_AsyncPageFetchEnabled;
+}
+
+void VirtualMaterialRenderFeature::WaitForPendingFetches()
+{
+    JobSystem::WorkStealingThreadPool* pool = nullptr;
+    {
+        std::lock_guard lock(m_Mutex);
+        pool = m_JobPool;
+    }
+    if (pool)
+        pool->Wait(m_FetchCounter);
 }
 
 void VirtualMaterialRenderFeature::FlushRetiredResources(
@@ -335,8 +432,13 @@ VirtualMaterialRenderFeature::ViewState* VirtualMaterialRenderFeature::EnsureVie
         return existing->get();
 
     const PageStreaming::VirtualMaterialPoolBudget budget =
-        DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
+        m_HasDefaultBudget
+            ? m_DefaultBudget
+            : DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
     auto poolState = std::make_shared<PoolContext>(m_NextPoolGeneration++, budget, 0u, false);
+    poolState->BudgetConfigured = m_HasDefaultBudget;
+    poolState->DebugMode = m_DefaultDebugMode;
+    poolState->MipBias = m_DefaultMipBias;
     auto created = std::make_unique<ViewState>(viewId, 0u, std::move(poolState));
     ViewState* createdView = created.get();
     m_Views.InsertOrAssign(viewId, std::move(created));
@@ -346,6 +448,8 @@ VirtualMaterialRenderFeature::ViewState* VirtualMaterialRenderFeature::EnsureVie
 void VirtualMaterialRenderFeature::AttachViewToWorldLocked(ViewState& viewState, uint64_t worldId)
 {
     viewState.WorldId = worldId;
+    if (worldId != 0u && m_DefaultWorldPoolSharing && !m_SharedWorldIds.Find(worldId))
+        m_SharedWorldIds.InsertOrAssign(worldId, true);
     if (worldId == 0u || !m_SharedWorldIds.Find(worldId))
         return;
 
@@ -357,8 +461,13 @@ void VirtualMaterialRenderFeature::AttachViewToWorldLocked(ViewState& viewState,
     else
     {
         const PageStreaming::VirtualMaterialPoolBudget budget =
-            DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
+            m_HasDefaultBudget
+                ? m_DefaultBudget
+                : DefaultViewBudget(m_Device, PageStreaming::VirtualMaterialEncoding::Rgba8);
         sharedPool = std::make_shared<PoolContext>(m_NextPoolGeneration++, budget, worldId, true);
+        sharedPool->BudgetConfigured = m_HasDefaultBudget;
+        sharedPool->DebugMode = m_DefaultDebugMode;
+        sharedPool->MipBias = m_DefaultMipBias;
         m_SharedWorldPools.InsertOrAssign(worldId, sharedPool);
     }
 
@@ -623,6 +732,8 @@ void VirtualMaterialRenderFeature::SetWorldPoolSharing(uint64_t worldId, bool en
                         DefaultViewBudget(device, PageStreaming::VirtualMaterialEncoding::Rgba8);
                     view->PoolState =
                         std::make_shared<PoolContext>(m_NextPoolGeneration++, budget, worldId, false);
+                    view->PoolState->DebugMode = m_DefaultDebugMode;
+                    view->PoolState->MipBias = m_DefaultMipBias;
                 }
             }
         }
@@ -635,6 +746,327 @@ bool VirtualMaterialRenderFeature::IsWorldPoolShared(uint64_t worldId) const
 {
     std::lock_guard lock(m_Mutex);
     return m_SharedWorldIds.Find(worldId) != nullptr;
+}
+
+void VirtualMaterialRenderFeature::SetAssetRoot(const std::filesystem::path& assetRoot)
+{
+    std::lock_guard lock(m_Mutex);
+    m_AssetRoot = assetRoot;
+}
+
+void VirtualMaterialRenderFeature::SetDebugMode(Rendering::ViewId viewId,
+                                                VirtualMaterialDebugMode mode)
+{
+    std::lock_guard lock(m_Mutex);
+    ViewState* view = EnsureViewLocked(viewId);
+    if (view && view->PoolState)
+    {
+        if (view->PoolState->DebugMode != mode)
+            view->PoolState->SlotTableVersions.assign(view->PoolState->SlotTableVersions.size(), 0u);
+        view->PoolState->DebugMode = mode;
+        view->PoolState->DeclaredFrame = nullptr;
+    }
+}
+
+VirtualMaterialDebugMode VirtualMaterialRenderFeature::GetDebugMode(Rendering::ViewId viewId) const
+{
+    std::lock_guard lock(m_Mutex);
+    const auto* found = m_Views.Find(viewId);
+    return (found && (*found)->PoolState) ? (*found)->PoolState->DebugMode : m_DefaultDebugMode;
+}
+
+void VirtualMaterialRenderFeature::SetDefaultDebugMode(VirtualMaterialDebugMode mode)
+{
+    std::lock_guard lock(m_Mutex);
+    m_DefaultDebugMode = mode;
+}
+
+VirtualMaterialDebugMode VirtualMaterialRenderFeature::DefaultDebugMode() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_DefaultDebugMode;
+}
+
+void VirtualMaterialRenderFeature::SetMipBias(Rendering::ViewId viewId, float mipBias)
+{
+    std::lock_guard lock(m_Mutex);
+    ViewState* view = EnsureViewLocked(viewId);
+    if (view && view->PoolState)
+    {
+        if (view->PoolState->MipBias != mipBias)
+            view->PoolState->SlotTableVersions.assign(view->PoolState->SlotTableVersions.size(), 0u);
+        view->PoolState->MipBias = mipBias;
+        view->PoolState->DeclaredFrame = nullptr;
+    }
+}
+
+float VirtualMaterialRenderFeature::GetMipBias(Rendering::ViewId viewId) const
+{
+    std::lock_guard lock(m_Mutex);
+    const auto* found = m_Views.Find(viewId);
+    return (found && (*found)->PoolState) ? (*found)->PoolState->MipBias : m_DefaultMipBias;
+}
+
+void VirtualMaterialRenderFeature::SetDefaultMipBias(float mipBias)
+{
+    std::lock_guard lock(m_Mutex);
+    m_DefaultMipBias = mipBias;
+}
+
+float VirtualMaterialRenderFeature::DefaultMipBias() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_DefaultMipBias;
+}
+
+void VirtualMaterialRenderFeature::ApplyProjectConfiguration(
+    const PageStreaming::VirtualMaterialPoolBudget& defaultBudget, bool shareWorldPoolByDefault,
+    VirtualMaterialDebugMode debugMode, float mipBias, const std::filesystem::path& assetRoot)
+{
+    std::vector<Rendering::BufferHandle> buffersToDestroy;
+    std::vector<RetiredPoolHandles> poolsToDestroy;
+    Rendering::IDevice* device = nullptr;
+
+    {
+        std::lock_guard lock(m_Mutex);
+        device = m_Device;
+        m_DefaultBudget = defaultBudget;
+        m_HasDefaultBudget = true;
+        m_DefaultWorldPoolSharing = shareWorldPoolByDefault;
+        m_DefaultDebugMode = debugMode;
+        m_DefaultMipBias = mipBias;
+        if (!assetRoot.empty())
+            m_AssetRoot = assetRoot;
+
+        std::vector<uint64_t> worldIds;
+        for (const auto& [viewId, viewPtr] : m_Views)
+        {
+            (void)viewId;
+            if (viewPtr && viewPtr->WorldId != 0u &&
+                std::find(worldIds.begin(), worldIds.end(), viewPtr->WorldId) == worldIds.end())
+            {
+                worldIds.push_back(viewPtr->WorldId);
+            }
+        }
+
+        if (shareWorldPoolByDefault)
+        {
+            for (const uint64_t worldId : worldIds)
+                m_SharedWorldIds.InsertOrAssign(worldId, true);
+            for (const auto& [viewId, viewPtr] : m_Views)
+            {
+                (void)viewId;
+                if (viewPtr && viewPtr->WorldId != 0u)
+                    AttachViewToWorldLocked(*viewPtr, viewPtr->WorldId);
+            }
+        }
+        else
+        {
+            m_SharedWorldIds.Clear();
+            m_SharedWorldPools.Clear();
+            for (const auto& [viewId, viewPtr] : m_Views)
+            {
+                (void)viewId;
+                if (viewPtr && viewPtr->PoolState && viewPtr->PoolState->IsShared)
+                {
+                    auto detached = std::make_shared<PoolContext>(
+                        m_NextPoolGeneration++, defaultBudget, viewPtr->WorldId, false);
+                    detached->BudgetConfigured = true;
+                    viewPtr->PoolState = std::move(detached);
+                }
+            }
+        }
+
+        std::vector<PoolContext*> uniquePools;
+        CollectUniqueActivePoolsLocked(uniquePools);
+        for (PoolContext* pool : uniquePools)
+        {
+            const bool budgetChanged =
+                pool->Budget.Encoding != defaultBudget.Encoding ||
+                pool->Budget.MaterialTextureBudgetBytes != defaultBudget.MaterialTextureBudgetBytes;
+            if (budgetChanged)
+            {
+                pool->Budget = defaultBudget;
+                pool->HasCustomFormat = true;
+                pool->BudgetConfigured = true;
+                const uint32_t oldLayers = pool->Residency.PoolPlan().PhysicalLayers;
+                pool->Residency = PageStreaming::VirtualMaterialResidencyManager(defaultBudget);
+                for (const auto& [bundleId, record] : pool->Bundles)
+                {
+                    (void)bundleId;
+                    pool->Residency.AdmitBundle(record.Registration.Header,
+                                                record.Registration.ConventionalDuplicateBytes);
+                }
+                if (pool->Residency.PoolPlan().PhysicalLayers != oldLayers)
+                {
+                    for (auto& [bundleId, record] : pool->Bundles)
+                    {
+                        (void)bundleId;
+                        record.TailUploaded = false;
+                        record.TailLayer = PageStreaming::kNoPage;
+                    }
+                }
+            }
+            pool->DebugMode = debugMode;
+            pool->MipBias = mipBias;
+            pool->DeclaredFrame = nullptr;
+        }
+        CollectRetiredPoolsLocked(buffersToDestroy, poolsToDestroy);
+    }
+
+    FlushRetiredResources(device, buffersToDestroy, poolsToDestroy);
+}
+
+const PageStreaming::VirtualMaterialPoolBudget& VirtualMaterialRenderFeature::DefaultBudget() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_DefaultBudget;
+}
+
+bool VirtualMaterialRenderFeature::DefaultWorldPoolSharing() const
+{
+    std::lock_guard lock(m_Mutex);
+    return m_DefaultWorldPoolSharing;
+}
+
+VirtualMaterialViewInputs VirtualMaterialRenderFeature::FindPublishedInputs(
+    const RenderGraph::RGFrame& frame, uint64_t worldId) const
+{
+    std::lock_guard lock(m_Mutex);
+    VirtualMaterialViewInputs fallback{};
+    for (const auto& [viewId, viewPtr] : m_Views)
+    {
+        (void)viewId;
+        if (!viewPtr || !viewPtr->PoolState)
+            continue;
+        const PoolContext& pool = *viewPtr->PoolState;
+        if (pool.DeclaredFrame != &frame || pool.DeclaredFrameIndex != frame.FrameIndex() ||
+            !pool.DeclaredInputs.IsValid() || pool.Bundles.Empty())
+        {
+            continue;
+        }
+        const uint64_t resolvedWorld =
+            viewPtr->WorldId != 0u ? viewPtr->WorldId : pool.WorldId;
+        if (worldId != 0u && resolvedWorld == worldId)
+            return pool.DeclaredInputs;
+        if (!fallback.IsValid())
+            fallback = pool.DeclaredInputs;
+    }
+    return fallback;
+}
+
+bool VirtualMaterialRenderFeature::HasAdmittedBundles(Rendering::ViewId viewId) const
+{
+    std::lock_guard lock(m_Mutex);
+    const auto* found = m_Views.Find(viewId);
+    return found && (*found)->PoolState && !(*found)->PoolState->Bundles.Empty();
+}
+
+uint32_t VirtualMaterialRenderFeature::AdmitAuthoredMaterialsForView(Rendering::ViewId viewId,
+                                                                     RenderServices& services)
+{
+    const Rendering::GPUScene* scene = services.GetGPUScene();
+    if (!scene)
+        return 0u;
+
+    const auto& instances = scene->GetInstances();
+    if (instances.empty())
+        return 0u;
+
+    const Rendering::ViewDesc* viewDesc = services.Views().FindViewDesc(viewId);
+    const uint32_t viewLayerMask = viewDesc ? viewDesc->renderLayerMask.Bits : 0xFFFFFFFFu;
+    const uint64_t descWorldId = viewDesc ? viewDesc->worldId : 0u;
+
+    struct PendingMaterialAdmission
+    {
+        GUID MaterialGuid{};
+        std::filesystem::path BundlePath{};
+        uint32_t PreferredBundleId = 0u;
+    };
+
+    std::filesystem::path assetRootCopy;
+    uint32_t viewWorldKey = 0u;
+    std::vector<PendingMaterialAdmission> candidates;
+    {
+        std::lock_guard lock(m_Mutex);
+        ViewState* view = EnsureViewLocked(viewId);
+        if (!view || !view->PoolState)
+            return 0u;
+        if (descWorldId != 0u && descWorldId != view->WorldId)
+            AttachViewToWorldLocked(*view, descWorldId);
+        PoolContext& pool = *view->PoolState;
+        assetRootCopy = m_AssetRoot;
+        viewWorldKey = view->WorldId != 0u ? Rendering::PackWorldKey16(view->WorldId) : 0u;
+
+        std::vector<GUID> seenGuids;
+        for (const Rendering::GPUInstance& instance : instances)
+        {
+            if (instance.meshIndex == Rendering::kTombstoneIndex ||
+                instance.materialIndex == Rendering::kTombstoneIndex)
+                continue;
+            if ((instance.renderLayerMask & viewLayerMask) == 0u)
+                continue;
+            if (viewWorldKey != 0u)
+            {
+                const uint32_t instanceWorldKey = Rendering::UnpackWorldKey16(instance.flags);
+                if (instanceWorldKey != 0u && instanceWorldKey != viewWorldKey)
+                    continue;
+            }
+            const Material* mat = services.Materials().FindMaterialByGpuIndex(instance.materialIndex);
+            if (!mat || mat->GetVirtualMaterialBundlePath().empty())
+                continue;
+
+            const uint32_t currentId = mat->GetVirtualMaterialBundleId();
+            if (currentId != 0u && pool.Bundles.Find(currentId))
+                continue;
+            const GUID guid = mat->GetGuid();
+            if (std::find(seenGuids.begin(), seenGuids.end(), guid) != seenGuids.end())
+                continue;
+            seenGuids.push_back(guid);
+
+            std::filesystem::path resolvedPath(mat->GetVirtualMaterialBundlePath());
+            if (resolvedPath.is_relative() && !assetRootCopy.empty())
+                resolvedPath = assetRootCopy / resolvedPath;
+            candidates.push_back(PendingMaterialAdmission{guid, std::move(resolvedPath), currentId});
+        }
+    }
+
+    uint32_t admittedCount = 0u;
+    for (const PendingMaterialAdmission& item : candidates)
+    {
+        PageStreaming::VirtualMaterialBundleHeader header{};
+        std::string err;
+        if (!PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(item.BundlePath, header, err))
+        {
+            LOG_WARNING("VirtualMaterial: failed reading authored bundle '{}': {}",
+                        item.BundlePath.string(), err);
+            continue;
+        }
+        const uint32_t effectiveBundleId =
+            item.PreferredBundleId != 0u
+                ? item.PreferredBundleId
+                : (header.BundleId != 0u ? header.BundleId : NonZeroGuidBundleId(item.MaterialGuid));
+        header.BundleId = effectiveBundleId;
+
+        VirtualMaterialBundleRegistration reg{};
+        reg.Header = header;
+        reg.PayloadProvider = [filePath = item.BundlePath, cachedHeader = header](
+                                  const PageStreaming::VirtualMaterialPageKey& key,
+                                  std::vector<uint8_t>& outPayload) -> bool
+        {
+            std::string readError;
+            return PageStreaming::ReadVirtualMaterialPagePayloadFromFile(
+                filePath, cachedHeader, key.MipLevel, key.PageX, key.PageY, outPayload, readError);
+        };
+
+        if (!AdmitBundle(viewId, reg))
+            continue;
+
+        if (Material* mutableMat = services.Materials().Registry().Find(item.MaterialGuid))
+            mutableMat->SetVirtualMaterialBundleId(effectiveBundleId);
+        ++admittedCount;
+    }
+    return admittedCount;
 }
 
 void VirtualMaterialRenderFeature::AttachViewToWorld(Rendering::ViewId viewId, uint64_t worldId)
@@ -672,6 +1104,7 @@ bool VirtualMaterialRenderFeature::ConfigureView(
     pool.BudgetConfigured = true;
     pool.HasCustomFormat = true;
     pool.CollectRetiredPoolHandlesFromPool(pool.PendingRetiredPools);
+    pool.SlotTableVersions.clear();
     pool.Residency = PageStreaming::VirtualMaterialResidencyManager(resolved);
 
     // Preserve already-admitted bundles across budget reconfiguration.
@@ -689,6 +1122,7 @@ bool VirtualMaterialRenderFeature::ConfigureView(
                                          record.Registration.ConventionalDuplicateBytes))
             return false;
         record.TailUploaded = false;
+        record.TailFetchInFlight = false;
         record.TailLayer = PageStreaming::kNoPage;
         pool.Bundles.InsertOrAssign(record.Registration.Header.BundleId, std::move(record));
     }
@@ -710,6 +1144,7 @@ bool VirtualMaterialRenderFeature::AdmitBundle(Rendering::ViewId viewId,
     if (!pool.BudgetConfigured && !pool.HasCustomFormat && pool.Bundles.Empty())
     {
         pool.Budget = DefaultViewBudget(m_Device, bundle.Header.Encoding);
+        pool.ReservedTailLayers = ResolveDefaultReservedTailLayers(m_Device);
         pool.HasCustomFormat = true;
         pool.Residency = PageStreaming::VirtualMaterialResidencyManager(pool.Budget);
     }
@@ -732,9 +1167,17 @@ bool VirtualMaterialRenderFeature::AdmitBundle(Rendering::ViewId viewId,
 
     BundleRecord record{};
     record.Registration = bundle;
+    if (!record.Registration.SharedPayloadBytes && !record.Registration.PayloadBytes.empty())
+    {
+        record.Registration.SharedPayloadBytes =
+            std::make_shared<std::vector<uint8_t>>(std::move(record.Registration.PayloadBytes));
+        record.Registration.PayloadBytes.clear();
+        record.Registration.PayloadBytes.shrink_to_fit();
+    }
     record.TailSlot = nextTailSlot;
     record.TailLayer = PageStreaming::kNoPage;
     record.TailUploaded = false;
+    record.TailFetchInFlight = false;
     pool.Bundles.InsertOrAssign(bundle.Header.BundleId, std::move(record));
 
     if (pool.Residency.PoolPlan().PhysicalLayers != oldPlanLayers)
@@ -743,9 +1186,11 @@ bool VirtualMaterialRenderFeature::AdmitBundle(Rendering::ViewId viewId,
         {
             (void)id;
             rec.TailUploaded = false;
+            rec.TailFetchInFlight = false;
             rec.TailLayer = PageStreaming::kNoPage;
         }
     }
+    pool.SlotTableVersions.assign(pool.SlotTableVersions.size(), 0u);
     pool.DeclaredFrame = nullptr;
     return true;
 }
@@ -803,6 +1248,7 @@ bool VirtualMaterialRenderFeature::RemoveBundle(Rendering::ViewId viewId, uint32
     if (!pool.Bundles.Erase(bundleId))
         return false;
     pool.ActiveBundleRanges.Erase(bundleId);
+    pool.SlotTableVersions.assign(pool.SlotTableVersions.size(), 0u);
     pool.DeclaredFrame = nullptr;
     return true;
 }
@@ -830,7 +1276,21 @@ void VirtualMaterialRenderFeature::SubmitFeedbackRequests(
 }
 
 void VirtualMaterialRenderFeature::SubmitWorldDrawDemand(Rendering::ViewId viewId,
+                                                         RenderServices& services)
+{
+    AdmitAuthoredMaterialsForView(viewId, services);
+    SubmitWorldDrawDemandImpl(viewId, services, &services);
+}
+
+void VirtualMaterialRenderFeature::SubmitWorldDrawDemand(Rendering::ViewId viewId,
                                                          const RenderServices& services)
+{
+    SubmitWorldDrawDemandImpl(viewId, services, nullptr);
+}
+
+void VirtualMaterialRenderFeature::SubmitWorldDrawDemandImpl(Rendering::ViewId viewId,
+                                                             const RenderServices& services,
+                                                             RenderServices* /*mutableServices*/)
 {
     const Rendering::GPUScene* scene = services.GetGPUScene();
     if (!scene)
@@ -846,6 +1306,9 @@ void VirtualMaterialRenderFeature::SubmitWorldDrawDemand(Rendering::ViewId viewI
     Mathematics::Vector3 eyeLocal{};
     camera.Eye.ToSector(eyeSector, eyeLocal);
     const float projScale = std::max(0.5f, std::abs(camera.proj[1][1]));
+    const float viewportHeight = static_cast<float>(
+        std::max<uint32_t>(360u, services.Views().GetViewWorldViewportHeight(viewId)));
+    const float focalPx = projScale * 0.5f * viewportHeight;
     const uint32_t viewLayerMask =
         viewDesc ? viewDesc->renderLayerMask.Bits : 0xFFFFFFFFu;
     const uint64_t descWorldId = viewDesc ? viewDesc->worldId : 0u;
@@ -902,20 +1365,28 @@ void VirtualMaterialRenderFeature::SubmitWorldDrawDemand(Rendering::ViewId viewI
         const Mathematics::Vector3 centerRelative = Rendering::SectorLocalPointRelativeTo(
             instance.boundingCenter, instance.sectorPacked[0], instance.sectorPacked[1], eyeSector);
         const float centerDistance = (centerRelative - eyeLocal).Length();
-        const float radius = std::max(0.05f, instance.boundingRadius);
+        const auto colLen3 = [](const glm::vec4& c) -> float
+        {
+            return std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z);
+        };
+        const float axisScale = std::max({colLen3(instance.transform[0]),
+                                          colLen3(instance.transform[1]),
+                                          colLen3(instance.transform[2]), 1.0e-3f});
+        const float radius = std::max(0.05f, instance.boundingRadius * axisScale);
         const float surfaceDistance = std::max(0.01f, centerDistance - radius);
-        const float coverage = std::clamp((radius * projScale) / surfaceDistance, 0.0f, 1.0f);
+        const float screenDiameterPx = (2.0f * radius * focalPx) / surfaceDistance;
+        const float coverage = Math::Clamp01(screenDiameterPx / viewportHeight);
 
         const uint8_t maxMip =
             static_cast<uint8_t>(std::max<size_t>(1u, record->Registration.Header.Mips.size()) - 1u);
-        uint8_t desiredMip = 0u;
-        if (coverage < 0.25f)
-        {
-            const float mipEstimate =
-                std::max(0.0f, std::log2(std::max(1.0f, 0.25f / std::max(coverage, 1.0e-4f))));
-            desiredMip = static_cast<uint8_t>(
-                std::min<uint32_t>(maxMip, static_cast<uint32_t>(mipEstimate)));
-        }
+        const uint32_t topDim = std::max(record->Registration.Header.BaseWidth,
+                                         record->Registration.Header.BaseHeight);
+        const float texelRatio =
+            static_cast<float>(std::max(1u, topDim)) / std::max(screenDiameterPx, 1.0f);
+        const float mipEstimate =
+            std::max(0.0f, std::log2(std::max(1.0f, texelRatio)));
+        const uint8_t desiredMip = static_cast<uint8_t>(
+            std::min<uint32_t>(maxMip, static_cast<uint32_t>(std::floor(mipEstimate))));
 
         BundleDemandAggregate& agg = perBundleDemand.GetOrInsert(bundleId);
         const float distanceSq = surfaceDistance * surfaceDistance;
@@ -1027,7 +1498,7 @@ VirtualMaterialFeedbackWriteInfo VirtualMaterialRenderFeature::BeginFeedbackWrit
     if (!clearPass.IsValid())
         return {};
 
-    return VirtualMaterialFeedbackWriteInfo{feedbackRg, capacity};
+    return VirtualMaterialFeedbackWriteInfo{feedbackRg, capacity, ringByteSize};
 }
 
 void VirtualMaterialRenderFeature::ResolveFeedbackWrite(RenderGraph::RGContext& context,
@@ -1040,6 +1511,307 @@ void VirtualMaterialRenderFeature::ResolveFeedbackWrite(RenderGraph::RGContext& 
     std::lock_guard lock(m_Mutex);
     if (auto* found = m_Views.Find(viewId); found && (*found)->PoolState)
         (*found)->PoolState->FeedbackRing.RecordResolve(context.Cmd, writeHandle);
+}
+
+void VirtualMaterialRenderFeature::ResetFeedbackPipeline(Rendering::IDevice* device)
+{
+    if (device && m_FeedbackDepthSampler.IsValid())
+        device->DestroySampler(m_FeedbackDepthSampler);
+    m_FeedbackDepthSampler = {};
+    m_FeedbackPipeline = {};
+    m_FeedbackSet0Layout = {};
+    m_FeedbackMeta.reset();
+    m_FeedbackLoadAttempted = false;
+}
+
+bool VirtualMaterialRenderFeature::EnsureFeedbackPipelineLocked(Rendering::IDevice* device)
+{
+    if (!device)
+        return false;
+    if (m_FeedbackPipeline.IsValid() && m_FeedbackMeta && m_FeedbackDepthSampler.IsValid())
+        return true;
+    if (m_FeedbackLoadAttempted)
+        return false;
+    m_FeedbackLoadAttempted = true;
+
+    Rendering::ShaderPackage pkg{};
+    std::string err;
+    if (!Rendering::LoadShaderPkg("Shaders/virtual_material_feedback.shaderpkg",
+                                  device->PreferredShaderSource(), pkg, &err))
+    {
+        LOG_WARNING("VirtualMaterial: failed to load Shaders/virtual_material_feedback.shaderpkg: {}",
+                    err);
+        return false;
+    }
+    const auto itCs = pkg.stageBytes.find("cs");
+    if (itCs == pkg.stageBytes.end() || itCs->second.empty())
+    {
+        LOG_WARNING("VirtualMaterial: virtual_material_feedback.shaderpkg missing cs stage");
+        return false;
+    }
+
+    m_FeedbackMeta = std::make_unique<Rendering::ShaderMeta>(std::move(pkg.meta));
+    Rendering::ComputePipelineDesc cd{};
+    cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(itCs->second);
+    cd.DebugName = "VirtualMaterial.Feedback";
+    m_FeedbackSet0Layout = Rendering::DescriptorSetLayoutDesc{};
+    const auto patch = [&set0Layout = m_FeedbackSet0Layout](
+                           uint32_t setIdx, Rendering::DescriptorSetLayoutDesc& dsl)
+    {
+        if (setIdx == 0u)
+            set0Layout = dsl;
+    };
+    if (!Rendering::MaterialHelper::ApplyShaderMetaToComputeDesc(
+            *device, *m_FeedbackMeta, cd, Rendering::MaterialBuilder::MergeMode::Auto, {true, 128},
+            patch, &err))
+    {
+        LOG_WARNING("VirtualMaterial: feedback shader reflection failed: {}", err);
+        m_FeedbackMeta.reset();
+        return false;
+    }
+
+    m_FeedbackPipeline = device->InternComputePipeline(std::move(cd));
+    if (!m_FeedbackDepthSampler.IsValid())
+    {
+        m_FeedbackDepthSampler =
+            device->CreateSampler(Rendering::SamplerDesc::PointClamp("VirtualMaterial.FeedbackDepth"));
+    }
+    return m_FeedbackPipeline.IsValid() && m_FeedbackMeta && m_FeedbackDepthSampler.IsValid();
+}
+
+bool VirtualMaterialRenderFeature::RecordTileFeedbackPass(
+    RenderGraph::RGFrame& frame, Rendering::ViewId viewId, const RenderServices& services,
+    RenderGraph::RGTexture depthTexture, uint32_t tileSize, uint32_t maxEntries)
+{
+    if (!depthTexture.IsValid() || maxEntries == 0u)
+        return false;
+
+    const Rendering::GPUScene* scene = services.GetGPUScene();
+    if (!scene || scene->GetInstances().empty())
+        return false;
+
+    const Rendering::ViewDesc* viewDesc = services.Views().FindViewDesc(viewId);
+    const Rendering::CameraData camera = services.Views().ResolveCameraData(viewId);
+    const uint32_t viewLayerMask = viewDesc ? viewDesc->renderLayerMask.Bits : 0xFFFFFFFFu;
+    const uint64_t descWorldId = viewDesc ? viewDesc->worldId : 0u;
+
+    const bool hasViewProjRel =
+        std::abs(camera.viewProjRel[3][3]) > 1.0e-6f ||
+        std::abs(camera.viewProjRel[2][3]) > 1.0e-6f;
+    const bool hasViewProj =
+        std::abs(camera.viewProj[3][3]) > 1.0e-6f || std::abs(camera.viewProj[2][3]) > 1.0e-6f;
+    const Mathematics::Matrix4x4 activeViewProj =
+        hasViewProjRel ? camera.viewProjRel
+                       : (hasViewProj ? camera.viewProj : (camera.proj * camera.view));
+    const Mathematics::Matrix4x4 invViewProjRel = Mathematics::Inverse(activeViewProj);
+    const Mathematics::Matrix4x4& activeView =
+        hasViewProjRel ? camera.viewRel : camera.view;
+    const Mathematics::Matrix4x4 viewToPos = Mathematics::Inverse(activeView);
+    const Mathematics::Vector3 cameraPosInSector(viewToPos[3][0], viewToPos[3][1], viewToPos[3][2]);
+
+    Mathematics::Vector3Int originSector{camera.renderOriginSector[0], camera.renderOriginSector[1],
+                                       camera.renderOriginSector[2]};
+    if (camera.renderOriginSector[3] == 0)
+    {
+        Mathematics::Vector3 unusedLocal{};
+        camera.Eye.ToSector(originSector, unusedLocal);
+    }
+
+    VirtualMaterialViewInputs vmInputs{};
+    std::vector<FeedbackInstanceGpu> activeInstances;
+    Rendering::IDevice* device = nullptr;
+    Rendering::ComputePipelineId pipelineId{};
+    const Rendering::ShaderMeta* metaPtr = nullptr;
+    Rendering::DescriptorSetLayoutDesc set0Layout{};
+    Rendering::SamplerHandle depthSampler{};
+
+    {
+        std::lock_guard lock(m_Mutex);
+        if (!m_Device && frame.Device())
+            m_Device = frame.Device();
+        device = m_Device ? m_Device : frame.Device();
+        if (!device)
+            return false;
+
+        auto* found = m_Views.Find(viewId);
+        if (!found || !(*found)->PoolState)
+            return false;
+        ViewState& viewState = *(*found);
+        if (descWorldId != 0u && descWorldId != viewState.WorldId)
+            AttachViewToWorldLocked(viewState, descWorldId);
+        PoolContext& pool = *viewState.PoolState;
+        if (pool.Bundles.Empty() || !pool.DeclaredInputs.IsValid() ||
+            pool.DeclaredFrame != &frame || pool.DeclaredFrameIndex != frame.FrameIndex())
+        {
+            return false;
+        }
+        if (!EnsureFeedbackPipelineLocked(device))
+            return false;
+
+        vmInputs = pool.DeclaredInputs;
+        pipelineId = m_FeedbackPipeline;
+        metaPtr = m_FeedbackMeta.get();
+        set0Layout = m_FeedbackSet0Layout;
+        depthSampler = m_FeedbackDepthSampler;
+
+        const uint32_t viewWorldKey =
+            viewState.WorldId != 0u ? Rendering::PackWorldKey16(viewState.WorldId) : 0u;
+        const auto& sceneInstances = scene->GetInstances();
+        activeInstances.reserve(std::min<size_t>(kMaxFeedbackInstances, sceneInstances.size()));
+        for (const Rendering::GPUInstance& instance : sceneInstances)
+        {
+            if (activeInstances.size() >= kMaxFeedbackInstances)
+                break;
+            if (instance.meshIndex == Rendering::kTombstoneIndex ||
+                instance.materialIndex == Rendering::kTombstoneIndex)
+                continue;
+            if ((instance.renderLayerMask & viewLayerMask) == 0u)
+                continue;
+            if (viewWorldKey != 0u)
+            {
+                const uint32_t instanceWorldKey = Rendering::UnpackWorldKey16(instance.flags);
+                if (instanceWorldKey != 0u && instanceWorldKey != viewWorldKey)
+                    continue;
+            }
+            const Material* mat =
+                services.Materials().FindMaterialByGpuIndex(instance.materialIndex);
+            if (!mat)
+                continue;
+            const uint32_t bundleId = mat->GetVirtualMaterialBundleId();
+            if (bundleId == 0u)
+                continue;
+            const BundleRecord* record = pool.Bundles.Find(bundleId);
+            if (!record || record->Registration.Header.Mips.empty())
+                continue;
+
+            const Mathematics::Vector3 centerRel =
+                Rendering::SectorLocalPointRelativeTo(
+                    instance.boundingCenter, instance.sectorPacked[0], instance.sectorPacked[1],
+                    originSector) -
+                cameraPosInSector;
+            FeedbackInstanceGpu gpuInst{};
+            gpuInst.CenterAndRadius[0] = centerRel.x;
+            gpuInst.CenterAndRadius[1] = centerRel.y;
+            gpuInst.CenterAndRadius[2] = centerRel.z;
+            gpuInst.CenterAndRadius[3] = std::max(0.05f, instance.boundingRadius);
+            gpuInst.BundleInfo[0] = bundleId;
+            gpuInst.BundleInfo[1] = static_cast<uint32_t>(
+                std::max<size_t>(1u, record->Registration.Header.Mips.size()) - 1u);
+            gpuInst.BundleInfo[2] = record->Registration.Header.Mips[0].Width;
+            gpuInst.BundleInfo[3] = record->Registration.Header.Mips[0].Height;
+            activeInstances.push_back(gpuInst);
+        }
+    }
+
+    if (activeInstances.empty() || !metaPtr || !pipelineId.IsValid())
+        return false;
+
+    const VirtualMaterialFeedbackWriteInfo writeInfo =
+        BeginFeedbackWrite(frame, viewId, maxEntries);
+    if (!writeInfo.IsValid())
+        return false;
+
+    const uint64_t instBytes =
+        static_cast<uint64_t>(activeInstances.size()) * sizeof(FeedbackInstanceGpu);
+    const RenderGraph::RGUploadRing::Alloc paramsUpload =
+        frame.AllocUpload(sizeof(FeedbackParamsGpu), 256u);
+    const RenderGraph::RGUploadRing::Alloc instUpload = frame.AllocUpload(instBytes, 256u);
+    if (!paramsUpload.Valid() || !instUpload.Valid())
+        return false;
+
+    std::memcpy(instUpload.Ptr, activeInstances.data(), instBytes);
+
+    FeedbackParamsGpu baseParams{};
+    baseParams.InvViewProjRel = invViewProjRel;
+    baseParams.CameraProjScaleAndPad[0] = std::max(0.5f, std::abs(camera.proj[1][1]));
+    baseParams.ScreenDimsAndFrame[2] = std::max(1u, tileSize);
+    baseParams.ScreenDimsAndFrame[3] = static_cast<uint32_t>(frame.FrameIndex());
+    baseParams.Counts[0] = static_cast<uint32_t>(activeInstances.size());
+    baseParams.Counts[1] = (camera.proj[3][2] >= 0.0f) ? 1u : 0u;
+    std::memcpy(paramsUpload.Ptr, &baseParams, sizeof(baseParams));
+
+    const std::string passName =
+        "VirtualMaterial.Feedback." + std::to_string(static_cast<uint32_t>(viewId));
+    const RenderGraph::RGBuffer pageTableBuf = vmInputs.PageTable;
+    const uint64_t pageTableOffset = vmInputs.PageTableOffset;
+    const uint64_t pageTableBytes = vmInputs.PageTableBytes;
+    const RenderGraph::RGBuffer feedbackBuf = writeInfo.FeedbackBuffer;
+    const uint64_t feedbackBytes = writeInfo.ByteSize;
+    const uint32_t resolvedTileSize = std::max(1u, tileSize);
+
+    const auto pass = frame.AddComputePass(
+        passName.c_str(), Rendering::PassPhase::kWorldRender,
+        [pipelineId, depthTexture, pageTableBuf, feedbackBuf](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(pipelineId);
+            builder.Read(depthTexture, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(pageTableBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Write(feedbackBuf, RenderGraph::RGBufferWrite::Storage);
+            builder.PreventCulling();
+        },
+        [this, viewId, device, pipelineId, metaPtr, set0Layout, depthSampler, depthTexture,
+         pageTableBuf, pageTableOffset, pageTableBytes, feedbackBuf, feedbackBytes, paramsUpload,
+         instUpload, instBytes, baseParams, resolvedTileSize](RenderGraph::RGContext& context)
+        {
+            if (!context.Cmd || !device || !metaPtr)
+                return;
+
+            const Rendering::TextureHandle depthHandle = context.GetTexture(depthTexture);
+            const Rendering::BufferHandle ptHandle = context.GetBuffer(pageTableBuf);
+            const Rendering::BufferHandle fbHandle = context.GetBuffer(feedbackBuf);
+            if (!depthHandle.IsValid() || !ptHandle.IsValid() || !fbHandle.IsValid())
+                return;
+
+            uint32_t texW = 0u;
+            uint32_t texH = 0u;
+            device->GetTextureSize(depthHandle, texW, texH);
+            if (texW == 0u || texH == 0u)
+                return;
+
+            FeedbackParamsGpu execParams = baseParams;
+            execParams.ScreenDimsAndFrame[0] = texW;
+            execParams.ScreenDimsAndFrame[1] = texH;
+            std::memcpy(paramsUpload.Ptr, &execParams, sizeof(execParams));
+
+            Rendering::DescriptorSetDesc dsDesc{};
+            dsDesc.layout = set0Layout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "VirtualMaterial.Feedback.Set0";
+            const Rendering::DescriptorSetHandle ds = device->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            Rendering::NamedDescriptorWriter writer(device, ds, *metaPtr, 0u);
+            bool ok = true;
+            ok &= writer.TryAddUniformBuffer("FeedbackParams", paramsUpload.Buffer,
+                                             paramsUpload.Offset, sizeof(FeedbackParamsGpu));
+            ok &= writer.TryAddCombinedImageSampler("uDepthTex", depthHandle, depthSampler);
+            ok &= writer.TryAddStorageBuffer("FeedbackInstanceBuffer", instUpload.Buffer,
+                                             instUpload.Offset, instBytes);
+            ok &= writer.TryAddStorageBuffer("VirtualMaterialPageTableBuffer", ptHandle,
+                                             pageTableOffset, pageTableBytes);
+            ok &= writer.TryAddStorageBuffer("VirtualMaterialFeedbackBuffer", fbHandle, 0u,
+                                             feedbackBytes);
+            if (!ok)
+                return;
+            writer.Flush();
+
+            const Rendering::PipelineHandle pipe = context.GetOrCreatePipelineVariant(pipelineId);
+            if (!pipe.IsValid())
+                return;
+
+            const uint32_t tilesX = (texW + resolvedTileSize - 1u) / resolvedTileSize;
+            const uint32_t tilesY = (texH + resolvedTileSize - 1u) / resolvedTileSize;
+            const uint32_t groupsX = std::max(1u, (tilesX + 7u) / 8u);
+            const uint32_t groupsY = std::max(1u, (tilesY + 7u) / 8u);
+            context.Cmd->SetPipeline(pipe);
+            context.Cmd->BindDescriptorSet(0u, ds, pipe);
+            context.Cmd->Dispatch(groupsX, groupsY, 1u);
+
+            ResolveFeedbackWrite(context, viewId, fbHandle);
+        });
+
+    return pass.IsValid();
 }
 
 void VirtualMaterialRenderFeature::CollectRetiredResources()
@@ -1248,7 +2020,14 @@ void VirtualMaterialRenderFeature::OnFrameStreamRetiredRG(RenderGraph::RGFrame& 
 
 void VirtualMaterialRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
 {
+    WaitForPendingFetches();
+    {
+        std::lock_guard fetchLock(m_FetchMutex);
+        m_CompletedFetches.clear();
+    }
+
     std::lock_guard lock(m_Mutex);
+    ResetFeedbackPipeline(m_Device);
     m_Device = device;
     const uint32_t maxLayers =
         device ? device->GetCapabilities().maxTextureArrayLayers : 0u;
@@ -1318,16 +2097,63 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                     ? VirtualMaterialGpuFormat::Bc7Bc5
                     : VirtualMaterialGpuFormat::Rgba8;
 
-            if (!pool.Pool.IsInitialized() || pool.AllocatedFineLayers != fineLayers ||
-                pool.AllocatedTailLayers < neededTailLayers || pool.Pool.Format() != poolFmt)
+            PendingFrameBatch batch{};
+            batch.BatchId = m_NextBatchId++;
+            batch.Frame = &frame;
+            batch.FrameIndex = frame.FrameIndex();
+            batch.RetiredPools = std::move(pool.PendingRetiredPools);
+            pool.PendingRetiredPools.clear();
+
+            const bool needsPoolCreateOrResize =
+                !pool.Pool.IsInitialized() || pool.AllocatedFineLayers != fineLayers ||
+                pool.AllocatedTailLayers < neededTailLayers || pool.Pool.Format() != poolFmt;
+            if (needsPoolCreateOrResize)
             {
-                if (pool.Pool.IsInitialized())
+                const bool canMigrateLiveLayers =
+                    pool.Pool.IsInitialized() && pool.Pool.Format() == poolFmt &&
+                    pool.AllocatedFineLayers == fineLayers &&
+                    pool.AllocatedTailLayers < neededTailLayers;
+                if (canMigrateLiveLayers)
                 {
-                    pool.CollectRetiredPoolHandlesFromPool(pool.PendingRetiredPools);
+                    std::vector<uint32_t> layersToMigrate;
+                    pool.Residency.CollectResidentFineLayers(layersToMigrate);
+                    for (const auto& [bundleId, rec] : pool.Bundles)
+                    {
+                        (void)bundleId;
+                        if (rec.TailUploaded && rec.TailLayer != PageStreaming::kNoPage &&
+                            rec.TailLayer < pool.Pool.PhysicalLayers())
+                        {
+                            layersToMigrate.push_back(rec.TailLayer);
+                        }
+                    }
+                    std::sort(layersToMigrate.begin(), layersToMigrate.end());
+                    layersToMigrate.erase(
+                        std::unique(layersToMigrate.begin(), layersToMigrate.end()),
+                        layersToMigrate.end());
+
+                    auto prevPool = std::make_unique<VirtualMaterialGpuPool>(std::move(pool.Pool));
+                    RetiredPoolHandles retired{};
+                    retired.ColorView = prevPool->ColorView();
+                    retired.NormalView = prevPool->NormalView();
+                    retired.OrmView = prevPool->OrmView();
+                    retired.ColorTexture = prevPool->ColorTexture();
+                    retired.NormalTexture = prevPool->NormalTexture();
+                    retired.OrmTexture = prevPool->OrmTexture();
+                    retired.Sampler = prevPool->LinearClampSampler();
+                    retired.TableBuffer = prevPool->TableRingBuffer();
+                    batch.RetiredPools.push_back(retired);
+                    batch.MigrationSource = std::move(prevPool);
+                    batch.MigrationLayers = std::move(layersToMigrate);
+                    ++pool.PoolMigrationCount;
+                }
+                else if (pool.Pool.IsInitialized())
+                {
+                    pool.CollectRetiredPoolHandlesFromPool(batch.RetiredPools);
                     for (auto& [bundleId, record] : pool.Bundles)
                     {
                         (void)bundleId;
                         record.TailUploaded = false;
+                        record.TailFetchInFlight = false;
                         record.TailLayer = PageStreaming::kNoPage;
                     }
                     pool.Residency.OnDeviceRebuild(0u);
@@ -1342,19 +2168,31 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
 
                 pool.AllocatedFineLayers = fineLayers;
                 pool.AllocatedTailLayers = neededTailLayers;
+                pool.SlotTableVersions.assign(pool.Pool.RingSlotCount(), 0u);
             }
 
-            uint32_t totalBundleWords = 2u + static_cast<uint32_t>(pool.Bundles.Size()) * 2u;
+            uint32_t directLutSize = 0u;
+            uint32_t totalBundleWords = 0u;
             for (const auto& [bundleId, record] : pool.Bundles)
             {
-                (void)bundleId;
+                if (bundleId < PageStreaming::kVirtualMaterialDirectLutCap)
+                    directLutSize = std::max(directLutSize, bundleId + 1u);
                 totalBundleWords += BundleTableWordRequirement(record.Registration.Header);
             }
+            totalBundleWords +=
+                5u + directLutSize + static_cast<uint32_t>(pool.Bundles.Size()) * 2u;
             const uint32_t requiredWords = std::max(kMinReservedTableWords, totalBundleWords);
 
-            std::vector<Rendering::BufferHandle> retiredTables;
-            if (!pool.Pool.ReserveTableRingCapacity(*device, requiredWords, &retiredTables))
+            std::vector<Rendering::BufferHandle> tableRetiredBuffers;
+            if (!pool.Pool.ReserveTableRingCapacity(*device, requiredWords, &tableRetiredBuffers))
                 return {};
+            if (!tableRetiredBuffers.empty())
+            {
+                pool.SlotTableVersions.assign(pool.Pool.RingSlotCount(), 0u);
+                batch.RetiredTableBuffers.insert(batch.RetiredTableBuffers.end(),
+                                                 tableRetiredBuffers.begin(),
+                                                 tableRetiredBuffers.end());
+            }
 
             const uint32_t frameSlot = static_cast<uint32_t>(frame.FrameIndex());
             const VirtualMaterialGpuTableSlice slice = pool.Pool.TableSliceForSlot(frameSlot, 0u);
@@ -1390,20 +2228,52 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
             published.PageTableBytes = slice.ByteSize;
             published.PoolSampler = pool.Pool.LinearClampSampler();
 
-            PendingFrameBatch batch{};
-            batch.BatchId = m_NextBatchId++;
-            batch.Frame = &frame;
-            batch.FrameIndex = frame.FrameIndex();
-            batch.RetiredTableBuffers = std::move(retiredTables);
-            batch.RetiredPools = std::move(pool.PendingRetiredPools);
-            pool.PendingRetiredPools.clear();
+            const uint64_t expectedPageBytes =
+                PageStreaming::VirtualMaterialPagePayloadBytes(pool.Budget.Encoding);
+            const uint64_t poolGen = pool.Generation;
+            const uint64_t frameIndex = frame.FrameIndex();
 
-            // Gather tail and fine upload jobs, then unlock m_Mutex across JobSystem::ParallelFor
-            // file/provider fetches before copying into RGUploadRing.
-            std::vector<PageFetchJob> fetchJobs;
-            for (const auto& [bundleId, record] : pool.Bundles)
+            // Drain completed background page fetches for this pool before scheduling new ones.
+            std::vector<CompletedPageFetch> readyAsyncFetches;
             {
-                if (record.TailUploaded)
+                std::lock_guard fetchLock(m_FetchMutex);
+                std::deque<CompletedPageFetch> remainingFetches;
+                while (!m_CompletedFetches.empty())
+                {
+                    CompletedPageFetch item = std::move(m_CompletedFetches.front());
+                    m_CompletedFetches.pop_front();
+                    if (item.PoolGeneration == poolGen)
+                        readyAsyncFetches.push_back(std::move(item));
+                    else
+                        remainingFetches.push_back(std::move(item));
+                }
+                m_CompletedFetches = std::move(remainingFetches);
+            }
+            for (const CompletedPageFetch& ready : readyAsyncFetches)
+            {
+                if (ready.Succeeded && ready.Payload.size() == expectedPageBytes)
+                    continue;
+                if (ready.IsTail)
+                {
+                    if (BundleRecord* rec = pool.Bundles.Find(ready.BundleId))
+                        rec->TailFetchInFlight = false;
+                }
+                else
+                {
+                    pool.Residency.CancelPendingUpload(ready.Key, ready.SlotGeneration);
+                }
+            }
+
+            // Gather tail and fine upload jobs, routing PayloadProvider work to background workers
+            // when an async pool is configured and keeping SharedPayloadBytes inline/zero-copy.
+            std::vector<PageFetchJob> inlineJobs;
+            std::vector<PageFetchJob> asyncJobs;
+            const bool dispatchAsyncProviders =
+                m_AsyncPageFetchEnabled && m_JobPool != nullptr;
+
+            for (auto& [bundleId, record] : pool.Bundles)
+            {
+                if (record.TailUploaded || record.TailFetchInFlight)
                     continue;
                 const uint32_t tailLayer = pool.AllocatedFineLayers + record.TailSlot;
                 if (tailLayer >= totalLayers)
@@ -1416,9 +2286,17 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                     record.Registration.Header.TailStartMip, 0u, 0u};
                 job.PhysicalLayer = tailLayer;
                 job.Header = record.Registration.Header;
-                job.PayloadBytes = record.Registration.PayloadBytes;
+                job.SharedPayloadBytes = record.Registration.SharedPayloadBytes;
                 job.PayloadProvider = record.Registration.PayloadProvider;
-                fetchJobs.push_back(std::move(job));
+                if (!job.SharedPayloadBytes && job.PayloadProvider && dispatchAsyncProviders)
+                {
+                    record.TailFetchInFlight = true;
+                    asyncJobs.push_back(std::move(job));
+                }
+                else
+                {
+                    inlineJobs.push_back(std::move(job));
+                }
             }
 
             const auto fineReqs = pool.Residency.BeginFrame(frame.FrameIndex());
@@ -1438,30 +2316,74 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                 job.SlotGeneration = req.SlotGeneration;
                 job.PhysicalLayer = req.PhysicalSlot;
                 job.Header = record->Registration.Header;
-                job.PayloadBytes = record->Registration.PayloadBytes;
+                job.SharedPayloadBytes = record->Registration.SharedPayloadBytes;
                 job.PayloadProvider = record->Registration.PayloadProvider;
-                fetchJobs.push_back(std::move(job));
+                if (!job.SharedPayloadBytes && job.PayloadProvider && dispatchAsyncProviders)
+                    asyncJobs.push_back(std::move(job));
+                else
+                    inlineJobs.push_back(std::move(job));
             }
 
-            const uint64_t expectedPageBytes =
-                PageStreaming::VirtualMaterialPagePayloadBytes(pool.Budget.Encoding);
-            const uint64_t poolGen = pool.Generation;
-            const uint64_t frameIndex = frame.FrameIndex();
+            if (!asyncJobs.empty())
+            {
+                JobSystem::WorkStealingThreadPool* asyncPool = m_JobPool;
+                {
+                    std::lock_guard fetchLock(m_FetchMutex);
+                    m_FetchesInFlight += asyncJobs.size();
+                }
+                m_FetchCounter.Add(static_cast<uint32_t>(asyncJobs.size()));
+                for (PageFetchJob& asyncJob : asyncJobs)
+                {
+                    asyncPool->EnqueueWork(
+                        [this, poolGen, jobData = std::move(asyncJob)]() mutable
+                        {
+                            struct FetchCounterGuard
+                            {
+                                JobSystem::JobCounter& Counter;
+                                ~FetchCounterGuard() { Counter.Decrement(); }
+                            } counterGuard{m_FetchCounter};
 
-            if (!fetchJobs.empty())
+                            std::vector<uint8_t> payload;
+                            const bool ok = FetchBundlePagePayload(
+                                jobData.Header, {}, jobData.PayloadProvider, jobData.Key, payload);
+                            {
+                                std::lock_guard fetchLock(m_FetchMutex);
+                                CompletedPageFetch done{};
+                                done.PoolGeneration = poolGen;
+                                done.IsTail = jobData.IsTail;
+                                done.BundleId = jobData.BundleId;
+                                done.Key = jobData.Key;
+                                done.SlotGeneration = jobData.SlotGeneration;
+                                done.PhysicalLayer = jobData.PhysicalLayer;
+                                done.Payload = std::move(payload);
+                                done.Succeeded = ok;
+                                m_CompletedFetches.push_back(std::move(done));
+                                if (m_FetchesInFlight > 0u)
+                                    --m_FetchesInFlight;
+                            }
+                        },
+                        JobSystem::JobPriority::Background);
+                }
+            }
+
+            if (!inlineJobs.empty())
             {
                 lock.unlock();
                 JobSystem::WorkStealingThreadPool* jobPool =
                     GameEngine::EngineCore::GetInstance().FindJobSystem();
                 JobSystem::ParallelFor(
-                    jobPool, fetchJobs.size(),
-                    [&fetchJobs](size_t begin, size_t end)
+                    jobPool, inlineJobs.size(),
+                    [&inlineJobs](size_t begin, size_t end)
                     {
                         for (size_t index = begin; index < end; ++index)
                         {
-                            PageFetchJob& job = fetchJobs[index];
+                            PageFetchJob& job = inlineJobs[index];
+                            const std::span<const uint8_t> bytesSpan =
+                                job.SharedPayloadBytes
+                                    ? std::span<const uint8_t>(*job.SharedPayloadBytes)
+                                    : std::span<const uint8_t>{};
                             job.Succeeded = FetchBundlePagePayload(
-                                job.Header, job.PayloadBytes, job.PayloadProvider, job.Key,
+                                job.Header, bytesSpan, job.PayloadProvider, job.Key,
                                 job.FetchedPayload);
                         }
                     },
@@ -1480,8 +2402,8 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                 }
             }
 
-            pool.ActiveUploadRingBytes = slice.ByteSize;
-            for (const PageFetchJob& job : fetchJobs)
+            pool.ActiveUploadRingBytes = 0u;
+            for (const PageFetchJob& job : inlineJobs)
             {
                 if (!job.Succeeded || job.FetchedPayload.size() != expectedPageBytes)
                 {
@@ -1516,110 +2438,195 @@ VirtualMaterialViewInputs VirtualMaterialRenderFeature::DeclareForView(
                 }
             }
 
+            for (const CompletedPageFetch& ready : readyAsyncFetches)
+            {
+                if (!ready.Succeeded || ready.Payload.size() != expectedPageBytes)
+                    continue;
+                if (ready.IsTail)
+                {
+                    BundleRecord* rec = pool.Bundles.Find(ready.BundleId);
+                    if (!rec)
+                        continue;
+                    rec->TailFetchInFlight = false;
+                    const uint32_t tailLayer = pool.AllocatedFineLayers + rec->TailSlot;
+                    if (rec->TailUploaded || tailLayer >= totalLayers)
+                        continue;
+                    const RenderGraph::RGUploadRing::Alloc pageAlloc =
+                        frame.AllocUpload(expectedPageBytes, 256u);
+                    if (!pageAlloc.Valid())
+                        continue;
+                    std::memcpy(pageAlloc.Ptr, ready.Payload.data(), expectedPageBytes);
+                    pool.ActiveUploadRingBytes += expectedPageBytes;
+                    rec->TailLayer = tailLayer;
+                    batch.TailUploads.push_back(StagedTailUpload{
+                        ready.BundleId, tailLayer, pageAlloc.Buffer, pageAlloc.Offset,
+                        expectedPageBytes});
+                }
+                else
+                {
+                    if (pool.Residency.BundleRevision(ready.BundleId) != ready.Key.Revision)
+                        continue;
+                    const PageStreaming::ResidentSlotRef slotRef =
+                        pool.Residency.FindResidentSlot(ready.Key);
+                    if (!slotRef.IsResident() || slotRef.Generation != ready.SlotGeneration)
+                        continue;
+                    const RenderGraph::RGUploadRing::Alloc pageAlloc =
+                        frame.AllocUpload(expectedPageBytes, 256u);
+                    if (!pageAlloc.Valid())
+                    {
+                        pool.Residency.CancelPendingUpload(ready.Key, ready.SlotGeneration);
+                        continue;
+                    }
+                    std::memcpy(pageAlloc.Ptr, ready.Payload.data(), expectedPageBytes);
+                    pool.ActiveUploadRingBytes += expectedPageBytes;
+                    batch.FineUploads.push_back(StagedFineUpload{
+                        ready.Key, ready.SlotGeneration, slotRef.Slot, pageAlloc.Buffer,
+                        pageAlloc.Offset, expectedPageBytes});
+                }
+            }
+
+            const bool hasMigration =
+                batch.MigrationSource != nullptr && !batch.MigrationLayers.empty();
             const bool hasTextureUploads =
                 !batch.TailUploads.empty() || !batch.FineUploads.empty();
-            const RenderGraph::RGUploadRing::Alloc tableUpload =
-                frame.AllocUpload(slice.ByteSize, 256u);
-            if (!tableUpload.Valid())
+            const bool hasGpuWork = hasTextureUploads || hasMigration;
+
+            const uint32_t ringSlot =
+                pool.Pool.RingSlotCount() > 0u ? (frameSlot % pool.Pool.RingSlotCount()) : 0u;
+            const uint64_t currentTableVersion = pool.Residency.PageTableVersion();
+            const bool skipTableUpload =
+                !needsPoolCreateOrResize && !hasMigration && !hasTextureUploads &&
+                batch.RetiredTableBuffers.empty() && ringSlot < pool.SlotTableVersions.size() &&
+                currentTableVersion != 0u &&
+                pool.SlotTableVersions[ringSlot] == currentTableVersion;
+            batch.SkipTableUpload = skipTableUpload;
+
+            if (skipTableUpload)
+                ++pool.SkippedUnchangedTableUploads;
+
+            if (!hasGpuWork && skipTableUpload)
             {
-                for (const auto& fineUpload : batch.FineUploads)
-                    pool.Residency.CancelPendingUpload(fineUpload.Key, fineUpload.SlotGeneration);
-                batch.FineUploads.clear();
-                batch.TailUploads.clear();
+                pool.Residency.EndFramePublish(frameIndex);
+                batch.Committed = true;
                 if (!batch.RetiredTableBuffers.empty() || !batch.RetiredPools.empty())
                     pool.PendingBatches.push_back(std::move(batch));
-                return {};
+                pool.DeclaredFrame = &frame;
+                pool.DeclaredFrameIndex = frameIndex;
+                pool.DeclaredInputs = published;
+                needPublishToServices = true;
             }
-
-            const uint64_t batchId = batch.BatchId;
-            const std::string passName = "VirtualMaterial.Upload" + suffix;
-
-            std::vector<uint32_t> uploadLayers;
-            uploadLayers.reserve(batch.TailUploads.size() + batch.FineUploads.size());
-            for (const auto& tailUpload : batch.TailUploads)
-                uploadLayers.push_back(tailUpload.PhysicalLayer);
-            for (const auto& fineUpload : batch.FineUploads)
-                uploadLayers.push_back(fineUpload.PhysicalLayer);
-
-            if (hasTextureUploads)
+            else
             {
-                // Keep upload passes live and exported to ShaderReadOnly even if a warm-up
-                // frame has no consumer pass reading the pool arrays yet.
-                frame.MarkOutput(published.ColorPool, RenderGraph::RGImageLayout::ShaderReadOnly);
-                frame.MarkOutput(published.NormalPool, RenderGraph::RGImageLayout::ShaderReadOnly);
-                frame.MarkOutput(published.OrmPool, RenderGraph::RGImageLayout::ShaderReadOnly);
-            }
-
-            pool.PendingBatches.push_back(std::move(batch));
-            pool.DeclaredFrame = &frame;
-            pool.DeclaredFrameIndex = frameIndex;
-            pool.DeclaredInputs = published;
-            needPublishToServices = true;
-
-            // Release m_Mutex BEFORE frame.AddPass because RGFrame::AddPass invokes the setup
-            // callback synchronously on this thread (and must never re-enter m_Mutex).
-            lock.unlock();
-
-            const auto pass = frame.AddPass(
-                passName.c_str(), Rendering::PassPhase::kEarlySetup,
-                [published, hasTextureUploads, uploadLayers = std::move(uploadLayers)](
-                    RenderGraph::RGPassBuilder& builder)
+                RenderGraph::RGUploadRing::Alloc tableUpload{};
+                if (!skipTableUpload)
                 {
-                    builder.Write(published.PageTable, RenderGraph::RGBufferWrite::CopyDst);
-                    for (const uint32_t layer : uploadLayers)
+                    tableUpload = frame.AllocUpload(slice.ByteSize, 256u);
+                    if (!tableUpload.Valid())
                     {
-                        const RenderGraph::RGRange range{0u, 1u, layer, 1u};
-                        builder.Write(published.ColorPool, RenderGraph::RGTextureWrite::CopyDst,
-                                      range);
-                        builder.Write(published.NormalPool, RenderGraph::RGTextureWrite::CopyDst,
-                                      range);
-                        builder.Write(published.OrmPool, RenderGraph::RGTextureWrite::CopyDst,
-                                      range);
-                    }
-                    if (hasTextureUploads)
-                        builder.PreventCulling();
-                },
-                [this, poolGen, batchId, frameIndex, published, tableUpload](
-                    RenderGraph::RGContext& context)
-                {
-                    ExecuteUploadBatch(poolGen, batchId, frameIndex, published, tableUpload,
-                                       context);
-                });
-
-            if (!pass.IsValid())
-            {
-                lock.lock();
-                if (std::shared_ptr<PoolContext> relocked = FindPoolByGenerationLocked(poolGen))
-                {
-                    if (relocked->DeclaredFrame == &frame &&
-                        relocked->DeclaredFrameIndex == frameIndex)
-                    {
-                        relocked->DeclaredFrame = nullptr;
-                        relocked->DeclaredFrameIndex = 0;
-                        relocked->DeclaredInputs = {};
-                    }
-                    std::erase_if(
-                        relocked->PendingBatches,
-                        [&relocked, batchId, &buffersToDestroy](PendingFrameBatch& pendingBatch)
+                        for (const auto& fineUpload : batch.FineUploads)
                         {
-                            if (pendingBatch.BatchId != batchId)
-                                return false;
-                            for (const auto& fineUpload : pendingBatch.FineUploads)
-                            {
-                                relocked->Residency.CancelPendingUpload(fineUpload.Key,
-                                                                        fineUpload.SlotGeneration);
-                            }
-                            for (const auto stagingBuffer : pendingBatch.StagingBuffers)
-                                buffersToDestroy.push_back(stagingBuffer);
-                            pendingBatch.FineUploads.clear();
-                            pendingBatch.TailUploads.clear();
-                            pendingBatch.StagingBuffers.clear();
-                            return pendingBatch.RetiredTableBuffers.empty() &&
-                                   pendingBatch.RetiredPools.empty();
-                        });
+                            pool.Residency.CancelPendingUpload(fineUpload.Key,
+                                                               fineUpload.SlotGeneration);
+                        }
+                        batch.FineUploads.clear();
+                        batch.TailUploads.clear();
+                        if (!batch.RetiredTableBuffers.empty() || !batch.RetiredPools.empty())
+                            pool.PendingBatches.push_back(std::move(batch));
+                        return {};
+                    }
+                    pool.ActiveUploadRingBytes += slice.ByteSize;
                 }
-                needPublishToServices = false;
-                published = {};
+
+                const uint64_t batchId = batch.BatchId;
+                const std::string passName = "VirtualMaterial.Upload" + suffix;
+
+                std::vector<uint32_t> uploadLayers;
+                uploadLayers.reserve(batch.TailUploads.size() + batch.FineUploads.size());
+                for (const auto& tailUpload : batch.TailUploads)
+                    uploadLayers.push_back(tailUpload.PhysicalLayer);
+                for (const auto& fineUpload : batch.FineUploads)
+                    uploadLayers.push_back(fineUpload.PhysicalLayer);
+
+                if (hasGpuWork)
+                {
+                    // Keep upload/migration passes live and exported to ShaderReadOnly even on warm-up frames.
+                    frame.MarkOutput(published.ColorPool, RenderGraph::RGImageLayout::ShaderReadOnly);
+                    frame.MarkOutput(published.NormalPool, RenderGraph::RGImageLayout::ShaderReadOnly);
+                    frame.MarkOutput(published.OrmPool, RenderGraph::RGImageLayout::ShaderReadOnly);
+                }
+
+                pool.PendingBatches.push_back(std::move(batch));
+                pool.DeclaredFrame = &frame;
+                pool.DeclaredFrameIndex = frameIndex;
+                pool.DeclaredInputs = published;
+                needPublishToServices = true;
+
+                // Release m_Mutex BEFORE frame.AddPass because RGFrame::AddPass invokes setup synchronously.
+                lock.unlock();
+
+                const auto pass = frame.AddPass(
+                    passName.c_str(), Rendering::PassPhase::kEarlySetup,
+                    [published, hasGpuWork, skipTableUpload,
+                     uploadLayers = std::move(uploadLayers)](RenderGraph::RGPassBuilder& builder)
+                    {
+                        if (!skipTableUpload)
+                            builder.Write(published.PageTable, RenderGraph::RGBufferWrite::CopyDst);
+                        for (const uint32_t layer : uploadLayers)
+                        {
+                            const RenderGraph::RGRange range{0u, 1u, layer, 1u};
+                            builder.Write(published.ColorPool,
+                                          RenderGraph::RGTextureWrite::CopyDst, range);
+                            builder.Write(published.NormalPool,
+                                          RenderGraph::RGTextureWrite::CopyDst, range);
+                            builder.Write(published.OrmPool,
+                                          RenderGraph::RGTextureWrite::CopyDst, range);
+                        }
+                        if (hasGpuWork)
+                            builder.PreventCulling();
+                    },
+                    [this, poolGen, batchId, frameIndex, published, tableUpload](
+                        RenderGraph::RGContext& context)
+                    {
+                        ExecuteUploadBatch(poolGen, batchId, frameIndex, published, tableUpload,
+                                           context);
+                    });
+
+                if (!pass.IsValid())
+                {
+                    lock.lock();
+                    if (std::shared_ptr<PoolContext> relocked =
+                            FindPoolByGenerationLocked(poolGen))
+                    {
+                        if (relocked->DeclaredFrame == &frame &&
+                            relocked->DeclaredFrameIndex == frameIndex)
+                        {
+                            relocked->DeclaredFrame = nullptr;
+                            relocked->DeclaredFrameIndex = 0;
+                            relocked->DeclaredInputs = {};
+                        }
+                        std::erase_if(
+                            relocked->PendingBatches,
+                            [&relocked, batchId, &buffersToDestroy](PendingFrameBatch& pendingBatch)
+                            {
+                                if (pendingBatch.BatchId != batchId)
+                                    return false;
+                                for (const auto& fineUpload : pendingBatch.FineUploads)
+                                {
+                                    relocked->Residency.CancelPendingUpload(
+                                        fineUpload.Key, fineUpload.SlotGeneration);
+                                }
+                                for (const auto stagingBuffer : pendingBatch.StagingBuffers)
+                                    buffersToDestroy.push_back(stagingBuffer);
+                                pendingBatch.FineUploads.clear();
+                                pendingBatch.TailUploads.clear();
+                                pendingBatch.StagingBuffers.clear();
+                                return pendingBatch.RetiredTableBuffers.empty() &&
+                                       pendingBatch.RetiredPools.empty();
+                            });
+                    }
+                    needPublishToServices = false;
+                    published = {};
+                }
             }
         }
     }
@@ -1656,6 +2663,14 @@ void VirtualMaterialRenderFeature::ExecuteUploadBatch(
     if (!targetBatch || targetBatch->Committed)
         return;
 
+    if (targetBatch->MigrationSource && !targetBatch->MigrationLayers.empty())
+    {
+        pool.Pool.RecordLayerMigrationFrom(*context.Cmd, *targetBatch->MigrationSource,
+                                           targetBatch->MigrationLayers);
+        targetBatch->MigrationSource->ForgetHandlesForDeviceRebuild();
+        targetBatch->MigrationSource.reset();
+    }
+
     for (const auto& tailUpload : targetBatch->TailUploads)
     {
         if (pool.Pool.RecordStagedPageUpload(
@@ -1684,38 +2699,48 @@ void VirtualMaterialRenderFeature::ExecuteUploadBatch(
 
     pool.Residency.EndFramePublish(frameIndex);
 
-    std::vector<uint32_t> words;
-    std::vector<PageStreaming::VirtualMaterialPackedBundleRange> packedRanges;
-    if (pool.Residency.PageTables().PackFrameTableWordsWithDirectory(words, packedRanges,
-                                                                     frameIndex) &&
-        !words.empty())
+    if (!targetBatch->SkipTableUpload && tableUpload.Valid())
     {
-        const uint64_t byteCount = std::min<uint64_t>(
-            static_cast<uint64_t>(words.size()) * sizeof(uint32_t), published.PageTableBytes);
-        std::memcpy(tableUpload.Ptr, words.data(), byteCount);
-        const Rendering::BufferHandle dstBuffer = context.GetBuffer(published.PageTable);
-        if (dstBuffer.IsValid())
+        std::vector<uint32_t> words;
+        std::vector<PageStreaming::VirtualMaterialPackedBundleRange> packedRanges;
+        if (pool.Residency.PageTables().PackFrameTableWordsWithDirectory(
+                words, packedRanges, frameIndex, static_cast<uint32_t>(pool.DebugMode),
+                pool.MipBias) &&
+            !words.empty())
         {
-            context.Cmd->CopyBuffer(tableUpload.Buffer, dstBuffer, byteCount, tableUpload.Offset,
-                                    published.PageTableOffset);
+            const uint64_t byteCount = std::min<uint64_t>(
+                static_cast<uint64_t>(words.size()) * sizeof(uint32_t), published.PageTableBytes);
+            std::memcpy(tableUpload.Ptr, words.data(), byteCount);
+            const Rendering::BufferHandle dstBuffer = context.GetBuffer(published.PageTable);
+            if (dstBuffer.IsValid())
+            {
+                context.Cmd->CopyBuffer(tableUpload.Buffer, dstBuffer, byteCount,
+                                        tableUpload.Offset, published.PageTableOffset);
+            }
+            pool.ActiveBundleRanges.Clear();
+            for (const auto& range : packedRanges)
+            {
+                pool.ActiveBundleRanges.InsertOrAssign(
+                    range.BundleId, VirtualMaterialGpuBundleTableRange{
+                                        range.BundleId, range.FirstWord, range.WordCount});
+            }
+            const uint32_t ringSlot =
+                pool.Pool.RingSlotCount() > 0u
+                    ? (static_cast<uint32_t>(frameIndex) % pool.Pool.RingSlotCount())
+                    : 0u;
+            if (ringSlot < pool.SlotTableVersions.size())
+                pool.SlotTableVersions[ringSlot] = pool.Residency.PageTableVersion();
         }
-        pool.ActiveBundleRanges.Clear();
-        for (const auto& range : packedRanges)
+        else
         {
-            pool.ActiveBundleRanges.InsertOrAssign(
-                range.BundleId, VirtualMaterialGpuBundleTableRange{
-                                    range.BundleId, range.FirstWord, range.WordCount});
-        }
-    }
-    else
-    {
-        const Rendering::BufferHandle dstBuffer = context.GetBuffer(published.PageTable);
-        const uint32_t zeroHeader[4]{};
-        std::memcpy(tableUpload.Ptr, zeroHeader, sizeof(zeroHeader));
-        if (dstBuffer.IsValid())
-        {
-            context.Cmd->CopyBuffer(tableUpload.Buffer, dstBuffer, sizeof(zeroHeader),
-                                    tableUpload.Offset, published.PageTableOffset);
+            const Rendering::BufferHandle dstBuffer = context.GetBuffer(published.PageTable);
+            const uint32_t zeroHeader[4]{};
+            std::memcpy(tableUpload.Ptr, zeroHeader, sizeof(zeroHeader));
+            if (dstBuffer.IsValid())
+            {
+                context.Cmd->CopyBuffer(tableUpload.Buffer, dstBuffer, sizeof(zeroHeader),
+                                        tableUpload.Offset, published.PageTableOffset);
+            }
         }
     }
 
@@ -1742,6 +2767,8 @@ VirtualMaterialDiagnosticsReport VirtualMaterialRenderFeature::ReportDiagnostics
         diag.SharedPool = pool.IsShared;
         diag.PoolInitialized = pool.Pool.IsInitialized();
         diag.UseConventionalFallback = pool.Residency.PoolPlan().UseConventionalFallback;
+        diag.DebugMode = pool.DebugMode;
+        diag.MipBias = pool.MipBias;
         diag.PhysicalLayers = pool.Pool.PhysicalLayers();
         diag.FineLayers = pool.AllocatedFineLayers;
         diag.TailLayers = pool.AllocatedTailLayers;
@@ -1757,6 +2784,12 @@ VirtualMaterialDiagnosticsReport VirtualMaterialRenderFeature::ReportDiagnostics
         }
         diag.TotalPagesUploaded = pool.TotalPagesUploaded;
         diag.TotalFeedbackRequestsProcessed = pool.TotalFeedbackRequestsProcessed;
+        diag.SkippedUnchangedTableUploads = pool.SkippedUnchangedTableUploads;
+        diag.PoolMigrationCount = pool.PoolMigrationCount;
+        {
+            std::lock_guard fetchLock(m_FetchMutex);
+            diag.AsyncFetchesInFlight = m_FetchesInFlight;
+        }
         diag.ActiveUploadRingBytes = pool.ActiveUploadRingBytes;
         diag.EstimatedPoolVramBytes =
             pool.Pool.IsInitialized()

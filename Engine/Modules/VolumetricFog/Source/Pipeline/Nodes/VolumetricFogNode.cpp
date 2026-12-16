@@ -96,4 +96,34 @@ void VolumetricFogNode::DeclareForView(ViewDeclare& d)
     feature->DeclareForView(d, sceneColor, depthForFog);
 }
 
+void VolumetricFogNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    auto* feature = ahead.Services.GetFeature<VolumetricFogRenderer>();
+    if (!device || !feature || !feature->IsInitialized() || ahead.View.worldPaused)
+        return;
+
+    const auto& pp = ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    VolumetricFogSettings settings = ToVolumetricFogSettings(pp);
+    const auto localVolumes =
+        ahead.Services.GetEffectiveVolumetricFogVolumes(ahead.View.id, ahead.View.worldId);
+    settings.localVolumes.assign(localVolumes.begin(), localVolumes.end());
+    if (!settings.localVolumes.empty() && !settings.isGlobal)
+    {
+        settings.density = 0.0f;
+        settings.isGlobal = true;
+    }
+    settings.enabled = settings.enabled || !settings.localVolumes.empty();
+    if (!settings.enabled)
+        return;
+
+    m_PostWorldDepthResolve.RequestPipelinesAhead(ahead);
+    std::optional<PipelineFormatKey> compositeKey = ahead.SingleColorTargetKey(m_OutputRef);
+    if (!compositeKey)
+        compositeKey = ahead.SingleColorTargetKey(Names::View::Resolve);
+    if (!compositeKey)
+        compositeKey = ahead.SingleColorTargetKey(Names::View::Color);
+    feature->RequestPipelinesAhead(*device, settings, compositeKey);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

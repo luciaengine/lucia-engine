@@ -99,6 +99,36 @@ bool RenderScaleUpscaleNode::LoadShaders(IDevice* device)
     return m_UpscalePipelineId.IsValid() && m_DepthUpsample.EnsureLoaded(device);
 }
 
+std::shared_ptr<RenderScaleUpscaleNode::ViewSpatialUpscaler> RenderScaleUpscaleNode::AcquireSpatialUpscaler(
+    IDevice& device, uint32_t viewId, const SpatialUpscalerDesc& desc)
+{
+    if (const auto* existing = m_SpatialUpscalers.Find(viewId); existing != nullptr && (*existing)->Desc == desc)
+    {
+        if (!(*existing)->Failed)
+            return *existing;
+        m_RefusedDesc = desc;
+        m_HasRefusedDesc = true;
+        return nullptr;
+    }
+    if (m_HasRefusedDesc && m_RefusedDesc == desc)
+        return nullptr;
+
+    auto upscaler = device.CreateSpatialUpscaler(desc);
+    if (!upscaler)
+    {
+        m_RefusedDesc = desc;
+        m_HasRefusedDesc = true;
+        m_SpatialUpscalers.Erase(viewId);
+        return nullptr;
+    }
+
+    auto entry = std::make_shared<ViewSpatialUpscaler>();
+    entry->Desc = desc;
+    entry->Upscaler = std::shared_ptr<ISpatialUpscaler>(std::move(upscaler));
+    m_SpatialUpscalers.GetOrInsert(viewId) = entry;
+    return entry;
+}
+
 void RenderScaleUpscaleNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture input = d.ResolveTexture(m_InputKey);
@@ -134,23 +164,6 @@ void RenderScaleUpscaleNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
-    if (!LoadShaders(d.Services.GetDevice()))
-    {
-        // Stitched through: the internal-res image reaches the display-res
-        // consumers, which magnify it bilinearly — soft but on screen. Retries
-        // next frame.
-        if (!m_WarnedShadersUnstaged)
-        {
-            m_WarnedShadersUnstaged = true;
-            Logger::Log::Warning("RenderScaleUpscaleNode '{}': upscale shaders not staged yet; "
-                                 "the internal-resolution crossing is bilinear passthrough until "
-                                 "they load",
-                                 m_Id);
-        }
-        stitchThrough();
-        return;
-    }
-
     // The output resolves through the blueprint, whose declaration carries
     // extent.basis "output" — that is what places this node on the display side
     // of the boundary. A render-basis output would make the node a no-op copy.
@@ -178,6 +191,71 @@ void RenderScaleUpscaleNode::DeclareForView(ViewDeclare& d)
 
     const uint32_t outW = d.OutputWidth;
     const uint32_t outH = d.OutputHeight;
+    IDevice* device = d.Services.GetDevice();
+    const bool canUseDeviceSpatial =
+        device != nullptr &&
+        (inDesc.Usage & static_cast<uint32_t>(TextureUsage::ShaderResource)) != 0 &&
+        (outDesc.Usage & static_cast<uint32_t>(TextureUsage::UnorderedAccess)) != 0;
+    if (canUseDeviceSpatial)
+    {
+        SpatialUpscalerDesc desc{};
+        desc.InputWidth = inDesc.Width;
+        desc.InputHeight = inDesc.Height;
+        desc.OutputWidth = outW;
+        desc.OutputHeight = outH;
+        desc.ColorFormat = static_cast<TextureFormat>(inDesc.Format);
+        desc.OutputFormat = static_cast<TextureFormat>(outDesc.Format);
+        desc.ColorMode = SpatialUpscalerColorMode::HDR;
+
+        if (const auto upscaler = AcquireSpatialUpscaler(*device, static_cast<uint32_t>(d.View.id), desc))
+        {
+            const bool depthLoaded = m_DepthUpsample.EnsureLoaded(device);
+            d.Frame.AddComputePass(
+                d.PassName("MetalFXSpatialUpscale").c_str(), Rendering::PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    p.Read(input, RenderGraph::RGTextureRead::Sampled);
+                    p.Write(outColor, RenderGraph::RGTextureWrite::Storage);
+                },
+                [upscaler, input, outColor](RenderGraph::RGContext& ctx)
+                {
+                    if (ctx.Cmd == nullptr || upscaler->Failed)
+                        return;
+                    SpatialUpscalerFrame frame{};
+                    frame.Color = ctx.GetTexture(input);
+                    frame.Output = ctx.GetTexture(outColor);
+                    if (!frame.Color.IsValid() || !frame.Output.IsValid() || !upscaler->Upscaler->Encode(*ctx.Cmd, frame))
+                        upscaler->Failed = true;
+                });
+
+            d.PublishTexture(m_OutputKey, outColor);
+            d.PublishTexture(Names::View::Resolve, d.ViewOutputColor);
+            if (depthLoaded)
+            {
+                const bool multisampledRaster = d.Frame.Graph().ResourceDesc(d.ViewDepth.Id).SampleCount > 1;
+                m_DepthUpsample.Declare(d.Frame, multisampledRaster ? d.ViewDepthResolved : d.ViewDepth,
+                                        d.ViewOutputDepth, outW, outH, d.PassName("RenderScaleDepthUpsample"));
+            }
+            return;
+        }
+    }
+
+    if (!LoadShaders(device))
+    {
+        // Stitched through: the internal-res image reaches the display-res
+        // consumers, which magnify it bilinearly — soft but on screen. Retries
+        // next frame.
+        if (!m_WarnedShadersUnstaged)
+        {
+            m_WarnedShadersUnstaged = true;
+            Logger::Log::Warning("RenderScaleUpscaleNode '{}': upscale shaders not staged yet; "
+                                 "the internal-resolution crossing is bilinear passthrough until "
+                                 "they load",
+                                 m_Id);
+        }
+        stitchThrough();
+        return;
+    }
     d.Frame.AddPass(
         d.PassName("SpatialUpscale").c_str(), Rendering::PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& p)
@@ -243,6 +321,20 @@ void RenderScaleUpscaleNode::DeclareForView(ViewDeclare& d)
     const bool multisampledRaster = d.Frame.Graph().ResourceDesc(d.ViewDepth.Id).SampleCount > 1;
     m_DepthUpsample.Declare(d.Frame, multisampledRaster ? d.ViewDepthResolved : d.ViewDepth, d.ViewOutputDepth,
                             outW, outH, d.PassName("RenderScaleDepthUpsample"));
+}
+
+void RenderScaleUpscaleNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused || ahead.OutputWidth == 0 || ahead.OutputHeight == 0 ||
+        ahead.RenderWidth == 0 || ahead.RenderHeight == 0 ||
+        (ahead.OutputWidth == ahead.RenderWidth && ahead.OutputHeight == ahead.RenderHeight))
+        return;
+    if (!LoadShaders(device))
+        return;
+    if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey))
+        device->RequestGraphicsPipeline(m_UpscalePipelineId, *key);
+    m_DepthUpsample.RequestPipelineAhead(*device, false, ahead.DepthFormat());
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

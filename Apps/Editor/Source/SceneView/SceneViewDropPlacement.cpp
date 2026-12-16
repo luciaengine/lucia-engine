@@ -164,7 +164,8 @@ bool IsPlacedModelFile(const std::filesystem::path& file)
 {
     const std::string extension = LowerCaseExtension(file);
     return extension == ".glb" || extension == ".gltf" || extension == ".obj" || extension == ".fbx" ||
-           extension == ".gecluster";
+           extension == ".stl" || extension == ".ply" || extension == ".sog" || extension == ".dae" ||
+           extension == ".usda" || extension == ".gecluster";
 }
 
 std::string DescribeUnplaceableFile(const std::filesystem::path& file)

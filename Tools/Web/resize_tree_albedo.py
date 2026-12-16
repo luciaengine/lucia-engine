@@ -12,12 +12,20 @@ the runtime looks up, so no asset path change.
 from __future__ import annotations
 
 import argparse
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 try:
     from PIL import Image
+    HAS_PIL = True
 except ImportError:
+    Image = None
+    HAS_PIL = False
+
+kUseSips = (not HAS_PIL) and (sys.platform == "darwin") and (shutil.which("sips") is not None)
+if not HAS_PIL and not kUseSips:
     sys.stderr.write("resize_tree_albedo.py needs Pillow (pip install pillow)\n")
     sys.exit(1)
 
@@ -42,15 +50,25 @@ kBarkAlbedo = (
 
 def ResizeAlbedo(src: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(src) as image:
-        image.load()
-        if image.size != (kSize, kSize):
-            image = image.resize((kSize, kSize), Image.Resampling.LANCZOS)
-        suffix = src.suffix.lower()
-        if suffix in (".jpg", ".jpeg"):
-            image.convert("RGB").save(dest, "JPEG", quality=kJpegQuality, optimize=True)
-        else:
-            image.save(dest, "PNG", optimize=True)
+    suffix = src.suffix.lower()
+    if HAS_PIL:
+        with Image.open(src) as image:
+            image.load()
+            if image.size != (kSize, kSize):
+                image = image.resize((kSize, kSize), Image.Resampling.LANCZOS)
+            if suffix in (".jpg", ".jpeg"):
+                image.convert("RGB").save(dest, "JPEG", quality=kJpegQuality, optimize=True)
+            else:
+                image.save(dest, "PNG", optimize=True)
+        return
+
+    cmd = ["sips", "-z", str(kSize), str(kSize), "-s", "format"]
+    if suffix in (".jpg", ".jpeg"):
+        cmd += ["jpeg", "-s", "formatOptions", str(kJpegQuality)]
+    else:
+        cmd += ["png"]
+    cmd += [str(src), "--out", str(dest)]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
 
 def Main() -> int:

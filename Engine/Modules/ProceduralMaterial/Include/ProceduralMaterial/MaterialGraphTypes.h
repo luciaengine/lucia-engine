@@ -3,10 +3,12 @@
 
 #pragma once
 
+#include "Mathematics/Vector2.h"
+#include "Mathematics/Vector3.h"
+#include "Types/Color.h"
 #include "Types/FlatMap.h"
 #include "Types/Types.h"
 
-#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -33,7 +35,7 @@ enum class GraphParamKind : uint8
 struct GradientStop
 {
     float32 Position = 0.0f;
-    std::array<float32, 4> Color{0.0f, 0.0f, 0.0f, 1.0f};
+    ColorLinear Color{0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 struct GraphParamValue
@@ -43,7 +45,7 @@ struct GraphParamValue
     int32 IntValue = 0;
     bool BoolValue = false;
     std::string ChoiceValue;
-    std::array<float32, 4> ColorValue{0.0f, 0.0f, 0.0f, 1.0f};
+    ColorLinear ColorValue{0.0f, 0.0f, 0.0f, 1.0f};
     std::vector<GradientStop> StopsValue;
 };
 
@@ -91,17 +93,17 @@ struct GraphLink
 
 struct MaterialBakeSettings
 {
-    std::array<float32, 4> BaseColor{1.0f, 1.0f, 1.0f, 1.0f};
+    ColorLinear BaseColor{1.0f, 1.0f, 1.0f, 1.0f};
     float32 Metallic = 0.0f;
     float32 Roughness = 0.5f;
-    std::array<float32, 3> Emissive{0.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 Emissive{0.0f, 0.0f, 0.0f};
     float32 EmissiveStrength = 1.0f;
     float32 NormalScale = 1.0f;
     float32 OcclusionStrength = 1.0f;
     float32 Alpha = 1.0f;
     float32 AlphaCutoff = 0.5f;
     bool DoubleSided = false;
-    std::array<float32, 2> WorldSizeMeters{1.0f, 1.0f};
+    Mathematics::Vector2 WorldSizeMeters{1.0f, 1.0f};
     float32 Parallax = 0.0f;
 };
 
@@ -146,12 +148,12 @@ struct MaterialImageBuffer
 
     static MaterialImageBuffer CreateValue(uint32 width, uint32 height, float32 fill = 0.0f);
     static MaterialImageBuffer CreateColor(uint32 width, uint32 height,
-                                           std::array<float32, 4> fill = {0.0f, 0.0f, 0.0f, 1.0f});
+                                           ColorLinear fill = {0.0f, 0.0f, 0.0f, 1.0f});
 
     float32 SampleWrappedValue(float32 u, float32 v) const;
-    std::array<float32, 4> SampleWrappedColor(float32 u, float32 v) const;
+    ColorLinear SampleWrappedColor(float32 u, float32 v) const;
     float32 ValueAt(uint32 x, uint32 y) const;
-    std::array<float32, 4> ColorAt(uint32 x, uint32 y) const;
+    ColorLinear ColorAt(uint32 x, uint32 y) const;
 };
 
 } // namespace GameEngine::ProceduralMaterial

@@ -8,6 +8,7 @@
 #include "Engine/Rendering/Pipeline/ViewMotionVectors.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TemporalSuperResolutionFeature.h"
 
 #include "Logger/Logger.h"
 #include "Mathematics/MatrixOps.h"
@@ -328,8 +329,15 @@ bool TemporalAANode::DeclareResolve(ViewDeclare& d)
     const bool prevCameraValid = state->PrevValid && state->PrevFrameStamp == vh.LastWrittenFrame;
     const uint32_t parity = static_cast<uint32_t>(vh.HistoryFrame & 1ull);
 
-    if (taau && DeclareDeviceUpscale(d, *state, input, w, h, outW, outH))
-        return true;
+    if (taau)
+    {
+        if (Passes::IsTemporalSuperResolutionEnabled() &&
+            DeclareTemporalSuperResolution(d, *state, input, w, h, outW, outH))
+            return true;
+        if (!Passes::IsTemporalSuperResolutionEnabled() &&
+            DeclareDeviceUpscale(d, *state, input, w, h, outW, outH))
+            return true;
+    }
     m_DeviceUpscale.Forget(static_cast<uint32_t>(d.View.id));
 
     // ── Resources ──────────────────────────────────────────────────────────
@@ -640,6 +648,7 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     inputs.Color = input;
     inputs.Depth = d.ViewDepthResolved;
     inputs.Motion = motion;
+    inputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
     inputs.Output = outColor;
     inputs.Exposure = exposure;
     inputs.RenderWidth = renderWidth;
@@ -677,6 +686,112 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     vh.RenderHeight = renderHeight;
     vh.Content = content;
     vh.DeviceUpscaled = true;
+    return true;
+}
+
+bool TemporalAANode::DeclareTemporalSuperResolution(
+    ViewDeclare& d, const ViewRegistry::ViewAntiAliasing& state,
+    RenderGraph::RGTexture input, uint32_t renderWidth, uint32_t renderHeight,
+    uint32_t outWidth, uint32_t outHeight)
+{
+    IDevice* device = d.Services.GetDevice();
+    if (device == nullptr || !d.ViewDepthResolved.IsValid())
+        return false;
+
+    const uint32_t viewId = static_cast<uint32_t>(d.View.id);
+    ViewHistory& vh = m_ViewHistory.GetOrInsert(viewId);
+    const uint64_t frameIndex = d.Frame.FrameIndex();
+    const bool prevCameraValid = state.PrevValid && state.PrevFrameStamp == vh.LastWrittenFrame;
+    const uint32_t parity = static_cast<uint32_t>(vh.HistoryFrame & 1ull);
+
+    const std::string base = "TAA.View" + std::to_string(viewId);
+    TextureDesc histDesc{};
+    histDesc.width = outWidth;
+    histDesc.height = outHeight;
+    histDesc.mipLevels = 1;
+    histDesc.arrayLayers = 1;
+    histDesc.sampleCount = 1;
+    histDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    histDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                           TextureUsage::TransferSrc);
+    histDesc.persistent = true;
+    histDesc.debugName = "TSR.History";
+
+    const RenderGraph::RGTexture historyWrite =
+        d.Frame.ImportPersistentTexture((base + ".TSRHistory" + std::to_string(parity)).c_str(), histDesc);
+    bool historyReadFresh = false;
+    const RenderGraph::RGTexture historyRead =
+        d.Frame.ImportPersistentTexture((base + ".TSRHistory" + std::to_string(parity ^ 1u)).c_str(), histDesc,
+                                        &historyReadFresh);
+
+    TextureDesc outDesc = histDesc;
+    outDesc.debugName = "TAA.Output";
+    const RenderGraph::RGTexture outColor =
+        d.Frame.ImportPersistentTexture((base + ".Output").c_str(), outDesc);
+    const RenderGraph::RGTexture motion = m_MotionVectors.Declare(d);
+    if (!historyWrite.IsValid() || !historyRead.IsValid() || !outColor.IsValid() || !motion.IsValid())
+        return false;
+
+    const bool historyValid =
+        ComputeHistoryValid(vh.LastWrittenFrame, frameIndex, vh.OutWidth, vh.OutHeight, outWidth, outHeight,
+                            prevCameraValid, historyReadFresh);
+
+    const TemporalReprojection reprojection =
+        ResolveReprojection(state.CurrCamera, state.PrevCamera, state.PrevValid);
+    const Matrix4x4 invVp = Mathematics::Inverse(reprojection.CurrentViewProj);
+
+    TemporalSuperResolutionInputs tsrInputs{};
+    tsrInputs.ColorInput = input;
+    tsrInputs.DepthInput = d.ViewDepthResolved;
+    tsrInputs.MotionVectors = motion;
+    tsrInputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
+    tsrInputs.PrevHistory = historyRead;
+    tsrInputs.RenderWidth = renderWidth;
+    tsrInputs.RenderHeight = renderHeight;
+    tsrInputs.OutputWidth = outWidth;
+    tsrInputs.OutputHeight = outHeight;
+    tsrInputs.HasCameraMatrices = true;
+    std::memcpy(&tsrInputs.InvViewProj, invVp.Data(), sizeof(float) * 16);
+    std::memcpy(&tsrInputs.PrevViewProj, reprojection.PreviousViewProj.Data(), sizeof(float) * 16);
+
+    TemporalSuperResolutionSettings tsrSettings{};
+    tsrSettings.Enabled = true;
+    tsrSettings.JitterX = state.JitterX;
+    tsrSettings.JitterY = -state.JitterY;
+    tsrSettings.BaseHistoryBlend = 0.90f;
+    tsrSettings.ReactiveScale = 1.0f;
+    tsrSettings.VarianceClipGamma = 1.25f;
+    tsrSettings.EnableRcas = true;
+    tsrSettings.Sharpness = 0.35f;
+    tsrSettings.ResetHistory = !historyValid;
+
+    auto& feature = d.Services.EnsureFeature<TemporalSuperResolutionFeature>();
+    const auto outputs =
+        feature.DeclarePasses(d.Frame, *device, tsrInputs, tsrSettings, outColor, historyWrite);
+    if (!outputs.UpscaledColor.IsValid())
+        return false;
+
+    const auto* viewDesc = d.Services.Views().FindViewDesc(d.View.id);
+    const uint64_t worldId = viewDesc != nullptr ? viewDesc->worldId : 0u;
+    const ViewContentStamp content = ViewContentStamp::Capture(d.Services, worldId);
+
+    d.MarkPreExposed(outColor);
+    d.MarkPreExposed(historyWrite);
+    d.MarkPreExposed(historyRead);
+    d.Frame.MarkPersistentTextureInitialized(historyWrite);
+    d.PublishTexture(m_OutputKey, outColor);
+    d.PublishTexture(Names::View::Resolve, d.ViewOutputColor);
+    m_DepthUpsample.Declare(d.Frame, d.ViewDepth, d.ViewOutputDepth, outWidth, outHeight,
+                            d.PassName("TAAUDepthUpsample"));
+
+    vh.HistoryFrame++;
+    vh.LastWrittenFrame = frameIndex;
+    vh.OutWidth = outWidth;
+    vh.OutHeight = outHeight;
+    vh.RenderWidth = renderWidth;
+    vh.RenderHeight = renderHeight;
+    vh.Content = content;
+    vh.DeviceUpscaled = false;
     return true;
 }
 
@@ -804,6 +919,32 @@ void TemporalAANode::LoadTaauShaders(IDevice* device)
     const bool depthUpOk = m_DepthUpsample.EnsureLoaded(device);
 
     m_TaauShadersLoaded = upscaleOk && depthUpOk;
+}
+
+void TemporalAANode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused)
+        return;
+    const auto* taa = ahead.Services.Views().FindViewAntiAliasing(ahead.View.id);
+    if (taa == nullptr || taa->Mode != AntiAliasingMode::TAA ||
+        ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+        return;
+    LoadShaders(device);
+    if (!m_ShadersLoaded)
+        return;
+    const bool taau = ahead.OutputWidth > 0 && ahead.OutputHeight > 0 &&
+                      (ahead.OutputWidth != ahead.RenderWidth || ahead.OutputHeight != ahead.RenderHeight);
+    if (taau)
+    {
+        LoadTaauShaders(device);
+        if (m_UpscalePipelineId.IsValid())
+            device->RequestComputePipeline(m_UpscalePipelineId);
+        m_DepthUpsample.RequestPipelineAhead(*device, false, ahead.DepthFormat());
+        return;
+    }
+    if (m_ResolvePipelineId.IsValid())
+        device->RequestComputePipeline(m_ResolvePipelineId);
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

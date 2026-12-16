@@ -1,0 +1,103 @@
+#version 460
+#extension GL_EXT_ray_query : require
+
+#include "Includes/restir_di_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 1) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoMetallic;
+
+layout(std430, set = 0, binding = 3) readonly buffer LightBuffer
+{
+    uvec4 header;
+    RestirLight lights[];
+} uLights;
+
+layout(std430, set = 0, binding = 4) readonly buffer ReservoirBuffer
+{
+    RestirReservoir reservoirs[];
+} uReservoirs;
+
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uDirectOut;
+
+layout(set = 0, binding = 6) uniform sampler2D uShadowMask;
+
+layout(set = 0, binding = 7, std140) uniform RestirVisibilityBlock
+{
+    mat4 viewProj;
+    vec4 shadowParams;
+    uvec4 shadowCounts;
+} uVisParams;
+
+layout(set = 0, binding = 8) uniform accelerationStructureEXT uTlas;
+
+layout(push_constant) uniform RestirResolvePC
+{
+    uint width;
+    uint height;
+    uint _pad0;
+    uint _pad1;
+} pc;
+
+float GE_RestirTraceRayQueryShadow(vec3 origin, vec3 normal, vec3 lightPos, float bias)
+{
+    const vec3 rayOrigin = origin + normal * max(bias, 1e-4);
+    const vec3 toLight = lightPos - rayOrigin;
+    const float dist = length(toLight);
+    if (dist <= 1e-3)
+        return 1.0;
+
+    const vec3 dir = toLight / dist;
+    const float tMax = max(dist - bias, 1e-3);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xFFu, rayOrigin, 1e-3,
+                          dir, tMax);
+    while (rayQueryProceedEXT(rq))
+    {
+    }
+    return (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
+        return;
+
+    const vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    const vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
+    const vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
+    const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
+    const RestirReservoir r = uReservoirs.reservoirs[pixelIdx];
+    const uint lightCount = uLights.header.x;
+    const float nLen = length(nr.xyz);
+
+    vec3 radiance = vec3(0.0);
+    if (wd.w > 0.0 && nLen > 0.1 && r.lightIndex != kRestirInvalidLight &&
+        r.lightIndex < lightCount && r.unbiasedWeightW > 0.0)
+    {
+        const vec3 curN = nr.xyz / nLen;
+        float vis = 1.0;
+        if (uVisParams.shadowParams.x > 0.5)
+            vis *= clamp(texelFetch(uShadowMask, pixel, 0).r, 0.0, 1.0);
+        if (uVisParams.shadowCounts.y != 0u && vis > 0.001)
+        {
+            vis *= GE_RestirTraceRayQueryShadow(
+                wd.xyz, curN, uLights.lights[r.lightIndex].posRange.xyz,
+                uintBitsToFloat(uVisParams.shadowCounts.z));
+        }
+        else if (uVisParams.shadowParams.y > 0.5 && vis > 0.001)
+        {
+            vis *= GE_RestirTraceScreenShadow(
+                uWorldPosDepth, uVisParams.viewProj, wd.xyz, curN,
+                uLights.lights[r.lightIndex].posRange.xyz,
+                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x);
+        }
+        const vec3 contrib = GE_RestirEvalLight(uLights.lights[r.lightIndex], wd.xyz, curN, am.rgb, am.a);
+        radiance = contrib * (r.unbiasedWeightW * vis);
+    }
+
+    imageStore(uDirectOut, pixel, vec4(radiance, 1.0));
+}

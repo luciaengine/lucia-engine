@@ -1,9 +1,12 @@
 #include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialResidency.h"
 
+#include "JobSystem/WorkStealingThreadPool.h"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -459,19 +462,34 @@ TEST(VirtualMaterialResidencyTest, PackFrameTableWordsWithDirectoryResolvesSorte
 
     std::vector<uint32> words;
     std::vector<VirtualMaterialPackedBundleRange> ranges;
-    ASSERT_TRUE(manager.PageTables().PackFrameTableWordsWithDirectory(words, ranges, 1u));
+    const float32 expectedMipBias = -1.25f;
+    ASSERT_TRUE(manager.PageTables().PackFrameTableWordsWithDirectory(words, ranges, 1u, 2u,
+                                                                      expectedMipBias));
     ASSERT_EQ(2u, ranges.size());
     EXPECT_EQ(7u, ranges[0].BundleId);
     EXPECT_EQ(42u, ranges[1].BundleId);
 
-    ASSERT_GE(words.size(), 6u);
-    EXPECT_EQ(kVirtualMaterialDirectoryMagic, words[0]);
+    // V2 layout: [0]=MagicV2, [1]=BundleCount, [2]=DebugMode, [3]=MipBiasBits,
+    // [4]=DirectLutSize (43 for maxId 42), [5..47]=DirectLut, [48..51]=(7, baseLow), (42, baseHigh).
+    constexpr uint32 kExpectedDirectLutSize = 43u;
+    constexpr uint32 kPairStart = 5u + kExpectedDirectLutSize;
+    constexpr uint32 kExpectedFirstBundleWord = kPairStart + 2u * 2u;
+    uint32 expectedMipBiasBits = 0u;
+    std::memcpy(&expectedMipBiasBits, &expectedMipBias, sizeof(expectedMipBiasBits));
+    ASSERT_GE(words.size(), kExpectedFirstBundleWord);
+    EXPECT_EQ(kVirtualMaterialDirectoryMagicV2, words[0]);
     EXPECT_EQ(2u, words[1]);
-    EXPECT_EQ(7u, words[2]);
-    EXPECT_EQ(ranges[0].FirstWord, words[3]);
-    EXPECT_EQ(42u, words[4]);
-    EXPECT_EQ(ranges[1].FirstWord, words[5]);
-    EXPECT_EQ(6u, ranges[0].FirstWord);
+    EXPECT_EQ(2u, words[2]);
+    EXPECT_EQ(expectedMipBiasBits, words[3]);
+    EXPECT_EQ(kExpectedDirectLutSize, words[4]);
+    EXPECT_EQ(ranges[0].FirstWord, words[5u + 7u]);
+    EXPECT_EQ(ranges[1].FirstWord, words[5u + 42u]);
+    EXPECT_EQ(kNoPage, words[5u + 0u]);
+    EXPECT_EQ(7u, words[kPairStart + 0u]);
+    EXPECT_EQ(ranges[0].FirstWord, words[kPairStart + 1u]);
+    EXPECT_EQ(42u, words[kPairStart + 2u]);
+    EXPECT_EQ(ranges[1].FirstWord, words[kPairStart + 3u]);
+    EXPECT_EQ(kExpectedFirstBundleWord, ranges[0].FirstWord);
 
     std::vector<uint32> soloLow;
     std::vector<uint32> soloHigh;
@@ -536,4 +554,175 @@ TEST(VirtualMaterialCookerTest, FileBackedBundleHeaderAndPagePayloadStreamAndRej
 
     std::error_code removeErr;
     std::filesystem::remove_all(tempDir, removeErr);
+}
+
+TEST(VirtualMaterialCookerTest, RepeatWrapModeCooksModuloWrappedGuttersAndRoundTripsHeader)
+{
+    constexpr uint32 kW = 128u;
+    constexpr uint32 kH = 128u;
+    std::vector<uint8> tex(static_cast<size_t>(kW) * kH * 4u);
+    for (uint32 y = 0; y < kH; ++y)
+    {
+        for (uint32 x = 0; x < kW; ++x)
+        {
+            const size_t i = (static_cast<size_t>(y) * kW + x) * 4u;
+            tex[i + 0u] = static_cast<uint8>(x);
+            tex[i + 1u] = static_cast<uint8>(y);
+            tex[i + 2u] = 99u;
+            tex[i + 3u] = 255u;
+        }
+    }
+
+    std::vector<uint8> repeatPage(kVirtualPageRgba8PlaneBytes);
+    ExtractPaddedPageRgba8(tex, kW, kH, 0u, 0u, repeatPage, VirtualMaterialWrapMode::Repeat);
+
+    EXPECT_EQ(124u, repeatPage[0]);
+    EXPECT_EQ(124u, repeatPage[1]);
+    const size_t brIdx = (132u * kVirtualPagePhysicalSize + 132u) * 4u;
+    EXPECT_EQ(0u, repeatPage[brIdx + 0u]);
+    EXPECT_EQ(0u, repeatPage[brIdx + 1u]);
+
+    VirtualMaterialCookInput input = MakePatternInput(88u, 256u, 256u, VirtualMaterialEncoding::Rgba8);
+    input.WrapMode = VirtualMaterialWrapMode::Repeat;
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(input, cooked, err)) << err;
+    EXPECT_EQ(VirtualMaterialWrapMode::Repeat, cooked.Header.WrapMode);
+
+    const std::vector<uint8> bytes = SerializeVirtualMaterialBundle(cooked);
+    VirtualMaterialBundleHeader decodedHeader{};
+    ASSERT_TRUE(ReadVirtualMaterialBundleHeader(bytes, decodedHeader, err)) << err;
+    EXPECT_EQ(VirtualMaterialWrapMode::Repeat, decodedHeader.WrapMode);
+
+    VirtualMaterialPageTableRing ring(2u);
+    ring.ConfigureBundle(decodedHeader);
+    ring.SetMapping(88u, 0u, 0u, 0u, 5u, 0u);
+    ring.PublishFrame(1u);
+    std::vector<uint32> words;
+    ASSERT_TRUE(ring.PackBundleTableWords(88u, words, 1u));
+    ASSERT_GE(words.size(), 4u);
+    EXPECT_EQ(4u, UnpackVirtualMaterialGutter(words[3]));
+    EXPECT_EQ(VirtualMaterialWrapMode::Repeat, UnpackVirtualMaterialWrapMode(words[3]));
+
+    const auto wrappedSample = ring.ResolvePhysicalSample(88u, -0.005f, 0.25f, 0u, 1u);
+    EXPECT_GE(wrappedSample.PhysicalU, 0.0f);
+    EXPECT_LE(wrappedSample.PhysicalU, 1.0f);
+}
+
+TEST(VirtualMaterialCookerTest, ParallelCookMatchesSerialBitForBit)
+{
+    VirtualMaterialCookInput serialIn =
+        MakePatternInput(33u, 512u, 512u, VirtualMaterialEncoding::Rgba8);
+    serialIn.Parallel = false;
+    CookedVirtualMaterialBundle serialCooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(serialIn, serialCooked, err)) << err;
+
+    JobSystem::WorkStealingThreadPool pool(4u);
+    VirtualMaterialCookInput parallelIn =
+        MakePatternInput(33u, 512u, 512u, VirtualMaterialEncoding::Rgba8);
+    parallelIn.JobPool = &pool;
+    parallelIn.Parallel = true;
+    CookedVirtualMaterialBundle parallelCooked;
+    ASSERT_TRUE(CookVirtualMaterialBundle(parallelIn, parallelCooked, err)) << err;
+
+    EXPECT_EQ(serialCooked.Header.Directory.size(), parallelCooked.Header.Directory.size());
+    EXPECT_EQ(serialCooked.PayloadBytes, parallelCooked.PayloadBytes);
+    for (size_t i = 0; i < serialCooked.Header.Directory.size(); ++i)
+    {
+        EXPECT_EQ(serialCooked.Header.Directory[i].ByteOffset,
+                  parallelCooked.Header.Directory[i].ByteOffset);
+        EXPECT_EQ(serialCooked.Header.Directory[i].ContentHash,
+                  parallelCooked.Header.Directory[i].ContentHash);
+    }
+}
+
+TEST(VirtualMaterialResidencyTest, DirectoryV2DirectLutAndSparseBinarySearchFallback)
+{
+    CookedVirtualMaterialBundle lowCooked;
+    CookedVirtualMaterialBundle sparseCooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(MakePatternInput(5u, 256u, 256u, VirtualMaterialEncoding::Rgba8),
+                                          lowCooked, err))
+        << err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(
+        MakePatternInput(5000u, 256u, 256u, VirtualMaterialEncoding::Rgba8), sparseCooked, err))
+        << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = VirtualMaterialEncoding::Rgba8;
+    budget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 8u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+
+    VirtualMaterialResidencyManager mgr(budget);
+    ASSERT_TRUE(mgr.AdmitBundle(lowCooked.Header));
+    ASSERT_TRUE(mgr.AdmitBundle(sparseCooked.Header));
+    ASSERT_TRUE(mgr.MarkTailResident(5u, 10u));
+    ASSERT_TRUE(mgr.MarkTailResident(5000u, 11u));
+    mgr.EndFramePublish(1u);
+
+    std::vector<uint32> words;
+    std::vector<VirtualMaterialPackedBundleRange> ranges;
+    ASSERT_TRUE(mgr.PageTables().PackFrameTableWordsWithDirectory(words, ranges, 1u, 1u, 0.5f));
+    EXPECT_EQ(kVirtualMaterialDirectoryMagicV2, words[0]);
+    EXPECT_EQ(2u, words[1]);
+    EXPECT_EQ(1u, words[2]);
+    // Bundle 5 fits in DirectLut (maxId < 1024 -> directLutSize == 6), while 5000 uses pair fallback.
+    EXPECT_EQ(6u, words[4]);
+    EXPECT_EQ(ranges[0].FirstWord, words[5u + 5u]);
+    EXPECT_EQ(5000u, words[5u + 6u + 2u]);
+    EXPECT_EQ(ranges[1].FirstWord, words[5u + 6u + 3u]);
+}
+
+TEST(VirtualMaterialResidencyTest, TableVersionBumpsOnlyOnMutationAndEvictionTracksLiveMappings)
+{
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(MakePatternInput(12u, 256u, 256u, VirtualMaterialEncoding::Rgba8),
+                                          cooked, err))
+        << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = VirtualMaterialEncoding::Rgba8;
+    budget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 2u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 1u;
+
+    VirtualMaterialResidencyManager mgr(budget);
+    const uint64 vInit = mgr.PageTableVersion();
+    ASSERT_TRUE(mgr.AdmitBundle(cooked.Header));
+    ASSERT_TRUE(mgr.MarkTailResident(12u, 20u));
+    mgr.EndFramePublish(1u);
+    const uint64 vAfterAdmit = mgr.PageTableVersion();
+    EXPECT_GT(vAfterAdmit, vInit);
+
+    EXPECT_TRUE(mgr.BeginFrame(2u).empty());
+    mgr.EndFramePublish(2u);
+    EXPECT_EQ(vAfterAdmit, mgr.PageTableVersion());
+
+    const std::vector<VirtualMaterialPageKey> pairFeedback{
+        VirtualMaterialPageKey{12u, 1u, 0u, 0u, 0u},
+        VirtualMaterialPageKey{12u, 1u, 0u, 1u, 0u},
+    };
+    mgr.SubmitFeedbackRequests(pairFeedback, 50.0f);
+    const auto reqs = mgr.BeginFrame(3u);
+    ASSERT_EQ(2u, reqs.size());
+    for (const auto& r : reqs)
+        ASSERT_TRUE(mgr.CompleteUpload(r.Key, r.SlotGeneration));
+    mgr.EndFramePublish(3u);
+    const uint64 vAfterUpload = mgr.PageTableVersion();
+    EXPECT_GT(vAfterUpload, vAfterAdmit);
+    EXPECT_EQ(2u, mgr.ResidentFinePageCount());
+
+    const std::vector<VirtualMaterialPageKey> evictFeedback{
+        VirtualMaterialPageKey{12u, 1u, 0u, 0u, 1u},
+    };
+    mgr.SubmitFeedbackRequests(evictFeedback, 1.0f);
+    EXPECT_TRUE(mgr.BeginFrame(4u).empty());
+    mgr.EndFramePublish(4u);
+    EXPECT_GT(mgr.PageTableVersion(), vAfterUpload);
+    EXPECT_EQ(1u, mgr.ResidentFinePageCount());
 }

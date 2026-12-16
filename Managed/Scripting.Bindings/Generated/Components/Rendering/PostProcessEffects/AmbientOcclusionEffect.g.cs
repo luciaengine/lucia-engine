@@ -11,7 +11,13 @@ using System.Runtime.InteropServices;
 
 namespace GameEngine.Scripting
 {
-    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    public enum AOMode : uint
+    {
+        GTAO = 0,
+        RayTraced = 1,
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 28)]
     [BuiltInComponent("GameEngine::Components::AmbientOcclusionEffect")]
     public partial struct AmbientOcclusionEffect : IComponent
     {
@@ -34,5 +40,21 @@ namespace GameEngine.Scripting
 
         [FieldOffset(12)]
         public float Thickness;
+
+        [FieldOffset(16)]
+        private AOMode m_Mode;
+        public AOMode Mode
+        {
+            readonly get => m_Mode;
+            set => m_Mode = (uint)value <= 1u
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "AmbientOcclusionEffect.Mode is GTAO or RayTraced.");
+        }
+
+        [FieldOffset(20)]
+        public uint RtSamplesPerPixel;
+
+        [FieldOffset(24)]
+        public float RtRayBias;
     }
 }

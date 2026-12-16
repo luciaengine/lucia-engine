@@ -4,6 +4,7 @@
 #include "Engine/Build/AssetCollector.h"
 #include "Engine/Build/SceneExportStrip.h"
 #include "Engine/Build/TexturePackageCook.h"
+#include "Engine/Build/VirtualMaterialPackageCook.h"
 #include "FileSystem/Content/ContentArchive.h"
 #include "FileSystem/Content/ContentArchiveWriter.h"
 #include "FileSystem/FileSystem.h"
@@ -26,6 +27,10 @@ bool CookStagedContent(const std::filesystem::path& contentRoot, const AssetMani
         return false;
     if (!StagePackagedTextureCooks(contentRoot, manifest, registry, textureWorkers,
                                    manifestParsePool, cancelRequested, textureStats, error))
+        return false;
+    VirtualMaterialPackageCookStats vmStats{};
+    if (!StageVirtualMaterialBundleCooks(contentRoot, manifest, registry, cancelRequested, vmStats,
+                                         error))
         return false;
     return CookStagedAssets(contentRoot, manifest, parsers, cancelRequested, error);
 }

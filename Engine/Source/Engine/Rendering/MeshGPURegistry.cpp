@@ -638,6 +638,8 @@ void MeshGPURegistry::KeepModelMaterials(const GUID& assetGuid, std::shared_ptr<
         MeshGPUEntry* entry = m_Entries.Get(Handle(static_cast<Detail::HandleType>(found->second)));
         if (!entry)
             continue;
+        if (submesh < state->VariantMaterials.size())
+            entry->VariantMaterials = state->VariantMaterials[submesh];
         const GUID& follow = state->FollowMaterials[submesh];
         if (entry->FollowMaterialKept && entry->FollowMaterial == follow)
             continue;
@@ -838,6 +840,7 @@ MeshGPUHandle MeshGPURegistry::RegisterHashedSubmesh(const MeshGPUKey& key,
                                                       : existing->cpuMesh;
             updated.FollowMaterial = existing->FollowMaterial;
             updated.FollowMaterialKept = existing->FollowMaterialKept;
+            updated.VariantMaterials = existing->VariantMaterials;
 
             const bool needRow = m_GPUScene && updated.indexCount > 0;
             bool freedGpuRow = false;
@@ -1748,6 +1751,7 @@ MeshGPUReprovisionReport MeshGPURegistry::ReprovisionAfterDeviceRebuild(
         fresh.contentHash = keepContentHash;
         fresh.FollowMaterial = entry->FollowMaterial;
         fresh.FollowMaterialKept = entry->FollowMaterialKept;
+        fresh.VariantMaterials = entry->VariantMaterials;
 
         // Restore the GPUScene row IN PLACE at its original index so GPUInstance
         // .meshIndex references stay valid (F9). AddMesh only when the entry had no

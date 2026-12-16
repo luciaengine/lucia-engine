@@ -27,8 +27,15 @@ struct LensDistortionParams
 
 struct StereoCameraParams
 {
+    bool Enabled = false;
     float32 IpdMeters = 0.064f;
     float32 ConvergenceMeters = 5.0f;
+};
+
+enum class StereoEye : uint8
+{
+    Left = 0,
+    Right = 1
 };
 
 struct StereoEyeView
@@ -80,6 +87,15 @@ StereoRigViews DeriveStereoViews(const Mathematics::Vector3& centerPosition,
                                  float32 nearZ,
                                  float32 farZ,
                                  const StereoCameraParams& params);
+
+/// Unprojects a distorted screen UV in [0,1]^2 into a world-space ray origin & normalized direction.
+void UnprojectDistortedScreenUvToRay(const Mathematics::Vector2& distortedUv,
+                                     float32 aspectRatio,
+                                     float32 tanHalfFovY,
+                                     const LensDistortionParams& params,
+                                     const Mathematics::Matrix4x4& invView,
+                                     Mathematics::Vector3& outOrigin,
+                                     Mathematics::Vector3& outDir);
 
 } // namespace Rendering
 } // namespace GameEngine

@@ -100,14 +100,22 @@ class VirtualMaterialPageTableRing
                              std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                              std::optional<uint64> versionFrame = std::nullopt) const;
 
-    /// Packs all configured bundles with a leading `(BundleId, BaseWord)` directory header:
-    ///   [0]: kVirtualMaterialDirectoryMagic, [1]: BundleCount
-    ///   [2 + i*2 .. +1]: (BundleId, BaseWord) sorted ascending by BundleId
+    /// Packs all configured bundles with a leading V2 O(1) LUT + sorted binary-search directory:
+    ///   [0]: kVirtualMaterialDirectoryMagicV2 ('VMTE')
+    ///   [1]: BundleCount
+    ///   [2]: DebugMode
+    ///   [3]: MipBiasBits
+    ///   [4]: DirectLutSize (0..kVirtualMaterialDirectLutCap)
+    ///   [5 .. 5 + DirectLutSize - 1]: BaseWord for bundleId == index (or kNoPage)
+    ///   [5 + DirectLutSize .. + BundleCount * 2 - 1]: (BundleId, BaseWord) sorted ascending
     bool PackFrameTableWordsWithDirectory(std::vector<uint32>& outWords,
                                           std::vector<VirtualMaterialPackedBundleRange>& outBundles,
-                                          std::optional<uint64> versionFrame = std::nullopt) const;
+                                          std::optional<uint64> versionFrame = std::nullopt,
+                                          uint32 debugMode = 0u,
+                                          float32 mipBias = 0.0f) const;
 
     uint64 LatestPublishedFrame() const { return m_LatestPublishedFrame; }
+    uint64 TableVersion() const { return m_TableVersion; }
     uint64 TableByteSize() const;
 
   private:
@@ -125,6 +133,7 @@ class VirtualMaterialPageTableRing
         uint32 BundleId = 0;
         uint8 MipCount = 0;
         uint8 TailStartMip = 0;
+        VirtualMaterialWrapMode WrapMode = VirtualMaterialWrapMode::Clamp;
         std::vector<MipLayout> Mips;
         std::vector<uint32> Entries;
     };
@@ -141,12 +150,14 @@ class VirtualMaterialPageTableRing
                                                        uint8 requestedMip, uint32 pageX,
                                                        uint32 pageY);
     static uint32 AppendBundleTableWords(const BundleTable& bundle, std::vector<uint32>& inOutWords);
-    bool PackFrameTableWordsInternal(bool includeDirectoryHeader, std::vector<uint32>& outWords,
+    bool PackFrameTableWordsInternal(bool includeDirectoryHeader, uint32 debugMode, float32 mipBias,
+                                     std::vector<uint32>& outWords,
                                      std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                                      std::optional<uint64> versionFrame) const;
 
     uint32 m_FramesInFlight = 3u;
     uint64 m_LatestPublishedFrame = 0u;
+    uint64 m_TableVersion = 1u;
     FlatMap<uint32, BundleTable> m_Staging;
     std::vector<FrameSnapshot> m_Ring;
 };
@@ -204,6 +215,7 @@ class VirtualMaterialResidencyManager
     void EndFramePublish(uint64 frameIndex);
 
     const VirtualMaterialPageTableRing& PageTables() const { return m_PageTables; }
+    uint64 PageTableVersion() const { return m_PageTables.TableVersion(); }
     const VirtualMaterialPoolPlan& PoolPlan() const { return m_Plan; }
     ResidentSlotRef FindResidentSlot(const VirtualMaterialPageKey& key) const
     {
@@ -217,6 +229,7 @@ class VirtualMaterialResidencyManager
     size_t QueuedDemandCount() const { return m_PendingDemand.Size(); }
     uint32 ResidentFinePageCount() const { return m_SlotPool.ResidentCount(); }
     uint32 QuarantinedSlotCount() const { return m_SlotPool.QuarantinedCount(); }
+    void CollectResidentFineLayers(std::vector<uint32>& outLayers) const;
 
   private:
     struct BundleState
@@ -245,6 +258,7 @@ class VirtualMaterialResidencyManager
     VirtualMaterialPageTableRing m_PageTables;
     FlatMap<uint32, BundleState> m_Bundles;
     FlatMap<VirtualMaterialPageKey, DemandEntry> m_PendingDemand;
+    FlatMap<VirtualMaterialPageKey, uint32> m_LiveMappings;
     uint64 m_CurrentFrame = 0u;
     uint64 m_TotalTailBytes = 0u;
     uint64 m_TotalConventionalBytes = 0u;

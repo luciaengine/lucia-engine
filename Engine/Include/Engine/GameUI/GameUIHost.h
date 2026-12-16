@@ -3,7 +3,9 @@
 #include "AssetCore/GUID.h"
 #include "Assets/AssetManager.h" // AssetLoadHandle
 #include "Mathematics/Vector2.h"
+#include "Mathematics/WorldPosition.h"
 #include "UI/UITargetSpace.h"
+#include "UI/WorldSpaceUI.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -16,9 +18,16 @@
 // every JobSystem::TaskHandle reference in the ECS Query templates.
 namespace JobSystem { class WorkStealingThreadPool; }
 
+namespace GameEngine::Mathematics
+{
+struct Ray3D;
+struct WorldRay;
+}
+
 namespace GameEngine {
 
 namespace ECS { class World; }
+namespace Engine::Renderer { class RenderServices; }
 namespace Rendering {
 class IDevice;
 namespace RenderGraph {
@@ -227,6 +236,10 @@ class GameUIHost
     // is not a miss a caller can poll its way out of, and the two share one return code.
     bool HasAnyDocuments() const { return !m_Subtrees.empty(); }
 
+    void SetWorldSpaceRenderServices(Engine::Renderer::RenderServices* rs) { m_WorldSpaceRenderServices = rs; }
+    bool RouteWorldRayPointer(const Mathematics::Ray3D& worldRay, bool primaryDown, int button = 0);
+    bool RouteWorldRayPointer(const Mathematics::WorldRay& worldRay, bool primaryDown, int button = 0);
+
     // Test-only seam onto the private layout/sync steps and SetPointer, so an
     // interactivity test can drive a headless host with no world and no RG render.
     // Input-phase integrations use UpdatePointer.
@@ -312,6 +325,18 @@ class GameUIHost
         bool StyleFailed = false;   // terminal: wrong-type style asset
         bool Fullscreen = false;    // doc.RenderMode == Fullscreen → contributes to the composite clear
         bool OverlayHidden = false; // Overlay doc currently suppressed by a ready Fullscreen doc
+        bool WorldSpace = false;
+        bool WorldDoubleSided = true;
+        bool WorldLit = false;
+        bool WorldInteractive = false;
+        bool WorldPrimaryDown = false;
+        uint32_t PanelPixelWidth = 512u;
+        uint32_t PanelPixelHeight = 512u;
+        Mathematics::WorldPosition WorldCenter{};
+        Mathematics::Vector3 WorldRightDir{1.0f, 0.0f, 0.0f};
+        Mathematics::Vector3 WorldUpDir{0.0f, 1.0f, 0.0f};
+        UI::WorldUIPanelDesc WorldPanelDesc{};
+        std::shared_ptr<UIManager> WorldUI;
         AssetLoadHandle LayoutLoad; // keeps the loaded layout asset alive
         AssetLoadHandle StyleLoad;  // keeps the loaded style asset alive
         uint64_t SeenFrame = 0;     // mark-and-sweep for removal
@@ -344,8 +369,11 @@ class GameUIHost
     struct DocQueryCache;
 
     std::unique_ptr<UIManager> m_UI;
+    Rendering::IDevice* m_Device = nullptr;
     AssetManager* m_AssetManager = nullptr;
     JobSystem::WorkStealingThreadPool* m_JobSystem = nullptr;
+    Engine::Renderer::RenderServices* m_WorldSpaceRenderServices = nullptr;
+    std::filesystem::path m_FontsAssetsDir;
     SubtreeMap m_Subtrees;
     std::unique_ptr<DocQueryCache> m_DocQuery;
     uint64_t m_FrameCounter = 0;

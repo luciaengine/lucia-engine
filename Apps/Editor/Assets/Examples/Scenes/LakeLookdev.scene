@@ -1,0 +1,147 @@
+[scene name="LakeLookdev" version=1]
+; Sierra Water alpine lake lookdev: clear shallow-to-deep spectral absorption,
+; refracted bed caustics, planar reflections, shoreline swash, and optional whirlpool.
+
+[entity id="sun"]
+Name.value = "Sun"
+Light.enabled = true
+Light.type = 0
+Light.color = (1, 0.94, 0.85)
+Light.intensity = 70000
+Light.intensityUnit = Lux
+Light.castsShadows = true
+Transform.rotation = (0.28, 0.42, -0.14, 0.85)
+
+[entity id="sky"]
+Name.value = "Alpine Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 1
+SkyEnvironment.GradientSkyTopColor = (0.14, 0.28, 0.49)
+SkyEnvironment.GradientSkyHorizonColor = (0.56, 0.65, 0.72)
+SkyEnvironment.GradientSkyBottomColor = (0.09, 0.12, 0.14)
+SkyEnvironment.GradientSkyIntensity = 32000
+SkyEnvironment.AnimateTimeOfDay = false
+SkyEnvironment.AutoSunMoon = false
+SkyEnvironment.TimeOfDayDrivesSunLight = false
+SkyEnvironment.SunLight = "sun"
+SkyEnvironment.IblIntensity = 1
+SkyEnvironment.ShowSun = false
+
+[entity id="camera"]
+Name.value = "Main Camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 55
+Camera.nearZ = 0.05
+Camera.farZ = 3000
+Camera.exposureControl = 1
+Camera.manualExposureEV = 14.6
+Transform.position = (0, 5.2, -26)
+Transform.rotation = (0.11, 0, 0, 0.9939)
+
+[entity id="post"]
+PostProcessVolume.enabled = true
+PostProcessVolume.weight = 1
+PostProcessVolume.isGlobal = true
+PostProcessVolume.look = Neutral
+
+[entity id="lake"]
+Name.value = "Lake"
+Transform.position = (0, 0, 0)
+LakeSurface.Shape = 0
+LakeSurface.HalfExtents = (36, 28)
+LakeSurface.GridDivisions = 112
+LakeSurface.EdgeFeather = 0.03
+LakeSurface.Clarity = 1.15
+LakeSurface.Absorption = (0.298, 0.058, 0.044, 1)
+LakeSurface.BasinTint = (0.0023, 0.0167, 0.0144, 1)
+LakeSurface.SkyReturnTint = (0.008, 0.026, 0.058, 1)
+LakeSurface.RefractionStrength = 1.05
+LakeSurface.PolarizingFilter = false
+LakeSurface.WindSpeed = 1.0
+LakeSurface.WindDirectionDegrees = 25
+LakeSurface.SwellAmplitude = 1.0
+LakeSurface.RippleStrength = 1.0
+LakeSurface.SunGlitterStrength = 1.15
+LakeSurface.CausticsStrength = 1.35
+LakeSurface.ShoreFoamWidth = 0.35
+LakeSurface.ShoreFoamStrength = 0.9
+LakeSurface.PlanarReflections = true
+LakeSurface.PlanarReflectionStrength = 0.92
+LakeSurface.PlanarReflectionScale = 0.5
+LakeSurface.WhirlpoolEnabled = false
+
+[entity id="lakebed"]
+Name.value = "Basin Floor"
+Transform.position = (0, -3.5, 4)
+Transform.scale = (110, 1, 95)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="near-shelf"]
+Name.value = "Near Sloping Shore"
+Transform.position = (0, -0.5, -24)
+Transform.rotation = (0.09, 0, 0, 0.9959)
+Transform.scale = (85, 1, 20)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="west-bank"]
+Name.value = "West Sloping Shore"
+Transform.position = (-24, -1.4, 4)
+Transform.rotation = (0, 0, -0.14, 0.9901)
+Transform.scale = (26, 1, 64)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="east-bank"]
+Name.value = "East Sloping Shore"
+Transform.position = (24, -1.4, 4)
+Transform.rotation = (0, 0, 0.14, 0.9901)
+Transform.scale = (26, 1, 64)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Examples/Materials/Ocean/shore.material"]
+
+[entity id="boulder-shallow"]
+Name.value = "Shallow Shore Boulder"
+Transform.position = (-7, -0.35, -13)
+Transform.scale = (3.4, 1.8, 3.0)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]
+
+[entity id="boulder-submerged"]
+Name.value = "Submerged Boulder"
+Transform.position = (5.5, -1.1, -9)
+Transform.scale = (3.2, 1.5, 2.8)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]
+
+[entity id="boulder-far"]
+Name.value = "Far Waterline Outcrop"
+Transform.position = (13, 0.4, 10)
+Transform.scale = (5.5, 3.2, 4.5)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]
+
+[entity id="ridge-left"]
+Name.value = "West Alpine Ridge"
+Transform.position = (-22, 0.5, 36)
+Transform.rotation = (0, 0.25, 0, 0.968)
+Transform.scale = (34, 14, 16)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]
+
+[entity id="ridge-center"]
+Name.value = "North Alpine Peak"
+Transform.position = (4, 1.8, 42)
+Transform.scale = (40, 18, 18)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]
+
+[entity id="ridge-right"]
+Name.value = "East Alpine Ridge"
+Transform.position = (28, 0.2, 34)
+Transform.rotation = (0, -0.3, 0, 0.954)
+Transform.scale = (30, 12, 15)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Ocean/rock.material"]

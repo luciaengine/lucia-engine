@@ -2,6 +2,7 @@
 
 #include "UI/Controls/BaseField.h"
 #include "UI/Controls/Label.h"
+#include "UI/Interaction/ValueDragScrub.h"
 
 #include <chrono>
 #include <functional>
@@ -97,6 +98,7 @@ private:
     TComponentField* m_DraggingField = nullptr;
     float m_DragStartX = 0.0f;
     ComponentType m_DragStartValue = 0;
+    UI::ValueDragScrub m_LabelDragScrub;
     bool m_LabelDragDidMove = false;
     std::chrono::steady_clock::time_point m_LastLabelMouseDownTime{};
 };

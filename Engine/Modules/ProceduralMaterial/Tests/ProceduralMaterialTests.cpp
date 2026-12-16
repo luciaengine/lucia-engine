@@ -157,10 +157,10 @@ TEST(ProceduralMaterialEvaluatorTest, All28NodesEvaluateFiniteAndSerialEqualsPar
     {
         for (uint32 x = 0; x < parallelOut.Size; ++x)
         {
-            const auto n = parallelOut.Normal.ColorAt(x, y);
-            const float32 nx = n[0] * 2.0f - 1.0f;
-            const float32 ny = n[1] * 2.0f - 1.0f;
-            const float32 nz = n[2] * 2.0f - 1.0f;
+            const ColorLinear n = parallelOut.Normal.ColorAt(x, y);
+            const float32 nx = n.r * 2.0f - 1.0f;
+            const float32 ny = n.g * 2.0f - 1.0f;
+            const float32 nz = n.b * 2.0f - 1.0f;
             const float32 len = std::sqrt(nx * nx + ny * ny + nz * nz);
             ASSERT_NEAR(1.0f, len, 1.0e-3f);
             ASSERT_GT(nz, 0.0f);

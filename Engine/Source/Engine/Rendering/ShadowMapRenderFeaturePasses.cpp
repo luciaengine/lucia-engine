@@ -1749,7 +1749,7 @@ void ShadowMapRenderFeature::DeclarePointPasses(Rendering::RenderGraph::RGFrame&
             mix((static_cast<uint64_t>(fi.shadowSlot) << 40) |
                 (static_cast<uint64_t>(fi.tileResolution) << 8) | faceCount);
         }
-        uint64_t& last = m_PointShadowDeclareState[viewId];
+        uint64_t& last = m_PointShadowDeclareState.GetOrInsert(viewId);
         if (last != declKey)
         {
             last = declKey;

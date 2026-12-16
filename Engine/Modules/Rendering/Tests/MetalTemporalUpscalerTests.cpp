@@ -1,7 +1,7 @@
-// The MetalFX temporal upscaler behind IDevice::CreateTemporalUpscaler: it runs on the Metal 3 path,
-// and its jitter, motion and exposure follow the TemporalUpscalerFrame contract. Each test upscales an
-// analytic pattern over several frames twice, once by the contract and once against it, and requires
-// the contract to reconstruct the pattern better.
+// The MetalFX temporal upscaler behind IDevice::CreateTemporalUpscaler: it runs on both the Metal 3
+// and Metal 4 paths, and its jitter, motion and exposure follow the TemporalUpscalerFrame contract.
+// Each test upscales an analytic pattern over several frames twice, once by the contract and once
+// against it, and requires the contract to reconstruct the pattern better.
 
 #include <gtest/gtest.h>
 
@@ -231,59 +231,169 @@ float UpscaleError(IDevice& device, const Drive& drive)
 
 } // namespace
 
-TEST(MetalTemporalUpscaler, OnlyTheMetalThreePathHasAnUpscaler)
+TEST(MetalTemporalUpscaler, BothMetalThreeAndMetalFourHaveAnUpscaler)
 {
-    auto device = CreateMetalDevice();
-    if (!device)
-        GTEST_SKIP() << "Metal backend unavailable";
-    TemporalUpscalerDesc desc{};
-    desc.InputWidth = kInputSize;
-    desc.InputHeight = kInputSize;
-    desc.OutputWidth = kOutputSize;
-    desc.OutputHeight = kOutputSize;
-    const std::unique_ptr<ITemporalUpscaler> upscaler = device->CreateTemporalUpscaler(desc);
-    if (static_cast<MetalDevice&>(*device).UsesMetal4())
-        EXPECT_EQ(upscaler, nullptr);
-    else
-        EXPECT_NE(upscaler, nullptr);
-    device->Shutdown();
+    for (const bool disableMetal4 : {false, true})
+    {
+        const ScopedEnvVar metal3("GE_METAL_DISABLE_METAL4", disableMetal4 ? "1" : "0");
+        auto device = CreateMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        TemporalUpscalerDesc desc{};
+        desc.InputWidth = kInputSize;
+        desc.InputHeight = kInputSize;
+        desc.OutputWidth = kOutputSize;
+        desc.OutputHeight = kOutputSize;
+        const std::unique_ptr<ITemporalUpscaler> upscaler = device->CreateTemporalUpscaler(desc);
+        EXPECT_NE(upscaler, nullptr) << "disableMetal4=" << disableMetal4;
+        device->Shutdown();
+    }
 }
 
 TEST(MetalTemporalUpscaler, JitterFollowsTheContract)
 {
-    const ScopedEnvVar metal3("GE_METAL_DISABLE_METAL4", "1");
-    auto device = CreateMetalDevice();
-    if (!device)
-        GTEST_SKIP() << "Metal backend unavailable";
-    const float contract = UpscaleError(*device, {});
-    const float reversed = UpscaleError(*device, {.JitterSign = -1.0f});
-    EXPECT_LT(contract, reversed * 0.75f) << "contract error " << contract << ", reversed jitter error " << reversed;
-    device->Shutdown();
+    for (const bool disableMetal4 : {false, true})
+    {
+        const ScopedEnvVar metal3("GE_METAL_DISABLE_METAL4", disableMetal4 ? "1" : "0");
+        auto device = CreateMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        const float contract = UpscaleError(*device, {});
+        const float reversed = UpscaleError(*device, {.JitterSign = -1.0f});
+        EXPECT_LT(contract, reversed * 0.75f)
+            << "disableMetal4=" << disableMetal4 << " contract error " << contract << ", reversed jitter error "
+            << reversed;
+        device->Shutdown();
+    }
 }
 
 TEST(MetalTemporalUpscaler, MotionFollowsTheContract)
 {
-    const ScopedEnvVar metal3("GE_METAL_DISABLE_METAL4", "1");
-    auto device = CreateMetalDevice();
-    if (!device)
-        GTEST_SKIP() << "Metal backend unavailable";
-    const float contract = UpscaleError(*device, {.Moving = true});
-    const float reversed = UpscaleError(*device, {.MotionSign = -1.0f, .Moving = true});
-    EXPECT_LT(contract, reversed * 0.75f) << "contract error " << contract << ", reversed motion error " << reversed;
-    device->Shutdown();
+    for (const bool disableMetal4 : {false, true})
+    {
+        const ScopedEnvVar metal3("GE_METAL_DISABLE_METAL4", disableMetal4 ? "1" : "0");
+        auto device = CreateMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        const float contract = UpscaleError(*device, {.Moving = true});
+        const float reversed = UpscaleError(*device, {.MotionSign = -1.0f, .Moving = true});
+        EXPECT_LT(contract, reversed * 0.75f)
+            << "disableMetal4=" << disableMetal4 << " contract error " << contract << ", reversed motion error "
+            << reversed;
+        device->Shutdown();
+    }
 }
 
 TEST(MetalTemporalUpscaler, ExposureKeepsBrightDetail)
 {
-    const ScopedEnvVar metal3("GE_METAL_DISABLE_METAL4", "1");
-    auto device = CreateMetalDevice();
-    if (!device)
-        GTEST_SKIP() << "Metal backend unavailable";
-    const float withExposure = UpscaleError(*device, {.BrightScene = true, .PassExposure = true});
-    const float withoutExposure = UpscaleError(*device, {.BrightScene = true});
-    EXPECT_LT(withExposure, withoutExposure * 0.75f)
-        << "error with the exposure " << withExposure << ", without " << withoutExposure;
-    device->Shutdown();
+    for (const bool disableMetal4 : {false, true})
+    {
+        const ScopedEnvVar metal3("GE_METAL_DISABLE_METAL4", disableMetal4 ? "1" : "0");
+        auto device = CreateMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        const float withExposure = UpscaleError(*device, {.BrightScene = true, .PassExposure = true});
+        const float withoutExposure = UpscaleError(*device, {.BrightScene = true});
+        EXPECT_LT(withExposure, withoutExposure * 0.75f)
+            << "disableMetal4=" << disableMetal4 << " error with the exposure " << withExposure << ", without "
+            << withoutExposure;
+        device->Shutdown();
+    }
+}
+
+TEST(MetalTemporalUpscaler, ReactiveMaskEncodesOnMetalThreeAndFour)
+{
+    for (const bool disableMetal4 : {false, true})
+    {
+        const ScopedEnvVar metalMode("GE_METAL_DISABLE_METAL4", disableMetal4 ? "1" : "0");
+        auto device = CreateMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+
+        TemporalUpscalerDesc desc{};
+        desc.InputWidth = kInputSize;
+        desc.InputHeight = kInputSize;
+        desc.OutputWidth = kOutputSize;
+        desc.OutputHeight = kOutputSize;
+        desc.ColorFormat = TextureFormat::R32G32B32A32_FLOAT;
+        desc.OutputFormat = TextureFormat::R32G32B32A32_FLOAT;
+        desc.MotionFormat = TextureFormat::R32G32_FLOAT;
+        desc.DepthFormat = TextureFormat::D32_FLOAT;
+        desc.ReactiveMaskFormat = TextureFormat::R8_UNORM;
+        std::unique_ptr<ITemporalUpscaler> upscaler = device->CreateTemporalUpscaler(desc);
+        ASSERT_NE(upscaler, nullptr) << "disableMetal4=" << disableMetal4;
+
+        const TextureHandle color = CreateTexture(*device, kInputSize, desc.ColorFormat, TextureUsage::ShaderResource);
+        const TextureHandle depth = CreateTexture(*device, kInputSize, desc.DepthFormat,
+                                                  TextureUsage::ShaderResource | TextureUsage::DepthStencil);
+        const TextureHandle motion =
+            CreateTexture(*device, kInputSize, desc.MotionFormat, TextureUsage::ShaderResource);
+        const TextureHandle reactive =
+            CreateTexture(*device, kInputSize, desc.ReactiveMaskFormat, TextureUsage::ShaderResource);
+        const TextureHandle output =
+            CreateTexture(*device, kOutputSize, desc.OutputFormat,
+                          TextureUsage::ShaderResource | TextureUsage::UnorderedAccess | TextureUsage::RenderTarget);
+
+        Upload(*device, depth, kInputSize, std::vector<float>(kInputSize * kInputSize, 0.5f));
+        Upload(*device, motion, kInputSize, std::vector<float>(kInputSize * kInputSize * 2, 0.0f));
+        std::vector<uint8_t> reactiveBytes(kInputSize * kInputSize, 0u);
+        for (uint32_t y = 0; y < kInputSize; ++y)
+        {
+            for (uint32_t x = kInputSize / 2; x < kInputSize; ++x)
+                reactiveBytes[y * kInputSize + x] = 255u;
+        }
+        Upload(*device, reactive, kInputSize, reactiveBytes.data(), reactiveBytes.size());
+
+        for (uint32_t frame = 0; frame < 6; ++frame)
+        {
+            const std::array<float, 2> jitter = Jitter(frame);
+            std::vector<float> colorValues(kInputSize * kInputSize * 4, 1.0f);
+            for (uint32_t y = 0; y < kInputSize; ++y)
+            {
+                for (uint32_t x = 0; x < kInputSize; ++x)
+                {
+                    const float value = Pattern(static_cast<float>(x) + 0.5f - jitter[0],
+                                                static_cast<float>(y) + 0.5f - jitter[1]);
+                    const size_t texel = (static_cast<size_t>(y) * kInputSize + x) * 4;
+                    colorValues[texel] = colorValues[texel + 1] = colorValues[texel + 2] = value;
+                }
+            }
+            Upload(*device, color, kInputSize, colorValues);
+
+            TemporalUpscalerFrame encoded{};
+            encoded.Color = color;
+            encoded.Depth = depth;
+            encoded.Motion = motion;
+            encoded.ReactiveMask = reactive;
+            encoded.Output = output;
+            encoded.JitterX = jitter[0];
+            encoded.JitterY = jitter[1];
+            encoded.Reset = frame == 0;
+            auto list = device->CreateCommandList(IDevice::QueueType::Graphics);
+            list->Begin();
+            EXPECT_TRUE(upscaler->Encode(*list, encoded)) << "disableMetal4=" << disableMetal4;
+            list->End();
+            device->ExecuteCommandLists({list.get()});
+            device->WaitForIdle();
+        }
+
+        const std::vector<float> result = Readback(*device, output, kOutputSize, 4);
+        bool anyNonZero = false;
+        for (float v : result)
+        {
+            ASSERT_TRUE(std::isfinite(v));
+            if (v > 0.01f)
+                anyNonZero = true;
+        }
+        EXPECT_TRUE(anyNonZero) << "disableMetal4=" << disableMetal4;
+
+        device->DestroyTexture(output);
+        device->DestroyTexture(reactive);
+        device->DestroyTexture(motion);
+        device->DestroyTexture(depth);
+        device->DestroyTexture(color);
+        device->Shutdown();
+    }
 }
 
 } // namespace GameEngine::Rendering::Tests

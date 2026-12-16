@@ -12,6 +12,11 @@ namespace GameEngine::Engine::Renderer
 class RenderServices;
 }
 
+namespace GameEngine::Rendering
+{
+struct VirtualMaterialProjectSettings;
+}
+
 namespace GameEngine::Settings
 {
 class PlayerSettings;
@@ -89,6 +94,14 @@ Rendering::AntiAliasingProjectSettings LoadProjectAntiAliasingSettings(
 bool SaveProjectAntiAliasingSettings(const std::filesystem::path& workspaceRoot,
                                      const Rendering::AntiAliasingProjectSettings& settings);
 
+Rendering::VirtualMaterialProjectSettings GetVirtualMaterialSettings(const SettingsStore& store);
+void SetVirtualMaterialSettings(SettingsStore& store,
+                                const Rendering::VirtualMaterialProjectSettings& settings);
+Rendering::VirtualMaterialProjectSettings LoadProjectVirtualMaterialSettings(
+    const std::filesystem::path& workspaceRoot);
+bool SaveProjectVirtualMaterialSettings(const std::filesystem::path& workspaceRoot,
+                                        const Rendering::VirtualMaterialProjectSettings& settings);
+
 // Applies an already-loaded project settings snapshot. The all-window editor
 // path uses this overload so every window receives the exact same snapshot and
 // the project file is read only once for the fan-out. Read-only: the fan-out's
@@ -148,5 +161,9 @@ void StopApplyingPlayerSettingsToWindows(Settings::PlayerSettings& playerSetting
 // Each saved row calls onProjectRenderSettingsChanged to apply the file to every window; when it
 // is empty, the main window's renderer reads the file.
 void RegisterAntiAliasingSettingsCategory(std::function<void()> onProjectRenderSettingsChanged);
+
+// Registers the Project Settings page that configures virtual material streaming pool budgets,
+// encoding, world-pool sharing, mip bias, and live visualization mode.
+void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRenderSettingsChanged);
 
 } // namespace GameEngine::Editor

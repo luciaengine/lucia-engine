@@ -1,0 +1,44 @@
+#version 460
+
+// Reduces each dirty 128x128 virtual shadow tile into an 8x8 min/max depth summary (16x16 texels
+// per cell), matching ShadowMinMaxPyramid's R32G32_FLOAT (min, max) convention for Reverse-Z depth.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2DArray uAtlas;
+layout(set = 0, binding = 1, rg32f) uniform writeonly image2DArray uMinMax;
+layout(set = 0, binding = 2) readonly buffer DirtyTiles
+{
+    uint TileIndex[];
+} uDirtyTiles;
+
+shared float sMin[64];
+shared float sMax[64];
+
+void main()
+{
+    int layer = int(uDirtyTiles.TileIndex[gl_WorkGroupID.z]);
+    ivec2 base = ivec2(gl_WorkGroupID.xy) * 16 + ivec2(gl_LocalInvocationID.xy) * 2;
+
+    float d00 = texelFetch(uAtlas, ivec3(base + ivec2(0, 0), layer), 0).r;
+    float d10 = texelFetch(uAtlas, ivec3(base + ivec2(1, 0), layer), 0).r;
+    float d01 = texelFetch(uAtlas, ivec3(base + ivec2(0, 1), layer), 0).r;
+    float d11 = texelFetch(uAtlas, ivec3(base + ivec2(1, 1), layer), 0).r;
+
+    uint tid = gl_LocalInvocationIndex;
+    sMin[tid] = min(min(d00, d10), min(d01, d11));
+    sMax[tid] = max(max(d00, d10), max(d01, d11));
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (tid < stride)
+        {
+            sMin[tid] = min(sMin[tid], sMin[tid + stride]);
+            sMax[tid] = max(sMax[tid], sMax[tid + stride]);
+        }
+        barrier();
+    }
+
+    if (tid == 0u)
+        imageStore(uMinMax, ivec3(ivec2(gl_WorkGroupID.xy), layer), vec4(sMin[0], sMax[0], 0.0, 0.0));
+}

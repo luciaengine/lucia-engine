@@ -1947,3 +1947,198 @@ TEST(RGFrame, ImportExternalTextureQueriesDeviceFormatWhenFormatIsUnknown)
     dev->DestroyTexture(rgbaTexture);
     dev->DestroyTexture(floatTexture);
 }
+
+TEST(RGFrame, DisjointSameDescTransientsAliasOnePhysicalHandleAndEmitTransition)
+{
+    RG_REQUIRE_DEVICE(dev);
+    if (dev->DebugFillsNewResourcesWithNaN())
+        GTEST_SKIP() << "NaN debug fill disables transient pooling and aliasing";
+
+    FramePools pools(dev.get());
+    RGFrame frame(dev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+
+    const RGTexture t1 = frame.CreateTexture("Alias.T1", ColorDesc());
+    const RGTexture t2 = frame.CreateTexture("Alias.T2", ColorDesc());
+    const RGTexture t3 = frame.CreateTexture("Alias.T3", ColorDesc());
+    const RGTexture out = frame.CreateTexture("Alias.Out", ColorDesc());
+
+    frame.AddPass("P1", 0, [t1](RGPassBuilder& p) { p.AttachColor(0, t1, {.Load = RGLoadOp::Clear}); },
+                  [](RGContext&) {});
+    frame.AddPass("P2", 0,
+                  [t1, t2](RGPassBuilder& p)
+                  {
+                      p.Read(t1, RGTextureRead::Sampled);
+                      p.AttachColor(0, t2, {.Load = RGLoadOp::Clear});
+                  },
+                  [](RGContext&) {});
+    frame.AddPass("P3", 0,
+                  [t2, t3](RGPassBuilder& p)
+                  {
+                      p.Read(t2, RGTextureRead::Sampled);
+                      p.AttachColor(0, t3, {.Load = RGLoadOp::Clear});
+                  },
+                  [](RGContext&) {});
+    frame.AddPass("P4", 0,
+                  [t3, out](RGPassBuilder& p)
+                  {
+                      p.Read(t3, RGTextureRead::Sampled);
+                      p.AttachColor(0, out, {.Load = RGLoadOp::Clear});
+                  },
+                  [](RGContext&) {});
+    frame.MarkOutput(out);
+    frame.Execute();
+    dev->WaitForIdle();
+
+    EXPECT_EQ(frame.PhysicalTexture(t3), frame.PhysicalTexture(t1));
+    EXPECT_EQ(frame.PhysicalTexture(out), frame.PhysicalTexture(t2));
+    EXPECT_NE(frame.PhysicalTexture(t2), frame.PhysicalTexture(t1));
+    EXPECT_EQ(pools.Transient.Allocs(), 2u);
+    EXPECT_EQ(frame.Stats().AliasedTransientTextures, 2u);
+    EXPECT_GT(frame.Stats().AliasedTransientBytes, 0u);
+
+    bool foundT3NonHoistTransition = false;
+    for (const RGBarrier& b : frame.Graph().Barriers())
+    {
+        if (b.Resource == t3.Id && b.NewLayout == RGImageLayout::ColorAttachment)
+        {
+            EXPECT_FALSE(b.FirstTouch);
+            EXPECT_EQ(b.OldLayout, RGImageLayout::ShaderReadOnly);
+            foundT3NonHoistTransition = true;
+        }
+    }
+    EXPECT_TRUE(foundT3NonHoistTransition);
+}
+
+TEST(RGFrame, DisjointSameDescTransientBuffersAliasOnePhysicalHandle)
+{
+    RG_REQUIRE_DEVICE(dev);
+    if (dev->DebugFillsNewResourcesWithNaN())
+        GTEST_SKIP() << "NaN debug fill disables transient pooling and aliasing";
+
+    FramePools pools(dev.get());
+    RGFrame frame(dev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+
+    BufferDesc bd{};
+    bd.size = 256u;
+    bd.usage = static_cast<uint32_t>(BufferUsage::Storage);
+    bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+
+    const RGBuffer b1 = frame.CreateBuffer("Alias.B1", bd);
+    const RGBuffer b2 = frame.CreateBuffer("Alias.B2", bd);
+    const RGBuffer b3 = frame.CreateBuffer("Alias.B3", bd);
+    const RGBuffer out = frame.CreateBuffer("Alias.BOut", bd);
+
+    frame.AddComputePass("B1", 0, [b1](RGPassBuilder& p) { p.Write(b1, RGBufferWrite::Storage); },
+                         [](RGContext&) {});
+    frame.AddComputePass("B2", 0,
+                         [b1, b2](RGPassBuilder& p)
+                         {
+                             p.Read(b1, RGBufferRead::Storage);
+                             p.Write(b2, RGBufferWrite::Storage);
+                         },
+                         [](RGContext&) {});
+    frame.AddComputePass("B3", 0,
+                         [b2, b3](RGPassBuilder& p)
+                         {
+                             p.Read(b2, RGBufferRead::Storage);
+                             p.Write(b3, RGBufferWrite::Storage);
+                         },
+                         [](RGContext&) {});
+    frame.AddComputePass("B4", 0,
+                         [b3, out](RGPassBuilder& p)
+                         {
+                             p.Read(b3, RGBufferRead::Storage);
+                             p.Write(out, RGBufferWrite::Storage);
+                         },
+                         [](RGContext&) {});
+    frame.MarkOutput(out);
+    frame.Execute();
+    dev->WaitForIdle();
+
+    EXPECT_EQ(frame.PhysicalBuffer(b3), frame.PhysicalBuffer(b1));
+    EXPECT_EQ(frame.PhysicalBuffer(out), frame.PhysicalBuffer(b2));
+    EXPECT_NE(frame.PhysicalBuffer(b2), frame.PhysicalBuffer(b1));
+    EXPECT_EQ(pools.Transient.Allocs(), 2u);
+    EXPECT_EQ(frame.Stats().AliasedTransientBuffers, 2u);
+    EXPECT_EQ(frame.Stats().AliasedTransientBytes, 512u);
+}
+
+TEST(RGFrame, OverlappingSameDescTransientsNeverAlias)
+{
+    RG_REQUIRE_DEVICE(dev);
+    FramePools pools(dev.get());
+    RGFrame frame(dev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+
+    const RGTexture t1 = frame.CreateTexture("Overlap.T1", ColorDesc());
+    const RGTexture t2 = frame.CreateTexture("Overlap.T2", ColorDesc());
+    const RGTexture out = frame.CreateTexture("Overlap.Out", ColorDesc());
+
+    frame.AddPass("P1", 0,
+                  [t1, t2](RGPassBuilder& p)
+                  {
+                      p.AttachColor(0, t1, {.Load = RGLoadOp::Clear});
+                      p.AttachColor(1, t2, {.Load = RGLoadOp::Clear});
+                  },
+                  [](RGContext&) {});
+    frame.AddPass("P2", 0,
+                  [t1, t2, out](RGPassBuilder& p)
+                  {
+                      p.Read(t1, RGTextureRead::Sampled);
+                      p.Read(t2, RGTextureRead::Sampled);
+                      p.AttachColor(0, out, {.Load = RGLoadOp::Clear});
+                  },
+                  [](RGContext&) {});
+    frame.MarkOutput(out);
+    frame.Execute();
+    dev->WaitForIdle();
+
+    EXPECT_NE(frame.PhysicalTexture(t1), frame.PhysicalTexture(t2));
+    EXPECT_EQ(pools.Transient.Allocs(), 3u);
+}
+
+TEST(RGFrame, CrossQueueTransientDoesNotAliasWithSingleQueueTransient)
+{
+    RG_REQUIRE_DEVICE(dev);
+    FramePools pools(dev.get());
+    RGFrame frame(dev.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.SetPhysicalQueueMap(RGFrame::kIdentityQueueMap);
+    frame.BeginFrame(0);
+
+    TextureDesc td = ColorDesc();
+    td.usage |= static_cast<uint32_t>(TextureUsage::UnorderedAccess);
+    const RGTexture tCross = frame.CreateTexture("CrossQ.T1", td);
+    const RGTexture tSingle = frame.CreateTexture("CrossQ.T2", td);
+    const RGTexture tGfxOther = frame.CreateTexture("CrossQ.Other", td);
+    const RGTexture out = frame.CreateTexture("CrossQ.Out", ColorDesc());
+
+    // tCross is written on Graphics and read on Compute (with unrelated graphics work alongside so
+    // PlaceQueues keeps the compute pass on the Compute queue).
+    frame.AddPass("G1", 0, [tCross](RGPassBuilder& p) { p.AttachColor(0, tCross, {.Load = RGLoadOp::Clear}); },
+                  [](RGContext&) {});
+    frame.AddPass("GOverlap", 0,
+                  [tGfxOther](RGPassBuilder& p) { p.AttachColor(0, tGfxOther, {.Load = RGLoadOp::Clear}); },
+                  [](RGContext&) {});
+    frame.AddComputePass("C1", 0,
+                         [tCross, tSingle](RGPassBuilder& p)
+                         {
+                             p.Read(tCross, RGTextureRead::Sampled);
+                             p.Write(tSingle, RGTextureWrite::Storage);
+                         },
+                         [](RGContext&) {});
+    frame.AddPass("G2", 0,
+                  [tSingle, tGfxOther, out](RGPassBuilder& p)
+                  {
+                      p.Read(tSingle, RGTextureRead::Sampled);
+                      p.Read(tGfxOther, RGTextureRead::Sampled);
+                      p.AttachColor(0, out, {.Load = RGLoadOp::Clear});
+                  },
+                  [](RGContext&) {});
+    frame.MarkOutput(out);
+    frame.Execute();
+    dev->WaitForIdle();
+
+    EXPECT_NE(frame.PhysicalTexture(tCross), frame.PhysicalTexture(tSingle));
+}

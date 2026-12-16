@@ -43,8 +43,13 @@ class ParticleMediaGrid
     void SplatParticle(const Mathematics::Vector3& worldPos,
                        float32 radiusMeters,
                        float32 density,
-                       const Mathematics::Vector3& albedo);
+                       const Mathematics::Vector3& albedo,
+                       float32 temperatureKelvin = 0.0f);
 
+    /// Converts blackbody temperature in Kelvin [1000..12000] to linear RGB radiance tint.
+    static Mathematics::Vector3 BlackbodyColorKelvin(float32 kelvin);
+
+    float32 TotalDensity() const;
     float32 SampleDensity(const Mathematics::Vector3& worldPos) const;
     Mathematics::Vector3 SampleAlbedo(const Mathematics::Vector3& worldPos) const;
 
@@ -57,6 +62,7 @@ class ParticleMediaGrid
 
     const ParticleMediaParams& Params() const { return m_Params; }
     const std::vector<float32>& DensityVoxels() const { return m_Density; }
+    const std::vector<Mathematics::Vector3>& WeightedAlbedoVoxels() const { return m_WeightedAlbedo; }
 
   private:
     size_t VoxelIndex(uint32 x, uint32 y, uint32 z) const;

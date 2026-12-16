@@ -62,6 +62,12 @@ struct ModelRenderResources
 // material asset its slot table assigns, else the material made from the file.
 std::vector<GUID> ResolveModelSlotMaterials(const GUID& modelGuid, const ModelAsset& model);
 
+// Resolves a 1-based KHR_materials_variants override material GUID for `meshIndex` (`0` = no override -> Null).
+GUID ResolveModelMaterialVariantOverride(const ModelAsset& model,
+                                         const GUID& modelGuid,
+                                         uint32 meshIndex,
+                                         uint8 materialVariant);
+
 // The material `mr` draws: its own, else the follow material of its submesh's entry; null when
 // neither exists. Lock-free like MeshGPURegistry::Find: call it outside an ECS wave, or inside
 // one under a TableScope.

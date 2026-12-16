@@ -382,8 +382,12 @@ struct alignas(16) ShadowDataGPU
     float ShadowReferenceDepth[4];
     uint32_t terrainShadowField[4];
     Mathematics::Vector4 terrainShadowHeightSpan;
+    /// x/y = cloud shadow center XZ in render-origin-relative space, z = 1 / (2 * halfExtentMeters), w = strength [0..1]
+    Mathematics::Vector4 cloudShadowRect;
+    /// x = bindless R16_FLOAT CloudShadowMap texture index, y = asuint(cloudFloorAltitudeRel), z/w = reserved
+    uint32_t cloudShadowSource[4];
 };
-static_assert(sizeof(ShadowDataGPU) == 592, "ShadowDataGPU must be 592 bytes");
+static_assert(sizeof(ShadowDataGPU) == 624, "ShadowDataGPU must be 624 bytes");
 static_assert(sizeof(Mathematics::Matrix4x4) == 64 && alignof(Mathematics::Matrix4x4) <= 16 &&
                   offsetof(ShadowDataGPU, shadowVP) == 0 && offsetof(ShadowDataGPU, shadowSplits) == 256,
               "ShadowDataGPU::shadowVP must hold std140 mat4[4]: 64 bytes each, column-major, from offset 0");
@@ -1046,6 +1050,20 @@ class ShadowMapRenderFeature : public IRenderFeature
     // The map published for `viewId` in `frameStamp`, or null when none was.
     const TerrainShadowMap* FindTerrainShadowMap(ViewId viewId, uint64_t frameStamp) const;
 
+    /// Per-view overhead volumetric cloud transmittance map published for directional shadow sampling.
+    struct CloudShadowMapInfo
+    {
+        float CenterXRel = 0.0f;
+        float CenterZRel = 0.0f;
+        float ExtentMeters = 0.0f;
+        float Strength = 0.0f;
+        float CloudFloorRel = 0.0f;
+        uint32_t BindlessIndex = 0u;
+    };
+    void PublishCloudShadowMap(ViewId viewId, uint64_t frameStamp, const CloudShadowMapInfo& map,
+                               RenderServices& rs);
+    const CloudShadowMapInfo* FindCloudShadowMap(ViewId viewId, uint64_t frameStamp) const;
+
     // The clearance map's grid as both receiver paths read it (ShadowDataGPU's terrainShadowGrid*,
     // the ray-traced mask's TerrainGrid*), positions relative to `origin`.
     struct TerrainShadowGrid
@@ -1321,6 +1339,18 @@ class ShadowMapRenderFeature : public IRenderFeature
     // zero (no term) when none was.
     void WriteTerrainShadowMap(ViewId viewId, RenderServices& rs, uint64_t frameStamp,
                                ShadowDataGPU& out) const;
+    struct PublishedCloudShadow
+    {
+        ViewId View{};
+        bool HasMap = false;
+        uint64_t MapStamp = 0;
+        CloudShadowMapInfo Map{};
+        ShadowDataGPU* Upload = nullptr;
+        uint64_t UploadStamp = 0;
+    };
+    std::vector<PublishedCloudShadow> m_CloudShadows;
+    PublishedCloudShadow& CloudShadowEntry(ViewId viewId);
+    void WriteCloudShadowMap(ViewId viewId, uint64_t frameStamp, ShadowDataGPU& out) const;
     // Subscribes ReleaseView to `rs`'s view registry once. Main thread: AttachShadowDataUpload and
     // PublishTerrainShadowMap, the calls that make a view's first state in a frame, call it.
     void TrackViewReleases(RenderServices& rs);
@@ -1332,7 +1362,7 @@ class ShadowMapRenderFeature : public IRenderFeature
     // resolution / surviving face count). Keyed by a hash of the slot set so a
     // stable assignment logs once and a tier flip under a dolly shows as a log
     // line — the hysteresis (§4.4) is verified by the ABSENCE of per-frame spam.
-    std::unordered_map<Rendering::ViewId, uint64_t> m_PointShadowDeclareState;
+    FlatMap<Rendering::ViewId, uint64_t> m_PointShadowDeclareState;
     FlatMap<Rendering::ViewId, bool> m_ViewPcssRawDepthReady;
     FlatMap<Rendering::ViewId, bool> m_ViewTransmittanceActive;
     ShadowDebugMode m_DebugMode = ShadowDebugMode::Off;

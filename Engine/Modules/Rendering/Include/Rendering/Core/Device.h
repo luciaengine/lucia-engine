@@ -31,7 +31,11 @@ namespace Rendering
 // Forward declarations
 class CommandList;
 class IAccelerationStructureBackend;
+class IRasterizationRateMap;
+class ISpatialUpscaler;
 class ITemporalUpscaler;
+struct RasterizationRateMapDesc;
+struct SpatialUpscalerDesc;
 struct TemporalUpscalerDesc;
 
 class SpecializationConstants;
@@ -540,7 +544,8 @@ enum class TextureUsage : uint32_t
     DepthStencil = 1 << 2,
     UnorderedAccess = 1 << 3,
     TransferSrc = 1 << 4,
-    TransferDst = 1 << 5
+    TransferDst = 1 << 5,
+    ShadingRateImage = 1 << 6
 };
 
 // Bitwise operators for TextureUsage
@@ -959,6 +964,10 @@ struct RenderingDeviceCapabilities
     bool supportsRayQuery = false;
     bool supportsWorkGraphs = false;
     bool supportsVariableRateShading = false;
+    bool supportsVariableRateShadingImage = false;
+    bool supportsRasterizationRateMap = false;
+    uint32_t vrsTileWidth = 0;
+    uint32_t vrsTileHeight = 0;
     bool supportsBindlessResources = false;
     // True when the backend advertises a descriptor-buffer extension
     // and the device reports the feature bit. Used to gate the descriptor-buffer code
@@ -1227,7 +1236,8 @@ enum class ResourceState : uint32_t
     DepthSampled, // Read-only depth/stencil with shader sampling synchronization
     CopySource,
     CopyDest,
-    IndirectArgs // Buffer read as an indirect draw/dispatch argument source (DRAW_INDIRECT stage)
+    IndirectArgs, // Buffer read as an indirect draw/dispatch argument source (DRAW_INDIRECT stage)
+    ShadingRateImage // Fragment shading-rate attachment read during rasterization
 };
 
 // Memory classification kept for VulkanResources compatibility
@@ -2094,6 +2104,8 @@ class IDevice
     // Empty string means the backend does not expose it. Backends may return
     // something like "Apple M2 Max  Vulkan 1.3  driver 2.3.0".
     virtual std::string GetHardwareDescription() const { return {}; }
+    virtual void* GetNativeDeviceHandle() const { return nullptr; }
+    virtual void* GetNativeTextureHandle(TextureHandle texture) const { (void)texture; return nullptr; }
 
     // Multi-range introspection
     virtual uint32_t GetPipelinePushConstantRangeCount(PipelineHandle pipeline) const = 0;
@@ -2121,13 +2133,40 @@ class IDevice
     virtual uint32_t GetGraphicsQueueFamilyIndex() const = 0;
     virtual uint32_t GetComputeQueueFamilyIndex() const = 0;
     virtual uint32_t GetTransferQueueFamilyIndex() const = 0;
+    virtual bool HasDedicatedComputeQueue() const
+    {
+        return GetComputeQueueFamilyIndex() != GetGraphicsQueueFamilyIndex();
+    }
 
     // Introspection
     virtual bool GetPipelinePushConstantInfo(PipelineHandle pipeline, PipelinePushConstantInfo& outInfo) const = 0;
 
+    // External native GPU texture & queue synchronization (zero-copy interop)
+    struct ExternalNativeTextureDesc
+    {
+        void* NativeDevice = nullptr;
+        void* NativeTexture = nullptr;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        TextureFormat Format = TextureFormat::RGBA8_UNORM;
+        TextureUsage Usage = TextureUsage::ShaderResource | TextureUsage::TransferSrc;
+        const char* DebugName = nullptr;
+    };
+
     // Resource creation (parameter-based)
     virtual BufferHandle CreateBuffer(const BufferDesc& desc) = 0;
     virtual TextureHandle CreateTexture(const TextureDesc& desc) = 0;
+    virtual TextureHandle ImportExternalNativeTexture(const ExternalNativeTextureDesc& desc)
+    {
+        (void)desc;
+        return INVALID_TEXTURE_HANDLE;
+    }
+    virtual bool SynchronizeExternalNativeQueue(void* nativeExternalQueue, QueueType queue = QueueType::Graphics)
+    {
+        (void)nativeExternalQueue;
+        (void)queue;
+        return false;
+    }
     virtual SamplerHandle CreateSampler(const SamplerDesc& desc) = 0;
 
     // Backend pipeline creation. Called by the IDevice base's
@@ -2297,6 +2336,13 @@ class IDevice
     // A temporal upscaler that the GPU vendor provides, for one view. Null where the device
     // has none: the caller then upscales with the engine's own temporal resolve.
     virtual std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc);
+
+    // A spatial upscaler that the GPU vendor provides, for one view. Null where the device
+    // has none: the caller then upscales with the engine's spatial shader pass.
+    virtual std::unique_ptr<ISpatialUpscaler> CreateSpatialUpscaler(const SpatialUpscalerDesc& desc);
+
+    // A variable rasterization rate map (Metal VRR). Null where unsupported.
+    virtual std::unique_ptr<IRasterizationRateMap> CreateRasterizationRateMap(const RasterizationRateMapDesc& desc);
 
     // Command list creation (queue-specific)
     virtual std::unique_ptr<CommandList> CreateCommandList(QueueType queue) = 0;

@@ -106,6 +106,8 @@ struct ModelMaterialState
     std::vector<GUID> SlotMaterials;
     // Per submesh: the slot material of its file material, or null when the model has none for it.
     std::vector<GUID> FollowMaterials;
+    // Per submesh, per KHR_materials_variants entry (0-based): derived variant material GUID or null.
+    std::vector<std::vector<GUID>> VariantMaterials;
 };
 
 // One GPU buffer + suballocator for a bucket stream. A stream can own
@@ -300,6 +302,9 @@ struct MeshGPUEntry
     // True once KeepModelMaterials has written FollowMaterial: a later change can reach parts that
     // draw this entry, so it raises the reload event.
     bool FollowMaterialKept = false;
+    // Per KHR_materials_variants entry (0-based): override material GUID for this submesh when
+    // MeshRenderer::materialVariant == index + 1 and materialAssetGuid is null.
+    std::vector<GUID> VariantMaterials;
 
     // FNV-1a hash of the source mesh's geometry (vertices, indices, LODs,
     // optional streams). RegisterSubmesh compares this on a dedup hit to detect

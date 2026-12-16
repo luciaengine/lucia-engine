@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -177,9 +178,37 @@ struct PresetInfo
     std::string displayName;
 };
 
+/// Metadata carried alongside a data-driven .species procedural tree recipe.
+struct SpeciesRecipeMetadata
+{
+    std::string name;
+    std::string displayName;
+    std::string basePreset;
+    bool clusterLodThinning = true;
+    float clusterLodThinningAreaScale = 1.15f;
+};
+
+/// Directory entry returned when scanning a folder for .species recipe files.
+struct SpeciesRecipeInfo
+{
+    std::string name;
+    std::string displayName;
+    std::filesystem::path path;
+};
+
 TreeOptions MakeDefaultOptions();
 std::vector<PresetInfo> ListPresets();
 bool LoadPreset(std::string_view name, TreeOptions& outOptions, std::string* outError = nullptr);
+bool ParseSpeciesRecipe(std::string_view text,
+                        TreeOptions& outOptions,
+                        SpeciesRecipeMetadata* outMeta = nullptr,
+                        std::string* outError = nullptr);
+bool LoadSpeciesRecipeFile(const std::filesystem::path& path,
+                           TreeOptions& outOptions,
+                           SpeciesRecipeMetadata* outMeta = nullptr,
+                           std::string* outError = nullptr);
+std::string SerializeSpeciesRecipe(const TreeOptions& options, const SpeciesRecipeMetadata& meta = {});
+std::vector<SpeciesRecipeInfo> ListSpeciesRecipes(const std::filesystem::path& directory);
 std::string ToString(TreeType v);
 std::string ToString(BarkType v);
 std::string ToString(LeafType v);

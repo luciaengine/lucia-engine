@@ -1,0 +1,88 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer PaintDilateSrcColorBuffer
+{
+    vec4 srcColor[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer PaintDilateSrcMaskBuffer
+{
+    vec4 srcMask[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer PaintDilateDstColorBuffer
+{
+    vec4 dstColor[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer PaintDilateDstMaskBuffer
+{
+    vec4 dstMask[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer PaintDilateParamsBuffer
+{
+    vec4 canvasAndOrigin; // x = width, y = height, z = minX, w = minY
+    vec4 tileSizeAndFlags;// x = tileW, y = tileH
+} params;
+
+void main()
+{
+    uint width = uint(params.canvasAndOrigin.x);
+    uint height = uint(params.canvasAndOrigin.y);
+    uint tx = gl_GlobalInvocationID.x;
+    uint ty = gl_GlobalInvocationID.y;
+    if (tx >= width || ty >= height)
+        return;
+
+    uint idx = ty * width + tx;
+    vec4 c = srcColor[idx];
+    vec4 m = srcMask[idx];
+
+    uint minX = uint(params.canvasAndOrigin.z);
+    uint minY = uint(params.canvasAndOrigin.w);
+    uint tileW = uint(params.tileSizeAndFlags.x);
+    uint tileH = uint(params.tileSizeAndFlags.y);
+    if (tx < minX || ty < minY || tx >= minX + tileW || ty >= minY + tileH || m.w > 0.5)
+    {
+        dstColor[idx] = c;
+        dstMask[idx] = m;
+        return;
+    }
+
+    vec4 accumColor = vec4(0.0);
+    float validCount = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        int ny = int(ty) + dy;
+        if (ny < 0 || ny >= int(height))
+            continue;
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            if (dx == 0 && dy == 0)
+                continue;
+            int nx = int(tx) + dx;
+            if (nx < 0 || nx >= int(width))
+                continue;
+            uint nIdx = uint(ny) * width + uint(nx);
+            if (srcMask[nIdx].w > 0.5)
+            {
+                accumColor += srcColor[nIdx];
+                validCount += 1.0;
+            }
+        }
+    }
+
+    if (validCount > 0.0)
+    {
+        dstColor[idx] = accumColor / validCount;
+        dstMask[idx] = vec4(m.xyz, 1.0);
+    }
+    else
+    {
+        dstColor[idx] = c;
+        dstMask[idx] = m;
+    }
+}

@@ -17,7 +17,13 @@ namespace GameEngine.Scripting
         Fullscreen = 1,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    public enum UIRenderSpace : byte
+    {
+        ScreenSpace = 0,
+        WorldSpace = 1,
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 56)]
     [BuiltInComponent("GameEngine::Components::UIDocument")]
     public partial struct UIDocument : IComponent
     {
@@ -47,5 +53,30 @@ namespace GameEngine.Scripting
                 ? value
                 : throw new ArgumentOutOfRangeException(nameof(value), value, "UIDocument.RenderMode is Overlay or Fullscreen.");
         }
+
+        [FieldOffset(37)]
+        private UIRenderSpace m_RenderSpace;
+        public UIRenderSpace RenderSpace
+        {
+            readonly get => m_RenderSpace;
+            set => m_RenderSpace = (byte)value <= 1
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "UIDocument.RenderSpace is ScreenSpace or WorldSpace.");
+        }
+
+        [FieldOffset(40)]
+        public float PanelWidthMeters;
+
+        [FieldOffset(44)]
+        public float PanelHeightMeters;
+
+        [FieldOffset(48)]
+        public float PixelsPerMeter;
+
+        [FieldOffset(52)]
+        public bool WorldDoubleSided;
+
+        [FieldOffset(53)]
+        public bool WorldLit;
     }
 }

@@ -198,8 +198,11 @@ bool OceanPlanarReflection::EnsureColorTexture(IDevice& device, Mirror& mirror, 
     mirror.Height = height;
 
     if (!m_Sampler.IsValid())
+    {
+        const std::string samplerName = m_NamePrefix + "_PlanarReflection_Sampler";
         m_Sampler =
-            device.CreateSampler(SamplerDesc::MaterialLinearClamp("Ocean_PlanarReflection_Sampler"));
+            device.CreateSampler(SamplerDesc::MaterialLinearClamp(samplerName.c_str()));
+    }
     return m_Sampler.IsValid();
 }
 
@@ -219,7 +222,7 @@ bool OceanPlanarReflection::DeclareForView(Engine::Renderer::Pipeline::ViewDecla
     if (!slot)
     {
         slot = std::make_unique<Mirror>();
-        slot->Name = "Ocean_PlanarReflection_View" + std::to_string(d.View.id);
+        slot->Name = m_NamePrefix + "_PlanarReflection_View" + std::to_string(d.View.id);
         slot->DepthName = slot->Name + "_Depth";
     }
     Mirror& mirror = *slot;

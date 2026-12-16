@@ -431,22 +431,22 @@ static bool ResolvesInMaterialDirectory(const std::filesystem::path& reference,
     key += reference.generic_string();
     static std::mutex s_Mutex;
     static uint64_t s_Generation = UINT64_MAX;
-    static std::unordered_map<std::string, bool> s_Cache;
+    static FlatMap<std::string, bool> s_Cache;
     {
         std::lock_guard<std::mutex> lock(s_Mutex);
         if (s_Generation != generation)
         {
-            s_Cache.clear();
+            s_Cache.Clear();
             s_Generation = generation;
         }
-        if (const auto it = s_Cache.find(key); it != s_Cache.end())
-            return it->second;
+        if (const bool* found = s_Cache.Find(key))
+            return *found;
     }
     std::error_code ec;
     const bool found = std::filesystem::exists((materialDir / reference).lexically_normal(), ec);
     std::lock_guard<std::mutex> lock(s_Mutex);
-    if (s_Generation == generation)
-        s_Cache.try_emplace(std::move(key), found);
+    if (s_Generation == generation && !s_Cache.Contains(key))
+        s_Cache.InsertOrAssign(key, found);
     return found;
 }
 

@@ -1,0 +1,94 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 1) uniform sampler2D uBilateralGrid;
+
+#define GE_EXPOSURE_HISTORY_BINDING 2
+#include "Includes/exposure_history.glsl"
+
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOutColor;
+
+layout(push_constant) uniform LocalExposureApplyPC
+{
+    uint width;
+    uint height;
+    uint gridX;
+    uint gridY;
+    uint gridZ;
+    float minLogL;
+    float maxLogL;
+    float highlightContrast;
+    float shadowContrast;
+    float detailStrength;
+    float middleGrey;
+    float manualExposure;
+    uint useAutoExposure;
+} pc;
+
+vec2 SampleBilateralCell(uint cx, uint cy, uint cz)
+{
+    return texelFetch(uBilateralGrid, ivec2(int(cx * pc.gridZ + cz), int(cy)), 0).rg;
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
+        return;
+
+    const vec4 color = texelFetch(uSceneColor, pixel, 0);
+    const vec3 rgb = max(color.rgb, vec3(0.0));
+    const float adaptedScale =
+        GE_ResolveExposureScale(pc.manualExposure, int(pc.useAutoExposure), uExposure.exposureScale) /
+        GE_PreExposure();
+    const float lum = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * adaptedScale, 1e-5);
+    const float logL = log2(lum);
+
+    const vec2 uv = (vec2(pixel) + 0.5) / vec2(float(max(pc.width, 1u)), float(max(pc.height, 1u)));
+    const float fx = clamp(uv.x * float(pc.gridX) - 0.5, 0.0, float(max(pc.gridX, 1u) - 1u));
+    const float fy = clamp(uv.y * float(pc.gridY) - 0.5, 0.0, float(max(pc.gridY, 1u) - 1u));
+    const float denom = max(pc.maxLogL - pc.minLogL, 1e-4);
+    const float fz = clamp((clamp(logL, pc.minLogL, pc.maxLogL) - pc.minLogL) / denom, 0.0, 1.0) *
+                     float(max(pc.gridZ, 1u) - 1u);
+
+    const uint x0 = min(uint(floor(fx)), max(pc.gridX, 1u) - 1u);
+    const uint y0 = min(uint(floor(fy)), max(pc.gridY, 1u) - 1u);
+    const uint z0 = min(uint(floor(fz)), max(pc.gridZ, 1u) - 1u);
+    const uint x1 = min(x0 + 1u, max(pc.gridX, 1u) - 1u);
+    const uint y1 = min(y0 + 1u, max(pc.gridY, 1u) - 1u);
+    const uint z1 = min(z0 + 1u, max(pc.gridZ, 1u) - 1u);
+
+    const float tx = fx - float(x0);
+    const float ty = fy - float(y0);
+    const float tz = fz - float(z0);
+
+    const vec2 c000 = SampleBilateralCell(x0, y0, z0);
+    const vec2 c100 = SampleBilateralCell(x1, y0, z0);
+    const vec2 c010 = SampleBilateralCell(x0, y1, z0);
+    const vec2 c110 = SampleBilateralCell(x1, y1, z0);
+    const vec2 c001 = SampleBilateralCell(x0, y0, z1);
+    const vec2 c101 = SampleBilateralCell(x1, y0, z1);
+    const vec2 c011 = SampleBilateralCell(x0, y1, z1);
+    const vec2 c111 = SampleBilateralCell(x1, y1, z1);
+
+    const vec2 c00 = mix(c000, c100, tx);
+    const vec2 c10 = mix(c010, c110, tx);
+    const vec2 c01 = mix(c001, c101, tx);
+    const vec2 c11 = mix(c011, c111, tx);
+    const vec2 c0 = mix(c00, c10, ty);
+    const vec2 c1 = mix(c01, c11, ty);
+    const vec2 gridSample = mix(c0, c1, tz);
+
+    const float baseLogL = (gridSample.y > 1e-4) ? (gridSample.x / gridSample.y) : logL;
+    const float detailLogL = logL - baseLogL;
+    const float midGreyLogL = log2(max(pc.middleGrey, 1e-4));
+    const float deltaBase = baseLogL - midGreyLogL;
+    const float contrast = (deltaBase > 0.0) ? pc.highlightContrast : pc.shadowContrast;
+    const float compressedBase = midGreyLogL + deltaBase * contrast;
+    const float targetLogL = compressedBase + detailLogL * pc.detailStrength;
+    const float localEv = clamp(targetLogL - logL, -4.0, 4.0);
+
+    imageStore(uOutColor, pixel, vec4(color.rgb * exp2(localEv), color.a));
+}

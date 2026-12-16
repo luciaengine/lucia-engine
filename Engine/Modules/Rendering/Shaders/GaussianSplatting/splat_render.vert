@@ -23,6 +23,7 @@ layout(push_constant) uniform SplatRenderPC {
 layout(location = 0) out vec2 vDeltaPx;
 layout(location = 1) flat out vec3 vConic;
 layout(location = 2) flat out vec4 vColorOpacity;
+layout(location = 3) flat out float vReverseZDepth;
 
 const vec2 kQuadCorners[4] = vec2[](
     vec2(-1.0, -1.0),
@@ -48,4 +49,5 @@ void main()
     vDeltaPx = offsetPx;
     vConic = vec3(s.conicAB, s.conicC);
     vColorOpacity = s.colorOpacity;
+    vReverseZDepth = s.reverseZDepth;
 }

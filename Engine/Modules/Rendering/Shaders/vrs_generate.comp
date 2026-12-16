@@ -1,0 +1,123 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevColor;
+layout(set = 0, binding = 1) uniform sampler2D uMotion;
+layout(set = 0, binding = 2, r8ui) uniform writeonly uimage2D uShadingRate;
+
+layout(push_constant) uniform VrsGenerateParams
+{
+    uint width;
+    uint height;
+    uint tileWidth;
+    uint tileHeight;
+    float varianceThreshold;
+    float motionThreshold;
+    float foveationRadius;
+    uint flags; // bit 0 = hasMotion, bit 1 = enableFoveation, bit 2 = allow4x4
+} pc;
+
+shared float sLuma[16][16];
+shared uint sMaxGradXFixed;
+shared uint sMaxGradYFixed;
+shared uint sMinMotionFixed;
+
+void main()
+{
+    const uint lx = gl_LocalInvocationID.x;
+    const uint ly = gl_LocalInvocationID.y;
+    const ivec2 tileCoord = ivec2(gl_WorkGroupID.xy);
+    const uvec2 tileSize = uvec2(max(pc.tileWidth, 1u), max(pc.tileHeight, 1u));
+    const uvec2 stride = max(uvec2(1u), (tileSize + uvec2(15u)) / uvec2(16u));
+
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        sMaxGradXFixed = 0u;
+        sMaxGradYFixed = 0u;
+        sMinMotionFixed = 0xFFFFFFFFu;
+    }
+    barrier();
+
+    const ivec2 samplePixel = tileCoord * ivec2(tileSize) + ivec2(lx * stride.x, ly * stride.y);
+    const bool insideTile = (lx * stride.x < tileSize.x) && (ly * stride.y < tileSize.y);
+    const bool inBounds = insideTile && (samplePixel.x < int(pc.width)) && (samplePixel.y < int(pc.height));
+
+    float luma = 0.0;
+    if (inBounds)
+    {
+        vec3 rgb = max(texelFetch(uPrevColor, samplePixel, 0).rgb, vec3(0.0));
+        luma = log2(dot(rgb, vec3(0.2126, 0.7152, 0.0722)) + 0.0625);
+        if ((pc.flags & 1u) != 0u)
+        {
+            vec2 motionPx = texelFetch(uMotion, samplePixel, 0).rg * vec2(float(pc.width), float(pc.height));
+            uint motionFixed = uint(clamp(length(motionPx) * 4096.0, 0.0, 1e9));
+            atomicMin(sMinMotionFixed, motionFixed);
+        }
+    }
+    sLuma[ly][lx] = luma;
+    barrier();
+
+    if (inBounds)
+    {
+        if (lx + 1u < 16u && ((lx + 1u) * stride.x < tileSize.x) && (samplePixel.x + int(stride.x) < int(pc.width)))
+        {
+            float gx = abs(luma - sLuma[ly][lx + 1u]);
+            atomicMax(sMaxGradXFixed, uint(clamp(gx * 4096.0, 0.0, 1e9)));
+        }
+        if (ly + 1u < 16u && ((ly + 1u) * stride.y < tileSize.y) && (samplePixel.y + int(stride.y) < int(pc.height)))
+        {
+            float gy = abs(luma - sLuma[ly + 1u][lx]);
+            atomicMax(sMaxGradYFixed, uint(clamp(gy * 4096.0, 0.0, 1e9)));
+        }
+    }
+    barrier();
+
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        float thresh = max(pc.varianceThreshold, 1e-4);
+        const bool hasMotion = (pc.flags & 1u) != 0u;
+        const bool hasFoveation = ((pc.flags & 2u) != 0u) && (pc.foveationRadius > 0.0);
+        bool fastMotion = false;
+        if (hasMotion && sMinMotionFixed != 0xFFFFFFFFu)
+        {
+            float minMotionPx = float(sMinMotionFixed) / 4096.0;
+            if (minMotionPx > pc.motionThreshold)
+            {
+                fastMotion = true;
+                float motionScale = 1.0 + clamp((minMotionPx - pc.motionThreshold) / max(pc.motionThreshold, 1.0), 0.0, 2.0);
+                thresh *= motionScale;
+            }
+        }
+        if (hasFoveation)
+        {
+            vec2 tileCenter = (vec2(tileCoord) + 0.5) * vec2(tileSize);
+            vec2 uv = tileCenter / max(vec2(float(pc.width), float(pc.height)), vec2(1.0));
+            float radial = length(uv * 2.0 - 1.0);
+            if (radial > pc.foveationRadius)
+            {
+                float foveaScale = 1.0 + clamp((radial - pc.foveationRadius) / max(1.0 - pc.foveationRadius, 0.05), 0.0, 1.0) * 1.5;
+                thresh *= foveaScale;
+            }
+        }
+
+        const float maxGx = float(sMaxGradXFixed) / 4096.0;
+        const float maxGy = float(sMaxGradYFixed) / 4096.0;
+        uint rateX = (maxGx < thresh) ? 1u : 0u;
+        uint rateY = (maxGy < thresh) ? 1u : 0u;
+
+        if ((pc.flags & 4u) != 0u && rateX == 1u && rateY == 1u &&
+            max(maxGx, maxGy) < thresh * 0.25 && (hasFoveation || fastMotion))
+        {
+            rateX = 2u;
+            rateY = 2u;
+        }
+
+        const uint encoded = (rateX << 2u) | rateY;
+        const ivec2 outSize = imageSize(uShadingRate);
+        if (all(greaterThanEqual(tileCoord, ivec2(0))) && all(lessThan(tileCoord, outSize)))
+        {
+            imageStore(uShadingRate, tileCoord, uvec4(encoded, 0u, 0u, 0u));
+        }
+    }
+}

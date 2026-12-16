@@ -200,7 +200,7 @@ class VirtualShadowSunMaskTest : public ::testing::Test
 
     // Runs the mask pass and the in-shader lookup over the fixture with one filter. quality is the
     // ShadowFilterQuality value in ShadowData; tanHalfAngle is the sun's, which sizes the PCSS penumbra.
-    void CompareMaskWithLookup(float quality, float tanHalfAngle);
+    void CompareMaskWithLookup(float quality, float tanHalfAngle, bool singleTexelBlocker = false);
 
     // Runs GE_ReadVirtualShadowSunMask over fragments against a mask uploaded from the CPU.
     // Each result is (1 when resolved else 0, visibility).
@@ -230,28 +230,30 @@ DescriptorSetLayoutDesc Layout(std::initializer_list<std::pair<uint32_t, Descrip
 }
 } // namespace
 
-void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHalfAngle)
+void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHalfAngle, bool singleTexelBlocker)
 {
     m_Device = CreateVulkanDeviceFast();
     if (!m_Device)
         GTEST_SKIP() << "No graphics device available";
     RecordProperty("graphics_api", static_cast<int>(m_Device->GetAPI()));
     if (!m_Device->IsTextureFormatSupported(TextureFormat::R32_UINT,
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)) ||
+        !m_Device->IsTextureFormatSupported(TextureFormat::R32G32_FLOAT,
             static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)))
-        GTEST_SKIP() << "No R32_UINT storage images on this device";
+        GTEST_SKIP() << "Required storage image formats unavailable on this device";
 
     const Fixture fixture = BuildFixture();
     ASSERT_FALSE(fixture.Probes.empty());
 
     using Type = DescriptorType;
-    // The atlas is a separate image at b58 and b61; b142 and b141 are the point and compare samplers
-    // (frame_samplers.glsl).
+    // The atlas is a separate image at b58 and b61; b67 holds the tile min/max for the sun mask only;
+    // b142 and b141 are the point and compare samplers (frame_samplers.glsl).
     const auto virtualBindings = {std::pair{8u, Type::UniformBuffer}, std::pair{58u, Type::Texture},
                                   std::pair{59u, Type::StorageBuffer}, std::pair{60u, Type::StorageBuffer},
                                   std::pair{61u, Type::Texture},       std::pair{141u, Type::Sampler},
                                   std::pair{142u, Type::Sampler}};
     DescriptorSetLayoutDesc maskLayout = Layout({{0u, Type::CombinedImageSampler}, {1u, Type::StorageImage},
-                                                 {2u, Type::UniformBuffer}});
+                                                 {2u, Type::UniformBuffer},        {67u, Type::Texture}});
     DescriptorSetLayoutDesc referenceLayout = Layout({{0u, Type::StorageBuffer}, {1u, Type::StorageBuffer},
                                                       {2u, Type::UniformBuffer}});
     for (const auto& [index, type] : virtualBindings)
@@ -259,12 +261,15 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
         maskLayout.bindings.push_back(Layout({{index, type}}).bindings.front());
         referenceLayout.bindings.push_back(Layout({{index, type}}).bindings.front());
     }
+    const DescriptorSetLayoutDesc minMaxLayout = Layout({{0u, Type::CombinedImageSampler}, {1u, Type::StorageImage},
+                                                         {2u, Type::StorageBuffer}});
+    const auto minMaxPipeline = CreatePipeline("Shaders/virtual_shadow_tile_minmax.shaderpkg", minMaxLayout);
     const auto maskPipeline = CreatePipeline("Shaders/virtual_shadow_sun_mask.shaderpkg", maskLayout);
     const auto referencePipeline = CreatePipeline("Shaders/virtual_shadow_sun_mask_test.shaderpkg", referenceLayout);
-    ASSERT_TRUE(maskPipeline.IsValid() && referencePipeline.IsValid());
+    ASSERT_TRUE(minMaxPipeline.IsValid() && maskPipeline.IsValid() && referencePipeline.IsValid());
 
     // Atlas layers: 0 unused, 1 lit everywhere (0.25 is farther from the light than every receiver),
-    // 2 with an occluder (0.75) over its left half.
+    // 2 with an occluder (0.75) over its left half (or a 1-texel blocker inside cell (1, 5)).
     TextureDesc atlasDesc{};
     atlasDesc.width = atlasDesc.height = kPageSide;
     atlasDesc.depth = atlasDesc.mipLevels = atlasDesc.sampleCount = 1;
@@ -273,6 +278,15 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
     atlasDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::DepthStencil);
     atlasDesc.debugName = "VirtualShadowSunMaskTest.Atlas";
     const auto atlas = CreateTexture(atlasDesc);
+    TextureDesc minMaxDesc{};
+    minMaxDesc.width = minMaxDesc.height = kPageSide / 16u;
+    minMaxDesc.depth = minMaxDesc.mipLevels = minMaxDesc.sampleCount = 1;
+    minMaxDesc.arrayLayers = 3;
+    minMaxDesc.format = static_cast<uint32_t>(TextureFormat::R32G32_FLOAT);
+    minMaxDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::UnorderedAccess);
+    minMaxDesc.flags = TextureCreateFlags::ForceArrayView;
+    minMaxDesc.debugName = "VirtualShadowSunMaskTest.MinMax";
+    const auto minMax = CreateTexture(minMaxDesc);
     TextureDesc depthDesc{};
     depthDesc.width = depthDesc.height = kSide;
     depthDesc.depth = depthDesc.mipLevels = depthDesc.sampleCount = depthDesc.arrayLayers = 1;
@@ -286,7 +300,7 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
                                            TextureUsage::TransferSrc);
     maskDesc.debugName = "VirtualShadowSunMaskTest.Mask";
     const auto mask = CreateTexture(maskDesc);
-    ASSERT_TRUE(atlas.IsValid() && depth.IsValid() && mask.IsValid());
+    ASSERT_TRUE(atlas.IsValid() && minMax.IsValid() && depth.IsValid() && mask.IsValid());
     const auto pointSampler = m_Device->CreateSampler(SamplerDesc::PointClamp("VirtualShadowSunMaskTest"));
     const auto compareSampler = m_Device->CreateSampler(SamplerDesc::ShadowComparePCF("VirtualShadowSunMaskTest.Cmp"));
     m_Samplers = {pointSampler, compareSampler};
@@ -345,13 +359,21 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
     const size_t maskBytes = kSide * kSide * sizeof(uint32_t);
     const auto maskReadback = CreateBuffer(maskBytes, static_cast<uint32_t>(BufferUsage::TransferDst),
                                            BufferMemoryUsage::Readback);
+    constexpr std::array dirtyTiles{0u, 1u, 2u};
+    const auto dirtyTileBuffer =
+        CreateBuffer(sizeof(dirtyTiles), storage, BufferMemoryUsage::Upload, dirtyTiles.data());
     ASSERT_TRUE(projectionBuffer.IsValid() && tableBuffer.IsValid() && shadowBuffer.IsValid() &&
                 maskParams.IsValid() && referenceParamBuffer.IsValid() && probeBuffer.IsValid() &&
-                resultBuffer.IsValid() && depthUpload.IsValid() && maskReadback.IsValid());
+                resultBuffer.IsValid() && depthUpload.IsValid() && maskReadback.IsValid() &&
+                dirtyTileBuffer.IsValid());
 
+    const auto minMaxSet = CreateSet(minMaxLayout);
     const auto maskSet = CreateSet(maskLayout);
     const auto referenceSet = CreateSet(referenceLayout);
-    ASSERT_TRUE(maskSet.IsValid() && referenceSet.IsValid());
+    ASSERT_TRUE(minMaxSet.IsValid() && maskSet.IsValid() && referenceSet.IsValid());
+    m_Device->UpdateCombinedImageSamplerBinding(minMaxSet, 0, atlas, pointSampler);
+    m_Device->UpdateStorageImageBinding(minMaxSet, 1, minMax);
+    m_Device->UpdateStorageBufferBinding(minMaxSet, 2, dirtyTileBuffer, 0, sizeof(dirtyTiles));
     for (const auto set : {maskSet, referenceSet})
     {
         m_Device->UpdateBufferBinding(set, 8, shadowBuffer, 0, sizeof(shadowData));
@@ -365,6 +387,7 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
     m_Device->UpdateCombinedImageSamplerBinding(maskSet, 0, depth, pointSampler);
     m_Device->UpdateStorageImageBinding(maskSet, 1, mask);
     m_Device->UpdateBufferBinding(maskSet, 2, maskParams, 0, sizeof(MaskParams));
+    m_Device->UpdateImageBinding(maskSet, 67, minMax);
     m_Device->UpdateStorageBufferBinding(referenceSet, 0, probeBuffer, 0, probeBytes);
     m_Device->UpdateStorageBufferBinding(referenceSet, 1, resultBuffer, 0, resultBytes);
     m_Device->UpdateBufferBinding(referenceSet, 2, referenceParamBuffer, 0, sizeof(referenceParams));
@@ -407,7 +430,10 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
         {
             commands->SetViewport(0, 0, kPageSide, kPageSide);
             commands->SetPipeline(occluderPipeline);
-            commands->SetScissor(0, 0, kPageSide / 2, kPageSide);
+            if (singleTexelBlocker)
+                commands->SetScissor(20, 88, 1, 1);
+            else
+                commands->SetScissor(0, 0, kPageSide / 2, kPageSide);
             commands->Draw(3);
         }
         commands->EndRenderPass();
@@ -415,6 +441,13 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
     // A sampled depth image is read in the depth read-only layout (DepthSampled).
     commands->Barrier(ResourceBarrier::CreateTextureBarrier(atlas, ResourceState::DepthWrite,
                                                             ResourceState::DepthSampled, 0, 1, 0, 3));
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(minMax, ResourceState::Undefined,
+                                                            ResourceState::UnorderedAccess, 0, 1, 0, 3));
+    commands->SetPipeline(minMaxPipeline);
+    commands->BindDescriptorSet(0, minMaxSet, minMaxPipeline);
+    commands->Dispatch(kPageSide / 16u, kPageSide / 16u, 3);
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(minMax, ResourceState::UnorderedAccess,
+                                                            ResourceState::ShaderResource, 0, 1, 0, 3));
     commands->CopyBufferToTextureSubresource(depthUpload, depth, 0, 0, kSide, kSide);
     commands->Barrier(ResourceBarrier::CreateTextureBarrier(depth, ResourceState::CopyDest,
                                                             ResourceState::ShaderResource));
@@ -468,8 +501,13 @@ void VirtualShadowSunMaskTest::CompareMaskWithLookup(float quality, float tanHal
     }
     // The fixture covers every case: a lit page, the occluder, its penumbra and the missing page.
     EXPECT_GT(lit, 0u);
-    EXPECT_GT(shadowed, 0u);
-    EXPECT_GT(penumbra, 0u);
+    if (singleTexelBlocker)
+        EXPECT_GT(penumbra + shadowed, 0u);
+    else
+    {
+        EXPECT_GT(shadowed, 0u);
+        EXPECT_GT(penumbra, 0u);
+    }
     EXPECT_GT(noPage, 0u);
 }
 
@@ -482,6 +520,155 @@ TEST_F(VirtualShadowSunMaskTest, PoissonMaskEqualsTheInShaderLookupPerReceiver)
 TEST_F(VirtualShadowSunMaskTest, PcssMaskEqualsTheInShaderLookupPerReceiver)
 {
     CompareMaskWithLookup(3.0f, 0.3f);
+}
+
+// A single-texel blocker inside an otherwise lit 16x16 cell must prevent early-out and match the reference.
+TEST_F(VirtualShadowSunMaskTest, PcssMinMaxPreservesThinBlockerInsideCell)
+{
+    CompareMaskWithLookup(3.0f, 0.3f, true);
+}
+
+TEST_F(VirtualShadowSunMaskTest, TileMinMaxReduces16x16BlocksExactly)
+{
+    m_Device = CreateVulkanDeviceFast();
+    if (!m_Device)
+        GTEST_SKIP() << "No graphics device available";
+    RecordProperty("graphics_api", static_cast<int>(m_Device->GetAPI()));
+    if (!m_Device->IsTextureFormatSupported(TextureFormat::R32G32_FLOAT,
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource)))
+        GTEST_SKIP() << "No R32G32_FLOAT storage images on this device";
+
+    constexpr uint32_t kLayers = 3;
+    constexpr uint32_t kMinMaxSide = kPageSide / 16u;
+    const DescriptorSetLayoutDesc layout =
+        Layout({{0u, DescriptorType::CombinedImageSampler}, {1u, DescriptorType::StorageImage},
+                {2u, DescriptorType::StorageBuffer}});
+    const auto minMaxPipeline = CreatePipeline("Shaders/virtual_shadow_tile_minmax.shaderpkg", layout);
+    const auto pointSampler = m_Device->CreateSampler(SamplerDesc::PointClamp("TileMinMaxTest"));
+    m_Samplers = {pointSampler};
+    ASSERT_TRUE(minMaxPipeline.IsValid() && pointSampler.IsValid());
+
+    TextureDesc atlasDesc{};
+    atlasDesc.width = atlasDesc.height = kPageSide;
+    atlasDesc.depth = atlasDesc.mipLevels = atlasDesc.sampleCount = 1;
+    atlasDesc.arrayLayers = kLayers;
+    atlasDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    atlasDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::DepthStencil);
+    atlasDesc.debugName = "TileMinMaxTest.Atlas";
+    const auto atlas = CreateTexture(atlasDesc);
+
+    TextureDesc minMaxDesc{};
+    minMaxDesc.width = minMaxDesc.height = kMinMaxSide;
+    minMaxDesc.depth = minMaxDesc.mipLevels = minMaxDesc.sampleCount = 1;
+    minMaxDesc.arrayLayers = kLayers;
+    minMaxDesc.format = static_cast<uint32_t>(TextureFormat::R32G32_FLOAT);
+    minMaxDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::UnorderedAccess |
+                                             TextureUsage::TransferSrc);
+    minMaxDesc.flags = TextureCreateFlags::ForceArrayView;
+    minMaxDesc.debugName = "TileMinMaxTest.MinMax";
+    const auto minMax = CreateTexture(minMaxDesc);
+
+    constexpr std::array dirtyTiles{0u, 1u, 2u};
+    const auto dirtyBuffer = CreateBuffer(sizeof(dirtyTiles), static_cast<uint32_t>(BufferUsage::Storage),
+                                          BufferMemoryUsage::Upload, dirtyTiles.data());
+    const size_t readbackBytes = kLayers * kMinMaxSide * kMinMaxSide * sizeof(glm::vec2);
+    const auto readback = CreateBuffer(readbackBytes, static_cast<uint32_t>(BufferUsage::TransferDst),
+                                       BufferMemoryUsage::Readback);
+    const auto set = CreateSet(layout);
+    ASSERT_TRUE(atlas.IsValid() && minMax.IsValid() && dirtyBuffer.IsValid() && readback.IsValid() && set.IsValid());
+    m_Device->UpdateCombinedImageSamplerBinding(set, 0, atlas, pointSampler);
+    m_Device->UpdateStorageImageBinding(set, 1, minMax);
+    m_Device->UpdateStorageBufferBinding(set, 2, dirtyBuffer, 0, sizeof(dirtyTiles));
+
+    ShaderPackage depthPackage{};
+    std::string error;
+    ASSERT_TRUE(LoadShaderPkg("Shaders/virtual_shadow_test_depth.shaderpkg", m_Device->PreferredShaderSource(),
+                              depthPackage, &error)) << error;
+    const auto vertex = depthPackage.stageBytes.find("vs");
+    ASSERT_NE(vertex, depthPackage.stageBytes.end());
+    GraphicsPipelineDesc occluderDesc{};
+    occluderDesc.VertexShader = std::make_shared<const std::vector<uint8_t>>(vertex->second);
+    occluderDesc.Rasterization.cullMode = CullModeFlagBits::None;
+    occluderDesc.DepthStencil.depthTestEnable = occluderDesc.DepthStencil.depthWriteEnable = true;
+    occluderDesc.DepthStencil.depthCompareOp = CompareOp::Always;
+    occluderDesc.DebugName = "TileMinMaxTest.Occluder";
+    PipelineFormatKey format{};
+    format.DepthFormat = TextureFormat::D32_FLOAT;
+    const auto occluderPipeline =
+        m_Device->GetOrCreateGraphicsPipeline(m_Device->InternGraphicsPipeline(occluderDesc), format);
+    ASSERT_TRUE(occluderPipeline.IsValid());
+
+    auto commands = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_NE(commands, nullptr);
+    commands->Begin();
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(atlas, ResourceState::Undefined,
+                                                            ResourceState::DepthWrite, 0, 1, 0, kLayers));
+    for (uint32_t layer = 0; layer < kLayers; ++layer)
+    {
+        RenderPassDesc pass{};
+        pass.depthTarget = atlas;
+        pass.clearDepthValue = 0.25f;
+        pass.useDepthView = true;
+        pass.depthViewDesc.aspect = TextureAspect::Depth;
+        pass.depthViewDesc.baseLayer = layer;
+        pass.depthViewDesc.layerCount = 1;
+        pass.depthViewDesc.levelCount = 1;
+        commands->BeginRenderPass(pass);
+        if (layer == 1)
+        {
+            commands->SetViewport(0, 0, kPageSide, kPageSide);
+            commands->SetPipeline(occluderPipeline);
+            commands->SetScissor(0, 0, kPageSide / 2, kPageSide);
+            commands->Draw(3);
+        }
+        else if (layer == 2)
+        {
+            commands->SetViewport(0, 0, kPageSide, kPageSide);
+            commands->SetPipeline(occluderPipeline);
+            commands->SetScissor(20, 20, 1, 1);
+            commands->Draw(3);
+        }
+        commands->EndRenderPass();
+    }
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(atlas, ResourceState::DepthWrite,
+                                                            ResourceState::DepthSampled, 0, 1, 0, kLayers));
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(minMax, ResourceState::Undefined,
+                                                            ResourceState::UnorderedAccess, 0, 1, 0, kLayers));
+    commands->SetPipeline(minMaxPipeline);
+    commands->BindDescriptorSet(0, set, minMaxPipeline);
+    commands->Dispatch(kMinMaxSide, kMinMaxSide, kLayers);
+    commands->Barrier(ResourceBarrier::CreateTextureBarrier(minMax, ResourceState::UnorderedAccess,
+                                                            ResourceState::CopySource, 0, 1, 0, kLayers));
+    for (uint32_t layer = 0; layer < kLayers; ++layer)
+    {
+        const uint64_t layerOffset = static_cast<uint64_t>(layer) * kMinMaxSide * kMinMaxSide * sizeof(glm::vec2);
+        commands->CopyTextureSubresourceToBuffer(minMax, 0, layer, readback, kMinMaxSide, kMinMaxSide,
+                                                 0, 0, layerOffset);
+    }
+    commands->End();
+    m_Device->ExecuteCommandLists({commands.get()});
+    m_Device->WaitForIdle();
+
+    std::vector<glm::vec2> cells(kLayers * kMinMaxSide * kMinMaxSide);
+    std::memcpy(cells.data(), m_Device->MapBuffer(readback), readbackBytes);
+    m_Device->UnmapBuffer(readback);
+
+    auto cell = [&](uint32_t layer, uint32_t x, uint32_t y)
+    { return cells[(layer * kMinMaxSide + y) * kMinMaxSide + x]; };
+    for (uint32_t y = 0; y < kMinMaxSide; ++y)
+    {
+        for (uint32_t x = 0; x < kMinMaxSide; ++x)
+        {
+            EXPECT_FLOAT_EQ(cell(0, x, y).x, 0.25f);
+            EXPECT_FLOAT_EQ(cell(0, x, y).y, 0.25f);
+            const float expectedLayer1 = (x < kMinMaxSide / 2u) ? 0.75f : 0.25f;
+            EXPECT_FLOAT_EQ(cell(1, x, y).x, expectedLayer1);
+            EXPECT_FLOAT_EQ(cell(1, x, y).y, expectedLayer1);
+            const float expectedLayer2Max = (x == 1u && y == 1u) ? 0.75f : 0.25f;
+            EXPECT_FLOAT_EQ(cell(2, x, y).x, 0.25f);
+            EXPECT_FLOAT_EQ(cell(2, x, y).y, expectedLayer2Max);
+        }
+    }
 }
 
 namespace

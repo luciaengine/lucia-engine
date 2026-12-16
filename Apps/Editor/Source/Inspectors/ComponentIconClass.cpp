@@ -11,6 +11,7 @@
 #include "Components/Rendering/LensFlareSource.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Lake.h"
 #include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Rendering/ReflectionProbe.h"
@@ -101,6 +102,7 @@ std::string ComponentIconClass(ECS::World* world, ECS::EntityHandle entity, ECS:
     static const ECS::ComponentTypeId oceanSurfaceId = ECS::GetComponentTypeId<Components::OceanSurface>();
     static const ECS::ComponentTypeId oceanSpectrumId = ECS::GetComponentTypeId<Components::OceanWaveSpectrum>();
     static const ECS::ComponentTypeId oceanBuoyancyId = ECS::GetComponentTypeId<Components::OceanBuoyancy>();
+    static const ECS::ComponentTypeId lakeSurfaceId = ECS::GetComponentTypeId<Components::LakeSurface>();
     static const ECS::ComponentTypeId splineId = ECS::GetComponentTypeId<Components::SplineComponent>();
     static const ECS::ComponentTypeId physicsBodyId = ECS::GetComponentTypeId<PhysicsBody>();
     static const ECS::ComponentTypeId physicsColliderId = ECS::GetComponentTypeId<PhysicsCollider>();
@@ -177,6 +179,8 @@ std::string ComponentIconClass(ECS::World* world, ECS::EntityHandle entity, ECS:
         return "inspector-section-icon-video-texture";
     if (typeId == oceanSurfaceId || typeId == oceanSpectrumId || typeId == oceanBuoyancyId)
         return "inspector-section-icon-ocean";
+    if (typeId == lakeSurfaceId)
+        return "inspector-section-icon-lake";
     if (typeId == splineId)
         return "inspector-section-icon-spline";
     if (typeId == physicsBodyId ||

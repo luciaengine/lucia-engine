@@ -6,6 +6,7 @@ add_library(Terrain OBJECT
     Source/Heightfield.cpp
     Source/CDLODQuadtree.cpp
     Source/CDLODSelection.cpp
+    Source/GrassLawnAtlas.cpp
     Source/TerrainNoiseStack.cpp
     Source/TerrainNoiseFrame.cpp
 )
@@ -42,6 +43,7 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     add_executable(TerrainTests
         Tests/HeightfieldTests.cpp
         Tests/CDLODSelectionTests.cpp
+        Tests/GrassLawnAtlasTests.cpp
     )
     # Image and Logger are OBJECT libraries: their objects reach the executable only
     # when it links them directly.

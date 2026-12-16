@@ -3,8 +3,9 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <unordered_map>
 #include <vector>
+
+#include "Types/FlatMap.h"
 
 #include "AssetCore/GUID.h"
 #include "Engine/Rendering/DDGIEmitterMaterials.h"
@@ -48,6 +49,8 @@ class PathTracingService
 {
   public:
     static constexpr uint32_t kMaxDenoisePasses = 5u;
+    static constexpr uint32_t kRadianceCacheEntries = 65536u;
+    static constexpr size_t kRadianceCacheEntryBytes = 32u; // GE_PTRadCacheEntry (2 uvec4s)
 
     PathTracingService(SceneAccelerationStructureService* sceneAS,
                        Rendering::GPUScene* gpuScene,
@@ -67,6 +70,7 @@ class PathTracingService
     void ResetAccumulation();
 
     bool CanDeclarePass() const;
+    void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings);
 
     Rendering::RenderGraph::RGTexture DeclareViewPass(
         RenderServices& services,
@@ -77,7 +81,9 @@ class PathTracingService
         Rendering::RenderGraph::RGTexture outputHdr,
         const Pipeline::PipelineBufferBindingRG& exposure,
         const Rendering::CameraData& cam,
-        const ResolvedPathTracingSettings& settings);
+        const ResolvedPathTracingSettings& settings,
+        Rendering::RenderGraph::RGTexture sceneDepth = {},
+        Rendering::RenderGraph::RGTexture motionVectors = {});
 
   private:
     struct RetiredInstanceBuffer
@@ -102,6 +108,8 @@ class PathTracingService
         size_t DenoisePongBytes = 0;
         Rendering::BufferHandle ReservoirBuf[2]{};
         size_t ReservoirBytes[2]{};
+        Rendering::BufferHandle GiReservoirBuf[2]{};
+        size_t GiReservoirBytes[2]{};
         uint32_t HistoryIndex = 0;
         Mathematics::Matrix4x4 PrevViewProj{};
         Mathematics::Vector3 PrevCameraPos{};
@@ -110,6 +118,8 @@ class PathTracingService
         uint64_t LastCameraHash = 0;
         uint64_t LastInstanceHash = 0;
         uint32_t LastInstanceCount = 0;
+        uint32_t PrevTraceWidth = 0;
+        uint32_t PrevTraceHeight = 0;
         uint32_t AccumulatedSamples = 0;
         uint32_t FrameIndex = 0;
     };
@@ -148,7 +158,7 @@ class PathTracingService
 
     std::vector<RetiredInstanceBuffer> m_RetiredInstanceBuffers;
     std::vector<Rendering::TlasInstanceData> m_InstanceScratch;
-    std::unordered_map<uint32_t, ViewBuffers> m_ViewBuffers;
+    FlatMap<uint32_t, ViewBuffers> m_ViewBuffers;
     uint64_t m_FrameClock = 0;
     uint32_t m_LastInstanceCount = 0;
     uint64_t m_LastSceneEpoch = 0;
@@ -167,6 +177,21 @@ class PathTracingService
     Rendering::ComputePipelineId m_DenoisePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;
     Rendering::DescriptorSetLayoutDesc m_DenoiseSet0Layout{};
+    Rendering::ComputePipelineId m_EnvCdfPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_EnvCdfMeta;
+    Rendering::DescriptorSetLayoutDesc m_EnvCdfSet0Layout{};
+    Rendering::ComputePipelineId m_CacheDecayPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_CacheDecayMeta;
+    Rendering::DescriptorSetLayoutDesc m_CacheDecaySet0Layout{};
+    Rendering::BufferHandle m_EnvCdfBuf{};
+    size_t m_EnvCdfBytes = 0;
+    Rendering::BufferHandle m_RadianceCacheBuf{};
+    size_t m_RadianceCacheBytes = 0;
+    bool m_RadianceCacheInitialized = false;
+    uint64_t m_LastEnvCdfBakeCount = ~0ull;
+    uint64_t m_LastEnvCdfDigest = 0;
+    uint64_t m_LastEnvCdfCubeKey = 0;
+    bool m_EnvCdfValid = false;
     Rendering::SamplerHandle m_PointSampler{};
 
     std::unique_ptr<DDGISkinnedGeometry> m_SkinnedGeometry;
@@ -178,7 +203,7 @@ class PathTracingService
     uint64_t m_TickSkinnedGeomRowsBytes = 0;
 
     DDGIEmitterMaterials m_EmitterMaterials;
-    std::unordered_map<uint32_t, CachedMeshSource> m_MeshSources;
+    FlatMap<uint32_t, CachedMeshSource> m_MeshSources;
     const Rendering::MeshGPURegistry* m_CachedRegistry = nullptr;
     uint64_t m_CachedRegistryRevision = 0;
     std::vector<EmissiveTriGPU> m_EmissiveTris;
@@ -186,6 +211,7 @@ class PathTracingService
     uint64_t m_EmissiveHash = 0;
     std::vector<uint32_t> m_MaterialFlags;
     MaterialRegistryStamp m_MaterialFlagsStamp{};
+    bool m_HasTransmissiveMaterials = false;
 };
 
 } // namespace GameEngine::Engine::Renderer

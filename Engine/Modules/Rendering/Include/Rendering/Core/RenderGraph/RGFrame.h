@@ -86,7 +86,8 @@ enum class RGTextureRead : uint8_t
     SampledMesh,
     SampledVertex,  // sampled from the vertex stage onward (vertex-displacement fields)
     Storage,
-    CopySrc
+    CopySrc,
+    ShadingRateImage
 };
 enum class RGBufferRead : uint8_t
 {
@@ -203,6 +204,9 @@ class RGPassBuilder
     // MSAA depth resolved to a single-sample target (device depthResolveMode
     // default SampleZero). Consumer: depth capture/readback paths.
     void AttachDepthResolve(RGTexture msaa, RGTexture resolve, const RGAttachmentOps& ops = {});
+    // Optional Variable Rate Shading attachments for graphics render passes.
+    void AttachShadingRateImage(RGTexture rateImage, uint32_t texelWidth = 16u, uint32_t texelHeight = 16u);
+    void SetRasterizationRateMap(const IRasterizationRateMap* rateMap);
 
     // Survive cull without an in-graph consumer (output read by the CPU /
     // outside the graph: readback rings, letterbox-style terminal draws).
@@ -698,6 +702,9 @@ class RGFrame
         uint32_t BarriersEmitted = 0;
         uint32_t BarriersHoisted = 0; // BottomOfPipe-sourced, batched once at submission front
         uint32_t RenderPassesBegun = 0;
+        uint32_t AliasedTransientTextures = 0;
+        uint32_t AliasedTransientBuffers = 0;
+        uint64_t AliasedTransientBytes = 0;
 
         // A2 STEP-0 render-thread CPU brackets, wall-ms for the last Execute()
         // (reset with the rest of FrameStats in Execute). The RG phases are
@@ -1148,7 +1155,15 @@ class RGFrame
     // transfer usage at Execute: transients realize with it, pool imports
     // carry it to their next materialization.
     std::vector<RequiredTransferUsage> m_RequiredTransferUsage;
+    struct PassVrsBinding
+    {
+        RGResourceId RateImage = kInvalidId;
+        uint32_t TexelWidth = 0u;
+        uint32_t TexelHeight = 0u;
+        const IRasterizationRateMap* RateMap = nullptr;
+    };
     std::vector<RGAttachmentRec> m_Attachments;
+    std::vector<PassVrsBinding> m_PassVrs;
     std::vector<uint64_t> m_Physical; // raw device handle per resource id
     std::vector<uint8_t> m_HasPhysical;
     RGTexture m_Backbuffer{}; // this frame's ImportBackbuffer result (IsBackbuffer)
@@ -1240,6 +1255,32 @@ class RGFrame
     std::vector<std::pair<SemaphoreHandle, uint64_t>> m_ScratchSignals;
     // Transfer usage each resource's physical must carry, indexed by resource id (Execute).
     std::vector<uint32_t> m_ScratchTransferUsage;
+    // Capacity-retained scratch for intra-frame transient aliasing (Execute).
+    struct TexAliasSlot
+    {
+        TextureDesc Desc;
+        TextureHandle Handle;
+        RGResourceId CanonicalId;
+        uint32_t LastSlot;
+        uint8_t PhysQueueMask;
+    };
+    struct BufAliasSlot
+    {
+        BufferDesc Desc;
+        BufferHandle Handle;
+        RGResourceId CanonicalId;
+        uint32_t LastSlot;
+        uint8_t PhysQueueMask;
+    };
+    std::vector<uint32_t> m_ScratchAliasFirstSlot;
+    std::vector<uint32_t> m_ScratchAliasLastSlot;
+    std::vector<uint8_t> m_ScratchAliasQueueMask;
+    std::vector<uint8_t> m_ScratchAliasPassUsed;
+    std::vector<uint32_t> m_ScratchAliasPassSlot;
+    std::vector<size_t> m_ScratchAliasTexIndices;
+    std::vector<size_t> m_ScratchAliasBufIndices;
+    std::vector<TexAliasSlot> m_ScratchAliasTexSlots;
+    std::vector<BufAliasSlot> m_ScratchAliasBufSlots;
     // Per pass id: 1 when the pass declares an indirect read (sets RenderPassDesc::mayDrawIndirectCount).
     std::vector<uint8_t> m_ScratchPassReadsIndirect;
     // Per-pass index into m_Graph.Accesses() built lazily when a submission's command list tracks

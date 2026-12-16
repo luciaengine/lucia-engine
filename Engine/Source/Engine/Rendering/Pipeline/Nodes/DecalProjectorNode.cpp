@@ -236,4 +236,20 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
                                           view.PassName("DecalColorResolve").c_str());
     }
 }
+
+void DecalProjectorNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused || ahead.View.ActiveRenderLayerMask().Bits == 0)
+        return;
+    auto* world = ECS::World::FindLiveWorld(ahead.View.worldId);
+    if (!world || !world->Query<ECS::Read<Components::DecalProjector>>().Count())
+        return;
+    const bool multisampled = ahead.DepthSampleCount() > 1u;
+    Program& program = multisampled ? m_Multisample : m_SingleSample;
+    if (!PreparePipeline(*device, program, multisampled))
+        return;
+    if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(Names::View::Color))
+        device->RequestGraphicsPipeline(program.Pipeline, *key);
+}
 }

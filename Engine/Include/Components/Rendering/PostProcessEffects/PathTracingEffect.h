@@ -19,17 +19,25 @@ struct PathTracingEffect {
     static constexpr int32   kDenoiseIterationsMax = 5;
     static constexpr float32 kSkyIntensityMax = 16.0f;
     static constexpr float32 kRadianceClampMax = 256.0f;
+    static constexpr float32 kInteractiveScaleMin = 0.5f;
+    static constexpr float32 kInteractiveScaleMax = 1.0f;
 
-    bool    Enabled            {false};
+    bool    Enabled                    {false};
     static constexpr bool KeepsOwnEnabledField = true;
-    int32   MaxBounces         {4};
-    int32   SamplesPerPixel    {1};
-    bool    Accumulate         {true};
-    bool    Denoise            {true};
-    float32 DenoiseStrength    {1.0f};
-    int32   DenoiseIterations  {3};
-    float32 SkyIntensity       {1.0f};
-    float32 RadianceClamp      {32.0f};
+    int32   MaxBounces                 {4};
+    int32   SamplesPerPixel            {1};
+    bool    Accumulate                 {true};
+    bool    Denoise                    {true};
+    float32 DenoiseStrength            {1.0f};
+    int32   DenoiseIterations          {3};
+    float32 SkyIntensity               {1.0f};
+    float32 RadianceClamp              {32.0f};
+    bool    AdaptiveResolution         {true};
+    float32 InteractiveResolutionScale {0.65f};
+    bool    RadianceCache              {true};
+    bool    RestirGi                   {true};
+    bool    CheckerboardTracing        {false};
+    bool    HybridGBufferPrimary       {true};
 };
 
 } // namespace Components

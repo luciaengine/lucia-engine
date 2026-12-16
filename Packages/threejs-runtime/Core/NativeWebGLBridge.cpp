@@ -125,10 +125,10 @@ bool GetBoolAtom(JSContext* ctx, JSValueConst obj, JSAtom atom, bool fallback = 
     return out;
 }
 
-float GetFloatAtom(JSContext* ctx, JSValueConst obj, JSAtom atom)
+float GetFloatAtom(JSContext* ctx, JSValueConst obj, JSAtom atom, float fallback = 0.0f)
 {
     JSValue v = JS_GetProperty(ctx, obj, atom);
-    double d = 0.0;
+    double d = static_cast<double>(fallback);
     if (!JS_IsUndefined(v) && !JS_IsNull(v))
         JS_ToFloat64(ctx, &d, v);
     JS_FreeValue(ctx, v);
@@ -252,11 +252,252 @@ const char* kWebGLShimScript = R"JS(
         return node.__luciaMirrorId;
     }
 
+    function _extractAttrF32(attr, wantSize) {
+        if (!attr || !attr.count) return null;
+        const count = attr.count | 0;
+        if (count <= 0) return null;
+        if (!attr.isInterleavedBufferAttribute && attr.itemSize === wantSize &&
+            attr.array instanceof Float32Array && attr.array.length >= count * wantSize) {
+            return attr.array;
+        }
+        if (wantSize === 3 && typeof attr.getX === 'function') {
+            const out = new Float32Array(count * 3);
+            for (let i = 0; i < count; ++i) {
+                out[i * 3 + 0] = attr.getX(i);
+                out[i * 3 + 1] = attr.getY(i);
+                out[i * 3 + 2] = attr.getZ(i);
+            }
+            return out;
+        }
+        if (wantSize === 2 && typeof attr.getX === 'function') {
+            const out = new Float32Array(count * 2);
+            for (let i = 0; i < count; ++i) {
+                out[i * 2 + 0] = attr.getX(i);
+                out[i * 2 + 1] = attr.getY(i);
+            }
+            return out;
+        }
+        return null;
+    }
+
+    function _readRgb(c, fallbackR, fallbackG, fallbackB) {
+        if (!c) return [fallbackR, fallbackG, fallbackB];
+        if (typeof c === 'number' && Number.isFinite(c)) {
+            const n = c >>> 0;
+            return [((n >> 16) & 255) / 255.0, ((n >> 8) & 255) / 255.0, (n & 255) / 255.0];
+        }
+        if (typeof c === 'object' && typeof c.r === 'number' && typeof c.g === 'number' && typeof c.b === 'number') {
+            return [Number(c.r) || 0, Number(c.g) || 0, Number(c.b) || 0];
+        }
+        return [fallbackR, fallbackG, fallbackB];
+    }
+
+    function _buildLightTargetWorldMatrix(node, baseWorld) {
+        const nm = (baseWorld && baseWorld.length >= 16) ? baseWorld : _identityMat4;
+        const target = node && node.target;
+        const tm = target && target.matrixWorld && target.matrixWorld.elements;
+        if (!tm) return nm;
+        const lx = nm[12], ly = nm[13], lz = nm[14];
+        const tx = tm[12], ty = tm[13], tz = tm[14];
+        let zx = lx - tx, zy = ly - ty, zz = lz - tz;
+        const zLen = Math.hypot(zx, zy, zz);
+        if (!(zLen > 1e-6)) return nm;
+        zx /= zLen; zy /= zLen; zz /= zLen;
+        let ux = 0, uy = 1, uz = 0;
+        if (Math.abs(zx * ux + zy * uy + zz * uz) > 0.999) {
+            ux = 0; uy = 0; uz = 1;
+        }
+        let rx = uy * zz - uz * zy;
+        let ry = uz * zx - ux * zz;
+        let rz = ux * zy - uy * zx;
+        const rLen = Math.hypot(rx, ry, rz) || 1;
+        rx /= rLen; ry /= rLen; rz /= rLen;
+        ux = zy * rz - zz * ry;
+        uy = zz * rx - zx * rz;
+        uz = zx * ry - zy * rx;
+        return [rx, ry, rz, 0, ux, uy, uz, 0, zx, zy, zz, 0, lx, ly, lz, 1];
+    }
+
+    let _inSyncMirror = false;
+    let _reportedStandaloneAppCam = false;
+
+    function _syncSceneMirrorGraph(scene, camera) {
+        const mirrorNodes = [];
+        let seenCamera = false;
+        const pushNode = (node, parentId, siblingOrder) => {
+            if (!node) return;
+            const mid = assignMirrorId(node);
+            if (_deletedMirrorIds.has(mid)) return;
+            if (camera && node === camera) seenCamera = true;
+
+            let bMin = null, bMax = null;
+            if (node.isMesh && !node.isInstancedMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
+                const g = node.geometry;
+                if (!g.__luciaBoundsChecked) {
+                    g.__luciaBoundsChecked = true;
+                    try {
+                        if (!g.boundingBox) g.computeBoundingBox();
+                        const bb = g.boundingBox;
+                        if (bb && !bb.isEmpty()) {
+                            const ex = bb.max.x - bb.min.x;
+                            const ey = bb.max.y - bb.min.y;
+                            const ez = bb.max.z - bb.min.z;
+                            if (Number.isFinite(ex) && Number.isFinite(ey) && Number.isFinite(ez) &&
+                                ex <= 500 && ey <= 500 && ez <= 500) {
+                                g.__luciaBoundsArr = [
+                                    new Float32Array([bb.min.x, bb.min.y, bb.min.z]),
+                                    new Float32Array([bb.max.x, bb.max.y, bb.max.z]),
+                                ];
+                                if (!g.__luciaOutlineGeoId) {
+                                    const posAttr = g.attributes.position;
+                                    const vCount = posAttr.count | 0;
+                                    if (vCount >= 3 && vCount <= 500000) {
+                                        const posF32 = _extractAttrF32(posAttr, 3);
+                                        if (posF32) {
+                                            const normAttr = g.attributes.normal;
+                                            const normF32 = (normAttr && (normAttr.count | 0) === vCount)
+                                                ? _extractAttrF32(normAttr, 3) : null;
+                                            const uvAttr = g.attributes.uv;
+                                            const uvF32 = (uvAttr && (uvAttr.count | 0) === vCount)
+                                                ? _extractAttrF32(uvAttr, 2) : null;
+                                            const gid = _nextOutlineGeoId++;
+                                            g.__luciaOutlineGeoId = gid;
+                                            const idxArr = g.index && g.index.array ? g.index.array : null;
+                                            __luciaRegisterMirrorGeometry(gid, posF32, idxArr, normF32, uvF32);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch {}
+                }
+                if (g.__luciaBoundsArr) {
+                    bMin = g.__luciaBoundsArr[0];
+                    bMax = g.__luciaBoundsArr[1];
+                }
+            }
+
+            let worldMat = (node.matrixWorld && node.matrixWorld.elements) ? node.matrixWorld.elements : _identityMat4;
+            let localMat = (node.matrix && node.matrix.elements) ? node.matrix.elements : _identityMat4;
+            if ((node.isDirectionalLight || node.isSpotLight) && node.target) {
+                worldMat = _buildLightTargetWorldMatrix(node, worldMat);
+                if (parentId === 0) localMat = worldMat;
+            }
+
+            const rec = {
+                id: mid,
+                parentId,
+                order: siblingOrder,
+                name: deriveMirrorName(node, siblingOrder),
+                localMatrix: localMat,
+                worldMatrix: worldMat,
+                visible: node.visible !== false,
+                outlineGeoId: (node.geometry && node.geometry.__luciaOutlineGeoId) || 0,
+            };
+            if (bMin && bMax) {
+                rec.boundsMin = bMin;
+                rec.boundsMax = bMax;
+            }
+            if (node.isMesh && !node.isInstancedMesh && node.material) {
+                const mat = Array.isArray(node.material) ? node.material[0] : node.material;
+                if (mat && typeof mat === 'object') {
+                    rec.hasMaterial = true;
+                    let rgb = mat.color ? _readRgb(mat.color, 0.8, 0.8, 0.8) : [0.8, 0.8, 0.8];
+                    if (mat.colorNode && typeof mat.colorNode === 'object') {
+                        const nodeColorSrc = mat.colorNode._color !== undefined ? mat.colorNode._color : mat.colorNode.value;
+                        if (nodeColorSrc !== undefined && (!mat.color || (rgb[0] === 1 && rgb[1] === 1 && rgb[2] === 1))) {
+                            rgb = _readRgb(nodeColorSrc, rgb[0], rgb[1], rgb[2]);
+                        }
+                    }
+                    const opacity = (typeof mat.opacity === 'number' && Number.isFinite(mat.opacity)) ? Number(mat.opacity) : 1.0;
+                    rec.baseColor = [rgb[0], rgb[1], rgb[2], opacity];
+                    rec.roughness = (typeof mat.roughness === 'number' && Number.isFinite(mat.roughness))
+                        ? Number(mat.roughness) : (mat.isMeshBasicMaterial ? 0.9 : 0.5);
+                    rec.metallic = (typeof mat.metalness === 'number' && Number.isFinite(mat.metalness))
+                        ? Number(mat.metalness) : 0.0;
+                    let emRgb = mat.emissive ? _readRgb(mat.emissive, 0, 0, 0) : [0, 0, 0];
+                    if (mat.emissiveNode && typeof mat.emissiveNode === 'object') {
+                        const emSrc = mat.emissiveNode._color !== undefined ? mat.emissiveNode._color : mat.emissiveNode.value;
+                        if (emSrc !== undefined) emRgb = _readRgb(emSrc, emRgb[0], emRgb[1], emRgb[2]);
+                    }
+                    rec.emissive = emRgb;
+                    rec.emissiveIntensity = (typeof mat.emissiveIntensity === 'number' && Number.isFinite(mat.emissiveIntensity))
+                        ? Number(mat.emissiveIntensity) : 1.0;
+                    rec.doubleSided = (mat.side === 2);
+                }
+            }
+            if (node.isDirectionalLight || node.isPointLight || node.isSpotLight || node.isAmbientLight) {
+                rec.lightKind = node.isDirectionalLight ? 1 : (node.isPointLight ? 2 : (node.isSpotLight ? 3 : 4));
+                rec.lightColor = _readRgb(node.color, 1, 1, 1);
+                rec.lightIntensity = (typeof node.intensity === 'number' && Number.isFinite(node.intensity)) ? Number(node.intensity) : 1.0;
+                rec.lightRange = (typeof node.distance === 'number' && node.distance > 0) ? Number(node.distance) : 50.0;
+                const outer = (node.isSpotLight && typeof node.angle === 'number') ? Number(node.angle) : 0.785398;
+                const pen = (node.isSpotLight && typeof node.penumbra === 'number') ? Math.max(0, Math.min(1, Number(node.penumbra))) : 0;
+                rec.lightOuterAngle = outer;
+                rec.lightInnerAngle = outer * (1 - pen);
+                rec.lightCastShadow = Boolean(node.castShadow);
+            }
+            if (node.isCamera) {
+                rec.isCamera = true;
+                rec.perspective = !node.isOrthographicCamera;
+                rec.fovY = Number(node.fov) || 45;
+                rec.near = Number(node.near) || 0.1;
+                rec.far = Number(node.far) || 1000;
+                rec.orthoSize = node.isOrthographicCamera ? Math.abs((node.top || 5) - (node.bottom || -5)) : 10;
+            }
+            mirrorNodes.push(rec);
+
+            if (node.children) {
+                for (let i = 0; i < node.children.length; ++i) {
+                    pushNode(node.children[i], mid, i);
+                }
+            }
+        };
+        if (scene.children) {
+            for (let i = 0; i < scene.children.length; ++i) {
+                pushNode(scene.children[i], 0, i);
+            }
+        }
+        if (camera && !seenCamera) {
+            pushNode(camera, 0, scene.children ? scene.children.length : 0);
+        }
+        __luciaSyncSceneMirror(mirrorNodes);
+    }
+
+    global.__luciaSyncMirrorFromScene = function(scene, camera) {
+        if (_inSyncMirror || !scene || typeof scene !== 'object') return;
+        _inSyncMirror = true;
+        try {
+            if (typeof scene.updateMatrixWorld === 'function') scene.updateMatrixWorld(true);
+            if (camera && typeof camera.updateMatrixWorld === 'function') camera.updateMatrixWorld(true);
+            if (camera && !_reportedStandaloneAppCam) {
+                _reportedStandaloneAppCam = true;
+                const ce = camera.matrixWorld && camera.matrixWorld.elements;
+                if (ce) {
+                    _appCamPosScratch[0] = ce[12]; _appCamPosScratch[1] = ce[13]; _appCamPosScratch[2] = ce[14];
+                    _appCamFwdScratch[0] = -ce[8]; _appCamFwdScratch[1] = -ce[9]; _appCamFwdScratch[2] = -ce[10];
+                } else if (camera.position) {
+                    _appCamPosScratch[0] = camera.position.x; _appCamPosScratch[1] = camera.position.y; _appCamPosScratch[2] = camera.position.z;
+                    _appCamFwdScratch[0] = 0; _appCamFwdScratch[1] = 0; _appCamFwdScratch[2] = -1;
+                }
+                __luciaReportAppCamera(_appCamPosScratch, _appCamFwdScratch, Number(camera.fov) || 45,
+                                       Number(camera.near) || 0.11, Number(camera.far) || 1900);
+            }
+            _syncSceneMirrorGraph(scene, camera);
+        } finally {
+            _inSyncMirror = false;
+        }
+    };
+
     function deriveMirrorName(node, siblingIndex) {
         if (node.name && String(node.name).length > 0) return String(node.name);
         if (node.isPerspectiveCamera) return 'Main Camera';
         if (node.isOrthographicCamera) return 'Ortho Camera';
         if (node.isCamera) return 'Camera';
+        if (node.isDirectionalLight) return `DirectionalLight #${siblingIndex}`;
+        if (node.isPointLight) return `PointLight #${siblingIndex}`;
+        if (node.isSpotLight) return `SpotLight #${siblingIndex}`;
+        if (node.isAmbientLight) return `AmbientLight #${siblingIndex}`;
         if (node.isPoints) {
             const hasPlume = node.material && node.material.defines && node.material.defines.PLUME;
             return hasPlume ? 'Points (Plume)' : `Points #${siblingIndex}`;
@@ -785,105 +1026,7 @@ const char* kWebGLShimScript = R"JS(
             }
 
             if (isMainScenePass && this._primaryScene === objectOrScene) {
-                const mirrorNodes = [];
-                let seenCamera = false;
-                const pushNode = (node, parentId, siblingOrder) => {
-                    if (!node) return;
-                    const mid = assignMirrorId(node);
-                    if (_deletedMirrorIds.has(mid)) return;
-                    if (node === camera) seenCamera = true;
-
-                    let bMin = null, bMax = null;
-                    if (node.isMesh && !node.isInstancedMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
-                        const g = node.geometry;
-                        if (!g.__luciaBoundsChecked) {
-                            g.__luciaBoundsChecked = true;
-                            try {
-                                if (!g.boundingBox) g.computeBoundingBox();
-                                const bb = g.boundingBox;
-                                if (bb && !bb.isEmpty()) {
-                                    const ex = bb.max.x - bb.min.x;
-                                    const ey = bb.max.y - bb.min.y;
-                                    const ez = bb.max.z - bb.min.z;
-                                    if (Number.isFinite(ex) && Number.isFinite(ey) && Number.isFinite(ez) &&
-                                        ex <= 500 && ey <= 500 && ez <= 500) {
-                                        g.__luciaBoundsArr = [
-                                            new Float32Array([bb.min.x, bb.min.y, bb.min.z]),
-                                            new Float32Array([bb.max.x, bb.max.y, bb.max.z]),
-                                        ];
-                                        if (!g.__luciaOutlineGeoId) {
-                                            const posAttr = g.attributes.position;
-                                            const vCount = posAttr.count | 0;
-                                            if (vCount >= 3 && vCount <= 500000) {
-                                                let posF32 = null;
-                                                if (!posAttr.isInterleavedBufferAttribute && posAttr.itemSize === 3 &&
-                                                    posAttr.array instanceof Float32Array && posAttr.array.length >= vCount * 3) {
-                                                    posF32 = posAttr.array;
-                                                } else if (typeof posAttr.getX === 'function') {
-                                                    posF32 = new Float32Array(vCount * 3);
-                                                    for (let vi = 0; vi < vCount; ++vi) {
-                                                        posF32[vi * 3 + 0] = posAttr.getX(vi);
-                                                        posF32[vi * 3 + 1] = posAttr.getY(vi);
-                                                        posF32[vi * 3 + 2] = posAttr.getZ(vi);
-                                                    }
-                                                }
-                                                if (posF32) {
-                                                    const gid = _nextOutlineGeoId++;
-                                                    g.__luciaOutlineGeoId = gid;
-                                                    const idxArr = g.index && g.index.array ? g.index.array : null;
-                                                    __luciaRegisterMirrorGeometry(gid, posF32, idxArr);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch {}
-                        }
-                        if (g.__luciaBoundsArr) {
-                            bMin = g.__luciaBoundsArr[0];
-                            bMax = g.__luciaBoundsArr[1];
-                        }
-                    }
-
-                    const rec = {
-                        id: mid,
-                        parentId,
-                        order: siblingOrder,
-                        name: deriveMirrorName(node, siblingOrder),
-                        localMatrix: (node.matrix && node.matrix.elements) ? node.matrix.elements : _identityMat4,
-                        worldMatrix: (node.matrixWorld && node.matrixWorld.elements) ? node.matrixWorld.elements : _identityMat4,
-                        visible: node.visible !== false,
-                        outlineGeoId: (node.geometry && node.geometry.__luciaOutlineGeoId) || 0,
-                    };
-                    if (bMin && bMax) {
-                        rec.boundsMin = bMin;
-                        rec.boundsMax = bMax;
-                    }
-                    if (node.isCamera) {
-                        rec.isCamera = true;
-                        rec.perspective = !node.isOrthographicCamera;
-                        rec.fovY = Number(node.fov) || 45;
-                        rec.near = Number(node.near) || 0.1;
-                        rec.far = Number(node.far) || 1000;
-                        rec.orthoSize = node.isOrthographicCamera ? Math.abs((node.top || 5) - (node.bottom || -5)) : 10;
-                    }
-                    mirrorNodes.push(rec);
-
-                    if (node.children) {
-                        for (let i = 0; i < node.children.length; ++i) {
-                            pushNode(node.children[i], mid, i);
-                        }
-                    }
-                };
-                if (objectOrScene.children) {
-                    for (let i = 0; i < objectOrScene.children.length; ++i) {
-                        pushNode(objectOrScene.children[i], 0, i);
-                    }
-                }
-                if (!seenCamera && camera) {
-                    pushNode(camera, 0, objectOrScene.children ? objectOrScene.children.length : 0);
-                }
-                __luciaSyncSceneMirror(mirrorNodes);
+                _syncSceneMirrorGraph(objectOrScene, camera);
             }
 
             let viewMat = camera.matrixWorldInverse ? camera.matrixWorldInverse.elements : _identityMat4;
@@ -1164,7 +1307,7 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
     JS_SetPropertyStr(m_Context, global, "__luciaGlSubmitPass",
                       JS_NewCFunction(m_Context, JsSubmitPass, "__luciaGlSubmitPass", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaRegisterMirrorGeometry",
-                      JS_NewCFunction(m_Context, JsRegisterMirrorGeometry, "__luciaRegisterMirrorGeometry", 3));
+                      JS_NewCFunction(m_Context, JsRegisterMirrorGeometry, "__luciaRegisterMirrorGeometry", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaPullMirrorEdits",
                       JS_NewCFunction(m_Context, JsPullMirrorEdits, "__luciaPullMirrorEdits", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaSyncSceneMirror",
@@ -1243,6 +1386,20 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
     m_AtomOrthoSize = JS_NewAtom(m_Context, "orthoSize");
     m_AtomPerspective = JS_NewAtom(m_Context, "perspective");
     m_AtomOutlineGeoId = JS_NewAtom(m_Context, "outlineGeoId");
+    m_AtomHasMaterial = JS_NewAtom(m_Context, "hasMaterial");
+    m_AtomBaseColor = JS_NewAtom(m_Context, "baseColor");
+    m_AtomRoughness = JS_NewAtom(m_Context, "roughness");
+    m_AtomMetallic = JS_NewAtom(m_Context, "metallic");
+    m_AtomEmissive = JS_NewAtom(m_Context, "emissive");
+    m_AtomEmissiveIntensity = JS_NewAtom(m_Context, "emissiveIntensity");
+    m_AtomDoubleSided = JS_NewAtom(m_Context, "doubleSided");
+    m_AtomLightKind = JS_NewAtom(m_Context, "lightKind");
+    m_AtomLightColor = JS_NewAtom(m_Context, "lightColor");
+    m_AtomLightIntensity = JS_NewAtom(m_Context, "lightIntensity");
+    m_AtomLightRange = JS_NewAtom(m_Context, "lightRange");
+    m_AtomLightInnerAngle = JS_NewAtom(m_Context, "lightInnerAngle");
+    m_AtomLightOuterAngle = JS_NewAtom(m_Context, "lightOuterAngle");
+    m_AtomLightCastShadow = JS_NewAtom(m_Context, "lightCastShadow");
     m_AtomsInitialized = true;
 
     return runtime.EvaluateScript(kWebGLShimScript, "<webgl-renderer-shim>", outError);
@@ -1290,7 +1447,10 @@ void NativeWebGLBridge::Shutdown()
             m_AtomOrder,           m_AtomName,          m_AtomLocalMatrix,  m_AtomWorldMatrix,
             m_AtomVisible,         m_AtomBoundsMin,     m_AtomBoundsMax,    m_AtomIsCamera,
             m_AtomFovY,            m_AtomNear,          m_AtomFar,          m_AtomOrthoSize,
-            m_AtomPerspective,     m_AtomOutlineGeoId,
+            m_AtomPerspective,     m_AtomOutlineGeoId,  m_AtomHasMaterial,   m_AtomBaseColor,
+            m_AtomRoughness,       m_AtomMetallic,      m_AtomEmissive,      m_AtomEmissiveIntensity,
+            m_AtomDoubleSided,     m_AtomLightKind,     m_AtomLightColor,    m_AtomLightIntensity,
+            m_AtomLightRange,      m_AtomLightInnerAngle, m_AtomLightOuterAngle, m_AtomLightCastShadow,
         };
         for (JSAtom a : atoms)
             JS_FreeAtom(m_Context, a);
@@ -1997,6 +2157,41 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
 
         desc.OutlineGeoId = static_cast<uint32_t>(std::max(0, GetIntAtom(ctx, obj, self->m_AtomOutlineGeoId, 0)));
 
+        desc.HasMaterial = GetBoolAtom(ctx, obj, self->m_AtomHasMaterial, false);
+        if (desc.HasMaterial)
+        {
+            JSValue bcVal = JS_GetProperty(ctx, obj, self->m_AtomBaseColor);
+            if (JS_IsObject(bcVal))
+                ReadFloatArrayFast(ctx, bcVal, self->m_AtomLength, desc.BaseColor, 4);
+            JS_FreeValue(ctx, bcVal);
+
+            desc.Roughness = GetFloatAtom(ctx, obj, self->m_AtomRoughness, 0.5f);
+            desc.Metallic = GetFloatAtom(ctx, obj, self->m_AtomMetallic, 0.0f);
+
+            JSValue emVal = JS_GetProperty(ctx, obj, self->m_AtomEmissive);
+            if (JS_IsObject(emVal))
+                ReadFloatArrayFast(ctx, emVal, self->m_AtomLength, desc.Emissive, 3);
+            JS_FreeValue(ctx, emVal);
+
+            desc.EmissiveIntensity = GetFloatAtom(ctx, obj, self->m_AtomEmissiveIntensity, 1.0f);
+            desc.DoubleSided = GetBoolAtom(ctx, obj, self->m_AtomDoubleSided, false);
+        }
+
+        const int32_t rawLightKind = GetIntAtom(ctx, obj, self->m_AtomLightKind, 0);
+        if (rawLightKind > 0 && rawLightKind <= 4)
+        {
+            desc.LightKind = static_cast<uint8_t>(rawLightKind);
+            JSValue lcVal = JS_GetProperty(ctx, obj, self->m_AtomLightColor);
+            if (JS_IsObject(lcVal))
+                ReadFloatArrayFast(ctx, lcVal, self->m_AtomLength, desc.LightColor, 3);
+            JS_FreeValue(ctx, lcVal);
+            desc.LightIntensity = GetFloatAtom(ctx, obj, self->m_AtomLightIntensity, 1.0f);
+            desc.LightRange = GetFloatAtom(ctx, obj, self->m_AtomLightRange, 50.0f);
+            desc.LightInnerAngle = GetFloatAtom(ctx, obj, self->m_AtomLightInnerAngle, 0.0f);
+            desc.LightOuterAngle = GetFloatAtom(ctx, obj, self->m_AtomLightOuterAngle, 0.785398f);
+            desc.LightCastShadow = GetBoolAtom(ctx, obj, self->m_AtomLightCastShadow, false);
+        }
+
         JS_FreeValue(ctx, obj);
         if (desc.MirrorId > 0)
             descs.push_back(std::move(desc));
@@ -2072,7 +2267,52 @@ JSValue NativeWebGLBridge::JsRegisterMirrorGeometry(JSContext* ctx, JSValueConst
         }
     }
 
-    self->m_SceneMirror->RegisterOutlineGeometry(geoId, positions, vertexCount, indicesPtr, indexCount);
+    const float* normalsPtr = nullptr;
+    JSValue normAb = JS_UNDEFINED;
+    if (argc >= 4 && !JS_IsNull(argv[3]) && !JS_IsUndefined(argv[3]))
+    {
+        size_t nOff = 0, nByteLen = 0, nElemSize = 0;
+        normAb = JS_GetTypedArrayBuffer(ctx, argv[3], &nOff, &nByteLen, &nElemSize);
+        if (JS_IsException(normAb))
+        {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            normAb = JS_UNDEFINED;
+        }
+        else
+        {
+            size_t nAbLen = 0;
+            const uint8_t* nBase = JS_GetArrayBuffer(ctx, &nAbLen, normAb);
+            if (nBase && nElemSize == 4 && nOff + nByteLen <= nAbLen && nByteLen >= static_cast<size_t>(vertexCount) * 12u)
+                normalsPtr = reinterpret_cast<const float*>(nBase + nOff);
+        }
+    }
+
+    const float* uvsPtr = nullptr;
+    JSValue uvAb = JS_UNDEFINED;
+    if (argc >= 5 && !JS_IsNull(argv[4]) && !JS_IsUndefined(argv[4]))
+    {
+        size_t uOff = 0, uByteLen = 0, uElemSize = 0;
+        uvAb = JS_GetTypedArrayBuffer(ctx, argv[4], &uOff, &uByteLen, &uElemSize);
+        if (JS_IsException(uvAb))
+        {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            uvAb = JS_UNDEFINED;
+        }
+        else
+        {
+            size_t uAbLen = 0;
+            const uint8_t* uBase = JS_GetArrayBuffer(ctx, &uAbLen, uvAb);
+            if (uBase && uElemSize == 4 && uOff + uByteLen <= uAbLen && uByteLen >= static_cast<size_t>(vertexCount) * 8u)
+                uvsPtr = reinterpret_cast<const float*>(uBase + uOff);
+        }
+    }
+
+    self->m_SceneMirror->RegisterOutlineGeometry(geoId, positions, vertexCount, indicesPtr, indexCount, normalsPtr,
+                                                 uvsPtr);
+    if (!JS_IsUndefined(uvAb))
+        JS_FreeValue(ctx, uvAb);
+    if (!JS_IsUndefined(normAb))
+        JS_FreeValue(ctx, normAb);
     if (!JS_IsUndefined(idxAb))
         JS_FreeValue(ctx, idxAb);
     JS_FreeValue(ctx, posAb);

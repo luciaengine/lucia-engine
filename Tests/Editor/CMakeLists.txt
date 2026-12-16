@@ -89,6 +89,7 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/ShaderInspector.cpp
 	InspectorSimulationRefreshTests.cpp
 	InspectorSourceRowTests.cpp
+	InspectorFocusRestoreTests.cpp
 	TextureCoveragePolicyRowsTests.cpp
 	# The texture inspector's header suffix while the texture's first load cooks.
 	TextureLoadingSuffixTests.cpp
@@ -315,6 +316,7 @@ set(EDITOR_TEST_SOURCES
 	# The material inspector's section and line builders: MaterialInspectorLayoutTests builds
 	# its sections and lines with them.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/MaterialInspectorSections.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Render/RenderProjectSettings.cpp
 	# The Shape::Global authoring notices: what the shape takes away (edge,
 	# falloff, transform-scoped region) and which effect it silently drops.
 	# Same leaf-TU shape as the generated-entity notice above.
@@ -698,11 +700,11 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/KeyTapSequence.cpp
 	# send_scroll's wheel: one delta a frame for `count` frames, after a hover frame when the pointer moves.
 	ScrollSequenceTests.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/ScrollSequence.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/Scroll/ScrollSequence.cpp
 	# set_scroll's target resolution: a dock mount's panel content hangs off the
 	# mount target, so the walk follows mount targets.
 	ScrollTargetResolutionTests.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/ScrollTargetResolution.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/Scroll/ScrollTargetResolution.cpp
 	# set_parallax_steps_view's enable/toggle contract: a toggle reads what the Scene Views
 	# show, and a non-boolean enable is refused rather than read as truthy. Leaf TU
 	# (nlohmann only).
@@ -1144,6 +1146,7 @@ set(EDITOR_TEST_SOURCES
 	# as one undo step.
 	TerrainGrassPresetRowTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainGrass/TerrainGrassPresetRow.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainGrass/TerrainGrassRecipeRow.cpp
 	# Option pictures: every declared class has a rule naming an existing file, and back.
 	OptionPicturesTests.cpp
 	# The sky inspector's sun readout: its wording and the info card it is shown in.
@@ -2074,6 +2077,53 @@ ge_stage_test_asset(DayCycleEditorTests
 ge_stage_test_asset(DayCycleEditorTests
 	"${CMAKE_SOURCE_DIR}/Engine/Assets/DayCycles/ClearDay.daycycle.json"
 	"Assets/DayCycles/ClearDay.daycycle.json"
+)
+
+add_executable(PerformanceBudgetTests
+	PerformanceBudgetTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetModel.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetSampler.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/PerformanceBudgetState.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/PerformanceBudget/ScenePerformanceBudgetWidget.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Assets/EditorAssetRegistrations.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
+)
+target_include_directories(PerformanceBudgetTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+	${CMAKE_SOURCE_DIR}/Engine/Tests
+	${CMAKE_SOURCE_DIR}/Tests
+)
+target_compile_definitions(PerformanceBudgetTests PRIVATE
+	GE_EDITOR_SOURCE_DIR="${CMAKE_SOURCE_DIR}/Apps/Editor"
+)
+target_link_libraries(PerformanceBudgetTests PRIVATE
+	Engine
+	EditorSDK
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(PerformanceBudgetTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(PerformanceBudgetTests)
+ge_stage_runtime_dependencies(PerformanceBudgetTests)
+ge_stage_test_asset(PerformanceBudgetTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.uxml"
+	"Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.uxml"
+)
+ge_stage_test_asset(PerformanceBudgetTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
+	"Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
+)
+add_test(NAME PerformanceBudgetTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:PerformanceBudgetTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:PerformanceBudgetTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
 ge_stage_test_asset(DayCycleEditorTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/DayCycleWindow.uxml"

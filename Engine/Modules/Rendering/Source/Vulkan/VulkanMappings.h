@@ -114,6 +114,8 @@ inline VkImageLayout TranslateResourceStateToLayout(ResourceState state)
         return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     case ResourceState::CopyDest:
         return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    case ResourceState::ShadingRateImage:
+        return VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
     default:
         return VK_IMAGE_LAYOUT_GENERAL;
     }
@@ -142,6 +144,8 @@ inline VkAccessFlags TranslateResourceStateToAccess(ResourceState state)
         return VK_ACCESS_TRANSFER_READ_BIT;
     case ResourceState::CopyDest:
         return VK_ACCESS_TRANSFER_WRITE_BIT;
+    case ResourceState::ShadingRateImage:
+        return VK_ACCESS_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR;
     default:
         return VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     }
@@ -182,6 +186,8 @@ inline VkPipelineStageFlags TranslateResourceStateToStage(ResourceState state)
         return VK_PIPELINE_STAGE_TRANSFER_BIT;
     case ResourceState::CopyDest:
         return VK_PIPELINE_STAGE_TRANSFER_BIT;
+    case ResourceState::ShadingRateImage:
+        return VK_PIPELINE_STAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
     default:
         return VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     }

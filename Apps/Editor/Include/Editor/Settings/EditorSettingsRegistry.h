@@ -220,6 +220,16 @@ struct SettingsFieldDescriptor
         Control = ToggleField{};
 };
 
+inline SettingsFieldDescriptor MakeSettingsFieldRow(const char* label, const char* keywords,
+                                                    const char* description)
+{
+    SettingsFieldDescriptor row;
+    row.Label = label;
+    row.SearchKeywords = keywords;
+    row.SectionDescription = description;
+    return row;
+}
+
 // What a system or package registers to add a category page to the Settings
 // panel: a tree node under Group, a content page built from Fields, and
 // search entries for the panel and the universal-search palette.

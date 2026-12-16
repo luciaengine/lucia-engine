@@ -977,4 +977,133 @@ TEST_F(FileReadQueueTest, WholeFileReadOverMaximumBytesFailsBeforeOpeningBody)
     EXPECT_EQ(openedBodyCount["exact"], 1);
 }
 
+TEST_F(FileReadQueueTest, HttpRangeMountFallbackStreamsMissingLocalFileAndPrefersLocalWhenPresent)
+{
+    Completions completions;
+    ::JobSystem::WorkStealingThreadPool pool(2);
+    FileReadQueue queue(pool);
+
+    const std::filesystem::path remoteRoot = m_Root / "remote";
+    const std::filesystem::path localRoot = m_Root / "local";
+    std::filesystem::create_directories(remoteRoot / "meshes");
+    std::filesystem::create_directories(localRoot / "meshes");
+    {
+        std::ofstream out(remoteRoot / "meshes" / "model.gclod", std::ios::binary);
+        out << "REMOTE_STREAM_BYTES_0123456789";
+    }
+
+    ASSERT_TRUE(queue.MountHttpRangeRoot(GameEngine::FileSystem::HttpRangeMountDesc{
+        .LocalRoot = localRoot,
+        .BaseUrl = "https://assets.example.invalid/game",
+        .Transport = GameEngine::FileSystem::CreateDirectoryBackedRangeTransport(
+            remoteRoot, "https://assets.example.invalid/game"),
+        .ReaderCacheBudgetBytes = 64ull * 1024ull,
+        .MinFetchBytes = 0ull,
+        .FallbackToRemoteWhenLocalMissing = true,
+    }));
+
+    const std::filesystem::path virtualPath = localRoot / "meshes" / "model.gclod";
+    const FileRead remoteReq{&m_Paths.emplace_back(virtualPath), 7, 12};
+    completions.Submit(queue, {remoteReq}, JobPriority::Normal, nullptr, Name("remote"));
+    ASSERT_TRUE(completions.WaitFor(1));
+    const auto& r1 = completions.Done.find("remote")->second;
+    ASSERT_EQ(r1[0].Status, FileReadStatus::Complete) << r1[0].Error;
+    EXPECT_EQ(Text(r1[0]), "STREAM_BYTES");
+
+    const auto stats = queue.GetHttpRangeStats();
+    EXPECT_EQ(stats.ActiveReaders, 1u);
+    EXPECT_EQ(stats.TransportFetches, 1u);
+
+    // Writing the local file takes priority on subsequent reads when FallbackToRemoteWhenLocalMissing is true.
+    {
+        std::ofstream out(virtualPath, std::ios::binary);
+        out << "LOCAL__OVERRIDE_XYZ_0123456789";
+    }
+    const FileRead localReq{&m_Paths.emplace_back(virtualPath), 7, 8};
+    completions.Submit(queue, {localReq}, JobPriority::Normal, nullptr, Name("local"));
+    ASSERT_TRUE(completions.WaitFor(2));
+    const auto& r2 = completions.Done.find("local")->second;
+    ASSERT_EQ(r2[0].Status, FileReadStatus::Complete) << r2[0].Error;
+    EXPECT_EQ(Text(r2[0]), "OVERRIDE");
+    EXPECT_EQ(queue.GetHttpRangeStats().TransportFetches, 1u);
+}
+
+TEST_F(FileReadQueueTest, HttpRangeMountCoalescesBatchReadsAndServesDigestAndToEnd)
+{
+    Completions completions;
+    ::JobSystem::WorkStealingThreadPool pool(2);
+    FileReadQueue queue(pool);
+
+    const std::filesystem::path remoteRoot = m_Root / "remote_batch";
+    const std::filesystem::path localRoot = m_Root / "local_batch";
+    std::filesystem::create_directories(remoteRoot);
+    std::filesystem::create_directories(localRoot);
+
+    std::string payload(2048u, '\0');
+    for (size_t i = 0; i < payload.size(); ++i)
+        payload[i] = static_cast<char>('A' + (i % 26u));
+    {
+        std::ofstream out(remoteRoot / "stream.bin", std::ios::binary);
+        out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    }
+
+    ASSERT_TRUE(queue.MountHttpRangeRoot(GameEngine::FileSystem::HttpRangeMountDesc{
+        .LocalRoot = localRoot,
+        .BaseUrl = "https://cdn.example.invalid/stream",
+        .Transport = GameEngine::FileSystem::CreateDirectoryBackedRangeTransport(
+            remoteRoot, "https://cdn.example.invalid/stream"),
+        .ReaderCacheBudgetBytes = 64ull * 1024ull,
+        .MinFetchBytes = 0ull,
+        .MaxCoalesceGapBytes = 256ull,
+        .MaxCoalesceBatchBytes = 512ull,
+        .FallbackToRemoteWhenLocalMissing = true,
+    }));
+
+    const std::filesystem::path target = localRoot / "stream.bin";
+    const std::filesystem::path absent = localRoot / "missing.bin";
+
+    const FileRead s0{&m_Paths.emplace_back(target), 64, 32};
+    const FileRead s1{&m_Paths.emplace_back(target), 128, 64};  // gap 32 <= 256 -> coalesced with s0
+    const FileRead s2{&m_Paths.emplace_back(target), 1024, 96}; // distant -> second fetch
+    FileRead digest{&m_Paths.emplace_back(target), 0, FileRead::kToEnd};
+    digest.Want = ReadWant::Fnv1a64;
+    FileRead tooBig{&m_Paths.emplace_back(target), 0, 128};
+    tooBig.MaximumBytes = 64;
+    const FileRead pastEof{&m_Paths.emplace_back(target), 2040, 16};
+    const FileRead notFound{&m_Paths.emplace_back(absent), 0, 16};
+
+    completions.Submit(
+        queue, {s0, s1, s2}, JobPriority::Normal, nullptr, Name("coalesced"));
+    ASSERT_TRUE(completions.WaitFor(1));
+    const auto& coalesced = completions.Done.find("coalesced")->second;
+    ASSERT_EQ(coalesced.size(), 3u);
+    ASSERT_EQ(coalesced[0].Status, FileReadStatus::Complete) << coalesced[0].Error;
+    ASSERT_EQ(coalesced[1].Status, FileReadStatus::Complete) << coalesced[1].Error;
+    ASSERT_EQ(coalesced[2].Status, FileReadStatus::Complete) << coalesced[2].Error;
+    EXPECT_EQ(Text(coalesced[0]), payload.substr(64, 32));
+    EXPECT_EQ(Text(coalesced[1]), payload.substr(128, 64));
+    EXPECT_EQ(Text(coalesced[2]), payload.substr(1024, 96));
+    EXPECT_EQ(queue.GetHttpRangeStats().TransportFetches, 2u);
+
+    completions.Submit(
+        queue, {digest, tooBig, pastEof, notFound}, JobPriority::Normal, nullptr, Name("misc"));
+    ASSERT_TRUE(completions.WaitFor(2));
+    const auto& misc = completions.Done.find("misc")->second;
+    ASSERT_EQ(misc.size(), 4u);
+    ASSERT_EQ(misc[0].Status, FileReadStatus::Complete) << misc[0].Error;
+    EXPECT_EQ(misc[0].Bytes.Size(), 0u);
+    EXPECT_EQ(misc[0].Digest, GameEngine::Hashing::Fnv1a64(payload.data(), payload.size()));
+
+    EXPECT_EQ(misc[1].Status, FileReadStatus::Failed);
+    EXPECT_NE(misc[1].Error.find("byte limit"), std::string::npos);
+
+    EXPECT_EQ(misc[2].Status, FileReadStatus::Failed);
+    EXPECT_NE(misc[2].Error.find("Short read"), std::string::npos);
+
+    EXPECT_EQ(misc[3].Status, FileReadStatus::Absent);
+
+    EXPECT_TRUE(queue.UnmountHttpRangeRoot(localRoot));
+    EXPECT_FALSE(queue.UnmountHttpRangeRoot(localRoot));
+}
+
 } // namespace

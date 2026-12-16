@@ -5,7 +5,7 @@
 namespace GameEngine {
 namespace Components {
 
-// Raymarched volumetric clouds (SebLague/Clouds port). Attach to the same
+// Raymarched volumetric clouds (felixpy/tailfin port). Attach to the same
 // entity as a PostProcessVolume. The cloud volume is a disc centered on the
 // viewer — Radius wide, spanning [Altitude, Altitude + Thickness] — so the
 // layer has no corners to look at and no edge to walk to. Cloud shapes are
@@ -22,11 +22,21 @@ enum class VolumetricCloudsPreset : int32 {
     BrokenCeiling,
 };
 
+enum class VolumetricCloudsQuality : int32 {
+    Low = 0,
+    Medium = 1,
+    High = 2,
+    Ultra = 3,
+};
+
 struct VolumetricClouds {
+    static constexpr int32 kQualityLast = static_cast<int32>(VolumetricCloudsQuality::Ultra);
+
     bool Enabled{true};
     // Off pins the effect off wherever its volume applies: a value the volume blend reads.
     static constexpr bool KeepsOwnEnabledField = true;
     VolumetricCloudsPreset Preset{VolumetricCloudsPreset::FairWeatherCumulus};
+    VolumetricCloudsQuality Quality{VolumetricCloudsQuality::Medium};
 
     // Volume (authored here, not derived from the entity transform)
     float32 Radius{9000.0f};

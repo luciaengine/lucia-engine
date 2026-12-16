@@ -105,6 +105,7 @@ public:
         }
     };
 
+    explicit OceanPlanarReflection(std::string namePrefix = "Ocean") : m_NamePrefix(std::move(namePrefix)) {}
     ~OceanPlanarReflection();
 
     // Records the reflection capture of d.View for this frame. Returns true when
@@ -161,6 +162,7 @@ private:
     void ReleaseMirror(Mirror& mirror);
 
 
+    std::string m_NamePrefix{"Ocean"};
     ::GameEngine::Rendering::IDevice* m_Device = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
 

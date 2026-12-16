@@ -2195,24 +2195,48 @@ TEST(RenderPipelineCompiler, ForwardPlusCloudPassesMatchCookedShaderSource)
     {
         const auto blueprint = CompileForShaderSource(document, source);
         size_t normalizers = 0;
+        bool foundVolume = false;
         bool foundMarch = false;
+        bool foundResolve = false;
+        bool foundFrontMask = false;
+        bool foundComposite = false;
         for (const auto& pass : blueprint.passes)
         {
             if (pass.id == "CloudShapeNoiseNormalize" || pass.id == "CloudDetailNoiseNormalize")
                 ++normalizers;
+            if (pass.id == "VolumetricCloudsVolume")
+                foundVolume = true;
             if (pass.id == "VolumetricCloudsMarch")
             {
                 foundMarch = true;
                 const auto node = nlohmann::json::parse(pass.passJson);
-                EXPECT_EQ(node.at("buffers").contains("ShapeNoiseMinMax"),
-                          source == Rendering::ShaderSourceKind::Wgsl);
-                EXPECT_EQ(node.at("buffers").contains("DetailNoiseMinMax"),
-                          source == Rendering::ShaderSourceKind::Wgsl);
+                const auto& inputs = node.at("inputs");
+                EXPECT_EQ(inputs.at("uNearField"), "CloudNearField");
+                EXPECT_EQ(inputs.at("uNearLight"), "CloudNearLight");
+                EXPECT_EQ(inputs.at("uFarField"), "CloudFarField");
+                EXPECT_EQ(inputs.at("uFarLight"), "CloudFarLight");
+                EXPECT_EQ(inputs.at("uDetailNoise"), "CloudDetailNoise");
+                EXPECT_EQ(inputs.at("uWeatherMap"), "CloudWeatherMap");
+                EXPECT_EQ(inputs.at("uBlueNoise"), "CloudBlueNoise");
                 EXPECT_EQ(node.at("buffers").at("ViewParams"), "ViewParams");
             }
+            if (pass.id == "VolumetricCloudsResolve")
+            {
+                foundResolve = true;
+                const auto node = nlohmann::json::parse(pass.passJson);
+                EXPECT_EQ(node.at("inputs").at("uDepth"), "View.DepthResolved");
+            }
+            if (pass.id == "VolumetricCloudsFrontMask")
+                foundFrontMask = true;
+            if (pass.id == "VolumetricCloudsComposite")
+                foundComposite = true;
         }
+        EXPECT_TRUE(foundVolume);
         EXPECT_TRUE(foundMarch);
-        EXPECT_EQ(normalizers, source == Rendering::ShaderSourceKind::SpirV ? 2u : 0u);
+        EXPECT_TRUE(foundResolve);
+        EXPECT_TRUE(foundFrontMask);
+        EXPECT_TRUE(foundComposite);
+        EXPECT_EQ(normalizers, 0u);
     }
 }
 

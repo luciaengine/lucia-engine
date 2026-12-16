@@ -366,6 +366,7 @@ class VulkanDevice : public IDevice
     PFN_vkCmdDrawMeshTasksEXT GetCmdDrawMeshTasksEXT() const { return m_FpCmdDrawMeshTasksEXT; }
     PFN_vkCmdDrawMeshTasksIndirectEXT GetCmdDrawMeshTasksIndirectEXT() const { return m_FpCmdDrawMeshTasksIndirectEXT; }
     bool SupportsMeshShadersEXT() const { return m_SupportsMeshShaderEXT; }
+    PFN_vkCmdSetFragmentShadingRateKHR GetCmdSetFragmentShadingRateKHR() const { return m_FpCmdSetFragmentShadingRateKHR; }
     bool SupportsNegativeViewportHeight() const { return m_SupportsNegativeViewportHeight; }
 #if GE_ENABLE_DEBUG_BARRIERS
     // Debug capture of last emitted barriers (for tests)
@@ -2142,6 +2143,13 @@ class VulkanDevice : public IDevice
     bool m_MeshWritesEnabled = false;
     bool m_TaskShaderEnabled = false;
     bool m_FragmentPrimitiveIdEnabledAtInit = false;
+
+    // VK_KHR_fragment_shading_rate support and command entry point.
+    PFN_vkCmdSetFragmentShadingRateKHR m_FpCmdSetFragmentShadingRateKHR = nullptr;
+    bool m_FragmentShadingRateEnabledAtInit = false;
+    bool m_FragmentShadingRateImageEnabledAtInit = false;
+    uint32_t m_VrsTileWidth = 0;
+    uint32_t m_VrsTileHeight = 0;
 
     // VK_EXT_descriptor_buffer function pointers. Populated iff
     // m_Capabilities.supportsDescriptorBuffer is true (see CreateLogicalDevice).

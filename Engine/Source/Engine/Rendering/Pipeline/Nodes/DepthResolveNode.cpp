@@ -65,7 +65,8 @@ bool PassTypeReadsDepthResolved(std::string_view type, std::string_view passJson
         type == "LightUpload" || type == "IBLGen" || type == "WorldRender" ||
         type == "SortedTransparent" || type == "Lighting2D" ||
         type == "ColorGradeParamsUpload" || type == "UIOverlay" ||
-        type == "Tonemap" || type == "SRGBEncode" || type == "PixelPerfectUpscale")
+        type == "Tonemap" || type == "SRGBEncode" || type == "PixelPerfectUpscale" ||
+        type == "GaussianSplatting" || type == "LensDistortion")
         return false;
     if (type == "FullscreenShader")
         return passJson.find("DepthResolved") != std::string_view::npos ||

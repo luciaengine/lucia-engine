@@ -319,20 +319,11 @@ void SetDrawWorldAtFullDensity(PageState& state, bool value)
                  [value](Rendering::AntiAliasingProjectSettings& s) { s.DrawWorldAtFullDensity = value; });
 }
 
-SettingsFieldDescriptor MakeRow(const char* label, const char* keywords, const char* description)
-{
-    SettingsFieldDescriptor row;
-    row.Label = label;
-    row.SearchKeywords = keywords;
-    row.SectionDescription = description;
-    return row;
-}
-
 SettingsFieldDescriptor MakeDropdownRow(const char* label, const char* keywords, const char* description,
                                         std::vector<Option> options, std::function<std::string()> get,
                                         std::function<void(const std::string&)> set)
 {
-    SettingsFieldDescriptor row = MakeRow(label, keywords, description);
+    SettingsFieldDescriptor row = MakeSettingsFieldRow(label, keywords, description);
     SettingsFieldDescriptor::DropdownField dropdown;
     dropdown.OptionsProvider = [options = std::move(options)]() { return options; };
     dropdown.Get = std::move(get);
@@ -447,7 +438,7 @@ void RegisterAntiAliasingSettingsCategory(std::function<void()> onProjectRenderS
     scaleMode.SectionHeader = "Render Scale";
     page.Fields.push_back(std::move(scaleMode));
 
-    SettingsFieldDescriptor scale = MakeRow(
+    SettingsFieldDescriptor scale = MakeSettingsFieldRow(
         "Render Scale", "render scale supersampling ssaa upscale downsample internal resolution taau",
         "The Fixed mode's value, and the starting point for Dynamic. Below 1.0 the world "
         "renders smaller and is upscaled back — faster, softer. 1.0 is native. Above 1.0 it "
@@ -466,7 +457,7 @@ void RegisterAntiAliasingSettingsCategory(std::function<void()> onProjectRenderS
     scale.Control = std::move(scaleSlider);
     page.Fields.push_back(std::move(scale));
 
-    SettingsFieldDescriptor fullDensity = MakeRow(
+    SettingsFieldDescriptor fullDensity = MakeSettingsFieldRow(
         "Full sharpness on high-density screens",
         "high density retina hidpi full sharpness pixel density render scale",
         "On a high-density screen, such as a Retina screen, On draws the game's world at every pixel. Off draws "
@@ -482,7 +473,7 @@ void RegisterAntiAliasingSettingsCategory(std::function<void()> onProjectRenderS
     fullDensity.Control = std::move(fullDensityToggle);
     page.Fields.push_back(std::move(fullDensity));
 
-    SettingsFieldDescriptor targetFps = MakeRow(
+    SettingsFieldDescriptor targetFps = MakeSettingsFieldRow(
         "Dynamic Target FPS", "dynamic resolution drs target fps frame rate",
         "The target is GPU time, so hitting it does not by itself guarantee "
         "this frame rate — CPU cost and present pacing sit outside what render scale can "

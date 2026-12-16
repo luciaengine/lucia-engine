@@ -524,6 +524,7 @@ bool RenderServices::ShareDirectionalShadowsRG(Rendering::RenderGraph::RGFrame& 
     receiver.TransmittanceShadowArray = source.TransmittanceShadowArray;
     receiver.MsmMoments = source.MsmMoments;
     receiver.ShadowPcssPyramid = source.ShadowPcssPyramid;
+    receiver.CloudShadowMap = source.CloudShadowMap;
     receiver.DirectionalShadowData = data;
     if (const auto* sampler = Views().GetViewShadowResources(sourceView))
         Views().SetViewShadowSampler(receiverView, sampler->shadowSampler);
@@ -541,6 +542,13 @@ void RenderServices::PublishMsmMoments(ShadowDeclareSeam, Rendering::RenderGraph
                                        Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture moments)
 {
     ViewFrameRGFor(frame, viewId).MsmMoments = moments;
+}
+
+void RenderServices::PublishCloudShadowMapRG(Rendering::RenderGraph::RGFrame& frame,
+                                             Rendering::ViewId viewId,
+                                             Rendering::RenderGraph::RGTexture map)
+{
+    ViewFrameRGFor(frame, viewId).CloudShadowMap = map;
 }
 
 void RenderServices::SetPointShadowBudget(uint32_t budget)

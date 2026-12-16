@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <list>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -67,6 +67,9 @@ bool ParseContentRangeHeader(std::string_view header, uint64& outStart, uint64& 
 /// Parses a 416 unsatisfiable Content-Range header ("bytes */<total>").
 bool ParseContentRangeUnsatisfiable(std::string_view header, uint64& outTotal);
 
+/// Extracts the Content-Range header value from raw HTTP response headers (\r\n or \n delimited).
+bool ParseResponseHeadersForContentRange(std::string_view rawHeaders, std::string& outValue);
+
 /// Coalesces sorted/overlapping/nearby HTTP Range requests within `maxGapBytes` and `maxBatchBytes`.
 std::vector<CoalescedHttpRange> CoalesceHttpRanges(std::span<const HttpRangeRequest> requests,
                                                    uint64 maxGapBytes = 16384ull,
@@ -79,12 +82,23 @@ class ProgressiveHttpRangeReader
   public:
     ProgressiveHttpRangeReader(std::string url,
                                std::shared_ptr<IHttpRangeTransport> transport,
-                               uint64 cacheBudgetBytes = 16ull * 1024ull * 1024ull);
+                               uint64 cacheBudgetBytes = 16ull * 1024ull * 1024ull,
+                               uint64 minFetchBytes = 0ull);
 
     HttpRangeResponse ReadRange(uint64 offset, uint64 bytes);
+
+    /// Streams from `offset` to EOF using KnownTotalSize (if known) or chunked Range reads.
+    HttpRangeResponse ReadToEnd(uint64 offset,
+                                uint64 maxBytes = std::numeric_limits<uint64>::max(),
+                                uint64 chunkBytes = 524288ull);
+
     std::vector<HttpRangeResponse> ReadBatch(std::span<const HttpRangeRequest> requests,
                                              uint64 maxGapBytes = 16384ull,
                                              uint64 maxBatchBytes = 524288ull);
+
+    void SetMinFetchBytes(uint64 bytes);
+    uint64 MinFetchBytes() const;
+    const std::string& Url() const { return m_Url; }
 
     uint64 CachedBytes() const;
     uint64 TransportFetches() const;
@@ -105,9 +119,10 @@ class ProgressiveHttpRangeReader
     std::string m_Url;
     std::shared_ptr<IHttpRangeTransport> m_Transport;
     uint64 m_CacheBudgetBytes = 0;
+    uint64 m_MinFetchBytes = 0;
 
     mutable std::mutex m_Mutex;
-    std::list<CacheEntry> m_Lru;
+    std::vector<CacheEntry> m_Lru;
     uint64 m_CachedBytes = 0;
     uint64 m_TransportFetches = 0;
     uint64 m_CacheHits = 0;
@@ -116,6 +131,10 @@ class ProgressiveHttpRangeReader
 
 /// Offline/local transport serving exact HTTP 206 slices from a local binary asset file.
 std::shared_ptr<IHttpRangeTransport> CreateFileBackedRangeTransport(const std::filesystem::path& localFile);
+
+/// Offline/local transport serving HTTP 206 slices for URLs under `baseUrl` mapped into `localRoot`.
+std::shared_ptr<IHttpRangeTransport> CreateDirectoryBackedRangeTransport(const std::filesystem::path& localRoot,
+                                                                         std::string baseUrl);
 
 #if defined(__EMSCRIPTEN__)
 /// Browser transport issuing synchronous worker-thread HTTP Range fetches via emscripten_fetch.

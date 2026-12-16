@@ -79,6 +79,7 @@ set(EDITOR_SOURCES
     Source/Editor/Settings/LodSettingsPage.cpp
     Source/Editor/Settings/Render/AntiAliasingSettingsPage.cpp
     Source/Editor/Settings/Render/RenderLayersSettingsPage.cpp
+    Source/Editor/Settings/Render/VirtualMaterialSettingsPage.cpp
     Source/Editor/Settings/ScriptPackages/ScriptPackagesSettingsPage.cpp
     Source/Editor/Settings/ScriptPackages/ScriptPackagesList.cpp
     Source/Editor/Settings/SettingsSectionBreak.cpp
@@ -362,6 +363,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PreservedFieldNotice.cpp
 	Source/Inspectors/InspectorComponent/InspectorComponentSection.cpp
 	Source/Inspectors/MeshRendererInspector.cpp
+	Source/Inspectors/GaussianSplatRendererInspector.cpp
 	Source/Inspectors/ShadowCastingRow.cpp
 	Source/Inspectors/RenderLayers/RenderLayerField.cpp
 	Source/Inspectors/Navigation/NavigationAgentInspector.cpp
@@ -382,6 +384,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/MeasureInspector.cpp
 	Source/Editor/Hierarchy/HierarchyGameplayTags.cpp
 	Source/Inspectors/Physics/PhysicsBodyInspector.cpp
+	Source/Inspectors/Physics/PhysicsAdvancedInspectors.cpp
 	Source/Inspectors/CharacterControllerInspector.cpp
 	Source/Inspectors/Physics/PhysicsColliderInspector.cpp
 	Source/Inspectors/MaterialInheritance/MaterialInheritanceInspector.cpp
@@ -450,7 +453,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/CrtEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/FastBlurEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeatDistortionEffectInspector.cpp
-	Source/Inspectors/PostProcessEffects/MotionBlurEffectInspector.cpp
+	Source/Inspectors/PostProcessEffects/PostProcessAdvancedEffectInspectors.cpp
     Source/Inspectors/PostProcessEffects/RainSettingsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/VhsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeightFogEffectInspector.cpp
@@ -464,7 +467,6 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/DebandEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/VignetteEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/ShadowSettingsEffectInspector.cpp
-	Source/Inspectors/PostProcessEffects/PathTracingEffectInspector.cpp
 	Source/Inspectors/AtmosphericCloudLayerInspector.cpp
 	Source/Inspectors/VolumetricCloudsInspector.cpp
 	Source/Inspectors/PostProcessEffects/VolumetricFogEffectInspector.cpp
@@ -499,6 +501,7 @@ set(EDITOR_SOURCES
 	Source/Terrain/TerrainModifier/TerrainModifierInspectors.cpp
 	Source/Terrain/TerrainVolumeNotices.cpp
 	Source/Terrain/TerrainGrass/TerrainGrassPresetRow.cpp
+	Source/Terrain/TerrainGrass/TerrainGrassRecipeRow.cpp
 	Source/Terrain/TerrainGrass/TerrainGrassRegionRows.cpp
 	Source/Terrain/TerrainColorZoneInspector.cpp
 	Source/Terrain/TerrainMaterialLibraryMint.cpp
@@ -691,6 +694,11 @@ set(EDITOR_SOURCES
 	Source/DayCycle/DayCycleWindow/DayCycleWindow.cpp
 	Source/DayCycle/DayCycleWindow/DayCycleWindowRegistration.cpp
 	Source/DayCycle/DayCycleWorkingCopy.cpp
+	Source/PerformanceBudget/PerformanceBudgetModel.cpp
+	Source/PerformanceBudget/PerformanceBudgetPanel.cpp
+	Source/PerformanceBudget/PerformanceBudgetSampler.cpp
+	Source/PerformanceBudget/PerformanceBudgetState.cpp
+	Source/PerformanceBudget/ScenePerformanceBudgetWidget.cpp
 	Source/Markups/MarkupsPanelRows.cpp
 	Source/Markups/MarkupActionMenuItems.h
 	Source/SceneView/SceneViewToolStrip.cpp
@@ -809,8 +817,8 @@ set(EDITOR_SOURCES
 	Source/DebugServer/SceneDegradedReport.cpp
 	Source/DebugServer/RenderGraphResourceFilter.cpp
 	Source/DebugServer/ScreenshotCaptureWait.cpp
-	Source/DebugServer/ScrollSequence.cpp
-	Source/DebugServer/ScrollTargetResolution.cpp
+	Source/DebugServer/Scroll/ScrollSequence.cpp
+	Source/DebugServer/Scroll/ScrollTargetResolution.cpp
 	Source/DebugServer/Terrain/PlanetPageOverlayHandler.cpp
 	Source/DebugServer/Terrain/TerrainDebugHandlers.cpp
 	Source/DebugServer/Terrain/TerrainStrokeTarget.cpp
@@ -874,7 +882,7 @@ set(EDITOR_HEADERS
 	Source/DebugServer/PointerCoordsRequest.h
 	Source/DebugServer/SceneDegradedReport.h
 	Source/DebugServer/RenderGraphResourceFilter.h
-	Source/DebugServer/ScrollSequence.h
+	Source/DebugServer/Scroll/ScrollSequence.h
 	Source/DebugServer/Terrain/TerrainDebugHandlers.h
 	Source/DebugServer/Terrain/TerrainStrokeTarget.h
 	Source/DebugServer/UITreeDump.h
@@ -935,6 +943,7 @@ set(EDITOR_HEADERS
     Source/Inspectors/TransformInspector.h
     Source/Inspectors/EntityHeader/InspectorEntityNameField.h
 	Include/Inspectors/MeshRendererInspector.h
+	Include/Inspectors/GaussianSplatRendererInspector.h
 	Include/Inspectors/Navigation/NavigationAgentInspector.h
 	Include/Inspectors/Navigation/NavigationSurfaceInspector.h
 	Include/Inspectors/SkinnedMeshRendererInspector.h
@@ -1163,7 +1172,6 @@ set(EDITOR_HEADERS
 	Include/SceneView/ComponentGizmos.h
 	Include/SceneView/PostProcessVolumeGizmo.h
 	Include/SceneView/WindVolumeGizmo.h
-	Include/SceneView/Gizmos/PlanarBoundsGizmos.h
 	Include/SceneView/LocalVolumeGizmo.h
 	Include/Editor/Assets/AsyncAssetHelpers.h
 	Include/Editor/Entities/ComponentEnabledToggle.h
@@ -1218,6 +1226,7 @@ set(EDITOR_SDK_SOURCES
 	Source/UndoRedo/UndoRedoService.cpp
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
+	Source/Editor/Registries/EditorAssistantBridge.cpp
 	# The debug-server reply format: package debug methods refuse with it too.
 	Source/DebugServer/DebugServerReply.cpp
 	Source/Editor/Registries/EditorPluginRegistry.cpp
@@ -1396,7 +1405,10 @@ if(EMSCRIPTEN)
 	list(FILTER _ge_eztree_editor_sources EXCLUDE REGEX "EZTreeSharedOptions\\.cpp$")
 	target_sources(WebEditor PRIVATE
 		${_ge_eztree_native_sources}
-		${_ge_eztree_editor_sources})
+		${_ge_eztree_editor_sources}
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Core/ThreeJsSceneDataStore.cpp
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Core/ThreeJsSceneSchema.cpp
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Web/ThreeJsWebEditorPlugin.cpp)
 	if(NOT GE_WASM_SINGLE_THREAD)
 		set(_ge_ai_assistant_package "${CMAKE_SOURCE_DIR}/Packages/ai-assistant")
 		file(GLOB_RECURSE _ge_ai_assistant_sources CONFIGURE_DEPENDS
@@ -1413,6 +1425,7 @@ if(EMSCRIPTEN)
 		${CMAKE_CURRENT_SOURCE_DIR}/Modules
 		${_GE_EZTREE_NATIVE}
 		${_GE_EZTREE_EDITOR}
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime
 		${CMAKE_SOURCE_DIR}/Engine/Modules/NativeScripting/Include
 		${CMAKE_SOURCE_DIR}/Engine/Modules/NativeScripting/GameSDK/Include
 	)
@@ -1758,6 +1771,7 @@ if(EMSCRIPTEN)
 		# wasm host cannot dlopen. The generator itself is compiled into
 		# WebEditor above.
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/package.json@/Packages/eztree/package.json"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/package.json@/Packages/threejs-runtime/package.json"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets@/Packages/eztree/Assets"
 		# Drop the authored 1024 texture folders from the Assets tree, then
 		# mount 512 albedo at the same dest names. Extra PBR maps stay out.
@@ -1782,9 +1796,10 @@ if(EMSCRIPTEN)
 		# LoadPreset is exe-anchored under Assets/EZTree/Presets (same path
 		# StageEditorAssets writes on desktop).
 		"SHELL:--preload-file ${GE_EZTREE_PRESETS_SOURCE_DIR}@/Assets/EZTree/Presets"
-		# The cooked variant cache, at the root the no-project fallback
-		# workspace probes (<workspace>/.Cache/Shaders with workspace = "/").
-		"SHELL:--preload-file ${GE_WEB_EDITOR_MATERIAL_CACHE}@/.Cache/Shaders"
+		# Only the program index and cook record ship in startup WasmFS; individual cooked programs
+		# fetch on demand via CookedProgramFetches from shader-programs/<key>.shaderpkg.
+		"SHELL:--preload-file ${GE_WEB_EDITOR_MATERIAL_CACHE}/program-index.bin@/.Cache/Shaders/program-index.bin"
+		"SHELL:--preload-file ${GE_WEB_EDITOR_MATERIAL_CACHE}/cook-record.txt@/.Cache/Shaders/cook-record.txt"
 		# A project to open on a browser that has never run this editor. Unlike
 		# the chrome above this is not a mount: WebMain copies it into the OPFS
 		# projects tree once, and the copy is what the user edits. EngineCore
@@ -1843,6 +1858,7 @@ if(EMSCRIPTEN)
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/RenderPipelines/*"
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/DayCycles/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/package.json"
+		"${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/package.json"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/leaves/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/bark/*"
@@ -1949,7 +1965,9 @@ if(EMSCRIPTEN)
 		add_custom_command(TARGET WebEditor POST_BUILD
 			COMMAND ${GE_PYTHON3} ${CMAKE_SOURCE_DIR}/Tools/Web/patch_check_mailbox.py
 				$<TARGET_FILE_DIR:WebEditor>/WebEditor.js
-			COMMENT "Patching checkMailbox against the asyncify rewind race")
+			COMMAND ${GE_PYTHON3} ${CMAKE_SOURCE_DIR}/Tools/Web/link_managed_editor.py
+				--stage-shader-programs ${GE_WEB_EDITOR_MATERIAL_CACHE} $<TARGET_FILE_DIR:WebEditor>/shader-programs
+			COMMENT "Patching checkMailbox and staging on-demand shader programs")
 	endif()
 	if(NOT GE_WASM_SINGLE_THREAD)
 		# Match the root wasm pool. Each worker maps the whole wasm
@@ -2259,8 +2277,13 @@ set_target_properties(Editor PROPERTIES
 # template plus the usage descriptions the editor's speech input needs
 # (Platform/SpeechInput.h): macOS refuses microphone and speech recognition access to an app
 # whose Info.plist does not say why it asks.
+option(GE_STEAM_DISTRIBUTION "Build Editor for SteamPipe distribution (disables built-in self-updaters)" OFF)
+
 if(APPLE)
 	option(GE_ENABLE_EDITOR_UPDATES "Enable Sparkle updates in the macOS Editor bundle" OFF)
+	if(GE_STEAM_DISTRIBUTION AND GE_ENABLE_EDITOR_UPDATES)
+		message(FATAL_ERROR "GE_STEAM_DISTRIBUTION=ON cannot be combined with GE_ENABLE_EDITOR_UPDATES=ON; Steam handles updates.")
+	endif()
 	set(GE_EDITOR_UPDATE_PLIST "")
 	if(GE_ENABLE_EDITOR_UPDATES)
 		include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorUpdatesMac.cmake")
@@ -2269,10 +2292,11 @@ if(APPLE)
 	    MACOSX_BUNDLE TRUE
 	    MACOSX_BUNDLE_BUNDLE_NAME "Lucia Engine"
 	    MACOSX_BUNDLE_ICON_FILE AppIcon.icns
-	    MACOSX_BUNDLE_GUI_IDENTIFIER "com.gameengine.editor"
+	    MACOSX_BUNDLE_GUI_IDENTIFIER "com.luciaengine.editor"
 	    MACOSX_BUNDLE_BUNDLE_VERSION "${GE_ENGINE_VERSION_NUMERIC}"
 	    MACOSX_BUNDLE_SHORT_VERSION_STRING "${GE_ENGINE_VERSION_NUMERIC}"
 	    MACOSX_BUNDLE_INFO_STRING "Lucia Engine ${GE_ENGINE_VERSION}"
+	    MACOSX_BUNDLE_COPYRIGHT "Copyright (c) 2026 Lucia Engine contributors (MIT License)"
 	    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/EditorInfo.plist.in"
 	)
 
@@ -2289,7 +2313,7 @@ if(APPLE)
 	# (CMake sets the Info.plist key via MACOSX_BUNDLE_GUI_IDENTIFIER, but Xcode also expects
 	# PRODUCT_BUNDLE_IDENTIFIER to be set.)
 	set_target_properties(Editor PROPERTIES
-	    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.gameengine.editor"
+	    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.luciaengine.editor"
 	)
 
 	# macOS signing ordering:
@@ -2771,8 +2795,8 @@ list(APPEND _GE_STAGE_INPUTS
 	"${CMAKE_SOURCE_DIR}/ThirdParty/SpeedballGi/UPSTREAM.md"
 	"${CMAKE_SOURCE_DIR}/Engine/Source/ThirdParty/miniz/LICENSE"
 	"${CMAKE_SOURCE_DIR}/Engine/Source/ThirdParty/miniz/VENDORED.md"
-	"${CMAKE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/LICENSE"
-	"${CMAKE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/UPSTREAM.md"
+	"${CMAKE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE"
+	"${CMAKE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/GTAO/LICENSE.txt"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/GTAO/UPSTREAM.md"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/metal-cpp/LICENSE.txt"
@@ -3130,17 +3154,30 @@ endif()
 include(${CMAKE_SOURCE_DIR}/cmake/GameEngineSDK.cmake)
 ge_stage_engine_sdk(Editor "$<TARGET_FILE_DIR:Editor>/SDK")
 
-if(APPLE AND ENABLE_SCRIPTING)
-    set(GE_EDITOR_DOTNET_ROOT "" CACHE PATH "Prepared .NET runtime tree to include in Editor.app")
+if(ENABLE_SCRIPTING)
+    set(GE_EDITOR_DOTNET_ROOT "" CACHE PATH "Prepared .NET runtime tree to include with Editor")
     set(_dotnet_stage_input "${CMAKE_CURRENT_BINARY_DIR}/BundledEditorDotnet.txt")
     file(CONFIGURE OUTPUT "${_dotnet_stage_input}" CONTENT "${GE_EDITOR_DOTNET_ROOT}\n")
     set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_dotnet_stage_input}")
 
-    set(_dotnet_destination "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Dotnet")
+    if(APPLE)
+        set(_dotnet_destination "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Dotnet")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.dylib")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.dylib")
+    elseif(WIN32)
+        set(_dotnet_destination "$<TARGET_FILE_DIR:Editor>/Dotnet")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/hostfxr.dll")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/coreclr.dll")
+    else()
+        set(_dotnet_destination "$<TARGET_FILE_DIR:Editor>/Dotnet")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.so")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.so")
+    endif()
+
     set(_dotnet_stage COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_dotnet_destination}")
     if(GE_EDITOR_DOTNET_ROOT)
-        file(GLOB _dotnet_hostfxr "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.dylib")
-        file(GLOB _dotnet_coreclr "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.dylib")
+        file(GLOB _dotnet_hostfxr "${_dotnet_hostfxr_glob}")
+        file(GLOB _dotnet_coreclr "${_dotnet_coreclr_glob}")
         if(NOT _dotnet_hostfxr OR NOT _dotnet_coreclr)
             message(FATAL_ERROR "GE_EDITOR_DOTNET_ROOT must contain a complete .NET 10 host and runtime tree.")
         endif()
@@ -3151,7 +3188,7 @@ if(APPLE AND ENABLE_SCRIPTING)
     endif()
     add_custom_command(TARGET Editor POST_BUILD
         ${_dotnet_stage}
-        COMMENT "Staging the private .NET runtime for Editor.app"
+        COMMENT "Staging the private .NET runtime for Editor"
         VERBATIM)
 endif()
 

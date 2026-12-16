@@ -5,7 +5,9 @@
 // from path_trace.comp, preserves sky/ocean/terrain background pixels verbatim from
 // uSourceHdr, and re-modulates dual-lobe albedos + pre-exposure into uOutputHdr.
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
+
+shared uint s_AnyHit;
 
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #define GE_EXPOSURE_HISTORY_NAME uExposure
@@ -13,9 +15,10 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
 {
-    uvec4 uDims;   // x = width, y = height, z = stepSize, w = 0
-    uvec4 uFlags;  // x = isFirstPass, y = isFinalPass, z = passIndex, w = motionActive
-    vec4  uParams; // x = denoiseStrength, y = 0, z = 0, w = 0
+    uvec4 uDims;    // x = traceW, y = traceH, z = stepSize, w = 0
+    uvec4 uFlags;   // x = isFirstPass, y = isFinalPass, z = passIndex, w = motionActive
+    vec4  uParams;  // x = denoiseStrength, y = 0, z = 0, w = 0
+    uvec4 uOutDims; // x = fullW, y = fullH, z = traceW, w = traceH
 };
 
 layout(std430, set = 0, binding = 1) readonly buffer PtDenoiseIn   { vec4 ge_dnIn[]; };
@@ -156,8 +159,9 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
     float cLum = Luminance(cColor);
     float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
     float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
+    float gradBoost = 1.0 + clamp(mom.w, 0.0, 1.0) * 0.65;
     float stdDev = sqrt(max(cVar, 0.0));
-    float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper);
+    float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper * gradBoost);
 
     if (isSpecular && cRough < 0.22)
     {
@@ -292,14 +296,94 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
 
 void main()
 {
-    if (gl_GlobalInvocationID.x >= uDims.x || gl_GlobalInvocationID.y >= uDims.y)
+    ivec2 traceDims = ivec2(uDims.xy);
+    ivec2 fullDims = ivec2(max(uvec2(1u), uOutDims.xy));
+    bool adaptiveUpscale = (uFlags.y != 0u) && (uOutDims.x != uOutDims.z || uOutDims.y != uOutDims.w);
+
+    if (adaptiveUpscale)
+    {
+        if (gl_GlobalInvocationID.x >= uint(fullDims.x) || gl_GlobalInvocationID.y >= uint(fullDims.y))
+            return;
+
+        ivec2 pOut = ivec2(gl_GlobalInvocationID.xy);
+        vec2 scale = vec2(traceDims) / vec2(fullDims);
+        vec2 tCoord = (vec2(pOut) + 0.5) * scale - 0.5;
+        ivec2 baseT = ivec2(floor(tCoord));
+        vec2 frac = fract(tCoord);
+        float bW[4] = float[4](
+            (1.0 - frac.x) * (1.0 - frac.y),
+            frac.x * (1.0 - frac.y),
+            (1.0 - frac.x) * frac.y,
+            frac.x * frac.y
+        );
+        ivec2 offs[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+
+        ivec2 centerT = clamp(ivec2(round(tCoord)), ivec2(0), traceDims - ivec2(1));
+        uint cIdx = uint(centerT.y * traceDims.x + centerT.x);
+        vec4 cg0 = ge_dnGuide[cIdx * 3u + 0u];
+        float cDepth = cg0.w;
+        vec3 cN = cg0.xyz;
+
+        if (cDepth <= 0.0)
+        {
+            imageStore(uOutputHdr, pOut, texelFetch(uSourceHdr, pOut, 0));
+            return;
+        }
+
+        vec3 sumDiff = vec3(0.0);
+        vec3 sumSpec = vec3(0.0);
+        float sumW = 0.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            ivec2 q = clamp(baseT + offs[i], ivec2(0), traceDims - ivec2(1));
+            uint qIdx = uint(q.y * traceDims.x + q.x);
+            vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
+            if (qg0.w <= 0.0)
+                continue;
+            float wN = pow(max(0.0, dot(cN, qg0.xyz)), 8.0);
+            float wZ = exp(-abs(cDepth - qg0.w) / max(0.05 * cDepth, 0.05));
+            float w = max(1e-4, bW[i] * wN * wZ);
+            vec4 qg1 = ge_dnGuide[qIdx * 3u + 1u];
+            vec4 qg2 = ge_dnGuide[qIdx * 3u + 2u];
+            sumDiff += ge_dnIn[qIdx * 2u + 0u].rgb * qg1.xyz * w;
+            sumSpec += ge_dnIn[qIdx * 2u + 1u].rgb * qg2.xyz * w;
+            sumW += w;
+        }
+
+        if (sumW <= 1e-5)
+        {
+            vec4 cg1 = ge_dnGuide[cIdx * 3u + 1u];
+            vec4 cg2 = ge_dnGuide[cIdx * 3u + 2u];
+            vec3 fallbackHdr = (ge_dnIn[cIdx * 2u + 0u].rgb * cg1.xyz +
+                                ge_dnIn[cIdx * 2u + 1u].rgb * cg2.xyz) * GE_PreExposure();
+            imageStore(uOutputHdr, pOut, vec4(fallbackHdr, 1.0));
+        }
+        else
+        {
+            vec3 hdr = ((sumDiff + sumSpec) / sumW) * GE_PreExposure();
+            imageStore(uOutputHdr, pOut, vec4(hdr, 1.0));
+        }
+        return;
+    }
+
+    bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
+    ivec2 dims = traceDims;
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    uint pxIdx = inBounds ? uint(p.y * dims.x + p.x) : 0u;
+
+    vec4 cg0 = inBounds ? ge_dnGuide[pxIdx * 3u + 0u] : vec4(0.0, 0.0, 0.0, -1.0);
+    if (gl_LocalInvocationIndex == 0u)
+        s_AnyHit = 0u;
+    memoryBarrierShared();
+    barrier();
+    if (inBounds && cg0.w > 0.0)
+        atomicOr(s_AnyHit, 1u);
+    memoryBarrierShared();
+    barrier();
+
+    if (!inBounds)
         return;
 
-    ivec2 dims = ivec2(uDims.xy);
-    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    uint pxIdx = uint(p.y * dims.x + p.x);
-
-    vec4 cg0 = ge_dnGuide[pxIdx * 3u + 0u];
     vec4 cg1 = ge_dnGuide[pxIdx * 3u + 1u];
     vec4 cg2 = ge_dnGuide[pxIdx * 3u + 2u];
     vec3 cN = cg0.xyz;
@@ -312,7 +396,7 @@ void main()
     vec4 diffRes = ge_dnIn[pxIdx * 2u + 0u];
     vec4 specRes = ge_dnIn[pxIdx * 2u + 1u];
 
-    if (cDepth > 0.0)
+    if (s_AnyHit != 0u && cDepth > 0.0)
     {
         float zL = ReadDepthClamped(p - ivec2(1, 0), dims);
         float zR = ReadDepthClamped(p + ivec2(1, 0), dims);

@@ -1,0 +1,62 @@
+#version 450
+
+// Bitonic merge sort over ProjectedSplatGPU reverseZDepth for back-to-front alpha compositing.
+// Ascending reverseZDepth places farthest splats (0.0) before nearest splats (1.0).
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+struct ProjectedSplatGPU
+{
+    vec2 centerPx;
+    vec2 conicAB;
+    vec4 colorOpacity;
+    float conicC;
+    float radiusPx;
+    float reverseZDepth;
+    float pad;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer ProjectedSplats { ProjectedSplatGPU projected[]; };
+layout(std430, set = 0, binding = 1) buffer SortedIndices { uint sortedIds[]; };
+
+layout(push_constant) uniform SplatSortPC
+{
+    uint j;
+    uint k;
+    uint paddedCount;
+    uint rawCount;
+} pc;
+
+float SortKey(uint splatIdx)
+{
+    if (splatIdx >= pc.rawCount)
+        return 2.0;
+    ProjectedSplatGPU s = projected[splatIdx];
+    if (s.radiusPx <= 0.0)
+        return 2.0;
+    return s.reverseZDepth;
+}
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    uint ixj = i ^ pc.j;
+    if (i >= pc.paddedCount || ixj >= pc.paddedCount || ixj <= i)
+        return;
+
+    uint aIdx = sortedIds[i];
+    uint bIdx = sortedIds[ixj];
+    float keyA = SortKey(aIdx);
+    float keyB = SortKey(bIdx);
+
+    bool ascending = ((i & pc.k) == 0u);
+    bool swapNeeded = ascending
+        ? (keyA > keyB || (keyA == keyB && aIdx > bIdx))
+        : (keyA < keyB || (keyA == keyB && aIdx < bIdx));
+
+    if (swapNeeded)
+    {
+        sortedIds[i] = bIdx;
+        sortedIds[ixj] = aIdx;
+    }
+}

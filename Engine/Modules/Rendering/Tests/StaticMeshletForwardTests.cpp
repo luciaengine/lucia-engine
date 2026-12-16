@@ -119,7 +119,7 @@ void main() {
     history.Counters = temporalSupported ? address(std::array<uint32_t, 6>{}) : 0;
     std::array<std::array<uint32_t, pixels>, ArmCount> colors{};
     std::array<std::array<float, pixels>, ArmCount> depths{};
-    for (uint32_t arm = 0; arm < static_cast<uint32_t>(temporalSupported ? ArmCount : Occluded); ++arm)
+    for (uint32_t arm = 0; arm < (temporalSupported ? ArmCount : Occluded); ++arm)
     {
         PipelineDesc pipe{};
         pipe.pixelShader = Tests::CompileGlsl(fragment, shaderc_fragment_shader, "identity.frag");
@@ -199,7 +199,7 @@ void main() {
         if (late)
         {
             // Moving the occluder out of view changes the current pyramid from near to clear.
-            const GameEngine::ColorLinear value(arm == Occluded ? 0.875f : 0.0f, 0.0f, 0.0f, 0.0f);
+            const GameEngine::ColorLinear value{arm == Occluded ? 0.875f : 0.0f, 0.0f, 0.0f, 0.0f};
             for (uint32_t mip = 0; mip < 6; ++mip)
                 cmd->ClearColorImageSubresource(pyramid, mip, 0, value);
             cmd->Barrier(ResourceBarrier::CreateTextureBarrier(pyramid, ResourceState::CopyDest,

@@ -1,0 +1,109 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room ray-march integrator over the 2D shallow ground fog heightfield.
+// Reconstructs scene endpoints from Reverse-Z depth and accumulates single-scattered
+// solar + ambient extinction up to opaque geometry or maxDist.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer FogGridSSBO {
+    vec4 cells[];
+} fogGrid;
+
+layout(set = 0, binding = 1) uniform sampler2D uDepthTex;
+
+layout(set = 0, binding = 2, std430) restrict readonly buffer GroundFogMarchParamsSSBO {
+    mat4 invViewProj;
+    vec4 camPosAndGroundY;   // xyz = camera world pos, w = groundBaseY
+    vec4 gridOriginCellRes;  // xy = minXZ, z = cellSize, w = gridRes
+    vec4 sunDirAndPhaseG;    // xyz = sun direction (toward sun), w = HG g
+    vec4 fogColorAndExt;     // rgb = ambient albedo, w = extinction
+    vec4 sunColorAndMaxDist; // rgb = sun scatter tint, w = maxMarchDist
+} march;
+
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOutFog;
+
+vec3 reconstructWorldPos(vec2 uv, float reverseZDepth) {
+    vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, reverseZDepth, 1.0);
+    vec4 wp = march.invViewProj * clip;
+    return wp.xyz / wp.w;
+}
+
+float henyeyGreenstein(float cosTheta, float g) {
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-3);
+    return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
+}
+
+float sampleFogHeight(vec2 worldXZ) {
+    uint resU = uint(march.gridOriginCellRes.w);
+    if (resU == 0u)
+        return 0.0;
+    int res = int(resU);
+    float cellSize = max(march.gridOriginCellRes.z, 0.05);
+    vec2 g = (worldXZ - march.gridOriginCellRes.xy) / cellSize - vec2(0.5);
+    if (g.x < -0.5 || g.y < -0.5 || g.x > float(res) - 0.5 || g.y > float(res) - 0.5)
+        return 0.0;
+    vec2 gc = clamp(g, vec2(0.0), vec2(float(res - 1) - 1e-4));
+    ivec2 i0 = ivec2(floor(gc));
+    ivec2 i1 = min(i0 + ivec2(1), ivec2(res - 1));
+    vec2 f = clamp(gc - vec2(i0), vec2(0.0), vec2(1.0));
+    float h00 = fogGrid.cells[uint(i0.y) * resU + uint(i0.x)].x;
+    float h10 = fogGrid.cells[uint(i0.y) * resU + uint(i1.x)].x;
+    float h01 = fogGrid.cells[uint(i1.y) * resU + uint(i0.x)].x;
+    float h11 = fogGrid.cells[uint(i1.y) * resU + uint(i1.x)].x;
+    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
+void main() {
+    ivec2 outSize = imageSize(uOutFog);
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= outSize.x || gid.y >= outSize.y)
+        return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(outSize);
+    float depth = textureLod(uDepthTex, uv, 0.0).r;
+    float maxDist = max(march.sunColorAndMaxDist.w, 1.0);
+
+    vec3 camPos = march.camPosAndGroundY.xyz;
+    vec3 rayDir;
+    float marchDist = maxDist;
+    if (depth <= 1e-6) {
+        vec3 farPt = reconstructWorldPos(uv, 0.001);
+        rayDir = normalize(farPt - camPos);
+    } else {
+        vec3 hitPt = reconstructWorldPos(uv, depth);
+        vec3 delta = hitPt - camPos;
+        marchDist = min(length(delta), maxDist);
+        rayDir = (marchDist > 1e-5) ? (delta / length(delta)) : vec3(0.0, -1.0, 0.0);
+    }
+
+    float extinction = max(march.fogColorAndExt.w, 0.0);
+    float groundY = march.camPosAndGroundY.w;
+    vec3 sunDir = normalize(march.sunDirAndPhaseG.xyz);
+    float phase = henyeyGreenstein(dot(rayDir, sunDir), clamp(march.sunDirAndPhaseG.w, -0.9, 0.9));
+    vec3 scatterRadiance = march.fogColorAndExt.rgb + march.sunColorAndMaxDist.rgb * phase;
+
+    const uint kSteps = 16u;
+    float stepLen = marchDist / float(kSteps);
+    float transmittance = 1.0;
+    vec3 inScatter = vec3(0.0);
+
+    for (uint s = 0u; s < kSteps; ++s) {
+        float t = (float(s) + 0.5) * stepLen;
+        vec3 p = camPos + rayDir * t;
+        float fogTopY = groundY + sampleFogHeight(p.xz);
+        float relY = fogTopY - p.y;
+        float density = clamp(relY * 2.0, 0.0, 1.0);
+        if (density > 1e-4) {
+            float sigma = density * extinction;
+            float stepT = exp(-sigma * stepLen);
+            inScatter += transmittance * (1.0 - stepT) * scatterRadiance;
+            transmittance *= stepT;
+        }
+    }
+
+    imageStore(uOutFog, gid, vec4(inScatter, transmittance));
+}

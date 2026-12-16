@@ -3,6 +3,8 @@
 
 #include "Audio/ProceduralAudioSynth.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -96,7 +98,7 @@ AudioClipBuffer SynthesizeImpact(const SurfaceAudioProfile& surface, uint32 seed
 {
     AudioClipBuffer clip;
     clip.SampleRate = kProceduralSynthSampleRate;
-    const float32 hardness = std::clamp(surface.Hardness, 0.0f, 1.0f);
+    const float32 hardness = Math::Clamp01(surface.Hardness);
     const float32 duration = std::clamp(surface.DecaySeconds * (0.6f + 0.8f * hardness), 0.12f, 1.2f);
     const uint32 totalSamples = static_cast<uint32>(duration * static_cast<float32>(clip.SampleRate));
     clip.Samples.assign(totalSamples, 0.0f);
@@ -150,8 +152,8 @@ AudioClipBuffer SynthesizeScrape(const SurfaceAudioProfile& surface, uint32 seed
     clip.Samples.assign(totalSamples, 0.0f);
 
     XorShift32 rng(seed);
-    const float32 roughness = std::clamp(surface.Roughness, 0.0f, 1.0f);
-    const float32 hardness = std::clamp(surface.Hardness, 0.0f, 1.0f);
+    const float32 roughness = Math::Clamp01(surface.Roughness);
+    const float32 hardness = Math::Clamp01(surface.Hardness);
     const float32 hpCoeff = OnePoleHighPassCoeff(250.0f + hardness * 900.0f, clip.SampleRate);
     const float32 lpCoeff = OnePoleLowPassCoeff(1600.0f + roughness * 4200.0f, clip.SampleRate);
     const float32 grainRateHz = 40.0f + roughness * 500.0f;
@@ -190,7 +192,7 @@ AudioClipBuffer SynthesizeRoll(const SurfaceAudioProfile& surface, uint32 seed)
     clip.Samples.assign(totalSamples, 0.0f);
 
     XorShift32 rng(seed);
-    const float32 roughness = std::clamp(surface.Roughness, 0.0f, 1.0f);
+    const float32 roughness = Math::Clamp01(surface.Roughness);
     const float32 lpCoeff1 = OnePoleLowPassCoeff(60.0f + roughness * 120.0f, clip.SampleRate);
     const float32 lpCoeff2 = OnePoleLowPassCoeff(120.0f + roughness * 140.0f, clip.SampleRate);
     const float32 texHp = OnePoleHighPassCoeff(650.0f, clip.SampleRate);

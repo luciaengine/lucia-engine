@@ -47,6 +47,11 @@ Metal4Context::~Metal4Context()
         m_ResidencySet->release();
         m_ResidencySet = nullptr;
     }
+    if (m_Compiler != nullptr)
+    {
+        m_Compiler->release();
+        m_Compiler = nullptr;
+    }
     for (MTL4::CommandAllocator* allocator : m_FreeAllocators)
     {
         allocator->release();
@@ -90,6 +95,17 @@ bool Metal4Context::Initialize()
         return false;
     }
     AttachResidencySet(m_ResidencySet);
+
+    MTL4::CompilerDescriptor* compilerDesc = MTL4::CompilerDescriptor::alloc()->init();
+    NS::Error* compilerError = nullptr;
+    m_Compiler = m_Device->newCompiler(compilerDesc, &compilerError);
+    compilerDesc->release();
+    if (m_Compiler == nullptr)
+    {
+        Logger::Log::Warning("Metal4Context: compiler creation failed ({}); MetalFX4 upscaling will be unavailable",
+                             compilerError != nullptr ? compilerError->localizedDescription()->utf8String()
+                                                      : "unknown error");
+    }
     return true;
 }
 

@@ -3031,6 +3031,9 @@ void MaterialSystem::DrainPrewarmJobs()
         return;
     if (auto* jobSystem = GameEngine::EngineCore::GetInstance().FindJobSystem())
         jobSystem->Wait(m_PrewarmCounter);
+    std::lock_guard<std::mutex> lk(m_PrewarmDrainMutex);
+    if (m_PrewarmShutdown)
+        m_PrewarmEverSubmitted = false;
 }
 
 void MaterialSystem::PrewarmMaterialVariants(Material& mat,

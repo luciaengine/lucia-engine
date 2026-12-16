@@ -100,8 +100,10 @@ struct WebGpuTexture
     uint32_t usage = 0;
     // Surface slots alias the texture returned by wgpuSurfaceGetCurrentTexture;
     // the swapchain owns the reference and releases it after the submit that
-    // consumed it completed.
+    // consumed it completed. External textures are retained handles whose owner
+    // manages wgpuTextureDestroy.
     bool isSurfaceSlot = false;
+    bool isExternal = false;
     std::string debugName;
 };
 
@@ -212,6 +214,7 @@ class WebGpuDevice : public IDevice
     // Resources
     BufferHandle CreateBuffer(const BufferDesc& desc) override;
     TextureHandle CreateTexture(const TextureDesc& desc) override;
+    TextureHandle ImportExternalNativeTexture(const ExternalNativeTextureDesc& desc) override;
     SamplerHandle CreateSampler(const SamplerDesc& desc) override;
     TextureViewHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc) override;
     void DestroyTextureView(TextureViewHandle handle) override;
@@ -300,6 +303,8 @@ class WebGpuDevice : public IDevice
     bool IsTextureFormatSupported(TextureFormat format, uint32_t usageFlags) const override;
 
     // Internal accessors for the command list and swapchain.
+    void* GetNativeDeviceHandle() const override { return m_Device; }
+    void* GetNativeTextureHandle(TextureHandle texture) const override;
     WGPUDevice GetWgpuDevice() const { return m_Device; }
     WGPUQueue GetWgpuQueue() const { return m_Queue; }
     WebGpuBuffer* GetBuffer(BufferHandle handle);

@@ -22,6 +22,11 @@ class RenderServices;
 // material.
 std::vector<GUID> BuildModelFollowMaterials(const ModelAsset& model, std::span<const GUID> slotMaterials);
 
+// Builds per-submesh KHR_materials_variants material GUID lists from `model` and `slotMaterials`.
+std::vector<std::vector<GUID>> BuildModelVariantMaterials(const ModelAsset& model,
+                                                          const GUID& modelGuid,
+                                                          std::span<const GUID> slotMaterials);
+
 // Returns the material `meshRenderer` draws: its own, else `followMaterial`, else null.
 // Inline because the extraction path reads DrawnMaterialGuid per record.
 inline GUID DrawnMaterialGuid(const Components::MeshRenderer& meshRenderer, const GUID& followMaterial)
@@ -29,11 +34,19 @@ inline GUID DrawnMaterialGuid(const Components::MeshRenderer& meshRenderer, cons
     return meshRenderer.materialAssetGuid.IsNull() ? followMaterial : meshRenderer.materialAssetGuid.ToGuid();
 }
 
-// Returns the material `meshRenderer` draws from `entry`: its own, else the entry's follow
-// material, else null. Inline because the extraction path reads it per record.
+// Returns the material `meshRenderer` draws from `entry`: its own, else active KHR_materials_variants
+// override when `materialVariant > 0`, else the entry's follow material, else null.
 inline GUID DrawnMaterialGuid(const Components::MeshRenderer& meshRenderer, const Rendering::MeshGPUEntry* entry)
 {
-    return DrawnMaterialGuid(meshRenderer, entry ? entry->FollowMaterial : GUID::Null());
+    if (!meshRenderer.materialAssetGuid.IsNull())
+        return meshRenderer.materialAssetGuid.ToGuid();
+    if (entry && meshRenderer.materialVariant > 0u)
+    {
+        const size_t variantIndex = static_cast<size_t>(meshRenderer.materialVariant - 1u);
+        if (variantIndex < entry->VariantMaterials.size() && !entry->VariantMaterials[variantIndex].IsNull())
+            return entry->VariantMaterials[variantIndex];
+    }
+    return entry ? entry->FollowMaterial : GUID::Null();
 }
 
 // Converts the model's file materials, resolves its slot table, and keeps the result on the mesh

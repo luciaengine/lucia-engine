@@ -64,7 +64,7 @@ def LongPathForm(path: Path) -> Path:
 kShaderPortNotices = {
     "Engine/Modules/Ocean/NOTICE": ("Engine/Modules/Rendering/Shaders/Ocean/*",
                                     "Engine/Modules/Rendering/Shaders/Water/*"),
-    "Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/LICENSE": (
+    "Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE": (
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_*",),
     "Packages/fidelityfx-dof/LICENSE.txt": ("Packages/fidelityfx-dof/Assets/Shaders/ffx_dof_*.comp",),
     "ThirdParty/BendScreenSpaceShadows/LICENSE.txt": (

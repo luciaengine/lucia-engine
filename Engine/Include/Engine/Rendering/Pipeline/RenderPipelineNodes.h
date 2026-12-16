@@ -163,9 +163,11 @@ struct ViewPipelinesAhead
     Engine::Renderer::RenderServices& Services;
     const Rendering::ViewDesc& View;
     // The extent at which the view's live frame draws the world (ViewDeclare::RenderWidth and
-    // ViewDeclare::RenderHeight).
+    // ViewDeclare::RenderHeight), and the display extent before any render-scale split.
     uint32_t RenderWidth = 0;
     uint32_t RenderHeight = 0;
+    uint32_t OutputWidth = 0;
+    uint32_t OutputHeight = 0;
 
     // True when the view's cull reserves its phase-B occlusion slice once the view draws its world: it
     // has a camera, layers once unpaused, an occlusion strategy, and the GPU scene has instances.
@@ -182,6 +184,8 @@ struct ViewPipelinesAhead
 
     // The sample count of the view's depth target as the live frame declares it (View.Depth); 1 without one.
     uint32_t DepthSampleCount() const;
+    // The format of the view's depth target as the live frame declares it (View.Depth).
+    Rendering::TextureFormat DepthFormat() const;
 
     // True when the view's live frame published or materialized the buffer `name` in its declare. Always
     // false for a paused view: its hook runs before its nodes declare.
@@ -198,10 +202,11 @@ struct ViewPipelinesAhead
   private:
     friend class RenderPipelineInstance;
     ViewPipelinesAhead(Engine::Renderer::RenderServices& services, const Rendering::ViewDesc& view, uint32_t renderWidth,
-                       uint32_t renderHeight, const Rendering::RenderGraph::RGFrame& frame, const ViewTargetsRG& targets,
+                       uint32_t renderHeight, uint32_t outputWidth, uint32_t outputHeight,
+                       const Rendering::RenderGraph::RGFrame& frame, const ViewTargetsRG& targets,
                        const RenderPipelineInstance& instance)
-        : Services(services), View(view), RenderWidth(renderWidth), RenderHeight(renderHeight), m_Frame(frame),
-          m_Targets(targets), m_Instance(instance)
+        : Services(services), View(view), RenderWidth(renderWidth), RenderHeight(renderHeight),
+          OutputWidth(outputWidth), OutputHeight(outputHeight), m_Frame(frame), m_Targets(targets), m_Instance(instance)
     {
     }
     const Rendering::RenderGraph::RGFrame& m_Frame;
@@ -239,9 +244,10 @@ class IRenderPipelineNode
     // runs for a paused view (ViewDesc::worldPaused) too, and reads only Services, Frame and View.
     virtual bool DeclaresForPausedView() const { return false; }
 
-    // Runs for each paused view of a per-view node every paused frame, and for a live view when its
-    // passes change, only on a device that builds requests off the calling thread. The node asks the
-    // device (IDevice::Request*Pipeline) for the pipelines its passes bind in the view's next record.
+    // Runs for each paused view every paused frame, and for a live view when its passes change, only
+    // on a device that builds requests off the calling thread. Both frame-scope and per-view enabled
+    // nodes ask the device (IDevice::Request*Pipeline) for the pipelines their passes bind in the
+    // view's next record.
     virtual void RequestPipelinesAhead(const ViewPipelinesAhead& /*ahead*/) {}
 
     // Whether this node wants PostProcessVolume settings applied to its push

@@ -1,0 +1,163 @@
+#pragma once
+
+#include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
+#include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Vector4.h"
+#include "Rendering/Core/Handle.h"
+#include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
+#include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Types/Types.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace GameEngine::Rendering
+{
+class CommandList;
+class IDevice;
+} // namespace GameEngine::Rendering
+
+namespace GameEngine::Engine::Renderer
+{
+
+inline constexpr float kVsmSwDefaultMaxMeshletDiameterTexels = 24.0f;
+inline constexpr float kVsmSwDefaultMaxTriangleSpanTexels = 64.0f;
+inline constexpr uint32 kVsmSwWorkItemFlagTwoSided = 1u;
+
+struct alignas(16) VsmSwPageViewGPU
+{
+    Mathematics::Matrix4x4 viewProjRel = Mathematics::Matrix4x4::Identity();
+    uint32 tileAndFlags[4] = {0u, 0u, 0u, 0u}; // x = physicalTile, y = pageSlot, z = depthClamp (!= 0), w = reserved
+    Mathematics::Vector4 depthBias{0.0f, 0.0f, kVsmSwDefaultMaxTriangleSpanTexels, 0.0f}; // x = const, y = slope, z = maxSpan
+};
+static_assert(sizeof(VsmSwPageViewGPU) == 96, "VsmSwPageViewGPU must match std430");
+static_assert(offsetof(VsmSwPageViewGPU, tileAndFlags) == 64, "VsmSwPageViewGPU::tileAndFlags offset drift");
+static_assert(offsetof(VsmSwPageViewGPU, depthBias) == 80, "VsmSwPageViewGPU::depthBias offset drift");
+
+struct alignas(16) VsmSwWorkItemGPU
+{
+    uint32 instanceIndex = 0u;
+    uint32 clusterIndex = 0u;
+    uint32 pageSlot = 0u;
+    uint32 flags = 0u;
+};
+static_assert(sizeof(VsmSwWorkItemGPU) == 16, "VsmSwWorkItemGPU must match std430");
+
+struct alignas(16) VsmSwDispatchStateGPU
+{
+    uint32 itemCount = 0u;
+    uint32 capacity = 0u;
+    uint32 pageSlotCount = 0u;
+    uint32 reserved = 0u;
+};
+static_assert(sizeof(VsmSwDispatchStateGPU) == 16, "VsmSwDispatchStateGPU must match std430");
+
+struct alignas(16) VsmSwRasterPushConstants
+{
+    uint32 pageTexels = kVirtualShadowPageTexels;
+    uint32 maxWorkItems = 0u;
+    uint32 pad0 = 0u;
+    uint32 pad1 = 0u;
+};
+static_assert(sizeof(VsmSwRasterPushConstants) == 16, "VsmSwRasterPushConstants must be 16 bytes");
+
+struct alignas(16) VsmSwMergePushConstants
+{
+    uint32 pageSlot = 0u;
+    uint32 pageTexels = kVirtualShadowPageTexels;
+    uint32 pad0 = 0u;
+    uint32 pad1 = 0u;
+};
+static_assert(sizeof(VsmSwMergePushConstants) == 16, "VsmSwMergePushConstants must be 16 bytes");
+
+struct VsmSwBufferSlice
+{
+    Rendering::BufferHandle buffer{};
+    uint64 offset = 0u;
+    uint64 size = 0u;
+};
+
+struct VsmSwRasterBindings
+{
+    VsmSwBufferSlice pageViews{};
+    VsmSwBufferSlice instances{};
+    VsmSwBufferSlice clusters{};
+    VsmSwBufferSlice vertices{};
+    VsmSwBufferSlice indices{};
+    VsmSwBufferSlice workItems{};
+    VsmSwBufferSlice dispatchState{};
+    VsmSwBufferSlice depthScratch{};
+};
+
+struct VsmSwMergeBindings
+{
+    VsmSwBufferSlice depthScratch{};
+};
+
+struct VsmSwPageSlotTarget
+{
+    uint32 physicalTile = 0u;
+    uint32 pageSlot = 0u;
+};
+
+struct VsmSwRenderGraphInputs
+{
+    Rendering::RenderGraph::RGBuffer pageViews{};
+    Rendering::RenderGraph::RGBuffer instances{};
+    Rendering::RenderGraph::RGBuffer clusters{};
+    Rendering::RenderGraph::RGBuffer vertices{};
+    Rendering::RenderGraph::RGBuffer indices{};
+    Rendering::RenderGraph::RGBuffer workItems{};
+    Rendering::RenderGraph::RGBuffer dispatchState{};
+    Rendering::RenderGraph::RGBuffer depthScratch{};
+    uint32 workItemCount = 0u;
+    uint32 pageTexels = kVirtualShadowPageTexels;
+    std::span<const VsmSwPageSlotTarget> pageSlots{};
+};
+
+/// Returns true iff an opaque, non-alpha-tested, non-deformed meshlet fits within the compute SW raster threshold.
+bool ClassifyMeshletForVsmSoftwareRaster(
+    float projectedDiameterTexels, bool opaque, bool alphaTested, bool deformed,
+    float maxDiameterTexels = kVsmSwDefaultMaxMeshletDiameterTexels);
+
+/// Builds a std430 VsmSwPageViewGPU record from a render-origin relative light projection.
+VsmSwPageViewGPU MakeVsmSwPageView(const Mathematics::Matrix4x4& viewProjRel, uint32 physicalTile, uint32 pageSlot,
+                                   bool depthClamp, float constantBias = 0.0f, float slopeBias = 0.0f,
+                                   float maxSpanTexels = kVsmSwDefaultMaxTriangleSpanTexels);
+
+class VirtualShadowSoftwareRasterizer
+{
+  public:
+    VirtualShadowSoftwareRasterizer() = default;
+    ~VirtualShadowSoftwareRasterizer();
+
+    VirtualShadowSoftwareRasterizer(const VirtualShadowSoftwareRasterizer&) = delete;
+    VirtualShadowSoftwareRasterizer& operator=(const VirtualShadowSoftwareRasterizer&) = delete;
+
+    bool Initialize(Rendering::IDevice& device);
+    void Shutdown();
+    void RequestPipelinesAhead() const;
+
+    bool IsInitialized() const { return m_Initialized; }
+
+    void RecordRasterize(Rendering::CommandList& cmd, const VsmSwRasterBindings& bindings, uint32 workItemCount,
+                         uint32 pageTexels = kVirtualShadowPageTexels);
+
+    void RecordMerge(Rendering::CommandList& cmd, const VsmSwMergeBindings& bindings, uint32 pageSlot,
+                     uint32 pageTexels = kVirtualShadowPageTexels);
+
+    Rendering::ComputePipelineId RasterPipelineId() const { return m_RasterPipeId; }
+    Rendering::GraphicsPipelineId MergePipelineId() const { return m_MergePipeId; }
+
+  private:
+    Rendering::IDevice* m_Device = nullptr;
+    Rendering::DescriptorSetLayoutDesc m_RasterLayout{};
+    Rendering::DescriptorSetLayoutDesc m_MergeLayout{};
+    Rendering::ComputePipelineId m_RasterPipeId{};
+    Rendering::GraphicsPipelineId m_MergePipeId{};
+    bool m_Initialized = false;
+};
+
+} // namespace GameEngine::Engine::Renderer

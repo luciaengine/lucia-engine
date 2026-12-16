@@ -8,6 +8,8 @@
 #include "MetalIndirectCount/MetalIndirectCountResources.h"
 #include "MetalLayerBridge.h"
 #include "MetalQueryPool.h"
+#include "MetalRasterizationRateMap.h"
+#include "MetalSpatialUpscaler.h"
 #include "MetalSwapchain.h"
 #include "MetalTemporalUpscaler.h"
 #include "Metal4/Metal4CommandList.h"
@@ -148,6 +150,13 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     m_Capabilities.supportsMeshShaders =
         m_Device->supportsFamily(MTL::GPUFamilyApple7) || m_Device->supportsFamily(MTL::GPUFamilyMetal3);
     m_Capabilities.supportsIndirectMeshTasks = m_Capabilities.supportsMeshShaders;
+    m_Capabilities.supportsRasterizationRateMap = m_Device->supportsRasterizationRateMap(1);
+    m_Capabilities.supportsVariableRateShading = m_Capabilities.supportsRasterizationRateMap;
+    if (m_Capabilities.supportsRasterizationRateMap)
+    {
+        m_Capabilities.vrsTileWidth = 16u;
+        m_Capabilities.vrsTileHeight = 16u;
+    }
     // Plain 64-bit integer math is available on Apple GPU family 3 and newer.
     // CBT terrain uses non-atomic ulong load/store and arithmetic for HeapID;
     // its atomics remain 32-bit and do not require Metal's 64-bit atomics.
@@ -575,6 +584,24 @@ void MetalDevice::Shutdown()
     {
         m_Metal4->Shutdown();
         m_Metal4.reset();
+    }
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        for (auto& queueWaits : m_PendingExternalWaits)
+        {
+            for (auto& [event, value] : queueWaits)
+            {
+                (void)value;
+                if (event != nullptr)
+                    event->release();
+            }
+            queueWaits.clear();
+        }
+        if (m_ExternalQueueSyncEvent != nullptr)
+        {
+            m_ExternalQueueSyncEvent->release();
+            m_ExternalQueueSyncEvent = nullptr;
+        }
     }
     if (m_GraphicsQueue != nullptr)
     {
@@ -1040,6 +1067,48 @@ bool MetalDevice::WaitTimelineSemaphoreValue(SemaphoreHandle handle, uint64_t va
     return false;
 }
 
+bool MetalDevice::SynchronizeExternalNativeQueue(void* nativeExternalQueue, QueueType queue)
+{
+    if (m_Device == nullptr || nativeExternalQueue == nullptr || GetDeviceHealth() != DeviceHealth::Healthy)
+    {
+        return false;
+    }
+    MTL::SharedEvent* syncEvent = nullptr;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        if (m_ExternalQueueSyncEvent == nullptr)
+        {
+            m_ExternalQueueSyncEvent = m_Device->newSharedEvent();
+        }
+        syncEvent = m_ExternalQueueSyncEvent;
+    }
+    if (syncEvent == nullptr)
+    {
+        return false;
+    }
+
+    const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    auto* externalQueue = static_cast<MTL::CommandQueue*>(nativeExternalQueue);
+    const uint64_t signalValue = m_ExternalQueueSyncValue.fetch_add(1, std::memory_order_acq_rel) + 1u;
+    MTL::CommandBuffer* signalCb = externalQueue->commandBuffer();
+    if (signalCb == nullptr)
+    {
+        return false;
+    }
+    signalCb->encodeSignalEvent(syncEvent, signalValue);
+    signalCb->commit();
+
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    const size_t qIdx = static_cast<size_t>(queue);
+    if (qIdx >= m_PendingExternalWaits.size())
+    {
+        return false;
+    }
+    syncEvent->retain();
+    m_PendingExternalWaits[qIdx].emplace_back(syncEvent, signalValue);
+    return true;
+}
+
 bool MetalDevice::QueueSubmit(QueueType queue,
                               const std::vector<CommandList*>& cmdLists,
                               const std::vector<std::pair<SemaphoreHandle, uint64_t>>& waitSemaphores,
@@ -1057,6 +1126,16 @@ bool MetalDevice::QueueSubmit(QueueType queue,
     MetalSubmitQueue::Submit submit;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        const size_t qIdx = static_cast<size_t>(queue);
+        if (qIdx < m_PendingExternalWaits.size() && !m_PendingExternalWaits[qIdx].empty())
+        {
+            for (const auto& [extEvent, extValue] : m_PendingExternalWaits[qIdx])
+            {
+                if (extEvent != nullptr)
+                    submit.Waits.PushBack({extEvent, extValue});
+            }
+            m_PendingExternalWaits[qIdx].clear();
+        }
         for (const auto& [handle, value] : waitSemaphores)
         {
             MetalSemaphore* sem = m_Semaphores.Get(ToGeneric(handle));
@@ -1412,12 +1491,25 @@ void MetalDevice::DeclareIndirectArgumentReads(MTL::ComputeCommandEncoder* encod
 
 std::unique_ptr<ITemporalUpscaler> MetalDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
 {
-    // MetalFX orders its encoders by Metal's hazard tracking, which only the Metal 3 path uses.
-    if (UsesMetal4() || Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
     {
         return nullptr;
     }
     return MetalTemporalUpscaler::Create(*this, desc);
+}
+
+std::unique_ptr<ISpatialUpscaler> MetalDevice::CreateSpatialUpscaler(const SpatialUpscalerDesc& desc)
+{
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    {
+        return nullptr;
+    }
+    return MetalSpatialUpscaler::Create(*this, desc);
+}
+
+std::unique_ptr<IRasterizationRateMap> MetalDevice::CreateRasterizationRateMap(const RasterizationRateMapDesc& desc)
+{
+    return MetalRasterizationRateMap::Create(*this, desc);
 }
 
 IAccelerationStructureBackend* MetalDevice::GetAccelerationStructureBackend()
@@ -1605,6 +1697,19 @@ void MetalDevice::ExecuteCommandLists(const std::vector<CommandList*>& commandLi
 {
     if (GetDeviceHealth() != DeviceHealth::Healthy)
         return;
+    auto attachPendingExternalWaits = [this](QueueType queue, MetalSubmitQueue::Submit& submit) {
+        std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        const size_t qIdx = static_cast<size_t>(queue);
+        if (qIdx < m_PendingExternalWaits.size() && !m_PendingExternalWaits[qIdx].empty())
+        {
+            for (const auto& [extEvent, extValue] : m_PendingExternalWaits[qIdx])
+            {
+                if (extEvent != nullptr)
+                    submit.Waits.PushBack({extEvent, extValue});
+            }
+            m_PendingExternalWaits[qIdx].clear();
+        }
+    };
     for (CommandList* list : commandLists)
     {
         if (list == nullptr)
@@ -1618,6 +1723,7 @@ void MetalDevice::ExecuteCommandLists(const std::vector<CommandList*>& commandLi
             if (recording == nullptr)
                 continue;
             MetalSubmitQueue::Submit submit;
+            attachPendingExternalWaits(metal4List->GetQueueType(), submit);
             submit.Buffers.push_back(TrackFrameRecording(std::move(recording), metal4List->GetQueueType()));
             GetSubmitQueue(metal4List->GetQueueType())->Enqueue(std::move(submit));
             continue;
@@ -1637,6 +1743,7 @@ void MetalDevice::ExecuteCommandLists(const std::vector<CommandList*>& commandLi
             continue;
         }
         MetalSubmitQueue::Submit submit;
+        attachPendingExternalWaits(metalList->GetQueueType(), submit);
         submit.Buffers.push_back(std::move(tracked));
         submitQueue->Enqueue(std::move(submit));
     }

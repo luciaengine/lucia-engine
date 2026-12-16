@@ -1,6 +1,7 @@
 #include "Assets/ConvexDecomposition.h"
 
 #include "Assets/MeshGeometryUtils.h"
+#include "Physics/PhysicsWorld.h"
 #include "Mathematics/Geometry.h"
 
 #include <algorithm>
@@ -396,6 +397,30 @@ std::vector<ConvexHullPart> DecomposeMeshToConvexHulls(const Mesh& mesh, const C
         result.push_back(std::move(outPart));
     }
     return result;
+}
+
+Physics::CompoundShapeDef BuildConvexCompoundFromMesh(Physics::PhysicsWorld& physicsWorld,
+                                                      const Mesh& mesh,
+                                                      const ConvexDecompositionSettings& settings)
+{
+    Physics::CompoundShapeDef compound{};
+    const std::vector<ConvexHullPart> hulls = DecomposeMeshToConvexHulls(mesh, settings);
+    compound.children.reserve(hulls.size());
+    for (const ConvexHullPart& part : hulls)
+    {
+        if (part.Vertices.size() < 4u)
+            continue;
+        Physics::ConvexHullShapeDef hullDef{};
+        hullDef.points = part.Vertices;
+        const Physics::ShapeHandle shape = physicsWorld.CreateShape(hullDef);
+        if (shape.IsValid())
+        {
+            Physics::CompoundShapeChild child{};
+            child.shape = shape;
+            compound.children.push_back(child);
+        }
+    }
+    return compound;
 }
 
 } // namespace GameEngine

@@ -612,6 +612,14 @@ void RenderServices::CreateFallbackBuffers()
                              localProbesFallback);
             m_FallbackBuffers[HashStringId("LocalProbesUBO")] = m_FallbackBuffers[HashStringId("LocalProbes")];
         }
+        {
+            const ViewFrameRG::WaterRipplePoolGPU waterRippleFallback{};
+            registerFallback("WaterRipplePool", Rendering::BufferUsage::Uniform,
+                             sizeof(waterRippleFallback), "RenderServices.Fallback.WaterRipplePool",
+                             &waterRippleFallback);
+            m_FallbackBuffers[HashStringId("WaterRipplePoolUBO")] =
+                m_FallbackBuffers[HashStringId("WaterRipplePool")];
+        }
 
         // MaterialParamsSSBO fallback: persistent zero-filled buffer so binding 13
         // is always valid, even on frames before PackMaterialSSBO first runs.
@@ -1686,7 +1694,34 @@ void RenderServices::Shutdown()
     m_RTShadowMask.reset();
     m_SceneAS.reset();
     m_ScreenSpaceShadows.reset();
+    m_ExternalRuntimePresentOwner = nullptr;
+    m_ExternalRuntimePresentFn = nullptr;
+    m_RuntimeExternalPresentManagedByEditor = false;
     m_Device = nullptr;
+}
+
+void RenderServices::SetExternalRuntimePresentCallback(const void* owner, ExternalRuntimePresentFn fn)
+{
+    m_ExternalRuntimePresentOwner = owner;
+    m_ExternalRuntimePresentFn = std::move(fn);
+}
+
+void RenderServices::ClearExternalRuntimePresentCallback(const void* owner)
+{
+    if (owner == nullptr || m_ExternalRuntimePresentOwner == owner)
+    {
+        m_ExternalRuntimePresentOwner = nullptr;
+        m_ExternalRuntimePresentFn = nullptr;
+    }
+}
+
+RenderServices::ExternalRuntimePresentResult
+RenderServices::InvokeExternalRuntimePresent(Rendering::RenderGraph::RGFrame& frame,
+                                            uint32_t width, uint32_t height) const
+{
+    if (!m_ExternalRuntimePresentFn)
+        return {};
+    return m_ExternalRuntimePresentFn(frame, width, height);
 }
 
 } // namespace Engine::Renderer

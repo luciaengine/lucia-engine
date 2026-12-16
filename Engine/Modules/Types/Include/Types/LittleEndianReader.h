@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +40,16 @@ public:
         out = 0;
         for (std::size_t i = 0; i < sizeof(T); ++i)
             out |= static_cast<T>(bytes[i]) << (8 * i);
+        return true;
+    }
+
+    /// Reads the next 4 bytes as an IEEE-754 little-endian float; false if fewer bytes are left.
+    [[nodiscard]] bool ReadFloat32(float& out)
+    {
+        std::uint32_t bits = 0;
+        if (!Read(bits))
+            return false;
+        out = std::bit_cast<float>(bits);
         return true;
     }
 

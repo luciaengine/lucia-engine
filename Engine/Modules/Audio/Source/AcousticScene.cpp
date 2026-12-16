@@ -3,6 +3,7 @@
 
 #include "Audio/AcousticScene.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -148,9 +149,9 @@ DirectAcousticPath AcousticScene::EvaluateDirectPath(const Mathematics::Vector3&
 
     path.Distance = std::sqrt(distSq);
     // Physically motivated 3-band air absorption (low, mid, high).
-    path.AirAbsorption[0] = std::exp(-0.0002f * path.Distance);
-    path.AirAbsorption[1] = std::exp(-0.0012f * path.Distance);
-    path.AirAbsorption[2] = std::exp(-0.0055f * path.Distance);
+    path.AirAbsorption.x = std::exp(-0.0002f * path.Distance);
+    path.AirAbsorption.y = std::exp(-0.0012f * path.Distance);
+    path.AirAbsorption.z = std::exp(-0.0055f * path.Distance);
 
     if (m_Triangles.empty() || rayCount == 0u)
         return path;
@@ -162,7 +163,7 @@ DirectAcousticPath AcousticScene::EvaluateDirectPath(const Mathematics::Vector3&
 
     const uint32 samples = std::clamp(rayCount, 1u, 64u);
     uint32 unoccluded = 0u;
-    std::array<float32, 3> transSum{0.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 transSum{};
     constexpr float32 kGoldenAngle = 2.39996323f;
 
     for (uint32 i = 0; i < samples; ++i)
@@ -181,9 +182,9 @@ DirectAcousticPath AcousticScene::EvaluateDirectPath(const Mathematics::Vector3&
         if (rayDist <= 1.0e-6f)
         {
             ++unoccluded;
-            transSum[0] += 1.0f;
-            transSum[1] += 1.0f;
-            transSum[2] += 1.0f;
+            transSum.x += 1.0f;
+            transSum.y += 1.0f;
+            transSum.z += 1.0f;
             continue;
         }
         const Mathematics::Vector3 rayDir = rayDelta * (1.0f / rayDist);
@@ -202,24 +203,22 @@ DirectAcousticPath AcousticScene::EvaluateDirectPath(const Mathematics::Vector3&
         if (hitMat < 0)
         {
             ++unoccluded;
-            transSum[0] += 1.0f;
-            transSum[1] += 1.0f;
-            transSum[2] += 1.0f;
+            transSum.x += 1.0f;
+            transSum.y += 1.0f;
+            transSum.z += 1.0f;
         }
         else
         {
             const AcousticMaterial& mat = m_Materials[static_cast<size_t>(hitMat)];
-            transSum[0] += std::clamp(mat.TransmissionLow, 0.0f, 1.0f);
-            transSum[1] += std::clamp(mat.TransmissionMid, 0.0f, 1.0f);
-            transSum[2] += std::clamp(mat.TransmissionHigh, 0.0f, 1.0f);
+            transSum.x += Math::Clamp01(mat.TransmissionLow);
+            transSum.y += Math::Clamp01(mat.TransmissionMid);
+            transSum.z += Math::Clamp01(mat.TransmissionHigh);
         }
     }
 
     const float32 invSamples = 1.0f / static_cast<float32>(samples);
     path.Occlusion = static_cast<float32>(unoccluded) * invSamples;
-    path.Transmission[0] = transSum[0] * invSamples;
-    path.Transmission[1] = transSum[1] * invSamples;
-    path.Transmission[2] = transSum[2] * invSamples;
+    path.Transmission = transSum * invSamples;
     return path;
 }
 
@@ -295,9 +294,9 @@ ReverbProcessor::ReverbProcessor(uint32 sampleRate)
 
 void ReverbProcessor::SetParameters(float32 roomSize, float32 damping, float32 wetMix)
 {
-    m_Feedback = 0.70f + std::clamp(roomSize, 0.0f, 1.0f) * 0.25f;
+    m_Feedback = 0.70f + Math::Clamp01(roomSize) * 0.25f;
     m_Damping = std::clamp(damping, 0.0f, 0.95f) * 0.45f;
-    m_WetMix = std::clamp(wetMix, 0.0f, 1.0f);
+    m_WetMix = Math::Clamp01(wetMix);
 }
 
 void ReverbProcessor::Reset()

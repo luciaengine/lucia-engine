@@ -2254,6 +2254,13 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                     feature->ReleaseFieldResources(TerrainField::GrassControl, globalGpuHandle);
                 WriteGrassParams(params, grass, grassControlsSuppressed, m_RenderServices);
                 WriteGrassGroundRoughness(params, materialTable);
+                if ((params.GrassEnabled & Terrain::kTerrainGrassBitEnabled) != 0u &&
+                    !m_RenderServices->GetProfile().IsCompat())
+                {
+                    feature->EnsureGrassLawnAtlas(*m_RenderServices);
+                    params.GrassLawnMap0Bindless = feature->GetGrassLawnMap0Bindless();
+                    params.GrassLawnMap1Bindless = feature->GetGrassLawnMap1Bindless();
+                }
                 if (grassControlsActive && !atlasBacked)
                 {
                     params.Flags |= Terrain::kTerrainFlagHasGrassControls;
@@ -2665,6 +2672,13 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 feature->ReleaseFieldResources(TerrainField::GrassControl, handle);
             WriteGrassParams(params, grass, grassControlsSuppressed, m_RenderServices);
             WriteGrassGroundRoughness(params, materialTable);
+            if ((params.GrassEnabled & Terrain::kTerrainGrassBitEnabled) != 0u &&
+                !m_RenderServices->GetProfile().IsCompat())
+            {
+                feature->EnsureGrassLawnAtlas(*m_RenderServices);
+                params.GrassLawnMap0Bindless = feature->GetGrassLawnMap0Bindless();
+                params.GrassLawnMap1Bindless = feature->GetGrassLawnMap1Bindless();
+            }
             const TerrainColorMapBinding colorMap = PublishUnifiedColorMap(
                 *m_ColorMapUploader, *feature, *m_RenderServices, handle, data->ColorMap);
             if (colorMap.Unified)

@@ -259,6 +259,11 @@ void MaterialRegistry::ApplyDocumentToMaterial(Material& mat, const MaterialDocu
     mat.m_ZWriteOverride = doc.zWrite;
     mat.m_ZTestOverride = doc.zTest;
     mat.m_IgnoreVertexColor = doc.ignoreVertexColor;
+    mat.SetVirtualMaterialBundlePath(doc.virtualMaterialBundle);
+    if (doc.virtualMaterialBundleId != 0u)
+        mat.SetVirtualMaterialBundleId(doc.virtualMaterialBundleId);
+    else if (doc.virtualMaterialBundle.empty())
+        mat.SetVirtualMaterialBundleId(0u);
     mat.m_LightingModel = key.lightingModel;
 
     mat.m_CompileSpec = BuildCompileSpec(doc, effectiveAlphaMode);

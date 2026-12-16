@@ -274,6 +274,12 @@ public:
     void RegisterNormalmapBindless(TerrainHandle handle,
                                    Engine::Renderer::RenderServices& rs);
 
+    /// Lazily bakes and uploads the shared sheared-height lawn impostor atlas (16x12 views) for
+    /// mid-range grass shading in cbt_surface.glsl (adapted from SamG-Coder/SmartImposter).
+    void EnsureGrassLawnAtlas(Engine::Renderer::RenderServices& rs);
+    uint32 GetGrassLawnMap0Bindless() const;
+    uint32 GetGrassLawnMap1Bindless() const;
+
     // ---- Unified tiled-terrain textures (C8) ----
     //
     // A tiled terrain renders through ONE unified heightmap/splatmap/normalmap
@@ -1082,6 +1088,11 @@ private:
 
     Rendering::PipelineHandle m_GpuBakePipeline{};
     bool m_GpuBakePipelineAttempted = false;
+    Rendering::TextureHandle m_GrassLawnMap0{};
+    Rendering::TextureHandle m_GrassLawnMap1{};
+    uint32 m_GrassLawnMap0Bindless = 0;
+    uint32 m_GrassLawnMap1Bindless = 0;
+    bool m_GrassLawnAttempted = false;
     StagingTotals m_StagingTotals; // written by StageUpload under m_Mutex
     // Slice-2 normal-derive pipeline (KERNEL_NORMAL variant): reads the height atlas storage
     // image, writes the RG16F normal atlas. Attempted lazily alongside the height pipeline.

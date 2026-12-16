@@ -23,6 +23,9 @@ if(BUILD_TESTING)
         add_test(NAME WebManagedEditorPreload
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/Tools/Web/test_link_managed_editor.py)
         set_tests_properties(WebManagedEditorPreload PROPERTIES TIMEOUT 30)
+        add_test(NAME WebEditorStage
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/Tools/Web/test_stage_web_editor.py)
+        set_tests_properties(WebEditorStage PROPERTIES TIMEOUT 30)
     endif()
     if(GE_WEB_TEST_NODE)
         add_test(NAME WebEditorShaderDownload

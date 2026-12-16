@@ -34,7 +34,7 @@ namespace GameEngine.Scripting
         ArriAlexa65 = 18,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 808)]
+    [StructLayout(LayoutKind.Explicit, Size = 852)]
     [BuiltInComponent("GameEngine::Components::Camera")]
     public partial struct Camera : IComponent
     {
@@ -201,5 +201,38 @@ namespace GameEngine.Scripting
 
         [FieldOffset(807)]
         public bool WorldDrawingPaused;
+
+        [FieldOffset(808)]
+        public bool LensDistortionEnabled;
+
+        [FieldOffset(812)]
+        public float LensK1;
+
+        [FieldOffset(816)]
+        public float LensK2;
+
+        [FieldOffset(820)]
+        public float LensK3;
+
+        [FieldOffset(824)]
+        public float LensP1;
+
+        [FieldOffset(828)]
+        public float LensP2;
+
+        [FieldOffset(832)]
+        public float LensPrincipalOffsetX;
+
+        [FieldOffset(836)]
+        public float LensPrincipalOffsetY;
+
+        [FieldOffset(840)]
+        public bool StereoEnabled;
+
+        [FieldOffset(844)]
+        public float StereoIpdMeters;
+
+        [FieldOffset(848)]
+        public float StereoConvergenceMeters;
     }
 }

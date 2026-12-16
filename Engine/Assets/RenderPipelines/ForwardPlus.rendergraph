@@ -87,6 +87,36 @@
       "type": "LightUpload"
     },
     {
+      "enabled": true,
+      "id": "VolumetricCloudsParamsUpload",
+      "buffer": "CloudParams",
+      "type": "VolumetricCloudsParamsUpload"
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricCloudsVolume",
+      "cloudParams": "CloudParams",
+      "shapeNoise": "CloudShapeNoise",
+      "detailNoise": "CloudDetailNoise",
+      "weatherMap": "CloudWeatherMap",
+      "blueNoise": "CloudBlueNoise",
+      "nearField": "CloudNearField",
+      "nearLight": "CloudNearLight",
+      "farField": "CloudFarField",
+      "farLight": "CloudFarLight",
+      "type": "VolumetricCloudsVolume"
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricCloudsWorldCoupling",
+      "cloudParams": "CloudParams",
+      "nearField": "CloudNearField",
+      "nearLight": "CloudNearLight",
+      "farField": "CloudFarField",
+      "farLight": "CloudFarLight",
+      "type": "VolumetricCloudsWorldCoupling"
+    },
+    {
       "bufferUsages": {
         "DepthMinMaxBuffer": "StorageWrite"
       },
@@ -189,6 +219,13 @@
       "type": "OceanRender"
     },
     {
+      "enabled": true,
+      "id": "VariableRateShading",
+      "input": "View.DepthResolved",
+      "output": "View.VRSRateImage",
+      "type": "VariableRateShading"
+    },
+    {
       "colorResolveTarget": "SceneColor",
       "enabled": true,
       "id": "World",
@@ -234,6 +271,15 @@
     },
     {
       "enabled": true,
+      "id": "AdaptiveVoxelOit",
+      "input": "SceneColor",
+      "depth": "View.DepthResolved",
+      "fragments": "AvboitFragments",
+      "output": "SceneColorOIT",
+      "type": "AdaptiveVoxelOit"
+    },
+    {
+      "enabled": true,
       "id": "OceanUnderwater",
       "mode": "underwater",
       "type": "OceanRender"
@@ -255,16 +301,66 @@
     {
       "enabled": true,
       "id": "ScreenSpaceReflections",
-      "input": "SceneColor",
+      "input": "SceneColorOIT",
       "output": "HDRSSSR",
       "type": "ScreenSpaceReflections"
     },
     {
       "enabled": true,
+      "id": "RestirDirectLighting",
+      "passthrough": "HDRSSSR",
+      "worldPos": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness",
+      "albedoMetallic": "SceneColorOIT",
+      "lightBuffer": "LightBuffer",
+      "output": "HDRRestirDirect",
+      "type": "RestirDirectLighting"
+    },
+    {
+      "enabled": true,
+      "id": "WorldRadianceCache",
+      "worldPos": "View.DepthResolved",
+      "worldNormal": "View.NormalRoughness",
+      "albedoMetallic": "SceneColorOIT",
+      "directLight": "HDRRestirDirect",
+      "sceneColor": "HDRRestirDirect",
+      "hzb": "View.HZB",
+      "output": "HDRWorldRadiance",
+      "type": "WorldRadianceCache"
+    },
+    {
+      "enabled": true,
+      "id": "RestirSpecularGI",
+      "worldPos": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness",
+      "albedoMetallic": "SceneColorOIT",
+      "sceneColor": "HDRWorldRadiance",
+      "output": "HDRSpecularGI",
+      "type": "RestirSpecularGI"
+    },
+    {
+      "enabled": true,
+      "id": "SpatiotemporalDenoiser",
+      "input": "HDRSpecularGI",
+      "worldPos": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness",
+      "output": "HDRDenoised",
+      "type": "SpatiotemporalDenoiser"
+    },
+    {
+      "enabled": true,
       "id": "PathTracing",
-      "input": "HDRSSSR",
+      "input": "HDRDenoised",
       "output": "HDRPathTrace",
       "type": "PathTracing"
+    },
+    {
+      "enabled": true,
+      "id": "SubsurfaceScattering",
+      "input": "HDRPathTrace",
+      "depth": "View.DepthResolved",
+      "output": "HDRSubsurface",
+      "type": "SubsurfaceScattering"
     },
     {
       "alphaBlend": true,
@@ -293,7 +389,7 @@
         "uSkyBackdrop": "heightFogSkyColorActive"
       },
       "inputs": {
-        "uSceneColor": "HDRPathTrace",
+        "uSceneColor": "HDRSubsurface",
         "uDepth": "View.DepthResolved",
         "uSkyBackdrop": "SkyBackdrop"
       },
@@ -347,118 +443,26 @@
     },
     {
       "enabled": true,
-      "id": "CloudShapeNoiseBake",
-      "buffers": {
-        "NoiseMinMax": "CloudShapeNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageWrite"
-      },
-      "dispatch": {
-        "x": 16,
-        "y": 16,
-        "z": 16
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_shape_noise.shaderpkg",
-      "targetTexture": "CloudShapeNoise",
-      "type": "ComputeShader"
-    },
-    {
-      "enabled": true,
-      "id": "CloudShapeNoiseNormalize",
-      "buffers": {
-        "NoiseMinMax": "CloudShapeNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageRead"
-      },
-      "dispatch": {
-        "x": 16,
-        "y": 16,
-        "z": 16
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
-      "targetTexture": "CloudShapeNoise",
-      "targetTextureReadWrite": true,
-      "type": "ComputeShader",
-      "shaderSourceOverrides": {
-        "wgsl": null
-      }
-    },
-    {
-      "enabled": true,
-      "id": "CloudDetailNoiseBake",
-      "buffers": {
-        "NoiseMinMax": "CloudDetailNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageWrite"
-      },
-      "dispatch": {
-        "x": 4,
-        "y": 4,
-        "z": 4
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_detail_noise.shaderpkg",
-      "targetTexture": "CloudDetailNoise",
-      "type": "ComputeShader"
-    },
-    {
-      "enabled": true,
-      "id": "CloudDetailNoiseNormalize",
-      "buffers": {
-        "NoiseMinMax": "CloudDetailNoiseMinMax"
-      },
-      "bufferUsages": {
-        "NoiseMinMax": "StorageRead"
-      },
-      "dispatch": {
-        "x": 4,
-        "y": 4,
-        "z": 4
-      },
-      "runOnce": true,
-      "skipWhen": {
-        "volumetricCloudsActive": 0.0
-      },
-      "shaderPkg": "Shaders/volumetric_clouds_noise_normalize.shaderpkg",
-      "targetTexture": "CloudDetailNoise",
-      "targetTextureReadWrite": true,
-      "type": "ComputeShader",
-      "shaderSourceOverrides": {
-        "wgsl": null
-      }
-    },
-    {
-      "enabled": true,
-      "id": "VolumetricCloudsParamsUpload",
-      "buffer": "CloudParams",
-      "type": "VolumetricCloudsParamsUpload"
-    },
-    {
-      "enabled": true,
       "id": "VolumetricCloudsMarch",
       "inputs": {
         "uDepth": "View.DepthResolved",
-        "uShapeNoise": "CloudShapeNoise",
-        "uDetailNoise": "CloudDetailNoise"
+        "uNearField": "CloudNearField",
+        "uNearLight": "CloudNearLight",
+        "uFarField": "CloudFarField",
+        "uFarLight": "CloudFarLight",
+        "uDetailNoise": "CloudDetailNoise",
+        "uWeatherMap": "CloudWeatherMap",
+        "uBlueNoise": "CloudBlueNoise"
       },
       "inputUsages": {
         "uDepth": "Sampled",
-        "uShapeNoise": "Sampled",
-        "uDetailNoise": "Sampled"
+        "uNearField": "Sampled",
+        "uNearLight": "Sampled",
+        "uFarField": "Sampled",
+        "uFarLight": "Sampled",
+        "uDetailNoise": "Sampled",
+        "uWeatherMap": "Sampled",
+        "uBlueNoise": "Sampled"
       },
       "buffers": {
         "ViewParams": "ViewParams",
@@ -468,18 +472,6 @@
         "ViewParams": "ConstantBuffer",
         "CloudParams": "ConstantBuffer"
       },
-      "shaderSourceOverrides": {
-        "wgsl": {
-          "buffers": {
-            "ShapeNoiseMinMax": "CloudShapeNoiseMinMax",
-            "DetailNoiseMinMax": "CloudDetailNoiseMinMax"
-          },
-          "bufferUsages": {
-            "ShapeNoiseMinMax": "StorageRead",
-            "DetailNoiseMinMax": "StorageRead"
-          }
-        }
-      },
       "output": "CloudMarch",
       "ppOverrides": true,
       "pushConstants": {
@@ -487,8 +479,13 @@
       },
       "samplers": {
         "uDepth": "LinearClamp",
-        "uShapeNoise": "LinearRepeat",
-        "uDetailNoise": "LinearRepeat"
+        "uNearField": "LinearClamp",
+        "uNearLight": "LinearClamp",
+        "uFarField": "LinearClamp",
+        "uFarLight": "LinearClamp",
+        "uDetailNoise": "LinearRepeat",
+        "uWeatherMap": "LinearRepeat",
+        "uBlueNoise": "PointClamp"
       },
       "shaderPkg": "Shaders/volumetric_clouds_march.shaderpkg",
       "skipWhen": {
@@ -500,7 +497,11 @@
       "enabled": true,
       "id": "VolumetricCloudsResolve",
       "inputs": {
-        "uMarch": "CloudMarch"
+        "uMarch": "CloudMarch",
+        "uDepth": "View.DepthResolved"
+      },
+      "inputUsages": {
+        "uDepth": "Sampled"
       },
       "buffers": {
         "ViewParams": "ViewParams",
@@ -516,7 +517,8 @@
       },
       "samplers": {
         "uMarch": "LinearClamp",
-        "uHistory": "LinearClamp"
+        "uHistory": "LinearClamp",
+        "uDepth": "LinearClamp"
       },
       "temporalHistory": {
         "binding": "uHistory",
@@ -528,6 +530,30 @@
         "volumetricCloudsActive": 0.0
       },
       "type": "TemporalFullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricCloudsFrontMask",
+      "inputs": {
+        "uClouds": "CloudResolve"
+      },
+      "buffers": {
+        "ViewParams": "ViewParams",
+        "CloudParams": "CloudParams"
+      },
+      "bufferUsages": {
+        "ViewParams": "ConstantBuffer",
+        "CloudParams": "ConstantBuffer"
+      },
+      "output": "CloudFrontMask",
+      "samplers": {
+        "uClouds": "LinearClamp"
+      },
+      "shaderPkg": "Shaders/volumetric_clouds_front_mask.shaderpkg",
+      "skipWhen": {
+        "volumetricCloudsActive": 0.0
+      },
+      "type": "FullscreenShader"
     },
     {
       "enabled": true,
@@ -577,7 +603,7 @@
       "type": "VolumetricFog"
     },
     {
-      "clouds": "CloudResolve",
+      "clouds": "CloudFrontMask",
       "draws": [
         "lateTransparents"
       ],
@@ -591,6 +617,34 @@
       ],
       "output": "VolumetricClouds",
       "type": "TransmissiveRender"
+    },
+    {
+      "enabled": true,
+      "id": "LightningBolt",
+      "output": "VolumetricClouds",
+      "depth": "View.DepthResolved",
+      "viewParams": "ViewParams",
+      "exposure": "ExposureHistory",
+      "type": "LightningBolt"
+    },
+    {
+      "enabled": true,
+      "id": "GaussianSplatting",
+      "nearZ": 0.1,
+      "output": "VolumetricClouds",
+      "type": "GaussianSplatting"
+    },
+    {
+      "enabled": true,
+      "id": "ParticleMedia",
+      "output": "VolumetricClouds",
+      "type": "ParticleMedia"
+    },
+    {
+      "enabled": true,
+      "id": "WorldSpaceUI",
+      "output": "VolumetricClouds",
+      "type": "WorldSpaceUI"
     },
     {
       "bufferUsages": { "uExposure": "Storage", "ViewParams": "ConstantBuffer", "HeightFogParams": "ConstantBuffer" },
@@ -822,9 +876,17 @@
     },
     {
       "enabled": true,
+      "id": "RainStreaks",
+      "input": "HDRFogGlow",
+      "output": "HDRRainStreaks",
+      "depth": "View.DepthResolved",
+      "type": "RainStreaks"
+    },
+    {
+      "enabled": true,
       "id": "HeatDistortion",
       "inputs": {
-        "uSceneColor": "HDRFogGlow",
+        "uSceneColor": "HDRRainStreaks",
         "uDepth": "View.DepthResolved"
       },
       "inputUsages": {
@@ -1704,9 +1766,17 @@
     },
     {
       "enabled": true,
+      "id": "LocalExposure",
+      "input": "HDRMotionBlur",
+      "exposureBuffer": "ExposureHistory",
+      "output": "HDRLocalExposure",
+      "type": "LocalExposure"
+    },
+    {
+      "enabled": true,
       "id": "Tonemap",
       "inputs": {
-        "uHDRColor": "HDRMotionBlur"
+        "uHDRColor": "HDRLocalExposure"
       },
       "buffers": {
         "uExposure": "ExposureHistory"
@@ -2178,11 +2248,18 @@
       "type": "FullscreenShader"
     },
     {
+      "enabled": true,
+      "id": "LensDistortion",
+      "input": "LDRAfterCameraRain",
+      "output": "LDRAfterLensDistortion",
+      "type": "LensDistortion"
+    },
+    {
       "elideWhenIdentity": true,
       "enabled": true,
       "id": "FinalCopy",
       "inputs": {
-        "uTex": "LDRAfterCameraRain"
+        "uTex": "LDRAfterLensDistortion"
       },
       "output": "View.Resolve",
       "samplers": {
@@ -2194,67 +2271,14 @@
   ],
   "pipelineName": "ForwardPlus",
   "resources": {
-    "CloudShapeNoise": {
-      "extent": {
-        "width": 128,
-        "height": 128,
-        "depth": 128
-      },
-      "format": "R16G16B16A16_FLOAT",
-      "kind": "Texture",
-      "scope": "Frame",
-      "size": {
-        "variables": {}
-      },
-      "usage": [
-        "Storage",
-        "ShaderResource"
-      ]
-    },
-    "CloudDetailNoise": {
-      "extent": {
-        "width": 32,
-        "height": 32,
-        "depth": 32
-      },
-      "format": "R16G16B16A16_FLOAT",
-      "kind": "Texture",
-      "scope": "Frame",
-      "size": {
-        "variables": {}
-      },
-      "usage": [
-        "Storage",
-        "ShaderResource"
-      ]
-    },
-    "CloudShapeNoiseMinMax": {
-      "kind": "Buffer",
-      "memoryUsage": "DeviceLocal",
-      "scope": "Frame",
-      "size": {
-        "bytes": 32,
-        "variables": {}
-      },
-      "usage": [
-        "Storage"
-      ],
-      "zeroOnCreate": true
-    },
-    "CloudDetailNoiseMinMax": {
-      "kind": "Buffer",
-      "memoryUsage": "DeviceLocal",
-      "scope": "Frame",
-      "size": {
-        "bytes": 32,
-        "variables": {}
-      },
-      "usage": [
-        "Storage"
-      ],
-      "zeroOnCreate": true
-    },
     "CloudMarch": {
+      "extent": {
+        "basis": "resolve",
+        "scale": [
+          0.5,
+          0.5
+        ]
+      },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
       "scope": "PerView",
@@ -2267,6 +2291,25 @@
       ]
     },
     "CloudResolve": {
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "CloudFrontMask": {
+      "extent": {
+        "basis": "resolve",
+        "scale": [
+          0.5,
+          0.5
+        ]
+      },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
       "scope": "PerView",
@@ -2363,7 +2406,8 @@
       },
       "usage": [
         "RenderTarget",
-        "ShaderResource"
+        "ShaderResource",
+        "UnorderedAccess"
       ]
     },
     "BloomQuarterHorizontal": {
@@ -2712,6 +2756,11 @@
       "format": "R16G16B16A16_FLOAT", "kind": "Texture", "scope": "PerView",
       "size": { "variables": {} }, "usage": ["RenderTarget", "ShaderResource"]
     },
+    "HDRRainStreaks": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT", "kind": "Texture", "scope": "PerView",
+      "size": { "variables": {} }, "usage": ["RenderTarget", "ShaderResource"]
+    },
     "HDRHeatDistortion": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
@@ -2768,6 +2817,21 @@
       ]
     },
     "HDRMotionBlur": {
+      "preExposed": true,
+      "extent": { "basis": "resolve" },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRLocalExposure": {
       "preExposed": true,
       "extent": { "basis": "resolve" },
       "format": "R16G16B16A16_FLOAT",
@@ -2918,6 +2982,19 @@
         "ShaderResource"
       ]
     },
+    "LDRAfterLensDistortion": {
+      "extent": { "basis": "resolve" },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
     "LDRFinal": {
       "extent": { "basis": "resolve" },
       "format": "R16G16B16A16_FLOAT",
@@ -2975,6 +3052,34 @@
         "ShaderResource"
       ]
     },
+    "AvboitFragments": {
+      "kind": "Buffer",
+      "memoryUsage": "DeviceLocal",
+      "scope": "PerView",
+      "zeroOnCreate": true,
+      "size": {
+        "bytes": 64
+      },
+      "usage": [
+        "Storage",
+        "ShaderResource",
+        "CopyDestination"
+      ]
+    },
+    "SceneColorOIT": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
     "HDRSSSR": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
@@ -2989,7 +3094,77 @@
         "UnorderedAccess"
       ]
     },
+    "HDRRestirDirect": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRWorldRadiance": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRSpecularGI": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRDenoised": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
     "HDRPathTrace": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRSubsurface": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

@@ -80,6 +80,7 @@ TEST_F(SpriteWorldDraw, MatchingWorldProducesGpuBatchBeforeForeignWorldIsRejecte
     std::filesystem::create_directories(Workspace / "Assets");
     Rendering::DeviceDesc deviceDesc{};
     deviceDesc.preferredAPI = Rendering::GraphicsAPI::Vulkan;
+    deviceDesc.enableSwapchain = false;
     deviceDesc.enableDebugLayer = false;
     deviceDesc.enableDynamicRendering = true;
     deviceDesc.pipelineCacheDirectory = (Workspace / "PipelineCache").string();

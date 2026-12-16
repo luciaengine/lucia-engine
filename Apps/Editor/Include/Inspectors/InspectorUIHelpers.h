@@ -17,6 +17,7 @@
 #include "Logger/Logger.h"
 #include "Types/FormatNumber.h"
 #include "UI/AssetField.h"
+#include "UI/Controls/Button.h"
 #include "UI/Controls/CollapsibleInfoCard.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/EnumField.h"
@@ -170,6 +171,25 @@ inline UIElement* AddActionRow(UIElement* parent, const char* rowClass)
     return AddFieldContainer(row);
 }
 
+inline Button* AddActionButton(UIElement* parent, const char* rowClass, const std::string& text,
+                               std::function<void()> onClick, const char* tooltip = nullptr)
+{
+    UIElement* actionCell = AddActionRow(parent, rowClass);
+    if (!actionCell)
+        return nullptr;
+    auto btn = std::make_unique<Button>();
+    btn->AddClass("small");
+    btn->AddClass("secondary");
+    btn->SetText(text);
+    if (tooltip && tooltip[0] != '\0')
+        btn->SetTooltip(tooltip);
+    if (onClick)
+        btn->SetOnClick([cb = std::move(onClick)](UIEvent&) { cb(); });
+    Button* raw = btn.get();
+    actionCell->AddChild(std::move(btn));
+    return raw;
+}
+
 // Enables or disables every inspector-label under `node`, so a row's label reads with its row.
 inline void SetRowLabelsEnabled(UIElement* node, bool enabled)
 {
@@ -315,6 +335,58 @@ T* AddFieldRow(UIElement* parent, const std::string& labelText, std::unique_ptr<
     T* raw = field.get();
     AddFieldContainer(row)->AddChild(std::move(field));
     return raw;
+}
+
+struct ActionButtonSpec
+{
+    std::string Text;
+    std::string Tooltip;
+    std::function<void()> OnClick;
+};
+
+inline UIElement* AddActionButtonRow(UIElement* parent, const char* label,
+                                     std::vector<ActionButtonSpec> buttons,
+                                     const char* rowTooltip = nullptr)
+{
+    auto container = std::make_unique<UIElement>();
+    container->AddClass("inspector-row");
+    for (ActionButtonSpec& spec : buttons)
+    {
+        auto button = std::make_unique<Button>();
+        button->AddClass("small");
+        button->AddClass("secondary");
+        button->SetText(spec.Text);
+        if (!spec.Tooltip.empty())
+            button->SetTooltip(spec.Tooltip);
+        if (spec.OnClick)
+        {
+            button->RegisterEventHandler(kEventButtonClick,
+                                         [cb = std::move(spec.OnClick)](UIEvent&) { cb(); });
+        }
+        container->AddChild(std::move(button));
+    }
+    return AddFieldRow(parent, label, std::move(container), rowTooltip);
+}
+
+inline UIElement* AddActionRowButtons(UIElement* parent, const char* rowClass,
+                                      std::vector<ActionButtonSpec> buttons)
+{
+    UIElement* actionCell = AddActionRow(parent, rowClass);
+    if (!actionCell)
+        return nullptr;
+    for (ActionButtonSpec& spec : buttons)
+    {
+        auto btn = std::make_unique<Button>();
+        btn->AddClass("small");
+        btn->AddClass("secondary");
+        btn->SetText(spec.Text);
+        if (!spec.Tooltip.empty())
+            btn->SetTooltip(spec.Tooltip);
+        if (spec.OnClick)
+            btn->SetOnClick([cb = std::move(spec.OnClick)](UIEvent&) { cb(); });
+        actionCell->AddChild(std::move(btn));
+    }
+    return actionCell;
 }
 
 // A row for a picture choice field. The row's modifier class keeps the label at the top of the

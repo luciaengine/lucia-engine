@@ -17,8 +17,11 @@
 #include "Components/Rendering/PostProcessEffects/ExposureAdjustmentEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
+#include "Components/Rendering/PostProcessEffects/LocalExposureEffect.h"
+#include "Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h"
 #include "Components/Rendering/PostProcessEffects/ScreenSpaceReflectionsEffect.h"
 #include "Components/Rendering/PostProcessEffects/VignetteEffect.h"
+#include "Components/Rendering/PostProcessEffects/VolumetricClouds.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
 #include "Components/Rendering/Look.h"
 #include "Engine/Rendering/ColorGradeParamsUBO.h"
@@ -285,7 +288,12 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "depthPixelationNearDivisor", "depthPixelationNearEnd", "depthPixelationNearResolution", "depthPixelationResolutionMode",
     "depthPixelationSimpleScreenSpace", "depthPixelationSkyDivisor", "depthPixelationSkyResolution", "depthPixelationStabilizationMode",
     "motionBlurActive", "motionBlurIntensity", "motionBlurMaxVelocityPixels", "motionBlurSampleCount",
-    "motionBlurVelocityThreshold", "motionBlurDepthWeight"
+    "motionBlurVelocityThreshold", "motionBlurDepthWeight",
+    "localExposureActive", "localExposureHighlightContrast", "localExposureShadowContrast",
+    "localExposureDetailStrength", "localExposureBlurredLuminanceBlend", "localExposureMiddleGrey",
+    "subsurfaceScatteringActive", "subsurfaceScatterScale", "subsurfaceMeanFreePathR",
+    "subsurfaceMeanFreePathG", "subsurfaceMeanFreePathB", "subsurfaceDepthFalloff",
+    "subsurfaceMaxDepthDeltaMeters", "subsurfaceMaxScreenRadiusPixels", "subsurfaceHalfKernelTaps"
 };
 
     GameEngine::FlatSet<std::string> expected;
@@ -359,11 +367,11 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u); // shared + pixelation + rain + motion blur
+    EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u + 5u + 8u); // shared + pixelation + rain + motion blur + local exposure + subsurface scattering
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
-    // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 35 volumetric clouds.
+    // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
-    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u); // shared + rain + outline + RT AO/SSR blend-only controls
+    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u + 1u); // shared + rain + outline + RT AO/SSR + CloudsQuality blend-only controls
 }
 
 // Every gate an effect registers is readable by name, listed once, and reads
@@ -399,8 +407,8 @@ TEST(PostProcessSettingsWrite, RegistryGatesReadTheirPredicatesByName)
             }
         });
 
-    // 46 gates in total: 35 decided by one effect, 11 in the core table.
-    EXPECT_EQ(gateCount, 35u);
+    // 48 gates in total: 37 decided by one effect, 11 in the core table.
+    EXPECT_EQ(gateCount, 37u);
     EXPECT_EQ(R::PostProcessEffectRegistry::FindGate("fogGlowActive"), nullptr)
         << "a gate combining effects belongs in the core table, not one effect's registration";
 }
@@ -445,8 +453,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 441u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 441u);
+    EXPECT_EQ(checked, 455u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 455u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -1404,21 +1412,27 @@ TEST(PostProcessFogGlowControls, ExtractsFogRadianceWithoutSceneSilhouettes)
     EXPECT_NE(glowPass.find("\"HeightFogParams\": \"HeightFogParams\""), std::string::npos);
 }
 
-// The SebLague/Clouds port: pins the ported density/lighting math, the MIT
-// provenance pointer, the temporal march wiring, and the runOnce noise bakes.
-TEST(PostProcessVolumetricClouds, PortsLagueMarchWithTemporalHistoryAndBakedNoise)
+// The felixpy/tailfin port: pins the cascade field/light bakes, temporal march
+// wiring, bilateral resolve, front-mask, composite, and MIT provenance pointer.
+TEST(PostProcessVolumetricClouds, PortsTailfinCloudsWithCascadesAndTemporalResolve)
 {
     const std::filesystem::path root = std::filesystem::path(GE_RENDERER_REPO_ROOT);
+    const std::filesystem::path commonShader = root /
+        "Engine/Modules/VolumetricClouds/Shaders/Includes/volumetric_clouds_common.glsl";
+    const std::filesystem::path fieldBake = root /
+        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_field_bake.comp";
+    const std::filesystem::path lightBake = root /
+        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_light_bake.comp";
     const std::filesystem::path marchShader = root /
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_march.frag";
     const std::filesystem::path resolveShader = root /
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_resolve.frag";
+    const std::filesystem::path frontMaskShader = root /
+        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_front_mask.frag";
     const std::filesystem::path compositeShader = root /
         "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_composite.frag";
-    const std::filesystem::path shapeBake = root /
-        "Engine/Modules/VolumetricClouds/Shaders/volumetric_clouds_shape_noise.comp";
     const std::filesystem::path upstream = root /
-        "Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/UPSTREAM.md";
+        "Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md";
     const std::filesystem::path graph = root / "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph";
 
     auto readText = [](const std::filesystem::path& path) {
@@ -1428,69 +1442,79 @@ TEST(PostProcessVolumetricClouds, PortsLagueMarchWithTemporalHistoryAndBakedNois
                            std::istreambuf_iterator<char>());
     };
 
-    const std::string marchSource = readText(marchShader);
-    // Ported upstream math: Beer's law extinction, two-lobe HG phase, detail
-    // erosion weighted by (1-shape)^3, and the depth-limited march.
-    EXPECT_NE(marchSource.find("exp(-density * stepSize * CloudParams.lightAbsorptionThroughCloud)"),
-              std::string::npos);
-    EXPECT_NE(marchSource.find("HenyeyGreenstein(a, -CloudParams.phaseBack)"), std::string::npos);
-    EXPECT_NE(marchSource.find("oneMinusShape * oneMinusShape * oneMinusShape"), std::string::npos);
-    EXPECT_NE(marchSource.find("min(sceneDst - dstToVolume, dstInsideVolume)"), std::string::npos);
-    // The volume is a viewer-centered disc, not a box: no corners, no edge to reach.
-    EXPECT_NE(marchSource.find("RayCloudVolumeDst"), std::string::npos);
-    EXPECT_NE(marchSource.find("ge_cameraPosRel.xz"), std::string::npos);
+    const std::string commonSource = readText(commonShader);
+    EXPECT_NE(commonSource.find("TailfinEvalCloudField"), std::string::npos);
+    EXPECT_NE(commonSource.find("TailfinMoisture"), std::string::npos);
+    EXPECT_NE(commonSource.find("TailfinCloudPhase"), std::string::npos);
+    EXPECT_NE(commonSource.find("TailfinSampleCascade"), std::string::npos);
 
-    // Temporal additions live in the resolve pass: reprojection through the
-    // previous view-proj at the march's mean cloud distance, and neighborhood
-    // variance clamping of the history.
+    const std::string fieldSource = readText(fieldBake);
+    EXPECT_NE(fieldSource.find("TailfinEvalCloudField"), std::string::npos);
+    EXPECT_NE(fieldSource.find("uFieldOut"), std::string::npos);
+
+    const std::string lightSource = readText(lightBake);
+    EXPECT_NE(lightSource.find("uLightOut"), std::string::npos);
+    EXPECT_NE(lightSource.find("sunPath"), std::string::npos);
+
+    const std::string marchSource = readText(marchShader);
+    EXPECT_NE(marchSource.find("ViewParams.ge_cameraPosRel"), std::string::npos);
+    EXPECT_NE(marchSource.find("kBaseScale"), std::string::npos);
+    EXPECT_NE(marchSource.find("TailfinCloudPhase"), std::string::npos);
+    EXPECT_NE(marchSource.find("EvalCloudShafts"), std::string::npos);
+    EXPECT_NE(marchSource.find("float groundT = GE_CLOUD_MAX_DIST;"), std::string::npos);
+    EXPECT_NE(marchSource.find("lightDir, directSun,"), std::string::npos);
+
     const std::string resolveSource = readText(resolveShader);
     EXPECT_NE(resolveSource.find("ViewParams.ge_prevViewProjRel"), std::string::npos);
     EXPECT_NE(resolveSource.find("cloudsHistoryValid"), std::string::npos);
-    EXPECT_NE(resolveSource.find("SampleCatmullRom"), std::string::npos);
-    EXPECT_NE(resolveSource.find("minLumT"), std::string::npos);
+    EXPECT_NE(resolveSource.find("SampleCatmullRom5"), std::string::npos);
+    EXPECT_NE(resolveSource.find("ClipHistoryToAABB"), std::string::npos);
+    EXPECT_NE(resolveSource.find("smoothBoost"), std::string::npos);
+
+    const std::string frontMaskSource = readText(frontMaskShader);
+    EXPECT_NE(frontMaskSource.find("TailfinIntersectLayer"), std::string::npos);
 
     const std::string compositeSource = readText(compositeShader);
-    EXPECT_NE(compositeSource.find("float cloudTransmittance = clamp(clouds.g, 0.0, 1.0);"), std::string::npos);
-    EXPECT_NE(compositeSource.find("vec3 cloudRadiance = clouds.r * sunColor;"), std::string::npos);
-    // The cloud stands in front of what the pixel shows and takes the fog in front of that.
+    EXPECT_NE(compositeSource.find("float cloudTransmittance = mix(1.0, clamp(clouds.a, 0.0, 1.0), cloudMask);"),
+              std::string::npos);
     EXPECT_NE(compositeSource.find("(cloudRadiance * fogTransmittance + fogScattering * (1.0 - cloudTransmittance)) * GE_PreExposure()"),
               std::string::npos);
 
-    const std::string shapeSource = readText(shapeBake);
-    EXPECT_NE(shapeSource.find("VcLayeredWorley"), std::string::npos);
-    EXPECT_NE(shapeSource.find("NoiseMinMax"), std::string::npos);
-
     const std::string upstreamSource = readText(upstream);
-    EXPECT_NE(upstreamSource.find("https://github.com/SebLague/Clouds"), std::string::npos);
+    EXPECT_NE(upstreamSource.find("https://github.com/felixpy/tailfin"), std::string::npos);
     EXPECT_NE(upstreamSource.find("MIT"), std::string::npos);
 
     const std::string graphSource = readText(graph);
-    // Bakes run once into the persistent 3D noise textures.
-    EXPECT_NE(graphSource.find("\"id\": \"CloudShapeNoiseBake\""), std::string::npos);
-    EXPECT_NE(graphSource.find("\"targetTexture\": \"CloudShapeNoise\""), std::string::npos);
-    EXPECT_NE(graphSource.find("\"id\": \"CloudDetailNoiseBake\""), std::string::npos);
-    // The march feeds a temporal resolve; both gate on the resolved settings.
+    const size_t volumePos = graphSource.find("\"id\": \"VolumetricCloudsVolume\"");
     const size_t marchPos = graphSource.find("\"id\": \"VolumetricCloudsMarch\"");
+    ASSERT_NE(volumePos, std::string::npos);
     ASSERT_NE(marchPos, std::string::npos);
     const size_t marchEnd = graphSource.find("\"id\":", marchPos + 6);
     const std::string marchPass = graphSource.substr(marchPos, marchEnd - marchPos);
     EXPECT_NE(marchPass.find("\"uDepth\": \"View.DepthResolved\""), std::string::npos);
+    EXPECT_NE(marchPass.find("\"uNearField\": \"CloudNearField\""), std::string::npos);
     EXPECT_NE(marchPass.find("\"CloudParams\": \"CloudParams\""), std::string::npos);
     EXPECT_NE(marchPass.find("\"volumetricCloudsActive\": 0.0"), std::string::npos);
+
     const size_t resolvePos = graphSource.find("\"id\": \"VolumetricCloudsResolve\"");
     ASSERT_NE(resolvePos, std::string::npos);
     const size_t resolveEnd = graphSource.find("\"id\":", resolvePos + 6);
     const std::string resolvePass = graphSource.substr(resolvePos, resolveEnd - resolvePos);
     EXPECT_NE(resolvePass.find("\"uMarch\": \"CloudMarch\""), std::string::npos);
+    EXPECT_NE(resolvePass.find("\"uDepth\": \"View.DepthResolved\""), std::string::npos);
     EXPECT_NE(resolvePass.find("\"binding\": \"uHistory\""), std::string::npos);
     EXPECT_NE(resolvePass.find("TemporalFullscreenShader"), std::string::npos);
-    // Composite sits between the atmospheric layer and the fog chain.
+
+    const size_t frontMaskPos = graphSource.find("\"id\": \"VolumetricCloudsFrontMask\"");
     const size_t compositePos = graphSource.find("\"id\": \"VolumetricCloudsComposite\"");
     const size_t volumetricFogPos = graphSource.find("\"id\": \"VolumetricFog\"");
+    ASSERT_NE(frontMaskPos, std::string::npos);
     ASSERT_NE(compositePos, std::string::npos);
     ASSERT_NE(volumetricFogPos, std::string::npos);
+    EXPECT_LT(volumePos, marchPos);
     EXPECT_LT(marchPos, resolvePos);
-    EXPECT_LT(resolvePos, compositePos);
+    EXPECT_LT(resolvePos, frontMaskPos);
+    EXPECT_LT(frontMaskPos, compositePos);
     EXPECT_LT(compositePos, volumetricFogPos);
 }
 
@@ -2290,6 +2314,7 @@ using GameEngine::uint64;
     X(CloudsBaseSpeed) \
     X(CloudsDetailSpeed) \
     X(CloudsHistoryWeight) \
+    X(CloudsQuality) \
     X(AOIntensity) \
     X(AORadius) \
     X(AOThickness) \
@@ -2328,7 +2353,7 @@ constexpr std::size_t kFieldCount = 0 PP_BLEND_LOCK_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kExactFieldCount = 0 PP_BLEND_LOCK_EXACT_FIELDS(PP_LOCK_COUNT);
 constexpr std::size_t kToleranceFieldCount = 0 PP_BLEND_LOCK_TOLERANCE_FIELDS(PP_LOCK_COUNT);
 #undef PP_LOCK_COUNT
-static_assert(kFieldCount == 412, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
+static_assert(kFieldCount == 413, "PostProcessSettings member count moved: regenerate PP_BLEND_LOCK_FIELDS");
 static_assert(kToleranceFieldCount == 1, "the ULP-pinned set is Exposure alone");
 static_assert(kExactFieldCount + kToleranceFieldCount == kFieldCount,
               "the lock partition must cover every member exactly once");
@@ -2352,14 +2377,13 @@ constexpr std::size_t kPadBeforeLutGuid =
     offsetof(PostProcessSettings, LutAssetGuidWords) -
     offsetof(PostProcessSettings, LutStage) - sizeof(int32);
 constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
-    offsetof(PostProcessSettings, ExposureClampMaxWeight) - sizeof(float32);
+    offsetof(PostProcessSettings, SubsurfaceHalfKernelTaps) - sizeof(int32);
 // The pads are pinned to literals: a derived pad would silently absorb a NEW
 // member appended after the anchor it is measured from.
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// The struct ends on eight-byte alignment for its GUID words, with zero trailing
-// padding bytes after the final clamp weight. Pin it so an unlisted field cannot hide.
+// Adding CloudsQuality (int32) before the uint64 GUID arrays ends SubsurfaceHalfKernelTaps on an eight-byte boundary with zero trailing padding.
 static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
@@ -2414,6 +2438,21 @@ constexpr std::size_t kMotionBlurFieldBytes =
     sizeof(PostProcessSettings::MotionBlurSampleCount) +
     sizeof(PostProcessSettings::MotionBlurVelocityThreshold) +
     sizeof(PostProcessSettings::MotionBlurDepthWeight);
+constexpr std::size_t kLocalExposureFieldBytes =
+    sizeof(PostProcessSettings::LocalExposureHighlightContrast) +
+    sizeof(PostProcessSettings::LocalExposureShadowContrast) +
+    sizeof(PostProcessSettings::LocalExposureDetailStrength) +
+    sizeof(PostProcessSettings::LocalExposureBlurredLuminanceBlend) +
+    sizeof(PostProcessSettings::LocalExposureMiddleGrey);
+constexpr std::size_t kSubsurfaceScatteringFieldBytes =
+    sizeof(PostProcessSettings::SubsurfaceScatterScale) +
+    sizeof(PostProcessSettings::SubsurfaceMeanFreePathR) +
+    sizeof(PostProcessSettings::SubsurfaceMeanFreePathG) +
+    sizeof(PostProcessSettings::SubsurfaceMeanFreePathB) +
+    sizeof(PostProcessSettings::SubsurfaceDepthFalloff) +
+    sizeof(PostProcessSettings::SubsurfaceMaxDepthDeltaMeters) +
+    sizeof(PostProcessSettings::SubsurfaceMaxScreenRadiusPixels) +
+    sizeof(PostProcessSettings::SubsurfaceHalfKernelTaps);
 constexpr std::size_t kRayTracingPostProcessFieldBytes =
     sizeof(PostProcessSettings::AOMode) +
     sizeof(PostProcessSettings::AORtSamplesPerPixel) +
@@ -2422,7 +2461,7 @@ constexpr std::size_t kRayTracingPostProcessFieldBytes =
     sizeof(PostProcessSettings::RtRoughnessCutoff) +
     sizeof(PostProcessSettings::RtMaxRayDistance) +
     sizeof(PostProcessSettings::RtRayBias);
-static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
+static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kSubsurfaceScatteringFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
 
@@ -2766,6 +2805,7 @@ void RefCopyVolumetricCloudsFields(PostProcessSettings& dst, const PostProcessSe
     dst.CloudsBaseSpeed = src.CloudsBaseSpeed;
     dst.CloudsDetailSpeed = src.CloudsDetailSpeed;
     dst.CloudsHistoryWeight = src.CloudsHistoryWeight;
+    dst.CloudsQuality = src.CloudsQuality;
 }
 
 PostProcessSettings BlendReference(
@@ -3206,6 +3246,7 @@ PostProcessSettings BlendReference(
     out.CloudsBaseSpeed = lerp(a.CloudsBaseSpeed, b.CloudsBaseSpeed, w);
     out.CloudsDetailSpeed = lerp(a.CloudsDetailSpeed, b.CloudsDetailSpeed, w);
     out.CloudsHistoryWeight = lerp(a.CloudsHistoryWeight, b.CloudsHistoryWeight, w);
+    out.CloudsQuality = (w >= 0.5f) ? b.CloudsQuality : a.CloudsQuality;
     if (!bContributesVolumetricFog)
     {
         RefCopyVolumetricFogFields(out, a);
@@ -4035,7 +4076,7 @@ TEST(PostProcessExtractHooks, EveryDescriptorRegistersExtractAndFogOrderHolds)
             ++index;
             ++count;
         });
-    EXPECT_EQ(count, 27u);
+    EXPECT_EQ(count, 29u);
     ASSERT_GE(volumetricIndex, 0);
     ASSERT_GE(heightIndex, 0);
     EXPECT_LT(volumetricIndex, heightIndex)
@@ -4066,7 +4107,7 @@ TEST(PostProcessEffectRegistry, EveryDescriptorIsFactoryCreatable)
             EXPECT_TRUE(world.HasComponent(entity, d.Type)) << d.ComponentName;
         });
 
-    EXPECT_EQ(count, 27u);
+    EXPECT_EQ(count, 29u);
 }
 
 #if GTEST_HAS_DEATH_TEST
@@ -4635,6 +4676,90 @@ TEST(PostProcessMotionBlurControls, EffectExtractsBlendsAndReadsActiveState)
     EXPECT_FLOAT_EQ(intensityVal, 0.75f);
 }
 
+TEST(PostProcessLocalExposureControls, EffectExtractsBlendsAndReadsActiveState)
+{
+    using Effect = GameEngine::Components::LocalExposureEffect;
+    GameEngine::ECS::World world;
+    const auto entity = world.CreateEntity();
+    Effect effect{};
+    effect.HighlightContrast = 0.5f;
+    effect.ShadowContrast = 0.4f;
+    effect.DetailStrength = 1.25f;
+    effect.BlurredLuminanceBlend = 0.8f;
+    effect.MiddleGrey = 0.22f;
+    world.AddComponentImmediate(entity, effect);
+
+    const auto extracted = ExtractAllEffects(world, entity).Settings;
+    EXPECT_FLOAT_EQ(extracted.LocalExposureHighlightContrast, 0.5f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureShadowContrast, 0.4f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureDetailStrength, 1.25f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureBlurredLuminanceBlend, 0.8f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureMiddleGrey, 0.22f);
+    EXPECT_TRUE(extracted.IsLocalExposureActive());
+
+    PostProcessSettings off{};
+    EXPECT_FALSE(off.IsLocalExposureActive());
+
+    const PostProcessSettings quarter = BlendPostProcessSettings(off, extracted, 0.25f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(quarter.LocalExposureHighlightContrast, 0.875f, 1e-5f);
+    EXPECT_NEAR(quarter.LocalExposureShadowContrast, 0.85f, 1e-5f);
+    EXPECT_NEAR(quarter.LocalExposureDetailStrength, 1.0625f, 1e-5f);
+    EXPECT_TRUE(quarter.IsLocalExposureActive());
+
+    const PostProcessSettings dominant = BlendPostProcessSettings(off, extracted, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(dominant.LocalExposureHighlightContrast, 0.75f, 1e-5f);
+    EXPECT_NEAR(dominant.LocalExposureShadowContrast, 0.7f, 1e-5f);
+    EXPECT_TRUE(dominant.IsLocalExposureActive());
+
+    float hcVal = 1.0f;
+    EXPECT_TRUE(extracted.TryReadField("localExposureHighlightContrast", hcVal));
+    EXPECT_FLOAT_EQ(hcVal, 0.5f);
+}
+
+TEST(PostProcessSubsurfaceScatteringControls, EffectExtractsBlendsAndReadsActiveState)
+{
+    using Effect = GameEngine::Components::SubsurfaceScatteringEffect;
+    GameEngine::ECS::World world;
+    const auto entity = world.CreateEntity();
+    Effect effect{};
+    effect.ScatterScale = 1.6f;
+    effect.MeanFreePathR = 0.018f;
+    effect.MeanFreePathG = 0.008f;
+    effect.MeanFreePathB = 0.004f;
+    effect.DepthFalloff = 150.0f;
+    effect.MaxDepthDeltaMeters = 0.08f;
+    effect.MaxScreenRadiusPixels = 32.0f;
+    effect.HalfKernelTaps = 12;
+    world.AddComponentImmediate(entity, effect);
+
+    const auto extracted = ExtractAllEffects(world, entity).Settings;
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceScatterScale, 1.6f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMeanFreePathR, 0.018f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMeanFreePathG, 0.008f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMeanFreePathB, 0.004f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceDepthFalloff, 150.0f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMaxDepthDeltaMeters, 0.08f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMaxScreenRadiusPixels, 32.0f);
+    EXPECT_EQ(extracted.SubsurfaceHalfKernelTaps, 12);
+    EXPECT_TRUE(extracted.IsSubsurfaceScatteringActive());
+
+    PostProcessSettings off{};
+    EXPECT_FALSE(off.IsSubsurfaceScatteringActive());
+
+    const PostProcessSettings half = BlendPostProcessSettings(off, extracted, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(half.SubsurfaceScatterScale, 0.8f, 1e-5f);
+    EXPECT_TRUE(half.IsSubsurfaceScatteringActive());
+
+    float scaleVal = 0.0f;
+    EXPECT_TRUE(extracted.TryReadField("subsurfaceScatterScale", scaleVal));
+    EXPECT_FLOAT_EQ(scaleVal, 1.6f);
+    float gateVal = 0.0f;
+    EXPECT_TRUE(extracted.TryReadField("subsurfaceScatteringActive", gateVal));
+    EXPECT_FLOAT_EQ(gateVal, 1.0f);
+    EXPECT_TRUE(off.TryReadField("subsurfaceScatteringActive", gateVal));
+    EXPECT_FLOAT_EQ(gateVal, 0.0f);
+}
+
 TEST(PostProcessRayTracingControls, AoAndSssrRtFieldsExtractClampAndBlend)
 {
     using AO = GameEngine::Components::AmbientOcclusionEffect;
@@ -4717,4 +4842,24 @@ TEST(PostProcessRayTracingControls, AoAndSssrRtFieldsExtractClampAndBlend)
     EXPECT_NEAR(dominant.RtRoughnessCutoff, 0.55f, 1e-6f);
     EXPECT_NEAR(dominant.RtMaxRayDistance, 160.0f, 1e-5f);
     EXPECT_NEAR(dominant.RtRayBias, 0.03f, 1e-6f);
+}
+
+TEST(PostProcessExtractHooks, VolumetricCloudsQualityClampsOutOfRangeValues)
+{
+    using Clouds = GameEngine::Components::VolumetricClouds;
+    GameEngine::ECS::World world;
+
+    const auto lowEntity = world.CreateEntity();
+    Clouds low{};
+    low.Enabled = true;
+    low.Quality = static_cast<GameEngine::Components::VolumetricCloudsQuality>(-5);
+    world.AddComponentImmediate(lowEntity, low);
+    EXPECT_EQ(ExtractAllEffects(world, lowEntity).Settings.CloudsQuality, 0);
+
+    const auto highEntity = world.CreateEntity();
+    Clouds high{};
+    high.Enabled = true;
+    high.Quality = static_cast<GameEngine::Components::VolumetricCloudsQuality>(99);
+    world.AddComponentImmediate(highEntity, high);
+    EXPECT_EQ(ExtractAllEffects(world, highEntity).Settings.CloudsQuality, Clouds::kQualityLast);
 }

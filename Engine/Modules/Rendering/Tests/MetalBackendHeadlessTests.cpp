@@ -10,6 +10,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/QueryPool.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGWindowFrame.h"
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/Shader/ShaderReflection.h"
@@ -9876,5 +9877,177 @@ TEST(MetalIndirectCountBench, DISABLED_RecordSubmitAndFrameEndMilliseconds)
     device->DestroyBuffer(countBuffer);
     device->DestroyBuffer(recordBuffer);
     DestroyStripQuadScene(*device, scene);
+    device->Shutdown();
+}
+
+TEST(MetalRenderGraph, AliasedDisjointTransientsPreserveIndependentOutputsOnMetal4AndMetal3)
+{
+    for (const bool disableMetal4 : {false, true})
+    {
+        const GameEngine::Rendering::Tests::ScopedEnvVar metalMode("GE_METAL_DISABLE_METAL4",
+                                                                   disableMetal4 ? "1" : "0");
+        auto device = CreateHeadlessMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 65536);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(0);
+
+        constexpr uint32_t kSize = 8;
+        TextureDesc td{};
+        td.width = kSize;
+        td.height = kSize;
+        td.mipLevels = 1;
+        td.arrayLayers = 1;
+        td.sampleCount = 1;
+        td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                         TextureUsage::TransferSrc | TextureUsage::TransferDst);
+        td.debugName = "AliasGpu.Transient";
+
+        const RenderGraph::RGTexture t1 = frame.CreateTexture("AliasGpu.T1", td);
+        const RenderGraph::RGTexture t2 = frame.CreateTexture("AliasGpu.T2", td);
+        const RenderGraph::RGTexture outA = frame.ImportPersistentTexture("AliasGpu.OutA", td);
+        const RenderGraph::RGTexture outB = frame.ImportPersistentTexture("AliasGpu.OutB", td);
+
+        frame.AddPass("ClearT1Red", 0,
+                      [t1](RenderGraph::RGPassBuilder& p)
+                      {
+                          RenderGraph::RGAttachmentOps ops{};
+                          ops.Load = RenderGraph::RGLoadOp::Clear;
+                          ops.Store = RenderGraph::RGStoreOp::Store;
+                          ops.Clear.Color = GameEngine::ColorLinear(1.0f, 0.0f, 0.0f, 1.0f);
+                          p.AttachColor(0, t1, ops);
+                      },
+                      [](RenderGraph::RGContext&) {});
+
+        frame.AddPass("CopyT1ToOutA", 0,
+                      [t1, outA](RenderGraph::RGPassBuilder& p)
+                      {
+                          p.Read(t1, RenderGraph::RGTextureRead::CopySrc);
+                          p.Write(outA, RenderGraph::RGTextureWrite::CopyDst);
+                      },
+                      [t1, outA](RenderGraph::RGContext& ctx)
+                      { ctx.Cmd->CopyTexture(ctx.GetTexture(t1), ctx.GetTexture(outA)); });
+
+        frame.AddPass("ClearT2Green", 0,
+                      [t2, outA](RenderGraph::RGPassBuilder& p)
+                      {
+                          p.Read(outA, RenderGraph::RGTextureRead::Sampled);
+                          RenderGraph::RGAttachmentOps ops{};
+                          ops.Load = RenderGraph::RGLoadOp::Clear;
+                          ops.Store = RenderGraph::RGStoreOp::Store;
+                          ops.Clear.Color = GameEngine::ColorLinear(0.0f, 1.0f, 0.0f, 1.0f);
+                          p.AttachColor(0, t2, ops);
+                      },
+                      [](RenderGraph::RGContext&) {});
+
+        frame.AddPass("CopyT2ToOutB", 0,
+                      [t2, outB](RenderGraph::RGPassBuilder& p)
+                      {
+                          p.Read(t2, RenderGraph::RGTextureRead::CopySrc);
+                          p.Write(outB, RenderGraph::RGTextureWrite::CopyDst);
+                      },
+                      [t2, outB](RenderGraph::RGContext& ctx)
+                      { ctx.Cmd->CopyTexture(ctx.GetTexture(t2), ctx.GetTexture(outB)); });
+
+        frame.MarkOutput(outA);
+        frame.MarkOutput(outB);
+        frame.Execute();
+        device->WaitForIdle();
+
+        EXPECT_EQ(frame.PhysicalTexture(t1), frame.PhysicalTexture(t2)) << "disableMetal4=" << disableMetal4;
+        EXPECT_EQ(frame.Stats().AliasedTransientTextures, 1u) << "disableMetal4=" << disableMetal4;
+
+        const std::vector<uint8_t> bytesA =
+            ReadBackSubresource(*device, frame.PhysicalTexture(outA), 0, 0, kSize, kSize, 4);
+        const std::vector<uint8_t> bytesB =
+            ReadBackSubresource(*device, frame.PhysicalTexture(outB), 0, 0, kSize, kSize, 4);
+        ASSERT_EQ(bytesA.size(), kSize * kSize * 4);
+        ASSERT_EQ(bytesB.size(), kSize * kSize * 4);
+        EXPECT_EQ(bytesA[0], 255u) << "disableMetal4=" << disableMetal4;
+        EXPECT_EQ(bytesA[1], 0u) << "disableMetal4=" << disableMetal4;
+        EXPECT_EQ(bytesB[0], 0u) << "disableMetal4=" << disableMetal4;
+        EXPECT_EQ(bytesB[1], 255u) << "disableMetal4=" << disableMetal4;
+
+        device->Shutdown();
+    }
+}
+
+TEST(MetalRenderGraph, MakeWindowRGFrameEnablesDedicatedAsyncComputeByDefault)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+
+    EXPECT_TRUE(device->HasDedicatedComputeQueue());
+    auto windowFrame = RenderGraph::MakeWindowRGFrame(*device);
+    ASSERT_NE(windowFrame.Frame, nullptr);
+    auto& frame = *windowFrame.Frame;
+    frame.BeginFrame(0);
+
+    TextureDesc td{};
+    td.width = 8;
+    td.height = 8;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                     TextureUsage::UnorderedAccess);
+
+    const RenderGraph::RGTexture gfxA = frame.CreateTexture("Async.GfxA", td);
+    const RenderGraph::RGTexture gfxB = frame.CreateTexture("Async.GfxB", td);
+    const RenderGraph::RGTexture cmpOut = frame.CreateTexture("Async.Cmp", td);
+    const RenderGraph::RGTexture finalOut = frame.CreateTexture("Async.Final", td);
+
+    const auto pGfx1 = frame.AddPass("Gfx1", 0,
+                                     [gfxA](RenderGraph::RGPassBuilder& p)
+                                     {
+                                         RenderGraph::RGAttachmentOps ops{};
+                                         ops.Load = RenderGraph::RGLoadOp::Clear;
+                                         ops.Store = RenderGraph::RGStoreOp::Store;
+                                         p.AttachColor(0, gfxA, ops);
+                                     },
+                                     [](RenderGraph::RGContext&) {});
+    const auto pGfx2 = frame.AddPass("Gfx2", 0,
+                                     [gfxB](RenderGraph::RGPassBuilder& p)
+                                     {
+                                         RenderGraph::RGAttachmentOps ops{};
+                                         ops.Load = RenderGraph::RGLoadOp::Clear;
+                                         ops.Store = RenderGraph::RGStoreOp::Store;
+                                         p.AttachColor(0, gfxB, ops);
+                                     },
+                                     [](RenderGraph::RGContext&) {});
+    const auto pCmp = frame.AddComputePass("CmpOverlap", 0,
+                                           [gfxA, cmpOut](RenderGraph::RGPassBuilder& p)
+                                           {
+                                               p.Read(gfxA, RenderGraph::RGTextureRead::Sampled);
+                                               p.Write(cmpOut, RenderGraph::RGTextureWrite::Storage);
+                                           },
+                                           [](RenderGraph::RGContext&) {});
+    frame.AddPass("GfxMerge", 0,
+                  [gfxB, cmpOut, finalOut](RenderGraph::RGPassBuilder& p)
+                  {
+                      p.Read(gfxB, RenderGraph::RGTextureRead::Sampled);
+                      p.Read(cmpOut, RenderGraph::RGTextureRead::Sampled);
+                      RenderGraph::RGAttachmentOps ops{};
+                      ops.Load = RenderGraph::RGLoadOp::Clear;
+                      ops.Store = RenderGraph::RGStoreOp::Store;
+                      p.AttachColor(0, finalOut, ops);
+                  },
+                  [](RenderGraph::RGContext&) {});
+    (void)pGfx1;
+    (void)pGfx2;
+    frame.MarkOutput(finalOut);
+    frame.Execute();
+    device->WaitForIdle();
+
+    EXPECT_EQ(frame.Graph().PassExecutionQueue(pCmp.Id), RenderGraph::RGQueue::Compute);
+    EXPECT_GT(frame.Stats().SubmissionsMade, 1u);
+
     device->Shutdown();
 }

@@ -20,6 +20,7 @@ public:
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
     // HDR stitch-through consumers may render in-place (e.g. SunGlare) when
     // SSR is inactive. The composite must support graphics as well as compute.
     static Rendering::TextureDesc CompositeTargetDesc(uint32_t width, uint32_t height);

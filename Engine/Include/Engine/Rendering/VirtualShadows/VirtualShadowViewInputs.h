@@ -12,6 +12,8 @@ namespace GameEngine::Engine::Renderer
 struct VirtualShadowViewInputs
 {
     Rendering::RenderGraph::RGTexture Atlas{};
+    /// Per-tile 8x8 min/max depth summary (16x16 texels/cell) aligned by layer with Atlas.
+    Rendering::RenderGraph::RGTexture MinMaxAtlas{};
     Rendering::RenderGraph::RGBuffer PageTable{};
     uint64_t PageTableBytes = 0;
     Rendering::BufferHandle Projections{};

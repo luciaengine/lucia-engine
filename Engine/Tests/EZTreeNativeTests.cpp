@@ -1237,3 +1237,148 @@ TEST(EZTreeShaderContract, WindModifierAvoidsSfuPowAndSinHash)
     EXPECT_EQ(wind.find("pow("), std::string::npos);
     EXPECT_EQ(wind.find("sin(dot("), std::string::npos);
 }
+
+TEST(EZTreeNativeTests, SpeciesRecipeParsesJsonAndKeyValueAndGeneratesGeometry)
+{
+    constexpr std::string_view kJsonSpecies = R"json({
+        "name": "CliffJuniper",
+        "displayName": "Cliffside Juniper",
+        "basePreset": "pine_small",
+        "clusterLod": {
+            "thinning": true,
+            "thinningAreaScale": 1.35
+        },
+        "seed": 5150,
+        "type": "evergreen",
+        "bark": { "type": "pine", "tint": "#B8A99A" },
+        "branch": {
+            "levels": 2,
+            "length": [8.0, 4.0, 2.0, 1.0],
+            "radius": [0.6, 0.25, 0.12, 0.08],
+            "children": [4, 3, 2, 0]
+        },
+        "leaves": {
+            "type": "pine",
+            "count": 4,
+            "size": 1.25,
+            "tint": "#6A8D52"
+        }
+    })json";
+
+    EZTree::TreeOptions opts{};
+    EZTree::SpeciesRecipeMetadata meta{};
+    std::string error;
+    ASSERT_TRUE(EZTree::ParseSpeciesRecipe(kJsonSpecies, opts, &meta, &error)) << error;
+    EXPECT_EQ(meta.name, "CliffJuniper");
+    EXPECT_EQ(meta.displayName, "Cliffside Juniper");
+    EXPECT_EQ(meta.basePreset, "pine_small");
+    EXPECT_TRUE(meta.clusterLodThinning);
+    EXPECT_FLOAT_EQ(meta.clusterLodThinningAreaScale, 1.35f);
+    EXPECT_EQ(opts.seed, 5150u);
+    EXPECT_EQ(opts.type, EZTree::TreeType::Evergreen);
+    EXPECT_EQ(opts.bark.tint, 0xB8A99Au);
+    EXPECT_EQ(opts.leaves.tint, 0x6A8D52u);
+    EXPECT_FLOAT_EQ(opts.branch.length[0], 8.0f);
+
+    EZTree::Generator generator;
+    const EZTree::GeneratedTree generated = generator.Generate(opts);
+    EXPECT_GT(generated.stats.branchVertices, 0u);
+    EXPECT_GT(generated.stats.branchIndices, 0u);
+    EXPECT_GT(generated.stats.leafVertices, 0u);
+
+    const std::string serialized = EZTree::SerializeSpeciesRecipe(opts, meta);
+    EZTree::TreeOptions roundTrip{};
+    EZTree::SpeciesRecipeMetadata rtMeta{};
+    ASSERT_TRUE(EZTree::ParseSpeciesRecipe(serialized, roundTrip, &rtMeta, &error)) << error;
+    EXPECT_EQ(rtMeta.name, meta.name);
+    EXPECT_FLOAT_EQ(rtMeta.clusterLodThinningAreaScale, meta.clusterLodThinningAreaScale);
+    EXPECT_EQ(EZTree::HashOptions(roundTrip), EZTree::HashOptions(opts));
+
+    constexpr std::string_view kKvSpecies = R"kv(
+        name = AlpineBirch
+        type = deciduous
+        seed = 88
+        bark.type = birch
+        bark.tint = #EAE4D8
+        trunk.height = 9.5
+        trunk.radius = 0.45
+        branch.levels = 2
+        branch.children.0 = 4
+        leaves.type = aspen
+        leaves.count = 3
+        leaves.tint = #8CB369
+    )kv";
+
+    EZTree::TreeOptions kvOpts{};
+    EZTree::SpeciesRecipeMetadata kvMeta{};
+    ASSERT_TRUE(EZTree::ParseSpeciesRecipe(kKvSpecies, kvOpts, &kvMeta, &error)) << error;
+    EXPECT_EQ(kvMeta.name, "AlpineBirch");
+    EXPECT_EQ(kvOpts.bark.type, EZTree::BarkType::Birch);
+    EXPECT_EQ(kvOpts.bark.tint, 0xEAE4D8u);
+    EXPECT_FLOAT_EQ(kvOpts.branch.length[0], 9.5f);
+    EXPECT_FLOAT_EQ(kvOpts.branch.radius[0], 0.45f);
+    EXPECT_EQ(kvOpts.leaves.type, EZTree::LeafType::Aspen);
+}
+
+TEST(EZTreeNativeTests, CommittedExampleSpeciesRecipesDiscoverAndLoad)
+{
+    const std::filesystem::path foliageDir =
+        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Apps" / "Editor" / "Assets" / "Examples" / "Foliage";
+    const auto species = EZTree::ListSpeciesRecipes(foliageDir);
+    ASSERT_GE(species.size(), 2u);
+
+    bool foundPine = false;
+    bool foundOak = false;
+    for (const auto& info : species)
+    {
+        EZTree::TreeOptions opts{};
+        EZTree::SpeciesRecipeMetadata meta{};
+        std::string error;
+        ASSERT_TRUE(EZTree::LoadSpeciesRecipeFile(info.path, opts, &meta, &error)) << error;
+        EXPECT_TRUE(meta.clusterLodThinning);
+        EZTree::Generator generator;
+        const EZTree::GeneratedTree mesh = generator.Generate(opts);
+        EXPECT_GT(mesh.stats.branchVertices, 0u);
+        EXPECT_GT(mesh.stats.leafVertices, 0u);
+        if (info.name == "WindSweptCoastPine")
+            foundPine = true;
+        if (info.name == "AncientOak")
+            foundOak = true;
+    }
+    EXPECT_TRUE(foundPine);
+    EXPECT_TRUE(foundOak);
+}
+
+TEST(EZTreeShaderContract, WindModifierFastPathsZeroWeatherVolumes)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string wind =
+        ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl");
+    ASSERT_FALSE(wind.empty());
+    const size_t fastPathPos = wind.find("GE_WEATHER_LIGHT.uWeatherWindCount.x < 0.5");
+    const size_t resolvePos = wind.find("GE_ResolveWeatherWind");
+    ASSERT_NE(fastPathPos, std::string::npos);
+    ASSERT_NE(resolvePos, std::string::npos);
+    EXPECT_LT(fastPathPos, resolvePos);
+}
+
+TEST(EZTreeShaderContract, LeavesFastPathSkipsStochasticCoverageWhenBaked)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string leaves =
+        ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/Surfaces/ez_tree_leaves.glsl");
+    ASSERT_FALSE(leaves.empty());
+
+    const size_t fastBranchPos = leaves.find("if (Mat.AlbedoCoverageKept != 0u)");
+    const size_t bakedOpacityPos = leaves.find("o.opacity = leafAlpha * Mat.uBaseColor.a;");
+    const size_t elsePos = leaves.find("else", fastBranchPos);
+    const size_t stochasticPos = leaves.find("GE_MaskCoverageLeafOpacity");
+    ASSERT_NE(fastBranchPos, std::string::npos);
+    ASSERT_NE(bakedOpacityPos, std::string::npos);
+    ASSERT_NE(elsePos, std::string::npos);
+    ASSERT_NE(stochasticPos, std::string::npos);
+    EXPECT_LT(fastBranchPos, bakedOpacityPos);
+    EXPECT_LT(bakedOpacityPos, elsePos);
+    EXPECT_LT(elsePos, stochasticPos);
+    EXPECT_NE(leaves.find("boundShape ? GE_EZTreeLeafAlpha(albedo) : leafAlpha"), std::string::npos);
+}

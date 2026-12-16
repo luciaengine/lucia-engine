@@ -224,11 +224,11 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Engine/Source/ThirdParty/miniz/VENDORED.md"
     "${GE_NOTICES_DEST}/miniz/VENDORED.md")
 _ge_notice_copy(
-    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/LICENSE"
-    "${GE_NOTICES_DEST}/SebLague-Clouds/LICENSE")
+    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/LICENSE"
+    "${GE_NOTICES_DEST}/Tailfin-Clouds/LICENSE")
 _ge_notice_copy(
-    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/SebLague-Clouds/UPSTREAM.md"
-    "${GE_NOTICES_DEST}/SebLague-Clouds/UPSTREAM.md")
+    "${GE_SOURCE_DIR}/Engine/Modules/VolumetricClouds/ThirdParty/Tailfin-Clouds/UPSTREAM.md"
+    "${GE_NOTICES_DEST}/Tailfin-Clouds/UPSTREAM.md")
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/ThirdParty/GTAO/LICENSE.txt"
     "${GE_NOTICES_DEST}/GTAO/LICENSE.txt")
@@ -250,6 +250,45 @@ _ge_notice_copy(
 _ge_notice_copy(
     "${GE_SOURCE_DIR}/ThirdParty/Slug/UPSTREAM.md"
     "${GE_NOTICES_DEST}/Slug/UPSTREAM.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/tinynedo/LICENSE"
+    "${GE_NOTICES_DEST}/TinyNeDO/LICENSE")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/tinynedo/NOTICE"
+    "${GE_NOTICES_DEST}/TinyNeDO/NOTICE")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/ThirdParty/BakingLabAces/LICENSE.txt"
+    "${GE_NOTICES_DEST}/BakingLab-ACES/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/ThirdParty/BakingLabAces/UPSTREAM.md"
+    "${GE_NOTICES_DEST}/BakingLab-ACES/UPSTREAM.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/ThirdParty/GT7ToneMapper/LICENSE.txt"
+    "${GE_NOTICES_DEST}/GT7-ToneMapper/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/ThirdParty/GT7ToneMapper/UPSTREAM.md"
+    "${GE_NOTICES_DEST}/GT7-ToneMapper/UPSTREAM.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Licenses/Solstice-MIT.txt"
+    "${GE_NOTICES_DEST}/Solstice/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/foil/Licenses/Foil-MIT.txt"
+    "${GE_NOTICES_DEST}/Foil/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/foil/Licenses/NOTICE.txt"
+    "${GE_NOTICES_DEST}/Foil/NOTICE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unity-import/THIRD_PARTY_NOTICES.md"
+    "${GE_NOTICES_DEST}/UnityConverter/THIRD_PARTY_NOTICES.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/unity-import/Tools/UnityConverter.LICENSE.txt"
+    "${GE_NOTICES_DEST}/UnityConverter/UnityConverter.LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/open-pencil/Preview/Screenshot-LICENSE.txt"
+    "${GE_NOTICES_DEST}/OpenPencil/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+    "${GE_NOTICES_DEST}/LuciaEngine/THIRD_PARTY_NOTICES.md")
 
 # The aggregate is plain text: NUL and the other C0 control bytes except tab, LF and
 # CR are dropped, and an RTF notice is reduced to the text it displays.

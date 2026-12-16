@@ -35,33 +35,46 @@ float ExtractYawRadians(const Components::WorldTransform& transform)
 ContactShadowWorldSnapshot ContactShadowSystem::ResolveWorld(ECS::World& world)
 {
     ContactShadowWorldSnapshot snapshot{};
-    uint64_t bestReceiverBits = UINT64_MAX;
     world.Query<ECS::Read<Components::ContactShadowReceiver>, ECS::Read<Components::WorldTransform>>()
         .Without<ECS::Disabled>()
         .Each([&](ECS::EntityHandle entity, const Components::ContactShadowReceiver& receiver,
                   const Components::WorldTransform& transform) {
-            if (entity.Bits() >= bestReceiverBits)
-                return;
-            bestReceiverBits = entity.Bits();
             const Mathematics::Vector3 scale = ResolveContactShadowScale(transform);
             const float cx = static_cast<float>(transform.Position.X);
             const float cy = static_cast<float>(transform.Position.Y);
             const float cz = static_cast<float>(transform.Position.Z);
             const float hx = std::abs(receiver.HalfExtents.x * scale.x);
             const float hz = std::abs(receiver.HalfExtents.y * scale.z);
-            snapshot.HasReceiver = true;
-            snapshot.Receiver.BoundsMinXZ = {cx - hx, cz - hz};
-            snapshot.Receiver.BoundsMaxXZ = {cx + hx, cz + hz};
-            snapshot.Receiver.ReceiverY = cy;
-            snapshot.Receiver.MaxCasterGapY = receiver.MaxCasterGapY;
-            snapshot.Receiver.TexelsPerMeter = receiver.TexelsPerMeter;
-            snapshot.Strength = receiver.Strength;
-            snapshot.HeightTolerance = receiver.HeightTolerance;
-            snapshot.EdgeFadeUV = receiver.EdgeFadeUV;
+
+            ContactShadowReceiverEntry entry{};
+            entry.EntityBits = entity.Bits();
+            entry.Receiver.BoundsMinXZ = {cx - hx, cz - hz};
+            entry.Receiver.BoundsMaxXZ = {cx + hx, cz + hz};
+            entry.Receiver.ReceiverY = cy;
+            entry.Receiver.MaxCasterGapY = receiver.MaxCasterGapY;
+            entry.Receiver.TexelsPerMeter = receiver.TexelsPerMeter;
+            entry.Strength = receiver.Strength;
+            entry.HeightTolerance = receiver.HeightTolerance;
+            entry.EdgeFadeUV = receiver.EdgeFadeUV;
+            snapshot.Receivers.push_back(entry);
         });
 
-    if (!snapshot.HasReceiver)
+    if (snapshot.Receivers.empty())
         return snapshot;
+
+    std::sort(snapshot.Receivers.begin(), snapshot.Receivers.end(),
+              [](const ContactShadowReceiverEntry& a, const ContactShadowReceiverEntry& b) {
+                  return a.EntityBits < b.EntityBits;
+              });
+    if (snapshot.Receivers.size() > ContactShadowFeature::kMaxReceiversPerWorld)
+        snapshot.Receivers.resize(ContactShadowFeature::kMaxReceiversPerWorld);
+
+    const auto& primary = snapshot.Receivers.front();
+    snapshot.HasReceiver = true;
+    snapshot.Receiver = primary.Receiver;
+    snapshot.Strength = primary.Strength;
+    snapshot.HeightTolerance = primary.HeightTolerance;
+    snapshot.EdgeFadeUV = primary.EdgeFadeUV;
 
     struct OrderedFootprint
     {

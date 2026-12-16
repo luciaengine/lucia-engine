@@ -285,8 +285,10 @@ void RenderServices::BeginWorldDrawFrame()
     // extraction republishes before probes read it later the same frame.
     m_WorldRenderContentDigests.Clear();
     m_WorldVolumetricFogVolumes.Clear();
+    m_WorldGaussianSplats.Clear();
+    m_WorldParticleMediaStamps.Clear();
     m_WorldShadowSettings.clear();
-    m_WorldPathTracingSettings.clear();
+    m_WorldPathTracingSettings.Clear();
     m_WorldDrawBuilder.BeginFrame();
 
     // Advance the MeshGPURegistry frame counter so its bucket pools'

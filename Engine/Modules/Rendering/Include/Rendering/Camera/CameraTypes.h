@@ -5,6 +5,7 @@
 #include "Mathematics/WorldPosition.h"
 #include "Types/Color.h"
 #include "Types/Types.h"
+#include "Rendering/Camera/CameraOptics.h"
 #include "Rendering/RenderLayerMask.h"
 
 #include <cstddef>
@@ -76,6 +77,8 @@ struct CameraInfo
     CameraData data;
     const char* debugName; // may be nullptr
     CameraRanges ranges;
+    LensDistortionParams lensDistortion;
+    StereoCameraParams stereo;
     // True after the registry logged that this camera has no eye. It logs once per camera.
     bool missingEyeLogged = false;
 };

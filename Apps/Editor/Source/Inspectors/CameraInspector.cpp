@@ -862,6 +862,44 @@ void RegisterCameraInspector()
                 if (const auto* camera = w->GetComponent<Components::Camera>(e))
                     ShowFocalLength(*focalLengthFieldSlot, camera->FovY, gateHeightField->GetValue());
             });
+
+        AddToggleRow(ctx.Parent, "Lens Distortion", cam->LensDistortionEnabled,
+            [commitBool](bool v) {
+                commitBool("Toggle Camera Lens Distortion", v,
+                    [](Components::Camera& u, bool value) { u.LensDistortionEnabled = value; });
+            },
+            "Enable Brown-Conrady radial/tangential optical lens distortion.");
+        AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Distortion K1", cam->LensK1, w, e, n, undo,
+            "Change Camera Lens K1",
+            [](Components::Camera& u, float v) { u.LensK1 = std::clamp(v, -2.0f, 2.0f); },
+            0.0f, "Primary radial lens distortion coefficient (<0 barrel, >0 pincushion).", extras, -2.0f, 2.0f);
+        AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Distortion K2", cam->LensK2, w, e, n, undo,
+            "Change Camera Lens K2",
+            [](Components::Camera& u, float v) { u.LensK2 = std::clamp(v, -2.0f, 2.0f); },
+            0.0f, "Secondary radial lens distortion coefficient.", extras, -2.0f, 2.0f);
+        AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Distortion P1", cam->LensP1, w, e, n, undo,
+            "Change Camera Lens P1",
+            [](Components::Camera& u, float v) { u.LensP1 = std::clamp(v, -0.5f, 0.5f); },
+            0.0f, "First tangential (decentering) lens distortion coefficient.", extras, -0.5f, 0.5f);
+        AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Distortion P2", cam->LensP2, w, e, n, undo,
+            "Change Camera Lens P2",
+            [](Components::Camera& u, float v) { u.LensP2 = std::clamp(v, -0.5f, 0.5f); },
+            0.0f, "Second tangential (decentering) lens distortion coefficient.", extras, -0.5f, 0.5f);
+
+        AddToggleRow(ctx.Parent, "Stereo Rig", cam->StereoEnabled,
+            [commitBool](bool v) {
+                commitBool("Toggle Camera Stereo Rig", v,
+                    [](Components::Camera& u, bool value) { u.StereoEnabled = value; });
+            },
+            "Enable stereoscopic asymmetric off-axis left/right camera frustums.");
+        AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Stereo IPD (m)", cam->StereoIpdMeters, w, e, n, undo,
+            "Change Camera Stereo IPD",
+            [](Components::Camera& u, float v) { u.StereoIpdMeters = std::clamp(v, 0.0f, 0.5f); },
+            0.064f, "Interpupillary distance in meters for stereo projection.", extras, 0.0f, 0.5f);
+        AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Convergence (m)", cam->StereoConvergenceMeters, w, e, n, undo,
+            "Change Camera Stereo Convergence",
+            [](Components::Camera& u, float v) { u.StereoConvergenceMeters = std::clamp(v, 0.1f, 500.0f); },
+            5.0f, "Zero-parallax focal plane distance in meters.", extras, 0.1f, 500.0f);
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<Components::Camera>(std::move(fn));

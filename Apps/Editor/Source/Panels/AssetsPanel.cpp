@@ -84,7 +84,8 @@ bool IsImageExtension(const std::filesystem::path& path)
         return false;
     const std::string ext = LowerCaseExtension(path);
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" ||
-        ext == ".gif" || ext == ".hdr" || ext == ".ktx" || ext == ".ktx2" || ext == ".dds";
+        ext == ".gif" || ext == ".hdr" || ext == ".exr" || ext == ".webp" ||
+        ext == ".ktx" || ext == ".ktx2" || ext == ".dds";
 }
 
 /// A–Z / 0–9 only; Finder-style match on first filename character (ASCII).

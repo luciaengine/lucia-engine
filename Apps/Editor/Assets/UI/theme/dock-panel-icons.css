@@ -125,3 +125,7 @@
 	background-image-tint: var(--ui_icon_tint_hover);
 	background-color: transparent;
 }
+
+.dock-performance-budget-icon {
+	background-image: url("editor:Icons/SettingsPerformance.svg");
+}

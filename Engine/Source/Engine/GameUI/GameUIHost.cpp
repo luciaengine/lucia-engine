@@ -2,8 +2,12 @@
 #include "Types/StringId.h"
 
 #include "Engine/GameUI/GameplayUI.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "AssetCore/Asset.h"
+#include "Components/Transform.h"
 #include "Components/UI/UIDocument.h"
+#include "Mathematics/Ray.h"
+#include "Mathematics/WorldRay.h"
 // JobSystem types must be fully defined before the ECS Query template (Query.h
 // uses JobSystem::TaskHandle for its parallel paths). A normal system TU gets
 // these transitively via its system header; GameUIHost has no such header.
@@ -29,6 +33,7 @@
 #include "Core/Time.h"          // Time::GetDeltaTime for the UI animation clock
 #include "Core/Engine.h"        // EngineCore::GetFileReadQueue for the font reads
 
+#include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -59,6 +64,12 @@ static bool GameUiDiagEnabled()
 // archetypes already exist when any UIDocument entity does), and a retained Query
 // lets UpdateCache's structural-version gate skip the per-frame archetype rescan +
 // allocation a fresh temporary always repays.
+static void EnsureUIRoot(UIManager& ui)
+{
+    if (!ui.GetRootElement())
+        ui.SetRoot(std::make_unique<UIElement>());
+}
+
 struct GameUIHost::DocQueryCache
 {
     explicit DocQueryCache(ECS::World& world) : OwnerWorld(&world), Query(&world) {}
@@ -68,7 +79,7 @@ struct GameUIHost::DocQueryCache
 
 GameUIHost::GameUIHost(Rendering::IDevice* device, AssetManager* assetManager,
                        JobSystem::WorkStealingThreadPool* jobSystem)
-    : m_AssetManager(assetManager), m_JobSystem(jobSystem)
+    : m_Device(device), m_AssetManager(assetManager), m_JobSystem(jobSystem)
 {
     m_UI = std::make_unique<UIManager>(device, assetManager);
     if (jobSystem)
@@ -94,11 +105,13 @@ GameUIHost::GameUIHost(Rendering::IDevice* device, AssetManager* assetManager,
     // would hand every tick over the world to a HUD list instead of to the game.
     m_UI->SetScrollFocusFallbackEnabled(false);
     // Empty root container; per-entity document subtrees mount as its children.
-    m_UI->SetRoot(std::make_unique<UIElement>());
+    EnsureUIRoot(*m_UI);
 }
 
 GameUIHost::~GameUIHost()
 {
+    if (m_WorldSpaceRenderServices)
+        m_WorldSpaceRenderServices->ClearWorldSpaceUIQuadsForOwner(reinterpret_cast<uint64_t>(this));
     if (GameUI::GetHost() == this)
         GameUI::SetHost(nullptr);
 }
@@ -129,29 +142,39 @@ static const std::vector<uint8_t>& ReadDefaultFontBytesCached(const std::string&
     return it->second;
 }
 
-void GameUIHost::ConfigureFonts(const std::filesystem::path& assetsDir)
+static void ConfigureGameUIManager(UIManager& ui,
+                                     AssetManager* assetManager,
+                                     JobSystem::WorkStealingThreadPool* jobSystem,
+                                     const std::filesystem::path& assetsDir)
 {
-    if (!m_AssetManager || !m_UI)
+    if (jobSystem)
+        ui.SetJobSystem(jobSystem);
+    ui.SetDebugKeysEnabled(false);
+    ui.SetOpaquePrePassEnabled(false);
+    ui.SetHudRasterCacheEnabled(true);
+    ui.SetKeyHoverFallbackEnabled(false);
+    ui.SetScrollFocusFallbackEnabled(false);
+    EnsureUIRoot(ui);
+
+    if (!assetManager || assetsDir.empty())
         return;
 
-    auto& reg = m_AssetManager->GetRegistry();
-    // A project without the font uses the copy another mounted source holds: the runtime's staged assets.
-    std::filesystem::path fontPath = assetsDir / kDefaultFontPath;
+    auto& reg = assetManager->GetRegistry();
+    std::filesystem::path fontPath = assetsDir / GameUIHost::kDefaultFontPath;
     std::error_code error;
     if (!std::filesystem::exists(fontPath, error))
-        fontPath = m_AssetManager->ResolveAssetPath(kDefaultFontPath);
+        fontPath = assetManager->ResolveAssetPath(GameUIHost::kDefaultFontPath);
     if (!reg.IsAssetRegistered(fontPath))
         reg.RegisterAsset(fontPath);
     const GUID fontGuid = reg.GetAssetGUID(fontPath);
     const std::string fontPathText = fontPath.string();
     const std::vector<uint8_t>& bytes = ReadDefaultFontBytesCached(fontPathText);
-    if (!m_UI->SetDefaultFontBytes(bytes, fontGuid))
+    if (!ui.SetDefaultFontBytes(bytes, fontGuid))
         Logger::Log::Warning("Game UI: failed to install default font '{}'", fontPath.string());
 
-    // With a job system the faces are read on the engine's file read queue.
-    FileSystem::FileReadQueue* fileReads = m_JobSystem ? EngineCore::GetInstance().GetFileReadQueue() : nullptr;
+    FileSystem::FileReadQueue* fileReads = jobSystem ? EngineCore::GetInstance().GetFileReadQueue() : nullptr;
     auto fontResolver = std::make_shared<GameEngine::Engine::UI::FontResolver>(reg, fileReads);
-    m_UI->SetFontResolver(
+    ui.SetFontResolver(
         [fontResolver](const std::string& family, int weight, FontStyle style, FontVariant variant,
                        UIManager::FontResolveCallback onReady)
         {
@@ -174,7 +197,15 @@ void GameUIHost::ConfigureFonts(const std::filesystem::path& assetsDir)
                     onReady(std::move(r));
                 });
         });
-    m_UI->RequestFontFamily("Roboto");
+    ui.RequestFontFamily("Roboto");
+}
+
+void GameUIHost::ConfigureFonts(const std::filesystem::path& assetsDir)
+{
+    m_FontsAssetsDir = assetsDir;
+    if (!m_AssetManager || !m_UI)
+        return;
+    ConfigureGameUIManager(*m_UI, m_AssetManager, m_JobSystem, assetsDir);
 }
 
 void GameUIHost::SyncFromWorld(ECS::World& world)
@@ -188,11 +219,45 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
 
     if (!m_DocQuery || m_DocQuery->OwnerWorld != &world)
         m_DocQuery = std::make_unique<DocQueryCache>(world);
+
+    std::vector<Engine::Renderer::WorldSpaceUIQuadSubmission> worldSpaceQuads;
+    const float clampedDt = std::min(Time::GetDeltaTime(), kMaxAnimationStepSeconds);
+
     m_DocQuery->Query.Each(
         [&](ECS::EntityHandle e, const Components::UIDocument& doc)
         {
             const uint64_t id = e.Bits();
             SubtreeState& st = m_Subtrees[id];
+            const bool wantWorldSpace = (doc.RenderSpace == Components::UIRenderSpace::WorldSpace);
+            if (st.Root && st.WorldSpace != wantWorldSpace)
+            {
+                UIManager* prevUi = st.WorldSpace ? st.WorldUI.get() : m_UI.get();
+                if (UIElement* prevRoot = prevUi ? prevUi->GetRootElement() : nullptr)
+                {
+                    DropFocusInside(*st.Root);
+                    prevRoot->RemoveChild(st.Root);
+                }
+                st.Root = nullptr;
+                st.LayoutApplied = false;
+                st.StyleApplied = false;
+                st.WorldUI.reset();
+            }
+            st.WorldSpace = wantWorldSpace;
+
+            UIManager* targetUI = m_UI.get();
+            if (st.WorldSpace)
+            {
+                if (!st.WorldUI)
+                {
+                    st.WorldUI = std::make_shared<UIManager>(m_Device, m_AssetManager);
+                    ConfigureGameUIManager(*st.WorldUI, m_AssetManager, m_JobSystem, m_FontsAssetsDir);
+                }
+                targetUI = st.WorldUI.get();
+            }
+            UIElement* hostRoot = targetUI ? targetUI->GetRootElement() : nullptr;
+            if (!targetUI || !hostRoot)
+                return;
+
             if (!st.Root)
             {
                 auto child = std::make_unique<UIElement>();
@@ -201,10 +266,10 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                 // through SyncFromWorld. The handler lives on the container, so it ends
                 // with the subtree.
                 st.Root->RegisterEventHandler(kEventLayoutReconciled, [this](UIEvent&) { ++m_BindGeneration; });
-                root->AddChild(std::move(child));
+                hostRoot->AddChild(std::move(child));
             }
             st.SeenFrame = m_FrameCounter;
-            st.Fullscreen = (doc.RenderMode == Components::UIRenderMode::Fullscreen);
+            st.Fullscreen = !st.WorldSpace && (doc.RenderMode == Components::UIRenderMode::Fullscreen);
 
             // Layering: SortOrder -> CSS z-index on the per-entity container.
             if (st.SortOrder != doc.SortOrder)
@@ -234,7 +299,7 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                     // warn once instead of re-polling the registry every frame forever.
                     if (a->GetType() == AssetType::UILayout)
                     {
-                        if (m_UI->BindLayoutToSubtreeChildrenFromAsset(st.Root, *static_cast<UILayoutAsset*>(a.get())))
+                        if (targetUI->BindLayoutToSubtreeChildrenFromAsset(st.Root, *static_cast<UILayoutAsset*>(a.get())))
                         {
                             st.LayoutApplied = true;
                             ++m_BindGeneration;
@@ -250,15 +315,12 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
             }
 
             // Style (.css): kick an async load on change, poll GetAsset, attach on the
-            // UI thread. Unlike layout (ReconcileChildren diffs), a style swap must
-            // REPLACE: AttachStyleToSubtreeFromAsset only adds sheets (dedup), never
-            // removing the previous style. ClearSubtreeStyle (UIManager owns the
-            // unregister-then-remove order) drops the old style before the new attaches.
+            // UI thread.
             const GUID styleGuid = doc.Style.ToGuid();
             if (st.StyleGuid != styleGuid)
             {
                 if (st.Root) // st.StyleGuid is still the previous GUID here
-                    m_UI->ClearSubtreeStyle(st.Root, st.StyleGuid);
+                    targetUI->ClearSubtreeStyle(st.Root, st.StyleGuid);
                 st.StyleGuid = styleGuid;
                 st.StyleApplied = false;
                 st.StyleFailed = false;
@@ -274,27 +336,19 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                 {
                     if (a->GetType() == AssetType::UIStyle)
                     {
-                        // Defer the attach until @import deps are cached so AttachStyle's
-                        // import resolution doesn't block this render-thread frame; once
-                        // resident the attach is non-blocking. A permanently-failed import
-                        // latches StyleFailed (warn once) instead of re-polling forever.
                         auto* style = static_cast<UIStyleAsset*>(a.get());
-                        switch (m_UI->QueryStyleImports(*style))
+                        switch (targetUI->QueryStyleImports(*style))
                         {
                         case UIManager::StyleImportStatus::Resident:
-                            m_UI->AttachStyleToSubtreeFromAsset(st.Root, *style);
+                            targetUI->AttachStyleToSubtreeFromAsset(st.Root, *style);
                             st.StyleApplied = true;
                             break;
                         case UIManager::StyleImportStatus::Failed:
-                            // A dead @import (deleted/corrupt): attach anyway — the cascade
-                            // builder skips the missing import gracefully and keeps every valid
-                            // sheet — and latch StyleApplied so we stop re-polling (the dead
-                            // import will never resolve). Partial styling beats no styling.
                             Logger::Log::Warning(
                                 "Game UI: UIDocument.Style {} has an @import that failed to load; "
                                 "applying the rest.",
                                 styleGuid.ToString());
-                            m_UI->AttachStyleToSubtreeFromAsset(st.Root, *style);
+                            targetUI->AttachStyleToSubtreeFromAsset(st.Root, *style);
                             st.StyleApplied = true;
                             break;
                         case UIManager::StyleImportStatus::Pending:
@@ -308,6 +362,79 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                         st.StyleFailed = true;
                     }
                 }
+            }
+
+            if (st.WorldSpace)
+            {
+                const UI::WorldUIPanelDimensions dims = UI::ComputeWorldUIPanelDimensions(
+                    doc.PanelWidthMeters, doc.PanelHeightMeters, doc.PixelsPerMeter);
+                st.PanelPixelWidth = dims.PixelWidth;
+                st.PanelPixelHeight = dims.PixelHeight;
+                st.WorldDoubleSided = doc.WorldDoubleSided;
+                st.WorldLit = doc.WorldLit;
+
+                Mathematics::WorldPosition center{};
+                glm::mat3 basis(1.0f);
+                if (const auto* wt = world.GetComponent<Components::WorldTransform>(e))
+                {
+                    center = wt->Position;
+                    basis = wt->Basis.GetGLM();
+                }
+                const Mathematics::Vector3 rightDir =
+                    Mathematics::Vector3{basis[0].x, basis[0].y, basis[0].z}.NormalizeOr(
+                        Mathematics::Vector3{1.0f, 0.0f, 0.0f});
+                const Mathematics::Vector3 upDir =
+                    Mathematics::Vector3{basis[1].x, basis[1].y, basis[1].z}.NormalizeOr(
+                        Mathematics::Vector3{0.0f, 1.0f, 0.0f});
+                const Mathematics::Vector3 fwdDir =
+                    Mathematics::Vector3::Cross(rightDir, upDir).NormalizeOr(
+                        Mathematics::Vector3{0.0f, 0.0f, 1.0f});
+                glm::mat3 orthoBasis(1.0f);
+                orthoBasis[0] = glm::vec3(rightDir.x, rightDir.y, rightDir.z);
+                orthoBasis[1] = glm::vec3(upDir.x, upDir.y, upDir.z);
+                orthoBasis[2] = glm::vec3(fwdDir.x, fwdDir.y, fwdDir.z);
+                const Mathematics::Quaternion rot(glm::quat_cast(orthoBasis));
+
+                st.WorldCenter = center;
+                st.WorldRightDir = rightDir;
+                st.WorldUpDir = upDir;
+                st.WorldPanelDesc = UI::WorldUIPanelDesc{
+                    Mathematics::Vector3{static_cast<float>(center.X), static_cast<float>(center.Y),
+                                         static_cast<float>(center.Z)},
+                    rot,
+                    std::max(doc.PanelWidthMeters, 0.01f),
+                    std::max(doc.PanelHeightMeters, 0.01f),
+                    std::max(doc.PixelsPerMeter, 1.0f),
+                    doc.WorldDoubleSided,
+                };
+
+                st.WorldUI->SetLayoutSizeOverride(dims.PixelWidth, dims.PixelHeight);
+                st.WorldUI->Update(clampedDt, st.WorldInteractive);
+
+                Engine::Renderer::WorldSpaceUIQuadSubmission quad{};
+                quad.EntityBits = id;
+                quad.OwnerToken = reinterpret_cast<uint64_t>(this);
+                quad.CenterWS = center;
+                quad.RightDirWS = rightDir;
+                quad.UpDirWS = upDir;
+                quad.WidthMeters = st.WorldPanelDesc.WidthMeters;
+                quad.HeightMeters = st.WorldPanelDesc.HeightMeters;
+                quad.PixelWidth = dims.PixelWidth;
+                quad.PixelHeight = dims.PixelHeight;
+                quad.DoubleSided = doc.WorldDoubleSided;
+                quad.Lit = doc.WorldLit;
+                std::weak_ptr<UIManager> weakUi = st.WorldUI;
+                quad.RenderPanelFn = [weakUi](Rendering::RenderGraph::RGFrame& frame,
+                                              Rendering::RenderGraph::RGTexture panelRT) -> bool
+                {
+                    if (const std::shared_ptr<UIManager> ui = weakUi.lock())
+                    {
+                        return ui->RenderRG(frame, panelRT, UI::UITargetSpace::LinearSdr(),
+                                            Rendering::RenderGraph::RGLoadOp::Clear);
+                    }
+                    return false;
+                };
+                worldSpaceQuads.push_back(std::move(quad));
             }
         });
 
@@ -324,6 +451,11 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
     // After the sweep: the frame's subtree set is final, so a Fullscreen document
     // that went away this frame no longer suppresses anything.
     ApplyFullscreenOverlaySuppression();
+
+    Engine::Renderer::RenderServices* rs =
+        m_WorldSpaceRenderServices ? m_WorldSpaceRenderServices : EngineCore::GetInstance().GetRenderServices();
+    if (rs)
+        rs->SetWorldSpaceUIQuads(world.GetWorldId(), reinterpret_cast<uint64_t>(this), std::move(worldSpaceQuads));
 
     if (GameUiDiagEnabled() && (m_FrameCounter <= 10 || (m_FrameCounter % 180) == 0))
     {
@@ -406,7 +538,8 @@ void GameUIHost::RemoveSubtree(uint64_t entityId)
 
 GameUIHost::SubtreeMap::iterator GameUIHost::EraseSubtree(SubtreeMap::iterator it)
 {
-    if (UIElement* root = m_UI ? m_UI->GetRootElement() : nullptr; root && it->second.Root)
+    UIManager* ownerUi = it->second.WorldSpace ? it->second.WorldUI.get() : m_UI.get();
+    if (UIElement* root = ownerUi ? ownerUi->GetRootElement() : nullptr; root && it->second.Root)
     {
         DropFocusInside(*it->second.Root);
         root->RemoveChild(it->second.Root);
@@ -773,6 +906,67 @@ void GameUIHost::SyncAndRender(ECS::World* world, Rendering::RenderGraph::RGFram
 {
     SyncDocuments(world);
     UpdateAndRender(frame, target, targetSpace, extentW, extentH);
+}
+
+bool GameUIHost::RouteWorldRayPointer(const Mathematics::Ray3D& worldRay, bool primaryDown, int button)
+{
+    SubtreeState* bestPanel = nullptr;
+    UI::WorldUIRaycastHit bestHit{};
+    for (auto& [id, st] : m_Subtrees)
+    {
+        if (!st.WorldSpace || !st.WorldUI)
+            continue;
+        const UI::WorldUIRaycastHit hit =
+            UI::RaycastWorldUIPanel(worldRay.origin, worldRay.direction, st.WorldPanelDesc);
+        if (hit.Hit && (!bestPanel || hit.Distance < bestHit.Distance))
+        {
+            bestPanel = &st;
+            bestHit = hit;
+        }
+    }
+
+    for (auto& [id, st] : m_Subtrees)
+    {
+        if (!st.WorldSpace || !st.WorldUI || &st == bestPanel)
+            continue;
+        if (st.WorldPrimaryDown)
+        {
+            st.WorldUI->OnMouseButton(button, false);
+            st.WorldPrimaryDown = false;
+        }
+        if (st.WorldInteractive)
+        {
+            st.WorldUI->OnCursorEnter(false);
+            st.WorldInteractive = false;
+        }
+    }
+
+    if (!bestPanel || !bestPanel->WorldUI)
+        return false;
+
+    bestPanel->WorldUI->SetLayoutSizeOverride(bestPanel->PanelPixelWidth, bestPanel->PanelPixelHeight);
+    bestPanel->WorldUI->OnCursorEnter(true);
+    bestPanel->WorldUI->OnMouseMove(bestHit.PixelX, bestHit.PixelY);
+    bestPanel->WorldInteractive = true;
+
+    bool handled = true;
+    if (primaryDown != bestPanel->WorldPrimaryDown)
+    {
+        handled = bestPanel->WorldUI->OnMouseButton(button, primaryDown) || handled;
+        bestPanel->WorldPrimaryDown = primaryDown;
+    }
+    return handled;
+}
+
+bool GameUIHost::RouteWorldRayPointer(const Mathematics::WorldRay& worldRay, bool primaryDown, int button)
+{
+    const Mathematics::Ray3D ray3d{
+        Mathematics::Vector3{static_cast<float>(worldRay.Origin.X),
+                             static_cast<float>(worldRay.Origin.Y),
+                             static_cast<float>(worldRay.Origin.Z)},
+        worldRay.Direction,
+    };
+    return RouteWorldRayPointer(ray3d, primaryDown, button);
 }
 
 } // namespace GameEngine

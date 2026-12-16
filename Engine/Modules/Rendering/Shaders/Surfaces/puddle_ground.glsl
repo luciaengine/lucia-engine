@@ -23,6 +23,7 @@
 // @property float grainStrength "Ground Grain" default=0.3 range=0,1
 
 #include "Includes/water_weather.glsl"
+#include "Includes/water_ripple_pool.glsl"
 #include "Includes/rain_impacts.glsl"
 
 float PuddleField(vec2 p)
@@ -120,7 +121,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 rain = PuddleRain(worldPos, worldRel, Light.uTimeParams.x, dropSize, sIn.positionWS.y);
     vec2 microNormal = GE_WaterRippleNormal(worldRel, weather.xz, waterTime,
                                            Props.waterNormalScale * dropSize);
-    vec2 slope = (rain.xy * Props.rippleStrength + microNormal * Props.waterNormalStrength) * puddle;
+    vec2 poolSlope = GE_SampleWaterRipplePoolSlope(sIn.positionWS);
+    vec2 slope = (rain.xy * Props.rippleStrength + microNormal * Props.waterNormalStrength - poolSlope) * puddle;
     slope *= min(1.0, 0.35 / max(length(slope), 0.0001));
     o.normalWS = normalize(sIn.normalWS + vec3(-slope.x, 0, -slope.y));
     o.baseColor += vec3(0.14, 0.15, 0.16) * rain.w * (1.0 - puddle);

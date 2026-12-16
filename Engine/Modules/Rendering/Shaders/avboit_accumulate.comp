@@ -1,0 +1,76 @@
+#version 450
+
+#include "Includes/avboit_common.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer FragmentBuffer
+{
+    AvboitFragment fragments[];
+} uFragments;
+
+layout(set = 0, binding = 1) uniform sampler2D uOpaqueDepth;
+
+layout(std430, set = 0, binding = 2) readonly buffer BoundsBuffer
+{
+    AvboitPixelBounds bounds[];
+} uBounds;
+
+layout(std430, set = 0, binding = 3) buffer VoxelBuffer
+{
+    AvboitVoxel voxels[];
+} uVoxels;
+
+layout(push_constant) uniform AvboitDispatchPC
+{
+    uint width;
+    uint height;
+    uint fragmentCount;
+    uint slabCount;
+    float nearPlane;
+    float farPlane;
+    float minOpacity;
+    uint _pad0;
+} pc;
+
+void main()
+{
+    const uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.fragmentCount)
+        return;
+
+    const AvboitFragment frag = uFragments.fragments[idx];
+    if (frag.pixelX >= pc.width || frag.pixelY >= pc.height ||
+        frag.alpha <= pc.minOpacity || frag.linearDepth <= 0.0)
+        return;
+
+    const float rawDepth = texelFetch(uOpaqueDepth, ivec2(int(frag.pixelX), int(frag.pixelY)), 0).r;
+    const float opaqueZ = GE_AvboitLinearizeReverseZ(rawDepth, pc.nearPlane, pc.farPlane);
+    if (frag.linearDepth >= opaqueZ)
+        return;
+
+    const uint pixelIdx = frag.pixelY * pc.width + frag.pixelX;
+    const AvboitPixelBounds b = uBounds.bounds[pixelIdx];
+    if (b.fragmentCount == 0u)
+        return;
+
+    const float minZ = uintBitsToFloat(~b.invMinDepthBits);
+    const float maxZ = uintBitsToFloat(b.maxDepthBits);
+    const uint slab = GE_AvboitMapSlab(frag.linearDepth, minZ, maxZ, pc.slabCount);
+    const uint vIdx = pixelIdx * pc.slabCount + slab;
+
+    const float a = clamp(frag.alpha, 0.0, 0.9999);
+    const float tau = -log(max(1.0 - a, 1e-4));
+
+    const uint qR = uint(clamp(frag.colorR * a * kAvboitRadianceScale, 0.0, 268435456.0));
+    const uint qG = uint(clamp(frag.colorG * a * kAvboitRadianceScale, 0.0, 268435456.0));
+    const uint qB = uint(clamp(frag.colorB * a * kAvboitRadianceScale, 0.0, 268435456.0));
+    const uint qTau = uint(clamp(tau * kAvboitTauScale, 0.0, 268435456.0));
+    const uint qAlpha = uint(clamp(a * kAvboitAlphaScale, 0.0, 268435456.0));
+
+    atomicAdd(uVoxels.voxels[vIdx].premulR, qR);
+    atomicAdd(uVoxels.voxels[vIdx].premulG, qG);
+    atomicAdd(uVoxels.voxels[vIdx].premulB, qB);
+    atomicAdd(uVoxels.voxels[vIdx].opticalDepth, qTau);
+    atomicAdd(uVoxels.voxels[vIdx].sumAlpha, qAlpha);
+}

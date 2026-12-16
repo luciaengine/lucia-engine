@@ -56,6 +56,8 @@
 #include "Components/Rendering/PostProcessEffects/ExposureAdjustmentEffect.h"
 #include "Components/Rendering/PostProcessEffects/FastBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
+#include "Components/Rendering/PostProcessEffects/LocalExposureEffect.h"
+#include "Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h"
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeatDistortionEffect.h"
@@ -365,6 +367,25 @@ constexpr EffectFieldIO kMotionBlurIO[]{
     {.FieldName = "DepthWeight", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
 };
 
+constexpr EffectFieldIO kLocalExposureIO[]{
+    {.FieldName = "HighlightContrast", .HasClamp = true, .ClampMin = Components::LocalExposureEffect::kContrastMin, .ClampMax = Components::LocalExposureEffect::kContrastMax},
+    {.FieldName = "ShadowContrast", .HasClamp = true, .ClampMin = Components::LocalExposureEffect::kContrastMin, .ClampMax = Components::LocalExposureEffect::kContrastMax},
+    {.FieldName = "DetailStrength", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::LocalExposureEffect::kDetailStrengthMax},
+    {.FieldName = "BlurredLuminanceBlend", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::LocalExposureEffect::kBlurredLuminanceBlendMax},
+    {.FieldName = "MiddleGrey", .HasClamp = true, .ClampMin = Components::LocalExposureEffect::kMiddleGreyMin, .ClampMax = Components::LocalExposureEffect::kMiddleGreyMax},
+};
+
+constexpr EffectFieldIO kSubsurfaceScatteringIO[]{
+    {.FieldName = "ScatterScale", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::SubsurfaceScatteringEffect::kScatterScaleMax},
+    {.FieldName = "MeanFreePathR", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMeanFreePathMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMeanFreePathMax},
+    {.FieldName = "MeanFreePathG", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMeanFreePathMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMeanFreePathMax},
+    {.FieldName = "MeanFreePathB", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMeanFreePathMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMeanFreePathMax},
+    {.FieldName = "DepthFalloff", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kDepthFalloffMin, .ClampMax = Components::SubsurfaceScatteringEffect::kDepthFalloffMax},
+    {.FieldName = "MaxDepthDeltaMeters", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMaxDepthDeltaMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMaxDepthDeltaMax},
+    {.FieldName = "MaxScreenRadiusPixels", .HasClamp = true, .ClampMin = Components::SubsurfaceScatteringEffect::kMaxScreenRadiusMin, .ClampMax = Components::SubsurfaceScatteringEffect::kMaxScreenRadiusMax},
+    {.FieldName = "HalfKernelTaps", .HasClamp = true, .ClampMin = static_cast<float>(Components::SubsurfaceScatteringEffect::kHalfKernelTapsMin), .ClampMax = static_cast<float>(Components::SubsurfaceScatteringEffect::kHalfKernelTapsMax)},
+};
+
 constexpr EffectFieldIO kRainSettingsIO[]{
     {.FieldName = "LensRainIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
     {.FieldName = "WaterDropSize", .HasClamp = true, .ClampMin = 0.25f, .ClampMax = 2.0f},
@@ -516,6 +537,10 @@ constexpr EffectFieldIO kPathTracingIO[]{
      .HasClamp = true,
      .ClampMin = 1.0f,
      .ClampMax = Components::PathTracingEffect::kRadianceClampMax},
+    {.FieldName = "InteractiveResolutionScale",
+     .HasClamp = true,
+     .ClampMin = Components::PathTracingEffect::kInteractiveScaleMin,
+     .ClampMax = Components::PathTracingEffect::kInteractiveScaleMax},
 };
 
 constexpr EffectFieldIO kDepthPixelationIO[]{
@@ -878,6 +903,26 @@ constexpr EffectSettingsField kMotionBlurSettings[]{
     PP_SETTING("motionBlurDepthWeight", MotionBlurDepthWeight),
 };
 
+constexpr EffectSettingsField kLocalExposureSettings[]{
+    PP_SETTING("localExposureHighlightContrast", LocalExposureHighlightContrast),
+    PP_SETTING("localExposureShadowContrast", LocalExposureShadowContrast),
+    PP_SETTING("localExposureDetailStrength", LocalExposureDetailStrength),
+    PP_SETTING("localExposureBlurredLuminanceBlend", LocalExposureBlurredLuminanceBlend),
+    PP_SETTING("localExposureMiddleGrey", LocalExposureMiddleGrey),
+};
+
+constexpr EffectSettingsField kSubsurfaceScatteringSettings[]{
+    PP_SETTING("subsurfaceScatterScale", SubsurfaceScatterScale),
+    PP_SETTING("subsurfaceMeanFreePathR", SubsurfaceMeanFreePathR),
+    PP_SETTING("subsurfaceMeanFreePathG", SubsurfaceMeanFreePathG),
+    PP_SETTING("subsurfaceMeanFreePathB", SubsurfaceMeanFreePathB),
+    PP_SETTING("subsurfaceDepthFalloff", SubsurfaceDepthFalloff),
+    PP_SETTING("subsurfaceMaxDepthDeltaMeters", SubsurfaceMaxDepthDeltaMeters),
+    PP_SETTING("subsurfaceMaxScreenRadiusPixels", SubsurfaceMaxScreenRadiusPixels),
+    PP_FIELD("subsurfaceHalfKernelTaps", SubsurfaceHalfKernelTaps,
+             SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
+};
+
 constexpr EffectSettingsField kHeatDistortionSettings[]{
     PP_SETTING("heatDistortionStrength", HeatDistortionStrength),
     PP_SETTING("heatDistortionSpeed", HeatDistortionSpeed),
@@ -1045,6 +1090,7 @@ constexpr EffectSettingsField kVolumetricCloudsSettings[]{
     PP_BLEND_IN(CloudsBaseSpeed, VolumetricClouds),
     PP_BLEND_IN(CloudsDetailSpeed, VolumetricClouds),
     PP_BLEND_IN(CloudsHistoryWeight, VolumetricClouds),
+    PP_BLEND_IN(CloudsQuality, VolumetricClouds),
 };
 
 // Volumetric fog is consumed through ToVolumetricFogSettings / the froxel UBO,
@@ -1193,6 +1239,12 @@ constexpr EffectSettingsGate kFastBlurGates[]{
 };
 constexpr EffectSettingsGate kMotionBlurGates[]{
     {"motionBlurActive", [](const PPS& s) { return s.IsMotionBlurActive(); }},
+};
+constexpr EffectSettingsGate kLocalExposureGates[]{
+    {"localExposureActive", [](const PPS& s) { return s.IsLocalExposureActive(); }},
+};
+constexpr EffectSettingsGate kSubsurfaceScatteringGates[]{
+    {"subsurfaceScatteringActive", [](const PPS& s) { return s.IsSubsurfaceScatteringActive(); }},
 };
 constexpr EffectSettingsGate kHeatDistortionGates[]{
     {"heatDistortionActive", [](const PPS& s) { return s.IsHeatDistortionActive(); }},
@@ -1676,6 +1728,94 @@ void RegisterBuiltInPostProcessEffectDescriptors()
         },
     });
     Registry::Register({
+        .Type = RegisterEffectComponent<LocalExposureEffect>(),
+        .ComponentName = "LocalExposureEffect",
+        .DisplayName = "Local Exposure",
+        .Description = "Spatially-varying bilateral-grid exposure adaptation and detail preservation",
+        .IconPath = "Icons/PostFX/LocalExposure.svg",
+        .FieldIO = kLocalExposureIO,
+        .SettingsFields = kLocalExposureSettings,
+        .Gates = kLocalExposureGates,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* le = world.GetComponent<GameEngine::Components::LocalExposureEffect>(entity);
+                le && le->Enabled)
+            {
+                out.Settings.LocalExposureHighlightContrast =
+                    std::clamp(le->HighlightContrast, GameEngine::Components::LocalExposureEffect::kContrastMin,
+                               GameEngine::Components::LocalExposureEffect::kContrastMax);
+                out.Settings.LocalExposureShadowContrast =
+                    std::clamp(le->ShadowContrast, GameEngine::Components::LocalExposureEffect::kContrastMin,
+                               GameEngine::Components::LocalExposureEffect::kContrastMax);
+                out.Settings.LocalExposureDetailStrength =
+                    std::clamp(le->DetailStrength, 0.0f,
+                               GameEngine::Components::LocalExposureEffect::kDetailStrengthMax);
+                out.Settings.LocalExposureBlurredLuminanceBlend =
+                    std::clamp(le->BlurredLuminanceBlend, 0.0f,
+                               GameEngine::Components::LocalExposureEffect::kBlurredLuminanceBlendMax);
+                out.Settings.LocalExposureMiddleGrey =
+                    std::clamp(le->MiddleGrey, GameEngine::Components::LocalExposureEffect::kMiddleGreyMin,
+                               GameEngine::Components::LocalExposureEffect::kMiddleGreyMax);
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<SubsurfaceScatteringEffect>(),
+        .ComponentName = "SubsurfaceScatteringEffect",
+        .DisplayName = "Subsurface Scattering",
+        .Description = "Separable Burley normalized diffusion screen-space subsurface scattering",
+        .IconPath = "Icons/PostFX/SubsurfaceScattering.svg",
+        .FieldIO = kSubsurfaceScatteringIO,
+        .SettingsFields = kSubsurfaceScatteringSettings,
+        .Gates = kSubsurfaceScatteringGates,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* sss = world.GetComponent<GameEngine::Components::SubsurfaceScatteringEffect>(entity);
+                sss && sss->Enabled)
+            {
+                out.Settings.SubsurfaceScatterScale =
+                    std::clamp(sss->ScatterScale, 0.0f,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kScatterScaleMax);
+                out.Settings.SubsurfaceMeanFreePathR =
+                    std::clamp(sss->MeanFreePathR,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMeanFreePathMin,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMeanFreePathMax);
+                out.Settings.SubsurfaceMeanFreePathG =
+                    std::clamp(sss->MeanFreePathG,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMeanFreePathMin,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMeanFreePathMax);
+                out.Settings.SubsurfaceMeanFreePathB =
+                    std::clamp(sss->MeanFreePathB,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMeanFreePathMin,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMeanFreePathMax);
+                out.Settings.SubsurfaceDepthFalloff =
+                    std::clamp(sss->DepthFalloff,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kDepthFalloffMin,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kDepthFalloffMax);
+                out.Settings.SubsurfaceMaxDepthDeltaMeters =
+                    std::clamp(sss->MaxDepthDeltaMeters,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMaxDepthDeltaMin,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMaxDepthDeltaMax);
+                out.Settings.SubsurfaceMaxScreenRadiusPixels =
+                    std::clamp(sss->MaxScreenRadiusPixels,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMaxScreenRadiusMin,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kMaxScreenRadiusMax);
+                out.Settings.SubsurfaceHalfKernelTaps =
+                    std::clamp(sss->HalfKernelTaps,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kHalfKernelTapsMin,
+                               GameEngine::Components::SubsurfaceScatteringEffect::kHalfKernelTapsMax);
+            }
+        },
+    });
+    Registry::Register({
         .Type = RegisterEffectComponent<RainSettingsEffect>(),
         .ComponentName = "RainSettingsEffect",
         .DisplayName = "Rain & Water",
@@ -2142,6 +2282,15 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     pt->SkyIntensity, 0.05f, Components::PathTracingEffect::kSkyIntensityMax);
                 out.PathTracing.RadianceClamp = std::clamp(
                     pt->RadianceClamp, 1.0f, Components::PathTracingEffect::kRadianceClampMax);
+                out.PathTracing.AdaptiveResolution = pt->AdaptiveResolution;
+                out.PathTracing.InteractiveResolutionScale = std::clamp(
+                    pt->InteractiveResolutionScale,
+                    Components::PathTracingEffect::kInteractiveScaleMin,
+                    Components::PathTracingEffect::kInteractiveScaleMax);
+                out.PathTracing.RadianceCache = pt->RadianceCache;
+                out.PathTracing.RestirGi = pt->RestirGi;
+                out.PathTracing.CheckerboardTracing = pt->CheckerboardTracing;
+                out.PathTracing.HybridGBufferPrimary = pt->HybridGBufferPrimary;
             }
         },
     });
@@ -2420,6 +2569,8 @@ void RegisterBuiltInPostProcessEffectDescriptors()
             s.CloudsBaseSpeed = clouds->BaseSpeed;
             s.CloudsDetailSpeed = clouds->DetailSpeed;
             s.CloudsHistoryWeight = std::clamp(clouds->HistoryWeight, 0.0f, 0.98f);
+            s.CloudsQuality = std::clamp(static_cast<int32>(clouds->Quality), 0,
+                                         Components::VolumetricClouds::kQualityLast);
         },
         .NeutralizeSettings =
             +[](Engine::Renderer::PostProcessSettings& settings)

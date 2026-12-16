@@ -2665,6 +2665,42 @@ bool VulkanDevice::CreateLogicalDevice()
         enabled13.pNext = &meshFeatures;
     }
 
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR vrsFeatures{};
+    vrsFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+    bool vrsExtEnabled = false;
+    if (m_DeviceProperties.apiVersion >= VK_API_VERSION_1_2 &&
+        CheckExtensionSupport(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME))
+    {
+        VkPhysicalDeviceFragmentShadingRateFeaturesKHR supportedVrs{};
+        supportedVrs.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+        VkPhysicalDeviceFeatures2 vrsFeatureQuery{};
+        vrsFeatureQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        vrsFeatureQuery.pNext = &supportedVrs;
+        vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &vrsFeatureQuery);
+
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR vrsProps{};
+        vrsProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR;
+        VkPhysicalDeviceProperties2 vrsPropsQuery{};
+        vrsPropsQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        vrsPropsQuery.pNext = &vrsProps;
+        vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &vrsPropsQuery);
+
+        if (supportedVrs.pipelineFragmentShadingRate == VK_TRUE)
+        {
+            vrsExtEnabled = true;
+            vrsFeatures.pipelineFragmentShadingRate = VK_TRUE;
+            vrsFeatures.attachmentFragmentShadingRate = supportedVrs.attachmentFragmentShadingRate;
+            vrsFeatures.pNext = enabled13.pNext;
+            enabled13.pNext = &vrsFeatures;
+            m_VrsTileWidth = vrsProps.minFragmentShadingRateAttachmentTexelSize.width > 0
+                                 ? vrsProps.minFragmentShadingRateAttachmentTexelSize.width
+                                 : 16u;
+            m_VrsTileHeight = vrsProps.minFragmentShadingRateAttachmentTexelSize.height > 0
+                                  ? vrsProps.minFragmentShadingRateAttachmentTexelSize.height
+                                  : 16u;
+        }
+    }
+
     enabled13.synchronization2 = supported13.synchronization2;
     enabled13.dynamicRendering = supported13.dynamicRendering;
     // We compile shaders to SPIR-V 1.6, where glslang lowers `discard` to
@@ -2997,6 +3033,10 @@ bool VulkanDevice::CreateLogicalDevice()
     {
         deviceExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
     }
+    if (vrsExtEnabled)
+    {
+        deviceExtensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    }
     if (m_Capabilities.supportsDescriptorBuffer)
     {
         deviceExtensions.push_back(VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
@@ -3076,11 +3116,17 @@ bool VulkanDevice::CreateLogicalDevice()
     m_FragmentDemoteEnabledAtInit = result == VK_SUCCESS && m_DeviceProperties.apiVersion >= VK_API_VERSION_1_3 &&
                                     enabled13.shaderDemoteToHelperInvocation == VK_TRUE;
     m_FragmentPrimitiveIdEnabledAtInit = result == VK_SUCCESS && deviceFeatures.geometryShader == VK_TRUE;
+    m_FragmentShadingRateEnabledAtInit = (result == VK_SUCCESS) && vrsExtEnabled;
+    m_FragmentShadingRateImageEnabledAtInit =
+        m_FragmentShadingRateEnabledAtInit && (vrsFeatures.attachmentFragmentShadingRate == VK_TRUE);
     if (result != VK_SUCCESS)
     {
         m_DlssDeviceExtensions = false;
         m_FsrShadersEnabled = false;
         meshShaderEnabled = false;
+        vrsExtEnabled = false;
+        m_FragmentShadingRateEnabledAtInit = false;
+        m_FragmentShadingRateImageEnabledAtInit = false;
         Logger::Log::Error("Failed to create logical device: {} ({})", VkResultToString(result), (int)result);
         Logger::Log::Error("API version: {}.{}.{}",
                            (int)VK_VERSION_MAJOR(m_DeviceProperties.apiVersion),
@@ -3302,6 +3348,14 @@ bool VulkanDevice::CreateLogicalDevice()
     m_FpCmdDrawMeshTasksIndirectEXT = m_SupportsMeshShaderEXT
         ? reinterpret_cast<PFN_vkCmdDrawMeshTasksIndirectEXT>(vkGetDeviceProcAddr(m_Device, "vkCmdDrawMeshTasksIndirectEXT"))
         : nullptr;
+    m_FpCmdSetFragmentShadingRateKHR = m_FragmentShadingRateEnabledAtInit
+        ? reinterpret_cast<PFN_vkCmdSetFragmentShadingRateKHR>(vkGetDeviceProcAddr(m_Device, "vkCmdSetFragmentShadingRateKHR"))
+        : nullptr;
+    if (!m_FpCmdSetFragmentShadingRateKHR)
+    {
+        m_FragmentShadingRateEnabledAtInit = false;
+        m_FragmentShadingRateImageEnabledAtInit = false;
+    }
 #ifdef VK_EXT_HDR_METADATA_EXTENSION_NAME
     m_FpSetHdrMetadataEXT = m_HdrMetadataExtEnabled
         ? reinterpret_cast<PFN_vkSetHdrMetadataEXT>(vkGetDeviceProcAddr(m_Device, "vkSetHdrMetadataEXT"))
@@ -3682,6 +3736,13 @@ void VulkanDevice::QueryDeviceCapabilities()
 
     // Basic capabilities - check for extensions
     m_Capabilities.supportsMeshShaders = m_SupportsMeshShaderEXT;
+    m_Capabilities.supportsVariableRateShading = m_FragmentShadingRateEnabledAtInit;
+    m_Capabilities.supportsVariableRateShadingImage = m_FragmentShadingRateImageEnabledAtInit;
+    if (m_FragmentShadingRateImageEnabledAtInit)
+    {
+        m_Capabilities.vrsTileWidth = m_VrsTileWidth;
+        m_Capabilities.vrsTileHeight = m_VrsTileHeight;
+    }
     if (m_FragmentPrimitiveIdEnabledAtInit && m_SupportsDrawIndirectCount &&
         m_DeviceFeatures.drawIndirectFirstInstance && m_Capabilities.supportsBufferDeviceAddress &&
         m_DeviceProperties.apiVersion >= VK_API_VERSION_1_3 &&
@@ -4908,6 +4969,11 @@ TextureHandle VulkanDevice::CreateTexture(const TextureDesc& desc)
     if (desc.usage & static_cast<uint32_t>(TextureUsage::UnorderedAccess))
     {
         vkUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    }
+    if ((desc.usage & static_cast<uint32_t>(TextureUsage::ShadingRateImage)) &&
+        m_Capabilities.supportsVariableRateShadingImage)
+    {
+        vkUsage |= VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
     }
     // Explicit transfer usage flags
     if (desc.usage & static_cast<uint32_t>(TextureUsage::TransferSrc))

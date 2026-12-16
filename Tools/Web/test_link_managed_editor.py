@@ -10,13 +10,12 @@ import link_managed_editor as linker
 
 
 class EditorPreloadTests(unittest.TestCase):
-    def test_split_keeps_ordered_bytes_in_each_preload(self):
+    def test_verify_editor_data_stages_single_archive(self):
         metadata = {
             "files": [
-                {"filename": "/.Cache/Shaders/a/program.shaderpkg", "start": 0, "end": 2},
-                {"filename": "/Assets/UI/a.css", "start": 2e0, "end": 5},
-                {"filename": "/.Cache/Shaders/index.bin", "start": 5, "end": 8},
-                {"filename": "/SeedProject/WebSmoke/test", "start": 8, "end": 9},
+                {"filename": "/Assets/UI/a.css", "start": 0, "end": 3},
+                {"filename": "/.Cache/Shaders/program-index.bin", "start": 3, "end": 6},
+                {"filename": "/SeedProject/WebSmoke/test", "start": 6, "end": 9},
             ],
             "remote_package_size": 9,
         }
@@ -24,21 +23,34 @@ class EditorPreloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             archive = directory / "sdk.data"
-            archive.write_bytes(b"abCSSIDXZ")
-            rewritten = linker.split_editor_data(source, archive, directory)
-            self.assertEqual(archive.read_bytes(), b"abCSSIDXZ")
-            self.assertEqual((directory / "dotnet.native.data").read_bytes(), b"CSSZ")
-            self.assertEqual((directory / "dotnet.native.shaders.data").read_bytes(), b"abIDX")
+            archive.write_bytes(b"CSSIDXTOP")
+            self.assertEqual(linker.verify_editor_data(source, archive, directory), source)
+            self.assertEqual((directory / "dotnet.native.data").read_bytes(), b"CSSIDXTOP")
 
-        decoder = json.JSONDecoder()
-        calls = rewritten.splitlines()
-        startup, _ = decoder.raw_decode(calls[0].removeprefix("  loadPackage("))
-        shaders, end = decoder.raw_decode(calls[1].removeprefix("  loadPackage("))
-        self.assertEqual(calls[1].removeprefix("  loadPackage(")[end:], ', "dotnet.native.shaders.data");')
-        self.assertEqual([(f["start"], f["end"]) for f in startup["files"]], [(0, 3), (3, 4)])
-        self.assertEqual([(f["start"], f["end"]) for f in shaders["files"]], [(0, 2), (2, 5)])
-        self.assertEqual(startup["remote_package_size"], 4)
-        self.assertEqual(shaders["remote_package_size"], 5)
+    def test_stage_shader_programs_copies_and_prunes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp) / "cache"
+            dest = Path(temp) / "dest"
+            (cache / "aaaa").mkdir(parents=True)
+            (cache / "aaaa/program.shaderpkg").write_bytes(b"pkgA")
+            dest.mkdir()
+            (dest / "stale.shaderpkg").write_bytes(b"old")
+            linker.stage_shader_programs(cache, dest)
+            self.assertEqual((dest / "aaaa.shaderpkg").read_bytes(), b"pkgA")
+            self.assertFalse((dest / "stale.shaderpkg").exists())
+
+    def test_refuses_split_or_mismatched_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            archive = directory / "sdk.data"
+            archive.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "does not match the data file"):
+                linker.verify_editor_data(
+                    '  loadPackage({"files":[{"filename":"/a","start":0,"end":1}],"remote_package_size":1});',
+                    archive, directory)
+            self.assertFalse((directory / "dotnet.native.data").exists())
+            with self.assertRaisesRegex(ValueError, "Expected one .NET editor preload package"):
+                linker.verify_editor_data("  loadPackage({});\n  loadPackage({});", archive, directory)
 
     def test_defer_preserves_browser_script_assembly_names_and_hashes(self):
         compiler = [
@@ -47,31 +59,49 @@ class EditorPreloadTests(unittest.TestCase):
                          "EntitySystemGenerator", "GameEngine.Scripting.Web")
         ]
         host = {"virtualPath": "Lucia.Web.Editor.wasm", "name": "Lucia.Web.Editor.host.wasm"}
+        runtime = {"virtualPath": "System.Runtime.wasm", "name": "System.Runtime.fp.wasm"}
+        deferred_bcl = {"virtualPath": "System.Xml.wasm", "name": "System.Xml.fp.wasm"}
         other = {"virtualPath": "Other.wasm", "name": "Other.fingerprint.wasm"}
-        resources = {"assembly": [host, *reversed(compiler)], "lazyAssembly": [other], "hash": "sha256-resources"}
+        resources = {
+            "assembly": [host, runtime, deferred_bcl, *reversed(compiler)],
+            "lazyAssembly": [other],
+            "hash": "sha256-resources",
+        }
         config = json.dumps({"resources": resources})
         prefix, suffix = "configure(/*json-start*/", "/*json-end*/);"
         rewritten = linker.defer_script_compiler(prefix + config + suffix)
         self.assertTrue(rewritten.startswith(prefix))
         self.assertTrue(rewritten.endswith(suffix))
         self.assertEqual(json.loads(rewritten[len(prefix):-len(suffix)]), {
-            "resources": {"assembly": [host], "lazyAssembly": [other], "hash": "sha256-resources"},
-            "luciaScriptCompiler": compiler,
+            "resources": {"assembly": [host, runtime], "lazyAssembly": [other], "hash": "sha256-resources"},
+            "luciaScriptCompiler": [deferred_bcl, *compiler],
         })
+
+    def test_preload_tags_include_boot_modules_wasm_and_data(self):
+        boot = {
+            "resources": {
+                "jsModuleRuntime": [{"name": "dotnet.runtime.rt1.js"}],
+                "jsModuleNative": [{"name": "dotnet.native.nv1.js"}],
+                "wasmNative": [{"name": "dotnet.native.nv1.wasm"}],
+            }
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            framework = Path(temp)
+            (framework / "dotnet.js").write_text(f"/*json-start*/{json.dumps(boot)}/*json-end*/")
+            (framework / "dotnet.native.data").write_bytes(b"pkg")
+            tags = linker.preload_tags(framework)
+        self.assertEqual(tags.splitlines(), [
+            '<link rel="modulepreload" href="WebEditorManaged.mjs">',
+            '<link rel="modulepreload" href="_framework/dotnet.js">',
+            '<link rel="modulepreload" href="_framework/dotnet.runtime.rt1.js">',
+            '<link rel="modulepreload" href="_framework/dotnet.native.nv1.js">',
+            '<link rel="preload" href="_framework/dotnet.native.nv1.wasm" as="fetch" crossorigin="anonymous">',
+            '<link rel="preload" href="_framework/dotnet.native.data" as="fetch" crossorigin="anonymous">',
+        ])
 
     def test_defer_refuses_an_incomplete_browser_script_compiler(self):
         with self.assertRaisesRegex(ValueError, "missing a browser script compiler assembly"):
             linker.defer_script_compiler('/*json-start*/{"resources":{"assembly":[]}}/*json-end*/')
-
-    def test_refuses_wrong_archive_size(self):
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            archive = directory / "sdk.data"
-            archive.write_bytes(b"wrong")
-            with self.assertRaisesRegex(ValueError, "does not match the data file"):
-                linker.split_editor_data(
-                    '  loadPackage({"files":[],"remote_package_size":1});', archive, directory)
-            self.assertEqual(list(directory.iterdir()), [archive])
 
 
 @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the emitted runtime")
@@ -129,7 +159,7 @@ globalThis.setTimeout = (resolve, ms) => { timers.push(ms); resolve(); };
         init = window.split("bool Window::Initialize()", 1)[1]
         self.assertLess(init.index("GeWebInstallPasteHandler("), init.index("glfwInit()"))
         install = window.split("GeWebInstallPasteHandler, (int primaryModifier), {", 1)[1].split("\n});", 1)[0]
-        clipboard = (platform / "Clipboard_Web.cpp").read_text()
+        clipboard = (platform / "Clipboard/Clipboard_Web.cpp").read_text()
         read = clipboard.split("GeWebClipboardRead, (), {", 1)[1].split("\n});", 1)[0]
         write = clipboard.split("GeWebClipboardWrite, (const char* utf8), {", 1)[1].split("\n});", 1)[0]
         script = """

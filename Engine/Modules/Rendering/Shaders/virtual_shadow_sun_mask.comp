@@ -5,6 +5,8 @@
 // camera, so each world pass fragment reads one texel instead of the kernel taps.
 // The normal offset bias uses the geometric normal from the depth, not the shaded normal.
 
+#define GE_VIRTUAL_SHADOW_MINMAX 1
+
 #include "Includes/screen_position.glsl"
 #include "Includes/shadow_data.glsl"
 #include "Includes/shadow_pcss_taps.glsl"

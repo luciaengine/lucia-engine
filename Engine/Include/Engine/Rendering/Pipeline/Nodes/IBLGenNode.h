@@ -40,8 +40,10 @@ class IBLGenNode final : public IRenderPipelineNode
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
+    bool EnsureBrdfPipeline(GameEngine::Rendering::IDevice& device);
     // One-shot bake of the 512x512 split-sum BRDF LUT (environment-independent).
     void ScheduleBrdfLutBake(Rendering::RenderGraph::RGFrame& frame,
                              GameEngine::Rendering::IDevice& device,

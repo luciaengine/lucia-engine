@@ -5,6 +5,7 @@
 #include "ProceduralMaterial/MaterialGraphExporter.h"
 
 #include "Image/Encode.h"
+#include "Mathematics/Interpolation.h"
 
 #include <nlohmann/json.hpp>
 
@@ -19,15 +20,15 @@ namespace
 
 uint8 LinearToSrgbByte(float32 v)
 {
-    const float32 c = std::clamp(v, 0.0f, 1.0f);
+    const float32 c = Math::Clamp01(v);
     const float32 s = c <= 0.0031308f ? (c * 12.92f)
                                       : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
-    return static_cast<uint8>(std::lround(std::clamp(s, 0.0f, 1.0f) * 255.0f));
+    return static_cast<uint8>(std::lround(Math::Clamp01(s) * 255.0f));
 }
 
 uint8 LinearToByte(float32 v)
 {
-    return static_cast<uint8>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+    return static_cast<uint8>(std::lround(Math::Clamp01(v) * 255.0f));
 }
 
 bool WriteRgbaBufferPng(const std::filesystem::path& path, const MaterialImageBuffer& buf,
@@ -38,12 +39,12 @@ bool WriteRgbaBufferPng(const std::filesystem::path& path, const MaterialImageBu
     {
         for (uint32 x = 0; x < buf.Width; ++x)
         {
-            const auto c = buf.ColorAt(x, y);
+            const ColorLinear c = buf.ColorAt(x, y);
             const size_t dst = (static_cast<size_t>(y) * buf.Width + x) * 4u;
-            rgba[dst + 0u] = encodeSrgb ? LinearToSrgbByte(c[0]) : LinearToByte(c[0]);
-            rgba[dst + 1u] = encodeSrgb ? LinearToSrgbByte(c[1]) : LinearToByte(c[1]);
-            rgba[dst + 2u] = encodeSrgb ? LinearToSrgbByte(c[2]) : LinearToByte(c[2]);
-            rgba[dst + 3u] = LinearToByte(c[3]);
+            rgba[dst + 0u] = encodeSrgb ? LinearToSrgbByte(c.r) : LinearToByte(c.r);
+            rgba[dst + 1u] = encodeSrgb ? LinearToSrgbByte(c.g) : LinearToByte(c.g);
+            rgba[dst + 2u] = encodeSrgb ? LinearToSrgbByte(c.b) : LinearToByte(c.b);
+            rgba[dst + 3u] = LinearToByte(c.a);
         }
     }
     return Image::WritePngFile(path, rgba, buf.Width, buf.Height);
@@ -103,16 +104,19 @@ bool ExportMaterialGraph(const CompiledMaterialGraph& graph, const std::filesyst
 
     nlohmann::json matJson;
     matJson["name"] = graph.Name;
-    matJson["baseColorFactor"] = graph.Material.BaseColor;
+    matJson["baseColorFactor"] = {graph.Material.BaseColor.r, graph.Material.BaseColor.g,
+                                  graph.Material.BaseColor.b, graph.Material.BaseColor.a};
     matJson["metallicFactor"] = graph.Material.Metallic;
     matJson["roughnessFactor"] = graph.Material.Roughness;
-    matJson["emissiveFactor"] = graph.Material.Emissive;
+    matJson["emissiveFactor"] = {graph.Material.Emissive.x, graph.Material.Emissive.y,
+                                 graph.Material.Emissive.z};
     matJson["emissiveStrength"] = graph.Material.EmissiveStrength;
     matJson["normalScale"] = graph.Material.NormalScale;
     matJson["occlusionStrength"] = graph.Material.OcclusionStrength;
     matJson["alphaCutoff"] = graph.Material.AlphaCutoff;
     matJson["doubleSided"] = graph.Material.DoubleSided;
-    matJson["worldSizeMeters"] = graph.Material.WorldSizeMeters;
+    matJson["worldSizeMeters"] = {graph.Material.WorldSizeMeters.x,
+                                  graph.Material.WorldSizeMeters.y};
 
     if (!maps.BaseColor.Empty())
     {
@@ -220,11 +224,8 @@ bool BakeMaterialGraphFile(const std::filesystem::path& graphJsonPath,
 
     std::string baseName = graphJsonPath.stem().string();
     static constexpr std::string_view kFmatSuffix = ".fmat";
-    if (baseName.size() > kFmatSuffix.size() &&
-        baseName.compare(baseName.size() - kFmatSuffix.size(), kFmatSuffix.size(), kFmatSuffix) == 0)
-    {
+    if (baseName.size() > kFmatSuffix.size() && std::string_view(baseName).ends_with(kFmatSuffix))
         baseName.erase(baseName.size() - kFmatSuffix.size());
-    }
     if (baseName.empty())
         baseName = "material";
 

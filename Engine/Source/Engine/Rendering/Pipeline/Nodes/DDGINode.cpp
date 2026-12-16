@@ -52,4 +52,15 @@ void DDGINode::Declare(RenderPipelineInstance& /*instance*/, const PipelineDecla
     feature.DeclareProbePasses(ctx.Frame, ctx.Services, ctx.DeltaTimeSeconds, anyBlasBecameReady);
 }
 
+void DDGINode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    auto* feature = ahead.Services.GetFeature<Engine::Renderer::DDGIProbeFeature>();
+    if (!feature || !feature->IsInitialized())
+        return;
+    const auto& volume = feature->GetActiveVolume();
+    if (!volume.Enabled || volume.WorldId != ahead.View.worldId)
+        return;
+    feature->RequestProbePipelinesAhead();
+}
+
 }  // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

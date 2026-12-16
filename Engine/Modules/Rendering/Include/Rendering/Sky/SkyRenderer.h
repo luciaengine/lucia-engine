@@ -345,6 +345,7 @@ class SkyRenderer
     TextureHandle GetMultiscatterLutTexture() const { return m_MultiscatterLutTex; }
     TextureHandle EnsureMoonFullTexture();
     TextureHandle EnsureMilkyWayTexture();
+    bool RecordMilkyWayBake(CommandList& cmd, PipelineHandle pipeline, TextureHandle targetTex);
     static constexpr uint32_t kMilkyWayMapWidth = 1024;
     static constexpr uint32_t kMilkyWayMapHeight = 512;
     TextureHandle GetMilkyWayTexture() const { return m_MilkyWayTexture; }

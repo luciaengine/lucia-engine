@@ -52,6 +52,7 @@ struct ThreeJsScene
 
     // Optional native hardware ray-traced path tracer (Vulkan / Metal ray query)
     bool PathTracingEnabled = false;
+    bool UseNativePathTracer = false;
     std::uint32_t PathTracingMaxBounces = 4;
     std::uint32_t PathTracingSamplesPerPixel = 2;
     bool PathTracingAccumulate = true;

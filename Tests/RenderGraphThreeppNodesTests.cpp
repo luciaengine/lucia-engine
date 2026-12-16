@@ -11,6 +11,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/LensDistortionNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/PostProcessEffectRegistry.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -35,7 +36,8 @@ TEST(RenderGraphThreeppNodesTests, EngineNodeRegistryRegistersAndInitializesNewN
     RegisterEngineNodeTypes(registry);
 
     for (const char* typeName :
-         {"AmbientOcclusion", "ScreenSpaceReflections", "LensDistortion", "GaussianSplatting", "ParticleMedia"})
+         {"AmbientOcclusion", "ScreenSpaceReflections", "LensDistortion", "GaussianSplatting", "ParticleMedia",
+          "WorldSpaceUI"})
     {
         const RenderPipelineNodeTypeInfo* info = registry.Find(typeName);
         ASSERT_NE(info, nullptr) << typeName;

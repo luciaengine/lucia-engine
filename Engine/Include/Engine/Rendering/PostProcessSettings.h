@@ -585,7 +585,7 @@ struct PostProcessSettings
     float32 AtmosphericCloudHistoryWeight = 0.90f;
     float32 AtmosphericCloudPixelScale = 0.75f;
 
-    // Raymarched volumetric clouds (VolumetricClouds module, SebLague/Clouds
+    // Raymarched volumetric clouds (VolumetricClouds module, felixpy/tailfin
     // port). The volume is a viewer-centered disc: Radius wide, spanning
     // [Altitude, Altitude + Thickness]. DensityMultiplier 0 is the authored-off
     // state (NeutralizeSettings zeroes it for volumes without the effect).
@@ -624,6 +624,7 @@ struct PostProcessSettings
     float32 CloudsBaseSpeed = 1.0f;
     float32 CloudsDetailSpeed = 2.0f;
     float32 CloudsHistoryWeight = 0.85f;
+    int32   CloudsQuality = 1; // Components::VolumetricCloudsQuality: 0=Low, 1=Medium, 2=High, 3=Ultra
 
     // Screen-space GTAO / optional hardware RTAO (AmbientOcclusion node).
     // Intensity == 0 disables the effect.
@@ -687,6 +688,23 @@ struct PostProcessSettings
     float32 ExposureClampMinWeight = 0.0f;
     float32 ExposureClampMaxWeight = 0.0f;
 
+    // Spatially-varying bilateral-grid local exposure (LocalExposureEffect / LocalExposureNode).
+    float32 LocalExposureHighlightContrast = 1.0f;
+    float32 LocalExposureShadowContrast = 1.0f;
+    float32 LocalExposureDetailStrength = 1.0f;
+    float32 LocalExposureBlurredLuminanceBlend = 0.6f;
+    float32 LocalExposureMiddleGrey = 0.18f;
+
+    // Separable Burley screen-space subsurface scattering (SubsurfaceScatteringEffect / Node).
+    float32 SubsurfaceScatterScale = 0.0f;
+    float32 SubsurfaceMeanFreePathR = 0.012f;
+    float32 SubsurfaceMeanFreePathG = 0.004f;
+    float32 SubsurfaceMeanFreePathB = 0.002f;
+    float32 SubsurfaceDepthFalloff = 120.0f;
+    float32 SubsurfaceMaxDepthDeltaMeters = 0.05f;
+    float32 SubsurfaceMaxScreenRadiusPixels = 24.0f;
+    int32   SubsurfaceHalfKernelTaps = 8;
+
     bool IsBloomActive(float32 epsilon = 1.0f / 1024.0f) const;
     void ResolveBloomPyramid(uint32 renderHeight);
     // Switches bloom off as a whole: additive highlights, depth veil and
@@ -726,6 +744,8 @@ struct PostProcessSettings
     bool IsFastBlurActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsDofActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsMotionBlurActive(float32 epsilon = 1.0f / 1024.0f) const;
+    bool IsLocalExposureActive(float32 epsilon = 1.0f / 1024.0f) const;
+    bool IsSubsurfaceScatteringActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeatDistortionActive(float32 epsilon = 1.0f / 1024.0f) const;
     bool IsHeightFogActive(float32 epsilon = 1.0f / 1024.0f) const;
     // The height fog runs and takes its colour from the sky (it reads the sky backdrop).

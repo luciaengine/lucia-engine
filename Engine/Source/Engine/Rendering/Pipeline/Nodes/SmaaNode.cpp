@@ -321,4 +321,21 @@ void SmaaNode::LoadShaders(IDevice* device)
     m_Device = device;
 }
 
+void SmaaNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused)
+        return;
+    const auto* taa = ahead.Services.Views().FindViewAntiAliasing(ahead.View.id);
+    if (taa == nullptr || taa->Mode != AntiAliasingMode::SMAA ||
+        ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+        return;
+    LoadShaders(device);
+    if (!m_ShadersLoaded)
+        return;
+    device->RequestComputePipeline(m_EdgesPipelineId);
+    device->RequestComputePipeline(m_WeightsPipelineId);
+    device->RequestComputePipeline(m_BlendPipelineId);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

@@ -182,6 +182,12 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/AnimationEventDispatch.cpp
 	Source/Engine/Rendering/GPUAnimationDataStore.cpp
 	Source/Engine/Rendering/AnimationComputePass.cpp
+	Source/Engine/Rendering/CrowdPoseBlendPass.cpp
+	Source/Engine/Rendering/SkinnedMeshletBoundsPass.cpp
+	Source/Engine/Rendering/WorldDistanceField.cpp
+	Source/Engine/Rendering/GroundFogSimulation.cpp
+	Source/Engine/Rendering/WeatherContactField.cpp
+	Source/Engine/Rendering/TexturePaintService.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
 	Source/Engine/Rendering/RetargetFullPass.cpp
 	Source/Engine/Rendering/RetargetSubmission.cpp
@@ -205,6 +211,7 @@ set(ENGINE_SOURCES
     Source/Engine/Weather/RainShelter.cpp
     Source/Engine/Weather/WeatherSystem.cpp
     Source/Engine/Weather/LightningSystem.cpp
+    Source/Engine/Weather/LightningFeature.cpp
     Source/Engine/Rendering/Systems/SkyEnvironmentSystem.cpp
     Source/Engine/Rendering/Systems/SkySunDrivenFields.cpp
     Source/Engine/Rendering/Systems/AmbientLightSystem.cpp
@@ -314,6 +321,8 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/WindVolume.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
+    Include/Components/Rendering/PostProcessEffects/LocalExposureEffect.h
+    Include/Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h
     Include/Components/Rendering/PostProcessEffects/PathTracingEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
     Include/Components/Rendering/PostProcessEffects/CrtEffect.h
@@ -390,9 +399,12 @@ set(ENGINE_HEADERS
 
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
+    Include/Engine/Weather/LightningFeature.h
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
+    Include/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h
@@ -486,6 +498,13 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowPasses.cpp
 	Source/Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowWorldPass.cpp
 	Source/Engine/Rendering/DDGIProbeFeature.cpp
+	Source/Engine/Rendering/VariableRateShadingFeature.cpp
+	Source/Engine/Rendering/SubsurfaceScatteringFeature.cpp
+	Source/Engine/Rendering/AdaptiveVoxelOitFeature.cpp
+	Source/Engine/Rendering/RestirDirectLightingFeature.cpp
+	Source/Engine/Rendering/WorldRadianceCacheFeature.cpp
+	Source/Engine/Rendering/SpatiotemporalDenoiserFeature.cpp
+	Source/Engine/Rendering/RestirSpecularGIFeature.cpp
 	Source/Engine/Rendering/DDGIGlossyResolve.cpp
 	Source/Engine/Rendering/DDGIMaterialMapAtlas.cpp
 	Source/Engine/Rendering/DDGISceneService.cpp
@@ -545,13 +564,20 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowPageRequests.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowWorldPass.cpp
 	Source/Engine/Rendering/VirtualShadows/VirtualShadowSunMask.cpp
+	Source/Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp
+	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShadeFeature.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.cpp
+	Source/Engine/Rendering/TemporalSuperResolutionFeature.cpp
 	Source/Engine/Rendering/Impostors/ImpostorAtlasCache.cpp
 	Source/Engine/Rendering/Impostors/ImpostorBaker.cpp
 	Source/Engine/Rendering/Impostors/ImpostorFrameCamera.cpp
@@ -606,8 +632,19 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/LensDistortionNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/LocalExposureNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/RestirSpecularGINode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/TemporalSuperResolutionNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AutoExposureNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/TemporalAANode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SmaaNode.cpp
@@ -620,10 +657,13 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/CpuTextureSource.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/CpuTextureInputNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsParamsUploadNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsVolumeNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VolumetricCloudsWorldCouplingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.cpp
 	Source/Engine/Rendering/FogSunLightingResolver.cpp
 	Source/Engine/Rendering/HeightFogParamsUBO.cpp
 	Source/Engine/Rendering/SkyBackdrop.cpp
+	Source/Engine/Rendering/TailfinCloudNoise.cpp
 	Source/Engine/Rendering/VolumetricCloudsParamsUBO.cpp
 	Source/Engine/Rendering/ColorGradeParamsUBO.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FullscreenShaderNode.cpp
@@ -633,6 +673,8 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/LensFlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SunGlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/RainStreaksNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/LightningBoltNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp
@@ -677,6 +719,8 @@ target_include_directories(RenderServices
 		$<TARGET_PROPERTY:SceneBvh,INTERFACE_INCLUDE_DIRECTORIES>
 		# Forest placements use the directory and slot pool linked into Engine.dll.
 		$<TARGET_PROPERTY:PageStreaming,INTERFACE_INCLUDE_DIRECTORIES>
+		# WaterRippleFeature is queried per view in RenderServicesWorldPass.cpp; Ocean links into Engine alongside these objects.
+		$<TARGET_PROPERTY:Ocean,INTERFACE_INCLUDE_DIRECTORIES>
 		# PageReflection reads the generated Core/EngineVersion.h header.
 		"${CMAKE_BINARY_DIR}/generated"
 )
@@ -775,7 +819,9 @@ target_include_directories(Engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 
 # Model-to-entity factory, render setup utilities, and primitive generator (depends on ECS + RenderServices).
 target_sources(Engine PRIVATE
+    Source/Engine/Rendering/Systems/GaussianSplatExtractionSystem.cpp
     Source/Engine/Rendering/Systems/LensFlareExtractionSystem.cpp
+    Source/Engine/World/ProceduralWorldSystems.cpp
     Source/Engine/Rendering/ModelEntityFactory.cpp
     Source/Engine/Rendering/MeshNameRegistry.cpp
     Source/Engine/Rendering/ModelRenderSetup.cpp
@@ -1053,6 +1099,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Build/TerrainPageExport.cpp
     Source/Engine/Build/TexturePackageCook.cpp
     Source/Engine/Build/StagedAssetCook.cpp
+    Source/Engine/Build/VirtualMaterialPackageCook.cpp
     Source/Engine/Build/ContentCheckRegistry.cpp
     Source/Engine/Build/ForestStandExport.cpp
     Source/Engine/Build/SceneExportStrip.cpp
@@ -2095,6 +2142,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         Tests/OceanScheduleTests.cpp
         Tests/OceanPlanarReflectionKeywordsTests.cpp
         Tests/WaterRippleSimulationTests.cpp
+        Tests/LakeSimulationTests.cpp
         )
     target_link_libraries(OceanQueryTests PRIVATE Engine GTest::gtest GTest::gtest_main)
     target_include_directories(OceanQueryTests PRIVATE
@@ -2667,16 +2715,21 @@ endif()
                 Tests/VirtualShadows/VirtualShadowPageMarkTests.cpp
                 Tests/VirtualShadows/VirtualShadowLookupTests.cpp
                 Tests/VirtualShadows/VirtualShadowSunMaskTests.cpp
-                Tests/VirtualShadows/VirtualShadowSurfaceComposeTests.cpp)
+                Tests/VirtualShadows/VirtualShadowSurfaceComposeTests.cpp
+                Tests/VirtualShadows/VirtualShadowSoftwareRasterTests.cpp)
             # Engine/Tests: TestDeviceHelper.h and StagedTestPaths.h.
             target_include_directories(EngineVirtualShadowTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Tests")
 
             # Virtual material textures: GPU physical pools, page-table ring upload & shader lookup.
             ge_add_render_services_test(EngineVirtualMaterialTests
-                Tests/VirtualMaterialGpuTests.cpp)
+                Tests/VirtualMaterialGpuTests.cpp
+                Tests/VirtualMaterialEcosystemTests.cpp)
             target_include_directories(EngineVirtualMaterialTests PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
                 "${CMAKE_SOURCE_DIR}/Engine/Modules/PageStreaming/Include")
+            if(GLSLC_EXECUTABLE)
+                add_dependencies(EngineVirtualMaterialTests CompileShaderPkgs)
+            endif()
 
             # Cluster LOD at run time: fine page residency, selection, graph leases and retirement.
             ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)
@@ -2802,6 +2855,7 @@ endif()
                 Tests/OceanShaderPackageTests.cpp
                 Tests/OceanSplineRasterTests.cpp
                 Tests/WaterRippleFeatureGpuTests.cpp
+                Tests/LakeFeatureGpuTests.cpp
                 Tests/ContactShadowApplyGpuTests.cpp
                 Tests/LightPhotometryTests.cpp
                 Tests/AmbientLightSystemTests.cpp
@@ -2982,6 +3036,107 @@ endif()
 			    ge_set_output_tests(OutlineRenderingTests)
 			    ge_stage_runtime_dependencies(OutlineRenderingTests)
 			    add_test(NAME OutlineRenderingTests COMMAND $<TARGET_FILE:OutlineRenderingTests>)
+
+			    # Compact retained transform stream scatter onto persistent GPUInstance rows.
+			    add_executable(RetainedTransformStreamTests Tests/RetainedTransformStreamTests.cpp)
+			    target_link_libraries(RetainedTransformStreamTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(RetainedTransformStreamTests PRIVATE
+			        RENDERING_SHADER_OUTPUT_DIR="${CMAKE_BINARY_DIR}/Shaders"
+			        GE_RENDERER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+			    add_dependencies(RetainedTransformStreamTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(RetainedTransformStreamTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(RetainedTransformStreamTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(RetainedTransformStreamTests)
+			    ge_stage_runtime_dependencies(RetainedTransformStreamTests)
+			    add_test(NAME RetainedTransformStreamTests COMMAND $<TARGET_FILE:RetainedTransformStreamTests>)
+
+			    # Clean-room GPU multi-clip crowd pose blend + GPU skinned meshlet bounds.
+			    add_executable(CrowdPoseAndSkinnedBoundsTests
+			        Tests/CrowdPoseAndSkinnedBoundsTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(CrowdPoseAndSkinnedBoundsTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(CrowdPoseAndSkinnedBoundsTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(CrowdPoseAndSkinnedBoundsTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(CrowdPoseAndSkinnedBoundsTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(CrowdPoseAndSkinnedBoundsTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(CrowdPoseAndSkinnedBoundsTests)
+			    ge_stage_runtime_dependencies(CrowdPoseAndSkinnedBoundsTests)
+			    add_test(NAME CrowdPoseAndSkinnedBoundsTests COMMAND $<TARGET_FILE:CrowdPoseAndSkinnedBoundsTests>)
+
+			    # Clean-room World Distance Field clipmap, DFAO, and far sun shadow tracing.
+			    add_executable(WorldDistanceFieldTests
+			        Tests/WorldDistanceFieldTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(WorldDistanceFieldTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(WorldDistanceFieldTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(WorldDistanceFieldTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(WorldDistanceFieldTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(WorldDistanceFieldTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(WorldDistanceFieldTests)
+			    ge_stage_runtime_dependencies(WorldDistanceFieldTests)
+			    add_test(NAME WorldDistanceFieldTests COMMAND $<TARGET_FILE:WorldDistanceFieldTests>)
+
+			    # Clean-room shallow-layer interactive ground fog simulation, march, and bilateral filter.
+			    add_executable(GroundFogSimulationTests
+			        Tests/GroundFogSimulationTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(GroundFogSimulationTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(GroundFogSimulationTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(GroundFogSimulationTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(GroundFogSimulationTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(GroundFogSimulationTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(GroundFogSimulationTests)
+			    ge_stage_runtime_dependencies(GroundFogSimulationTests)
+			    add_test(NAME GroundFogSimulationTests COMMAND $<TARGET_FILE:GroundFogSimulationTests>)
+
+			    # Clean-room unified weather contact field, surface rain splashes, and overhang drips.
+			    add_executable(WeatherContactFieldTests
+			        Tests/WeatherContactFieldTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(WeatherContactFieldTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(WeatherContactFieldTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(WeatherContactFieldTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(WeatherContactFieldTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(WeatherContactFieldTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(WeatherContactFieldTests)
+			    ge_stage_runtime_dependencies(WeatherContactFieldTests)
+			    add_test(NAME WeatherContactFieldTests COMMAND $<TARGET_FILE:WeatherContactFieldTests>)
+
+			    # Clean-room GPU 3D mesh texture painting, seam dilation, and tile undo/redo.
+			    add_executable(TexturePaintTests
+			        Tests/TexturePaintTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(TexturePaintTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(TexturePaintTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(TexturePaintTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(TexturePaintTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(TexturePaintTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(TexturePaintTests)
+			    ge_stage_runtime_dependencies(TexturePaintTests)
+			    add_test(NAME TexturePaintTests COMMAND $<TARGET_FILE:TexturePaintTests>)
 
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.

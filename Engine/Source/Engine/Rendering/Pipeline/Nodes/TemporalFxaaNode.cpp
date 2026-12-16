@@ -479,4 +479,23 @@ void TemporalFxaaNode::LoadShaders(IDevice* device)
     m_Device = device;
 }
 
+void TemporalFxaaNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused)
+        return;
+    const auto* taa = ahead.Services.Views().FindViewAntiAliasing(ahead.View.id);
+    if (taa == nullptr ||
+        (taa->Mode != AntiAliasingMode::FXAA && taa->Mode != AntiAliasingMode::TemporalFXAA) ||
+        ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+        return;
+    LoadShaders(device);
+    if (!m_ShadersLoaded)
+        return;
+    const bool useQualityFxaa = ahead.Services.GetFxaaQuality() == Engine::Renderer::FxaaQuality::Quality;
+    device->RequestComputePipeline(useQualityFxaa ? m_FxaaQualityPipelineId : m_FxaaPipelineId);
+    if (taa->Mode == AntiAliasingMode::TemporalFXAA)
+        device->RequestComputePipeline(m_ResolvePipelineId);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

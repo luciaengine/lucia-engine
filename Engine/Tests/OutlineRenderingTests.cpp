@@ -693,3 +693,160 @@ TEST(OutlineRenderingTests, TheOutlineNodeRequestsItsMaskAndCompositePipelinesAh
     f.Device->SetPipelineBuildDispatcher({});
     f.Down();
 }
+
+TEST(OutlineRenderingTests, TileClassifiedCompositeMatchesFullscreenAndEmitsOnlyActiveTiles)
+{
+    OutlineFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    QuadScenario s;
+    // Small centered quad (16x16 in a 64x64 viewport) leaves corner 8x8 tiles empty.
+    FillOutlinedQuad(f, s, -0.25f, 0.25f, -0.25f, 0.25f, 0.5f);
+    ASSERT_EQ(s.Draws.size(), 1u);
+
+    const BufferHandle argsReadback = f.Device->CreateReadbackBuffer(16u, "OutlineTest.TileArgsReadback");
+    ASSERT_TRUE(argsReadback.IsValid());
+
+    FramePools pools(f.Device.get());
+    RenderGraph::RGFrame frame(f.Device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+    const RenderGraph::RGTexture mask =
+        frame.ImportPersistentTexture("OutlineTest.TileMask", TargetDesc(TextureFormat::R8_UNORM));
+    const RenderGraph::RGTexture tiledTarget =
+        frame.ImportPersistentTexture("OutlineTest.TiledTarget", TargetDesc(TextureFormat::RGBA8_UNORM));
+    const RenderGraph::RGTexture fullTarget =
+        frame.ImportPersistentTexture("OutlineTest.FullTarget", TargetDesc(TextureFormat::RGBA8_UNORM));
+    const RenderGraph::RGBuffer argsReadbackRG = frame.ImportExternalBuffer("OutlineTest.ArgsReadback", argsReadback, 16u);
+    AddClearPass(frame, tiledTarget, "OutlineTest.TiledClear");
+    AddClearPass(frame, fullTarget, "OutlineTest.FullClear");
+
+    OutlinePasses::OutlineMaskTargets targets{};
+    targets.Mask = mask;
+    targets.Samples = 1;
+    targets.Viewport = Mathematics::RectInt{0, 0, static_cast<int32_t>(kExtent), static_cast<int32_t>(kExtent)};
+    OutlinePasses::OutlineRenderer renderer;
+    OutlinePasses::OutlineStyle style{};
+    style.Color = ColorLinear{1.0f, 0.5f, 0.25f, 1.0f};
+    style.Thickness = 2.0f;
+    style.VisibleStrength = 1.0f;
+    style.HiddenStrength = 1.0f;
+    const SamplerHandle linearClamp = f.Rs.Textures().GetSampler(SamplerPreset::LinearClamp);
+    EXPECT_TRUE(renderer.DeclareMask(frame, targets, std::move(s.Draws), OutlinePasses::OutlinePalette{},
+                                     linearClamp, "OutlineTest.TileMask", Rendering::PassPhase::kPostProcess));
+
+    RenderGraph::RGBuffer drawArgs{};
+    EXPECT_TRUE(renderer.DeclareComposite(frame, tiledTarget, mask, style, linearClamp,
+                                          "OutlineTest.TiledComposite", Rendering::PassPhase::kPostProcess, &drawArgs,
+                                          false));
+    ASSERT_TRUE(drawArgs.IsValid());
+    EXPECT_TRUE(renderer.DeclareComposite(frame, fullTarget, mask, style, linearClamp,
+                                          "OutlineTest.FullComposite", Rendering::PassPhase::kPostProcess, nullptr,
+                                          true));
+
+    frame.AddPass("OutlineTest.CopyTileArgs", Rendering::PassPhase::kPostProcess,
+                  [drawArgs, argsReadbackRG](RenderGraph::RGPassBuilder& p)
+                  {
+                      p.Read(drawArgs, RenderGraph::RGBufferRead::CopySrc);
+                      p.Write(argsReadbackRG, RenderGraph::RGBufferWrite::CopyDst);
+                  },
+                  [drawArgs, argsReadbackRG](RenderGraph::RGContext& ctx)
+                  {
+                      if (ctx.Cmd)
+                          ctx.Cmd->CopyBuffer(ctx.GetBuffer(drawArgs), ctx.GetBuffer(argsReadbackRG), 16u);
+                  });
+
+    frame.MarkOutput(tiledTarget);
+    frame.MarkOutput(fullTarget);
+    frame.MarkOutput(argsReadbackRG);
+    frame.Execute();
+    f.Device->WaitForIdle();
+
+    std::array<uint32_t, 4> indirectArgs{};
+    if (const void* mapped = f.Device->MapBuffer(argsReadback))
+    {
+        std::memcpy(indirectArgs.data(), mapped, sizeof(indirectArgs));
+        f.Device->UnmapBuffer(argsReadback);
+    }
+    f.Device->DestroyBuffer(argsReadback);
+
+    constexpr uint32_t kTotalTiles = (kExtent / 8u) * (kExtent / 8u); // 64
+    EXPECT_EQ(indirectArgs[0], 6u);
+    EXPECT_GT(indirectArgs[1], 0u);
+    EXPECT_LT(indirectArgs[1], kTotalTiles) << "corner background tiles must not be emitted";
+
+    const std::vector<uint8_t> tiledPx =
+        ReadTexture(*f.Device, frame.PhysicalTexture(tiledTarget), kExtent, kExtent, 4);
+    const std::vector<uint8_t> fullPx =
+        ReadTexture(*f.Device, frame.PhysicalTexture(fullTarget), kExtent, kExtent, 4);
+    ASSERT_EQ(tiledPx.size(), fullPx.size());
+    EXPECT_EQ(tiledPx, fullPx) << "tile-classified composite must match fullscreen composite byte-for-byte";
+    // Right outline edge just outside [-0.25, +0.25] (x=40) must carry bright outline color.
+    EXPECT_GT(Channel(tiledPx, kExtent, 41, 32, 4), 200u);
+    f.Down();
+}
+
+TEST(OutlineRenderingTests, TileClassifiedCompositeEmitsZeroTilesForEmptyMask)
+{
+    OutlineFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+
+    const BufferHandle argsReadback = f.Device->CreateReadbackBuffer(16u, "OutlineTest.EmptyArgsReadback");
+    ASSERT_TRUE(argsReadback.IsValid());
+
+    FramePools pools(f.Device.get());
+    RenderGraph::RGFrame frame(f.Device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    frame.BeginFrame(0);
+    const RenderGraph::RGTexture mask =
+        frame.ImportPersistentTexture("OutlineTest.EmptyMask", TargetDesc(TextureFormat::R8_UNORM));
+    const RenderGraph::RGTexture target =
+        frame.ImportPersistentTexture("OutlineTest.EmptyTarget", TargetDesc(TextureFormat::RGBA8_UNORM));
+    const RenderGraph::RGBuffer argsReadbackRG =
+        frame.ImportExternalBuffer("OutlineTest.EmptyArgsReadback", argsReadback, 16u);
+    AddClearPass(frame, mask, "OutlineTest.EmptyMaskClear");
+    AddClearPass(frame, target, "OutlineTest.EmptyTargetClear");
+
+    OutlinePasses::OutlineRenderer renderer;
+    OutlinePasses::OutlineStyle style{};
+    style.Color = ColorLinear{1.0f, 1.0f, 1.0f, 1.0f};
+    style.Thickness = 2.0f;
+    style.VisibleStrength = 1.0f;
+    style.HiddenStrength = 1.0f;
+    const SamplerHandle linearClamp = f.Rs.Textures().GetSampler(SamplerPreset::LinearClamp);
+    RenderGraph::RGBuffer drawArgs{};
+    EXPECT_TRUE(renderer.DeclareComposite(frame, target, mask, style, linearClamp, "OutlineTest.EmptyComposite",
+                                          Rendering::PassPhase::kPostProcess, &drawArgs, false));
+    ASSERT_TRUE(drawArgs.IsValid());
+
+    frame.AddPass("OutlineTest.CopyEmptyTileArgs", Rendering::PassPhase::kPostProcess,
+                  [drawArgs, argsReadbackRG](RenderGraph::RGPassBuilder& p)
+                  {
+                      p.Read(drawArgs, RenderGraph::RGBufferRead::CopySrc);
+                      p.Write(argsReadbackRG, RenderGraph::RGBufferWrite::CopyDst);
+                  },
+                  [drawArgs, argsReadbackRG](RenderGraph::RGContext& ctx)
+                  {
+                      if (ctx.Cmd)
+                          ctx.Cmd->CopyBuffer(ctx.GetBuffer(drawArgs), ctx.GetBuffer(argsReadbackRG), 16u);
+                  });
+
+    frame.MarkOutput(target);
+    frame.MarkOutput(argsReadbackRG);
+    frame.Execute();
+    f.Device->WaitForIdle();
+
+    std::array<uint32_t, 4> indirectArgs{};
+    if (const void* mapped = f.Device->MapBuffer(argsReadback))
+    {
+        std::memcpy(indirectArgs.data(), mapped, sizeof(indirectArgs));
+        f.Device->UnmapBuffer(argsReadback);
+    }
+    f.Device->DestroyBuffer(argsReadback);
+
+    EXPECT_EQ(indirectArgs[0], 6u);
+    EXPECT_EQ(indirectArgs[1], 0u);
+    const std::vector<uint8_t> targetPx = ReadTexture(*f.Device, frame.PhysicalTexture(target), kExtent, kExtent, 4);
+    for (uint32_t i = 0; i < kExtent * kExtent; ++i)
+        EXPECT_EQ(targetPx[i * 4u], 0u);
+    f.Down();
+}

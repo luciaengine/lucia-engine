@@ -211,7 +211,7 @@ bool TextureThumbnailHandler::IsDecodableSourceExtension(const std::filesystem::
 {
     const auto ext = LowerCaseExtension(assetPath);
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
-           ext == ".tga" || ext == ".hdr" || IsTextureContainerExtension(ext);
+           ext == ".tga" || ext == ".hdr" || ext == ".exr" || ext == ".webp" || IsTextureContainerExtension(ext);
 }
 
 std::string TextureThumbnailHandler::GetOrRequest(

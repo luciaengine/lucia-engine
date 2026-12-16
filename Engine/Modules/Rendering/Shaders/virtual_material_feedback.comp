@@ -1,0 +1,145 @@
+#version 460
+
+#include "Includes/screen_position.glsl"
+
+#define GE_VIRTUAL_MATERIAL_TABLE_BUFFER_DEFINED
+#define GE_VIRTUAL_MATERIAL_POOL_TEXTURES_DEFINED
+#define GE_VIRTUAL_MATERIAL_FEEDBACK_WRITE
+#define GE_VIRTUAL_MATERIAL_FEEDBACK_BINDING 4
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GE_VmFeedbackInstance
+{
+    vec4 CenterAndRadius;   // xyz = camera-relative center, w = radius
+    vec4 WorldExtentAndPad; // xyz = reserved, w = 0
+    uvec4 BundleInfo;       // x = bundleId, y = maxMip, z = topWidth, w = topHeight
+};
+
+layout(std140, set = 0, binding = 0) uniform FeedbackParams
+{
+    mat4 uInvViewProjRel;
+    vec4 uCameraProjScaleAndPad; // x = projScale, yzw = 0
+    uvec4 uScreenDimsAndFrame;   // x = width, y = height, z = tileSize, w = frameIndex
+    uvec4 uCounts;               // x = instanceCount, y = reverseZ, z = 0, w = 0
+};
+
+layout(set = 0, binding = 1) uniform sampler2D uDepthTex;
+
+layout(std430, set = 0, binding = 2) readonly buffer FeedbackInstanceBuffer
+{
+    GE_VmFeedbackInstance ge_vmFeedbackInstances[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer VirtualMaterialPageTableBuffer
+{
+    uint ge_virtualMaterialTable[];
+};
+
+#include "Includes/virtual_material_lookup.glsl"
+
+uint GE_VmFeedbackHash(uint x)
+{
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+void main()
+{
+    const uint width = uScreenDimsAndFrame.x;
+    const uint height = uScreenDimsAndFrame.y;
+    const uint tileSize = max(1u, uScreenDimsAndFrame.z);
+    const uint frameIndex = uScreenDimsAndFrame.w;
+    if (width == 0u || height == 0u || uCounts.x == 0u)
+        return;
+
+    const uvec2 tile = gl_GlobalInvocationID.xy;
+    const uint tilesX = (width + tileSize - 1u) / tileSize;
+    const uint tilesY = (height + tileSize - 1u) / tileSize;
+    if (tile.x >= tilesX || tile.y >= tilesY)
+        return;
+
+    // Jitter sample offset inside each tile across frames so every texel is covered over time.
+    const uint jHash = GE_VmFeedbackHash(tile.x + tile.y * 4099u + frameIndex * 131071u);
+    const uint jx = jHash % tileSize;
+    const uint jy = (jHash / max(1u, tileSize)) % tileSize;
+    const uvec2 px = min(tile * tileSize + uvec2(jx, jy), uvec2(width - 1u, height - 1u));
+
+    const float depth = texelFetch(uDepthTex, ivec2(px), 0).r;
+    const bool isSky = (uCounts.y != 0u) ? (depth <= 1.0e-6) : (depth >= 1.0 - 1.0e-6);
+    if (isSky)
+        return;
+
+    const vec2 viewportUv = (vec2(px) + 0.5) / vec2(float(width), float(height));
+    const vec4 clipPos = vec4(GE_ViewportUVToYUpNdc(viewportUv), depth, 1.0);
+    const vec4 relH = uInvViewProjRel * clipPos;
+    if (abs(relH.w) < 1.0e-6)
+        return;
+    const vec3 posRel = relH.xyz / relH.w;
+
+    uint bestIdx = 0xffffffffu;
+    float bestScore = 1.0e30;
+    const uint instCount = uCounts.x;
+    for (uint i = 0u; i < instCount; ++i)
+    {
+        const vec4 cr = ge_vmFeedbackInstances[i].CenterAndRadius;
+        const float radius = max(0.05, cr.w);
+        const float distToCenter = length(posRel - cr.xyz);
+        if (distToCenter <= radius * 1.15 && distToCenter < bestScore)
+        {
+            bestScore = distToCenter;
+            bestIdx = i;
+        }
+    }
+    if (bestIdx == 0xffffffffu)
+        return;
+
+    const GE_VmFeedbackInstance inst = ge_vmFeedbackInstances[bestIdx];
+    const uint bundleId = inst.BundleInfo.x;
+    if (bundleId == 0u)
+        return;
+
+    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(bundleId);
+    if (baseWord == kGE_VirtualMaterialNoPage)
+        return;
+
+    const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
+    const uint logicalSize = max(1u, ge_virtualMaterialTable[baseWord + 2u]);
+    if (mipCount == 0u)
+        return;
+
+    const float radius = max(0.05, inst.CenterAndRadius.w);
+    const vec2 approxUv = clamp((posRel.xz - inst.CenterAndRadius.xz) / (2.0 * radius) + 0.5,
+                                vec2(0.0), vec2(0.999999));
+
+    const float camDist = max(0.05, length(posRel) - radius);
+    const float projScale = max(0.5, uCameraProjScaleAndPad.x);
+    const float focalPx = projScale * 0.5 * float(height);
+    const float screenDiameterPx = (2.0 * radius * focalPx) / camDist;
+    const float topDim = float(max(max(1u, ge_virtualMaterialTable[baseWord + 4u]),
+                                   max(1u, ge_virtualMaterialTable[baseWord + 5u])));
+    const float texelRatio = topDim / max(screenDiameterPx, 1.0);
+    uint desiredMip = min(mipCount - 1u, uint(max(0.0, floor(log2(max(1.0, texelRatio))))));
+    desiredMip = min(desiredMip, inst.BundleInfo.y);
+
+    const uint descWord = baseWord + 4u + desiredMip * 4u;
+    const uint mipW = max(1u, ge_virtualMaterialTable[descWord + 0u]);
+    const uint mipH = max(1u, ge_virtualMaterialTable[descWord + 1u]);
+    const uint pagesX = max(1u, ge_virtualMaterialTable[descWord + 2u]);
+    const uint pagesY = max(1u, (mipH + logicalSize - 1u) / logicalSize);
+
+    const uvec2 page = uvec2(
+        GE_VirtualMaterialClampU32(uint(floor(approxUv.x * float(mipW))) / logicalSize, 0u, pagesX - 1u),
+        GE_VirtualMaterialClampU32(uint(floor(approxUv.y * float(mipH))) / logicalSize, 0u, pagesY - 1u));
+
+    const uint entryBase = baseWord + ge_virtualMaterialTable[descWord + 3u];
+    const uint residentEntry = ge_virtualMaterialTable[entryBase + page.y * pagesX + page.x];
+    const uint residentMip =
+        (residentEntry == kGE_VirtualMaterialNoPage) ? 0xffu : (residentEntry >> kGE_VirtualMaterialLevelShift);
+    if (residentMip > desiredMip)
+        GE_VirtualMaterialRecordFeedback(bundleId, desiredMip, page.x, page.y);
+}

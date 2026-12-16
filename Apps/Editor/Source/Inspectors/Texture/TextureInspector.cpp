@@ -1182,7 +1182,7 @@ void BuildTextureInspector(const InspectorContext& ctx, TextureAsset* tex)
             registry.TryGetSessionOrStoredMetaValue(assetPath, kTextureAlphaCutoffMetaKey, inputs.Cutoff);
             inputs.Compression = ReadCurrentCompression(assetPath);
             inputs.Usage = ReadCurrentUsage(assetPath);
-            inputs.SourceIsHighDynamicRange = extension == ".hdr";
+            inputs.SourceIsHighDynamicRange = extension == ".hdr" || extension == ".exr";
             return inputs;
         };
 
