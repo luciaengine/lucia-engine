@@ -17,7 +17,6 @@
 #include "Particles/ParticleStack/ParticleStackDocument.h"
 #include "SceneView/ComponentGizmoRegistry.h"
 #include "SceneView/Gizmos/ParticleEmitterGizmo.h"
-#include "SceneView/Gizmos/PlanarBoundsGizmos.h"
 #include "SceneView/PostProcessVolumeGizmo.h"
 #include "SceneView/WindVolumeGizmo.h"
 #include "SceneView/SceneViewGizmos.h"

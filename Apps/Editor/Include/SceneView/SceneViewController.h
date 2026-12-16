@@ -5,6 +5,7 @@
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Ray.h"
+#include "Mathematics/Vector3F64.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Passes/OutlineRenderer.h"
@@ -201,7 +202,8 @@ class SceneViewController
 
     // Export current Scene View eye/basis and lens parameters for external camera override.
     void GetExternalCameraBasisAndLens(std::uint32_t width, std::uint32_t height,
-                                       double outEye[3], double outRight[3], double outUp[3], double outForward[3],
+                                       Mathematics::Vector3F64& outEye, Mathematics::Vector3F64& outRight,
+                                       Mathematics::Vector3F64& outUp, Mathematics::Vector3F64& outForward,
                                        float& outFovYDeg, float& outOrthoHalfHeight,
                                        float& outNearClip, float& outFarClip, bool& outOrthographic) const;
 

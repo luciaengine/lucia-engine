@@ -1,4 +1,4 @@
-#include "Inspectors/Physics/PhysicsAdvancedInspectors.h"
+#include "Inspectors/Physics/PhysicsBodyInspector.h"
 
 #include "EditorChangeNotifications.h"
 #include "Editor/Entities/EditorECSHelpers.h"

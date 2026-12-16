@@ -453,7 +453,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/CrtEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/FastBlurEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeatDistortionEffectInspector.cpp
-	Source/Inspectors/PostProcessEffects/MotionBlurEffectInspector.cpp
+	Source/Inspectors/PostProcessEffects/PostProcessAdvancedEffectInspectors.cpp
     Source/Inspectors/PostProcessEffects/RainSettingsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/VhsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/HeightFogEffectInspector.cpp
@@ -467,7 +467,6 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/DebandEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/VignetteEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/ShadowSettingsEffectInspector.cpp
-	Source/Inspectors/PostProcessEffects/PathTracingEffectInspector.cpp
 	Source/Inspectors/AtmosphericCloudLayerInspector.cpp
 	Source/Inspectors/VolumetricCloudsInspector.cpp
 	Source/Inspectors/PostProcessEffects/VolumetricFogEffectInspector.cpp
@@ -813,8 +812,8 @@ set(EDITOR_SOURCES
 	Source/DebugServer/SceneDegradedReport.cpp
 	Source/DebugServer/RenderGraphResourceFilter.cpp
 	Source/DebugServer/ScreenshotCaptureWait.cpp
-	Source/DebugServer/ScrollSequence.cpp
-	Source/DebugServer/ScrollTargetResolution.cpp
+	Source/DebugServer/Scroll/ScrollSequence.cpp
+	Source/DebugServer/Scroll/ScrollTargetResolution.cpp
 	Source/DebugServer/Terrain/PlanetPageOverlayHandler.cpp
 	Source/DebugServer/Terrain/TerrainDebugHandlers.cpp
 	Source/DebugServer/Terrain/TerrainStrokeTarget.cpp
@@ -878,7 +877,7 @@ set(EDITOR_HEADERS
 	Source/DebugServer/PointerCoordsRequest.h
 	Source/DebugServer/SceneDegradedReport.h
 	Source/DebugServer/RenderGraphResourceFilter.h
-	Source/DebugServer/ScrollSequence.h
+	Source/DebugServer/Scroll/ScrollSequence.h
 	Source/DebugServer/Terrain/TerrainDebugHandlers.h
 	Source/DebugServer/Terrain/TerrainStrokeTarget.h
 	Source/DebugServer/UITreeDump.h
@@ -949,7 +948,6 @@ set(EDITOR_HEADERS
 	Include/Inspectors/LightInspector.h
 	Include/Inspectors/MeasureInspector.h
 	Include/Inspectors/Physics/PhysicsBodyInspector.h
-	Include/Inspectors/Physics/PhysicsAdvancedInspectors.h
 	Include/Inspectors/CharacterControllerInspector.h
 	Include/Inspectors/Physics/PhysicsColliderInspector.h
 	Include/Inspectors/MaterialInspector.h
@@ -1169,7 +1167,6 @@ set(EDITOR_HEADERS
 	Include/SceneView/ComponentGizmos.h
 	Include/SceneView/PostProcessVolumeGizmo.h
 	Include/SceneView/WindVolumeGizmo.h
-	Include/SceneView/Gizmos/PlanarBoundsGizmos.h
 	Include/SceneView/LocalVolumeGizmo.h
 	Include/Editor/Assets/AsyncAssetHelpers.h
 	Include/Editor/Entities/ComponentEnabledToggle.h

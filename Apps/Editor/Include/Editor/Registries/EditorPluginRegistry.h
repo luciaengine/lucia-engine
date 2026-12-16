@@ -3,6 +3,7 @@
 #include "ECS/ECS.h"
 #include "ECS/ModuleRegistration.h"
 #include "Mathematics/Vector2.h"
+#include "Mathematics/Vector3F64.h"
 #include "PluginAPI/EnginePlugin.h"
 #include "Platform/ContextMenu.h"
 #include "Rendering/Core/Handle.h"
@@ -37,10 +38,10 @@ class UndoRedoService;
 
 struct EditorSceneViewCameraSnapshot
 {
-    double Eye[3] = {0.0, 0.0, 0.0};
-    double Right[3] = {1.0, 0.0, 0.0};
-    double Up[3] = {0.0, 1.0, 0.0};
-    double Forward[3] = {0.0, 0.0, 1.0};
+    Mathematics::Vector3F64 Eye{0.0, 0.0, 0.0};
+    Mathematics::Vector3F64 Right{1.0, 0.0, 0.0};
+    Mathematics::Vector3F64 Up{0.0, 1.0, 0.0};
+    Mathematics::Vector3F64 Forward{0.0, 0.0, 1.0};
     float FovYDeg = 60.0f;
     float OrthoHalfHeight = 5.0f;
     float NearClip = 0.1f;

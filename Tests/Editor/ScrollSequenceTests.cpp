@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "DebugServer/ScrollSequence.h"
+#include "DebugServer/Scroll/ScrollSequence.h"
 
 #include <vector>
 

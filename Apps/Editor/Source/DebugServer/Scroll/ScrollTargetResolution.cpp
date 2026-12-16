@@ -1,4 +1,4 @@
-#include "DebugServer/ScrollTargetResolution.h"
+#include "DebugServer/Scroll/ScrollSequence.h"
 
 #include "UI/Controls/Mount.h"
 #include "UI/Controls/ScrollView.h"

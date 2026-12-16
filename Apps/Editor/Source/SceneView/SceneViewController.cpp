@@ -3817,8 +3817,10 @@ void SceneViewController::PrepareExternalFrameCamera(std::uint32_t width, std::u
 }
 
 void SceneViewController::GetExternalCameraBasisAndLens(std::uint32_t width, std::uint32_t height,
-                                                        double outEye[3], double outRight[3], double outUp[3],
-                                                        double outForward[3], float& outFovYDeg,
+                                                        Mathematics::Vector3F64& outEye,
+                                                        Mathematics::Vector3F64& outRight,
+                                                        Mathematics::Vector3F64& outUp,
+                                                        Mathematics::Vector3F64& outForward, float& outFovYDeg,
                                                         float& outOrthoHalfHeight, float& outNearClip,
                                                         float& outFarClip, bool& outOrthographic) const
 {
@@ -3844,18 +3846,10 @@ void SceneViewController::GetExternalCameraBasisAndLens(std::uint32_t width, std
         right = Vector3(1.0f, 0.0f, 0.0f);
     const Vector3 up = Vector3::Cross(f, right).NormalizeOrZero();
 
-    outEye[0] = eye.X;
-    outEye[1] = eye.Y;
-    outEye[2] = eye.Z;
-    outRight[0] = right.x;
-    outRight[1] = right.y;
-    outRight[2] = right.z;
-    outUp[0] = up.x;
-    outUp[1] = up.y;
-    outUp[2] = up.z;
-    outForward[0] = f.x;
-    outForward[1] = f.y;
-    outForward[2] = f.z;
+    outEye = Mathematics::Vector3F64(eye.X, eye.Y, eye.Z);
+    outRight = Mathematics::Vector3F64(right.x, right.y, right.z);
+    outUp = Mathematics::Vector3F64(up.x, up.y, up.z);
+    outForward = Mathematics::Vector3F64(f.x, f.y, f.z);
 
     outNearClip = 0.1f;
     outFarClip = 200.0f;

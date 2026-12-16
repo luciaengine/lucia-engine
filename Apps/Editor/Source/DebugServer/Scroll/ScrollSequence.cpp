@@ -1,4 +1,4 @@
-#include "DebugServer/ScrollSequence.h"
+#include "DebugServer/Scroll/ScrollSequence.h"
 
 namespace GameEngine::Editor
 {

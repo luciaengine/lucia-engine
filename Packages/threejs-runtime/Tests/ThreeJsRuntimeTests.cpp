@@ -4138,12 +4138,12 @@ requestAnimationFrame(loop);
     vpState.GameViewVisible = false;
 
     Editor::EditorSceneViewCameraSnapshot camSnap{};
-    camSnap.Eye[0] = 1.0;
-    camSnap.Eye[1] = 2.0;
-    camSnap.Eye[2] = -5.0;
-    camSnap.Forward[0] = 0.0;
-    camSnap.Forward[1] = 0.0;
-    camSnap.Forward[2] = 1.0;
+    camSnap.Eye.X = 1.0;
+    camSnap.Eye.Y = 2.0;
+    camSnap.Eye.Z = -5.0;
+    camSnap.Forward.X = 0.0;
+    camSnap.Forward.Y = 0.0;
+    camSnap.Forward.Z = 1.0;
 
     Editor::EditorHostServices host{};
     host.IsPlayingOrPaused = [&] { return isPlaying; };
@@ -4205,7 +4205,7 @@ requestAnimationFrame(loop);
     ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
     EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause);
 
-    camSnap.Eye[0] = 6.5;
+    camSnap.Eye.X = 6.5;
     plugin.OnEditorUpdate();
     ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
     EXPECT_EQ(status.value("frameCount", 0ull), framesAtPause + 1);
@@ -4243,7 +4243,7 @@ requestAnimationFrame(loop);
     ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
     EXPECT_FALSE(status.value("usingSceneViewCamera", true));
 
-    camSnap.Eye[2] = -12.0;
+    camSnap.Eye.Z = -12.0;
     plugin.OnEditorUpdate();
     ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
     EXPECT_TRUE(status.value("usingSceneViewCamera", false));
@@ -4313,8 +4313,8 @@ requestAnimationFrame(draw);
     vpState.GameViewVisible = false;
 
     Editor::EditorSceneViewCameraSnapshot camSnap{};
-    camSnap.Eye[2] = -6.0;
-    camSnap.Forward[2] = 1.0;
+    camSnap.Eye.Z = -6.0;
+    camSnap.Forward.Z = 1.0;
     camSnap.FovYDeg = 60.0f;
     camSnap.ViewportWidth = 1531u;
     camSnap.ViewportHeight = 1030u;

@@ -103,12 +103,12 @@ bool CameraSnapshotChanged(const Editor::EditorSceneViewCameraSnapshot& a,
                            const Editor::EditorSceneViewCameraSnapshot& b)
 {
     constexpr double kEps = 1.0e-5;
-    for (int i = 0; i < 3; ++i)
-    {
-        if (std::abs(a.Eye[i] - b.Eye[i]) > kEps || std::abs(a.Forward[i] - b.Forward[i]) > kEps ||
-            std::abs(a.Up[i] - b.Up[i]) > kEps)
-            return true;
-    }
+    if (std::abs(a.Eye.X - b.Eye.X) > kEps || std::abs(a.Eye.Y - b.Eye.Y) > kEps ||
+        std::abs(a.Eye.Z - b.Eye.Z) > kEps || std::abs(a.Forward.X - b.Forward.X) > kEps ||
+        std::abs(a.Forward.Y - b.Forward.Y) > kEps || std::abs(a.Forward.Z - b.Forward.Z) > kEps ||
+        std::abs(a.Up.X - b.Up.X) > kEps || std::abs(a.Up.Y - b.Up.Y) > kEps ||
+        std::abs(a.Up.Z - b.Up.Z) > kEps)
+        return true;
     return std::abs(a.FovYDeg - b.FovYDeg) > 1.0e-4f ||
            std::abs(a.OrthoHalfHeight - b.OrthoHalfHeight) > 1.0e-4f || a.Orthographic != b.Orthographic ||
            a.ViewportWidth != b.ViewportWidth || a.ViewportHeight != b.ViewportHeight;
@@ -152,14 +152,14 @@ EditCameraOverride BuildEditCameraOverride(const Editor::EditorSceneViewCameraSn
 
     // Reflect Z (S = diag(1, 1, -1)) from Lucia LH to Three.js RH camera space.
     const float eyeT[3] = {
-        static_cast<float>(snap.Eye[0]),
-        static_cast<float>(snap.Eye[1]),
-        static_cast<float>(-snap.Eye[2]),
+        static_cast<float>(snap.Eye.X),
+        static_cast<float>(snap.Eye.Y),
+        static_cast<float>(-snap.Eye.Z),
     };
     float backT[3] = {
-        static_cast<float>(-snap.Forward[0]),
-        static_cast<float>(-snap.Forward[1]),
-        static_cast<float>(snap.Forward[2]),
+        static_cast<float>(-snap.Forward.X),
+        static_cast<float>(-snap.Forward.Y),
+        static_cast<float>(snap.Forward.Z),
     };
     if (!Normalize3(backT))
     {
@@ -169,9 +169,9 @@ EditCameraOverride BuildEditCameraOverride(const Editor::EditorSceneViewCameraSn
     }
 
     float upRefT[3] = {
-        static_cast<float>(snap.Up[0]),
-        static_cast<float>(snap.Up[1]),
-        static_cast<float>(-snap.Up[2]),
+        static_cast<float>(snap.Up.X),
+        static_cast<float>(snap.Up.Y),
+        static_cast<float>(-snap.Up.Z),
     };
     if (!Normalize3(upRefT))
     {

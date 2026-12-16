@@ -3,6 +3,17 @@
 #include <cstdint>
 #include <functional>
 
+#include "UI/UIElement.h"
+
+namespace GameEngine
+{
+class ScrollView;
+
+// Returns the target element if it is a ScrollView, or the first ScrollView found in its subtree or
+// dock-mount target; falls back to walking ancestors (or nullptr if none exists).
+ScrollView* ResolveScrollTarget(UIElement* element);
+} // namespace GameEngine
+
 namespace GameEngine::Editor
 {
 

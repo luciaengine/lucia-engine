@@ -1,5 +1,3 @@
-#include "SceneView/Gizmos/PlanarBoundsGizmos.h"
-
 #include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Transform.h"

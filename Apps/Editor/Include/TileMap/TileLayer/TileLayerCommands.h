@@ -9,13 +9,8 @@ namespace Editor
 {
 
 /**
- * @brief One command for a layer's existence in both directions: a delete
- * destroys on Do and restores on Undo, a duplicate does the reverse. The
- * payload is identical, only the sense differs.
- *
- * Both directions resolve the world and the runtime store when they run, not
- * when the command is made, so the entry stays valid across the panel rebuilds
- * that happen between an edit and its undo.
+ * @brief Reversible existence command for deleting or duplicating a layer (inverted Do/Undo).
+ * Resolves the world and runtime store when run so undo stays valid across panel rebuilds.
  */
 class TileLayerExistenceCommand final : public IEditorCommand
 {

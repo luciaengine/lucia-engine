@@ -17,6 +17,7 @@
 #include "Logger/Logger.h"
 #include "Types/FormatNumber.h"
 #include "UI/AssetField.h"
+#include "UI/Controls/Button.h"
 #include "UI/Controls/CollapsibleInfoCard.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/EnumField.h"
@@ -168,6 +169,25 @@ inline UIElement* AddActionRow(UIElement* parent, const char* rowClass)
     row->AddClass(rowClass);
     AddLabel(row, "");
     return AddFieldContainer(row);
+}
+
+inline Button* AddActionButton(UIElement* parent, const char* rowClass, const std::string& text,
+                               std::function<void()> onClick, const char* tooltip = nullptr)
+{
+    UIElement* actionCell = AddActionRow(parent, rowClass);
+    if (!actionCell)
+        return nullptr;
+    auto btn = std::make_unique<Button>();
+    btn->AddClass("small");
+    btn->AddClass("secondary");
+    btn->SetText(text);
+    if (tooltip && tooltip[0] != '\0')
+        btn->SetTooltip(tooltip);
+    if (onClick)
+        btn->SetOnClick([cb = std::move(onClick)](UIEvent&) { cb(); });
+    Button* raw = btn.get();
+    actionCell->AddChild(std::move(btn));
+    return raw;
 }
 
 // Enables or disables every inspector-label under `node`, so a row's label reads with its row.

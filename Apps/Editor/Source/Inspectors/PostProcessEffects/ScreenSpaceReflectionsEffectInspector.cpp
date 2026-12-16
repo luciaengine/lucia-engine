@@ -5,6 +5,7 @@
 #include "Editor/Entities/EditorECSHelpers.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Mathematics/Interpolation.h"
 #include "UI/Controls/EnumField.h"
 
 #include <algorithm>
@@ -115,7 +116,7 @@ void RegisterScreenSpaceReflectionsEffectInspector()
             AddComponentFloatRowWithDrag<SSSR>(
                 ctx.Parent, "RT Roughness Cutoff", effect->RtRoughnessCutoff, w, e, n, undo,
                 "Change RT Roughness Cutoff",
-                [](SSSR& s, float v) { s.RtRoughnessCutoff = std::clamp(v, 0.0f, 1.0f); },
+                [](SSSR& s, float v) { s.RtRoughnessCutoff = Math::Clamp01(v); },
                 0.45f, "Surfaces rougher than this skip hardware reflection rays and fall back to IBL.",
                 {}, 0.0f, 1.0f);
             AddComponentFloatRowWithDrag<SSSR>(
