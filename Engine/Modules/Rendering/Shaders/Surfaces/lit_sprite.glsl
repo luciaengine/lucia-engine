@@ -13,7 +13,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Evaluate derivatives before alpha clipping in the adapter.
     vec3 paintedNormal = GE_DecodeTangentNormal(texture(normalMap, normalUV));
     o.normalWS = GE_SpriteNormalFromDerivatives(sIn.normalWS,
-        dFdx(sIn.positionWS), dFdy(sIn.positionWS),
+        dFdx(sIn.positionRelWS), dFdy(sIn.positionRelWS),
         dFdx(normalUV), dFdy(normalUV), paintedNormal);
     vec4 albedo = texture(albedoMap, uv);
     o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb;

@@ -1,11 +1,15 @@
 #ifndef GE_RAIN_IMPACTS_GLSL
 #define GE_RAIN_IMPACTS_GLSL
+#include "integer_hash.glsl"
 const float GE_RAIN_CELL_SIZE = 0.60;
 float GE_RainHash(vec2 p)
 {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+    vec2 wholeF = floor(p);
+    ivec2 whole = ivec2(wholeF);
+    uvec2 fracQ = uvec2(floor((p - wholeF) * 1024.0 + 0.5));
+    uint h = GE_HashU32(uint(whole.x) ^ (fracQ.x * 0x27D4EB2Du));
+    h = GE_HashU32(h ^ (uint(whole.y) * 0x9E3779B9u) ^ (fracQ.y * 0x165667B1u));
+    return GE_HashUnit(h);
 }
 vec2 GE_RainCenter(vec2 id)
 {

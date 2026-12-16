@@ -33,13 +33,13 @@ float PuddleField(vec2 p)
 }
 // Each cell has a separate impact clock shared with its falling rain card.
 // Neighbor cells keep rings continuous across tile boundaries.
-vec4 PuddleRain(vec2 world, float seconds, float dropSize, float groundY)
+vec4 PuddleRain(vec2 world, vec2 worldRel, float seconds, float dropSize, float groundY)
 {
     vec2 cell = floor(world / GE_RAIN_CELL_SIZE);
     // Different loop iterations address different hashed centers on either side
-    // of a cell boundary. Derive filtering from continuous world coordinates,
-    // never from per-cell distance, or quad derivatives reveal the tile grid.
-    float pixelWidth = max(length(dFdx(world)), length(dFdy(world)));
+    // of a cell boundary. Derive filtering from continuous relative coordinates,
+    // never from per-cell distance or 32-bit world coordinates, or quad derivatives step/reveal the grid.
+    float pixelWidth = max(length(dFdx(worldRel)), length(dFdy(worldRel)));
     vec2 slope = vec2(0);
     float rings = 0.0, roadSplash = 0.0;
     int reach = dropSize > 1.0 ? 2 : 1;
@@ -87,8 +87,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float dropSize = GE_WaterDropScale(Light.uWeatherWindCount.y, Props.waterDropSizeOffset);
     float waterTime = Light.uTimeParams.x * Light.uWeatherWindCount.z;
     vec4 weather = GE_WaterWeather(sIn.positionWS, waterTime);
-    vec2 world = sIn.positionRelWS.xz;
-    float field = PuddleField(world / max(Props.puddleScale, 0.5));
+    vec2 worldPos = sIn.positionWS.xz;
+    vec2 worldRel = sIn.positionRelWS.xz;
+    float field = PuddleField(worldPos / max(Props.puddleScale, 0.5));
     vec3 maskUvH = vec3(sIn.uv0, 1.0);
     uint maskSlot = uint(GE_TEXSLOT_puddleMask);
     vec2 maskUv = vec2(dot(sIn.textureST[maskSlot].xyz, maskUvH), dot(sIn.textureST2[maskSlot].xyz, maskUvH));
@@ -110,14 +111,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Fine aggregate stays in the ground's albedo. Water levels the normal and
     // roughness; it is a dielectric (IOR 1.333), not a metallic mirror.
-    float grain = GE_PuddleNoise(world * 37.0) * 0.6 + GE_PuddleNoise(world * 81.0) * 0.4;
+    float grain = GE_PuddleNoise(worldPos * 37.0) * 0.6 + GE_PuddleNoise(worldPos * 81.0) * 0.4;
     vec3 dry = Props.groundColor * mix(1.0, 0.65 + 0.7 * grain, Props.grainStrength);
     o.baseColor = dry * (1.0 - clamp(Props.wetDarkening, 0.0, 0.95) * damp);
     o.metallic = 0.0;
     o.roughness = mix(Props.groundRoughness, Props.waterRoughness, puddle);
     o.specularIor = mix(1.5, 1.333, puddle);
-    vec4 rain = PuddleRain(sIn.positionWS.xz, Light.uTimeParams.x, dropSize, sIn.positionWS.y);
-    vec2 microNormal = GE_WaterRippleNormal(world, weather.xz, waterTime,
+    vec4 rain = PuddleRain(worldPos, worldRel, Light.uTimeParams.x, dropSize, sIn.positionWS.y);
+    vec2 microNormal = GE_WaterRippleNormal(worldRel, weather.xz, waterTime,
                                            Props.waterNormalScale * dropSize);
     vec2 slope = (rain.xy * Props.rippleStrength + microNormal * Props.waterNormalStrength) * puddle;
     slope *= min(1.0, 0.35 / max(length(slope), 0.0001));
