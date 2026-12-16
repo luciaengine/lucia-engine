@@ -31,8 +31,7 @@ RGWindowFrame MakeWindowRGFrame(IDevice& device)
                                           out.TransientPool.get(), out.UploadRing.get());
     // Timeline semaphores order the cross-queue edges and resources use CONCURRENT
     // sharing across families, so the identity map needs no ownership transfers.
-    if (AsyncComputeAllowed()
-        && device.GetComputeQueueFamilyIndex() != device.GetGraphicsQueueFamilyIndex())
+    if (AsyncComputeAllowed() && device.HasDedicatedComputeQueue())
         out.Frame->SetPhysicalQueueMap(RGFrame::kIdentityQueueMap);
     return out;
 }

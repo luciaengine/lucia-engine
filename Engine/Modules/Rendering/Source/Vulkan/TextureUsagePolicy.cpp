@@ -35,6 +35,8 @@ const char* UsageBitName(TextureUsage usage)
         return "TransferSrc";
     case TextureUsage::TransferDst:
         return "TransferDst";
+    case TextureUsage::ShadingRateImage:
+        return "ShadingRateImage";
     default:
         return "?";
     }
@@ -48,7 +50,8 @@ std::string FormatUsage(TextureUsage usage)
     }
     static constexpr TextureUsage kBits[] = {
         TextureUsage::ShaderResource, TextureUsage::RenderTarget, TextureUsage::DepthStencil,
-        TextureUsage::UnorderedAccess, TextureUsage::TransferSrc, TextureUsage::TransferDst};
+        TextureUsage::UnorderedAccess, TextureUsage::TransferSrc, TextureUsage::TransferDst,
+        TextureUsage::ShadingRateImage};
 
     std::string out;
     for (TextureUsage bit : kBits)
@@ -68,7 +71,8 @@ std::string FormatUsage(TextureUsage usage)
                            static_cast<uint32_t>(TextureUsage::DepthStencil) |
                            static_cast<uint32_t>(TextureUsage::UnorderedAccess) |
                            static_cast<uint32_t>(TextureUsage::TransferSrc) |
-                           static_cast<uint32_t>(TextureUsage::TransferDst);
+                           static_cast<uint32_t>(TextureUsage::TransferDst) |
+                           static_cast<uint32_t>(TextureUsage::ShadingRateImage);
     if (const uint32_t leftover = static_cast<uint32_t>(usage) & ~known)
     {
         out += "|0x" + std::to_string(leftover);

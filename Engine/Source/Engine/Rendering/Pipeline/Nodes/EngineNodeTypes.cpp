@@ -6,7 +6,17 @@
 #include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/RestirSpecularGINode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/TemporalSuperResolutionNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/CpuTextureInputNode.h"
@@ -167,6 +177,99 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output"},
                                          .PublishKeys = {{"output", "HDRMotionBlur"}}});
+
+    (void)registry.Register(
+        "LocalExposure",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<LocalExposureNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "exposureBuffer", "output"},
+                                         .PublishKeys = {{"output", "HDRLocalExposure"}}});
+
+    (void)registry.Register(
+        "SubsurfaceScattering",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<SubsurfaceScatteringNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "mask", "output"},
+                                         .PublishKeys = {{"output", "HDRSubsurface"}}});
+
+    (void)registry.Register(
+        "VariableRateShading",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<VariableRateShadingNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "motion", "output"},
+                                         .PublishKeys = {{"output", Names::View::VRSRateImage}}});
+
+    (void)registry.Register(
+        "AdaptiveVoxelOit",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<AdaptiveVoxelOitNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output",
+                                                     {"fragments", RenderGraph::RGResourceKind::Buffer}},
+                                         .PublishKeys = {{"output", "HDROit"}}});
+
+    (void)registry.Register(
+        "RestirDirectLighting",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<RestirDirectLightingNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {"passthrough", "worldPos", "normalRoughness", "albedoMetallic", "shadowMask", "output",
+                        {"lightBuffer", RenderGraph::RGResourceKind::Buffer}},
+            .PublishKeys = {{"output", "ReSTIRDirectLight"}}});
+
+    (void)registry.Register(
+        "WorldRadianceCache",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<WorldRadianceCacheNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"worldPos", "worldNormal", "albedoMetallic", "directLight",
+                                                     "sceneColor", "hzb", "output"},
+                                         .PublishKeys = {{"output", "IndirectGI"}}});
+
+    (void)registry.Register(
+        "SpatiotemporalDenoiser",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<SpatiotemporalDenoiserNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "worldPos", "normalRoughness", "motion", "output"},
+                                         .PublishKeys = {{"output", "DenoisedRadiance"}}});
+
+    (void)registry.Register(
+        "RestirSpecularGI",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<RestirSpecularGINode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"worldPos", "normalRoughness", "albedoMetallic", "sceneColor",
+                                                     "motion", "output"},
+                                         .PublishKeys = {{"output", "SpecularGI"}}});
+
+    (void)registry.Register(
+        "ClusterLODVisPipeline",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<ClusterLODVisPipelineNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{
+            .RefKeys = {"virtualShadowMask", "output",
+                        {"viewBuffer", RenderGraph::RGResourceKind::Buffer},
+                        {"instances", RenderGraph::RGResourceKind::Buffer},
+                        {"clusters", RenderGraph::RGResourceKind::Buffer},
+                        {"candidates", RenderGraph::RGResourceKind::Buffer},
+                        {"vertices", RenderGraph::RGResourceKind::Buffer},
+                        {"indices", RenderGraph::RGResourceKind::Buffer},
+                        {"materials", RenderGraph::RGResourceKind::Buffer}},
+            .PublishKeys = {{"output", "ClusterLODShadedColor"}}});
+
+    (void)registry.Register(
+        "TemporalSuperResolution",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<TemporalSuperResolutionNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "motion", "reactive", "output"},
+                                         .PublishKeys = {{"output", "UpscaledColor"}}});
 
     (void)registry.Register(
         "AutoExposure",

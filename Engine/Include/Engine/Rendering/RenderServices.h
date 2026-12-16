@@ -884,6 +884,11 @@ class RenderServices
         Rendering::RenderGraph::RGTexture DDGIResolveIrradiance{};
         // The normal each DDGIResolveIrradiance texel was gathered for (ge_ddgiResolveGatherNormal).
         Rendering::RenderGraph::RGTexture DDGIResolveGatherNormal{};
+        // Optional Variable Rate Shading attachments applied on world & forward passes when active.
+        Rendering::RenderGraph::RGTexture ShadingRateImage{};
+        uint32_t ShadingRateTexelWidth = 16u;
+        uint32_t ShadingRateTexelHeight = 16u;
+        const Rendering::IRasterizationRateMap* RasterizationRateMap = nullptr;
         // Feature-owned MRT slices (the SSR G-buffer today). The world pass
         // attaches them verbatim and carries no knowledge of what a slice
         // stores — formats, clears and locations belong to the contributing
@@ -1194,6 +1199,9 @@ class RenderServices
                                       const VirtualMaterialViewInputs& inputs);
     bool HasVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
     bool HasRTShadowMask() const { return m_RTShadowMask != nullptr; }
+    Rendering::TlasSlotHandle GetRTShadowTlasSlot() const;
+    Rendering::RenderGraph::RGTexture GetViewRTShadowMask(
+        const Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
     void PublishPcssPyramid(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                             Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture pyramid);
     // Publish the MSM moments array the cascade passes write this frame, so the world arms declare

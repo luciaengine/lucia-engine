@@ -40,7 +40,8 @@ MTL::Stages StagesForState(ResourceState state)
     case ResourceState::RenderTarget:
     case ResourceState::DepthWrite:
     case ResourceState::DepthRead:
-        // Attachment loads, stores and depth tests belong to the fragment stage.
+    case ResourceState::ShadingRateImage:
+        // Attachment loads, stores, depth tests and shading-rate reads belong to the fragment stage.
         return MTL::StageFragment;
     case ResourceState::CopySource:
     case ResourceState::CopyDest:

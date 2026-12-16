@@ -1,0 +1,52 @@
+#version 450
+
+#include "Includes/avboit_common.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer FragmentBuffer
+{
+    AvboitFragment fragments[];
+} uFragments;
+
+layout(set = 0, binding = 1) uniform sampler2D uOpaqueDepth;
+
+layout(std430, set = 0, binding = 2) buffer BoundsBuffer
+{
+    AvboitPixelBounds bounds[];
+} uBounds;
+
+layout(push_constant) uniform AvboitDispatchPC
+{
+    uint width;
+    uint height;
+    uint fragmentCount;
+    uint slabCount;
+    float nearPlane;
+    float farPlane;
+    float minOpacity;
+    uint _pad0;
+} pc;
+
+void main()
+{
+    const uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.fragmentCount)
+        return;
+
+    const AvboitFragment frag = uFragments.fragments[idx];
+    if (frag.pixelX >= pc.width || frag.pixelY >= pc.height ||
+        frag.alpha <= pc.minOpacity || frag.linearDepth <= 0.0)
+        return;
+
+    const float rawDepth = texelFetch(uOpaqueDepth, ivec2(int(frag.pixelX), int(frag.pixelY)), 0).r;
+    const float opaqueZ = GE_AvboitLinearizeReverseZ(rawDepth, pc.nearPlane, pc.farPlane);
+    if (frag.linearDepth >= opaqueZ)
+        return;
+
+    const uint pixelIdx = frag.pixelY * pc.width + frag.pixelX;
+    const uint bits = floatBitsToUint(frag.linearDepth);
+    atomicMax(uBounds.bounds[pixelIdx].invMinDepthBits, ~bits);
+    atomicMax(uBounds.bounds[pixelIdx].maxDepthBits, bits);
+    atomicAdd(uBounds.bounds[pixelIdx].fragmentCount, 1u);
+}

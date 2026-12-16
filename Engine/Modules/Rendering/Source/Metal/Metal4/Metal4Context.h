@@ -33,6 +33,7 @@ class Metal4Context
     void Shutdown();
 
     MTL4::CommandQueue* GetQueue(IDevice::QueueType queue) const;
+    MTL4::Compiler* GetCompiler() const { return m_Compiler; }
 
     /// Makes `set` resident on every queue until DetachResidencySet.
     void AttachResidencySet(MTL::ResidencySet* set);
@@ -58,6 +59,7 @@ class Metal4Context
 
   private:
     MTL::Device* m_Device = nullptr;                          // not owned
+    MTL4::Compiler* m_Compiler = nullptr;                     // owned (+1)
     std::array<MTL4::CommandQueue*, 3> m_Queues{};            // owned (+1); graphics, compute, transfer
     MTL::ResidencySet* m_ResidencySet = nullptr;              // owned (+1)
     std::vector<MTL::ResidencySet*> m_AttachedSets;           // not owned

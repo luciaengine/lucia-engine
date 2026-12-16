@@ -6,6 +6,7 @@
 #include "../MetalDevice.h"
 #include "../MetalMappings.h"
 #include "../MetalQueryPool.h"
+#include "../MetalRasterizationRateMap.h"
 
 #include "Logger/Logger.h"
 #include "Mathematics/Vector4.h"
@@ -471,6 +472,12 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
 
     m_PassTargets = ConfigureRenderPassAttachments(m_Device, desc, rpd->colorAttachments(), rpd->depthAttachment(),
                                                    rpd->stencilAttachment());
+    if (desc.rasterizationRateMap != nullptr)
+    {
+        if (MTL::RasterizationRateMap* rateMap =
+                static_cast<const MetalRasterizationRateMap*>(desc.rasterizationRateMap)->GetMTLMap())
+            rpd->setRasterizationRateMap(rateMap);
+    }
 
     // GE_METAL_DUMP_PASSES=1: log the color target count and the depth state (clear, load, store) of each render pass.
     static const bool kDumpPasses = Platform::EnvironmentSwitchEnabled("GE_METAL_DUMP_PASSES", false);

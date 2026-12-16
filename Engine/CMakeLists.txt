@@ -315,6 +315,8 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/WindVolume.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
+    Include/Components/Rendering/PostProcessEffects/LocalExposureEffect.h
+    Include/Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h
     Include/Components/Rendering/PostProcessEffects/PathTracingEffect.h
     Include/Components/Rendering/PostProcessEffects/ContrastAdaptiveSharpenEffect.h
     Include/Components/Rendering/PostProcessEffects/CrtEffect.h
@@ -490,6 +492,13 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowPasses.cpp
 	Source/Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowWorldPass.cpp
 	Source/Engine/Rendering/DDGIProbeFeature.cpp
+	Source/Engine/Rendering/VariableRateShadingFeature.cpp
+	Source/Engine/Rendering/SubsurfaceScatteringFeature.cpp
+	Source/Engine/Rendering/AdaptiveVoxelOitFeature.cpp
+	Source/Engine/Rendering/RestirDirectLightingFeature.cpp
+	Source/Engine/Rendering/WorldRadianceCacheFeature.cpp
+	Source/Engine/Rendering/SpatiotemporalDenoiserFeature.cpp
+	Source/Engine/Rendering/RestirSpecularGIFeature.cpp
 	Source/Engine/Rendering/DDGIGlossyResolve.cpp
 	Source/Engine/Rendering/DDGIMaterialMapAtlas.cpp
 	Source/Engine/Rendering/DDGISceneService.cpp
@@ -559,6 +568,9 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShadeFeature.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.cpp
+	Source/Engine/Rendering/TemporalSuperResolutionFeature.cpp
 	Source/Engine/Rendering/Impostors/ImpostorAtlasCache.cpp
 	Source/Engine/Rendering/Impostors/ImpostorBaker.cpp
 	Source/Engine/Rendering/Impostors/ImpostorFrameCamera.cpp
@@ -616,6 +628,16 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/LocalExposureNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/RestirSpecularGINode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/TemporalSuperResolutionNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AutoExposureNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/TemporalAANode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/SmaaNode.cpp

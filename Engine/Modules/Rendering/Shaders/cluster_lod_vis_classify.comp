@@ -1,0 +1,91 @@
+#version 450
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer VisibleInBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+} uVisible;
+
+layout(std430, set = 0, binding = 1) readonly buffer VisBufferBlock
+{
+    uint visData[];
+} uVis;
+
+layout(std430, set = 0, binding = 2) buffer TileListBlock
+{
+    uvec4 tiles[];
+} uTiles;
+
+layout(std430, set = 0, binding = 3) buffer IndirectArgsBlock
+{
+    uint groupX;
+    uint groupY;
+    uint groupZ;
+    uint pad0;
+} uIndirectArgs;
+
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D oShadedColor;
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D oDepth;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D oNormalRoughness;
+
+layout(push_constant) uniform VisClassifyPC
+{
+    uint width;
+    uint height;
+    uint maxTiles;
+    uint _pad0;
+} pc;
+
+shared uint sActiveCount;
+shared uint sMaterialMask;
+
+void main()
+{
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        sActiveCount = 0u;
+        sMaterialMask = 0u;
+        if (gl_WorkGroupID.x == 0u && gl_WorkGroupID.y == 0u)
+        {
+            uIndirectArgs.groupY = 1u;
+            uIndirectArgs.groupZ = 1u;
+        }
+    }
+    barrier();
+
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    const bool inBounds = pixel.x < int(pc.width) && pixel.y < int(pc.height);
+    if (inBounds)
+    {
+        const uint pixelCount = pc.width * pc.height;
+        const uint px = uint(pixel.y) * pc.width + uint(pixel.x);
+        const uint depthBits = uVis.visData[px];
+        const uint visId = uVis.visData[pixelCount + px];
+        if (visId != 0u && depthBits != 0u)
+        {
+            const uint visClusterIdx = GE_UnpackVisCluster(visId);
+            const uint matId = uVisible.visible[visClusterIdx].reserved;
+            atomicAdd(sActiveCount, 1u);
+            atomicOr(sMaterialMask, 1u << (matId & 31u));
+        }
+        else
+        {
+            imageStore(oShadedColor, pixel, vec4(0.0));
+            imageStore(oDepth, pixel, vec4(0.0));
+            imageStore(oNormalRoughness, pixel, vec4(0.0));
+        }
+    }
+    barrier();
+
+    if (gl_LocalInvocationIndex == 0u && sActiveCount > 0u)
+    {
+        const uint slot = atomicAdd(uIndirectArgs.groupX, 1u);
+        if (slot < pc.maxTiles)
+        {
+            uTiles.tiles[slot] = uvec4(gl_WorkGroupID.x, gl_WorkGroupID.y, sMaterialMask, sActiveCount);
+        }
+    }
+}

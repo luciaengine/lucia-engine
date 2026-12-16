@@ -53,6 +53,7 @@ inline ResourceState ToResourceState(RGImageLayout l)
         case RGImageLayout::DepthAttachment: return ResourceState::DepthWrite;
         case RGImageLayout::DepthReadOnly: return ResourceState::DepthRead;
         case RGImageLayout::ShaderReadOnly: return ResourceState::ShaderResource;
+        case RGImageLayout::ShadingRateImage: return ResourceState::ShadingRateImage;
         case RGImageLayout::TransferSrc: return ResourceState::CopySource;
         case RGImageLayout::TransferDst: return ResourceState::CopyDest;
         case RGImageLayout::Present: return ResourceState::Common;
@@ -72,6 +73,7 @@ inline RGImageLayout ToImageLayout(ResourceState s)
         case ResourceState::UnorderedAccess: return RGImageLayout::General;
         case ResourceState::CopySource: return RGImageLayout::TransferSrc;
         case ResourceState::CopyDest: return RGImageLayout::TransferDst;
+        case ResourceState::ShadingRateImage: return RGImageLayout::ShadingRateImage;
         default:
             // Unknown/Common/buffer-ish states: Undefined forces a discarding
             // transition — only correct because the pool loop never stores

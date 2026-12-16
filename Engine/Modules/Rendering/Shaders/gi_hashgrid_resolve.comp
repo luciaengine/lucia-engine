@@ -1,0 +1,75 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/gi_hashgrid_common.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) buffer HashGridBuffer
+{
+    HashGridCellGPU cells[];
+};
+
+layout(push_constant) uniform PushConstants
+{
+    uint maxHashCells;
+    uint frameIndex;
+    uint maxAgeFrames;
+    float temporalAlpha;
+} pc;
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.maxHashCells)
+    {
+        return;
+    }
+
+    uint keyLo = cells[idx].keyHashLo;
+    if (keyLo == 0u)
+    {
+        return;
+    }
+
+    uint accumCount = cells[idx].accumCount;
+    if (accumCount > 0u)
+    {
+        vec3 frameMean = vec3(
+            float(cells[idx].accumR),
+            float(cells[idx].accumG),
+            float(cells[idx].accumB)) / (float(accumCount) * kGiRadianceScale);
+
+        float alpha = (cells[idx].sampleCount == 0u) ? 1.0 : clamp(pc.temporalAlpha, 0.01, 1.0);
+        vec3 prevRad = vec3(cells[idx].radianceR, cells[idx].radianceG, cells[idx].radianceB);
+        vec3 resolved = mix(prevRad, frameMean, alpha);
+
+        cells[idx].radianceR = resolved.r;
+        cells[idx].radianceG = resolved.g;
+        cells[idx].radianceB = resolved.b;
+        cells[idx].sampleCount = min(cells[idx].sampleCount + accumCount, 1000000u);
+        cells[idx].confidence = min(1.0, float(cells[idx].sampleCount) / 16.0);
+
+        cells[idx].accumR = 0u;
+        cells[idx].accumG = 0u;
+        cells[idx].accumB = 0u;
+        cells[idx].accumCount = 0u;
+    }
+
+    uint lastFrame = cells[idx].lastUsedFrame;
+    if (pc.frameIndex > lastFrame && (pc.frameIndex - lastFrame) > pc.maxAgeFrames)
+    {
+        cells[idx].keyHashLo = 0u;
+        cells[idx].keyHashHi = 0u;
+        cells[idx].radianceR = 0.0;
+        cells[idx].radianceG = 0.0;
+        cells[idx].radianceB = 0.0;
+        cells[idx].sampleCount = 0u;
+        cells[idx].accumR = 0u;
+        cells[idx].accumG = 0u;
+        cells[idx].accumB = 0u;
+        cells[idx].accumCount = 0u;
+        cells[idx].lastUsedFrame = 0u;
+        cells[idx].confidence = 0.0;
+    }
+}

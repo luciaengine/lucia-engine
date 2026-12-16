@@ -29,10 +29,11 @@ class DeviceTemporalUpscale
   public:
     struct Inputs
     {
-        Rendering::RenderGraph::RGTexture Color;  // internal extent, at this frame's pre-exposure
-        Rendering::RenderGraph::RGTexture Depth;  // internal extent, reverse-Z
-        Rendering::RenderGraph::RGTexture Motion; // ViewMotionVectors: movers only
-        Rendering::RenderGraph::RGTexture Output; // display extent
+        Rendering::RenderGraph::RGTexture Color;        // internal extent, at this frame's pre-exposure
+        Rendering::RenderGraph::RGTexture Depth;        // internal extent, reverse-Z
+        Rendering::RenderGraph::RGTexture Motion;       // ViewMotionVectors: movers only
+        Rendering::RenderGraph::RGTexture ReactiveMask; // optional internal-extent mask suppressing ghosting
+        Rendering::RenderGraph::RGTexture Output;       // display extent
         PipelineBufferBindingRG Exposure;
         uint32_t RenderWidth = 0;
         uint32_t RenderHeight = 0;

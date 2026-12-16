@@ -1,0 +1,4 @@
+#version 460
+
+#define GE_CLOD_BINDLESS_TEXTURES 1
+#include "Includes/cluster_lod_vis_shade_body.glsl"

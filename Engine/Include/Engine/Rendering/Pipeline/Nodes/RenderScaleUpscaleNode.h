@@ -5,7 +5,9 @@
 
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
+#include "Rendering/Core/SpatialUpscaler.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Types/FlatMap.h"
 
 #include <memory>
 #include <string>
@@ -45,7 +47,17 @@ class RenderScaleUpscaleNode final : public IRenderPipelineNode
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
+    struct ViewSpatialUpscaler
+    {
+        ::GameEngine::Rendering::SpatialUpscalerDesc Desc;
+        std::shared_ptr<::GameEngine::Rendering::ISpatialUpscaler> Upscaler;
+        bool Failed = false;
+    };
+
     bool LoadShaders(::GameEngine::Rendering::IDevice* device);
+    std::shared_ptr<ViewSpatialUpscaler> AcquireSpatialUpscaler(::GameEngine::Rendering::IDevice& device,
+                                                                uint32_t viewId,
+                                                                const ::GameEngine::Rendering::SpatialUpscalerDesc& desc);
 
     std::string m_InputKey = "HDRTemporalAA";
     std::string m_OutputKey = "HDRUpscaled";
@@ -56,6 +68,10 @@ class RenderScaleUpscaleNode final : public IRenderPipelineNode
     ::GameEngine::Rendering::DescriptorSetDesc m_UpscaleSet0Desc{};
     ::GameEngine::Rendering::SamplerHandle m_LinearClampSampler{};
     DepthUpsamplePass m_DepthUpsample;
+
+    FlatMap<uint32_t, std::shared_ptr<ViewSpatialUpscaler>> m_SpatialUpscalers;
+    ::GameEngine::Rendering::SpatialUpscalerDesc m_RefusedDesc{};
+    bool m_HasRefusedDesc = false;
 
     bool m_WarnedOutputBasis = false;
     bool m_WarnedBindingMismatch = false;

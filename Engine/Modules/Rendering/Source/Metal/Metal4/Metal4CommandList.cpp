@@ -11,6 +11,7 @@
 #include "../MetalIndirectCommandArena.h"
 #include "../MetalIndirectCount/MetalIndirectCountResources.h"
 #include "../MetalMappings.h"
+#include "../MetalRasterizationRateMap.h"
 
 #include "Logger/Logger.h"
 
@@ -390,6 +391,35 @@ MTL4::ComputeCommandEncoder* Metal4CommandList::EnsureComputeEncoder()
     return m_ComputeEncoder;
 }
 
+MTL4::CommandBuffer* Metal4CommandList::BeginExternalEncoding()
+{
+    if (m_CommandBuffer == nullptr || !m_IsRecording)
+        return nullptr;
+    m_Timestamps.MarkWork();
+    EndActiveEncoders();
+    m_PendingBarrierAfter = 0;
+    m_PendingBarrierBefore = 0;
+    if (MTL4::ComputeCommandEncoder* encoder = m_CommandBuffer->computeCommandEncoder())
+    {
+        encoder->barrierAfterQueueStages(MTL::StageAll, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
+        encoder->barrierAfterStages(MTL::StageDispatch, MTL::StageAll, MTL4::VisibilityOptionDevice);
+        encoder->endEncoding();
+    }
+    return m_CommandBuffer;
+}
+
+void Metal4CommandList::EndExternalEncoding()
+{
+    if (m_CommandBuffer == nullptr || !m_IsRecording)
+        return;
+    if (MTL4::ComputeCommandEncoder* encoder = m_CommandBuffer->computeCommandEncoder())
+    {
+        encoder->barrierAfterQueueStages(MTL::StageAll, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
+        encoder->barrierAfterStages(MTL::StageDispatch, MTL::StageAll, MTL4::VisibilityOptionDevice);
+        encoder->endEncoding();
+    }
+}
+
 void Metal4CommandList::FlushBarriers(MTL4::CommandEncoder* encoder, MTL::Stages encoderStages)
 {
     m_EncoderFences.Flush(encoder, encoderStages);
@@ -448,6 +478,12 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
     MTL4::RenderPassDescriptor* rpd = MTL4::RenderPassDescriptor::alloc()->init();
     m_PassTargets = ConfigureRenderPassAttachments(m_Device, desc, rpd->colorAttachments(), rpd->depthAttachment(),
                                                    rpd->stencilAttachment());
+    if (desc.rasterizationRateMap != nullptr)
+    {
+        if (MTL::RasterizationRateMap* rateMap =
+                static_cast<const MetalRasterizationRateMap*>(desc.rasterizationRateMap)->GetMTLMap())
+            rpd->setRasterizationRateMap(rateMap);
+    }
     // Occlusion queries of the pass write into the query pool's visibility buffer.
     if (IQueryPool* queryPool = m_Device.GetQueryPool())
     {

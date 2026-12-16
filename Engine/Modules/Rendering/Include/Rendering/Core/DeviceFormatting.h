@@ -150,6 +150,7 @@ inline const char* ToString(ResourceState s)
     case ResourceState::DepthSampled:    return "DepthSampled";
     case ResourceState::CopySource:      return "CopySource";
     case ResourceState::CopyDest:        return "CopyDest";
+    case ResourceState::ShadingRateImage: return "ShadingRateImage";
     default:                             return "Unknown";
     }
 }

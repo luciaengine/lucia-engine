@@ -1,0 +1,80 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
+
+#define GE_EXPOSURE_HISTORY_BINDING 1
+#include "Includes/exposure_history.glsl"
+
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uGridOut;
+
+layout(push_constant) uniform LocalExposureGridPC
+{
+    uint width;
+    uint height;
+    uint gridX;
+    uint gridY;
+    uint gridZ;
+    float minLogL;
+    float maxLogL;
+    float manualExposure;
+    uint useAutoExposure;
+} pc;
+
+shared int sSumLogLFixed[16];
+shared uint sSumWeightFixed[16];
+
+void main()
+{
+    const uint gx = gl_WorkGroupID.x;
+    const uint gy = gl_WorkGroupID.y;
+    const uint lx = gl_LocalInvocationID.x;
+    const uint ly = gl_LocalInvocationID.y;
+    const uint zCount = min(pc.gridZ, 16u);
+
+    if (gl_LocalInvocationIndex < 16u)
+    {
+        sSumLogLFixed[gl_LocalInvocationIndex] = 0;
+        sSumWeightFixed[gl_LocalInvocationIndex] = 0u;
+    }
+    barrier();
+
+    if (gx < pc.gridX && gy < pc.gridY && pc.width > 0u && pc.height > 0u)
+    {
+        const vec2 cellUv = (vec2(float(gx), float(gy)) + (vec2(float(lx), float(ly)) + 0.5) / 16.0) /
+                            vec2(float(max(pc.gridX, 1u)), float(max(pc.gridY, 1u)));
+        const ivec2 pixel = clamp(ivec2(cellUv * vec2(float(pc.width), float(pc.height))),
+                                  ivec2(0), ivec2(int(pc.width) - 1, int(pc.height) - 1));
+
+        const vec3 rgb = max(texelFetch(uSceneColor, pixel, 0).rgb, vec3(0.0));
+        const float adaptedScale =
+            GE_ResolveExposureScale(pc.manualExposure, int(pc.useAutoExposure), uExposure.exposureScale) /
+            GE_PreExposure();
+        const float lum = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * adaptedScale, 1e-5);
+        const float logL = clamp(log2(lum), pc.minLogL, pc.maxLogL);
+
+        const float denom = max(pc.maxLogL - pc.minLogL, 1e-4);
+        const float fz = clamp((logL - pc.minLogL) / denom, 0.0, 1.0) * float(max(zCount, 1u) - 1u);
+        const uint z0 = min(uint(floor(fz)), max(zCount, 1u) - 1u);
+        const uint z1 = min(z0 + 1u, max(zCount, 1u) - 1u);
+        const float frac = fz - float(z0);
+        const float w0 = 1.0 - frac;
+        const float w1 = frac;
+
+        atomicAdd(sSumLogLFixed[z0], int(round(logL * w0 * 4096.0)));
+        atomicAdd(sSumWeightFixed[z0], uint(round(w0 * 4096.0)));
+        atomicAdd(sSumLogLFixed[z1], int(round(logL * w1 * 4096.0)));
+        atomicAdd(sSumWeightFixed[z1], uint(round(w1 * 4096.0)));
+    }
+    barrier();
+
+    if (gl_LocalInvocationIndex < zCount && gx < pc.gridX && gy < pc.gridY)
+    {
+        const float invScale = 1.0 / (256.0 * 4096.0);
+        const float sumLogL = float(sSumLogLFixed[gl_LocalInvocationIndex]) * invScale;
+        const float sumWeight = float(sSumWeightFixed[gl_LocalInvocationIndex]) * invScale;
+        const ivec2 dstCoord = ivec2(int(gx * pc.gridZ + gl_LocalInvocationIndex), int(gy));
+        imageStore(uGridOut, dstCoord, vec4(sumLogL, sumWeight, 0.0, 0.0));
+    }
+}

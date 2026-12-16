@@ -301,6 +301,13 @@
       "type": "OceanRender"
     },
     {
+      "enabled": true,
+      "id": "VariableRateShading",
+      "input": "View.DepthResolved",
+      "output": "View.VRSRateImage",
+      "type": "VariableRateShading"
+    },
+    {
       "colorResolveTarget": "SceneColor",
       "enabled": true,
       "id": "World",
@@ -346,6 +353,15 @@
     },
     {
       "enabled": true,
+      "id": "AdaptiveVoxelOit",
+      "input": "SceneColor",
+      "depth": "View.DepthResolved",
+      "fragments": "AvboitFragments",
+      "output": "SceneColorOIT",
+      "type": "AdaptiveVoxelOit"
+    },
+    {
+      "enabled": true,
       "id": "OceanUnderwater",
       "mode": "underwater",
       "type": "OceanRender"
@@ -367,16 +383,66 @@
     {
       "enabled": true,
       "id": "ScreenSpaceReflections",
-      "input": "SceneColor",
+      "input": "SceneColorOIT",
       "output": "HDRSSSR",
       "type": "ScreenSpaceReflections"
     },
     {
       "enabled": true,
+      "id": "RestirDirectLighting",
+      "passthrough": "HDRSSSR",
+      "worldPos": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness",
+      "albedoMetallic": "SceneColorOIT",
+      "lightBuffer": "LightBuffer",
+      "output": "HDRRestirDirect",
+      "type": "RestirDirectLighting"
+    },
+    {
+      "enabled": true,
+      "id": "WorldRadianceCache",
+      "worldPos": "View.DepthResolved",
+      "worldNormal": "View.NormalRoughness",
+      "albedoMetallic": "SceneColorOIT",
+      "directLight": "HDRRestirDirect",
+      "sceneColor": "HDRRestirDirect",
+      "hzb": "View.HZB",
+      "output": "HDRWorldRadiance",
+      "type": "WorldRadianceCache"
+    },
+    {
+      "enabled": true,
+      "id": "RestirSpecularGI",
+      "worldPos": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness",
+      "albedoMetallic": "SceneColorOIT",
+      "sceneColor": "HDRWorldRadiance",
+      "output": "HDRSpecularGI",
+      "type": "RestirSpecularGI"
+    },
+    {
+      "enabled": true,
+      "id": "SpatiotemporalDenoiser",
+      "input": "HDRSpecularGI",
+      "worldPos": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness",
+      "output": "HDRDenoised",
+      "type": "SpatiotemporalDenoiser"
+    },
+    {
+      "enabled": true,
       "id": "PathTracing",
-      "input": "HDRSSSR",
+      "input": "HDRDenoised",
       "output": "HDRPathTrace",
       "type": "PathTracing"
+    },
+    {
+      "enabled": true,
+      "id": "SubsurfaceScattering",
+      "input": "HDRPathTrace",
+      "depth": "View.DepthResolved",
+      "output": "HDRSubsurface",
+      "type": "SubsurfaceScattering"
     },
     {
       "alphaBlend": true,
@@ -405,7 +471,7 @@
         "uSkyBackdrop": "heightFogSkyColorActive"
       },
       "inputs": {
-        "uSceneColor": "HDRPathTrace",
+        "uSceneColor": "HDRSubsurface",
         "uDepth": "View.DepthResolved",
         "uSkyBackdrop": "SkyBackdrop"
       },
@@ -1750,9 +1816,17 @@
     },
     {
       "enabled": true,
+      "id": "LocalExposure",
+      "input": "HDRMotionBlur",
+      "exposureBuffer": "ExposureHistory",
+      "output": "HDRLocalExposure",
+      "type": "LocalExposure"
+    },
+    {
+      "enabled": true,
       "id": "Tonemap",
       "inputs": {
-        "uHDRColor": "HDRMotionBlur"
+        "uHDRColor": "HDRLocalExposure"
       },
       "buffers": {
         "uExposure": "ExposureHistory"
@@ -2416,7 +2490,8 @@
       },
       "usage": [
         "RenderTarget",
-        "ShaderResource"
+        "ShaderResource",
+        "UnorderedAccess"
       ]
     },
     "BloomQuarterHorizontal": {
@@ -2840,6 +2915,21 @@
         "UnorderedAccess"
       ]
     },
+    "HDRLocalExposure": {
+      "preExposed": true,
+      "extent": { "basis": "resolve" },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
     "LDRBeforeCRT": {
       "extent": { "basis": "resolve" },
       "format": "R16G16B16A16_FLOAT",
@@ -3046,6 +3136,34 @@
         "ShaderResource"
       ]
     },
+    "AvboitFragments": {
+      "kind": "Buffer",
+      "memoryUsage": "DeviceLocal",
+      "scope": "PerView",
+      "zeroOnCreate": true,
+      "size": {
+        "bytes": 64
+      },
+      "usage": [
+        "Storage",
+        "ShaderResource",
+        "CopyDestination"
+      ]
+    },
+    "SceneColorOIT": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
     "HDRSSSR": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
@@ -3060,7 +3178,77 @@
         "UnorderedAccess"
       ]
     },
+    "HDRRestirDirect": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRWorldRadiance": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRSpecularGI": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRDenoised": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
     "HDRPathTrace": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRSubsurface": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

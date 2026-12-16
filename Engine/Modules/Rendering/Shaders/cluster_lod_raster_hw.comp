@@ -1,0 +1,175 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;
+    vec4 viewportAndError; // x=width, y=height
+    uvec4 candidateAndHzb;
+    vec4 extraParams;
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer VerticesBlock
+{
+    ClusterLODVertexGPU vertices[];
+};
+
+layout(set = 0, binding = 4, std430) readonly buffer IndicesBlock
+{
+    uint indices[];
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer CullStateBlock
+{
+    ClusterLODCullStateGPU state;
+};
+
+layout(set = 0, binding = 6, std430) readonly buffer VisibleInBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+// Packed visibility buffer:
+//   [0 .. pixelCount - 1]              = Reverse-Z depth bits (uint, atomicMax)
+//   [pixelCount .. 2 * pixelCount - 1] = packed visibility ID (0 = empty)
+layout(set = 0, binding = 7, std430) buffer VisBufferBlock
+{
+    uint visData[];
+};
+
+layout(push_constant) uniform RasterHwPC
+{
+    uint passMode; // 0 = atomicMax depth, 1 = stamp matching visId
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} pc;
+
+float GE_HwEdge(vec2 a, vec2 b, vec2 p)
+{
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+void main()
+{
+    vec2 viewport = max(uView.viewportAndError.xy, vec2(1.0));
+    uint width = uint(viewport.x);
+    uint height = uint(viewport.y);
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(width) || pixel.y >= int(height))
+        return;
+
+    uint hwCount = min(state.hwCount, state.visibleCapacity);
+    if (hwCount == 0u)
+        return;
+
+    uint pixelCount = width * height;
+    uint px = uint(pixel.y) * width + uint(pixel.x);
+    vec2 p = vec2(float(pixel.x) + 0.5, float(pixel.y) + 0.5);
+
+    uint bestDepthBits = 0u;
+    uint bestVisId = 0u;
+    if (pc.passMode != 0u)
+    {
+        uint existingDepth = visData[px];
+        if (existingDepth == 0u)
+            return;
+    }
+
+    for (uint hwIdx = 0u; hwIdx < hwCount; ++hwIdx)
+    {
+        uint outSlot = state.visibleCapacity - 1u - hwIdx;
+        ClusterLODVisibleClusterGPU entry = visible[outSlot];
+        ClusterLODInstanceGPU inst = instances[entry.instanceIndex];
+        ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
+
+        uint vertOffset = cluster.geomRange.x;
+        uint vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
+        uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
+        bool twoSided = inst.boundsScaleFlags.y > 0.5;
+
+        for (uint tri = 0u; tri < triCount; ++tri)
+        {
+            uint idxBase = cluster.geomRange.z + tri * 3u;
+            uint i0 = indices[idxBase + 0u];
+            uint i1 = indices[idxBase + 1u];
+            uint i2 = indices[idxBase + 2u];
+            if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
+                continue;
+
+            vec4 c0 = uView.viewProj * (inst.modelMatrix * vec4(vertices[vertOffset + i0].posU.xyz, 1.0));
+            vec4 c1 = uView.viewProj * (inst.modelMatrix * vec4(vertices[vertOffset + i1].posU.xyz, 1.0));
+            vec4 c2 = uView.viewProj * (inst.modelMatrix * vec4(vertices[vertOffset + i2].posU.xyz, 1.0));
+            if (min(c0.w, min(c1.w, c2.w)) <= 1.0e-5)
+                continue;
+
+            vec3 n0 = c0.xyz / c0.w;
+            vec3 n1 = c1.xyz / c1.w;
+            vec3 n2 = c2.xyz / c2.w;
+            vec3 s0 = vec3(GE_ClusterNdcToPixel(n0.xy, viewport), n0.z);
+            vec3 s1 = vec3(GE_ClusterNdcToPixel(n1.xy, viewport), n1.z);
+            vec3 s2 = vec3(GE_ClusterNdcToPixel(n2.xy, viewport), n2.z);
+
+            float area2 = GE_HwEdge(s0.xy, s1.xy, s2.xy);
+            if (!twoSided && area2 >= 0.0)
+                continue;
+            if (abs(area2) < 1.0e-5)
+                continue;
+            if (area2 < 0.0)
+            {
+                vec3 tmp = s1;
+                s1 = s2;
+                s2 = tmp;
+                area2 = -area2;
+            }
+
+            vec2 triMin = min(s0.xy, min(s1.xy, s2.xy));
+            vec2 triMax = max(s0.xy, max(s1.xy, s2.xy));
+            if (p.x < triMin.x || p.x > triMax.x || p.y < triMin.y || p.y > triMax.y)
+                continue;
+
+            float w0 = GE_HwEdge(s1.xy, s2.xy, p);
+            float w1 = GE_HwEdge(s2.xy, s0.xy, p);
+            float w2 = GE_HwEdge(s0.xy, s1.xy, p);
+            if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0)
+            {
+                float invArea = 1.0 / area2;
+                float z = clamp((s0.z * w0 + s1.z * w1 + s2.z * w2) * invArea, 0.0, 1.0);
+                uint depthBits = floatBitsToUint(z);
+                if (depthBits > bestDepthBits)
+                {
+                    bestDepthBits = depthBits;
+                    bestVisId = GE_PackVisId(outSlot, tri);
+                }
+            }
+        }
+    }
+
+    if (bestDepthBits == 0u)
+        return;
+
+    if (pc.passMode == 0u)
+    {
+        atomicMax(visData[px], bestDepthBits);
+    }
+    else if (bestDepthBits == visData[px])
+    {
+        visData[pixelCount + px] = bestVisId;
+    }
+}

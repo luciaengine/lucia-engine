@@ -8,6 +8,8 @@
 #include "MetalIndirectCount/MetalIndirectCountResources.h"
 #include "MetalLayerBridge.h"
 #include "MetalQueryPool.h"
+#include "MetalRasterizationRateMap.h"
+#include "MetalSpatialUpscaler.h"
 #include "MetalSwapchain.h"
 #include "MetalTemporalUpscaler.h"
 #include "Metal4/Metal4CommandList.h"
@@ -148,6 +150,13 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     m_Capabilities.supportsMeshShaders =
         m_Device->supportsFamily(MTL::GPUFamilyApple7) || m_Device->supportsFamily(MTL::GPUFamilyMetal3);
     m_Capabilities.supportsIndirectMeshTasks = m_Capabilities.supportsMeshShaders;
+    m_Capabilities.supportsRasterizationRateMap = m_Device->supportsRasterizationRateMap(1);
+    m_Capabilities.supportsVariableRateShading = m_Capabilities.supportsRasterizationRateMap;
+    if (m_Capabilities.supportsRasterizationRateMap)
+    {
+        m_Capabilities.vrsTileWidth = 16u;
+        m_Capabilities.vrsTileHeight = 16u;
+    }
     // Plain 64-bit integer math is available on Apple GPU family 3 and newer.
     // CBT terrain uses non-atomic ulong load/store and arithmetic for HeapID;
     // its atomics remain 32-bit and do not require Metal's 64-bit atomics.
@@ -1482,12 +1491,25 @@ void MetalDevice::DeclareIndirectArgumentReads(MTL::ComputeCommandEncoder* encod
 
 std::unique_ptr<ITemporalUpscaler> MetalDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
 {
-    // MetalFX orders its encoders by Metal's hazard tracking, which only the Metal 3 path uses.
-    if (UsesMetal4() || Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
     {
         return nullptr;
     }
     return MetalTemporalUpscaler::Create(*this, desc);
+}
+
+std::unique_ptr<ISpatialUpscaler> MetalDevice::CreateSpatialUpscaler(const SpatialUpscalerDesc& desc)
+{
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    {
+        return nullptr;
+    }
+    return MetalSpatialUpscaler::Create(*this, desc);
+}
+
+std::unique_ptr<IRasterizationRateMap> MetalDevice::CreateRasterizationRateMap(const RasterizationRateMapDesc& desc)
+{
+    return MetalRasterizationRateMap::Create(*this, desc);
 }
 
 IAccelerationStructureBackend* MetalDevice::GetAccelerationStructureBackend()

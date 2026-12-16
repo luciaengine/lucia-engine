@@ -40,6 +40,7 @@ inline constexpr const char* ForestOcclusionHZB = "View.ForestOcclusionHZB";
 inline constexpr const char* CameraPrepassDepth = "View.CameraPrepassDepth";
 inline constexpr const char* GTAO = "View.GTAO";
 inline constexpr const char* HZB = "View.HZB";
+inline constexpr const char* VRSRateImage = "View.VRSRateImage";
 // Per-view movers pass (RGBA16F): .rg = unjittered current-minus-previous
 // viewport UV, .b = previous raw depth, .a = 1 where a mover drew. Pixels no
 // mover covers keep the clear sentinel (.rg far outside any real delta, .a 0),

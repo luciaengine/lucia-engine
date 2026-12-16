@@ -27,6 +27,7 @@ void RGGraph::BeginFrame()
     m_ResourceInitLayout.clear();
     m_ResourceExportLayout.clear();
     m_ResourceCrossFramePhysical.clear();
+    m_ResourceAliasOf.clear();
     m_Passes.clear();
     m_Accesses.clear();
     m_OrderingEdges.clear();
@@ -107,7 +108,34 @@ RGResourceId RGGraph::CreateResource(const RGResourceDesc& desc)
     m_ResourceInitLayout.push_back(RGImageLayout::Undefined);
     m_ResourceExportLayout.push_back(RGImageLayout::Undefined);
     m_ResourceCrossFramePhysical.push_back(0);
+    m_ResourceAliasOf.push_back(id);
     return id;
+}
+
+void RGGraph::ResetResourceAliases()
+{
+    for (RGResourceId i = 0; i < m_ResourceAliasOf.size(); ++i)
+        m_ResourceAliasOf[i] = i;
+}
+
+void RGGraph::SetResourceAlias(RGResourceId resource, RGResourceId canonical)
+{
+    assert(resource < m_Resources.size() && "SetResourceAlias: unknown resource");
+    assert(canonical < m_Resources.size() && "SetResourceAlias: unknown canonical resource");
+    while (canonical < m_ResourceAliasOf.size() && m_ResourceAliasOf[canonical] != canonical)
+        canonical = m_ResourceAliasOf[canonical];
+    assert(resource != canonical && "SetResourceAlias: self-alias");
+    assert(m_ResourceImported[resource] == 0 && m_ResourceImported[canonical] == 0 &&
+           "SetResourceAlias: imported resources cannot alias");
+    assert(m_Resources[resource].Kind == m_Resources[canonical].Kind &&
+           "SetResourceAlias: mismatched resource kind");
+    if (m_Resources[resource].Kind == RGResourceKind::Texture)
+    {
+        assert(m_Resources[resource].MipLevels == m_Resources[canonical].MipLevels &&
+               m_Resources[resource].ArrayLayers == m_Resources[canonical].ArrayLayers &&
+               "SetResourceAlias: mismatched subresource geometry");
+    }
+    m_ResourceAliasOf[resource] = canonical;
 }
 
 void RGGraph::SetExportLayout(RGResourceId id, RGImageLayout layout)

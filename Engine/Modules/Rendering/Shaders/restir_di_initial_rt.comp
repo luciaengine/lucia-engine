@@ -1,0 +1,172 @@
+#version 460
+#extension GL_EXT_ray_query : require
+
+#include "Includes/restir_di_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 1) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoMetallic;
+
+layout(std430, set = 0, binding = 3) readonly buffer LightBuffer
+{
+    uvec4 header;
+    RestirLight lights[];
+} uLights;
+
+layout(std430, set = 0, binding = 4) readonly buffer PrevReservoirBuffer
+{
+    RestirReservoir reservoirs[];
+} uPrevReservoirs;
+
+layout(set = 0, binding = 5) uniform sampler2D uPrevWorldPosDepth;
+layout(set = 0, binding = 6) uniform sampler2D uPrevNormalRoughness;
+
+layout(std430, set = 0, binding = 7) buffer OutReservoirBuffer
+{
+    RestirReservoir reservoirs[];
+} uOutReservoirs;
+
+layout(set = 0, binding = 8) uniform sampler2D uShadowMask;
+
+layout(set = 0, binding = 9, std140) uniform RestirVisibilityBlock
+{
+    mat4 viewProj;
+    vec4 shadowParams;
+    uvec4 shadowCounts;
+} uVisParams;
+
+layout(set = 0, binding = 10) uniform accelerationStructureEXT uTlas;
+
+layout(push_constant) uniform RestirInitialPC
+{
+    uint width;
+    uint height;
+    uint candidateCount;
+    uint maxTemporalM;
+    uint frameIndex;
+    uint hasHistory;
+    uint _pad0;
+    uint _pad1;
+} pc;
+
+float GE_RestirTraceRayQueryShadow(vec3 origin, vec3 normal, vec3 lightPos, float bias)
+{
+    const vec3 rayOrigin = origin + normal * max(bias, 1e-4);
+    const vec3 toLight = lightPos - rayOrigin;
+    const float dist = length(toLight);
+    if (dist <= 1e-3)
+        return 1.0;
+
+    const vec3 dir = toLight / dist;
+    const float tMax = max(dist - bias, 1e-3);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xFFu, rayOrigin, 1e-3,
+                          dir, tMax);
+    while (rayQueryProceedEXT(rq))
+    {
+    }
+    return (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
+        return;
+
+    const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
+    const vec4 worldDepth = texelFetch(uWorldPosDepth, pixel, 0);
+    const vec4 normRough = texelFetch(uNormalRoughness, pixel, 0);
+    const vec4 albedoMet = texelFetch(uAlbedoMetallic, pixel, 0);
+
+    const uint lightCount = uLights.header.x;
+    const float nLen = length(normRough.xyz);
+    if (worldDepth.w <= 0.0 || nLen < 0.1 || lightCount == 0u)
+    {
+        uOutReservoirs.reservoirs[pixelIdx] = GE_RestirEmptyReservoir();
+        return;
+    }
+
+    const vec3 curPos = worldDepth.xyz;
+    const vec3 curN = normRough.xyz / nLen;
+    const vec3 albedo = albedoMet.rgb;
+    const float metallic = albedoMet.a;
+
+    uint rng = GE_RestirSeed(uvec2(pixel), pc.frameIndex, 0x13572468u);
+    RestirReservoir cur = GE_RestirEmptyReservoir();
+    const uint numCand = max(pc.candidateCount, 1u);
+    const float invSourcePdf = float(lightCount);
+
+    for (uint i = 0u; i < numCand; ++i)
+    {
+        const uint idx = min(uint(GE_RestirRand01(rng) * float(lightCount)), lightCount - 1u);
+        const RestirLight light = uLights.lights[idx];
+        const float pHat = GE_RestirTargetPdf(GE_RestirEvalLight(light, curPos, curN, albedo, metallic));
+        const float weight = pHat * invSourcePdf;
+        GE_RestirUpdate(cur, idx, light.posRange.xyz, weight, pHat, rng);
+    }
+    GE_RestirFinalize(cur);
+
+    if (cur.lightIndex != kRestirInvalidLight && cur.unbiasedWeightW > 0.0)
+    {
+        float vis = 1.0;
+        if (uVisParams.shadowParams.x > 0.5)
+            vis *= clamp(texelFetch(uShadowMask, pixel, 0).r, 0.0, 1.0);
+        if (uVisParams.shadowCounts.y != 0u && vis > 0.001)
+        {
+            vis *= GE_RestirTraceRayQueryShadow(
+                curPos, curN, uLights.lights[cur.lightIndex].posRange.xyz,
+                uintBitsToFloat(uVisParams.shadowCounts.z));
+        }
+        else if (uVisParams.shadowParams.y > 0.5 && vis > 0.001)
+        {
+            vis *= GE_RestirTraceScreenShadow(
+                uWorldPosDepth, uVisParams.viewProj, curPos, curN,
+                uLights.lights[cur.lightIndex].posRange.xyz,
+                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x);
+        }
+        if (vis <= 0.001)
+            cur.unbiasedWeightW = 0.0;
+    }
+
+    if (pc.hasHistory != 0u)
+    {
+        const vec4 prevWD = texelFetch(uPrevWorldPosDepth, pixel, 0);
+        const vec4 prevNR = texelFetch(uPrevNormalRoughness, pixel, 0);
+        if (GE_RestirSurfaceCompatible(curPos, curN, worldDepth.w, prevWD, prevNR))
+        {
+            const RestirReservoir prev = uPrevReservoirs.reservoirs[pixelIdx];
+            if (prev.sampleCountM > 0u)
+            {
+                const uint clampedM = min(prev.sampleCountM, max(pc.maxTemporalM, 1u));
+                RestirReservoir comb = GE_RestirEmptyReservoir();
+
+                if (cur.lightIndex != kRestirInvalidLight)
+                {
+                    const float wCur = cur.targetPdf * cur.unbiasedWeightW * float(cur.sampleCountM);
+                    GE_RestirUpdate(comb, cur.lightIndex,
+                                    vec3(cur.samplePosX, cur.samplePosY, cur.samplePosZ),
+                                    wCur, cur.targetPdf, rng);
+                }
+                if (prev.lightIndex != kRestirInvalidLight && prev.lightIndex < lightCount)
+                {
+                    const RestirLight prevLight = uLights.lights[prev.lightIndex];
+                    const float pHatPrev =
+                        GE_RestirTargetPdf(GE_RestirEvalLight(prevLight, curPos, curN, albedo, metallic));
+                    const float wPrev = pHatPrev * prev.unbiasedWeightW * float(clampedM);
+                    GE_RestirUpdate(comb, prev.lightIndex,
+                                    vec3(prev.samplePosX, prev.samplePosY, prev.samplePosZ),
+                                    wPrev, pHatPrev, rng);
+                }
+
+                comb.sampleCountM = cur.sampleCountM + clampedM;
+                GE_RestirFinalize(comb);
+                cur = comb;
+            }
+        }
+    }
+
+    uOutReservoirs.reservoirs[pixelIdx] = cur;
+}

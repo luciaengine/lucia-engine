@@ -9,15 +9,19 @@ namespace MTLFX
 class TemporalScaler;
 } // namespace MTLFX
 
+namespace MTL4FX
+{
+class TemporalScaler;
+} // namespace MTL4FX
+
 namespace GameEngine::Rendering
 {
 
 class MetalDevice;
 
-// The MetalFX temporal scaler of one view, on the Metal 3 command path. Metal tracks the hazards
-// between the scaler's encoders and the engine's, so the scaler encodes straight into the command
-// buffer. The scaler is released through the device's frame-deferred release, after the GPU work
-// that uses it.
+// The MetalFX temporal scaler of one view, supporting both Metal 3 (MTLFX::TemporalScaler) and
+// Metal 4 (MTL4FX::TemporalScaler). The scaler is released through the device's frame-deferred
+// release, after the GPU work that uses it completes.
 class MetalTemporalUpscaler final : public ITemporalUpscaler
 {
   public:
@@ -26,6 +30,8 @@ class MetalTemporalUpscaler final : public ITemporalUpscaler
 
     MetalTemporalUpscaler(MetalDevice& device, const TemporalUpscalerDesc& desc,
                           NS::SharedPtr<MTLFX::TemporalScaler> scaler);
+    MetalTemporalUpscaler(MetalDevice& device, const TemporalUpscalerDesc& desc,
+                          NS::SharedPtr<MTL4FX::TemporalScaler> scaler);
     ~MetalTemporalUpscaler() override;
 
     const TemporalUpscalerDesc& GetDesc() const override { return m_Desc; }
@@ -34,7 +40,8 @@ class MetalTemporalUpscaler final : public ITemporalUpscaler
   private:
     MetalDevice& m_Device;
     TemporalUpscalerDesc m_Desc;
-    NS::SharedPtr<MTLFX::TemporalScaler> m_Scaler;
+    NS::SharedPtr<MTLFX::TemporalScaler> m_Scaler3;
+    NS::SharedPtr<MTL4FX::TemporalScaler> m_Scaler4;
     bool m_WarnedUsage = false;
 };
 

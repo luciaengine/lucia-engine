@@ -353,6 +353,7 @@ class MetalDevice : public IDevice
     uint32_t GetGraphicsQueueFamilyIndex() const override { return 0; }
     uint32_t GetComputeQueueFamilyIndex() const override { return 0; }
     uint32_t GetTransferQueueFamilyIndex() const override { return 0; }
+    bool HasDedicatedComputeQueue() const override { return true; }
 
     // Resources
     BufferHandle CreateBuffer(const BufferDesc& desc) override;
@@ -470,6 +471,8 @@ class MetalDevice : public IDevice
 
     IAccelerationStructureBackend* GetAccelerationStructureBackend() override;
     std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override;
+    std::unique_ptr<ISpatialUpscaler> CreateSpatialUpscaler(const SpatialUpscalerDesc& desc) override;
+    std::unique_ptr<IRasterizationRateMap> CreateRasterizationRateMap(const RasterizationRateMapDesc& desc) override;
 
     // Internal accessors for the command list / swapchain
     void* GetNativeDeviceHandle() const override { return m_Device; }
@@ -825,6 +828,12 @@ class MetalDevice : public IDevice
     GenerationalVector<std::unique_ptr<MetalSwapchain>> m_WindowTargets;
     WindowTargetHandle m_ActiveWindowTarget{};
 };
+
+/// True when @p texture has every usage bit of @p required.
+inline bool HasMetalTextureUsage(const MTL::Texture* texture, MTL::TextureUsage required)
+{
+    return texture != nullptr && (texture->usage() & required) == required;
+}
 
 } // namespace Rendering
 } // namespace GameEngine

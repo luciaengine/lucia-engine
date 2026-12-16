@@ -8,7 +8,9 @@
 #include <string_view>
 
 #include "Logger/Logger.h"
+#include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/InlineVector.h"
 #include "Types/StringUtils.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
@@ -257,4 +259,62 @@ inline bool DefaultFillUnwrittenSet0Bindings(
 
     return !writes.Empty();
 }
+
+/// Creates and clears a transient 1x1 fallback texture inside the render graph.
+inline Rendering::RenderGraph::RGTexture CreateClearedFallbackTexture(
+    Rendering::RenderGraph::RGFrame& frame,
+    const char* name,
+    Rendering::TextureFormat format,
+    const Rendering::RenderGraph::RGClearValue& clearValue = {})
+{
+    Rendering::TextureDesc td{};
+    td.width = 1u;
+    td.height = 1u;
+    td.mipLevels = 1u;
+    td.arrayLayers = 1u;
+    td.sampleCount = 1u;
+    td.format = static_cast<uint32_t>(format);
+    td.usage = static_cast<uint32_t>(
+        Rendering::TextureUsage::RenderTarget | Rendering::TextureUsage::ShaderResource);
+    td.debugName = name;
+    const Rendering::RenderGraph::RGTexture tex = frame.CreateTexture(name, td);
+    Rendering::RenderGraph::RGAttachmentOps ops{};
+    ops.Load = Rendering::RenderGraph::RGLoadOp::Clear;
+    ops.Store = Rendering::RenderGraph::RGStoreOp::Store;
+    ops.Clear = clearValue;
+    ops.WritesEveryPixel = true;
+    frame.AddPass(
+        name, Rendering::PassPhase::kEarlySetup,
+        [tex, ops](Rendering::RenderGraph::RGPassBuilder& builder) { builder.AttachColor(0u, tex, ops); },
+        [](Rendering::RenderGraph::RGContext&) {});
+    return tex;
+}
+
+/// Creates and zero-fills a transient fallback storage buffer inside the render graph.
+inline Rendering::RenderGraph::RGBuffer CreateZeroFallbackBuffer(
+    Rendering::RenderGraph::RGFrame& frame,
+    const char* name,
+    uint64_t sizeBytes)
+{
+    const uint64_t alignedBytes = std::max<uint64_t>(4u, (sizeBytes + 3u) & ~uint64_t{3});
+    Rendering::BufferDesc bd{};
+    bd.size = alignedBytes;
+    bd.usage = static_cast<uint32_t>(
+        Rendering::BufferUsage::Storage | Rendering::BufferUsage::TransferDst);
+    bd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+    bd.debugName = name;
+    const Rendering::RenderGraph::RGBuffer buf = frame.CreateBuffer(name, bd);
+    frame.AddPass(
+        name, Rendering::PassPhase::kEarlySetup,
+        [buf](Rendering::RenderGraph::RGPassBuilder& builder)
+        { builder.Write(buf, Rendering::RenderGraph::RGBufferWrite::CopyDst); },
+        [buf, alignedBytes](Rendering::RenderGraph::RGContext& ctx)
+        {
+            const Rendering::BufferHandle handle = ctx.GetBuffer(buf);
+            if (ctx.Cmd && handle.IsValid())
+                ctx.Cmd->FillBuffer(handle, 0u, alignedBytes, 0u);
+        });
+    return buf;
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes::Detail

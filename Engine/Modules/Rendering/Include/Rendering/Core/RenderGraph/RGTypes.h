@@ -90,6 +90,7 @@ enum class RGAccess : uint8_t
     CopySrc,
     DepthRead, // depth bound read-only as an attachment (still part of the working-set)
     ColorLoad, // attachment LoadOp::Load / blend reads prior contents (derived by Attach*)
+    ShadingRateImage, // fragment shading rate attachment read during rasterization
     AccelerationStructureRead, // ray queries traverse it
     // writes
     ColorAttachment,

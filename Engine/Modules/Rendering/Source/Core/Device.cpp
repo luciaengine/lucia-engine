@@ -1,5 +1,7 @@
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/SpatialUpscaler.h"
 #include "Rendering/Core/TemporalUpscaler.h"
+#include "Rendering/Core/VariableRateShading.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Pipeline/PipelineBuildTable.h"
@@ -71,6 +73,16 @@ SamplerDesc WithAddressMode(SamplerDesc desc, uint32_t addressMode)
 }
 
 std::unique_ptr<ITemporalUpscaler> IDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc&)
+{
+    return nullptr;
+}
+
+std::unique_ptr<ISpatialUpscaler> IDevice::CreateSpatialUpscaler(const SpatialUpscalerDesc&)
+{
+    return nullptr;
+}
+
+std::unique_ptr<IRasterizationRateMap> IDevice::CreateRasterizationRateMap(const RasterizationRateMapDesc&)
 {
     return nullptr;
 }

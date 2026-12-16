@@ -1,0 +1,98 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/gi_hashgrid_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosTex;
+layout(set = 0, binding = 1) uniform sampler2D uWorldNormalTex;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoTex;
+
+layout(std430, set = 0, binding = 3) readonly buffer ScreenProbeBuffer
+{
+    ScreenProbeGPU probes[];
+};
+
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D oIndirectOut;
+
+layout(push_constant) uniform PushConstants
+{
+    uvec2 screenSize;
+    uvec2 probeGridSize;
+    uint tileSize;
+    float baseCellSize;
+    vec2 _pad;
+} pc;
+
+void main()
+{
+    uvec2 px = gl_GlobalInvocationID.xy;
+    if (px.x >= pc.screenSize.x || px.y >= pc.screenSize.y)
+    {
+        return;
+    }
+
+    vec2 uv = (vec2(px) + vec2(0.5)) / vec2(pc.screenSize);
+    vec4 worldPosSample = texture(uWorldPosTex, uv);
+    vec4 worldNormalSample = texture(uWorldNormalTex, uv);
+    if (worldPosSample.w <= 0.0 || dot(worldNormalSample.xyz, worldNormalSample.xyz) < 1e-4)
+    {
+        imageStore(oIndirectOut, ivec2(px), vec4(0.0));
+        return;
+    }
+
+    vec3 worldPos = worldPosSample.xyz;
+    vec3 worldNormal = normalize(worldNormalSample.xyz);
+    vec4 albedoMetallic = texture(uAlbedoTex, uv);
+
+    // Bilinear probe neighborhood centered around tile centers (tileSize * (t + 0.5)).
+    vec2 probeCoordF = (vec2(px) + vec2(0.5)) / float(pc.tileSize) - vec2(0.5);
+    ivec2 baseTile = ivec2(floor(probeCoordF));
+    vec2 frac = clamp(probeCoordF - vec2(baseTile), vec2(0.0), vec2(1.0));
+
+    vec4 accumShR = vec4(0.0);
+    vec4 accumShG = vec4(0.0);
+    vec4 accumShB = vec4(0.0);
+    float totalWeight = 0.0;
+    float planeScale = max(pc.baseCellSize * 2.0, 0.25);
+
+    for (int dy = 0; dy <= 1; ++dy)
+    {
+        int ty = clamp(baseTile.y + dy, 0, int(pc.probeGridSize.y) - 1);
+        float wy = (dy == 0) ? (1.0 - frac.y) : frac.y;
+        for (int dx = 0; dx <= 1; ++dx)
+        {
+            int tx = clamp(baseTile.x + dx, 0, int(pc.probeGridSize.x) - 1);
+            float wx = (dx == 0) ? (1.0 - frac.x) : frac.x;
+
+            uint probeIdx = uint(ty) * pc.probeGridSize.x + uint(tx);
+            ScreenProbeGPU p = probes[probeIdx];
+            if (p.normalAndValidity.w < 0.5)
+            {
+                continue;
+            }
+
+            float normalW = pow(max(0.0, dot(worldNormal, p.normalAndValidity.xyz)), 4.0);
+            float planeDist = abs(dot(worldPos - p.positionAndDepth.xyz, worldNormal));
+            float distW = 1.0 / (1.0 + (planeDist / planeScale) * (planeDist / planeScale));
+            float w = wx * wy * max(normalW, 1e-5) * distW;
+
+            accumShR += p.shR * w;
+            accumShG += p.shG * w;
+            accumShB += p.shB * w;
+            totalWeight += w;
+        }
+    }
+
+    vec3 irradiance = vec3(0.0);
+    if (totalWeight > 0.0)
+    {
+        float invW = 1.0 / totalWeight;
+        irradiance = GE_GiEvalShIrradiance(accumShR * invW, accumShG * invW, accumShB * invW, worldNormal);
+    }
+
+    float diffuseWeight = clamp(1.0 - albedoMetallic.a, 0.0, 1.0);
+    vec3 indirectDiffuse = irradiance * max(albedoMetallic.rgb, vec3(0.0)) * (diffuseWeight / kGiPi);
+    imageStore(oIndirectOut, ivec2(px), vec4(indirectDiffuse, 1.0));
+}

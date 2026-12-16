@@ -863,6 +863,16 @@ void RGFrame::RecordAndSubmit()
                 RenderPassDesc rp;
                 BuildRenderPassDesc(attRange.first, attRange.second, rp);
                 rp.mayDrawIndirectCount = (m_ScratchPassReadsIndirect[p] != 0u);
+                if (p < m_PassVrs.size())
+                {
+                    if (m_PassVrs[p].RateImage != kInvalidId)
+                    {
+                        rp.shadingRateImage = TextureHandle(PhysicalOf(m_PassVrs[p].RateImage));
+                        rp.shadingRateTexelWidth = m_PassVrs[p].TexelWidth;
+                        rp.shadingRateTexelHeight = m_PassVrs[p].TexelHeight;
+                    }
+                    rp.rasterizationRateMap = m_PassVrs[p].RateMap;
+                }
                 if (secondary)
                     rp.useSecondaryCommandBuffers = true;
                 cl->BeginRenderPass(rp);

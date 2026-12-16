@@ -125,6 +125,23 @@ void AttachExtraColors(RenderGraph::RGPassBuilder& builder,
     }
 }
 
+void AttachVrsTargets(RenderGraph::RGPassBuilder& builder,
+                      const Rendering::IDevice* device,
+                      const RenderServices::WorldPassTargetsRG& targets)
+{
+    if (!device)
+        return;
+    const auto& caps = device->GetCapabilities();
+    if (targets.ShadingRateImage.IsValid() && caps.supportsVariableRateShadingImage)
+    {
+        builder.AttachShadingRateImage(targets.ShadingRateImage,
+                                       targets.ShadingRateTexelWidth > 0u ? targets.ShadingRateTexelWidth : 16u,
+                                       targets.ShadingRateTexelHeight > 0u ? targets.ShadingRateTexelHeight : 16u);
+    }
+    if (targets.RasterizationRateMap != nullptr && caps.supportsRasterizationRateMap)
+        builder.SetRasterizationRateMap(targets.RasterizationRateMap);
+}
+
 // The reads the forward fog's textures need (forward_fog.glsl): the sky backdrop, bound on every pass
 // (BuildPassResourcesRG), and the froxel volume on VolumetricFog-keyword passes.
 void DeclareForwardFogReads(RenderGraph::RGPassBuilder& p, const RenderServices::WorldPassTargetsRG& targets,
@@ -3066,6 +3083,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             // Feature-owned MRT slices, attached verbatim: formats, clears and
             // locations belong to the contributing provider.
             AttachExtraColors(p, targets);
+            AttachVrsTargets(p, m_Device, targets);
             DeclareForwardFogReads(p, targets, passKeywords);
             if (targets.Depth.IsValid())
             {
@@ -3497,6 +3515,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
                     p.AttachColor(0, targets.Color, col, targets.ColorRange);
             }
             AttachExtraColors(p, targets);
+            AttachVrsTargets(p, m_Device, targets);
             DeclareForwardFogReads(p, targets, passKeywords);
             if (targets.Depth.IsValid())
             {

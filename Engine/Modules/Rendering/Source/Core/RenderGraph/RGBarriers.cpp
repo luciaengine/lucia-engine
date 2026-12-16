@@ -73,9 +73,10 @@ RGImageLayout MeetReadLayout(RGImageLayout a, RGImageLayout b)
 
 RGImageLayout RGGraph::FinalLayout(RGResourceId r) const
 {
-    assert(r + 1 < m_CellOff.size() && "FinalLayout: GenerateBarriers has not run");
-    const uint32_t first = m_CellOff[r];
-    const uint32_t last = m_CellOff[r + 1];
+    const RGResourceId cellRes = CanonicalResource(r);
+    assert(cellRes + 1 < m_CellOff.size() && "FinalLayout: GenerateBarriers has not run");
+    const uint32_t first = m_CellOff[cellRes];
+    const uint32_t last = m_CellOff[cellRes + 1];
     if (first == last)
         return RGImageLayout::Undefined;
 #ifndef NDEBUG
@@ -100,6 +101,12 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
     uint32_t totalCells = 0;
     for (RGResourceId r = 0; r < resCount; ++r)
     {
+        if (CanonicalResource(r) != r)
+        {
+            m_CellMips[r] = 0u;
+            m_CellOff[r] = totalCells;
+            continue;
+        }
         const bool isTex = m_Resources[r].Kind == RGResourceKind::Texture;
         m_CellMips[r] = isTex ? std::max(1u, m_Resources[r].MipLevels) : 1u;
         const uint32_t layers = isTex ? std::max(1u, m_Resources[r].ArrayLayers) : 1u;
@@ -111,6 +118,8 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
     m_Cells.resize(totalCells);
     for (RGResourceId r = 0; r < resCount; ++r)
     {
+        if (CanonicalResource(r) != r)
+            continue;
         // Producer scope starts at BottomOfPipe (an execution dependency on ALL
         // prior GPU work): created resources may recycle pooled physical memory a
         // prior in-flight frame still touches, and imported resources carry last
@@ -163,9 +172,10 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
         {
             const RGAccessRecord& a = m_Accesses[m_PassAccIdx[k]];
             const RGAccessInfo info = AccessInfo(a, queue);
+            const RGResourceId cellRes = CanonicalResource(a.Resource);
             const uint32_t layers =
-                (m_CellOff[a.Resource + 1] - m_CellOff[a.Resource]) / m_CellMips[a.Resource];
-            const ResolvedRange rr = Resolve(a.Range, m_CellMips[a.Resource], layers);
+                (m_CellOff[cellRes + 1] - m_CellOff[cellRes]) / m_CellMips[cellRes];
+            const ResolvedRange rr = Resolve(a.Range, m_CellMips[cellRes], layers);
             int ci = -1;
             for (size_t kk = 0; kk < combos.size(); ++kk)
                 if (combos[kk].Res == a.Resource && combos[kk].Range == rr)
@@ -233,7 +243,8 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
             if (m_Resources[c.Res].Kind == RGResourceKind::AccelerationStructure)
                 continue;
             const bool isTex = m_Resources[c.Res].Kind == RGResourceKind::Texture;
-            const uint32_t mips = m_CellMips[c.Res];
+            const RGResourceId cellRes = CanonicalResource(c.Res);
+            const uint32_t mips = m_CellMips[cellRes];
             const uint32_t rMips = c.Range.MipCount;
             const uint32_t rLayers = c.Range.LayerCount;
             const uint32_t maskSize = rLayers * rMips;
@@ -247,7 +258,7 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
                 {
                     const uint32_t absLayer = c.Range.BaseLayer + L;
                     const uint32_t absMip = c.Range.BaseMip + M;
-                    RGCellState& cell = m_Cells[m_CellOff[c.Res] + absLayer * mips + absMip];
+                    RGCellState& cell = m_Cells[m_CellOff[cellRes] + absLayer * mips + absMip];
 
                     const bool layoutChange =
                         isTex && cell.Layout != c.Layout && c.Layout != RGImageLayout::Undefined;
@@ -531,6 +542,7 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
                     stage = RGStage::Transfer;
                     access = RGAccessMask::TransferWrite;
                     break;
+                case RGImageLayout::ShadingRateImage:
                 default: // ShaderReadOnly + anything else read-like
                     stage = RGStage::FragmentShader;
                     access = RGAccessMask::ShaderRead;
@@ -544,14 +556,15 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
         // in the same single layout the pool stores.
         auto emitTransitions = [&](RGResourceId r, RGImageLayout target, bool includeUninit)
         {
+            const RGResourceId cellRes = CanonicalResource(r);
             uint32_t dstStage = 0;
             uint32_t dstAccess = 0;
             scopeForLayout(target, dstStage, dstAccess);
-            const uint32_t mips = m_CellMips[r];
+            const uint32_t mips = m_CellMips[cellRes];
             // Exports are 1-mip color targets in practice: merge consecutive
             // same-state LAYERS into one barrier then; per-cell otherwise.
-            uint32_t c = m_CellOff[r];
-            const uint32_t end = m_CellOff[r + 1];
+            uint32_t c = m_CellOff[cellRes];
+            const uint32_t end = m_CellOff[cellRes + 1];
             while (c < end)
             {
                 RGCellState& cell = m_Cells[c];
@@ -579,7 +592,7 @@ void RGGraph::GenerateBarriers(const uint8_t physicalOfLogical[kQueueCount])
                 b.NewLayout = target;
                 b.SrcQueue = cell.Queue;
                 b.DstQueue = static_cast<uint32_t>(RGQueue::Graphics);
-                const uint32_t rel = c - m_CellOff[r];
+                const uint32_t rel = c - m_CellOff[cellRes];
                 b.Range = mips == 1 ? RGRange{0, 1, rel, run - c}
                                     : RGRange{rel % mips, 1, rel / mips, 1};
                 if (const char* watch = WatchedResourceName())

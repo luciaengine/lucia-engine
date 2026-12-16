@@ -1,0 +1,64 @@
+#version 450
+
+#include "Includes/avboit_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uOpaqueColor;
+
+layout(std430, set = 0, binding = 1) readonly buffer BoundsBuffer
+{
+    AvboitPixelBounds bounds[];
+} uBounds;
+
+layout(std430, set = 0, binding = 2) readonly buffer VoxelBuffer
+{
+    AvboitVoxel voxels[];
+} uVoxels;
+
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOutColor;
+
+layout(push_constant) uniform AvboitResolvePC
+{
+    uint width;
+    uint height;
+    uint slabCount;
+    uint _pad0;
+} pc;
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
+        return;
+
+    const vec4 bg = texelFetch(uOpaqueColor, pixel, 0);
+    const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
+    if (uBounds.bounds[pixelIdx].fragmentCount == 0u)
+    {
+        imageStore(uOutColor, pixel, bg);
+        return;
+    }
+
+    vec3 accumColor = vec3(0.0);
+    float transmittance = 1.0;
+
+    for (uint s = 0u; s < pc.slabCount; ++s)
+    {
+        const AvboitVoxel v = uVoxels.voxels[pixelIdx * pc.slabCount + s];
+        const float tau = float(v.opticalDepth) / kAvboitTauScale;
+        const float sumAlpha = float(v.sumAlpha) / kAvboitAlphaScale;
+        if (tau <= 1e-6 || sumAlpha <= 1e-6)
+            continue;
+
+        const vec3 premul = vec3(float(v.premulR), float(v.premulG), float(v.premulB)) / kAvboitRadianceScale;
+        const float slabT = exp(-tau);
+        const float slabA = 1.0 - slabT;
+        const vec3 slabColor = premul * (slabA / max(sumAlpha, 1e-6));
+
+        accumColor += transmittance * slabColor;
+        transmittance *= slabT;
+    }
+
+    imageStore(uOutColor, pixel, vec4(accumColor + transmittance * bg.rgb, bg.a));
+}

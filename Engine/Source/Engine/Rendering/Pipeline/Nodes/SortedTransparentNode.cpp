@@ -47,6 +47,8 @@ void SortedTransparentNode::DeclareForView(ViewDeclare& d)
     t.GTAO = d.ResolveTexture(Names::View::GTAO);
     t.SkyBackdrop = d.ResolveTexture(Names::Res::SkyBackdrop);
     t.ResolveFromPipeline = d.ResolveFromPipeline;
+    ResolveViewVrsTargets(d, t.ShadingRateImage, t.ShadingRateTexelWidth, t.ShadingRateTexelHeight,
+                          t.RasterizationRateMap);
 
     // These transparents draw before the volumetric fog composite, which fogs them by the opaque
     // depth behind them; the height fog they take in their own shaders.

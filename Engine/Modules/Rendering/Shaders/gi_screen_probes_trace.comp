@@ -1,0 +1,334 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/gi_hashgrid_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosTex;
+layout(set = 0, binding = 1) uniform sampler2D uWorldNormalTex;
+
+layout(std430, set = 0, binding = 2) readonly buffer HashGridBuffer
+{
+    HashGridCellGPU cells[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer ScreenProbeBuffer
+{
+    ScreenProbeGPU probes[];
+};
+
+layout(set = 0, binding = 4) uniform sampler2D uSceneColorTex;
+
+layout(set = 0, binding = 5, std140) uniform GiScreenProbeTraceParamsBlock
+{
+    mat4 viewProj;
+    vec4 cameraPosAndBaseCellSize; // xyz = cameraPos, w = baseCellSize
+    vec4 skyRadianceAndMaxDist;    // xyz = skyRadiance, w = maxTraceDistance
+    vec4 screenTraceParams;        // x = enable, y = maxDist, z = thickness, w = steps
+    uvec4 screenAndProbeGrid;      // xy = screenSize, zw = probeGridSize
+    uvec4 counts;                  // x = tileSize, y = maxHashCells, z = raysPerProbe, w = frameIndex
+    vec4 hzbParams;                // x = hasHzb, y = maxMip, z = hzbWidth, w = hzbHeight
+} uTraceParams;
+
+layout(set = 0, binding = 6) uniform sampler2D uHzbTex;
+
+shared vec4 sCandPos[64];
+shared vec4 sCandNormal[64];
+shared uint sCandValid[64];
+shared uint sChosenIdx;
+
+shared vec4 sShR[64];
+shared vec4 sShG[64];
+shared vec4 sShB[64];
+
+bool GE_LookupHashGrid(vec3 queryPos, vec3 queryNormal, out vec3 outRadiance)
+{
+    uint maxHashCells = uTraceParams.counts.y;
+    if (maxHashCells == 0u)
+    {
+        outRadiance = vec3(0.0);
+        return false;
+    }
+
+    uvec2 key = GE_GiComputeKey(
+        queryPos, queryNormal, uTraceParams.cameraPosAndBaseCellSize.xyz, uTraceParams.cameraPosAndBaseCellSize.w);
+    uint baseSlot = key.x % maxHashCells;
+    for (uint probe = 0u; probe < kGiMaxProbes; ++probe)
+    {
+        uint slot = (baseSlot + probe) % maxHashCells;
+        uint slotLo = cells[slot].keyHashLo;
+        if (slotLo == 0u)
+        {
+            break;
+        }
+        if (slotLo == key.x && cells[slot].keyHashHi == key.y && cells[slot].sampleCount > 0u)
+        {
+            outRadiance = vec3(cells[slot].radianceR, cells[slot].radianceG, cells[slot].radianceB);
+            return true;
+        }
+    }
+
+    outRadiance = vec3(0.0);
+    return false;
+}
+
+bool GE_TraceScreenSpace(vec3 origin, vec3 rayDir, out vec3 outRadiance)
+{
+    if (uTraceParams.screenTraceParams.x <= 0.5)
+    {
+        outRadiance = vec3(0.0);
+        return false;
+    }
+
+    float maxDist = max(uTraceParams.screenTraceParams.y, 0.25);
+    float thickness = max(uTraceParams.screenTraceParams.z, 0.05);
+    int steps = clamp(int(uTraceParams.screenTraceParams.w + 0.5), 4, 32);
+    float tStart = max(thickness * 0.6, 0.08);
+    if (maxDist <= tStart)
+    {
+        outRadiance = vec3(0.0);
+        return false;
+    }
+
+    float dt = (maxDist - tStart) / float(steps);
+    if (uTraceParams.hzbParams.x > 0.5)
+    {
+        int maxMip = clamp(int(uTraceParams.hzbParams.y + 0.5), 0, 12);
+        int mip = min(3, maxMip);
+        float t = tStart;
+        int maxIters = steps * 3;
+        for (int iter = 0; iter < maxIters && t < maxDist; ++iter)
+        {
+            vec3 marchPos = origin + rayDir * t;
+            vec4 clip = uTraceParams.viewProj * vec4(marchPos, 1.0);
+            if (clip.w <= 1e-4)
+            {
+                t += dt;
+                continue;
+            }
+
+            vec2 uv = (clip.xy / clip.w) * 0.5 + vec2(0.5);
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+            {
+                break;
+            }
+
+            float hzbDepth = textureLod(uHzbTex, uv, float(mip)).r;
+            if (hzbDepth <= 1e-6)
+            {
+                t += dt * float(1 << min(mip, 2));
+                mip = min(mip + 1, maxMip);
+                continue;
+            }
+
+            if (mip > 0)
+            {
+                mip -= 1;
+                continue;
+            }
+
+            vec4 surfPos = texture(uWorldPosTex, uv);
+            if (surfPos.w > 0.0 && length(surfPos.xyz - marchPos) < thickness &&
+                dot(surfPos.xyz - origin, rayDir) > tStart * 0.5)
+            {
+                outRadiance = max(texture(uSceneColorTex, uv).rgb, vec3(0.0));
+                return true;
+            }
+
+            t += dt;
+            mip = min(mip + 1, maxMip);
+        }
+
+        outRadiance = vec3(0.0);
+        return false;
+    }
+
+    for (int i = 0; i < steps; ++i)
+    {
+        float t = tStart + (float(i) + 0.5) * dt;
+        vec3 marchPos = origin + rayDir * t;
+        vec4 clip = uTraceParams.viewProj * vec4(marchPos, 1.0);
+        if (clip.w <= 1e-4)
+        {
+            continue;
+        }
+
+        vec2 uv = (clip.xy / clip.w) * 0.5 + vec2(0.5);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+        {
+            break;
+        }
+
+        vec4 surfPos = texture(uWorldPosTex, uv);
+        if (surfPos.w > 0.0 && length(surfPos.xyz - marchPos) < thickness &&
+            dot(surfPos.xyz - origin, rayDir) > tStart * 0.5)
+        {
+            outRadiance = max(texture(uSceneColorTex, uv).rgb, vec3(0.0));
+            return true;
+        }
+    }
+
+    outRadiance = vec3(0.0);
+    return false;
+}
+
+void main()
+{
+    uvec2 tileCoord = gl_WorkGroupID.xy;
+    uvec2 probeGridSize = uTraceParams.screenAndProbeGrid.zw;
+    if (tileCoord.x >= probeGridSize.x || tileCoord.y >= probeGridSize.y)
+    {
+        return;
+    }
+
+    uvec2 screenSize = uTraceParams.screenAndProbeGrid.xy;
+    uint tileSize = uTraceParams.counts.x;
+    uint raysPerProbe = uTraceParams.counts.z;
+    uint frameIndex = uTraceParams.counts.w;
+
+    uint localIdx = gl_LocalInvocationIndex;
+    uvec2 px = tileCoord * tileSize + gl_LocalInvocationID.xy;
+    bool inScreen = (px.x < screenSize.x) && (px.y < screenSize.y);
+
+    vec4 candPos = vec4(0.0);
+    vec4 candNormal = vec4(0.0);
+    uint valid = 0u;
+    if (inScreen)
+    {
+        vec2 uv = (vec2(px) + vec2(0.5)) / vec2(screenSize);
+        candPos = texture(uWorldPosTex, uv);
+        candNormal = texture(uWorldNormalTex, uv);
+        if (candPos.w > 0.0 && dot(candNormal.xyz, candNormal.xyz) > 1e-4)
+        {
+            candNormal.xyz = normalize(candNormal.xyz);
+            valid = 1u;
+        }
+    }
+
+    sCandPos[localIdx] = candPos;
+    sCandNormal[localIdx] = candNormal;
+    sCandValid[localIdx] = valid;
+    barrier();
+
+    if (localIdx == 0u)
+    {
+        uint bestIdx = 0xFFFFFFFFu;
+        float bestScore = 1e30;
+        for (uint i = 0u; i < 64u; ++i)
+        {
+            if (sCandValid[i] != 0u)
+            {
+                float lx = float(i & 7u) - 3.5;
+                float ly = float(i >> 3u) - 3.5;
+                float score = lx * lx + ly * ly;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestIdx = i;
+                }
+            }
+        }
+        sChosenIdx = bestIdx;
+    }
+    barrier();
+
+    vec4 localShR = vec4(0.0);
+    vec4 localShG = vec4(0.0);
+    vec4 localShB = vec4(0.0);
+
+    uint chosen = sChosenIdx;
+    uint rays = max(raysPerProbe, 1u);
+    if (chosen != 0xFFFFFFFFu)
+    {
+        vec3 probePos = sCandPos[chosen].xyz;
+        vec3 probeNormal = sCandNormal[chosen].xyz;
+        float baseCell = max(uTraceParams.cameraPosAndBaseCellSize.w, 1e-4);
+        float maxDist = max(uTraceParams.skyRadianceAndMaxDist.w, baseCell);
+        vec3 skyRad = max(uTraceParams.skyRadianceAndMaxDist.xyz, vec3(0.0));
+
+        uint frameSalt = frameIndex * 1664525u + (tileCoord.x * 73856093u ^ tileCoord.y * 19349663u);
+        float jitterU = float(frameSalt & 255u) / 256.0;
+        float jitterV = float((frameSalt >> 8u) & 255u) / 256.0;
+
+        for (uint r = localIdx; r < rays; r += 64u)
+        {
+            vec2 u = vec2(
+                fract((float(r) + 0.5) / float(rays) + jitterU * (0.25 / float(rays))),
+                fract(float(r) * 0.61803398875 + jitterV));
+            vec3 rayDir = GE_GiSampleUniformHemisphere(u, probeNormal);
+
+            vec3 sampleRad = skyRad;
+            vec3 screenHitRad;
+            if (GE_TraceScreenSpace(probePos, rayDir, screenHitRad))
+            {
+                sampleRad = screenHitRad;
+            }
+            else
+            {
+                uint startLod = GE_GiComputeLod(probePos, uTraceParams.cameraPosAndBaseCellSize.xyz, baseCell);
+                float t = baseCell * float(1u << startLod) * 0.75;
+
+                for (uint s = 0u; s < 32u; ++s)
+                {
+                    if (t > maxDist)
+                    {
+                        break;
+                    }
+                    vec3 marchPos = probePos + rayDir * t;
+                    vec3 hitRad;
+                    if (GE_LookupHashGrid(marchPos, -rayDir, hitRad))
+                    {
+                        sampleRad = hitRad;
+                        break;
+                    }
+                    uint lod = GE_GiComputeLod(marchPos, uTraceParams.cameraPosAndBaseCellSize.xyz, baseCell);
+                    t += baseCell * float(1u << lod) * 0.5;
+                }
+            }
+
+            vec4 basis = GE_GiEvalShBasis(rayDir);
+            localShR += basis * sampleRad.r;
+            localShG += basis * sampleRad.g;
+            localShB += basis * sampleRad.b;
+        }
+    }
+
+    sShR[localIdx] = localShR;
+    sShG[localIdx] = localShG;
+    sShB[localIdx] = localShB;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (localIdx < stride)
+        {
+            sShR[localIdx] += sShR[localIdx + stride];
+            sShG[localIdx] += sShG[localIdx + stride];
+            sShB[localIdx] += sShB[localIdx + stride];
+        }
+        barrier();
+    }
+
+    if (localIdx == 0u)
+    {
+        uint probeIdx = tileCoord.y * probeGridSize.x + tileCoord.x;
+        if (chosen == 0xFFFFFFFFu)
+        {
+            probes[probeIdx].positionAndDepth = vec4(0.0);
+            probes[probeIdx].normalAndValidity = vec4(0.0);
+            probes[probeIdx].shR = vec4(0.0);
+            probes[probeIdx].shG = vec4(0.0);
+            probes[probeIdx].shB = vec4(0.0);
+        }
+        else
+        {
+            float solidAngleNorm = (2.0 * kGiPi) / float(rays);
+            probes[probeIdx].positionAndDepth = sCandPos[chosen];
+            probes[probeIdx].normalAndValidity = vec4(sCandNormal[chosen].xyz, 1.0);
+            probes[probeIdx].shR = sShR[0] * solidAngleNorm;
+            probes[probeIdx].shG = sShG[0] * solidAngleNorm;
+            probes[probeIdx].shB = sShB[0] * solidAngleNorm;
+        }
+    }
+}

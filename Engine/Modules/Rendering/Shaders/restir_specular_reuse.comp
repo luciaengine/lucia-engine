@@ -1,0 +1,122 @@
+#version 450
+
+#include "Includes/restir_specular_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 1) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoMetallic;
+
+layout(std430, set = 0, binding = 3) readonly buffer InReservoirBuffer
+{
+    RestirSpecularReservoirGPU reservoirs[];
+} uInReservoirs;
+
+layout(std430, set = 0, binding = 4) writeonly buffer OutReservoirBuffer
+{
+    RestirSpecularReservoirGPU reservoirs[];
+} uOutReservoirs;
+
+layout(set = 0, binding = 5, std140) uniform RestirSpecularParamsBlock
+{
+    RestirSpecularParamsData params;
+} uSpec;
+
+layout(push_constant) uniform RestirSpecReusePC
+{
+    uint spatialNeighbors;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+} pc;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    uvec2 screenSize = uSpec.params.counts.xy;
+    if (pixel.x >= int(screenSize.x) || pixel.y >= int(screenSize.y))
+        return;
+
+    uint pixelIdx = uint(pixel.y) * screenSize.x + uint(pixel.x);
+    RestirSpecularReservoirGPU center = uInReservoirs.reservoirs[pixelIdx];
+    vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
+    vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
+    float nLen = length(nr.xyz);
+    float roughness = clamp(nr.a, 0.02, 1.0);
+
+    if (wd.w <= 0.0 || nLen < 0.1 || roughness > uSpec.params.traceParams.w)
+    {
+        uOutReservoirs.reservoirs[pixelIdx] = GE_SpecEmptyReservoir();
+        return;
+    }
+
+    vec3 curPos = wd.xyz;
+    vec3 N = nr.xyz / nLen;
+    vec3 camPos = uSpec.params.cameraPosAndBaseCellSize.xyz;
+    vec3 viewDir = camPos - curPos;
+    vec3 V = (length(viewDir) > 1e-4) ? normalize(viewDir) : N;
+
+    uint rng = GE_SpecSeed(uvec2(pixel), uSpec.params.counts.w, 0x9b2d3u);
+    RestirSpecularReservoirGPU comb = GE_SpecEmptyReservoir();
+    uint totalM = center.sampleCountM;
+
+    if (center.hitNormalAndValid.w > 0.5)
+    {
+        float wCenter = center.targetPdf * center.unbiasedWeightW * float(center.sampleCountM);
+        GE_SpecUpdateReservoir(
+            comb, center.hitPosAndDist, center.hitNormalAndValid, center.radianceAndWeightSum.rgb,
+            wCenter, center.targetPdf, center.flags, rng);
+    }
+
+    uint neighborCount = min(pc.spatialNeighbors, 6u);
+    float radius = max(uSpec.params.reuseParams.x, 1.0);
+    ivec2 maxPx = ivec2(screenSize) - ivec2(1);
+
+    for (uint i = 0u; i < neighborCount; ++i)
+    {
+        float angle = 2.0 * kSpecPi * GE_SpecRand01(rng);
+        float dist = radius * sqrt(GE_SpecRand01(rng));
+        ivec2 qPx = clamp(pixel + ivec2(round(vec2(cos(angle), sin(angle)) * dist)), ivec2(0), maxPx);
+
+        vec4 qWD = texelFetch(uWorldPosDepth, qPx, 0);
+        vec4 qNR = texelFetch(uNormalRoughness, qPx, 0);
+        float qNLen = length(qNR.xyz);
+        if (qWD.w <= 0.0 || qNLen < 0.1)
+            continue;
+        if (abs(qWD.w - wd.w) / max(wd.w, 1e-3) > 0.10)
+            continue;
+        if (dot(qNR.xyz / qNLen, N) < 0.90)
+            continue;
+        if (abs(clamp(qNR.a, 0.02, 1.0) - roughness) > uSpec.params.reuseParams.z)
+            continue;
+
+        uint qIdx = uint(qPx.y) * screenSize.x + uint(qPx.x);
+        RestirSpecularReservoirGPU neigh = uInReservoirs.reservoirs[qIdx];
+        if (neigh.sampleCountM == 0u || neigh.hitNormalAndValid.w < 0.5)
+            continue;
+
+        vec3 Lq = ((neigh.flags & 1u) != 0u)
+            ? normalize(neigh.hitPosAndDist.xyz)
+            : normalize(neigh.hitPosAndDist.xyz - curPos);
+        if (dot(N, Lq) <= 1e-4)
+            continue;
+
+        vec3 brdf = GE_SpecEvalGgxBrdf(V, Lq, N, am.rgb, am.a, roughness);
+        float pHat = GE_SpecLuminance(brdf * dot(N, Lq) * neigh.radianceAndWeightSum.rgb);
+        float j = ((neigh.flags & 1u) != 0u)
+            ? 1.0
+            : GE_SpecJacobian(curPos, qWD.xyz, neigh.hitPosAndDist.xyz, neigh.hitNormalAndValid.xyz,
+                              uSpec.params.reuseParams.w);
+        float wQ = pHat * neigh.unbiasedWeightW * float(neigh.sampleCountM) * j;
+        GE_SpecUpdateReservoir(
+            comb, neigh.hitPosAndDist, neigh.hitNormalAndValid, neigh.radianceAndWeightSum.rgb,
+            wQ, pHat, neigh.flags, rng);
+        totalM += neigh.sampleCountM;
+    }
+
+    comb.sampleCountM = totalM;
+    GE_SpecFinalizeReservoir(comb);
+    uOutReservoirs.reservoirs[pixelIdx] = comb;
+}

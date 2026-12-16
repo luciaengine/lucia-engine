@@ -1,0 +1,179 @@
+#version 450
+
+#include "Includes/camera_motion.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uColorIn;
+layout(set = 0, binding = 1) uniform sampler2D uDepthIn;
+layout(set = 0, binding = 2) uniform sampler2D uMotionIn;
+layout(set = 0, binding = 3) uniform sampler2D uReactiveMask;
+layout(set = 0, binding = 4) uniform sampler2D uPrevHistory;
+
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D oHistoryOut;
+
+layout(std140, set = 0, binding = 6) uniform TsrCameraBlock
+{
+    mat4 invViewProj;
+    mat4 prevViewProj;
+    uvec4 flags; // x = hasCameraMatrices
+} uCam;
+
+layout(push_constant) uniform TsrResolvePC
+{
+    uvec2 renderSize;
+    uvec2 outputSize;
+    vec2 jitterPx;
+    float baseHistoryBlend;
+    float reactiveScale;
+    float varianceClipGamma;
+    uint hasHistory;
+    vec2 _pad;
+} pc;
+
+float GE_TsrLuma(vec3 c)
+{
+    return dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 GE_TsrKarisTonemap(vec3 c)
+{
+    vec3 clamped = max(c, vec3(0.0));
+    return clamped / (1.0 + GE_TsrLuma(clamped));
+}
+
+vec3 GE_TsrKarisInverse(vec3 c)
+{
+    vec3 clamped = max(c, vec3(0.0));
+    return clamped / max(1.0 - GE_TsrLuma(clamped), 1e-3);
+}
+
+vec3 GE_TsrRgbToYCoCg(vec3 rgb)
+{
+    return vec3(
+         0.25 * rgb.r + 0.50 * rgb.g + 0.25 * rgb.b,
+         0.50 * rgb.r                - 0.50 * rgb.b,
+        -0.25 * rgb.r + 0.50 * rgb.g - 0.25 * rgb.b);
+}
+
+vec3 GE_TsrYCoCgToRgb(vec3 ycc)
+{
+    return vec3(
+        ycc.x + ycc.y - ycc.z,
+        ycc.x + ycc.z,
+        ycc.x - ycc.y - ycc.z);
+}
+
+// 5-tap Catmull-Rom bicubic filter over output-resolution history texture.
+vec3 GE_TsrSampleHistoryCatmullRom(sampler2D tex, vec2 uv, vec2 texSize)
+{
+    vec2 pos = uv * texSize;
+    vec2 tc = floor(pos - 0.5) + 0.5;
+    vec2 f = pos - tc;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+
+    vec2 w0 = f2 - 0.5 * (f3 + f);
+    vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    vec2 w3 = 0.5 * (f3 - f2);
+    vec2 w2 = 1.0 - w0 - w1 - w3;
+
+    vec2 w12 = w1 + w2;
+    vec2 offset12 = w2 / max(w12, vec2(1e-5));
+
+    vec2 invSize = 1.0 / texSize;
+    vec2 tc0 = clamp((tc - 1.0) * invSize, vec2(0.0), vec2(1.0));
+    vec2 tc3 = clamp((tc + 2.0) * invSize, vec2(0.0), vec2(1.0));
+    vec2 tc12 = clamp((tc + offset12) * invSize, vec2(0.0), vec2(1.0));
+
+    vec3 result =
+        texture(tex, vec2(tc12.x, tc0.y)).rgb * (w12.x * w0.y) +
+        texture(tex, vec2(tc0.x, tc12.y)).rgb * (w0.x * w12.y) +
+        texture(tex, vec2(tc12.x, tc12.y)).rgb * (w12.x * w12.y) +
+        texture(tex, vec2(tc3.x, tc12.y)).rgb * (w3.x * w12.y) +
+        texture(tex, vec2(tc12.x, tc3.y)).rgb * (w12.x * w3.y);
+
+    float normW =
+        (w12.x * w0.y) + (w0.x * w12.y) + (w12.x * w12.y) + (w3.x * w12.y) + (w12.x * w3.y);
+    return max(result / max(normW, 1e-5), vec3(0.0));
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.outputSize.x) || pixel.y >= int(pc.outputSize.y))
+        return;
+
+    const vec2 outSizeF = max(vec2(pc.outputSize), vec2(1.0));
+    const vec2 renderSizeF = max(vec2(pc.renderSize), vec2(1.0));
+    const vec2 outUV = (vec2(pixel) + vec2(0.5)) / outSizeF;
+    const vec2 inUV = clamp(outUV - pc.jitterPx / renderSizeF, vec2(0.0), vec2(1.0));
+    const ivec2 centerPx = clamp(ivec2(floor(inUV * renderSizeF)), ivec2(0), ivec2(pc.renderSize) - ivec2(1));
+    const ivec2 maxInPx = ivec2(pc.renderSize) - ivec2(1);
+
+    // 3x3 neighborhood YCoCg moments (variance clipping) + Reverse-Z closest depth motion dilation.
+    vec3 m1 = vec3(0.0);
+    vec3 m2 = vec3(0.0);
+    float bestDepth = -1.0;
+    ivec2 bestMotionPx = centerPx;
+
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            const ivec2 q = clamp(centerPx + ivec2(dx, dy), ivec2(0), maxInPx);
+            const vec3 tapTone = GE_TsrKarisTonemap(texelFetch(uColorIn, q, 0).rgb);
+            const vec3 tapYcc = GE_TsrRgbToYCoCg(tapTone);
+            m1 += tapYcc;
+            m2 += tapYcc * tapYcc;
+
+            const float z = texelFetch(uDepthIn, q, 0).r;
+            if (z > bestDepth)
+            {
+                bestDepth = z;
+                bestMotionPx = q;
+            }
+        }
+    }
+
+    m1 /= 9.0;
+    m2 /= 9.0;
+    const vec3 sigma = sqrt(max(m2 - m1 * m1, vec3(0.0)));
+    const float gamma = max(pc.varianceClipGamma, 0.25);
+    const vec3 aabbMin = m1 - sigma * gamma;
+    const vec3 aabbMax = m1 + sigma * gamma;
+
+    const vec3 currentColor = texture(uColorIn, inUV).rgb;
+    const vec3 karisCurr = GE_TsrKarisTonemap(currentColor);
+
+    vec2 motion = texelFetch(uMotionIn, bestMotionPx, 0).xy;
+    if (motion.x >= 50.0)
+    {
+        if (uCam.flags.x != 0u)
+        {
+            float expPrevZ = -1.0;
+            motion = GE_CameraMotion(outUV, bestDepth, uCam.invViewProj, uCam.prevViewProj, expPrevZ);
+        }
+        else
+        {
+            motion = vec2(0.0);
+        }
+    }
+    const vec2 prevUV = outUV - motion;
+    const bool inBounds = (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0);
+    const float reactive = clamp(texture(uReactiveMask, outUV).r * max(pc.reactiveScale, 0.0), 0.0, 1.0);
+    const float histWeight = (pc.hasHistory != 0u && inBounds)
+        ? clamp(pc.baseHistoryBlend * (1.0 - reactive), 0.0, 0.95)
+        : 0.0;
+
+    vec3 outColor = currentColor;
+    if (histWeight > 1e-4)
+    {
+        const vec3 histRgb = GE_TsrSampleHistoryCatmullRom(uPrevHistory, prevUV, outSizeF);
+        const vec3 histYcc = clamp(GE_TsrRgbToYCoCg(GE_TsrKarisTonemap(histRgb)), aabbMin, aabbMax);
+        const vec3 clippedHist = max(GE_TsrYCoCgToRgb(histYcc), vec3(0.0));
+        outColor = GE_TsrKarisInverse(mix(karisCurr, clippedHist, histWeight));
+    }
+
+    imageStore(oHistoryOut, pixel, vec4(max(outColor, vec3(0.0)), 1.0));
+}

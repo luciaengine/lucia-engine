@@ -109,6 +109,9 @@ class TemporalAANode final : public IRenderPipelineNode
     bool DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::ViewAntiAliasing& state,
                               Rendering::RenderGraph::RGTexture input, uint32_t renderWidth,
                               uint32_t renderHeight, uint32_t outWidth, uint32_t outHeight);
+    bool DeclareTemporalSuperResolution(ViewDeclare& d, const ViewRegistry::ViewAntiAliasing& state,
+                                        Rendering::RenderGraph::RGTexture input, uint32_t renderWidth,
+                                        uint32_t renderHeight, uint32_t outWidth, uint32_t outHeight);
     void LoadShaders(IDevice* device);
     void LoadTaauShaders(IDevice* device); // lazy, first TAAU frame
 

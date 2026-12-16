@@ -1,0 +1,97 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/gi_hashgrid_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosTex;
+layout(set = 0, binding = 1) uniform sampler2D uWorldNormalTex;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoTex;
+layout(set = 0, binding = 3) uniform sampler2D uDirectLightTex;
+layout(set = 0, binding = 4) uniform sampler2D uPrevIndirectTex;
+
+layout(std430, set = 0, binding = 5) buffer HashGridBuffer
+{
+    HashGridCellGPU cells[];
+};
+
+layout(push_constant) uniform PushConstants
+{
+    vec3 cameraPos;
+    float baseCellSize;
+    uvec2 screenSize;
+    uint maxHashCells;
+    uint frameIndex;
+} pc;
+
+void main()
+{
+    uvec2 px = gl_GlobalInvocationID.xy;
+    if (px.x >= pc.screenSize.x || px.y >= pc.screenSize.y || pc.maxHashCells == 0u)
+    {
+        return;
+    }
+
+    vec2 uv = (vec2(px) + vec2(0.5)) / vec2(pc.screenSize);
+    vec4 worldPosSample = texture(uWorldPosTex, uv);
+    vec4 worldNormalSample = texture(uWorldNormalTex, uv);
+    float normalLenSq = dot(worldNormalSample.xyz, worldNormalSample.xyz);
+    if (worldPosSample.w <= 0.0 || normalLenSq < 1e-4)
+    {
+        return;
+    }
+
+    vec3 worldPos = worldPosSample.xyz;
+    vec3 worldNormal = normalize(worldNormalSample.xyz);
+    vec4 albedoMetallic = texture(uAlbedoTex, uv);
+    vec3 directRadiance = max(texture(uDirectLightTex, uv).rgb, vec3(0.0));
+    vec3 prevIndirect = max(texture(uPrevIndirectTex, uv).rgb, vec3(0.0));
+
+    // Diffuse multi-bounce feedback: outgoing radiance = direct + prevIndirect * albedo * (1 - metallic).
+    float diffuseWeight = clamp(1.0 - albedoMetallic.a, 0.0, 1.0);
+    vec3 outgoingRadiance = directRadiance + prevIndirect * max(albedoMetallic.rgb, vec3(0.0)) * diffuseWeight;
+    outgoingRadiance = clamp(outgoingRadiance, vec3(0.0), vec3(65536.0));
+
+    uvec2 key = GE_GiComputeKey(worldPos, worldNormal, pc.cameraPos, pc.baseCellSize);
+    uint baseSlot = key.x % pc.maxHashCells;
+    uint foundSlot = 0xFFFFFFFFu;
+
+    for (uint probe = 0u; probe < kGiMaxProbes; ++probe)
+    {
+        uint slot = (baseSlot + probe) % pc.maxHashCells;
+        uint prevLo = cells[slot].keyHashLo;
+        if (prevLo == 0u)
+        {
+            uint claimed = atomicCompSwap(cells[slot].keyHashLo, 0u, key.x);
+            if (claimed == 0u)
+            {
+                atomicExchange(cells[slot].keyHashHi, key.y);
+                foundSlot = slot;
+                break;
+            }
+            prevLo = claimed;
+        }
+        if (prevLo == key.x)
+        {
+            uint hi = atomicCompSwap(cells[slot].keyHashHi, 0u, key.y);
+            if (hi == 0u || hi == key.y)
+            {
+                foundSlot = slot;
+                break;
+            }
+        }
+    }
+
+    if (foundSlot == 0xFFFFFFFFu)
+    {
+        return;
+    }
+
+    uvec3 quantized = uvec3(clamp(outgoingRadiance * kGiRadianceScale + vec3(0.5), vec3(0.0), vec3(1e9)));
+    atomicAdd(cells[foundSlot].accumR, quantized.r);
+    atomicAdd(cells[foundSlot].accumG, quantized.g);
+    atomicAdd(cells[foundSlot].accumB, quantized.b);
+    atomicAdd(cells[foundSlot].accumCount, 1u);
+    atomicMax(cells[foundSlot].lastUsedFrame, pc.frameIndex);
+}

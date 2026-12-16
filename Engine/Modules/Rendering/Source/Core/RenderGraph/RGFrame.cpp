@@ -3,11 +3,15 @@
 #include "Logger/Logger.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/Pipeline/PipelineManager.h"
+#include "Rendering/Core/RenderGraph/RGRealize.h"
 
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace GameEngine::Rendering::RenderGraph
@@ -27,6 +31,7 @@ RGAccess MapRead(RGTextureRead a)
         case RGTextureRead::SampledVertex: return RGAccess::SampledVertex;
         case RGTextureRead::Storage: return RGAccess::StorageRead;
         case RGTextureRead::CopySrc: return RGAccess::CopySrc;
+        case RGTextureRead::ShadingRateImage: return RGAccess::ShadingRateImage;
     }
     return RGAccess::Sampled;
 }
@@ -260,6 +265,26 @@ void RGPassBuilder::AttachDepthResolve(RGTexture msaa, RGTexture resolve, const 
                                                      RGRange::All()});
 }
 
+void RGPassBuilder::AttachShadingRateImage(RGTexture rateImage, uint32_t texelWidth, uint32_t texelHeight)
+{
+    assert(rateImage.IsValid());
+    if (!AcceptsAttachment(rateImage.Id, TextureUsage::ShadingRateImage))
+        return;
+    m_Frame->m_Graph.Read(m_Pass, rateImage.Id, RGAccess::ShadingRateImage);
+    if (m_Frame->m_PassVrs.size() <= m_Pass)
+        m_Frame->m_PassVrs.resize(m_Pass + 1);
+    m_Frame->m_PassVrs[m_Pass].RateImage = rateImage.Id;
+    m_Frame->m_PassVrs[m_Pass].TexelWidth = texelWidth;
+    m_Frame->m_PassVrs[m_Pass].TexelHeight = texelHeight;
+}
+
+void RGPassBuilder::SetRasterizationRateMap(const IRasterizationRateMap* rateMap)
+{
+    if (m_Frame->m_PassVrs.size() <= m_Pass)
+        m_Frame->m_PassVrs.resize(m_Pass + 1);
+    m_Frame->m_PassVrs[m_Pass].RateMap = rateMap;
+}
+
 void RGPassBuilder::PreventCulling()
 {
     m_Frame->m_Graph.PreventCulling(m_Pass);
@@ -282,6 +307,8 @@ void RGFrame::DiscardRefusedPass(RGPassId pass)
 {
     m_Graph.DiscardPassDeclarations(pass);
     std::erase_if(m_Attachments, [pass](const RGAttachmentRec& a) { return a.Pass == pass; });
+    if (pass < m_PassVrs.size())
+        m_PassVrs[pass] = {};
 }
 
 // ── RGContext ───────────────────────────────────────────────────────────────
@@ -685,6 +712,7 @@ void RGFrame::ResetRecording()
     m_ExportedWork = {};
     m_OrderedGraphicsWait = {};
     m_Attachments.clear();
+    m_PassVrs.clear();
     m_Physical.assign(m_Physical.size(), 0);
     m_HasPhysical.assign(m_HasPhysical.size(), 0);
     m_Backbuffer = {};
@@ -1084,40 +1112,139 @@ void RGFrame::Execute()
     }
     else
     {
-        // Realize transients AFTER cull: a culled pass's resources never allocate.
-        // Gate on USED-by-a-live-pass (not cull-"needed"): a live pass's depth
-        // attachment must exist even when nothing downstream samples it.
-        //
-        // Transfer usage is folded in here rather than declared in the desc: the
-        // copying pass already declared CopySrc/CopyDst, and one fact stated
-        // twice is the drift. The widened usage is part of the pool's desc
-        // identity, so a copied transient pools separately from an identical
-        // one nothing copies — correct, and the copy-carrying frame is the rare one.
-        // Pool imports get the same usage through the write-back below.
+        const auto scheduleBegin = RGClock::now();
+        m_Graph.Schedule();
+        m_Graph.PlaceQueues(m_PhysicalQueueOf);
+        m_Stats.ScheduleMs = elapsedMs(scheduleBegin);
+
+        m_Graph.ResetResourceAliases();
+
+        // Realize transients AFTER Schedule + PlaceQueues so disjoint single-queue
+        // transients can share one physical resource and one barrier-cell timeline.
         CollectTransferUsage(m_Graph, m_ScratchTransferUsage);
-        // Usage stated for graph-external consumers (RequireTransferUsage)
-        // joins the derived usage here and takes both paths with it.
         for (const RequiredTransferUsage& r : m_RequiredTransferUsage)
         {
             assert(r.Id < m_ScratchTransferUsage.size() && "RequireTransferUsage with a stale resource id");
             m_ScratchTransferUsage[r.Id] |= r.Usage;
         }
-        for (PendingTex& t : m_PendingTex)
-            if (m_Graph.IsResourceUsed(t.Id))
-            {
-                t.Desc.usage |= m_ScratchTransferUsage[t.Id];
-                SetPhysical(t.Id,
-                            static_cast<uint64_t>(m_TransientPool->AcquireTexture(t.Desc, m_FrameIndex)));
-            }
-        for (const PendingBuf& b : m_PendingBuf)
-            if (m_Graph.IsResourceUsed(b.Id))
-                SetPhysical(b.Id,
-                            static_cast<uint64_t>(m_TransientPool->AcquireBuffer(b.Desc, m_FrameIndex)));
 
-        const auto scheduleBegin = RGClock::now();
-        m_Graph.Schedule();
-        m_Graph.PlaceQueues(m_PhysicalQueueOf);
-        m_Stats.ScheduleMs = elapsedMs(scheduleBegin);
+        const size_t resCount = m_Graph.ResourceCount();
+        constexpr uint32_t kUnscheduledSlot = std::numeric_limits<uint32_t>::max();
+        m_ScratchAliasFirstSlot.assign(resCount, kUnscheduledSlot);
+        m_ScratchAliasLastSlot.assign(resCount, 0u);
+        m_ScratchAliasQueueMask.assign(resCount, 0u);
+        const auto& scheduled = m_Graph.ScheduledOrder();
+        const auto& allAccesses = m_Graph.Accesses();
+        m_ScratchAliasPassUsed.assign(m_Graph.PassCount(), 0u);
+        m_ScratchAliasPassSlot.assign(m_Graph.PassCount(), 0u);
+        for (uint32_t si = 0; si < static_cast<uint32_t>(scheduled.size()); ++si)
+        {
+            const RGPassId p = scheduled[si];
+            m_ScratchAliasPassUsed[p] = 1u;
+            m_ScratchAliasPassSlot[p] = si;
+        }
+        for (const RGAccessRecord& a : allAccesses)
+        {
+            if (a.Pass >= m_ScratchAliasPassUsed.size() || !m_ScratchAliasPassUsed[a.Pass])
+                continue;
+            const uint32_t si = m_ScratchAliasPassSlot[a.Pass];
+            const uint8_t execQ = static_cast<uint8_t>(m_Graph.PassExecutionQueue(a.Pass));
+            const uint8_t physQ = m_PhysicalQueueOf[execQ];
+            if (m_ScratchAliasFirstSlot[a.Resource] == kUnscheduledSlot)
+            {
+                m_ScratchAliasFirstSlot[a.Resource] = si;
+                m_ScratchAliasLastSlot[a.Resource] = si;
+            }
+            else
+            {
+                m_ScratchAliasFirstSlot[a.Resource] = std::min(m_ScratchAliasFirstSlot[a.Resource], si);
+                m_ScratchAliasLastSlot[a.Resource] = std::max(m_ScratchAliasLastSlot[a.Resource], si);
+            }
+            m_ScratchAliasQueueMask[a.Resource] |= static_cast<uint8_t>(1u << physQ);
+        }
+        for (RGResourceId r = 0; r < resCount; ++r)
+        {
+            if (m_Graph.IsExternal(r) || m_Graph.ExportLayout(r) != RGImageLayout::Undefined)
+                m_ScratchAliasLastSlot[r] = kUnscheduledSlot;
+        }
+
+        const char* aliasEnv = std::getenv("GE_RG_TRANSIENT_ALIASING");
+        const bool envAliasEnabled =
+            aliasEnv == nullptr || aliasEnv[0] == '\0' ||
+            (std::strcmp(aliasEnv, "0") != 0 && std::strcmp(aliasEnv, "false") != 0 &&
+             std::strcmp(aliasEnv, "FALSE") != 0 && std::strcmp(aliasEnv, "off") != 0 &&
+             std::strcmp(aliasEnv, "OFF") != 0 && std::strcmp(aliasEnv, "no") != 0 &&
+             std::strcmp(aliasEnv, "NO") != 0);
+        const bool allowAliasing = !m_Device->DebugFillsNewResourcesWithNaN() && envAliasEnabled;
+
+        auto realizeAliased = [&](auto& pending, auto& indices, auto& slots, bool isTexture,
+                                  uint32_t& aliasedCount, auto&& acquireFn)
+        {
+            indices.clear();
+            for (size_t i = 0; i < pending.size(); ++i)
+            {
+                if (m_Graph.IsResourceUsed(pending[i].Id))
+                {
+                    if constexpr (requires { pending[i].Desc.usage; })
+                    {
+                        if (isTexture)
+                            pending[i].Desc.usage |= m_ScratchTransferUsage[pending[i].Id];
+                    }
+                    indices.push_back(i);
+                }
+            }
+            std::sort(indices.begin(), indices.end(), [&](size_t lhs, size_t rhs) {
+                const RGResourceId idL = pending[lhs].Id;
+                const RGResourceId idR = pending[rhs].Id;
+                if (m_ScratchAliasFirstSlot[idL] != m_ScratchAliasFirstSlot[idR])
+                    return m_ScratchAliasFirstSlot[idL] < m_ScratchAliasFirstSlot[idR];
+                return idL < idR;
+            });
+
+            slots.clear();
+            using SlotT = typename std::decay_t<decltype(slots)>::value_type;
+            for (size_t idx : indices)
+            {
+                const auto& item = pending[idx];
+                const uint8_t qMask = m_ScratchAliasQueueMask[item.Id];
+                const uint32_t fSlot = m_ScratchAliasFirstSlot[item.Id];
+                const uint32_t lSlot = m_ScratchAliasLastSlot[item.Id];
+                const bool aliasEligible =
+                    allowAliasing && fSlot != kUnscheduledSlot && std::has_single_bit(qMask) &&
+                    (!isTexture || m_Graph.ExportLayout(item.Id) == RGImageLayout::Undefined);
+                bool aliased = false;
+                if (aliasEligible)
+                {
+                    for (SlotT& slot : slots)
+                    {
+                        if (slot.PhysQueueMask == qMask && slot.LastSlot < fSlot && DescEqual(slot.Desc, item.Desc))
+                        {
+                            SetPhysical(item.Id, static_cast<uint64_t>(slot.Handle));
+                            m_Graph.SetResourceAlias(item.Id, slot.CanonicalId);
+                            slot.LastSlot = lSlot;
+                            ++aliasedCount;
+                            m_Stats.AliasedTransientBytes += EstimateBytes(item.Desc);
+                            aliased = true;
+                            break;
+                        }
+                    }
+                }
+                if (!aliased)
+                {
+                    const auto handle = acquireFn(item.Desc);
+                    SetPhysical(item.Id, static_cast<uint64_t>(handle));
+                    if (handle.IsValid() && aliasEligible && !m_Graph.IsExternal(item.Id))
+                        slots.push_back(SlotT{item.Desc, handle, item.Id, lSlot, qMask});
+                }
+            }
+        };
+
+        realizeAliased(m_PendingTex, m_ScratchAliasTexIndices, m_ScratchAliasTexSlots, /*isTexture=*/true,
+                       m_Stats.AliasedTransientTextures,
+                       [this](const TextureDesc& desc) { return m_TransientPool->AcquireTexture(desc, m_FrameIndex); });
+        realizeAliased(m_PendingBuf, m_ScratchAliasBufIndices, m_ScratchAliasBufSlots, /*isTexture=*/false,
+                       m_Stats.AliasedTransientBuffers,
+                       [this](const BufferDesc& desc) { return m_TransientPool->AcquireBuffer(desc, m_FrameIndex); });
 
         const auto barriersBegin = RGClock::now();
         m_Graph.GenerateBarriers(m_PhysicalQueueOf);

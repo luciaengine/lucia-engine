@@ -317,6 +317,18 @@ bool PostProcessSettings::IsMotionBlurActive(float32 epsilon) const
     return MotionBlurIntensity > epsilon && MotionBlurMaxVelocityPixels > epsilon;
 }
 
+bool PostProcessSettings::IsLocalExposureActive(float32 epsilon) const
+{
+    return std::abs(LocalExposureHighlightContrast - 1.0f) > epsilon ||
+           std::abs(LocalExposureShadowContrast - 1.0f) > epsilon ||
+           std::abs(LocalExposureDetailStrength - 1.0f) > epsilon;
+}
+
+bool PostProcessSettings::IsSubsurfaceScatteringActive(float32 epsilon) const
+{
+    return SubsurfaceScatterScale > epsilon;
+}
+
 bool PostProcessSettings::IsFastBlurActive(float32 epsilon) const
 {
     return FastBlurIntensity > epsilon && FastBlurMaxRadius > epsilon && FastBlurFocusRange > epsilon;

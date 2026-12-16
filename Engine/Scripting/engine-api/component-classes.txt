@@ -51,6 +51,7 @@ LODGroup: game data, a full mirror
 LensFlareSource: game data, a full mirror
 Light: game data, a full mirror
 LocalBounds: game data, a full mirror
+LocalExposureEffect: game data, a full mirror
 Markup: editor-only, no mirror (@ge-editor-only)
 MarkupRegion: editor-only, no mirror (@ge-editor-only)
 MarkupRegionMember: element struct, owner has no mirror
@@ -151,6 +152,7 @@ SplinePlacement: game data, a full mirror
 SplineSpanOverride: element struct, mirrored inside its owner
 SplineWall: game data, a full mirror
 Sprite2D: game data, a full mirror
+SubsurfaceScatteringEffect: game data, a full mirror
 SurfaceWeathering: game data, a full mirror
 TemplateGroundPlaceholder: editor-only, no mirror (@ge-editor-only)
 Terrain: game data, a full mirror

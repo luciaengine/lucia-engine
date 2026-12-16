@@ -1,0 +1,60 @@
+#version 450
+
+#include "Includes/restir_specular_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 1) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoMetallic;
+
+layout(std430, set = 0, binding = 3) readonly buffer ReservoirBuffer
+{
+    RestirSpecularReservoirGPU reservoirs[];
+} uReservoirs;
+
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D oSpecularOut;
+
+layout(set = 0, binding = 5, std140) uniform RestirSpecularParamsBlock
+{
+    RestirSpecularParamsData params;
+} uSpec;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    uvec2 screenSize = uSpec.params.counts.xy;
+    if (pixel.x >= int(screenSize.x) || pixel.y >= int(screenSize.y))
+        return;
+
+    uint pixelIdx = uint(pixel.y) * screenSize.x + uint(pixel.x);
+    RestirSpecularReservoirGPU r = uReservoirs.reservoirs[pixelIdx];
+    vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
+    vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
+    float nLen = length(nr.xyz);
+    float roughness = clamp(nr.a, 0.02, 1.0);
+
+    vec3 outSpec = vec3(0.0);
+    if (wd.w > 0.0 && nLen > 0.1 && roughness <= uSpec.params.traceParams.w &&
+        r.hitNormalAndValid.w > 0.5 && r.unbiasedWeightW > 0.0)
+    {
+        vec3 curPos = wd.xyz;
+        vec3 N = nr.xyz / nLen;
+        vec3 camPos = uSpec.params.cameraPosAndBaseCellSize.xyz;
+        vec3 viewDir = camPos - curPos;
+        vec3 V = (length(viewDir) > 1e-4) ? normalize(viewDir) : N;
+        vec3 L = ((r.flags & 1u) != 0u)
+            ? normalize(r.hitPosAndDist.xyz)
+            : normalize(r.hitPosAndDist.xyz - curPos);
+
+        float ndotl = max(dot(N, L), 0.0);
+        if (ndotl > 1e-4)
+        {
+            vec3 brdf = GE_SpecEvalGgxBrdf(V, L, N, am.rgb, am.a, roughness);
+            outSpec = brdf * ndotl * r.radianceAndWeightSum.rgb * r.unbiasedWeightW;
+        }
+    }
+
+    imageStore(oSpecularOut, pixel, vec4(max(outSpec, vec3(0.0)), 1.0));
+}

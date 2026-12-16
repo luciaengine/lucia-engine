@@ -59,6 +59,7 @@ enum class RGImageLayout : uint8_t
     DepthAttachment,
     DepthReadOnly,
     ShaderReadOnly,
+    ShadingRateImage,
     TransferSrc,
     TransferDst,
     Present
@@ -183,6 +184,9 @@ inline RGAccessInfo MapAccess(RGAccess a, RGQueue queue)
         case RGAccess::CopySrc:
             info = {RGStage::Transfer, RGAccessMask::TransferRead, RGImageLayout::TransferSrc, false};
             break;
+        case RGAccess::ShadingRateImage:
+            info = {RGStage::FragmentShader, RGAccessMask::ShaderRead, RGImageLayout::ShadingRateImage, false};
+            break;
         case RGAccess::DepthRead:
             info = {RGStage::EarlyFragmentTests | RGStage::LateFragmentTests, RGAccessMask::DepthRead,
                     RGImageLayout::DepthReadOnly, false};
@@ -227,6 +231,7 @@ inline RGAccessInfo MapAccess(RGAccess a, RGQueue queue)
             case RGAccess::UniformRead:
             case RGAccess::StorageRead:
             case RGAccess::StorageWrite:
+            case RGAccess::ShadingRateImage:
             case RGAccess::AccelerationStructureRead:
             case RGAccess::AccelerationStructureBuild:
                 info.Stage = RGStage::ComputeShader;

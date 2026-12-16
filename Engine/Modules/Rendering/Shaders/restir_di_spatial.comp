@@ -1,0 +1,149 @@
+#version 450
+
+#include "Includes/restir_di_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 1) uniform sampler2D uNormalRoughness;
+layout(set = 0, binding = 2) uniform sampler2D uAlbedoMetallic;
+
+layout(std430, set = 0, binding = 3) readonly buffer LightBuffer
+{
+    uvec4 header;
+    RestirLight lights[];
+} uLights;
+
+layout(std430, set = 0, binding = 4) readonly buffer InReservoirBuffer
+{
+    RestirReservoir reservoirs[];
+} uInReservoirs;
+
+layout(std430, set = 0, binding = 5) buffer OutReservoirBuffer
+{
+    RestirReservoir reservoirs[];
+} uOutReservoirs;
+
+layout(push_constant) uniform RestirSpatialPC
+{
+    uint width;
+    uint height;
+    uint neighborCount;
+    float radiusPx;
+    uint frameIndex;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+} pc;
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
+        return;
+
+    const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
+    const vec4 curWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const vec4 curNR = texelFetch(uNormalRoughness, pixel, 0);
+    const vec4 curAM = texelFetch(uAlbedoMetallic, pixel, 0);
+    const uint lightCount = uLights.header.x;
+    const float nLen = length(curNR.xyz);
+
+    if (curWD.w <= 0.0 || nLen < 0.1 || lightCount == 0u)
+    {
+        uOutReservoirs.reservoirs[pixelIdx] = GE_RestirEmptyReservoir();
+        return;
+    }
+
+    const vec3 curPos = curWD.xyz;
+    const vec3 curN = curNR.xyz / nLen;
+    const vec3 curAlbedo = curAM.rgb;
+    const float curMetallic = curAM.a;
+
+    uint rng = GE_RestirSeed(uvec2(pixel), pc.frameIndex, 0x9E3779B9u);
+    const RestirReservoir center = uInReservoirs.reservoirs[pixelIdx];
+    RestirReservoir comb = GE_RestirEmptyReservoir();
+
+    ivec2 acceptedCoords[8];
+    uint acceptedM[8];
+    uint acceptedCount = 0u;
+    uint totalM = 0u;
+
+    acceptedCoords[0] = pixel;
+    acceptedM[0] = center.sampleCountM;
+    acceptedCount = 1u;
+    totalM = center.sampleCountM;
+
+    if (center.lightIndex != kRestirInvalidLight && center.sampleCountM > 0u)
+    {
+        const float wCenter = center.targetPdf * center.unbiasedWeightW * float(center.sampleCountM);
+        GE_RestirUpdate(comb, center.lightIndex,
+                        vec3(center.samplePosX, center.samplePosY, center.samplePosZ),
+                        wCenter, center.targetPdf, rng);
+    }
+
+    const uint maxNeighbors = min(pc.neighborCount, 7u);
+    for (uint k = 0u; k < maxNeighbors; ++k)
+    {
+        const float radius = max(pc.radiusPx, 1.0) * sqrt(GE_RestirRand01(rng));
+        const float angle = 6.2831853 * GE_RestirRand01(rng);
+        const ivec2 nPix = pixel + ivec2(int(round(cos(angle) * radius)), int(round(sin(angle) * radius)));
+        if (nPix.x < 0 || nPix.y < 0 || nPix.x >= int(pc.width) || nPix.y >= int(pc.height))
+            continue;
+
+        const vec4 nWD = texelFetch(uWorldPosDepth, nPix, 0);
+        const vec4 nNR = texelFetch(uNormalRoughness, nPix, 0);
+        if (!GE_RestirSurfaceCompatible(curPos, curN, curWD.w, nWD, nNR))
+            continue;
+
+        const uint nIdx = uint(nPix.y) * pc.width + uint(nPix.x);
+        const RestirReservoir nr = uInReservoirs.reservoirs[nIdx];
+        if (nr.sampleCountM == 0u)
+            continue;
+
+        acceptedCoords[acceptedCount] = nPix;
+        acceptedM[acceptedCount] = nr.sampleCountM;
+        ++acceptedCount;
+        totalM += nr.sampleCountM;
+
+        if (nr.lightIndex != kRestirInvalidLight && nr.lightIndex < lightCount)
+        {
+            const RestirLight nLight = uLights.lights[nr.lightIndex];
+            const float pHat = GE_RestirTargetPdf(GE_RestirEvalLight(nLight, curPos, curN, curAlbedo, curMetallic));
+            const float wNeighbor = pHat * nr.unbiasedWeightW * float(nr.sampleCountM);
+            GE_RestirUpdate(comb, nr.lightIndex,
+                            vec3(nr.samplePosX, nr.samplePosY, nr.samplePosZ),
+                            wNeighbor, pHat, rng);
+        }
+    }
+
+    comb.sampleCountM = totalM;
+    if (comb.lightIndex == kRestirInvalidLight || comb.targetPdf <= 1e-7)
+    {
+        comb.unbiasedWeightW = 0.0;
+        uOutReservoirs.reservoirs[pixelIdx] = comb;
+        return;
+    }
+
+    // Bitterli et al. unbiased MIS visibility/domain normalization across accepted neighbors
+    const RestirLight winLight = uLights.lights[comb.lightIndex];
+    uint zDenom = 0u;
+    for (uint j = 0u; j < acceptedCount; ++j)
+    {
+        const ivec2 cPix = acceptedCoords[j];
+        const vec4 cWD = texelFetch(uWorldPosDepth, cPix, 0);
+        const vec4 cNR = texelFetch(uNormalRoughness, cPix, 0);
+        const vec4 cAM = texelFetch(uAlbedoMetallic, cPix, 0);
+        const float cNLen = length(cNR.xyz);
+        if (cWD.w <= 0.0 || cNLen < 0.1)
+            continue;
+        const float pHatJ = GE_RestirTargetPdf(
+            GE_RestirEvalLight(winLight, cWD.xyz, cNR.xyz / cNLen, cAM.rgb, cAM.a));
+        if (pHatJ > 0.0)
+            zDenom += acceptedM[j];
+    }
+
+    comb.unbiasedWeightW =
+        (zDenom > 0u && comb.targetPdf > 1e-7) ? (comb.weightSum / (float(zDenom) * comb.targetPdf)) : 0.0;
+    uOutReservoirs.reservoirs[pixelIdx] = comb;
+}

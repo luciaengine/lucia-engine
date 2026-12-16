@@ -17,6 +17,8 @@
 #include "Components/Rendering/PostProcessEffects/ExposureAdjustmentEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
+#include "Components/Rendering/PostProcessEffects/LocalExposureEffect.h"
+#include "Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h"
 #include "Components/Rendering/PostProcessEffects/ScreenSpaceReflectionsEffect.h"
 #include "Components/Rendering/PostProcessEffects/VignetteEffect.h"
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
@@ -285,7 +287,12 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "depthPixelationNearDivisor", "depthPixelationNearEnd", "depthPixelationNearResolution", "depthPixelationResolutionMode",
     "depthPixelationSimpleScreenSpace", "depthPixelationSkyDivisor", "depthPixelationSkyResolution", "depthPixelationStabilizationMode",
     "motionBlurActive", "motionBlurIntensity", "motionBlurMaxVelocityPixels", "motionBlurSampleCount",
-    "motionBlurVelocityThreshold", "motionBlurDepthWeight"
+    "motionBlurVelocityThreshold", "motionBlurDepthWeight",
+    "localExposureActive", "localExposureHighlightContrast", "localExposureShadowContrast",
+    "localExposureDetailStrength", "localExposureBlurredLuminanceBlend", "localExposureMiddleGrey",
+    "subsurfaceScatteringActive", "subsurfaceScatterScale", "subsurfaceMeanFreePathR",
+    "subsurfaceMeanFreePathG", "subsurfaceMeanFreePathB", "subsurfaceDepthFalloff",
+    "subsurfaceMaxDepthDeltaMeters", "subsurfaceMaxScreenRadiusPixels", "subsurfaceHalfKernelTaps"
 };
 
     GameEngine::FlatSet<std::string> expected;
@@ -359,7 +366,7 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u); // shared + pixelation + rain + motion blur
+    EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u + 5u + 8u); // shared + pixelation + rain + motion blur + local exposure + subsurface scattering
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 35 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
@@ -399,8 +406,8 @@ TEST(PostProcessSettingsWrite, RegistryGatesReadTheirPredicatesByName)
             }
         });
 
-    // 46 gates in total: 35 decided by one effect, 11 in the core table.
-    EXPECT_EQ(gateCount, 35u);
+    // 48 gates in total: 37 decided by one effect, 11 in the core table.
+    EXPECT_EQ(gateCount, 37u);
     EXPECT_EQ(R::PostProcessEffectRegistry::FindGate("fogGlowActive"), nullptr)
         << "a gate combining effects belongs in the core table, not one effect's registration";
 }
@@ -445,8 +452,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 441u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 441u);
+    EXPECT_EQ(checked, 454u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 454u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2352,15 +2359,15 @@ constexpr std::size_t kPadBeforeLutGuid =
     offsetof(PostProcessSettings, LutAssetGuidWords) -
     offsetof(PostProcessSettings, LutStage) - sizeof(int32);
 constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
-    offsetof(PostProcessSettings, ExposureClampMaxWeight) - sizeof(float32);
+    offsetof(PostProcessSettings, SubsurfaceHalfKernelTaps) - sizeof(int32);
 // The pads are pinned to literals: a derived pad would silently absorb a NEW
 // member appended after the anchor it is measured from.
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// The struct ends on eight-byte alignment for its GUID words, with zero trailing
-// padding bytes after the final clamp weight. Pin it so an unlisted field cannot hide.
-static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// The struct ends on eight-byte alignment for its GUID words, leaving 4 bytes of trailing
+// alignment padding after the 4-byte SubsurfaceHalfKernelTaps int32.
+static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2414,6 +2421,21 @@ constexpr std::size_t kMotionBlurFieldBytes =
     sizeof(PostProcessSettings::MotionBlurSampleCount) +
     sizeof(PostProcessSettings::MotionBlurVelocityThreshold) +
     sizeof(PostProcessSettings::MotionBlurDepthWeight);
+constexpr std::size_t kLocalExposureFieldBytes =
+    sizeof(PostProcessSettings::LocalExposureHighlightContrast) +
+    sizeof(PostProcessSettings::LocalExposureShadowContrast) +
+    sizeof(PostProcessSettings::LocalExposureDetailStrength) +
+    sizeof(PostProcessSettings::LocalExposureBlurredLuminanceBlend) +
+    sizeof(PostProcessSettings::LocalExposureMiddleGrey);
+constexpr std::size_t kSubsurfaceScatteringFieldBytes =
+    sizeof(PostProcessSettings::SubsurfaceScatterScale) +
+    sizeof(PostProcessSettings::SubsurfaceMeanFreePathR) +
+    sizeof(PostProcessSettings::SubsurfaceMeanFreePathG) +
+    sizeof(PostProcessSettings::SubsurfaceMeanFreePathB) +
+    sizeof(PostProcessSettings::SubsurfaceDepthFalloff) +
+    sizeof(PostProcessSettings::SubsurfaceMaxDepthDeltaMeters) +
+    sizeof(PostProcessSettings::SubsurfaceMaxScreenRadiusPixels) +
+    sizeof(PostProcessSettings::SubsurfaceHalfKernelTaps);
 constexpr std::size_t kRayTracingPostProcessFieldBytes =
     sizeof(PostProcessSettings::AOMode) +
     sizeof(PostProcessSettings::AORtSamplesPerPixel) +
@@ -2422,7 +2444,7 @@ constexpr std::size_t kRayTracingPostProcessFieldBytes =
     sizeof(PostProcessSettings::RtRoughnessCutoff) +
     sizeof(PostProcessSettings::RtMaxRayDistance) +
     sizeof(PostProcessSettings::RtRayBias);
-static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
+static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kSubsurfaceScatteringFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
 
@@ -4035,7 +4057,7 @@ TEST(PostProcessExtractHooks, EveryDescriptorRegistersExtractAndFogOrderHolds)
             ++index;
             ++count;
         });
-    EXPECT_EQ(count, 27u);
+    EXPECT_EQ(count, 29u);
     ASSERT_GE(volumetricIndex, 0);
     ASSERT_GE(heightIndex, 0);
     EXPECT_LT(volumetricIndex, heightIndex)
@@ -4066,7 +4088,7 @@ TEST(PostProcessEffectRegistry, EveryDescriptorIsFactoryCreatable)
             EXPECT_TRUE(world.HasComponent(entity, d.Type)) << d.ComponentName;
         });
 
-    EXPECT_EQ(count, 27u);
+    EXPECT_EQ(count, 29u);
 }
 
 #if GTEST_HAS_DEATH_TEST
@@ -4633,6 +4655,90 @@ TEST(PostProcessMotionBlurControls, EffectExtractsBlendsAndReadsActiveState)
     float intensityVal = 0.0f;
     EXPECT_TRUE(extracted.TryReadField("motionBlurIntensity", intensityVal));
     EXPECT_FLOAT_EQ(intensityVal, 0.75f);
+}
+
+TEST(PostProcessLocalExposureControls, EffectExtractsBlendsAndReadsActiveState)
+{
+    using Effect = GameEngine::Components::LocalExposureEffect;
+    GameEngine::ECS::World world;
+    const auto entity = world.CreateEntity();
+    Effect effect{};
+    effect.HighlightContrast = 0.5f;
+    effect.ShadowContrast = 0.4f;
+    effect.DetailStrength = 1.25f;
+    effect.BlurredLuminanceBlend = 0.8f;
+    effect.MiddleGrey = 0.22f;
+    world.AddComponentImmediate(entity, effect);
+
+    const auto extracted = ExtractAllEffects(world, entity).Settings;
+    EXPECT_FLOAT_EQ(extracted.LocalExposureHighlightContrast, 0.5f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureShadowContrast, 0.4f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureDetailStrength, 1.25f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureBlurredLuminanceBlend, 0.8f);
+    EXPECT_FLOAT_EQ(extracted.LocalExposureMiddleGrey, 0.22f);
+    EXPECT_TRUE(extracted.IsLocalExposureActive());
+
+    PostProcessSettings off{};
+    EXPECT_FALSE(off.IsLocalExposureActive());
+
+    const PostProcessSettings quarter = BlendPostProcessSettings(off, extracted, 0.25f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(quarter.LocalExposureHighlightContrast, 0.875f, 1e-5f);
+    EXPECT_NEAR(quarter.LocalExposureShadowContrast, 0.85f, 1e-5f);
+    EXPECT_NEAR(quarter.LocalExposureDetailStrength, 1.0625f, 1e-5f);
+    EXPECT_TRUE(quarter.IsLocalExposureActive());
+
+    const PostProcessSettings dominant = BlendPostProcessSettings(off, extracted, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(dominant.LocalExposureHighlightContrast, 0.75f, 1e-5f);
+    EXPECT_NEAR(dominant.LocalExposureShadowContrast, 0.7f, 1e-5f);
+    EXPECT_TRUE(dominant.IsLocalExposureActive());
+
+    float hcVal = 1.0f;
+    EXPECT_TRUE(extracted.TryReadField("localExposureHighlightContrast", hcVal));
+    EXPECT_FLOAT_EQ(hcVal, 0.5f);
+}
+
+TEST(PostProcessSubsurfaceScatteringControls, EffectExtractsBlendsAndReadsActiveState)
+{
+    using Effect = GameEngine::Components::SubsurfaceScatteringEffect;
+    GameEngine::ECS::World world;
+    const auto entity = world.CreateEntity();
+    Effect effect{};
+    effect.ScatterScale = 1.6f;
+    effect.MeanFreePathR = 0.018f;
+    effect.MeanFreePathG = 0.008f;
+    effect.MeanFreePathB = 0.004f;
+    effect.DepthFalloff = 150.0f;
+    effect.MaxDepthDeltaMeters = 0.08f;
+    effect.MaxScreenRadiusPixels = 32.0f;
+    effect.HalfKernelTaps = 12;
+    world.AddComponentImmediate(entity, effect);
+
+    const auto extracted = ExtractAllEffects(world, entity).Settings;
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceScatterScale, 1.6f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMeanFreePathR, 0.018f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMeanFreePathG, 0.008f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMeanFreePathB, 0.004f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceDepthFalloff, 150.0f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMaxDepthDeltaMeters, 0.08f);
+    EXPECT_FLOAT_EQ(extracted.SubsurfaceMaxScreenRadiusPixels, 32.0f);
+    EXPECT_EQ(extracted.SubsurfaceHalfKernelTaps, 12);
+    EXPECT_TRUE(extracted.IsSubsurfaceScatteringActive());
+
+    PostProcessSettings off{};
+    EXPECT_FALSE(off.IsSubsurfaceScatteringActive());
+
+    const PostProcessSettings half = BlendPostProcessSettings(off, extracted, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_NEAR(half.SubsurfaceScatterScale, 0.8f, 1e-5f);
+    EXPECT_TRUE(half.IsSubsurfaceScatteringActive());
+
+    float scaleVal = 0.0f;
+    EXPECT_TRUE(extracted.TryReadField("subsurfaceScatterScale", scaleVal));
+    EXPECT_FLOAT_EQ(scaleVal, 1.6f);
+    float gateVal = 0.0f;
+    EXPECT_TRUE(extracted.TryReadField("subsurfaceScatteringActive", gateVal));
+    EXPECT_FLOAT_EQ(gateVal, 1.0f);
+    EXPECT_TRUE(off.TryReadField("subsurfaceScatteringActive", gateVal));
+    EXPECT_FLOAT_EQ(gateVal, 0.0f);
 }
 
 TEST(PostProcessRayTracingControls, AoAndSssrRtFieldsExtractClampAndBlend)

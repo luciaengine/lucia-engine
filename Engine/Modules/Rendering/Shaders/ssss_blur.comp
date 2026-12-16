@@ -1,0 +1,120 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2) uniform sampler2D uSubsurfaceMask;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOutColor;
+
+layout(push_constant) uniform SsssBlurPC
+{
+    uint width;
+    uint height;
+    uint axis;
+    uint halfTaps;
+    float mfpR;
+    float mfpG;
+    float mfpB;
+    float scatterScale;
+    float projScale;
+    float nearPlane;
+    float farPlane;
+    float depthFalloff;
+    float maxDepthDelta;
+    float maxRadiusPx;
+    uint hasMask;
+    uint _pad0;
+} pc;
+
+float LinearizeReverseZ(float rawDepth, float nearP, float farP)
+{
+    if (rawDepth <= 1e-6)
+        return 1e6;
+    if (farP > nearP)
+        return (nearP * farP) / max(nearP + rawDepth * (farP - nearP), 1e-6);
+    return nearP / max(rawDepth, 1e-6);
+}
+
+vec3 EvaluateBurley1D(float radiusMeters, vec3 mfp)
+{
+    return (exp(-vec3(radiusMeters) / mfp) + exp(-vec3(radiusMeters) / (3.0 * mfp))) / mfp;
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
+        return;
+
+    const vec4 centerColor = texelFetch(uSceneColor, pixel, 0);
+    const vec4 centerMask = (pc.hasMask != 0u) ? texelFetch(uSubsurfaceMask, pixel, 0) : vec4(1.0);
+    const float centerRawDepth = texelFetch(uDepth, pixel, 0).r;
+
+    if (centerMask.a <= 1e-4 || centerRawDepth <= 1e-6)
+    {
+        imageStore(uOutColor, pixel, centerColor);
+        return;
+    }
+
+    const float centerZ = LinearizeReverseZ(centerRawDepth, pc.nearPlane, pc.farPlane);
+    const vec3 mfp = max(vec3(pc.mfpR, pc.mfpG, pc.mfpB) * max(centerMask.rgb, vec3(0.05)) * pc.scatterScale,
+                         vec3(1e-4));
+
+    const float axisRes = (pc.axis == 0u) ? float(pc.width) : float(pc.height);
+    const float pixelsPerMeter = (0.5 * axisRes * max(pc.projScale, 0.01)) / max(centerZ, 1e-3);
+    const float maxMfp = max(mfp.r, max(mfp.g, mfp.b));
+    const float radiusPx = clamp(maxMfp * 3.5 * pixelsPerMeter, 1.0, max(pc.maxRadiusPx, 1.0));
+    const float radiusWorld = radiusPx / max(pixelsPerMeter, 1e-4);
+
+    const uint N = clamp(pc.halfTaps, 2u, 12u);
+    const float invN = 1.0 / float(N);
+    const ivec2 axisDir = (pc.axis == 0u) ? ivec2(1, 0) : ivec2(0, 1);
+
+    // Center tap (r = 0) covering [-r_edge, +r_edge] around the fragment
+    const float u0Half = 0.5 * invN;
+    const float dr0 = 2.0 * radiusWorld * (u0Half * u0Half);
+    const vec3 centerW = EvaluateBurley1D(0.0, mfp) * dr0;
+    vec3 accumRGB = centerColor.rgb * centerW;
+    vec3 weightSum = centerW;
+
+    for (uint i = 1u; i <= N; ++i)
+    {
+        const float u = float(i) * invN;
+        const float uPrev = (float(i) - 0.5) * invN;
+        const float uNext = min(1.0, (float(i) + 0.5) * invN);
+        const float offsetFrac = u * u;
+        const float offsetPx = offsetFrac * radiusPx;
+        const float dr = max(radiusWorld * (uNext * uNext - uPrev * uPrev), 1e-6);
+
+        for (int s = -1; s <= 1; s += 2)
+        {
+            const ivec2 samplePixel = clamp(
+                pixel + axisDir * int(round(float(s) * offsetPx)),
+                ivec2(0), ivec2(int(pc.width) - 1, int(pc.height) - 1));
+
+            const float sampleRawDepth = texelFetch(uDepth, samplePixel, 0).r;
+            const float sampleMask = (pc.hasMask != 0u) ? texelFetch(uSubsurfaceMask, samplePixel, 0).a : 1.0;
+            if (sampleRawDepth <= 1e-6 || sampleMask <= 1e-4)
+                continue;
+
+            const float sampleZ = LinearizeReverseZ(sampleRawDepth, pc.nearPlane, pc.farPlane);
+            const float dz = abs(sampleZ - centerZ);
+            if (dz > pc.maxDepthDelta)
+                continue;
+
+            const float depthW = exp(-dz * dz * pc.depthFalloff);
+            const float rHoriz = offsetFrac * radiusWorld;
+            const float rWorld = sqrt(rHoriz * rHoriz + dz * dz);
+            const vec3 tapW = EvaluateBurley1D(rWorld, mfp) * dr * depthW * sampleMask;
+
+            const vec3 sampleColor = texelFetch(uSceneColor, samplePixel, 0).rgb;
+            accumRGB += sampleColor * tapW;
+            weightSum += tapW;
+        }
+    }
+
+    const vec3 scattered = accumRGB / max(weightSum, vec3(1e-6));
+    const vec3 outRgb = mix(centerColor.rgb, scattered, clamp(centerMask.a, 0.0, 1.0));
+    imageStore(uOutColor, pixel, vec4(outRgb, centerColor.a));
+}
