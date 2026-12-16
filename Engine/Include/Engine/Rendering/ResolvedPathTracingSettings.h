@@ -16,8 +16,10 @@ struct ResolvedPathTracingSettings {
     bool    Denoise            = true;
     float32 DenoiseStrength    = 1.0f;
     int32   DenoiseIterations  = 3;
-    float32 SkyIntensity       = 1.0f;
-    float32 RadianceClamp      = 32.0f;
+    float32 SkyIntensity              = 1.0f;
+    float32 RadianceClamp             = 32.0f;
+    bool    AdaptiveResolution        = true;
+    float32 InteractiveResolutionScale = 0.65f;
 };
 
 } // namespace Renderer

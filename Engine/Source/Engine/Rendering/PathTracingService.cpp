@@ -63,18 +63,20 @@ struct alignas(16) TraceParamsUBO
     float ScalarParams[4]{}; // x = skyIntensity, y = radianceClamp, z = hasSkyCube, w = totalEmissiveWeight
     uint32_t Dims[4]{};      // x = width, y = height, z = tlasInstanceCount, w = lightCount
     uint32_t TraceCfg[4]{};  // x = maxBounces, y = spp, z = frameIndex, w = emissiveTriCount
-    uint32_t Flags[4]{};     // x = hardReset, y = accumulate, z = denoiseEnabled, w = cameraMoved
-    uint32_t ExtraCounts[4]{}; // x = skinnedRowMapCount, y = hasBindlessTextures, z = 0, w = 0
+    uint32_t Flags[4]{};     // x = hardReset, y = accumulate, z = denoise(bit0) | hasEnvCdf(bit1), w = motionFlags
+    uint32_t ExtraCounts[4]{}; // x = skinnedRowMapCount, y = hasBindlessTextures, z = matFlagCount, w = skyMaxMip
+    uint32_t PrevDims[4]{};    // x = prevTraceW, y = prevTraceH, z = fullW, w = fullH
 };
-static_assert(sizeof(TraceParamsUBO) == 304, "Must match PathTraceParams in path_trace.comp");
+static_assert(sizeof(TraceParamsUBO) == 320, "Must match PathTraceParams in path_trace.comp");
 
 struct alignas(16) DenoiseParamsUBO
 {
-    uint32_t Dims[4]{};  // x = width, y = height, z = stepSize, w = 0
-    uint32_t Flags[4]{}; // x = isFirstPass, y = isFinalPass, z = passIndex, w = cameraMoved
-    float Params[4]{};   // x = denoiseStrength, yzw = 0
+    uint32_t Dims[4]{};    // x = traceW, y = traceH, z = stepSize, w = 0
+    uint32_t Flags[4]{};   // x = isFirstPass, y = isFinalPass, z = passIndex, w = anyMoved
+    float Params[4]{};     // x = denoiseStrength, yzw = 0
+    uint32_t OutDims[4]{}; // x = fullW, y = fullH, z = traceW, w = traceH
 };
-static_assert(sizeof(DenoiseParamsUBO) == 48, "Must match PtDenoiseParams in path_trace_denoise.comp");
+static_assert(sizeof(DenoiseParamsUBO) == 64, "Must match PtDenoiseParams in path_trace_denoise.comp");
 
 struct alignas(16) PathTraceLightGPU
 {
@@ -140,6 +142,8 @@ PathTracingService::~PathTracingService()
         }
         if (m_PointSampler.IsValid())
             m_Device->DestroySampler(m_PointSampler);
+        if (m_EnvCdfBuf.IsValid())
+            m_Device->DestroyBuffer(m_EnvCdfBuf);
     }
     ReleaseViewBuffers();
 }
@@ -219,8 +223,16 @@ void PathTracingService::OnDeviceRebuilt()
     m_ViewBuffers.clear(); // Old device already freed device resources
     m_TracePipeline = {};
     m_DenoisePipeline = {};
+    m_EnvCdfPipeline = {};
     m_TraceMeta.reset();
     m_DenoiseMeta.reset();
+    m_EnvCdfMeta.reset();
+    m_EnvCdfBuf = {};
+    m_EnvCdfBytes = 0;
+    m_LastEnvCdfBakeCount = ~0ull;
+    m_LastEnvCdfDigest = 0;
+    m_LastEnvCdfCubeKey = 0;
+    m_EnvCdfValid = false;
     m_PointSampler = {};
     m_LoadAttempted = false;
     m_WarnedBindingMismatch = false;
@@ -451,6 +463,8 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
             flags |= (1u << 4);
         if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Iridescence))
             flags |= (1u << 5);
+        if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Subsurface))
+            flags |= (1u << 6);
         if (slot >= m_MaterialFlags.size())
             m_MaterialFlags.resize(slot + 1u, 0u);
         m_MaterialFlags[slot] = flags;
@@ -508,6 +522,8 @@ void PathTracingService::LoadShaders()
     loadCompute("Shaders/path_trace.shaderpkg", "PathTracing.Trace", m_TracePipeline, m_TraceMeta, m_TraceSet0Layout);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
                 m_DenoiseSet0Layout);
+    loadCompute("Shaders/path_trace_env_cdf.shaderpkg", "PathTracing.EnvCdf", m_EnvCdfPipeline, m_EnvCdfMeta,
+                m_EnvCdfSet0Layout);
 
     if (!m_PointSampler.IsValid())
         m_PointSampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("PathTracing.PointClamp"));
@@ -1052,6 +1068,91 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (hardReset)
         vb->AccumulatedSamples = 0u;
 
+    const bool useAdaptive = anyMoved && runDenoise && settings.AdaptiveResolution &&
+                             settings.InteractiveResolutionScale < 0.99f && width >= 64u && height >= 64u;
+    const float interactiveScale = std::clamp(
+        settings.InteractiveResolutionScale,
+        Components::PathTracingEffect::kInteractiveScaleMin,
+        Components::PathTracingEffect::kInteractiveScaleMax);
+    const uint32_t traceW =
+        useAdaptive ? std::max(32u, static_cast<uint32_t>(std::lround(static_cast<float>(width) * interactiveScale)))
+                    : width;
+    const uint32_t traceH =
+        useAdaptive ? std::max(32u, static_cast<uint32_t>(std::lround(static_cast<float>(height) * interactiveScale)))
+                    : height;
+    const uint32_t prevTraceW = (!buffersResized && vb->PrevTraceWidth > 0u) ? vb->PrevTraceWidth : traceW;
+    const uint32_t prevTraceH = (!buffersResized && vb->PrevTraceHeight > 0u) ? vb->PrevTraceHeight : traceH;
+
+    constexpr size_t kEnvCdfFloats = 2084u;
+    constexpr size_t kEnvCdfByteSize = kEnvCdfFloats * sizeof(float);
+    if (!m_EnvCdfBuf.IsValid())
+    {
+        Rendering::BufferDesc cbd{};
+        cbd.size = kEnvCdfByteSize;
+        cbd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
+        cbd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+        cbd.debugName = "PathTracing.EnvCdf";
+        m_EnvCdfBuf = m_Device->CreateBuffer(cbd);
+        m_EnvCdfBytes = m_EnvCdfBuf.IsValid() ? cbd.size : 0u;
+    }
+    if (!m_EnvCdfBuf.IsValid())
+        return sourceHdr;
+
+    const RG::RGTexture skyIrradianceRG =
+        hasSkyCube ? frame.ImportExternalTexture(iblImportName, skyCube, Rendering::ResourceState::ShaderResource,
+                                                 Rendering::TextureFormat::R16G16B16A16_FLOAT, iblMips,
+                                                 ImageBasedLightingFeature::kNumCaptureFaces)
+                   : RG::RGTexture{};
+    const RG::RGBuffer envCdfRG = frame.ImportExternalBuffer("PathTracing.EnvCdf", m_EnvCdfBuf, m_EnvCdfBytes);
+
+    const uint64_t iblBakeCount = ibl ? ibl->GetBakeCount() : 0ull;
+    const uint64_t iblDigest = ibl ? ibl->GetLastBakedDigest() : 0ull;
+    const uint64_t cubeKey = skyCube.id;
+    const bool buildEnvCdf = hasSkyCube && m_EnvCdfPipeline.IsValid() && m_EnvCdfMeta != nullptr &&
+                             (!m_EnvCdfValid || iblBakeCount != m_LastEnvCdfBakeCount ||
+                              iblDigest != m_LastEnvCdfDigest || cubeKey != m_LastEnvCdfCubeKey);
+    if (buildEnvCdf)
+    {
+        m_LastEnvCdfBakeCount = iblBakeCount;
+        m_LastEnvCdfDigest = iblDigest;
+        m_LastEnvCdfCubeKey = cubeKey;
+        m_EnvCdfValid = true;
+        frame.AddComputePass(
+            "PathTracing.EnvCdf", Rendering::PassPhase::kPostProcess,
+            [&](RG::RGPassBuilder& p) {
+                p.UsePipeline(m_EnvCdfPipeline);
+                p.Read(skyIrradianceRG, RG::RGTextureRead::Sampled);
+                p.Write(envCdfRG, RG::RGBufferWrite::Storage);
+            },
+            [this, skyCube, skySampler](RG::RGContext& ctx) {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl || !m_EnvCdfMeta || !m_EnvCdfBuf.IsValid())
+                    return;
+                Rendering::DescriptorSetDesc dsDesc{};
+                dsDesc.layout = m_EnvCdfSet0Layout;
+                dsDesc.transient = true;
+                dsDesc.debugName = "PathTracing.EnvCdf.Set0";
+                auto ds = dev->CreateDescriptorSet(dsDesc);
+                if (!ds.IsValid())
+                    return;
+                Rendering::NamedDescriptorWriter wd(dev, ds, *m_EnvCdfMeta, 0);
+                bool ok = true;
+                ok &= wd.TryAddCombinedImageSampler("uSkyCube", skyCube, skySampler);
+                ok &= wd.TryAddStorageBuffer("PTEnvCdfOut", m_EnvCdfBuf, 0, m_EnvCdfBytes);
+                if (!ok)
+                    return;
+                wd.Flush();
+                const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_EnvCdfPipeline);
+                if (!pipe.IsValid())
+                    return;
+                cl->SetPipeline(pipe);
+                cl->BindDescriptorSet(0, ds, pipe);
+                cl->Dispatch(1u, 1u, 1u);
+            });
+    }
+    const bool useEnvCdf = hasSkyCube && m_EnvCdfValid;
+
     const uint32_t prevSlot = vb->HistoryIndex & 1u;
     const uint32_t curSlot = prevSlot ^ 1u;
 
@@ -1076,8 +1177,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.ScalarParams[1] = radianceClamp;
     ubo.ScalarParams[2] = hasSkyCube ? 1.0f : 0.0f;
     ubo.ScalarParams[3] = m_EmissiveTotalWeight;
-    ubo.Dims[0] = width;
-    ubo.Dims[1] = height;
+    ubo.Dims[0] = traceW;
+    ubo.Dims[1] = traceH;
     ubo.Dims[2] = m_LastInstanceCount;
     ubo.Dims[3] = lightCount;
     ubo.TraceCfg[0] = maxBounces;
@@ -1086,12 +1187,16 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.TraceCfg[3] = emissiveTriCount;
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
-    ubo.Flags[2] = runDenoise ? 1u : 0u;
+    ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
     ubo.ExtraCounts[2] = matFlagCount;
     ubo.ExtraCounts[3] = iblMaxMip;
+    ubo.PrevDims[0] = prevTraceW;
+    ubo.PrevDims[1] = prevTraceH;
+    ubo.PrevDims[2] = width;
+    ubo.PrevDims[3] = height;
     *traceUb.Ptr = ubo;
 
     char prevAccumName[kViewNameCapacity], prevGuideName[kViewNameCapacity], prevMomName[kViewNameCapacity];
@@ -1151,14 +1256,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     }
 
     const RG::RGTexture traceWriteTex = runDenoise ? dummyOutRG : outputHdr;
-    const RG::RGTexture skyIrradianceRG =
-        hasSkyCube ? frame.ImportExternalTexture(iblImportName, skyCube, Rendering::ResourceState::ShaderResource,
-                                                 Rendering::TextureFormat::R16G16B16A16_FLOAT, iblMips,
-                                                 ImageBasedLightingFeature::kNumCaptureFaces)
-                   : RG::RGTexture{};
 
-    const uint32_t gx = (width + 7u) / 8u;
-    const uint32_t gy = (height + 7u) / 8u;
+    const uint32_t gxTrace = (traceW + 7u) / 8u;
+    const uint32_t gyTrace = (traceH + 7u) / 8u;
+    const uint32_t gxFull = (width + 7u) / 8u;
+    const uint32_t gyFull = (height + 7u) / 8u;
     const uint64_t lightBytes = static_cast<uint64_t>(uploadLightSlots) * sizeof(PathTraceLightGPU);
 
     FormatViewName(passName, "PathTracing.Trace.View", viewId, "");
@@ -1172,6 +1274,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 p.Read(exposure.Graph, RG::RGBufferRead::Storage);
             if (skyIrradianceRG.IsValid())
                 p.Read(skyIrradianceRG, RG::RGTextureRead::Sampled);
+            p.Read(envCdfRG, RG::RGBufferRead::Storage);
             p.Read(prevAccumRG, RG::RGBufferRead::Storage);
             p.Read(prevGuideRG, RG::RGBufferRead::Storage);
             p.Read(prevMomRG, RG::RGBufferRead::Storage);
@@ -1193,7 +1296,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
          accumBuf = vb->AccumBuf[curSlot], accumBytes = vb->AccumBytes[curSlot],
          guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
          momBuf = vb->MomentsBuf[curSlot], momBytes = vb->MomentsBytes[curSlot],
-         resBuf = vb->ReservoirBuf[curSlot], resBytes = vb->ReservoirBytes[curSlot], gx, gy,
+         resBuf = vb->ReservoirBuf[curSlot], resBytes = vb->ReservoirBytes[curSlot], gxTrace, gyTrace,
          tlasSlot = m_TlasSlot](RG::RGContext& ctx) {
             auto* dev = ctx.GetDevice();
             auto* cl = ctx.Cmd;
@@ -1240,6 +1343,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             ok &= wd.TryAddCombinedImageSampler("uSourceHdr", srcTex, m_PointSampler);
             ok &= wd.TryAddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
             ok &= wd.TryAddCombinedImageSampler("uSkyIrradiance", skyCube, skySampler);
+            ok &= wd.TryAddStorageBuffer("PTEnvCdfBuffer", m_EnvCdfBuf, 0, m_EnvCdfBytes);
             if (!ok)
             {
                 if (!m_WarnedBindingMismatch)
@@ -1258,7 +1362,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             cl->BindDescriptorSet(0, ds, pipe);
             if (bindlessSet.IsValid())
                 cl->BindDescriptorSet(1, bindlessSet, pipe);
-            cl->Dispatch(gx, gy, 1u);
+            cl->Dispatch(gxTrace, gyTrace, 1u);
         });
 
     if (runDenoise)
@@ -1284,19 +1388,25 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const Rendering::BufferHandle outBuf = evenPass ? vb->DenoisePingBuf : vb->DenoisePongBuf;
             const size_t outBytes = evenPass ? vb->DenoisePingBytes : vb->DenoisePongBytes;
             const RG::RGTexture passOutTexRG = isFinal ? outputHdr : dummyOutRG;
+            const uint32_t dnGx = isFinal ? gxFull : gxTrace;
+            const uint32_t dnGy = isFinal ? gyFull : gyTrace;
 
             auto dpUb = frame.AllocUpload<DenoiseParamsUBO>();
             if (!dpUb.Valid())
                 return outputHdr;
             DenoiseParamsUBO dp{};
-            dp.Dims[0] = width;
-            dp.Dims[1] = height;
+            dp.Dims[0] = traceW;
+            dp.Dims[1] = traceH;
             dp.Dims[2] = 1u << passIdx;
             dp.Flags[0] = isFirst ? 1u : 0u;
             dp.Flags[1] = isFinal ? 1u : 0u;
             dp.Flags[2] = passIdx;
             dp.Flags[3] = anyMoved ? 1u : 0u;
             dp.Params[0] = denoiseStrength;
+            dp.OutDims[0] = width;
+            dp.OutDims[1] = height;
+            dp.OutDims[2] = traceW;
+            dp.OutDims[3] = traceH;
             *dpUb.Ptr = dp;
 
             char dnPassName[kViewNameCapacity];
@@ -1316,7 +1426,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 },
                 [this, dpUb, inBuf, inBytes, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
                  momBuf = vb->MomentsBuf[curSlot], momBytes = vb->MomentsBytes[curSlot], outBuf, outBytes,
-                 sourceHdr, exposure, passOutTexRG, gx, gy](RG::RGContext& ctx) {
+                 sourceHdr, exposure, passOutTexRG, dnGx, dnGy](RG::RGContext& ctx) {
                     auto* dev = ctx.GetDevice();
                     auto* cl = ctx.Cmd;
                     if (!dev || !cl || !m_DenoiseMeta)
@@ -1361,7 +1471,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                         return;
                     cl->SetPipeline(pipe);
                     cl->BindDescriptorSet(0, ds, pipe);
-                    cl->Dispatch(gx, gy, 1u);
+                    cl->Dispatch(dnGx, dnGy, 1u);
                 });
         }
     }
@@ -1374,6 +1484,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     vb->LastCameraHash = cameraHash;
     vb->LastInstanceHash = m_BuiltInstanceHash;
     vb->LastInstanceCount = m_LastInstanceCount;
+    vb->PrevTraceWidth = traceW;
+    vb->PrevTraceHeight = traceH;
     if (!settings.Accumulate)
         vb->AccumulatedSamples = spp;
     else if (anyMoved)

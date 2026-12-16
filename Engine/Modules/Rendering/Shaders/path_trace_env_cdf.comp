@@ -1,0 +1,110 @@
+#version 460
+
+// Builds a 64x32 equirectangular 2D importance-sampling CDF from uSkyCube
+// for Native Lucia Hardware Path Tracing HDRI MIS.
+// Layout of ge_envCdf (2084 floats = 8336 bytes):
+//   [0..31]     : 32-row marginal CDF (row 31 == 1.0)
+//   [32..2079]  : 32 rows x 64 columns conditional CDF (col 63 of each row == 1.0)
+//   [2080]      : totalWeight (sum of luminance * sin(theta) across all cells)
+//   [2081..2083]: (64.0, 32.0, 0.0)
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform samplerCube uSkyCube;
+layout(std430, set = 0, binding = 1) writeonly buffer PTEnvCdfOut
+{
+    float ge_envCdf[];
+};
+
+const float kPi = 3.14159265359;
+const uint kCols = 64u;
+const uint kRows = 32u;
+
+shared float s_CellW[64];
+shared float s_RowSum[32];
+
+vec3 EquirectUvToDir(vec2 uv)
+{
+    float phi = (uv.x - 0.5) * (2.0 * kPi);
+    float theta = clamp(uv.y, 0.0, 1.0) * kPi;
+    float sinT = sin(theta);
+    return vec3(sinT * sin(phi), cos(theta), sinT * cos(phi));
+}
+
+float Luminance(vec3 c)
+{
+    return max(0.0, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+}
+
+void main()
+{
+    uint col = gl_LocalInvocationID.x;
+
+    for (uint row = 0u; row < kRows; ++row)
+    {
+        vec2 uv = vec2((float(col) + 0.5) / float(kCols), (float(row) + 0.5) / float(kRows));
+        vec3 dir = EquirectUvToDir(uv);
+        float theta = uv.y * kPi;
+        float sinTheta = max(1e-4, sin(theta));
+        vec3 rgb = max(vec3(0.0), textureLod(uSkyCube, dir, 0.0).rgb);
+        float w = Luminance(rgb) * sinTheta;
+        s_CellW[col] = w;
+        memoryBarrierShared();
+        barrier();
+
+        if (col == 0u)
+        {
+            float rowSum = 0.0;
+            for (uint c = 0u; c < kCols; ++c)
+                rowSum += s_CellW[c];
+            s_RowSum[row] = rowSum;
+
+            uint base = kRows + row * kCols;
+            if (rowSum > 1e-8)
+            {
+                float running = 0.0;
+                for (uint c = 0u; c < kCols; ++c)
+                {
+                    running += s_CellW[c];
+                    ge_envCdf[base + c] = running / rowSum;
+                }
+                ge_envCdf[base + (kCols - 1u)] = 1.0;
+            }
+            else
+            {
+                for (uint c = 0u; c < kCols; ++c)
+                    ge_envCdf[base + c] = float(c + 1u) / float(kCols);
+            }
+        }
+        memoryBarrierShared();
+        barrier();
+    }
+
+    if (col == 0u)
+    {
+        float totalW = 0.0;
+        for (uint r = 0u; r < kRows; ++r)
+            totalW += s_RowSum[r];
+
+        if (totalW > 1e-8)
+        {
+            float running = 0.0;
+            for (uint r = 0u; r < kRows; ++r)
+            {
+                running += s_RowSum[r];
+                ge_envCdf[r] = running / totalW;
+            }
+            ge_envCdf[kRows - 1u] = 1.0;
+        }
+        else
+        {
+            for (uint r = 0u; r < kRows; ++r)
+                ge_envCdf[r] = float(r + 1u) / float(kRows);
+        }
+
+        ge_envCdf[2080] = totalW;
+        ge_envCdf[2081] = float(kCols);
+        ge_envCdf[2082] = float(kRows);
+        ge_envCdf[2083] = 0.0;
+    }
+}

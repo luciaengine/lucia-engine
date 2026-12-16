@@ -110,6 +110,8 @@ class PathTracingService
         uint64_t LastCameraHash = 0;
         uint64_t LastInstanceHash = 0;
         uint32_t LastInstanceCount = 0;
+        uint32_t PrevTraceWidth = 0;
+        uint32_t PrevTraceHeight = 0;
         uint32_t AccumulatedSamples = 0;
         uint32_t FrameIndex = 0;
     };
@@ -167,6 +169,15 @@ class PathTracingService
     Rendering::ComputePipelineId m_DenoisePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;
     Rendering::DescriptorSetLayoutDesc m_DenoiseSet0Layout{};
+    Rendering::ComputePipelineId m_EnvCdfPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_EnvCdfMeta;
+    Rendering::DescriptorSetLayoutDesc m_EnvCdfSet0Layout{};
+    Rendering::BufferHandle m_EnvCdfBuf{};
+    size_t m_EnvCdfBytes = 0;
+    uint64_t m_LastEnvCdfBakeCount = ~0ull;
+    uint64_t m_LastEnvCdfDigest = 0;
+    uint64_t m_LastEnvCdfCubeKey = 0;
+    bool m_EnvCdfValid = false;
     Rendering::SamplerHandle m_PointSampler{};
 
     std::unique_ptr<DDGISkinnedGeometry> m_SkinnedGeometry;

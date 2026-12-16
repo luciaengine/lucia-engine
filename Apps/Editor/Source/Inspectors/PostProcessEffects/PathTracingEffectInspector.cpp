@@ -91,6 +91,21 @@ void RegisterPathTracingEffectInspector()
             "Per-sample indirect firefly ceiling.",
             {}, 1.0f, PT::kRadianceClampMax);
 
+        AddToggleRow(ctx.Parent, "Adaptive Resolution", effect->AdaptiveResolution,
+            [w, e, n, undo](bool v)
+            {
+                CommitComponentWithUndo<PT>(w, e, n, undo, "Toggle Path Tracing Adaptive Resolution",
+                    [v](PT& p) { p.AdaptiveResolution = v; });
+            },
+            "Scale down path-traced internal resolution while orbiting or moving objects, snapping back to 100% when idle.");
+
+        AddComponentFloatRowWithDrag<PT>(ctx.Parent, "Interactive Scale", effect->InteractiveResolutionScale, w, e, n, undo,
+            "Change Path Tracing Interactive Resolution Scale",
+            [](PT& p, float v) { p.InteractiveResolutionScale = std::clamp(v, PT::kInteractiveScaleMin, PT::kInteractiveScaleMax); },
+            0.65f,
+            "Internal path-tracing resolution scale while camera or objects move (0.5..1.0).",
+            {}, PT::kInteractiveScaleMin, PT::kInteractiveScaleMax);
+
         UIElement* actionCell = InspectorUI::AddActionRow(ctx.Parent, "pt-reset-accum-row");
         auto resetBtn = std::make_unique<Button>();
         resetBtn->AddClass("small");

@@ -516,6 +516,10 @@ constexpr EffectFieldIO kPathTracingIO[]{
      .HasClamp = true,
      .ClampMin = 1.0f,
      .ClampMax = Components::PathTracingEffect::kRadianceClampMax},
+    {.FieldName = "InteractiveResolutionScale",
+     .HasClamp = true,
+     .ClampMin = Components::PathTracingEffect::kInteractiveScaleMin,
+     .ClampMax = Components::PathTracingEffect::kInteractiveScaleMax},
 };
 
 constexpr EffectFieldIO kDepthPixelationIO[]{
@@ -2142,6 +2146,11 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     pt->SkyIntensity, 0.05f, Components::PathTracingEffect::kSkyIntensityMax);
                 out.PathTracing.RadianceClamp = std::clamp(
                     pt->RadianceClamp, 1.0f, Components::PathTracingEffect::kRadianceClampMax);
+                out.PathTracing.AdaptiveResolution = pt->AdaptiveResolution;
+                out.PathTracing.InteractiveResolutionScale = std::clamp(
+                    pt->InteractiveResolutionScale,
+                    Components::PathTracingEffect::kInteractiveScaleMin,
+                    Components::PathTracingEffect::kInteractiveScaleMax);
             }
         },
     });
