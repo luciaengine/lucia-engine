@@ -125,6 +125,7 @@ struct WorldSpaceUIQuadSubmission
     uint32 PixelHeight = 512u;
     bool DoubleSided = true;
     bool Lit = false;
+    bool PanelDirty = true;
     Mathematics::Vector4 TintOpacity{1.0f, 1.0f, 1.0f, 1.0f};
     Rendering::TextureHandle PanelTexture{};
     std::function<bool(Rendering::RenderGraph::RGFrame&, Rendering::RenderGraph::RGTexture)> RenderPanelFn{};
@@ -135,6 +136,7 @@ struct GaussianSplatSubmission
     std::shared_ptr<const GaussianSplatting::SplatCloud> Cloud;
     Mathematics::Matrix4x4 WorldMatrix{glm::mat4(1.0f)};
     float OpacityScale = 1.0f;
+    uint32 MaxShDegree = 3u;
 };
 
 struct ParticleMediaStamp

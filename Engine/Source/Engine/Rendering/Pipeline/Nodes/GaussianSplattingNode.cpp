@@ -55,19 +55,31 @@ struct SplatProjectParamsUBO
     Mathematics::Vector2 ViewportSize;
     float NearZ = 0.1f;
     uint32_t SplatCount = 0u;
+    Mathematics::Vector4 CameraPosWS;
+    uint32_t ShDegree = 0u;
+    uint32_t Pad0 = 0u;
+    uint32_t Pad1 = 0u;
+    uint32_t Pad2 = 0u;
 };
-static_assert(sizeof(SplatProjectParamsUBO) == 144u,
+static_assert(sizeof(SplatProjectParamsUBO) == 176u,
               "Must match SplatProjectParams in splat_project.comp");
 
-struct SplatSortPushConstantsCPU
+struct SplatRadixPushConstantsCPU
 {
-    uint32_t j = 1u;
-    uint32_t k = 2u;
-    uint32_t paddedCount = 2u;
-    uint32_t rawCount = 0u;
+    uint32_t ShiftBits = 0u;
+    uint32_t SplatCount = 0u;
+    uint32_t NumGroups = 1u;
+    uint32_t Pad = 0u;
 };
-static_assert(sizeof(SplatSortPushConstantsCPU) == 16u,
-              "Must match SplatSortPC in splat_sort.comp");
+static_assert(sizeof(SplatRadixPushConstantsCPU) == 16u,
+              "Must match SplatRadixPC in splat_radix_hist/scatter.comp");
+
+struct SplatRadixScanPushConstantsCPU
+{
+    uint32_t TotalEntries = 16u;
+};
+static_assert(sizeof(SplatRadixScanPushConstantsCPU) == 4u,
+              "Must match SplatRadixScanPC in splat_radix_scan.comp");
 
 struct SplatRenderPushConstantsCPU
 {
@@ -75,14 +87,6 @@ struct SplatRenderPushConstantsCPU
 };
 static_assert(sizeof(SplatRenderPushConstantsCPU) == 8u,
               "Must match SplatRenderPC in splat_render.vert/.frag");
-
-uint32_t NextPowerOfTwo(uint32_t n)
-{
-    uint32_t p = 2u;
-    while (p < n && p < 0x80000000u)
-        p <<= 1u;
-    return p;
-}
 
 } // namespace
 
@@ -148,6 +152,7 @@ void GaussianSplattingNode::EnsureResources(IDevice* device)
             mkBinding(0u, DescriptorType::StorageBuffer, kShaderStageCompute, "InGaussians"),
             mkBinding(1u, DescriptorType::StorageBuffer, kShaderStageCompute, "OutProjected"),
             mkBinding(2u, DescriptorType::UniformBuffer, kShaderStageCompute, "SplatProjectParams"),
+            mkBinding(3u, DescriptorType::StorageBuffer, kShaderStageCompute, "InShRest"),
         };
         m_ProjectSet0.layout = projLayout;
 
@@ -158,24 +163,63 @@ void GaussianSplattingNode::EnsureResources(IDevice* device)
         m_ProjectPipeline = device->InternComputePipeline(std::move(cp));
     }
 
-    std::vector<uint8_t> sortSpv = Utils::TryLoadShaderFile("Shaders/splat_sort.comp.spv");
-    if (!sortSpv.empty())
+    if (std::vector<uint8_t> histSpv = Utils::TryLoadShaderFile("Shaders/splat_radix_hist.comp.spv"); !histSpv.empty())
     {
-        DescriptorSetLayoutDesc sortLayout{};
-        sortLayout.debugName = "GaussianSplat.Sort.Set0";
-        sortLayout.bindings = {
+        DescriptorSetLayoutDesc histLayout{};
+        histLayout.debugName = "GaussianSplat.RadixHist.Set0";
+        histLayout.bindings = {
             mkBinding(0u, DescriptorType::StorageBuffer, kShaderStageCompute, "ProjectedSplats"),
-            mkBinding(1u, DescriptorType::StorageBuffer, kShaderStageCompute, "SortedIndices"),
+            mkBinding(1u, DescriptorType::StorageBuffer, kShaderStageCompute, "InIndices"),
+            mkBinding(2u, DescriptorType::StorageBuffer, kShaderStageCompute, "Histograms"),
         };
-        m_SortSet0.layout = sortLayout;
+        m_RadixHistSet0.layout = histLayout;
 
         ComputePipelineDesc cp{};
-        cp.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(sortSpv));
-        cp.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(sortLayout));
-        cp.PushConstants.Size = sizeof(SplatSortPushConstantsCPU);
+        cp.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(histSpv));
+        cp.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(histLayout));
+        cp.PushConstants.Size = sizeof(SplatRadixPushConstantsCPU);
         cp.PushConstants.StageMask = kShaderStageCompute;
-        cp.DebugName = "GaussianSplat.Sort";
-        m_SortPipeline = device->InternComputePipeline(std::move(cp));
+        cp.DebugName = "GaussianSplat.RadixHist";
+        m_RadixHistPipeline = device->InternComputePipeline(std::move(cp));
+    }
+
+    if (std::vector<uint8_t> scanSpv = Utils::TryLoadShaderFile("Shaders/splat_radix_scan.comp.spv"); !scanSpv.empty())
+    {
+        DescriptorSetLayoutDesc scanLayout{};
+        scanLayout.debugName = "GaussianSplat.RadixScan.Set0";
+        scanLayout.bindings = {
+            mkBinding(0u, DescriptorType::StorageBuffer, kShaderStageCompute, "Histograms"),
+        };
+        m_RadixScanSet0.layout = scanLayout;
+
+        ComputePipelineDesc cp{};
+        cp.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(scanSpv));
+        cp.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(scanLayout));
+        cp.PushConstants.Size = sizeof(SplatRadixScanPushConstantsCPU);
+        cp.PushConstants.StageMask = kShaderStageCompute;
+        cp.DebugName = "GaussianSplat.RadixScan";
+        m_RadixScanPipeline = device->InternComputePipeline(std::move(cp));
+    }
+
+    if (std::vector<uint8_t> scatterSpv = Utils::TryLoadShaderFile("Shaders/splat_radix_scatter.comp.spv"); !scatterSpv.empty())
+    {
+        DescriptorSetLayoutDesc scatterLayout{};
+        scatterLayout.debugName = "GaussianSplat.RadixScatter.Set0";
+        scatterLayout.bindings = {
+            mkBinding(0u, DescriptorType::StorageBuffer, kShaderStageCompute, "ProjectedSplats"),
+            mkBinding(1u, DescriptorType::StorageBuffer, kShaderStageCompute, "InIndices"),
+            mkBinding(2u, DescriptorType::StorageBuffer, kShaderStageCompute, "GlobalOffsets"),
+            mkBinding(3u, DescriptorType::StorageBuffer, kShaderStageCompute, "OutIndices"),
+        };
+        m_RadixScatterSet0.layout = scatterLayout;
+
+        ComputePipelineDesc cp{};
+        cp.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(scatterSpv));
+        cp.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(scatterLayout));
+        cp.PushConstants.Size = sizeof(SplatRadixPushConstantsCPU);
+        cp.PushConstants.StageMask = kShaderStageCompute;
+        cp.DebugName = "GaussianSplat.RadixScatter";
+        m_RadixScatterPipeline = device->InternComputePipeline(std::move(cp));
     }
 
     std::vector<uint8_t> vertSpv = Utils::TryLoadShaderFile("Shaders/splat_render.vert.spv");
@@ -247,8 +291,12 @@ void GaussianSplattingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahea
     EnsureResources(device);
     if (m_ProjectPipeline.IsValid())
         device->RequestComputePipeline(m_ProjectPipeline);
-    if (m_SortPipeline.IsValid())
-        device->RequestComputePipeline(m_SortPipeline);
+    if (m_RadixHistPipeline.IsValid())
+        device->RequestComputePipeline(m_RadixHistPipeline);
+    if (m_RadixScanPipeline.IsValid())
+        device->RequestComputePipeline(m_RadixScanPipeline);
+    if (m_RadixScatterPipeline.IsValid())
+        device->RequestComputePipeline(m_RadixScatterPipeline);
     if (m_RenderPipeline.IsValid())
     {
         if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey))
@@ -297,26 +345,38 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
         m_SortedSplats.clear();
     }
 
-    if (!m_ProjectPipeline.IsValid() || !m_SortPipeline.IsValid() || !m_RenderPipeline.IsValid() ||
-        !m_PointSampler.IsValid())
+    if (!HasGpuPipelines() || !m_PointSampler.IsValid())
         return;
 
     const uint32_t rawCount = static_cast<uint32_t>(totalSplats);
-    const uint32_t paddedCount = NextPowerOfTwo(std::max(rawCount, 2u));
+    const uint32_t numGroups = std::max(1u, (rawCount + 127u) / 128u);
     const size_t rawBytes = static_cast<size_t>(rawCount) * sizeof(GaussianRawGPU);
+    const size_t shRestBytes = static_cast<size_t>(rawCount) * 12u * sizeof(Mathematics::Vector4);
     const size_t projBytes = static_cast<size_t>(rawCount) * sizeof(ProjectedSplatGPU);
-    const size_t sortedBytes = static_cast<size_t>(paddedCount) * sizeof(uint32_t);
+    const size_t sortedBytes = static_cast<size_t>(rawCount) * sizeof(uint32_t);
+    const size_t histBytes = static_cast<size_t>(numGroups) * 16u * sizeof(uint32_t);
 
     const auto rawUpload = d.Frame.AllocUpload(rawBytes, 16u);
+    const auto shRestUpload = d.Frame.AllocUpload(shRestBytes, 16u);
     const auto sortedUpload = d.Frame.AllocUpload(sortedBytes, 16u);
-    if (!rawUpload.Valid() || !sortedUpload.Valid())
+    if (!rawUpload.Valid() || !shRestUpload.Valid() || !sortedUpload.Valid())
         return;
 
     const Mathematics::Vector3 originSectorWS = SectorToWorld(
         Mathematics::Vector3Int{cam->renderOriginSector[0], cam->renderOriginSector[1], cam->renderOriginSector[2]});
 
     auto* rawDst = static_cast<GaussianRawGPU*>(rawUpload.Ptr);
+    auto* shRestDst = static_cast<Mathematics::Vector4*>(shRestUpload.Ptr);
+    std::memset(shRestDst, 0, shRestBytes);
     uint32_t writeCursor = 0u;
+    uint32_t maxShDegree = m_Cloud.ShDegree;
+
+    auto writeShRest = [&](uint32_t dstIdx, const std::array<float32, 45>& rest)
+    {
+        Mathematics::Vector4* base = shRestDst + static_cast<size_t>(dstIdx) * 12u;
+        std::memcpy(base, rest.data(), sizeof(float32) * 45u);
+    };
+
     for (const auto& g : m_Cloud.Splats)
     {
         const auto& q = g.Rotation.GetGLM();
@@ -326,6 +386,7 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
         rawDst[writeCursor].ScalePad = Mathematics::Vector4{g.Scale.x, g.Scale.y, g.Scale.z, 0.0f};
         rawDst[writeCursor].RotQuat = Mathematics::Vector4{q.w, q.x, q.y, q.z};
         rawDst[writeCursor].ShDcPad = Mathematics::Vector4{g.ShDc.x, g.ShDc.y, g.ShDc.z, 0.0f};
+        writeShRest(writeCursor, g.ShRest);
         ++writeCursor;
     }
 
@@ -333,6 +394,7 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
     {
         if (!sub.Cloud || sub.Cloud->Empty())
             continue;
+        maxShDegree = std::max(maxShDegree, std::min(sub.Cloud->ShDegree, sub.MaxShDegree));
         const glm::mat4& wm = sub.WorldMatrix.GetGLM();
         const glm::vec3 c0(wm[0]);
         const glm::vec3 c1(wm[1]);
@@ -355,12 +417,13 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
             rawDst[writeCursor].RotQuat =
                 Mathematics::Vector4{combinedRot.w, combinedRot.x, combinedRot.y, combinedRot.z};
             rawDst[writeCursor].ShDcPad = Mathematics::Vector4{g.ShDc.x, g.ShDc.y, g.ShDc.z, 0.0f};
+            writeShRest(writeCursor, g.ShRest);
             ++writeCursor;
         }
     }
 
     auto* sortedDst = static_cast<uint32_t*>(sortedUpload.Ptr);
-    for (uint32_t i = 0u; i < paddedCount; ++i)
+    for (uint32_t i = 0u; i < rawCount; ++i)
         sortedDst[i] = i;
 
     auto makeStorageDesc = [](size_t size, size_t stride, uint32_t extraUsage, const char* name)
@@ -378,14 +441,25 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
         d.PassName("GaussianSplat.Raw").c_str(),
         makeStorageDesc(rawBytes, sizeof(GaussianRawGPU), static_cast<uint32_t>(BufferUsage::TransferDst),
                         "GaussianSplat.Raw"));
+    const auto shRestBuf = d.Frame.CreateBuffer(
+        d.PassName("GaussianSplat.ShRest").c_str(),
+        makeStorageDesc(shRestBytes, sizeof(Mathematics::Vector4), static_cast<uint32_t>(BufferUsage::TransferDst),
+                        "GaussianSplat.ShRest"));
     const auto projBuf = d.Frame.CreateBuffer(
         d.PassName("GaussianSplat.Proj").c_str(),
         makeStorageDesc(projBytes, sizeof(ProjectedSplatGPU), 0u, "GaussianSplat.Proj"));
-    const auto sortedBuf = d.Frame.CreateBuffer(
-        d.PassName("GaussianSplat.Sorted").c_str(),
+    const auto sortedABuf = d.Frame.CreateBuffer(
+        d.PassName("GaussianSplat.SortedA").c_str(),
         makeStorageDesc(sortedBytes, sizeof(uint32_t), static_cast<uint32_t>(BufferUsage::TransferDst),
-                        "GaussianSplat.Sorted"));
-    if (!rawBuf.IsValid() || !projBuf.IsValid() || !sortedBuf.IsValid())
+                        "GaussianSplat.SortedA"));
+    const auto sortedBBuf = d.Frame.CreateBuffer(
+        d.PassName("GaussianSplat.SortedB").c_str(),
+        makeStorageDesc(sortedBytes, sizeof(uint32_t), 0u, "GaussianSplat.SortedB"));
+    const auto histBuf = d.Frame.CreateBuffer(
+        d.PassName("GaussianSplat.RadixHist").c_str(),
+        makeStorageDesc(histBytes, sizeof(uint32_t), 0u, "GaussianSplat.RadixHist"));
+    if (!rawBuf.IsValid() || !shRestBuf.IsValid() || !projBuf.IsValid() ||
+        !sortedABuf.IsValid() || !sortedBBuf.IsValid() || !histBuf.IsValid())
         return;
 
     d.Frame.AddPass(
@@ -393,14 +467,17 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
         [&](RenderGraph::RGPassBuilder& p)
         {
             p.Write(rawBuf, RenderGraph::RGBufferWrite::CopyDst);
-            p.Write(sortedBuf, RenderGraph::RGBufferWrite::CopyDst);
+            p.Write(shRestBuf, RenderGraph::RGBufferWrite::CopyDst);
+            p.Write(sortedABuf, RenderGraph::RGBufferWrite::CopyDst);
         },
-        [rawUpload, sortedUpload, rawBuf, sortedBuf, rawBytes, sortedBytes](RenderGraph::RGContext& ctx)
+        [rawUpload, shRestUpload, sortedUpload, rawBuf, shRestBuf, sortedABuf,
+         rawBytes, shRestBytes, sortedBytes](RenderGraph::RGContext& ctx)
         {
             if (!ctx.Cmd)
                 return;
             ctx.Cmd->CopyBuffer(rawUpload.Buffer, ctx.GetBuffer(rawBuf), rawBytes, rawUpload.Offset, 0u);
-            ctx.Cmd->CopyBuffer(sortedUpload.Buffer, ctx.GetBuffer(sortedBuf), sortedBytes,
+            ctx.Cmd->CopyBuffer(shRestUpload.Buffer, ctx.GetBuffer(shRestBuf), shRestBytes, shRestUpload.Offset, 0u);
+            ctx.Cmd->CopyBuffer(sortedUpload.Buffer, ctx.GetBuffer(sortedABuf), sortedBytes,
                                 sortedUpload.Offset, 0u);
         });
 
@@ -408,6 +485,7 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
     if (!paramsUpload.Valid())
         return;
 
+    const Mathematics::Vector3 eyeRel = Engine::Renderer::CameraEyeRelativeToOrigin(*cam);
     auto* projParams = static_cast<SplatProjectParamsUBO*>(paramsUpload.Ptr);
     projParams->ViewMatrix = cam->viewRel;
     projParams->ProjMatrix = cam->proj;
@@ -415,6 +493,8 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
         Mathematics::Vector2{static_cast<float>(td.Width), static_cast<float>(td.Height)};
     projParams->NearZ = m_NearZ;
     projParams->SplatCount = rawCount;
+    projParams->CameraPosWS = Mathematics::Vector4{eyeRel.x, eyeRel.y, eyeRel.z, 0.0f};
+    projParams->ShDegree = std::min(maxShDegree, 3u);
 
     const ComputePipelineId projPipeId = m_ProjectPipeline;
     const DescriptorSetDesc projSet0 = m_ProjectSet0;
@@ -424,10 +504,11 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
         {
             p.UsePipeline(projPipeId);
             p.Read(rawBuf, RenderGraph::RGBufferRead::Storage);
+            p.Read(shRestBuf, RenderGraph::RGBufferRead::Storage);
             p.Write(projBuf, RenderGraph::RGBufferWrite::Storage);
         },
-        [rawBuf, projBuf, rawBytes, projBytes, rawCount, projPipeId, projSet0, paramsUpload](
-            RenderGraph::RGContext& ctx)
+        [rawBuf, shRestBuf, projBuf, rawBytes, shRestBytes, projBytes, rawCount,
+         projPipeId, projSet0, paramsUpload](RenderGraph::RGContext& ctx)
         {
             auto* dev = ctx.GetDevice();
             if (!dev || !ctx.Cmd)
@@ -442,53 +523,121 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
             dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(projBuf), 0u, projBytes);
             dev->UpdateBufferBinding(ds, 2u, paramsUpload.Buffer, paramsUpload.Offset,
                                      sizeof(SplatProjectParamsUBO));
+            dev->UpdateStorageBufferBinding(ds, 3u, ctx.GetBuffer(shRestBuf), 0u, shRestBytes);
             ctx.Cmd->SetPipeline(pipe);
             ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
             ctx.Cmd->Dispatch((rawCount + 127u) / 128u, 1u, 1u);
         });
 
-    const ComputePipelineId sortPipeId = m_SortPipeline;
-    const DescriptorSetDesc sortSet0 = m_SortSet0;
-    d.Frame.AddComputePass(
-        d.PassName("GaussianSplatSort").c_str(), PassPhase::kDefault,
-        [&](RenderGraph::RGPassBuilder& p)
-        {
-            p.UsePipeline(sortPipeId);
-            p.Read(projBuf, RenderGraph::RGBufferRead::Storage);
-            p.Write(sortedBuf, RenderGraph::RGBufferWrite::Storage);
-        },
-        [projBuf, sortedBuf, projBytes, sortedBytes, paddedCount, rawCount, sortPipeId, sortSet0](
-            RenderGraph::RGContext& ctx)
-        {
-            auto* dev = ctx.GetDevice();
-            auto* cl = ctx.Cmd;
-            if (!dev || !cl)
-                return;
-            const auto pipe = ctx.GetOrCreatePipelineVariant(sortPipeId);
-            if (!pipe.IsValid())
-                return;
-            auto ds = dev->CreateDescriptorSet(sortSet0);
-            if (!ds.IsValid())
-                return;
-            const BufferHandle sortedHw = ctx.GetBuffer(sortedBuf);
-            dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(projBuf), 0u, projBytes);
-            dev->UpdateStorageBufferBinding(ds, 1u, sortedHw, 0u, sortedBytes);
-            cl->SetPipeline(pipe);
-            cl->BindDescriptorSet(0u, ds, pipe);
+    const ComputePipelineId histPipeId = m_RadixHistPipeline;
+    const ComputePipelineId scanPipeId = m_RadixScanPipeline;
+    const ComputePipelineId scatterPipeId = m_RadixScatterPipeline;
+    const DescriptorSetDesc histSet0 = m_RadixHistSet0;
+    const DescriptorSetDesc scanSet0 = m_RadixScanSet0;
+    const DescriptorSetDesc scatterSet0 = m_RadixScatterSet0;
+    const SplatRadixScanPushConstantsCPU scanPc{numGroups * 16u};
 
-            const uint32_t groups = (paddedCount + 127u) / 128u;
-            for (uint32_t k = 2u; k <= paddedCount; k <<= 1u)
+    for (uint32_t pass = 0u; pass < 4u; ++pass)
+    {
+        const RenderGraph::RGBuffer inBuf = ((pass & 1u) == 0u) ? sortedABuf : sortedBBuf;
+        const RenderGraph::RGBuffer outBuf = ((pass & 1u) == 0u) ? sortedBBuf : sortedABuf;
+        const SplatRadixPushConstantsCPU radixPc{pass * 4u, rawCount, numGroups, 0u};
+
+        const std::string histPass = d.PassName("GaussianSplatRadixHist.") + std::to_string(pass);
+        d.Frame.AddComputePass(
+            histPass.c_str(), PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
             {
-                for (uint32_t j = k >> 1u; j >= 1u; j >>= 1u)
-                {
-                    const SplatSortPushConstantsCPU sortPc{j, k, paddedCount, rawCount};
-                    cl->SetPushConstants(sortPc);
-                    cl->Dispatch(groups, 1u, 1u);
-                    cl->Barrier(ResourceBarrier::CreateBufferBarrier(sortedHw, ResourceState::UnorderedAccess,
-                                                                     ResourceState::UnorderedAccess));
-                }
-            }
-        });
+                p.UsePipeline(histPipeId);
+                p.Read(projBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(inBuf, RenderGraph::RGBufferRead::Storage);
+                p.Write(histBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [projBuf, inBuf, histBuf, projBytes, sortedBytes, histBytes, numGroups, radixPc,
+             histPipeId, histSet0](RenderGraph::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl)
+                    return;
+                const auto pipe = ctx.GetOrCreatePipelineVariant(histPipeId);
+                if (!pipe.IsValid())
+                    return;
+                auto ds = dev->CreateDescriptorSet(histSet0);
+                if (!ds.IsValid())
+                    return;
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(projBuf), 0u, projBytes);
+                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(inBuf), 0u, sortedBytes);
+                dev->UpdateStorageBufferBinding(ds, 2u, ctx.GetBuffer(histBuf), 0u, histBytes);
+                cl->SetPipeline(pipe);
+                cl->SetPushConstants(radixPc);
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Dispatch(numGroups, 1u, 1u);
+            });
+
+        const std::string scanPass = d.PassName("GaussianSplatRadixScan.") + std::to_string(pass);
+        d.Frame.AddComputePass(
+            scanPass.c_str(), PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(scanPipeId);
+                p.Write(histBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [histBuf, histBytes, scanPc, scanPipeId, scanSet0](RenderGraph::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl)
+                    return;
+                const auto pipe = ctx.GetOrCreatePipelineVariant(scanPipeId);
+                if (!pipe.IsValid())
+                    return;
+                auto ds = dev->CreateDescriptorSet(scanSet0);
+                if (!ds.IsValid())
+                    return;
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(histBuf), 0u, histBytes);
+                cl->SetPipeline(pipe);
+                cl->SetPushConstants(scanPc);
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Dispatch(1u, 1u, 1u);
+            });
+
+        const std::string scatterPass = d.PassName("GaussianSplatRadixScatter.") + std::to_string(pass);
+        d.Frame.AddComputePass(
+            scatterPass.c_str(), PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(scatterPipeId);
+                p.Read(projBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(inBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(histBuf, RenderGraph::RGBufferRead::Storage);
+                p.Write(outBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [projBuf, inBuf, histBuf, outBuf, projBytes, sortedBytes, histBytes, numGroups, radixPc,
+             scatterPipeId, scatterSet0](RenderGraph::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl)
+                    return;
+                const auto pipe = ctx.GetOrCreatePipelineVariant(scatterPipeId);
+                if (!pipe.IsValid())
+                    return;
+                auto ds = dev->CreateDescriptorSet(scatterSet0);
+                if (!ds.IsValid())
+                    return;
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(projBuf), 0u, projBytes);
+                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(inBuf), 0u, sortedBytes);
+                dev->UpdateStorageBufferBinding(ds, 2u, ctx.GetBuffer(histBuf), 0u, histBytes);
+                dev->UpdateStorageBufferBinding(ds, 3u, ctx.GetBuffer(outBuf), 0u, sortedBytes);
+                cl->SetPipeline(pipe);
+                cl->SetPushConstants(radixPc);
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Dispatch(numGroups, 1u, 1u);
+            });
+    }
+
+    const RenderGraph::RGBuffer sortedBuf = sortedABuf;
 
     RenderGraph::RGTexture depth = d.ResolveTexture(Names::View::DepthResolved);
     if (!depth.IsValid())

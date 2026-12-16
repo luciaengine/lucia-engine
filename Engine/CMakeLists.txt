@@ -844,6 +844,8 @@ target_include_directories(Engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 
 # Model-to-entity factory, render setup utilities, and primitive generator (depends on ECS + RenderServices).
 target_sources(Engine PRIVATE
+    Source/Engine/Physics/ConvexMeshColliderSystem.cpp
+    Source/Engine/Physics/GranularSimulationSystem.cpp
     Source/Engine/Rendering/Systems/GaussianSplatExtractionSystem.cpp
     Source/Engine/Rendering/Systems/LensFlareExtractionSystem.cpp
     Source/Engine/World/ProceduralWorldSystems.cpp

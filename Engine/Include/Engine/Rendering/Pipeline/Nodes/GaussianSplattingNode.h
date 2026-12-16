@@ -32,7 +32,9 @@ class GaussianSplattingNode final : public IRenderPipelineNode
     const std::vector<GaussianSplatting::ProjectedSplat2D>& LastSortedSplats() const { return m_SortedSplats; }
     bool HasGpuPipelines() const
     {
-        return m_ProjectPipeline.IsValid() && m_SortPipeline.IsValid() && m_RenderPipeline.IsValid();
+        return m_ProjectPipeline.IsValid() && m_RadixHistPipeline.IsValid() &&
+               m_RadixScanPipeline.IsValid() && m_RadixScatterPipeline.IsValid() &&
+               m_RenderPipeline.IsValid();
     }
 
   private:
@@ -47,11 +49,15 @@ class GaussianSplattingNode final : public IRenderPipelineNode
     bool m_LoadAttempted = false;
     Rendering::IDevice* m_Device = nullptr;
     Rendering::ComputePipelineId m_ProjectPipeline{};
-    Rendering::ComputePipelineId m_SortPipeline{};
+    Rendering::ComputePipelineId m_RadixHistPipeline{};
+    Rendering::ComputePipelineId m_RadixScanPipeline{};
+    Rendering::ComputePipelineId m_RadixScatterPipeline{};
     Rendering::GraphicsPipelineId m_RenderPipeline{};
     Rendering::SamplerHandle m_PointSampler{};
     Rendering::DescriptorSetDesc m_ProjectSet0{.debugName = "GaussianSplat.Project.Set0", .transient = true};
-    Rendering::DescriptorSetDesc m_SortSet0{.debugName = "GaussianSplat.Sort.Set0", .transient = true};
+    Rendering::DescriptorSetDesc m_RadixHistSet0{.debugName = "GaussianSplat.RadixHist.Set0", .transient = true};
+    Rendering::DescriptorSetDesc m_RadixScanSet0{.debugName = "GaussianSplat.RadixScan.Set0", .transient = true};
+    Rendering::DescriptorSetDesc m_RadixScatterSet0{.debugName = "GaussianSplat.RadixScatter.Set0", .transient = true};
     Rendering::DescriptorSetDesc m_RenderSet0{.debugName = "GaussianSplat.Render.Set0", .transient = true};
 };
 

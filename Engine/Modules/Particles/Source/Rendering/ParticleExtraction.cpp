@@ -424,6 +424,57 @@ struct ParticleExtraction::Impl
         // A prewarming emitter shows nothing until its prewarm completes, rather than fast-forwarding.
         if (simulation->IsPrewarming() || (simulation->Count() == 0 && simulation->Trails().ActiveCount() == 0))
             return;
+        if (rs && renderer.EmitParticipatingMedia && simulation->Count() > 0u)
+        {
+            const auto& channels = simulation->Channels();
+            const uint32 count = channels.Count();
+            const auto sizes = channels.Sizes();
+            const auto previousSizes = channels.Get<float>(Particles::ParticleChannel::PreviousSize);
+            const auto scales = channels.Scales();
+            const auto previousScales = channels.Get<Mathematics::Vector3>(Particles::ParticleChannel::PreviousScale);
+            const auto colors = channels.Colors();
+            const auto previousColors = channels.Get<Mathematics::Vector4>(Particles::ParticleChannel::PreviousColor);
+            const float interpolation = simulation->Interpolation();
+            const bool local = emitter.LocalSpace;
+            const uint32 mediaStride = std::max(1u, count / 64u);
+            uint32 mediaEmitted = 0u;
+            for (uint32 index = 0; index < count && mediaEmitted < 64u; index += mediaStride)
+            {
+                const Mathematics::Vector3 simulated = simulation->InterpolatedPosition(index);
+                const Mathematics::Vector3 position = local ? emitterTransform.TransformPoint(simulated) : simulated;
+                const Mathematics::Vector3 originOffset =
+                    Mathematics::WorldPosition::FromSector(state.Sector, position) - Mathematics::WorldPosition{};
+                if (shelters && shelters->Covers(originOffset))
+                    continue;
+                const glm::vec4 rgba = glm::mix(static_cast<glm::vec4>(previousColors[index]),
+                                                static_cast<glm::vec4>(colors[index]), interpolation);
+                const float mediaDensity = Math::Clamp01(rgba.w) * std::max(renderer.MediaDensityScale, 0.0f);
+                if (mediaDensity <= 1.0e-4f)
+                    continue;
+                const float size = Lerp(previousSizes[index], sizes[index], interpolation);
+                const Mathematics::Vector3 scale =
+                    previousScales[index] + (scales[index] - previousScales[index]) * interpolation;
+                const float avgScale = std::max({std::abs(scale.x), std::abs(scale.y), std::abs(scale.z), 0.1f});
+                Engine::Renderer::ParticleMediaStamp stamp{};
+                const Mathematics::WorldPosition worldPos =
+                    Mathematics::WorldPosition::FromSector(state.Sector, position);
+                stamp.PositionWS = Mathematics::Vector3{
+                    static_cast<float>(worldPos.X),
+                    static_cast<float>(worldPos.Y),
+                    static_cast<float>(worldPos.Z),
+                };
+                stamp.RadiusMeters = std::max(std::abs(size) * avgScale * 0.8f, 0.1f);
+                stamp.Density = mediaDensity;
+                stamp.TemperatureKelvin = std::max(renderer.MediaTemperatureKelvin, 0.0f);
+                stamp.ScatteringAlbedo = Mathematics::Vector3{
+                    std::max(rgba.x, 0.0f),
+                    std::max(rgba.y, 0.0f),
+                    std::max(rgba.z, 0.0f),
+                };
+                rs->SubmitParticleMediaStamp(worldId, stamp);
+                ++mediaEmitted;
+            }
+        }
         bool sourceChanged = false;
         std::shared_ptr<MaterialAsset> sourceMaterial;
         if (auto* assets = EngineCore::GetInstance().TryGetAssetManager())

@@ -48,6 +48,7 @@ namespace
 // an object is only reachable by frames recorded before its DeferDestroy,
 // all of which have retired after kMaxSupportedFramesInFlight + 1 ticks.
 constexpr uint64_t kDestroyMarginFrames = IDevice::kMaxSupportedFramesInFlight + 1;
+constexpr uint32_t kCompactionQueryPoolCapacity = 256u;
 
 VkIndexType ToVkIndexType(IndexType type)
 {
@@ -76,6 +77,7 @@ VulkanAccelerationStructures::VulkanAccelerationStructures(VulkanDevice& device)
     props2.pNext = &asProps;
     vkGetPhysicalDeviceProperties2(m_Device.GetVkPhysicalDevice(), &props2);
     m_ScratchAlignment = std::max(asProps.minAccelerationStructureScratchOffsetAlignment, 1u);
+    InitCompactionQueryPool();
 }
 
 VulkanAccelerationStructures::~VulkanAccelerationStructures()
@@ -99,7 +101,34 @@ bool VulkanAccelerationStructures::LoadEntryPoints()
         vkGetDeviceProcAddr(vk, "vkGetAccelerationStructureDeviceAddressKHR"));
     m_FpCmdBuild = reinterpret_cast<PFN_vkCmdBuildAccelerationStructuresKHR>(
         vkGetDeviceProcAddr(vk, "vkCmdBuildAccelerationStructuresKHR"));
+    m_FpCmdWriteProperties = reinterpret_cast<PFN_vkCmdWriteAccelerationStructuresPropertiesKHR>(
+        vkGetDeviceProcAddr(vk, "vkCmdWriteAccelerationStructuresPropertiesKHR"));
+    m_FpCmdCopy = reinterpret_cast<PFN_vkCmdCopyAccelerationStructureKHR>(
+        vkGetDeviceProcAddr(vk, "vkCmdCopyAccelerationStructureKHR"));
     return m_FpCreate && m_FpDestroy && m_FpBuildSizes && m_FpAsAddress && m_FpCmdBuild;
+}
+
+void VulkanAccelerationStructures::InitCompactionQueryPool()
+{
+    m_FreeCompactionQueries.clear();
+    if (!m_Functional || !m_FpCmdWriteProperties || !m_FpCmdCopy)
+        return;
+    if (m_CompactionQueryPool != VK_NULL_HANDLE)
+        return;
+
+    VkQueryPoolCreateInfo qpInfo{};
+    qpInfo.sType      = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    qpInfo.queryType  = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
+    qpInfo.queryCount = kCompactionQueryPoolCapacity;
+    if (vkCreateQueryPool(m_Device.GetVkDevice(), &qpInfo, nullptr, &m_CompactionQueryPool) != VK_SUCCESS)
+    {
+        m_CompactionQueryPool = VK_NULL_HANDLE;
+        return;
+    }
+
+    m_FreeCompactionQueries.reserve(kCompactionQueryPoolCapacity);
+    for (uint32_t i = kCompactionQueryPoolCapacity; i > 0u; --i)
+        m_FreeCompactionQueries.push_back(i - 1u);
 }
 
 void VulkanAccelerationStructures::ReleaseForDeviceRebuild()
@@ -135,6 +164,14 @@ void VulkanAccelerationStructures::ReleaseForDeviceRebuild()
         slot      = TlasSlot{};
         slot.Live = live;
     }
+    if (m_CompactionQueryPool != VK_NULL_HANDLE)
+    {
+        vkDestroyQueryPool(vk, m_CompactionQueryPool, nullptr);
+        m_CompactionQueryPool = VK_NULL_HANDLE;
+    }
+    m_FreeCompactionQueries.clear();
+    m_CompactedBlasCount = 0;
+
     if (m_Scratch.IsValid())
         m_Device.DestroyBuffer(m_Scratch);
     m_Scratch         = {};
@@ -146,6 +183,7 @@ void VulkanAccelerationStructures::ReleaseForDeviceRebuild()
 void VulkanAccelerationStructures::BindRebuiltDevice()
 {
     m_Functional = LoadEntryPoints();
+    InitCompactionQueryPool();
 }
 
 void VulkanAccelerationStructures::FillBlasBuildInfo(
@@ -178,6 +216,8 @@ void VulkanAccelerationStructures::FillBlasBuildInfo(
     outBuild.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
     if (geometry.AllowUpdate)
         outBuild.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+    else if (geometry.AllowCompaction && m_CompactionQueryPool != VK_NULL_HANDLE)
+        outBuild.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
     outBuild.mode  = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
     outBuild.geometryCount = 1;
     outBuild.pGeometries   = &outGeom;
@@ -292,6 +332,12 @@ AccelerationStructureHandle VulkanAccelerationStructures::CreateBlas(
     slot.StorageBytes  = sizes.accelerationStructureSize;
     slot.BuildSize     = std::max(sizes.buildScratchSize, sizes.updateScratchSize);
     slot.BuildFlags    = build.flags;
+    if ((build.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR) &&
+        !m_FreeCompactionQueries.empty())
+    {
+        slot.CompactionQueryIndex = m_FreeCompactionQueries.back();
+        m_FreeCompactionQueries.pop_back();
+    }
     slot.Live          = true;
     m_Blas.push_back(slot);
     ++m_LiveBlasCount;
@@ -361,6 +407,31 @@ bool VulkanAccelerationStructures::FillBlasBuildCommand(
     return true;
 }
 
+void VulkanAccelerationStructures::RecordCompactionSizeQueries(
+    VkCommandBuffer vkCmd,
+    std::span<const VkAccelerationStructureKHR> builtAs,
+    std::span<const uint32_t> queryIndices) const
+{
+    if (m_CompactionQueryPool == VK_NULL_HANDLE || !m_FpCmdWriteProperties || builtAs.empty())
+        return;
+
+    VkMemoryBarrier barrier{};
+    barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &barrier, 0,
+                         nullptr, 0, nullptr);
+
+    for (size_t i = 0; i < builtAs.size(); ++i)
+    {
+        vkCmdResetQueryPool(vkCmd, m_CompactionQueryPool, queryIndices[i], 1u);
+        m_FpCmdWriteProperties(vkCmd, 1u, &builtAs[i],
+                               VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
+                               m_CompactionQueryPool, queryIndices[i]);
+    }
+}
+
 void VulkanAccelerationStructures::RecordBlasBuild(CommandList& cmd,
                                                    AccelerationStructureHandle blas,
                                                    const BlasTriangleGeometry& geometry)
@@ -374,6 +445,14 @@ void VulkanAccelerationStructures::RecordBlasBuild(CommandList& cmd,
     const VkAccelerationStructureBuildRangeInfoKHR* rangePtr = &range;
     VkCommandBuffer vkCmd = static_cast<VulkanCommandList&>(cmd).GetVkCommandBuffer();
     m_FpCmdBuild(vkCmd, 1, &build, &rangePtr);
+
+    const BlasSlot& slot = m_Blas[blas.id - 1];
+    if (slot.CompactionQueryIndex != UINT32_MAX && !slot.Compacted)
+    {
+        const VkAccelerationStructureKHR asArr[1] = {slot.As};
+        const uint32_t qArr[1] = {slot.CompactionQueryIndex};
+        RecordCompactionSizeQueries(vkCmd, asArr, qArr);
+    }
 }
 
 void VulkanAccelerationStructures::RecordBlasBuildBatch(
@@ -390,6 +469,8 @@ void VulkanAccelerationStructures::RecordBlasBuildBatch(
     std::vector<Inputs> inputs(requests.size());
     std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds(requests.size());
     std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges(requests.size());
+    std::vector<VkAccelerationStructureKHR> queryAs;
+    std::vector<uint32_t> queryIndices;
 
     uint32_t count = 0;
     bool hasRebuild = false;
@@ -400,6 +481,15 @@ void VulkanAccelerationStructures::RecordBlasBuildBatch(
                                    builds[count], input.Range, request.PreferUpdate))
             continue;
         hasRebuild |= builds[count].mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        if (builds[count].mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+        {
+            const BlasSlot& slot = m_Blas[request.Handle.id - 1];
+            if (slot.CompactionQueryIndex != UINT32_MAX && !slot.Compacted)
+            {
+                queryAs.push_back(slot.As);
+                queryIndices.push_back(slot.CompactionQueryIndex);
+            }
+        }
         ranges[count++] = &input.Range;
     }
     if (count > 0)
@@ -413,7 +503,110 @@ void VulkanAccelerationStructures::RecordBlasBuildBatch(
             const uint32_t batchCount = std::min(count - offset, batchSize);
             m_FpCmdBuild(vkCmd, batchCount, builds.data() + offset, ranges.data() + offset);
         }
+        if (!queryAs.empty())
+            RecordCompactionSizeQueries(vkCmd, queryAs, queryIndices);
     }
+}
+
+void VulkanAccelerationStructures::PreparePendingCompactions(std::vector<BlasCompactionOp>& outOps)
+{
+    outOps.clear();
+    if (!m_Functional || m_CompactionQueryPool == VK_NULL_HANDLE || !m_FpCmdCopy)
+        return;
+
+    VkDevice vk = m_Device.GetVkDevice();
+    for (BlasSlot& slot : m_Blas)
+    {
+        if (!slot.Live || slot.Compacted || slot.CompactionQueryIndex == UINT32_MAX || slot.As == VK_NULL_HANDLE)
+            continue;
+
+        uint64_t compactedSize = 0u;
+        const VkResult res = vkGetQueryPoolResults(
+            vk, m_CompactionQueryPool, slot.CompactionQueryIndex, 1u, sizeof(uint64_t),
+            &compactedSize, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+        if (res == VK_NOT_READY)
+            continue;
+
+        m_FreeCompactionQueries.push_back(slot.CompactionQueryIndex);
+        slot.CompactionQueryIndex = UINT32_MAX;
+        if (res != VK_SUCCESS || compactedSize == 0u || compactedSize >= slot.StorageBytes)
+            continue;
+
+        BufferDesc desc{};
+        desc.size  = compactedSize;
+        desc.usage = static_cast<uint32_t>(BufferUsage::AccelerationStructureStorage
+                                           | BufferUsage::ShaderDeviceAddress);
+        desc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        desc.debugName   = "SceneAS.BLAS.Compacted";
+        BufferHandle compactedStorage = m_Device.CreateBuffer(desc);
+        if (!compactedStorage.IsValid())
+            continue;
+
+        VkAccelerationStructureCreateInfoKHR createInfo{};
+        createInfo.sType  = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        createInfo.buffer = m_Device.GetVkBuffer(compactedStorage);
+        createInfo.offset = 0;
+        createInfo.size   = compactedSize;
+        createInfo.type   = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        VkAccelerationStructureKHR compactedAs = VK_NULL_HANDLE;
+        if (m_FpCreate(vk, &createInfo, nullptr, &compactedAs) != VK_SUCCESS)
+        {
+            m_Device.DestroyBuffer(compactedStorage);
+            continue;
+        }
+
+        VkAccelerationStructureDeviceAddressInfoKHR addrInfo{};
+        addrInfo.sType                 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+        addrInfo.accelerationStructure = compactedAs;
+        const VkDeviceAddress compactedAddr = m_FpAsAddress(vk, &addrInfo);
+
+        const VkAccelerationStructureKHR oldAs = slot.As;
+        const BufferHandle oldStorage = slot.Storage;
+        const uint64_t oldBytes = slot.StorageBytes;
+
+        DeferDestroy(oldAs, oldStorage);
+        slot.As           = compactedAs;
+        slot.Storage      = compactedStorage;
+        slot.Address      = compactedAddr;
+        slot.StorageBytes = compactedSize;
+        slot.Compacted    = true;
+        m_TotalBlasBytes -= oldBytes;
+        m_TotalBlasBytes += compactedSize;
+        ++m_CompactedBlasCount;
+
+        outOps.push_back(BlasCompactionOp{
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(oldAs)),
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(compactedAs)),
+        });
+    }
+}
+
+void VulkanAccelerationStructures::RecordBlasCompactions(
+    CommandList& cmd, std::span<const BlasCompactionOp> ops)
+{
+    if (!m_Functional || !m_FpCmdCopy || ops.empty())
+        return;
+
+    VkCommandBuffer vkCmd = static_cast<VulkanCommandList&>(cmd).GetVkCommandBuffer();
+    for (const BlasCompactionOp& op : ops)
+    {
+        if (op.SrcNative == 0u || op.DstNative == 0u)
+            continue;
+        VkCopyAccelerationStructureInfoKHR copyInfo{};
+        copyInfo.sType = VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR;
+        copyInfo.src   = reinterpret_cast<VkAccelerationStructureKHR>(static_cast<uintptr_t>(op.SrcNative));
+        copyInfo.dst   = reinterpret_cast<VkAccelerationStructureKHR>(static_cast<uintptr_t>(op.DstNative));
+        copyInfo.mode  = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
+        m_FpCmdCopy(vkCmd, &copyInfo);
+    }
+
+    VkMemoryBarrier barrier{};
+    barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(vkCmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &barrier, 0,
+                         nullptr, 0, nullptr);
 }
 
 uint64_t VulkanAccelerationStructures::GetBlasDeviceAddress(
@@ -438,6 +631,8 @@ void VulkanAccelerationStructures::DestroyBlas(AccelerationStructureHandle blas)
     BlasSlot& slot = m_Blas[blas.id - 1];
     if (!slot.Live)
         return;
+    if (slot.CompactionQueryIndex != UINT32_MAX)
+        m_FreeCompactionQueries.push_back(slot.CompactionQueryIndex);
     DeferDestroy(slot.As, slot.Storage);
     m_TotalBlasBytes -= slot.StorageBytes;
     --m_LiveBlasCount;
@@ -452,6 +647,8 @@ uint64_t VulkanAccelerationStructures::ReleaseAllStructures()
     {
         if (!slot.Live)
             continue;
+        if (slot.CompactionQueryIndex != UINT32_MAX)
+            m_FreeCompactionQueries.push_back(slot.CompactionQueryIndex);
         DeferDestroy(slot.As, slot.Storage);
         releasedBytes += slot.StorageBytes;
     }

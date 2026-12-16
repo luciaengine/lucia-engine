@@ -39,7 +39,7 @@
 #include "Inspectors/Navigation/NavigationAgentInspector.h"
 #include "Inspectors/Navigation/NavigationSurfaceInspector.h"
 #include "Inspectors/MeshRendererInspector.h"
-#include "Inspectors/GaussianSplatRendererInspector.h"
+#include "Inspectors/ThreeppFeatureInspectors.h"
 #include "Inspectors/ModelInspector.h"
 #include "Inspectors/NativeSourceInspector.h"
 #include "Inspectors/OceanDepthCacheSourceInspector.h"
@@ -91,7 +91,7 @@ void RegisterBuiltInInspectors()
 {
     RegisterTransformInspector();
     RegisterMeshRendererInspector();
-    RegisterGaussianSplatRendererInspector();
+    RegisterThreeppFeatureInspectors();
     Editor::RegisterFarRepresentationMark();
     RegisterSkinnedMeshRendererInspector();
     RegisterAnimatorInspector();

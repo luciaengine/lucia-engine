@@ -19101,11 +19101,15 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithGaussianSplattingAsksForItsPipelin
     const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
     ASSERT_TRUE(active);
     RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
-    EXPECT_GE(active->HeldAtDeclare, 3u)
-        << "GaussianSplatting must ask for project, sort, and splat draw pipelines at declare";
+    EXPECT_GE(active->HeldAtDeclare, 5u)
+        << "GaussianSplatting must ask for project, radix sort, and splat draw pipelines at declare";
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.Project"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
-    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.Sort"), active->BuiltAtDeclare.end())
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.RadixHist"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.RadixScan"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.RadixScatter"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_EQ(active->Blocking, 0u) << "GaussianSplatting record waited on a pipeline that was not asked for";
 }
@@ -41651,7 +41655,7 @@ TEST(RenderPipelineDeclareTests, SubsurfaceScatteringDiffusesRedWiderThanBlueAnd
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -41846,7 +41850,7 @@ TEST(RenderPipelineDeclareTests, AvboitOrderIndependentCompositeMatchesSortedRef
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -42161,7 +42165,7 @@ TEST(RenderPipelineDeclareTests, RestirDiConvergesToManyLightGroundTruthAndReduc
                         builder.Read(out.DirectLighting, RenderGraph::RGTextureRead::CopySrc);
                         builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
                     },
-                    [tex = out.DirectLighting, rgReadback](RenderGraph::RGContext& ctx)
+                    [tex = out.DirectLighting, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
                     {
                         if (!ctx.Cmd)
                             return;

@@ -606,6 +606,8 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         m_GameUI->GetUIManager()->SetScaleSettings(m_Desc.UIScale);
     }
     GameUI::SetHost(m_GameUI.get());
+    m_GameUI->SetWorldSpaceRenderServices(&rs);
+    m_GameUI->SetWorldSpaceCameraId(m_CameraId);
     const bool hasHudDocuments =
         m_GameUI->SyncDocuments(EngineCore::GetInstance().GetPrimaryWorld());
     const bool sceneCoveredByUI = m_GameUI->CoversTargetOpaque();

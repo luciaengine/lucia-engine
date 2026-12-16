@@ -1,6 +1,7 @@
 #include "Engine/GaussianSplatting/SplatSurfaceBaker.h"
 
 #include "Assets/MeshGeometryUtils.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/MatrixOps.h"
 
 #include <algorithm>
@@ -90,10 +91,13 @@ Mesh BakeSplatSurfaceMesh(const GaussianSplatting::SplatCloud& cloud,
     grid.DimY = ny;
     grid.DimZ = nz;
     grid.Values.assign(static_cast<size_t>(nx) * ny * nz, 0.0f);
+    std::vector<Mathematics::Vector3> colorAccum(grid.Values.size(), Mathematics::Vector3{0.0f, 0.0f, 0.0f});
+    std::vector<float32> weightAccum(grid.Values.size(), 0.0f);
 
     const float32 iso = std::clamp(params.IsoDensity, 0.01f, 10.0f);
+    constexpr float32 kShC0 = 0.28209479177387814f;
 
-    // Accumulate Gaussian density per voxel using local 3-sigma bounding window.
+    // Accumulate Gaussian density and SH-DC color per voxel using local 3-sigma bounding window.
     for (size_t i = 0; i < cloud.Splats.size(); ++i)
     {
         const GaussianSplatting::SplatGaussian& g = cloud.Splats[i];
@@ -102,6 +106,11 @@ Mesh BakeSplatSurfaceMesh(const GaussianSplatting::SplatCloud& cloud,
             continue;
         }
 
+        const Mathematics::Vector3 linearRgb{
+            std::max(0.0f, 0.5f + g.ShDc.x * kShC0),
+            std::max(0.0f, 0.5f + g.ShDc.y * kShC0),
+            std::max(0.0f, 0.5f + g.ShDc.z * kShC0),
+        };
         const Mathematics::Matrix3x3 invCov = Mathematics::Inverse(cloud.ComputeCovariance3D(i));
         const float32 rMax = std::max({g.Scale.x, g.Scale.y, g.Scale.z, voxelSize}) * 3.0f;
 
@@ -126,8 +135,11 @@ Mesh BakeSplatSurfaceMesh(const GaussianSplatting::SplatCloud& cloud,
                     const float32 mahal = Mathematics::Vector3::Dot(d, id);
                     if (mahal < 18.0f)
                     {
-                        grid.Values[(static_cast<size_t>(z) * ny + y) * nx + x] +=
-                            g.Opacity * std::exp(-0.5f * mahal);
+                        const size_t idx = (static_cast<size_t>(z) * ny + y) * nx + x;
+                        const float32 w = g.Opacity * std::exp(-0.5f * mahal);
+                        grid.Values[idx] += w;
+                        colorAccum[idx] = colorAccum[idx] + linearRgb * w;
+                        weightAccum[idx] += w;
                     }
                 }
             }
@@ -143,6 +155,53 @@ Mesh BakeSplatSurfaceMesh(const GaussianSplatting::SplatCloud& cloud,
 
     Mesh mesh = MeshGeometryUtils::ExtractMarchingCubesMesh(grid, -iso);
     mesh.Name = "BakedSplatSurface";
+    mesh.Color0.resize(mesh.Vertices.size() * 4u);
+    const float32 invSpan = 1.0f / std::max(maxSpan, 1.0e-4f);
+    for (size_t vIdx = 0; vIdx < mesh.Vertices.size(); ++vIdx)
+    {
+        Vertex& v = mesh.Vertices[vIdx];
+        v.TexCoords[0] = (v.Position[0] - minB.x) * invSpan;
+        v.TexCoords[1] = (v.Position[2] - minB.z) * invSpan;
+
+        const uint32 gx = static_cast<uint32>(std::clamp(static_cast<int32>(std::floor((v.Position[0] - minB.x) / voxelSize)), 0, static_cast<int32>(nx) - 1));
+        const uint32 gy = static_cast<uint32>(std::clamp(static_cast<int32>(std::floor((v.Position[1] - minB.y) / voxelSize)), 0, static_cast<int32>(ny) - 1));
+        const uint32 gz = static_cast<uint32>(std::clamp(static_cast<int32>(std::floor((v.Position[2] - minB.z) / voxelSize)), 0, static_cast<int32>(nz) - 1));
+
+        Mathematics::Vector3 bakedColor{0.5f, 0.5f, 0.5f};
+        float32 bestW = weightAccum[(static_cast<size_t>(gz) * ny + gy) * nx + gx];
+        if (bestW > 1.0e-6f)
+        {
+            bakedColor = colorAccum[(static_cast<size_t>(gz) * ny + gy) * nx + gx] * (1.0f / bestW);
+        }
+        else
+        {
+            // Sample 1-ring neighborhood if surface vertex falls just outside peak voxel center.
+            Mathematics::Vector3 sumC{0.0f, 0.0f, 0.0f};
+            float32 sumW = 0.0f;
+            for (int32 dz = -1; dz <= 1; ++dz)
+            {
+                const int32 nzIdx = std::clamp(static_cast<int32>(gz) + dz, 0, static_cast<int32>(nz) - 1);
+                for (int32 dy = -1; dy <= 1; ++dy)
+                {
+                    const int32 nyIdx = std::clamp(static_cast<int32>(gy) + dy, 0, static_cast<int32>(ny) - 1);
+                    for (int32 dx = -1; dx <= 1; ++dx)
+                    {
+                        const int32 nxIdx = std::clamp(static_cast<int32>(gx) + dx, 0, static_cast<int32>(nx) - 1);
+                        const size_t nIdx = (static_cast<size_t>(nzIdx) * ny + nyIdx) * nx + nxIdx;
+                        sumC = sumC + colorAccum[nIdx];
+                        sumW += weightAccum[nIdx];
+                    }
+                }
+            }
+            if (sumW > 1.0e-6f)
+                bakedColor = sumC * (1.0f / sumW);
+        }
+
+        mesh.Color0[vIdx * 4u + 0u] = Math::Clamp01(bakedColor.x);
+        mesh.Color0[vIdx * 4u + 1u] = Math::Clamp01(bakedColor.y);
+        mesh.Color0[vIdx * 4u + 2u] = Math::Clamp01(bakedColor.z);
+        mesh.Color0[vIdx * 4u + 3u] = 1.0f;
+    }
     return mesh;
 }
 

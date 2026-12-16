@@ -19,6 +19,12 @@
 #include "Components/Spline/SplinePaving.h"
 #include "Components/Transform.h"
 #include "Components/UI/UIDocument.h"
+#include "Components/World/ConveyorBelt.h"
+#include "Components/World/ConvexMeshCollider.h"
+#include "Components/World/FlockAgent.h"
+#include "Components/World/GranularEmitter.h"
+#include "Components/World/RotorDownwash.h"
+#include "Components/World/VesselWake.h"
 
 #include "ECS/ECSTemplates.h"
 
@@ -46,4 +52,10 @@ GE_INSTANTIATE_ENGINE_COMPONENT(Components::PrefabInstance);
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::SplineComponent);
 // The editor reads and adds it: the far form tracker and the inspector.
 GE_INSTANTIATE_ENGINE_COMPONENT(Components::FarRepresentation);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::ConvexMeshCollider);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::GranularEmitter);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::FlockAgent);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::RotorDownwash);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::VesselWake);
+GE_INSTANTIATE_ENGINE_COMPONENT(Components::ConveyorBelt);
 } // namespace GameEngine::ECS

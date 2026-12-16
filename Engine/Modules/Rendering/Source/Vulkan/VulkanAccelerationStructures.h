@@ -91,6 +91,10 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
     uint64_t GetTotalBlasMemoryBytes() const override { return m_TotalBlasBytes; }
     uint32_t GetLiveBlasCount() const override { return m_LiveBlasCount; }
 
+    void PreparePendingCompactions(std::vector<BlasCompactionOp>& outOps) override;
+    void RecordBlasCompactions(CommandList& cmd, std::span<const BlasCompactionOp> ops) override;
+    uint32_t GetCompactedBlasCount() const override { return m_CompactedBlasCount; }
+
   private:
     struct BlasSlot
     {
@@ -102,6 +106,8 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
         uint64_t ScratchOffset        = 0;
         uint64_t BuildSize            = 0;  // maximum build/update scratch
         VkBuildAccelerationStructureFlagsKHR BuildFlags = 0;
+        uint32_t CompactionQueryIndex = UINT32_MAX;
+        bool Compacted                = false;
         bool Live                     = false;
     };
 
@@ -127,6 +133,10 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
                               bool preferUpdate = false) const;
 
     bool LoadEntryPoints();
+    void InitCompactionQueryPool();
+    void RecordCompactionSizeQueries(VkCommandBuffer vkCmd,
+                                     std::span<const VkAccelerationStructureKHR> builtAs,
+                                     std::span<const uint32_t> queryIndices) const;
     bool EnsureScratchCapacity(uint64_t bytes);
     void DeferDestroy(VkAccelerationStructureKHR as, BufferHandle storage);
 
@@ -139,6 +149,12 @@ class VulkanAccelerationStructures final : public IAccelerationStructureBackend
     PFN_vkGetAccelerationStructureBuildSizesKHR m_FpBuildSizes = nullptr;
     PFN_vkGetAccelerationStructureDeviceAddressKHR m_FpAsAddress = nullptr;
     PFN_vkCmdBuildAccelerationStructuresKHR    m_FpCmdBuild    = nullptr;
+    PFN_vkCmdWriteAccelerationStructuresPropertiesKHR m_FpCmdWriteProperties = nullptr;
+    PFN_vkCmdCopyAccelerationStructureKHR      m_FpCmdCopy     = nullptr;
+
+    VkQueryPool m_CompactionQueryPool = VK_NULL_HANDLE;
+    std::vector<uint32_t> m_FreeCompactionQueries;
+    uint32_t m_CompactedBlasCount = 0;
 
     // BLAS slots — monotonic within a generation, handle id = index + 1 (see
     // AccelerationStructureHandle doc: no recycling in the prototype;

@@ -1466,6 +1466,9 @@ set_tests_properties(ThreeppGpuPixelTests PROPERTIES WORKING_DIRECTORY ${CMAKE_B
 
 add_executable(ThreeppFinalIntegrationTests ThreeppFinalIntegrationTests.cpp)
 target_link_libraries(ThreeppFinalIntegrationTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+target_compile_definitions(ThreeppFinalIntegrationTests PRIVATE
+  GE_REPO_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
 if(TARGET CompileShaders)
   add_dependencies(ThreeppFinalIntegrationTests CompileShaders)
 endif()

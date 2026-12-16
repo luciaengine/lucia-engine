@@ -363,7 +363,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PreservedFieldNotice.cpp
 	Source/Inspectors/InspectorComponent/InspectorComponentSection.cpp
 	Source/Inspectors/MeshRendererInspector.cpp
-	Source/Inspectors/GaussianSplatRendererInspector.cpp
+	Source/Inspectors/ThreeppFeatureInspectors.cpp
 	Source/Inspectors/ShadowCastingRow.cpp
 	Source/Inspectors/RenderLayers/RenderLayerField.cpp
 	Source/Inspectors/Navigation/NavigationAgentInspector.cpp
@@ -624,6 +624,7 @@ set(EDITOR_SOURCES
 	Source/SceneView/Gizmos/NavigationSurfaceGizmo.cpp
 	Source/SceneView/Gizmos/ParticleEmitterGizmo.cpp
 	Source/SceneView/Gizmos/PlanarBoundsGizmos.cpp
+	Source/SceneView/Gizmos/ProceduralWorldGizmos.cpp
 	Source/SceneView/WindVolumeGizmo.cpp
 	Source/SceneView/LocalVolumeGizmo.cpp
 	Source/SceneView/ComponentGizmoRegistry.cpp
@@ -946,7 +947,7 @@ set(EDITOR_HEADERS
     Source/Inspectors/TransformInspector.h
     Source/Inspectors/EntityHeader/InspectorEntityNameField.h
 	Include/Inspectors/MeshRendererInspector.h
-	Include/Inspectors/GaussianSplatRendererInspector.h
+	Include/Inspectors/ThreeppFeatureInspectors.h
 	Include/Inspectors/Navigation/NavigationAgentInspector.h
 	Include/Inspectors/Navigation/NavigationSurfaceInspector.h
 	Include/Inspectors/SkinnedMeshRendererInspector.h

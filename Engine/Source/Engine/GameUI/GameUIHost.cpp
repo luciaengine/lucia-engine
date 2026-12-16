@@ -2,10 +2,13 @@
 #include "Types/StringId.h"
 
 #include "Engine/GameUI/GameplayUI.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Camera/CameraOptics.h"
 #include "AssetCore/Asset.h"
 #include "Components/Transform.h"
 #include "Components/UI/UIDocument.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Ray.h"
 #include "Mathematics/WorldRay.h"
 // JobSystem types must be fully defined before the ECS Query template (Query.h
@@ -240,6 +243,8 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                 st.Root = nullptr;
                 st.LayoutApplied = false;
                 st.StyleApplied = false;
+                st.WorldPanelDirty = true;
+                st.WorldPanelDirtyState.reset();
                 st.WorldUI.reset();
             }
             st.WorldSpace = wantWorldSpace;
@@ -251,7 +256,10 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                 {
                     st.WorldUI = std::make_shared<UIManager>(m_Device, m_AssetManager);
                     ConfigureGameUIManager(*st.WorldUI, m_AssetManager, m_JobSystem, m_FontsAssetsDir);
+                    st.WorldPanelDirty = true;
                 }
+                if (!st.WorldPanelDirtyState)
+                    st.WorldPanelDirtyState = std::make_shared<bool>(true);
                 targetUI = st.WorldUI.get();
             }
             UIElement* hostRoot = targetUI ? targetUI->GetRootElement() : nullptr;
@@ -302,6 +310,7 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                         if (targetUI->BindLayoutToSubtreeChildrenFromAsset(st.Root, *static_cast<UILayoutAsset*>(a.get())))
                         {
                             st.LayoutApplied = true;
+                            st.WorldPanelDirty = true;
                             ++m_BindGeneration;
                         }
                     }
@@ -342,6 +351,7 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                         case UIManager::StyleImportStatus::Resident:
                             targetUI->AttachStyleToSubtreeFromAsset(st.Root, *style);
                             st.StyleApplied = true;
+                            st.WorldPanelDirty = true;
                             break;
                         case UIManager::StyleImportStatus::Failed:
                             Logger::Log::Warning(
@@ -350,6 +360,7 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                                 styleGuid.ToString());
                             targetUI->AttachStyleToSubtreeFromAsset(st.Root, *style);
                             st.StyleApplied = true;
+                            st.WorldPanelDirty = true;
                             break;
                         case UIManager::StyleImportStatus::Pending:
                             break; // imports still loading → retry next frame
@@ -368,6 +379,20 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
             {
                 const UI::WorldUIPanelDimensions dims = UI::ComputeWorldUIPanelDimensions(
                     doc.PanelWidthMeters, doc.PanelHeightMeters, doc.PixelsPerMeter);
+                if (st.CachedPixelWidth != dims.PixelWidth || st.CachedPixelHeight != dims.PixelHeight)
+                {
+                    st.CachedPixelWidth = dims.PixelWidth;
+                    st.CachedPixelHeight = dims.PixelHeight;
+                    st.WorldPanelDirty = true;
+                }
+                if (st.WorldInteractive ||
+                    (st.Root && st.Root->IsDirty(UIElement::LayoutDirty | UIElement::StyleDirty |
+                                                 UIElement::SubtreeDirty | UIElement::ChildrenDirty)))
+                {
+                    st.WorldPanelDirty = true;
+                }
+                if (st.WorldPanelDirtyState && *st.WorldPanelDirtyState)
+                    st.WorldPanelDirty = true;
                 st.PanelPixelWidth = dims.PixelWidth;
                 st.PanelPixelHeight = dims.PixelHeight;
                 st.WorldDoubleSided = doc.WorldDoubleSided;
@@ -423,14 +448,25 @@ void GameUIHost::SyncFromWorld(ECS::World& world)
                 quad.PixelHeight = dims.PixelHeight;
                 quad.DoubleSided = doc.WorldDoubleSided;
                 quad.Lit = doc.WorldLit;
+                quad.PanelDirty = st.WorldPanelDirty;
+                if (st.WorldPanelDirtyState)
+                    *st.WorldPanelDirtyState = st.WorldPanelDirty;
+                st.WorldPanelDirty = false;
                 std::weak_ptr<UIManager> weakUi = st.WorldUI;
-                quad.RenderPanelFn = [weakUi](Rendering::RenderGraph::RGFrame& frame,
-                                              Rendering::RenderGraph::RGTexture panelRT) -> bool
+                std::weak_ptr<bool> weakDirty = st.WorldPanelDirtyState;
+                quad.RenderPanelFn = [weakUi, weakDirty](Rendering::RenderGraph::RGFrame& frame,
+                                                         Rendering::RenderGraph::RGTexture panelRT) -> bool
                 {
                     if (const std::shared_ptr<UIManager> ui = weakUi.lock())
                     {
-                        return ui->RenderRG(frame, panelRT, UI::UITargetSpace::LinearSdr(),
-                                            Rendering::RenderGraph::RGLoadOp::Clear);
+                        const bool ok = ui->RenderRG(frame, panelRT, UI::UITargetSpace::LinearSdr(),
+                                                     Rendering::RenderGraph::RGLoadOp::Clear);
+                        if (ok)
+                        {
+                            if (const std::shared_ptr<bool> dirty = weakDirty.lock())
+                                *dirty = false;
+                        }
+                        return ok;
                     }
                     return false;
                 };
@@ -674,6 +710,12 @@ void GameUIHost::OnMouseMove(Mathematics::Vector2 position)
     m_UI->OnMouseMove(position.x / scale, position.y / scale);
     m_Interactive = true;
     m_PointerWasOver = true;
+    if (HasWorldSpacePanels())
+    {
+        Mathematics::Ray3D worldRay{};
+        if (TryUnprojectHudPixelToWorldRay(position.x, position.y, worldRay))
+            (void)RouteWorldRayPointer(worldRay, m_PrimaryDown, m_LastWorldButton);
+    }
 }
 
 bool GameUIHost::OnMouseButton(int button, bool pressed, int mods)
@@ -701,6 +743,30 @@ bool GameUIHost::DispatchMouseButton(int button, bool pressed)
         if (primary && !pressed)
             m_WaitForPrimaryRelease = false;
         return false;
+    }
+    if (HasWorldSpacePanels())
+    {
+        m_LastWorldButton = button;
+        Mathematics::Ray3D worldRay{};
+        if (TryUnprojectHudPixelToWorldRay(m_PointerX, m_PointerY, worldRay))
+        {
+            if (RouteWorldRayPointer(worldRay, pressed, button))
+            {
+                if (primary)
+                {
+                    if (pressed && !m_PrimaryDown)
+                    {
+                        const UIElement* root = m_UI->GetRootElement();
+                        m_PointerBindGeneration = GetBindGeneration();
+                        m_PointerRootInstanceId = root ? root->GetInstanceId() : 0;
+                    }
+                    m_PrimaryDown = pressed;
+                }
+                m_Interactive = true;
+                m_PointerWasOver = true;
+                return true;
+            }
+        }
     }
     if (primary)
     {
@@ -908,6 +974,59 @@ void GameUIHost::SyncAndRender(ECS::World* world, Rendering::RenderGraph::RGFram
     UpdateAndRender(frame, target, targetSpace, extentW, extentH);
 }
 
+bool GameUIHost::HasWorldSpacePanels() const
+{
+    for (const auto& [id, st] : m_Subtrees)
+    {
+        if (st.WorldSpace && st.WorldUI)
+            return true;
+    }
+    return false;
+}
+
+bool GameUIHost::IsWorldPanelDirty(uint64_t entityId) const
+{
+    const auto it = m_Subtrees.find(entityId);
+    if (it == m_Subtrees.end())
+        return false;
+    return it->second.WorldPanelDirty ||
+           (it->second.WorldPanelDirtyState && *it->second.WorldPanelDirtyState);
+}
+
+bool GameUIHost::TryUnprojectHudPixelToWorldRay(float px, float py, Mathematics::Ray3D& outRay) const
+{
+    if (!m_WorldSpaceRenderServices || m_WorldRayCameraId == 0u || m_ExtentW == 0u || m_ExtentH == 0u)
+        return false;
+    const auto* cam = m_WorldSpaceRenderServices->Views().FindCameraData(
+        static_cast<Rendering::CameraId>(m_WorldRayCameraId));
+    if (!cam)
+        return false;
+    const float p11 = std::abs(cam->proj[1][1]);
+    if (p11 <= 1.0e-4f)
+        return false;
+    const float tanHalfFovY = 1.0f / p11;
+    const float aspectRatio = static_cast<float>(m_ExtentW) / static_cast<float>(m_ExtentH);
+    const Rendering::LensDistortionParams* camLens =
+        m_WorldSpaceRenderServices->Views().FindCameraLensDistortion(
+            static_cast<Rendering::CameraId>(m_WorldRayCameraId));
+    const Rendering::LensDistortionParams lens = (camLens && camLens->Enabled)
+                                                     ? *camLens
+                                                     : Rendering::LensDistortionParams{};
+    const Mathematics::Matrix4x4 invView = Mathematics::Inverse(cam->viewRel);
+    const Mathematics::Vector2 uv{
+        Math::Clamp01(px / static_cast<float>(m_ExtentW)),
+        Math::Clamp01(py / static_cast<float>(m_ExtentH)),
+    };
+    Mathematics::Vector3 originRel{};
+    Mathematics::Vector3 dir{};
+    Rendering::UnprojectDistortedScreenUvToRay(uv, aspectRatio, tanHalfFovY, lens, invView, originRel, dir);
+    const Mathematics::Vector3 sectorOffset = Engine::Renderer::SectorToWorld(
+        Mathematics::Vector3Int{cam->renderOriginSector[0], cam->renderOriginSector[1], cam->renderOriginSector[2]});
+    outRay.origin = originRel + sectorOffset;
+    outRay.direction = dir;
+    return true;
+}
+
 bool GameUIHost::RouteWorldRayPointer(const Mathematics::Ray3D& worldRay, bool primaryDown, int button)
 {
     SubtreeState* bestPanel = nullptr;
@@ -933,11 +1052,13 @@ bool GameUIHost::RouteWorldRayPointer(const Mathematics::Ray3D& worldRay, bool p
         {
             st.WorldUI->OnMouseButton(button, false);
             st.WorldPrimaryDown = false;
+            st.WorldPanelDirty = true;
         }
         if (st.WorldInteractive)
         {
             st.WorldUI->OnCursorEnter(false);
             st.WorldInteractive = false;
+            st.WorldPanelDirty = true;
         }
     }
 
@@ -948,6 +1069,9 @@ bool GameUIHost::RouteWorldRayPointer(const Mathematics::Ray3D& worldRay, bool p
     bestPanel->WorldUI->OnCursorEnter(true);
     bestPanel->WorldUI->OnMouseMove(bestHit.PixelX, bestHit.PixelY);
     bestPanel->WorldInteractive = true;
+    bestPanel->WorldPanelDirty = true;
+    if (bestPanel->WorldPanelDirtyState)
+        *bestPanel->WorldPanelDirtyState = true;
 
     bool handled = true;
     if (primaryDown != bestPanel->WorldPrimaryDown)

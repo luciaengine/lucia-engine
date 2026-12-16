@@ -7,6 +7,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "GaussianSplatting/SplatLodAndSort.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Types/PathUtils.h"
@@ -73,26 +74,58 @@ std::shared_ptr<const GaussianSplatting::SplatCloud> GaussianSplatExtractionSyst
     return std::make_shared<GaussianSplatting::SplatCloud>(std::move(cloud));
 }
 
-std::shared_ptr<const GaussianSplatting::SplatCloud> GaussianSplatExtractionSystem::GetOrLoadCached(
+const GaussianSplatExtractionSystem::CachedLodCloud* GaussianSplatExtractionSystem::GetOrLoadCached(
     const std::string& assetPath)
 {
     if (assetPath.empty())
         return nullptr;
     if (const auto* cached = m_CloudCache.Find(assetPath))
-        return *cached;
+        return cached->Levels.empty() ? nullptr : cached;
 
     std::string err;
     auto loaded = LoadSplatCloudFromAssetPath(assetPath, &err);
-    if (!loaded && !err.empty())
+    CachedLodCloud entry{};
+    if (loaded && !loaded->Empty())
+    {
+        if (loaded->Size() > 256u)
+        {
+            GaussianSplatting::SplatLodChain chain = GaussianSplatting::BuildSplatLodChain(*loaded, 4u, 0.08f);
+            entry.Levels.reserve(chain.Levels.size());
+            for (auto& lvl : chain.Levels)
+            {
+                if (!lvl.Empty())
+                    entry.Levels.push_back(std::make_shared<GaussianSplatting::SplatCloud>(std::move(lvl)));
+            }
+        }
+        if (entry.Levels.empty())
+            entry.Levels.push_back(std::move(loaded));
+    }
+    else if (!err.empty())
+    {
         LOG_WARNING("GaussianSplatExtraction: {}", err);
-    m_CloudCache.InsertOrAssign(assetPath, loaded);
-    return loaded;
+    }
+    const CachedLodCloud& stored = m_CloudCache.InsertOrAssign(assetPath, std::move(entry));
+    return stored.Levels.empty() ? nullptr : &stored;
 }
 
 void GaussianSplatExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
     if (!m_RenderServices)
         return;
+
+    Mathematics::Vector3 activeCameraPos{};
+    bool hasCamera = false;
+    for (const auto& view : m_RenderServices->Views().GetViews())
+    {
+        if (const auto* cam = m_RenderServices->Views().FindCameraData(view.cameraId))
+        {
+            activeCameraPos = Mathematics::Vector3{static_cast<float32>(cam->Eye.X),
+                                                   static_cast<float32>(cam->Eye.Y),
+                                                   static_cast<float32>(cam->Eye.Z)};
+            hasCamera = true;
+            break;
+        }
+    }
 
     const uint64 worldId = world.GetWorldId();
     world.Query<ECS::Read<Components::WorldTransform>, ECS::Read<Components::GaussianSplatRenderer>>()
@@ -103,17 +136,35 @@ void GaussianSplatExtractionSystem::Update(ECS::World& world, float32 /*deltaTim
                   if (!comp.Visible || comp.AssetPath[0] == '\0')
                       return;
                   const std::string path(comp.AssetPath);
-                  auto cloud = GetOrLoadCached(path);
-                  if (!cloud || cloud->Empty())
+                  const CachedLodCloud* cached = GetOrLoadCached(path);
+                  if (!cached || cached->Levels.empty())
                       return;
 
                   const Mathematics::Vector3 posF{static_cast<float32>(wt.Position.X),
                                                   static_cast<float32>(wt.Position.Y),
                                                   static_cast<float32>(wt.Position.Z)};
+
+                  size_t lodIdx = 0u;
+                  if (hasCamera && cached->Levels.size() > 1u)
+                  {
+                      const Mathematics::Vector3 delta = posF - activeCameraPos;
+                      const float32 dist = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+                      const float32 radius = std::max(
+                          (cached->Levels[0]->Bounds.max - cached->Levels[0]->Bounds.min).Length() * 0.5f, 0.5f);
+                      const float32 ratio = dist / radius;
+                      if (ratio > 24.0f)
+                          lodIdx = std::min<size_t>(3u, cached->Levels.size() - 1u);
+                      else if (ratio > 12.0f)
+                          lodIdx = std::min<size_t>(2u, cached->Levels.size() - 1u);
+                      else if (ratio > 5.0f)
+                          lodIdx = std::min<size_t>(1u, cached->Levels.size() - 1u);
+                  }
+
                   GaussianSplatSubmission sub{};
-                  sub.Cloud = std::move(cloud);
+                  sub.Cloud = cached->Levels[lodIdx];
                   sub.WorldMatrix = Mathematics::Matrix4x4::FromBasis(wt.Basis, posF);
                   sub.OpacityScale = std::max(comp.OpacityScale, 0.0f);
+                  sub.MaxShDegree = std::min(comp.MaxShDegree, 3u);
                   m_RenderServices->SubmitGaussianSplats(worldId, std::move(sub));
               });
 }

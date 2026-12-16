@@ -1,0 +1,477 @@
+#include "Inspectors/ThreeppFeatureInspectors.h"
+
+#include "Assets/AssetRegistry.h"
+#include "Components/Rendering/GaussianSplatRenderer.h"
+#include "Components/UI/UIDocument.h"
+#include "Components/World/ConveyorBelt.h"
+#include "Components/World/ConvexMeshCollider.h"
+#include "Components/World/FlockAgent.h"
+#include "Components/World/GranularEmitter.h"
+#include "Components/World/RotorDownwash.h"
+#include "Components/World/VesselWake.h"
+#include "Core/Engine.h"
+#include "Editor/Entities/EditorComponentTraits.h"
+#include "Editor/Entities/EditorECSHelpers.h"
+#include "Engine/GaussianSplatting/SplatSurfaceBaker.h"
+#include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
+#include "InspectorRegistry.h"
+#include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
+#include "Logger/Logger.h"
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <utility>
+
+namespace GameEngine
+{
+namespace
+{
+
+template<typename TComp>
+void RegisterComponentTrait(const char* displayName, const char* category, const char* iconClass)
+{
+    Editor::EditorComponentTraits traits;
+    traits.DisplayName = displayName;
+    traits.InspectorCategory = category;
+    traits.InspectorIconClass = iconClass;
+    Editor::EditorComponentTraitsRegistry::Get().Register(ECS::GetComponentTypeId<TComp>(), std::move(traits));
+}
+
+template<typename TComp, typename TMutator>
+void ApplyComponentEdit(ECS::World* world, ECS::EntityHandle entity,
+                        Editor::EditorChangeNotifications* notifications,
+                        TMutator&& mutator)
+{
+    if (!world || !entity.IsValid())
+        return;
+    const auto* cur = world->GetComponent<TComp>(entity);
+    if (!cur)
+        return;
+    TComp updated = *cur;
+    mutator(updated);
+    Editor::CommitComponentUpdate(world, entity, notifications, updated);
+}
+
+const EnumEntry<Components::UIRenderMode> kUiRenderModes[] = {
+    {Components::UIRenderMode::Overlay, "Overlay"},
+    {Components::UIRenderMode::Fullscreen, "Fullscreen"},
+};
+
+const EnumEntry<Components::UIRenderSpace> kUiRenderSpaces[] = {
+    {Components::UIRenderSpace::ScreenSpace, "Screen Space"},
+    {Components::UIRenderSpace::WorldSpace, "World Space"},
+};
+
+} // namespace
+
+void RegisterGaussianSplatRendererInspector()
+{
+    RegisterComponentTrait<Components::GaussianSplatRenderer>(
+        "Gaussian Splat Renderer", "Rendering", "inspector-section-icon-mesh-renderer");
+
+    using namespace InspectorDrag;
+    using SplatComp = Components::GaussianSplatRenderer;
+
+    InspectorRegistry::Get().RegisterComponentInspector<SplatComp>(
+        [](const InspectorContext& ctx)
+        {
+            if (!ctx.Parent || !ctx.World || !ctx.Entity.IsValid())
+                return;
+            const auto* comp = ctx.World->GetComponent<SplatComp>(ctx.Entity);
+            if (!comp)
+            {
+                InspectorUI::AddLine(ctx.Parent, "(GaussianSplatRenderer missing)");
+                return;
+            }
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+
+            if (auto* pathField = InspectorUI::AddTextRow(
+                    ctx.Parent, "Asset Path", std::string(comp->AssetPath),
+                    "Path to a .ply or .sog 3D Gaussian Splatting cloud asset."))
+            {
+                pathField->SetOnValueChanged(
+                    [w, e, n](const std::string& v)
+                    { ApplyComponentEdit<SplatComp>(w, e, n, [&v](SplatComp& u) { u.SetAssetPath(v); }); });
+            }
+
+            AddToggleRow(
+                ctx.Parent, "Visible", comp->Visible,
+                [w, e, n](bool v) { ApplyComponentEdit<SplatComp>(w, e, n, [v](SplatComp& u) { u.Visible = v; }); },
+                "Toggle rendering of this Gaussian splat cloud.");
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Opacity Scale", comp->OpacityScale, [](float) {},
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.OpacityScale = std::clamp(v, 0.0f, 4.0f); });
+                },
+                1.0f, "Multiplier applied to per-splat opacity.", 0.0f, 4.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Near Z", comp->NearZ, [](float) {},
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n, [v](SplatComp& u) { u.NearZ = std::clamp(v, 0.001f, 10.0f); });
+                },
+                0.1f, "Near clip threshold for projected Gaussians.", 0.001f, 10.0f);
+
+            AddIntRowWithDrag(
+                ctx.Parent, "Max SH Degree", static_cast<int>(comp->MaxShDegree), [](int) {},
+                [w, e, n](int v)
+                {
+                    ApplyComponentEdit<SplatComp>(
+                        w, e, n,
+                        [v](SplatComp& u) { u.MaxShDegree = static_cast<uint32>(std::clamp(v, 0, 3)); });
+                },
+                3, "Maximum spherical harmonics band evaluated per splat (0..3).");
+
+            const auto cloud = comp->AssetPath[0] != '\0'
+                                   ? Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
+                                         comp->AssetPath)
+                                   : nullptr;
+            InspectorUI::AddLine(
+                ctx.Parent,
+                cloud ? ("Loaded Splats: " + std::to_string(cloud->Size())) : "Loaded Splats: (none)");
+
+            if (Button* button = InspectorUI::AddActionButton(
+                    ctx.Parent, "inspector-button-row", "Bake Splat Surface Mesh",
+                    [w, e]()
+                    {
+                        if (!w)
+                            return;
+                        const auto* cur = w->GetComponent<SplatComp>(e);
+                        if (!cur || cur->AssetPath[0] == '\0')
+                            return;
+                        std::string err;
+                        const auto loaded = Engine::Renderer::GaussianSplatExtractionSystem::LoadSplatCloudFromAssetPath(
+                            cur->AssetPath, &err);
+                        if (!loaded || loaded->Empty())
+                        {
+                            LOG_WARNING("BakeSplatSurfaceMesh: {}", err.empty() ? "empty cloud" : err);
+                            return;
+                        }
+                        const Mesh baked = BakeSplatSurfaceMesh(*loaded);
+                        LOG_INFO("BakeSplatSurfaceMesh: baked {} vertices and {} indices from '{}' ({} splats)",
+                                 baked.Vertices.size(), baked.Indices.size(), cur->AssetPath, loaded->Size());
+                    }))
+            {
+                button->AddClass("inspector-button");
+            }
+        });
+}
+
+void RegisterUIDocumentInspector()
+{
+    RegisterComponentTrait<Components::UIDocument>("UI Document", "UI", "inspector-section-icon-default");
+
+    using namespace InspectorDrag;
+    using UiComp = Components::UIDocument;
+
+    InspectorRegistry::Get().RegisterComponentInspector<UiComp>(
+        [](const InspectorContext& ctx)
+        {
+            if (!ctx.Parent || !ctx.World || !ctx.Entity.IsValid())
+                return;
+            const auto* comp = ctx.World->GetComponent<UiComp>(ctx.Entity);
+            if (!comp)
+                return;
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+            AssetManager* assets = EngineCore::GetInstance().TryGetAssetManager();
+            AssetRegistry* registry = assets ? &assets->GetRegistry() : nullptr;
+
+            InspectorUI::AddAssetFieldRow(
+                ctx.Parent, "Layout (.uxml)", comp->Layout.ToGuid(), {AssetType::UILayout}, registry,
+                [w, e, n](const GUID& guid)
+                { ApplyComponentEdit<UiComp>(w, e, n, [guid](UiComp& u) { u.Layout.Set(guid); }); });
+
+            InspectorUI::AddAssetFieldRow(
+                ctx.Parent, "Style (.css)", comp->Style.ToGuid(), {AssetType::UIStyle}, registry,
+                [w, e, n](const GUID& guid)
+                { ApplyComponentEdit<UiComp>(w, e, n, [guid](UiComp& u) { u.Style.Set(guid); }); });
+
+            if (auto* modeField = InspectorUI::AddEnumRow(ctx.Parent, "Render Mode", kUiRenderModes, comp->RenderMode))
+            {
+                modeField->SetOnValueChanged(
+                    [w, e, n](Components::UIRenderMode v)
+                    { ApplyComponentEdit<UiComp>(w, e, n, [v](UiComp& u) { u.RenderMode = v; }); });
+            }
+
+            if (auto* spaceField = InspectorUI::AddEnumRow(
+                    ctx.Parent, "Render Space", kUiRenderSpaces, comp->RenderSpace))
+            {
+                spaceField->SetOnValueChanged(
+                    [w, e, n](Components::UIRenderSpace v)
+                    { ApplyComponentEdit<UiComp>(w, e, n, [v](UiComp& u) { u.RenderSpace = v; }); });
+            }
+
+            AddIntRowWithDrag(
+                ctx.Parent, "Sort Order", comp->SortOrder, [](int) {},
+                [w, e, n](int v) { ApplyComponentEdit<UiComp>(w, e, n, [v](UiComp& u) { u.SortOrder = v; }); },
+                0);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Panel Width (m)", comp->PanelWidthMeters, [](float) {},
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<UiComp>(
+                        w, e, n, [v](UiComp& u) { u.PanelWidthMeters = std::max(0.05f, v); });
+                },
+                1.6f, nullptr, 0.05f, 50.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Panel Height (m)", comp->PanelHeightMeters, [](float) {},
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<UiComp>(
+                        w, e, n, [v](UiComp& u) { u.PanelHeightMeters = std::max(0.05f, v); });
+                },
+                0.9f, nullptr, 0.05f, 50.0f);
+
+            AddFloatRowWithDrag(
+                ctx.Parent, "Pixels Per Meter", comp->PixelsPerMeter, [](float) {},
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<UiComp>(
+                        w, e, n, [v](UiComp& u) { u.PixelsPerMeter = std::clamp(v, 32.0f, 2048.0f); });
+                },
+                600.0f, nullptr, 32.0f, 2048.0f);
+
+            AddToggleRow(
+                ctx.Parent, "World Double Sided", comp->WorldDoubleSided,
+                [w, e, n](bool v)
+                { ApplyComponentEdit<UiComp>(w, e, n, [v](UiComp& u) { u.WorldDoubleSided = v; }); });
+
+            AddToggleRow(
+                ctx.Parent, "World Lit", comp->WorldLit,
+                [w, e, n](bool v) { ApplyComponentEdit<UiComp>(w, e, n, [v](UiComp& u) { u.WorldLit = v; }); });
+        });
+}
+
+void RegisterProceduralWorldInspectors()
+{
+    RegisterComponentTrait<Components::FlockAgent>("Flock Agent", "World", "inspector-section-icon-default");
+    RegisterComponentTrait<Components::RotorDownwash>("Rotor Downwash", "World", "inspector-section-icon-default");
+    RegisterComponentTrait<Components::VesselWake>("Vessel Wake", "World", "inspector-section-icon-default");
+    RegisterComponentTrait<Components::ConveyorBelt>("Conveyor Belt", "World", "inspector-section-icon-default");
+
+    using namespace InspectorDrag;
+
+    InspectorRegistry::Get().RegisterComponentInspector<Components::FlockAgent>(
+        [](const InspectorContext& ctx)
+        {
+            const auto* comp = ctx.World ? ctx.World->GetComponent<Components::FlockAgent>(ctx.Entity) : nullptr;
+            if (!ctx.Parent || !comp)
+                return;
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+
+            AddToggleRow(ctx.Parent, "Active", comp->Active,
+                         [w, e, n](bool v)
+                         { ApplyComponentEdit<Components::FlockAgent>(w, e, n, [v](auto& u) { u.Active = v; }); });
+            AddFloatRowWithDrag(ctx.Parent, "Max Speed", comp->MaxSpeed, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::FlockAgent>(w, e, n, [v](auto& u) { u.MaxSpeed = std::max(0.1f, v); }); },
+                                8.0f, nullptr, 0.1f, 100.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Neighbor Radius", comp->NeighborRadius, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::FlockAgent>(w, e, n, [v](auto& u) { u.NeighborRadius = std::max(0.2f, v); }); },
+                                5.0f, nullptr, 0.2f, 50.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Separation Weight", comp->SeparationWeight, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::FlockAgent>(w, e, n, [v](auto& u) { u.SeparationWeight = std::max(0.0f, v); }); },
+                                1.8f, nullptr, 0.0f, 20.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Alignment Weight", comp->AlignmentWeight, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::FlockAgent>(w, e, n, [v](auto& u) { u.AlignmentWeight = std::max(0.0f, v); }); },
+                                1.0f, nullptr, 0.0f, 20.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Cohesion Weight", comp->CohesionWeight, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::FlockAgent>(w, e, n, [v](auto& u) { u.CohesionWeight = std::max(0.0f, v); }); },
+                                1.0f, nullptr, 0.0f, 20.0f);
+        });
+
+    InspectorRegistry::Get().RegisterComponentInspector<Components::RotorDownwash>(
+        [](const InspectorContext& ctx)
+        {
+            const auto* comp = ctx.World ? ctx.World->GetComponent<Components::RotorDownwash>(ctx.Entity) : nullptr;
+            if (!ctx.Parent || !comp)
+                return;
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+
+            AddToggleRow(ctx.Parent, "Active", comp->Active,
+                         [w, e, n](bool v)
+                         { ApplyComponentEdit<Components::RotorDownwash>(w, e, n, [v](auto& u) { u.Active = v; }); });
+            AddFloatRowWithDrag(ctx.Parent, "Rotor Radius (m)", comp->RotorRadiusMeters, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::RotorDownwash>(w, e, n, [v](auto& u) { u.RotorRadiusMeters = std::max(0.1f, v); }); },
+                                4.0f, nullptr, 0.1f, 30.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Induced Speed (m/s)", comp->InducedVelocityMps, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::RotorDownwash>(w, e, n, [v](auto& u) { u.InducedVelocityMps = std::max(0.0f, v); }); },
+                                18.0f, nullptr, 0.0f, 100.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Ground Y", comp->GroundY, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::RotorDownwash>(w, e, n, [v](auto& u) { u.GroundY = v; }); },
+                                0.0f);
+            AddToggleRow(ctx.Parent, "Emit Dust Media", comp->EmitDustMedia,
+                         [w, e, n](bool v)
+                         { ApplyComponentEdit<Components::RotorDownwash>(w, e, n, [v](auto& u) { u.EmitDustMedia = v; }); });
+        });
+
+    InspectorRegistry::Get().RegisterComponentInspector<Components::VesselWake>(
+        [](const InspectorContext& ctx)
+        {
+            const auto* comp = ctx.World ? ctx.World->GetComponent<Components::VesselWake>(ctx.Entity) : nullptr;
+            if (!ctx.Parent || !comp)
+                return;
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+
+            AddToggleRow(ctx.Parent, "Active", comp->Active,
+                         [w, e, n](bool v)
+                         { ApplyComponentEdit<Components::VesselWake>(w, e, n, [v](auto& u) { u.Active = v; }); });
+            AddFloatRowWithDrag(ctx.Parent, "Beam (m)", comp->BeamMeters, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::VesselWake>(w, e, n, [v](auto& u) { u.BeamMeters = std::max(0.1f, v); }); },
+                                2.0f, nullptr, 0.1f, 30.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Impulse Strength", comp->ImpulseStrength, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::VesselWake>(w, e, n, [v](auto& u) { u.ImpulseStrength = std::max(0.0f, v); }); },
+                                0.12f, nullptr, 0.0f, 5.0f);
+        });
+
+    InspectorRegistry::Get().RegisterComponentInspector<Components::ConveyorBelt>(
+        [](const InspectorContext& ctx)
+        {
+            const auto* comp = ctx.World ? ctx.World->GetComponent<Components::ConveyorBelt>(ctx.Entity) : nullptr;
+            if (!ctx.Parent || !comp)
+                return;
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+
+            AddToggleRow(ctx.Parent, "Active", comp->Active,
+                         [w, e, n](bool v)
+                         { ApplyComponentEdit<Components::ConveyorBelt>(w, e, n, [v](auto& u) { u.Active = v; }); });
+            AddFloatRowWithDrag(ctx.Parent, "Speed (m/s)", comp->SpeedMps, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::ConveyorBelt>(w, e, n, [v](auto& u) { u.SpeedMps = v; }); },
+                                2.0f);
+        });
+}
+
+void RegisterPhysicsPolishInspectors()
+{
+    RegisterComponentTrait<Components::ConvexMeshCollider>(
+        "Convex Mesh Collider", "Physics", "inspector-section-icon-default");
+    RegisterComponentTrait<Components::GranularEmitter>(
+        "Granular Emitter", "Physics", "inspector-section-icon-default");
+
+    using namespace InspectorDrag;
+
+    InspectorRegistry::Get().RegisterComponentInspector<Components::ConvexMeshCollider>(
+        [](const InspectorContext& ctx)
+        {
+            const auto* comp = ctx.World ? ctx.World->GetComponent<Components::ConvexMeshCollider>(ctx.Entity) : nullptr;
+            if (!ctx.Parent || !comp)
+                return;
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+            AssetManager* assets = EngineCore::GetInstance().TryGetAssetManager();
+            AssetRegistry* registry = assets ? &assets->GetRegistry() : nullptr;
+
+            InspectorUI::AddAssetFieldRow(
+                ctx.Parent, "Source Model", comp->Model.ToGuid(), {AssetType::Model}, registry,
+                [w, e, n](const GUID& guid)
+                {
+                    ApplyComponentEdit<Components::ConvexMeshCollider>(
+                        w, e, n,
+                        [guid](Components::ConvexMeshCollider& u)
+                        {
+                            u.Model.Set(guid);
+                            u.Dirty = true;
+                        });
+                });
+            AddIntRowWithDrag(
+                ctx.Parent, "Max Hulls", static_cast<int>(comp->MaxHulls), [](int) {},
+                [w, e, n](int v)
+                {
+                    ApplyComponentEdit<Components::ConvexMeshCollider>(
+                        w, e, n,
+                        [v](Components::ConvexMeshCollider& u)
+                        {
+                            u.MaxHulls = static_cast<uint32>(std::clamp(v, 1, 32));
+                            u.Dirty = true;
+                        });
+                },
+                8);
+            AddFloatRowWithDrag(
+                ctx.Parent, "Concavity", comp->Concavity, [](float) {},
+                [w, e, n](float v)
+                {
+                    ApplyComponentEdit<Components::ConvexMeshCollider>(
+                        w, e, n,
+                        [v](Components::ConvexMeshCollider& u)
+                        {
+                            u.Concavity = std::clamp(v, 0.005f, 0.5f);
+                            u.Dirty = true;
+                        });
+                },
+                0.05f, nullptr, 0.005f, 0.5f);
+        });
+
+    InspectorRegistry::Get().RegisterComponentInspector<Components::GranularEmitter>(
+        [](const InspectorContext& ctx)
+        {
+            const auto* comp = ctx.World ? ctx.World->GetComponent<Components::GranularEmitter>(ctx.Entity) : nullptr;
+            if (!ctx.Parent || !comp)
+                return;
+            ECS::World* w = ctx.World;
+            ECS::EntityHandle e = ctx.Entity;
+            Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+
+            AddToggleRow(ctx.Parent, "Enabled", comp->Enabled,
+                         [w, e, n](bool v)
+                         { ApplyComponentEdit<Components::GranularEmitter>(w, e, n, [v](auto& u) { u.Enabled = v; }); });
+            AddFloatRowWithDrag(ctx.Parent, "Grain Radius (m)", comp->GrainRadius, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::GranularEmitter>(w, e, n, [v](auto& u) { u.GrainRadius = std::clamp(v, 0.01f, 0.5f); }); },
+                                0.05f, nullptr, 0.01f, 0.5f);
+            AddFloatRowWithDrag(ctx.Parent, "Emit Rate (/s)", comp->EmitRate, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::GranularEmitter>(w, e, n, [v](auto& u) { u.EmitRate = std::clamp(v, 0.0f, 2000.0f); }); },
+                                120.0f, nullptr, 0.0f, 2000.0f);
+            AddFloatRowWithDrag(ctx.Parent, "Floor Y", comp->FloorY, [](float) {},
+                                [w, e, n](float v)
+                                { ApplyComponentEdit<Components::GranularEmitter>(w, e, n, [v](auto& u) { u.FloorY = v; }); },
+                                0.0f);
+            AddToggleRow(ctx.Parent, "Emit Media Stamps", comp->EmitMediaStamps,
+                         [w, e, n](bool v)
+                         { ApplyComponentEdit<Components::GranularEmitter>(w, e, n, [v](auto& u) { u.EmitMediaStamps = v; }); });
+        });
+}
+
+void RegisterThreeppFeatureInspectors()
+{
+    RegisterGaussianSplatRendererInspector();
+    RegisterUIDocumentInspector();
+    RegisterProceduralWorldInspectors();
+    RegisterPhysicsPolishInspectors();
+    Editor::SceneTools::RegisterProceduralWorldGizmos();
+    Editor::SceneTools::RegisterWorldSpaceUIGizmo();
+}
+
+} // namespace GameEngine

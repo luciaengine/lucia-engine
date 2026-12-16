@@ -119,6 +119,8 @@
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "Engine/Physics/ConvexMeshColliderSystem.h"
+#include "Engine/Physics/GranularSimulationSystem.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
 #include "Engine/World/ProceduralWorldSystems.h"
@@ -1569,6 +1571,10 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
         "VesselWake", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
     schedule.Add<Engine::WorldSystems::ConveyorBeltSystem>(
         "ConveyorBelt", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<Engine::PhysicsSystems::ConvexMeshColliderSystem>(
+        "ConvexMeshCollider", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<Engine::PhysicsSystems::GranularSimulationSystem>(
+        "GranularSimulation", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
     AIECS::AiRegistry::Get().AddSystemsToSchedule(schedule);
 }
 
