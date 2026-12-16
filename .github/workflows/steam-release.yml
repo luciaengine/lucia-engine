@@ -1,0 +1,326 @@
+# Build Release Editor and Player depots for SteamPipe (Windows x64, Linux x64, macOS arm64/x64)
+# with a bundled private .NET 10 runtime and Sparkle/self-updaters disabled. Optionally uploads
+# staged depots to Steamworks when `upload_to_steam` is enabled and SteamPipe secrets are set.
+name: Steam release
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git branch, tag, or commit SHA to build
+        type: string
+        default: main
+      steam_branch:
+        description: Steam branch to set live (leave as staging for testing)
+        type: choice
+        options:
+          - staging
+          - beta
+          - default
+        default: staging
+      upload_to_steam:
+        description: Upload staged depots to Steamworks via steamcmd
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: steam-release
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      short_sha: ${{ steps.pick.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Resolve build commit
+        id: pick
+        shell: bash
+        run: |
+          sha=$(git rev-parse HEAD)
+          short_sha=$(git rev-parse --short=9 HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+          echo "Building Steam depots at $sha"
+
+  windows:
+    needs: prepare
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Prepare private .NET 10 runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python3 Tools/Steam/prepare_dotnet_runtime.py --platform win-x64 --output D:/lucia-dotnet-win
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: D:/lucia-vcpkg-binaries
+          key: windows-vs2026-vcpkg-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
+          restore-keys: windows-vs2026-vcpkg-v1-
+      - name: Configure Release (Steam)
+        shell: pwsh
+        env:
+          VCPKG_MAX_CONCURRENCY: '4'
+          VCPKG_BINARY_SOURCES: 'files,D:/lucia-vcpkg-binaries,readwrite'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force D:/lucia-vcpkg-binaries | Out-Null
+          cmake --preset vs2026-x64-local -B D:/lucia-steam-release `
+            -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_TOOLS=ON `
+            -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF `
+            -DGE_EDITOR_DOTNET_ROOT=D:/lucia-dotnet-win
+      - name: Save vcpkg binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: D:/lucia-vcpkg-binaries
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build Release
+        shell: pwsh
+        run: cmake --build D:/lucia-steam-release --config Release --target Editor Player --parallel 4
+      - name: Stage and validate Windows depot
+        shell: pwsh
+        env:
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = 'D:/lucia-steam-release/bin/Release'
+          $raw = "$env:RUNNER_TEMP/lucia-raw-win"
+          New-Item -ItemType Directory "$raw/Apps" -Force | Out-Null
+          Copy-Item "$bin/Apps/Editor", "$bin/Apps/Player" "$raw/Apps" -Recurse
+          if (Test-Path "$bin/Tools") { Copy-Item "$bin/Tools" "$raw/Tools" -Recurse }
+          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md "$raw/"
+          python3 Tools/Steam/stage_steam_depots.py `
+            --output D:/lucia-steam-stage `
+            --windows-x64 "$raw" `
+            --require-bundled-dotnet `
+            --desc "Lucia Engine Steam ($env:SOURCE_COMMIT)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steam-depot-windows-x64
+          path: D:/lucia-steam-stage/content/windows-x64
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/dotnet/sdk:10.0
+    timeout-minutes: 330
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential clang cmake ninja-build pkg-config python3 nasm libgtk-3-dev libwebkit2gtk-4.1-dev autoconf autoconf-archive automake libtool git curl zip unzip tar libxinerama-dev libxcursor-dev libxrandr-dev xorg-dev libglu1-mesa-dev libwayland-dev
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Prepare private .NET 10 runtime
+        run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform linux-x64 --output "$RUNNER_TEMP/lucia-dotnet-linux"
+      - name: Configure and build Release (Steam)
+        shell: bash
+        env:
+          VCPKG_MAX_CONCURRENCY: '4'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake --preset linux-x64-local -B "$RUNNER_TEMP/lucia-steam-build" \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON \
+            -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
+            -DGE_EDITOR_DOTNET_ROOT="$RUNNER_TEMP/lucia-dotnet-linux"
+          cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
+      - name: Stage and validate Linux depot
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/lucia-raw-linux"
+          bin="$RUNNER_TEMP/lucia-steam-build/bin/Release"
+          mkdir -p "$raw/Apps"
+          cp -a "$bin/Apps/Editor" "$bin/Apps/Player" "$raw/Apps/"
+          if [ -d "$bin/Tools" ]; then cp -a "$bin/Tools" "$raw/"; fi
+          cp LICENSE THIRD_PARTY_NOTICES.md "$raw/"
+          python3 Tools/Steam/stage_steam_depots.py \
+            --output "$RUNNER_TEMP/lucia-steam-stage" \
+            --linux-x64 "$raw" \
+            --require-bundled-dotnet \
+            --desc "Lucia Engine Steam ($SOURCE_COMMIT)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steam-depot-linux-x64
+          path: ${{ runner.temp }}/lucia-steam-stage/content/linux-x64
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: xcode-27
+            arch: arm64
+            rid: osx-arm64
+            depot_key: macos-arm64
+            preset: macos-arm64-ninja
+            xcode: /Applications/Xcode_27.2.app
+          - runner: macos-26-intel
+            arch: x86_64
+            rid: osx-x64
+            depot_key: macos-x64
+            preset: macos-x64-ninja
+            xcode: ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Select Xcode
+        if: matrix.xcode != ''
+        run: |
+          sudo xcode-select -s "${{ matrix.xcode }}"
+          xcodebuild -version
+      - name: Install build dependencies
+        run: brew install ninja pkg-config molten-vk autoconf autoconf-archive automake libtool
+      - name: Prepare private .NET 10 runtime
+        run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform ${{ matrix.rid }} --output "$RUNNER_TEMP/lucia-dotnet-mac"
+      - name: Configure and build Release (Steam)
+        shell: bash
+        env:
+          VCPKG_MAX_CONCURRENCY: '4'
+        run: |
+          cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-steam-build" \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON \
+            -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
+            -DGE_EDITOR_DOTNET_ROOT="$RUNNER_TEMP/lucia-dotnet-mac"
+          cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
+      - name: Stage and validate macOS depot
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/lucia-raw-mac"
+          mkdir -p "$raw"
+          for app in Editor Player; do
+            ditto "$RUNNER_TEMP/lucia-steam-build/bin/Release/Apps/$app/$app.app" "$raw/$app.app"
+            lipo "$raw/$app.app/Contents/MacOS/$app" -verify_arch ${{ matrix.arch }}
+            codesign --verify --deep --strict "$raw/$app.app"
+          done
+          if [ -d "$RUNNER_TEMP/lucia-steam-build/bin/Release/Tools" ]; then
+            ditto "$RUNNER_TEMP/lucia-steam-build/bin/Release/Tools" "$raw/Tools"
+          fi
+          cp LICENSE THIRD_PARTY_NOTICES.md "$raw/"
+          python3 Tools/Steam/stage_steam_depots.py \
+            --output "$RUNNER_TEMP/lucia-steam-stage" \
+            --${{ matrix.depot_key }} "$raw" \
+            --require-bundled-dotnet \
+            --desc "Lucia Engine Steam ($SOURCE_COMMIT)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steam-depot-${{ matrix.depot_key }}
+          path: ${{ runner.temp }}/lucia-steam-stage/content/${{ matrix.depot_key }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-steam:
+    needs: [prepare, windows, linux, macos]
+    if: ${{ inputs.upload_to_steam }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: steam-depot-windows-x64
+          path: ${{ runner.temp }}/raw-depots/windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: steam-depot-linux-x64
+          path: ${{ runner.temp }}/raw-depots/linux-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: steam-depot-macos-arm64
+          path: ${{ runner.temp }}/raw-depots/macos-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: steam-depot-macos-x64
+          path: ${{ runner.temp }}/raw-depots/macos-x64
+      - name: Generate combined SteamPipe VDFs
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
+          STEAM_APP_ID: ${{ secrets.STEAM_APP_ID }}
+          STEAM_DEPOT_WINDOWS_X64: ${{ secrets.STEAM_DEPOT_WINDOWS_X64 }}
+          STEAM_DEPOT_MACOS_ARM64: ${{ secrets.STEAM_DEPOT_MACOS_ARM64 }}
+          STEAM_DEPOT_MACOS_X64: ${{ secrets.STEAM_DEPOT_MACOS_X64 }}
+          STEAM_DEPOT_LINUX_X64: ${{ secrets.STEAM_DEPOT_LINUX_X64 }}
+          STEAM_BRANCH: ${{ inputs.steam_branch }}
+        run: |
+          set -euo pipefail
+          for var in STEAM_APP_ID STEAM_DEPOT_WINDOWS_X64 STEAM_DEPOT_MACOS_ARM64 STEAM_DEPOT_MACOS_X64 STEAM_DEPOT_LINUX_X64; do
+            if [ -z "${!var}" ]; then
+              echo "Missing required Steam secret: $var" >&2
+              exit 1
+            fi
+          done
+          python3 Tools/Steam/stage_steam_depots.py \
+            --output "$RUNNER_TEMP/steampipe" \
+            --app-id "$STEAM_APP_ID" \
+            --desc "Lucia Engine $SOURCE_COMMIT" \
+            --set-live "$STEAM_BRANCH" \
+            --require-bundled-dotnet \
+            --windows-x64 "$RUNNER_TEMP/raw-depots/windows-x64" \
+            --depot-windows-x64 "$STEAM_DEPOT_WINDOWS_X64" \
+            --macos-arm64 "$RUNNER_TEMP/raw-depots/macos-arm64" \
+            --depot-macos-arm64 "$STEAM_DEPOT_MACOS_ARM64" \
+            --macos-x64 "$RUNNER_TEMP/raw-depots/macos-x64" \
+            --depot-macos-x64 "$STEAM_DEPOT_MACOS_X64" \
+            --linux-x64 "$RUNNER_TEMP/raw-depots/linux-x64" \
+            --depot-linux-x64 "$STEAM_DEPOT_LINUX_X64"
+      - name: Upload depots via SteamCMD
+        shell: bash
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+        run: |
+          set -euo pipefail
+          if [ -z "$STEAM_USERNAME" ] || [ -z "$STEAM_CONFIG_VDF" ]; then
+            echo "Missing STEAM_USERNAME or STEAM_CONFIG_VDF secret" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.local/share/Steam/config" "$RUNNER_TEMP/steamcmd"
+          printf '%s' "$STEAM_CONFIG_VDF" | base64 -d > "$HOME/.local/share/Steam/config/config.vdf"
+          chmod 600 "$HOME/.local/share/Steam/config/config.vdf"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP/steamcmd"
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +login "$STEAM_USERNAME" \
+            +run_app_build "$RUNNER_TEMP/steampipe/scripts/app_build.vdf" \
+            +quit
+          rm -f "$HOME/.local/share/Steam/config/config.vdf"

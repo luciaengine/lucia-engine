@@ -73,3 +73,27 @@ TEST(CoreClrHostingSmoke, FailsWhenRuntimeConfigMissing)
     CoreCLRHost host;
     EXPECT_FALSE(host.Initialize(missingConfig));
 }
+
+TEST(CoreClrHostingSmoke, ResolveBundledDotnetRootFindsValidPrivateRuntimeAndRejectsEmpty)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("gameengine-bundled-dotnet"));
+
+    // Sibling Dotnet/ directory (Windows & Linux Steam layout, or flat install)
+    const std::filesystem::path flatExeDir = root.Path() / "bin";
+    const std::filesystem::path flatDotnet = flatExeDir / "Dotnet";
+    std::filesystem::create_directories(flatDotnet / "host" / "fxr" / "10.0.0");
+    EXPECT_EQ(CoreCLRHost::ResolveBundledDotnetRoot(flatExeDir), flatDotnet);
+
+    // An empty Dotnet/ directory without host/fxr must be ignored so CoreCLR falls back to system .NET.
+    const std::filesystem::path emptyExeDir = root.Path() / "empty";
+    std::filesystem::create_directories(emptyExeDir / "Dotnet");
+    EXPECT_TRUE(CoreCLRHost::ResolveBundledDotnetRoot(emptyExeDir).empty());
+
+#if defined(__APPLE__)
+    const std::filesystem::path macExeDir = root.Path() / "Editor.app" / "Contents" / "MacOS";
+    const std::filesystem::path macResourcesDotnet = root.Path() / "Editor.app" / "Contents" / "Resources" / "Dotnet";
+    std::filesystem::create_directories(macExeDir);
+    std::filesystem::create_directories(macResourcesDotnet / "host" / "fxr" / "10.0.0");
+    EXPECT_EQ(CoreCLRHost::ResolveBundledDotnetRoot(macExeDir), macResourcesDotnet);
+#endif
+}
