@@ -286,6 +286,16 @@
     },
     {
       "enabled": true,
+      "id": "VolumetricCloudsWorldCoupling",
+      "cloudParams": "CloudParams",
+      "nearField": "CloudNearField",
+      "nearLight": "CloudNearLight",
+      "farField": "CloudFarField",
+      "farLight": "CloudFarLight",
+      "type": "VolumetricCloudsWorldCoupling"
+    },
+    {
+      "enabled": true,
       "id": "VolumetricCloudsMarch",
       "inputs": {
         "uDepth": "View.DepthResolved",
@@ -460,6 +470,15 @@
       ],
       "output": "VolumetricClouds",
       "type": "TransmissiveRender"
+    },
+    {
+      "enabled": true,
+      "id": "LightningBolt",
+      "output": "VolumetricClouds",
+      "depth": "View.DepthResolved",
+      "viewParams": "ViewParams",
+      "exposure": "ExposureHistory",
+      "type": "LightningBolt"
     },
     {
       "bufferUsages": {
@@ -818,9 +837,17 @@
     },
     {
       "enabled": true,
+      "id": "RainStreaks",
+      "input": "HDRFogGlow",
+      "output": "HDRRainStreaks",
+      "depth": "View.DepthResolved",
+      "type": "RainStreaks"
+    },
+    {
+      "enabled": true,
       "id": "HeatDistortion",
       "inputs": {
-        "uSceneColor": "HDRFogGlow",
+        "uSceneColor": "HDRRainStreaks",
         "uDepth": "View.DepthResolved"
       },
       "inputUsages": {
@@ -2893,6 +2920,19 @@
       ]
     },
     "HDRFogGlow": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "HDRRainStreaks": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
