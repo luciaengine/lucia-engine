@@ -1,0 +1,159 @@
+#version 450
+
+#include "Includes/storage_access.glsl"
+
+// Clean-room 2D shallow-layer interactive ground fog PDE simulation.
+// Ping-pongs vec4(height, velX, velZ, density) across a world-snapped sliding grid:
+//   - grid scroll reprojection across camera motion
+//   - semi-Lagrangian advection
+//   - shallow-water pressure gradient & height divergence
+//   - wake impulses, solid obstacle exclusion, and fog emitters
+//   - edge sponge damping back to ambient base height & wind
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const uint kForceWake = 0u;
+const uint kForceObstacle = 1u;
+const uint kForceEmitter = 2u;
+
+struct GroundFogForce {
+    vec4 posRadius;    // x = worldX, y = worldZ, z = radius, w = falloffPower
+    vec4 velStrength;  // xy = velocityXZ, z = strength, w = radialPushStrength
+    vec4 flagsAndPad;  // x = uintBitsToFloat(type)
+};
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer PrevFogGridSSBO {
+    vec4 cells[];
+} prevGrid;
+
+layout(set = 0, binding = 1, std430) restrict GE_STORAGE_WRITEONLY buffer NextFogGridSSBO {
+    vec4 cells[];
+} nextGrid;
+
+layout(set = 0, binding = 2, std430) restrict readonly buffer GroundFogForcesSSBO {
+    GroundFogForce forces[];
+} forceBuffer;
+
+layout(set = 0, binding = 3, std430) restrict readonly buffer GroundFogSimParamsSSBO {
+    vec4 gridOriginCellRes; // xy = minXZ, z = cellSize, w = gridRes
+    vec4 simTimings;        // x = dt, y = gravity, z = damping, w = baseHeight
+    vec4 windAndRestore;    // xy = ambientWindXZ, z = restorationRate, w = spongeCells
+    vec4 scrollAndCounts;   // xy = prevScrollCells, z = forceCount, w = maxSpeed
+    vec4 extra;             // x = maxHeight
+} sim;
+
+vec4 samplePrevCell(int gx, int gz, int res, vec4 ambientCell) {
+    if (gx < 0 || gz < 0 || gx >= res || gz >= res)
+        return ambientCell;
+    return prevGrid.cells[uint(gz) * uint(res) + uint(gx)];
+}
+
+vec4 samplePrevBilinear(vec2 coord, int res, vec4 ambientCell) {
+    vec2 shifted = coord;
+    ivec2 i0 = ivec2(floor(shifted));
+    vec2 f = clamp(shifted - vec2(i0), vec2(0.0), vec2(1.0));
+    vec4 c00 = samplePrevCell(i0.x,      i0.y,      res, ambientCell);
+    vec4 c10 = samplePrevCell(i0.x + 1,  i0.y,      res, ambientCell);
+    vec4 c01 = samplePrevCell(i0.x,      i0.y + 1,  res, ambientCell);
+    vec4 c11 = samplePrevCell(i0.x + 1,  i0.y + 1,  res, ambientCell);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+void main() {
+    uint resU = uint(sim.gridOriginCellRes.w);
+    if (resU == 0u || gl_GlobalInvocationID.x >= resU || gl_GlobalInvocationID.y >= resU)
+        return;
+
+    int res = int(resU);
+    int gx = int(gl_GlobalInvocationID.x);
+    int gz = int(gl_GlobalInvocationID.y);
+
+    float cellSize = max(sim.gridOriginCellRes.z, 0.05);
+    float dt = clamp(sim.simTimings.x, 0.0, 0.1);
+    float gravity = max(sim.simTimings.y, 0.0);
+    float damping = max(sim.simTimings.z, 0.0);
+    float baseHeight = max(sim.simTimings.w, 0.0);
+    vec2 ambientWind = sim.windAndRestore.xy;
+    float restoreRate = max(sim.windAndRestore.z, 0.0);
+    float spongeCells = max(sim.windAndRestore.w, 1.0);
+    ivec2 scrollCells = ivec2(round(sim.scrollAndCounts.xy));
+    uint forceCount = uint(sim.scrollAndCounts.z);
+    float maxSpeed = max(sim.scrollAndCounts.w, 0.1);
+    float maxHeight = max(sim.extra.x, 0.1);
+
+    vec4 ambientCell = vec4(baseHeight, ambientWind.x, ambientWind.y, 1.0);
+
+    // Reproject from previous frame's grid coordinate before scroll.
+    ivec2 oldCell = ivec2(gx, gz) + scrollCells;
+    vec4 centerPrev = samplePrevCell(oldCell.x, oldCell.y, res, ambientCell);
+    vec2 backCoord = vec2(oldCell) - (centerPrev.yz * dt) / cellSize;
+    vec4 advected = samplePrevBilinear(backCoord, res, ambientCell);
+
+    float hL = samplePrevCell(oldCell.x - 1, oldCell.y,     res, ambientCell).x;
+    float hR = samplePrevCell(oldCell.x + 1, oldCell.y,     res, ambientCell).x;
+    float hD = samplePrevCell(oldCell.x,     oldCell.y - 1, res, ambientCell).x;
+    float hU = samplePrevCell(oldCell.x,     oldCell.y + 1, res, ambientCell).x;
+
+    float vxL = samplePrevCell(oldCell.x - 1, oldCell.y,     res, ambientCell).y;
+    float vxR = samplePrevCell(oldCell.x + 1, oldCell.y,     res, ambientCell).y;
+    float vzD = samplePrevCell(oldCell.x,     oldCell.y - 1, res, ambientCell).z;
+    float vzU = samplePrevCell(oldCell.x,     oldCell.y + 1, res, ambientCell).z;
+
+    float invTwoCell = 0.5 / cellSize;
+    vec2 gradH = vec2(hR - hL, hU - hD) * invTwoCell;
+    float divV = ((vxR - vxL) + (vzU - vzD)) * invTwoCell;
+
+    float h = advected.x - advected.x * divV * dt;
+    vec2 vel = advected.yz - gravity * gradH * dt;
+
+    float drag = exp(-damping * dt);
+    vel = mix(ambientWind, vel * drag + ambientWind * (1.0 - drag), 0.85);
+    h = mix(baseHeight, h, exp(-restoreRate * dt));
+
+    vec2 cellWorldXZ = sim.gridOriginCellRes.xy + (vec2(float(gx), float(gz)) + 0.5) * cellSize;
+
+    bool insideObstacle = false;
+    for (uint fi = 0u; fi < forceCount; ++fi) {
+        GroundFogForce f = forceBuffer.forces[fi];
+        float radius = max(f.posRadius.z, 1e-3);
+        vec2 delta = cellWorldXZ - f.posRadius.xy;
+        float dist = length(delta);
+        if (dist >= radius)
+            continue;
+
+        uint fType = floatBitsToUint(f.flagsAndPad.x);
+        float w = clamp(1.0 - dist / radius, 0.0, 1.0);
+        w = w * w;
+
+        if (fType == kForceWake) {
+            vec2 radialDir = (dist > 1e-4) ? (delta / dist) : vec2(0.0);
+            vel += f.velStrength.xy * (f.velStrength.z * w * dt);
+            vel += radialDir * (f.velStrength.w * w * dt);
+        } else if (fType == kForceObstacle) {
+            insideObstacle = true;
+            h *= max(1.0 - w * 1.25, 0.0);
+            vec2 n = (dist > 1e-4) ? (delta / dist) : vec2(1.0, 0.0);
+            float vn = dot(vel, n);
+            if (vn < 0.0)
+                vel -= vn * n;
+        } else if (fType == kForceEmitter) {
+            h += f.velStrength.z * w * dt;
+        }
+    }
+
+    if (insideObstacle)
+        h = clamp(h, 0.0, maxHeight);
+
+    float edgeCells = min(min(float(gx), float(res - 1 - gx)),
+                          min(float(gz), float(res - 1 - gz)));
+    float spongeAlpha = clamp(edgeCells / spongeCells, 0.0, 1.0);
+    h = mix(baseHeight, h, spongeAlpha);
+    vel = mix(ambientWind, vel, spongeAlpha);
+
+    float speed = length(vel);
+    if (speed > maxSpeed)
+        vel *= maxSpeed / speed;
+
+    h = clamp(h, 0.0, maxHeight);
+    nextGrid.cells[uint(gz) * resU + uint(gx)] = vec4(h, vel.x, vel.y, advected.w);
+}
