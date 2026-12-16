@@ -47,15 +47,18 @@ std::array<const Vector<Vector<uint8>>*, 4> MapLevelsOf(const FarFormMaps& maps)
     return {&maps.Map0, &maps.Map1, &maps.Map2, &maps.Map3};
 }
 
-// One map's levels as a mip chain: level `level` of the layout is (N * F) >> level texels on a side.
+// One map's levels as a mip chain: level `level` of the layout is ((N * W) >> level) x ((N * H) >> level) texels.
 Vector<Rendering::TextureMipUploadEntry> MapLevels(const FarFormLayout& layout, const Vector<Vector<uint8>>& levels)
 {
     Vector<Rendering::TextureMipUploadEntry> entries;
     entries.reserve(levels.size());
+    const uint32 frameWidth = layout.EffectiveFrameWidth();
+    const uint32 frameHeight = layout.EffectiveFrameHeight();
     for (uint32 level = 0; level < levels.size(); ++level)
     {
-        const uint32 side = (layout.FrameCount * layout.FrameSize) >> level;
-        entries.push_back({levels[level].data(), levels[level].size(), side, side});
+        const uint32 width = (layout.FrameCount * frameWidth) >> level;
+        const uint32 height = (layout.FrameCount * frameHeight) >> level;
+        entries.push_back({levels[level].data(), levels[level].size(), width, height});
     }
     return entries;
 }
@@ -67,13 +70,18 @@ std::string ValidateMaps(const FarFormLayout& layout, const FarFormMaps& maps)
     if (layout.FrameCount < 2u || layout.FrameCount > kFarFormFrameCount)
         return std::format("its layout has {} frames per side, and a far form has 2 to {}", layout.FrameCount,
                            kFarFormFrameCount);
+    const uint32 frameWidth = layout.EffectiveFrameWidth();
+    const uint32 frameHeight = layout.EffectiveFrameHeight();
     if (!IsPowerOfTwo(layout.FrameSize) || layout.FrameSize < kFarFormSmallestFrameSize ||
-        layout.FrameSize > kFarFormLargestFrameSize)
-        return std::format("its frames are {} texels, and a frame is a power of two from {} to {}", layout.FrameSize,
-                           kFarFormSmallestFrameSize, kFarFormLargestFrameSize);
-    if (layout.MipCount != FarFormMipCount(layout.FrameSize))
-        return std::format("its layout has {} levels, and {}-texel frames have {}", layout.MipCount,
-                           layout.FrameSize, FarFormMipCount(layout.FrameSize));
+        layout.FrameSize > kFarFormLargestFrameSize || !IsPowerOfTwo(frameWidth) ||
+        frameWidth < kFarFormSmallestFrameSize || frameWidth > layout.FrameSize || !IsPowerOfTwo(frameHeight) ||
+        frameHeight < kFarFormSmallestFrameSize || frameHeight > layout.FrameSize)
+        return std::format("its frames are {} x {} texels (base {}), and each side is a power of two from {} to {}",
+                           frameWidth, frameHeight, layout.FrameSize, kFarFormSmallestFrameSize,
+                           kFarFormLargestFrameSize);
+    if (layout.MipCount != FarFormMipCount(frameWidth, frameHeight))
+        return std::format("its layout has {} levels, and {} x {} texel frames have {}", layout.MipCount, frameWidth,
+                           frameHeight, FarFormMipCount(frameWidth, frameHeight));
     if (!(layout.SphereRadius > 0.0f))
         return std::format("its sphere has radius {}", layout.SphereRadius);
     const std::array<const Vector<Vector<uint8>>*, 4> levels = MapLevelsOf(maps);
@@ -120,6 +128,10 @@ MaterialDocument FarMaterialDocument(const GUID& model, const FarFormLayout& lay
         layout.HasTightHalfExtents()
             ? std::vector<float>{layout.HalfExtents.x, layout.HalfExtents.y, layout.HalfExtents.z, 1.0f}
             : std::vector<float>{0.0f, 0.0f, 0.0f, 0.0f};
+    doc.properties["farFrameRect"] =
+        std::vector<float>{static_cast<float>(layout.EffectiveFrameWidth()),
+                           static_cast<float>(layout.EffectiveFrameHeight()), layout.FrameHalfExtentX(),
+                           layout.FrameHalfExtentY()};
     doc.properties["farTransmission"] = static_cast<int32_t>(transmission ? 1 : 0);
     return doc;
 }

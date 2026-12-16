@@ -43,9 +43,9 @@ class FarFormFinish
 
     explicit FarFormFinish(const FarFormLayout& layout);
 
-    /// Adds the frames of one strip, frame row `row`. Each capture is FrameCount * 2F wide and 2F high,
-    /// rows top to bottom: `color` RGBA8 sRGB (base color, coverage 0 or 1), `normalDepth` RGBA16F (the
-    /// normal in the frame's view axes, the depth from the frame's front in [0, 1]), `surface` RGBA8
+    /// Adds the frames of one strip, frame row `row`. Each capture is FrameCount * FrameWidth * 2 wide and
+    /// FrameHeight * 2 high, rows top to bottom: `color` RGBA8 sRGB (base color, coverage 0 or 1), `normalDepth`
+    /// RGBA16F (the normal in the frame's view axes, the depth from the frame's front in [0, 1]), `surface` RGBA8
     /// (roughness, metallic, occlusion, transmission share). False when a size does not match the layout.
     bool AddStrip(uint32 row, std::span<const uint8> color, std::span<const uint8> normalDepth,
                   std::span<const uint8> surface);

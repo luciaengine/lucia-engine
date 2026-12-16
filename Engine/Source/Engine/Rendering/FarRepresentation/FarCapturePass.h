@@ -62,12 +62,21 @@ FarCaptureTargets CreateFarCaptureTargets(Rendering::RenderGraph::RGFrame& frame
                                           uint32 width, uint32 height);
 
 /// The view parameters of a capture camera whose depth range is [nearPlane, farPlane] and whose viewport is
-/// `tileSide` pixels square.
+/// `tileWidth` x `tileHeight` pixels.
+Rendering::ViewParamsUBO FarCaptureViewParams(const Rendering::CameraData& camera, float nearPlane, float farPlane,
+                                              uint32 tileWidth, uint32 tileHeight);
+
+/// Square overload of FarCaptureViewParams.
 Rendering::ViewParamsUBO FarCaptureViewParams(const Rendering::CameraData& camera, float nearPlane, float farPlane,
                                               uint32 tileSide);
 
 /// The buffers of a capture pass: `camera`, its view parameters, a light block of zeros (the capture lights
 /// nothing) and the packed material parameters. False when an upload or the material buffer is missing.
+bool BuildFarCaptureResources(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
+                              const Rendering::CameraData& camera, float nearPlane, float farPlane, uint32 tileWidth,
+                              uint32 tileHeight, ResolvedPassResources& resources);
+
+/// Square overload of BuildFarCaptureResources.
 bool BuildFarCaptureResources(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
                               const Rendering::CameraData& camera, float nearPlane, float farPlane, uint32 tileSide,
                               ResolvedPassResources& resources);

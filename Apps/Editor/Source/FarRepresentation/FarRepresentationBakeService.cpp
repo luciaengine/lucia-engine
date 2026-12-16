@@ -64,8 +64,10 @@ void ForEachDrawnVertex(const ModelAsset& model, const FarCombination& combinati
 }
 
 // The sphere every frame is fitted to: centered on the box of the drawn LOD0 vertices as the model
-// places them, its radius the farthest of those vertices from the center. Two passes, no vertex copy.
-bool FitSphere(const ModelAsset& model, const FarCombination& combination, FarFormLayout& layout)
+// places them, its radius the farthest of those vertices from the center. Also records the cylindrical horizontal
+// radius and vertical half-extent around SphereCenter for rectangular atlas frame cropping.
+bool FitSphere(const ModelAsset& model, const FarCombination& combination, FarFormLayout& layout, float& maxHorizRadius,
+               float& maxVertExtent)
 {
     Mathematics::AABB box = Mathematics::AABB::Empty();
     ForEachDrawnVertex(model, combination, [&box](const Mathematics::Vector3& point) { box.Expand(point); });
@@ -74,11 +76,28 @@ bool FitSphere(const ModelAsset& model, const FarCombination& combination, FarFo
     layout.SphereCenter = (box.min + box.max) * 0.5f;
     layout.HalfExtents = (box.max - box.min) * 0.5f;
     float radius = 0.0f;
+    maxHorizRadius = 0.0f;
+    maxVertExtent = 0.0f;
     ForEachDrawnVertex(model, combination,
-                       [&radius, center = layout.SphereCenter](const Mathematics::Vector3& point)
-                       { radius = std::max(radius, (point - center).Length()); });
+                       [&radius, &maxHorizRadius, &maxVertExtent, center = layout.SphereCenter](
+                           const Mathematics::Vector3& point)
+                       {
+                           const Mathematics::Vector3 delta = point - center;
+                           radius = std::max(radius, delta.Length());
+                           maxHorizRadius = std::max(maxHorizRadius, std::hypot(delta.x, delta.z));
+                           maxVertExtent = std::max(maxVertExtent, std::fabs(delta.y));
+                       });
     layout.SphereRadius = radius;
     return radius > 0.0f;
+}
+
+void ApplyCroppedFrameDimensions(FarFormLayout& layout, float maxHorizRadius, float maxVertExtent)
+{
+    const FarCroppedFrameDimensions dims = ComputeFarCroppedFrameDimensions(
+        layout.FrameSize, layout.FrameCount, layout.SphereRadius, maxHorizRadius, maxVertExtent);
+    layout.FrameWidth = dims.Width;
+    layout.FrameHeight = dims.Height;
+    layout.MipCount = FarFormMipCount(dims.Width, dims.Height);
 }
 
 using Clock = std::chrono::steady_clock;
@@ -136,7 +155,9 @@ void KeyBake(FarRepresentationBakeService::KeyedBake& bake)
 {
     const auto& asset = static_cast<const ModelAsset&>(*bake.Model);
     Engine::Renderer::FarBakeRequest& request = bake.Request;
-    if (!FitSphere(asset, request.Combination, request.Layout))
+    float maxHorizRadius = 0.0f;
+    float maxVertExtent = 0.0f;
+    if (!FitSphere(asset, request.Combination, request.Layout, maxHorizRadius, maxVertExtent))
     {
         bake.Result.Error = "the combination draws no vertex";
         return;
@@ -145,10 +166,8 @@ void KeyBake(FarRepresentationBakeService::KeyedBake& bake)
     bake.Result.Switch = MeasureFarFormSwitch(asset, request.Combination);
     request.SwitchSizePx = bake.Result.Switch.SizePx;
     if (bake.FrameSizeFromSwitch)
-    {
         request.Layout.FrameSize = bake.Result.Switch.FrameSize;
-        request.Layout.MipCount = FarFormMipCount(request.Layout.FrameSize);
-    }
+    ApplyCroppedFrameDimensions(request.Layout, maxHorizRadius, maxVertExtent);
     for (uint32 submesh = 0; submesh < request.Combination.Materials.size(); ++submesh)
     {
         if (request.Combination.Materials[submesh].IsNull())

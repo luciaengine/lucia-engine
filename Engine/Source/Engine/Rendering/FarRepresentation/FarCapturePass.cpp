@@ -107,7 +107,7 @@ FarCaptureTargets CreateFarCaptureTargets(RG::RGFrame& frame, const std::string&
 }
 
 Rendering::ViewParamsUBO FarCaptureViewParams(const Rendering::CameraData& camera, float nearPlane, float farPlane,
-                                              uint32 tileSide)
+                                              uint32 tileWidth, uint32 tileHeight)
 {
     Rendering::ViewParamsUBO params{};
     std::memcpy(params.ge_proj, camera.proj.Data(), sizeof(params.ge_proj));
@@ -126,15 +126,22 @@ Rendering::ViewParamsUBO FarCaptureViewParams(const Rendering::CameraData& camer
         params.ge_cameraPosRel[axis] = invViewRel[3][axis];
     for (int axis = 0; axis < 4; ++axis)
         params.ge_renderOrigin[axis] = static_cast<float>(camera.renderOriginSector[axis]);
-    params.ge_screenSize[0] = static_cast<float>(tileSide);
-    params.ge_screenSize[1] = static_cast<float>(tileSide);
+    params.ge_screenSize[0] = static_cast<float>(tileWidth);
+    params.ge_screenSize[1] = static_cast<float>(tileHeight);
     params.ge_screenSize[2] = 1.0f / params.ge_screenSize[0];
     params.ge_screenSize[3] = 1.0f / params.ge_screenSize[1];
     return params;
 }
 
+Rendering::ViewParamsUBO FarCaptureViewParams(const Rendering::CameraData& camera, float nearPlane, float farPlane,
+                                              uint32 tileSide)
+{
+    return FarCaptureViewParams(camera, nearPlane, farPlane, tileSide, tileSide);
+}
+
 bool BuildFarCaptureResources(RG::RGFrame& frame, RenderServices& services, const Rendering::CameraData& camera,
-                              float nearPlane, float farPlane, uint32 tileSide, ResolvedPassResources& resources)
+                              float nearPlane, float farPlane, uint32 tileWidth, uint32 tileHeight,
+                              ResolvedPassResources& resources)
 {
     const auto cameraUpload = frame.AllocUpload<Rendering::CameraData>();
     const auto viewUpload = frame.AllocUpload<Rendering::ViewParamsUBO>();
@@ -143,7 +150,7 @@ bool BuildFarCaptureResources(RG::RGFrame& frame, RenderServices& services, cons
     if (!cameraUpload.Valid() || !viewUpload.Valid() || !lightUpload.Valid() || !materialParams.Buffer.IsValid())
         return false;
     *cameraUpload.Ptr = camera;
-    *viewUpload.Ptr = FarCaptureViewParams(camera, nearPlane, farPlane, tileSide);
+    *viewUpload.Ptr = FarCaptureViewParams(camera, nearPlane, farPlane, tileWidth, tileHeight);
     *lightUpload.Ptr = ForwardLightUBO{};
     resources.Buffers.PushBack({HashStringId("Cam"), cameraUpload.Buffer, cameraUpload.Offset, sizeof(Rendering::CameraData)});
     resources.Buffers.PushBack(
@@ -153,6 +160,12 @@ bool BuildFarCaptureResources(RG::RGFrame& frame, RenderServices& services, cons
     resources.Buffers.PushBack(
         {HashStringId("MaterialParams"), materialParams.Buffer, materialParams.Offset, materialParams.Size});
     return true;
+}
+
+bool BuildFarCaptureResources(RG::RGFrame& frame, RenderServices& services, const Rendering::CameraData& camera,
+                              float nearPlane, float farPlane, uint32 tileSide, ResolvedPassResources& resources)
+{
+    return BuildFarCaptureResources(frame, services, camera, nearPlane, farPlane, tileSide, tileSide, resources);
 }
 
 void AddFarCapturePass(RG::RGFrame& frame, const std::string& name, const FarCaptureTargets& targets,

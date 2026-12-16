@@ -122,8 +122,9 @@ std::string WithFrameCountAndNoMaps(const fs::path& file, uint32 frameCount, uin
     std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     // Magic, version, model, material count, two materials, four key rows: FrameCount follows.
     constexpr std::size_t kFrameCountOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8;
-    // FrameCount, FrameSize, MipCount, the sphere's center, radius and half-extents, then a match record with no size.
-    constexpr std::size_t kLayoutEnd = kFrameCountOffset + 3 * 4 + 7 * 4;
+    // FrameCount, FrameSize, FrameWidth, FrameHeight, MipCount, the sphere's center, radius and half-extents,
+    // then a match record with no size.
+    constexpr std::size_t kLayoutEnd = kFrameCountOffset + 5 * 4 + 7 * 4;
     constexpr std::size_t kEmptyMatchRecordBytes = 6 * 4;
     bytes.resize(kLayoutEnd + kEmptyMatchRecordBytes);
     std::memcpy(bytes.data() + kFrameCountOffset, &frameCount, sizeof(frameCount));
@@ -400,7 +401,7 @@ TEST(FarFormCache, TheHeaderReadReadsNoMap)
     std::ifstream in(path, std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    constexpr std::size_t kHeaderBytes = 28 + 72 + 24;
+    constexpr std::size_t kHeaderBytes = 28 + 80 + 24;
     const std::size_t length = kHeaderBytes + written.Combination.Materials.size() * GUID::kSize;
     ASSERT_LT(length, bytes.size());
     const fs::path cut = dir.Path() / "header.gefar";
@@ -677,7 +678,7 @@ TEST(FarFormCache, ATruncatedMatchRecordIsCorrupt)
     in.close();
     // Magic, version, model, material count, two materials, four key rows, the layout: the record follows, with
     // five fields before its size count and 32 bytes per size.
-    constexpr std::size_t kRecordOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8 + 3 * 4 + 7 * 4;
+    constexpr std::size_t kRecordOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8 + 5 * 4 + 7 * 4;
     constexpr std::size_t kSizeCountOffset = kRecordOffset + 5 * 4;
     constexpr std::size_t kRecordEnd = kSizeCountOffset + 4 + 2 * 32;
     ASSERT_LT(kRecordEnd, bytes.size());
@@ -1416,10 +1417,23 @@ TEST(FarRepresentationCache, RoundTripsTightHalfExtentsAndReadsVersionEightFallb
     std::ifstream in(path, std::ios::binary);
     std::string legacy((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
+    const uint32 version9 = 9u;
+    std::memcpy(legacy.data() + sizeof(uint32), &version9, sizeof(version9));
+    // v10 stores FrameWidth, FrameHeight (2 * uint32) immediately after HalfExtents (3 * float).
+    constexpr std::size_t kHalfExtentsOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8 + 3 * 4 + 4 * 4;
+    std::string v9Bytes = legacy;
+    v9Bytes.erase(kHalfExtentsOffset + 3 * sizeof(float), 2 * sizeof(uint32));
+    const fs::path v9Path = dir.Path() / "v9_compat.gefar";
+    WriteBytes(v9Path, v9Bytes);
+
+    FarFormFile readV9;
+    ASSERT_EQ(ReadFarFormFile(v9Path, written.Model, written.Combination, &written.Key, readV9), FarFormStatus::Hit);
+    EXPECT_EQ(readV9.Layout.EffectiveFrameWidth(), written.Layout.FrameSize);
+    EXPECT_EQ(readV9.Layout.EffectiveFrameHeight(), written.Layout.FrameSize);
+
     const uint32 version8 = 8u;
     std::memcpy(legacy.data() + sizeof(uint32), &version8, sizeof(version8));
-    constexpr std::size_t kHalfExtentsOffset = 4 + 4 + 16 + 4 + 2 * 16 + 4 * 8 + 3 * 4 + 4 * 4;
-    legacy.erase(kHalfExtentsOffset, 3 * sizeof(float));
+    legacy.erase(kHalfExtentsOffset, 3 * sizeof(float) + 2 * sizeof(uint32));
     const fs::path v8Path = dir.Path() / "v8.gefar";
     WriteBytes(v8Path, legacy);
 
@@ -1444,4 +1458,94 @@ TEST(FarRepresentationCache, RoundTripsTightHalfExtentsAndReadsVersionEightFallb
     invalid.HalfExtents.z = invalid.SphereRadius * 1.05f;
     EXPECT_FALSE(IsValidFarFormLayout(invalid));
     EXPECT_FALSE(invalid.HasTightHalfExtents());
+}
+
+TEST(FarFormCache, CroppedRectangularDimensionsAndVersionTenFinishRoundTrip)
+{
+    TestUtils::ScopedTempDir dir(TestUtils::MakeUniqueTempDirectory("ge-far-cache-rect"));
+
+    // Tall narrow conifer: 2m horizontal radius, 12m vertical half-extent -> ~12.17m sphere radius.
+    const FarCroppedFrameDimensions narrow = ComputeFarCroppedFrameDimensions(128u, 16u, 12.17f, 2.0f, 12.0f);
+    EXPECT_EQ(narrow.Width, 32u);
+    EXPECT_EQ(narrow.Height, 128u);
+
+    // Spherical/wide canopy keeps full square frame dimensions.
+    const FarCroppedFrameDimensions spherical = ComputeFarCroppedFrameDimensions(128u, 16u, 10.0f, 10.0f, 10.0f);
+    EXPECT_EQ(spherical.Width, 128u);
+    EXPECT_EQ(spherical.Height, 128u);
+
+    FarFormLayout rect;
+    rect.FrameCount = 2u;
+    rect.FrameSize = 32u;
+    rect.FrameWidth = 16u;
+    rect.FrameHeight = 32u;
+    rect.MipCount = FarFormMipCount(rect.FrameWidth, rect.FrameHeight);
+    EXPECT_EQ(rect.MipCount, 3u); // 16x32 -> 8x16 -> 4x8
+    rect.SphereCenter = Mathematics::Vector3(0.0f, 0.0f, 0.0f);
+    rect.SphereRadius = 2.0f;
+    rect.HalfExtents = Mathematics::Vector3(0.4f, 1.9f, 0.4f);
+
+    FarFormLayout square = rect;
+    square.FrameWidth = 32u;
+    square.FrameHeight = 32u;
+    square.MipCount = FarFormMipCount(32u);
+    EXPECT_EQ(FarFormAtlasLevelBytes(rect, 0u), FarFormAtlasLevelBytes(square, 0u) / 2u);
+
+    // Round-trip rectangular maps built by FarFormFinish.
+    ASSERT_TRUE(IsTextureCookEncoderAvailable()) << "block encoder required for FarFormFinish rectangular test";
+    const uint32 sw = rect.FrameWidth * FarFormFinish::kSupersample;
+    const uint32 sh = rect.FrameHeight * FarFormFinish::kSupersample;
+    const uint32 rowSamples = rect.FrameCount * sw * sh;
+    Vector<uint8> color(rowSamples * 4u, 0u);
+    Vector<uint8> normalDepth(rowSamples * 8u, 0u);
+    Vector<uint8> surface(rowSamples * 4u, 0u);
+    for (uint32 col = 0; col < rect.FrameCount; ++col)
+    {
+        for (uint32 y = 4u; y + 4u < sh; ++y)
+            for (uint32 x = 4u; x + 4u < sw; ++x)
+            {
+                const std::size_t idx = static_cast<std::size_t>(y) * (rect.FrameCount * sw) + col * sw + x;
+                color[idx * 4u + 0u] = 100u;
+                color[idx * 4u + 1u] = 180u;
+                color[idx * 4u + 2u] = 80u;
+                color[idx * 4u + 3u] = 255u;
+                const uint16 zero = Mathematics::FloatToHalf(0.0f);
+                const uint16 one = Mathematics::FloatToHalf(1.0f);
+                const uint16 halfDepth = Mathematics::FloatToHalf(0.5f);
+                std::memcpy(normalDepth.data() + idx * 8u + 0u, &zero, 2u);
+                std::memcpy(normalDepth.data() + idx * 8u + 2u, &zero, 2u);
+                std::memcpy(normalDepth.data() + idx * 8u + 4u, &one, 2u);
+                std::memcpy(normalDepth.data() + idx * 8u + 6u, &halfDepth, 2u);
+                surface[idx * 4u + 0u] = 200u;
+                surface[idx * 4u + 2u] = 220u;
+            }
+    }
+    FarFormFinish finish(rect);
+    for (uint32 row = 0; row < rect.FrameCount; ++row)
+        ASSERT_TRUE(finish.AddStrip(row, color, normalDepth, surface));
+    ASSERT_TRUE(finish.IsComplete());
+
+    FarFormFile written;
+    written.Model = kModel;
+    written.Combination.Materials = {kBark};
+    written.Layout = rect;
+    written.Key = {ComputeFarIdentityHash(written.Model, written.Combination), 0x11u, 0x22u,
+                   ComputeFarConfigHash(rect, 0u, 0u, kFarMatchLadder, FarLevelReference{})};
+    Vector<uint32> emptyFrames;
+    std::chrono::steady_clock::duration encodeTime{};
+    std::string error;
+    ASSERT_TRUE(finish.Finish(nullptr, written.Maps, emptyFrames, encodeTime, error)) << error;
+    EXPECT_TRUE(emptyFrames.empty());
+
+    const fs::path path = dir.Path() / "rect_v10.gefar";
+    ASSERT_TRUE(WriteFarFormFile(path, written));
+
+    FarFormFile read;
+    ASSERT_EQ(ReadFarFormFile(path, written.Model, written.Combination, &written.Key, read), FarFormStatus::Hit);
+    EXPECT_EQ(read.Layout.FrameSize, 32u);
+    EXPECT_EQ(read.Layout.FrameWidth, 16u);
+    EXPECT_EQ(read.Layout.FrameHeight, 32u);
+    EXPECT_EQ(read.Layout.MipCount, 3u);
+    EXPECT_EQ(read.Maps.Map0[0].size(), FarFormAtlasLevelBytes(rect, 0u));
+    EXPECT_EQ(CheckFarFormFile(path, written.Model, written.Combination, &written.Key).Status, FarFormStatus::Hit);
 }
