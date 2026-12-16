@@ -442,6 +442,8 @@ static bool ParseJsonMaterial(const nlohmann::json& j, MaterialDocument& outDoc,
     std::string vmWrapMode = "Clamp";
     reader.Read(j, "virtualMaterialWrapMode", vmWrapMode);
     outDoc.virtualMaterialWrapMode = MaterialVirtualWrapModeFromString(vmWrapMode);
+    outDoc.proceduralMaterialGraph.clear();
+    reader.Read(j, "proceduralMaterialGraph", outDoc.proceduralMaterialGraph);
 
     ParseProperties(j, outDoc, reader);
 
@@ -821,6 +823,8 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
         j["virtualMaterialBundleId"] = doc.virtualMaterialBundleId;
     if (doc.virtualMaterialWrapMode != MaterialVirtualWrapMode::Clamp)
         j["virtualMaterialWrapMode"] = MaterialVirtualWrapModeToString(doc.virtualMaterialWrapMode);
+    if (!doc.proceduralMaterialGraph.empty())
+        j["proceduralMaterialGraph"] = doc.proceduralMaterialGraph;
 
     // Omitted when empty so existing (keyword-free) materials stay byte-identical.
     if (!doc.graphPropertyOverrides.empty())

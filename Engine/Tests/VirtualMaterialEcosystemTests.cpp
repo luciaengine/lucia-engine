@@ -6,10 +6,13 @@
 #include "Engine/Build/GameConfig.h"
 #include "Engine/Build/VirtualMaterialPackageCook.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "FileSystem/SharedFileRead.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
+#include "ProceduralMaterial/MaterialGraphPresets.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Materials/MaterialBuildService.h"
 #include "Rendering/Materials/MaterialDocument.h"
@@ -22,6 +25,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -295,4 +299,140 @@ TEST(VirtualMaterialEcosystemTests, DdgiHwTraceShaderCompilesWithVirtualMaterial
     EXPECT_EQ(b22->Name, "ge_virtualMaterialNormalPoolTex");
     EXPECT_EQ(b23->Name, "ge_virtualMaterialOrmPoolTex");
     EXPECT_EQ(b24->Name, "ge_virtualMaterialSampler");
+}
+
+TEST(VirtualMaterialEcosystemTests, CookVirtualMaterialBundleDirectlyFromProceduralGraph)
+{
+    TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("vmat_proc_direct")};
+    const fs::path graphPath = temp.Path() / "brick_wall.matgraph.json";
+    const fs::path vmatPath = temp.Path() / "out" / "brick_wall.vmat";
+
+    const ProceduralMaterial::MaterialGraphDocument graphDoc =
+        ProceduralMaterial::BuildProceduralMaterialPreset(
+            ProceduralMaterial::ProceduralMaterialPreset::BrickWall, 128u, 7u);
+    WriteTextFile(graphPath, ProceduralMaterial::SerializeMaterialGraphJson(graphDoc));
+
+    VirtualMaterialProceduralCookRequest req{};
+    req.BundleId = 91u;
+    req.GraphJsonPath = graphPath;
+    req.OutputVmatPath = vmatPath;
+    req.Encoding = PageStreaming::VirtualMaterialEncoding::Bc7Bc5;
+    req.WrapMode = PageStreaming::VirtualMaterialWrapMode::Repeat;
+    req.FallbackToRgba8 = true;
+    req.Parallel = true;
+
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundleFromProceduralGraphFile(req, err)) << err;
+    ASSERT_TRUE(fs::exists(vmatPath));
+
+    // Confirm zero intermediate PNG files were written anywhere inside the temp output directory.
+    for (const auto& entry : fs::recursive_directory_iterator(temp.Path()))
+    {
+        EXPECT_NE(entry.path().extension(), ".png") << entry.path().string();
+    }
+
+    PageStreaming::VirtualMaterialBundleHeader hdr{};
+    ASSERT_TRUE(PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(vmatPath, hdr, err)) << err;
+    EXPECT_EQ(hdr.BundleId, 91u);
+    EXPECT_EQ(hdr.BaseWidth, 128u);
+    EXPECT_EQ(hdr.BaseHeight, 128u);
+    EXPECT_EQ(hdr.WrapMode, PageStreaming::VirtualMaterialWrapMode::Repeat);
+    EXPECT_GE(hdr.MipCount, 1u);
+    EXPECT_GE(hdr.Directory.size(), 1u);
+}
+
+TEST(VirtualMaterialEcosystemTests, StageVirtualMaterialBundleCooksSupportsProceduralGraphWithoutPngs)
+{
+    TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("vmat_proc_pkg")};
+    const fs::path sourceRoot = temp.Path() / "Project";
+    const fs::path assetsRoot = sourceRoot / "Assets";
+    const fs::path contentRoot = temp.Path() / "PackageContent";
+
+    const fs::path graphPath = assetsRoot / "Materials" / "Procedural" / "cobble.matgraph.json";
+    const fs::path matPath = assetsRoot / "Materials" / "cobble.material";
+    const GUID matGuid = GUID::Derive(GUID::Null(), "vmat-proc-mat");
+
+    const ProceduralMaterial::MaterialGraphDocument graph64 =
+        ProceduralMaterial::BuildProceduralMaterialPreset(
+            ProceduralMaterial::ProceduralMaterialPreset::Cobblestone, 64u, 11u);
+    WriteTextFile(graphPath, ProceduralMaterial::SerializeMaterialGraphJson(graph64));
+
+    MaterialDocument defaultDoc{};
+    EXPECT_FALSE(SerializeMaterialDocument(defaultDoc).contains("proceduralMaterialGraph"));
+
+    MaterialDocument matDoc{};
+    matDoc.materialName = "ProceduralCobble";
+    matDoc.lightingModel = "StandardPBR";
+    matDoc.proceduralMaterialGraph = "Materials/Procedural/cobble.matgraph.json";
+    matDoc.virtualMaterialBundle = "Materials/cobble.vmat";
+    matDoc.virtualMaterialBundleId = 88u;
+    matDoc.virtualMaterialWrapMode = MaterialVirtualWrapMode::Repeat;
+    const nlohmann::json serializedMat = SerializeMaterialDocument(matDoc);
+    EXPECT_EQ(serializedMat.value("proceduralMaterialGraph", ""),
+              "Materials/Procedural/cobble.matgraph.json");
+    WriteTextFile(matPath, serializedMat.dump(2));
+
+    ByteBuffer matRaw;
+    ASSERT_TRUE(ReadFileBytesShared(matPath, matRaw));
+    MaterialAsset parsedAsset(matGuid, matPath);
+    ASSERT_TRUE(parsedAsset.LoadFromData(matRaw));
+    EXPECT_EQ(parsedAsset.GetDocument().proceduralMaterialGraph,
+              "Materials/Procedural/cobble.matgraph.json");
+
+    AssetManager manager;
+    ASSERT_TRUE(manager.Initialize());
+
+    AssetManifest manifest;
+    manifest.entries.push_back({matGuid, AssetType::Material, matPath,
+                                fs::path("Assets") / "Materials" / "cobble.material", 0, "project"});
+
+    VirtualMaterialPackageCookStats firstStats{};
+    std::string cookError;
+    ASSERT_TRUE(StageVirtualMaterialBundleCooks(contentRoot, manifest, manager.GetRegistry(), {},
+                                                firstStats, cookError))
+        << cookError;
+    EXPECT_EQ(firstStats.MaterialsChecked, 1u);
+    EXPECT_EQ(firstStats.BundlesCooked, 1u);
+    EXPECT_EQ(firstStats.BundlesReused, 0u);
+
+    const fs::path stagedVmat = contentRoot / "Assets" / "Materials" / "cobble.vmat";
+    ASSERT_TRUE(fs::exists(stagedVmat));
+
+    PageStreaming::VirtualMaterialBundleHeader hdr64{};
+    std::string hdrErr;
+    ASSERT_TRUE(PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(stagedVmat, hdr64, hdrErr))
+        << hdrErr;
+    EXPECT_EQ(hdr64.BundleId, 88u);
+    EXPECT_EQ(hdr64.BaseWidth, 64u);
+    EXPECT_EQ(hdr64.BaseHeight, 64u);
+    EXPECT_EQ(hdr64.WrapMode, PageStreaming::VirtualMaterialWrapMode::Repeat);
+
+    VirtualMaterialPackageCookStats secondStats{};
+    ASSERT_TRUE(StageVirtualMaterialBundleCooks(contentRoot, manifest, manager.GetRegistry(), {},
+                                                secondStats, cookError))
+        << cookError;
+    EXPECT_EQ(secondStats.BundlesCooked, 0u);
+    EXPECT_EQ(secondStats.BundlesReused, 1u);
+
+    // Updating the procedural graph invalidates the staged cache and re-cooks directly at the new size.
+    const ProceduralMaterial::MaterialGraphDocument graph128 =
+        ProceduralMaterial::BuildProceduralMaterialPreset(
+            ProceduralMaterial::ProceduralMaterialPreset::Cobblestone, 128u, 11u);
+    WriteTextFile(graphPath, ProceduralMaterial::SerializeMaterialGraphJson(graph128));
+    std::error_code ec;
+    fs::last_write_time(graphPath, fs::last_write_time(stagedVmat) + std::chrono::seconds(2), ec);
+
+    VirtualMaterialPackageCookStats thirdStats{};
+    ASSERT_TRUE(StageVirtualMaterialBundleCooks(contentRoot, manifest, manager.GetRegistry(), {},
+                                                thirdStats, cookError))
+        << cookError;
+    EXPECT_EQ(thirdStats.BundlesCooked, 1u);
+
+    PageStreaming::VirtualMaterialBundleHeader hdr128{};
+    ASSERT_TRUE(PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(stagedVmat, hdr128, hdrErr))
+        << hdrErr;
+    EXPECT_EQ(hdr128.BaseWidth, 128u);
+    EXPECT_EQ(hdr128.BaseHeight, 128u);
+
+    manager.Shutdown();
 }

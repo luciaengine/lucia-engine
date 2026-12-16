@@ -3,6 +3,7 @@
 #include "ProceduralMaterial/MaterialGraphCompiler.h"
 #include "ProceduralMaterial/MaterialGraphEvaluator.h"
 #include "ProceduralMaterial/MaterialGraphExporter.h"
+#include "ProceduralMaterial/MaterialGraphPresets.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -301,4 +302,62 @@ TEST(ProceduralMaterialExporterTest, BakeMaterialGraphFileRoundTripAndMissingFil
     EXPECT_EQ(3u, exported.WrittenTextures.size());
 
     std::filesystem::remove_all(dir);
+}
+
+TEST(ProceduralMaterialPresetsTest, BuiltInPresetsCompileRoundTripAndPackVirtualPlanes)
+{
+    const auto presets = ListProceduralMaterialPresets();
+    ASSERT_GE(presets.size(), 5u);
+
+    for (const ProceduralMaterialPresetInfo& info : presets)
+    {
+        ProceduralMaterialPreset byKey{};
+        EXPECT_TRUE(TryParseProceduralMaterialPreset(info.Key, byKey));
+        EXPECT_EQ(info.Preset, byKey);
+
+        ProceduralMaterialPreset byName{};
+        EXPECT_TRUE(TryParseProceduralMaterialPreset(info.DisplayName, byName));
+        EXPECT_EQ(info.Preset, byName);
+
+        const MaterialGraphDocument doc = BuildProceduralMaterialPreset(info.Preset, 64u, 42u);
+        const std::string jsonText = SerializeMaterialGraphJson(doc);
+        ASSERT_FALSE(jsonText.empty());
+
+        CompiledMaterialGraph compiled;
+        std::string err;
+        ASSERT_TRUE(CompileMaterialGraphJson(jsonText, compiled, err))
+            << "Failed compiling preset '" << info.Key << "': " << err;
+        EXPECT_EQ(64u, compiled.Size);
+
+        BakedMaterialOutputs bakedA;
+        ASSERT_TRUE(EvaluateMaterialGraph(compiled, bakedA));
+        BakedMaterialOutputs bakedB;
+        ASSERT_TRUE(EvaluateMaterialGraph(compiled, bakedB));
+        EXPECT_EQ(bakedA.BaseColor.Data, bakedB.BaseColor.Data);
+        EXPECT_EQ(bakedA.Normal.Data, bakedB.Normal.Data);
+
+        PackedVirtualMaterialPlanes planesA{};
+        ASSERT_TRUE(PackBakedMaterialToVirtualPlanes(bakedA, compiled.Material, planesA, err))
+            << err;
+        EXPECT_EQ(64u, planesA.Width);
+        EXPECT_EQ(64u, planesA.Height);
+        constexpr size_t kExpectedBytes = 64u * 64u * 4u;
+        EXPECT_EQ(kExpectedBytes, planesA.AlbedoSrgbRgba8.size());
+        EXPECT_EQ(kExpectedBytes, planesA.NormalLinearRgba8.size());
+        EXPECT_EQ(kExpectedBytes, planesA.OrmLinearRgba8.size());
+
+        // Verify non-trivial RGB variation across the generated surface.
+        bool hasAlbedoVariation = false;
+        for (size_t i = 4u; i < kExpectedBytes; i += 4u)
+        {
+            if (planesA.AlbedoSrgbRgba8[i] != planesA.AlbedoSrgbRgba8[0] ||
+                planesA.AlbedoSrgbRgba8[i + 1u] != planesA.AlbedoSrgbRgba8[1] ||
+                planesA.AlbedoSrgbRgba8[i + 2u] != planesA.AlbedoSrgbRgba8[2])
+            {
+                hasAlbedoVariation = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(hasAlbedoVariation) << "Preset '" << info.Key << "' produced flat albedo";
+    }
 }

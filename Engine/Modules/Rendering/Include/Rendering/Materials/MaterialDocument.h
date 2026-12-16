@@ -223,6 +223,9 @@ struct MaterialDocument
     uint32_t virtualMaterialBundleId = 0;
     MaterialVirtualWrapMode virtualMaterialWrapMode = MaterialVirtualWrapMode::Clamp;
 
+    // Procedural material graph (.matgraph.json) source path.
+    std::string proceduralMaterialGraph;
+
     // Public shader-graph properties that use aliased material keys (e.g. uRimColor
     // stored in flipbookColumns/Rows/Fps). Drives inspector labels and hides the
     // aliased keys from the built-in property list.

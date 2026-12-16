@@ -74,6 +74,90 @@ bool WriteMetallicRoughnessPng(const std::filesystem::path& path, uint32 size,
 
 } // namespace
 
+bool PackBakedMaterialToVirtualPlanes(const BakedMaterialOutputs& maps,
+                                      const MaterialBakeSettings& defaults,
+                                      PackedVirtualMaterialPlanes& outPlanes,
+                                      std::string& outError)
+{
+    outError.clear();
+    if (maps.Size == 0u)
+    {
+        outError = "PackBakedMaterialToVirtualPlanes: evaluated map size must be non-zero";
+        return false;
+    }
+
+    const uint32 size = maps.Size;
+    const size_t pixelCount = static_cast<size_t>(size) * size;
+    const size_t byteCount = pixelCount * 4u;
+
+    outPlanes.Width = size;
+    outPlanes.Height = size;
+    outPlanes.AlbedoSrgbRgba8.resize(byteCount);
+    outPlanes.NormalLinearRgba8.resize(byteCount);
+    outPlanes.OrmLinearRgba8.resize(byteCount);
+
+    const uint8 defAlbedoR = LinearToSrgbByte(defaults.BaseColor.r);
+    const uint8 defAlbedoG = LinearToSrgbByte(defaults.BaseColor.g);
+    const uint8 defAlbedoB = LinearToSrgbByte(defaults.BaseColor.b);
+    const uint8 defAlbedoA = LinearToByte(defaults.BaseColor.a * defaults.Alpha);
+    const uint8 defRough = LinearToByte(defaults.Roughness);
+    const uint8 defMetal = LinearToByte(defaults.Metallic);
+
+    const bool hasBase = !maps.BaseColor.Empty();
+    const bool hasNormal = !maps.Normal.Empty();
+    const bool hasOcclusion = !maps.Occlusion.Empty();
+    const bool hasRoughness = !maps.Roughness.Empty();
+    const bool hasMetallic = !maps.Metallic.Empty();
+
+    for (uint32 y = 0u; y < size; ++y)
+    {
+        for (uint32 x = 0u; x < size; ++x)
+        {
+            const size_t dst = (static_cast<size_t>(y) * size + x) * 4u;
+            if (hasBase)
+            {
+                const ColorLinear c = maps.BaseColor.ColorAt(x, y);
+                outPlanes.AlbedoSrgbRgba8[dst + 0u] = LinearToSrgbByte(c.r);
+                outPlanes.AlbedoSrgbRgba8[dst + 1u] = LinearToSrgbByte(c.g);
+                outPlanes.AlbedoSrgbRgba8[dst + 2u] = LinearToSrgbByte(c.b);
+                outPlanes.AlbedoSrgbRgba8[dst + 3u] = LinearToByte(c.a);
+            }
+            else
+            {
+                outPlanes.AlbedoSrgbRgba8[dst + 0u] = defAlbedoR;
+                outPlanes.AlbedoSrgbRgba8[dst + 1u] = defAlbedoG;
+                outPlanes.AlbedoSrgbRgba8[dst + 2u] = defAlbedoB;
+                outPlanes.AlbedoSrgbRgba8[dst + 3u] = defAlbedoA;
+            }
+
+            if (hasNormal)
+            {
+                const ColorLinear n = maps.Normal.ColorAt(x, y);
+                outPlanes.NormalLinearRgba8[dst + 0u] = LinearToByte(n.r);
+                outPlanes.NormalLinearRgba8[dst + 1u] = LinearToByte(n.g);
+                outPlanes.NormalLinearRgba8[dst + 2u] = LinearToByte(n.b);
+                outPlanes.NormalLinearRgba8[dst + 3u] = 255u;
+            }
+            else
+            {
+                outPlanes.NormalLinearRgba8[dst + 0u] = 128u;
+                outPlanes.NormalLinearRgba8[dst + 1u] = 128u;
+                outPlanes.NormalLinearRgba8[dst + 2u] = 255u;
+                outPlanes.NormalLinearRgba8[dst + 3u] = 255u;
+            }
+
+            outPlanes.OrmLinearRgba8[dst + 0u] =
+                hasOcclusion ? LinearToByte(maps.Occlusion.ValueAt(x, y)) : 255u;
+            outPlanes.OrmLinearRgba8[dst + 1u] =
+                hasRoughness ? LinearToByte(maps.Roughness.ValueAt(x, y)) : defRough;
+            outPlanes.OrmLinearRgba8[dst + 2u] =
+                hasMetallic ? LinearToByte(maps.Metallic.ValueAt(x, y)) : defMetal;
+            outPlanes.OrmLinearRgba8[dst + 3u] = 255u;
+        }
+    }
+    return true;
+}
+
 bool ExportMaterialGraph(const CompiledMaterialGraph& graph, const std::filesystem::path& outputDir,
                          std::string_view baseName, ExportedMaterialFiles& outFiles,
                          std::string& outError, const MaterialEvalOptions& options)

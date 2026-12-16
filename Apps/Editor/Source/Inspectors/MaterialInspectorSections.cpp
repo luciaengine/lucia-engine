@@ -19,6 +19,7 @@
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Logger/Logger.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
+#include "ProceduralMaterial/MaterialGraphPresets.h"
 #include "Rendering/Materials/MaterialAlphaMode.h"
 #include "Rendering/Materials/MaterialBlend/MaterialBlend.h"
 #include "Rendering/Materials/MaterialDocument.h"
@@ -37,6 +38,8 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -394,7 +397,8 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
     if (!parent || !mat)
         return;
 
-    const bool expanded = !doc.virtualMaterialBundle.empty();
+    const bool expanded =
+        !doc.virtualMaterialBundle.empty() || !doc.proceduralMaterialGraph.empty();
     std::unique_ptr<Foldout> section = MakeMaterialSection("Virtual Material", expanded);
     UIElement* content = section->GetContentContainer();
 
@@ -413,6 +417,65 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
                 updated.virtualMaterialBundleId = 0u;
             if (saveDoc)
                 saveDoc(updated, "Edit Virtual Material Bundle", "Bundle (.vmat)");
+        });
+    }
+
+    constexpr const char* kProcGraphTooltip =
+        "Optional asset-relative .matgraph.json procedural material graph cooked directly to .vmat.";
+    if (TextField* procField = InspectorUI::AddTextRow(
+            content, "Procedural Graph", doc.proceduralMaterialGraph, kProcGraphTooltip))
+    {
+        procField->SetOnValueChanged([doc, saveDoc](const std::string& value)
+        {
+            if (value == doc.proceduralMaterialGraph)
+                return;
+            MaterialDocument updated = doc;
+            updated.proceduralMaterialGraph = value;
+            if (saveDoc)
+                saveDoc(updated, "Edit Procedural Material Graph", "Procedural Graph");
+        });
+    }
+
+    struct ProceduralBakeUiState
+    {
+        ProceduralMaterial::ProceduralMaterialPreset Preset =
+            ProceduralMaterial::ProceduralMaterialPreset::BrickWall;
+        uint32_t Resolution = 1024u;
+    };
+    auto bakeUi = std::make_shared<ProceduralBakeUiState>();
+
+    std::vector<Dropdown::Option> presetOptions;
+    for (const auto& info : ProceduralMaterial::ListProceduralMaterialPresets())
+        presetOptions.push_back({std::string(info.Key), std::string(info.DisplayName)});
+    if (Dropdown* presetDropdown = InspectorUI::AddDropdownRow(
+            content, "Procedural Preset", presetOptions, 0,
+            "Starter PBR procedural graph generated if no Procedural Graph file is assigned."))
+    {
+        presetDropdown->SetOnValueChanged([bakeUi](const std::string& value)
+        {
+            ProceduralMaterial::ProceduralMaterialPreset parsed{};
+            if (ProceduralMaterial::TryParseProceduralMaterialPreset(value, parsed))
+                bakeUi->Preset = parsed;
+        });
+    }
+
+    std::vector<Dropdown::Option> resOptions{
+        {"512", "512 x 512"},
+        {"1024", "1024 x 1024"},
+        {"2048", "2048 x 2048"},
+    };
+    if (Dropdown* resDropdown = InspectorUI::AddDropdownRow(
+            content, "Bake Resolution", resOptions, 1,
+            "Output texture resolution when baking a procedural graph directly into .vmat."))
+    {
+        resDropdown->SetOnValueChanged([bakeUi](const std::string& value)
+        {
+            if (value == "512")
+                bakeUi->Resolution = 512u;
+            else if (value == "2048")
+                bakeUi->Resolution = 2048u;
+            else
+                bakeUi->Resolution = 1024u;
         });
     }
 
@@ -560,6 +623,113 @@ void AddMaterialVirtualMaterialSection(UIElement* parent, MaterialAsset* mat, co
             }))
     {
         cookBtn->AddClass("inspector-button");
+    }
+
+    if (Button* procBakeBtn = InspectorUI::AddActionButton(
+            content, "material-vmat-proc-action-row", "Bake Procedural -> .vmat",
+            [mat, doc, saveDoc, statusLine, bakeUi]()
+            {
+                namespace fs = std::filesystem;
+                AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+                fs::path assetRoot = EngineCore::GetInstance().GetAssetManager().GetAssetRoot();
+                if (assetRoot.empty())
+                    assetRoot = registry.GetAssetRoot();
+
+                const std::string stem = (mat && !mat->GetPath().empty())
+                                             ? mat->GetPath().stem().string()
+                                             : std::string("procedural");
+
+                std::string graphRel = doc.proceduralMaterialGraph;
+                fs::path graphAbs;
+                if (!graphRel.empty())
+                    graphAbs = ResolveVmatOutputPath(assetRoot, graphRel);
+
+                std::error_code ec;
+                if (graphAbs.empty() || !fs::exists(graphAbs, ec) || ec)
+                {
+                    graphRel = "Materials/Procedural/" + stem + ".matgraph.json";
+                    graphAbs = ResolveVmatOutputPath(assetRoot, graphRel);
+                    if (graphAbs.has_parent_path())
+                        fs::create_directories(graphAbs.parent_path(), ec);
+                    const ProceduralMaterial::MaterialGraphDocument presetDoc =
+                        ProceduralMaterial::BuildProceduralMaterialPreset(bakeUi->Preset,
+                                                                          bakeUi->Resolution, 1u);
+                    const std::string jsonText =
+                        ProceduralMaterial::SerializeMaterialGraphJson(presetDoc);
+                    std::ofstream out(graphAbs, std::ios::binary | std::ios::trunc);
+                    if (!out.is_open())
+                    {
+                        if (statusLine)
+                            statusLine->SetText("Procedural bake failed: could not write graph");
+                        return;
+                    }
+                    out.write(jsonText.data(), static_cast<std::streamsize>(jsonText.size()));
+                    if (!out.good())
+                    {
+                        if (statusLine)
+                            statusLine->SetText("Procedural bake failed: error writing graph");
+                        return;
+                    }
+                }
+
+                const std::string bundleRel = !doc.virtualMaterialBundle.empty()
+                                                  ? doc.virtualMaterialBundle
+                                                  : DeriveDefaultVmatRelativePath(mat, assetRoot);
+                const fs::path outVmat = ResolveVmatOutputPath(assetRoot, bundleRel);
+                const uint32_t bundleId = doc.virtualMaterialBundleId != 0u
+                                              ? doc.virtualMaterialBundleId
+                                              : NonZeroVirtualMaterialBundleId(mat->GetGUID(), bundleRel);
+
+                const bool hadExistingBundle = !doc.virtualMaterialBundle.empty();
+                const MaterialVirtualWrapMode effectiveWrap =
+                    hadExistingBundle ? doc.virtualMaterialWrapMode : MaterialVirtualWrapMode::Repeat;
+
+                const Rendering::VirtualMaterialProjectSettings vmSettings =
+                    LoadProjectVirtualMaterialSettings(EngineCore::GetInstance().GetWorkspaceRoot());
+
+                Engine::Renderer::VirtualMaterialProceduralCookRequest req{};
+                req.BundleId = bundleId;
+                req.GraphJsonPath = graphAbs;
+                req.OutputVmatPath = outVmat;
+                req.SizeOverride = bakeUi->Resolution;
+                req.Encoding = vmSettings.Encoding;
+                req.WrapMode = effectiveWrap == MaterialVirtualWrapMode::Repeat
+                                   ? PageStreaming::VirtualMaterialWrapMode::Repeat
+                                   : PageStreaming::VirtualMaterialWrapMode::Clamp;
+                req.FallbackToRgba8 = true;
+                req.JobPool = EngineCore::GetInstance().FindJobSystem();
+                req.Parallel = true;
+
+                std::string cookErr;
+                if (!Engine::Renderer::CookVirtualMaterialBundleFromProceduralGraphFile(req,
+                                                                                         cookErr))
+                {
+                    if (statusLine)
+                        statusLine->SetText("Procedural bake failed: " + cookErr);
+                    Logger::Log::Error("MaterialInspector: failed procedural bake '{}': {}",
+                                       outVmat.string(), cookErr);
+                    return;
+                }
+
+                if (statusLine)
+                {
+                    statusLine->SetText(
+                        std::format("Baked {} ({}px) -> {}", graphRel, bakeUi->Resolution, bundleRel));
+                }
+
+                MaterialDocument updated = doc;
+                updated.proceduralMaterialGraph = graphRel;
+                updated.virtualMaterialBundle = bundleRel;
+                updated.virtualMaterialBundleId = bundleId;
+                updated.virtualMaterialWrapMode = effectiveWrap;
+                if (saveDoc)
+                {
+                    saveDoc(updated, "Bake Procedural Material to .vmat",
+                            "Bake Procedural -> .vmat");
+                }
+            }))
+    {
+        procBakeBtn->AddClass("inspector-button");
     }
 
     InspectorUI::AddControl(parent, std::move(section));

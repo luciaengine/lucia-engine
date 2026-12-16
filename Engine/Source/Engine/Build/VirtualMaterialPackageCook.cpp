@@ -103,6 +103,30 @@ fs::path ResolveMaterialTextureFile(const MaterialDocument& doc, const char* slo
     return {};
 }
 
+fs::path ResolveProceduralGraphFile(const MaterialDocument& doc, const fs::path& assetRoot,
+                                    const AssetRegistry& registry)
+{
+    if (doc.proceduralMaterialGraph.empty())
+        return {};
+
+    const fs::path raw(doc.proceduralMaterialGraph);
+    std::error_code ec;
+    if (raw.is_absolute() && fs::exists(raw, ec) && !ec)
+        return raw;
+    if (!assetRoot.empty())
+    {
+        const fs::path normalized = raw.lexically_normal();
+        const std::string gen = normalized.generic_string();
+        const fs::path rel = gen.rfind("Assets/", 0u) == 0u ? fs::path(gen.substr(7u)) : normalized;
+        if (fs::exists(assetRoot / rel, ec) && !ec)
+            return assetRoot / rel;
+    }
+    const fs::path resolved = registry.ResolveRelativeAssetPath(raw);
+    if (!resolved.empty() && fs::exists(resolved, ec) && !ec)
+        return resolved;
+    return {};
+}
+
 fs::path ResolveStagedVmatPath(const fs::path& contentRoot, const std::string& virtualBundlePath)
 {
     const fs::path raw(virtualBundlePath);
@@ -226,13 +250,35 @@ bool StageVirtualMaterialBundleCooks(const fs::path& contentRoot,
         if (orm.empty())
             orm = ResolveMaterialTextureFile(doc, "metallicMap", assetRoot, manifest, registry);
 
+        const fs::path proceduralGraph = ResolveProceduralGraphFile(doc, assetRoot, registry);
         const PageStreaming::VirtualMaterialWrapMode expectedWrapMode =
             ToPageStreamingWrapMode(doc.virtualMaterialWrapMode);
-        const fs::path sourceDeps[3]{albedo, normal, orm};
+        const fs::path sourceDeps[4]{albedo, normal, orm, proceduralGraph};
         if (IsUpToDateStagedBundle(stagedVmat, entry.sourcePath, sourceDeps, bundleId,
                                    expectedWrapMode))
         {
             ++stats.BundlesReused;
+            continue;
+        }
+
+        if (!proceduralGraph.empty())
+        {
+            Engine::Renderer::VirtualMaterialProceduralCookRequest procReq{};
+            procReq.BundleId = bundleId;
+            procReq.GraphJsonPath = proceduralGraph;
+            procReq.OutputVmatPath = stagedVmat;
+            procReq.Encoding = PageStreaming::VirtualMaterialEncoding::Bc7Bc5;
+            procReq.WrapMode = expectedWrapMode;
+            procReq.FallbackToRgba8 = true;
+            procReq.JobPool = EngineCore::GetInstance().FindJobSystem();
+            procReq.Parallel = true;
+            std::string cookErr;
+            if (!Engine::Renderer::CookVirtualMaterialBundleFromProceduralGraphFile(procReq, cookErr))
+            {
+                error = PathToUtf8(entry.outputPath) + ": " + cookErr;
+                return false;
+            }
+            ++stats.BundlesCooked;
             continue;
         }
 
@@ -292,7 +338,8 @@ bool StageVirtualMaterialBundleCooks(const fs::path& contentRoot,
 
         error = PathToUtf8(entry.outputPath) +
                 ": references virtualMaterialBundle '" + doc.virtualMaterialBundle +
-                "' but neither source albedoMap nor a pre-cooked .vmat exists";
+                "' but neither proceduralMaterialGraph, source albedoMap, nor a pre-cooked .vmat "
+                "exists";
         return false;
     }
 

@@ -4,11 +4,15 @@
 #include "FileSystem/SharedFileRead.h"
 #include "Image/Decode.h"
 #include "Image/Resample.h"
+#include "ProceduralMaterial/MaterialGraphCompiler.h"
+#include "ProceduralMaterial/MaterialGraphEvaluator.h"
+#include "ProceduralMaterial/MaterialGraphExporter.h"
 
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
@@ -135,6 +139,55 @@ bool WriteBytesAtomic(const std::filesystem::path& outputPath, std::span<const u
     return true;
 }
 
+bool CookAndWriteVirtualMaterialBundle(uint32_t bundleId, uint32_t width, uint32_t height,
+                                       std::span<const uint8_t> colorRgba8,
+                                       std::span<const uint8_t> normalRgba8,
+                                       std::span<const uint8_t> ormRgba8,
+                                       const std::filesystem::path& outputVmatPath,
+                                       PageStreaming::VirtualMaterialEncoding encoding,
+                                       PageStreaming::VirtualMaterialWrapMode wrapMode,
+                                       bool fallbackToRgba8,
+                                       JobSystem::WorkStealingThreadPool* jobPool, bool parallel,
+                                       std::string& outError)
+{
+    if (encoding == PageStreaming::VirtualMaterialEncoding::Bc7Bc5 &&
+        !PageStreaming::IsVirtualMaterialBc7Available())
+    {
+        if (!fallbackToRgba8)
+        {
+            outError = "BC7/BC5 virtual material encoding requested but BC7 encoder is unavailable";
+            return false;
+        }
+        encoding = PageStreaming::VirtualMaterialEncoding::Rgba8;
+    }
+
+    PageStreaming::VirtualMaterialCookInput cookInput{};
+    cookInput.BundleId = bundleId;
+    cookInput.Width = width;
+    cookInput.Height = height;
+    cookInput.ColorRgba8 = colorRgba8;
+    cookInput.NormalRgba8 = normalRgba8;
+    cookInput.OrmRgba8 = ormRgba8;
+    cookInput.Encoding = encoding;
+    cookInput.WrapMode = wrapMode;
+    cookInput.Parallel = parallel;
+    cookInput.JobPool =
+        jobPool ? jobPool : (parallel ? GameEngine::EngineCore::GetInstance().FindJobSystem() : nullptr);
+
+    PageStreaming::CookedVirtualMaterialBundle cooked{};
+    if (!PageStreaming::CookVirtualMaterialBundle(cookInput, cooked, outError))
+        return false;
+
+    const std::vector<uint8_t> serialized = PageStreaming::SerializeVirtualMaterialBundle(cooked);
+    if (serialized.empty())
+    {
+        outError = "Failed to serialize cooked virtual material bundle";
+        return false;
+    }
+
+    return WriteBytesAtomic(outputVmatPath, serialized, outError);
+}
+
 } // namespace
 
 bool CookVirtualMaterialBundleFromFiles(const VirtualMaterialFileCookRequest& request,
@@ -172,45 +225,92 @@ bool CookVirtualMaterialBundleFromFiles(const VirtualMaterialFileCookRequest& re
         return false;
     }
 
-    PageStreaming::VirtualMaterialEncoding encoding = request.Encoding;
-    if (encoding == PageStreaming::VirtualMaterialEncoding::Bc7Bc5 &&
-        !PageStreaming::IsVirtualMaterialBc7Available())
+    return CookAndWriteVirtualMaterialBundle(
+        request.BundleId, albedo.Width, albedo.Height, albedo.Pixels, normalRgba8, ormRgba8,
+        request.OutputVmatPath, request.Encoding, request.WrapMode, request.FallbackToRgba8,
+        request.JobPool, request.Parallel, outError);
+}
+
+bool CookVirtualMaterialBundleFromProceduralGraph(
+    const ProceduralMaterial::CompiledMaterialGraph& graph,
+    const VirtualMaterialProceduralCookRequest& request,
+    std::string& outError)
+{
+    outError.clear();
+    if (request.BundleId == 0u)
     {
-        if (!request.FallbackToRgba8)
+        outError = "VirtualMaterialProceduralCookRequest: BundleId must be non-zero";
+        return false;
+    }
+    if (request.OutputVmatPath.empty())
+    {
+        outError = "VirtualMaterialProceduralCookRequest: OutputVmatPath is required";
+        return false;
+    }
+
+    JobSystem::WorkStealingThreadPool* jobPool =
+        request.JobPool
+            ? request.JobPool
+            : (request.Parallel ? GameEngine::EngineCore::GetInstance().FindJobSystem() : nullptr);
+
+    ProceduralMaterial::MaterialEvalOptions evalOpts{};
+    evalOpts.ThreadPool = request.Parallel ? jobPool : nullptr;
+    evalOpts.SizeOverride = request.SizeOverride;
+
+    ProceduralMaterial::BakedMaterialOutputs baked{};
+    if (!ProceduralMaterial::EvaluateMaterialGraph(graph, baked, evalOpts))
+    {
+        outError = "Failed to evaluate procedural material graph '" + graph.Name + "'";
+        return false;
+    }
+
+    ProceduralMaterial::PackedVirtualMaterialPlanes planes{};
+    if (!ProceduralMaterial::PackBakedMaterialToVirtualPlanes(baked, graph.Material, planes,
+                                                              outError))
+    {
+        return false;
+    }
+
+    return CookAndWriteVirtualMaterialBundle(
+        request.BundleId, planes.Width, planes.Height, planes.AlbedoSrgbRgba8,
+        planes.NormalLinearRgba8, planes.OrmLinearRgba8, request.OutputVmatPath, request.Encoding,
+        request.WrapMode, request.FallbackToRgba8, jobPool, request.Parallel, outError);
+}
+
+bool CookVirtualMaterialBundleFromProceduralGraphFile(
+    const VirtualMaterialProceduralCookRequest& request,
+    std::string& outError)
+{
+    outError.clear();
+    std::string jsonText;
+    if (!request.GraphJsonPath.empty())
+    {
+        ByteBuffer rawBytes;
+        if (!ReadFileBytesShared(request.GraphJsonPath, rawBytes))
         {
-            outError = "BC7/BC5 virtual material encoding requested but BC7 encoder is unavailable";
+            outError =
+                "Failed to read procedural material graph '" + request.GraphJsonPath.string() + "'";
             return false;
         }
-        encoding = PageStreaming::VirtualMaterialEncoding::Rgba8;
+        jsonText.assign(reinterpret_cast<const char*>(rawBytes.Data()), rawBytes.Size());
     }
-
-    PageStreaming::VirtualMaterialCookInput cookInput{};
-    cookInput.BundleId = request.BundleId;
-    cookInput.Width = albedo.Width;
-    cookInput.Height = albedo.Height;
-    cookInput.ColorRgba8 = albedo.Pixels;
-    cookInput.NormalRgba8 = normalRgba8;
-    cookInput.OrmRgba8 = ormRgba8;
-    cookInput.Encoding = encoding;
-    cookInput.WrapMode = request.WrapMode;
-    cookInput.Parallel = request.Parallel;
-    cookInput.JobPool = request.JobPool
-                            ? request.JobPool
-                            : (request.Parallel ? GameEngine::EngineCore::GetInstance().FindJobSystem()
-                                                : nullptr);
-
-    PageStreaming::CookedVirtualMaterialBundle cooked{};
-    if (!PageStreaming::CookVirtualMaterialBundle(cookInput, cooked, outError))
-        return false;
-
-    const std::vector<uint8_t> serialized = PageStreaming::SerializeVirtualMaterialBundle(cooked);
-    if (serialized.empty())
+    else
     {
-        outError = "Failed to serialize cooked virtual material bundle";
+        jsonText = request.GraphJsonText;
+    }
+
+    if (jsonText.empty())
+    {
+        outError =
+            "VirtualMaterialProceduralCookRequest: GraphJsonPath or GraphJsonText is required";
         return false;
     }
 
-    return WriteBytesAtomic(request.OutputVmatPath, serialized, outError);
+    ProceduralMaterial::CompiledMaterialGraph compiled{};
+    if (!ProceduralMaterial::CompileMaterialGraphJson(jsonText, compiled, outError))
+        return false;
+
+    return CookVirtualMaterialBundleFromProceduralGraph(compiled, request, outError);
 }
 
 } // namespace GameEngine::Engine::Renderer

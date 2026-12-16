@@ -6,11 +6,16 @@
 #include "DebugServer/EditorDebugServer.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
+#include "ProceduralMaterial/MaterialGraphPresets.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 
 namespace GameEngine
 {
@@ -262,6 +267,92 @@ json HandleSetVirtualMaterialConfig(const json& params)
     return HandleVirtualMaterialStats();
 }
 
+json HandleBakeProceduralVirtualMaterial(const json& params)
+{
+    if (!params.contains("outputPath") || !params["outputPath"].is_string())
+        return Editor::RefuseRequest("outputPath (string) is required");
+
+    const std::filesystem::path outputPath(params["outputPath"].get<std::string>());
+    const uint32_t bundleId = params.value("bundleId", 1u);
+    const uint32_t seed = params.value("seed", 1u);
+    const uint32_t size = params.value("size", 256u);
+
+    const std::string encStr = params.value("encoding", std::string("bc7bc5"));
+    const PageStreaming::VirtualMaterialEncoding encoding =
+        (encStr == "rgba8") ? PageStreaming::VirtualMaterialEncoding::Rgba8
+                            : PageStreaming::VirtualMaterialEncoding::Bc7Bc5;
+
+    const std::string wrapStr = params.value("wrapMode", std::string("repeat"));
+    const PageStreaming::VirtualMaterialWrapMode wrapMode =
+        (wrapStr == "clamp") ? PageStreaming::VirtualMaterialWrapMode::Clamp
+                             : PageStreaming::VirtualMaterialWrapMode::Repeat;
+
+    Engine::Renderer::VirtualMaterialProceduralCookRequest req{};
+    req.BundleId = bundleId != 0u ? bundleId : 1u;
+    req.OutputVmatPath = outputPath;
+    req.Encoding = encoding;
+    req.WrapMode = wrapMode;
+    req.FallbackToRgba8 = true;
+    req.JobPool = EngineCore::GetInstance().FindJobSystem();
+    req.Parallel = true;
+
+    if (params.contains("graphPath") && params["graphPath"].is_string() &&
+        !params["graphPath"].get<std::string>().empty())
+    {
+        req.GraphJsonPath = std::filesystem::path(params["graphPath"].get<std::string>());
+        req.SizeOverride = params.value("size", 0u);
+    }
+    else
+    {
+        ProceduralMaterial::ProceduralMaterialPreset preset =
+            ProceduralMaterial::ProceduralMaterialPreset::BrickWall;
+        const std::string presetName = params.value("preset", std::string("brick_wall"));
+        if (!ProceduralMaterial::TryParseProceduralMaterialPreset(presetName, preset))
+            return Editor::RefuseRequest("Unknown procedural material preset: " + presetName);
+
+        const ProceduralMaterial::MaterialGraphDocument doc =
+            ProceduralMaterial::BuildProceduralMaterialPreset(preset, size, seed);
+        req.GraphJsonText = ProceduralMaterial::SerializeMaterialGraphJson(doc);
+
+        if (params.contains("writeGraphPath") && params["writeGraphPath"].is_string() &&
+            !params["writeGraphPath"].get<std::string>().empty())
+        {
+            const std::filesystem::path writePath(params["writeGraphPath"].get<std::string>());
+            std::error_code ec;
+            if (writePath.has_parent_path())
+                std::filesystem::create_directories(writePath.parent_path(), ec);
+            std::ofstream out(writePath, std::ios::binary | std::ios::trunc);
+            if (!out.is_open())
+                return Editor::RefuseRequest("Failed to write graph file: " + writePath.string());
+            out.write(req.GraphJsonText.data(),
+                      static_cast<std::streamsize>(req.GraphJsonText.size()));
+        }
+    }
+
+    std::string cookErr;
+    if (!Engine::Renderer::CookVirtualMaterialBundleFromProceduralGraphFile(req, cookErr))
+        return Editor::RefuseRequest("Procedural bake failed: " + cookErr);
+
+    PageStreaming::VirtualMaterialBundleHeader hdr{};
+    std::string hdrErr;
+    if (!PageStreaming::ReadVirtualMaterialBundleHeaderFromFile(outputPath, hdr, hdrErr))
+        return Editor::RefuseRequest("Baked .vmat verification failed: " + hdrErr);
+
+    return json{
+        {"ok", true},
+        {"outputPath", outputPath.generic_string()},
+        {"bundleId", hdr.BundleId},
+        {"width", hdr.BaseWidth},
+        {"height", hdr.BaseHeight},
+        {"mipCount", hdr.MipCount},
+        {"pageCount", hdr.Directory.size()},
+        {"encoding",
+         hdr.Encoding == PageStreaming::VirtualMaterialEncoding::Bc7Bc5 ? "bc7bc5" : "rgba8"},
+        {"wrapMode",
+         hdr.WrapMode == PageStreaming::VirtualMaterialWrapMode::Repeat ? "repeat" : "clamp"},
+    };
+}
+
 } // namespace
 
 void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
@@ -276,6 +367,10 @@ void RegisterMaterialMipStreamDebugHandlers(EditorDebugServer& server)
     server.RegisterHandler("set_virtual_material_config",
                            [](const EditorDebugServer::RequestContext& ctx) -> json
                            { return HandleSetVirtualMaterialConfig(ctx.params); });
+    // virtual_material_bake_procedural — bake a procedural material preset or graph directly to .vmat.
+    server.RegisterHandler("virtual_material_bake_procedural",
+                           [](const EditorDebugServer::RequestContext& ctx) -> json
+                           { return HandleBakeProceduralVirtualMaterial(ctx.params); });
 }
 
 } // namespace GameEngine
