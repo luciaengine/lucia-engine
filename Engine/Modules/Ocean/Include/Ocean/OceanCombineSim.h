@@ -71,6 +71,12 @@ public:
     void SetFrameInputs(::GameEngine::Rendering::TextureHandle fftDisplacement,
                         ::GameEngine::Rendering::SamplerHandle fftSampler, uint32 fftCascadeCount);
 
+    // Optional flow cascade inputs for flow-advected two-phase FFT combine.
+    void SetFlowInputs(::GameEngine::Rendering::TextureHandle flowTexture,
+                       ::GameEngine::Rendering::SamplerHandle flowSampler,
+                       const OceanCascadeLayoutGPU& flowLayout, float flowScale, float time,
+                       bool available);
+
     // Finalize this frame's GPU params (the cascade layout BeginFrame snapped).
     // Called at DECLARE time; the caller writes the result into a render-graph
     // upload-ring allocation and hands the {buffer, offset} to PrepareDispatch.
@@ -106,9 +112,11 @@ private:
 
     OceanCombineParamsGPU m_Params;
 
-    // Per-frame inputs captured by SetFrameInputs.
+    // Per-frame inputs captured by SetFrameInputs / SetFlowInputs.
     ::GameEngine::Rendering::TextureHandle m_FFTDisplacement;
     ::GameEngine::Rendering::SamplerHandle m_FFTSampler;
+    ::GameEngine::Rendering::TextureHandle m_FlowTexture;
+    ::GameEngine::Rendering::SamplerHandle m_FlowSampler;
 };
 
 } // namespace GameEngine::Ocean

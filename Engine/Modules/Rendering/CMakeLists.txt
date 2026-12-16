@@ -1550,6 +1550,25 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(ocean_fft_update ocean_fft_spectrum_update.comp)
     _ge_add_shaderpkg_compute(ocean_fft_h ocean_fft_horizontal.comp)
     _ge_add_shaderpkg_compute(ocean_fft_v ocean_fft_vertical.comp)
+    foreach(_ge_fft_res_passes "64:6" "128:7")
+        string(REPLACE ":" ";" _ge_fft_pair "${_ge_fft_res_passes}")
+        list(GET _ge_fft_pair 0 _ge_fft_res)
+        list(GET _ge_fft_pair 1 _ge_fft_passes)
+        ge_compile_shader(
+            OUTPUT ${SHADER_OUTPUT_DIR}/ocean_fft_h_${_ge_fft_res}.comp.spv
+            SOURCE ${GE_OCEAN_SHADER_DIR}/ocean_fft_horizontal.comp
+            DEFINES -DGE_FFT_SIZE=${_ge_fft_res} -DGE_FFT_PASSES=${_ge_fft_passes}
+            DEPENDS ${GE_OCEAN_SHADER_DIR}/ocean_fft_common.glsl ${GE_OCEAN_SHADER_DIR}/ocean_fft_butterfly.glsl
+            COMMENT "Compiling ocean FFT horizontal pass (${_ge_fft_res})")
+        _ge_add_shaderpkg_compute(ocean_fft_h_${_ge_fft_res} ocean_fft_h_${_ge_fft_res}.comp)
+        ge_compile_shader(
+            OUTPUT ${SHADER_OUTPUT_DIR}/ocean_fft_v_${_ge_fft_res}.comp.spv
+            SOURCE ${GE_OCEAN_SHADER_DIR}/ocean_fft_vertical.comp
+            DEFINES -DGE_FFT_SIZE=${_ge_fft_res} -DGE_FFT_PASSES=${_ge_fft_passes}
+            DEPENDS ${GE_OCEAN_SHADER_DIR}/ocean_fft_common.glsl ${GE_OCEAN_SHADER_DIR}/ocean_fft_butterfly.glsl
+            COMMENT "Compiling ocean FFT vertical pass (${_ge_fft_res})")
+        _ge_add_shaderpkg_compute(ocean_fft_v_${_ge_fft_res} ocean_fft_v_${_ge_fft_res}.comp)
+    endforeach()
     _ge_add_shaderpkg_compute(ocean_combine ocean_combine.comp)
     _ge_add_shaderpkg_compute(ocean_albedo_sim ocean_albedo_sim.comp)
     _ge_add_shaderpkg_compute(ocean_wavemask_sim ocean_wavemask_sim.comp)

@@ -30,8 +30,22 @@ layout(std140, set = 0, binding = 0) uniform OceanGPUQueryParams
     float uPatternOffsetZ;
     float uNormalStep;
     float uMinimumSpatialLength;
+    uint uDynWavesAvailable;
+    uint uWaveMaskAvailable;
+    uint uSeabedAvailable;
+    uint _uPadQ0;
+    float uDynWavesAmplitude;
+    float uRespectShallowAttenuation;
+    float uSubSurfaceDepthMax;
+    float _uPadQ1;
     vec4 uCombinedOriginScale[GE_OCEAN_LOD_CASCADES];
     uvec4 uCombinedMeta;
+    vec4 uDynWavesOriginScale[GE_OCEAN_LOD_CASCADES];
+    uvec4 uDynWavesMeta;
+    vec4 uWaveMaskOriginScale[GE_OCEAN_LOD_CASCADES];
+    uvec4 uWaveMaskMeta;
+    vec4 uSeabedOriginScale[GE_OCEAN_LOD_CASCADES];
+    uvec4 uSeabedMeta;
     vec4 uPoints[GE_GPU_QUERY_POINTS];
 };
 
@@ -48,6 +62,29 @@ layout(std430, set = 0, binding = 3) GE_STORAGE_WRITEONLY buffer QueryResults
 {
     QueryResult uResults[];
 };
+
+layout(set = 0, binding = 4) uniform sampler2DArray uDynWaves;
+layout(set = 0, binding = 5) uniform sampler2DArray uWaveMask;
+layout(set = 0, binding = 6) uniform sampler2DArray uSeabedDepth;
+
+vec4 SampleCascadeAt(sampler2DArray tex, vec4 originScale[GE_OCEAN_LOD_CASCADES], uvec4 meta,
+                     vec2 referenceXZ, vec4 fallbackVal)
+{
+    uint count = min(meta.x, uint(GE_OCEAN_LOD_CASCADES));
+    if (count == 0u)
+        return fallbackVal;
+    float res = float(textureSize(tex, 0).x);
+    for (uint lod = 0u; lod < count; ++lod)
+    {
+        vec4 layer = originScale[lod];
+        vec2 uv = OceanCascadeUV(referenceXZ, layer.xy, layer.z, res);
+        if (all(greaterThanEqual(uv, vec2(0.04))) && all(lessThanEqual(uv, vec2(0.96))))
+            return textureLod(tex, vec3(uv, float(lod)), 0.0);
+    }
+    vec4 coarse = originScale[count - 1u];
+    vec2 uv = OceanCascadeUV(referenceXZ, coarse.xy, coarse.z, res);
+    return textureLod(tex, vec3(clamp(uv, 0.0, 1.0), float(count - 1u)), 0.0);
+}
 
 // localXZ: relative to the origin of the point's own sector. patternOffset: that origin modulo the pattern period,
 // exact in 32 bits. The offset is added last, so in sector 0 the coordinate is the 32-bit world coordinate.
@@ -92,11 +129,39 @@ vec3 SampleCombined(vec2 referenceXZ, float minimumSpatialLength, out bool cover
 
 vec3 SampleDisplacement(vec2 localXZ, vec2 sectorDelta, vec2 patternOffset, float minimumSpatialLength)
 {
+    vec2 refXZ = localXZ + sectorDelta * GE_SECTOR_SIZE;
+    vec4 waveMask = vec4(1.0, 1.0, 0.0, 0.0);
+    if (uWaveMaskAvailable != 0u)
+    {
+        vec4 m = SampleCascadeAt(uWaveMask, uWaveMaskOriginScale, uWaveMaskMeta, refXZ, waveMask);
+        waveMask = vec4(max(m.rg, vec2(0.0)), m.ba);
+    }
+
     bool covered = false;
-    vec3 displacement = SampleCombined(localXZ + sectorDelta * GE_SECTOR_SIZE, minimumSpatialLength, covered);
+    vec3 displacement = (uWaveMaskAvailable == 0u)
+        ? SampleCombined(refXZ, minimumSpatialLength, covered)
+        : vec3(0.0);
     if (!covered)
         displacement = SampleRaw(localXZ, patternOffset, minimumSpatialLength);
-    displacement *= uWeight;
+
+    float atten = uWeight;
+    if (uSeabedAvailable != 0u && uRespectShallowAttenuation > 0.0)
+    {
+        float seabed = SampleCascadeAt(uSeabedDepth, uSeabedOriginScale, uSeabedMeta,
+                                       refXZ, vec4(1.0e6)).x;
+        float shallow = clamp(seabed / max(uSubSurfaceDepthMax, 1.0), 0.0, 1.0);
+        atten *= mix(1.0, shallow, uRespectShallowAttenuation);
+    }
+
+    displacement *= atten * waveMask.x;
+    displacement.xz *= waveMask.y;
+    displacement.y += waveMask.z;
+    if (uDynWavesAvailable != 0u)
+    {
+        float dynH = SampleCascadeAt(uDynWaves, uDynWavesOriginScale, uDynWavesMeta,
+                                     refXZ, vec4(0.0)).x;
+        displacement.y += dynH * uDynWavesAmplitude * waveMask.x;
+    }
     displacement.xz = clamp(displacement.xz, vec2(-uMaxHorizontal), vec2(uMaxHorizontal));
     displacement.y = clamp(displacement.y, -uMaxVertical, uMaxVertical);
     return displacement;

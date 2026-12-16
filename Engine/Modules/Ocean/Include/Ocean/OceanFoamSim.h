@@ -114,10 +114,12 @@ public:
         m_PendingSubsteps = 0u;
         m_SkippedTime = 0.0f;
         m_ResetHistory = false;
+        m_PrewarmPending = false;
     }
     void InvalidateHistory()
     {
         m_ResetHistory = true;
+        m_PrewarmPending = true;
         m_TimeAccumulator = 0.0f;
         m_SkippedTime = 0.0f;
     }
@@ -197,6 +199,7 @@ private:
     // step covers them in one closed-form step (FillParams).
     float32 m_SkippedTime = 0.0f;
     bool m_ResetHistory = false;
+    bool m_PrewarmPending = true;
 
     ::GameEngine::Rendering::SamplerHandle m_Sampler; // linear/clamp for advection + surface read
 

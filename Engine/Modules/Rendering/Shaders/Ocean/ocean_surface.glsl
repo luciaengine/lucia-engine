@@ -239,7 +239,7 @@ vec3 WaterPlanarReflection(vec2 screenUV, vec3 macroNormal, float waterHeightOve
     vec2 jitterUV = OceanJitterScreenOffset(ge_taaJitter.xy);
     vec2 rayUV = OceanUnjitteredScreenUV(screenUV, ge_taaJitter.xy);
     vec2 reflBase = vec2(rayUV.x, 1.0 - rayUV.y);
-    vec2 reflUV = clamp(reflBase + macroNormal.xz * 0.05, vec2(0.0), vec2(1.0));
+    vec2 reflUV = clamp(reflBase + macroNormal.xz * 0.035, vec2(0.0), vec2(1.0));
     vec4 planar = OceanSamplePlanarReflection(reflUV, waterHeightOverEye, jitterUV);
     // Strength <= 1 blends the reflected environment toward the capture by its coverage.
     // Strength > 1 brightens the captured objects (up to 3 times), and the environment does
@@ -253,13 +253,17 @@ vec3 WaterCaustics(vec2 worldXZ, float pathLength, vec3 sunDirection)
     return OceanCaustics(worldXZ, pathLength, sunDirection);
 }
 
+// Upwind coarse-swell self-shadow factor (Storm Passage, MIT); reset per fragment in EvaluateSurface.
+float oceanSwellLight = 1.0;
+
 float WaterAccumulatedShadow(vec2 worldXZ, float engineShadow)
 {
-    return OceanAccumulatedShadow(worldXZ, engineShadow).y;
+    return OceanAccumulatedShadow(worldXZ, engineShadow).y * oceanSwellLight;
 }
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
+    oceanSwellLight = 1.0;
     OceanResolveSurfaceMaterial(sIn.uv0, uMaterialEdgePhase);
     float surfaceFootprint = WaterSurfaceFootprint(sIn);
 
@@ -291,8 +295,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         // continuous view-space footprint instead, similar in spirit to Crest's
         // smooth LOD alpha: distance and grazing angle decide which wavelengths a
         // pixel can resolve, independent of the triangle edge layout.
-        float minWaveSize = max(0.5, surfaceFootprint * 2.0);
-        float e = clamp(minWaveSize * 0.5, 0.5, 4.0);
+        float minWaveSize = max(0.20, surfaceFootprint * 4.5);
+        float e = clamp(minWaveSize * 0.5, 0.14, 32.0);
         vec3 dL;
         vec3 dR;
         vec3 dD;
@@ -308,52 +312,23 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                 : 1.0e6;
             if (uRespectShallowAttenuation <= 0.0 || seabedCenter >= max(uSubSurfaceDepthMax, 1.0) + 4.0 * e)
             {
-                float combineRes = float(textureSize(uOceanCombinedDisplacement, 0).x);
-                float desiredTexel = 0.5 * minWaveSize;
-                uint chosen = 0u;
-                bool found = false;
-                for (uint lod = 0u; lod < combineLodCount; ++lod)
-                {
-                    vec4 layer = uCombineCascadeOriginScale[lod];
-                    vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, combineRes);
-                    if (!all(greaterThanEqual(uv, vec2(0.04))) || !all(lessThanEqual(uv, vec2(0.96))))
-                        continue;
-                    chosen = lod;
-                    found = true;
-                    if (layer.z >= desiredTexel)
-                        break;
-                }
-                if (found && (chosen == 0u || uCombineCascadeOriginScale[chosen - 1u].z < desiredTexel))
-                {
-                    vec4 layer = uCombineCascadeOriginScale[chosen];
-                    if (layer.z >= desiredTexel || chosen + 1u == combineLodCount)
-                    {
-                        vec2 uvCenter = OceanCascadeUV(worldXZ, layer.xy, layer.z, combineRes);
-                        float uvStep = e / (layer.z * combineRes);
-                        if (all(greaterThanEqual(uvCenter - vec2(uvStep), vec2(0.04))) &&
-                            all(lessThanEqual(uvCenter + vec2(uvStep), vec2(0.96))))
-                        {
-                            float slice = float(chosen);
-                            dL = textureLod(uOceanCombinedDisplacement, vec3(uvCenter - vec2(uvStep, 0.0), slice), 0.0).xyz;
-                            dR = textureLod(uOceanCombinedDisplacement, vec3(uvCenter + vec2(uvStep, 0.0), slice), 0.0).xyz;
-                            dD = textureLod(uOceanCombinedDisplacement, vec3(uvCenter - vec2(0.0, uvStep), slice), 0.0).xyz;
-                            dU = textureLod(uOceanCombinedDisplacement, vec3(uvCenter + vec2(0.0, uvStep), slice), 0.0).xyz;
-                            dL *= uWeight;
-                            dL.xz = clamp(dL.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
-                            dL.y  = clamp(dL.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
-                            dR *= uWeight;
-                            dR.xz = clamp(dR.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
-                            dR.y  = clamp(dR.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
-                            dD *= uWeight;
-                            dD.xz = clamp(dD.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
-                            dD.y  = clamp(dD.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
-                            dU *= uWeight;
-                            dU.xz = clamp(dU.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
-                            dU.y  = clamp(dU.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
-                            sampledFast = true;
-                        }
-                    }
-                }
+                dL = OceanSampleCombinedDisplacementFilteredAniso(worldXZ - vec2(e, 0.0), minWaveSize, minWaveSize);
+                dR = OceanSampleCombinedDisplacementFilteredAniso(worldXZ + vec2(e, 0.0), minWaveSize, minWaveSize);
+                dD = OceanSampleCombinedDisplacementFilteredAniso(worldXZ - vec2(0.0, e), minWaveSize, minWaveSize);
+                dU = OceanSampleCombinedDisplacementFilteredAniso(worldXZ + vec2(0.0, e), minWaveSize, minWaveSize);
+                dL *= uWeight;
+                dL.xz = clamp(dL.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
+                dL.y  = clamp(dL.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
+                dR *= uWeight;
+                dR.xz = clamp(dR.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
+                dR.y  = clamp(dR.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
+                dD *= uWeight;
+                dD.xz = clamp(dD.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
+                dD.y  = clamp(dD.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
+                dU *= uWeight;
+                dU.xz = clamp(dU.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
+                dU.y  = clamp(dU.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
+                sampledFast = true;
             }
         }
 #endif
@@ -365,6 +340,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             dU = OceanShapeDisplacementFiltered(worldXZ + vec2(0.0, e), minWaveSize);
         }
         macroN = normalize(vec3(dL.y - dR.y, 2.0 * e, dD.y - dU.y));
+        float viewDist = length(sIn.viewVectorWS);
+        float farNormalDamp = smoothstep(140.0, 750.0, viewDist) * 0.72;
+        macroN = normalize(mix(macroN, vec3(0.0, 1.0, 0.0), farNormalDamp));
 
         // Foam from the horizontal-displacement Jacobian (the reference). Where the
         // choppy displacement folds the surface (J < ~0), waves are pinching /
@@ -378,6 +356,23 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         float jacobian = (1.0 + dDxdx) * (1.0 + dDzdz) - dDxdz * dDzdx;
         fftFoam = smoothstep(uWaveFoamCoverage, -0.15, jacobian);
         fftFoam *= fftFoam;
+
+        // Per-wave upwind swell self-shadowing adapted from heldeneye/storm-passage
+        // (MIT; see Engine/Modules/Ocean/NOTICE): taller swells shade adjacent troughs
+        // along the low-angle sun ray.
+        vec2 sunXZ = uSunDirection.xz;
+        float sunXZLen = length(sunXZ);
+        if (sunXZLen > 1e-3 && uSunDirection.y > 0.02)
+        {
+            vec2 sunRay = sunXZ / sunXZLen;
+            float sunSlope = clamp(uSunDirection.y / max(sunXZLen, 0.15), 0.12, 2.5);
+            float h1 = OceanShapeDisplacementFiltered(worldXZ + sunRay * 4.2, 14.0).y;
+            float h2 = OceanShapeDisplacementFiltered(worldXZ + sunRay * 10.5, 14.0).y;
+            float h3 = OceanShapeDisplacementFiltered(worldXZ + sunRay * 21.0, 14.0).y;
+            float occluder = max(max(h1 - 4.2 * sunSlope, h2 - 10.5 * sunSlope), h3 - 21.0 * sunSlope);
+            float waveY = sIn.positionWS.y - uSeaLevel;
+            oceanSwellLight = mix(0.32, 1.0, smoothstep(-1.6, 0.8, waveY - occluder));
+        }
     }
     else
     {
@@ -409,6 +404,18 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     WaterInputs inputs;
     inputs.Look = oceanLook;
+    if (uCombineWavesAvailable != 0u && (!GE_OCEAN_LOCAL_FFT || uLocalFFTAvailable == 0u) &&
+        uWaveMaskAvailable == 0u)
+    {
+        float combineVar = OceanSampleCombinedSlopeVariance(sIn.uv0, surfaceFootprint);
+        float distVarScale = smoothstep(0.05, 0.5, surfaceFootprint);
+        if (combineVar > 0.0 && distVarScale > 0.0)
+        {
+            inputs.Look.Surface.z = min(
+                sqrt(inputs.Look.Surface.z * inputs.Look.Surface.z + combineVar * distVarScale * 0.08),
+                0.95);
+        }
+    }
     inputs.WorldXZ = sIn.uv0;
     inputs.SurfaceFootprint = surfaceFootprint;
     inputs.MacroNormal = macroN;

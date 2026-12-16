@@ -198,3 +198,17 @@ TEST_F(WaterShadingCompose, WaterShadingGatesUnusedFoamAndDeepRefractionReads)
     EXPECT_NE(shading.find("bool needFoam = GE_QuadAny(maxCoverage > 0.0);"), std::string::npos);
     EXPECT_NE(shading.find("if (GE_QuadAny(refractionVisible))"), std::string::npos);
 }
+
+TEST_F(WaterShadingCompose, SnellsWindowTotalInternalReflectionAndExtendedShorelineFallback)
+{
+    std::ifstream file(m_EngineShaderDir / "Water" / "water_shading.glsl", std::ios::binary);
+    const std::string shading{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    ASSERT_FALSE(shading.empty());
+    EXPECT_NE(shading.find("float cosCrit = sqrt(max(1.0 - 1.0 / (nRel * nRel), 0.0));"), std::string::npos);
+    EXPECT_NE(shading.find("seabedDepth = extWaterDist * max(abs(V.y), 0.25);"), std::string::npos);
+    ExpectMeshShadesWithoutTheSea(BuildMesh(false));
+    {
+        ScopedCompatShaderProfile compat;
+        ExpectMeshShadesWithoutTheSea(BuildMesh(true));
+    }
+}

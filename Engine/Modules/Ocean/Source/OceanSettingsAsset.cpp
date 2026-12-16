@@ -55,7 +55,9 @@ bool OceanSettingsAsset::Validate(std::string* error) const
     }
     if (!std::isfinite(Shadows.SimulationFrequency) || Shadows.SimulationFrequency <= 0.0f ||
         !std::isfinite(Shadows.TemporalWeight) || Shadows.TemporalWeight < 0.0f ||
-        Shadows.TemporalWeight >= 1.0f || !std::isfinite(Shadows.JitterDiameter) ||
+        Shadows.TemporalWeight >= 1.0f || !std::isfinite(Shadows.HardTemporalWeight) ||
+        Shadows.HardTemporalWeight < 0.0f || Shadows.HardTemporalWeight >= 1.0f ||
+        !std::isfinite(Shadows.JitterDiameter) ||
         Shadows.JitterDiameter < 0.0f || !std::isfinite(Shadows.HardJitterDiameter) ||
         Shadows.HardJitterDiameter < 0.0f || !std::isfinite(Shadows.HardChannelScale) ||
         Shadows.HardChannelScale < 0.0f || !std::isfinite(Shadows.SoftChannelScale) ||
@@ -98,6 +100,7 @@ bool OceanSettingsAsset::SaveJson(const std::filesystem::path& path, std::string
     data["Shadows"] = {{"Enabled", Shadows.Enabled},
                        {"SimulationFrequency", Shadows.SimulationFrequency},
                        {"TemporalWeight", Shadows.TemporalWeight},
+                       {"HardTemporalWeight", Shadows.HardTemporalWeight},
                        {"JitterDiameter", Shadows.JitterDiameter},
                        {"HardJitterDiameter", Shadows.HardJitterDiameter},
                        {"HardChannelScale", Shadows.HardChannelScale},
@@ -163,6 +166,7 @@ bool OceanSettingsAsset::ParseJson(std::string_view text, std::string* error)
     Shadows.Enabled = Value<bool>(shadows, "Enabled", Shadows.Enabled);
     Shadows.SimulationFrequency = Value<float32>(shadows, "SimulationFrequency", Shadows.SimulationFrequency);
     Shadows.TemporalWeight = Value<float32>(shadows, "TemporalWeight", Shadows.TemporalWeight);
+    Shadows.HardTemporalWeight = Value<float32>(shadows, "HardTemporalWeight", Shadows.HardTemporalWeight);
     Shadows.JitterDiameter = Value<float32>(shadows, "JitterDiameter", Shadows.JitterDiameter);
     Shadows.HardJitterDiameter = Value<float32>(shadows, "HardJitterDiameter", Shadows.HardJitterDiameter);
     Shadows.HardChannelScale = Value<float32>(shadows, "HardChannelScale", Shadows.HardChannelScale);

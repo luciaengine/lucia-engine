@@ -28,11 +28,14 @@ struct alignas(16) ShadowInputGPU
 struct alignas(16) ShadowParamsGPU
 {
     OceanCascadeLayoutGPU Current{}, Previous{};
-    Mathematics::Vector4 Simulation; // sea level, previous weight, soft jitter diameter, hard jitter diameter
-    Mathematics::Vector4 Frame;      // history valid, seed, input count, pad
+    Mathematics::Vector4 Simulation; // sea level, soft previous weight, soft jitter diameter, hard jitter diameter
+    Mathematics::Vector4 Frame;      // history valid, seed, input count, hard previous weight
+    Mathematics::Vector4 Wave;       // weight, max vertical disp, fft cascade count, pattern offset X
+    Mathematics::Vector4 Surface;    // pattern offset Z, displacement available, seabed available, unused
+    OceanCascadeLayoutGPU Seabed{};
     ShadowInputGPU Inputs[64]{};
 };
-static_assert(sizeof(ShadowParamsGPU) == 2336);
+static_assert(sizeof(ShadowParamsGPU) == 2496);
 } // namespace
 struct OceanShadowSim::History
 {
@@ -55,6 +58,9 @@ struct OceanShadowSim::FramePlan
     float Time = 0, Sun[3]{}, Channels[2]{};
     TextureHandle ExpectedOutput{};
     RenderGraph::RGTexture Previous{}, Output{}, ShadowArray{};
+    RenderGraph::RGTexture DisplacementRG{}, SeabedRG{};
+    TextureHandle Displacement{}, SeabedDepth{};
+    SamplerHandle DisplacementSampler{}, SeabedSampler{};
     Engine::Renderer::Pipeline::PipelineBufferBindingRG ShadowData{};
     BufferHandle Params{};
     uint64 ParamsOffset = 0;
@@ -101,6 +107,8 @@ bool OceanShadowSim::Initialize(IDevice *device)
     m_Layout.bindings = {{0, DescriptorType::UniformBuffer, 1, kShaderStageCompute},
                          {1, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
                          {2, DescriptorType::StorageImage, 1, kShaderStageCompute},
+                         {3, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
+                         {4, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute},
                          {8, DescriptorType::UniformBuffer, 1, kShaderStageCompute},
                          {9, DescriptorType::CombinedImageSampler, 1, kShaderStageCompute}};
     Rendering::ApplyMetaImageShapeToLayout(result.meta, m_Layout);
@@ -113,6 +121,25 @@ bool OceanShadowSim::Initialize(IDevice *device)
         m_Sampler = device->CreateSampler(SamplerDesc::MaterialLinearClamp("Ocean.Shadows.Sampler"));
     m_LoadFailed = !m_Pipeline.IsValid() || !m_Sampler.IsValid();
     return !m_LoadFailed;
+}
+void OceanShadowSim::SetSurfaceInputs(TextureHandle displacement, SamplerHandle displacementSampler,
+                                      const RenderGraph::RGTexture& displacementRG,
+                                      float weight, float maxVerticalDisplacement, uint32 fftCascadeCount,
+                                      TextureHandle seabedDepth, SamplerHandle seabedSampler,
+                                      const RenderGraph::RGTexture& seabedRG,
+                                      const OceanCascadeLayoutGPU& seabedLayout, bool seabedAvailable)
+{
+    m_Displacement = displacement;
+    m_DisplacementSampler = displacementSampler;
+    m_DisplacementRG = displacementRG;
+    m_WaveWeight = weight;
+    m_MaxVerticalDisplacement = maxVerticalDisplacement;
+    m_FFTCascadeCount = fftCascadeCount;
+    m_SeabedDepth = seabedDepth;
+    m_SeabedSampler = seabedSampler;
+    m_SeabedRG = seabedRG;
+    m_SeabedLayout = seabedLayout;
+    m_SeabedAvailable = seabedAvailable && seabedDepth.IsValid() && seabedSampler.IsValid();
 }
 bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, const OceanParamsGPU &params,
                                     const OceanAnchor &anchor)
@@ -179,6 +206,21 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
     u.Simulation[3] = std::max(m_Settings.HardJitterDiameter, 0.0f);
     u.Frame[0] = history ? 1.0f : 0.0f;
     u.Frame[1] = static_cast<float>(frame % 4096u);
+    u.Frame[3] =
+        history ? std::pow(std::clamp(m_Settings.HardTemporalWeight, 0.0f, 0.9999f),
+                           std::max(elapsed, 1.0f / 120.0f) * std::max(m_Settings.SimulationFrequency, 1.0f))
+                : 0.0f;
+    const bool dispValid =
+        m_Displacement.IsValid() && m_DisplacementSampler.IsValid() && m_FFTCascadeCount > 0u;
+    const Mathematics::WorldPosition anchorOrigin = OceanAnchorOrigin(viewAnchor);
+    u.Wave[0] = m_WaveWeight;
+    u.Wave[1] = m_MaxVerticalDisplacement;
+    u.Wave[2] = dispValid ? static_cast<float>(m_FFTCascadeCount) : 0.0f;
+    u.Wave[3] = OceanFFTPatternOffset(anchorOrigin.X);
+    u.Surface[0] = OceanFFTPatternOffset(anchorOrigin.Z);
+    u.Surface[1] = dispValid ? 1.0f : 0.0f;
+    u.Surface[2] = m_SeabedAvailable ? 1.0f : 0.0f;
+    u.Seabed = m_SeabedAvailable ? m_SeabedLayout : OceanCascadeLayoutGPU{};
     uint32 inputCount = 0;
     for (const auto &input : m_Inputs)
     {
@@ -212,6 +254,12 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
     plan->Previous = h.Fields[h.Index].ImportRG(d.Frame);
     plan->Output = h.Fields[write].ImportRG(d.Frame);
     plan->ShadowArray = array;
+    plan->DisplacementRG = dispValid ? m_DisplacementRG : RenderGraph::RGTexture{};
+    plan->SeabedRG = m_SeabedAvailable ? m_SeabedRG : RenderGraph::RGTexture{};
+    plan->Displacement = dispValid ? m_Displacement : TextureHandle{};
+    plan->DisplacementSampler = dispValid ? m_DisplacementSampler : SamplerHandle{};
+    plan->SeabedDepth = m_SeabedAvailable ? m_SeabedDepth : TextureHandle{};
+    plan->SeabedSampler = m_SeabedAvailable ? m_SeabedSampler : SamplerHandle{};
     plan->ShadowData = data;
     plan->Params = upload.Buffer;
     plan->ParamsOffset = upload.Offset;
@@ -222,6 +270,10 @@ bool OceanShadowSim::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, 
             p.UsePipeline(m_Pipeline);
             p.Read(plan->ShadowArray, RenderGraph::RGTextureRead::SampledCompute);
             p.Read(plan->Previous, RenderGraph::RGTextureRead::SampledCompute);
+            if (plan->DisplacementRG.IsValid())
+                p.Read(plan->DisplacementRG, RenderGraph::RGTextureRead::SampledCompute);
+            if (plan->SeabedRG.IsValid())
+                p.Read(plan->SeabedRG, RenderGraph::RGTextureRead::SampledCompute);
             p.Write(plan->Output, RenderGraph::RGTextureWrite::Storage);
             if (plan->ShadowData.Graph.IsValid())
                 p.Read(plan->ShadowData.Graph, RenderGraph::RGBufferRead::Uniform);
@@ -278,6 +330,12 @@ bool OceanShadowSim::Prepare(ViewId view, FramePlan& plan, RenderGraph::RGPrepar
     device->UpdateBufferBinding(set, 0, plan.Params, plan.ParamsOffset, sizeof(ShadowParamsGPU));
     device->UpdateCombinedImageSamplerBinding(set, 1, previous, m_Sampler);
     device->UpdateStorageImageBinding(set, 2, output);
+    device->UpdateCombinedImageSamplerBinding(set, 3,
+        plan.Displacement.IsValid() ? plan.Displacement : previous,
+        plan.DisplacementSampler.IsValid() ? plan.DisplacementSampler : m_Sampler);
+    device->UpdateCombinedImageSamplerBinding(set, 4,
+        plan.SeabedDepth.IsValid() ? plan.SeabedDepth : previous,
+        plan.SeabedSampler.IsValid() ? plan.SeabedSampler : m_Sampler);
     device->UpdateBufferBinding(set, 8, dataBuffer, data.Offset, data.Size);
     device->UpdateCombinedImageSamplerBinding(set, 9, array, plan.ShadowSampler);
     const auto& field = plan.Lease->Fields[plan.WriteIndex];

@@ -140,7 +140,8 @@ bool OceanUnderwater::EnsurePipeline(IDevice& device)
                         {16, DescriptorType::CombinedImageSampler, 1, kUnderwaterFragmentStage},
                         {17, DescriptorType::StorageBuffer, 1, kUnderwaterFragmentStage},
                         {18, DescriptorType::StorageBuffer, 1, kUnderwaterFragmentStage},
-                        {19, DescriptorType::StorageBuffer, 1, kUnderwaterFragmentStage}};
+                        {19, DescriptorType::StorageBuffer, 1, kUnderwaterFragmentStage},
+                        {21, DescriptorType::CombinedImageSampler, 1, kUnderwaterFragmentStage}};
                     m_Pipeline = RenderGraph::MakeFullscreenPipelineDesc("Ocean.Underwater");
                     m_Pipeline.vertexShader = vs->second;
                     m_Pipeline.pixelShader = fs->second;
@@ -195,7 +196,8 @@ bool OceanUnderwater::EnsurePipeline(IDevice& device)
                         {17, DescriptorType::StorageBuffer, 1, kUnderwaterFragmentStage},
                         {18, DescriptorType::StorageBuffer, 1, kUnderwaterFragmentStage},
                         {19, DescriptorType::StorageBuffer, 1, kUnderwaterFragmentStage},
-                        {20, DescriptorType::UniformBuffer, 1, kUnderwaterFragmentStage}};
+                        {20, DescriptorType::UniformBuffer, 1, kUnderwaterFragmentStage},
+                        {21, DescriptorType::CombinedImageSampler, 1, kUnderwaterFragmentStage}};
                     m_ShadowPipeline =
                         RenderGraph::MakeFullscreenPipelineDesc("Ocean.Underwater.Shadowed");
                     m_ShadowPipeline.vertexShader = vs->second;
@@ -284,7 +286,8 @@ void FillUnderwaterParams(OceanUnderwaterParamsGPU& out, const OceanParamsGPU& p
                           bool causticsAvailable,
                           const OceanUnderwaterSettings& settings, uint32_t localFFTReadyMask,
                           const OceanCascadeLayoutGPU* localFFTMaskLayout,
-                          const OceanUnderwaterPortalData* portalData)
+                          const OceanUnderwaterPortalData* portalData,
+                          bool combineAvailable, const OceanCascadeLayoutGPU* combinedLayout)
 {
     OceanUnderwaterParamsGPU u{};
     u.InvViewProj = invViewProj;
@@ -365,6 +368,11 @@ void FillUnderwaterParams(OceanUnderwaterParamsGPU& out, const OceanParamsGPU& p
             u.LocalFFTMaskCascadeOriginScale[i] = localFFTMaskLayout->CascadeOriginScale[i];
         }
         u.LocalFFTMaskCascadeMeta[0] = static_cast<float>(lodCount);
+    }
+    if (combineAvailable && combinedLayout)
+    {
+        u.CombineAvailable = 1u;
+        u.CombineCascade = *combinedLayout;
     }
 
     u.Shape[0] = (causticsAvailable && settings.CausticsOnGeometry) ? 1.0f : 0.0f; // caustics-on-geometry enable
@@ -500,7 +508,8 @@ OceanPassFrameTerms ComputeOceanPassFrameTerms(const OceanParamsGPU& params, con
 void BuildUnderwaterParams(OceanUnderwaterParamsGPU& out, const CameraData& camera, const OceanParamsGPU& params,
                            float submergedDepth, bool causticsAvailable, const OceanUnderwaterSettings& settings,
                            uint32_t localFFTReadyMask, const OceanCascadeLayoutGPU* localFFTMaskLayout,
-                           const OceanUnderwaterPortalData* portalData)
+                           const OceanUnderwaterPortalData* portalData,
+                           bool combineAvailable, const OceanCascadeLayoutGPU* combinedLayout)
 {
     const OceanAnchor viewFrame = OceanCameraSector(camera);
     const OceanSnapEye eye = OceanEyeInAnchor(camera, viewFrame);
@@ -508,7 +517,7 @@ void BuildUnderwaterParams(OceanUnderwaterParamsGPU& out, const CameraData& came
     OceanUnderwaterParamsGPU u{};
     FillUnderwaterParams(u, params, submergedDepth, invViewProj, OceanAnchorView(camera, viewFrame),
                          Mathematics::Vector3(eye.X, camera.cameraPos.y, eye.Z), causticsAvailable, settings,
-                         localFFTReadyMask, localFFTMaskLayout, portalData);
+                         localFFTReadyMask, localFFTMaskLayout, portalData, combineAvailable, combinedLayout);
 
     // The clamps of the pass: the caustics scale at 0.01 (Caustics.x), the distortion scale at 0.01
     // (CausticsFocus.z), the god-ray density at 1.
@@ -683,8 +692,14 @@ bool OceanUnderwater::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d,
     const auto paramsAlloc = d.Frame.AllocUpload<OceanUnderwaterParamsGPU>();
     if (!paramsAlloc.Valid())
         return false;
+    const bool combineValid = shape.CombinedAvailable &&
+                              shape.CombinedDisplacement.IsValid() &&
+                              shape.CombinedDisplacementSampler.IsValid() &&
+                              shape.CombinedLayout != nullptr &&
+                              validLocalFFTMask == 0u;
     BuildUnderwaterParams(*paramsAlloc.Ptr, *camera, params, submergedDepth, caustics.IsValid(), settings,
-                          validLocalFFTMask, shape.LocalFFTMaskLayout, portalData);
+                          validLocalFFTMask, shape.LocalFFTMaskLayout, portalData,
+                          combineValid, shape.CombinedLayout);
 
     const uint32_t renderW = d.RenderWidth;
     const uint32_t renderH = d.RenderHeight;
@@ -771,6 +786,18 @@ bool OceanUnderwater::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d,
         in.Texture = shape.DisplacementRG; // declared read: orders after the FFT sim
         in.RawTexture = shape.Displacement;
         in.Sampler = shape.DisplacementSampler;
+        in.Fallback = m_DummyArrayTexture;
+        in.FallbackSampler = sampler;
+    }
+    {
+        auto& in = textureInputs.Add(); // combined displacement cascade (fast surface height lookup)
+        in.Binding = 21;
+        if (combineValid)
+        {
+            in.Texture = shape.CombinedDisplacementRG;
+            in.RawTexture = shape.CombinedDisplacement;
+            in.Sampler = shape.CombinedDisplacementSampler;
+        }
         in.Fallback = m_DummyArrayTexture;
         in.FallbackSampler = sampler;
     }

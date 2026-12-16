@@ -106,6 +106,15 @@ DescriptorSetLayoutDesc MakeComputeLayout(const char* name, std::initializer_lis
     return layout;
 }
 
+uint32 PassesForResolution(uint32 resolution)
+{
+    if (resolution == 64u)
+        return 6u;
+    if (resolution == 128u)
+        return 7u;
+    return 8u;
+}
+
 // Makes the storage writes to `texture` complete before the next pass reads them.
 void BarrierAfterStorageWrite(CommandList& commandList, TextureHandle texture, uint32 layerCount)
 {
@@ -115,17 +124,61 @@ void BarrierAfterStorageWrite(CommandList& commandList, TextureHandle texture, u
 
 } // anonymous namespace
 
+uint32 OceanFFT::SanitizeResolution(uint32 resolution)
+{
+    if (resolution <= 64u)
+        return 64u;
+    if (resolution <= 128u)
+        return 128u;
+    return 256u;
+}
+
 OceanFFT::~OceanFFT()
+{
+    DestroyResources();
+}
+
+void OceanFFT::DestroyResources()
 {
     if (!m_Device)
         return;
-    for (auto t : {m_H0, m_SpecH, m_SpecX, m_SpecZ, m_TmpH, m_TmpX, m_TmpZ, m_Displacement, m_Butterfly})
+    for (auto t : {m_H0, m_SpecHX, m_SpecZ, m_TmpHX, m_TmpZ, m_Displacement, m_Butterfly})
     {
         if (t.IsValid())
             m_Device->DestroyTexture(t);
     }
+    m_H0 = {};
+    m_SpecHX = {};
+    m_SpecZ = {};
+    m_TmpHX = {};
+    m_TmpZ = {};
+    m_Displacement = {};
+    m_Butterfly = {};
     if (m_Sampler.IsValid())
+    {
         m_Device->DestroySampler(m_Sampler);
+        m_Sampler = {};
+    }
+}
+
+bool OceanFFT::SetResolution(IDevice* device, uint32 resolution)
+{
+    const uint32 sanitized = SanitizeResolution(resolution);
+    if (sanitized == m_Resolution)
+        return true;
+    m_Resolution = sanitized;
+    m_Passes = PassesForResolution(sanitized);
+    if (!m_Ready)
+        return true;
+    IDevice* targetDevice = device ? device : m_Device;
+    if (!targetDevice)
+        return false;
+    targetDevice->WaitForIdle();
+    DestroyResources();
+    m_Ready = false;
+    m_SpectrumDirty = true;
+    m_DisplacementWritten = false;
+    return Initialize(targetDevice);
 }
 
 bool OceanFFT::Initialize(IDevice* device)
@@ -143,7 +196,7 @@ bool OceanFFT::Initialize(IDevice* device)
     }
 
     m_Ready = true;
-    Logger::Log::Info("OceanFFT: ready ({}x{} x{} cascades)", kOceanFFTResolution, kOceanFFTResolution,
+    Logger::Log::Info("OceanFFT: ready ({}x{} x{} cascades)", m_Resolution, m_Resolution,
                       kOceanFFTCascades);
     return true;
 }
@@ -153,8 +206,8 @@ bool OceanFFT::CreateTextures()
     auto makeArray = [&](TextureFormat fmt, const char* name,
                          ResourceState initialState) -> TextureHandle {
         TextureDesc d{};
-        d.width = kOceanFFTResolution;
-        d.height = kOceanFFTResolution;
+        d.width = m_Resolution;
+        d.height = m_Resolution;
         d.arrayLayers = kOceanFFTCascades;
         d.mipLevels = 1;
         d.format = static_cast<uint32>(fmt);
@@ -171,30 +224,28 @@ bool OceanFFT::CreateTextures()
     // output: created at ShaderResource so it RESTS at the state the render
     // graph import claims (same contract as OceanCascadeArray).
     m_H0 = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_H0", ResourceState::Undefined);
-    m_SpecH = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_SpecH", ResourceState::Undefined);
-    m_SpecX = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_SpecX", ResourceState::Undefined);
+    m_SpecHX = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_SpecHX", ResourceState::Undefined);
     m_SpecZ = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_SpecZ", ResourceState::Undefined);
-    m_TmpH = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_TmpH", ResourceState::Undefined);
-    m_TmpX = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_TmpX", ResourceState::Undefined);
+    m_TmpHX = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_TmpHX", ResourceState::Undefined);
     m_TmpZ = makeArray(TextureFormat::R32G32B32A32_FLOAT, "Ocean_FFT_TmpZ", ResourceState::Undefined);
     m_Displacement = makeArray(TextureFormat::R16G16B16A16_FLOAT, "Ocean_FFT_Displacement",
                                ResourceState::ShaderResource);
 
     m_Sampler = m_Device->CreateSampler(SamplerDesc::MaterialLinearRepeat("Ocean_FFT_Sampler"));
 
-    return m_H0.IsValid() && m_SpecH.IsValid() && m_SpecX.IsValid() && m_SpecZ.IsValid() &&
-           m_TmpH.IsValid() && m_TmpX.IsValid() && m_TmpZ.IsValid() && m_Displacement.IsValid() &&
+    return m_H0.IsValid() && m_SpecHX.IsValid() && m_SpecZ.IsValid() &&
+           m_TmpHX.IsValid() && m_TmpZ.IsValid() && m_Displacement.IsValid() &&
            m_Sampler.IsValid();
 }
 
 bool OceanFFT::CreateButterflyTable()
 {
     std::vector<float> data;
-    GenerateButterflyTable(kOceanFFTResolution, kOceanFFTPasses, data);
+    GenerateButterflyTable(m_Resolution, m_Passes, data);
 
     TextureDesc d{};
-    d.width = kOceanFFTResolution;
-    d.height = kOceanFFTPasses;
+    d.width = m_Resolution;
+    d.height = m_Passes;
     d.arrayLayers = 1;
     d.mipLevels = 1;
     d.format = static_cast<uint32>(TextureFormat::R32G32B32A32_FLOAT);
@@ -206,8 +257,8 @@ bool OceanFFT::CreateButterflyTable()
     if (!m_Butterfly.IsValid())
         return false;
 
-    UploadTexture2D(m_Device, m_Butterfly, data.data(), kOceanFFTResolution, kOceanFFTPasses,
-                    static_cast<size_t>(kOceanFFTResolution) * 4u * sizeof(float),
+    UploadTexture2D(m_Device, m_Butterfly, data.data(), m_Resolution, m_Passes,
+                    static_cast<size_t>(m_Resolution) * 4u * sizeof(float),
                     "Ocean_FFT_Butterfly_Upload");
     return true;
 }
@@ -240,13 +291,14 @@ bool OceanFFT::CompilePipelines()
         explicit operator bool() const { return ShaderBytes != nullptr; }
     };
 
-    auto compile = [&](const char* file, const char* dbg) -> CompiledStage {
+    auto compile = [&](const char* file, const std::string& dbg,
+                       const std::vector<std::string>& defines) -> CompiledStage {
         ShaderProgramCompileRequest req{};
         req.debugName = dbg;
         req.baseDirectory = shaderDir;
         req.cacheRoot = cacheRoot;
         req.includeDirs = {includeDir};
-        req.stages = {{"cs", file, "main", {}}};
+        req.stages = {{"cs", file, "main", defines}};
 
         ShaderProgramCompileResult result{};
         std::string err;
@@ -265,17 +317,29 @@ bool OceanFFT::CompilePipelines()
                              std::move(result.meta)};
     };
 
-    auto initBytes = compile("ocean_fft_spectrum_init.comp", "ocean_fft_init");
-    auto updateBytes = compile("ocean_fft_spectrum_update.comp", "ocean_fft_update");
-    auto fftHBytes = compile("ocean_fft_horizontal.comp", "ocean_fft_h");
-    auto fftVBytes = compile("ocean_fft_vertical.comp", "ocean_fft_v");
+    std::vector<std::string> fftDefines;
+    std::string hName = "ocean_fft_h";
+    std::string vName = "ocean_fft_v";
+    if (m_Resolution != 256u)
+    {
+        const std::string suffix = "_" + std::to_string(m_Resolution);
+        hName += suffix;
+        vName += suffix;
+        fftDefines = {"GE_FFT_SIZE=" + std::to_string(m_Resolution),
+                      "GE_FFT_PASSES=" + std::to_string(m_Passes)};
+    }
+
+    auto initBytes = compile("ocean_fft_spectrum_init.comp", "ocean_fft_init", {});
+    auto updateBytes = compile("ocean_fft_spectrum_update.comp", "ocean_fft_update", {});
+    auto fftHBytes = compile("ocean_fft_horizontal.comp", hName, fftDefines);
+    auto fftVBytes = compile("ocean_fft_vertical.comp", vName, fftDefines);
     if (!initBytes || !updateBytes || !fftHBytes || !fftVBytes)
         return false;
 
     m_InitLayout = MakeComputeLayout("OceanFFT_Init_Set0", {1});
-    m_UpdateLayout = MakeComputeLayout("OceanFFT_Update_Set0", {1, 2, 3, 4});
-    m_FFTHLayout = MakeComputeLayout("OceanFFT_FFTH_Set0", {1, 2, 3, 4, 5, 6, 7});
-    m_FFTVLayout = MakeComputeLayout("OceanFFT_FFTV_Set0", {1, 2, 3, 4, 5});
+    m_UpdateLayout = MakeComputeLayout("OceanFFT_Update_Set0", {1, 2, 3});
+    m_FFTHLayout = MakeComputeLayout("OceanFFT_FFTH_Set0", {1, 2, 4, 5, 6});
+    m_FFTVLayout = MakeComputeLayout("OceanFFT_FFTV_Set0", {1, 2, 4, 5});
 
     auto intern = [&](const CompiledStage& stage, DescriptorSetLayoutDesc& layout,
                       const char* dbg) -> ComputePipelineId {
@@ -343,6 +407,7 @@ void OceanFFT::SetParams(const OceanFFTParamsGPU& params, bool spectrumDirty)
 void OceanFFT::FillParams(OceanFFTParamsGPU& out)
 {
     out = m_Params;
+    out.Resolution = m_Resolution;
     // The count and the init of a spectrum change read the same params.
     if (m_SpectrumDirty)
         m_CascadesWithEnergy = CascadesWithEnergy(m_Params);
@@ -376,7 +441,7 @@ OceanPreparedFFTDispatch OceanFFT::PrepareDispatch(
     if (!m_Ready || !device || !paramsBuffer.IsValid())
         return dispatch;
     const uint32 layers = kOceanFFTCascades;
-    const uint32 res = kOceanFFTResolution;
+    const uint32 res = m_Resolution;
     const uint32 g8 = (res + 7u) / 8u;
     // A spectrum change runs every cascade once so cascades without energy hold zeros;
     // later frames skip them.
@@ -393,22 +458,22 @@ OceanPreparedFFTDispatch OceanFFT::PrepareDispatch(
     if (dispatchedCascades > 0u)
     {
         {
-            const TextureHandle images[] = {m_H0, m_SpecH, m_SpecX, m_SpecZ};
-            const uint32 slots[] = {1, 2, 3, 4};
+            const TextureHandle images[] = {m_H0, m_SpecHX, m_SpecZ};
+            const uint32 slots[] = {1, 2, 3};
             dispatch.Update = PreparePass(device, m_UpdatePipe, m_UpdateLayout, paramsBuffer, paramsOffset,
-                                          images, slots, 4, g8, g8, dispatchedCascades);
+                                          images, slots, 3, g8, g8, dispatchedCascades);
         }
         {
-            const TextureHandle images[] = {m_SpecH, m_SpecX, m_SpecZ, m_Butterfly, m_TmpH, m_TmpX, m_TmpZ};
-            const uint32 slots[] = {1, 2, 3, 4, 5, 6, 7};
+            const TextureHandle images[] = {m_SpecHX, m_SpecZ, m_Butterfly, m_TmpHX, m_TmpZ};
+            const uint32 slots[] = {1, 2, 4, 5, 6};
             dispatch.Horizontal = PreparePass(device, m_FFTHPipe, m_FFTHLayout, paramsBuffer, paramsOffset,
-                                              images, slots, 7, 1, res, dispatchedCascades);
+                                              images, slots, 5, 1, res, dispatchedCascades);
         }
         {
-            const TextureHandle images[] = {m_TmpH, m_TmpX, m_TmpZ, m_Butterfly, m_Displacement};
-            const uint32 slots[] = {1, 2, 3, 4, 5};
+            const TextureHandle images[] = {m_TmpHX, m_TmpZ, m_Butterfly, m_Displacement};
+            const uint32 slots[] = {1, 2, 4, 5};
             dispatch.Vertical = PreparePass(device, m_FFTVPipe, m_FFTVLayout, paramsBuffer, paramsOffset,
-                                            images, slots, 5, res, 1, dispatchedCascades);
+                                            images, slots, 4, res, 1, dispatchedCascades);
         }
     }
     return dispatch;
@@ -424,7 +489,7 @@ void OceanFFT::RecordDispatch(CommandList* cl, const OceanPreparedFFTDispatch& d
     // can still abort the whole frame after all four packets have been built.
     if (!m_DisplacementWritten)
     {
-        for (auto texture : {m_H0, m_SpecH, m_SpecX, m_SpecZ, m_TmpH, m_TmpX, m_TmpZ})
+        for (auto texture : {m_H0, m_SpecHX, m_SpecZ, m_TmpHX, m_TmpZ})
             cl->Barrier(ResourceBarrier::CreateTextureBarrier(
                 texture, ResourceState::Undefined, ResourceState::UnorderedAccess, 0, 1, 0, layers));
         cl->Barrier(ResourceBarrier::CreateTextureBarrier(
@@ -440,12 +505,10 @@ void OceanFFT::RecordDispatch(CommandList* cl, const OceanPreparedFFTDispatch& d
     if (dispatch.DispatchedCascades > 0u)
     {
         RecordOceanPreparedDispatch(cl, dispatch.Update);
-        BarrierAfterStorageWrite(*cl, m_SpecH, layers);
-        BarrierAfterStorageWrite(*cl, m_SpecX, layers);
+        BarrierAfterStorageWrite(*cl, m_SpecHX, layers);
         BarrierAfterStorageWrite(*cl, m_SpecZ, layers);
         RecordOceanPreparedDispatch(cl, dispatch.Horizontal);
-        BarrierAfterStorageWrite(*cl, m_TmpH, layers);
-        BarrierAfterStorageWrite(*cl, m_TmpX, layers);
+        BarrierAfterStorageWrite(*cl, m_TmpHX, layers);
         BarrierAfterStorageWrite(*cl, m_TmpZ, layers);
         RecordOceanPreparedDispatch(cl, dispatch.Vertical);
     }

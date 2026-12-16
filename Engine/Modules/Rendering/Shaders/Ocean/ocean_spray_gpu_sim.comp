@@ -33,15 +33,18 @@ layout(set = 0, binding = 7) uniform samplerCube ge_irradianceCube;
 
 // Light a droplet scatters toward the camera: the sun where the shadow map
 // sees it, plus the water surface's own ambient (procedural sky, replaced by
-// the environment irradiance as the IBL intensity rises).
-vec3 SprayRadiance(vec3 world)
+// the environment irradiance as the IBL intensity rises). Returns sun visibility
+// so the draw shader can add directional forward-scattering / liquid glints.
+vec3 SprayRadiance(vec3 world, out float sunVis)
 {
-    float sun = (resourceFlags.w & GE_OCEAN_SPRAY_SUN_SHADOWS) != 0u ? OceanSunVisibility(world) : 1.0;
+    sunVis = (resourceFlags.w & GE_OCEAN_SPRAY_SUN_SHADOWS) != 0u ? OceanSunVisibility(world) : 1.0;
     vec3 ambient = OceanSkyAmbient();
     if ((resourceFlags.w & GE_OCEAN_SPRAY_IBL) != 0u)
         ambient = WaterBlendIblAmbient(ambient, GE_SkyLightIrradiance(GE_SkyLightAt(world), vec3(0.0, 1.0, 0.0), 0.0),
                                        Env.iblIntensity);
-    return lightColor.rgb * sun + ambient;
+    // Mist/water droplets have modest isotropic diffuse albedo; directional sun
+    // forward scatter and specular glints are evaluated per-pixel in the draw pass.
+    return 0.42 * lightColor.rgb * sunVis + ambient;
 }
 float GustNoise(vec3 p)
 {
@@ -115,14 +118,22 @@ void main()
     if (alive)
     {
         p.positionAge.w += dt;
-        float drag = mix(1.5, 4.0, p.look.w);
-        p.velocityLife.xyz += (vec3(windTime.x, 0, windTime.z) - p.velocityLife.xyz) * min(dt * drag, 1);
-        float phase = p.look.w * 6.2831853;
+        float seed = p.look.w;
+        bool isMist = seed >= 0.38;
+        // Mist wisps experience aerodynamic wind acceleration while ballistic droplet
+        // clusters hold lower air drag and punchy arcs (Storm Passage spindrift tuning).
+        float drag = isMist ? mix(1.6, 3.2, fract(seed * 7.13)) : mix(0.6, 1.4, fract(seed * 5.37));
+        vec3 targetWind = vec3(windTime.x, 0.0, windTime.z) * (isMist ? 1.35 : 0.95);
+        p.velocityLife.xyz += (targetWind - p.velocityLife.xyz) * min(dt * drag, 1.0);
+        float phase = seed * 6.2831853;
         vec3 turbulence = vec3(sin(p.positionAge.z * 1.7 + uTime * 2.1 + phase),
                                0.3 * cos(p.positionAge.x * 1.3 - uTime * 1.7 + phase),
                                sin(p.positionAge.x * 1.5 - uTime * 1.9 + phase));
-        p.velocityLife.xyz += turbulence * dt * (0.5 + length(windTime.xz) * 0.04);
-        p.velocityLife.y -= 9.81 * dt;
+        float turbScale = isMist ? (0.75 + length(windTime.xz) * 0.065) : (0.35 + length(windTime.xz) * 0.03);
+        p.velocityLife.xyz += turbulence * dt * turbScale;
+        // Fine mist settles more slowly once aloft; droplets fall under full gravity.
+        float gravityScale = (isMist && p.velocityLife.y < 0.25) ? 0.45 : 1.0;
+        p.velocityLife.y -= 9.81 * gravityScale * dt;
         p.positionAge.xyz += p.velocityLife.xyz * dt;
         int lod;
         // Invert horizontal displacement before testing the particle against water.
@@ -135,11 +146,17 @@ void main()
     }
     else if (dt > 0)
     {
+        // Per-wave 8-particle burst clusters (2 wind-torn spindrift veils + 6 sparkling
+        // ballistic droplets sharing one breaking wave crest), matching Storm Passage's
+        // breakers() emitter (MIT; see Engine/Modules/Ocean/NOTICE).
+        uint clusterId = id >> 3u;
+        uint member = id & 7u;
+        uint clusterSeed = SprayHash(clusterId + resourceFlags.z * 65537u);
         uint seed = SprayHash(id + resourceFlags.z * 65537u);
-        if (SprayRandom(seed) < clamp(emission.x * dt / max(controls.x, 1), 0, 1))
+        if (SprayRandom(clusterSeed) < clamp(emission.x * dt / max(controls.x, 1), 0, 1))
         {
-            float angle = 6.2831853 * SprayRandom(seed + 1u),
-                  radius = emission.y * sqrt(SprayRandom(seed + 2u));
+            float angle = 6.2831853 * SprayRandom(clusterSeed + 1u);
+            float radius = mix(5.0, max(emission.y, 6.0), sqrt(SprayRandom(clusterSeed + 2u)));
             vec2 xz = camera.xz + radius * vec2(cos(angle), sin(angle));
             int lod;
             vec3 disp = Shape(xz, lod);
@@ -157,20 +174,14 @@ void main()
                 float jacobian = (1 + dx.x) * (1 + dz.z) - dx.z * dz.x;
                 float breaking = clamp((1 - jacobian) * 2, 0, 1);
                 float fresh = OceanSampleFoamData(xz).b;
-                // Compression and old foam alone also occur on wave flanks and
-                // in troughs. Require an elevated local maximum along the wind
-                // before allowing either crest or contact spray to detach.
                 vec2 windDir = normalize(windTime.xz + vec2(1e-5, 0));
                 float crestSpan = clamp(length(windTime.xz) * 0.12, 0.75, 2.0);
                 float upwind = Shape(xz - windDir * crestSpan, ignored).y;
                 float downwind = Shape(xz + windDir * crestSpan, ignored).y;
-                float prominence = min(disp.y - upwind, disp.y - downwind);
-                float crest =
-                    smoothstep(0.002, 0.06 * crestSpan, prominence) * smoothstep(0.03, 0.25, disp.y);
-                // Advected, slowly changing gusts produce irregular bursts along
-                // the crest. Individual births retain independent random timing.
+                float peak = disp.y - max(upwind, downwind);
+                float crest = smoothstep(-0.28, 0.32, peak) * smoothstep(0.22, 0.78, disp.y);
                 float gust = smoothstep(
-                    0.28, 0.72, GustNoise(vec3((xz - windTime.xz * uTime * 0.2) * 0.3, uTime * 0.65)));
+                    0.22, 0.68, GustNoise(vec3((xz - windTime.xz * uTime * 0.2) * 0.3, uTime * 0.65)));
                 vec3 world = vec3(xz.x + disp.x, appearance.w + disp.y, xz.y + disp.z);
                 float contact = 0;
                 if (interaction.x > 0.5)
@@ -185,26 +196,65 @@ void main()
                         contact = (1 - smoothstep(0, interaction.y, delta)) * fresh;
                     }
                 }
-                float energy = SprayRandom(seed + 8u) < interaction.z ? breaking * max(fresh, 0.35) : contact;
+                float energy = SprayRandom(clusterSeed + 8u) < interaction.z ? breaking * max(fresh, 0.35) : contact;
                 energy *= crest * gust;
-                if (energy >= controls.w && SprayRandom(seed + 3u) < energy)
+                if (energy >= controls.w && SprayRandom(clusterSeed + 3u) < energy)
                 {
-                    p.positionAge = vec4(world + vec3(0, 0.03, 0), 0);
-                    float launch = mix(0.2, 0.65, SprayRandom(seed + 9u));
-                    p.velocityLife =
-                        vec4(windTime.x * launch,
-                             emission.w * (0.3 + SprayRandom(seed + 4u) * 0.7) + breaking * 0.35,
-                             windTime.z * launch, emission.z * (0.45 + SprayRandom(seed + 5u) * 0.95));
+                    bool isMist = member < 2u;
+                    if (!isMist && radius > 60.0)
+                    {
+                        particles[id] = p;
+                        return;
+                    }
+                    float popSeed = isMist
+                        ? (0.45 + 0.50 * SprayRandom(seed + 7u))
+                        : (0.02 + 0.34 * SprayRandom(seed + 7u));
+                    vec2 crestTangent = vec2(-windDir.y, windDir.x);
+                    vec2 plumeJitter = isMist
+                        ? crestTangent * ((member == 0u ? -1.0 : 1.0) * mix(1.2, 2.2, SprayRandom(seed + 10u)) * 0.5) +
+                          windDir * (SprayRandom(seed + 11u) * 0.35)
+                        : crestTangent * ((SprayRandom(seed + 10u) - 0.5) * 1.2) +
+                          windDir * ((SprayRandom(seed + 11u) - 0.5) * 0.7);
+                    p.positionAge = vec4(world + vec3(plumeJitter.x, isMist ? 0.05 : 0.02, plumeJitter.y), 0.0);
+                    float launch = isMist
+                        ? mix(0.45, 0.95, SprayRandom(seed + 9u))
+                        : mix(0.35, 0.85, SprayRandom(seed + 9u));
+                    float upSpeed = isMist
+                        ? emission.w * (0.45 + SprayRandom(seed + 4u) * 0.65) * (0.5 + 0.6 * energy)
+                        : emission.w * (0.9 + SprayRandom(seed + 4u) * 1.9) * (0.45 + 0.75 * energy);
+                    float life = isMist
+                        ? emission.z * (0.65 + SprayRandom(seed + 5u) * 0.85)
+                        : emission.z * (0.45 + SprayRandom(seed + 5u) * 0.55);
+                    p.velocityLife = vec4(windTime.x * launch, upSpeed, windTime.z * launch, life);
                     p.velocityLife.xz += OceanSampleFlow(xz);
-                    float sizeVariation = 0.35 + pow(SprayRandom(seed + 6u), 2.0) * 0.9;
-                    float startSize = appearance.x * sizeVariation;
-                    p.look = vec4(startSize, min(appearance.y * sizeVariation, startSize * 2.0),
-                                  appearance.z * sqrt(energy), SprayRandom(seed + 7u));
+                    float sizeRand = SprayRandom(seed + 6u);
+                    float startSize;
+                    float endSize;
+                    float alphaScale;
+                    if (isMist)
+                    {
+                        float mistScale = mix(16.0, 34.0, pow(sizeRand, 1.25));
+                        startSize = appearance.x * mistScale;
+                        endSize = startSize * mix(1.8, 2.5, sizeRand);
+                        alphaScale = mix(0.55, 0.90, SprayRandom(seed + 12u));
+                    }
+                    else
+                    {
+                        float dropScale = mix(0.22, 0.55, pow(sizeRand, 1.6));
+                        startSize = appearance.x * dropScale;
+                        endSize = startSize * 1.15;
+                        alphaScale = mix(0.75, 1.0, SprayRandom(seed + 12u));
+                    }
+                    p.look = vec4(startSize, endSize, appearance.z * sqrt(energy) * alphaScale, popSeed);
                 }
             }
         }
     }
     if (p.velocityLife.w > 0 && p.positionAge.w < p.velocityLife.w)
-        p.radiance = vec4(SprayRadiance(p.positionAge.xyz), 0.0);
+    {
+        float sunVis = 1.0;
+        vec3 rad = SprayRadiance(p.positionAge.xyz, sunVis);
+        p.radiance = vec4(rad, sunVis);
+    }
     particles[id] = p;
 }

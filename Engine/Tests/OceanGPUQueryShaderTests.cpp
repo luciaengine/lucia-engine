@@ -77,7 +77,10 @@ class OceanGPUQueryShaderTest : public ::testing::Test
         m_Layout.bindings = {binding(0, DescriptorType::UniformBuffer),
                              binding(1, DescriptorType::CombinedImageSampler),
                              binding(2, DescriptorType::CombinedImageSampler),
-                             binding(3, DescriptorType::StorageBuffer)};
+                             binding(3, DescriptorType::StorageBuffer),
+                             binding(4, DescriptorType::CombinedImageSampler),
+                             binding(5, DescriptorType::CombinedImageSampler),
+                             binding(6, DescriptorType::CombinedImageSampler)};
         ComputePipelineDesc pipelineDesc{};
         pipelineDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(bytes);
         pipelineDesc.DescriptorSetLayouts.push_back(m_Device->InternDescriptorSetLayout(m_Layout));
@@ -184,6 +187,9 @@ class OceanGPUQueryShaderTest : public ::testing::Test
         m_Device->UpdateCombinedImageSamplerBinding(set, 1, m_View, m_Sampler);
         m_Device->UpdateCombinedImageSamplerBinding(set, 2, m_View, m_Sampler);
         m_Device->UpdateStorageBufferBinding(set, 3, output, 0, results.size() * sizeof(GPUQueryResult));
+        m_Device->UpdateCombinedImageSamplerBinding(set, 4, m_View, m_Sampler);
+        m_Device->UpdateCombinedImageSamplerBinding(set, 5, m_View, m_Sampler);
+        m_Device->UpdateCombinedImageSamplerBinding(set, 6, m_View, m_Sampler);
         auto command = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
         command->Begin();
         command->SetPipeline(m_Pipeline);
@@ -256,4 +262,104 @@ TEST_F(OceanGPUQueryShaderTest, APointReadsTheSameBitsAloneAndInARequestThatCros
         ASSERT_EQ(alone.size(), 1u);
         ExpectSameBits(together[i], alone[0]);
     }
+}
+
+TEST_F(OceanGPUQueryShaderTest, DynWavesAndWaveMaskAffectSurfaceSampleParity)
+{
+    OceanGPUQuery query;
+    const std::vector<WorldPosition> points = {{8.0, 0.0, 8.0}};
+    EXPECT_NE(EnqueueAt(query, points), 0u);
+
+    OceanParamsGPU ocean{};
+    ocean.SeaLevel = 2.0f;
+    ocean.FFTCascadeCount = kFFTLayers;
+    ocean.Weight = 1.0f;
+    ocean.MaxHorizontalDisplacement = 15.0f;
+    ocean.MaxVerticalDisplacement = 10.0f;
+    ocean.DynWavesAmplitude = 2.0f;
+
+    OceanGPUQueryExtraInputs extra{};
+    extra.DynWavesAvailable = true;
+    extra.WaveMaskAvailable = true;
+    extra.DynWavesAmplitude = 2.0f;
+    extra.DynWavesCascade.LodCount = 1u;
+    extra.DynWavesCascade.CascadeOriginScale[0] = Mathematics::Vector4{-32.0f, -32.0f, 1.0f, 64.0f};
+    extra.WaveMaskCascade.LodCount = 1u;
+    extra.WaveMaskCascade.CascadeOriginScale[0] = Mathematics::Vector4{-32.0f, -32.0f, 1.0f, 64.0f};
+
+    EXPECT_TRUE(query.PrepareNext(ocean, OceanCascadeLayoutGPU{}, OceanAnchor{}, false, extra));
+    OceanGPUQueryParamsGPU params{};
+    query.FillParams(params);
+    EXPECT_EQ(params.DynWavesAvailable, 1u);
+    EXPECT_EQ(params.WaveMaskAvailable, 1u);
+
+    // Create a uniform 1x1x1 DynWaves texture (height = 0.5) and WaveMask (scale = 0, offsetY = 0.25).
+    auto makeSolid = [&](float r, float g, float b, float a, TextureHandle& tex, TextureViewHandle& view) {
+        TextureDesc td{};
+        td.width = td.height = 1u;
+        td.depth = td.mipLevels = td.sampleCount = 1u;
+        td.arrayLayers = 1u;
+        td.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        tex = m_Device->CreateTexture(td);
+        ASSERT_TRUE(tex.IsValid());
+        TextureViewDesc vd{};
+        vd.viewType = TextureViewType::View2DArray;
+        vd.levelCount = 1u;
+        vd.layerCount = 1u;
+        view = m_Device->CreateTextureView(tex, vd);
+        ASSERT_TRUE(view.IsValid());
+        float px[4] = {r, g, b, a};
+        const BufferHandle up = MakeBuffer(sizeof(px), BufferUsage::TransferSrc, px);
+        auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->CopyBufferToTextureSubresource(up, tex, 0, 0, 1, 1, 0);
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(tex, ResourceState::CopyDest, ResourceState::ShaderResource));
+        cl->End();
+        m_Device->ExecuteCommandLists({cl.get()});
+        m_Device->WaitForIdle();
+    };
+    TextureHandle dynTex{}, maskTex{};
+    TextureViewHandle dynView{}, maskView{};
+    makeSolid(0.5f, 0.0f, 0.0f, 1.0f, dynTex, dynView);
+    makeSolid(0.0f, 0.0f, 0.25f, 0.0f, maskTex, maskView);
+
+    const BufferHandle paramsBuffer = MakeBuffer(sizeof(params), BufferUsage::Uniform, &params);
+    std::vector<GPUQueryResult> results(kMaxOceanGPUQueryPointsPerDispatch);
+    const BufferHandle output =
+        MakeBuffer(results.size() * sizeof(GPUQueryResult), BufferUsage::Storage, results.data());
+    DescriptorSetDesc descriptor{};
+    descriptor.layout = m_Layout;
+    const DescriptorSetHandle set = m_Device->CreateDescriptorSet(descriptor);
+    ASSERT_TRUE(set.IsValid());
+    m_Device->UpdateBufferBinding(set, 0, paramsBuffer, 0, sizeof(params));
+    m_Device->UpdateCombinedImageSamplerBinding(set, 1, m_View, m_Sampler);
+    m_Device->UpdateCombinedImageSamplerBinding(set, 2, m_View, m_Sampler);
+    m_Device->UpdateStorageBufferBinding(set, 3, output, 0, results.size() * sizeof(GPUQueryResult));
+    m_Device->UpdateCombinedImageSamplerBinding(set, 4, dynView, m_Sampler);
+    m_Device->UpdateCombinedImageSamplerBinding(set, 5, maskView, m_Sampler);
+    m_Device->UpdateCombinedImageSamplerBinding(set, 6, m_View, m_Sampler);
+
+    auto command = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    command->Begin();
+    command->SetPipeline(m_Pipeline);
+    command->BindDescriptorSet(0, set, m_Pipeline);
+    command->Dispatch(1, 1, 1);
+    command->End();
+    m_Device->ExecuteCommandLists({command.get()});
+    m_Device->WaitForIdle();
+
+    const void* mapped = m_Device->MapBuffer(output);
+    ASSERT_NE(mapped, nullptr);
+    std::memcpy(results.data(), mapped, sizeof(GPUQueryResult));
+    m_Device->UnmapBuffer(output);
+
+    // waveMask.x == 0 cancels FFT and DynWaves; only waveMask.z == 0.25 remains -> SeaLevel(2) + 0.25 = 2.25.
+    EXPECT_NEAR(results[0].Displacement.y, 0.25f, 1e-4f);
+    EXPECT_NEAR(results[0].Position.y, 2.25f, 1e-4f);
+
+    m_Device->DestroyTextureView(dynView);
+    m_Device->DestroyTexture(dynTex);
+    m_Device->DestroyTextureView(maskView);
+    m_Device->DestroyTexture(maskTex);
 }

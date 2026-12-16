@@ -34,6 +34,18 @@ struct OceanPreparedQueryDispatch
     OceanGPUQueryToken Token = 0;
 };
 
+struct OceanGPUQueryExtraInputs
+{
+    bool DynWavesAvailable = false;
+    bool WaveMaskAvailable = false;
+    bool SeabedAvailable = false;
+    float32 DynWavesAmplitude = 1.0f;
+    OceanAnchor Anchor{};
+    OceanCascadeLayoutGPU DynWavesCascade{};
+    OceanCascadeLayoutGPU WaveMaskCascade{};
+    OceanCascadeLayoutGPU SeabedCascade{};
+};
+
 struct OceanGPUQueryParamsGPU
 {
     uint32 PointCount = 0u;
@@ -54,14 +66,27 @@ struct OceanGPUQueryParamsGPU
     float32 NormalStep = 0.25f;
     float32 MinimumSpatialLength = 0.0f;
 
+    uint32 DynWavesAvailable = 0u;
+    uint32 WaveMaskAvailable = 0u;
+    uint32 SeabedAvailable = 0u;
+    uint32 _PadQ0 = 0u;
+
+    float32 DynWavesAmplitude = 1.0f;
+    float32 RespectShallowAttenuation = 1.0f;
+    float32 SubSurfaceDepthMax = 10.0f;
+    float32 _PadQ1 = 0.0f;
+
     // In the reference sector's frame: X and Z relative to that sector's origin.
     OceanCascadeLayoutGPU CombinedCascade;
+    OceanCascadeLayoutGPU DynWavesCascade;
+    OceanCascadeLayoutGPU WaveMaskCascade;
+    OceanCascadeLayoutGPU SeabedCascade;
     // Per point: X and Z relative to the origin of its own sector, then that sector minus the reference sector, in
     // sectors. All zero offsets and steps for a request within 512 m of the origin.
     Mathematics::Vector4 Points[kMaxOceanGPUQueryPointsPerDispatch];
 };
 static_assert(sizeof(OceanGPUQueryParamsGPU) ==
-                  48 + sizeof(OceanCascadeLayoutGPU) +
+                  80 + 4u * sizeof(OceanCascadeLayoutGPU) +
                       kMaxOceanGPUQueryPointsPerDispatch * 16u,
               "OceanGPUQueryParamsGPU must match ocean_gpu_query.comp");
 
@@ -83,13 +108,20 @@ public:
     OceanGPUQueryToken PrepareNext(const OceanParamsGPU& oceanParams,
                      const OceanCascadeLayoutGPU& combinedLayout,
                      const OceanAnchor& combinedAnchor,
-                     bool combinedAvailable);
+                     bool combinedAvailable,
+                     const OceanGPUQueryExtraInputs& extra = {});
     void FillParams(OceanGPUQueryParamsGPU& out) const { out = m_Params; }
 
     void SetFrameInputs(::GameEngine::Rendering::TextureHandle fft,
                         ::GameEngine::Rendering::SamplerHandle fftSampler,
                         ::GameEngine::Rendering::TextureHandle combined,
-                        ::GameEngine::Rendering::SamplerHandle combinedSampler);
+                        ::GameEngine::Rendering::SamplerHandle combinedSampler,
+                        ::GameEngine::Rendering::TextureHandle dynWaves = {},
+                        ::GameEngine::Rendering::SamplerHandle dynWavesSampler = {},
+                        ::GameEngine::Rendering::TextureHandle waveMask = {},
+                        ::GameEngine::Rendering::SamplerHandle waveMaskSampler = {},
+                        ::GameEngine::Rendering::TextureHandle seabedDepth = {},
+                        ::GameEngine::Rendering::SamplerHandle seabedDepthSampler = {});
     /// Declare this ID with RGPassBuilder::UsePipeline before preparation.
     ::GameEngine::Rendering::ComputePipelineId GetPipelineId() const { return m_Pipeline; }
 
@@ -193,6 +225,12 @@ private:
     ::GameEngine::Rendering::SamplerHandle m_FFTSampler;
     ::GameEngine::Rendering::TextureHandle m_Combined;
     ::GameEngine::Rendering::SamplerHandle m_CombinedSampler;
+    ::GameEngine::Rendering::TextureHandle m_DynWaves;
+    ::GameEngine::Rendering::SamplerHandle m_DynWavesSampler;
+    ::GameEngine::Rendering::TextureHandle m_WaveMask;
+    ::GameEngine::Rendering::SamplerHandle m_WaveMaskSampler;
+    ::GameEngine::Rendering::TextureHandle m_SeabedDepth;
+    ::GameEngine::Rendering::SamplerHandle m_SeabedDepthSampler;
 };
 
 } // namespace GameEngine::Ocean

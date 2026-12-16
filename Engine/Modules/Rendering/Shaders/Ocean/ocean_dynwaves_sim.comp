@@ -24,7 +24,7 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 // Must match kMaxOceanWaveImpulses in Ocean/OceanTypes.h.
-const int GE_OCEAN_MAX_IMPULSES = 16;
+const int GE_OCEAN_MAX_IMPULSES = 128;
 
 struct OceanWaveImpulseGPU
 {
@@ -54,6 +54,11 @@ layout(std140, set = 0, binding = 0) uniform OceanDynWavesParams
     float uShallowDepthScale;
     uint  uResetHistory;
 
+    uint  uFlowAvailable;
+    float uFlowScale;
+    float _uDynPad0;
+    float _uDynPad1;
+
     // Embedded OceanCascadeLayoutGPU: per-LOD vec4 (xy=origin, z=texel, w=scale)
     // then a padded uint lane (LodCount + 3 pad). Cascade is the current write
     // layout; PrevCascade is the layout the previous ping-pong texture was written
@@ -70,6 +75,7 @@ layout(std140, set = 0, binding = 0) uniform OceanDynWavesParams
 layout(set = 0, binding = 1) uniform sampler2DArray uPrevDynWaves; // previous (height, velocity)
 layout(set = 0, binding = 2, rg16f) uniform writeonly image2DArray uDynWavesOut;
 layout(set = 0, binding = 3) uniform sampler2DArray uSeabedDepth;
+layout(set = 0, binding = 4) uniform sampler2DArray uFlow;
 
 const float GE_TWO_PI = 6.2831853;
 
@@ -87,14 +93,17 @@ vec2 DynSamplePrevious(vec2 worldXZ, uint lod)
     if (uResetHistory != 0u)
         return vec2(0.0);
     uint lodCount = min(uPrevCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
-    if (lod >= lodCount)
+    uint curCount = min(uCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
+    if (lod >= curCount || lodCount == 0u)
         return vec2(0.0);
 
-    vec4 prevLayer = uPrevCascadeOriginScale[lod];
-    vec2 uv = OceanCascadeUV(worldXZ, prevLayer.xy, prevLayer.z, float(uResolution));
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+    float desiredTexel = uCascadeOriginScale[lod].z;
+    uint prevLod = 0u;
+    vec2 uv = vec2(0.0);
+    if (!OceanFindHistoryLod(worldXZ, desiredTexel, float(uResolution), lodCount,
+                             uPrevCascadeOriginScale, prevLod, uv))
         return vec2(0.0);
-    return textureLod(uPrevDynWaves, vec3(uv, float(lod)), 0.0).rg;
+    return textureLod(uPrevDynWaves, vec3(uv, float(prevLod)), 0.0).rg;
 }
 
 void main()
@@ -116,21 +125,38 @@ void main()
 
     const float res = float(uResolution);
     const vec2 uv = (vec2(id.xy) + 0.5) / res;
+    float dt = max(uDeltaTime, 0.0);
+
+    vec2 flowWorld = vec2(0.0);
+    if (uFlowAvailable != 0u)
+        flowWorld = textureLod(uFlow, vec3(uv, float(lod)), 0.0).rg * uFlowScale;
+    const vec2 histXZ = worldXZ - flowWorld * dt;
 
     // Current state (f = height, v = velocity).
-    vec2 fv = DynSamplePrevious(worldXZ, lod);
+    vec2 fv = DynSamplePrevious(histXZ, lod);
     float f = fv.x;
     float v = fv.y;
 
-    // 4-tap Laplacian in world space. Previous-state samples are reprojected
-    // through the layout they were written with, so camera movement does not slide
-    // the ripple history.
-    float fxm = DynSamplePrevious(worldXZ - vec2(texel, 0.0), lod).r;
-    float fxp = DynSamplePrevious(worldXZ + vec2(texel, 0.0), lod).r;
-    float fym = DynSamplePrevious(worldXZ - vec2(0.0, texel), lod).r;
-    float fyp = DynSamplePrevious(worldXZ + vec2(0.0, texel), lod).r;
-
-    float dt = max(uDeltaTime, 0.0);
+    // 4-tap Laplacian in world space with Neumann reflection against dry shore (depth <= 0).
+    vec2 xmXZ = histXZ - vec2(texel, 0.0);
+    vec2 xpXZ = histXZ + vec2(texel, 0.0);
+    vec2 ymXZ = histXZ - vec2(0.0, texel);
+    vec2 ypXZ = histXZ + vec2(0.0, texel);
+    float fxm = DynSamplePrevious(xmXZ, lod).r;
+    float fxp = DynSamplePrevious(xpXZ, lod).r;
+    float fym = DynSamplePrevious(ymXZ, lod).r;
+    float fyp = DynSamplePrevious(ypXZ, lod).r;
+    if (uSeabedDepthAvailable != 0u)
+    {
+        if (textureLod(uSeabedDepth, vec3(clamp(OceanCascadeUV(xmXZ, layer.xy, texel, res), 0.0, 1.0), float(lod)), 0.0).r <= 0.0)
+            fxm = f;
+        if (textureLod(uSeabedDepth, vec3(clamp(OceanCascadeUV(xpXZ, layer.xy, texel, res), 0.0, 1.0), float(lod)), 0.0).r <= 0.0)
+            fxp = f;
+        if (textureLod(uSeabedDepth, vec3(clamp(OceanCascadeUV(ymXZ, layer.xy, texel, res), 0.0, 1.0), float(lod)), 0.0).r <= 0.0)
+            fym = f;
+        if (textureLod(uSeabedDepth, vec3(clamp(OceanCascadeUV(ypXZ, layer.xy, texel, res), 0.0, 1.0), float(lod)), 0.0).r <= 0.0)
+            fyp = f;
+    }
 
     // Wave speed: base dispersion speed * the authored knob, CFL-clamped so
     // c*dt/dx < courant (< 1) on every LOD — coarser layers (larger dx) are
@@ -160,11 +186,13 @@ void main()
     // Damping (energy loss). Clamped so it never over-damps at large dt.
     vNext *= 1.0 - min(1.0, uDamping * dt);
 
-    // Edge feather: ramp the state to zero near the cascade border so ripples
-    // don't reflect off the moving boundary back into the sim.
+    // Edge feather + outer sponge border: damp ripples smoothly near the boundary
+    // so they neither wrap nor reflect back from the cascade edge.
     vec2 distToEdge = min(uv, vec2(1.0) - uv);
-    float edge = clamp(min(distToEdge.x, distToEdge.y) / 0.08, 0.0, 1.0);
-    vNext *= edge;
+    float minEdgeDist = min(distToEdge.x, distToEdge.y);
+    float edge = clamp(minEdgeDist / 0.08, 0.0, 1.0);
+    float sponge = smoothstep(0.0, 0.14, minEdgeDist);
+    vNext *= edge * mix(0.95, 1.0, sponge);
 
     float fNext = f + dt * vNext;
     fNext *= edge * shallow;

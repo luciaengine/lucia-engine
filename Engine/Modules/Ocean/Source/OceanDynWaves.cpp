@@ -91,7 +91,7 @@ bool OceanDynWaves::Initialize(IDevice* device)
     auto shaderBytes = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
 
     // Layout: UBO(0), prev-state sampler(1), output-state storage image(2),
-    // seabed-depth sampler(3) for shallow-water attenuation.
+    // seabed-depth sampler(3), flow-velocity sampler(4).
     m_Layout = DescriptorSetLayoutDesc{};
     m_Layout.debugName = "OceanDynWaves_Set0";
     auto addBinding = [&](uint32 binding, DescriptorType type) {
@@ -106,6 +106,7 @@ bool OceanDynWaves::Initialize(IDevice* device)
     addBinding(1, DescriptorType::CombinedImageSampler);
     addBinding(2, DescriptorType::StorageImage);
     addBinding(3, DescriptorType::CombinedImageSampler);
+    addBinding(4, DescriptorType::CombinedImageSampler);
 
     ComputePipelineDesc cd{};
     cd.ComputeShader = shaderBytes;
@@ -247,6 +248,16 @@ void OceanDynWaves::SetShallowWaterInputs(TextureHandle seabedDepth,
         available && seabedDepth.IsValid() && seabedSampler.IsValid() ? 1u : 0u;
 }
 
+void OceanDynWaves::SetFlowInputs(TextureHandle flow, SamplerHandle flowSampler,
+                                  float flowScale, bool available)
+{
+    m_Flow = flow;
+    m_FlowSampler = flowSampler;
+    m_Params.FlowScale = flowScale;
+    m_Params.FlowAvailable =
+        available && flow.IsValid() && flowSampler.IsValid() ? 1u : 0u;
+}
+
 void OceanDynWaves::SetFrameInputs(const OceanWaveImpulseGPU* impulses, uint32 count,
                                    float waveSpeed, float damping, float deltaTime)
 {
@@ -385,6 +396,9 @@ OceanPreparedSimulationDispatch OceanDynWaves::PrepareDispatch(
     const TextureHandle seabed = m_SeabedDepth.IsValid() ? m_SeabedDepth : prevState;
     const SamplerHandle seabedSampler = m_SeabedSampler.IsValid() ? m_SeabedSampler : m_Sampler;
     device->UpdateCombinedImageSamplerBinding(ds, 3, seabed, seabedSampler);
+    const TextureHandle flowTex = m_Flow.IsValid() ? m_Flow : prevState;
+    const SamplerHandle flowSampler = m_FlowSampler.IsValid() ? m_FlowSampler : m_Sampler;
+    device->UpdateCombinedImageSamplerBinding(ds, 4, flowTex, flowSampler);
 
     const uint32 g8 = (m_Resolution + 7u) / 8u;
     return {{pipe, ds, g8, g8, layers, nextState},

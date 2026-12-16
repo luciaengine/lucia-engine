@@ -58,6 +58,13 @@ public:
     ~OceanFFT();
 
     bool Initialize(::GameEngine::Rendering::IDevice* device);
+    // Reconfigures the FFT grid resolution (sanitized to 64, 128, or 256). When already
+    // initialized at a different resolution, recreates textures, butterfly table, and
+    // butterfly pipelines cleanly and marks the spectrum dirty.
+    bool SetResolution(::GameEngine::Rendering::IDevice* device, uint32 resolution);
+    uint32 GetResolution() const { return m_Resolution; }
+    uint32 GetPasses() const { return m_Passes; }
+    static uint32 SanitizeResolution(uint32 resolution);
     // Asks the device for the pipelines that the next RecordDispatch binds. The builds run off the
     // calling thread.
     void RequestPipelines(::GameEngine::Rendering::IDevice& device) const;
@@ -106,6 +113,7 @@ private:
     // at every texel, so its update and transform write only zeros for all time.
     static uint32 CascadesWithEnergy(const OceanFFTParamsGPU& params);
 
+    void DestroyResources();
     bool CreateTextures();
     bool CreateButterflyTable();
     bool CompilePipelines();
@@ -130,18 +138,17 @@ private:
     // The staged shader that CompilePipelines finds first; its folder holds the other FFT shaders. A test names a file
     // that is not staged, so the init fails as with a missing shader.
     const char* m_FirstShaderFile = "ocean_fft_spectrum_init.comp";
-    // FillParams sets it from the params of each spectrum change (CascadesWithEnergy).
+    uint32 m_Resolution = kOceanFFTResolution;
+    uint32 m_Passes = kOceanFFTPasses;
     uint32 m_CascadesWithEnergy = kOceanFFTCascades;
     uint32 m_DispatchedCascades = 0;
 
-    // Cascade textures (all kOceanFFTResolution^2 x kOceanFFTCascades arrays).
-    ::GameEngine::Rendering::TextureHandle m_H0;          // rgba32f (ampPos, ampNeg)
-    ::GameEngine::Rendering::TextureHandle m_SpecH;       // rg32f spectral height
-    ::GameEngine::Rendering::TextureHandle m_SpecX;       // rg32f spectral displaceX
-    ::GameEngine::Rendering::TextureHandle m_SpecZ;       // rg32f spectral displaceZ
-    ::GameEngine::Rendering::TextureHandle m_TmpH;        // rg32f after row pass
-    ::GameEngine::Rendering::TextureHandle m_TmpX;
-    ::GameEngine::Rendering::TextureHandle m_TmpZ;
+    // Cascade textures (all m_Resolution^2 x kOceanFFTCascades arrays).
+    ::GameEngine::Rendering::TextureHandle m_H0;           // rgba32f (ampPos, ampNeg)
+    ::GameEngine::Rendering::TextureHandle m_SpecHX;       // rgba32f spectral height (xy) + displaceX (zw)
+    ::GameEngine::Rendering::TextureHandle m_SpecZ;        // rgba32f spectral displaceZ (xy)
+    ::GameEngine::Rendering::TextureHandle m_TmpHX;        // rgba32f row-pass height (xy) + displaceX (zw)
+    ::GameEngine::Rendering::TextureHandle m_TmpZ;         // rgba32f row-pass displaceZ (xy)
     ::GameEngine::Rendering::TextureHandle m_Displacement; // rgba16f (dispX, height, dispZ)
     ::GameEngine::Rendering::TextureHandle m_Butterfly;    // rgba32f res x passes twiddles
     ::GameEngine::Rendering::SamplerHandle m_Sampler;      // repeat/linear for surface sampling

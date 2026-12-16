@@ -39,6 +39,12 @@ struct OceanShapeSampleInputs
     std::array<::GameEngine::Rendering::RenderGraph::RGTexture, kOceanLocalFFTMaskPages>
         LocalFFTMasksRG{};
     const OceanCascadeLayoutGPU* LocalFFTMaskLayout = nullptr;
+
+    ::GameEngine::Rendering::TextureHandle CombinedDisplacement{};
+    ::GameEngine::Rendering::SamplerHandle CombinedDisplacementSampler{};
+    ::GameEngine::Rendering::RenderGraph::RGTexture CombinedDisplacementRG{};
+    const OceanCascadeLayoutGPU* CombinedLayout = nullptr;
+    bool CombinedAvailable = false;
 };
 
 } // namespace GameEngine::Ocean

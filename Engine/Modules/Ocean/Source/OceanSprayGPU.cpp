@@ -43,8 +43,10 @@ struct alignas(16) SprayParamsGPU
     uint32 ResourceFlags[4]{};
     // X and Z: the step in meters from the frame of the recorded particles to the frame of this simulation.
     Mathematics::Vector4 FrameShift;
+    // xyz: unit vector toward the sun (world), w: raw wind speed (m/s).
+    Mathematics::Vector4 SunDirection;
 };
-static_assert(sizeof(SprayParamsGPU) == 448);
+static_assert(sizeof(SprayParamsGPU) == 464);
 constexpr uint64 kParticleBytes = 64;
 // Image bindings 2..27 of the shape set, less the uniform blocks at 4 and 15.
 constexpr uint32 kShapeTextureCount = 24;
@@ -53,9 +55,10 @@ constexpr float kDegreesToRadians = Mathematics::Pi / 180.0f;
 constexpr float kWindRampMetersPerSecond = 5.0f;
 // A droplet lives at most this multiple of SprayLifetime (ocean_spray_gpu_sim.comp).
 constexpr float kMaxLifetimeScale = 1.4f;
-// Lighting inputs the simulation found bound (ocean_spray_gpu_common.glsl).
+// Lighting inputs and optional plume texture the simulation found bound (ocean_spray_gpu_common.glsl).
 constexpr uint32 kSpraySunShadows = 1u;
 constexpr uint32 kSprayIbl = 2u;
+constexpr uint32 kSprayHasTexture = 4u;
 struct ShapeTexture
 {
     uint32 Binding;
@@ -99,7 +102,7 @@ struct OceanSprayGPU::FramePlan
     // The view's ExposureHistory: the spray stores its radiance at the frame's pre-exposure P.
     Engine::Renderer::Pipeline::PipelineBufferBindingRG Exposure{};
     bool SunShadows = false;
-    TextureHandle ShadowFallback{}, Irradiance{};
+    TextureHandle ShadowFallback{}, Irradiance{}, SprayTexture{};
     SamplerHandle ShadowSampler{}, CubeSampler{};
     BufferHandle Environment{}, StateBuffer{}, VisibleBuffer{}, ArgsBuffer{};
     RenderGraph::RGFrame::TypedUpload<SprayParamsGPU> Params;
@@ -173,7 +176,8 @@ bool OceanSprayGPU::Initialize(IDevice *device)
                              {1, DescriptorType::StorageBuffer, 1, kShaderStageVertex},
                              {2, DescriptorType::StorageBuffer, 1, kShaderStageVertex},
                              {3, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment},
-                             {4, DescriptorType::StorageBuffer, 1, kShaderStageFragment}};
+                             {4, DescriptorType::StorageBuffer, 1, kShaderStageFragment},
+                             {5, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment}};
     auto compile = [&](const char *name, const std::vector<ShaderStageCompileSpec> &stages,
                        ShaderProgramCompileResult &result) {
         ShaderProgramCompileRequest req{};
@@ -356,6 +360,8 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     u.Light[0] = params.SunColor.r / Mathematics::Pi;
     u.Light[1] = params.SunColor.g / Mathematics::Pi;
     u.Light[2] = params.SunColor.b / Mathematics::Pi;
+    u.SunDirection = Mathematics::Vector4(params.SunDirection[0], params.SunDirection[1],
+                                          params.SunDirection[2], m_WindSpeed);
     u.Viewport[0] = static_cast<float>(d.RenderWidth);
     u.Viewport[1] = static_cast<float>(d.RenderHeight);
     u.Viewport[2] = std::abs(camera->proj[3][2]);
@@ -375,9 +381,13 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     const BufferHandle envBuffer = ibl.IsInitialized() ? ibl.UploadEnvData(device) : BufferHandle{};
     const TextureHandle irradiance = ibl.IsInitialized() ? ibl.GetIrradianceCube() : TextureHandle{};
     const SamplerHandle cubeSampler = ibl.IsInitialized() ? ibl.GetCubeSampler() : SamplerHandle{};
-    if (!envBuffer.IsValid() || !irradiance.IsValid() || !cubeSampler.IsValid())
+    const bool hasSprayTexture = ocean.HasUserSprayTexture();
+    const TextureHandle sprayTex =
+        hasSprayTexture ? ocean.GetUserSprayTexture() : d.Services.Textures().GetDefaultWhiteTexture();
+    if (!envBuffer.IsValid() || !irradiance.IsValid() || !cubeSampler.IsValid() || !sprayTex.IsValid())
         return false;
-    u.ResourceFlags[3] = (sunShadows ? kSpraySunShadows : 0u) | kSprayIbl;
+    u.ResourceFlags[3] =
+        (sunShadows ? kSpraySunShadows : 0u) | kSprayIbl | (hasSprayTexture ? kSprayHasTexture : 0u);
     u.ResourceFlags[0] =
         (ocean.IsClipReady() && ocean.IsClipEnabled() && ocean.GetClip().HasSources()) ? 1u : 0u;
     u.ResourceFlags[1] =
@@ -457,6 +467,7 @@ bool OceanSprayGPU::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare &d, O
     plan->ShadowSampler = d.Services.GetCascadeShadowSampler();
     plan->Irradiance = irradiance;
     plan->CubeSampler = cubeSampler;
+    plan->SprayTexture = sprayTex;
     plan->Environment = envBuffer;
     plan->Params = upload;
     plan->Inputs = u;
@@ -659,8 +670,8 @@ bool OceanSprayGPU::PrepareDraw(ViewId view, FramePlan& plan, RenderGraph::RGPre
     const auto pipeline = ctx.PreparePipeline(m_Draw);
     const auto state = ctx.GetBuffer(plan.State), visible = ctx.GetBuffer(plan.Visible), args = ctx.GetBuffer(plan.Args);
     const auto depth = ctx.GetTexture(plan.Depth);
-    if (!pipeline || !depth.IsValid() || !plan.Exposure.IsValid() || state != plan.StateBuffer ||
-        visible != plan.VisibleBuffer || args != plan.ArgsBuffer || !plan.Cull.IsValid())
+    if (!pipeline || !depth.IsValid() || !plan.SprayTexture.IsValid() || !plan.Exposure.IsValid() ||
+        state != plan.StateBuffer || visible != plan.VisibleBuffer || args != plan.ArgsBuffer || !plan.Cull.IsValid())
         return false;
     DescriptorSetDesc desc{};
     desc.layout = m_DrawLayout;
@@ -674,6 +685,7 @@ bool OceanSprayGPU::PrepareDraw(ViewId view, FramePlan& plan, RenderGraph::RGPre
     device->UpdateStorageBufferBinding(set, 2, visible, 0, plan.Capacity * sizeof(uint32));
     device->UpdateCombinedImageSamplerBinding(set, 3, depth, m_Sampler);
     device->UpdateStorageBufferBinding(set, 4, plan.Exposure.Buffer, plan.Exposure.Offset, plan.Exposure.Size);
+    device->UpdateCombinedImageSamplerBinding(set, 5, plan.SprayTexture, m_Sampler);
     plan.DrawPipeline = pipeline;
     plan.DrawSet = set;
     return true;

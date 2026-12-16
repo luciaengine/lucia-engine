@@ -1,0 +1,106 @@
+[scene name="OceanStormLookdev" version=1]
+; Open-ocean storm showcase with backlit sun path, per-wave breaking spray bursts, and storm foam lace.
+
+[entity id="sun"]
+Name.value = "Storm Break Sun"
+Light.enabled = true
+Light.type = 0
+Light.color = (0.86, 0.93, 1.0)
+Light.intensity = 95000
+Light.intensityUnit = Lux
+Light.castsShadows = true
+Transform.rotation = (0.0091, 0.9908, -0.1024, 0.0884)
+
+[entity id="sky"]
+Name.value = "Storm Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 1
+SkyEnvironment.GradientSkyTopColor = (0.018, 0.032, 0.058)
+SkyEnvironment.GradientSkyHorizonColor = (0.14, 0.21, 0.29)
+SkyEnvironment.GradientSkyBottomColor = (0.008, 0.015, 0.025)
+SkyEnvironment.GradientSkyIntensity = 18000
+SkyEnvironment.AnimateTimeOfDay = false
+SkyEnvironment.AutoSunMoon = false
+SkyEnvironment.TimeOfDayDrivesSunLight = false
+SkyEnvironment.SunLight = "sun"
+SkyEnvironment.IblIntensity = 1
+SkyEnvironment.ShowSun = true
+
+[entity id="camera"]
+Name.value = "Main Camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 55
+Camera.nearZ = 0.05
+Camera.farZ = 3000
+Camera.exposureControl = 1
+Camera.manualExposureEV = 14.4
+Transform.position = (0, 4.2, -18)
+Transform.rotation = (0.05, 0, 0, 0.99875)
+
+[entity id="post"]
+PostProcessVolume.enabled = true
+PostProcessVolume.weight = 1
+PostProcessVolume.isGlobal = true
+PostProcessVolume.look = Neutral
+HeightFogEffect.enabled = true
+HeightFogEffect.density = 0.85
+HeightFogEffect.minDistance = 45
+HeightFogEffect.smoothLength = 120
+HeightFogEffect.maxDistance = 750
+BloomEffect.enabled = true
+BloomEffect.threshold = 0.9
+BloomEffect.knee = 0.35
+BloomEffect.intensity = 0.24
+
+[entity id="ocean"]
+Name.value = "Storm Sea"
+Transform.position = (0, 0, 0)
+OceanSurface.Enabled = true
+OceanSurface.FoamTexture = [path="Examples/Materials/Ocean/storm_foam.png"]
+OceanSurface.NormalTexture = [path="Examples/Materials/Ocean/crest_wave_normals.png"]
+OceanSurface.SprayTexture = [path="Examples/Materials/Ocean/storm_spray.png"]
+OceanSurface.FoamScale = 10
+OceanSurface.FoamBubbleCoverage = 0.5
+OceanSurface.FoamBubbleParallax = 0.12
+OceanSurface.FoamRoughness = 0.65
+OceanSurface.FoamColor = (0.94, 0.97, 0.99, 1)
+OceanSurface.FoamAmount = 1.05
+OceanSurface.FoamFadeRate = 0.55
+OceanSurface.WaveFoamCoverage = 0.36
+OceanSurface.WaveFoamStrength = 1.15
+OceanSurface.NormalsStrength = 0.78
+OceanSurface.NormalsScale = 1
+OceanSurface.Roughness = 0.095
+OceanSurface.DeepColor = (0.002, 0.010, 0.020, 1)
+OceanSurface.Diffuse = (0.001, 0.008, 0.016, 1)
+OceanSurface.DiffuseGrazing = (0.002, 0.014, 0.024, 1)
+OceanSurface.DiffuseShadow = (0.0005, 0.003, 0.007, 1)
+OceanSurface.SubSurfaceColour = (0.01, 0.45, 0.42, 1)
+OceanSurface.SubSurfaceShallowCol = (0.08, 0.48, 0.45, 1)
+OceanSurface.SubSurfaceBase = 0.16
+OceanSurface.SubSurfaceSun = 3.2
+OceanSurface.SubsurfaceStrength = 1.65
+OceanSurface.SkyBase = (0.025, 0.050, 0.092, 1)
+OceanSurface.SkyTowardsSun = (0.24, 0.34, 0.46, 1)
+OceanSurface.SkyAwayFromSun = (0.012, 0.025, 0.048, 1)
+OceanSurface.Spray = true
+OceanSurface.SprayMaxParticles = 32768
+OceanSurface.SprayWindThreshold = 8
+OceanSurface.SpraySpawnRate = 1800
+OceanSurface.SpraySpawnRadius = 95
+OceanSurface.SprayEmissionThreshold = 0.18
+OceanSurface.SprayStartSize = 0.06
+OceanSurface.SprayEndSize = 0.14
+OceanSurface.SprayLifetime = 1.25
+OceanSurface.SprayUpVelocity = 1.9
+OceanSurface.SprayWindVelocityScale = 0.75
+OceanSurface.SprayOpacity = 0.88
+OceanSurface.Underwater = true
+OceanSurface.PlanarReflections = true
+OceanRenderer.Enabled = true
+OceanRenderer.GlobalWindSpeed = 19
+OceanRenderer.GlobalWindDirection = 25
+OceanRenderer.GlobalWindTurbulence = 0.25
+OceanWaveSpectrum.Multiplier = 1.15
+OceanWaveSpectrum.Chop = 1.55

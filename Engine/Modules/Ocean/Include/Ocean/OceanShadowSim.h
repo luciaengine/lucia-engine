@@ -4,6 +4,7 @@
 #include "Ocean/OceanInputDrawSource.h"
 #include "Ocean/OceanSettingsAsset.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGFrameStamp.h"
 #include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
@@ -41,6 +42,12 @@ class OceanShadowSim
     {
         m_Inputs = std::move(inputs);
     }
+    void SetSurfaceInputs(Rendering::TextureHandle displacement, Rendering::SamplerHandle displacementSampler,
+                          const Rendering::RenderGraph::RGTexture& displacementRG,
+                          float weight, float maxVerticalDisplacement, uint32 fftCascadeCount,
+                          Rendering::TextureHandle seabedDepth, Rendering::SamplerHandle seabedSampler,
+                          const Rendering::RenderGraph::RGTexture& seabedRG,
+                          const OceanCascadeLayoutGPU& seabedLayout, bool seabedAvailable);
     // Each view's history snaps to the view's exact eye in the frame of the view's own sector X and Z.
     // `anchor` is the frame of the inputs (SetInputs).
     /// Render-thread declaration retains a frame-owned history lease until graph retirement.
@@ -79,6 +86,17 @@ class OceanShadowSim
     bool m_LoadFailed = false;
     OceanShadowSettings m_Settings{};
     std::vector<OceanInputDrawPacket> m_Inputs;
+    Rendering::TextureHandle m_Displacement{};
+    Rendering::SamplerHandle m_DisplacementSampler{};
+    Rendering::RenderGraph::RGTexture m_DisplacementRG{};
+    float m_WaveWeight = 1.0f;
+    float m_MaxVerticalDisplacement = 10.0f;
+    uint32 m_FFTCascadeCount = 0u;
+    Rendering::TextureHandle m_SeabedDepth{};
+    Rendering::SamplerHandle m_SeabedSampler{};
+    Rendering::RenderGraph::RGTexture m_SeabedRG{};
+    OceanCascadeLayoutGPU m_SeabedLayout{};
+    bool m_SeabedAvailable = false;
     FlatMap<Rendering::ViewId, std::shared_ptr<History>> m_Histories;
     // Erases a view's history when the view is released; made at the first history.
     ScopedSubscription m_ViewReleased;

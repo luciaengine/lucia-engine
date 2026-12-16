@@ -323,6 +323,8 @@ struct WaterPatternReads
     float ContactBubbles;
     float Coverage;       // the foam pattern that the coverage dissolves
     float Bubbles;        // the bubble underlayer pattern
+    float Lace;           // Storm Passage-inspired rotated foam lace layer
+    float FineFoam;       // Storm Passage-inspired fine cellular foam layer
 };
 
 // The reads in the frame `frame` at `normalsScale` and `foamScale`; Nmacro is the side's wave normal.
@@ -363,6 +365,8 @@ WaterPatternReads WaterReadPatterns(WaterInputs inputs, uint frame, float normal
 
     reads.Coverage = 0.0;
     reads.Bubbles = 0.0;
+    reads.Lace = 0.0;
+    reads.FineFoam = 0.0;
     if (waterReadFoam)
     {
         if (texturedFoam)
@@ -379,6 +383,19 @@ WaterPatternReads WaterReadPatterns(WaterInputs inputs, uint frame, float normal
                                 0.125 * Nmacro.xz + parallax;
             reads.Bubbles = WaterFlowFoam(foamSampleXZ, flowVel, inputs.FlowAvailable, bubbleTile, bubbleOffset,
                                           WaterFoamPatternOffset(kWaterFoamBubblesTextured), inputs.Time);
+            // Multi-layer foam lace + fine cellular breakup adapted from heldeneye/storm-passage
+            // (MIT; see Engine/Modules/Ocean/NOTICE).
+            WaterFoamOffset covOff = WaterFoamPatternOffset(kWaterFoamCoverageTextured);
+            WaterFoamOffset laceOff = WaterFoamOffset(vec2(-covOff.Texture.y, covOff.Texture.x),
+                                                      covOff.Macro, covOff.Micro);
+            WaterFoamOffset fineOff = WaterFoamOffset(fract(covOff.Texture * 2.0), covOff.Macro, covOff.Micro);
+            vec2 baseFoamUV = foamSampleXZ / foamTile;
+            reads.Lace = WaterFoamPattern(vec2(-baseFoamUV.y, baseFoamUV.x) + vec2(0.37, 0.61) +
+                                          vec2(inputs.Time * 0.04, -inputs.Time * 0.07) + Nmacro.xz * 0.14,
+                                          laceOff, inputs.Time);
+            reads.FineFoam = WaterFoamPattern(baseFoamUV * 2.0 + vec2(-inputs.Time * 0.06, inputs.Time * 0.04) +
+                                              Nmacro.xz * 0.08,
+                                              fineOff, inputs.Time);
         }
         else
         {
@@ -422,6 +439,8 @@ WaterPatternReads WaterReadFragmentPatterns(WaterInputs inputs, float normalsSca
     first.ContactBubbles = mix(first.ContactBubbles, second.ContactBubbles, share);
     first.Coverage = mix(first.Coverage, second.Coverage, share);
     first.Bubbles = mix(first.Bubbles, second.Bubbles, share);
+    first.Lace = mix(first.Lace, second.Lace, share);
+    first.FineFoam = mix(first.FineFoam, second.FineFoam, share);
     return first;
 }
 
@@ -492,6 +511,17 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     float foamDepositDebug = inputs.FoamDeposit;
     float crest = clamp(1.0 - macroN.y, 0.0, 1.0);
     float seabedDepth = inputs.BedDepth;
+    if (seabedDepth > 50000.0 && inputs.RefractionAvailable)
+    {
+        ivec2 extTexel = GE_ScreenTexel(gl_FragCoord.xy * ge_screenSize.zw);
+        float extSceneRaw = texelFetch(ge_sceneDepth, extTexel, 0).r;
+        if (extSceneRaw > 0.0)
+        {
+            float extWaterDist = max(GE_EyeDepthFromRaw(extSceneRaw, sIn.screenUV) -
+                                     GE_EyeDepthFromRaw(gl_FragCoord.z, sIn.screenUV), 0.0);
+            seabedDepth = extWaterDist * max(abs(V.y), 0.25);
+        }
+    }
     float shoreline = max(shoreFoam, smoothstep(inputs.ShorelineFoam.x, 0.0, seabedDepth) * inputs.ShorelineFoam.y);
     float intersectionLine = 0.0;
     float intersectionWash = 0.0;
@@ -508,7 +538,7 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
         intersectionWash = ifProfile.y;
         needContactFoam = GE_QuadAny(intersectionWash > 0.0);
     }
-    float steepCrest = smoothstep(0.74, 0.98, crest) * smoothstep(0.0, 0.6, waveHeight);
+    float steepCrest = smoothstep(0.32, 0.72, crest) * smoothstep(0.45, 1.5, waveHeight) * 0.42;
     float maxIntersection = inputs.IntersectionFoam.y > 0.0
         ? clamp((intersectionLine + intersectionWash * 0.75) * inputs.IntersectionFoam.y, 0.0, 1.0)
         : 0.0;
@@ -524,12 +554,31 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // The detail fades at grazing angles and with the footprint, so it does not shimmer.
     float detailFade = smoothstep(0.06, 0.35, abs(dot(macroN, V)));
     float detailFootprint = surfaceFootprint * normalsScale;
-    if (!detailedSurface)
-        detailFade *= 1.0 - smoothstep(0.35, 1.25, detailFootprint);
+    detailFade *= 1.0 - smoothstep(0.16, 0.95, detailFootprint);
     vec3 detail = patterns.Detail;
     // Keep geometric normals for contact and shadow bias; the filtered shading
     // normal adds ripple detail to reflections and surface lighting.
-    vec3 Ntop = normalize(NmacroTop + vec3(detail.x, 0.0, detail.z) * detailFade * 0.5 * normalsStrength);
+    vec3 Ntop = normalize(NmacroTop + vec3(detail.x, 0.0, detail.z) * detailFade * 0.72 * normalsStrength);
+    if (detailedSurface)
+    {
+        // Orthogonal grazing wave-face ripples and horizon-normal stabilization adapted
+        // from heldeneye/storm-passage (MIT; see Engine/Modules/Ocean/NOTICE).
+        float distToEye = length(sIn.viewVectorWS);
+        float faceDistFade = 1.0 - smoothstep(26.0, 72.0, distToEye);
+        float grazingFace = (1.0 - smoothstep(0.05, 0.34, abs(dot(NmacroTop, V)))) * faceDistFade;
+        if (grazingFace > 0.001)
+        {
+            vec2 faceGrad = vec2(max(surfaceFootprint * 0.22 * normalsScale, 0.04));
+            vec2 windShift = vec2(0.08, -0.05) * inputs.Time;
+            vec2 frontUV = vec2(inputs.WorldXZ.x, inputs.WaveHeight) * 0.55 * normalsScale + windShift;
+            vec2 sideUV  = vec2(inputs.WorldXZ.y, inputs.WaveHeight) * 0.58 * normalsScale - windShift;
+            vec2 frontSlope = WaterDetailNormalSample(frontUV, faceGrad, faceGrad) * 2.0 - 1.0;
+            vec2 sideSlope  = WaterDetailNormalSample(sideUV, faceGrad, faceGrad).yx * 2.0 - 1.0;
+            vec2 faceSlope = mix(sideSlope, frontSlope, smoothstep(0.23, 0.83, abs(V.z)));
+            Ntop = normalize(Ntop + vec3(faceSlope.x, 0.0, faceSlope.y) * grazingFace * 0.22 * normalsStrength);
+            Ntop = normalize(Ntop + V * (0.20 * grazingFace * max(0.0, 0.16 - dot(Ntop, V))));
+        }
+    }
     vec3 N = mix(Ntop, -Ntop, underBelow);
 
     vec3 sunDir = normalize(inputs.SunDirection); // toward the sun
@@ -541,7 +590,10 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     vec3 Nreflect = detailedSurface ? N : Nmacro;
     float ndv = max(dot(Nreflect, V), 0.0);
 
-    float crestMask = clamp(0.4 + waveHeight * 0.7, 0.0, 1.0); // raised crests
+    float waveTop = smoothstep(-1.4, 1.8, waveHeight);
+    float crestMask = clamp(0.28 + max(waveHeight, 0.0) * 1.15 +
+                            smoothstep(0.08, 0.42, crest) * (0.45 + 0.55 * waveTop),
+                            0.0, 1.65);
 
     // Diffuse scatter: the grazing tint to the up-look tint by |view.y|, the shadow tint in shadow,
     // and the shallow tint as the bed comes near.
@@ -568,18 +620,23 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     if (accumulatedShadows)
         scatter = mix(inputs.Look.Shadow.rgb, scatter, shadow);
 
+    // Wave trough self-shadowing (Storm Passage): back-facing troughs receive less scattered sky light.
+    float troughShadow = clamp(0.42 + 0.58 * waveTop + dot(NmacroTop.xz, sunDir.xz) * 0.38, 0.18, 1.12);
+    scatter *= mix(1.0, troughShadow, 0.72);
+
     // Subsurface scatter through raised crests: a base term and a lobe toward the sun, gated by
     // 1 - |view.y|^2. The weights use the crest height and the view only, so the ripples cannot alias it.
     float v = viewUp;
     // V points from the surface to the camera and sunlight travels along -sunDir: the lobe peaks
-    // when the view looks into the incoming light.
-    float sunLobe = pow(max(dot(-sunDir, V), 0.0), inputs.SubsurfaceLobe.z);
+    // when the view looks into the incoming light (tilted slightly downward for wave transmission).
+    vec3 sssLightDir = normalize(sunDir + vec3(0.0, -0.18, 0.0));
+    float sunLobe = pow(max(dot(-sssLightDir, V), 0.0), inputs.SubsurfaceLobe.z);
     float fold = crestMask;
     // Use the sun's HUE, not its raw intensity, so a bright light doesn't wash out.
     vec3 sunTint = sunCol / max(max(sunCol.r, sunCol.g), max(sunCol.b, 1e-3));
     vec3 sss = (inputs.SubsurfaceLobe.x + inputs.SubsurfaceLobe.y * sunLobe)
              * inputs.Look.Subsurface.rgb * mix(vec3(1.0), sunTint, 0.5)
-             * subsurfaceStrength * (1.0 - v * v) * fold;
+             * subsurfaceStrength * (1.0 - v * v) * fold * mix(0.35, 1.0, shadow);
 
     // --- Reflected environment: the environment, the procedural sky dome where it is faded out ---
     // Reflected sky steered relative to the sun: blend SkyBase toward AwayFromSun
@@ -686,7 +743,11 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     float reflectionWeight = clamp(fresnel * inputs.Look.Surface.w * reflectionStrength, 0.0, 1.0);
     if (underBelow > 0.0 && inputs.UndersideMirror > 0.0)
     {
-        float undersideMirror = smoothstep(0.72, 0.18, ndv) * reflectionStrength * inputs.UndersideMirror;
+        float nRel = max(iorWater / max(iorAir, 1e-3), 1.001);
+        float cosCrit = sqrt(max(1.0 - 1.0 / (nRel * nRel), 0.0));
+        float tirBand = 0.04;
+        float tirMask = smoothstep(cosCrit + tirBand, max(cosCrit - tirBand, 0.0), ndv);
+        float undersideMirror = tirMask * reflectionStrength * inputs.UndersideMirror;
         reflectionWeight = max(reflectionWeight, clamp(undersideMirror, 0.0, 1.0) * underBelow);
     }
     float shallowReflectionTarget =
@@ -727,7 +788,7 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
             dbgColor = mix(vec3(0.02, 0.08, 0.22), vec3(0.2, 0.95, 0.75), shallow);
         else if (inputs.FoamDebugMode == 8u)
         {
-            bool invalid = !inputs.BedDepthAvailable || (seabedDepth > 59000.0);
+            bool invalid = !inputs.BedDepthAvailable || (inputs.BedDepth > 59000.0);
             dbgColor = invalid ? vec3(1.0, 0.08, 0.0) : vec3(0.05, 0.85, 0.22);
         }
         else
@@ -759,14 +820,30 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
             float foamTile = max(foamScale, 0.01) / 1.25;
             float feather = mix(max(foamFeather, 0.001) * 1.35,
                                 max(foamFeather, 0.001) * 0.65, foamFresh);
-            // Antialias the dissolve so thin bubble rims survive subpixel footprints.
-            feather = max(feather, fwidth(foamTex));
-            foam = smoothstep(blackPoint, blackPoint + feather, foamTex);
-            foam *= clamp(coverage * 8.0, 0.0, 1.0);
-            // Brightness follows how far the pattern clears the threshold, so a
-            // whitecap is densest in its core and thins to grey lace at its rim.
-            float foamDensity = smoothstep(blackPoint, 1.0, foamTex);
-            foamCol = inputs.Look.Foam.rgb * mix(0.82, 1.0, foamFresh) * mix(0.72, 1.0, foamDensity);
+            // Multi-layer dark-gapped foam lace adapted from heldeneye/storm-passage
+            // (MIT; see Engine/Modules/Ocean/NOTICE).
+            float laceMask = clamp(foamTex * 0.78 + patterns.Lace * 0.26 + patterns.FineFoam * 0.22, 0.0, 1.0);
+            float crispWeb = pow(laceMask, 1.35);
+            float farFoamSmooth = smoothstep(2.5, 14.0, surfaceFootprint);
+            crispWeb = mix(crispWeb, laceMask * 0.55, farFoamSmooth);
+            feather = max(feather, fwidth(laceMask));
+            float remnant = clamp(max(breaking, steepCrest) * inputs.Look.FoamDetail.x, 0.0, 1.0);
+            float cap = smoothstep(0.58, 0.94, breaking) * foamFresh * clamp(inputs.Look.FoamDetail.x, 0.0, 1.0);
+            float crestFroth = smoothstep(0.24, 0.58, crest) * smoothstep(0.35, 1.35, waveHeight) *
+                               smoothstep(0.10, 0.68, foamTex + 0.25 * patterns.FineFoam) *
+                               (0.35 + 0.65 * fresnel) * clamp(inputs.Look.FoamDetail.x, 0.0, 1.0);
+            float waveLace = clamp(max(remnant + cap * 0.40 - 0.06, 0.0) * (0.02 + 1.45 * crispWeb) +
+                                   cap * (0.34 + 0.42 * patterns.FineFoam + 0.28 * patterns.Lace) +
+                                   crestFroth * 0.55,
+                                   0.0, 1.0);
+            float contactCov = clamp(max(shoreline, intersection) * inputs.Look.FoamDetail.x, 0.0, 1.0);
+            float contactBlack = clamp(1.0 - contactCov, 0.0, 1.0);
+            float contactFoam = smoothstep(contactBlack, contactBlack + feather, laceMask) *
+                                clamp(contactCov * 6.0, 0.0, 1.0);
+            foam = clamp(max(waveLace, contactFoam), 0.0, 1.0);
+            float aeration = 0.58 + 0.42 * patterns.FineFoam + 0.26 * foamTex + 0.14 * cap;
+            foamCol = inputs.Look.Foam.rgb * mix(0.76, 1.04, foamFresh) * clamp(aeration, 0.55, 1.15) *
+                      mix(0.42, 1.0, shadow);
 
             // The pattern's world gradient from its screen derivatives, with no extra sample. An edge-on
             // projection (determinant near 0) gets no relief.
@@ -807,10 +884,12 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     {
         if (texturedFoam)
         {
-            float bubbleLayer = patterns.Bubbles * clamp(coverage, 0.0, 1.0) * (1.0 - foam) * inputs.Look.Bubbles.x;
+            float bubbleLayer = clamp(patterns.Bubbles * clamp(coverage, 0.0, 1.0) * (1.0 - foam) *
+                                      inputs.Look.Bubbles.x, 0.0, 0.65);
             // Submerged bubbles receive water's ambient illumination and absorption tint;
             // they do not acquire the dry foam's direct surface specular lobe.
-            vec3 bubbleTint = mix(inputs.Look.Foam.rgb, inputs.Look.Shallow.rgb, 0.35);
+            vec3 bubbleTint = mix(inputs.Look.Foam.rgb,
+                                  mix(inputs.Look.Shallow.rgb, inputs.Look.Subsurface.rgb, 0.45), 0.45);
             body = mix(body, bubbleTint * WaterApplyIblAmbient(vec3(0.12), sIn.positionWS, NmacroTop), bubbleLayer);
             albedoCoverage = clamp(max(foam, albedoPaint.a), 0.0, 1.0);
         }
@@ -828,7 +907,12 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // ripples, bent by the foam relief where a foam texture drives it.
     o.normalWS  = detailedSurface ? normalize(mix(Ntop, foamNormal, foam)) : NmacroTop;
     o.metallic  = 0.0;
-    o.roughness = clamp(mix(inputs.Look.Surface.z, texturedFoam ? inputs.Look.Bubbles.z : 0.5, foam), 0.0, 1.0);
+    // Filtered sub-pixel wavelets widen the specular lobe with footprint so
+    // distant sun reflections read as silky shimmer instead of 1-pixel sparkle.
+    float distRoughness = 0.28 * smoothstep(0.10, 4.5, surfaceFootprint);
+    float openRoughness = sqrt(clamp(inputs.Look.Surface.z * inputs.Look.Surface.z +
+                                     distRoughness * distRoughness, 0.0, 0.85));
+    o.roughness = clamp(mix(openRoughness, texturedFoam ? inputs.Look.Bubbles.z : 0.5, foam), 0.0, 1.0);
     o.opacity   = 1.0;
     o.ao        = 1.0;
     // The standard environment lobe covers only foam and paint. The open water publishes its own

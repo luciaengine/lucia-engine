@@ -556,7 +556,10 @@ public:
     // LodDataResolution is the per-axis texel size of the snapped sim cascades
     // (foam/flow/dyn-waves/seabed/clip/albedo); a change resizes those textures.
     void SetCascadeBaseScale(float value) { m_CascadeBaseScale.store(value, std::memory_order_release); }
+    void SetCascadeMaxScale(float value) { m_CascadeMaxScale.store(value, std::memory_order_release); }
+    void SetCameraAltitudeOverSea(float value) { m_CameraAltitudeOverSea.store(value, std::memory_order_release); }
     void SetCascadeResolution(uint32 value) { m_CascadeResolution.store(value, std::memory_order_release); }
+    void SetFFTResolution(uint32 value) { m_RequestedFFTResolution.store(value, std::memory_order_release); }
     // Cells per tile side of the surface ring mesh: 0 selects the default, any
     // other value is even and in [8, 64] (ResolveOceanRingCellsPerTile).
     void SetRingCellsPerTile(uint32 value);
@@ -896,6 +899,9 @@ public:
     void SetUserFoamTexture(::GameEngine::Rendering::TextureHandle tex) { m_UserFoamTexture = tex; }
     bool HasUserFoamTexture() const { return m_UserFoamTexture.IsValid(); }
     ::GameEngine::Rendering::TextureHandle GetUserFoamTexture() const { return m_UserFoamTexture; }
+    void SetUserSprayTexture(::GameEngine::Rendering::TextureHandle tex) { m_UserSprayTexture = tex; }
+    bool HasUserSprayTexture() const { return m_UserSprayTexture.IsValid(); }
+    ::GameEngine::Rendering::TextureHandle GetUserSprayTexture() const { return m_UserSprayTexture; }
 
     void SetUserCausticsTexture(::GameEngine::Rendering::TextureHandle tex)
     {
@@ -1037,6 +1043,7 @@ private:
     // All three use a shared Linear/Repeat sampler created at Initialize.
     ::GameEngine::Rendering::TextureHandle m_UserNormalTexture;
     ::GameEngine::Rendering::TextureHandle m_UserFoamTexture;
+    ::GameEngine::Rendering::TextureHandle m_UserSprayTexture;
     ::GameEngine::Rendering::TextureHandle m_UserCausticsTexture;
     ::GameEngine::Rendering::SamplerHandle m_RepeatSampler;
 
@@ -1134,7 +1141,10 @@ private:
     // Authored cascade resolution controls (OceanRenderer). 0 = sim default.
     // Applied once per frame by ApplyCascadeConfig.
     std::atomic<float> m_CascadeBaseScale{0.0f};  // MinScale (LOD0 world extent)
+    std::atomic<float> m_CascadeMaxScale{0.0f};   // MaxScale (altitude ceiling)
+    std::atomic<float> m_CameraAltitudeOverSea{0.0f}; // active snap camera height above sea level (m)
     std::atomic<uint32> m_CascadeResolution{0};   // LodDataResolution (texels/axis)
+    std::atomic<uint32> m_RequestedFFTResolution{256u}; // FFT grid resolution (64, 128, 256)
     std::atomic<uint32> m_RequestedRingCellsPerTile{0}; // ring mesh cells per tile side, 0 = default
 
     std::unique_ptr<OceanForwardContributor> m_ForwardContributor;

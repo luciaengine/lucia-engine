@@ -166,4 +166,9 @@ const OceanCascadeFramePlan* PlanOceanCascadeSteps(
     Rendering::RenderGraph::RGFrame& frame, const OceanCascadeArray (&arrays)[2],
     uint32 committedIndex, uint32 stepCount, const OceanSnapEye& eye);
 
+/// Altitude-adaptive LOD0 base scale for the camera-snapped simulation cascades:
+/// preserves `minScale` up to 20 m above sea level, then doubles per altitude
+/// octave, clamped to `[minScale, maxScale]`.
+float OceanAltitudeBaseScale(float minScale, float maxScale, float cameraAltitudeOverSea);
+
 } // namespace GameEngine::Ocean

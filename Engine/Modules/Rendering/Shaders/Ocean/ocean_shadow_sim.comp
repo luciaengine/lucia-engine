@@ -14,10 +14,16 @@ layout(std140, set = 0, binding = 0) uniform Params
     uvec4 previousMeta;
     vec4 simulation;
     vec4 frame;
+    vec4 wave;
+    vec4 surface;
+    vec4 seabed[7];
+    uvec4 seabedMeta;
     ShadowInput inputs[64];
 };
 layout(set = 0, binding = 1) uniform sampler2DArray historyTexture;
 layout(rg16f, set = 0, binding = 2) uniform writeonly image2DArray resultTexture;
+layout(set = 0, binding = 3) uniform sampler2DArray displacementTexture;
+layout(set = 0, binding = 4) uniform sampler2DArray seabedDepthTexture;
 // Prefix of the engine ShadowDataGPU. The complete buffer is bound unchanged.
 layout(std140, set = 0, binding = 8) uniform ShadowData
 {
@@ -26,6 +32,7 @@ layout(std140, set = 0, binding = 8) uniform ShadowData
     vec4 shadowParams;
 };
 layout(set = 0, binding = 9) uniform sampler2DArrayShadow shadowMap;
+#include "Ocean/ocean_cascade_common.glsl"
 #include "Ocean/ocean_sun_shadow.glsl"
 float hash(vec2 p)
 {
@@ -36,9 +43,44 @@ vec2 disk(vec2 p)
     float angle = 6.2831853 * hash(p + frame.yy);
     return vec2(cos(angle), sin(angle)) * sqrt(hash(p.yx + frame.yy * 0.61)) * 0.5;
 }
-float visibility(vec2 xz)
+float sampleWaveHeight(vec2 xz, float texelSize)
 {
-    return OceanSunVisibility(vec3(xz.x, simulation.x + max(shadowParams.y, 0.0), xz.y));
+    if (surface.y < 0.5 || wave.z < 0.5)
+        return 0.0;
+    vec2 patOff = vec2(wave.w, surface.x);
+    float dH = 0.0;
+    uint cnt = uint(min(wave.z, 16.0));
+    float minPatch = 8.0 * texelSize;
+    for (uint c = 0u; c < cnt; ++c)
+    {
+        float worldSize = 0.5 * float(1u << c);
+        if (worldSize < minPatch)
+            continue;
+        vec2 uvc = xz / worldSize + fract(patOff / worldSize);
+        dH += textureLod(displacementTexture, vec3(uvc, float(c)), 0.0).y;
+    }
+    return clamp(dH * wave.x, -wave.y, wave.y);
+}
+float sampleSeabedDepth(vec2 xz)
+{
+    if (surface.z < 0.5)
+        return 1.0e6;
+    uint cnt = min(seabedMeta.x, uint(GE_OCEAN_LOD_CASCADES));
+    if (cnt == 0u)
+        return 1.0e6;
+    float res = float(textureSize(seabedDepthTexture, 0).x);
+    for (uint i = 0u; i < cnt; ++i)
+    {
+        vec4 l = seabed[i];
+        vec2 uv = OceanCascadeUV(xz, l.xy, l.z, res);
+        if (all(greaterThanEqual(uv, vec2(0.02))) && all(lessThanEqual(uv, vec2(0.98))))
+            return textureLod(seabedDepthTexture, vec3(uv, float(i)), 0.0).r;
+    }
+    return 1.0e6;
+}
+float visibility(vec2 xz, float evalY)
+{
+    return OceanSunVisibility(vec3(xz.x, evalY, xz.y));
 }
 float blendShadow(float value, float inputValue, float weight, int mode)
 {
@@ -68,8 +110,13 @@ void main()
         return;
     vec4 tile = current[id.z];
     vec2 xz = tile.xy + (vec2(id.xy) + 0.5) * tile.z;
+    float baseY = simulation.x + max(shadowParams.y, 0.0) + sampleWaveHeight(xz, tile.z);
+    float bedDepth = sampleSeabedDepth(xz);
+    if (bedDepth < 0.15)
+        baseY = max(baseY, simulation.x - bedDepth + 0.05);
     vec2 jitter = disk(xz);
-    vec2 lit = vec2(visibility(xz + jitter * simulation.w), visibility(xz + jitter * simulation.z));
+    vec2 lit = vec2(visibility(xz + jitter * simulation.w, baseY),
+                    visibility(xz + jitter * simulation.z, baseY));
     for (int i = 0; i < min(int(frame.z), 64); ++i)
     {
         ShadowInput s = inputs[i];
@@ -80,13 +127,19 @@ void main()
         lit = 1 - vec2(blendShadow(1 - lit.x, s.values.x, weight, int(s.values.w)),
                        blendShadow(1 - lit.y, s.values.y, weight, int(s.values.w)));
     }
-    if (frame.x > 0.5 && uint(id.z) < previousMeta.x)
+    if (frame.x > 0.5 && previousMeta.x > 0u)
     {
-        vec4 old = previous[id.z];
-        vec2 uv = (xz - old.xy) / (old.z * float(size.x));
-        vec2 inset = vec2(0.5) / vec2(textureSize(historyTexture, 0).xy);
-        if (all(greaterThanEqual(uv, inset)) && all(lessThanEqual(uv, 1 - inset)))
-            lit = mix(lit, textureLod(historyTexture, vec3(uv, id.z), 0).rg, simulation.y);
+        uint prevLod = 0u;
+        vec2 uv = vec2(0.0);
+        if (OceanFindHistoryLod(xz, tile.z, float(size.x), previousMeta.x, previous, prevLod, uv))
+        {
+            vec2 inset = vec2(0.5) / vec2(textureSize(historyTexture, 0).xy);
+            if (all(greaterThanEqual(uv, inset)) && all(lessThanEqual(uv, 1.0 - inset)))
+            {
+                vec2 prevLit = textureLod(historyTexture, vec3(uv, float(prevLod)), 0.0).rg;
+                lit = vec2(mix(lit.x, prevLit.x, frame.w), mix(lit.y, prevLit.y, simulation.y));
+            }
+        }
     }
     imageStore(resultTexture, id, vec4(lit, 0, 0));
 }

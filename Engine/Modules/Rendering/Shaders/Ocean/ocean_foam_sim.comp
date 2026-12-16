@@ -66,7 +66,7 @@ layout(std140, set = 0, binding = 0) uniform OceanFoamParams
     uint  uAuthoredFoamSourceCount;
 
     float uShorelineFadeRateScale; // shoreline foam decays at this fraction of uFadeRate
-    float uShorelinePad0;
+    uint  uPrewarm;                // 1 on startup / reset to seed equilibrium foam in one frame
     float uShorelinePad1;
     float uShorelinePad2;
 
@@ -146,14 +146,17 @@ vec4 FoamSamplePrevious(vec2 worldXZ, uint lod)
     if (uResetHistory != 0u)
         return vec4(0.0);
     uint lodCount = min(uPrevCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
-    if (lod >= lodCount)
+    uint curCount = min(uCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
+    if (lod >= curCount || lodCount == 0u)
         return vec4(0.0);
 
-    vec4 prevLayer = uPrevCascadeOriginScale[lod];
-    vec2 uv = OceanCascadeUV(worldXZ, prevLayer.xy, prevLayer.z, float(uResolution));
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+    float desiredTexel = uCascadeOriginScale[lod].z;
+    uint prevLod = 0u;
+    vec2 uv = vec2(0.0);
+    if (!OceanFindHistoryLod(worldXZ, desiredTexel, float(uResolution), lodCount,
+                             uPrevCascadeOriginScale, prevLod, uv))
         return vec4(0.0);
-    return textureLod(uPrevFoam, vec3(uv, float(lod)), 0.0);
+    return textureLod(uPrevFoam, vec3(uv, float(prevLod)), 0.0);
 }
 
 float FoamSampleSeabedDepth(vec2 worldXZ, vec2 origin, float texel, uint lod)
@@ -254,6 +257,9 @@ void main()
     float dDzdx = (dR.z - dL.z) * inv2e;
     float jacobian = (1.0 + dDxdx) * (1.0 + dDzdz) - dDxdz * dDzdx;
 
+    vec3 dCenter = sFoamDisplacement[apronCenter];
+    float slopeMag = length(vec2(dR.y - dL.y, dU.y - dD.y) * inv2e);
+
     // Advect the previous foam in world space, then map that previous-world point
     // through the layout the read texture was written with. Zero explicit flow means
     // only the wind fallback drifts it.
@@ -266,16 +272,16 @@ void main()
     vec2 prevWorldXZ = worldXZ - flowWorld * uDeltaTime;
     vec4 prev = FoamSamplePrevious(prevWorldXZ, lod);
 
-    // Decay + deposition. Treat Coverage as the start of the breaking ramp and
-    // push full deposit toward true foldover (negative Jacobian). The previous
-    // linear `Coverage - jacobian` deposited into broad compressed wave regions,
-    // so whitecaps became blotchy sheets instead of thin breaking streaks.
+    // Decay + deposition. Adapted with Storm Passage's steep-crest breaking curve
+    // (MIT; see Engine/Modules/Ocean/NOTICE) so whitecaps build as crisp streaks
+    // along pitching crests while remaining zero on flat calm water.
     float decay = exp(-uFadeRate * uDeltaTime);
     float shoreDecay = exp(-uFadeRate * uShorelineFadeRateScale * uDeltaTime);
     float freshDecay = exp(-max(uFadeRate, 0.2) * 1.25 * uDeltaTime);
     float breakingEnergy = smoothstep(uCoverage, -0.15, jacobian);
     float foldEnergy = max(0.0, -jacobian);
-    float waveDeposit = (breakingEnergy * breakingEnergy + foldEnergy * 0.35)
+    float crestBreak = smoothstep(0.80, 1.55, slopeMag) * smoothstep(0.90, 2.4, dCenter.y) * 0.22;
+    float waveDeposit = (breakingEnergy * breakingEnergy + foldEnergy * 0.45 + crestBreak)
                       * uStrength * uDeltaTime;
     float shoreDeposit = 0.0;
 
@@ -286,8 +292,8 @@ void main()
     // past the clamp instantly (the persistent foam still accumulates + trails).
     if (uSeabedDepthAvailable != 0u)
     {
-        const vec2 fuv = (vec2(id.xy) + 0.5) / float(uResolution);
-        float seabedDepth = textureLod(uSeabedDepth, vec3(fuv, float(id.z)), 0.0).r;
+        float bedAtDisp = FoamSampleSeabedDepth(worldXZ + dCenter.xz, origin, texel, lod);
+        float seabedDepth = bedAtDisp + dCenter.y;
         float shore = smoothstep(uShorelineMaxDepth, 0.0, seabedDepth) * uShorelineStrength;
         // Gate the shoreline deposit by local wave breaking (the same Jacobian dip
         // that drives open-water whitecaps) so shoreline foam pulses with the swell
@@ -300,6 +306,14 @@ void main()
 
     float waveFoam = clamp(prev.r * decay + waveDeposit, 0.0, 4.0);
     float shoreFoam = clamp(prev.g * shoreDecay + shoreDeposit, 0.0, 4.0);
+    if (uPrewarm != 0u && prev.r <= 0.0 && prev.g <= 0.0)
+    {
+        float safeDt = max(uDeltaTime, 1.0 / 30.0);
+        float safeFade = max(uFadeRate, 0.1);
+        float safeShoreFade = max(uFadeRate * uShorelineFadeRateScale, 0.05);
+        waveFoam = max(waveFoam, clamp((waveDeposit / safeDt) / safeFade, 0.0, 4.0));
+        shoreFoam = max(shoreFoam, clamp((shoreDeposit / safeDt) / safeShoreFade, 0.0, 4.0));
+    }
     float deposit = waveDeposit + shoreDeposit;
     float freshness = clamp(prev.b * freshDecay + deposit * 2.5, 0.0, 1.0);
 

@@ -831,3 +831,12 @@ TEST_F(OceanCascadeLayoutTest, TheWaveMaskLayoutOfAViewIsInTheViewsSector)
     const OceanCascadeLayoutGPU got = feature.GetWaveMaskLayoutForView(camera);
     EXPECT_EQ(std::memcmp(&got, &inView, sizeof(OceanCascadeLayoutGPU)), 0);
 }
+
+TEST(OceanAltitudeScaleTests, PreservesMinScaleUpToTwentyMetersAndDoublesAbove)
+{
+    EXPECT_FLOAT_EQ(OceanAltitudeBaseScale(64.0f, 1024.0f, 0.0f), 64.0f);
+    EXPECT_FLOAT_EQ(OceanAltitudeBaseScale(64.0f, 1024.0f, 20.0f), 64.0f);
+    EXPECT_FLOAT_EQ(OceanAltitudeBaseScale(64.0f, 1024.0f, 40.0f), 128.0f);
+    EXPECT_FLOAT_EQ(OceanAltitudeBaseScale(64.0f, 1024.0f, 80.0f), 256.0f);
+    EXPECT_FLOAT_EQ(OceanAltitudeBaseScale(64.0f, 512.0f, 1000.0f), 512.0f);
+}

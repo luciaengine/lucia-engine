@@ -6,11 +6,10 @@
 
 #include "Ocean/ocean_fft_butterfly.glsl"
 
-layout(local_size_x = 1, local_size_y = 256, local_size_z = 1) in;
+layout(local_size_x = 1, local_size_y = GE_FFT_SIZE, local_size_z = 1) in;
 
-layout(set = 0, binding = 1, rgba32f)   uniform readonly  image2DArray uInH;
-layout(set = 0, binding = 2, rgba32f)   uniform readonly  image2DArray uInX;
-layout(set = 0, binding = 3, rgba32f)   uniform readonly  image2DArray uInZ;
+layout(set = 0, binding = 1, rgba32f) uniform readonly  image2DArray uInHX;
+layout(set = 0, binding = 2, rgba32f) uniform readonly  image2DArray uInZ;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2DArray uDisplacement;
 
 void main()
@@ -28,8 +27,9 @@ void main()
 
     const uint coord = uint(id.y);
 
-    sIntH[coord] = imageLoad(uInH, id).xy;
-    sIntX[coord] = imageLoad(uInX, id).xy;
+    const vec4 hx = imageLoad(uInHX, id);
+    sIntH[coord] = hx.xy;
+    sIntX[coord] = hx.zw;
     sIntZ[coord] = imageLoad(uInZ, id).xy;
 
     OceanRunFFT(coord);

@@ -59,6 +59,7 @@ struct OceanShadowSettings
     bool Enabled = false;
     float32 SimulationFrequency = 30.0f;
     float32 TemporalWeight = 0.92f;
+    float32 HardTemporalWeight = 0.85f;
     float32 JitterDiameter = 15.0f;
     float32 HardJitterDiameter = 0.6f;
     float32 HardChannelScale = 1.0f;

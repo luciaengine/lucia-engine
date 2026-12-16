@@ -112,6 +112,9 @@ public:
     void SetShallowWaterInputs(::GameEngine::Rendering::TextureHandle seabedDepth,
                                ::GameEngine::Rendering::SamplerHandle seabedSampler,
                                bool available);
+    void SetFlowInputs(::GameEngine::Rendering::TextureHandle flow,
+                       ::GameEngine::Rendering::SamplerHandle flowSampler,
+                       float flowScale, bool available);
     uint32 GetPendingSubstepCount() const { return m_PendingSubsteps; }
     void FinishSubsteps();
     void InvalidateHistory()
@@ -186,6 +189,8 @@ private:
     OceanDynWavesParamsGPU m_Params;
     ::GameEngine::Rendering::TextureHandle m_SeabedDepth;
     ::GameEngine::Rendering::SamplerHandle m_SeabedSampler;
+    ::GameEngine::Rendering::TextureHandle m_Flow;
+    ::GameEngine::Rendering::SamplerHandle m_FlowSampler;
 };
 
 } // namespace GameEngine::Ocean

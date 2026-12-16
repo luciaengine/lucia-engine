@@ -66,4 +66,60 @@ float OceanDepthBandDepth(float bandDepth, float saturationDepth, float edge, fl
     return outer + (bandDepth - outer) * min(edge / feather, 1.0);
 }
 
+// Find the best previous-frame history layer for `worldXZ` matching `desiredTexel`
+// inside [0.02, 0.98], falling back to coarser history slices before failing so
+// altitude scale steps and rapid camera motion preserve simulation history.
+bool OceanFindHistoryLod(vec2 worldXZ, float desiredTexel, float res, uint prevCount,
+                         vec4 prevOriginScale[GE_OCEAN_LOD_CASCADES],
+                         out uint outLod, out vec2 outUV)
+{
+    uint count = min(prevCount, uint(GE_OCEAN_LOD_CASCADES));
+    if (count == 0u || res <= 0.0)
+        return false;
+    float safeDesired = max(desiredTexel, 1.0e-4);
+    for (uint i = 0u; i < count; ++i)
+    {
+        vec4 layer = prevOriginScale[i];
+        if (abs(log2(max(layer.z, 1.0e-4) / safeDesired)) < 0.25)
+        {
+            vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, res);
+            if (all(greaterThanEqual(uv, vec2(0.02))) && all(lessThanEqual(uv, vec2(0.98))))
+            {
+                outLod = i;
+                outUV = uv;
+                return true;
+            }
+        }
+    }
+    for (uint i = 0u; i < count; ++i)
+    {
+        vec4 layer = prevOriginScale[i];
+        if (layer.z >= safeDesired * 0.99)
+        {
+            vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, res);
+            if (all(greaterThanEqual(uv, vec2(0.02))) && all(lessThanEqual(uv, vec2(0.98))))
+            {
+                outLod = i;
+                outUV = uv;
+                return true;
+            }
+        }
+    }
+    for (uint i = 0u; i < count; ++i)
+    {
+        vec4 layer = prevOriginScale[i];
+        if (layer.z >= safeDesired * 0.85)
+        {
+            vec2 uv = OceanCascadeUV(worldXZ, layer.xy, layer.z, res);
+            if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))
+            {
+                outLod = i;
+                outUV = uv;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 #endif // GE_OCEAN_CASCADE_COMMON_GLSL

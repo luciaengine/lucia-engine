@@ -503,6 +503,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     GUID oceanFoamTextureGuid{};
     GUID oceanNormalTextureGuid{};
     GUID oceanCausticsTextureGuid{};
+    GUID oceanSprayTextureGuid{};
     OceanParamsGPU params{};
     params.PatchExtent = kDefaultPatchExtent;
     OceanInputRegistryFrame& inputs = m_Inputs;
@@ -842,6 +843,7 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             oceanFoamTextureGuid = ocean.FoamTexture.ToGuid();
             oceanNormalTextureGuid = ocean.NormalTexture.ToGuid();
             oceanCausticsTextureGuid = ocean.CausticsTexture.ToGuid();
+            oceanSprayTextureGuid = ocean.SprayTexture.ToGuid();
 
             // Clip surface + albedo. The availability flags are stamped by the
             // contributor at emit (it knows the bake readiness + whether a source
@@ -2437,12 +2439,17 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                                                TextureCookUsage::Normal);
         textures->DeclareTextureClassification(oceanFoamTextureGuid, TextureColorSpace::Linear,
                                                TextureCookUsage::Mask);
+        textures->DeclareTextureClassification(oceanSprayTextureGuid, TextureColorSpace::Linear,
+                                               TextureCookUsage::Mask);
         feature.SetUserNormalTexture(oceanNormalTextureGuid.IsNull()
                                          ? Rendering::TextureHandle{}
                                          : textures->GetOrUpload(oceanNormalTextureGuid));
         feature.SetUserFoamTexture(oceanFoamTextureGuid.IsNull()
                                        ? Rendering::TextureHandle{}
                                        : textures->GetOrUpload(oceanFoamTextureGuid));
+        feature.SetUserSprayTexture(oceanSprayTextureGuid.IsNull()
+                                        ? Rendering::TextureHandle{}
+                                        : textures->GetOrUpload(oceanSprayTextureGuid));
         feature.SetUserCausticsTexture(oceanCausticsTextureGuid.IsNull()
                                            ? Rendering::TextureHandle{}
                                            : textures->GetOrUpload(oceanCausticsTextureGuid));
@@ -2476,7 +2483,16 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             renderer.GeometryUpSampleFactor, renderer.GeometryDownSampleFactor);
         params.RingCellsPerTile = static_cast<float32>(ringCellsPerTile);
         feature.SetCascadeBaseScale(renderer.MinScale);
+        feature.SetCascadeMaxScale(renderer.MaxScale);
         feature.SetCascadeResolution(renderer.LodDataResolution);
+        uint32 fftResolution = renderer.FFTResolution;
+        if (fftResolution == 0u)
+        {
+            fftResolution = (renderer.QualityOverride == 0u)
+                ? 64u
+                : ((renderer.QualityOverride == 1u) ? 128u : 256u);
+        }
+        feature.SetFFTResolution(OceanFFT::SanitizeResolution(fftResolution));
         feature.SetRingCellsPerTile(ringCellsPerTile);
         feature.SetCombineEnabled(renderer.CombineCascade);
         OceanRasterDepthCaptureSettings rasterSettings{};
@@ -2493,7 +2509,9 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     {
         feature.SetLodCountLimit(0);
         feature.SetCascadeBaseScale(0.0f);
+        feature.SetCascadeMaxScale(0.0f);
         feature.SetCascadeResolution(0u);
+        feature.SetFFTResolution(256u);
         params.RingCellsPerTile = static_cast<float32>(kDefaultOceanRingCellsPerTile);
         feature.SetRingCellsPerTile(0u);
         feature.SetCombineEnabled(false);
@@ -2777,6 +2795,11 @@ void OceanExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 feature.IsSeabedDepthReady() && feature.GetSeabedDepth().HasSeabeds();
             feature.GetDynWaves().SetShallowWaterInputs(
                 feature.GetSeabedDepthTexture(), feature.GetSeabedDepthSampler(), haveSeabed);
+            const bool haveDynFlow =
+                feature.IsFlowReady() && oceanFlowEnabled && feature.GetFlow().HasSources();
+            feature.GetDynWaves().SetFlowInputs(
+                feature.GetFlowTexture(), feature.GetFlowSampler(),
+                foamSettings ? foamSettings->Foam.FlowAdvection : 1.0f, haveDynFlow);
             if (dynamicSettings)
             {
                 const auto& settings = dynamicSettings->DynamicWaves;
