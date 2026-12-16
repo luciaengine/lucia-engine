@@ -10,5 +10,10 @@ if [ ! -x "$editor" ]; then
 fi
 
 export GE_VK_USE_DESCRIPTOR_BUFFER="${GE_VK_USE_DESCRIPTOR_BUFFER:-0}"
+export LD_LIBRARY_PATH="$editor_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+if [ -z "${DOTNET_ROOT:-}" ] && [ -d "$editor_dir/Dotnet" ]; then
+	export DOTNET_ROOT="$editor_dir/Dotnet"
+fi
 
 exec "$editor" "$@"

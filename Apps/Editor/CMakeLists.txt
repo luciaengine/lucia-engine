@@ -2274,8 +2274,13 @@ set_target_properties(Editor PROPERTIES
 # template plus the usage descriptions the editor's speech input needs
 # (Platform/SpeechInput.h): macOS refuses microphone and speech recognition access to an app
 # whose Info.plist does not say why it asks.
+option(GE_STEAM_DISTRIBUTION "Build Editor for SteamPipe distribution (disables built-in self-updaters)" OFF)
+
 if(APPLE)
 	option(GE_ENABLE_EDITOR_UPDATES "Enable Sparkle updates in the macOS Editor bundle" OFF)
+	if(GE_STEAM_DISTRIBUTION AND GE_ENABLE_EDITOR_UPDATES)
+		message(FATAL_ERROR "GE_STEAM_DISTRIBUTION=ON cannot be combined with GE_ENABLE_EDITOR_UPDATES=ON; Steam handles updates.")
+	endif()
 	set(GE_EDITOR_UPDATE_PLIST "")
 	if(GE_ENABLE_EDITOR_UPDATES)
 		include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorUpdatesMac.cmake")
@@ -3145,17 +3150,30 @@ endif()
 include(${CMAKE_SOURCE_DIR}/cmake/GameEngineSDK.cmake)
 ge_stage_engine_sdk(Editor "$<TARGET_FILE_DIR:Editor>/SDK")
 
-if(APPLE AND ENABLE_SCRIPTING)
-    set(GE_EDITOR_DOTNET_ROOT "" CACHE PATH "Prepared .NET runtime tree to include in Editor.app")
+if(ENABLE_SCRIPTING)
+    set(GE_EDITOR_DOTNET_ROOT "" CACHE PATH "Prepared .NET runtime tree to include with Editor")
     set(_dotnet_stage_input "${CMAKE_CURRENT_BINARY_DIR}/BundledEditorDotnet.txt")
     file(CONFIGURE OUTPUT "${_dotnet_stage_input}" CONTENT "${GE_EDITOR_DOTNET_ROOT}\n")
     set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_dotnet_stage_input}")
 
-    set(_dotnet_destination "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Dotnet")
+    if(APPLE)
+        set(_dotnet_destination "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Dotnet")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.dylib")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.dylib")
+    elseif(WIN32)
+        set(_dotnet_destination "$<TARGET_FILE_DIR:Editor>/Dotnet")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/hostfxr.dll")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/coreclr.dll")
+    else()
+        set(_dotnet_destination "$<TARGET_FILE_DIR:Editor>/Dotnet")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.so")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.so")
+    endif()
+
     set(_dotnet_stage COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_dotnet_destination}")
     if(GE_EDITOR_DOTNET_ROOT)
-        file(GLOB _dotnet_hostfxr "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.dylib")
-        file(GLOB _dotnet_coreclr "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.dylib")
+        file(GLOB _dotnet_hostfxr "${_dotnet_hostfxr_glob}")
+        file(GLOB _dotnet_coreclr "${_dotnet_coreclr_glob}")
         if(NOT _dotnet_hostfxr OR NOT _dotnet_coreclr)
             message(FATAL_ERROR "GE_EDITOR_DOTNET_ROOT must contain a complete .NET 10 host and runtime tree.")
         endif()
@@ -3166,7 +3184,7 @@ if(APPLE AND ENABLE_SCRIPTING)
     endif()
     add_custom_command(TARGET Editor POST_BUILD
         ${_dotnet_stage}
-        COMMENT "Staging the private .NET runtime for Editor.app"
+        COMMENT "Staging the private .NET runtime for Editor"
         VERBATIM)
 endif()
 

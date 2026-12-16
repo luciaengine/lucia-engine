@@ -110,6 +110,11 @@ class CoreCLRHost
     static void ResetStaticState();
 
     /**
+     * @brief Resolve a bundled private .NET runtime tree next to the executable (or in macOS Resources)
+     */
+    static std::filesystem::path ResolveBundledDotnetRoot(const std::filesystem::path& executableDirectory = {});
+
+    /**
      * @brief Check if runtime is initialized
      */
     bool IsInitialized() const
