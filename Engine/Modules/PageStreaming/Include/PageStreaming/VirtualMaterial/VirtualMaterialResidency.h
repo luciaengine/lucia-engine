@@ -44,6 +44,8 @@ struct VirtualMaterialPoolPlan
 VirtualMaterialPoolPlan PlanVirtualMaterialPool(const VirtualMaterialPoolBudget& budget,
                                                   uint64 pinnedTailAndTableBytes);
 
+inline constexpr uint32 kVirtualMaterialDirectoryMagic = 0x564D5444u;
+
 struct VirtualMaterialPackedBundleRange
 {
     uint32 BundleId = 0;
@@ -98,6 +100,13 @@ class VirtualMaterialPageTableRing
                              std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                              std::optional<uint64> versionFrame = std::nullopt) const;
 
+    /// Packs all configured bundles with a leading `(BundleId, BaseWord)` directory header:
+    ///   [0]: kVirtualMaterialDirectoryMagic, [1]: BundleCount
+    ///   [2 + i*2 .. +1]: (BundleId, BaseWord) sorted ascending by BundleId
+    bool PackFrameTableWordsWithDirectory(std::vector<uint32>& outWords,
+                                          std::vector<VirtualMaterialPackedBundleRange>& outBundles,
+                                          std::optional<uint64> versionFrame = std::nullopt) const;
+
     uint64 LatestPublishedFrame() const { return m_LatestPublishedFrame; }
     uint64 TableByteSize() const;
 
@@ -132,6 +141,9 @@ class VirtualMaterialPageTableRing
                                                        uint8 requestedMip, uint32 pageX,
                                                        uint32 pageY);
     static uint32 AppendBundleTableWords(const BundleTable& bundle, std::vector<uint32>& inOutWords);
+    bool PackFrameTableWordsInternal(bool includeDirectoryHeader, std::vector<uint32>& outWords,
+                                     std::vector<VirtualMaterialPackedBundleRange>& outBundles,
+                                     std::optional<uint64> versionFrame) const;
 
     uint32 m_FramesInFlight = 3u;
     uint64 m_LatestPublishedFrame = 0u;
@@ -203,6 +215,8 @@ class VirtualMaterialResidencyManager
     uint32 BundleRevision(uint32 bundleId) const;
     bool IsBundleVirtualReady(uint32 bundleId) const;
     size_t QueuedDemandCount() const { return m_PendingDemand.Size(); }
+    uint32 ResidentFinePageCount() const { return m_SlotPool.ResidentCount(); }
+    uint32 QuarantinedSlotCount() const { return m_SlotPool.QuarantinedCount(); }
 
   private:
     struct BundleState

@@ -71,7 +71,8 @@ class VirtualMaterialGpuPool
     bool RecordStagedPageUpload(Rendering::CommandList& cl, uint32 physicalLayer,
                                 Rendering::BufferHandle stagingBuffer,
                                 Rendering::ResourceState currentState,
-                                bool transitionToShaderResource) const;
+                                bool transitionToShaderResource,
+                                size_t stagingBaseOffset = 0u) const;
 
     /// Uploads all three planes (Color, Normal, ORM) for one physical layer before any page table
     /// mapping is published. Caller owns `outStagingBuffer` and destroys it once the submit retires.

@@ -20,11 +20,13 @@ inline constexpr uint32_t kSamplerIndicesOffset = kMaterialParamBytes + kTexture
 inline constexpr uint32_t kNormalVarianceIndexOffset = kSamplerIndicesOffset + sizeof(uint32_t);
 // 1 when the albedo slot's texture keeps its alpha coverage in each mip (Material::IsAlbedoCoverageKept).
 inline constexpr uint32_t kAlbedoCoverageKeptOffset = kNormalVarianceIndexOffset + sizeof(uint32_t);
-// std430 rounds the MaterialData array stride up to vec4 alignment, so the three tail
-// uints own a full 16-byte block (12 used + 4 pad).
+// Virtual material bundle id (0 = conventional textures; >= 1 resolves through VirtualMaterialPageTableBuffer).
+inline constexpr uint32_t kVirtualMaterialBundleIdOffset = kAlbedoCoverageKeptOffset + sizeof(uint32_t);
+// std430 rounds the MaterialData array stride up to vec4 alignment, so the four tail
+// uints fill the 16-byte tail block exactly.
 inline constexpr uint32_t kMaterialEntryStride = kSamplerIndicesOffset + 16;
 static_assert(kMaterialEntryStride % 16 == 0, "MaterialData std430 array stride must be 16-byte aligned");
-static_assert(kAlbedoCoverageKeptOffset + sizeof(uint32_t) <= kMaterialEntryStride,
-              "the tail uints must fit in the tail block");
+static_assert(kVirtualMaterialBundleIdOffset + sizeof(uint32_t) == kMaterialEntryStride,
+              "the four tail uints must fill the tail block");
 
 } // namespace GameEngine::Engine::Renderer

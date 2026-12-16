@@ -519,6 +519,7 @@ struct MaterialData
     uint SamplerIndices; // 8 × 4-bit sampler-preset indices into ge_BindlessSamplers (slot i = bits[i*4..i*4+4))
     uint NormalVarianceIndex; // bindless index of the normal map's BC4 variance companion (black when none)
     uint AlbedoCoverageKept; // 1 when the albedo map keeps its alpha coverage in each mip (TextureCook)
+    uint VirtualMaterialBundleId; // 0 = conventional textures; >= 1 resolves through VirtualMaterialPageTableBuffer
 };
 
 layout(std430, set = 0, binding = 13) readonly buffer MaterialParamsSSBO

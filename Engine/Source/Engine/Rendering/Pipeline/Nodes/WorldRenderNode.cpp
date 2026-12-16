@@ -135,7 +135,10 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
 {
     GE_CPU_PROFILE_SCOPE("World.Declare");
     if (auto* virtualMaterials = d.Services.GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+    {
+        virtualMaterials->SubmitWorldDrawDemand(d.View.id, d.Services);
         virtualMaterials->DeclareForView(d.Frame, d.View.id, d.Services);
+    }
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;

@@ -187,6 +187,8 @@ void WriteMaterialRow(uint8_t* rowPtr, const Material* mat, const UnassignedRowI
     std::memcpy(rowPtr + kNormalVarianceIndexOffset, &normalVarianceIndex, sizeof(uint32_t));
     const uint32_t albedoCoverageKept = mat->IsAlbedoCoverageKept() ? 1u : 0u;
     std::memcpy(rowPtr + kAlbedoCoverageKeptOffset, &albedoCoverageKept, sizeof(uint32_t));
+    const uint32_t virtualBundleId = mat->GetVirtualMaterialBundleId();
+    std::memcpy(rowPtr + kVirtualMaterialBundleIdOffset, &virtualBundleId, sizeof(uint32_t));
 }
 
 // Material recompiles a single shader-source drain runs before carrying the

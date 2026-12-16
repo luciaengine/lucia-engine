@@ -48,6 +48,7 @@ struct GE_PTMaterialData
     uint SamplerIndices;
     uint NormalVarianceIndex;
     uint AlbedoCoverageKept;
+    uint VirtualMaterialBundleId;
 };
 #include "Includes/material_row_index.glsl"
 

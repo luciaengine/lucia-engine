@@ -5,9 +5,11 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialResidency.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/FlatMap.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -18,6 +20,7 @@
 namespace GameEngine::Engine::Renderer
 {
 
+class Material;
 class RenderServices;
 
 /// Callback returning the 3-plane payload for `key` matching `VirtualMaterialPagePayloadBytes`.
@@ -35,8 +38,53 @@ struct VirtualMaterialBundleRegistration
     VirtualMaterialPayloadProviderFn PayloadProvider{};
 };
 
-/// Owns per-view virtual material physical pools, residency managers, staging upload passes,
-/// and GPU sync-token retirement integrated with `RenderServices` and `FrameOrchestrator`.
+/// Compute-pass target buffer for GPU virtual-material page feedback entries (`uvec4` per entry
+/// after a 16-byte `{Count, Capacity, 0, 0}` header at set-0 binding 78).
+struct VirtualMaterialFeedbackWriteInfo
+{
+    Rendering::RenderGraph::RGBuffer FeedbackBuffer{};
+    uint32_t Capacity = 0;
+
+    bool IsValid() const { return FeedbackBuffer.IsValid() && Capacity > 0u; }
+};
+
+/// Live per-view diagnostic snapshot of virtual material pool, residency, and upload counters.
+struct VirtualMaterialViewDiagnostics
+{
+    Rendering::ViewId ViewId{};
+    uint64_t WorldId = 0;
+    bool SharedPool = false;
+    bool PoolInitialized = false;
+    bool UseConventionalFallback = false;
+    uint32_t PhysicalLayers = 0;
+    uint32_t FineLayers = 0;
+    uint32_t TailLayers = 0;
+    uint32_t BundleCount = 0;
+    uint32_t ResidentFinePages = 0;
+    uint32_t QuarantinedSlots = 0;
+    size_t PendingLoadCount = 0;
+    size_t PendingPageUploads = 0;
+    size_t PendingStagingBuffers = 0;
+    size_t PendingRetiredTableBuffers = 0;
+    uint64_t TotalPagesUploaded = 0;
+    uint64_t TotalFeedbackRequestsProcessed = 0;
+    uint64_t ActiveUploadRingBytes = 0;
+    uint64_t EstimatedPoolVramBytes = 0;
+    std::vector<uint32_t> ResidentBundleIds{};
+};
+
+/// Aggregated virtual material diagnostics across all active views.
+struct VirtualMaterialDiagnosticsReport
+{
+    std::vector<VirtualMaterialViewDiagnostics> Views{};
+    size_t ActiveViewCount = 0;
+    size_t RetiredViewCount = 0;
+    uint64_t DestroyedBufferCount = 0;
+    uint64_t TotalPoolVramBytes = 0;
+};
+
+/// Owns per-view or shared-world virtual material physical pools, residency managers,
+/// upload-ring page transfers, compute feedback readback rings, and GPU sync retirement.
 class VirtualMaterialRenderFeature final : public IRenderFeature
 {
   public:
@@ -57,10 +105,23 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     /// Sets the pool budget and reserved tail-layer capacity for `viewId`.
     bool ConfigureView(Rendering::ViewId viewId, const PageStreaming::VirtualMaterialPoolBudget& budget,
-                       uint32_t reservedTailLayers = 8u);
+                       uint32_t reservedTailLayers = 8u, uint64_t worldId = 0);
+
+    /// Enables or disables sharing a single physical pool across all views attached to `worldId`.
+    void SetWorldPoolSharing(uint64_t worldId, bool enabled);
+    bool IsWorldPoolShared(uint64_t worldId) const;
+    void AttachViewToWorld(Rendering::ViewId viewId, uint64_t worldId);
 
     /// Admits or reloads a cooked bundle on `viewId`.
     bool AdmitBundle(Rendering::ViewId viewId, const VirtualMaterialBundleRegistration& bundle);
+
+    /// Admits a bundle on `viewId` and binds `material` to its `BundleId` for surface sampling.
+    bool AdmitMaterialBundle(Rendering::ViewId viewId, Material& material,
+                             const VirtualMaterialBundleRegistration& bundle);
+
+    /// Reads the bundle header from `filePath` and streams pages on demand without buffering full payload bytes.
+    bool AdmitBundleFromFile(Rendering::ViewId viewId, const std::filesystem::path& filePath,
+                             uint64_t conventionalDuplicateBytes = 0, uint32_t* outBundleId = nullptr);
 
     /// Removes `bundleId` from `viewId` and drops its page-table entries on the next sync.
     bool RemoveBundle(Rendering::ViewId viewId, uint32_t bundleId);
@@ -75,13 +136,28 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
                                 std::span<const PageStreaming::VirtualMaterialPageKey> feedback,
                                 float baseDistanceSq = 1.0f);
 
-    /// Reclaims any completed GPU staging/table/pool retirements across active and retired views.
+    /// Scans `GPUScene` instances visible to `viewId` and submits conservative distance/coverage demand.
+    void SubmitWorldDrawDemand(Rendering::ViewId viewId, const RenderServices& services);
+
+    /// Reserves a rotating GPU feedback buffer for a compute pass on `frame` and schedules header clear.
+    VirtualMaterialFeedbackWriteInfo BeginFeedbackWrite(Rendering::RenderGraph::RGFrame& frame,
+                                                        Rendering::ViewId viewId,
+                                                        uint32_t maxEntries = 256u);
+
+    /// Records the split-buffer resolve if required by the backend (safe no-op on mappable storage).
+    void ResolveFeedbackWrite(Rendering::RenderGraph::RGContext& context, Rendering::ViewId viewId,
+                              Rendering::BufferHandle writeHandle);
+
+    /// Reclaims any completed GPU staging/table/pool retirements across active and retired pools.
     void CollectRetiredResources();
 
-    /// Idempotent per `(frame, viewId)` declaration: provisions pools/tables, schedules queued
-    /// page/tail copies into the frame graph, and publishes `VirtualMaterialViewInputs`.
+    /// Idempotent per `(frame, pool)` declaration: provisions pools/tables, fetches and copies queued
+    /// page/tail payloads into `RGUploadRing`, and publishes `VirtualMaterialViewInputs`.
     VirtualMaterialViewInputs DeclareForView(Rendering::RenderGraph::RGFrame& frame,
                                              Rendering::ViewId viewId, RenderServices& services);
+
+    /// Returns a diagnostic snapshot of every active view and unique pool allocation.
+    VirtualMaterialDiagnosticsReport ReportDiagnostics() const;
 
     /// Returns the most recently packed `baseWord` offset for `bundleId` in `viewId`'s table slice.
     std::optional<uint32_t> FindBundleBaseWord(Rendering::ViewId viewId, uint32_t bundleId) const;
@@ -93,8 +169,11 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     size_t ActiveViewCount() const;
     size_t RetiredViewCount() const;
     size_t PendingUploadBatchCount(Rendering::ViewId viewId) const;
+    size_t PendingPageUploadCount(Rendering::ViewId viewId) const;
     size_t PendingStagingBufferCount(Rendering::ViewId viewId) const;
     size_t PendingRetiredTableBufferCount(Rendering::ViewId viewId) const;
+    uint64_t TotalPagesUploaded(Rendering::ViewId viewId) const;
+    uint64_t TotalFeedbackRequestsProcessed(Rendering::ViewId viewId) const;
     uint64_t DestroyedBufferCount() const;
 
   private:
@@ -122,7 +201,9 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     {
         uint32_t BundleId = 0;
         uint32_t PhysicalLayer = PageStreaming::kNoPage;
-        Rendering::BufferHandle StagingBuffer{};
+        Rendering::BufferHandle UploadBuffer{};
+        uint64_t UploadOffset = 0;
+        uint64_t ByteSize = 0;
     };
 
     struct StagedFineUpload
@@ -130,7 +211,9 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
         PageStreaming::VirtualMaterialPageKey Key{};
         uint32_t SlotGeneration = 0;
         uint32_t PhysicalLayer = PageStreaming::kNoPage;
-        Rendering::BufferHandle StagingBuffer{};
+        Rendering::BufferHandle UploadBuffer{};
+        uint64_t UploadOffset = 0;
+        uint64_t ByteSize = 0;
     };
 
     struct PendingFrameBatch
@@ -151,19 +234,23 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
         std::vector<RetiredPoolHandles> RetiredPools{};
     };
 
+    struct PoolContext;
     struct ViewState;
 
     ViewState* EnsureViewLocked(Rendering::ViewId viewId);
-    ViewState* FindViewByGenerationLocked(Rendering::ViewId viewId, uint64_t generation);
-    void RetireCompletedInViewLocked(ViewState& state, Rendering::IDevice* device,
+    void AttachViewToWorldLocked(ViewState& viewState, uint64_t worldId);
+    std::shared_ptr<PoolContext> FindPoolByGenerationLocked(uint64_t poolGeneration) const;
+    void CollectUniqueActivePoolsLocked(std::vector<PoolContext*>& outPools) const;
+    void DrainCompletedFeedbackLocked(PoolContext& pool, Rendering::IDevice* device);
+    void RetireCompletedInPoolLocked(PoolContext& pool, Rendering::IDevice* device,
                                      std::vector<Rendering::BufferHandle>& buffersToDestroy,
                                      std::vector<RetiredPoolHandles>& poolsToDestroy);
-    void CollectRetiredViewsLocked(std::vector<Rendering::BufferHandle>& buffersToDestroy,
+    void CollectRetiredPoolsLocked(std::vector<Rendering::BufferHandle>& buffersToDestroy,
                                    std::vector<RetiredPoolHandles>& poolsToDestroy);
-    void CancelUnsubmittedForFrameLocked(ViewState& state, const Rendering::RenderGraph::RGFrame& frame,
+    void CancelUnsubmittedForFrameLocked(PoolContext& pool, const Rendering::RenderGraph::RGFrame& frame,
                                          std::vector<Rendering::BufferHandle>& buffersToDestroy);
-    void ExecuteUploadBatch(Rendering::ViewId viewId, uint64_t viewGeneration, uint64_t batchId,
-                            uint64_t frameIndex, const VirtualMaterialViewInputs& published,
+    void ExecuteUploadBatch(uint64_t poolGeneration, uint64_t batchId, uint64_t frameIndex,
+                            const VirtualMaterialViewInputs& published,
                             const Rendering::RenderGraph::RGUploadRing::Alloc& tableUpload,
                             Rendering::RenderGraph::RGContext& context);
     void FlushRetiredResources(Rendering::IDevice* device,
@@ -172,11 +259,13 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     mutable std::mutex m_Mutex;
     Rendering::IDevice* m_Device = nullptr;
-    uint64_t m_NextViewGeneration = 1;
+    uint64_t m_NextPoolGeneration = 1;
     uint64_t m_NextBatchId = 1;
     uint64_t m_DestroyedBufferCount = 0;
     FlatMap<Rendering::ViewId, std::unique_ptr<ViewState>> m_Views;
-    std::vector<std::unique_ptr<ViewState>> m_RetiredViews;
+    FlatMap<uint64_t, bool> m_SharedWorldIds;
+    FlatMap<uint64_t, std::shared_ptr<PoolContext>> m_SharedWorldPools;
+    std::vector<std::shared_ptr<PoolContext>> m_RetiredPools;
 };
 
 } // namespace GameEngine::Engine::Renderer

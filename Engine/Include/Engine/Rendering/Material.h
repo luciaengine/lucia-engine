@@ -344,6 +344,9 @@ class Material
     void SetAlbedoCoverageKept(bool kept);
     bool IsAlbedoCoverageKept() const { return m_AlbedoCoverageKept; }
 
+    void SetVirtualMaterialBundleId(uint32_t bundleId);
+    uint32_t GetVirtualMaterialBundleId() const { return m_VirtualMaterialBundleId; }
+
     // Per-texture UV transform. Legacy scale/offset setter stores:
     // {scaleX, 0, offsetX, 0, 0, scaleY, offsetY, 0} per slot.
     void SetTextureTransform(TextureSlot slot, float scaleX, float scaleY, float offsetX, float offsetY);
@@ -699,6 +702,7 @@ class Material
     // The albedo slot's texture keeps its alpha coverage in each mip.
     bool m_AlbedoCoverageKept = false;
     bool m_HasBindlessDefaults = false;
+    uint32_t m_VirtualMaterialBundleId = 0;
 
     // Per-texture UV affine transform rows:
     // [m00, m01, offsetX, unused, m10, m11, offsetY, unused] per slot.
