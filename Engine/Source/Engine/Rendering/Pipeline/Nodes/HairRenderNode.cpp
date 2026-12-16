@@ -3,10 +3,12 @@
 #include "Components/Rendering/Light.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
+#include "Engine/Rendering/ExposureReadbackFeature.h"
 #include "Engine/Rendering/HairStrandComponent.h"
 #include "Engine/Rendering/Pipeline/Features/HairRenderFeature.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 
@@ -265,6 +267,23 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
         shadeIn.Settings.NearPlane = 0.1f;
     }
 
+    float preExposureScale = 1.0f;
+    if (d.IsPreExposed(sceneColor))
+    {
+        const PostProcessSettings pp =
+            d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+        float scale = pp.Exposure;
+        if (pp.IsAutoExposureActive())
+        {
+            auto& readback = d.Services.EnsureFeature<ExposureReadbackFeature>(d.Services.Views());
+            readback.SetReadbackEnabled(d.View.id, true);
+            float adapted = 0.0f;
+            if (readback.TryResolveAdaptedExposure(d.View.id, adapted))
+                scale = adapted;
+        }
+        preExposureScale = std::clamp(scale, 1.0e-6f, 1.0e4f);
+    }
+
     const auto lights = d.Services.GetWorldLights(d.View.worldId);
     for (const auto& light : lights)
     {
@@ -272,7 +291,7 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
         {
             shadeIn.Settings.SunDirection =
                 Mathematics::Vector3(-light.directionWS[0], -light.directionWS[1], -light.directionWS[2]);
-            shadeIn.Settings.SunIntensity = std::max(light.intensity, 0.0f);
+            shadeIn.Settings.SunIntensity = std::max(light.intensity, 0.0f) * preExposureScale;
             break;
         }
     }
@@ -280,6 +299,8 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
     const RenderGraph::RGTexture explicitOut =
         (m_OutputKey != m_InputKey) ? d.ResolveTexture(m_OutputKey) : RenderGraph::RGTexture{};
     const RenderGraph::RGTexture out = feature.DeclareShadePass(d.Frame, *device, shadeIn, explicitOut);
+    if (out.IsValid() && d.IsPreExposed(sceneColor))
+        d.MarkPreExposed(out);
     d.PublishTexture(m_OutputKey, out.IsValid() ? out : sceneColor);
 }
 

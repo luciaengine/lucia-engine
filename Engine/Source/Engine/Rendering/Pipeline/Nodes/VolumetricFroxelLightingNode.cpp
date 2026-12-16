@@ -1,8 +1,10 @@
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFroxelLightingNode.h"
 
 #include "Components/Rendering/Light.h"
+#include "Engine/Rendering/ExposureReadbackFeature.h"
 #include "Engine/Rendering/Pipeline/Features/VolumetricFroxelLightingFeature.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Mathematics/MatrixOps.h"
@@ -99,6 +101,23 @@ void VolumetricFroxelLightingNode::DeclareForView(ViewDeclare& d)
     }
 
     std::vector<VolumetricFroxelLightGPU> gpuLights;
+    float preExposureScale = 1.0f;
+    if (d.IsPreExposed(sceneColor))
+    {
+        const PostProcessSettings pp =
+            d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+        float scale = pp.Exposure;
+        if (pp.IsAutoExposureActive())
+        {
+            auto& readback = d.Services.EnsureFeature<ExposureReadbackFeature>(d.Services.Views());
+            readback.SetReadbackEnabled(d.View.id, true);
+            float adapted = 0.0f;
+            if (readback.TryResolveAdaptedExposure(d.View.id, adapted))
+                scale = adapted;
+        }
+        preExposureScale = std::clamp(scale, 1.0e-6f, 1.0e4f);
+    }
+
     const auto lights = d.Services.GetWorldLights(d.View.worldId);
     for (const auto& lgt : lights)
     {
@@ -109,7 +128,7 @@ void VolumetricFroxelLightingNode::DeclareForView(ViewDeclare& d)
             inputs.Settings.SunDirection =
                 Mathematics::Vector3(-lgt.directionWS[0], -lgt.directionWS[1], -lgt.directionWS[2]);
             inputs.Settings.SunColor = Mathematics::Vector3(lgt.color[0], lgt.color[1], lgt.color[2]);
-            inputs.Settings.SunIntensity = lgt.intensity;
+            inputs.Settings.SunIntensity = lgt.intensity * preExposureScale;
             continue;
         }
         if ((lgt.type == GameEngine::Components::LightType::Point ||
@@ -123,7 +142,8 @@ void VolumetricFroxelLightingNode::DeclareForView(ViewDeclare& d)
             VolumetricFroxelLightGPU g{};
             g.PositionAndRange = Mathematics::Vector4(posRel.x, posRel.y, posRel.z, std::max(lgt.range, 0.1f));
             g.ColorAndIntensity = Mathematics::Vector4(
-                lgt.color[0], lgt.color[1], lgt.color[2], lgt.intensity * std::max(lgt.fogContribution, 0.0f));
+                lgt.color[0], lgt.color[1], lgt.color[2],
+                lgt.intensity * std::max(lgt.fogContribution, 0.0f) * preExposureScale);
             const float cosCone = (lgt.type == GameEngine::Components::LightType::Spot)
                 ? std::cos(std::clamp(lgt.outerAngle, 0.01f, 1.56f))
                 : -1.0f;
@@ -138,6 +158,8 @@ void VolumetricFroxelLightingNode::DeclareForView(ViewDeclare& d)
     const RenderGraph::RGTexture explicitOut =
         (m_OutputKey != m_InputKey) ? d.ResolveTexture(m_OutputKey) : RenderGraph::RGTexture{};
     const VolumetricFroxelOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, explicitOut);
+    if (out.OutputColor.IsValid() && d.IsPreExposed(sceneColor))
+        d.MarkPreExposed(out.OutputColor);
     d.PublishTexture(m_OutputKey, out.OutputColor.IsValid() ? out.OutputColor : sceneColor);
 }
 

@@ -164,6 +164,8 @@ void VisBufferDecalNode::DeclareForView(ViewDeclare& d)
     const RenderGraph::RGTexture explicitOut =
         (m_OutputKey != m_InputKey) ? d.ResolveTexture(m_OutputKey) : RenderGraph::RGTexture{};
     const VisBufferDecalOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, explicitOut);
+    if (out.OutputColor.IsValid() && d.IsPreExposed(sceneColor))
+        d.MarkPreExposed(out.OutputColor);
     d.PublishTexture(m_OutputKey, out.OutputColor.IsValid() ? out.OutputColor : sceneColor);
 }
 

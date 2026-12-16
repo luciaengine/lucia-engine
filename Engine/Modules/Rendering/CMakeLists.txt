@@ -1808,6 +1808,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(avboit_resolve avboit_resolve.comp)
     _ge_add_shaderpkg_compute(world_pos_reconstruct world_pos_reconstruct.comp)
     _ge_add_shaderpkg_compute(nextgen_lighting_composite nextgen_lighting_composite.comp)
+    _ge_add_shaderpkg_compute(nextgen_debug_overlay nextgen_debug_overlay.comp)
     _ge_add_shaderpkg_compute(reactive_mask_generate reactive_mask_generate.comp)
     _ge_add_shaderpkg_compute(visbuffer_decal visbuffer_decal.comp)
     _ge_add_shaderpkg_compute(hair_simulate hair_simulate.comp)

@@ -1,7 +1,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
 
+#include "Engine/Rendering/ExposureReadbackFeature.h"
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RestirDirectLightingFeature.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -146,10 +148,27 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
         RenderGraph::RGTexture published = out.DirectLighting;
         if (passthrough.IsValid())
         {
+            float addWeight = 1.0f;
+            if (d.IsPreExposed(passthrough))
+            {
+                const PostProcessSettings pp =
+                    d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+                float scale = pp.Exposure;
+                if (pp.IsAutoExposureActive())
+                {
+                    auto& readback =
+                        d.Services.EnsureFeature<ExposureReadbackFeature>(d.Services.Views());
+                    readback.SetReadbackEnabled(d.View.id, true);
+                    float adapted = 0.0f;
+                    if (readback.TryResolveAdaptedExposure(d.View.id, adapted))
+                        scale = adapted;
+                }
+                addWeight = std::clamp(scale, 1.0e-6f, 1.0e4f);
+            }
             auto& compositeFeature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
             const RenderGraph::RGTexture composited = compositeFeature.DeclareCompositePass(
-                d.Frame, *device, passthrough, out.DirectLighting, worldPos, d.RenderWidth, d.RenderHeight, 1.0f, 1.0f,
-                explicitOut);
+                d.Frame, *device, passthrough, out.DirectLighting, worldPos, d.RenderWidth, d.RenderHeight, 1.0f,
+                addWeight, explicitOut);
             if (composited.IsValid())
                 published = composited;
             if (d.IsPreExposed(passthrough))

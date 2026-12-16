@@ -1845,6 +1845,13 @@
     },
     {
       "enabled": true,
+      "id": "NextGenDebugOverlay",
+      "input": "HDRLocalExposure",
+      "output": "HDRLocalExposure",
+      "type": "NextGenDebugOverlay"
+    },
+    {
+      "enabled": true,
       "id": "Tonemap",
       "inputs": {
         "uHDRColor": "HDRLocalExposure"

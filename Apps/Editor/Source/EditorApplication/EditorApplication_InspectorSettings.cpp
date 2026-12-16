@@ -476,6 +476,7 @@ void EditorApplication::InitializeAssetsGridAndSmartFolderSettings(SettingsPanel
     // Anti-aliasing and render scale: each edit is saved, then applied to every window.
     Editor::RegisterAntiAliasingSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
     Editor::RegisterVirtualMaterialSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
+    Editor::RegisterNextGenRenderSettingsCategory([this]() { ApplyProjectRenderSettingsToAllWindows(); });
     // The Scene View's exposure rows, inline on its Preferences page.
     Editor::RegisterSceneViewExposureSettingsCategory();
     // Experimental renderer switches own theirs, and apply them at startup.

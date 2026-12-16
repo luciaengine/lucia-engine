@@ -1,0 +1,156 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform DebugOverlayPC
+{
+    uvec4 extentAndMode; // x = width, y = height, z = mode [1..5], w = availMask (bit0=VRS, bit1=WorldPos, bit2=Reactive, bit3=ClodVis, bit4=RestirDirect)
+} uPC;
+
+layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
+layout(set = 0, binding = 1) uniform usampler2D uVrsRate;
+layout(set = 0, binding = 2) uniform sampler2D uWorldPosDepth;
+layout(set = 0, binding = 3) uniform sampler2D uReactiveMask;
+layout(set = 0, binding = 4) uniform sampler2D uRestirDirect;
+layout(std430, set = 0, binding = 5) readonly buffer VisBufferBlock
+{
+    uint visData[];
+} uClodVis;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D oOutputColor;
+
+vec3 HashColor(uint idx)
+{
+    uint h = idx * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return vec3(
+        0.25 + 0.70 * float(h & 0xFFu) / 255.0,
+        0.25 + 0.70 * float((h >> 8u) & 0xFFu) / 255.0,
+        0.25 + 0.70 * float((h >> 16u) & 0xFFu) / 255.0);
+}
+
+vec3 PlasmaRamp(float t)
+{
+    const vec3 c0 = vec3(0.08, 0.05, 0.35);
+    const vec3 c1 = vec3(0.10, 0.65, 0.75);
+    const vec3 c2 = vec3(0.95, 0.78, 0.15);
+    const vec3 c3 = vec3(1.00, 0.25, 0.15);
+    const float u = clamp(t, 0.0, 1.0) * 3.0;
+    if (u < 1.0)
+        return mix(c0, c1, u);
+    if (u < 2.0)
+        return mix(c1, c2, u - 1.0);
+    return mix(c2, c3, u - 2.0);
+}
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    const uint width = uPC.extentAndMode.x;
+    const uint height = uPC.extentAndMode.y;
+    if (px.x >= int(width) || px.y >= int(height))
+        return;
+
+    const vec4 sceneCol = texelFetch(uSceneColor, px, 0);
+    const uint mode = uPC.extentAndMode.z;
+    const uint avail = uPC.extentAndMode.w;
+    vec3 outRgb = sceneCol.rgb;
+
+    if (mode == 1u) // VrsRate
+    {
+        if ((avail & 1u) != 0u)
+        {
+            const ivec2 vrsSize = max(textureSize(uVrsRate, 0), ivec2(1));
+            const ivec2 vrsPx = clamp((px * vrsSize) / ivec2(int(width), int(height)), ivec2(0), vrsSize - ivec2(1));
+            const uint rate = texelFetch(uVrsRate, vrsPx, 0).r;
+            vec3 rateColor = vec3(0.15, 0.85, 0.25); // 1x1 green
+            if (rate == 1u || rate == 4u)
+                rateColor = vec3(0.15, 0.80, 0.95); // 1x2 / 2x1 cyan
+            else if (rate == 5u)
+                rateColor = vec3(0.95, 0.75, 0.10); // 2x2 amber
+            else if (rate == 6u || rate == 9u)
+                rateColor = vec3(0.98, 0.42, 0.08); // 4x2 / 2x4 orange
+            else if (rate >= 10u)
+                rateColor = vec3(0.95, 0.15, 0.80); // 4x4 magenta
+            outRgb = mix(sceneCol.rgb, rateColor, 0.65);
+        }
+        else
+        {
+            outRgb = mix(sceneCol.rgb, vec3(0.15, 0.85, 0.25), 0.35);
+        }
+    }
+    else if (mode == 2u) // RestirConfidence
+    {
+        const vec3 src = ((avail & 16u) != 0u) ? texelFetch(uRestirDirect, px, 0).rgb : sceneCol.rgb;
+        const float luma = dot(max(src, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+        const float conf = clamp(log2(1.0 + luma * 4.0) * 0.35, 0.0, 1.0);
+        const vec3 heat = PlasmaRamp(conf);
+        float blendW = 0.75;
+        if ((avail & 2u) != 0u && texelFetch(uWorldPosDepth, px, 0).w <= 0.0)
+            blendW = 0.25;
+        outRgb = mix(sceneCol.rgb, heat, blendW);
+    }
+    else if (mode == 3u) // GiCacheCells
+    {
+        if ((avail & 2u) != 0u)
+        {
+            const vec4 wd = texelFetch(uWorldPosDepth, px, 0);
+            if (wd.w > 0.0)
+            {
+                const vec3 cellCoord = wd.xyz / 0.5;
+                const ivec3 cell = ivec3(floor(cellCoord));
+                const uint cellHash = uint(cell.x * 73856093 ^ cell.y * 19349663 ^ cell.z * 83492791);
+                vec3 cellCol = HashColor(cellHash);
+                const vec3 f = fract(cellCoord);
+                const vec3 d = min(f, vec3(1.0) - f);
+                if (min(d.x, min(d.y, d.z)) < 0.045)
+                    cellCol *= 0.25;
+                outRgb = mix(sceneCol.rgb, cellCol, 0.72);
+            }
+            else
+            {
+                outRgb = sceneCol.rgb * 0.65;
+            }
+        }
+        else
+        {
+            const ivec2 tile = px / 8;
+            const vec3 cellCol = HashColor(uint(tile.x * 131 + tile.y * 977));
+            outRgb = mix(sceneCol.rgb, cellCol, 0.55);
+        }
+    }
+    else if (mode == 4u) // ReactiveMask
+    {
+        const float luma = dot(max(sceneCol.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+        const vec3 baseTint = vec3(luma * 0.30, luma * 0.38 + 0.06, luma * 0.45 + 0.08);
+        const float react = ((avail & 4u) != 0u) ? clamp(texelFetch(uReactiveMask, px, 0).r, 0.0, 1.0) : 0.0;
+        outRgb = mix(baseTint, vec3(1.0, 0.18, 0.06), react);
+    }
+    else if (mode == 5u) // ClusterLodId
+    {
+        if ((avail & 8u) != 0u)
+        {
+            const uint pxIdx = uint(px.y) * width + uint(px.x);
+            const uint visId = uClodVis.visData[width * height + pxIdx];
+            if (visId != 0u)
+            {
+                const uint clusterId = visId >> 7u;
+                const uint triId = visId & 0x7Fu;
+                const vec3 clusCol = HashColor(clusterId) * (0.75 + 0.25 * fract(float(triId) * 0.37));
+                outRgb = mix(sceneCol.rgb, clusCol, 0.80);
+            }
+            else
+            {
+                const float luma = dot(max(sceneCol.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+                outRgb = vec3(luma * 0.35);
+            }
+        }
+        else
+        {
+            const ivec2 tile = px / 16;
+            outRgb = mix(sceneCol.rgb, HashColor(uint(tile.x * 17 + tile.y * 53)), 0.40);
+        }
+    }
+
+    imageStore(oOutputColor, px, vec4(max(outRgb, vec3(0.0)), sceneCol.a));
+}

@@ -11,6 +11,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/HairRenderNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/NextGenDebugOverlayNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ReactiveMaskNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VisBufferDecalNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFroxelLightingNode.h"
@@ -278,6 +279,12 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "output"},
                                          .PublishKeys = {{"output", "HDRVolumetricFroxel"}}});
+
+    (void)registry.RegisterNode<NextGenDebugOverlayNode>(
+        "NextGenDebugOverlay",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "output"},
+                                         .PublishKeys = {{"output", "HDRLocalExposure"}}});
 
     (void)registry.RegisterNode<TemporalSuperResolutionNode>(
         "TemporalSuperResolution",

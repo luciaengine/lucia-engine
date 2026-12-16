@@ -1,6 +1,7 @@
 #include "Engine/Rendering/AdaptiveVoxelOitFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 #include "Engine/Rendering/Pipeline/Features/HairRenderFeature.h"
+#include "Engine/Rendering/Pipeline/Features/NextGenDebugOverlayFeature.h"
 #include "Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.h"
 #include "Engine/Rendering/Pipeline/Features/VolumetricFroxelLightingFeature.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
@@ -20,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -1189,6 +1191,115 @@ TEST(NextGenRenderPassesGpuTests, VolumetricFroxelLightingScattersLocalLightAndA
     const glm::vec4 farFromLight = pixels[16u * kSize + 28u];
     EXPECT_LT(farFromLight.g, 0.72f) << "Beer-Lambert transmittance must attenuate distant surface";
     EXPECT_GT(nearLight.r, farFromLight.r + 0.05f) << "Point light must inject warm volumetric scatter near x < 0";
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, NextGenDebugOverlayVisualizesAllFiveModesWithoutCorruption)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 32u;
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, glm::vec4(0.25f, 0.25f, 0.25f, 1.0f));
+    std::vector<glm::vec4> worldPos(size_t(kSize) * kSize);
+    std::vector<float> reactive(size_t(kSize) * kSize, 0.0f);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            worldPos[size_t(y) * kSize + x] =
+                glm::vec4(static_cast<float>(x) * 0.25f, 0.0f, static_cast<float>(y) * 0.25f, 5.0f);
+            reactive[size_t(y) * kSize + x] = (x < kSize / 2u) ? 1.0f : 0.0f;
+        }
+    }
+
+    std::vector<uint32_t> visBufData(size_t(kSize) * kSize * 2u, 0u);
+    for (uint32_t y = 0; y < kSize; ++y)
+    {
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            visBufData[size_t(y) * kSize + x] = 0x3F000000u;
+            visBufData[size_t(kSize) * kSize + size_t(y) * kSize + x] = ((x / 8u + 1u) << 7u) | 1u;
+        }
+    }
+
+    std::array<glm::vec4, 5> samplePixels{};
+    const std::array<Passes::NextGenDebugView, 5> modes = {
+        Passes::NextGenDebugView::VrsRate,
+        Passes::NextGenDebugView::RestirConfidence,
+        Passes::NextGenDebugView::GiCacheCells,
+        Passes::NextGenDebugView::ReactiveMask,
+        Passes::NextGenDebugView::ClusterLodId,
+    };
+
+    NextGenDebugOverlayFeature feature;
+    for (size_t i = 0; i < modes.size(); ++i)
+    {
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        frame.BeginFrame(static_cast<uint64_t>(i + 1u));
+        NextGenDebugOverlayInputs in{};
+        in.SceneColor = UploadRgba16fTexture(frame, *device, "DbgScene", kSize, kSize, sceneColor);
+        in.WorldPosDepth = UploadRgba32fTexture(frame, *device, "DbgPos", kSize, kSize, worldPos);
+        in.ReactiveMask = UploadR32fTexture(frame, *device, "DbgReact", kSize, kSize, reactive);
+        in.RestirDirect = in.SceneColor;
+        in.Width = kSize;
+        in.Height = kSize;
+        in.Mode = modes[i];
+
+        BufferDesc visDesc{};
+        visDesc.size = visBufData.size() * sizeof(uint32_t);
+        visDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        visDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        in.ClusterLodVisBuffer = frame.CreateBuffer("DbgClodVis", visDesc);
+        in.ClusterLodVisBufferBytes = visDesc.size;
+        const auto visStg = frame.AllocUpload(visDesc.size, 16u);
+        std::memcpy(visStg.Ptr, visBufData.data(), visDesc.size);
+        frame.AddPass(
+            "Upload.DbgVis", PassPhase::kDefault,
+            [b = in.ClusterLodVisBuffer](RenderGraph::RGPassBuilder& p) { p.Write(b, RenderGraph::RGBufferWrite::CopyDst); },
+            [visStg, b = in.ClusterLodVisBuffer, sz = visDesc.size](RenderGraph::RGContext& ctx) {
+                ctx.Cmd->CopyBuffer(visStg.Buffer, ctx.GetBuffer(b), sz, visStg.Offset, 0u);
+            });
+
+        const auto outRg = feature.DeclarePass(frame, *device, in);
+        ASSERT_TRUE(feature.IsReady());
+        ASSERT_TRUE(outRg.IsValid());
+        auto ticket = RequestTextureReadbackRG(device.get(), frame, outRg, "DbgReadback");
+        ASSERT_NE(ticket, nullptr);
+
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        device->WaitForIdle();
+
+        ViewReadbackResult rb{};
+        ASSERT_TRUE(ticket->TryGet(rb));
+        const auto pixels = UnpackRgba16fReadback(rb);
+        ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, "NextGenDebugOverlay"));
+
+        if (modes[i] == Passes::NextGenDebugView::ReactiveMask)
+        {
+            const glm::vec4 left = pixels[16u * kSize + 4u];
+            const glm::vec4 right = pixels[16u * kSize + 24u];
+            EXPECT_GT(left.r, right.r + 0.50f) << "Reactive pixels must turn bright red in ReactiveMask overlay";
+        }
+        else if (modes[i] == Passes::NextGenDebugView::ClusterLodId)
+        {
+            const glm::vec4 clusterA = pixels[16u * kSize + 4u];
+            const glm::vec4 clusterB = pixels[16u * kSize + 20u];
+            const float diff = std::abs(clusterA.r - clusterB.r) + std::abs(clusterA.g - clusterB.g) +
+                               std::abs(clusterA.b - clusterB.b);
+            EXPECT_GT(diff, 0.02f) << "Different cluster IDs must map to distinct heatmap colors";
+        }
+        samplePixels[i] = pixels[16u * kSize + 10u];
+        EXPECT_GT(samplePixels[i].r + samplePixels[i].g + samplePixels[i].b, 0.1f);
+    }
 
     feature.OnDeviceRebuilt(nullptr);
     device->Shutdown();

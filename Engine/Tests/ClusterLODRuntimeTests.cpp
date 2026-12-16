@@ -27,6 +27,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderOrigin.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 #include "FileSystem/FileReadQueue.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/MatrixOps.h"
@@ -1656,8 +1657,11 @@ TEST_F(ClusterLODRuntimeTest, SoftwareRasterAndVisPipelineNodesChainEndToEndAndE
     RenderGraph::RGTransientPool transient(m_Device.get());
     RenderGraph::RGUploadRing ring(m_Device.get(), 2u, 1024u * 1024u);
 
+    const auto prevClodMode = Rendering::Passes::GetClusterLodMode();
     auto declareWith = [&](bool enabled)
     {
+        Rendering::Passes::SetClusterLodMode(
+            enabled ? Rendering::Passes::ClusterLodMode::MeshShader : Rendering::Passes::ClusterLodMode::Off);
         m_Feature->SetGpuSoftwareRasterEnabled(enabled);
         m_Services.BeginWorldDrawFrame();
         Prepare();
@@ -1703,6 +1707,7 @@ TEST_F(ClusterLODRuntimeTest, SoftwareRasterAndVisPipelineNodesChainEndToEndAndE
     EXPECT_TRUE(onDepth);
 
     m_Feature->SetGpuSoftwareRasterEnabled(false);
+    Rendering::Passes::SetClusterLodMode(prevClodMode);
 }
 
 } // namespace
