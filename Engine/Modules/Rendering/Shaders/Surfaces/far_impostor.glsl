@@ -1,6 +1,7 @@
 // The far form of a mesh, drawn as one card that faces the eye (designs/rendering/far-representation.md, 4c).
-// Stochastic single-frame TAA view selection, tight projected card cropping, and atlas-level rectangular frame
-// cropping adapted from SamG-Coder/SmartImposter (MIT License; see THIRD_PARTY_NOTICES.md).
+// Stochastic single-frame TAA view selection, tight projected card cropping, atlas-level rectangular frame
+// cropping, and thin-shell parallax march adapted from SamG-Coder/SmartImposter (MIT License; see
+// THIRD_PARTY_NOTICES.md).
 // Only the engine registers a material on this surface (FarFormMaterial). The file is both the material's
 // surface and its vertex modifier; the stage defines choose the half that each stage compiles.
 //
@@ -279,6 +280,203 @@ FarFrameRead FarReadFrame(ivec2 frame, vec3 offset, vec3 offsetDx, vec3 offsetDy
     return read;
 }
 
+const float kFarShellDepth = 0.06;
+const float kFarMarchCoverageMin = 0.02;
+
+bool FarInFrame(vec2 uv)
+{
+    return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
+}
+
+// Tests whether a ray point S (frame UV in xy, normalized forward depth [0, 1] in z) lies inside the
+// thin foliage shell behind the frame's stored front surface, returning coverage there or 0 outside.
+float FarMarchShellCoverage(ivec2 frame, int frameCount, vec2 marchPad, float marchLod, vec3 S, float shell,
+                            bool isCropped)
+{
+    if (isCropped && !FarInFrame(S.xy))
+        return 0.0;
+    vec2 uv = FarAtlasUv(clamp(S.xy, marchPad, vec2(1.0) - marchPad), frame, frameCount);
+    float storedDepth = textureLod(GE_USER_TEXTURE(farMap1), uv, marchLod).b;
+    if (S.z < storedDepth || S.z > storedDepth + shell)
+        return 0.0;
+    return textureLod(GE_USER_TEXTURE(farMap0), uv, marchLod).a;
+}
+
+// Adaptive thin-shell parallax march in the frame's orthographic coordinates S(t) = A + B * t:
+// requires a front (empty -> solid) crossing and evaluates coverage once per crossing (after binary
+// refinement) so rays behind protruding clumps or through sparse foliage do not over-darken or streak.
+FarFrameRead FarMarchFrame(ivec2 frame, vec3 offset, vec3 offsetDx, vec3 offsetDy, vec3 ray, float radius,
+                           float threshold, bool stochastic, out vec4 sampledColor, out bool hitFound)
+{
+    int frameCount = Props.farFrameCount;
+    vec2 frameDims = FarFrameDims();
+    vec2 frameExtent = FarFrameExtent(radius);
+    bool isCropped = frameDims.x < float(Props.farFrameSize) || frameDims.y < float(Props.farFrameSize);
+    GE_FarFrameAxes axes = GE_FarFrameAxesFor(GE_FarFrameDirection(frame, frameCount));
+    vec2 startUvPerPixelX = vec2(dot(offsetDx, axes.right), -dot(offsetDx, axes.up)) / (2.0 * frameExtent);
+    vec2 startUvPerPixelY = vec2(dot(offsetDy, axes.right), -dot(offsetDy, axes.up)) / (2.0 * frameExtent);
+    vec2 atlasPerPixelX = startUvPerPixelX / float(frameCount);
+    vec2 atlasPerPixelY = startUvPerPixelY / float(frameCount);
+
+    float footprint = max(length(startUvPerPixelX * frameDims), length(startUvPerPixelY * frameDims));
+    float marchLod = clamp(floor(log2(max(footprint, 1e-8)) + ge_mipBiasParams.x), 0.0, float(Props.farMipCount - 1));
+    vec2 marchPad = (0.5 * exp2(marchLod)) / frameDims;
+
+    float rayLen = max(length(ray), 1e-6);
+    vec3 A = vec3(FarFrameUv(offset, axes, frameExtent), 0.5 + dot(offset, axes.forward) / (2.0 * radius));
+    vec3 B = vec3(dot(ray, axes.right) / (2.0 * frameExtent.x), -dot(ray, axes.up) / (2.0 * frameExtent.y),
+                  dot(ray, axes.forward) / (2.0 * radius));
+    float t0 = -1e6;
+    float t1 = 1e6;
+    int firstAxis = isCropped ? 0 : 2;
+    for (int axis = firstAxis; axis < 3; ++axis)
+    {
+        float orig = A[axis];
+        float dirComp = B[axis];
+        if (abs(dirComp) < 1e-6)
+        {
+            if (orig < 0.0 || orig > 1.0)
+            {
+                t0 = 1.0;
+                t1 = 0.0;
+            }
+        }
+        else
+        {
+            float invDir = 1.0 / dirComp;
+            float ta = (0.0 - orig) * invDir;
+            float tb = (1.0 - orig) * invDir;
+            t0 = max(t0, min(ta, tb));
+            t1 = min(t1, max(ta, tb));
+        }
+    }
+    if (t1 <= t0)
+    {
+        hitFound = false;
+        if (!stochastic)
+        {
+            FarFrameRead fallback = FarReadFrame(frame, offset, offsetDx, offsetDy, ray, radius);
+            sampledColor = vec4(
+                textureGrad(GE_USER_TEXTURE(farMap0), fallback.atlasUv, fallback.uvPerPixelX, fallback.uvPerPixelY).rgb,
+                0.0);
+            fallback.inBounds = 0.0;
+            return fallback;
+        }
+        FarFrameRead missed;
+        missed.atlasUv = vec2(0.0);
+        missed.uvPerPixelX = atlasPerPixelX;
+        missed.uvPerPixelY = atlasPerPixelY;
+        missed.hitAlongRay = 1.0;
+        missed.axes = axes;
+        missed.inBounds = 0.0;
+        sampledColor = vec4(0.0);
+        return missed;
+    }
+
+    vec2 uvSpan = abs(B.xy) * (t1 - t0) * (frameDims / exp2(marchLod));
+    float texelSpan = max(uvSpan.x, uvSpan.y);
+    if (texelSpan <= 2.0)
+    {
+        vec2 startAtlasUv =
+            FarAtlasUv(FarClampToTile(A.xy, startUvPerPixelX, startUvPerPixelY, frameDims), frame, frameCount);
+        float storedDepth = textureGrad(GE_USER_TEXTURE(farMap1), startAtlasUv, atlasPerPixelX, atlasPerPixelY).b;
+        float rayToHit = FarRayToHit(offset, ray, axes, storedDepth, radius);
+        vec2 rawMovedUv = A.xy + B.xy * rayToHit;
+        vec2 movedUv = FarClampToTile(rawMovedUv, startUvPerPixelX, startUvPerPixelY, frameDims);
+        FarFrameRead fastRead;
+        fastRead.atlasUv = FarAtlasUv(movedUv, frame, frameCount);
+        fastRead.uvPerPixelX = atlasPerPixelX;
+        fastRead.uvPerPixelY = atlasPerPixelY;
+        fastRead.hitAlongRay = 1.0 + rayToHit;
+        fastRead.axes = axes;
+        fastRead.inBounds = (!isCropped || FarInFrame(rawMovedUv)) ? 1.0 : 0.0;
+        sampledColor = textureGrad(GE_USER_TEXTURE(farMap0), fastRead.atlasUv, atlasPerPixelX, atlasPerPixelY);
+        sampledColor.a *= fastRead.inBounds;
+        hitFound = !stochastic || (sampledColor.a > threshold);
+        return fastRead;
+    }
+
+    float depthSpan = abs(B.z) * (t1 - t0);
+    int steps = clamp(int(ceil(max(texelSpan, depthSpan / (0.65 * kFarShellDepth)))), 8, 24);
+    float spanT = t1 - t0;
+    float tStart = t0 - 0.01 * spanT;
+    float shell = max(kFarShellDepth, 1.25 * depthSpan / float(steps));
+    float dt = (t1 - tStart) / float(steps);
+    float tPrev = tStart;
+    bool inside = false;
+    for (int i = 0; i <= steps; ++i)
+    {
+        float t = tStart + dt * float(i);
+        vec3 S = A + B * t;
+        float cov = FarMarchShellCoverage(frame, frameCount, marchPad, marchLod, S, shell, isCropped);
+        bool solid = cov > kFarMarchCoverageMin;
+        if (inside || i == 0)
+        {
+            inside = solid;
+            tPrev = t;
+            continue;
+        }
+        if (solid)
+        {
+            float lo = tPrev;
+            float hi = t;
+            for (int k = 0; k < 4; ++k)
+            {
+                float mid = 0.5 * (lo + hi);
+                if (FarMarchShellCoverage(frame, frameCount, marchPad, marchLod, A + B * mid, shell, isCropped) >
+                    kFarMarchCoverageMin)
+                    hi = mid;
+                else
+                    lo = mid;
+            }
+            vec3 Sc = A + B * hi;
+            vec2 movedUv = FarClampToTile(Sc.xy, startUvPerPixelX, startUvPerPixelY, frameDims);
+            vec2 atlasUv = FarAtlasUv(movedUv, frame, frameCount);
+            vec4 col = textureGrad(GE_USER_TEXTURE(farMap0), atlasUv, atlasPerPixelX, atlasPerPixelY);
+            bool uvInBounds = !isCropped || FarInFrame(Sc.xy);
+            if (!uvInBounds)
+                col.a = 0.0;
+            if (!stochastic || col.a > threshold)
+            {
+                float hitDepth = textureGrad(GE_USER_TEXTURE(farMap1), atlasUv, atlasPerPixelX, atlasPerPixelY).b;
+                float refinedT = clamp(FarRayToHit(offset, ray, axes, hitDepth, radius), lo, hi);
+                FarFrameRead hitRead;
+                hitRead.atlasUv = atlasUv;
+                hitRead.uvPerPixelX = atlasPerPixelX;
+                hitRead.uvPerPixelY = atlasPerPixelY;
+                hitRead.hitAlongRay = 1.0 + refinedT;
+                hitRead.axes = axes;
+                hitRead.inBounds = uvInBounds ? 1.0 : 0.0;
+                sampledColor = col;
+                hitFound = true;
+                return hitRead;
+            }
+            inside = true;
+        }
+        tPrev = t;
+    }
+
+    hitFound = false;
+    if (!stochastic)
+    {
+        FarFrameRead fallback = FarReadFrame(frame, offset, offsetDx, offsetDy, ray, radius);
+        sampledColor = vec4(
+            textureGrad(GE_USER_TEXTURE(farMap0), fallback.atlasUv, fallback.uvPerPixelX, fallback.uvPerPixelY).rgb,
+            0.0);
+        fallback.inBounds = 0.0;
+        return fallback;
+    }
+    FarFrameRead missed;
+    missed.atlasUv = vec2(0.0);
+    missed.uvPerPixelX = atlasPerPixelX;
+    missed.uvPerPixelY = atlasPerPixelY;
+    missed.hitAlongRay = 1.0;
+    missed.axes = axes;
+    missed.inBounds = 0.0;
+    sampledColor = vec4(0.0);
+    return missed;
+}
+
 // The unnormalized mean normal of one frame's read, in the model's frame: x and y from map 1 RG and z from map 2 G, in
 // the frame's axes (+z toward the frame's eye), turned into the model's frame. The stored vector is linear, so the
 // filtered read is the mean of the texels' mean normals, and its length is their Lm.
@@ -437,12 +635,12 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         float framePick = FarCoverageThreshold(gl_FragCoord.xy + vec2(37.0, 17.0), ge_mipBiasParams.y,
                                                uint(vFarNormal0.w) ^ 0x9E3779B9u);
         int pickedSlot = framePick < weights.x ? 0 : (framePick < weights.x + weights.y ? 1 : 2);
-        FarFrameRead read = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, pickedSlot, frameCount), offset, offsetDx,
-                                         offsetDy, ray, radius);
-        vec4 color = textureGrad(GE_USER_TEXTURE(farMap0), read.atlasUv, read.uvPerPixelX, read.uvPerPixelY);
-        color.a *= read.inBounds;
         float threshold = FarCoverageThreshold(gl_FragCoord.xy, ge_mipBiasParams.y, uint(vFarNormal0.w));
-        if (color.a <= threshold)
+        vec4 color = vec4(0.0);
+        bool hitFound = false;
+        FarFrameRead read = FarMarchFrame(GE_FarUnpackFrame(vFarBlend.w, pickedSlot, frameCount), offset, offsetDx,
+                                          offsetDy, ray, radius, threshold, true, color, hitFound);
+        if (!hitFound)
             discard;
 #ifdef GE_PARALLAX_WRITES_DEPTH
         float centerPlaneScale = FarCenterPlaneScale(length(vFarEye - Props.farSphere.xyz), radius);
@@ -478,6 +676,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     }
 #endif
 
+#ifdef GE_DIRECTIONAL_CASCADE
     FarFrameRead read0 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 0, frameCount), offset, offsetDx, offsetDy, ray,
                                       radius);
     FarFrameRead read1 = FarReadFrame(GE_FarUnpackFrame(vFarBlend.w, 1, frameCount), offset, offsetDx, offsetDy, ray,
@@ -491,6 +690,20 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     color0.a *= read0.inBounds;
     color1.a *= read1.inBounds;
     color2.a *= read2.inBounds;
+#else
+    vec4 color0 = vec4(0.0);
+    vec4 color1 = vec4(0.0);
+    vec4 color2 = vec4(0.0);
+    bool hit0 = false;
+    bool hit1 = false;
+    bool hit2 = false;
+    FarFrameRead read0 = FarMarchFrame(GE_FarUnpackFrame(vFarBlend.w, 0, frameCount), offset, offsetDx, offsetDy, ray,
+                                       radius, 0.0, false, color0, hit0);
+    FarFrameRead read1 = FarMarchFrame(GE_FarUnpackFrame(vFarBlend.w, 1, frameCount), offset, offsetDx, offsetDy, ray,
+                                       radius, 0.0, false, color1, hit1);
+    FarFrameRead read2 = FarMarchFrame(GE_FarUnpackFrame(vFarBlend.w, 2, frameCount), offset, offsetDx, offsetDy, ray,
+                                       radius, 0.0, false, color2, hit2);
+#endif
     vec4 color = color0 * weights.x + color1 * weights.y + color2 * weights.z;
     // Coverage first: a fragment that the blend does not cover reads no normal and is not shaded. The match check's
     // capture keeps every fragment that the blend covers at all and writes its coverage; a drawn far quad tests
