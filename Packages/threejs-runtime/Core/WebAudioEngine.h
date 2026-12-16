@@ -104,6 +104,7 @@ public:
     uint32_t CreateNode(AudioNodeType type);
     uint32_t DestinationNodeId() const { return m_DestinationId; }
     void Connect(uint32_t srcNodeId, uint32_t dstNodeId);
+    void ConnectToParam(uint32_t srcNodeId, uint32_t dstNodeId, AudioParamId param);
     void Disconnect(uint32_t srcNodeId, uint32_t dstNodeId);
 
     void SetParamValue(uint32_t nodeId, AudioParamId param, float value);
@@ -136,7 +137,8 @@ private:
     {
         float CurrentValue = 0.0f;
         std::vector<ParamEvent> Events;
-        bool IsConstant() const { return Events.empty(); }
+        std::vector<uint32_t> ModulatorNodeIds;
+        bool IsConstant() const { return Events.empty() && ModulatorNodeIds.empty(); }
         float EvaluateAt(double t, double dt);
     };
 

@@ -251,27 +251,58 @@ struct KeyDomMapping
 {
     int KeyCode;
     const char* DomCode;
+    const char* DomKey;
 };
 
-constexpr std::array<KeyDomMapping, 17> kTrackedKeys{{
-    {Input::kKeyCode_W, "KeyW"},
-    {Input::kKeyCode_A, "KeyA"},
-    {Input::kKeyCode_S, "KeyS"},
-    {Input::kKeyCode_D, "KeyD"},
-    {Input::kKeyCode_R, "KeyR"},
-    {Input::kKeyCode_F, "KeyF"},
-    {Input::kKeyCode_H, "KeyH"},
-    {Input::kKeyCode_E, "KeyE"},
-    {Input::kKeyCode_L, "KeyL"},
-    {Input::kKeyCode_M, "KeyM"},
-    {Input::kKeyCode_Space, "Space"},
-    {Input::kKeyCode_Escape, "Escape"},
-    {Input::kKeyCode_Up, "ArrowUp"},
-    {Input::kKeyCode_Down, "ArrowDown"},
-    {Input::kKeyCode_Left, "ArrowLeft"},
-    {Input::kKeyCode_Right, "ArrowRight"},
-    {Input::kKeyCode_Enter, "Enter"},
+constexpr std::array<KeyDomMapping, 23> kTrackedKeys{{
+    {Input::kKeyCode_W, "KeyW", "w"},
+    {Input::kKeyCode_A, "KeyA", "a"},
+    {Input::kKeyCode_S, "KeyS", "s"},
+    {Input::kKeyCode_D, "KeyD", "d"},
+    {Input::kKeyCode_R, "KeyR", "r"},
+    {Input::kKeyCode_F, "KeyF", "f"},
+    {Input::kKeyCode_H, "KeyH", "h"},
+    {Input::kKeyCode_E, "KeyE", "e"},
+    {Input::kKeyCode_L, "KeyL", "l"},
+    {Input::kKeyCode_M, "KeyM", "m"},
+    {Input::kKeyCode_Space, "Space", " "},
+    {Input::kKeyCode_Escape, "Escape", "Escape"},
+    {Input::kKeyCode_Up, "ArrowUp", "ArrowUp"},
+    {Input::kKeyCode_Down, "ArrowDown", "ArrowDown"},
+    {Input::kKeyCode_Left, "ArrowLeft", "ArrowLeft"},
+    {Input::kKeyCode_Right, "ArrowRight", "ArrowRight"},
+    {Input::kKeyCode_Enter, "Enter", "Enter"},
+    {Input::kKeyCode_1, "Digit1", "1"},
+    {Input::kKeyCode_2, "Digit2", "2"},
+    {Input::kKeyCode_3, "Digit3", "3"},
+    {Input::kKeyCode_4, "Digit4", "4"},
+    {Input::kKeyCode_5, "Digit5", "5"},
+    {Input::kKeyCode_Home, "Home", "Home"},
 }};
+
+std::string DomKeyFromCode(std::string_view code)
+{
+    for (const auto& entry : kTrackedKeys)
+    {
+        if (code == entry.DomCode)
+            return entry.DomKey;
+    }
+    if (code.size() == 4 && code.rfind("Key", 0) == 0)
+        return std::string(1, static_cast<char>(std::tolower(static_cast<unsigned char>(code[3]))));
+    if (code.size() == 6 && code.rfind("Digit", 0) == 0)
+        return std::string(1, code[5]);
+    return std::string(code);
+}
+
+std::filesystem::path StripFileSchemePath(std::string_view raw)
+{
+    if (raw.rfind("file://", 0) == 0)
+        raw.remove_prefix(7);
+    const size_t q = raw.find_first_of("?#");
+    if (q != std::string_view::npos)
+        raw = raw.substr(0, q);
+    return std::filesystem::path(raw);
+}
 
 std::string LowerCaseExtension(const std::filesystem::path& path)
 {
@@ -384,7 +415,7 @@ std::filesystem::path ResolveStoredPath(std::string_view stored, const std::file
 {
     if (stored.empty())
         return {};
-    const std::filesystem::path p(stored);
+    const std::filesystem::path p = StripFileSchemePath(stored);
     if (p.is_relative() && !projectRoot.empty())
         return (projectRoot / p).lexically_normal();
     return p.lexically_normal();
@@ -698,7 +729,8 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                 const std::string entryStr(
                     ViewFixedString(initialComp.EntryScript, Components::ThreeJsScene::kPathCapacity));
                 TextField* entryField = InspectorUI::AddTextRow(
-                    ctx.Parent, "Entry Script", entryStr, "JavaScript (.js / .mjs) entry point for this Three.js scene");
+                    ctx.Parent, "Entry Script", entryStr,
+                    "JavaScript (.js / .mjs) or HTML (.html / .htm) entry point for this Three.js / WebGPU scene");
                 entryField->SetOnValueChanged([mutateComp](const std::string& v) {
                     mutateComp(
                         [&v](Components::ThreeJsScene& c) {
@@ -1135,7 +1167,7 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
              if (!lock || !*lock)
                  return false;
              const std::string ext = LowerCaseExtension(file);
-             return ext == ".js" || ext == ".mjs";
+             return ext == ".js" || ext == ".mjs" || ext == ".html" || ext == ".htm";
          },
          [this, alive](const std::filesystem::path& file) {
              const auto lock = alive.lock();
@@ -1191,10 +1223,11 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     }
 
     const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+    const std::filesystem::path cleanEntry = StripFileSchemePath(entryScript.string());
     ThreeJsSessionConfig config;
-    config.EntryScript = entryScript.is_relative() && !projectRoot.empty()
-                             ? (projectRoot / entryScript).lexically_normal()
-                             : entryScript.lexically_normal();
+    config.EntryScript = cleanEntry.is_relative() && !projectRoot.empty()
+                             ? (projectRoot / cleanEntry).lexically_normal()
+                             : cleanEntry.lexically_normal();
     ResolveModuleRoots(config.EntryScript, projectRoot, explicitThree, explicitWeb, config.ThreeRoot,
                        config.WebLibraryRoot);
     const bool inPlayMode = m_Host.IsPlayingOrPaused && m_Host.IsPlayingOrPaused();
@@ -1603,7 +1636,8 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
             continue;
         m_PrevKeyDown[i] = down;
         const char* evName = down ? "keydown" : "keyup";
-        const nlohmann::json evJson = {{"type", evName}, {"code", kTrackedKeys[i].DomCode}};
+        const nlohmann::json evJson = {
+            {"type", evName}, {"code", kTrackedKeys[i].DomCode}, {"key", kTrackedKeys[i].DomKey}};
         const std::string js = "(() => { const e = " + evJson.dump() +
                                "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.repeat=false; "
                                "e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
@@ -1633,8 +1667,9 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
             const std::string js = nlohmann::json{{"x", pos.x}, {"y", pos.y}}.dump();
             m_Session->JsRuntime().EvaluateScript(
                 "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; const e = { type: 'pointerdown', pointerId: 1, button: 0, buttons: 1, clientX: p.x, "
-                    "clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); document.dispatchEvent(e); })();",
+                    "; const e = { type: 'pointerdown', pointerId: 1, button: 0, buttons: 1, x: p.x, y: p.y, "
+                    "clientX: p.x, clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); "
+                    "document.dispatchEvent(e); })();",
                 "<threejs-input-pdown>", err);
         }
         else if (leftDown && (dx != 0.0f || dy != 0.0f))
@@ -1643,8 +1678,8 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
             const std::string js = nlohmann::json{{"x", pos.x}, {"y", pos.y}, {"dx", dx}, {"dy", dy}}.dump();
             m_Session->JsRuntime().EvaluateScript(
                 "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; c.dispatchEvent({ type: 'pointermove', pointerId: 1, buttons: 1, clientX: p.x, clientY: p.y, "
-                    "movementX: p.dx, movementY: p.dy, preventDefault(){} }); })();",
+                    "; c.dispatchEvent({ type: 'pointermove', pointerId: 1, buttons: 1, x: p.x, y: p.y, "
+                    "clientX: p.x, clientY: p.y, movementX: p.dx, movementY: p.dy, preventDefault(){} }); })();",
                 "<threejs-input-pmove>", err);
         }
         else if (!leftDown && m_PrevMouseLeft)
@@ -1654,8 +1689,9 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
             const std::string js = nlohmann::json{{"x", pos.x}, {"y", pos.y}}.dump();
             m_Session->JsRuntime().EvaluateScript(
                 "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: 0, buttons: 0, clientX: p.x, "
-                    "clientY: p.y, preventDefault(){} }); })();",
+                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: 0, buttons: 0, x: p.x, y: p.y, "
+                    "clientX: p.x, clientY: p.y, preventDefault(){} }); if (c.releasePointerCapture) "
+                    "c.releasePointerCapture(1); })();",
                 "<threejs-input-pup>", err);
         }
     }
@@ -1674,7 +1710,8 @@ void ThreeJsEditorPlugin::ReleaseForwardedInputs()
         {
             if (!m_PrevKeyDown[i])
                 continue;
-            const nlohmann::json evJson = {{"type", "keyup"}, {"code", kTrackedKeys[i].DomCode}};
+            const nlohmann::json evJson = {
+                {"type", "keyup"}, {"code", kTrackedKeys[i].DomCode}, {"key", kTrackedKeys[i].DomKey}};
             const std::string js = "(() => { const e = " + evJson.dump() +
                                    "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.repeat=false; "
                                    "e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
@@ -1687,8 +1724,9 @@ void ThreeJsEditorPlugin::ReleaseForwardedInputs()
             std::string err;
             m_Session->JsRuntime().EvaluateScript(
                 "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: 0, buttons: 0, clientX: p.x, "
-                    "clientY: p.y, preventDefault(){} }); })();",
+                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: 0, buttons: 0, x: p.x, y: p.y, "
+                    "clientX: p.x, clientY: p.y, preventDefault(){} }); if (c.releasePointerCapture) "
+                    "c.releasePointerCapture(1); })();",
                 "<threejs-input-pup-release>", err);
         }
     }
@@ -2118,7 +2156,7 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
         }
 
         const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
-        const std::filesystem::path entry(params["entry"].get<std::string>());
+        const std::filesystem::path entry = StripFileSchemePath(params["entry"].get<std::string>());
         const std::filesystem::path explicitThree = ResolvePathParam(params, "threeRoot", projectRoot);
         const std::filesystem::path explicitWeb = ResolvePathParam(params, "webLibraryRoot", projectRoot);
 
@@ -2142,8 +2180,9 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
             return true;
         }
         const std::string code = params.value("code", std::string("KeyW"));
+        const std::string key = params.value("key", DomKeyFromCode(code));
         const bool down = params.value("down", true);
-        const nlohmann::json evJson = {{"type", down ? "keydown" : "keyup"}, {"code", code}};
+        const nlohmann::json evJson = {{"type", down ? "keydown" : "keyup"}, {"code", code}, {"key", key}};
         std::string err;
         const std::string js = "(() => { const e = " + evJson.dump() +
                                "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.repeat=false; "

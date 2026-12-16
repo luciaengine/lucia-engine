@@ -108,6 +108,7 @@ private:
     static JSValue JsAudioSetBufferChannel(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioCreateNode(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioConnect(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsAudioConnectParam(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioDisconnect(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioSetParam(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioScheduleParam(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);

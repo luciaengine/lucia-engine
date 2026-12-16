@@ -68,6 +68,266 @@ bool IsTypeScriptExt(std::string_view ext)
     return ext == ".ts" || ext == ".mts" || ext == ".tsx";
 }
 
+bool IsHtmlExt(std::string_view ext)
+{
+    return ext == ".html" || ext == ".htm";
+}
+
+size_t FindAsciiCaseInsensitive(std::string_view haystack, std::string_view needle, size_t start = 0)
+{
+    if (needle.empty() || start + needle.size() > haystack.size())
+        return std::string_view::npos;
+    for (size_t i = start; i + needle.size() <= haystack.size(); ++i)
+    {
+        bool match = true;
+        for (size_t j = 0; j < needle.size(); ++j)
+        {
+            const char a = static_cast<char>(std::tolower(static_cast<unsigned char>(haystack[i + j])));
+            const char b = static_cast<char>(std::tolower(static_cast<unsigned char>(needle[j])));
+            if (a != b)
+            {
+                match = false;
+                break;
+            }
+        }
+        if (match)
+            return i;
+    }
+    return std::string_view::npos;
+}
+
+size_t FindTagOpen(std::string_view html, std::string_view tagName, size_t start, size_t& outTagEnd)
+{
+    size_t pos = start;
+    while (pos < html.size())
+    {
+        const size_t lt = html.find('<', pos);
+        if (lt == std::string_view::npos)
+            return std::string_view::npos;
+        if (lt + 1 + tagName.size() > html.size())
+            return std::string_view::npos;
+
+        bool match = true;
+        for (size_t j = 0; j < tagName.size(); ++j)
+        {
+            const char a = static_cast<char>(std::tolower(static_cast<unsigned char>(html[lt + 1 + j])));
+            const char b = static_cast<char>(std::tolower(static_cast<unsigned char>(tagName[j])));
+            if (a != b)
+            {
+                match = false;
+                break;
+            }
+        }
+        const size_t afterName = lt + 1 + tagName.size();
+        const bool boundary = afterName < html.size() &&
+                              (std::isspace(static_cast<unsigned char>(html[afterName])) || html[afterName] == '>' ||
+                               html[afterName] == '/');
+        if (!match || !boundary)
+        {
+            pos = lt + 1;
+            continue;
+        }
+
+        size_t scan = afterName;
+        char quote = '\0';
+        while (scan < html.size())
+        {
+            const char ch = html[scan];
+            if (quote != '\0')
+            {
+                if (ch == quote)
+                    quote = '\0';
+            }
+            else if (ch == '"' || ch == '\'')
+            {
+                quote = ch;
+            }
+            else if (ch == '>')
+            {
+                outTagEnd = scan + 1;
+                return lt;
+            }
+            ++scan;
+        }
+        return std::string_view::npos;
+    }
+    return std::string_view::npos;
+}
+
+size_t FindTagClose(std::string_view html, std::string_view tagName, size_t start, size_t& outCloseEnd)
+{
+    const std::string needle = "</" + std::string(tagName);
+    size_t pos = start;
+    while (pos < html.size())
+    {
+        const size_t hit = FindAsciiCaseInsensitive(html, needle, pos);
+        if (hit == std::string_view::npos)
+            return std::string_view::npos;
+        size_t scan = hit + needle.size();
+        while (scan < html.size() && std::isspace(static_cast<unsigned char>(html[scan])))
+            ++scan;
+        if (scan < html.size() && html[scan] == '>')
+        {
+            outCloseEnd = scan + 1;
+            return hit;
+        }
+        pos = hit + 2;
+    }
+    return std::string_view::npos;
+}
+
+std::string StripTagBlocks(std::string_view html, std::string_view tagName)
+{
+    std::string out;
+    out.reserve(html.size());
+    size_t cursor = 0;
+    while (cursor < html.size())
+    {
+        size_t openEnd = 0;
+        const size_t openStart = FindTagOpen(html, tagName, cursor, openEnd);
+        if (openStart == std::string_view::npos)
+        {
+            out.append(html.substr(cursor));
+            break;
+        }
+        out.append(html.substr(cursor, openStart - cursor));
+        size_t closeEnd = 0;
+        const size_t closeStart = FindTagClose(html, tagName, openEnd, closeEnd);
+        cursor = (closeStart == std::string_view::npos) ? openEnd : closeEnd;
+    }
+    return out;
+}
+
+std::string ExtractTagInnerHtml(std::string_view html, std::string_view tagName)
+{
+    size_t openEnd = 0;
+    const size_t openStart = FindTagOpen(html, tagName, 0, openEnd);
+    if (openStart == std::string_view::npos)
+        return {};
+    size_t closeEnd = 0;
+    const size_t closeStart = FindTagClose(html, tagName, openEnd, closeEnd);
+    if (closeStart == std::string_view::npos)
+        return std::string(html.substr(openEnd));
+    return std::string(html.substr(openEnd, closeStart - openEnd));
+}
+
+struct HtmlScriptTag
+{
+    std::string Type;
+    std::string Src;
+    std::string Body;
+};
+
+void ParseScriptAttributes(std::string_view attrText, std::string& outType, std::string& outSrc)
+{
+    size_t i = 0;
+    const size_t n = attrText.size();
+    while (i < n)
+    {
+        while (i < n && (std::isspace(static_cast<unsigned char>(attrText[i])) || attrText[i] == '/'))
+            ++i;
+        if (i >= n)
+            break;
+        const size_t nameStart = i;
+        while (i < n && !std::isspace(static_cast<unsigned char>(attrText[i])) && attrText[i] != '=' &&
+               attrText[i] != '/')
+        {
+            ++i;
+        }
+        std::string name(attrText.substr(nameStart, i - nameStart));
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        while (i < n && std::isspace(static_cast<unsigned char>(attrText[i])))
+            ++i;
+        std::string value;
+        if (i < n && attrText[i] == '=')
+        {
+            ++i;
+            while (i < n && std::isspace(static_cast<unsigned char>(attrText[i])))
+                ++i;
+            if (i < n && (attrText[i] == '"' || attrText[i] == '\''))
+            {
+                const char q = attrText[i++];
+                const size_t vStart = i;
+                while (i < n && attrText[i] != q)
+                    ++i;
+                value.assign(attrText.substr(vStart, i - vStart));
+                if (i < n && attrText[i] == q)
+                    ++i;
+            }
+            else
+            {
+                const size_t vStart = i;
+                while (i < n && !std::isspace(static_cast<unsigned char>(attrText[i])))
+                    ++i;
+                value.assign(attrText.substr(vStart, i - vStart));
+            }
+        }
+        if (name == "type")
+            outType = std::move(value);
+        else if (name == "src")
+            outSrc = std::move(value);
+    }
+}
+
+std::vector<HtmlScriptTag> ExtractHtmlScripts(std::string_view html)
+{
+    std::vector<HtmlScriptTag> scripts;
+    size_t cursor = 0;
+    while (cursor < html.size())
+    {
+        size_t openEnd = 0;
+        const size_t openStart = FindTagOpen(html, "script", cursor, openEnd);
+        if (openStart == std::string_view::npos)
+            break;
+
+        const std::string_view openTag = html.substr(openStart, openEnd - openStart);
+        const bool selfClosing = openTag.size() >= 2 && openTag[openTag.size() - 2] == '/';
+        const size_t attrStart = std::min(openStart + 7, openEnd - 1);
+        const size_t attrEnd = selfClosing ? (openEnd - 2) : (openEnd - 1);
+
+        HtmlScriptTag tag;
+        if (attrEnd > attrStart)
+            ParseScriptAttributes(html.substr(attrStart, attrEnd - attrStart), tag.Type, tag.Src);
+
+        if (selfClosing)
+        {
+            cursor = openEnd;
+        }
+        else
+        {
+            size_t closeEnd = 0;
+            const size_t closeStart = FindTagClose(html, "script", openEnd, closeEnd);
+            if (closeStart == std::string_view::npos)
+            {
+                tag.Body.assign(html.substr(openEnd));
+                cursor = html.size();
+            }
+            else
+            {
+                tag.Body.assign(html.substr(openEnd, closeStart - openEnd));
+                cursor = closeEnd;
+            }
+        }
+        scripts.push_back(std::move(tag));
+    }
+    return scripts;
+}
+
+std::string NormalizeTrimmedLower(std::string_view s)
+{
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a])))
+        ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1])))
+        --b;
+    std::string out(s.substr(a, b - a));
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
 std::filesystem::path ResolveLocalScriptPath(std::filesystem::path path, bool isRaw)
 {
     if (isRaw || std::filesystem::exists(path))
@@ -2661,6 +2921,9 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
     }
 
     const std::filesystem::path normalized = entryPath.lexically_normal();
+    if (IsHtmlExt(LowerExt(normalized)))
+        return EvaluateHtmlFile(normalized, outError);
+
 #ifdef GE_THREEJS_USE_JSC
     if (!std::filesystem::exists(normalized))
     {
@@ -2716,6 +2979,154 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
     JS_FreeValue(m_Context, result);
     return DrainMicrotasks(outError);
 #endif
+}
+
+bool QuickJsRuntime::EvaluateHtmlFile(const std::filesystem::path& htmlPath, std::string& outError)
+{
+    if (!m_Context)
+    {
+        outError = "QuickJsRuntime not initialized.";
+        return false;
+    }
+
+    const std::filesystem::path normalized = htmlPath.lexically_normal();
+    std::string html;
+    if (!ReadUtf8File(normalized, html, outError))
+        return false;
+
+    const std::string title = ExtractTagInnerHtml(html, "title");
+    std::string bodyHtml = ExtractTagInnerHtml(html, "body");
+    if (bodyHtml.empty())
+        bodyHtml = StripTagBlocks(html, "head");
+    bodyHtml = StripTagBlocks(bodyHtml, "script");
+    bodyHtml = StripTagBlocks(bodyHtml, "style");
+
+    const std::string fileUrl = "file://" + normalized.generic_string();
+    const std::string setupJs = "globalThis.location.href = " + nlohmann::json(fileUrl).dump() + ";\n" +
+                                "globalThis.location.pathname = " +
+                                nlohmann::json(normalized.generic_string()).dump() + ";\n" +
+                                "globalThis.document.title = " + nlohmann::json(title).dump() + ";\n" +
+                                "globalThis.document.body.innerHTML = " + nlohmann::json(bodyHtml).dump() + ";\n";
+    if (!EvaluateScript(setupJs, "<html-dom-init>", outError))
+        return false;
+
+    const std::filesystem::path baseDir = normalized.parent_path();
+    const std::string htmlFilename = normalized.string();
+    const std::vector<HtmlScriptTag> scripts = ExtractHtmlScripts(html);
+    for (size_t idx = 0; idx < scripts.size(); ++idx)
+    {
+        const HtmlScriptTag& script = scripts[idx];
+        const std::string type = NormalizeTrimmedLower(script.Type);
+        const bool isModule = (type == "module");
+        const bool isClassic = type.empty() || type == "text/javascript" || type == "application/javascript" ||
+                               type == "text/ecmascript" || type == "application/ecmascript";
+        if (!isModule && !isClassic)
+            continue;
+
+        if (!script.Src.empty())
+        {
+            std::string cleanSrc = StripQueryAndHash(script.Src);
+            if (cleanSrc.rfind("file://", 0) == 0)
+                cleanSrc = cleanSrc.substr(7);
+            const std::filesystem::path srcPath = (baseDir / cleanSrc).lexically_normal();
+            if (isModule)
+            {
+                if (!EvaluateModuleFile(srcPath, outError))
+                    return false;
+            }
+            else
+            {
+                std::string srcCode;
+                if (!ReadUtf8File(srcPath, srcCode, outError))
+                    return false;
+                if (!EvaluateScript(srcCode, srcPath.string().c_str(), outError))
+                    return false;
+            }
+            continue;
+        }
+
+        const std::string scriptLabel = htmlFilename + "#script" + std::to_string(idx);
+        if (isModule)
+        {
+#ifdef GE_THREEJS_USE_JSC
+            const std::string wrapped = "(function(__luciaRequire, __exports, __luciaMeta) {\n'use strict';\n" +
+                                        TransformEsmToFactoryBody(script.Body) + "\n})";
+            JSValue factoryVal =
+                JS_Eval(m_Context, wrapped.data(), wrapped.size(), scriptLabel.c_str(), JS_EVAL_TYPE_GLOBAL);
+            if (JS_IsException(factoryVal))
+            {
+                outError = ConsumeException();
+                return false;
+            }
+            const std::string reqHelperExpr =
+                "(function(base){ return function(s){ return __luciaRequireNative(base, s); }; })(" +
+                nlohmann::json(htmlFilename).dump() + ")";
+            JSValue reqFn = JS_Eval(m_Context, reqHelperExpr.data(), reqHelperExpr.size(), "<require-bind>",
+                                    JS_EVAL_TYPE_GLOBAL);
+            if (JS_IsException(reqFn))
+            {
+                JS_FreeValue(m_Context, factoryVal);
+                outError = ConsumeException();
+                return false;
+            }
+            JSValue exportsObj = JS_NewObject(m_Context);
+            JSValue metaObj = JS_NewObject(m_Context);
+            JS_SetPropertyStr(m_Context, metaObj, "url", JS_NewString(m_Context, fileUrl.c_str()));
+            JSValue callArgs[3] = {reqFn, exportsObj, metaObj};
+            JSValue callRes = JS_Call(m_Context, factoryVal, JS_UNDEFINED, 3, callArgs);
+            JS_FreeValue(m_Context, reqFn);
+            JS_FreeValue(m_Context, exportsObj);
+            JS_FreeValue(m_Context, metaObj);
+            JS_FreeValue(m_Context, factoryVal);
+            if (JS_IsException(callRes))
+            {
+                outError = ConsumeException();
+                return false;
+            }
+            JS_FreeValue(m_Context, callRes);
+            if (!DrainMicrotasks(outError))
+                return false;
+#else
+            JSValue compiled = JS_Eval(m_Context, script.Body.data(), script.Body.size(), scriptLabel.c_str(),
+                                       JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+            if (JS_IsException(compiled))
+            {
+                outError = ConsumeException();
+                return false;
+            }
+            auto* mod = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
+            JSValue meta = JS_GetImportMeta(m_Context, mod);
+            if (!JS_IsException(meta))
+            {
+                JS_DefinePropertyValueStr(m_Context, meta, "url", JS_NewString(m_Context, fileUrl.c_str()),
+                                          JS_PROP_C_W_E);
+                JS_FreeValue(m_Context, meta);
+            }
+            if (JS_ResolveModule(m_Context, compiled) < 0)
+            {
+                JS_FreeValue(m_Context, compiled);
+                outError = ConsumeException();
+                return false;
+            }
+            JSValue res = JS_EvalFunction(m_Context, compiled);
+            if (JS_IsException(res))
+            {
+                outError = ConsumeException();
+                return false;
+            }
+            JS_FreeValue(m_Context, res);
+            if (!DrainMicrotasks(outError))
+                return false;
+#endif
+        }
+        else
+        {
+            if (!EvaluateScript(script.Body, scriptLabel.c_str(), outError))
+                return false;
+        }
+    }
+
+    return DrainMicrotasks(outError);
 }
 
 bool QuickJsRuntime::EvaluateScript(std::string_view source, const char* filename, std::string& outError)

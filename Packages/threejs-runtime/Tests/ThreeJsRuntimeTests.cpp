@@ -4425,4 +4425,439 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneInspectorUiRegistersTraitsAndControls)
 }
 #endif
 
+TEST(ThreeJsRuntimeTests, HtmlWebGpuMultiScriptAndAudioModulation)
+{
+#ifndef GE_THREEJS_HAS_WGPU
+    GTEST_SKIP() << "wgpu-native unavailable";
+#else
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_html_webgpu_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path htmlPath = tempDir / "app.html";
+    {
+        std::ofstream out(htmlPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"HTML(<!doctype html>
+<html>
+<head><title>HTML WebGPU Test</title></head>
+<body>
+  <canvas id="view"></canvas>
+  <button id="btn" data-mode="2">Go</button>
+  <script>
+    const SCALE = 0.5;
+    function expectedRed() { return 0.25 + SCALE; }
+  </script>
+  <script>
+    'use strict';
+    const btn = document.getElementById('btn');
+    globalThis.__btnClicked = false;
+    btn.onclick = () => { globalThis.__btnClicked = Number(btn.dataset.mode) === 2; };
+    btn.click();
+
+    const actx = new AudioContext();
+    const osc = actx.createOscillator();
+    osc.frequency.value = 220;
+    const gain = actx.createGain();
+    gain.gain.value = 0.2;
+    const lfo = actx.createOscillator();
+    lfo.frequency.value = 10;
+    const depth = actx.createGain();
+    depth.gain.value = 0.15;
+    lfo.connect(depth).connect(gain.gain);
+    lfo.start(0);
+    osc.connect(gain).connect(actx.destination);
+    osc.start(0);
+
+    const buf = actx.createBuffer(1, 12000, 12000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < 12000; ++i) ch[i] = i >= 6000 ? 0.5 : 0.0;
+    const bsrc = actx.createBufferSource();
+    bsrc.buffer = buf;
+    const bgain = actx.createGain();
+    bgain.gain.value = 0.4;
+    bsrc.connect(bgain).connect(actx.destination);
+    bsrc.start(0, 0.5, 0.25);
+
+    globalThis.__htmlDone = false;
+    globalThis.__htmlErr = '';
+    (async () => {
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const canvas = document.getElementById('view');
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext('webgpu');
+        const fmt = navigator.gpu.getPreferredCanvasFormat();
+        ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
+
+        const ubo = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        if (!(ubo instanceof GPUBuffer)) throw new Error('GPUBuffer instanceof check failed');
+        device.queue.writeBuffer(ubo, 0, new Float32Array([expectedRed(), 0.1, 0.8, 1.0]));
+
+        const tex = device.createTexture({
+          size: [8, 8, 2],
+          format: 'rgba16float',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING
+        });
+        const compCode = `
+          @group(0) @binding(0) var<uniform> col: vec4f;
+          @group(0) @binding(1) var dst: texture_storage_2d_array<rgba16float, write>;
+          @compute @workgroup_size(1,1)
+          fn main(@builtin(global_invocation_id) id: vec3u) {
+            textureStore(dst, id.xy, id.z, col);
+          }
+        `;
+        const cpipe = device.createComputePipeline({
+          layout: 'auto',
+          compute: { module: device.createShaderModule({ code: compCode }), entryPoint: 'main' }
+        });
+        const cbg = device.createBindGroup({
+          layout: cpipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: ubo } },
+            { binding: 1, resource: tex.createView() }
+          ]
+        });
+
+        const rcode = `
+          @group(0) @binding(0) var src: texture_2d_array<f32>;
+          @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+            let p = array<vec2f, 3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
+            return vec4f(p[i], 0., 1.);
+          }
+          @fragment fn fs() -> @location(0) vec4f {
+            return textureLoad(src, vec2u(0u, 0u), 0u, 0);
+          }
+        `;
+        const rmod = device.createShaderModule({ code: rcode });
+        const rpipe = device.createRenderPipeline({
+          layout: 'auto',
+          vertex: { module: rmod, entryPoint: 'vs' },
+          fragment: { module: rmod, entryPoint: 'fs', targets: [{ format: fmt }] }
+        });
+        const rbg = device.createBindGroup({
+          layout: rpipe.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: tex.createView() }]
+        });
+
+        const enc = device.createCommandEncoder();
+        const cp = enc.beginComputePass();
+        cp.setPipeline(cpipe);
+        cp.setBindGroup(0, cbg);
+        cp.dispatchWorkgroups(8, 8, 2);
+        cp.end();
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }]
+        });
+        rp.setPipeline(rpipe);
+        rp.setBindGroup(0, rbg);
+        rp.draw(3);
+        rp.end();
+        device.queue.submit([enc.finish()]);
+        globalThis.__htmlDone = true;
+      } catch (e) {
+        globalThis.__htmlErr = String(e && (e.message || e));
+      }
+    })();
+  </script>
+</body>
+</html>
+)HTML";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = htmlPath;
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, /*EnableHardwareAudio=*/false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    bool done = false;
+    for (int i = 0; i < 20 && !done; ++i)
+    {
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue dv = JS_GetPropertyStr(ctx, g, "__htmlDone");
+        JSValue ev = JS_GetPropertyStr(ctx, g, "__htmlErr");
+        done = (JS_ToBool(ctx, dv) > 0);
+        if (const char* es = JS_ToCString(ctx, ev))
+        {
+            if (*es)
+                FAIL() << "HTML WebGPU error: " << es;
+            JS_FreeCString(ctx, es);
+        }
+        JS_FreeValue(ctx, ev);
+        JS_FreeValue(ctx, dv);
+        JS_FreeValue(ctx, g);
+    }
+    EXPECT_TRUE(done);
+    EXPECT_TRUE(session.WebGpuBridge().IsActive());
+
+    JSContext* ctx = session.JsRuntime().Context();
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue clicked = JS_GetPropertyStr(ctx, g, "__btnClicked");
+    EXPECT_TRUE(JS_ToBool(ctx, clicked) > 0);
+    JS_FreeValue(ctx, clicked);
+    JS_FreeValue(ctx, g);
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 64u);
+    ASSERT_EQ(outH, 64u);
+    const size_t idx = (32u * 64u + 32u) * 4u;
+    EXPECT_GT(rgba[idx + 0], 170u); // 0.75 * 255 ~= 191
+    EXPECT_LT(rgba[idx + 1], 50u);  // 0.1 * 255 ~= 25
+    EXPECT_GT(rgba[idx + 2], 180u); // 0.8 * 255 ~= 204
+
+    // Render 200 ms of WebAudio (modulated osc + 12kHz buffer at 0.5s offset)
+    std::vector<float> pcm(9600 * 2u, 0.0f);
+    session.Shims().AudioEngine().RenderFrames(pcm.data(), 9600);
+    double rms = 0.0;
+    for (float s : pcm)
+    {
+        ASSERT_TRUE(std::isfinite(s));
+        rms += static_cast<double>(s) * s;
+    }
+    rms = std::sqrt(rms / static_cast<double>(pcm.size()));
+    EXPECT_GT(rms, 0.05);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+#endif
+}
+
+TEST(ThreeJsRuntimeTests, OpenWaterHtmlRendersAllChaptersViaWebGpu)
+{
+#ifndef GE_THREEJS_HAS_WGPU
+    GTEST_SKIP() << "wgpu-native unavailable";
+#else
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    std::filesystem::path htmlPath;
+    if (const char* envPath = std::getenv("GE_OPEN_WATER_HTML"); envPath && *envPath)
+    {
+        htmlPath = envPath;
+    }
+    else if (const char* home = std::getenv("HOME"); home && *home)
+    {
+        htmlPath = std::filesystem::path(home) / "Downloads" / "open-water.html";
+    }
+    else if (const char* userProfile = std::getenv("USERPROFILE"); userProfile && *userProfile)
+    {
+        htmlPath = std::filesystem::path(userProfile) / "Downloads" / "open-water.html";
+    }
+    if (htmlPath.empty() || !std::filesystem::is_regular_file(htmlPath))
+        GTEST_SKIP() << "open-water.html not found (set GE_OPEN_WATER_HTML or place in ~/Downloads/open-water.html)";
+
+    const std::filesystem::path tempCache =
+        std::filesystem::temp_directory_path() / "lucia_threejs_open_water_cache";
+    std::error_code ec;
+    std::filesystem::create_directories(tempCache, ec);
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = htmlPath;
+    config.ProjectRoot = htmlPath.parent_path();
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempCache;
+    config.Viewport = {960, 540, 1.0, /*EnableHardwareAudio=*/false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    // Wait up to 30 ticks for async WebGPU init() + first rendered frame
+    for (int i = 0; i < 30 && !session.WebGpuBridge().IsActive(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+    }
+
+    EXPECT_TRUE(session.WebGpuBridge().IsActive());
+    EXPECT_GE(session.WebGpuBridge().CompiledShaderModuleCount(), 10u);
+
+    auto checkNoErrors = [&]() {
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue st = JS_GetPropertyStr(ctx, g, "stopped");
+        JSValue el = JS_GetPropertyStr(ctx, g, "statusEl");
+        JSValue txt = JS_GetPropertyStr(ctx, el, "textContent");
+        const bool stopped = JS_ToBool(ctx, st) > 0;
+        const char* txtStr = JS_ToCString(ctx, txt);
+        const std::string statusText = txtStr ? txtStr : "";
+        if (txtStr)
+            JS_FreeCString(ctx, txtStr);
+        JS_FreeValue(ctx, txt);
+        JS_FreeValue(ctx, el);
+        JS_FreeValue(ctx, st);
+        JS_FreeValue(ctx, g);
+        EXPECT_FALSE(stopped) << "open-water.html reported error: " << statusText;
+    };
+    checkNoErrors();
+
+    const char* dumpDirEnv = std::getenv("GE_OPEN_WATER_DUMP_DIR");
+    const std::filesystem::path dumpDir = (dumpDirEnv && *dumpDirEnv) ? std::filesystem::path(dumpDirEnv)
+                                                                     : std::filesystem::path{};
+    if (!dumpDir.empty())
+        std::filesystem::create_directories(dumpDir, ec);
+
+    struct ChapterSpec
+    {
+        const char* Key;
+        const char* Code;
+        const char* Name;
+    };
+    constexpr std::array<ChapterSpec, 5> kChapters{{
+        {"1", "Digit1", "chapter1_breach.png"},
+        {"2", "Digit2", "chapter2_dive.png"},
+        {"3", "Digit3", "chapter3_reef.png"},
+        {"4", "Digit4", "chapter4_wreck.png"},
+        {"5", "Digit5", "chapter5_finale.png"},
+    }};
+
+    std::vector<std::vector<uint8_t>> chapterFrames;
+    for (size_t c = 0; c < kChapters.size(); ++c)
+    {
+        const std::string keyJs =
+            std::string("window.dispatchEvent({ type: 'keydown', key: '") + kChapters[c].Key + "', code: '" +
+            kChapters[c].Code +
+            "', ctrlKey: false, metaKey: false, altKey: false, repeat: false, "
+            "target: document.body, preventDefault(){} });";
+        ASSERT_TRUE(session.JsRuntime().EvaluateScript(keyJs, "<open-water-chapter>", error)) << error;
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        checkNoErrors();
+
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+        ASSERT_EQ(outW, 960u);
+        ASSERT_EQ(outH, 540u);
+
+        double sumLum = 0.0;
+        double sumLumSq = 0.0;
+        const size_t pxCount = static_cast<size_t>(outW) * static_cast<size_t>(outH);
+        for (size_t p = 0; p < pxCount; ++p)
+        {
+            const double lum = 0.2126 * rgba[p * 4u + 0u] + 0.7152 * rgba[p * 4u + 1u] + 0.0722 * rgba[p * 4u + 2u];
+            sumLum += lum;
+            sumLumSq += lum * lum;
+        }
+        const double meanLum = sumLum / static_cast<double>(pxCount);
+        const double stddev = std::sqrt(std::max(0.0, sumLumSq / static_cast<double>(pxCount) - meanLum * meanLum));
+        EXPECT_GT(meanLum, 5.0) << kChapters[c].Name << " is nearly black";
+        EXPECT_GT(stddev, 5.0) << kChapters[c].Name << " has flat image";
+
+        if (!chapterFrames.empty())
+        {
+            const auto& prev = chapterFrames.back();
+            double absDiff = 0.0;
+            for (size_t i = 0; i < rgba.size(); i += 4u)
+            {
+                absDiff += std::abs(static_cast<int>(rgba[i]) - static_cast<int>(prev[i])) +
+                           std::abs(static_cast<int>(rgba[i + 1]) - static_cast<int>(prev[i + 1])) +
+                           std::abs(static_cast<int>(rgba[i + 2]) - static_cast<int>(prev[i + 2]));
+            }
+            const double meanDiff = absDiff / static_cast<double>(pxCount * 3u);
+            EXPECT_GT(meanDiff, 2.0) << kChapters[c].Name << " did not visibly change from previous chapter";
+        }
+
+        if (!dumpDir.empty())
+        {
+            const std::filesystem::path pngPath = dumpDir / kChapters[c].Name;
+            stbi_write_png(pngPath.string().c_str(), static_cast<int>(outW), static_cast<int>(outH), 4, rgba.data(),
+                           static_cast<int>(outW * 4u));
+        }
+        chapterFrames.push_back(std::move(rgba));
+    }
+
+    // Pause with Space so chapter keys jump to their `data-still` showcase frames:
+    // '1' -> 4.1s (mid-breach), '5' -> 88.4s (macro `lastDrop` pipeline).
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        "window.dispatchEvent({ type: 'keydown', key: ' ', code: 'Space', ctrlKey: false, metaKey: false, "
+        "altKey: false, repeat: false, target: document.body, preventDefault(){} });",
+        "<open-water-pause>", error))
+        << error;
+    for (const auto& still : {ChapterSpec{"1", "Digit1", "chapter1_breach_still.png"},
+                              ChapterSpec{"5", "Digit5", "chapter5_finale_drop.png"}})
+    {
+        const std::string keyJs =
+            std::string("window.dispatchEvent({ type: 'keydown', key: '") + still.Key + "', code: '" + still.Code +
+            "', ctrlKey: false, metaKey: false, altKey: false, repeat: false, "
+            "target: document.body, preventDefault(){} });";
+        ASSERT_TRUE(session.JsRuntime().EvaluateScript(keyJs, "<open-water-still>", error)) << error;
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+        checkNoErrors();
+
+        std::vector<uint8_t> rgba;
+        uint32_t outW = 0, outH = 0;
+        ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+        ASSERT_EQ(outW, 960u);
+        ASSERT_EQ(outH, 540u);
+
+        double sumLum = 0.0;
+        double sumLumSq = 0.0;
+        const size_t pxCount = static_cast<size_t>(outW) * static_cast<size_t>(outH);
+        for (size_t p = 0; p < pxCount; ++p)
+        {
+            const double lum = 0.2126 * rgba[p * 4u + 0u] + 0.7152 * rgba[p * 4u + 1u] + 0.0722 * rgba[p * 4u + 2u];
+            sumLum += lum;
+            sumLumSq += lum * lum;
+        }
+        const double meanLum = sumLum / static_cast<double>(pxCount);
+        const double stddev = std::sqrt(std::max(0.0, sumLumSq / static_cast<double>(pxCount) - meanLum * meanLum));
+        EXPECT_GT(meanLum, 5.0) << still.Name << " is nearly black";
+        EXPECT_GT(stddev, 5.0) << still.Name << " has flat image";
+
+        if (!dumpDir.empty())
+        {
+            const std::filesystem::path pngPath = dumpDir / still.Name;
+            stbi_write_png(pngPath.string().c_str(), static_cast<int>(outW), static_cast<int>(outH), 4, rgba.data(),
+                           static_cast<int>(outW * 4u));
+        }
+    }
+
+    // Resume playback and enable ocean sounds via 'm' key, then render audio frames
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        "window.dispatchEvent({ type: 'keydown', key: ' ', code: 'Space', ctrlKey: false, metaKey: false, "
+        "altKey: false, repeat: false, target: document.body, preventDefault(){} });"
+        "window.dispatchEvent({ type: 'keydown', key: 'm', code: 'KeyM', ctrlKey: false, metaKey: false, "
+        "altKey: false, repeat: false, target: document.body, preventDefault(){} });",
+        "<open-water-audio>", error))
+        << error;
+    ASSERT_TRUE(session.Tick(0.016f, error)) << error;
+    EXPECT_TRUE(session.Shims().AudioEngine().IsRunning());
+    std::vector<float> audioPcm(4800 * 2u, 0.0f);
+    session.Shims().AudioEngine().RenderFrames(audioPcm.data(), 4800);
+    double audioEnergy = 0.0;
+    for (float s : audioPcm)
+    {
+        ASSERT_TRUE(std::isfinite(s));
+        audioEnergy += std::abs(s);
+    }
+    EXPECT_GT(audioEnergy, 0.0);
+
+    session.Stop();
+    std::filesystem::remove_all(tempCache, ec);
+#endif
+}
+
 } // namespace

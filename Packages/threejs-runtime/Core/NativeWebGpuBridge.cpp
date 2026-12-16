@@ -547,11 +547,16 @@ struct NativeWebGpuBridge::Impl
     std::unordered_map<uint32_t, WGPUQuerySet> QuerySets;
 
     WGPUTexture CanvasTexture = nullptr;
+    uint32_t CanvasTextureId = 0;
     WGPUTextureFormat CanvasFormat = WGPUTextureFormat_RGBA8Unorm;
     uint32_t CanvasWidth = 0;
     uint32_t CanvasHeight = 0;
     bool CanvasAcquiredSinceSubmit = false;
     bool FrameDirty = false;
+    std::unordered_map<uint32_t, uint32_t> DefaultTextureViews;
+    WGPUBuffer ReadbackBuffer = nullptr;
+    uint64_t ReadbackBufferSize = 0;
+    std::string LastError;
 #endif
 };
 
@@ -584,12 +589,23 @@ bool NativeWebGpuBridge::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32
     const uint32_t rowPitch = (srcPitch + 255u) & ~255u;
     const uint64_t totalBytes = static_cast<uint64_t>(rowPitch) * h;
 
-    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
-    bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
-    bd.size = totalBytes;
-    WGPUBuffer readback = wgpuDeviceCreateBuffer(m_Impl->Device, &bd);
-    if (!readback)
-        return false;
+    if (!m_Impl->ReadbackBuffer || m_Impl->ReadbackBufferSize < totalBytes)
+    {
+        if (m_Impl->ReadbackBuffer)
+        {
+            wgpuBufferRelease(m_Impl->ReadbackBuffer);
+            m_Impl->ReadbackBuffer = nullptr;
+            m_Impl->ReadbackBufferSize = 0;
+        }
+        WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+        bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+        bd.size = totalBytes;
+        m_Impl->ReadbackBuffer = wgpuDeviceCreateBuffer(m_Impl->Device, &bd);
+        if (!m_Impl->ReadbackBuffer)
+            return false;
+        m_Impl->ReadbackBufferSize = totalBytes;
+    }
+    WGPUBuffer readback = m_Impl->ReadbackBuffer;
 
     WGPUCommandEncoderDescriptor ed = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(m_Impl->Device, &ed);
@@ -651,7 +667,6 @@ bool NativeWebGpuBridge::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32
             ok = true;
         }
     }
-    wgpuBufferRelease(readback);
     m_Impl->FrameDirty = false;
     return ok;
 #else
@@ -785,9 +800,12 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         ddesc.requiredFeatures = reqFeatures.empty() ? nullptr : reqFeatures.data();
         WGPULimits devLimits = im->AdapterLimits;
         ddesc.requiredLimits = &devLimits;
-        ddesc.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void*, void*) {
-            Logger::Log::Warning("[NativeWebGpu] Error type={} msg='{}'", static_cast<int>(type),
-                                 std::string(msg.data ? msg.data : "", msg.length));
+        ddesc.uncapturedErrorCallbackInfo.userdata1 = im;
+        ddesc.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType type, WGPUStringView msg, void* ud1, void*) {
+            const std::string errMsg(msg.data ? msg.data : "", msg.length);
+            if (auto* impl = static_cast<NativeWebGpuBridge::Impl*>(ud1))
+                impl->LastError = errMsg;
+            Logger::Log::Error("[NativeWebGpu] Error type={} msg='{}'", static_cast<int>(type), errMsg);
         };
         WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
         dci.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -921,10 +939,19 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
         if (b && b->m_Impl && argc >= 1) {
             const uint32_t id = ExtractGpuId(ctx, argv[0]);
-            if (auto it = b->m_Impl->Textures.find(id); it != b->m_Impl->Textures.end()) {
-                if (it->second && it->second != b->m_Impl->CanvasTexture)
-                    wgpuTextureRelease(it->second);
-                b->m_Impl->Textures.erase(it);
+            if (auto vit = b->m_Impl->DefaultTextureViews.find(id); vit != b->m_Impl->DefaultTextureViews.end()) {
+                if (auto tvIt = b->m_Impl->TextureViews.find(vit->second); tvIt != b->m_Impl->TextureViews.end()) {
+                    if (tvIt->second) wgpuTextureViewRelease(tvIt->second);
+                    b->m_Impl->TextureViews.erase(tvIt);
+                }
+                b->m_Impl->DefaultTextureViews.erase(vit);
+            }
+            if (id != b->m_Impl->CanvasTextureId) {
+                if (auto it = b->m_Impl->Textures.find(id); it != b->m_Impl->Textures.end()) {
+                    if (it->second && it->second != b->m_Impl->CanvasTexture)
+                        wgpuTextureRelease(it->second);
+                    b->m_Impl->Textures.erase(it);
+                }
             }
         }
         return JS_UNDEFINED;
@@ -933,24 +960,44 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
     addC("__luciaWgpuCreateTextureView", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
         if (!b || !b->m_Impl || argc < 1) return JS_NULL;
-        auto it = b->m_Impl->Textures.find(ExtractGpuId(ctx, argv[0]));
+        const uint32_t texId = ExtractGpuId(ctx, argv[0]);
+        auto it = b->m_Impl->Textures.find(texId);
         if (it == b->m_Impl->Textures.end()) return JS_NULL;
+        bool isDefaultDesc = true;
         WGPUTextureViewDescriptor tvd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
         if (argc >= 2 && JS_IsObject(argv[1])) {
-            if (JsHasProp(ctx, argv[1], "format")) tvd.format = ParseTexFormat(JsPropStr(ctx, argv[1], "format"));
-            if (JsHasProp(ctx, argv[1], "dimension")) tvd.dimension = ParseViewDimension(JsPropStr(ctx, argv[1], "dimension"));
-            if (JsHasProp(ctx, argv[1], "aspect")) tvd.aspect = ParseTexAspect(JsPropStr(ctx, argv[1], "aspect", "all"));
-            tvd.baseMipLevel = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, argv[1], "baseMipLevel", 0)));
-            if (JsHasProp(ctx, argv[1], "mipLevelCount"))
+            if (JsHasProp(ctx, argv[1], "format")) { tvd.format = ParseTexFormat(JsPropStr(ctx, argv[1], "format")); isDefaultDesc = false; }
+            if (JsHasProp(ctx, argv[1], "dimension")) { tvd.dimension = ParseViewDimension(JsPropStr(ctx, argv[1], "dimension")); isDefaultDesc = false; }
+            if (JsHasProp(ctx, argv[1], "aspect")) { tvd.aspect = ParseTexAspect(JsPropStr(ctx, argv[1], "aspect", "all")); isDefaultDesc = false; }
+            if (JsHasProp(ctx, argv[1], "baseMipLevel")) {
+                tvd.baseMipLevel = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, argv[1], "baseMipLevel", 0)));
+                isDefaultDesc = false;
+            }
+            if (JsHasProp(ctx, argv[1], "mipLevelCount")) {
                 tvd.mipLevelCount = static_cast<uint32_t>(std::max<int64_t>(1, JsPropI64(ctx, argv[1], "mipLevelCount", 1)));
-            tvd.baseArrayLayer = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, argv[1], "baseArrayLayer", 0)));
-            if (JsHasProp(ctx, argv[1], "arrayLayerCount"))
+                isDefaultDesc = false;
+            }
+            if (JsHasProp(ctx, argv[1], "baseArrayLayer")) {
+                tvd.baseArrayLayer = static_cast<uint32_t>(std::max<int64_t>(0, JsPropI64(ctx, argv[1], "baseArrayLayer", 0)));
+                isDefaultDesc = false;
+            }
+            if (JsHasProp(ctx, argv[1], "arrayLayerCount")) {
                 tvd.arrayLayerCount = static_cast<uint32_t>(std::max<int64_t>(1, JsPropI64(ctx, argv[1], "arrayLayerCount", 1)));
+                isDefaultDesc = false;
+            }
+        }
+        if (isDefaultDesc) {
+            if (auto defIt = b->m_Impl->DefaultTextureViews.find(texId); defIt != b->m_Impl->DefaultTextureViews.end()) {
+                if (b->m_Impl->TextureViews.find(defIt->second) != b->m_Impl->TextureViews.end())
+                    return MakeGpuHandle(ctx, defIt->second);
+            }
         }
         WGPUTextureView view = wgpuTextureCreateView(it->second, &tvd);
         if (!view) return JS_NULL;
         const uint32_t id = b->m_Impl->NextId++;
         b->m_Impl->TextureViews[id] = view;
+        if (isDefaultDesc)
+            b->m_Impl->DefaultTextureViews[texId] = id;
         return MakeGpuHandle(ctx, id);
     }, 2);
 
@@ -967,7 +1014,17 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             : WGPUTextureUsage_RenderAttachment;
         const WGPUTextureUsage fullUsage = reqUsage | WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc |
                                            WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        if (b->m_Impl->CanvasTextureId == 0)
+            b->m_Impl->CanvasTextureId = b->m_Impl->NextId++;
+        const uint32_t cid = b->m_Impl->CanvasTextureId;
         if (!b->m_Impl->CanvasTexture || b->m_Impl->CanvasWidth != w || b->m_Impl->CanvasHeight != h || b->m_Impl->CanvasFormat != fmt) {
+            if (auto vit = b->m_Impl->DefaultTextureViews.find(cid); vit != b->m_Impl->DefaultTextureViews.end()) {
+                if (auto tvIt = b->m_Impl->TextureViews.find(vit->second); tvIt != b->m_Impl->TextureViews.end()) {
+                    if (tvIt->second) wgpuTextureViewRelease(tvIt->second);
+                    b->m_Impl->TextureViews.erase(tvIt);
+                }
+                b->m_Impl->DefaultTextureViews.erase(vit);
+            }
             if (b->m_Impl->CanvasTexture) { wgpuTextureRelease(b->m_Impl->CanvasTexture); b->m_Impl->CanvasTexture = nullptr; }
             WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
             td.size = {w, h, 1u};
@@ -980,13 +1037,12 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             b->m_Impl->CanvasWidth = w;
             b->m_Impl->CanvasHeight = h;
             b->m_Impl->CanvasFormat = fmt;
+            if (b->m_Impl->CanvasTexture)
+                b->m_Impl->Textures[cid] = b->m_Impl->CanvasTexture;
         }
         b->m_HasCanvasContext = true;
         b->m_Impl->CanvasAcquiredSinceSubmit = true;
-        const uint32_t id = b->m_Impl->NextId++;
-        wgpuTextureAddRef(b->m_Impl->CanvasTexture);
-        b->m_Impl->Textures[id] = b->m_Impl->CanvasTexture;
-        JSValue res = MakeGpuHandle(ctx, id);
+        JSValue res = MakeGpuHandle(ctx, cid);
         JS_SetPropertyStr(ctx, res, "width", JS_NewUint32(ctx, w));
         JS_SetPropertyStr(ctx, res, "height", JS_NewUint32(ctx, h));
         JS_SetPropertyStr(ctx, res, "depthOrArrayLayers", JS_NewUint32(ctx, 1u));
@@ -2016,43 +2072,62 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
 
     if (typeof g.__luciaWgpuInitAdapter !== 'function') return;
 
+    const wgpuTypes = [
+        'GPUBuffer', 'GPUTexture', 'GPUTextureView', 'GPUSampler', 'GPUShaderModule',
+        'GPUBindGroup', 'GPUBindGroupLayout', 'GPUPipelineLayout', 'GPURenderPipeline',
+        'GPUComputePipeline', 'GPUDevice', 'GPUAdapter', 'GPUCommandEncoder',
+        'GPUCommandBuffer', 'GPUQuerySet',
+    ];
+    for (const name of wgpuTypes) {
+        if (typeof g[name] !== 'function') {
+            g[name] = function() {};
+        }
+    }
+
+    function withProto(h, ctor) {
+        if (h && typeof h === 'object' && ctor && ctor.prototype) {
+            Object.setPrototypeOf(h, ctor.prototype);
+        }
+        return h;
+    }
+
     function wrapBuffer(h) {
         if (!h) return null;
-        return Object.assign(h, {
+        return withProto(Object.assign(h, {
             getMappedRange(off, sz) { return __luciaWgpuBufferGetMappedRange(h, off, sz); },
             unmap() { __luciaWgpuBufferUnmap(h); },
             async mapAsync(mode, off, sz) {
                 if (!__luciaWgpuBufferMapSync(h, mode, off, sz)) throw new Error('GPUBuffer.mapAsync failed');
             },
             destroy() { __luciaWgpuDestroyBuffer(h); },
-        });
+        }), g.GPUBuffer);
     }
 
     function wrapTexture(h) {
         if (!h) return null;
-        return Object.assign(h, {
-            createView(desc) { return __luciaWgpuCreateTextureView(h, desc || {}); },
+        return withProto(Object.assign(h, {
+            createView(desc) { return withProto(__luciaWgpuCreateTextureView(h, desc || {}), g.GPUTextureView); },
             destroy() { __luciaWgpuDestroyTexture(h); },
-        });
+        }), g.GPUTexture);
     }
 
     function wrapQuerySet(h) {
         if (!h) return null;
-        return Object.assign(h, { destroy() { __luciaWgpuDestroyQuerySet(h); } });
+        return withProto(Object.assign(h, { destroy() { __luciaWgpuDestroyQuerySet(h); } }), g.GPUQuerySet);
     }
 
     function wrapRenderPipeline(h) {
         if (!h) return null;
-        return Object.assign(h, {
-            getBindGroupLayout(idx) { return __luciaWgpuRenderPipelineGetBindGroupLayout(h, idx | 0); },
-        });
+        return withProto(Object.assign(h, {
+            getBindGroupLayout(idx) { return withProto(__luciaWgpuRenderPipelineGetBindGroupLayout(h, idx | 0), g.GPUBindGroupLayout); },
+        }), g.GPURenderPipeline);
     }
 
     function wrapComputePipeline(h) {
         if (!h) return null;
-        return Object.assign(h, {
-            getBindGroupLayout(idx) { return __luciaWgpuComputePipelineGetBindGroupLayout(h, idx | 0); },
-        });
+        return withProto(Object.assign(h, {
+            getBindGroupLayout(idx) { return withProto(__luciaWgpuComputePipelineGetBindGroupLayout(h, idx | 0), g.GPUBindGroupLayout); },
+        }), g.GPUComputePipeline);
     }
 
     const gpuDevice = {
@@ -2073,14 +2148,14 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         async popErrorScope() { return null; },
         createBuffer(d) { return wrapBuffer(__luciaWgpuCreateBuffer(d)); },
         createTexture(d) { return wrapTexture(__luciaWgpuCreateTexture(d)); },
-        createSampler(d) { return __luciaWgpuCreateSampler(d || {}); },
+        createSampler(d) { return withProto(__luciaWgpuCreateSampler(d || {}), g.GPUSampler); },
         createShaderModule(d) {
             const m = __luciaWgpuCreateShaderModule(d);
-            return Object.assign(m || {}, { async getCompilationInfo() { return { messages: [] }; } });
+            return withProto(Object.assign(m || {}, { async getCompilationInfo() { return { messages: [] }; } }), g.GPUShaderModule);
         },
-        createBindGroupLayout(d) { return __luciaWgpuCreateBindGroupLayout(d); },
-        createPipelineLayout(d) { return __luciaWgpuCreatePipelineLayout(d); },
-        createBindGroup(d) { return __luciaWgpuCreateBindGroup(d); },
+        createBindGroupLayout(d) { return withProto(__luciaWgpuCreateBindGroupLayout(d), g.GPUBindGroupLayout); },
+        createPipelineLayout(d) { return withProto(__luciaWgpuCreatePipelineLayout(d), g.GPUPipelineLayout); },
+        createBindGroup(d) { return withProto(__luciaWgpuCreateBindGroup(d), g.GPUBindGroup); },
         createComputePipeline(d) { return wrapComputePipeline(__luciaWgpuCreateComputePipeline(d)); },
         async createComputePipelineAsync(d) { return this.createComputePipeline(d); },
         createRenderPipeline(d) { return wrapRenderPipeline(__luciaWgpuCreateRenderPipeline(d)); },
@@ -2089,7 +2164,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         importExternalTexture() { return {}; },
         createCommandEncoder() {
             const enc = __luciaWgpuCreateCommandEncoder();
-            return {
+            return withProto({
                 beginRenderPass(desc) {
                     const rp = __luciaWgpuBeginRenderPass(enc, desc);
                     return {
@@ -2126,8 +2201,8 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
                 copyTextureToBuffer(s, d, sz) { __luciaWgpuCopyTextureToBuffer(enc, s, d, sz); },
                 clearBuffer(b, o, sz) { __luciaWgpuClearBuffer(enc, b, o, sz); },
                 resolveQuerySet(qs, fq, qc, dst, doff) { __luciaWgpuResolveQuerySet(enc, qs, fq, qc, dst, doff || 0); },
-                finish() { return __luciaWgpuEncoderFinish(enc); },
-            };
+                finish() { return withProto(__luciaWgpuEncoderFinish(enc), g.GPUCommandBuffer); },
+            }, g.GPUCommandEncoder);
         },
         queue: {
             writeBuffer(b, o, d, doff, sz) { __luciaWgpuQueueWriteBuffer(b, o, d, doff, sz); },
@@ -2217,8 +2292,11 @@ void NativeWebGpuBridge::Shutdown()
         for (auto& [id, sm] : m_Impl->ShaderModules) if (sm) wgpuShaderModuleRelease(sm);
         for (auto& [id, s] : m_Impl->Samplers) if (s) wgpuSamplerRelease(s);
         for (auto& [id, v] : m_Impl->TextureViews) if (v) wgpuTextureViewRelease(v);
-        for (auto& [id, t] : m_Impl->Textures) if (t) wgpuTextureRelease(t);
+        for (auto& [id, t] : m_Impl->Textures) {
+            if (t && t != m_Impl->CanvasTexture) wgpuTextureRelease(t);
+        }
         for (auto& [id, b] : m_Impl->Buffers) if (b) wgpuBufferRelease(b);
+        if (m_Impl->ReadbackBuffer) wgpuBufferRelease(m_Impl->ReadbackBuffer);
         if (m_Impl->CanvasTexture) wgpuTextureRelease(m_Impl->CanvasTexture);
         if (m_Impl->Queue) wgpuQueueRelease(m_Impl->Queue);
         if (m_Impl->Device) wgpuDeviceRelease(m_Impl->Device);
