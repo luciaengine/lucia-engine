@@ -1,10 +1,13 @@
 #pragma once
 
+#include "BrowserShims.h"
+
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace GameEngine::Input
 {
@@ -26,6 +29,9 @@ public:
 
     void ForwardInput(ThreeJsSession& session, Input::InputSystem* input);
     void ReleaseAll(ThreeJsSession* session, Input::InputSystem* input);
+    bool DispatchTouchEvent(ThreeJsSession& session, std::string_view type,
+                            const std::vector<BrowserShims::TouchPoint>& changedTouches, bool shiftKey = false,
+                            bool ctrlKey = false, bool altKey = false, bool metaKey = false);
 
 private:
     void EnsureScrollActionsRegistered(Input::InputSystem& input);
@@ -42,6 +48,15 @@ private:
     float m_LastLeftClickX = 0.0f;
     float m_LastLeftClickY = 0.0f;
     bool m_HasLastLeftClick = false;
+    bool m_HostPointerLockRequested = false;
+    bool m_PrevPointerLocked = false;
+    struct GamepadSnapshot
+    {
+        bool Connected = false;
+        std::array<float, 4> Axes{};
+        std::array<float, 17> Buttons{};
+    };
+    std::array<GamepadSnapshot, 4> m_PrevGamepads{};
 };
 
 } // namespace GameEngine::ThreeJsRuntime

@@ -5,6 +5,7 @@
 
 #include "JsEngineApi.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -59,6 +60,25 @@ public:
 
     bool ReadOrFetchBytes(std::string_view url, std::vector<uint8_t>& outBytes, int& outStatus,
                           std::unordered_map<std::string, std::string>& outHeaders, std::string& outError) const;
+
+    struct TouchPoint
+    {
+        int32_t Identifier = 0;
+        float ClientX = 0.0f;
+        float ClientY = 0.0f;
+        float Force = 1.0f;
+        float RadiusX = 1.0f;
+        float RadiusY = 1.0f;
+    };
+
+    bool IsPointerLockRequested() const { return m_PointerLockRequested; }
+    bool IsPointerLockActive() const { return m_PointerLockActive; }
+    void SetPointerLockActive(bool active, bool error = false);
+    void UpdateGamepad(int index, bool connected, const std::array<float, 4>& axes,
+                       const std::array<float, 17>& buttonValues);
+    void SetMaxTouchPoints(int maxTouchPoints);
+    bool DispatchTouchEvent(std::string_view type, const std::vector<TouchPoint>& changedTouches, bool shiftKey = false,
+                            bool ctrlKey = false, bool altKey = false, bool metaKey = false);
 
 private:
     struct RafEntry
@@ -118,6 +138,9 @@ private:
     static JSValue JsAudioStopSource(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsAudioPushWorkletSamples(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
 
+    // Pointer lock & input bindings
+    static JSValue JsSetPointerLockRequested(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+
     // Fetch & Web Worker bindings
     static JSValue JsFetchRaw(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsWorkerCreate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
@@ -134,6 +157,9 @@ private:
     std::chrono::steady_clock::time_point m_LastWallTime;
     double m_VirtualNowMs = 16.0;
     bool m_ClockPaused = false;
+    bool m_PointerLockRequested = false;
+    bool m_PointerLockActive = false;
+    int m_MaxTouchPoints = 0;
 
     uint32_t m_NextRafId = 1;
     uint32_t m_NextTimerId = 1;

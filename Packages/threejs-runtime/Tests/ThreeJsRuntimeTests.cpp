@@ -7653,4 +7653,388 @@ gl.clear(gl.COLOR_BUFFER_BIT);
     EXPECT_FALSE(runtimeSystem.ActiveSession()->IsRunning());
 }
 
+TEST(ThreeJsRuntimeTests, ThreeJsInputForwarderSupportsPointerLockAndRawMouseDelta)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_pointer_lock_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path jsPath = tempDir / "pointer_lock.js";
+    {
+        std::ofstream out(jsPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+const canvas = document.createElement('canvas');
+canvas.width = 64;
+canvas.height = 64;
+document.body.appendChild(canvas);
+const gl = canvas.getContext('webgl2');
+gl.clearColor(0.2, 0.2, 0.2, 1.0);
+gl.clear(gl.COLOR_BUFFER_BIT);
+globalThis.__plState = { changes: 0, locked: false, resolves: 0, moves: [] };
+document.addEventListener('pointerlockchange', () => {
+    globalThis.__plState.changes++;
+    globalThis.__plState.locked = (document.pointerLockElement === canvas);
+});
+document.addEventListener('mousemove', (e) => {
+    globalThis.__plState.moves.push({ mx: e.movementX, my: e.movementY });
+});
+globalThis.__reqLock = () => {
+    canvas.requestPointerLock().then(() => { globalThis.__plState.resolves++; });
+};
+globalThis.__exitLock = () => { document.exitPointerLock(); };
+)JS";
+    }
+
+    ECS::World world;
+    RegisterThreeJsSceneComponent();
+    ThreeJsSession session;
+    ThreeJsSessionConfig cfg{};
+    cfg.EntryScript = jsPath;
+    cfg.Viewport.Width = 64;
+    cfg.Viewport.Height = 64;
+
+    struct Cleanup
+    {
+        ThreeJsSession& Session;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Dir;
+        ~Cleanup()
+        {
+            Session.Stop();
+            Rs.Shutdown();
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+        }
+    } guard{session, renderServices, tempDir};
+
+    std::string err;
+    ASSERT_TRUE(session.Start(cfg, world, &renderServices, nullptr, err)) << err;
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("globalThis.__reqLock();", "<req-lock>", err)) << err;
+    EXPECT_TRUE(session.Shims().IsPointerLockRequested());
+
+    Input::InputSystem input;
+    input.OnWindowFocus(true);
+    ThreeJsInputForwarder forwarder;
+
+    forwarder.ForwardInput(session, &input);
+    EXPECT_EQ(input.GetPointerLockState(), Input::PointerLockState::Pending);
+
+    // Host grants pointer lock and delivers raw mouse motion beyond the window.
+    Input::IRawInputSink& rawSink = input;
+    rawSink.OnPointerLock(true);
+    input.OnMouseMove({100.0f, 100.0f}); // restart anchor after lock transitions
+    input.OnMouseMove({127.0f, 82.0f});  // dx=+27, dy=-18
+    input.Update(0.016f);
+    forwarder.ForwardInput(session, &input);
+
+    EXPECT_EQ(input.GetPointerLockState(), Input::PointerLockState::Locked);
+    EXPECT_TRUE(session.Shims().IsPointerLockActive());
+
+    // Simulate JS calling document.exitPointerLock() and releasing host request.
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("globalThis.__plJson = JSON.stringify(globalThis.__plState);",
+                                                   "<read-pl>", err))
+        << err;
+    {
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue val = JS_GetPropertyStr(ctx, g, "__plJson");
+        const char* raw = JS_ToCString(ctx, val);
+        const std::string jsonStr = raw ? raw : "{}";
+        if (raw)
+            JS_FreeCString(ctx, raw);
+        JS_FreeValue(ctx, val);
+        JS_FreeValue(ctx, g);
+        const nlohmann::json st = nlohmann::json::parse(jsonStr);
+        EXPECT_TRUE(st.value("locked", false));
+        EXPECT_EQ(st.value("changes", 0), 1);
+        EXPECT_EQ(st.value("resolves", 0), 1);
+        ASSERT_GE(st["moves"].size(), 1u);
+        EXPECT_NEAR(st["moves"].back().value("mx", 0.0f), 27.0f, 1e-2f);
+        EXPECT_NEAR(st["moves"].back().value("my", 0.0f), -18.0f, 1e-2f);
+    }
+
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("globalThis.__exitLock();", "<exit-lock>", err)) << err;
+    forwarder.ForwardInput(session, &input);
+    rawSink.OnPointerLock(false);
+    forwarder.ForwardInput(session, &input);
+    EXPECT_EQ(input.GetPointerLockState(), Input::PointerLockState::Unlocked);
+    EXPECT_FALSE(session.Shims().IsPointerLockActive());
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsInputForwarderMapsStandardGamepadAndEvents)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_gamepad_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path jsPath = tempDir / "gamepad.js";
+    {
+        std::ofstream out(jsPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+const canvas = document.createElement('canvas');
+canvas.width = 64;
+canvas.height = 64;
+document.body.appendChild(canvas);
+const gl = canvas.getContext('webgl2');
+gl.clearColor(0.2, 0.2, 0.2, 1.0);
+gl.clear(gl.COLOR_BUFFER_BIT);
+globalThis.__gpLog = { connectedEvents: 0, disconnectedEvents: 0 };
+window.addEventListener('gamepadconnected', (e) => {
+    globalThis.__gpLog.connectedEvents++;
+    globalThis.__gpLog.lastId = e.gamepad ? e.gamepad.id : '';
+});
+window.addEventListener('gamepaddisconnected', () => {
+    globalThis.__gpLog.disconnectedEvents++;
+});
+)JS";
+    }
+
+    ECS::World world;
+    RegisterThreeJsSceneComponent();
+    ThreeJsSession session;
+    ThreeJsSessionConfig cfg{};
+    cfg.EntryScript = jsPath;
+    cfg.Viewport.Width = 64;
+    cfg.Viewport.Height = 64;
+
+    struct Cleanup
+    {
+        ThreeJsSession& Session;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Dir;
+        ~Cleanup()
+        {
+            Session.Stop();
+            Rs.Shutdown();
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+        }
+    } guard{session, renderServices, tempDir};
+
+    std::string err;
+    ASSERT_TRUE(session.Start(cfg, world, &renderServices, nullptr, err)) << err;
+
+    Input::InputSystem input;
+    input.OnWindowFocus(true);
+    ThreeJsInputForwarder forwarder;
+
+    // InputScriptApi: LeftY +1 is pushed UP -> W3C standard Gamepad axis[1] must be -1 (up).
+    const std::array<float, Input::kGamepadAxisCount> axes{0.5f, 0.75f, -0.25f, -0.5f, 0.0f, 0.8f};
+    input.OnGamepadState(0, axes.data(), static_cast<int>(axes.size()), true);
+    input.OnGamepadButton(0, static_cast<int>(Input::GamepadButton::A), true);
+    input.OnGamepadButton(0, static_cast<int>(Input::GamepadButton::DpadRight), true);
+    forwarder.ForwardInput(session, &input);
+
+    const std::string readJs = R"JS(
+const pads = navigator.getGamepads();
+globalThis.__gpSnap = JSON.stringify({
+    len: pads.length,
+    log: globalThis.__gpLog,
+    gp0: pads[0] ? {
+        connected: pads[0].connected,
+        mapping: pads[0].mapping,
+        axes: pads[0].axes,
+        btnA: pads[0].buttons[0],
+        btnRT: pads[0].buttons[7],
+        btnDpadR: pads[0].buttons[15]
+    } : null
+});
+)JS";
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(readJs, "<read-gp>", err)) << err;
+    {
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue val = JS_GetPropertyStr(ctx, g, "__gpSnap");
+        const char* raw = JS_ToCString(ctx, val);
+        const std::string jsonStr = raw ? raw : "{}";
+        if (raw)
+            JS_FreeCString(ctx, raw);
+        JS_FreeValue(ctx, val);
+        JS_FreeValue(ctx, g);
+        const nlohmann::json snap = nlohmann::json::parse(jsonStr);
+        EXPECT_EQ(snap.value("len", 0), 4);
+        EXPECT_EQ(snap["log"].value("connectedEvents", 0), 1);
+        ASSERT_FALSE(snap["gp0"].is_null());
+        EXPECT_TRUE(snap["gp0"].value("connected", false));
+        EXPECT_EQ(snap["gp0"].value("mapping", ""), "standard");
+        EXPECT_NEAR(snap["gp0"]["axes"][0].get<float>(), 0.5f, 1e-3f);
+        EXPECT_NEAR(snap["gp0"]["axes"][1].get<float>(), -0.75f, 1e-3f);
+        EXPECT_NEAR(snap["gp0"]["axes"][2].get<float>(), -0.25f, 1e-3f);
+        EXPECT_NEAR(snap["gp0"]["axes"][3].get<float>(), 0.5f, 1e-3f);
+        EXPECT_TRUE(snap["gp0"]["btnA"].value("pressed", false));
+        EXPECT_TRUE(snap["gp0"]["btnRT"].value("pressed", false));
+        EXPECT_NEAR(snap["gp0"]["btnRT"].value("value", 0.0f), 0.8f, 1e-3f);
+        EXPECT_TRUE(snap["gp0"]["btnDpadR"].value("pressed", false));
+    }
+
+    input.OnGamepadButton(0, static_cast<int>(Input::GamepadButton::A), false);
+    input.OnGamepadButton(0, static_cast<int>(Input::GamepadButton::DpadRight), false);
+    input.OnGamepadState(0, nullptr, 0, false);
+    forwarder.ForwardInput(session, &input);
+
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        "globalThis.__gpAfter = JSON.stringify({ disconnected: globalThis.__gpLog.disconnectedEvents, p0: navigator.getGamepads()[0] });",
+        "<read-gp-after>", err))
+        << err;
+    {
+        JSContext* ctx = session.JsRuntime().Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue val = JS_GetPropertyStr(ctx, g, "__gpAfter");
+        const char* raw = JS_ToCString(ctx, val);
+        const std::string jsonStr = raw ? raw : "{}";
+        if (raw)
+            JS_FreeCString(ctx, raw);
+        JS_FreeValue(ctx, val);
+        JS_FreeValue(ctx, g);
+        const nlohmann::json after = nlohmann::json::parse(jsonStr);
+        EXPECT_EQ(after.value("disconnected", 0), 1);
+        EXPECT_TRUE(after["p0"].is_null());
+    }
+}
+
+TEST(ThreeJsRuntimeTests, BrowserShimsAndForwarderDispatchW3CTouchEvents)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_touch_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path jsPath = tempDir / "touch.js";
+    {
+        std::ofstream out(jsPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"JS(
+const canvas = document.createElement('canvas');
+canvas.width = 64;
+canvas.height = 64;
+document.body.appendChild(canvas);
+const gl = canvas.getContext('webgl2');
+gl.clearColor(0.2, 0.2, 0.2, 1.0);
+gl.clear(gl.COLOR_BUFFER_BIT);
+globalThis.__touchDesktopCheck = {
+    hasOnTouchStart: ('ontouchstart' in window),
+    initialMaxTouchPoints: navigator.maxTouchPoints,
+    events: []
+};
+canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    globalThis.__touchDesktopCheck.events.push({
+        type: 'touchstart',
+        len: e.touches.length,
+        changed: e.changedTouches.length,
+        x0: e.touches.item(0) ? e.touches.item(0).clientX : -1,
+        maxPoints: navigator.maxTouchPoints
+    });
+});
+canvas.addEventListener('touchmove', (e) => {
+    globalThis.__touchDesktopCheck.events.push({
+        type: 'touchmove',
+        len: e.touches.length,
+        changed: e.changedTouches.length,
+        x1: e.touches[1] ? e.touches[1].clientX : -1
+    });
+});
+canvas.addEventListener('touchend', (e) => {
+    globalThis.__touchDesktopCheck.events.push({
+        type: 'touchend',
+        len: e.touches.length,
+        changed: e.changedTouches.length
+    });
+});
+)JS";
+    }
+
+    ECS::World world;
+    RegisterThreeJsSceneComponent();
+    ThreeJsSession session;
+    ThreeJsSessionConfig cfg{};
+    cfg.EntryScript = jsPath;
+    cfg.Viewport.Width = 64;
+    cfg.Viewport.Height = 64;
+
+    struct Cleanup
+    {
+        ThreeJsSession& Session;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Dir;
+        ~Cleanup()
+        {
+            Session.Stop();
+            Rs.Shutdown();
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+        }
+    } guard{session, renderServices, tempDir};
+
+    std::string err;
+    ASSERT_TRUE(session.Start(cfg, world, &renderServices, nullptr, err)) << err;
+
+    ThreeJsInputForwarder forwarder;
+    // Two-finger pinch gesture: start id 1, start id 2, move id 2, end id 1.
+    const bool notPrevented = forwarder.DispatchTouchEvent(session, "touchstart", {{1, 10.0f, 20.0f}});
+    EXPECT_FALSE(notPrevented); // canvas listener called e.preventDefault()
+    forwarder.DispatchTouchEvent(session, "touchstart", {{2, 50.0f, 20.0f}});
+    forwarder.DispatchTouchEvent(session, "touchmove", {{2, 58.0f, 24.0f}});
+    forwarder.DispatchTouchEvent(session, "touchend", {{1, 10.0f, 20.0f}});
+
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript(
+        "globalThis.__touchJson = JSON.stringify(globalThis.__touchDesktopCheck);", "<read-touch>", err))
+        << err;
+    JSContext* ctx = session.JsRuntime().Context();
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue val = JS_GetPropertyStr(ctx, g, "__touchJson");
+    const char* raw = JS_ToCString(ctx, val);
+    const std::string jsonStr = raw ? raw : "{}";
+    if (raw)
+        JS_FreeCString(ctx, raw);
+    JS_FreeValue(ctx, val);
+    JS_FreeValue(ctx, g);
+
+    const nlohmann::json snap = nlohmann::json::parse(jsonStr);
+    EXPECT_FALSE(snap.value("hasOnTouchStart", true));
+    EXPECT_EQ(snap.value("initialMaxTouchPoints", -1), 0);
+    ASSERT_EQ(snap["events"].size(), 4u);
+    EXPECT_EQ(snap["events"][0].value("type", ""), "touchstart");
+    EXPECT_EQ(snap["events"][0].value("len", 0), 1);
+    EXPECT_NEAR(snap["events"][0].value("x0", 0.0f), 10.0f, 1e-2f);
+    EXPECT_GE(snap["events"][0].value("maxPoints", 0), 1);
+    EXPECT_EQ(snap["events"][1].value("type", ""), "touchstart");
+    EXPECT_EQ(snap["events"][1].value("len", 0), 2);
+    EXPECT_EQ(snap["events"][1].value("changed", 0), 1);
+    EXPECT_EQ(snap["events"][2].value("type", ""), "touchmove");
+    EXPECT_EQ(snap["events"][2].value("len", 0), 2);
+    EXPECT_NEAR(snap["events"][2].value("x1", 0.0f), 58.0f, 1e-2f);
+    EXPECT_EQ(snap["events"][3].value("type", ""), "touchend");
+    EXPECT_EQ(snap["events"][3].value("len", 0), 1);
+    EXPECT_EQ(snap["events"][3].value("changed", 0), 1);
+}
+
 } // namespace

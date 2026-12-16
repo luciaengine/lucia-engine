@@ -2,6 +2,7 @@
 
 #include "ThreeJsSession.h"
 
+#include "Input/GamepadCodes.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 
@@ -184,6 +185,30 @@ void ThreeJsInputForwarder::ForwardInput(ThreeJsSession& session, Input::InputSy
     EnsureScrollActionsRegistered(*input);
     SetScrollContextEnabled(input, true);
 
+    // Sync Pointer Lock requests between JS (requestPointerLock / exitPointerLock) and InputSystem.
+    const bool jsRequestedLock = session.Shims().IsPointerLockRequested();
+    if (jsRequestedLock && !m_HostPointerLockRequested)
+    {
+        input->LockPointer();
+        m_HostPointerLockRequested = true;
+    }
+    else if (!jsRequestedLock && m_HostPointerLockRequested)
+    {
+        input->UnlockPointer();
+        m_HostPointerLockRequested = false;
+    }
+    const bool hostLocked = (input->GetPointerLockState() == Input::PointerLockState::Locked);
+    if (hostLocked != m_PrevPointerLocked)
+    {
+        session.Shims().SetPointerLockActive(hostLocked, false);
+        if (!hostLocked)
+        {
+            m_HostPointerLockRequested = false;
+            input->UnlockPointer();
+        }
+        m_PrevPointerLocked = hostLocked;
+    }
+
     const bool shiftDown =
         input->IsKeyDown(Input::kKeyCode_LeftShift) || input->IsKeyDown(Input::kKeyCode_RightShift);
     const bool ctrlDown =
@@ -215,7 +240,7 @@ void ThreeJsInputForwarder::ForwardInput(ThreeJsSession& session, Input::InputSy
         session.JsRuntime().EvaluateScript(js, "<threejs-input-key>", err);
     }
 
-    if (input->IsPointerInWindow())
+    if (input->IsPointerInWindow() || hostLocked)
     {
         const Mathematics::Vector2 pos = input->GetMousePosition();
         const std::array<bool, 3> btnDown{{
@@ -226,16 +251,35 @@ void ThreeJsInputForwarder::ForwardInput(ThreeJsSession& session, Input::InputSy
         // DOM PointerEvent.buttons bitmask: left=1, right=2, middle=4.
         const int buttonsMask = (btnDown[0] ? 1 : 0) | (btnDown[2] ? 2 : 0) | (btnDown[1] ? 4 : 0);
 
-        if (!m_HasPrevMousePos)
+        float dx = 0.0f;
+        float dy = 0.0f;
+        if (hostLocked)
         {
+            const Mathematics::Vector2 rawDelta = input->GetMouseDelta();
+            dx = rawDelta.x;
+            dy = rawDelta.y;
+            if (dx == 0.0f && dy == 0.0f && m_HasPrevMousePos)
+            {
+                dx = pos.x - m_PrevMouseX;
+                dy = pos.y - m_PrevMouseY;
+            }
             m_PrevMouseX = pos.x;
             m_PrevMouseY = pos.y;
             m_HasPrevMousePos = true;
         }
-        const float dx = pos.x - m_PrevMouseX;
-        const float dy = pos.y - m_PrevMouseY;
-        m_PrevMouseX = pos.x;
-        m_PrevMouseY = pos.y;
+        else
+        {
+            if (!m_HasPrevMousePos)
+            {
+                m_PrevMouseX = pos.x;
+                m_PrevMouseY = pos.y;
+                m_HasPrevMousePos = true;
+            }
+            dx = pos.x - m_PrevMouseX;
+            dy = pos.y - m_PrevMouseY;
+            m_PrevMouseX = pos.x;
+            m_PrevMouseY = pos.y;
+        }
 
         for (int domButton = 0; domButton < 3; ++domButton)
         {
@@ -323,9 +367,14 @@ void ThreeJsInputForwarder::ForwardInput(ThreeJsSession& session, Input::InputSy
             session.JsRuntime().EvaluateScript(
                 "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " +
                     movePayload.dump() +
-                    "; c.dispatchEvent({ type: 'pointermove', pointerId: 1, buttons: p.buttons, x: p.x, y: p.y, "
+                    "; const pm = { type: 'pointermove', pointerId: 1, buttons: p.buttons, x: p.x, y: p.y, "
                     "clientX: p.x, clientY: p.y, movementX: p.dx, movementY: p.dy, shiftKey: p.shiftKey, "
-                    "ctrlKey: p.ctrlKey, altKey: p.altKey, metaKey: p.metaKey, preventDefault(){} }); })();",
+                    "ctrlKey: p.ctrlKey, altKey: p.altKey, metaKey: p.metaKey, target: c, preventDefault(){} }; "
+                    "c.dispatchEvent(pm); "
+                    "const mm = { type: 'mousemove', buttons: p.buttons, clientX: p.x, clientY: p.y, "
+                    "movementX: p.dx, movementY: p.dy, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, altKey: p.altKey, "
+                    "metaKey: p.metaKey, target: c, preventDefault(){} }; "
+                    "c.dispatchEvent(mm); document.dispatchEvent(mm); })();",
                 "<threejs-input-pmove>", err);
         }
 
@@ -357,14 +406,86 @@ void ThreeJsInputForwarder::ForwardInput(ThreeJsSession& session, Input::InputSy
     {
         m_HasPrevMousePos = false;
     }
+
+    // Sync standard W3C gamepads (4 slots).
+    for (int gpIdx = 0; gpIdx < Input::kMaxGamepads; ++gpIdx)
+    {
+        const bool connected = input->IsGamepadConnected(gpIdx);
+        std::array<float, 4> axes{};
+        std::array<float, 17> buttons{};
+        if (connected)
+        {
+            // InputScriptApi: LeftY/RightY +1 is up; W3C standard Gamepad -1 is up.
+            axes[0] = input->GetGamepadAxis(gpIdx, Input::GamepadAxis::LeftX);
+            axes[1] = -input->GetGamepadAxis(gpIdx, Input::GamepadAxis::LeftY);
+            axes[2] = input->GetGamepadAxis(gpIdx, Input::GamepadAxis::RightX);
+            axes[3] = -input->GetGamepadAxis(gpIdx, Input::GamepadAxis::RightY);
+
+            auto btnVal = [&](Input::GamepadButton btn) -> float {
+                return input->IsGamepadButtonDown(gpIdx, btn) ? 1.0f : 0.0f;
+            };
+            const float lt = std::clamp(input->GetGamepadAxis(gpIdx, Input::GamepadAxis::LeftTrigger), 0.0f, 1.0f);
+            const float rt = std::clamp(input->GetGamepadAxis(gpIdx, Input::GamepadAxis::RightTrigger), 0.0f, 1.0f);
+
+            buttons[0] = btnVal(Input::GamepadButton::A);
+            buttons[1] = btnVal(Input::GamepadButton::B);
+            buttons[2] = btnVal(Input::GamepadButton::X);
+            buttons[3] = btnVal(Input::GamepadButton::Y);
+            buttons[4] = btnVal(Input::GamepadButton::LeftBumper);
+            buttons[5] = btnVal(Input::GamepadButton::RightBumper);
+            buttons[6] = lt;
+            buttons[7] = rt;
+            buttons[8] = btnVal(Input::GamepadButton::Back);
+            buttons[9] = btnVal(Input::GamepadButton::Start);
+            buttons[10] = btnVal(Input::GamepadButton::LeftThumb);
+            buttons[11] = btnVal(Input::GamepadButton::RightThumb);
+            buttons[12] = btnVal(Input::GamepadButton::DpadUp);
+            buttons[13] = btnVal(Input::GamepadButton::DpadDown);
+            buttons[14] = btnVal(Input::GamepadButton::DpadLeft);
+            buttons[15] = btnVal(Input::GamepadButton::DpadRight);
+            buttons[16] = btnVal(Input::GamepadButton::Guide);
+        }
+
+        GamepadSnapshot& prev = m_PrevGamepads[gpIdx];
+        bool changed = (connected != prev.Connected);
+        if (!changed && connected)
+        {
+            for (size_t i = 0; i < axes.size() && !changed; ++i)
+            {
+                if (std::abs(axes[i] - prev.Axes[i]) > 1e-4f)
+                    changed = true;
+            }
+            for (size_t i = 0; i < buttons.size() && !changed; ++i)
+            {
+                if (std::abs(buttons[i] - prev.Buttons[i]) > 1e-4f)
+                    changed = true;
+            }
+        }
+        if (changed)
+        {
+            session.Shims().UpdateGamepad(gpIdx, connected, axes, buttons);
+            prev.Connected = connected;
+            prev.Axes = axes;
+            prev.Buttons = buttons;
+        }
+    }
 }
 
 void ThreeJsInputForwarder::ReleaseAll(ThreeJsSession* session, Input::InputSystem* input)
 {
     SetScrollContextEnabled(input, false);
+    if (input && (m_HostPointerLockRequested || m_PrevPointerLocked))
+        input->UnlockPointer();
     const bool canDispatch = session && session->IsRunning() && session->WebGLRenderer().HasUsedWebGL();
     if (canDispatch)
     {
+        if (m_HostPointerLockRequested || m_PrevPointerLocked)
+            session->Shims().SetPointerLockActive(false, false);
+        for (int gpIdx = 0; gpIdx < Input::kMaxGamepads; ++gpIdx)
+        {
+            if (m_PrevGamepads[gpIdx].Connected)
+                session->Shims().UpdateGamepad(gpIdx, false, {}, {});
+        }
         for (size_t i = 0; i < std::size(kTrackedKeys); ++i)
         {
             if (!m_PrevKeyDown[i])
@@ -396,6 +517,18 @@ void ThreeJsInputForwarder::ReleaseAll(ThreeJsSession* session, Input::InputSyst
     m_PrevKeyDown.fill(false);
     m_PrevMouseButtons.fill(false);
     m_HasPrevMousePos = false;
+    m_HostPointerLockRequested = false;
+    m_PrevPointerLocked = false;
+    m_PrevGamepads = {};
+}
+
+bool ThreeJsInputForwarder::DispatchTouchEvent(ThreeJsSession& session, std::string_view type,
+                                                 const std::vector<BrowserShims::TouchPoint>& changedTouches,
+                                                 bool shiftKey, bool ctrlKey, bool altKey, bool metaKey)
+{
+    if (!session.IsRunning())
+        return false;
+    return session.Shims().DispatchTouchEvent(type, changedTouches, shiftKey, ctrlKey, altKey, metaKey);
 }
 
 } // namespace GameEngine::ThreeJsRuntime
