@@ -53,6 +53,8 @@ add_executable(SharedFileReadTests
 target_link_libraries(SharedFileReadTests
     PRIVATE
         AssetCore
+        FileSystemObjects
+        Logger
         GTest::gtest
         GTest::gtest_main
 )
