@@ -763,6 +763,47 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             auto prev = clipStore.Get(item.PrevClipIndex);
             auto* runtime = skStore.GetRuntime(item.RuntimeId);
             if (!prev || !runtime || !item.CachedSkeleton) continue;
+
+            if (gpuReady && m_RenderServices &&
+                m_RenderServices->GetGPUAnimationDataStore().IsCrowdPoseBlendAvailable() &&
+                IsClipSkeletonGPUSafe(item.SkeletonId, item.PrevClipIndex, *item.CachedSkeleton, prev.get(), plan.get()) &&
+                IsClipSkeletonGPUSafe(item.SkeletonId, item.ClipIndex, *item.CachedSkeleton, clipPtr.get(), plan.get()))
+            {
+                auto& gpuStore = m_RenderServices->GetGPUAnimationDataStore();
+                const uint32 skeletonGpuIndex = gpuStore.EnsureSkeletonUploaded(item.SkeletonId, plan);
+                const uint32 prevClipGpuIndex = (skeletonGpuIndex != GPUAnimationDataStore::kNotUploaded)
+                    ? gpuStore.EnsureClipUploaded(item.PrevClipIndex)
+                    : GPUAnimationDataStore::kNotUploaded;
+                const uint32 currClipGpuIndex = (prevClipGpuIndex != GPUAnimationDataStore::kNotUploaded)
+                    ? gpuStore.EnsureClipUploaded(item.ClipIndex)
+                    : GPUAnimationDataStore::kNotUploaded;
+                const uint32 jointCount = item.CachedSkeleton->PaletteJointCount();
+                if (currClipGpuIndex != GPUAnimationDataStore::kNotUploaded && jointCount > 0u)
+                {
+                    auto& atlas = m_RenderServices->GetSkinPaletteAtlas();
+                    const uint32 atlasOffset = atlas.Reserve(jointCount);
+                    if (atlasOffset == UINT32_MAX)
+                    {
+                        runtime->SetAtlasPaletteOffset(SkinPaletteAtlas::kIdentityPaletteOffsetBones);
+                        continue;
+                    }
+                    const float alpha = Math::Clamp01(item.BlendAlpha);
+                    GPUCrowdBlendInstance crowdInst{};
+                    crowdInst.skeletonGPUIndex = skeletonGpuIndex;
+                    crowdInst.atlasOutputOffset = atlasOffset;
+                    crowdInst.runtimeId = item.RuntimeId;
+                    crowdInst.flags = PackCrowdBlendFlags(2u);
+                    crowdInst.clips[0] = {prevClipGpuIndex, item.PrevTime, 1.0f - alpha, 0u};
+                    crowdInst.clips[1] = {currClipGpuIndex, item.Time, alpha, 0u};
+                    if (gpuStore.TryAddCrowdBlendInstance(crowdInst))
+                    {
+                        runtime->SetAtlasPaletteOffset(atlasOffset);
+                        gpuStore.MarkGPUHandled(item.RuntimeId);
+                        continue;
+                    }
+                }
+            }
+
             const auto prevData = prev->GetRuntimeData();
             SampleAnimationPose(*item.CachedSkeleton, prevData.get(),
                                 m_ChannelBones.GetOrBind(item.SkeletonId, item.PrevClipIndex, *item.CachedSkeleton, prevData.get()).Bones,

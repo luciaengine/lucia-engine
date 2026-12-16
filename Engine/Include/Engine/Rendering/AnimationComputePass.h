@@ -2,6 +2,8 @@
 
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/Device.h"
+#include "Engine/Rendering/CrowdPoseBlendPass.h"
+#include "Engine/Rendering/SkinnedMeshletBoundsPass.h"
 
 #include <vector>
 
@@ -17,7 +19,16 @@ class AnimationComputePass final
 {
 public:
     void SetComputeShader(const std::vector<uint8_t>& spirv) { m_ComputeShader = spirv; }
-    void SetDataStore(GPUAnimationDataStore* store) { m_DataStore = store; }
+    void SetDataStore(GPUAnimationDataStore* store)
+    {
+        m_DataStore = store;
+        m_CrowdPoseBlendPass.SetDataStore(store);
+    }
+
+    bool InitializeAuxPasses(GameEngine::Rendering::IDevice& device);
+    void ShutdownAuxPasses();
+    bool IsCrowdPoseBlendReady() const { return m_CrowdPoseBlendPass.IsInitialized(); }
+    bool IsSkinnedMeshletBoundsReady() const { return m_SkinnedMeshletBoundsPass.IsInitialized(); }
 
     // Visibility gates skinning when every entity for a runtime is off-screen.
     // runtimeVisibleCap is the visibility buffer capacity in uint32_t elements.
@@ -49,6 +60,8 @@ private:
     uint32_t m_RuntimeVisibleCap = 0;
 
     GameEngine::Rendering::ComputePipelineId m_PipelineId{};
+    CrowdPoseBlendPass m_CrowdPoseBlendPass;
+    SkinnedMeshletBoundsPass m_SkinnedMeshletBoundsPass;
 };
 
 } // namespace GameEngine::Engine::Renderer
