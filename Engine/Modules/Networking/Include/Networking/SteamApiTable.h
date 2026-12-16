@@ -92,6 +92,7 @@ struct SteamApiTable
     void* (*RemoteStorageAccessor)() = nullptr;
     void* (*UserStatsAccessor)() = nullptr;
     void* (*AppsAccessor)() = nullptr;
+    void* (*MatchmakingAccessor)() = nullptr;
     void* (*NetworkingSocketsAccessor)() = nullptr;
     void* (*NetworkingUtilsAccessor)() = nullptr;
 
@@ -103,6 +104,23 @@ struct SteamApiTable
     const char* (*FriendsGetPersonaName)(void* friends) = nullptr;
     void (*FriendsActivateGameOverlay)(void* friends, const char* dialog) = nullptr;
     void (*FriendsActivateGameOverlayToStore)(void* friends, uint32_t appId, int32_t flag) = nullptr;
+    void (*FriendsActivateGameOverlayInviteDialog)(void* friends, uint64_t lobbyId) = nullptr;
+
+    // ISteamMatchmaking
+    SteamApiCall (*MatchmakingCreateLobby)(void* matchmaking, int32_t lobbyType,
+                                           int32_t maxMembers) = nullptr;
+    SteamApiCall (*MatchmakingJoinLobby)(void* matchmaking, uint64_t lobbyId) = nullptr;
+    void (*MatchmakingLeaveLobby)(void* matchmaking, uint64_t lobbyId) = nullptr;
+    bool (*MatchmakingInviteUserToLobby)(void* matchmaking, uint64_t lobbyId,
+                                         uint64_t inviteeSteamId) = nullptr;
+    bool (*MatchmakingSetLobbyData)(void* matchmaking, uint64_t lobbyId, const char* key,
+                                    const char* value) = nullptr;
+    const char* (*MatchmakingGetLobbyData)(void* matchmaking, uint64_t lobbyId,
+                                           const char* key) = nullptr;
+    uint64_t (*MatchmakingGetLobbyOwner)(void* matchmaking, uint64_t lobbyId) = nullptr;
+    int32_t (*MatchmakingGetNumLobbyMembers)(void* matchmaking, uint64_t lobbyId) = nullptr;
+    uint64_t (*MatchmakingGetLobbyMemberByIndex)(void* matchmaking, uint64_t lobbyId,
+                                                 int32_t memberIndex) = nullptr;
 
     // ISteamRemoteStorage
     int32_t (*RemoteStorageGetFileCount)(void* rs) = nullptr;
