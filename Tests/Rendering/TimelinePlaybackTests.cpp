@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include "Animation/AnimationTimeline.h"
-#include "Assets/TimelineAsset.h"
 #include "Animation/TimelineAsset.h"
 #include "AssetCore/AssetRegistry.h"
 #include "Assets/AnimationClip.h"
@@ -47,6 +46,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -83,22 +83,31 @@ TEST(TimelinePlaybackTests, DispatchesRegisteredMethodCallbacks)
 
 TEST(TimelinePlaybackTests, ReusesTracksUntilTheTimelineDocumentChanges)
 {
-    TimelineAsset asset({}, {});
-    asset.SetDocument({{"schemaVersion", 1}});
-    const auto first = asset.GetPlaybackTimeline();
+    Animation::TimelineAsset asset({}, {});
+    auto loadText = [&asset](std::string_view text) {
+        return asset.LoadFromData(
+            std::span<const uint8>(reinterpret_cast<const uint8*>(text.data()), text.size()));
+    };
+
+    ASSERT_TRUE(loadText(R"({"schemaVersion": 1, "assetType": "Timeline", "tracks": []})"));
+    const auto first = asset.GetCompiled();
     ASSERT_TRUE(first);
-    EXPECT_EQ(first, asset.GetPlaybackTimeline());
-    asset.SetDocument({{"schemaVersion", 2}});
-    const auto next = asset.GetPlaybackTimeline();
+    EXPECT_EQ(first, asset.GetCompiled());
+    EXPECT_FLOAT_EQ(first->Duration, 0.0f);
+
+    ASSERT_TRUE(loadText(
+        R"({"schemaVersion": 1, "assetType": "Timeline", "tracks": [{"type": "position3d", "name": "Move", "valueKeys": [{"time": 0, "value": [0, 0, 0], "componentCount": 3}, {"time": 2, "value": [1, 0, 0], "componentCount": 3}]}]})"));
+    const auto next = asset.GetCompiled();
     ASSERT_TRUE(next);
     EXPECT_NE(first, next);
-    EXPECT_EQ(first->SchemaVersion, 1);
-    EXPECT_EQ(next->SchemaVersion, 2);
-    asset.SetDocument(nlohmann::json::parse(R"({"tracks":[{"type":15}]})"));
-    EXPECT_FALSE(asset.GetPlaybackTimeline());
-    EXPECT_TRUE(asset.GetDocument().is_object());
+    EXPECT_FLOAT_EQ(first->Duration, 0.0f);
+    EXPECT_FLOAT_EQ(next->Duration, 2.0f);
+
+    EXPECT_FALSE(loadText(R"({"tracks":[{"type":15}]})"));
+    EXPECT_FALSE(asset.GetCompiled());
+
     asset.Unload();
-    EXPECT_FALSE(asset.GetPlaybackTimeline());
+    EXPECT_FALSE(asset.GetCompiled());
 }
 
 namespace
