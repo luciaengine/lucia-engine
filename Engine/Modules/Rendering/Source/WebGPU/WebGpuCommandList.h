@@ -65,6 +65,8 @@ class WebGpuCommandList : public CommandList
                     size_t dstOffset = 0) override;
     void CopyTexture(TextureHandle src, TextureHandle dst) override;
     void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) override;
+    bool CopyTextureRegions(TextureHandle src, TextureHandle dst,
+                            std::span<const TextureRegionCopy> regions) override;
     void FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value) override;
     void CopyTextureToBuffer(TextureHandle srcTexture, BufferHandle dstBuffer, uint32_t width, uint32_t height,
                              uint32_t SrcX = 0, uint32_t SrcY = 0, size_t DstOffsetBytes = 0,

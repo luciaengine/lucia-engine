@@ -583,7 +583,8 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
         descriptor.depth = descriptor.mipLevels = descriptor.sampleCount = 1;
         descriptor.format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
         descriptor.usage = static_cast<uint32_t>(Rendering::TextureUsage::DepthStencil |
-            Rendering::TextureUsage::ShaderResource | Rendering::TextureUsage::TransferSrc);
+            Rendering::TextureUsage::ShaderResource | Rendering::TextureUsage::TransferSrc |
+            Rendering::TextureUsage::TransferDst);
         descriptor.flags = Rendering::TextureCreateFlags::ForceArrayView;
         const std::string name = "VirtualShadowDepth.View" + std::to_string(view);
         descriptor.debugName = name.c_str();

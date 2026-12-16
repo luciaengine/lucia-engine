@@ -175,6 +175,8 @@ namespace Rendering {
         void CopyTexture(TextureHandle src, TextureHandle dst) override;
         bool CopyDepthArrayLayer(TextureHandle src, TextureHandle dst, uint32_t layer) override;
         void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) override;
+        bool CopyTextureRegions(TextureHandle src, TextureHandle dst,
+                                std::span<const TextureRegionCopy> regions) override;
         void FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value) override;
 
 	        // Readback helper implementation
