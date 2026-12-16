@@ -211,3 +211,83 @@ TEST(SettingsTreeDataProviderTest, RefreshShowsRegisteredAndRemovedPages)
     EXPECT_FALSE(provider.IsExpandable(host));
     EXPECT_EQ(ChildLabeled(provider, user, "Stp Refresh Page"), 0u);
 }
+
+TEST(SettingsTreeDataProviderTest, NoDuplicateSiblingLabelsWhenMigratedPagesRegister)
+{
+    const SettingsTreeDataProvider provider;
+    const TreeId project = Id(SettingsCategory::ProjectSettings);
+    const TreeId user = Id(SettingsCategory::UserSettings);
+    const TreeId ui = Id(SettingsCategory::UI);
+
+    auto expectUniqueChildLabels = [&](TreeId parent, std::string_view parentName)
+    {
+        std::vector<std::string> labels = LabelsOf(provider, ChildrenOf(provider, parent));
+        std::sort(labels.begin(), labels.end());
+        for (std::size_t i = 1; i < labels.size(); ++i)
+        {
+            EXPECT_NE(labels[i - 1], labels[i])
+                << "Duplicate sibling label '" << labels[i] << "' under " << parentName;
+        }
+    };
+
+    expectUniqueChildLabels(project, "Project Settings");
+    expectUniqueChildLabels(user, "User Settings");
+    expectUniqueChildLabels(ui, "UI");
+
+    // Neither Physics nor Scene may appear as a legacy (non-registry) node.
+    if (const TreeId physicsId = ChildLabeled(provider, project, "Physics"); physicsId != 0)
+    {
+        EXPECT_GE(physicsId, GameEngine::kRegistrySettingsCategoryBase)
+            << "Physics must come from EditorSettingsRegistry, not a legacy tree node";
+    }
+    if (const TreeId sceneId = ChildLabeled(provider, project, "Scene"); sceneId != 0)
+    {
+        EXPECT_GE(sceneId, GameEngine::kRegistrySettingsCategoryBase)
+            << "Scene must come from EditorSettingsRegistry, not a legacy tree node";
+    }
+
+    static constexpr std::string_view kModule = "StpNoDupPack";
+    static constexpr std::uint64_t kGeneration = 1;
+    struct Guard
+    {
+        ~Guard()
+        {
+            GameEngine::ECS::ClearActiveRegistrationModule();
+            EditorModuleRegistries::PurgeModuleRegistrations(kModule, kGeneration);
+        }
+    } cleanup;
+
+    // Only register pages not already added by earlier tests in this process so
+    // cleanup does not purge another suite's registration.
+    SettingsCategoryDescriptor existing;
+    GameEngine::ECS::SetActiveRegistrationModule(kModule, kGeneration);
+    if (!EditorSettingsRegistry::Get().TryGet("physics", existing))
+        RegisterPage("physics", "Physics", SettingsCategoryGroup::ProjectSettings);
+    if (!EditorSettingsRegistry::Get().TryGet("sceneAutoSave", existing))
+        RegisterPage("sceneAutoSave", "Scene", SettingsCategoryGroup::ProjectSettings);
+    GameEngine::ECS::ClearActiveRegistrationModule();
+
+    expectUniqueChildLabels(project, "Project Settings");
+    expectUniqueChildLabels(user, "User Settings");
+    expectUniqueChildLabels(ui, "UI");
+
+    const std::vector<TreeId> projectChildren = ChildrenOf(provider, project);
+    int physicsCount = 0;
+    int sceneCount = 0;
+    for (TreeId child : projectChildren)
+    {
+        const std::string_view label = provider.GetLabel(child);
+        if (label == "Physics")
+        {
+            ++physicsCount;
+            EXPECT_GE(child, GameEngine::kRegistrySettingsCategoryBase);
+        }
+        else if (label == "Scene")
+        {
+            ++sceneCount;
+            EXPECT_GE(child, GameEngine::kRegistrySettingsCategoryBase);
+        }
+    }
+    EXPECT_EQ(physicsCount, 1);
+    EXPECT_EQ(sceneCount, 1);
+}
