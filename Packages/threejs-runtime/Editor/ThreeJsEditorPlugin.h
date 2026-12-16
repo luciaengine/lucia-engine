@@ -105,7 +105,7 @@ private:
     bool m_HasLastStart = false;
     bool m_PendingPlayModeRestart = false;
 
-    static constexpr size_t kTrackedKeyCount = 17;
+    static constexpr size_t kTrackedKeyCount = 23;
     std::array<bool, kTrackedKeyCount> m_PrevKeyDown{};
     bool m_PrevMouseLeft = false;
     float m_PrevMouseX = 0.0f;

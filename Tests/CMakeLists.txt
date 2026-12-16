@@ -234,6 +234,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/Engine/Assets)
       EngineTextureTests
       EngineRenderServicesTests
       EngineVirtualShadowTests
+      EngineVirtualMaterialTests
       ReflectionProbeTests
       EngineWorldDrawTests
       RenderServicesRGPassTests

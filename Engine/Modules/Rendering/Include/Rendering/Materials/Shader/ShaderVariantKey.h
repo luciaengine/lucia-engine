@@ -94,6 +94,7 @@ enum class MaterialKeyword : uint64_t
     ImpostorBake       = 1ull << 57, // Pass keyword (set on the draws of an impostor bake, ImpostorBaker): the forward adapter runs the material's surface and its alpha cutoff and writes the surface instead of shading it: location 0 base colour and coverage, location 1 the normal (the bake draws the mesh untransformed, so object space) and the depth along the frame axis. No lighting, fog, exposure or SSSR. Mutually exclusive with DepthOnlyFragment, MotionVectors and DepthOnlyTransmissionColor (the adapter refuses each pairing by name). Without the keyword none of it is in the SPIR-V
     IndexedDepthOwner  = 1ull << 58, // Internal masked camera depth variant that also writes the primitive owner.
     PrepassCoverageEqual = 1ull << 59, // Internal color-variant keyword set by MakeShaderCacheKey for non-compat AlphaTest EqualToPrepass draws: enables layout(early_fragment_tests) in; and skips redundant cutoff discard.
+    VirtualMaterialTextures = 1ull << 60, // Pass keyword (set per view when virtual material physical pools and page tables are published): forward shading variants include Includes/virtual_material_lookup.glsl (set-0 bindings 73..77). Without the keyword none of it is in the SPIR-V
 };
 
 inline constexpr MaterialKeyword operator|(MaterialKeyword a, MaterialKeyword b)
@@ -306,6 +307,7 @@ inline constexpr auto kMaterialKeywordDefines = std::to_array<MaterialKeywordDef
     {MaterialKeyword::VirtualShadowMaps, "GE_VIRTUAL_SHADOW_MAPS"},
     {MaterialKeyword::VirtualShadowSunMask, "GE_VIRTUAL_SHADOW_SUN_MASK"},
     {MaterialKeyword::PrepassCoverageEqual, "GE_PREPASS_COVERAGE_EQUAL", MaterialDefineScope::Shading},
+    {MaterialKeyword::VirtualMaterialTextures, "GE_VIRTUAL_MATERIAL_TEXTURES", MaterialDefineScope::Shading},
 });
 
 // The defines that the device's capabilities select (ShaderProfileDefines.h). GenerateDefines adds each one only to

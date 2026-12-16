@@ -7,6 +7,22 @@
 namespace GameEngine::ThreeJsRuntime
 {
 
+namespace
+{
+
+std::filesystem::path NormalizeEntryPath(const std::filesystem::path& path)
+{
+    std::string raw = path.string();
+    if (raw.rfind("file://", 0) == 0)
+        raw = raw.substr(7);
+    const size_t q = raw.find_first_of("?#");
+    if (q != std::string::npos)
+        raw.resize(q);
+    return std::filesystem::path(raw).lexically_normal();
+}
+
+} // namespace
+
 ThreeJsSession::~ThreeJsSession()
 {
     Stop();
@@ -24,14 +40,15 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
     m_EmaFrameMs = 0.0;
     m_HasPrevTickWall = false;
 
-    if (config.EntryScript.empty() || !std::filesystem::exists(config.EntryScript))
+    const std::filesystem::path normalizedEntry = NormalizeEntryPath(config.EntryScript);
+    if (normalizedEntry.empty() || !std::filesystem::exists(normalizedEntry))
     {
-        outError = "Three.js entry script does not exist: " + config.EntryScript.string();
+        outError = "Three.js entry script does not exist: " + normalizedEntry.string();
         m_LastError = outError;
         return false;
     }
 
-    const std::filesystem::path entryDir = config.EntryScript.parent_path();
+    const std::filesystem::path entryDir = normalizedEntry.parent_path();
     const std::filesystem::path baseDir = config.ProjectRoot.empty() ? entryDir : config.ProjectRoot;
 
     ModuleLoaderConfig loaderConfig;
@@ -107,7 +124,7 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
         }
     }
 
-    if (!m_Runtime.EvaluateModuleFile(config.EntryScript, outError))
+    if (!m_Runtime.EvaluateModuleFile(normalizedEntry, outError))
     {
         m_LastError = outError;
         Stop();
@@ -115,7 +132,7 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
     }
 
     m_Running = true;
-    m_EntryScript = config.EntryScript.string();
+    m_EntryScript = normalizedEntry.string();
 
     // Run one initial frame so init().then(() => rAF(loop)) + FrameRecorder.flush() populate the ECS scene at once.
     if (!Tick(0.0f, outError))
@@ -233,6 +250,7 @@ ThreeJsSessionStatus ThreeJsSession::GetStatus() const
     status.WebGpuShaderModules = m_WebGpuBridge.CompiledShaderModuleCount();
     status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported();
     status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled;
+    status.PathTracingDenoise = m_WebGLRenderer.PathTracingSettings().Denoise;
     status.PathTracingSamples = m_WebGLRenderer.PathTracingAccumulatedSamples();
     status.ClockPaused = m_Shims.IsClockPaused();
     status.OutputWidth = m_WebGLRenderer.OutputWidth();

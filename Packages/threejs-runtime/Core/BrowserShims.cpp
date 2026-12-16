@@ -54,8 +54,12 @@ const char* kDomShimScriptPart1 = R"JS(
             event.currentTarget = this;
             event.preventDefault = event.preventDefault ?? (() => {});
             event.stopPropagation = event.stopPropagation ?? (() => {});
+            const inlineHandler = this['on' + event.type];
+            if (typeof inlineHandler === 'function') {
+                inlineHandler.call(this, event);
+            }
             const list = this._listeners.get(event.type);
-            if (!list) return true;
+            if (!list) return !event.defaultPrevented;
             for (const entry of [...list]) {
                 if (entry.once) this.removeEventListener(event.type, entry.listener, entry.capture);
                 entry.listener.call(this, event);
@@ -407,9 +411,11 @@ const char* kDomShimScriptPart1 = R"JS(
             this.hidden = false;
             this.open = false;
             this.disabled = false;
-            this.checked = true;
+            this.checked = false;
+            this.value = '';
             this.innerText = '';
             this.dataset = {};
+            this._capturedPointers = new Set();
             this._attributes = new Map();
             this.style = {
                 width: '',
@@ -764,8 +770,14 @@ const char* kDomShimScriptPart1 = R"JS(
             }
             return null;
         }
-        setPointerCapture() {}
-        releasePointerCapture() {}
+        get valueAsNumber() { return Number(this.value); }
+        set valueAsNumber(v) { this.value = String(v); }
+        setPointerCapture(id) { this._capturedPointers.add(id); }
+        releasePointerCapture(id) {
+            if (this._capturedPointers.delete(id)) {
+                this.dispatchEvent({ type: 'lostpointercapture', pointerId: id, target: this });
+            }
+        }
         contains(other) {
             let cur = other;
             while (cur) {
@@ -776,7 +788,9 @@ const char* kDomShimScriptPart1 = R"JS(
         }
         focus() {}
         blur() {}
-        click() {}
+        click() {
+            this.dispatchEvent({ type: 'click', detail: 0, target: this });
+        }
         getElementsByTagName(tag) {
             return this.querySelectorAll(String(tag || '*'));
         }
@@ -787,6 +801,7 @@ const char* kDomShimScriptPart1 = R"JS(
             if (lower === 'hidden') return !!this.hidden;
             if (lower === 'open') return !!this.open;
             if (lower === 'disabled') return !!this.disabled;
+            if (lower === 'checked') return !!this.checked;
             if (lower.startsWith('data-')) {
                 const dsKey = attrToDatasetKey(lower);
                 return Object.prototype.hasOwnProperty.call(this.dataset, dsKey);
@@ -816,6 +831,10 @@ const char* kDomShimScriptPart1 = R"JS(
                 this.open = val !== 'false';
             } else if (lower === 'disabled') {
                 this.disabled = val !== 'false';
+            } else if (lower === 'checked') {
+                this.checked = val !== 'false';
+            } else if (lower === 'value') {
+                this.value = val;
             } else if (lower.startsWith('data-')) {
                 this.dataset[attrToDatasetKey(lower)] = val;
             }
@@ -844,6 +863,8 @@ const char* kDomShimScriptPart1 = R"JS(
             else if (lower === 'hidden') this.hidden = false;
             else if (lower === 'open') this.open = false;
             else if (lower === 'disabled') this.disabled = false;
+            else if (lower === 'checked') this.checked = false;
+            else if (lower === 'value') this.value = '';
             else if (lower.startsWith('data-')) {
                 delete this.dataset[attrToDatasetKey(lower)];
             }
@@ -1120,6 +1141,7 @@ const char* kDomShimScriptPart1 = R"JS(
             this.visibilityState = 'visible';
             this.hidden = false;
             this.readyState = 'complete';
+            this.title = '';
             this.fonts = { ready: Promise.resolve(), load: async () => [] };
             this.baseURI = __luciaBaseUri;
             this.activeElement = null;
@@ -1422,8 +1444,12 @@ const char* kDomShimScriptPart1 = R"JS(
             this.numberOfOutputs = 1;
         }
         connect(dest) {
-            if (dest && typeof dest === 'object' && typeof dest._id === 'number') {
-                __luciaAudioConnect(this._id, dest._id);
+            if (dest && typeof dest === 'object') {
+                if (typeof dest._id === 'number') {
+                    __luciaAudioConnect(this._id, dest._id);
+                } else if (typeof dest._nodeId === 'number' && typeof dest._paramId === 'number') {
+                    __luciaAudioConnectParam(this._id, dest._nodeId, dest._paramId);
+                }
             }
             return dest;
         }
@@ -2675,6 +2701,20 @@ JSValue BrowserShims::JsAudioConnect(JSContext* ctx, JSValueConst /*thisVal*/, i
     return JS_UNDEFINED;
 }
 
+JSValue BrowserShims::JsAudioConnectParam(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
+{
+    BrowserShims* self = FromContext(ctx);
+    if (self && argc >= 3)
+    {
+        uint32_t src = 0, dstNode = 0, paramId = 0;
+        JS_ToUint32(ctx, &src, argv[0]);
+        JS_ToUint32(ctx, &dstNode, argv[1]);
+        JS_ToUint32(ctx, &paramId, argv[2]);
+        self->m_AudioEngine.ConnectToParam(src, dstNode, static_cast<AudioParamId>(paramId));
+    }
+    return JS_UNDEFINED;
+}
+
 JSValue BrowserShims::JsAudioDisconnect(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
 {
     BrowserShims* self = FromContext(ctx);
@@ -2991,6 +3031,8 @@ bool BrowserShims::Install(QuickJsRuntime& runtime, const VirtualViewportConfig&
                       JS_NewCFunction(m_Context, JsAudioCreateNode, "__luciaAudioCreateNode", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaAudioConnect",
                       JS_NewCFunction(m_Context, JsAudioConnect, "__luciaAudioConnect", 2));
+    JS_SetPropertyStr(m_Context, global, "__luciaAudioConnectParam",
+                      JS_NewCFunction(m_Context, JsAudioConnectParam, "__luciaAudioConnectParam", 3));
     JS_SetPropertyStr(m_Context, global, "__luciaAudioDisconnect",
                       JS_NewCFunction(m_Context, JsAudioDisconnect, "__luciaAudioDisconnect", 2));
     JS_SetPropertyStr(m_Context, global, "__luciaAudioSetParam",

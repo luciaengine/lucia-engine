@@ -94,6 +94,7 @@
 #include "Components/Rendering/PostProcessEffects/VolumetricFogEffect.h"
 #include "Components/Rendering/PostProcessEffects/VignetteEffect.h"
 #include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
+#include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffectPresets.h"
 #include "Components/Rendering/AmbientLight.h"
 #include "Components/Rendering/SkyEnvironment.h"
@@ -4596,6 +4597,45 @@ TEST(SceneIO, SaveThenLoad_RoundTripDebandEffect)
     ASSERT_NE(d2, nullptr);
     EXPECT_FALSE(d2->Enabled);
     EXPECT_FLOAT_EQ(d2->ThresholdLsb, 3.5f);
+}
+
+TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
+{
+    const auto scenePath = MakeTempPath("pathtracing.scene");
+
+    ECS::World w1;
+    const ECS::EntityHandle e = w1.CreateEntity();
+    ASSERT_TRUE(e.IsValid());
+    w1.AddComponentImmediate(e, Components::SceneEntityTag{{'p', 't', 'e', '\0'}});
+    w1.AddComponentImmediate(e, Components::PostProcessVolume{});
+    Components::PathTracingEffect pt{};
+    pt.Enabled = true;
+    pt.MaxBounces = 6;
+    pt.SamplesPerPixel = 3;
+    pt.Accumulate = false;
+    pt.Denoise = true;
+    pt.DenoiseStrength = 1.45f;
+    pt.DenoiseIterations = 4;
+    pt.SkyIntensity = 0.75f;
+    pt.RadianceClamp = 48.0f;
+    w1.AddComponentImmediate(e, pt);
+    ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
+
+    ECS::World w2;
+    ASSERT_TRUE(Scene::ReadSceneInto(w2, scenePath, Scene::SceneReadOptions{}));
+    auto e2 = FindByTag(w2, "pte");
+    ASSERT_TRUE(e2.IsValid());
+    auto* pt2 = w2.GetComponent<Components::PathTracingEffect>(e2);
+    ASSERT_NE(pt2, nullptr);
+    EXPECT_TRUE(pt2->Enabled);
+    EXPECT_EQ(pt2->MaxBounces, 6);
+    EXPECT_EQ(pt2->SamplesPerPixel, 3);
+    EXPECT_FALSE(pt2->Accumulate);
+    EXPECT_TRUE(pt2->Denoise);
+    EXPECT_FLOAT_EQ(pt2->DenoiseStrength, 1.45f);
+    EXPECT_EQ(pt2->DenoiseIterations, 4);
+    EXPECT_FLOAT_EQ(pt2->SkyIntensity, 0.75f);
+    EXPECT_FLOAT_EQ(pt2->RadianceClamp, 48.0f);
 }
 
 // A scene whose DebandEffect predates thresholdLsb (no such line) loads the

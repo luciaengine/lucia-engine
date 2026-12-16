@@ -53,6 +53,7 @@
 #include "Inspectors/ScriptInspector.h"
 #include "Inspectors/ShaderInspector.h"
 #include "Inspectors/PostProcessEffects/ShadowSettingsEffectInspector.h"
+#include "Inspectors/PostProcessEffects/PathTracingEffectInspector.h"
 #include "Inspectors/SkeletonProfileInspector.h"
 #include "Inspectors/SkinnedMeshRendererInspector.h"
 #include "Sky/SkyEnvironment/SkyEnvironmentInspector.h"
@@ -137,6 +138,7 @@ void RegisterBuiltInInspectors()
     RegisterDebandEffectInspector();
     RegisterVignetteEffectInspector();
     RegisterShadowSettingsEffectInspector();
+    RegisterPathTracingEffectInspector();
     RegisterAtmosphericCloudLayerInspector();
     RegisterVolumetricCloudsInspector();
     RegisterVolumetricFogEffectInspector();

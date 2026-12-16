@@ -348,6 +348,38 @@ void WebAudioEngine::Connect(uint32_t srcNodeId, uint32_t dstNodeId)
         inputs.push_back(srcNodeId);
 }
 
+void WebAudioEngine::ConnectToParam(uint32_t srcNodeId, uint32_t dstNodeId, AudioParamId param)
+{
+    if (srcNodeId == dstNodeId)
+        return;
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto dstIt = m_Nodes.find(dstNodeId);
+    if (dstIt == m_Nodes.end() || m_Nodes.find(srcNodeId) == m_Nodes.end())
+        return;
+    ParamTrack& track = [&]() -> ParamTrack& {
+        switch (param)
+        {
+        case AudioParamId::Gain: return dstIt->second.Gain;
+        case AudioParamId::Frequency: return dstIt->second.Frequency;
+        case AudioParamId::Detune: return dstIt->second.Detune;
+        case AudioParamId::Q: return dstIt->second.Q;
+        case AudioParamId::Pan: return dstIt->second.Pan;
+        case AudioParamId::PlaybackRate: return dstIt->second.PlaybackRate;
+        case AudioParamId::Threshold: return dstIt->second.Threshold;
+        case AudioParamId::Knee: return dstIt->second.Knee;
+        case AudioParamId::Ratio: return dstIt->second.Ratio;
+        case AudioParamId::Attack: return dstIt->second.Attack;
+        case AudioParamId::Release: return dstIt->second.Release;
+        }
+        return dstIt->second.Gain;
+    }();
+    if (std::find(track.ModulatorNodeIds.begin(), track.ModulatorNodeIds.end(), srcNodeId) ==
+        track.ModulatorNodeIds.end())
+    {
+        track.ModulatorNodeIds.push_back(srcNodeId);
+    }
+}
+
 void WebAudioEngine::Disconnect(uint32_t srcNodeId, uint32_t dstNodeId)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -357,6 +389,16 @@ void WebAudioEngine::Disconnect(uint32_t srcNodeId, uint32_t dstNodeId)
         {
             auto& inputs = node.Inputs;
             inputs.erase(std::remove(inputs.begin(), inputs.end(), srcNodeId), inputs.end());
+            auto removeMod = [srcNodeId](ParamTrack& tr) {
+                tr.ModulatorNodeIds.erase(std::remove(tr.ModulatorNodeIds.begin(), tr.ModulatorNodeIds.end(), srcNodeId),
+                                          tr.ModulatorNodeIds.end());
+            };
+            removeMod(node.Gain);
+            removeMod(node.Frequency);
+            removeMod(node.Detune);
+            removeMod(node.Q);
+            removeMod(node.Pan);
+            removeMod(node.PlaybackRate);
         }
         return;
     }
@@ -482,7 +524,16 @@ void WebAudioEngine::StartSource(uint32_t nodeId, double whenSec, double offsetS
     node.StartTime = std::max(0.0, whenSec);
     node.StartOffset = std::max(0.0, offsetSec);
     node.PlayDuration = durationSec;
-    node.SampleCursor = node.StartOffset * static_cast<double>(m_SampleRate);
+    double srcRate = static_cast<double>(m_SampleRate);
+    if (node.BufferId != 0)
+    {
+        if (const auto bufIt = m_Buffers.find(node.BufferId);
+            bufIt != m_Buffers.end() && bufIt->second.SampleRate > 0)
+        {
+            srcRate = static_cast<double>(bufIt->second.SampleRate);
+        }
+    }
+    node.SampleCursor = node.StartOffset * srcRate;
     node.RemainingDuration = durationSec;
 }
 
@@ -690,11 +741,32 @@ void WebAudioEngine::EvaluateNodeLocked(uint32_t nodeId, uint32_t quantumFrames,
                 }
             }
         }
-        else
+        else if (node.Gain.ModulatorNodeIds.empty())
         {
             for (uint32_t i = 0; i < quantumFrames; ++i)
             {
                 const float g = node.Gain.EvaluateAt(quantumTime + static_cast<double>(i) * dtPerFrame, dtPerFrame);
+                node.Left[i] *= g;
+                node.Right[i] *= g;
+            }
+        }
+        else
+        {
+            std::vector<float> modSum(quantumFrames, 0.0f);
+            for (const uint32_t modId : node.Gain.ModulatorNodeIds)
+            {
+                EvaluateNodeLocked(modId, quantumFrames, quantumTime, dtPerFrame);
+                if (const auto modIt = m_Nodes.find(modId); modIt != m_Nodes.end())
+                {
+                    const DspNode& mod = modIt->second;
+                    for (uint32_t i = 0; i < quantumFrames; ++i)
+                        modSum[i] += mod.Left[i];
+                }
+            }
+            for (uint32_t i = 0; i < quantumFrames; ++i)
+            {
+                const float g =
+                    node.Gain.EvaluateAt(quantumTime + static_cast<double>(i) * dtPerFrame, dtPerFrame) + modSum[i];
                 node.Left[i] *= g;
                 node.Right[i] *= g;
             }
@@ -736,7 +808,16 @@ void WebAudioEngine::EvaluateNodeLocked(uint32_t nodeId, uint32_t quantumFrames,
 
     case AudioNodeType::BiquadFilter:
     {
-        const float freq = node.Frequency.EvaluateAt(quantumTime, quantumDt);
+        float freq = node.Frequency.EvaluateAt(quantumTime, quantumDt);
+        if (!node.Frequency.ModulatorNodeIds.empty())
+        {
+            for (const uint32_t modId : node.Frequency.ModulatorNodeIds)
+            {
+                EvaluateNodeLocked(modId, quantumFrames, quantumTime, dtPerFrame);
+                if (const auto modIt = m_Nodes.find(modId); modIt != m_Nodes.end() && !modIt->second.Left.empty())
+                    freq += modIt->second.Left[0];
+            }
+        }
         const float detune = node.Detune.EvaluateAt(quantumTime, quantumDt);
         const float effFreq = freq * std::pow(2.0f, detune / 1200.0f);
         const float q = node.Q.EvaluateAt(quantumTime, quantumDt);

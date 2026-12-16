@@ -36,10 +36,13 @@ struct FarNormalResponse
     float Front = 0.0f; ///< l = toward the image's eye, along its view axis
 };
 
-/// One resolved image of Size x Size texels, rows top to bottom; each field holds Size * Size values.
+/// One resolved image of Width x Height texels (Size equals Width when square), rows top to bottom; each field
+/// holds Width * Height values.
 struct FarResolvedImage
 {
     uint32 Size = 0;
+    uint32 Width = 0;
+    uint32 Height = 0;
     /// The mean alpha of the texel's samples. For a capture of meshes, the share of the samples that the material's
     /// alpha test kept (0, 0.25, 0.5, 0.75 or 1); for the far quad's capture, its expected coverage.
     Vector<float> Coverage;
@@ -63,6 +66,7 @@ struct FarResolvedImage
     /// unnormalized mean normal (the far quad's lighting). 0 where no sample is kept.
     Vector<FarNormalResponse> DiffuseShare;
 
+    FarResolvedImage(uint32 width, uint32 height);
     explicit FarResolvedImage(uint32 size);
 };
 
@@ -88,10 +92,14 @@ float FoldFarNormalVariance(float roughness, float meanLength);
 /// standard_pbr.glsl, compiled from the shader's own source.
 float FarNormalDistributionDiffuse(float meanLength, float meanDotLight);
 
-/// Resolves the `size` x `size` texels whose 2 x 2 samples start at sample (originX, originY). `axes` maps a
+/// Resolves the `width` x `height` texels whose 2 x 2 samples start at sample (originX, originY). `axes` maps a
 /// sample's normal into the image's frame: Right, Up and Forward are the images of the capture's x, y and z
 /// axes. A texel that keeps no sample takes the normal -axes.Forward. A color-only capture resolves coverage and
 /// color, and leaves the surface fields of every texel at their values for no sample.
+FarResolvedImage ResolveFarCapture(const FarCaptureSamples& samples, uint32 originX, uint32 originY, uint32 width,
+                                   uint32 height, const FarFrameAxes& axes);
+
+/// Square overload of ResolveFarCapture.
 FarResolvedImage ResolveFarCapture(const FarCaptureSamples& samples, uint32 originX, uint32 originY, uint32 size,
                                    const FarFrameAxes& axes);
 

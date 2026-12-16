@@ -41,6 +41,14 @@ uint32_t CoreVertexUV0Offset(Rendering::VertexAttributeFlags flags)
     return offset;
 }
 
+uint32_t CoreVertexNormalOffset(Rendering::VertexAttributeFlags flags)
+{
+    using Rendering::VertexAttributeFlags;
+    if ((flags & VertexAttributeFlags::HasNormal) == VertexAttributeFlags::None)
+        return SceneAccelerationStructureService::kNoNormalOffset;
+    return 3u * sizeof(float);  // immediately follows vec3 position
+}
+
 // Pool purge: consecutive BeginFrames with no consumer holding a channel
 // before every BLAS and the scratch are released. Frame-based so it shares the
 // clock every other deferred margin here uses. 900 frames is 15 s at 60 fps
@@ -127,7 +135,7 @@ SceneAccelerationStructureService::BlasSourceKey SceneAccelerationStructureServi
 namespace
 {
 SceneAccelerationStructureService::MeshGeometryDescGPU MakeGeometryDescGPU(
-    const Rendering::BlasTriangleGeometry& g, uint32_t uv0OffsetBytes)
+    const Rendering::BlasTriangleGeometry& g, uint32_t uv0OffsetBytes, uint32_t normalOffsetBytes)
 {
     SceneAccelerationStructureService::MeshGeometryDescGPU desc{};
     desc.VertexAddress     = g.VertexAddress;
@@ -137,6 +145,7 @@ SceneAccelerationStructureService::MeshGeometryDescGPU MakeGeometryDescGPU(
     desc.FirstIndex        = g.FirstIndex;
     desc.IndexKind         = static_cast<uint32_t>(g.IndexKind);
     desc.UV0OffsetBytes    = uv0OffsetBytes;
+    desc.NormalOffsetBytes = normalOffsetBytes;
     return desc;
 }
 }  // namespace
@@ -167,7 +176,8 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
         const auto blas = m_BlasByMeshIndex.find(source);
         if (blas == m_BlasByMeshIndex.end() || !blas->second.Ready)
             continue;
-        const MeshGeometryDescGPU row = MakeGeometryDescGPU(blas->second.Geometry, blas->second.UV0OffsetBytes);
+        const MeshGeometryDescGPU row = MakeGeometryDescGPU(
+            blas->second.Geometry, blas->second.UV0OffsetBytes, blas->second.NormalOffsetBytes);
         auto [it, inserted] = m_AttributeRows.try_emplace(derived, row);
         if (!inserted && std::memcmp(&it->second, &row, sizeof(row)) != 0)
         {
@@ -225,6 +235,7 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
                 row.FirstIndex        = entry.firstIndex;
                 row.IndexKind         = entry.indexType;
                 row.UV0OffsetBytes    = CoreVertexUV0Offset(entry.vertexFlags);
+                row.NormalOffsetBytes = CoreVertexNormalOffset(entry.vertexFlags);
                 if (row.VertexAddress == 0 || row.IndexAddress == 0)
                     return;
                 auto [it, inserted] = m_AttributeRows.try_emplace(entry.gpuMeshIndex, row);
@@ -286,7 +297,8 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
                 return;
             }
             MeshBlas blas;
-            blas.UV0OffsetBytes = CoreVertexUV0Offset(entry.vertexFlags);
+            blas.UV0OffsetBytes    = CoreVertexUV0Offset(entry.vertexFlags);
+            blas.NormalOffsetBytes = CoreVertexNormalOffset(entry.vertexFlags);
             blas.Handle   = handle;
             blas.Address  = m_Backend->GetBlasDeviceAddress(handle);
             blas.Ready    = false;
@@ -535,7 +547,8 @@ Rendering::BufferHandle SceneAccelerationStructureService::PublishMeshGeometry()
         {
             if (!blas.Ready || meshIndex >= m_MeshGeometryCapacity)
                 continue;  // meshIndex >= capacity: unreachable given the sizing above, but never trust it blind
-            const MeshGeometryDescGPU desc2 = MakeGeometryDescGPU(blas.Geometry, blas.UV0OffsetBytes);
+            const MeshGeometryDescGPU desc2 =
+                MakeGeometryDescGPU(blas.Geometry, blas.UV0OffsetBytes, blas.NormalOffsetBytes);
             std::memcpy(static_cast<MeshGeometryDescGPU*>(m_MeshGeometryMapped) + meshIndex, &desc2,
                         sizeof(MeshGeometryDescGPU));
             m_MeshGeometryPublished[meshIndex] = true;
@@ -557,7 +570,8 @@ Rendering::BufferHandle SceneAccelerationStructureService::PublishMeshGeometry()
             continue;
         if (meshIndex >= m_MeshGeometryCapacity)
             continue;  // unreachable given the sizing above; never trust it blind
-        const MeshGeometryDescGPU desc = MakeGeometryDescGPU(blas.Geometry, blas.UV0OffsetBytes);
+        const MeshGeometryDescGPU desc =
+            MakeGeometryDescGPU(blas.Geometry, blas.UV0OffsetBytes, blas.NormalOffsetBytes);
         std::memcpy(static_cast<MeshGeometryDescGPU*>(m_MeshGeometryMapped) + meshIndex, &desc,
                     sizeof(MeshGeometryDescGPU));
         m_MeshGeometryPublished[meshIndex] = true;

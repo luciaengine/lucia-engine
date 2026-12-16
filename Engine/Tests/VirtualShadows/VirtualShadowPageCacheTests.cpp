@@ -532,5 +532,94 @@ TEST(VirtualShadowPageCacheTests, CoarsestDemandedDirectionalPagesResidentHonors
     EXPECT_TRUE(VirtualShadowDirectionalCoarsestDemandedLevelResident(overBudget));
 }
 
+TEST(VirtualShadowPageCacheTests, RetirementReserveScalesWithInFlightFramesAndPoolCap)
+{
+    EXPECT_EQ(VirtualShadowRetirementReserve(0, 3), 0u);
+    EXPECT_EQ(VirtualShadowRetirementReserve(1, 3), 0u);
+    EXPECT_EQ(VirtualShadowRetirementReserve(2048, 0), 0u);
+
+    EXPECT_EQ(VirtualShadowRetirementReserve(2048, 3), 96u);
+    EXPECT_EQ(VirtualShadowRetirementReserve(2048, 2), 72u);
+    EXPECT_EQ(VirtualShadowRetirementReserve(64, 3), 16u);
+}
+
+TEST(VirtualShadowPageCacheTests, RetirementReserveKeepsCoarsestDirectionalPagesResidentUnderOverflowChurn)
+{
+    constexpr uint32_t kPoolTiles = 256;
+    constexpr uint32_t kFramesInFlight = 3;
+    constexpr int64_t kCoarseCount = 64;
+    constexpr int64_t kFineCount = 320;
+    const uint32_t reserve = VirtualShadowRetirementReserve(kPoolTiles, kFramesInFlight);
+    ASSERT_GT(reserve, 0u);
+
+    VirtualShadowPageCache cache(kPoolTiles);
+    std::vector<uint64_t> tileLastUse(kPoolTiles, 0);
+    std::vector<std::optional<VirtualShadowPage>> tilePage(kPoolTiles);
+
+    auto buildDemand = [](int64_t coarseStart, int64_t fineStart) {
+        std::vector<VirtualShadowPage> demand;
+        demand.reserve(kCoarseCount + kFineCount);
+        for (int64_t i = 0; i < kCoarseCount; ++i)
+            demand.push_back({1, VirtualShadowLight::Directional, 3, 0, coarseStart + i, 0});
+        for (int64_t i = 0; i < kFineCount; ++i)
+            demand.push_back({1, VirtualShadowLight::Directional, 0, 0, fineStart + i, 1});
+        return demand;
+    };
+
+    uint64_t frame = 1;
+    const auto advanceFrame = [&](const std::vector<VirtualShadowPage>& demand) {
+        const uint64_t completed = frame > kFramesInFlight ? frame - kFramesInFlight : 0;
+        const auto rows = cache.Plan(demand, frame, completed, reserve);
+        uint32_t rendered = 0;
+        uint32_t unrendered = 0;
+        for (const auto& row : rows)
+        {
+            if (row.Tile == kUnmappedShadowPage)
+                continue;
+            if (row.Tile >= kPoolTiles)
+            {
+                ADD_FAILURE() << "tile index out of range at frame " << frame << ": " << row.Tile;
+                continue;
+            }
+            if (tilePage[row.Tile] != row.Page)
+            {
+                EXPECT_LE(tileLastUse[row.Tile], completed) << "overwrote in-flight tile at frame " << frame;
+                tilePage[row.Tile] = row.Page;
+            }
+            tileLastUse[row.Tile] = frame;
+            if (row.NeedsRender)
+            {
+                ++unrendered;
+                if (rendered < kVirtualShadowPageRenderBudget)
+                {
+                    ++rendered;
+                    EXPECT_TRUE(cache.MarkRendered(row));
+                }
+            }
+        }
+        EXPECT_LE(unrendered, kVirtualShadowPageRenderBudget) << "frame " << frame;
+        ++frame;
+        return rows;
+    };
+
+    // Warm up the static overflowing demand until every coarsest page is resident and rendered.
+    const auto warmupDemand = buildDemand(0, 0);
+    for (uint32_t step = 0; step < 16; ++step)
+        advanceFrame(warmupDemand);
+    ASSERT_TRUE(VirtualShadowDirectionalCoarsestDemandedLevelResident(advanceFrame(warmupDemand)));
+
+    // Steady-state churn matching Forest/canopy: new L3 edge pages arrive while overflowing L0 churns.
+    int64_t coarseStart = 0;
+    int64_t fineStart = 0;
+    for (uint32_t step = 0; step < 30; ++step)
+    {
+        coarseStart += 2;
+        fineStart += 32;
+        const auto rows = advanceFrame(buildDemand(coarseStart, fineStart));
+        EXPECT_TRUE(VirtualShadowDirectionalCoarsestDemandedLevelResident(rows))
+            << "coarsest directional pages dropped residency during steady-state overflow at step " << step;
+    }
+}
+
 } // namespace
 } // namespace GameEngine::Engine::Renderer

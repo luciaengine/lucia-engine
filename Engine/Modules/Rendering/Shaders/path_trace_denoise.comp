@@ -1,0 +1,331 @@
+#version 460
+
+// Edge-Avoiding A-Trous Wavelet Denoiser for Native Lucia Hardware Path Tracing.
+// Preserves sky/atmosphere/ocean background pixels verbatim from uSourceHdr and
+// writes pre-exposed linear HDR radiance into uOutputHdr on the final pass.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#define GE_EXPOSURE_HISTORY_BINDING 5
+#define GE_EXPOSURE_HISTORY_NAME uExposure
+#include "Includes/exposure_history.glsl"
+
+layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
+{
+    uvec4 uDims;   // x = width, y = height, z = stepSize, w = 0
+    uvec4 uFlags;  // x = isFirstPass, y = isFinalPass, z = passIndex, w = cameraMoved
+    vec4  uParams; // x = denoiseStrength, y = 0, z = 0, w = 0
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer PtDenoiseIn   { vec4 ge_dnIn[]; };
+layout(std430, set = 0, binding = 2) readonly buffer PtGuide       { vec4 ge_dnGuide[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer PtDenoiseOut { vec4 ge_dnOut[]; };
+
+layout(set = 0, binding = 4) uniform sampler2D uSourceHdr;
+// binding = 5 declared by exposure_history.glsl (uExposure)
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D uOutputHdr;
+layout(std430, set = 0, binding = 7) readonly buffer PtMoments     { vec4 ge_dnMoments[]; };
+
+float Luminance(vec3 c)
+{
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+float ReadDepthClamped(ivec2 coord, ivec2 dims)
+{
+    ivec2 c = clamp(coord, ivec2(0), dims - ivec2(1));
+    uint idx = uint(c.y * dims.x + c.x);
+    return ge_dnGuide[idx * 2u].w;
+}
+
+float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo)
+{
+    float sumL = 0.0;
+    float sumL2 = 0.0;
+    float cnt = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            ivec2 q = p + ivec2(dx, dy);
+            if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                continue;
+            uint qIdx = uint(q.y * dims.x + q.x);
+            vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+            vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+            if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qg1.xyz) < 0.18)
+            {
+                float lum = Luminance(ge_dnIn[qIdx].rgb);
+                sumL += lum;
+                sumL2 += lum * lum;
+                cnt += 1.0;
+            }
+        }
+    }
+    if (cnt < 2.0)
+        return 0.25;
+    float mean = sumL / cnt;
+    return max(0.0, (sumL2 / cnt) - mean * mean);
+}
+
+float FilteredVariance3x3(ivec2 p, ivec2 dims)
+{
+    const float kG[2] = float[2](0.25, 0.125);
+    float sumV = 0.0;
+    float sumW = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), dims - ivec2(1));
+            uint qIdx = uint(q.y * dims.x + q.x);
+            float w = kG[abs(dx)] * kG[abs(dy)];
+            sumV += ge_dnIn[qIdx].a * w;
+            sumW += w;
+        }
+    }
+    return sumV / max(1e-5, sumW);
+}
+
+void main()
+{
+    if (gl_GlobalInvocationID.x >= uDims.x || gl_GlobalInvocationID.y >= uDims.y)
+        return;
+
+    ivec2 dims = ivec2(uDims.xy);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    uint pxIdx = uint(p.y * dims.x + p.x);
+
+    vec3 cColor = ge_dnIn[pxIdx].rgb;
+    vec4 cg0 = ge_dnGuide[pxIdx * 2u + 0u];
+    vec4 cg1 = ge_dnGuide[pxIdx * 2u + 1u];
+    vec3 cN = cg0.xyz;
+    float cDepth = cg0.w;
+    vec3 cAlbedo = cg1.xyz;
+    float cRough = cg1.w;
+
+    vec4 mom = ge_dnMoments[pxIdx];
+    float histLen = max(1.0, mom.z);
+
+    float cVar = 0.0;
+    if (cDepth > 0.0)
+    {
+        if (uFlags.x != 0u)
+        {
+            float temporalVar = max(0.0, mom.y - mom.x * mom.x);
+            if (histLen < 4.0)
+            {
+                float spatialVar = EstimateSpatialVariance(p, dims, cN, cAlbedo);
+                cVar = mix(spatialVar, temporalVar, clamp((histLen - 1.0) / 3.0, 0.0, 1.0));
+            }
+            else
+            {
+                cVar = temporalVar;
+            }
+        }
+        else
+        {
+            cVar = FilteredVariance3x3(p, dims);
+        }
+    }
+
+    vec3 filtered = cColor;
+    float outVar = cVar;
+
+    if (cDepth > 0.0 && uParams.x > 1e-4)
+    {
+        if (uFlags.x != 0u && cRough > 0.22 && histLen < 6.0)
+        {
+            const ivec2 cardOffsets[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+            float sumCardLum = 0.0;
+            uint validCard = 0u;
+            for (int ci = 0; ci < 4; ++ci)
+            {
+                ivec2 qp = p + cardOffsets[ci];
+                if (qp.x < 0 || qp.y < 0 || qp.x >= dims.x || qp.y >= dims.y)
+                    continue;
+                uint qIdx = uint(qp.y * dims.x + qp.x);
+                vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.9 && length(cAlbedo - qg1.xyz) < 0.15)
+                {
+                    sumCardLum += Luminance(ge_dnIn[qIdx].rgb);
+                    validCard++;
+                }
+            }
+            if (validCard >= 3u)
+            {
+                float cLumCard = Luminance(cColor);
+                float avgCardLum = sumCardLum / float(validCard);
+                float maxAllowed = 3.0 * avgCardLum + 0.5;
+                if (cLumCard > maxAllowed && cLumCard > 1e-4)
+                    cColor *= (maxAllowed / cLumCard);
+            }
+        }
+
+        float zL = ReadDepthClamped(p - ivec2(1, 0), dims);
+        float zR = ReadDepthClamped(p + ivec2(1, 0), dims);
+        float zD = ReadDepthClamped(p - ivec2(0, 1), dims);
+        float zU = ReadDepthClamped(p + ivec2(0, 1), dims);
+
+        float dZx = (zL > 0.0 && zR > 0.0) ? (0.5 * abs(zR - zL))
+                  : (zL > 0.0)             ? abs(cDepth - zL)
+                  : (zR > 0.0)             ? abs(zR - cDepth)
+                                           : (0.02 * cDepth);
+        float dZy = (zD > 0.0 && zU > 0.0) ? (0.5 * abs(zU - zD))
+                  : (zD > 0.0)             ? abs(cDepth - zD)
+                  : (zU > 0.0)             ? abs(zU - cDepth)
+                                           : (0.02 * cDepth);
+
+        float cLum = Luminance(cColor);
+        float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
+        float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
+        float stdDev = sqrt(max(cVar, 0.0));
+        float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper);
+
+        if (cRough < 0.22)
+        {
+            // Glossy / metallic surfaces: tight 3x3 edge-preserving filter only on pass 0
+            // while temporal history is young, so moving mirrors stay crisp without fireflies.
+            if (uFlags.x != 0u && cRough >= 0.02 && histLen < 12.0)
+            {
+                vec3 sumColor = cColor;
+                float sumW = 1.0;
+                float sumV = cVar;
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    for (int dx = -1; dx <= 1; ++dx)
+                    {
+                        if (dx == 0 && dy == 0)
+                            continue;
+                        ivec2 q = p + ivec2(dx, dy);
+                        if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                            continue;
+                        uint qIdx = uint(q.y * dims.x + q.x);
+                        vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                        vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                        float nDot = dot(cN, qg0.xyz);
+                        if (qg0.w <= 0.0 || nDot <= 0.96 || abs(cRough - qg1.w) > 0.12)
+                            continue;
+                        vec3 qColor = ge_dnIn[qIdx].rgb;
+                        float qLum = Luminance(qColor);
+                        float wN = exp(-max(0.0, 1.0 - nDot) / 0.015);
+                        float expectedDz = abs(float(dx)) * dZx + abs(float(dy)) * dZy + 0.01 * cDepth + 0.005;
+                        float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
+                        float wL = exp(-abs(cLum - qLum) / max(0.08, sigmaL * 0.75));
+                        float w = wN * wZ * wL * 0.65;
+                        sumColor += qColor * w;
+                        sumV += ge_dnIn[qIdx].a * w * w;
+                        sumW += w;
+                    }
+                }
+                filtered = sumColor / sumW;
+                outVar = sumV / max(1e-6, sumW * sumW);
+            }
+            else if (cRough >= 0.12)
+            {
+                const float kKernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+                int stepSize = int(max(1u, uDims.z));
+                float wCenter = kKernel[0] * kKernel[0];
+                vec3 sumColor = cColor * wCenter;
+                float sumWeight = wCenter;
+                float sumVar = cVar * wCenter * wCenter;
+                float specScale = smoothstep(0.10, 0.24, cRough);
+
+                for (int dy = -2; dy <= 2; ++dy)
+                {
+                    for (int dx = -2; dx <= 2; ++dx)
+                    {
+                        if (dx == 0 && dy == 0)
+                            continue;
+                        ivec2 q = p + ivec2(dx, dy) * stepSize;
+                        if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                            continue;
+                        uint qIdx = uint(q.y * dims.x + q.x);
+                        vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                        vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                        if (qg0.w <= 0.0 || qg1.w < 0.10)
+                            continue;
+                        float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
+                        vec4 qIn = ge_dnIn[qIdx];
+                        float qLum = Luminance(qIn.rgb);
+                        float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.03);
+                        float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
+                        float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.5));
+                        float wA = exp(-length(cAlbedo - qg1.xyz) / 0.12);
+                        float wL = exp(-abs(cLum - qLum) / max(0.04, sigmaL * specScale));
+                        float w = kW * wN * wZ * wA * wL * specScale;
+                        sumColor += qIn.rgb * w;
+                        sumVar += qIn.a * w * w;
+                        sumWeight += w;
+                    }
+                }
+                filtered = sumColor / max(1e-6, sumWeight);
+                outVar = sumVar / max(1e-6, sumWeight * sumWeight);
+            }
+        }
+        else
+        {
+            const float kKernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+            int stepSize = int(max(1u, uDims.z));
+            float wCenter = kKernel[0] * kKernel[0];
+            vec3 sumColor = cColor * wCenter;
+            float sumWeight = wCenter;
+            float sumVar = cVar * wCenter * wCenter;
+
+            for (int dy = -2; dy <= 2; ++dy)
+            {
+                for (int dx = -2; dx <= 2; ++dx)
+                {
+                    if (dx == 0 && dy == 0)
+                        continue;
+
+                    ivec2 q = p + ivec2(dx, dy) * stepSize;
+                    if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                        continue;
+
+                    uint qIdx = uint(q.y * dims.x + q.x);
+                    vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
+                    vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
+                    float qDepth = qg0.w;
+                    float qSpec = smoothstep(0.10, 0.24, qg1.w);
+                    if (qDepth <= 0.0 || qSpec <= 1e-3)
+                        continue;
+
+                    float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
+                    vec4 qIn = ge_dnIn[qIdx];
+                    float qLum = Luminance(qIn.rgb);
+
+                    float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.05);
+                    float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
+                    float wZ = exp(-abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5));
+                    float wA = exp(-length(cAlbedo - qg1.xyz) / 0.12);
+                    float wL = exp(-abs(cLum - qLum) / sigmaL);
+
+                    float w = kW * wN * wZ * wA * wL * qSpec;
+                    sumColor += qIn.rgb * w;
+                    sumVar += qIn.a * w * w;
+                    sumWeight += w;
+                }
+            }
+
+            filtered = sumColor / max(1e-6, sumWeight);
+            outVar = sumVar / max(1e-6, sumWeight * sumWeight);
+        }
+    }
+
+    ge_dnOut[pxIdx] = vec4(filtered, outVar);
+
+    if (uFlags.y != 0u)
+    {
+        if (cDepth <= 0.0)
+        {
+            imageStore(uOutputHdr, p, texelFetch(uSourceHdr, p, 0));
+        }
+        else
+        {
+            vec3 hdr = filtered * GE_PreExposure();
+            imageStore(uOutputHdr, p, vec4(hdr, 1.0));
+        }
+    }
+}

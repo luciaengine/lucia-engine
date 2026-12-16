@@ -100,6 +100,7 @@ ParticlePlayback: game data, a full mirror
 ParticleRenderer: game data, a full mirror
 ParticleSubEmitter: element struct, mirrored inside its owner
 ParticleWorldSettings: game data, a full mirror
+PathTracingEffect: game data, a full mirror
 PlanarReflection: game data, a full mirror
 PolyhavenPlaceholder: editor-only, no mirror (@ge-editor-only)
 PostProcessVolume: game data, a full mirror

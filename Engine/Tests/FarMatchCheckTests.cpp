@@ -925,4 +925,17 @@ TEST(FarMatchCheck, FarImpostorTightCardCropUsesProjectedHalfExtents)
     EXPECT_NE(code.find("dot(abs(card[2]), halfExt)"), std::string::npos);
     EXPECT_NE(code.find("eyeDist > radius"), std::string::npos);
 }
+
+TEST(FarMatchCheck, FarImpostorUsesThinShellParallaxMarchWithCoverageOncePerCrossing)
+{
+    const std::string code = LoadStrippedFarImpostorShader();
+    ASSERT_FALSE(code.empty());
+
+    EXPECT_NE(code.find("kFarShellDepth"), std::string::npos);
+    EXPECT_NE(code.find("FarMarchShellCoverage"), std::string::npos);
+    EXPECT_NE(code.find("FarMarchFrame"), std::string::npos);
+    EXPECT_NE(code.find("if (inside || i == 0)"), std::string::npos);
+    EXPECT_NE(code.find("0.5 * (lo + hi)"), std::string::npos);
+    EXPECT_NE(code.find("if (!stochastic || col.a > threshold)"), std::string::npos);
+}
 #endif

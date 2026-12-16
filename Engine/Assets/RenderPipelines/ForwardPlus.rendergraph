@@ -260,6 +260,13 @@
       "type": "ScreenSpaceReflections"
     },
     {
+      "enabled": true,
+      "id": "PathTracing",
+      "input": "HDRSSSR",
+      "output": "HDRPathTrace",
+      "type": "PathTracing"
+    },
+    {
       "alphaBlend": true,
       "bufferUsages": {
         "ClusterBuffer": "StorageRead",
@@ -286,7 +293,7 @@
         "uSkyBackdrop": "heightFogSkyColorActive"
       },
       "inputs": {
-        "uSceneColor": "HDRSSSR",
+        "uSceneColor": "HDRPathTrace",
         "uDepth": "View.DepthResolved",
         "uSkyBackdrop": "SkyBackdrop"
       },
@@ -2969,6 +2976,20 @@
       ]
     },
     "HDRSSSR": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRPathTrace": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

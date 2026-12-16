@@ -38,8 +38,9 @@ struct FarFormPreviews::Job
     GUID Model;
     FarCombination Combination;
     std::vector<uint8> Rgba;
-    // The side of the decoded level in texels; 0 when the file did not read or decode.
-    uint32 Side = 0;
+    // The dimensions of the decoded level in texels; 0 when the file did not read or decode.
+    uint32 Width = 0;
+    uint32 Height = 0;
     // What the file holds, for the preview's caption.
     uint32 FrameCount = 0;
     uint32 FrameSize = 0;
@@ -54,10 +55,11 @@ struct FarFormPreviews::Preview
     JobSystem::TaskHandle Task;
     // The decode of Wanted failed; it is not tried again until the file changes.
     bool Failed = false;
-    // The made preview, its texture and the texture's side.
+    // The made preview, its texture and the texture's extent.
     FarFormPreview Made;
     Rendering::TextureHandle Texture;
-    uint32 Side = 0;
+    uint32 Width = 0;
+    uint32 Height = 0;
 };
 
 FarFormPreviews::FarFormPreviews(Engine::Renderer::RenderServices& services) : m_Services(&services)
@@ -98,7 +100,8 @@ const FarFormPreview& FarFormPreviews::Update(uint64 identity, const std::filesy
             preview.Made = {std::format("far-form-preview/{}", PathToUtf8(preview.Wanted.stem())), preview.Wanted,
                             decoded.FrameCount, decoded.FrameSize, decoded.FileBytes};
             preview.Texture = texture;
-            preview.Side = decoded.Side;
+            preview.Width = decoded.Width;
+            preview.Height = decoded.Height;
         }
         preview.Task = {};
         preview.Decode.reset();
@@ -147,7 +150,7 @@ void FarFormPreviews::Bind(uint64 windowId, UIManager& ui)
     for (const auto& [identity, preview] : m_Previews)
         if (preview->Texture.IsValid() && !Holds(window, preview->Texture))
         {
-            ui.SetExternalTexture(preview->Made.Name, preview->Texture, preview->Side, preview->Side,
+            ui.SetExternalTexture(preview->Made.Name, preview->Texture, preview->Width, preview->Height,
                                   UI::UITextureSpace::SrgbAuthored());
             window.Bound.push_back({preview->Made.Name, preview->Texture});
         }
@@ -170,18 +173,22 @@ void FarFormPreviews::Decode(Job& job)
     FarFormFile file;
     if (ReadFarFormFile(job.File, job.Model, job.Combination, nullptr, file) != FarFormStatus::Hit)
         return;
-    uint64 side = static_cast<uint64>(file.Layout.FrameCount) * file.Layout.FrameSize;
+    uint64 width = static_cast<uint64>(file.Layout.FrameCount) * file.Layout.EffectiveFrameWidth();
+    uint64 height = static_cast<uint64>(file.Layout.FrameCount) * file.Layout.EffectiveFrameHeight();
     uint32 level = 0;
-    while (side > kPreviewSide && level + 1 < file.Maps.Map0.size())
+    while (std::max(width, height) > kPreviewSide && level + 1 < file.Maps.Map0.size())
     {
-        side /= 2u;
+        width /= 2u;
+        height /= 2u;
         ++level;
     }
     const Vector<uint8>& blocks = file.Maps.Map0[level];
-    const uint32 texels = static_cast<uint32>(side);
-    if (!DecodeBlockPayloadRGBA8(TextureFormat::BC7, texels, texels, blocks.data(), blocks.size(), job.Rgba))
+    const uint32 texelW = static_cast<uint32>(width);
+    const uint32 texelH = static_cast<uint32>(height);
+    if (!DecodeBlockPayloadRGBA8(TextureFormat::BC7, texelW, texelH, blocks.data(), blocks.size(), job.Rgba))
         return;
-    job.Side = texels;
+    job.Width = texelW;
+    job.Height = texelH;
     job.FrameCount = file.Layout.FrameCount;
     job.FrameSize = file.Layout.FrameSize;
     std::error_code sizeError;
@@ -191,9 +198,9 @@ void FarFormPreviews::Decode(Job& job)
 
 Rendering::TextureHandle FarFormPreviews::MakeTexture(const Job& job) const
 {
-    if (job.Side == 0)
+    if (job.Width == 0 || job.Height == 0)
         return {};
-    const Rendering::TextureMipUploadEntry level{job.Rgba.data(), job.Rgba.size(), job.Side, job.Side};
+    const Rendering::TextureMipUploadEntry level{job.Rgba.data(), job.Rgba.size(), job.Width, job.Height};
     std::string refusal;
     const Rendering::TextureHandle texture = m_Services->Textures().CreateTextureFromMips(
         Rendering::TextureFormat::RGBA8_SRGB, std::span(&level, 1), kPreviewDebugName, refusal);

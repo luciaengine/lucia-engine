@@ -464,6 +464,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/DebandEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/VignetteEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/ShadowSettingsEffectInspector.cpp
+	Source/Inspectors/PostProcessEffects/PathTracingEffectInspector.cpp
 	Source/Inspectors/AtmosphericCloudLayerInspector.cpp
 	Source/Inspectors/VolumetricCloudsInspector.cpp
 	Source/Inspectors/PostProcessEffects/VolumetricFogEffectInspector.cpp

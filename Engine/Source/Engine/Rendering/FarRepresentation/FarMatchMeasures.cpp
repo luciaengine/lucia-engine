@@ -156,10 +156,21 @@ float ThinPartsKept(const FarResolvedImage& reference, const FarResolvedImage& c
 
 } // namespace
 
-FarResolvedImage::FarResolvedImage(uint32 size)
-    : Size(size), Coverage(size * size, 0.0f), LinearColor(size * size), Normal(size * size), MeanNormal(size * size),
-      Depth(size * size, 1.0f), Roughness(size * size, 1.0f), Occlusion(size * size, 1.0f),
-      Transmission(size * size, 0.0f), DiffuseShare(size * size)
+FarResolvedImage::FarResolvedImage(uint32 width, uint32 height)
+    : Size(std::max(width, height)), Width(width), Height(height),
+      Coverage(static_cast<std::size_t>(width) * height, 0.0f),
+      LinearColor(static_cast<std::size_t>(width) * height),
+      Normal(static_cast<std::size_t>(width) * height),
+      MeanNormal(static_cast<std::size_t>(width) * height),
+      Depth(static_cast<std::size_t>(width) * height, 1.0f),
+      Roughness(static_cast<std::size_t>(width) * height, 1.0f),
+      Occlusion(static_cast<std::size_t>(width) * height, 1.0f),
+      Transmission(static_cast<std::size_t>(width) * height, 0.0f),
+      DiffuseShare(static_cast<std::size_t>(width) * height)
+{
+}
+
+FarResolvedImage::FarResolvedImage(uint32 size) : FarResolvedImage(size, size)
 {
 }
 
@@ -176,23 +187,24 @@ float FoldFarNormalVariance(float roughness, float meanLength)
     return std::min(1.0f, std::sqrt(roughness * roughness + variance));
 }
 
-FarResolvedImage ResolveFarCapture(const FarCaptureSamples& samples, uint32 originX, uint32 originY, uint32 size,
-                                   const FarFrameAxes& axes)
+FarResolvedImage ResolveFarCapture(const FarCaptureSamples& samples, uint32 originX, uint32 originY, uint32 width,
+                                   uint32 height, const FarFrameAxes& axes)
 {
     const std::size_t lastSample =
-        static_cast<std::size_t>(originY + size * kFarCaptureSupersample - 1u) * samples.Width + originX +
-        size * kFarCaptureSupersample - 1u;
+        static_cast<std::size_t>(originY + height * kFarCaptureSupersample - 1u) * samples.Width + originX +
+        width * kFarCaptureSupersample - 1u;
     const bool surfaces = !samples.NormalDepth.empty() || !samples.Surface.empty();
-    assert(size == 0 || (originX + size * kFarCaptureSupersample <= samples.Width &&
-                         (lastSample + 1u) * kChannels <= samples.Color.size() &&
-                         (!surfaces || ((lastSample + 1u) * kChannels <= samples.Surface.size() &&
-                                        (lastSample + 1u) * kHalfBytesPerSample <= samples.NormalDepth.size()))));
+    assert(width == 0 || height == 0 ||
+           (originX + width * kFarCaptureSupersample <= samples.Width &&
+            (lastSample + 1u) * kChannels <= samples.Color.size() &&
+            (!surfaces || ((lastSample + 1u) * kChannels <= samples.Surface.size() &&
+                           (lastSample + 1u) * kHalfBytesPerSample <= samples.NormalDepth.size()))));
     (void)lastSample;
 
-    FarResolvedImage image(size);
+    FarResolvedImage image(width, height);
     const Vector3 fallbackNormal = axes.Forward * -1.0f;
-    for (uint32 y = 0; y < size; ++y)
-        for (uint32 x = 0; x < size; ++x)
+    for (uint32 y = 0; y < height; ++y)
+        for (uint32 x = 0; x < width; ++x)
         {
             Vector3 linearColor, normal;
             float depth = 0.0f, roughness = 0.0f, occlusion = 0.0f, transmission = 0.0f;
@@ -231,7 +243,7 @@ FarResolvedImage ResolveFarCapture(const FarCaptureSamples& samples, uint32 orig
                     occlusion += alpha * static_cast<float>(samples.Surface[sample * kChannels + 2]) / kUnorm8Max;
                     transmission += alpha * static_cast<float>(samples.Surface[sample * kChannels + 3]) / kUnorm8Max;
                 }
-            const uint32 index = y * size + x;
+            const uint32 index = y * width + x;
             image.Normal[index] = fallbackNormal;
             image.MeanNormal[index] = fallbackNormal;
             if (covered <= 0.0f)
@@ -252,6 +264,12 @@ FarResolvedImage ResolveFarCapture(const FarCaptureSamples& samples, uint32 orig
                                          diffuse.Front * weight};
         }
     return image;
+}
+
+FarResolvedImage ResolveFarCapture(const FarCaptureSamples& samples, uint32 originX, uint32 originY, uint32 size,
+                                   const FarFrameAxes& axes)
+{
+    return ResolveFarCapture(samples, originX, originY, size, size, axes);
 }
 
 float FarMatchScore::NormalResponseDifference() const

@@ -9,6 +9,7 @@
 #include "FarRepresentationCacheDetail.h"
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/SharedFileRead.h"
+#include "Mathematics/Geometry.h"
 #include "Mathematics/Vector3.h"
 #include "Types/Fnv1a.h"
 #include "Types/StringUtils.h"
@@ -35,7 +36,8 @@ namespace
 // "GEFR": GameEngine far representation, so a hex dump reads G-E-F-R.
 constexpr uint32 kFarFormMagic = 0x47454652u;
 // Bump when the byte layout changes; the bake's output version is kFarBakeVersion.
-constexpr uint32 kFarFormFormatVersion = 9u;
+constexpr uint32 kFarFormFormatVersion = 10u;
+constexpr uint32 kFarFormCompatFormatVersionV9 = 9u;
 constexpr uint32 kFarFormCompatFormatVersion = 8u;
 // The 26 directions from a cube's center to its faces, edges and corners. They are not normalized: a vertex's reach
 // along one direction is compared only with the reach of other vertices along the same direction.
@@ -212,27 +214,84 @@ bool ReadMatchRecord(const uint8* data, std::size_t size, std::size_t& cursor, F
     return IsValidMatchRecord(record);
 }
 
+// Minimum cropped frame side when FrameSize >= 16, keeping at least 3 mip levels (16, 8, 4).
+// Rectangular frame cropping adapted from SamG-Coder/SmartImposter (MIT License; see THIRD_PARTY_NOTICES.md).
+constexpr uint32 kMinCroppedFrameSide = 16u;
+// Reference axis switch matching FarFrameGrid.h / octahedral_frames.glsl.
+constexpr float kFrameUpReferenceLimit = 0.999f;
+// Two texels of filter gutter on each side (+4 texels total per axis).
+constexpr float kFilterGutterTexelsTotal = 4.0f;
+
 } // namespace
+
+FarCroppedFrameDimensions ComputeFarCroppedFrameDimensions(uint32 frameSize, uint32 frameCount, float sphereRadius,
+                                                           float maxHorizRadius, float maxVertExtent)
+{
+    if (frameSize < kFarFormSmallestFrameSize || !std::has_single_bit(frameSize) || frameCount < 2u ||
+        !(sphereRadius > 0.0f) || !std::isfinite(maxHorizRadius) || !std::isfinite(maxVertExtent) ||
+        (maxHorizRadius <= 0.0f && maxVertExtent <= 0.0f))
+        return {frameSize, frameSize};
+
+    const float clampedHoriz = std::max(maxHorizRadius, 0.0f);
+    const float clampedVert = std::max(maxVertExtent, 0.0f);
+    float maxRight = 0.0f;
+    float maxUp = 0.0f;
+    const float count = static_cast<float>(frameCount);
+    for (uint32 row = 0; row < frameCount; ++row)
+        for (uint32 column = 0; column < frameCount; ++column)
+        {
+            const Mathematics::Vector3 direction = Mathematics::OctahedralDecode(
+                Mathematics::Vector2((static_cast<float>(column) + 0.5f) / count,
+                                     (static_cast<float>(row) + 0.5f) / count));
+            const Mathematics::Vector3 forward = direction * -1.0f;
+            const Mathematics::Vector3 reference = std::fabs(forward.y) > kFrameUpReferenceLimit
+                                                       ? Mathematics::Vector3(0.0f, 0.0f, 1.0f)
+                                                       : Mathematics::Vector3(0.0f, 1.0f, 0.0f);
+            const Mathematics::Vector3 right = Mathematics::Vector3::Cross(reference, forward).Normalize();
+            const Mathematics::Vector3 up = Mathematics::Vector3::Cross(forward, right);
+            // Cauchy-Schwarz cylindrical envelope + vertical reach bound.
+            maxRight = std::max(maxRight, std::hypot(right.x, right.z) * clampedHoriz + std::fabs(right.y) * clampedVert);
+            maxUp = std::max(maxUp, std::hypot(up.x, up.z) * clampedHoriz + std::fabs(up.y) * clampedVert);
+        }
+
+    const float frameSizeFloat = static_cast<float>(frameSize);
+    const uint32 minSide = std::min(frameSize, kMinCroppedFrameSide);
+    auto cropAxis = [frameSize, frameSizeFloat, sphereRadius, minSide](float halfExtent)
+    {
+        const uint32 needed = static_cast<uint32>(
+            std::clamp(std::ceil(frameSizeFloat * (halfExtent / sphereRadius) + kFilterGutterTexelsTotal),
+                       static_cast<float>(minSide), frameSizeFloat));
+        return std::clamp(std::bit_ceil(needed), minSide, frameSize);
+    };
+    return {cropAxis(maxRight), cropAxis(maxUp)};
+}
+
+uint32 FarFormMipCount(uint32 frameWidth, uint32 frameHeight)
+{
+    const uint32 minDim = std::min(frameWidth, frameHeight);
+    if (frameWidth < kFarFormSmallestFrameSize || frameHeight < kFarFormSmallestFrameSize ||
+        !std::has_single_bit(frameWidth) || !std::has_single_bit(frameHeight))
+        return 0u;
+    return static_cast<uint32>(std::countr_zero(minDim / kFarFormSmallestFrameSize)) + 1u;
+}
 
 uint32 FarFormMipCount(uint32 frameSize)
 {
-    if (frameSize < kFarFormSmallestFrameSize || !std::has_single_bit(frameSize))
-        return 0u;
-    return static_cast<uint32>(std::countr_zero(frameSize / kFarFormSmallestFrameSize)) + 1u;
+    return FarFormMipCount(frameSize, frameSize);
 }
 
 uint64 FarFormAtlasLevelBytes(const FarFormLayout& layout, uint32 level)
 {
-    const uint64 side = static_cast<uint64>(layout.FrameCount) * (layout.FrameSize >> level);
-    const uint64 blocks = side / kBlockTexels;
-    return blocks * blocks * kWideBlockBytes;
+    const uint64 width = static_cast<uint64>(layout.FrameCount) * (layout.EffectiveFrameWidth() >> level);
+    const uint64 height = static_cast<uint64>(layout.FrameCount) * (layout.EffectiveFrameHeight() >> level);
+    return (width / kBlockTexels) * (height / kBlockTexels) * kWideBlockBytes;
 }
 
 uint64 FarFormTransmissionLevelBytes(const FarFormLayout& layout, uint32 level)
 {
-    const uint64 side = static_cast<uint64>(layout.FrameCount) * (layout.FrameSize >> level);
-    const uint64 blocks = side / kBlockTexels;
-    return blocks * blocks * kBc4BytesPerBlock;
+    const uint64 width = static_cast<uint64>(layout.FrameCount) * (layout.EffectiveFrameWidth() >> level);
+    const uint64 height = static_cast<uint64>(layout.FrameCount) * (layout.EffectiveFrameHeight() >> level);
+    return (width / kBlockTexels) * (height / kBlockTexels) * kBc4BytesPerBlock;
 }
 
 FarFormSwitch MeasureFarFormSwitch(const ModelAsset& model, const FarCombination& combination)
@@ -297,9 +356,14 @@ bool IsValidFarFormLayout(const FarFormLayout& layout)
         std::isfinite(layout.HalfExtents.z) && layout.HalfExtents.x >= 0.0f && layout.HalfExtents.y >= 0.0f &&
         layout.HalfExtents.z >= 0.0f && layout.HalfExtents.x <= extentLimit && layout.HalfExtents.y <= extentLimit &&
         layout.HalfExtents.z <= extentLimit;
+    const uint32 frameWidth = layout.EffectiveFrameWidth();
+    const uint32 frameHeight = layout.EffectiveFrameHeight();
     return layout.FrameCount >= 2u && layout.FrameCount <= kFarFormFrameCount &&
            layout.FrameSize >= kFarFormSmallestFrameSize && layout.FrameSize <= kFarFormLargestFrameSize &&
-           std::has_single_bit(layout.FrameSize) && layout.MipCount == FarFormMipCount(layout.FrameSize) &&
+           std::has_single_bit(layout.FrameSize) && frameWidth >= kFarFormSmallestFrameSize &&
+           frameWidth <= layout.FrameSize && std::has_single_bit(frameWidth) &&
+           frameHeight >= kFarFormSmallestFrameSize && frameHeight <= layout.FrameSize &&
+           std::has_single_bit(frameHeight) && layout.MipCount == FarFormMipCount(frameWidth, frameHeight) &&
            finiteSphere && layout.SphereRadius > 0.0f && validHalfExtents;
 }
 
@@ -345,6 +409,8 @@ uint64 ComputeFarConfigHash(const FarFormLayout& layout, uint64 parseOptionsHash
     uint64 hash = Hashing::kFnv1a64OffsetBasis;
     hash = Hashing::Fnv1a64Value(hash, layout.FrameCount);
     hash = Hashing::Fnv1a64Value(hash, layout.FrameSize);
+    hash = Hashing::Fnv1a64Value(hash, layout.EffectiveFrameWidth());
+    hash = Hashing::Fnv1a64Value(hash, layout.EffectiveFrameHeight());
     hash = Hashing::Fnv1a64Value(hash, kFarAtlasFullSphere);
     hash = Hashing::Fnv1a64Value(hash, kFarBakeVersion);
     hash = Hashing::Fnv1a64Value(hash, ladder.DensityBudget);
@@ -543,6 +609,8 @@ bool WriteFarFormFile(const std::filesystem::path& path, const FarFormFile& file
         WriteScalar(os, file.Layout.HalfExtents.x);
         WriteScalar(os, file.Layout.HalfExtents.y);
         WriteScalar(os, file.Layout.HalfExtents.z);
+        WriteScalar(os, file.Layout.EffectiveFrameWidth());
+        WriteScalar(os, file.Layout.EffectiveFrameHeight());
         WriteMatchRecord(os, file.Match);
         WriteMaps(os, file.Maps.Map0);
         WriteMaps(os, file.Maps.Map1);
@@ -573,7 +641,8 @@ FarFormStatus ParseFarFormHeader(const uint8* data, std::size_t size, std::size_
     uint32 version = 0;
     if (!ReadScalar(data, size, cursor, magic) || magic != kFarFormMagic ||
         !ReadScalar(data, size, cursor, version) ||
-        (version != kFarFormFormatVersion && version != kFarFormCompatFormatVersion))
+        (version != kFarFormFormatVersion && version != kFarFormCompatFormatVersionV9 &&
+         version != kFarFormCompatFormatVersion))
         return FarFormStatus::FormatMismatch;
 
     uint32 materialCount = 0;
@@ -600,7 +669,7 @@ FarFormStatus ParseFarFormHeader(const uint8* data, std::size_t size, std::size_
         !ReadScalar(data, size, cursor, file.Layout.SphereCenter.z) ||
         !ReadScalar(data, size, cursor, file.Layout.SphereRadius))
         return FarFormStatus::Corrupt;
-    if (version == kFarFormFormatVersion)
+    if (version >= kFarFormCompatFormatVersionV9)
     {
         if (!ReadScalar(data, size, cursor, file.Layout.HalfExtents.x) ||
             !ReadScalar(data, size, cursor, file.Layout.HalfExtents.y) ||
@@ -611,6 +680,17 @@ FarFormStatus ParseFarFormHeader(const uint8* data, std::size_t size, std::size_
     {
         file.Layout.HalfExtents = {};
     }
+    if (version >= kFarFormFormatVersion)
+    {
+        if (!ReadScalar(data, size, cursor, file.Layout.FrameWidth) ||
+            !ReadScalar(data, size, cursor, file.Layout.FrameHeight))
+            return FarFormStatus::Corrupt;
+    }
+    else
+    {
+        file.Layout.FrameWidth = file.Layout.FrameSize;
+        file.Layout.FrameHeight = file.Layout.FrameSize;
+    }
     if (!IsValidFarFormLayout(file.Layout) || !ReadMatchRecord(data, size, cursor, file.Match))
         return FarFormStatus::Corrupt;
     return FarFormStatus::Hit;
@@ -619,7 +699,7 @@ FarFormStatus ParseFarFormHeader(const uint8* data, std::size_t size, std::size_
 // The most bytes of a header: the fixed fields, the combination's materials, the key and the layout, then the
 // match record with its largest ladder.
 constexpr std::size_t kFarFormHeadBytes = 2 * sizeof(uint32) + GUID::kSize + sizeof(uint32);
-constexpr std::size_t kFarFormTailBytes = 4 * sizeof(uint64) + 3 * sizeof(uint32) + 7 * sizeof(float);
+constexpr std::size_t kFarFormTailBytes = 4 * sizeof(uint64) + 5 * sizeof(uint32) + 7 * sizeof(float);
 constexpr std::size_t kFarMatchRecordBytes =
     3 * sizeof(float) + 3 * sizeof(uint32) + kFarMatchMaxSizes * (4 * sizeof(float) + 4 * sizeof(uint32));
 

@@ -2187,6 +2187,9 @@ JSValue NativeWebGLBridge::JsSetPathTracing(JSContext* ctx, JSValueConst /*thisV
         s.Accumulate = getBool("accumulate", s.Accumulate);
         s.Exposure = std::max(0.05f, getF32("exposure", s.Exposure));
         s.SkyIntensity = std::max(0.05f, getF32("skyIntensity", s.SkyIntensity));
+        s.Denoise = getBool("denoise", s.Denoise);
+        s.DenoiseStrength = std::clamp(getF32("denoiseStrength", s.DenoiseStrength), 0.0f, 2.0f);
+        s.DenoiseIterations = std::clamp(getU32("denoiseIterations", s.DenoiseIterations), 1u, 5u);
     }
 
     self->m_Renderer->SetPathTracingSettings(s);
@@ -2207,6 +2210,9 @@ JSValue NativeWebGLBridge::JsGetPathTracingStats(JSContext* ctx, JSValueConst /*
     JS_SetPropertyStr(ctx, out, "samples", JS_NewUint32(ctx, samples));
     JS_SetPropertyStr(ctx, out, "maxBounces", JS_NewUint32(ctx, s.MaxBounces));
     JS_SetPropertyStr(ctx, out, "samplesPerPixel", JS_NewUint32(ctx, s.SamplesPerPixel));
+    JS_SetPropertyStr(ctx, out, "denoise", JS_NewBool(ctx, s.Denoise));
+    JS_SetPropertyStr(ctx, out, "denoiseStrength", JS_NewFloat64(ctx, s.DenoiseStrength));
+    JS_SetPropertyStr(ctx, out, "denoiseIterations", JS_NewUint32(ctx, s.DenoiseIterations));
     return out;
 }
 

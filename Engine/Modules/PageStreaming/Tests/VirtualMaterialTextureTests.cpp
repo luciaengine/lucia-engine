@@ -338,3 +338,94 @@ TEST(VirtualMaterialResidencyTest, BudgetFallbackDualAllocationRetirementAndDema
     EXPECT_EQ(1u, reqs[0].Key.MipLevel); // coarser ancestor ranked first
     EXPECT_EQ(0u, reqs[1].Key.MipLevel);
 }
+
+TEST(VirtualMaterialResidencyTest, OnDeviceRebuildClearsStalePublishedSnapshots)
+{
+    const VirtualMaterialEncoding enc = VirtualMaterialEncoding::Rgba8;
+    const VirtualMaterialCookInput input = MakePatternInput(11u, 256u, 256u, enc);
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(input, cooked, err)) << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = enc;
+    budget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 4u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+
+    VirtualMaterialResidencyManager mgr(budget);
+    ASSERT_TRUE(mgr.AdmitBundle(cooked.Header));
+    ASSERT_TRUE(mgr.MarkTailResident(11u, 90u));
+    const std::vector<VirtualMaterialPageKey> feedback{VirtualMaterialPageKey{11u, 1u, 0u, 0u, 0u}};
+    mgr.SubmitFeedbackRequests(feedback, 1.0f);
+    const auto reqs = mgr.BeginFrame(1u);
+    ASSERT_EQ(1u, reqs.size());
+    ASSERT_TRUE(mgr.CompleteUpload(reqs[0].Key, reqs[0].SlotGeneration));
+    mgr.EndFramePublish(1u);
+    EXPECT_NE(kNoPage, mgr.PageTables().Resolve(11u, 0u, 0u, 0u, 1u).PhysicalLayer);
+
+    // After device rebuild, EVERY historical snapshot in the ring must stop reporting
+    // pre-rebuild dead physical layer indices.
+    mgr.OnDeviceRebuild();
+    EXPECT_EQ(kNoPage, mgr.PageTables().Resolve(11u, 0u, 0u, 0u, 1u).PhysicalLayer);
+}
+
+TEST(VirtualMaterialResidencyTest, PackFrameTableWordsAndCancelPendingUploadBehaveDeterministically)
+{
+    const VirtualMaterialEncoding enc = VirtualMaterialEncoding::Rgba8;
+    const VirtualMaterialCookInput inputA = MakePatternInput(30u, 300u, 190u, enc);
+    const VirtualMaterialCookInput inputB = MakePatternInput(12u, 256u, 256u, enc);
+    CookedVirtualMaterialBundle cookedA;
+    CookedVirtualMaterialBundle cookedB;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(inputA, cookedA, err)) << err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(inputB, cookedB, err)) << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = enc;
+    budget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 8u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+
+    VirtualMaterialResidencyManager mgr(budget);
+    ASSERT_TRUE(mgr.AdmitBundle(cookedA.Header));
+    ASSERT_TRUE(mgr.AdmitBundle(cookedB.Header));
+    ASSERT_TRUE(mgr.MarkTailResident(30u, 50u));
+    ASSERT_TRUE(mgr.MarkTailResident(12u, 51u));
+
+    const std::vector<VirtualMaterialPageKey> feedback{
+        VirtualMaterialPageKey{30u, 1u, 0u, 0u, 0u},
+        VirtualMaterialPageKey{12u, 1u, 0u, 0u, 0u},
+    };
+    mgr.SubmitFeedbackRequests(feedback, 1.0f);
+    const auto reqs = mgr.BeginFrame(1u);
+    ASSERT_EQ(2u, reqs.size());
+    EXPECT_NE(kNoPage, reqs[0].PhysicalSlot);
+    EXPECT_NE(kNoPage, reqs[1].PhysicalSlot);
+
+    // Simulate one upload completing and the second aborting before GPU execution.
+    ASSERT_TRUE(mgr.CompleteUpload(reqs[0].Key, reqs[0].SlotGeneration));
+    EXPECT_TRUE(mgr.CancelPendingUpload(reqs[1].Key, reqs[1].SlotGeneration));
+    EXPECT_FALSE(mgr.FindResidentSlot(reqs[1].Key).IsResident());
+    mgr.EndFramePublish(1u);
+
+    std::vector<uint32> frameWords;
+    std::vector<VirtualMaterialPackedBundleRange> ranges;
+    ASSERT_TRUE(mgr.PageTables().PackFrameTableWords(frameWords, ranges, 1u));
+    ASSERT_EQ(2u, ranges.size());
+    EXPECT_EQ(12u, ranges[0].BundleId);
+    EXPECT_EQ(30u, ranges[1].BundleId);
+    EXPECT_EQ(0u, ranges[0].FirstWord);
+    EXPECT_EQ(ranges[0].WordCount, ranges[1].FirstWord);
+    EXPECT_EQ(frameWords.size(), ranges[1].FirstWord + ranges[1].WordCount);
+
+    std::vector<uint32> soloB;
+    std::vector<uint32> soloA;
+    ASSERT_TRUE(mgr.PageTables().PackBundleTableWords(12u, soloB, 1u));
+    ASSERT_TRUE(mgr.PageTables().PackBundleTableWords(30u, soloA, 1u));
+    EXPECT_TRUE(std::equal(soloB.begin(), soloB.end(), frameWords.begin()));
+    EXPECT_TRUE(std::equal(soloA.begin(), soloA.end(),
+                           frameWords.begin() + static_cast<std::ptrdiff_t>(ranges[1].FirstWord)));
+}

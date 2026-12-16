@@ -492,8 +492,9 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
     }
     state.CancelStaleIncarnations(frame);
     state.RemoveCompletedUses(*m_Device);
+    const uint32_t framesInFlight = std::max(1u, m_Device->GetFramesInFlight());
     const auto demand = DecodeVirtualShadowFeedback(state.Words, state.Captured, layout);
-    if (state.Uses.size() >= std::max(1u, m_Device->GetFramesInFlight()) + 2u)
+    if (state.Uses.size() >= framesInFlight + 2u)
         return {};
     const uint64_t completed = state.CompletedSequence();
     const uint64_t sequence = state.TrackUse(frame);
@@ -521,10 +522,12 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
                 ++state.AtlasGeneration;
                 std::ranges::fill(state.Certificates, std::nullopt);
             }
+            const uint32_t retirementReserve = VirtualShadowRetirementReserve(state.PhysicalPages, framesInFlight);
             const auto* work = frame.AllocatePassData<std::vector<VirtualShadowPageWork>>(
-                state.Cache.Plan(demand, sequence, completed));
+                state.Cache.Plan(demand, sequence, completed, retirementReserve));
             frame.MarkOutput(atlas, RenderGraph::RGImageLayout::ShaderReadOnly);
-            state.Plan = {*work, state.PhysicalPages, atlas, physical, state.Generation, state.AtlasGeneration, {}};
+            state.Plan = {*work, state.PhysicalPages - retirementReserve, atlas, physical, state.Generation,
+                          state.AtlasGeneration, {}};
             state.Plan.For.Stamp(frame);
             state.DirectionalPagesResident =
                 state.CapturedSequence > 0 && VirtualShadowDirectionalCoarsestDemandedLevelResident(*work);

@@ -491,6 +491,12 @@ float GE_PreExposure()
 #include "../Includes/gtao_consume.glsl"
 #endif
 
+// Virtual material physical texture arrays and page-table SSBO (set-0 b73..b77). Declared
+// only when VirtualMaterialTextures is active for the view so other passes keep their layout.
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+#include "../Includes/virtual_material_lookup.glsl"
+#endif
+
 // --- Material data ---
 
 // Descriptor indexing does not exist on the compat target; the material

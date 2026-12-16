@@ -288,6 +288,7 @@ void RenderServices::BeginWorldDrawFrame()
     m_WorldRenderContentDigests.Clear();
     m_WorldVolumetricFogVolumes.Clear();
     m_WorldShadowSettings.clear();
+    m_WorldPathTracingSettings.clear();
     m_WorldDrawBuilder.BeginFrame();
 
     // Advance the MeshGPURegistry frame counter so its bucket pools'
@@ -330,6 +331,19 @@ bool RenderServices::HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& fra
 {
     const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId);
     return vfr && vfr->VirtualShadows.IsValid();
+}
+
+void RenderServices::PublishVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame,
+                                                  Rendering::ViewId viewId,
+                                                  const VirtualMaterialViewInputs& inputs)
+{
+    ViewFrameRGFor(frame, viewId).VirtualMaterials = inputs;
+}
+
+bool RenderServices::HasVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
+{
+    const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId);
+    return vfr && vfr->VirtualMaterials.IsValid();
 }
 
 RenderServices::ViewFrameRG::UploadedBuffer RenderServices::UploadCompatInstanceList(

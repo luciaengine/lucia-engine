@@ -3878,3 +3878,111 @@ TEST_F(FarRepresentationGpu, AMatchCheckKeepsRunningForAPartWhenOnlyAnotherMater
         << "the check failed its part for another material's failure: " << steps.Failure;
     m_Services->GetMeshGPURegistry().UnregisterSubmesh({card, 0u});
 }
+
+// Bakes a tall narrow 0.3m x 2.0m capsule with a 4x cropped atlas (FrameWidth = 16, FrameSize = 64), runs the full
+// match check against the real mesh, and verifies the rectangular atlas is 75% smaller and renders accurately.
+TEST_F(FarRepresentationGpu, RectangularAtlasBakeMatchesAndRendersTallNarrowMesh)
+{
+    const Mesh narrowCapsule = PrimitiveGenerator::GenerateCapsule(0.15f, 0.85f);
+
+    MeshGPURegistry& meshes = m_Services->GetMeshGPURegistry();
+    ASSERT_TRUE(meshes.UnregisterSubmesh({m_Model, 0u}));
+    ASSERT_TRUE(meshes.RegisterSubmesh({m_Model, 0u}, narrowCapsule).IsValid());
+
+    const GUID material = RegisterCardMaterial(1.0f);
+    FarRepresentationBaker baker(*m_Services, nullptr);
+    FarBakeRequest request = MakeRequest(material, s_Workspace / "narrow_rect.gefar");
+    request.SwitchSizePx = 32.0f;
+    request.Layout.FrameCount = 8u;
+    request.Layout.FrameSize = 64u;
+    request.Layout.SphereCenter = Mathematics::Vector3(0.0f, 0.0f, 0.0f);
+    request.Layout.SphereRadius = 1.0f;
+    request.Layout.HalfExtents = Mathematics::Vector3(0.15f, 1.0f, 0.15f);
+    const FarCroppedFrameDimensions dims = ComputeFarCroppedFrameDimensions(
+        request.Layout.FrameSize, request.Layout.FrameCount, request.Layout.SphereRadius, 0.15f, 1.0f);
+    ASSERT_EQ(dims.Width, 16u);
+    ASSERT_EQ(dims.Height, 64u);
+    request.Layout.FrameWidth = dims.Width;
+    request.Layout.FrameHeight = dims.Height;
+    request.Layout.MipCount = FarFormMipCount(dims.Width, dims.Height);
+    request.Key.Config = ComputeFarConfigHash(request.Layout, 0u, 0u, kFarMatchLadder, FarLevelReference{});
+
+    baker.Request(request);
+    RunFrames(baker, material, kFullBakeBudget);
+    ASSERT_EQ(baker.GetState(m_Model, request.Combination), FarBakeState::Baked)
+        << baker.GetFailure(m_Model, request.Combination);
+
+    FarFormFile file;
+    ASSERT_EQ(ReadFarFormFile(request.Output, m_Model, request.Combination, &request.Key, file), FarFormStatus::Hit);
+    EXPECT_EQ(file.Layout.EffectiveFrameWidth(), 16u);
+    EXPECT_EQ(file.Layout.EffectiveFrameHeight(), 64u);
+
+    FarFormLayout square = file.Layout;
+    square.FrameWidth = 64u;
+    square.FrameHeight = 64u;
+    square.MipCount = FarFormMipCount(64u);
+    EXPECT_EQ(file.Maps.Map0[0].size(), FarFormAtlasLevelBytes(square, 0u) / 4u);
+
+    const uint32 atlasW = file.Layout.FrameCount * file.Layout.EffectiveFrameWidth();
+    const uint32 atlasH = file.Layout.FrameCount * file.Layout.EffectiveFrameHeight();
+    std::vector<uint8> rgba;
+    ASSERT_TRUE(DecodeBlockPayloadRGBA8(::GameEngine::TextureFormat::BC7, atlasW, atlasH, file.Maps.Map0[0].data(),
+                                        file.Maps.Map0[0].size(), rgba));
+    const uint32 cx = file.Layout.EffectiveFrameWidth() / 2u;
+    const uint32 cy = file.Layout.EffectiveFrameHeight() / 2u;
+    EXPECT_GE(rgba[(cy * atlasW + cx) * 4u + 3u], 128u);
+
+    ASSERT_FALSE(file.Match.Sizes.empty());
+    EXPECT_GE(file.Match.Sizes.front().TolerantOverlap, 0.85f)
+        << "dir=" << file.Match.Sizes.front().TolerantOverlapDirection
+        << " overlap=" << file.Match.Sizes.front().Overlap;
+    EXPECT_LE(std::fabs(file.Match.Sizes.front().Luminance), 0.1f)
+        << "dir=" << file.Match.Sizes.front().LuminanceDirection;
+}
+
+// Bakes a two-clump 3D tree proxy (upper crown sphere + offset stem capsule) and verifies the
+// thin-shell parallax march preserves off-axis silhouette overlap and luminance across all 82 directions.
+TEST_F(FarRepresentationGpu, ThinShellParallaxMarchPreservesMultiClumpSilhouetteAndLighting)
+{
+    const Mesh trunk = PrimitiveGenerator::GenerateCapsule(0.12f, 0.35f);
+    const Mesh crown = PrimitiveGenerator::GenerateSphere(0.42f, 16u, 12u);
+
+    MeshGPURegistry& meshes = m_Services->GetMeshGPURegistry();
+    ASSERT_TRUE(meshes.UnregisterSubmesh({m_Model, 0u}));
+    ASSERT_TRUE(meshes.RegisterSubmesh({m_Model, 0u}, trunk).IsValid());
+    ASSERT_TRUE(meshes.RegisterSubmesh({m_Model, 1u}, crown).IsValid());
+
+    const GUID bark = RegisterCardMaterial(1.0f);
+    const GUID leaves = RegisterCardMaterial(0.75f);
+    const Mathematics::Matrix4x4 trunkTx = Mathematics::MakeTranslation(Mathematics::Vector3(0.0f, -0.35f, 0.0f));
+    const Mathematics::Matrix4x4 crownTx = Mathematics::MakeTranslation(Mathematics::Vector3(0.08f, 0.35f, 0.12f));
+
+    FarRepresentationBaker baker(*m_Services, nullptr);
+    FarBakeRequest request = MakeRequest(bark, s_Workspace / "multi_clump_march.gefar", trunkTx);
+    request.Combination.Materials = {bark, leaves};
+    request.Parts = {FarBakePart{0u, bark, trunkTx}, FarBakePart{1u, leaves, crownTx}};
+    request.SwitchSizePx = 32.0f;
+    request.Layout.FrameCount = 8u;
+    request.Layout.FrameSize = 64u;
+    request.Layout.SphereCenter = Mathematics::Vector3(0.0f, 0.0f, 0.0f);
+    request.Layout.SphereRadius = 0.95f;
+    request.Layout.HalfExtents = Mathematics::Vector3(0.55f, 0.85f, 0.55f);
+    request.Layout.MipCount = FarFormMipCount(request.Layout.FrameSize);
+    request.Key.Identity = ComputeFarIdentityHash(m_Model, request.Combination);
+    request.Key.Config = ComputeFarConfigHash(request.Layout, 0u, 0u, kFarMatchLadder, FarLevelReference{});
+
+    baker.Request(request);
+    RunFramesWhile([&] { return !IsSettled(baker.GetState(m_Model, request.Combination)); },
+                   [&](RenderGraph::RGFrame& frame) { baker.DeclareFrame(frame); }, kFullBakeBudget);
+    ASSERT_EQ(baker.GetState(m_Model, request.Combination), FarBakeState::Baked)
+        << baker.GetFailure(m_Model, request.Combination);
+
+    FarFormFile file;
+    ASSERT_EQ(ReadFarFormFile(request.Output, m_Model, request.Combination, &request.Key, file), FarFormStatus::Hit);
+    ASSERT_FALSE(file.Match.Sizes.empty());
+    EXPECT_GE(file.Match.Sizes.front().TolerantOverlap, 0.85f)
+        << "dir=" << file.Match.Sizes.front().TolerantOverlapDirection
+        << " overlap=" << file.Match.Sizes.front().Overlap;
+    EXPECT_LE(std::fabs(file.Match.Sizes.front().Luminance), 0.15f)
+        << "dir=" << file.Match.Sizes.front().LuminanceDirection;
+}

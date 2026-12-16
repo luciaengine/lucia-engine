@@ -39,6 +39,8 @@
 #include "Engine/Rendering/RTShadowMaskService.h"
 #include "Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowWorldPass.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowWorldPass.h"
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
@@ -1214,6 +1216,8 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
 
     if (vfr && HasKeyword(passKeywords, MaterialKeyword::VirtualShadowMaps))
         BindVirtualShadowInputs(frame, vfr->VirtualShadows, passKeywords, resources);
+    if (vfr && HasKeyword(passKeywords, MaterialKeyword::VirtualMaterialTextures))
+        BindVirtualMaterialInputs(frame, vfr->VirtualMaterials, passKeywords, resources);
 
     // ge_sceneColor: the post-opaque scene-colour grab the transmissive pass refracts. Bound
     // only on SceneColorGrab-keyword passes (the dedicated transmissive pass, and only when the
@@ -2406,6 +2410,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     // with shadow-capable materials, keyword-less thumbnails) must not pay
     // that for an array nothing ever writes — with no producer this frame
     // the world binds the dummy, exactly like a keyword-less view.
+    if (auto* virtualMaterials = GetFeature<VirtualMaterialRenderFeature>())
+        virtualMaterials->DeclareForView(frame, viewId, *this);
     const bool wantsShadows =
         Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::Shadows);
     auto& vfr = ViewFrameRGFor(frame, viewId);
@@ -2657,6 +2663,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     passKeywords = ContributeScreenSpaceShadows(
         *this, frame, contactView, m_ScreenSpaceShadows, vfr.ScreenSpaceShadowMask, passKeywords);
     passKeywords = ContributeVirtualShadows(vfr.VirtualShadows, passKeywords);
+    passKeywords = ContributeVirtualMaterials(vfr.VirtualMaterials, passKeywords);
     const ViewLetterbox letterbox = m_ViewRegistry.GetViewLetterbox(viewId);
     // The sun mask resolves the virtual page lookup per prepass receiver, from the depth and the
     // jittered camera the prepass rasterized with, like the ray-traced mask above.
@@ -2873,6 +2880,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 p.Read(vfr.ScreenSpaceShadowMask, RenderGraph::RGTextureRead::Sampled);
             if (HasKeyword(passKeywords, MaterialKeyword::VirtualShadowMaps))
                 ReadVirtualShadowInputs(p, vfr.VirtualShadows, passKeywords);
+            if (HasKeyword(passKeywords, MaterialKeyword::VirtualMaterialTextures))
+                ReadVirtualMaterialInputs(p, vfr.VirtualMaterials, passKeywords);
             if (vfr.AreaShadowMap.IsValid())
                 p.Read(vfr.AreaShadowMap, RenderGraph::RGTextureRead::Sampled);
             if (vfr.SpotShadowMap.IsValid())
@@ -3228,8 +3237,11 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
     if (!view || (!targets.Color.IsValid() && !targets.Depth.IsValid()))
         return {};
 
+    if (auto* virtualMaterials = GetFeature<VirtualMaterialRenderFeature>())
+        virtualMaterials->DeclareForView(frame, viewId, *this);
     auto& vfr = ViewFrameRGFor(frame, viewId);
     passKeywords = ContributeVirtualShadows(vfr.VirtualShadows, passKeywords);
+    passKeywords = ContributeVirtualMaterials(vfr.VirtualMaterials, passKeywords);
     const bool wantsShadows =
         Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::Shadows);
     const RenderGraph::RGTexture shadowArr =
@@ -3330,6 +3342,8 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
                 p.Read(vfr.ScreenSpaceShadowMask, RenderGraph::RGTextureRead::Sampled);
             if (HasKeyword(passKeywords, MaterialKeyword::VirtualShadowMaps))
                 ReadVirtualShadowInputs(p, vfr.VirtualShadows, passKeywords);
+            if (HasKeyword(passKeywords, MaterialKeyword::VirtualMaterialTextures))
+                ReadVirtualMaterialInputs(p, vfr.VirtualMaterials, passKeywords);
             if (vfr.AreaShadowMap.IsValid())
                 p.Read(vfr.AreaShadowMap, RenderGraph::RGTextureRead::Sampled);
             if (vfr.SpotShadowMap.IsValid())

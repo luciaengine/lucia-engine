@@ -111,14 +111,25 @@ void FarFormTable::RunRead(ReadJob& job)
                                            FarFormShownSizePx(job.Read.Match, job.DensityBudget, job.Preset));
     if (job.FrameSize == 0u)
         return;
+    // Clamp the kept top level so cropped frames never drop below kFarFormSmallestFrameSize (4 texels).
+    const uint32 maxDropped = layout.MipCount > 0u ? layout.MipCount - 1u : 0u;
+    const uint32 dropped = std::min(static_cast<uint32>(std::countr_zero(layout.FrameSize) -
+                                                        std::countr_zero(job.FrameSize)),
+                                    maxDropped);
+    job.FrameSize = layout.FrameSize >> dropped;
     // The read checked every level against the layout; the kept chain is the chain of the smaller side.
-    KeepLevelsFrom(job.Read.Maps.Map0, layout.FrameSize, job.FrameSize);
-    KeepLevelsFrom(job.Read.Maps.Map1, layout.FrameSize, job.FrameSize);
-    KeepLevelsFrom(job.Read.Maps.Map2, layout.FrameSize, job.FrameSize);
-    if (!job.Read.Maps.Map3.empty())
-        KeepLevelsFrom(job.Read.Maps.Map3, layout.FrameSize, job.FrameSize);
+    if (dropped > 0u)
+    {
+        KeepLevelsFrom(job.Read.Maps.Map0, layout.FrameSize, job.FrameSize);
+        KeepLevelsFrom(job.Read.Maps.Map1, layout.FrameSize, job.FrameSize);
+        KeepLevelsFrom(job.Read.Maps.Map2, layout.FrameSize, job.FrameSize);
+        if (!job.Read.Maps.Map3.empty())
+            KeepLevelsFrom(job.Read.Maps.Map3, layout.FrameSize, job.FrameSize);
+    }
+    layout.FrameWidth = layout.EffectiveFrameWidth() >> dropped;
+    layout.FrameHeight = layout.EffectiveFrameHeight() >> dropped;
     layout.FrameSize = job.FrameSize;
-    layout.MipCount = FarFormMipCount(job.FrameSize);
+    layout.MipCount = FarFormMipCount(layout.FrameWidth, layout.FrameHeight);
 }
 
 FarFormTable::FarFormTable(const AssetRegistry& registry, JobSystem::WorkStealingThreadPool& jobs)

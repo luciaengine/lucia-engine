@@ -35,8 +35,11 @@ public:
     JSContext* Context() const { return m_Context; }
     const ModuleLoaderConfig& Config() const { return m_Config; }
 
-    /// Evaluates an ES module file at `entryPath` and drains synchronous microtasks.
+    /// Evaluates an ES module file at `entryPath` (or an HTML document via `EvaluateHtmlFile`) and drains microtasks.
     bool EvaluateModuleFile(const std::filesystem::path& entryPath, std::string& outError);
+
+    /// Parses an HTML document, populates DOM body/metadata, evaluates scripts in order, and drains microtasks.
+    bool EvaluateHtmlFile(const std::filesystem::path& htmlPath, std::string& outError);
 
     /// Evaluates a classic JS script string (for internal shim installation / tests).
     bool EvaluateScript(std::string_view source, const char* filename, std::string& outError);

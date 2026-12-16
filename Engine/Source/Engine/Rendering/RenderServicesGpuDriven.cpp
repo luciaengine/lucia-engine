@@ -6,6 +6,7 @@
 #include "Core/CpuProfiler.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
+#include "Engine/Rendering/PathTracingService.h"
 #include "Engine/Rendering/RTShadowMaskService.h"
 #include "Rendering/Core/PassPhase.h"
 
@@ -532,6 +533,54 @@ void RenderServices::ScheduleRTShadowMask(Rendering::RenderGraph::RGFrame& frame
     // world's caster change must dirty it; the cascade static cache keys on
     // the same per-world signal.
     m_RTShadowMask->Schedule(frame, m_ShadowCasterChanges.VersionSum());
+}
+
+void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
+{
+    if (!Spine().BindWorldGeometry(frame))
+        return;
+
+    bool anyPathTracing = false;
+    for (const auto& [worldId, settings] : m_WorldPathTracingSettings)
+    {
+        (void)worldId;
+        if (settings.Enabled)
+        {
+            anyPathTracing = true;
+            break;
+        }
+    }
+    if (!anyPathTracing)
+    {
+        if (m_PathTracing)
+            m_PathTracing->TickInactive();
+        return;
+    }
+
+    if (!m_Device || !m_Device->GetCapabilities().supportsRayQuery)
+    {
+        static bool s_Warned = false;
+        if (!s_Warned)
+        {
+            s_Warned = true;
+            Logger::Log::Warning(
+                "PathTracingEffect enabled, but the active GPU device does not support hardware ray queries.");
+        }
+        return;
+    }
+
+    SceneAccelerationStructureService* sceneAS = EnsureSceneAccelerationStructureService();
+    if (!sceneAS)
+        return;
+    if (!m_PathTracing)
+        m_PathTracing = std::make_unique<PathTracingService>(sceneAS, m_GpuScene.get());
+    m_PathTracing->Schedule(frame, m_GpuScene->GetContentEpoch());
+}
+
+void RenderServices::ResetPathTracingAccumulation()
+{
+    if (m_PathTracing)
+        m_PathTracing->ResetAccumulation();
 }
 
 uint32_t RenderServices::WorldKeyForView(Rendering::ViewId viewId) const

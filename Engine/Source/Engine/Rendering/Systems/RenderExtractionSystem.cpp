@@ -1497,6 +1497,8 @@ struct ResolvedVolumeStack
     bool Any = false;
     // Dominant spatially contributing volume carrying a ShadowSettingsEffect.
     const PostProcessExtractedVolume* ShadowVolume = nullptr;
+    // Dominant spatially contributing volume carrying a PathTracingEffect.
+    const PostProcessExtractedVolume* PathTracingVolume = nullptr;
 };
 
 // Folds the priority-sorted volumes, as seen from the camera's eye, into one settings
@@ -1511,6 +1513,7 @@ ResolvedVolumeStack ResolveVolumeStack(std::span<const PostProcessExtractedVolum
     DominantVolume dominantBloomLensDirt;
     DominantVolume dominantFog;
     DominantVolume dominantShadow;
+    DominantVolume dominantPathTracing;
     for (const PostProcessExtractedVolume& v : volumes)
     {
         if (cameraVolumeLayers && !v.VolumeLayers.Intersects(*cameraVolumeLayers))
@@ -1530,6 +1533,8 @@ ResolvedVolumeStack ResolveVolumeStack(std::span<const PostProcessExtractedVolum
                 dominantBloomLensDirt.Consider(v, weight);
             if (v.HasShadowSettings)
                 dominantShadow.Consider(v, weight);
+            if (v.HasPathTracing)
+                dominantPathTracing.Consider(v, weight);
         }
 
         float fogWeight = spatialContributes ? weight : 0.0f;
@@ -1591,6 +1596,7 @@ ResolvedVolumeStack ResolveVolumeStack(std::span<const PostProcessExtractedVolum
     if (dominantFog.Volume)
         resolved.VolumetricFogIsGlobal = dominantFog.Volume->IsGlobal ? 1 : 0;
     stack.ShadowVolume = dominantShadow.Volume;
+    stack.PathTracingVolume = dominantPathTracing.Volume;
     return stack;
 }
 // Resolves per-view volume stack and camera exposure for a single view without touching world settings.
@@ -1753,6 +1759,7 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
         PostProcessSettings worldSettings{};
         ApplyCameraExposure(worldSettings, ViewRegistry::CameraExposure{}, dayCycleExposureEv);
         rs->SetWorldPostProcessSettings(worldId, worldSettings);
+        rs->SetWorldPathTracingSettings(worldId, ResolvedPathTracingSettings{});
         rs->SetWorldVolumetricFogVolumes(worldId, {});
     }
     else
@@ -1763,6 +1770,9 @@ void RenderExtractionSystem::ExtractPostProcessVolumes(ECS::World& world, uint64
         // contributing volume carrying a ShadowSettingsEffect wins.
         if (worldStack.ShadowVolume)
             rs->SetWorldShadowSettings(worldId, worldStack.ShadowVolume->ShadowSettings);
+        rs->SetWorldPathTracingSettings(
+            worldId, worldStack.PathTracingVolume ? worldStack.PathTracingVolume->PathTracing
+                                                  : ResolvedPathTracingSettings{});
         // Exposure is not a volume property; camera-less views (the editor Scene View, which re-derives
         // from the world settings) expose from the world default. Stamp the default Auto sensor onto
         // the blended world settings so a scene with post-processing auto-meters even though no volume

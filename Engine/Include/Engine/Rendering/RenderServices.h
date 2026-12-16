@@ -23,6 +23,7 @@
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/KeptViewNames.h"
+#include "Engine/Rendering/ResolvedPathTracingSettings.h"
 #include "Engine/Rendering/SceneColorGrab.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Engine/Rendering/AntiAliasing.h"
@@ -33,6 +34,7 @@
 #include "Engine/Rendering/ViewLodPolicy.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/ViewTemporalHistory.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowViewInputs.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFrameCounter.h"
@@ -163,6 +165,7 @@ class RetargetRenderFeature;
 class MaterialCompiler;
 class SceneAccelerationStructureService;
 class RTShadowMaskService;
+class PathTracingService;
 class ScreenSpaceShadowPasses;
 struct DepthDrawServices;
 struct PreparedDepthOnlyPass;
@@ -753,6 +756,11 @@ class RenderServices
     // device reports supportsRayQuery (warned once otherwise).
     void ScheduleRTShadowMask(Rendering::RenderGraph::RGFrame& frame);
 
+    // Native hardware ray-traced path tracing lane (PathTracingEffect::Enabled).
+    void SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame);
+    PathTracingService* GetPathTracingService() const { return m_PathTracing.get(); }
+    void ResetPathTracingAccumulation();
+
     // Lazily constructs (or returns the already-constructed) shared scene
     // acceleration-structure service — the BLAS pool + multi-slot TLAS
     // backend every ray-query consumer shares (RTShadowMaskService,
@@ -1140,6 +1148,12 @@ class RenderServices
     void PublishVirtualShadowInputs(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                                     Rendering::ViewId viewId, const VirtualShadowViewInputs& inputs);
     bool HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
+
+    // The virtual material pool textures, sampler and page table slice of this view and frame.
+    void PublishVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame,
+                                      Rendering::ViewId viewId,
+                                      const VirtualMaterialViewInputs& inputs);
+    bool HasVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
     bool HasRTShadowMask() const { return m_RTShadowMask != nullptr; }
     void PublishPcssPyramid(ShadowDeclareSeam, Rendering::RenderGraph::RGFrame& frame,
                             Rendering::ViewId viewId, Rendering::RenderGraph::RGTexture pyramid);
@@ -1587,6 +1601,10 @@ class RenderServices
     // default when no volume overrides shadows there (ShadowMapNode then keeps its
     // blueprint values).
     const ResolvedShadowSettings& GetWorldShadowSettings(uint64 worldId) const;
+
+    // Submit and read resolved native path-tracing overrides per world.
+    void SetWorldPathTracingSettings(uint64 worldId, const ResolvedPathTracingSettings& settings);
+    const ResolvedPathTracingSettings& GetWorldPathTracingSettings(uint64 worldId) const;
 
     // Digest of a world's renderable MEMBERSHIP (mesh, material, flags per
     // extracted instance — not transforms), published by RenderExtractionSystem
@@ -2060,6 +2078,7 @@ class RenderServices
     // shared pool; the service object itself (shader meta, interned pipeline,
     // empty maps) survives so a later enable only rebuilds its TLAS.
     std::unique_ptr<RTShadowMaskService> m_RTShadowMask;
+    std::unique_ptr<PathTracingService> m_PathTracing;
     std::unique_ptr<ScreenSpaceShadowPasses> m_ScreenSpaceShadows;
 
     // Exec→declare under-draw feedback sink (see DepthUnderDraw()).
@@ -2248,6 +2267,8 @@ class RenderServices
     // Per-world resolved directional-shadow overrides (cleared at start of each frame).
     std::unordered_map<uint64, ResolvedShadowSettings> m_WorldShadowSettings;
     static const ResolvedShadowSettings kDefaultShadowSettings;
+    std::unordered_map<uint64, ResolvedPathTracingSettings> m_WorldPathTracingSettings;
+    static const ResolvedPathTracingSettings kDefaultPathTracingSettings;
 
     // This frame's mover instances (see FrameMoverRecord above). The mutex
     // guards multi-world extraction appends; reads happen at declare time
@@ -2310,6 +2331,7 @@ class RenderServices
         Rendering::RenderGraph::RGTexture RTShadowMask{};
         Rendering::RenderGraph::RGTexture ScreenSpaceShadowMask{};
         VirtualShadowViewInputs VirtualShadows{};
+        VirtualMaterialViewInputs VirtualMaterials{};
         // The extra color targets of the view's phase-A world pass, as it attached them;
         // phase B (recover) attaches the same targets.
         std::array<WorldPassTargetsRG::ExtraColorAttachment, WorldPassTargetsRG::kMaxExtraColorAttachments>

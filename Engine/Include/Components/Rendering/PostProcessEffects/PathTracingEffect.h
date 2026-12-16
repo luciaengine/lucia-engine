@@ -1,0 +1,36 @@
+#pragma once
+
+#include "Types/Types.h"
+
+namespace GameEngine {
+namespace Components {
+
+// Per-world hardware ray-traced path tracing override on a PostProcessVolume.
+// When present and Enabled on the world's dominant volume, PathTracingNode replaces
+// primary-hit raster shading with hardware ray-traced direct/indirect PBR lighting and an
+// edge-avoiding A-Trous wavelet denoiser while preserving sky/atmosphere/ocean misses.
+struct PathTracingEffect {
+    static constexpr int32   kMaxBouncesMin = 1;
+    static constexpr int32   kMaxBouncesMax = 12;
+    static constexpr int32   kSamplesPerPixelMin = 1;
+    static constexpr int32   kSamplesPerPixelMax = 16;
+    static constexpr float32 kDenoiseStrengthMax = 2.0f;
+    static constexpr int32   kDenoiseIterationsMin = 1;
+    static constexpr int32   kDenoiseIterationsMax = 5;
+    static constexpr float32 kSkyIntensityMax = 16.0f;
+    static constexpr float32 kRadianceClampMax = 256.0f;
+
+    bool    Enabled            {false};
+    static constexpr bool KeepsOwnEnabledField = true;
+    int32   MaxBounces         {4};
+    int32   SamplesPerPixel    {1};
+    bool    Accumulate         {true};
+    bool    Denoise            {true};
+    float32 DenoiseStrength    {1.0f};
+    int32   DenoiseIterations  {3};
+    float32 SkyIntensity       {1.0f};
+    float32 RadianceClamp      {32.0f};
+};
+
+} // namespace Components
+} // namespace GameEngine

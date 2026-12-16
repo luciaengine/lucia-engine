@@ -17,6 +17,37 @@ namespace
 
 constexpr uint32 kMinTableSlotWords = 256u;
 
+bool CreatePoolTextureArray(Rendering::IDevice& device, Rendering::TextureFormat format,
+                          uint32 layerCount, const char* debugName,
+                          Rendering::TextureHandle& outTexture,
+                          Rendering::TextureViewHandle& outView)
+{
+    Rendering::TextureDesc textureDesc{};
+    textureDesc.width = PageStreaming::kVirtualPagePhysicalSize;
+    textureDesc.height = PageStreaming::kVirtualPagePhysicalSize;
+    textureDesc.depth = 1u;
+    textureDesc.mipLevels = 1u;
+    textureDesc.arrayLayers = layerCount;
+    textureDesc.sampleCount = 1u;
+    textureDesc.format = static_cast<uint32_t>(format);
+    textureDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource |
+                                              Rendering::TextureUsage::TransferDst);
+    textureDesc.debugName = debugName;
+    outTexture = device.CreateTexture(textureDesc);
+    if (!outTexture.IsValid())
+        return false;
+
+    Rendering::TextureViewDesc viewDesc{};
+    viewDesc.viewType = Rendering::TextureViewType::View2DArray;
+    viewDesc.baseMip = 0u;
+    viewDesc.levelCount = 1u;
+    viewDesc.baseLayer = 0u;
+    viewDesc.layerCount = layerCount;
+    viewDesc.debugName = debugName;
+    outView = device.CreateTextureView(outTexture, viewDesc);
+    return outView.IsValid();
+}
+
 } // namespace
 
 bool VirtualMaterialGpuPool::Initialize(Rendering::IDevice& device,
@@ -25,35 +56,6 @@ bool VirtualMaterialGpuPool::Initialize(Rendering::IDevice& device,
     Release(&device);
     if (desc.PhysicalLayers == 0u || desc.FramesInFlight == 0u)
         return false;
-
-    const auto makePoolTex = [&](Rendering::TextureFormat fmt, const char* debugName,
-                                 Rendering::TextureHandle& outTex,
-                                 Rendering::TextureViewHandle& outView) -> bool {
-        Rendering::TextureDesc td{};
-        td.width = PageStreaming::kVirtualPagePhysicalSize;
-        td.height = PageStreaming::kVirtualPagePhysicalSize;
-        td.depth = 1u;
-        td.mipLevels = 1u;
-        td.arrayLayers = desc.PhysicalLayers;
-        td.sampleCount = 1u;
-        td.format = static_cast<uint32_t>(fmt);
-        td.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource |
-                                         Rendering::TextureUsage::TransferDst);
-        td.debugName = debugName;
-        outTex = device.CreateTexture(td);
-        if (!outTex.IsValid())
-            return false;
-
-        Rendering::TextureViewDesc vd{};
-        vd.viewType = Rendering::TextureViewType::View2DArray;
-        vd.baseMip = 0u;
-        vd.levelCount = 1u;
-        vd.baseLayer = 0u;
-        vd.layerCount = desc.PhysicalLayers;
-        vd.debugName = debugName;
-        outView = device.CreateTextureView(outTex, vd);
-        return outView.IsValid();
-    };
 
     const Rendering::TextureFormat colorFmt =
         desc.Format == VirtualMaterialGpuFormat::Bc7Bc5 ? Rendering::TextureFormat::BC7_SRGB
@@ -65,9 +67,12 @@ bool VirtualMaterialGpuPool::Initialize(Rendering::IDevice& device,
         desc.Format == VirtualMaterialGpuFormat::Bc7Bc5 ? Rendering::TextureFormat::BC7_UNORM
                                                         : Rendering::TextureFormat::RGBA8_UNORM;
 
-    if (!makePoolTex(colorFmt, "VirtualMaterial.ColorPool", m_ColorTexture, m_ColorView) ||
-        !makePoolTex(normalFmt, "VirtualMaterial.NormalPool", m_NormalTexture, m_NormalView) ||
-        !makePoolTex(ormFmt, "VirtualMaterial.OrmPool", m_OrmTexture, m_OrmView))
+    if (!CreatePoolTextureArray(device, colorFmt, desc.PhysicalLayers,
+                                "VirtualMaterial.ColorPool", m_ColorTexture, m_ColorView) ||
+        !CreatePoolTextureArray(device, normalFmt, desc.PhysicalLayers,
+                                "VirtualMaterial.NormalPool", m_NormalTexture, m_NormalView) ||
+        !CreatePoolTextureArray(device, ormFmt, desc.PhysicalLayers,
+                                "VirtualMaterial.OrmPool", m_OrmTexture, m_OrmView))
     {
         Release(&device);
         return false;
@@ -81,6 +86,24 @@ bool VirtualMaterialGpuPool::Initialize(Rendering::IDevice& device,
         return false;
     }
 
+    // Initialize every pool layer into ShaderResource so any frame importing the arrays
+    // (or binding them before fine pages arrive) observes a coherent initial Vulkan layout.
+    m_TexturesInitializedToShaderResource = false;
+    if (std::unique_ptr<Rendering::CommandList> initCl =
+            device.CreateCommandList(Rendering::IDevice::QueueType::Graphics))
+    {
+        initCl->Begin();
+        for (const Rendering::TextureHandle tex : {m_ColorTexture, m_NormalTexture, m_OrmTexture})
+        {
+            initCl->Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
+                tex, Rendering::ResourceState::Undefined,
+                Rendering::ResourceState::ShaderResource, 0u, 1u, 0u, desc.PhysicalLayers));
+        }
+        initCl->End();
+        device.ExecuteCommandLists({initCl.get()});
+        m_TexturesInitializedToShaderResource = true;
+    }
+
     m_PhysicalLayers = desc.PhysicalLayers;
     m_FramesInFlight = desc.FramesInFlight;
     m_RingSlotCount = std::min(Rendering::IDevice::kMaxSupportedFramesInFlight,
@@ -88,6 +111,11 @@ bool VirtualMaterialGpuPool::Initialize(Rendering::IDevice& device,
     m_Format = desc.Format;
     m_Initialized = true;
     return true;
+}
+
+void VirtualMaterialGpuPool::ForgetHandlesForDeviceRebuild()
+{
+    Release(nullptr);
 }
 
 void VirtualMaterialGpuPool::Release(Rendering::IDevice* device)
@@ -122,15 +150,16 @@ void VirtualMaterialGpuPool::Release(Rendering::IDevice* device)
     m_TableBuffer = {};
     m_PhysicalLayers = 0u;
     m_SlotWords = 0u;
+    m_TexturesInitializedToShaderResource = false;
     m_Initialized = false;
 }
 
-bool VirtualMaterialGpuPool::UploadPage(Rendering::IDevice& device, Rendering::CommandList& cl,
-                                        uint32 physicalLayer, std::span<const uint8> pagePayload,
-                                        Rendering::BufferHandle& outStagingBuffer) const
+bool VirtualMaterialGpuPool::StagePagePayload(Rendering::IDevice& device,
+                                              std::span<const uint8> pagePayload,
+                                              Rendering::BufferHandle& outStagingBuffer) const
 {
     outStagingBuffer = {};
-    if (!m_Initialized || physicalLayer >= m_PhysicalLayers)
+    if (!m_Initialized)
         return false;
 
     const PageStreaming::VirtualMaterialEncoding enc =
@@ -138,7 +167,6 @@ bool VirtualMaterialGpuPool::UploadPage(Rendering::IDevice& device, Rendering::C
             ? PageStreaming::VirtualMaterialEncoding::Bc7Bc5
             : PageStreaming::VirtualMaterialEncoding::Rgba8;
     const uint32 expectedBytes = PageStreaming::VirtualMaterialPagePayloadBytes(enc);
-    const uint32 planeBytes = PageStreaming::VirtualMaterialPlaneBytes(enc);
     if (pagePayload.size() != expectedBytes)
         return false;
 
@@ -152,6 +180,23 @@ bool VirtualMaterialGpuPool::UploadPage(Rendering::IDevice& device, Rendering::C
         return false;
 
     device.UpdateBuffer(outStagingBuffer, 0u, expectedBytes, pagePayload.data());
+    return true;
+}
+
+bool VirtualMaterialGpuPool::RecordStagedPageUpload(Rendering::CommandList& cl,
+                                                    uint32 physicalLayer,
+                                                    Rendering::BufferHandle stagingBuffer,
+                                                    Rendering::ResourceState currentState,
+                                                    bool transitionToShaderResource) const
+{
+    if (!m_Initialized || physicalLayer >= m_PhysicalLayers || !stagingBuffer.IsValid())
+        return false;
+
+    const PageStreaming::VirtualMaterialEncoding enc =
+        m_Format == VirtualMaterialGpuFormat::Bc7Bc5
+            ? PageStreaming::VirtualMaterialEncoding::Bc7Bc5
+            : PageStreaming::VirtualMaterialEncoding::Rgba8;
+    const uint32 planeBytes = PageStreaming::VirtualMaterialPlaneBytes(enc);
 
     constexpr uint32 kDim = PageStreaming::kVirtualPagePhysicalSize;
     const size_t rowPitch =
@@ -159,35 +204,62 @@ bool VirtualMaterialGpuPool::UploadPage(Rendering::IDevice& device, Rendering::C
             ? static_cast<size_t>(PageStreaming::kVirtualPageBlockDim) * 16u
             : static_cast<size_t>(kDim) * 4u;
 
-    cl.CopyBufferToTextureSubresource(outStagingBuffer, m_ColorTexture, 0u, physicalLayer, kDim,
-                                      kDim, 0u, rowPitch);
-    cl.CopyBufferToTextureSubresource(outStagingBuffer, m_NormalTexture, 0u, physicalLayer, kDim,
-                                      kDim, planeBytes, rowPitch);
-    cl.CopyBufferToTextureSubresource(outStagingBuffer, m_OrmTexture, 0u, physicalLayer, kDim,
-                                      kDim, static_cast<size_t>(planeBytes) * 2u, rowPitch);
+    cl.CopyBufferToTextureSubresource(stagingBuffer, m_ColorTexture, 0u, physicalLayer, kDim,
+                                      kDim, 0u, rowPitch, 1u, 0u, 0u, 0u, currentState);
+    cl.CopyBufferToTextureSubresource(stagingBuffer, m_NormalTexture, 0u, physicalLayer, kDim,
+                                      kDim, planeBytes, rowPitch, 1u, 0u, 0u, 0u, currentState);
+    cl.CopyBufferToTextureSubresource(stagingBuffer, m_OrmTexture, 0u, physicalLayer, kDim,
+                                      kDim, static_cast<size_t>(planeBytes) * 2u, rowPitch,
+                                      1u, 0u, 0u, 0u, currentState);
 
-    cl.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
-        m_ColorTexture, Rendering::ResourceState::CopyDest,
-        Rendering::ResourceState::ShaderResource));
-    cl.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
-        m_NormalTexture, Rendering::ResourceState::CopyDest,
-        Rendering::ResourceState::ShaderResource));
-    cl.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
-        m_OrmTexture, Rendering::ResourceState::CopyDest,
-        Rendering::ResourceState::ShaderResource));
+    if (transitionToShaderResource)
+    {
+        for (const Rendering::TextureHandle tex : {m_ColorTexture, m_NormalTexture, m_OrmTexture})
+        {
+            cl.Barrier(Rendering::ResourceBarrier::CreateTextureBarrier(
+                tex, Rendering::ResourceState::CopyDest,
+                Rendering::ResourceState::ShaderResource, 0u, 1u, physicalLayer, 1u));
+        }
+    }
     return true;
 }
 
-bool VirtualMaterialGpuPool::EnsureTableRingCapacity(Rendering::IDevice& device,
-                                                     uint32 requiredWords)
+bool VirtualMaterialGpuPool::UploadPage(Rendering::IDevice& device, Rendering::CommandList& cl,
+                                        uint32 physicalLayer, std::span<const uint8> pagePayload,
+                                        Rendering::BufferHandle& outStagingBuffer) const
+{
+    outStagingBuffer = {};
+    if (!m_Initialized || physicalLayer >= m_PhysicalLayers)
+        return false;
+
+    if (!StagePagePayload(device, pagePayload, outStagingBuffer))
+        return false;
+
+    const Rendering::ResourceState preState =
+        m_TexturesInitializedToShaderResource ? Rendering::ResourceState::ShaderResource
+                                              : Rendering::ResourceState::Undefined;
+    if (!RecordStagedPageUpload(cl, physicalLayer, outStagingBuffer, preState, true))
+    {
+        device.DestroyBuffer(outStagingBuffer);
+        outStagingBuffer = {};
+        return false;
+    }
+    return true;
+}
+
+bool VirtualMaterialGpuPool::EnsureTableRingCapacity(
+    Rendering::IDevice& device, uint32 requiredWords,
+    std::vector<Rendering::BufferHandle>* outRetiredBuffers)
 {
     if (m_TableBuffer.IsValid() && requiredWords <= m_SlotWords)
         return true;
 
-    const uint32 nextSlotWords = std::max(kMinTableSlotWords, ((requiredWords + 255u) / 256u) * 256u);
+    const uint32 alignedWords = ((requiredWords + 255u) / 256u) * 256u;
+    const uint32 nextSlotWords = std::max(kMinTableSlotWords, alignedWords);
     Rendering::BufferDesc bd{};
     bd.size = static_cast<size_t>(m_RingSlotCount) * nextSlotWords * sizeof(uint32);
-    bd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
+    bd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage |
+                                     Rendering::BufferUsage::TransferDst);
     bd.memoryUsage = Rendering::BufferMemoryUsage::Upload;
     bd.persistent = true;
     bd.debugName = "VirtualMaterial.PageTableRing";
@@ -197,16 +269,67 @@ bool VirtualMaterialGpuPool::EnsureTableRingCapacity(Rendering::IDevice& device,
         return false;
 
     if (m_TableBuffer.IsValid())
-        device.DestroyBuffer(m_TableBuffer);
+    {
+        if (outRetiredBuffers)
+            outRetiredBuffers->push_back(m_TableBuffer);
+        else
+            device.DestroyBuffer(m_TableBuffer);
+    }
     m_TableBuffer = next;
     m_SlotWords = nextSlotWords;
+    return true;
+}
+
+bool VirtualMaterialGpuPool::ReserveTableRingCapacity(
+    Rendering::IDevice& device, uint32 requiredWords,
+    std::vector<Rendering::BufferHandle>* outRetiredBuffers)
+{
+    if (!m_Initialized)
+        return false;
+    return EnsureTableRingCapacity(device, requiredWords, outRetiredBuffers);
+}
+
+VirtualMaterialGpuTableSlice VirtualMaterialGpuPool::TableSliceForSlot(uint32 frameSlot,
+                                                                       uint32 activeWords) const
+{
+    VirtualMaterialGpuTableSlice slice{};
+    if (!m_Initialized || !m_TableBuffer.IsValid() || m_SlotWords == 0u || m_RingSlotCount == 0u)
+        return slice;
+
+    const uint32 slot = frameSlot % m_RingSlotCount;
+    const uint32 firstWord = slot * m_SlotWords;
+    slice.Buffer = m_TableBuffer;
+    slice.ByteOffset = static_cast<uint64>(firstWord) * sizeof(uint32);
+    slice.ByteSize = static_cast<uint64>(m_SlotWords) * sizeof(uint32);
+    slice.FirstWord = firstWord;
+    slice.WordCount = activeWords;
+    return slice;
+}
+
+bool VirtualMaterialGpuPool::WriteWordsToFrameSlot(
+    Rendering::IDevice& device, uint32 frameSlot, std::span<const uint32> words,
+    VirtualMaterialGpuTableSlice& outSlice,
+    std::vector<Rendering::BufferHandle>* outRetiredBuffers)
+{
+    outSlice = {};
+    if (!m_Initialized || words.empty())
+        return false;
+
+    const uint32 wordCount = static_cast<uint32>(words.size());
+    if (!EnsureTableRingCapacity(device, wordCount, outRetiredBuffers))
+        return false;
+
+    outSlice = TableSliceForSlot(frameSlot, wordCount);
+    device.UpdateBuffer(m_TableBuffer, outSlice.ByteOffset,
+                        static_cast<uint64>(wordCount) * sizeof(uint32), words.data());
     return true;
 }
 
 bool VirtualMaterialGpuPool::SyncBundleTable(
     Rendering::IDevice& device, uint32 frameSlot,
     const PageStreaming::VirtualMaterialPageTableRing& ring, uint32 bundleId,
-    VirtualMaterialGpuTableSlice& outSlice, std::optional<uint64> versionFrame)
+    VirtualMaterialGpuTableSlice& outSlice, std::optional<uint64> versionFrame,
+    std::vector<Rendering::BufferHandle>* outRetiredBuffers)
 {
     outSlice = {};
     if (!m_Initialized)
@@ -216,21 +339,36 @@ bool VirtualMaterialGpuPool::SyncBundleTable(
     if (!ring.PackBundleTableWords(bundleId, words, versionFrame) || words.empty())
         return false;
 
-    const uint32 wordCount = static_cast<uint32>(words.size());
-    if (!EnsureTableRingCapacity(device, wordCount))
+    return WriteWordsToFrameSlot(device, frameSlot, words, outSlice, outRetiredBuffers);
+}
+
+bool VirtualMaterialGpuPool::SyncFrameTables(
+    Rendering::IDevice& device, uint32 frameSlot,
+    const PageStreaming::VirtualMaterialPageTableRing& ring,
+    VirtualMaterialGpuTableSlice& outSlice,
+    std::vector<VirtualMaterialGpuBundleTableRange>& outBundleRanges,
+    std::optional<uint64> versionFrame,
+    std::vector<Rendering::BufferHandle>* outRetiredBuffers)
+{
+    outSlice = {};
+    outBundleRanges.clear();
+    if (!m_Initialized)
         return false;
 
-    const uint32 slot = frameSlot % m_RingSlotCount;
-    const uint32 firstWord = slot * m_SlotWords;
-    const uint64 byteOffset = static_cast<uint64>(firstWord) * sizeof(uint32);
-    const uint64 byteSize = static_cast<uint64>(wordCount) * sizeof(uint32);
-    device.UpdateBuffer(m_TableBuffer, byteOffset, byteSize, words.data());
+    std::vector<uint32> words;
+    std::vector<PageStreaming::VirtualMaterialPackedBundleRange> packedRanges;
+    if (!ring.PackFrameTableWords(words, packedRanges, versionFrame) || words.empty())
+        return false;
 
-    outSlice.Buffer = m_TableBuffer;
-    outSlice.ByteOffset = byteOffset;
-    outSlice.ByteSize = static_cast<uint64>(m_SlotWords) * sizeof(uint32);
-    outSlice.FirstWord = firstWord;
-    outSlice.WordCount = wordCount;
+    if (!WriteWordsToFrameSlot(device, frameSlot, words, outSlice, outRetiredBuffers))
+        return false;
+
+    outBundleRanges.reserve(packedRanges.size());
+    for (const auto& range : packedRanges)
+    {
+        outBundleRanges.push_back(VirtualMaterialGpuBundleTableRange{
+            range.BundleId, range.FirstWord, range.WordCount});
+    }
     return true;
 }
 

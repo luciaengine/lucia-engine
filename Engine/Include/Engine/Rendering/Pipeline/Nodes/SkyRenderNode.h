@@ -34,8 +34,8 @@ class SkyRenderNode final : public IRenderPipelineNode
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
-    // Asks for the LUT pipelines of an atmosphere sky, the horizon ring mean pipeline when the frame declares its
-    // pass, and the pipeline of the sky draw.
+    // Asks for the LUT pipelines of an atmosphere sky, the Milky Way bake pipeline, the horizon ring mean
+    // pipeline when the frame declares its pass, and the pipeline of the sky draw.
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
     /// Publishes for targetViewId a copy of uploadedParams with the sky horizon mean in it.

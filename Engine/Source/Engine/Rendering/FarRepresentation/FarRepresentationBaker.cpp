@@ -58,14 +58,15 @@ double ToMilliseconds(Clock::duration span)
     return std::chrono::duration<double, std::milli>(span).count();
 }
 
-// The camera every frame shares: at the origin looking along +Z, orthographic over the model's sphere,
+// The camera every frame shares: at the origin looking along +Z, orthographic over the cropped frame extent,
 // which each frame's model matrix places at z = 2r. Reverse-Z: the sphere's front (z = r) is depth 1 and
 // its back (z = 3r) depth 0.
-Rendering::CameraData CaptureCamera(float radius)
+Rendering::CameraData CaptureCamera(float halfExtentX, float halfExtentY, float radius)
 {
     Rendering::CameraData camera{};
     camera.view = Matrix4x4::Identity();
-    camera.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-radius, radius, -radius, radius, radius, 3.0f * radius);
+    camera.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-halfExtentX, halfExtentX, -halfExtentY, halfExtentY,
+                                                              radius, 3.0f * radius);
     camera.viewProj = camera.proj;
     SetCameraEye(camera, Mathematics::WorldPosition::FromVector3(Vector3(0.0f, 0.0f, 0.0f)));
     return camera;
@@ -83,14 +84,15 @@ Matrix4x4 FrameModelMatrix(const FarFrameAxes& axes, const FarFormLayout& layout
            Mathematics::MakeTranslation(layout.SphereCenter * -1.0f) * node;
 }
 
-// What one strip pass records: the bake's request and each part's level, the frame row, the frame side in samples,
-// the pass's buffers, and the flag a draw sets when it cannot record from the variant the gate checked.
+// What one strip pass records: the bake's request and each part's level, the frame row, the frame extents in
+// samples, the pass's buffers, and the flag a draw sets when it cannot record from the variant the gate checked.
 struct StripPass
 {
     FarBakeRequest Request;
     Vector<uint32> PartLevels;
     uint32 Row = 0;
-    uint32 FrameSide = 0;
+    uint32 FrameWidth = 0;
+    uint32 FrameHeight = 0;
     ResolvedPassResources Resources;
     std::shared_ptr<std::atomic<bool>> RecordFailed;
 };
@@ -113,9 +115,9 @@ void RecordStrip(RenderServices& services, Rendering::ViewId viewId, RG::RGConte
     for (uint32 column = 0; column < request.Layout.FrameCount; ++column)
     {
         const FarFrameAxes axes = FarFrameAxesFor(FarFrameDirection(column, strip.Row, request.Layout.FrameCount));
-        cl->SetViewport(static_cast<float>(column * strip.FrameSide), 0.0f, static_cast<float>(strip.FrameSide),
-                        static_cast<float>(strip.FrameSide));
-        cl->SetScissor(column * strip.FrameSide, 0, strip.FrameSide, strip.FrameSide);
+        cl->SetViewport(static_cast<float>(column * strip.FrameWidth), 0.0f, static_cast<float>(strip.FrameWidth),
+                        static_cast<float>(strip.FrameHeight));
+        cl->SetScissor(column * strip.FrameWidth, 0, strip.FrameWidth, strip.FrameHeight);
         for (uint32 partIndex = 0; partIndex < request.Parts.size(); ++partIndex)
         {
             const FarBakePart& part = request.Parts[partIndex];
@@ -527,23 +529,25 @@ bool FarRepresentationBaker::DeclareStrip(RG::RGFrame& frame, FarBakeJob& job)
     GE_CPU_PROFILE_SCOPE("FarBake.DeclareStrip");
     EnsureView();
     const FarFormLayout& layout = job.Request.Layout;
-    const uint32 frameSide = layout.FrameSize * FarFormFinish::kSupersample;
+    const uint32 frameWidth = layout.EffectiveFrameWidth() * FarFormFinish::kSupersample;
+    const uint32 frameHeight = layout.EffectiveFrameHeight() * FarFormFinish::kSupersample;
     const uint32 row = job.NextRow;
     const std::string stem = std::format("FarBake:{}:", job.Request.Model.ToString());
-    const FarCaptureTargets targets = CreateFarCaptureTargets(frame, stem, layout.FrameCount * frameSide, frameSide);
+    const FarCaptureTargets targets = CreateFarCaptureTargets(frame, stem, layout.FrameCount * frameWidth, frameHeight);
     if (!targets.IsValid())
         return false;
 
-    const Rendering::CameraData camera = CaptureCamera(layout.SphereRadius);
+    const Rendering::CameraData camera =
+        CaptureCamera(layout.FrameHalfExtentX(), layout.FrameHalfExtentY(), layout.SphereRadius);
     const float nearPlane = layout.SphereRadius;
     const float farPlane = 3.0f * layout.SphereRadius;
     m_Services.Views().SetCameraData(m_CameraId, camera, {nearPlane, farPlane});
     ResolvedPassResources resources;
-    if (!BuildFarCaptureResources(frame, m_Services, camera, nearPlane, farPlane, frameSide, resources))
+    if (!BuildFarCaptureResources(frame, m_Services, camera, nearPlane, farPlane, frameWidth, frameHeight, resources))
         return false;
 
     const std::string passName = stem + std::format("Row{}", row);
-    StripPass strip{job.Request, job.PartLevels, row, frameSide, std::move(resources),
+    StripPass strip{job.Request, job.PartLevels, row, frameWidth, frameHeight, std::move(resources),
                     std::make_shared<std::atomic<bool>>(false)};
     const std::shared_ptr<std::atomic<bool>> recordFailed = strip.RecordFailed;
     AddFarCapturePass(frame, passName, targets,

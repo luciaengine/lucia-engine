@@ -57,11 +57,13 @@ uint8 LinearToSrgb8(float value)
 // Coverage stays 0 there. One visit per texel; the order is fixed, so the result is too.
 void Dilate(FrameLevel& level)
 {
-    const uint32 size = level.Size;
-    Vector<uint8> filled(size * size, 0);
+    const uint32 width = level.Width;
+    const uint32 height = level.Height;
+    const std::size_t count = static_cast<std::size_t>(width) * height;
+    Vector<uint8> filled(count, 0);
     Vector<uint32> queue;
-    queue.reserve(size * size);
-    for (uint32 texel = 0; texel < size * size; ++texel)
+    queue.reserve(count);
+    for (uint32 texel = 0; texel < count; ++texel)
         if (level.Coverage[texel] > 0.0f)
         {
             filled[texel] = 1u;
@@ -70,10 +72,10 @@ void Dilate(FrameLevel& level)
     for (std::size_t head = 0; head < queue.size(); ++head)
     {
         const uint32 from = queue[head];
-        const uint32 x = from % size;
-        const uint32 y = from / size;
-        const uint32 neighbors[4] = {x > 0 ? from - 1 : from, x + 1 < size ? from + 1 : from,
-                                     y > 0 ? from - size : from, y + 1 < size ? from + size : from};
+        const uint32 x = from % width;
+        const uint32 y = from / width;
+        const uint32 neighbors[4] = {x > 0 ? from - 1 : from, x + 1 < width ? from + 1 : from,
+                                     y > 0 ? from - width : from, y + 1 < height ? from + width : from};
         for (uint32 to : neighbors)
         {
             if (filled[to])
@@ -96,9 +98,9 @@ void Dilate(FrameLevel& level)
 // under the texel. Roughness folds the length of the mean of the unit normals below.
 FrameLevel Downsample(const FrameLevel& fine)
 {
-    FrameLevel coarse(fine.Size / 2u);
-    for (uint32 y = 0; y < coarse.Size; ++y)
-        for (uint32 x = 0; x < coarse.Size; ++x)
+    FrameLevel coarse(fine.Width / 2u, fine.Height / 2u);
+    for (uint32 y = 0; y < coarse.Height; ++y)
+        for (uint32 x = 0; x < coarse.Width; ++x)
         {
             Vector3 normal, meanNormal;
             float coverage = 0.0f, roughness = 0.0f, occlusion = 0.0f, transmission = 0.0f, depth = 0.0f,
@@ -106,7 +108,7 @@ FrameLevel Downsample(const FrameLevel& fine)
             for (uint32 dy = 0; dy < 2u; ++dy)
                 for (uint32 dx = 0; dx < 2u; ++dx)
                 {
-                    const uint32 child = (y * 2u + dy) * fine.Size + x * 2u + dx;
+                    const uint32 child = (y * 2u + dy) * fine.Width + x * 2u + dx;
                     normal = normal + fine.Normal[child];
                     meanNormal = meanNormal + fine.MeanNormal[child];
                     coverage += fine.Coverage[child];
@@ -116,9 +118,9 @@ FrameLevel Downsample(const FrameLevel& fine)
                     depth += fine.Depth[child];
                     coveredDepth += fine.Depth[child] * fine.Coverage[child];
                 }
-            const uint32 index = y * coarse.Size + x;
+            const uint32 index = y * coarse.Width + x;
             const Vector3 mean = normal * 0.25f;
-            coarse.Normal[index] = mean.NormalizeOr(fine.Normal[(y * 2u) * fine.Size + x * 2u]);
+            coarse.Normal[index] = mean.NormalizeOr(fine.Normal[(y * 2u) * fine.Width + x * 2u]);
             coarse.MeanNormal[index] = meanNormal * 0.25f;
             coarse.Coverage[index] = coverage * 0.25f;
             coarse.Roughness[index] = FoldFarNormalVariance(roughness * 0.25f, mean.Length());
@@ -134,8 +136,9 @@ FrameLevel Downsample(const FrameLevel& fine)
 // is Lm; it is linear, so a filtered read of it is the mean of the vectors it reads. Its z is in map 2 G.
 Vector<uint8> EncodeMap1(const FrameLevel& level, const FarFrameAxes& axes)
 {
-    Vector<uint8> bytes(level.Size * level.Size * kChannels);
-    for (uint32 texel = 0; texel < level.Size * level.Size; ++texel)
+    const std::size_t count = static_cast<std::size_t>(level.Width) * level.Height;
+    Vector<uint8> bytes(count * kChannels);
+    for (std::size_t texel = 0; texel < count; ++texel)
     {
         const Vector3 mean = FrameMean(level.MeanNormal[texel], axes);
         bytes[texel * kChannels + 0] = ToSigned8(mean.x);
@@ -150,8 +153,9 @@ Vector<uint8> EncodeMap1(const FrameLevel& level, const FarFrameAxes& axes)
 // mean normal (signed, 0.5 as zero; below 0 where the normals under the texel face away from the eye on the whole).
 Vector<uint8> EncodeMap2(const FrameLevel& level, const FarFrameAxes& axes)
 {
-    Vector<uint8> bytes(level.Size * level.Size * kChannels, 0);
-    for (uint32 texel = 0; texel < level.Size * level.Size; ++texel)
+    const std::size_t count = static_cast<std::size_t>(level.Width) * level.Height;
+    Vector<uint8> bytes(count * kChannels, 0);
+    for (std::size_t texel = 0; texel < count; ++texel)
     {
         bytes[texel * kChannels + 0] = ToUnorm8(level.Occlusion[texel]);
         bytes[texel * kChannels + 1] = ToSigned8(FrameMean(level.MeanNormal[texel], axes).z);
@@ -162,8 +166,9 @@ Vector<uint8> EncodeMap2(const FrameLevel& level, const FarFrameAxes& axes)
 // Map 3 as RGBA8 for the BC4 encode, which keeps R: the transmission share.
 Vector<uint8> EncodeMap3(const FrameLevel& level)
 {
-    Vector<uint8> bytes(level.Size * level.Size * kChannels, 0);
-    for (uint32 texel = 0; texel < level.Size * level.Size; ++texel)
+    const std::size_t count = static_cast<std::size_t>(level.Width) * level.Height;
+    Vector<uint8> bytes(count * kChannels, 0);
+    for (std::size_t texel = 0; texel < count; ++texel)
         bytes[texel * kChannels] = ToUnorm8(level.Transmission[texel]);
     return bytes;
 }
@@ -176,22 +181,22 @@ bool Transmits(const FrameLevel& level)
 }
 
 // Copies frame (column, row)'s level into the atlas level, rows top to bottom.
-void PlaceFrame(Vector<uint8>& atlas, uint32 atlasSide, uint32 column, uint32 row, uint32 frameSide,
-                const Vector<uint8>& frame)
+void PlaceFrame(Vector<uint8>& atlas, uint32 atlasWidth, uint32 column, uint32 row, uint32 frameWidth,
+                uint32 frameHeight, const Vector<uint8>& frame)
 {
-    for (uint32 y = 0; y < frameSide; ++y)
-        std::memcpy(atlas.data() + ((row * frameSide + y) * atlasSide + column * frameSide) * kChannels,
-                    frame.data() + y * frameSide * kChannels, frameSide * kChannels);
+    for (uint32 y = 0; y < frameHeight; ++y)
+        std::memcpy(atlas.data() + ((row * frameHeight + y) * atlasWidth + column * frameWidth) * kChannels,
+                    frame.data() + y * frameWidth * kChannels, frameWidth * kChannels);
 }
 
 // The cook's own encode of one atlas level to `output` (BC7, BC5 or BC4), spread across `workers` when given.
-bool CompressLevel(const Vector<uint8>& rgba, uint32 side, TextureCookOutput output, TextureCookWorkers* workers,
-                   Vector<uint8>& out, std::string& error)
+bool CompressLevel(const Vector<uint8>& rgba, uint32 width, uint32 height, TextureCookOutput output,
+                   TextureCookWorkers* workers, Vector<uint8>& out, std::string& error)
 {
     TextureCookMipLevel level;
     level.Bytes = rgba;
-    level.Width = side;
-    level.Height = side;
+    level.Width = width;
+    level.Height = height;
     std::vector<uint8> bytes;
     if (!CompressTextureCookLevel(level, false, output, 0u, bytes, error, {}, workers))
         return false;
@@ -209,8 +214,9 @@ FarFormFinish::FarFormFinish(const FarFormLayout& layout)
 bool FarFormFinish::AddStrip(uint32 row, std::span<const uint8> color, std::span<const uint8> normalDepth,
                              std::span<const uint8> surface)
 {
-    const std::size_t samples = static_cast<std::size_t>(m_Layout.FrameCount) * m_Layout.FrameSize * kSupersample *
-                                m_Layout.FrameSize * kSupersample;
+    const std::size_t samples = static_cast<std::size_t>(m_Layout.FrameCount) *
+                                (m_Layout.EffectiveFrameWidth() * kSupersample) *
+                                (m_Layout.EffectiveFrameHeight() * kSupersample);
     if (row >= m_Layout.FrameCount || color.size() != samples * kChannels || surface.size() != samples * kChannels ||
         normalDepth.size() != samples * kHalfBytesPerSample)
         return false;
@@ -228,13 +234,14 @@ bool FarFormFinish::IsComplete() const
 void FarFormFinish::FinishFrame(uint32 column, uint32 row, std::span<const uint8> color,
                                 std::span<const uint8> normalDepth, std::span<const uint8> surface)
 {
-    const uint32 size = m_Layout.FrameSize;
-    const uint32 sampleSide = size * kSupersample;
+    const uint32 frameWidth = m_Layout.EffectiveFrameWidth();
+    const uint32 frameHeight = m_Layout.EffectiveFrameHeight();
+    const uint32 sampleWidth = frameWidth * kSupersample;
     const FarFrameAxes axes = FarFrameAxesFor(FarFrameDirection(column, row, m_Layout.FrameCount));
 
     // 3c step 1: four samples per texel, the frame's view normals mapped into the model's frame.
-    const FarCaptureSamples samples{color, normalDepth, surface, m_Layout.FrameCount * sampleSide};
-    FrameLevel level = ResolveFarCapture(samples, column * sampleSide, 0u, size, axes);
+    const FarCaptureSamples samples{color, normalDepth, surface, m_Layout.FrameCount * sampleWidth};
+    FrameLevel level = ResolveFarCapture(samples, column * sampleWidth, 0u, frameWidth, frameHeight, axes);
     const bool anyCovered =
         std::any_of(level.Coverage.begin(), level.Coverage.end(), [](float coverage) { return coverage > 0.0f; });
 
@@ -252,11 +259,12 @@ void FarFormFinish::FinishFrame(uint32 column, uint32 row, std::span<const uint8
 
     // 3c step 3: map 0 takes the cook's own chain, which keeps the mean coverage of each level: a drawn far quad keeps
     // a share of pixels equal to the coverage (each pixel has its own threshold).
+    const std::size_t texelCount = static_cast<std::size_t>(frameWidth) * frameHeight;
     std::vector<TextureCookMipLevel> chain(1);
-    chain[0].Width = size;
-    chain[0].Height = size;
-    chain[0].Bytes.resize(size * size * kChannels);
-    for (uint32 texel = 0; texel < size * size; ++texel)
+    chain[0].Width = frameWidth;
+    chain[0].Height = frameHeight;
+    chain[0].Bytes.resize(texelCount * kChannels);
+    for (std::size_t texel = 0; texel < texelCount; ++texel)
     {
         chain[0].Bytes[texel * kChannels + 0] = LinearToSrgb8(level.LinearColor[texel].x);
         chain[0].Bytes[texel * kChannels + 1] = LinearToSrgb8(level.LinearColor[texel].y);
@@ -310,34 +318,39 @@ bool FarFormFinish::Finish(TextureCookWorkers* workers, FarFormMaps& maps, Vecto
     maps.Map1.assign(m_Layout.MipCount, {});
     maps.Map2.assign(m_Layout.MipCount, {});
     maps.Map3.assign(transmits ? m_Layout.MipCount : 0u, {});
+    const uint32 baseWidth = m_Layout.EffectiveFrameWidth();
+    const uint32 baseHeight = m_Layout.EffectiveFrameHeight();
     for (uint32 mip = 0; mip < m_Layout.MipCount; ++mip)
     {
-        const uint32 frameSide = m_Layout.FrameSize >> mip;
-        const uint32 atlasSide = frameSide * m_Layout.FrameCount;
-        Vector<uint8> map0(atlasSide * atlasSide * kChannels, 0);
-        Vector<uint8> map1(atlasSide * atlasSide * kChannels, 0);
-        Vector<uint8> map2(atlasSide * atlasSide * kChannels, 0);
-        Vector<uint8> map3(atlasSide * atlasSide * kChannels, 0);
+        const uint32 frameWidth = baseWidth >> mip;
+        const uint32 frameHeight = baseHeight >> mip;
+        const uint32 atlasWidth = frameWidth * m_Layout.FrameCount;
+        const uint32 atlasHeight = frameHeight * m_Layout.FrameCount;
+        const std::size_t atlasBytes = static_cast<std::size_t>(atlasWidth) * atlasHeight * kChannels;
+        Vector<uint8> map0(atlasBytes, 0);
+        Vector<uint8> map1(atlasBytes, 0);
+        Vector<uint8> map2(atlasBytes, 0);
+        Vector<uint8> map3(atlasBytes, 0);
         for (uint32 row = 0; row < m_Layout.FrameCount; ++row)
             for (uint32 column = 0; column < m_Layout.FrameCount; ++column)
             {
                 const FarFrameLevels& frame = m_Frames[row * m_Layout.FrameCount + column];
                 if (frame.Empty)
                     continue;
-                PlaceFrame(map0, atlasSide, column, row, frameSide, frame.Map0[mip]);
-                PlaceFrame(map1, atlasSide, column, row, frameSide, frame.Map1[mip]);
-                PlaceFrame(map2, atlasSide, column, row, frameSide, frame.Map2[mip]);
-                PlaceFrame(map3, atlasSide, column, row, frameSide, frame.Map3[mip]);
+                PlaceFrame(map0, atlasWidth, column, row, frameWidth, frameHeight, frame.Map0[mip]);
+                PlaceFrame(map1, atlasWidth, column, row, frameWidth, frameHeight, frame.Map1[mip]);
+                PlaceFrame(map2, atlasWidth, column, row, frameWidth, frameHeight, frame.Map2[mip]);
+                PlaceFrame(map3, atlasWidth, column, row, frameWidth, frameHeight, frame.Map3[mip]);
             }
         bool encoded = false;
         {
             GE_CPU_PROFILE_SCOPE("FarBake.Finish.Encode");
             const std::chrono::steady_clock::time_point encodeStart = std::chrono::steady_clock::now();
-            encoded = CompressLevel(map0, atlasSide, TextureCookOutput::BC7, workers, maps.Map0[mip], error) &&
-                      CompressLevel(map1, atlasSide, TextureCookOutput::BC7, workers, maps.Map1[mip], error) &&
-                      CompressLevel(map2, atlasSide, TextureCookOutput::BC5, workers, maps.Map2[mip], error) &&
+            encoded = CompressLevel(map0, atlasWidth, atlasHeight, TextureCookOutput::BC7, workers, maps.Map0[mip], error) &&
+                      CompressLevel(map1, atlasWidth, atlasHeight, TextureCookOutput::BC7, workers, maps.Map1[mip], error) &&
+                      CompressLevel(map2, atlasWidth, atlasHeight, TextureCookOutput::BC5, workers, maps.Map2[mip], error) &&
                       (!transmits ||
-                       CompressLevel(map3, atlasSide, TextureCookOutput::BC4, workers, maps.Map3[mip], error));
+                       CompressLevel(map3, atlasWidth, atlasHeight, TextureCookOutput::BC4, workers, maps.Map3[mip], error));
             encodeTime += std::chrono::steady_clock::now() - encodeStart;
         }
         if (!encoded)
