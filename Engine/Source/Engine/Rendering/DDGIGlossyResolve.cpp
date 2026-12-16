@@ -839,6 +839,47 @@ void DDGIProbeFeature::MarkContactGISceneWritten(uint32_t viewId, uint64_t frame
     m_GlossyResolveViews.push_back({viewId, 0ull, frameIndex});
 }
 
+bool DDGIProbeFeature::EnsureContactGICopyPipeline()
+{
+    if (!m_Device)
+        return false;
+    if (m_ContactGICopyPipeline.IsValid())
+        return true;
+    Rendering::PipelineDesc copyPipeDesc{};
+    if (!RG::LoadCopyPipelineDesc(m_Device->PreferredShaderSource(), "DDGIContactGI.Copy",
+                                  "DDGIContactGI.Copy.Set0", m_ContactGICopyLayout, copyPipeDesc))
+        return false;
+    m_ContactGICopyPipeline =
+        Rendering::PipelineDescTranslator::InternGraphics(*m_Device, copyPipeDesc);
+    return m_ContactGICopyPipeline.IsValid();
+}
+
+void DDGIProbeFeature::RequestGlossyResolvePipelinesAhead()
+{
+    if (!m_Device)
+        return;
+    if (LoadKernel("Shaders/ddgi_glossy_resolve.shaderpkg", m_GlossyResolve, "DDGI.GlossyResolve"))
+        m_Device->RequestComputePipeline(m_GlossyResolve.PipelineId);
+    if (LoadKernel("Shaders/ddgi_glossy_resolve_blur.shaderpkg", m_GlossyResolveBlur, "DDGI.GlossyResolveBlur"))
+        m_Device->RequestComputePipeline(m_GlossyResolveBlur.PipelineId);
+    if (!IsContactGIActive())
+        return;
+    if (LoadKernel("Shaders/ssgi_probe_trace.shaderpkg", m_SsgiTrace, "SSGI.ProbeTrace"))
+        m_Device->RequestComputePipeline(m_SsgiTrace.PipelineId);
+    if (LoadKernel("Shaders/ssgi_probe_project.shaderpkg", m_SsgiProject, "SSGI.ProbeProject"))
+        m_Device->RequestComputePipeline(m_SsgiProject.PipelineId);
+    if (LoadKernel("Shaders/ssgi_probe_integrate.shaderpkg", m_SsgiIntegrate, "SSGI.ProbeIntegrate"))
+        m_Device->RequestComputePipeline(m_SsgiIntegrate.PipelineId);
+    if (EnsureContactGICopyPipeline())
+    {
+        Rendering::PipelineFormatKey copyKey{};
+        copyKey.ColorFormats[0] = Rendering::TextureFormat::R16G16B16A16_FLOAT;
+        copyKey.ColorCount = 1u;
+        copyKey.RasterizationSamples = 1u;
+        m_Device->RequestGraphicsPipeline(m_ContactGICopyPipeline, copyKey);
+    }
+}
+
 void DDGIProbeFeature::DeclareContactGISceneHistoryCapture(
     Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
     Rendering::RenderGraph::RGTexture sourceColor, uint32_t viewId,
@@ -851,17 +892,8 @@ void DDGIProbeFeature::DeclareContactGISceneHistoryCapture(
     if (srcDesc.SampleCount > 1u)
         return;
 
-    if (!m_ContactGICopyPipeline.IsValid())
-    {
-        Rendering::PipelineDesc copyPipeDesc{};
-        if (!RG::LoadCopyPipelineDesc(m_Device->PreferredShaderSource(), "DDGIContactGI.Copy",
-                                      "DDGIContactGI.Copy.Set0", m_ContactGICopyLayout, copyPipeDesc))
-            return;
-        m_ContactGICopyPipeline =
-            Rendering::PipelineDescTranslator::InternGraphics(*m_Device, copyPipeDesc);
-        if (!m_ContactGICopyPipeline.IsValid())
-            return;
-    }
+    if (!EnsureContactGICopyPipeline())
+        return;
     if (!m_ContactGICopySampler.IsValid())
         m_ContactGICopySampler = services.Textures().GetSampler(Rendering::SamplerPreset::LinearClamp);
     if (!m_ContactGICopySampler.IsValid())

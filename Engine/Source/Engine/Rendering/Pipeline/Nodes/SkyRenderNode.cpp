@@ -539,6 +539,7 @@ void SkyRenderNode::RebuildPassNames(const std::string& pipelineName)
     m_SkyBackdropRingPassName = prefix + "BackdropRing";
     m_SurfaceSkyViewLutPassName = prefix + "SurfaceSkyViewLUT";
     m_SkyIrradianceTablePassName = prefix + "SkyIrradianceTable";
+    m_MilkyWayBakePassName = prefix + "MilkyWayBake";
 }
 
 Rendering::BufferHandle SkyRenderNode::GetOrCreatePerViewSkyUBO(
@@ -608,14 +609,67 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
 
     const auto& settings = sky.GetSettings();
     const SkyBackdropKind backdropKind = ClassifySkyBackdrop(settings);
-    if (backdropKind == SkyBackdropKind::Gradient || backdropKind == SkyBackdropKind::Color)
-        return; // constant horizon color: no LUT bake or horizon ring mean needed
-
     auto& renderer = sky.GetRenderer();
     EnsureDescriptorSetDescs(renderer);
     const auto& pipelineName = instance.GetBlueprint().pipelineName;
     if (pipelineName != m_CachedPipelineName)
         RebuildPassNames(pipelineName);
+
+    if (renderer.GetMilkyWayTexture().IsValid())
+    {
+        const bool milkyWayBaked = renderer.IsMilkyWayBaked();
+        const RenderGraph::RGTexture milkyWay = ctx.Frame.ImportExternalTexture(
+            "Sky_MilkyWay_Map", renderer.GetMilkyWayTexture(),
+            milkyWayBaked ? Rendering::ResourceState::ShaderResource : Rendering::ResourceState::Common,
+            Rendering::TextureFormat::RGBA8_UNORM);
+        if (milkyWay.IsValid())
+        {
+            // Keep the resting layout ShaderReadOnly across frames so later imports match it.
+            ctx.Frame.MarkOutput(milkyWay, RenderGraph::RGImageLayout::ShaderReadOnly);
+            if (!milkyWayBaked && renderer.HasMilkyWayBakePipeline())
+            {
+                auto* rendererPtr = &renderer;
+                ctx.Frame.AddComputePass(
+                    m_MilkyWayBakePassName.c_str(), Rendering::PassPhase::kEarlySetup,
+                    [milkyWay, rendererPtr](RenderGraph::RGPassBuilder& p)
+                    {
+                        p.Prepare([rendererPtr](RenderGraph::RGPrepareContext& context)
+                                  {
+                                      Rendering::IDevice* dev = context.GetDevice();
+                                      return dev && context.PreparePipeline(rendererPtr->EnsureMilkyWayBakeId(*dev)).IsValid();
+                                  });
+                        p.Write(milkyWay, RenderGraph::RGTextureWrite::Storage);
+                        p.PreventCulling();
+                    },
+                    [rendererPtr, milkyWay](RenderGraph::RGContext& passCtx)
+                    {
+                        auto* cmd = passCtx.Cmd;
+                        auto* dev = passCtx.GetDevice();
+                        if (!cmd || !dev)
+                            return;
+                        const auto pipeline =
+                            passCtx.GetOrCreatePipelineVariant(rendererPtr->EnsureMilkyWayBakeId(*dev));
+                        if (!pipeline.IsValid())
+                            return;
+                        const auto ds = dev->CreateDescriptorSet(rendererPtr->GetMilkyWayBakeSetDesc());
+                        if (!ds.IsValid())
+                            return;
+                        constexpr uint32_t kGroupSize = 8u;
+                        dev->UpdateStorageImageBinding(
+                            ds, rendererPtr->GetBindingSlots().MilkyWayBake.Out, passCtx.GetTexture(milkyWay));
+                        cmd->SetPipeline(pipeline);
+                        cmd->BindDescriptorSet(0, ds, pipeline);
+                        cmd->Dispatch((Rendering::SkyRenderer::kMilkyWayMapWidth + kGroupSize - 1u) / kGroupSize,
+                                      (Rendering::SkyRenderer::kMilkyWayMapHeight + kGroupSize - 1u) / kGroupSize,
+                                      1u);
+                        rendererPtr->MarkMilkyWayBaked();
+                    });
+            }
+        }
+    }
+
+    if (backdropKind == SkyBackdropKind::Gradient || backdropKind == SkyBackdropKind::Color)
+        return; // constant horizon color: no LUT bake or horizon ring mean needed
 
     if (backdropKind == SkyBackdropKind::Hdri)
     {
@@ -1133,23 +1187,29 @@ void SkyRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     // buffers give the draw's height fog variant as the record picks it. A paused view asks before its
     // nodes declare, so it does not ask for the draw: a live frame of the view asks for it.
     IDevice* device = ahead.Services.GetDevice();
-    auto* sky = ahead.Services.GetFeature<SkyRenderFeature>();
-    if (!device || !sky || !sky->IsInitialized() || !sky->HasActiveSettings())
+    if (!device)
         return;
+    auto* sky = ahead.Services.GetFeature<SkyRenderFeature>();
+    if (!sky || !sky->IsInitialized() || !sky->HasActiveSettings())
+    {
+        m_ClearColorBackdrop.RequestPipelinesAhead(ahead);
+        return;
+    }
     auto& renderer = sky->GetRenderer();
-    if (!renderer.HasMilkyWayTexture())
+    if (!renderer.IsMilkyWayBaked() && renderer.HasMilkyWayBakePipeline())
         device->RequestComputePipeline(renderer.EnsureMilkyWayBakeId(*device));
-    if (ClassifySkyBackdrop(sky->GetSettings()) == SkyBackdropKind::Atmosphere)
+    const Rendering::SkySettings& settings = sky->GetSettings();
+    if (ClassifySkyBackdrop(settings) == SkyBackdropKind::Atmosphere)
     {
         device->RequestComputePipeline(renderer.EnsureTransmittanceId(*device));
         device->RequestComputePipeline(renderer.EnsureMultiscatterId(*device));
         device->RequestComputePipeline(renderer.EnsureSkyViewLutId(*device));
         device->RequestComputePipeline(renderer.EnsureSkyIrradianceTableId(*device));
     }
-    if (DeclaresSkyHorizonMean(ahead.Services, sky->GetSettings()))
+    if (DeclaresSkyHorizonMean(ahead.Services, settings))
     {
         device->RequestComputePipeline(renderer.EnsureSkyHorizonMeanId(*device));
-        if (SkyBackdropBlur(sky->GetSettings()) > 0.0f)
+        if (SkyBackdropBlur(settings) > 0.0f)
             device->RequestComputePipeline(renderer.EnsureSkyBackdropBlurRingId(*device));
     }
     if (ahead.View.worldPaused)
@@ -1159,7 +1219,15 @@ void SkyRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
                               renderer, ahead.PublishesBuffer(Names::Res::ViewParams),
                               ahead.PublishesBuffer(Names::Res::HeightFogParams));
     if (const std::optional<Rendering::PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
+    {
         device->RequestGraphicsPipeline(renderer.EnsureSkyRenderId(*device, heightFog), *key);
+        if (ClassifySkyBackdrop(settings) == SkyBackdropKind::Atmosphere && settings.nightSkyBlend > 0.0f &&
+            renderer.GetStarInstanceCount(settings.starLimitingMagnitude) > 0u &&
+            renderer.GetStarSSBO().IsValid())
+        {
+            device->RequestGraphicsPipeline(renderer.EnsureStarBillboardId(*device, heightFog), *key);
+        }
+    }
 }
 
 SkyRenderNode::SkyHeightFog SkyRenderNode::ResolveSkyHeightFog(ViewDeclare& d, const Rendering::SkyRenderer& renderer)
@@ -1309,7 +1377,7 @@ static bool PrepareSkyPipeline(RenderGraph::RGPrepareContext& context, Rendering
     Rendering::IDevice* device = context.GetDevice();
     return device && context.PreparePipeline(renderer.EnsureSkyRenderId(*device, heightFog)).IsValid() &&
            renderer.EnsureMoonFullTexture().IsValid() &&
-           renderer.EnsureMilkyWayTexture().IsValid();
+           renderer.GetMilkyWayTexture().IsValid();
 }
 
 static bool PrepareStarPipeline(RenderGraph::RGPrepareContext& context, Rendering::SkyRenderer& renderer,
@@ -1391,6 +1459,14 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
         "Sky_Transmittance_LUT", renderer.GetTransmittanceLutTexture(),
         renderer.IsTransmittanceComputed() ? Rendering::ResourceState::ShaderResource
                                            : Rendering::ResourceState::Common);
+    const RenderGraph::RGTexture milkyWay =
+        renderer.GetMilkyWayTexture().IsValid()
+            ? d.Frame.ImportExternalTexture(
+                  "Sky_MilkyWay_Map", renderer.GetMilkyWayTexture(),
+                  renderer.IsMilkyWayBaked() ? Rendering::ResourceState::ShaderResource
+                                             : Rendering::ResourceState::Common,
+                  Rendering::TextureFormat::RGBA8_UNORM)
+            : RenderGraph::RGTexture{};
 
     // Viewport snapshot at declaration (the old exec's GetTextureSize +
     // fallback chain dies).
@@ -1424,6 +1500,8 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
             // reach the vertex stage, not the fragment stage alone.
             p.Read(skySource, RenderGraph::RGTextureRead::SampledVertex);
             p.Read(trans, RenderGraph::RGTextureRead::SampledVertex);
+            if (milkyWay.IsValid())
+                p.Read(milkyWay, RenderGraph::RGTextureRead::SampledVertex);
             p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             if (fog.Active && fog.Params.Graph.IsValid())
                 p.Read(fog.Params.Graph, RenderGraph::RGBufferRead::Uniform);
@@ -1433,7 +1511,8 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
                 p.Read(blur.Import, RenderGraph::RGTextureRead::Sampled);
         },
         [this, rendererPtr, skyPtr, rsPtr, viewId, viewKey, vpX, vpY, vpW, vpH, exposure,
-         starsUndoCompensation, fixedNightWeight, fog, blur, fogBackdrop, skySourceTex](RenderGraph::RGContext& passCtx)
+         starsUndoCompensation, fixedNightWeight, fog, blur, fogBackdrop, skySourceTex,
+         milkyWay](RenderGraph::RGContext& passCtx)
         {
             auto* cl = passCtx.Cmd;
             auto* dev = passCtx.GetDevice();
@@ -1536,7 +1615,8 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
                                             exposure.Size);
             dev->UpdateCombinedImageSamplerBinding(ds, slots.BackdropCube, blur.Cube, blur.Sampler);
             dev->UpdateCombinedImageSamplerBinding(ds, slots.MilkyWay,
-                                                   rendererPtr->EnsureMilkyWayTexture(),
+                                                   milkyWay.IsValid() ? passCtx.GetTexture(milkyWay)
+                                                                      : rendererPtr->GetMilkyWayTexture(),
                                                    rendererPtr->GetSkyViewSampler());
             if (fog.Active)
             {

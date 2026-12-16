@@ -262,22 +262,27 @@ void HZBBuildNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     IDevice* device = ahead.Services.GetDevice();
     if (!device || (m_OutputKey == Names::View::MeshletOcclusionHZB && !device->GetCapabilities().supportsTemporalMeshlets))
         return;
-    LoadShaders(device);
-    if (!m_PipelineId.IsValid() || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
-        return;
     const bool consumed =
         m_Nearest ? ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId).IsSSSRActive()
                   : ahead.ReservesOcclusionSliceOnceUnpaused();
     if (!consumed)
         return;
-    if (!BuildsWithSpd(ahead.RenderWidth, ahead.RenderHeight))
+    RequestBuildPipelines(*device, ahead.RenderWidth, ahead.RenderHeight);
+}
+
+void HZBBuildNode::RequestBuildPipelines(IDevice& device, uint32_t renderWidth, uint32_t renderHeight)
+{
+    LoadShaders(&device);
+    if (!m_PipelineId.IsValid() || renderWidth == 0u || renderHeight == 0u)
+        return;
+    if (!BuildsWithSpd(renderWidth, renderHeight))
     {
-        device->RequestComputePipeline(m_FromDepthPipelineId);
-        device->RequestComputePipeline(m_PipelineId);
+        device.RequestComputePipeline(m_FromDepthPipelineId);
+        device.RequestComputePipeline(m_PipelineId);
         return;
     }
-    device->RequestComputePipeline(m_SpdPipelineId);
-    device->RequestComputePipeline(m_SpdFinalizePipelineId);
+    device.RequestComputePipeline(m_SpdPipelineId);
+    device.RequestComputePipeline(m_SpdFinalizePipelineId);
 }
 
 bool HZBBuildNode::BuildsWithSpd(uint32_t w, uint32_t h) const

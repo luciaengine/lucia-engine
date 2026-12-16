@@ -6,6 +6,7 @@
 namespace GameEngine::Engine::Renderer::Pipeline
 {
 struct ViewDeclare;
+struct ViewPipelinesAhead;
 }
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
@@ -20,6 +21,8 @@ class ClearColorBackdrop
   public:
     // Declares the fill for `d`'s view when its clear colour is not black. Returns whether it did.
     bool Declare(ViewDeclare& d);
+    // Requests the fill pipeline ahead for a live view whose clear colour is not black.
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead);
 
   private:
     bool EnsurePipeline(Rendering::IDevice& device);

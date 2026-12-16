@@ -345,7 +345,13 @@ class SkyRenderer
     TextureHandle GetMultiscatterLutTexture() const { return m_MultiscatterLutTex; }
     TextureHandle EnsureMoonFullTexture();
     TextureHandle EnsureMilkyWayTexture();
-    bool HasMilkyWayTexture() const { return m_MilkyWayTexture.IsValid(); }
+    static constexpr uint32_t kMilkyWayMapWidth = 1024;
+    static constexpr uint32_t kMilkyWayMapHeight = 512;
+    TextureHandle GetMilkyWayTexture() const { return m_MilkyWayTexture; }
+    bool IsMilkyWayBaked() const { return m_MilkyWayBaked; }
+    void MarkMilkyWayBaked() { m_MilkyWayBaked = true; }
+    bool HasMilkyWayBakePipeline() const { return m_HasMilkyWayBake; }
+    const DescriptorSetDesc& GetMilkyWayBakeSetDesc() const { return m_MilkyWayBakeSetDesc; }
     SamplerHandle GetLinearSampler() const { return m_LinearSampler; }
     // Sampler for the sky-view LUT reads only: Repeat on u so the full-circle
     // azimuth wraps seamlessly across u=0/1, ClampToEdge on v for the elevation
@@ -562,7 +568,9 @@ class SkyRenderer
     PipelineDesc m_SkyBackdropBlurRingPipe;
     PipelineDesc m_SkyIrradianceTablePipe;
     PipelineDesc m_MilkyWayBakePipe;
+    DescriptorSetDesc m_MilkyWayBakeSetDesc;
     bool m_HasMilkyWayBake = false;
+    bool m_MilkyWayBaked = false;
     SkyDrawPipeline m_SkyRender;
     SkyDrawPipeline m_SkyRenderFog;
     SkyDrawPipeline m_StarBillboard;

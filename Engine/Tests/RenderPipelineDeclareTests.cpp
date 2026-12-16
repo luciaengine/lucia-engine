@@ -16834,6 +16834,10 @@ struct PausedNodeViewSetup
     std::optional<Rendering::SkySettings> Sky;
     // The view clears its colour and depth targets.
     bool ClearsTargets = true;
+    // Clear colour for ClearColorBackdrop when the view has no sky.
+    ColorLinear ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+    // Installs a default perspective camera on the view without requiring Sky or OcclusionCull.
+    bool SetDefaultCamera = false;
 };
 
 // True when `device` holds a built compute pipeline with one of the debug names in `names`, which
@@ -16947,6 +16951,7 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
     Rendering::ViewClearConfig clear{};
     clear.clearColor = setup.ClearsTargets;
     clear.clearDepth = setup.ClearsTargets;
+    clear.clearColorValue = setup.ClearColor;
     rs.Views().SetViewTargets(viewId, 0, 0, 0, clear);
     rs.Views().SetViewWorldPaused(viewId, !setup.LiveFromBoot);
     if (setup.PostProcess)
@@ -16955,13 +16960,16 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
     PausedOcclusionScene occlusion;
     if (setup.OcclusionCull)
         occlusion.Set(rs, camId, viewId, setup.FrustumStrategy, setup.EmptyScene);
-    if (setup.Sky)
+    if (setup.Sky || setup.SetDefaultCamera)
     {
         CameraData camera{};
         camera.view = Mathematics::Matrix4x4::Identity();
         camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
         camera.viewProj = camera.proj;
         rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), kTestCameraRanges);
+    }
+    if (setup.Sky)
+    {
         auto& sky = rs.EnsureFeature<SkyRenderFeature>();
         EXPECT_TRUE(sky.Initialize(device));
         sky.SetSettings(*setup.Sky, Rendering::SkySunState{});
@@ -18419,6 +18427,299 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithASkyAsksForItsLutAndDrawPipelinesB
     const std::optional<PausedViewBuilds> gradientBuilds = RunPausedNodeView(setup);
     ASSERT_TRUE(gradientBuilds);
     EXPECT_EQ(gradientBuilds->Blocking, 0u) << "a gradient sky record waited on a pipeline that was not asked for";
+}
+
+// The Milky Way bake runs once inside the declared RenderGraph compute pass on the first frame
+// with an active sky and does not re-schedule on later frames.
+TEST(RenderPipelineDeclareTests, SkyMilkyWayBakeRunsAsAOneShotRenderGraphPass)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("MilkyWayRgCam");
+        const ViewId viewId = rs.Views().AllocateView("MilkyWayRgView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+        rs.Views().SetViewTargets(viewId, 0, 0, 0, Rendering::ViewClearConfig{});
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::Identity();
+        camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+        camera.viewProj = camera.proj;
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), kTestCameraRanges);
+        auto& sky = rs.EnsureFeature<SkyRenderFeature>();
+        ASSERT_TRUE(sky.Initialize(device.get()));
+        sky.SetSettings(Rendering::SkySettings{}, Rendering::SkySunState{});
+        if (!sky.GetRenderer().HasMilkyWayBakePipeline())
+        {
+            rs.Shutdown();
+            GTEST_SKIP() << "Milky Way bake shader package unavailable";
+        }
+        EXPECT_FALSE(sky.GetRenderer().IsMilkyWayBaked());
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        auto makePass = [](const char* id, const char* type, const char* json)
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = id;
+            p.type = type;
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = json;
+            return p;
+        };
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "MilkyWayRg";
+        bp.passes.push_back(makePass("Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"));
+        bp.passes.push_back(
+            makePass("Sky", "SkyRender", R"({"id":"Sky","type":"SkyRender","output":"View.Color"})"));
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        auto countMilkyWayPasses = [&frame]()
+        {
+            return RGQuery::DeclaredIds(frame.Graph(), RGQuery::Exact{"Pipeline.MilkyWayRg.Sky.MilkyWayBake"}).size();
+        };
+
+        for (uint64_t frameIndex = 0; frameIndex < 2u; ++frameIndex)
+        {
+            frame.BeginFrame(frameIndex);
+            const RenderGraph::RGTexture color = frame.ImportPersistentTexture("MW.Color", ColorTargetDesc());
+            const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("MW.Depth", DepthTargetDesc());
+            rs.BeginWorldDrawFrame();
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+            const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            instance.Declare(frame, targets, views);
+            held.RunAll();
+            EXPECT_EQ(countMilkyWayPasses(), frameIndex == 0u ? 1u : 0u) << "frame " << frameIndex;
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            held.RunAll();
+            EXPECT_EQ(held.TakeBlockingCount(), 0u) << "frame " << frameIndex;
+            EXPECT_TRUE(sky.GetRenderer().IsMilkyWayBaked()) << "frame " << frameIndex;
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+// A live atmosphere view with night stars active asks for the star billboard pipeline during its
+// declare so no record waits on it.
+TEST(RenderPipelineDeclareTests, ALiveNightSkyViewAsksForItsStarBillboardPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back({"Sky", "SkyRender", R"({"id":"Sky","type":"SkyRender","output":"View.Color"})"});
+
+    Rendering::SkySettings daySky{};
+    daySky.nightSkyBlend = 0.0f;
+    setup.Sky = daySky;
+    const std::optional<PausedViewBuilds> noStars = RunPausedNodeView(setup);
+    if (!noStars)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(noStars->Blocking, 0u);
+
+    Rendering::SkySettings nightSky{};
+    nightSky.nightSkyBlend = 1.0f;
+    setup.Sky = nightSky;
+    const std::optional<PausedViewBuilds> withStars = RunPausedNodeView(setup);
+    ASSERT_TRUE(withStars);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(withStars->Blocking));
+    EXPECT_GT(withStars->HeldAtDeclare, noStars->HeldAtDeclare)
+        << "night stars must ask for StarBillboard at declare";
+    EXPECT_EQ(withStars->Blocking, 0u) << "star billboard record waited on a pipeline that was not asked for";
+
+    PostProcessSettings fog{};
+    fog.HeightFogIntensity = 1.0f;
+    fog.HeightFogDensity = 0.5f;
+    setup.PostProcess = fog;
+    setup.Passes.insert(setup.Passes.begin() + 1,
+                        PausedNodePass{"Fog", "HeightFogParamsUpload", R"({"id":"Fog","type":"HeightFogParamsUpload"})"});
+    const std::optional<PausedViewBuilds> withStarsAndFog = RunPausedNodeView(setup);
+    ASSERT_TRUE(withStarsAndFog);
+    EXPECT_EQ(withStarsAndFog->Blocking, 0u) << "fog star billboard record waited on a pipeline that was not asked for";
+}
+
+// A live skyless view with a non-black clear colour asks for its ClearColorBackdrop pipeline during
+// its declare; a black clear colour asks for none.
+TEST(RenderPipelineDeclareTests, ALiveSkylessViewWithNonBlackClearColorAsksForItsBackdropPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back({"Sky", "SkyRender", R"({"id":"Sky","type":"SkyRender","output":"View.Color"})"});
+    const std::optional<PausedViewBuilds> blackClear = RunPausedNodeView(setup);
+    if (!blackClear)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(blackClear->HeldAtDeclare, 0u);
+    EXPECT_EQ(blackClear->Blocking, 0u);
+
+    setup.ClearColor = ColorLinear(0.1f, 0.2f, 0.3f, 1.0f);
+    const std::optional<PausedViewBuilds> nonBlackClear = RunPausedNodeView(setup);
+    ASSERT_TRUE(nonBlackClear);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(nonBlackClear->Blocking));
+    EXPECT_GE(nonBlackClear->HeldAtDeclare, 1u) << "non-black skyless clear must ask for ClearColorBackdrop at declare";
+    EXPECT_EQ(nonBlackClear->Blocking, 0u) << "backdrop record waited on a pipeline that was not asked for";
+}
+
+// A live view with rain streaks active asks for its RainStreaks pipeline during its declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithRainStreaksAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"RainIn",
+         R"({"kind":"texture","scope":"perView","format":"rgba8_unorm","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","copySrc"]})"});
+    setup.Resources.push_back(
+        {"RainOut",
+         R"({"kind":"texture","scope":"perView","format":"rgba8_unorm","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","copyDst"]})"});
+    setup.OutputRefs.push_back("RainOut");
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back({"Lights", "LightUpload", R"({"id":"Lights","type":"LightUpload"})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back({"World", "WorldRender", R"({"id":"World","type":"WorldRender"})"});
+    setup.Passes.push_back(
+        {"CopyRainIn", "FullscreenShader",
+         R"({"id":"CopyRainIn","type":"FullscreenShader","inputs":{"uTex":"View.Color"},"output":"RainIn","shaderPkg":"Shaders/copy.shaderpkg"})"});
+    setup.Passes.push_back(
+        {"Rain", "RainStreaks", R"({"id":"Rain","type":"RainStreaks","input":"RainIn","output":"RainOut"})"});
+    const std::optional<PausedViewBuilds> noRain = RunPausedNodeView(setup);
+    if (!noRain)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(noRain->Blocking, 0u);
+
+    PostProcessSettings rain{};
+    rain.RainSettingsActive = 1;
+    rain.LensRainIntensity = 0.7f;
+    setup.PostProcess = rain;
+    const std::optional<PausedViewBuilds> withRain = RunPausedNodeView(setup);
+    ASSERT_TRUE(withRain);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(withRain->Blocking));
+    EXPECT_GT(withRain->HeldAtDeclare, noRain->HeldAtDeclare)
+        << "active RainStreaks must ask for its draw pipeline at declare";
+    EXPECT_EQ(withRain->Blocking, 0u) << "RainStreaks record waited on a pipeline that was not asked for";
+}
+
+// A live world view with converged DDGI and Contact GI enabled asks for the glossy resolve,
+// Contact GI compute, Contact GI Hi-Z pyramid, and history copy pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithDDGIContactGIAsksForItsResolveAndContactGIPipelinesBeforeTheirFirstRecord)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        DDGIProbeFeature feature;
+        ASSERT_TRUE(feature.Initialize(device.get(), nullptr, rs.GetGPUScene(), &rs.GetMeshGPURegistry(),
+                                         &rs.Materials()));
+        DDGIVolumeDesc volume{};
+        volume.Enabled = true;
+        volume.ContactGIEnabled = true;
+        volume.ContactGIIntensity = 1.0f;
+        feature.SetActiveVolume(volume);
+
+        Nodes::HZBBuildNode contactGIPyramid;
+        ASSERT_TRUE(contactGIPyramid.Initialize(
+            "World.ContactGIPyramid",
+            R"({"reduce":"nearest","requiresPhaseB":false,"input":"View.DepthResolved","output":"View.ContactGIHiZ","poolName":"Pipeline.ContactGIHiZ.View"})",
+            nullptr));
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        const std::set<std::string> warmBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        feature.RequestGlossyResolvePipelinesAhead();
+        contactGIPyramid.RequestBuildPipelines(*device, 64u, 64u);
+        const size_t scheduled = held.RunAll();
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        std::vector<std::string> builtAtRequest;
+        for (const std::string& name : warmAfter)
+            if (!warmBefore.contains(name))
+                builtAtRequest.push_back(name);
+        EXPECT_GE(scheduled, 7u);
+        for (const char* expectedName :
+             {"DDGI.GlossyResolve", "DDGI.GlossyResolveBlur", "SSGI.ProbeTrace", "SSGI.ProbeProject",
+              "SSGI.ProbeIntegrate"})
+        {
+            EXPECT_NE(std::ranges::find(builtAtRequest, expectedName), builtAtRequest.end())
+                << "missing " << expectedName << "; built at request: " << Joined(builtAtRequest);
+        }
+        const bool builtPyramid =
+            std::ranges::find(builtAtRequest, "HZBBuildSPD") != builtAtRequest.end() ||
+            std::ranges::find(builtAtRequest, "HZBBuild") != builtAtRequest.end();
+        EXPECT_TRUE(builtPyramid) << "missing Contact GI HZB pyramid pipeline; built: " << Joined(builtAtRequest);
+
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        const RenderGraph::RGTexture depth = frame.CreateTexture("DDGI.Prewarm.Depth", DepthTargetDesc());
+        TextureDesc colorDesc = ColorTargetDesc();
+        colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        const RenderGraph::RGTexture sourceColor = frame.CreateTexture("DDGI.Prewarm.Source", colorDesc);
+        TextureDesc hzbDesc = ColorTargetDesc();
+        hzbDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+        const RenderGraph::RGTexture contactGIHiZ = frame.CreateTexture("DDGI.Prewarm.ContactGIHiZ", hzbDesc);
+        frame.AddPass(
+            "DDGI.Prewarm.InitTargets", 0,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                RenderGraph::RGAttachmentOps clearColorOps{};
+                clearColorOps.Load = RenderGraph::RGLoadOp::Clear;
+                clearColorOps.Store = RenderGraph::RGStoreOp::Store;
+                p.AttachColor(0, sourceColor, clearColorOps);
+                p.AttachColor(1, contactGIHiZ, clearColorOps);
+                RenderGraph::RGAttachmentOps clearDepthOps{};
+                clearDepthOps.Load = RenderGraph::RGLoadOp::Clear;
+                clearDepthOps.Clear.Depth = 0.5f;
+                p.AttachDepth(depth, clearDepthOps);
+            },
+            [](RenderGraph::RGContext&) {});
+
+        const auto params = frame.AllocUpload<ViewParamsUBO>();
+        ASSERT_TRUE(params.Valid());
+        *params.Ptr = {};
+        const auto exposure = frame.AllocUpload(sizeof(float) * 4u);
+        ASSERT_TRUE(exposure.Valid());
+        const std::array<float, 4> exposureInit{1.0f, 1.0f, 1.0f, 1.0f};
+        std::memcpy(exposure.Ptr, exposureInit.data(), sizeof(exposureInit));
+        const RenderGraph::RGBuffer exposureRG =
+            frame.ImportExternalBuffer("DDGI.Prewarm.Exposure", exposure.Buffer,
+                                       exposure.Offset + sizeof(exposureInit));
+
+        RenderGraph::RGTexture lobes, irradiance, gatherNormal, shadingNormal;
+        ASSERT_TRUE(feature.DeclareGlossyResolveForView(
+            frame, rs, params.Buffer, params.Offset, sizeof(ViewParamsUBO), depth, 64u, 64u, 42u, 1.0f,
+            "DDGI.Prewarm.Resolve", lobes, irradiance, gatherNormal, shadingNormal, contactGIHiZ, exposureRG,
+            exposure.Buffer, exposure.Offset, sizeof(exposureInit)));
+        feature.DeclareContactGISceneHistoryCapture(frame, rs, sourceColor, 42u, 64u, 64u);
+
+        const auto& graph = frame.Graph();
+        EXPECT_NE(RGQuery::FindDeclared(graph, RGQuery::Exact{"DDGI.Prewarm.Resolve.ContactGITrace"}),
+                  RenderGraph::kInvalidId);
+        EXPECT_NE(RGQuery::FindDeclared(graph, RGQuery::Exact{"DDGI.Prewarm.Resolve.ContactGIIntegrate"}),
+                  RenderGraph::kInvalidId);
+        EXPECT_NE(RGQuery::FindDeclared(graph, RGQuery::Exact{"DDGIContactGI.Copy.42"}), RenderGraph::kInvalidId);
+
+        (void)held.TakeBlockingCount();
+        frame.MarkOutput(irradiance);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+        const uint32_t blocking = held.TakeBlockingCount();
+        RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(blocking));
+        EXPECT_EQ(blocking, 0u) << "DDGI Contact GI record waited on a pipeline that was not asked for";
+        rs.Shutdown();
+    }
+    device->Shutdown();
 }
 
 // A live sky view with its height fog on: the declare asks for the draw variant that the record picks,
