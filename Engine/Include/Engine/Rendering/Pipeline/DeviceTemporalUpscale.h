@@ -6,6 +6,7 @@
 #include "Mathematics/Matrix4x4.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
+#include "Rendering/Core/TemporalDenoisedUpscaler.h"
 #include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
 #include "Types/FlatMap.h"
@@ -33,6 +34,8 @@ class DeviceTemporalUpscale
         Rendering::RenderGraph::RGTexture Depth;        // internal extent, reverse-Z
         Rendering::RenderGraph::RGTexture Motion;       // ViewMotionVectors: movers only
         Rendering::RenderGraph::RGTexture ReactiveMask; // optional internal-extent mask suppressing ghosting
+        Rendering::RenderGraph::RGTexture AlbedoMetallic;  // optional G-buffer albedo.rgb + metallic.a
+        Rendering::RenderGraph::RGTexture NormalRoughness; // optional G-buffer normal.xyz + roughness.w
         Rendering::RenderGraph::RGTexture Output;       // display extent
         PipelineBufferBindingRG Exposure;
         uint32_t RenderWidth = 0;
@@ -47,6 +50,8 @@ class DeviceTemporalUpscale
         float CameraFarMeters = 0.0f;
         float VerticalFovRadians = 0.0f;
         // Unjittered.
+        Mathematics::Matrix4x4 ViewMatrix = Mathematics::Matrix4x4::Identity();
+        Mathematics::Matrix4x4 ProjMatrix = Mathematics::Matrix4x4::Identity();
         Mathematics::Matrix4x4 InvViewProj;
         Mathematics::Matrix4x4 PrevViewProj;
         bool HistoryValid = false;
@@ -89,6 +94,14 @@ class DeviceTemporalUpscale
         bool HasSubmittedHistory = false;
     };
 
+    struct ViewDenoisedUpscaler
+    {
+        Rendering::TemporalDenoisedUpscalerDesc Desc;
+        std::unique_ptr<Rendering::ITemporalDenoisedUpscaler> Upscaler;
+        bool Failed = false;
+        bool HasSubmittedHistory = false;
+    };
+
     // What the prepare pass writes for the upscaler.
     struct PreparedTextures
     {
@@ -100,8 +113,12 @@ class DeviceTemporalUpscale
 
     bool EnsureLoaded(Rendering::IDevice* device);
     std::shared_ptr<ViewUpscaler> AcquireUpscaler(Rendering::IDevice& device, uint32_t viewId,
-                                                                  const Rendering::TemporalUpscalerDesc& desc,
+                                                  const Rendering::TemporalUpscalerDesc& desc,
+                                                  bool& outCreated);
+    std::shared_ptr<ViewDenoisedUpscaler> AcquireDenoisedUpscaler(Rendering::IDevice& device, uint32_t viewId,
+                                                                  const Rendering::TemporalDenoisedUpscalerDesc& desc,
                                                                   bool& outCreated);
+    bool TryDeclareDenoised(ViewDeclare& d, const Inputs& inputs);
     bool DeclarePrepare(ViewDeclare& d, const Inputs& inputs, const PreparedTextures& prepared,
                         float referencePreExposure, FrameStatus* status);
     void DeclareRestore(ViewDeclare& d, const Inputs& inputs, Rendering::RenderGraph::RGTexture upscaled,
@@ -116,15 +133,21 @@ class DeviceTemporalUpscale
     Rendering::ComputePipelineId m_RestorePipelineId{};
     std::unique_ptr<Rendering::ShaderMeta> m_RestoreMeta;
     Rendering::DescriptorSetLayoutDesc m_RestoreSet0Layout{};
+    Rendering::ComputePipelineId m_UnpackGbufferPipelineId{};
+    std::unique_ptr<Rendering::ShaderMeta> m_UnpackGbufferMeta;
+    Rendering::DescriptorSetLayoutDesc m_UnpackGbufferSet0Layout{};
     Rendering::SamplerHandle m_Sampler{};
     Rendering::SamplerHandle m_LinearSampler{};
     // The device the sampler was created on, for the destructor.
     Rendering::IDevice* m_Device = nullptr;
 
     FlatMap<uint32_t, std::shared_ptr<ViewUpscaler>> m_Upscalers;
+    FlatMap<uint32_t, std::shared_ptr<ViewDenoisedUpscaler>> m_DenoisedUpscalers;
     // A device that made no upscaler for a desc is not asked again for that desc.
     Rendering::TemporalUpscalerDesc m_RefusedDesc{};
     bool m_HasRefusedDesc = false;
+    Rendering::TemporalDenoisedUpscalerDesc m_RefusedDenoisedDesc{};
+    bool m_HasRefusedDenoisedDesc = false;
     bool m_WarnedBindingMismatch = false;
 };
 

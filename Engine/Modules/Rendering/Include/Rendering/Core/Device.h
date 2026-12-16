@@ -32,10 +32,14 @@ namespace Rendering
 class CommandList;
 class IAccelerationStructureBackend;
 class IRasterizationRateMap;
+class IFrameInterpolator;
 class ISpatialUpscaler;
+class ITemporalDenoisedUpscaler;
 class ITemporalUpscaler;
+struct FrameInterpolatorDesc;
 struct RasterizationRateMapDesc;
 struct SpatialUpscalerDesc;
+struct TemporalDenoisedUpscalerDesc;
 struct TemporalUpscalerDesc;
 
 class SpecializationConstants;
@@ -2336,6 +2340,13 @@ class IDevice
     // A temporal upscaler that the GPU vendor provides, for one view. Null where the device
     // has none: the caller then upscales with the engine's own temporal resolve.
     virtual std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc);
+
+    // A denoised temporal upscaler that the GPU vendor provides (MTLFXTemporalDenoisedScaler).
+    virtual std::unique_ptr<ITemporalDenoisedUpscaler> CreateTemporalDenoisedUpscaler(
+        const TemporalDenoisedUpscalerDesc& desc);
+
+    // An optical frame interpolator that the GPU vendor provides (MTLFXFrameInterpolator).
+    virtual std::unique_ptr<IFrameInterpolator> CreateFrameInterpolator(const FrameInterpolatorDesc& desc);
 
     // A spatial upscaler that the GPU vendor provides, for one view. Null where the device
     // has none: the caller then upscales with the engine's spatial shader pass.

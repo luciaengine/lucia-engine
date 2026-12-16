@@ -517,6 +517,7 @@ if(GLSLC_EXECUTABLE)
         list(REMOVE_DUPLICATES COMPUTE_SHADERS)
         # Avoid duplicate output rules for shaders compiled via dedicated custom commands.
         list(REMOVE_ITEM FRAGMENT_SHADERS mesh_triangle.frag)
+        list(REMOVE_ITEM FRAGMENT_SHADERS cluster_lod_vis_mesh.frag)
         list(REMOVE_ITEM VERTEX_SHADERS ui_sdf.vert)
         list(REMOVE_ITEM FRAGMENT_SHADERS ui_sdf.frag)
         list(REMOVE_ITEM VERTEX_SHADERS ui_opaque.vert)
@@ -899,9 +900,15 @@ if(GLSLC_EXECUTABLE)
                 DEFINES ${defines}
                 COMMENT "Compiling indexed mesh replay forward shader: ${stem}")
         endforeach()
+        foreach(stage task mesh frag)
+            ge_compile_shader(VULKAN13
+                OUTPUT "${SHADER_OUTPUT_DIR}/cluster_lod_vis_mesh.${stage}.spv"
+                SOURCE "${SHADER_SOURCE_DIR}/cluster_lod_vis_mesh.${stage}"
+                DEPENDS "${SHADER_SOURCE_DIR}/Includes/cluster_lod_vis_common.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/cluster_lod_hzb.glsl"
+                COMMENT "Compiling ClusterLOD hardware mesh shader: ${stage}")
+        endforeach()
     endif()
-
-    message(STATUS "✅ Configured automatic GLSL to SPIR-V compilation")
 
 else()
     message(STATUS "ℹ️ Using pre-compiled SPIR-V shaders (glslc not available)")
@@ -1090,7 +1097,9 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalAccelerationStructures.cpp
     Source/Metal/MetalRasterizationRateMap.cpp
     Source/Metal/MetalSpatialUpscaler.cpp
+    Source/Metal/MetalDenoisedUpscaler.cpp
     Source/Metal/MetalTemporalUpscaler.cpp
+    Source/Metal/MetalFrameInterpolator.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountResources.cpp
     Source/Metal/MetalIndirectCommandArena.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountEncoder.cpp
@@ -1639,6 +1648,25 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(cluster_lod_build_indirect cluster_lod_build_indirect.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_sw cluster_lod_raster_sw.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_hw cluster_lod_raster_hw.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_merge_hw cluster_lod_vis_merge_hw.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_hzb_p2 cluster_lod_vis_hzb_p2.comp)
+    if(NOT EMSCRIPTEN)
+        add_custom_command(
+            OUTPUT "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.shaderpkg"
+            COMMAND "${_GE_SHADERREFLECT_CMD}"
+                --ms "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.mesh.spv"
+                --fs "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.frag.spv"
+                --out "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.shaderpkg"
+            DEPENDS "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.mesh.spv"
+                    "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.frag.spv"
+                    "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.task.spv"
+                    ${_GE_SHADERREFLECT_TOOL_DEP}
+            COMMENT "Packaging ClusterLOD hardware mesh shaderpkg"
+            VERBATIM
+        )
+        set_property(GLOBAL APPEND PROPERTY GE_SHADERPKG_OUTPUTS
+            "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.shaderpkg")
+    endif()
     _ge_add_shaderpkg_compute(cluster_lod_vis_resolve cluster_lod_vis_resolve.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_classify cluster_lod_vis_classify.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_shade cluster_lod_vis_shade.comp)
@@ -1961,6 +1989,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)
+    _ge_add_shaderpkg_compute(temporal_denoised_gbuffer_unpack temporal_denoised_gbuffer_unpack.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_restore temporal_upscale_restore.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale_tile taa_resolve_upscale_tile.comp)
     _ge_add_shaderpkg_graphics(taa_motion_vectors taa_motion_vectors.vert taa_motion_vectors.frag)
@@ -3689,7 +3718,9 @@ if(RENDERING_BUILD_TESTS)
             Tests/MetalShippedLibraryTests.cpp
             Tests/MetalShippedPipelineTests.cpp
             Tests/MetalSpatialUpscalerTests.cpp
+            Tests/MetalTemporalDenoisedUpscalerTests.cpp
             Tests/MetalTemporalUpscalerTests.cpp
+            Tests/MetalFrameInterpolatorTests.cpp
             Tests/MetalVrsTests.cpp
             Tests/MetalInvariantPositionTests.cpp
             Tests/MetalObjectLifetimeTests.cpp

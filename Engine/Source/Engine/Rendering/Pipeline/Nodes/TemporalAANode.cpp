@@ -649,6 +649,10 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     inputs.Depth = d.ViewDepthResolved;
     inputs.Motion = motion;
     inputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
+    inputs.AlbedoMetallic = d.ResolveTexture("View.AlbedoMetallic");
+    if (!inputs.AlbedoMetallic.IsValid())
+        inputs.AlbedoMetallic = input;
+    inputs.NormalRoughness = d.ResolveTexture(Names::View::NormalRoughness);
     inputs.Output = outColor;
     inputs.Exposure = exposure;
     inputs.RenderWidth = renderWidth;
@@ -662,6 +666,8 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     inputs.VerticalFovRadians = 2.0f * std::atan2(1.0f, std::abs(state.CurrCamera.proj[1][1]));
     inputs.JitterX = state.JitterX;
     inputs.JitterY = state.JitterY;
+    inputs.ViewMatrix = state.CurrCamera.view;
+    inputs.ProjMatrix = state.CurrCamera.proj;
     inputs.InvViewProj = GameEngine::Mathematics::Inverse(state.CurrCamera.viewProj);
     inputs.PrevViewProj = state.PrevValid ? state.PrevCamera.viewProj : state.CurrCamera.viewProj;
     inputs.HistoryValid = historyValid;

@@ -1,5 +1,7 @@
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/FrameInterpolator.h"
 #include "Rendering/Core/SpatialUpscaler.h"
+#include "Rendering/Core/TemporalDenoisedUpscaler.h"
 #include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Core/VariableRateShading.h"
 #include "Rendering/Core/CommandList.h"
@@ -73,6 +75,16 @@ SamplerDesc WithAddressMode(SamplerDesc desc, uint32_t addressMode)
 }
 
 std::unique_ptr<ITemporalUpscaler> IDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc&)
+{
+    return nullptr;
+}
+
+std::unique_ptr<ITemporalDenoisedUpscaler> IDevice::CreateTemporalDenoisedUpscaler(const TemporalDenoisedUpscalerDesc&)
+{
+    return nullptr;
+}
+
+std::unique_ptr<IFrameInterpolator> IDevice::CreateFrameInterpolator(const FrameInterpolatorDesc&)
 {
     return nullptr;
 }

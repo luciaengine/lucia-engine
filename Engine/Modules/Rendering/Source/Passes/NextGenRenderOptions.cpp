@@ -78,6 +78,62 @@ DenoiserMode InitialDenoiserMode()
     return DenoiserMode::Off;
 }
 
+DenoisedUpscaleMode InitialDenoisedUpscaleMode()
+{
+    if (const char* env = std::getenv("GE_DENOISED_UPSCALE_MODE"))
+    {
+        const std::string_view sv(env);
+        if (sv == "auto" || sv == "Auto" || sv == "1")
+            return DenoisedUpscaleMode::Auto;
+        if (sv == "force" || sv == "Force" || sv == "2")
+            return DenoisedUpscaleMode::Force;
+    }
+    return DenoisedUpscaleMode::Off;
+}
+
+FrameGenerationMode InitialFrameGenerationMode()
+{
+    if (const char* env = std::getenv("GE_FRAME_GEN_MODE"))
+    {
+        const std::string_view sv(env);
+        if (sv == "metalfx" || sv == "MetalFX" || sv == "1")
+            return FrameGenerationMode::MetalFX;
+    }
+    return FrameGenerationMode::Off;
+}
+
+ClusterLodMode InitialClusterLodMode()
+{
+    if (const char* env = std::getenv("GE_CLUSTER_LOD_MODE"))
+    {
+        const std::string_view sv(env);
+        if (sv == "compute" || sv == "Compute" || sv == "1")
+            return ClusterLodMode::Compute;
+        if (sv == "mesh" || sv == "MeshShader" || sv == "2")
+            return ClusterLodMode::MeshShader;
+    }
+    return ClusterLodMode::Off;
+}
+
+NextGenDebugView InitialNextGenDebugView()
+{
+    if (const char* env = std::getenv("GE_NEXTGEN_DEBUG_VIEW"))
+    {
+        const std::string_view sv(env);
+        if (sv == "vrs" || sv == "VrsRate" || sv == "1")
+            return NextGenDebugView::VrsRate;
+        if (sv == "restir" || sv == "RestirConfidence" || sv == "2")
+            return NextGenDebugView::RestirConfidence;
+        if (sv == "gi" || sv == "GiCacheCells" || sv == "3")
+            return NextGenDebugView::GiCacheCells;
+        if (sv == "reactive" || sv == "ReactiveMask" || sv == "4")
+            return NextGenDebugView::ReactiveMask;
+        if (sv == "clusterlod" || sv == "ClusterLodId" || sv == "5")
+            return NextGenDebugView::ClusterLodId;
+    }
+    return NextGenDebugView::Off;
+}
+
 std::atomic<VrsMode> g_VrsMode{InitialVrsMode()};
 std::atomic<float> g_VrsFoveationRadius{0.45f};
 std::atomic<TransparencyMode> g_TransparencyMode{InitialTransparencyMode()};
@@ -85,6 +141,10 @@ std::atomic<DirectLightingMode> g_DirectLightingMode{InitialDirectLightingMode()
 std::atomic<GiMode> g_GiMode{InitialGiMode()};
 std::atomic<SpecularGiMode> g_SpecularGiMode{InitialSpecularGiMode()};
 std::atomic<DenoiserMode> g_DenoiserMode{InitialDenoiserMode()};
+std::atomic<DenoisedUpscaleMode> g_DenoisedUpscaleMode{InitialDenoisedUpscaleMode()};
+std::atomic<FrameGenerationMode> g_FrameGenerationMode{InitialFrameGenerationMode()};
+std::atomic<ClusterLodMode> g_ClusterLodMode{InitialClusterLodMode()};
+std::atomic<NextGenDebugView> g_NextGenDebugView{InitialNextGenDebugView()};
 
 } // namespace
 
@@ -156,6 +216,46 @@ DenoiserMode GetDenoiserMode()
 void SetDenoiserMode(DenoiserMode mode)
 {
     g_DenoiserMode.store(mode, std::memory_order_relaxed);
+}
+
+DenoisedUpscaleMode GetDenoisedUpscaleMode()
+{
+    return g_DenoisedUpscaleMode.load(std::memory_order_relaxed);
+}
+
+void SetDenoisedUpscaleMode(DenoisedUpscaleMode mode)
+{
+    g_DenoisedUpscaleMode.store(mode, std::memory_order_relaxed);
+}
+
+FrameGenerationMode GetFrameGenerationMode()
+{
+    return g_FrameGenerationMode.load(std::memory_order_relaxed);
+}
+
+void SetFrameGenerationMode(FrameGenerationMode mode)
+{
+    g_FrameGenerationMode.store(mode, std::memory_order_relaxed);
+}
+
+ClusterLodMode GetClusterLodMode()
+{
+    return g_ClusterLodMode.load(std::memory_order_relaxed);
+}
+
+void SetClusterLodMode(ClusterLodMode mode)
+{
+    g_ClusterLodMode.store(mode, std::memory_order_relaxed);
+}
+
+NextGenDebugView GetNextGenDebugView()
+{
+    return g_NextGenDebugView.load(std::memory_order_relaxed);
+}
+
+void SetNextGenDebugView(NextGenDebugView view)
+{
+    g_NextGenDebugView.store(view, std::memory_order_relaxed);
 }
 
 } // namespace GameEngine::Rendering::Passes

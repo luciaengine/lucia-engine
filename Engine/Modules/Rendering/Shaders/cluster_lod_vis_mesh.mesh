@@ -1,0 +1,87 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+layout(triangles, max_vertices = 256, max_primitives = 128) out;
+
+out gl_MeshPerVertexEXT
+{
+    vec4 gl_Position;
+} gl_MeshVerticesEXT[];
+
+layout(location = 0) perprimitiveEXT flat out uint pVisId[];
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;
+    vec4 viewportAndError;
+    uvec4 candidateAndHzb;
+    vec4 extraParams;
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer VerticesBlock
+{
+    ClusterLODVertexGPU vertices[];
+};
+
+layout(set = 0, binding = 4, std430) readonly buffer IndicesBlock
+{
+    uint indices[];
+};
+
+layout(set = 0, binding = 6, std430) readonly buffer VisibleInBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+struct ClusterTaskPayload
+{
+    uint clusterSlots[32];
+};
+
+taskPayloadSharedEXT ClusterTaskPayload inPayload;
+
+void main()
+{
+    uint outSlot = inPayload.clusterSlots[gl_WorkGroupID.x];
+    ClusterLODVisibleClusterGPU entry = visible[outSlot];
+    ClusterLODInstanceGPU inst = instances[entry.instanceIndex];
+    ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
+
+    uint vertOffset = cluster.geomRange.x;
+    uint vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
+    uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
+
+    SetMeshOutputsEXT(vertCount, triCount);
+
+    for (uint v = gl_LocalInvocationID.x; v < vertCount; v += gl_WorkGroupSize.x)
+    {
+        vec4 worldPos = inst.modelMatrix * vec4(vertices[vertOffset + v].posU.xyz, 1.0);
+        gl_MeshVerticesEXT[v].gl_Position = uView.viewProj * worldPos;
+    }
+
+    for (uint tri = gl_LocalInvocationID.x; tri < triCount; tri += gl_WorkGroupSize.x)
+    {
+        uint idxBase = cluster.geomRange.z + tri * 3u;
+        uint i0 = min(indices[idxBase + 0u], max(vertCount, 1u) - 1u);
+        uint i1 = min(indices[idxBase + 1u], max(vertCount, 1u) - 1u);
+        uint i2 = min(indices[idxBase + 2u], max(vertCount, 1u) - 1u);
+        gl_PrimitiveTriangleIndicesEXT[tri] = uvec3(i0, i1, i2);
+        pVisId[tri] = GE_PackVisId(outSlot, tri);
+    }
+}

@@ -1,0 +1,37 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform usampler2D uHwVisTex;
+
+layout(set = 0, binding = 1, std430) buffer VisBufferBlock
+{
+    uint visData[];
+};
+
+layout(push_constant) uniform MergePC
+{
+    uint width;
+    uint height;
+    uint pad0;
+    uint pad1;
+} pc;
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= int(pc.width) || coord.y >= int(pc.height))
+        return;
+
+    uvec2 hwSample = texelFetch(uHwVisTex, coord, 0).xy;
+    if (hwSample.y == 0u || hwSample.x == 0u)
+        return;
+
+    uint pixelCount = pc.width * pc.height;
+    uint px = uint(coord.y) * pc.width + uint(coord.x);
+    if (hwSample.x >= visData[px])
+    {
+        visData[px] = hwSample.x;
+        visData[pixelCount + px] = hwSample.y;
+    }
+}

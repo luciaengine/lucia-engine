@@ -177,6 +177,7 @@ class MetalCommandList : public CommandList
     void ApplyPushConstants();
     void BindDirectDescriptorSet(uint32_t setIndex, MetalDescriptorSet& descriptors, const MetalPipeline& pipeline);
     void BindMeshDescriptorSet(uint32_t setIndex, const MetalDescriptorSet& descriptors);
+    void BindObjectDescriptorSet(uint32_t setIndex, const MetalDescriptorSet& descriptors);
     void CollectDescriptorResidents(const MetalDescriptorSet& descriptors,
                                     FastHashMap<MTL::Resource*, MTL::ResourceUsage>& cache);
     std::array<uint32_t, 31> m_DirectBufferSizes{};
@@ -261,6 +262,7 @@ class MetalCommandList : public CommandList
     };
     std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderBoundSets{};
     std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderMeshBoundSets{};
+    std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderObjectBoundSets{};
     // The usage that the open encoder declares for each resource. A new encoder clears the map, and the
     // map keeps its storage. A bind allocates only when an encoder holds more residents than any before.
     FastHashMap<MTL::Resource*, MTL::ResourceUsage> m_EncoderResidents;

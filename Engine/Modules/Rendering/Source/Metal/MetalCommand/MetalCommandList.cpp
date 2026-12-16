@@ -829,6 +829,25 @@ void MetalCommandList::BindMeshDescriptorSet(uint32_t set, const MetalDescriptor
                                        MTL::ResourceUsageRead | MTL::ResourceUsageWrite, MTL::RenderStageMesh);
 }
 
+void MetalCommandList::BindObjectDescriptorSet(uint32_t set, const MetalDescriptorSet& descriptors)
+{
+    const BoundArgumentTable bound = set < kMaxDescriptorSets ? m_EncoderObjectBoundSets[set] : BoundArgumentTable{};
+    if (bound.Buffer != descriptors.argumentBuffer)
+        m_RenderEncoder->setObjectBuffer(descriptors.argumentBuffer, descriptors.argumentOffset, set);
+    else if (bound.Offset != descriptors.argumentOffset)
+        m_RenderEncoder->setObjectBufferOffset(descriptors.argumentOffset, set);
+    if (set < kMaxDescriptorSets)
+        m_EncoderObjectBoundSets[set] = {descriptors.argumentBuffer, descriptors.argumentOffset};
+
+    CollectDescriptorResidents(descriptors, m_EncoderObjectResidents);
+    if (!m_ScratchReadResidents.empty())
+        m_RenderEncoder->useResources(m_ScratchReadResidents.data(), m_ScratchReadResidents.size(),
+                                       MTL::ResourceUsageRead, MTL::RenderStageObject);
+    if (!m_ScratchWriteResidents.empty())
+        m_RenderEncoder->useResources(m_ScratchWriteResidents.data(), m_ScratchWriteResidents.size(),
+                                       MTL::ResourceUsageRead | MTL::ResourceUsageWrite, MTL::RenderStageObject);
+}
+
 void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline)
 {
     // The stamp is read under the lookup's lock, before the rebuild: an update after the lookup leaves an older stamp in
@@ -947,6 +966,8 @@ void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descr
         }
         if (m_AppliedMeshPipeline)
             BindMeshDescriptorSet(set, *ds);
+        if (m_AppliedObjectPipeline)
+            BindObjectDescriptorSet(set, *ds);
     }
     else
     {
@@ -983,6 +1004,7 @@ void MetalCommandList::ResetEncoderBindingState()
 {
     m_EncoderBoundSets.fill({});
     m_EncoderMeshBoundSets.fill({});
+    m_EncoderObjectBoundSets.fill({});
     m_EncoderResidents.clear();
     m_EncoderMeshResidents.clear();
     m_EncoderObjectResidents.clear();

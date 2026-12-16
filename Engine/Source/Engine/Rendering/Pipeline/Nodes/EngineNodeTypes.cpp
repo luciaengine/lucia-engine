@@ -9,6 +9,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.h"
@@ -176,6 +177,12 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "motion", "output"},
                                          .PublishKeys = {{"output", Names::View::VRSRateImage}}});
+
+    (void)registry.RegisterNode<FrameInterpolationNode>(
+        "FrameInterpolation",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "output"},
+                                         .PublishKeys = {{"output", "LDRAfterFrameInterpolation"}}});
 
     (void)registry.RegisterNode<AdaptiveVoxelOitNode>(
         "AdaptiveVoxelOit",

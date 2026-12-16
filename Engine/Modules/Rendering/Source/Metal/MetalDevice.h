@@ -471,6 +471,9 @@ class MetalDevice : public IDevice
 
     IAccelerationStructureBackend* GetAccelerationStructureBackend() override;
     std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override;
+    std::unique_ptr<ITemporalDenoisedUpscaler> CreateTemporalDenoisedUpscaler(
+        const TemporalDenoisedUpscalerDesc& desc) override;
+    std::unique_ptr<IFrameInterpolator> CreateFrameInterpolator(const FrameInterpolatorDesc& desc) override;
     std::unique_ptr<ISpatialUpscaler> CreateSpatialUpscaler(const SpatialUpscalerDesc& desc) override;
     std::unique_ptr<IRasterizationRateMap> CreateRasterizationRateMap(const RasterizationRateMapDesc& desc) override;
 

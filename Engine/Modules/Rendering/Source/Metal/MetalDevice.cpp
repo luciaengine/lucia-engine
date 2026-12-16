@@ -4,6 +4,7 @@
 #include "MetalCommand/MetalCommandEncoding.h"
 #include "MetalCommand/MetalCommandList.h"
 #include "MetalCompletedHandler.h"
+#include "MetalFrameInterpolator.h"
 #include "MetalHdrOutput.h"
 #include "MetalIndirectCount/MetalIndirectCountResources.h"
 #include "MetalLayerBridge.h"
@@ -11,6 +12,7 @@
 #include "MetalRasterizationRateMap.h"
 #include "MetalSpatialUpscaler.h"
 #include "MetalSwapchain.h"
+#include "MetalDenoisedUpscaler.h"
 #include "MetalTemporalUpscaler.h"
 #include "Metal4/Metal4CommandList.h"
 #include "Metal4/Metal4Context.h"
@@ -1500,6 +1502,25 @@ std::unique_ptr<ITemporalUpscaler> MetalDevice::CreateTemporalUpscaler(const Tem
         return nullptr;
     }
     return MetalTemporalUpscaler::Create(*this, desc);
+}
+
+std::unique_ptr<ITemporalDenoisedUpscaler> MetalDevice::CreateTemporalDenoisedUpscaler(
+    const TemporalDenoisedUpscalerDesc& desc)
+{
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    {
+        return nullptr;
+    }
+    return MetalDenoisedUpscaler::Create(*this, desc);
+}
+
+std::unique_ptr<IFrameInterpolator> MetalDevice::CreateFrameInterpolator(const FrameInterpolatorDesc& desc)
+{
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    {
+        return nullptr;
+    }
+    return MetalFrameInterpolator::Create(*this, desc);
 }
 
 std::unique_ptr<ISpatialUpscaler> MetalDevice::CreateSpatialUpscaler(const SpatialUpscalerDesc& desc)
