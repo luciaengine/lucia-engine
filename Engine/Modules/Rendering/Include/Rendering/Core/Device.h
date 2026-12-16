@@ -2094,6 +2094,7 @@ class IDevice
     // Empty string means the backend does not expose it. Backends may return
     // something like "Apple M2 Max  Vulkan 1.3  driver 2.3.0".
     virtual std::string GetHardwareDescription() const { return {}; }
+    virtual void* GetNativeDeviceHandle() const { return nullptr; }
 
     // Multi-range introspection
     virtual uint32_t GetPipelinePushConstantRangeCount(PipelineHandle pipeline) const = 0;
@@ -2125,9 +2126,32 @@ class IDevice
     // Introspection
     virtual bool GetPipelinePushConstantInfo(PipelineHandle pipeline, PipelinePushConstantInfo& outInfo) const = 0;
 
+    // External native GPU texture & queue synchronization (zero-copy interop)
+    struct ExternalNativeTextureDesc
+    {
+        void* NativeDevice = nullptr;
+        void* NativeTexture = nullptr;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        TextureFormat Format = TextureFormat::RGBA8_UNORM;
+        TextureUsage Usage = TextureUsage::ShaderResource | TextureUsage::TransferSrc;
+        const char* DebugName = nullptr;
+    };
+
     // Resource creation (parameter-based)
     virtual BufferHandle CreateBuffer(const BufferDesc& desc) = 0;
     virtual TextureHandle CreateTexture(const TextureDesc& desc) = 0;
+    virtual TextureHandle ImportExternalNativeTexture(const ExternalNativeTextureDesc& desc)
+    {
+        (void)desc;
+        return INVALID_TEXTURE_HANDLE;
+    }
+    virtual bool SynchronizeExternalNativeQueue(void* nativeExternalQueue, QueueType queue = QueueType::Graphics)
+    {
+        (void)nativeExternalQueue;
+        (void)queue;
+        return false;
+    }
     virtual SamplerHandle CreateSampler(const SamplerDesc& desc) = 0;
 
     // Backend pipeline creation. Called by the IDevice base's

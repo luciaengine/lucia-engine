@@ -11,9 +11,21 @@ namespace GameEngine::ThreeJsRuntime
 
 class QuickJsRuntime;
 
+struct WebGpuNativeTextureInfo
+{
+    void* NativeDevice = nullptr;
+    void* NativeQueue = nullptr;
+    void* NativeTexture = nullptr;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    bool IsBgra = false;
+    uint64_t Generation = 0;
+};
+
 /// Real native WebGPU API (`navigator.gpu` + `canvas.getContext('webgpu')`) backed by `wgpu-native`
 /// (Metal on macOS, Vulkan on Windows/Linux). Compiles real WGSL shaders, runs compute & render pipelines,
-/// and presents rendered `GPUCanvasContext` textures to Lucia via `ConsumeDirtyFrame`.
+/// and presents rendered `GPUCanvasContext` textures to Lucia via zero-copy native texture interop
+/// or async readback fallback (`ConsumeDirtyFrame`).
 class NativeWebGpuBridge
 {
 public:
@@ -26,10 +38,16 @@ public:
     bool Install(QuickJsRuntime& runtime, std::string& outError);
     void Shutdown();
 
+    void SetZeroCopyPreferred(bool enabled, void* expectedNativeDevice = nullptr);
+    bool IsZeroCopyActive() const;
+    uint64_t ZeroCopyFrameCount() const;
+    uint64_t CpuReadbackFrameCount() const;
+
     bool IsActive() const { return m_HasCanvasContext; }
     size_t CompiledShaderModuleCount() const;
     std::vector<std::string> DrainUncapturedErrors();
     std::string LastError() const;
+    bool TryConsumeDirtyFrameZeroCopy(WebGpuNativeTextureInfo& outInfo);
     bool ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight,
                            bool forceSync = false);
 

@@ -266,7 +266,9 @@ void AssetCollector::WalkDependencies(const GUID& root, AssetManifest& manifest,
         AssetMetadata meta;
         const bool haveMeta = registry.TryGetAssetMetadata(current, meta);
         const bool reextract =
-            current == root || (haveMeta && (meta.Type == AssetType::UIStyle || meta.Type == AssetType::Shader));
+            current == root ||
+            (haveMeta && (meta.Type == AssetType::UIStyle || meta.Type == AssetType::Shader ||
+                          meta.Type == AssetType::Script));
         const bool sceneOrPrefab = haveMeta && (meta.Type == AssetType::Scene || meta.Type == AssetType::Prefab);
         Vector<GUID> deps;
         // A scene or prefab is read from its file once per collection, and its entry keeps the edges for the

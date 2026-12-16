@@ -367,6 +367,8 @@ void NativeWebGLRenderer::Shutdown()
         m_RetiredStagingBuffers[i].clear();
     }
 
+    if (m_ExternalNativeTex.IsValid())
+        m_Device->DestroyTexture(m_ExternalNativeTex);
     if (m_PrimaryColorTex.IsValid())
         m_Device->DestroyTexture(m_PrimaryColorTex);
     if (m_PrimaryDepthTex.IsValid())
@@ -412,6 +414,13 @@ void NativeWebGLRenderer::Shutdown()
     m_ExternalPresentWidth = 0;
     m_ExternalPresentHeight = 0;
     m_ExternalPresentBytes.clear();
+    m_ExternalNativeTex = {};
+    m_ExternalNativePtr = nullptr;
+    m_ExternalNativeGeneration = 0;
+    m_ExternalNativeWidth = 0;
+    m_ExternalNativeHeight = 0;
+    m_PendingExternalNativeQueue = nullptr;
+    m_HasPendingExternalNativePresent = false;
     m_DefaultSampler = {};
     m_DummyAttrBuffer = {};
     m_Device = nullptr;
@@ -1922,6 +1931,48 @@ void NativeWebGLRenderer::PresentExternalRgba8(std::vector<uint8_t>&& rgba8, uin
     m_ExternalPresentHeight = height;
     m_ExternalPresentFlipY = flipY;
     m_HasPendingExternalPresent = true;
+    m_HasPendingExternalNativePresent = false;
+}
+
+bool NativeWebGLRenderer::PresentExternalNativeTexture(const Rendering::IDevice::ExternalNativeTextureDesc& desc,
+                                                       void* nativeExternalQueue, uint64_t generation)
+{
+    if (!m_Device || !desc.NativeTexture || desc.Width == 0 || desc.Height == 0)
+        return false;
+
+    const bool needsReimport = !m_ExternalNativeTex.IsValid() || m_ExternalNativePtr != desc.NativeTexture ||
+                               m_ExternalNativeGeneration != generation || m_ExternalNativeWidth != desc.Width ||
+                               m_ExternalNativeHeight != desc.Height;
+    if (needsReimport)
+    {
+        if (m_ExternalNativeTex.IsValid())
+        {
+            m_Device->DestroyTexture(m_ExternalNativeTex);
+            m_ExternalNativeTex = {};
+        }
+        m_ExternalNativeTex = m_Device->ImportExternalNativeTexture(desc);
+        if (!m_ExternalNativeTex.IsValid())
+        {
+            m_ExternalNativePtr = nullptr;
+            m_ExternalNativeGeneration = 0;
+            m_ExternalNativeWidth = 0;
+            m_ExternalNativeHeight = 0;
+            return false;
+        }
+        m_ExternalNativePtr = desc.NativeTexture;
+        m_ExternalNativeGeneration = generation;
+        m_ExternalNativeWidth = desc.Width;
+        m_ExternalNativeHeight = desc.Height;
+    }
+
+    m_HasUsedWebGL = true;
+    m_OutputWidth = desc.Width;
+    m_OutputHeight = desc.Height;
+    m_PendingExternalNativeQueue = nativeExternalQueue;
+    m_HasPendingExternalNativePresent = true;
+    m_HasPendingExternalPresent = false;
+    m_ExternalPresentBytes.clear();
+    return true;
 }
 
 void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
@@ -1964,6 +2015,24 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
                               externalEndPrimaryState.value_or(Rendering::ResourceState::ShaderResource));
             return;
         }
+    }
+
+    if (m_RecordedPasses.empty() && m_HasPendingExternalNativePresent && m_ExternalNativeTex.IsValid() &&
+        m_PrimaryColorTex.IsValid())
+    {
+        if (m_ExternalNativeWidth == m_OutputWidth && m_ExternalNativeHeight == m_OutputHeight)
+        {
+            if (m_PendingExternalNativeQueue != nullptr)
+                (void)m_Device->SynchronizeExternalNativeQueue(m_PendingExternalNativeQueue,
+                                                               Rendering::IDevice::QueueType::Graphics);
+            TransitionTexture(cmd, m_PrimaryColorTex, m_PrimaryColorState, Rendering::ResourceState::CopyDest);
+            cmd.CopyTexture(m_ExternalNativeTex, m_PrimaryColorTex);
+        }
+        m_HasPendingExternalNativePresent = false;
+        m_PendingExternalNativeQueue = nullptr;
+        TransitionTexture(cmd, m_PrimaryColorTex, m_PrimaryColorState,
+                          externalEndPrimaryState.value_or(Rendering::ResourceState::ShaderResource));
+        return;
     }
 
     if (m_RecordedPasses.empty() && m_HasPendingExternalPresent && m_PrimaryColorTex.IsValid())

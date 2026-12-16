@@ -46,6 +46,10 @@ add_library(ThreeJsRuntimeCore STATIC
     Core/NativeWorkerManager.h
     Core/QuickJsRuntime.cpp
     Core/QuickJsRuntime.h
+    Core/ThreeJsInputForwarder.cpp
+    Core/ThreeJsInputForwarder.h
+    Core/ThreeJsRuntimeSystem.cpp
+    Core/ThreeJsRuntimeSystem.h
     Core/ThreeJsSceneComponent.h
     Core/ThreeJsSceneDataStore.cpp
     Core/ThreeJsSceneMirror.cpp

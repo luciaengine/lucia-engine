@@ -15,6 +15,7 @@ set(ASSETRUNTIME_SOURCES
     Source/Shader/ShaderProgramAsset.cpp
     Source/Shader/ShaderSourceAsset.cpp
     Source/ScriptAsset.cpp
+    Source/WebScriptAssetParser.cpp
     Source/XmlAsset.cpp
     Source/BinaryAsset.cpp
     Source/FileWatchingService.cpp

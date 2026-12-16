@@ -1310,6 +1310,24 @@ class RenderServices
     // it to the feature-side Acquire APIs that queue CPU-readback pendings.
     uint64_t RGDeclareSeq() const { return m_FrameOrchestrator.RGDeclareSeq(); }
 
+    struct ExternalRuntimePresentResult
+    {
+        Rendering::RenderGraph::RGTexture Color{};
+        bool IsEncodedSrgb = true;
+        bool Active = false;
+    };
+    using ExternalRuntimePresentFn =
+        std::function<ExternalRuntimePresentResult(Rendering::RenderGraph::RGFrame& frame,
+                                                   uint32_t width, uint32_t height)>;
+
+    void SetExternalRuntimePresentCallback(const void* owner, ExternalRuntimePresentFn fn);
+    void ClearExternalRuntimePresentCallback(const void* owner);
+    bool HasExternalRuntimePresentCallback() const { return static_cast<bool>(m_ExternalRuntimePresentFn); }
+    ExternalRuntimePresentResult InvokeExternalRuntimePresent(Rendering::RenderGraph::RGFrame& frame,
+                                                              uint32_t width, uint32_t height) const;
+    void SetRuntimeExternalPresentManagedByEditor(bool managed) { m_RuntimeExternalPresentManagedByEditor = managed; }
+    bool IsRuntimeExternalPresentManagedByEditor() const { return m_RuntimeExternalPresentManagedByEditor; }
+
     // Small zero-filled buffer bound as a placeholder for any reflected set0
     // storage/uniform-buffer binding a render-graph node fails to wire. Keeps
     // the descriptor valid (no unbound-descriptor VUID on devices without
@@ -2696,6 +2714,10 @@ class RenderServices
         uint64_t NextHandle = 1;
     };
     std::shared_ptr<DrawProducerBlock> m_DrawProducers = std::make_shared<DrawProducerBlock>();
+
+    const void* m_ExternalRuntimePresentOwner = nullptr;
+    ExternalRuntimePresentFn m_ExternalRuntimePresentFn;
+    bool m_RuntimeExternalPresentManagedByEditor = false;
 };
 
 } // namespace Engine::Renderer

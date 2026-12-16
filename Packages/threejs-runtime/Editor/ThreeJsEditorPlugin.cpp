@@ -16,23 +16,28 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "EditorChangeNotifications.h"
+#include "Editor/DragDropPayloads.h"
 #include "Editor/Entities/EditorComponentTraits.h"
+#include "Editor/Registries/AssetOpenerRegistry.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorColorSwatchRow.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Picking/EditorPickProviders.h"
 #include "Input/InputSystem.h"
-#include "Input/KeyCodes.h"
 #include "Logger/Logger.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/Slider.h"
 #include "UI/Controls/TextField.h"
+#include "UI/Controls/Toggle.h"
 #include "UI/EditorIcons.h"
+#include "UI/Interaction/DropTarget.h"
 #include "UI/UIManager.h"
 #include "UI/UIManagerRef.h"
 #include "UI/UITextureSpace.h"
@@ -46,6 +51,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace GameEngine::ThreeJsRuntime
@@ -53,10 +59,6 @@ namespace GameEngine::ThreeJsRuntime
 
 namespace
 {
-
-constexpr Input::ContextId kThreeJsScrollContext = Input::HashInput("ThreeJs.ViewportScroll");
-constexpr Input::ActionId kThreeJsScrollXAction = Input::HashInput("ThreeJs.ScrollX");
-constexpr Input::ActionId kThreeJsScrollYAction = Input::HashInput("ThreeJs.ScrollY");
 
 nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool usingSceneViewCamera)
 {
@@ -75,6 +77,9 @@ nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool 
         {"webgl2Active", status.WebGL2Active},
         {"webgpuActive", status.WebGpuActive},
         {"webgpuShaderModules", status.WebGpuShaderModules},
+        {"webgpuZeroCopyActive", status.WebGpuZeroCopyActive},
+        {"webgpuZeroCopyFrames", status.WebGpuZeroCopyFrames},
+        {"webgpuCpuReadbackFrames", status.WebGpuCpuReadbackFrames},
         {"pathTracingSupported", status.PathTracingSupported},
         {"pathTracingEnabled", status.PathTracingEnabled},
         {"pathTracingDenoise", status.PathTracingDenoise},
@@ -258,53 +263,6 @@ EditCameraOverride BuildEditCameraOverride(const Editor::EditorSceneViewCameraSn
     return ov;
 }
 
-struct KeyDomMapping
-{
-    int KeyCode;
-    const char* DomCode;
-    const char* DomKey;
-};
-
-constexpr std::array<KeyDomMapping, 23> kTrackedKeys{{
-    {Input::kKeyCode_W, "KeyW", "w"},
-    {Input::kKeyCode_A, "KeyA", "a"},
-    {Input::kKeyCode_S, "KeyS", "s"},
-    {Input::kKeyCode_D, "KeyD", "d"},
-    {Input::kKeyCode_R, "KeyR", "r"},
-    {Input::kKeyCode_F, "KeyF", "f"},
-    {Input::kKeyCode_H, "KeyH", "h"},
-    {Input::kKeyCode_E, "KeyE", "e"},
-    {Input::kKeyCode_L, "KeyL", "l"},
-    {Input::kKeyCode_M, "KeyM", "m"},
-    {Input::kKeyCode_Space, "Space", " "},
-    {Input::kKeyCode_Escape, "Escape", "Escape"},
-    {Input::kKeyCode_Up, "ArrowUp", "ArrowUp"},
-    {Input::kKeyCode_Down, "ArrowDown", "ArrowDown"},
-    {Input::kKeyCode_Left, "ArrowLeft", "ArrowLeft"},
-    {Input::kKeyCode_Right, "ArrowRight", "ArrowRight"},
-    {Input::kKeyCode_Enter, "Enter", "Enter"},
-    {Input::kKeyCode_1, "Digit1", "1"},
-    {Input::kKeyCode_2, "Digit2", "2"},
-    {Input::kKeyCode_3, "Digit3", "3"},
-    {Input::kKeyCode_4, "Digit4", "4"},
-    {Input::kKeyCode_5, "Digit5", "5"},
-    {Input::kKeyCode_Home, "Home", "Home"},
-}};
-
-std::string DomKeyFromCode(std::string_view code)
-{
-    for (const auto& entry : kTrackedKeys)
-    {
-        if (code == entry.DomCode)
-            return entry.DomKey;
-    }
-    if (code.size() == 4 && code.rfind("Key", 0) == 0)
-        return std::string(1, static_cast<char>(std::tolower(static_cast<unsigned char>(code[3]))));
-    if (code.size() == 6 && code.rfind("Digit", 0) == 0)
-        return std::string(1, code[5]);
-    return std::string(code);
-}
-
 std::filesystem::path StripFileSchemePath(std::string_view raw)
 {
     if (raw.rfind("file://", 0) == 0)
@@ -323,6 +281,107 @@ std::string LowerCaseExtension(const std::filesystem::path& path)
     });
     return ext;
 }
+
+bool IsSupportedHtmlExtension(std::string_view lowerExt)
+{
+    return lowerExt == ".html" || lowerExt == ".htm";
+}
+
+bool IsSupportedThreeJsScriptExtension(std::string_view lowerExt)
+{
+    return lowerExt == ".js" || lowerExt == ".mjs" || IsSupportedHtmlExtension(lowerExt);
+}
+
+class ThreeJsScriptDropField final : public TextField, public UI::Interaction::IDropTarget
+{
+public:
+    ThreeJsScriptDropField()
+    {
+        AddClass("drop-text-field");
+        AddClass("inspector-text-field");
+    }
+
+    bool AcceptsPayload(UI::Interaction::PayloadTypeId typeId) const override
+    {
+        return typeId == UI::Interaction::GetPayloadTypeId<Editor::AssetPathsDragPayload>();
+    }
+
+    bool HitTestDropTarget(float x, float y, UI::Interaction::DropHit& out) const override
+    {
+        if (!ContainsPoint(x, y))
+            return false;
+        out.TargetId = 0;
+        out.Location = UI::Interaction::DropLocation::OnItem;
+        out.IndentDepth = 0;
+        return true;
+    }
+
+    UI::Interaction::DropFeedback CanDrop(const UI::Interaction::DropRequest& request) const override
+    {
+        UI::Interaction::DropFeedback fb{};
+        if (!FindSupportedPath(request).has_value())
+        {
+            fb.Allowed = false;
+            fb.Reason = "Drop a .html, .htm, .js, or .mjs Three.js entry script";
+            return fb;
+        }
+        fb.Allowed = true;
+        return fb;
+    }
+
+    void PerformDrop(const UI::Interaction::DropRequest& request) override
+    {
+        const std::optional<std::filesystem::path> picked = FindSupportedPath(request);
+        if (!picked.has_value())
+            return;
+        const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+        std::string stored = picked->lexically_normal().generic_string();
+        if (!projectRoot.empty())
+        {
+            std::error_code ec;
+            const std::filesystem::path rel = std::filesystem::relative(picked->lexically_normal(), projectRoot, ec);
+            if (!ec && !rel.empty() && rel != "." && !rel.generic_string().starts_with(".."))
+                stored = rel.generic_string();
+        }
+        SetValue(stored);
+        NotifyValueChanged();
+    }
+
+    void SetDropPreview(const UI::Interaction::DropPreviewState& state) override
+    {
+        if (!state.Visible)
+        {
+            RemoveClass("drop-preview-ok");
+            RemoveClass("drop-preview-bad");
+            return;
+        }
+        if (state.Allowed)
+        {
+            AddClass("drop-preview-ok");
+            RemoveClass("drop-preview-bad");
+        }
+        else
+        {
+            AddClass("drop-preview-bad");
+            RemoveClass("drop-preview-ok");
+        }
+    }
+
+private:
+    static std::optional<std::filesystem::path> FindSupportedPath(const UI::Interaction::DropRequest& request)
+    {
+        const auto* payload = request.payload.TryGet<Editor::AssetPathsDragPayload>();
+        if (!payload)
+            return std::nullopt;
+        for (const std::filesystem::path& p : payload->paths)
+        {
+            const std::string ext = LowerCaseExtension(p);
+            if (IsSupportedThreeJsScriptExtension(ext))
+                return p;
+        }
+        return std::nullopt;
+    }
+};
 
 std::filesystem::path ResolvePathParam(const nlohmann::json& params, const char* key,
                                        const std::filesystem::path& projectRoot)
@@ -1050,15 +1109,45 @@ void ThreeJsEditorPlugin::RegisterInspectors()
             // Script configuration
             {
                 const std::string entryStr = GetEntryScript(initialComp);
-                TextField* entryField = InspectorUI::AddTextRow(
-                    ctx.Parent, "Entry Script", entryStr,
-                    "JavaScript (.js / .mjs) or HTML (.html / .htm) entry point for this Three.js / WebGPU scene");
-                entryField->SetOnValueChanged([mutateComp](const std::string& v) {
+                UIElement* entryRow = InspectorUI::AddRow(ctx.Parent);
+                constexpr const char* kEntryTooltip =
+                    "JavaScript (.js / .mjs) or HTML (.html / .htm) entry point for this Three.js / WebGPU scene";
+                InspectorUI::AddLabel(entryRow, "Entry Script", kEntryTooltip);
+                auto dropField = std::make_unique<ThreeJsScriptDropField>();
+                dropField->SetValueWithoutNotify(entryStr);
+                dropField->SetTooltip(kEntryTooltip);
+                TextField* entryField = dropField.get();
+                InspectorUI::AddFieldContainer(entryRow)->AddChild(std::move(dropField));
+                entryField->SetOnValueChanged([this, alive, mutateComp, resolveWorld, entity](const std::string& v) {
                     mutateComp(
                         [&v](Components::ThreeJsScene& c) {
                             SetEntryScript(c, v);
                         },
                         /*dirty=*/true);
+                    const auto lock = alive.lock();
+                    if (!lock || !*lock || !m_Attached || v.empty())
+                        return;
+                    ECS::World* w = resolveWorld();
+                    const auto* comp = (w && w->IsValid(entity)) ? w->GetComponent<Components::ThreeJsScene>(entity) : nullptr;
+                    const bool shouldLaunch =
+                        (m_Session && m_Session->IsRunning() && m_MirrorRootEntity == entity) ||
+                        (comp && comp->AutoStart);
+                    if (!shouldLaunch)
+                        return;
+                    const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
+                    const std::filesystem::path resolved = ResolveStoredPath(v, projectRoot);
+                    std::error_code ec;
+                    if (!resolved.empty() && std::filesystem::is_regular_file(resolved, ec))
+                    {
+                        const std::filesystem::path threeRoot =
+                            comp ? ResolveStoredPath(GetThreeRoot(*comp), projectRoot) : std::filesystem::path{};
+                        const std::filesystem::path webRoot =
+                            comp ? ResolveStoredPath(GetWebLibraryRoot(*comp), projectRoot) : std::filesystem::path{};
+                        std::string err;
+                        if (!StartSession(resolved, threeRoot, webRoot, 1280, 720, 1.0, err, entity))
+                            Logger::Log::Error("[ThreeJsEditorPlugin] Failed to launch '{}': {}", resolved.string(),
+                                               err);
+                    }
                 });
 
                 Toggle* autoStartToggle = InspectorDrag::AddToggleRow(
@@ -1437,6 +1526,225 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                 const std::vector<PageControlDesc> pageControls = QueryPageControls(*m_Session);
                 if (!pageControls.empty())
                 {
+                    struct SyncedControlBinding
+                    {
+                        uint32_t Index = 0;
+                        std::string Kind;
+                        std::string Label;
+                        Slider* RangeSlider = nullptr;
+                        FloatField* RangeField = nullptr;
+                        FloatField* NumberField = nullptr;
+                        UIElement* Swatch = nullptr;
+                        TextField* HexField = nullptr;
+                        Toggle* Checkbox = nullptr;
+                        Dropdown* SelectDropdown = nullptr;
+                        std::vector<Dropdown::Option> SelectOptions;
+                        GameEngine::Label* OutputLabel = nullptr;
+                        Button* ButtonCtrl = nullptr;
+                        bool LastPressed = false;
+                    };
+
+                    class PageControlsSyncHost final : public UIElement
+                    {
+                    public:
+                        PageControlsSyncHost(ThreeJsSession* session, std::weak_ptr<bool> alive,
+                                             std::shared_ptr<bool> syncing, std::function<void()> refreshInspector,
+                                             std::vector<SyncedControlBinding> bindings)
+                            : m_Session(session)
+                            , m_Alive(std::move(alive))
+                            , m_Syncing(std::move(syncing))
+                            , m_RefreshInspector(std::move(refreshInspector))
+                            , m_Bindings(std::move(bindings))
+                        {
+                        }
+
+                        ~PageControlsSyncHost() override
+                        {
+                            UnregisterRefresh();
+                        }
+
+                        void OnOwnerManagerChanged(UIManager* owner) override
+                        {
+                            UIElement::OnOwnerManagerChanged(owner);
+                            UnregisterRefresh();
+                            m_RefreshManager = UIManagerRef(owner);
+                            if (owner)
+                            {
+                                m_RefreshToken = owner->RegisterPeriodicRefresh([this]() { SyncFromDom(); });
+                            }
+                        }
+
+                        void SyncFromDom()
+                        {
+                            const auto lock = m_Alive.lock();
+                            if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+                                return;
+
+                            const std::vector<PageControlDesc> live = QueryPageControls(*m_Session);
+                            if (live.size() != m_Bindings.size())
+                            {
+                                RequestStructureRebuild();
+                                return;
+                            }
+                            for (size_t i = 0; i < m_Bindings.size(); ++i)
+                            {
+                                const auto& b = m_Bindings[i];
+                                const auto& c = live[i];
+                                if (b.Index != c.Index || b.Kind != c.Kind)
+                                {
+                                    RequestStructureRebuild();
+                                    return;
+                                }
+                                if (c.Kind != "button" && b.Label != c.Label)
+                                {
+                                    RequestStructureRebuild();
+                                    return;
+                                }
+                                if (c.Kind == "select")
+                                {
+                                    if (c.Options.size() != b.SelectOptions.size())
+                                    {
+                                        RequestStructureRebuild();
+                                        return;
+                                    }
+                                    for (size_t oi = 0; oi < c.Options.size(); ++oi)
+                                    {
+                                        if (c.Options[oi].Value != b.SelectOptions[oi].value ||
+                                            c.Options[oi].Label != b.SelectOptions[oi].label)
+                                        {
+                                            RequestStructureRebuild();
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+
+                            struct SyncGuard
+                            {
+                                std::shared_ptr<bool> Flag;
+                                explicit SyncGuard(std::shared_ptr<bool> flag)
+                                    : Flag(std::move(flag))
+                                {
+                                    if (Flag)
+                                        *Flag = true;
+                                }
+                                ~SyncGuard()
+                                {
+                                    if (Flag)
+                                        *Flag = false;
+                                }
+                            } syncGuard(m_Syncing);
+
+                            for (size_t i = 0; i < m_Bindings.size(); ++i)
+                            {
+                                auto& b = m_Bindings[i];
+                                const auto& c = live[i];
+                                if (b.Kind == "range")
+                                {
+                                    if (b.RangeSlider && b.RangeField && !b.RangeSlider->IsInFocusChain() &&
+                                        !b.RangeField->IsInFocusChain())
+                                    {
+                                        if (std::abs(b.RangeField->GetValue() - c.Value) > 1e-5f ||
+                                            std::abs(b.RangeSlider->GetValue() - c.Value) > 1e-5f)
+                                        {
+                                            b.RangeSlider->SetValueWithoutNotify(c.Value);
+                                            b.RangeField->SetValueWithoutNotify(c.Value);
+                                        }
+                                    }
+                                }
+                                else if (b.Kind == "number")
+                                {
+                                    if (b.NumberField && !b.NumberField->IsInFocusChain() &&
+                                        std::abs(b.NumberField->GetValue() - c.Value) > 1e-5f)
+                                    {
+                                        b.NumberField->SetValueWithoutNotify(c.Value);
+                                    }
+                                }
+                                else if (b.Kind == "color")
+                                {
+                                    uint32_t nextArgb = 0;
+                                    std::string nextHex;
+                                    if (b.HexField && !b.HexField->IsInFocusChain() &&
+                                        ParseHexColorArgb(c.StringValue, nextArgb, nextHex) &&
+                                        b.HexField->GetValue() != nextHex)
+                                    {
+                                        b.HexField->SetValueWithoutNotify(nextHex);
+                                        if (b.Swatch)
+                                            InspectorUI::StyleColorSwatch(b.Swatch, nextArgb);
+                                    }
+                                }
+                                else if (b.Kind == "checkbox")
+                                {
+                                    if (b.Checkbox && !b.Checkbox->IsInFocusChain() &&
+                                        b.Checkbox->GetValue() != c.Checked)
+                                    {
+                                        b.Checkbox->SetValueWithoutNotify(c.Checked);
+                                    }
+                                }
+                                else if (b.Kind == "select")
+                                {
+                                    if (b.SelectDropdown && !b.SelectDropdown->IsMenuOpen() &&
+                                        !b.SelectDropdown->IsInFocusChain())
+                                    {
+                                        int targetIdx = c.SelectedIndex;
+                                        if (const int byVal = InspectorUI::OptionIndexOfValue(b.SelectOptions, c.StringValue);
+                                            byVal >= 0)
+                                        {
+                                            targetIdx = byVal;
+                                        }
+                                        if (b.SelectDropdown->GetSelectedIndex() != targetIdx)
+                                            b.SelectDropdown->SetSelectedIndexWithoutNotify(targetIdx);
+                                    }
+                                }
+                                else if (b.Kind == "output")
+                                {
+                                    if (b.OutputLabel && b.OutputLabel->GetText() != c.StringValue)
+                                        b.OutputLabel->SetText(c.StringValue);
+                                }
+                                else if (b.Kind == "button" && b.ButtonCtrl)
+                                {
+                                    if (b.LastPressed != c.Pressed)
+                                    {
+                                        b.ButtonCtrl->RemoveClass(b.LastPressed ? "primary" : "secondary");
+                                        b.ButtonCtrl->AddClass(c.Pressed ? "primary" : "secondary");
+                                        b.LastPressed = c.Pressed;
+                                    }
+                                    if (b.ButtonCtrl->GetText() != c.Label)
+                                    {
+                                        b.ButtonCtrl->SetText(c.Label);
+                                        b.Label = c.Label;
+                                    }
+                                }
+                            }
+                        }
+
+                    private:
+                        void RequestStructureRebuild()
+                        {
+                            if (!m_RefreshRequested && m_RefreshInspector)
+                            {
+                                m_RefreshRequested = true;
+                                m_RefreshInspector();
+                            }
+                        }
+
+                        void UnregisterRefresh()
+                        {
+                            if (UIManager* mgr = m_RefreshManager.Get(); mgr && m_RefreshToken != 0)
+                                mgr->UnregisterPeriodicRefresh(m_RefreshToken);
+                            m_RefreshToken = 0;
+                        }
+
+                        ThreeJsSession* m_Session = nullptr;
+                        std::weak_ptr<bool> m_Alive;
+                        std::shared_ptr<bool> m_Syncing;
+                        std::function<void()> m_RefreshInspector;
+                        std::vector<SyncedControlBinding> m_Bindings;
+                        UIManagerRef m_RefreshManager{};
+                        uint64_t m_RefreshToken = 0;
+                        bool m_RefreshRequested = false;
+                    };
+
                     auto ctrlFoldout = std::make_unique<Foldout>();
                     ctrlFoldout->SetTitle("Page Controls");
                     ctrlFoldout->AddClass("rp-foldout");
@@ -1444,6 +1752,9 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     Foldout* ctrlPtr = ctrlFoldout.get();
                     ctx.Parent->AddChild(std::move(ctrlFoldout));
                     auto refreshInspector = ctx.RequestInspectorRefresh;
+                    auto syncing = std::make_shared<bool>(false);
+                    std::vector<SyncedControlBinding> syncBindings;
+                    syncBindings.reserve(pageControls.size());
 
                     std::unique_ptr<UIElement> buttonRow;
                     size_t buttonsInRow = 0;
@@ -1458,10 +1769,17 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     for (const PageControlDesc& ctrl : pageControls)
                     {
                         const uint32_t idx = ctrl.Index;
+                        SyncedControlBinding binding{};
+                        binding.Index = idx;
+                        binding.Kind = ctrl.Kind;
+                        binding.Label = ctrl.Label;
+
                         if (ctrl.Kind == "range")
                         {
                             flushButtonRow();
-                            auto applyRange = [this, alive, idx](float v) {
+                            auto applyRange = [this, alive, idx, syncing](float v) {
+                                if (*syncing)
+                                    return;
                                 const auto lock = alive.lock();
                                 if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                     return;
@@ -1480,6 +1798,8 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                                                         ctrl.Max, applyRange, applyRange);
                             if (row.Slider && ctrl.Step > 0.0f)
                                 row.Slider->SetStep(ctrl.Step);
+                            binding.RangeSlider = row.Slider;
+                            binding.RangeField = row.ValueField;
                         }
                         else if (ctrl.Kind == "number")
                         {
@@ -1488,7 +1808,9 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                 ctrl.HasMin ? ctrl.Min : -std::numeric_limits<float>::infinity();
                             const float maxVal =
                                 ctrl.HasMax ? ctrl.Max : std::numeric_limits<float>::infinity();
-                            auto applyNum = [this, alive, idx](float v) {
+                            auto applyNum = [this, alive, idx, syncing](float v) {
+                                if (*syncing)
+                                    return;
                                 const auto lock = alive.lock();
                                 if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                     return;
@@ -1503,9 +1825,9 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                 m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-number>", err);
                                 m_NeedsPausedRedraw = true;
                             };
-                            InspectorDrag::AddFloatRowWithDrag(ctrlPtr, ctrl.Label, ctrl.Value, applyNum, applyNum,
-                                                               std::numeric_limits<float>::quiet_NaN(), nullptr, minVal,
-                                                               maxVal);
+                            binding.NumberField = InspectorDrag::AddFloatRowWithDrag(
+                                ctrlPtr, ctrl.Label, ctrl.Value, applyNum, applyNum,
+                                std::numeric_limits<float>::quiet_NaN(), nullptr, minVal, maxVal);
                         }
                         else if (ctrl.Kind == "color")
                         {
@@ -1528,7 +1850,9 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                             TextField* hexPtr = hexField.get();
                             hexPtr->AddClass("inspector-input");
                             hexPtr->SetValueWithoutNotify(normHex);
-                            hexPtr->SetOnValueChanged([this, alive, idx, swatchPtr, hexPtr](const std::string& raw) {
+                            hexPtr->SetOnValueChanged([this, alive, idx, swatchPtr, hexPtr, syncing](const std::string& raw) {
+                                if (*syncing)
+                                    return;
                                 uint32_t nextArgb = 0;
                                 std::string nextHex;
                                 if (!ParseHexColorArgb(raw, nextArgb, nextHex))
@@ -1550,13 +1874,17 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                 m_NeedsPausedRedraw = true;
                             });
                             field->AddChild(std::move(hexField));
+                            binding.Swatch = swatchPtr;
+                            binding.HexField = hexPtr;
                         }
                         else if (ctrl.Kind == "checkbox")
                         {
                             flushButtonRow();
-                            InspectorDrag::AddToggleRow(
+                            binding.Checkbox = InspectorDrag::AddToggleRow(
                                 ctrlPtr, ctrl.Label, ctrl.Checked,
-                                [this, alive, idx, refreshInspector](bool v) {
+                                [this, alive, idx, refreshInspector, syncing](bool v) {
+                                    if (*syncing)
+                                        return;
                                     const auto lock = alive.lock();
                                     if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                         return;
@@ -1590,7 +1918,9 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                             Dropdown* dd =
                                 InspectorUI::AddDropdownRow(ctrlPtr, ctrl.Label, ddOpts, ctrl.SelectedIndex);
                             dd->SetOnValueChanged(
-                                [this, alive, idx, ddOpts, refreshInspector](const std::string& val) {
+                                [this, alive, idx, ddOpts, refreshInspector, syncing](const std::string& val) {
+                                    if (*syncing)
+                                        return;
                                     const auto lock = alive.lock();
                                     if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                         return;
@@ -1610,11 +1940,14 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                     if (refreshInspector)
                                         refreshInspector();
                                 });
+                            binding.SelectDropdown = dd;
+                            binding.SelectOptions = std::move(ddOpts);
                         }
                         else if (ctrl.Kind == "output")
                         {
                             flushButtonRow();
-                            InspectorUI::AddReadoutRow(ctrlPtr, ctrl.Label, nullptr, ctrl.StringValue, nullptr);
+                            binding.OutputLabel =
+                                InspectorUI::AddReadoutRow(ctrlPtr, ctrl.Label, nullptr, ctrl.StringValue, nullptr);
                         }
                         else if (ctrl.Kind == "button")
                         {
@@ -1625,10 +1958,13 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                                 buttonRow->AddClass("inspector-row");
                             }
                             auto btn = std::make_unique<Button>();
+                            Button* btnPtr = btn.get();
                             btn->AddClass("small");
                             btn->AddClass(ctrl.Pressed ? "primary" : "secondary");
                             btn->SetText(ctrl.Label);
-                            btn->SetOnClick([this, alive, idx, refreshInspector](UIEvent&) {
+                            btn->SetOnClick([this, alive, idx, refreshInspector, syncing](UIEvent&) {
+                                if (*syncing)
+                                    return;
                                 const auto lock = alive.lock();
                                 if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
                                     return;
@@ -1646,9 +1982,16 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                             });
                             buttonRow->AddChild(std::move(btn));
                             ++buttonsInRow;
+                            binding.ButtonCtrl = btnPtr;
+                            binding.LastPressed = ctrl.Pressed;
                         }
+                        syncBindings.push_back(std::move(binding));
                     }
                     flushButtonRow();
+
+                    auto syncHost = std::make_unique<PageControlsSyncHost>(
+                        m_Session.get(), alive, syncing, refreshInspector, std::move(syncBindings));
+                    ctrlPtr->AddChild(std::move(syncHost));
                 }
             }
         });
@@ -1659,6 +2002,8 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
     m_Host = host;
     m_Attached = true;
     RegisterThreeJsSceneComponentAndSchema();
+    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+        rs->SetRuntimeExternalPresentManagedByEditor(true);
     std::weak_ptr<bool> alive = m_Alive;
 
     if (m_Host.RegisterRenderGraphTick && m_RenderGraphTick == 0)
@@ -1728,8 +2073,7 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
              const auto lock = alive.lock();
              if (!lock || !*lock)
                  return false;
-             const std::string ext = LowerCaseExtension(file);
-             return ext == ".js" || ext == ".mjs" || ext == ".html" || ext == ".htm";
+             return IsSupportedThreeJsScriptExtension(LowerCaseExtension(file));
          },
          [this, alive](const std::filesystem::path& file) {
              const auto lock = alive.lock();
@@ -1738,6 +2082,30 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
              std::string err;
              if (!StartSession(file, {}, {}, 1280, 720, 1.0, err))
                  Logger::Log::Error("[ThreeJsEditorPlugin] Failed to run '{}': {}", file.string(), err);
+         }});
+
+    Editor::AssetOpenerRegistry::Get().Register(
+        {"threejs.html",
+         [alive](std::string_view lowerExt) {
+             const auto lock = alive.lock();
+             if (!lock || !*lock)
+                 return false;
+             return IsSupportedHtmlExtension(lowerExt);
+         },
+         [this, alive](const std::filesystem::path& file) {
+             const auto lock = alive.lock();
+             if (!lock || !*lock || !m_Attached)
+                 return false;
+             std::error_code ec;
+             if (file.empty() || !std::filesystem::is_regular_file(file, ec))
+                 return false;
+             std::string err;
+             if (!StartSession(file, {}, {}, 1280, 720, 1.0, err))
+             {
+                 Logger::Log::Error("[ThreeJsEditorPlugin] Failed to open HTML asset '{}': {}", file.string(), err);
+                 return false;
+             }
+             return true;
          }});
 
     Editor::Picking::EditorPickProvider pickProvider;
@@ -1914,9 +2282,7 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
         m_SeededSceneViewCamera = false;
     m_LastViewportW = 0;
     m_LastViewportH = 0;
-    m_PrevKeyDown.fill(false);
-    m_PrevMouseButtons.fill(false);
-    m_HasPrevMousePos = false;
+    m_InputForwarder.ReleaseAll(nullptr, EngineCore::GetInstance().GetInputSystem());
 
     if (!m_Session->Start(config, *world, rs, nullptr, outError))
     {
@@ -1973,7 +2339,7 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
 void ThreeJsEditorPlugin::StopSession(bool userInitiated)
 {
     StopEntryFileWatcher();
-    ReleaseForwardedInputs();
+    m_InputForwarder.ReleaseAll(m_Session.get(), EngineCore::GetInstance().GetInputSystem());
     ClearExternalViewportOverride();
     if (userInitiated && m_MirrorRootEntity.IsValid())
     {
@@ -2189,34 +2555,6 @@ void ThreeJsEditorPlugin::ClearExternalViewportOverride()
     }
 }
 
-void ThreeJsEditorPlugin::EnsureScrollActionsRegistered(Input::InputSystem& input)
-{
-    if (m_ScrollContextRegistered)
-        return;
-
-    Input::ActionDesc scrollX{};
-    scrollX.id = kThreeJsScrollXAction;
-    scrollX.isAxis = true;
-    scrollX.bindings.push_back({Input::DeviceType::Mouse, Input::kMouseScrollAxisX, 1.0f});
-    input.RegisterAction(kThreeJsScrollContext, scrollX);
-
-    Input::ActionDesc scrollY{};
-    scrollY.id = kThreeJsScrollYAction;
-    scrollY.isAxis = true;
-    scrollY.bindings.push_back({Input::DeviceType::Mouse, Input::kMouseScrollAxisY, 1.0f});
-    input.RegisterAction(kThreeJsScrollContext, scrollY);
-
-    m_ScrollContextRegistered = true;
-}
-
-void ThreeJsEditorPlugin::SetScrollContextEnabled(bool enabled)
-{
-    if (!m_ScrollContextRegistered)
-        return;
-    if (Input::InputSystem* input = EngineCore::GetInstance().GetInputSystem())
-        input->SetContextEnabled(kThreeJsScrollContext, enabled);
-}
-
 void ThreeJsEditorPlugin::StartEntryFileWatcher(const std::filesystem::path& entryScript)
 {
     std::error_code ec;
@@ -2275,231 +2613,6 @@ void ThreeJsEditorPlugin::StopEntryFileWatcher()
     m_WatchedDir.clear();
     m_WatchedEntry.clear();
     m_PendingHotReload = false;
-}
-
-void ThreeJsEditorPlugin::ForwardInputToSession()
-{
-    if (!m_Session || !m_Session->IsRunning() || !m_Session->WebGLRenderer().HasUsedWebGL())
-        return;
-
-    Input::InputSystem* input = EngineCore::GetInstance().GetInputSystem();
-    if (!input || !input->IsWindowFocused())
-        return;
-
-    EnsureScrollActionsRegistered(*input);
-    SetScrollContextEnabled(true);
-
-    const bool shiftDown =
-        input->IsKeyDown(Input::kKeyCode_LeftShift) || input->IsKeyDown(Input::kKeyCode_RightShift);
-    const bool ctrlDown =
-        input->IsKeyDown(Input::kKeyCode_LeftControl) || input->IsKeyDown(Input::kKeyCode_RightControl);
-    const bool altDown =
-        input->IsKeyDown(Input::kKeyCode_LeftAlt) || input->IsKeyDown(Input::kKeyCode_RightAlt);
-    const bool metaDown =
-        input->IsKeyDown(Input::kKeyCode_LeftSuper) || input->IsKeyDown(Input::kKeyCode_RightSuper);
-
-    for (size_t i = 0; i < kTrackedKeys.size(); ++i)
-    {
-        const bool down = input->IsKeyDown(kTrackedKeys[i].KeyCode);
-        if (down == m_PrevKeyDown[i])
-            continue;
-        m_PrevKeyDown[i] = down;
-        const char* evName = down ? "keydown" : "keyup";
-        const nlohmann::json evJson = {{"type", evName},
-                                       {"code", kTrackedKeys[i].DomCode},
-                                       {"key", kTrackedKeys[i].DomKey},
-                                       {"shiftKey", shiftDown},
-                                       {"ctrlKey", ctrlDown},
-                                       {"altKey", altDown},
-                                       {"metaKey", metaDown},
-                                       {"repeat", false}};
-        const std::string js = "(() => { const e = " + evJson.dump() +
-                               "; e.target=document.body; e.preventDefault=function(){}; window.dispatchEvent(e); })();";
-        std::string err;
-        m_Session->JsRuntime().EvaluateScript(js, "<threejs-input-key>", err);
-    }
-
-    if (input->IsPointerInWindow())
-    {
-        const Mathematics::Vector2 pos = input->GetMousePosition();
-        const std::array<bool, 3> btnDown{{
-            input->IsMouseButtonDown(Input::kMouseButton_Left),
-            input->IsMouseButtonDown(Input::kMouseButton_Middle),
-            input->IsMouseButtonDown(Input::kMouseButton_Right),
-        }};
-        // DOM PointerEvent.buttons bitmask: left=1, right=2, middle=4.
-        const int buttonsMask = (btnDown[0] ? 1 : 0) | (btnDown[2] ? 2 : 0) | (btnDown[1] ? 4 : 0);
-
-        if (!m_HasPrevMousePos)
-        {
-            m_PrevMouseX = pos.x;
-            m_PrevMouseY = pos.y;
-            m_HasPrevMousePos = true;
-        }
-        const float dx = pos.x - m_PrevMouseX;
-        const float dy = pos.y - m_PrevMouseY;
-        m_PrevMouseX = pos.x;
-        m_PrevMouseY = pos.y;
-
-        for (int domButton = 0; domButton < 3; ++domButton)
-        {
-            if (btnDown[domButton] && !m_PrevMouseButtons[domButton])
-            {
-                m_PrevMouseButtons[domButton] = true;
-                const nlohmann::json payload = {
-                    {"x", pos.x},      {"y", pos.y},        {"button", domButton}, {"buttons", buttonsMask},
-                    {"shiftKey", shiftDown}, {"ctrlKey", ctrlDown}, {"altKey", altDown},   {"metaKey", metaDown},
-                };
-                std::string err;
-                m_Session->JsRuntime().EvaluateScript(
-                    "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + payload.dump() +
-                        "; const e = { type: 'pointerdown', pointerId: 1, button: p.button, buttons: p.buttons, "
-                        "x: p.x, y: p.y, clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, "
-                        "altKey: p.altKey, metaKey: p.metaKey, target: c, preventDefault(){} }; c.dispatchEvent(e); "
-                        "document.dispatchEvent(e); })();",
-                    "<threejs-input-pdown>", err);
-
-                if (domButton == 2)
-                {
-                    m_Session->JsRuntime().EvaluateScript(
-                        "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " +
-                            payload.dump() +
-                            "; const e = { type: 'contextmenu', button: 2, buttons: p.buttons, clientX: p.x, "
-                            "clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, altKey: p.altKey, "
-                            "metaKey: p.metaKey, target: c, preventDefault(){} }; c.dispatchEvent(e); })();",
-                        "<threejs-input-contextmenu>", err);
-                }
-
-                if (domButton == 0)
-                {
-                    const auto now = std::chrono::steady_clock::now();
-                    const bool isDoubleClick =
-                        m_HasLastLeftClick &&
-                        (now - m_LastLeftClickTime) <= std::chrono::milliseconds(350) &&
-                        std::hypot(pos.x - m_LastLeftClickX, pos.y - m_LastLeftClickY) <= 6.0f;
-                    if (isDoubleClick)
-                    {
-                        m_HasLastLeftClick = false;
-                        m_Session->JsRuntime().EvaluateScript(
-                            "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " +
-                                payload.dump() +
-                                "; const e = { type: 'dblclick', button: 0, detail: 2, x: p.x, y: p.y, "
-                                "clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, "
-                                "altKey: p.altKey, metaKey: p.metaKey, target: c, preventDefault(){} }; "
-                                "c.dispatchEvent(e); document.dispatchEvent(e); })();",
-                            "<threejs-input-dblclick>", err);
-                    }
-                    else
-                    {
-                        m_HasLastLeftClick = true;
-                        m_LastLeftClickTime = now;
-                        m_LastLeftClickX = pos.x;
-                        m_LastLeftClickY = pos.y;
-                    }
-                }
-            }
-            else if (!btnDown[domButton] && m_PrevMouseButtons[domButton])
-            {
-                m_PrevMouseButtons[domButton] = false;
-                const nlohmann::json payload = {
-                    {"x", pos.x},      {"y", pos.y},        {"button", domButton}, {"buttons", buttonsMask},
-                    {"shiftKey", shiftDown}, {"ctrlKey", ctrlDown}, {"altKey", altDown},   {"metaKey", metaDown},
-                };
-                std::string err;
-                m_Session->JsRuntime().EvaluateScript(
-                    "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + payload.dump() +
-                        "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: p.button, buttons: p.buttons, "
-                        "x: p.x, y: p.y, clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, "
-                        "altKey: p.altKey, metaKey: p.metaKey, preventDefault(){} }); if (p.buttons === 0 && "
-                        "c.releasePointerCapture) c.releasePointerCapture(1); })();",
-                    "<threejs-input-pup>", err);
-            }
-        }
-
-        if (dx != 0.0f || dy != 0.0f)
-        {
-            const nlohmann::json movePayload = {
-                {"x", pos.x},       {"y", pos.y},        {"dx", dx},           {"dy", dy},
-                {"buttons", buttonsMask}, {"shiftKey", shiftDown}, {"ctrlKey", ctrlDown}, {"altKey", altDown},
-                {"metaKey", metaDown},
-            };
-            std::string err;
-            m_Session->JsRuntime().EvaluateScript(
-                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " +
-                    movePayload.dump() +
-                    "; c.dispatchEvent({ type: 'pointermove', pointerId: 1, buttons: p.buttons, x: p.x, y: p.y, "
-                    "clientX: p.x, clientY: p.y, movementX: p.dx, movementY: p.dy, shiftKey: p.shiftKey, "
-                    "ctrlKey: p.ctrlKey, altKey: p.altKey, metaKey: p.metaKey, preventDefault(){} }); })();",
-                "<threejs-input-pmove>", err);
-        }
-
-        const float scrollX = input->GetActionState(kThreeJsScrollXAction).value;
-        const float scrollY = input->GetActionState(kThreeJsScrollYAction).value;
-        if (std::abs(scrollX) > 1e-4f || std::abs(scrollY) > 1e-4f)
-        {
-            const std::string wheelJson = nlohmann::json{
-                {"x", pos.x},
-                {"y", pos.y},
-                {"dx", scrollX * 120.0f},
-                {"dy", -scrollY * 120.0f},
-                {"shiftKey", shiftDown},
-                {"ctrlKey", ctrlDown},
-                {"altKey", altDown},
-                {"metaKey", metaDown},
-            }.dump();
-            std::string err;
-            m_Session->JsRuntime().EvaluateScript(
-                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + wheelJson +
-                    "; const e = { type: 'wheel', deltaX: p.dx, deltaY: p.dy, deltaZ: 0, deltaMode: 0, "
-                    "clientX: p.x, clientY: p.y, shiftKey: p.shiftKey, ctrlKey: p.ctrlKey, altKey: p.altKey, "
-                    "metaKey: p.metaKey, target: c, preventDefault(){} }; c.dispatchEvent(e); "
-                    "document.dispatchEvent(e); })();",
-                "<threejs-input-wheel>", err);
-        }
-    }
-    else
-    {
-        m_HasPrevMousePos = false;
-    }
-}
-
-void ThreeJsEditorPlugin::ReleaseForwardedInputs()
-{
-    SetScrollContextEnabled(false);
-    const bool canDispatch = m_Session && m_Session->IsRunning() && m_Session->WebGLRenderer().HasUsedWebGL();
-    if (canDispatch)
-    {
-        for (size_t i = 0; i < kTrackedKeys.size(); ++i)
-        {
-            if (!m_PrevKeyDown[i])
-                continue;
-            const nlohmann::json evJson = {
-                {"type", "keyup"}, {"code", kTrackedKeys[i].DomCode}, {"key", kTrackedKeys[i].DomKey}};
-            const std::string js = "(() => { const e = " + evJson.dump() +
-                                   "; e.ctrlKey=false; e.metaKey=false; e.altKey=false; e.shiftKey=false; "
-                                   "e.repeat=false; e.target=document.body; e.preventDefault=function(){}; "
-                                   "window.dispatchEvent(e); })();";
-            std::string err;
-            m_Session->JsRuntime().EvaluateScript(js, "<threejs-input-key-release>", err);
-        }
-        for (int domButton = 0; domButton < 3; ++domButton)
-        {
-            if (!m_PrevMouseButtons[domButton])
-                continue;
-            const std::string js =
-                nlohmann::json{{"x", m_PrevMouseX}, {"y", m_PrevMouseY}, {"button", domButton}}.dump();
-            std::string err;
-            m_Session->JsRuntime().EvaluateScript(
-                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
-                    "; c.dispatchEvent({ type: 'pointerup', pointerId: 1, button: p.button, buttons: 0, "
-                    "x: p.x, y: p.y, clientX: p.x, clientY: p.y, preventDefault(){} }); if (c.releasePointerCapture) "
-                    "c.releasePointerCapture(1); })();",
-                "<threejs-input-pup-release>", err);
-        }
-    }
-    m_PrevKeyDown.fill(false);
-    m_PrevMouseButtons.fill(false);
-    m_HasPrevMousePos = false;
 }
 
 bool ThreeJsEditorPlugin::ShouldUseSceneViewCameraInPlayMode(const Editor::EditorViewportState& vpState,
@@ -2728,7 +2841,7 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
 
     if (useSceneViewCamera)
     {
-        ReleaseForwardedInputs();
+        m_InputForwarder.ReleaseAll(m_Session.get(), EngineCore::GetInstance().GetInputSystem());
         SyncEditCameraToSession();
         if (inPlayMode && isPaused && cameraChanged)
             m_NeedsPausedRedraw = true;
@@ -2737,9 +2850,9 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
     {
         m_Session->WebGLBridge().ClearEditCameraOverride();
         if (activelyPlaying && !vpState.SceneViewMouseCaptured)
-            ForwardInputToSession();
+            m_InputForwarder.ForwardInput(*m_Session, EngineCore::GetInstance().GetInputSystem());
         else
-            ReleaseForwardedInputs();
+            m_InputForwarder.ReleaseAll(m_Session.get(), EngineCore::GetInstance().GetInputSystem());
     }
 
     if (hasCurrentSnap)
@@ -2806,7 +2919,7 @@ void ThreeJsEditorPlugin::OnPlayModeStateChanged(Editor::EditorPlayModePhase pha
         m_InPlayModePhase = false;
         m_ResumeAfterExitPlay = false;
         m_PlayModeSceneViewActive = false;
-        ReleaseForwardedInputs();
+        m_InputForwarder.ReleaseAll(m_Session.get(), EngineCore::GetInstance().GetInputSystem());
         if (m_Session && m_Session->IsRunning())
         {
             m_RunningBeforePlay = m_HasLastStart;
@@ -2845,14 +2958,14 @@ void ThreeJsEditorPlugin::OnPlayModeStateChanged(Editor::EditorPlayModePhase pha
         m_PausedByPlayMode = true;
         m_InPlayModePhase = true;
         m_HasLastUpdate = false;
-        ReleaseForwardedInputs();
+        m_InputForwarder.ReleaseAll(m_Session.get(), EngineCore::GetInstance().GetInputSystem());
         break;
     case Editor::EditorPlayModePhase::ExitingPlay:
         m_PausedByPlayMode = false;
         m_InPlayModePhase = false;
         m_ResumeAfterEnterPlay = false;
         m_PlayModeSceneViewActive = false;
-        ReleaseForwardedInputs();
+        m_InputForwarder.ReleaseAll(m_Session.get(), EngineCore::GetInstance().GetInputSystem());
         m_ResumeAfterExitPlay = m_RunningBeforePlay && m_HasLastStart;
         if (m_Session && m_Session->IsRunning())
         {
@@ -2906,6 +3019,8 @@ void ThreeJsEditorPlugin::OnPlayModeStateChanged(Editor::EditorPlayModePhase pha
 void ThreeJsEditorPlugin::OnEditorShutdown()
 {
     StopEntryFileWatcher();
+    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+        rs->SetRuntimeExternalPresentManagedByEditor(false);
     m_Attached = false;
     m_PendingPlayModeRestart = false;
     ClearExternalViewportOverride();
@@ -2972,7 +3087,7 @@ bool ThreeJsEditorPlugin::TryInvokeCommand(std::string_view method, const nlohma
             return true;
         }
         const std::string code = params.value("code", std::string("KeyW"));
-        const std::string key = params.value("key", DomKeyFromCode(code));
+        const std::string key = params.value("key", ThreeJsInputForwarder::DomKeyFromCode(code));
         const bool down = params.value("down", true);
         const nlohmann::json evJson = {{"type", down ? "keydown" : "keyup"}, {"code", code}, {"key", key}};
         std::string err;

@@ -627,6 +627,49 @@ TextureHandle WebGpuDevice::CreateTexture(const TextureDesc& desc)
     return FromGeneric<TextureTag>(m_Textures.Create(std::move(wrapper)));
 }
 
+TextureHandle WebGpuDevice::ImportExternalNativeTexture(const ExternalNativeTextureDesc& desc)
+{
+    if (m_Device == nullptr || desc.NativeTexture == nullptr || desc.NativeDevice != static_cast<void*>(m_Device))
+    {
+        return INVALID_TEXTURE_HANDLE;
+    }
+
+    auto texture = static_cast<WGPUTexture>(desc.NativeTexture);
+    wgpuTextureAddRef(texture);
+
+    const WGPUTextureFormat format = WebGpu::ToWgpuTextureFormat(desc.Format);
+    const WGPUTextureFormat wgpuFmt =
+        (format != WGPUTextureFormat_Undefined) ? format : wgpuTextureGetFormat(texture);
+
+    WGPUTextureViewDescriptor viewDesc{};
+    viewDesc.label = WebGpu::MakeStringView(desc.DebugName);
+    viewDesc.format = wgpuFmt;
+    viewDesc.dimension = WGPUTextureViewDimension_2D;
+    viewDesc.mipLevelCount = 1;
+    viewDesc.arrayLayerCount = 1;
+    viewDesc.aspect = WGPUTextureAspect_All;
+
+    WebGpuTexture wrapper{};
+    wrapper.texture = texture;
+    wrapper.defaultView = wgpuTextureCreateView(texture, &viewDesc);
+    wrapper.format = wgpuFmt;
+    wrapper.width = desc.Width != 0 ? desc.Width : wgpuTextureGetWidth(texture);
+    wrapper.height = desc.Height != 0 ? desc.Height : wgpuTextureGetHeight(texture);
+    wrapper.depth = 1;
+    wrapper.mipLevels = 1;
+    wrapper.arrayLayers = 1;
+    wrapper.sampleCount = 1;
+    wrapper.usage = static_cast<uint32_t>(desc.Usage);
+    wrapper.isExternal = true;
+    if (desc.DebugName != nullptr)
+    {
+        wrapper.debugName = desc.DebugName;
+    }
+
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    return FromGeneric<TextureTag>(m_Textures.Create(std::move(wrapper)));
+}
+
 void WebGpuDevice::DestroyTexture(TextureHandle handle)
 {
     EvictCachedDescriptorSetsUsing(handle);
@@ -641,7 +684,8 @@ void WebGpuDevice::DestroyTexture(TextureHandle handle)
         if (texture->defaultView != nullptr) wgpuTextureViewRelease(texture->defaultView);
         if (texture->texture != nullptr)
         {
-            wgpuTextureDestroy(texture->texture);
+            if (!texture->isExternal)
+                wgpuTextureDestroy(texture->texture);
             wgpuTextureRelease(texture->texture);
         }
     }

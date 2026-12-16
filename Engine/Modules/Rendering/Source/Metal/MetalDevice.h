@@ -79,8 +79,10 @@ struct MetalTexture
     uint32_t sampleCount = 1;
     TextureUsage usage = TextureUsage::None;
     // Swapchain slots alias the current drawable's texture; the drawable owns
-    // it and the slot must never release it.
+    // it and the slot must never release it. External textures retain a borrowed
+    // native handle whose lifetime is managed via DeferRelease on destroy.
     bool isSwapchainSlot = false;
+    bool isExternal = false;
     std::string debugName;
 };
 
@@ -355,6 +357,8 @@ class MetalDevice : public IDevice
     // Resources
     BufferHandle CreateBuffer(const BufferDesc& desc) override;
     TextureHandle CreateTexture(const TextureDesc& desc) override;
+    TextureHandle ImportExternalNativeTexture(const ExternalNativeTextureDesc& desc) override;
+    bool SynchronizeExternalNativeQueue(void* nativeExternalQueue, QueueType queue = QueueType::Graphics) override;
     SamplerHandle CreateSampler(const SamplerDesc& desc) override;
     TextureViewHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc) override;
     void DestroyTextureView(TextureViewHandle handle) override;
@@ -468,6 +472,7 @@ class MetalDevice : public IDevice
     std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override;
 
     // Internal accessors for the command list / swapchain
+    void* GetNativeDeviceHandle() const override { return m_Device; }
     MTL::Device* GetMTLDevice() const { return m_Device; }
     // Test only: the next graphics submit that takes a timeline value does not signal it on the GPU.
     void SkipNextGraphicsTimelineSignalForTesting() { m_GraphicsSubmitQueue.SkipNextTimelineSignalForTesting(); }
@@ -723,6 +728,11 @@ class MetalDevice : public IDevice
     // Read by TrackFrameCommandBuffer, which worker threads also call.
     std::atomic<bool> m_FrameActive{false};
     NS::AutoreleasePool* m_FramePool = nullptr;
+
+    // Cross-queue external GPU synchronization (e.g. wgpu-native Metal queue -> MetalDevice queue).
+    MTL::SharedEvent* m_ExternalQueueSyncEvent = nullptr;
+    std::atomic<uint64_t> m_ExternalQueueSyncValue{0};
+    std::array<std::vector<std::pair<MTL::SharedEvent*, uint64_t>>, 3> m_PendingExternalWaits;
 
     std::array<std::vector<NS::Object*>, kFramesInFlight> m_DeferredReleases;
     // Metal 4: allocations that leave the device residency set when their slot drains.

@@ -1686,7 +1686,34 @@ void RenderServices::Shutdown()
     m_RTShadowMask.reset();
     m_SceneAS.reset();
     m_ScreenSpaceShadows.reset();
+    m_ExternalRuntimePresentOwner = nullptr;
+    m_ExternalRuntimePresentFn = nullptr;
+    m_RuntimeExternalPresentManagedByEditor = false;
     m_Device = nullptr;
+}
+
+void RenderServices::SetExternalRuntimePresentCallback(const void* owner, ExternalRuntimePresentFn fn)
+{
+    m_ExternalRuntimePresentOwner = owner;
+    m_ExternalRuntimePresentFn = std::move(fn);
+}
+
+void RenderServices::ClearExternalRuntimePresentCallback(const void* owner)
+{
+    if (owner == nullptr || m_ExternalRuntimePresentOwner == owner)
+    {
+        m_ExternalRuntimePresentOwner = nullptr;
+        m_ExternalRuntimePresentFn = nullptr;
+    }
+}
+
+RenderServices::ExternalRuntimePresentResult
+RenderServices::InvokeExternalRuntimePresent(Rendering::RenderGraph::RGFrame& frame,
+                                            uint32_t width, uint32_t height) const
+{
+    if (!m_ExternalRuntimePresentFn)
+        return {};
+    return m_ExternalRuntimePresentFn(frame, width, height);
 }
 
 } // namespace Engine::Renderer

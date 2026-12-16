@@ -67,6 +67,9 @@ struct ThreeJsSessionStatus
     bool WebGL2Active = false;
     bool WebGpuActive = false;
     size_t WebGpuShaderModules = 0;
+    bool WebGpuZeroCopyActive = false;
+    uint64_t WebGpuZeroCopyFrames = 0;
+    uint64_t WebGpuCpuReadbackFrames = 0;
     bool PathTracingSupported = false;
     bool PathTracingEnabled = false;
     bool PathTracingDenoise = true;

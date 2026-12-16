@@ -258,9 +258,27 @@ SceneAssetParser::AssetReferenceText MakeReference(std::string_view guid, std::s
     return {guid == kNullGuid ? std::string() : std::string(guid), ParserExtraction::NormalizeAuthoredPath(path)};
 }
 
+bool HasWebScriptExtension(std::string_view value)
+{
+    auto endsWithCaseInsensitive = [value](std::string_view suffix) {
+        if (value.size() <= suffix.size())
+            return false;
+        const std::string_view tail = value.substr(value.size() - suffix.size());
+        for (size_t i = 0; i < suffix.size(); ++i)
+        {
+            if (static_cast<char>(std::tolower(static_cast<unsigned char>(tail[i]))) != suffix[i])
+                return false;
+        }
+        return true;
+    };
+    return endsWithCaseInsensitive(".html") || endsWithCaseInsensitive(".htm") ||
+           endsWithCaseInsensitive(".js") || endsWithCaseInsensitive(".mjs");
+}
+
 // The reference a field value names: a GUID, the canonical `[path="..." guid="..."]` form
-// (FormatAssetReferenceForSave; an empty `[]` is a cleared slot), or a path with a separator. Plain identifiers
-// (primitive names, enum strings, numbers, tuples) name no asset.
+// (FormatAssetReferenceForSave; an empty `[]` is a cleared slot), a path with a separator,
+// or a standalone Three.js / web entry script filename. Plain identifiers (primitive names,
+// enum strings, numbers, tuples) name no asset.
 SceneAssetParser::AssetReferenceText ReadReferenceValue(std::string_view value)
 {
     if (ParserExtraction::LooksLikeGuid(value))
@@ -270,8 +288,22 @@ SceneAssetParser::AssetReferenceText ReadReferenceValue(std::string_view value)
         const std::string_view refBody = value.substr(1, value.size() - 2);
         return MakeReference(FindBracketAttr(refBody, "guid"), FindBracketAttr(refBody, "path"));
     }
-    if (value.find('/') != std::string_view::npos || value.find('\\') != std::string_view::npos)
+    if (value.find('/') != std::string_view::npos || value.find('\\') != std::string_view::npos ||
+        HasWebScriptExtension(value))
+    {
+        if (HasWebScriptExtension(value) && value.size() > 7)
+        {
+            const std::string_view prefix = value.substr(0, 7);
+            const bool hasAssetsPrefix =
+                (prefix[0] == 'A' || prefix[0] == 'a') && (prefix[1] == 's' || prefix[1] == 'S') &&
+                (prefix[2] == 's' || prefix[2] == 'S') && (prefix[3] == 'e' || prefix[3] == 'E') &&
+                (prefix[4] == 't' || prefix[4] == 'T') && (prefix[5] == 's' || prefix[5] == 'S') &&
+                (prefix[6] == '/' || prefix[6] == '\\');
+            if (hasAssetsPrefix)
+                return MakeReference({}, value.substr(7));
+        }
         return MakeReference({}, value);
+    }
     return {};
 }
 

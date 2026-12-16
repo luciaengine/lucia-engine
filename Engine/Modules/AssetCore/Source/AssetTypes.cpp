@@ -65,6 +65,9 @@ static FlatMap<String, AssetType> BuildExtensionMap()
         {".cs", AssetType::Script},
         {".lua", AssetType::Script},
         {".js", AssetType::Script},
+        {".mjs", AssetType::Script},
+        {".html", AssetType::Script},
+        {".htm", AssetType::Script},
 
         // Native C/C++ user-script source (compiled into a hot-reloadable user DLL)
         {".cpp", AssetType::NativeSource},

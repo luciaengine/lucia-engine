@@ -124,9 +124,14 @@ public:
     void NotifyPrimaryColorState(Rendering::ResourceState s) { m_PrimaryColorState = s; }
     bool HasUsedWebGL() const { return m_HasUsedWebGL; }
     bool HasRecordedPasses() const { return !m_RecordedPasses.empty(); }
-    bool HasPendingExternalPresent() const { return m_HasPendingExternalPresent; }
+    bool HasPendingExternalPresent() const
+    {
+        return m_HasPendingExternalPresent || m_HasPendingExternalNativePresent;
+    }
     void PresentExternalRgba8(const uint8_t* rgba8, uint32_t width, uint32_t height, bool flipY = false);
     void PresentExternalRgba8(std::vector<uint8_t>&& rgba8, uint32_t width, uint32_t height, bool flipY = false);
+    bool PresentExternalNativeTexture(const Rendering::IDevice::ExternalNativeTextureDesc& desc, void* nativeExternalQueue,
+                                      uint64_t generation);
 
     // Hardware ray-traced path tracing controls (BLAS/TLAS + GL_EXT_ray_query)
     void SetPathTracingSettings(const WebGLPathTracingSettings& settings);
@@ -413,6 +418,13 @@ private:
     uint32_t m_ExternalPresentWidth = 0;
     uint32_t m_ExternalPresentHeight = 0;
     std::vector<uint8_t> m_ExternalPresentBytes;
+    Rendering::TextureHandle m_ExternalNativeTex{};
+    void* m_ExternalNativePtr = nullptr;
+    uint64_t m_ExternalNativeGeneration = 0;
+    uint32_t m_ExternalNativeWidth = 0;
+    uint32_t m_ExternalNativeHeight = 0;
+    void* m_PendingExternalNativeQueue = nullptr;
+    bool m_HasPendingExternalNativePresent = false;
     Rendering::SamplerHandle m_DefaultSampler{};
     Rendering::BufferHandle m_DummyAttrBuffer{};
 

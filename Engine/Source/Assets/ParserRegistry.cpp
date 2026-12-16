@@ -27,6 +27,7 @@
 #include "Assets/Parsers/SpriteFramesAssetParser.h"
 #include "Assets/Parsers/UILayoutAssetParser.h"
 #include "Assets/Parsers/UIStyleAssetParser.h"
+#include "Assets/Parsers/WebScriptAssetParser.h"
 #include "Assets/Parsers/XmlAssetParser.h"
 #include "Core/ApplicationPaths.h"
 #include "Logger/Logger.h"
@@ -481,6 +482,9 @@ void ParserRegistry::RegisterDefaultParsers()
 
     // Register the shader source parser: its #include edges ship the included files
     RegisterParser(std::make_shared<ShaderSourceAssetParser>());
+
+    // Register the web script/HTML parser: ships Three.js / WebGPU HTML and ES module graphs
+    RegisterParser(std::make_shared<WebScriptAssetParser>());
 
     // Register generic XML parser (only used when UILayout sniffing rejects .xml)
     RegisterParser(std::make_shared<XmlAssetParser>());
