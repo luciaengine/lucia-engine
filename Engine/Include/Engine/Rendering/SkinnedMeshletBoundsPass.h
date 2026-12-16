@@ -78,6 +78,7 @@ public:
 
     bool Initialize(Rendering::IDevice& device);
     void Shutdown();
+    bool IsInitialized() const { return m_Initialized; }
 
     bool Declare(Rendering::RenderGraph::RGFrame& frame,
                  Rendering::RenderGraph::RGBuffer meshletDescs,

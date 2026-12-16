@@ -245,7 +245,7 @@ FeatureDeclareContext RenderServices::MakeFeatureDeclareContext(
         ctx.SkinPaletteAtlas = m_FrameRG.SkinPaletteAtlas;
     if (frameValid && m_FrameRG.DrawStreamOrdering.IsValid())
         ctx.DrawStreamOrdering = m_FrameRG.DrawStreamOrdering;
-    ctx.HasPendingSkinnedInstances = m_GPUAnimDataStore.GetInstanceCount() != 0;
+    ctx.HasPendingSkinnedInstances = m_GPUAnimDataStore.HasPendingGPUAnimationWork();
     ctx.HasPendingBucketerSlices =
         m_DrawStreamBuilder && m_DrawStreamBuilder->GetPendingSliceCount() != 0;
 
@@ -1045,7 +1045,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddWorldDepthPrepassImpl(
         {
             if (m_FrameRG.For.IsFor(frame) && m_FrameRG.SkinPaletteAtlas.IsValid())
                 p.Read(m_FrameRG.SkinPaletteAtlas);
-            else if (m_GPUAnimDataStore.GetInstanceCount() != 0)
+            else if (m_GPUAnimDataStore.HasPendingGPUAnimationWork())
                 Logger::Log::Error(
                     "[RenderGraph] AddWorldDepthPrepassForView(view {}): skinned instances pending "
                     "but no SkinPaletteAtlas value is published — declare "

@@ -1158,12 +1158,18 @@ void RenderServices::EnsureAnimComputePass()
                           "stays off this session");
     }
 
-    if (!shader.empty())
+    if (!shader.empty() && m_Device)
     {
         m_AnimComputePass = std::make_unique<AnimationComputePass>();
         m_AnimComputePass->SetComputeShader(shader);
         m_AnimComputePass->SetDataStore(&m_GPUAnimDataStore);
+        m_AnimComputePass->InitializeAuxPasses(*m_Device);
+        m_GPUAnimDataStore.SetCrowdPoseBlendAvailable(m_AnimComputePass->IsCrowdPoseBlendReady());
         Logger::Log::Info("[GPUAnim] Compute skinning shader loaded ({} bytes)", shader.size());
+    }
+    else
+    {
+        m_GPUAnimDataStore.SetCrowdPoseBlendAvailable(false);
     }
 }
 
