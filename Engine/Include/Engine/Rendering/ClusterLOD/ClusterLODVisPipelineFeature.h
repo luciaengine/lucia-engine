@@ -19,6 +19,10 @@ namespace GameEngine::Engine::Renderer
 {
 
 /// End-to-end dual-path (SW micro-cluster + HW macro-cluster) ClusterLOD VisBuffer inputs.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324) // ClusterLODVisShadeParamsGPU is 16-byte aligned for GPU upload
+#endif
 struct ClusterLODVisPipelineInputs
 {
     Rendering::RenderGraph::RGBuffer ViewBuffer{};
@@ -44,6 +48,9 @@ struct ClusterLODVisPipelineInputs
     uint32_t Height = 0u;
     ClusterLODVisShadeParamsGPU Params{};
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 /// Deferred PBR color + VisBuffer + CullState outputs produced by ClusterLODVisPipelineFeature.
 struct ClusterLODVisPipelineOutputs

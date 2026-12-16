@@ -19,6 +19,10 @@ namespace GameEngine::Engine::Renderer
 {
 
 /// Inputs for ClusterLOD visibility-buffer tile classification and deferred PBR shading.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324) // ClusterLODVisShadeParamsGPU is 16-byte aligned for GPU upload
+#endif
 struct ClusterLODVisShadeInputs
 {
     Rendering::RenderGraph::RGBuffer ViewBuffer{};
@@ -44,6 +48,9 @@ struct ClusterLODVisShadeInputs
     uint32_t MaterialCount = 1u;
     ClusterLODVisShadeParamsGPU Params{};
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 /// Deferred PBR outputs + indirect dispatch buffer emitted by ClusterLODVisMaterialShadeFeature.
 struct ClusterLODVisShadeOutputs

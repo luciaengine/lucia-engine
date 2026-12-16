@@ -89,7 +89,7 @@ void AnimationClip::AdoptLoadedData(AnimationClip& loaded, SharedPtr<const Anima
     m_EventTrack = std::move(loaded.m_EventTrack);
     std::vector<AnimChannel>().swap(m_Channels);
     {
-        std::lock_guard<std::mutex> lock(m_RuntimeDataMutex);
+        std::lock_guard<std::mutex> dataLock(m_RuntimeDataMutex);
         m_RuntimeData = std::move(runtime);
     }
     SetState(AssetState::Loaded);
