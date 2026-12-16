@@ -17,7 +17,6 @@
 
 #include "JobSystem/JobCounter.h"
 #include "JobSystem/WorkStealingThreadPool.h"
-#include "Logger/Logger.h"
 #include "Mathematics/HalfFloat.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"

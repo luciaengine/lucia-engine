@@ -9,9 +9,7 @@
 #include "EditorChangeNotifications.h"
 #include "Editor/Entities/EntityDisplayName.h"
 #include "Mathematics/Interpolation.h"
-#include "Mathematics/Vector3.h"
 #include "UndoRedo/UndoRedoService.h"
-#include "Inspectors/InspectorColorSwatchRow.h"  // InspectorUI::AddColorSwatchRow / StyleColorSwatch / FormatColorRgb
 #include "Inspectors/InspectorDragHelpers.h"  // AddFloatRowWithDrag / AddIntRowWithDrag / AddToggleRow
 #include "Inspectors/InspectorUIHelpers.h"    // InspectorUI::AddLine
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"  // MakeComponentSnapshotTargetById

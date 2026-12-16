@@ -42,7 +42,6 @@
 
 #include "Rendering/Text/FontAtlas.h"
 #include "Rendering/Text/TextLayout.h"
-#include <cstdio>
 #include <cstring>
 
 #include <filesystem>

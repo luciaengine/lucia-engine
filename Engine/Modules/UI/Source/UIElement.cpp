@@ -22,7 +22,6 @@
 #include <cctype>
 #include <cstdint>
 #include <functional>
-#include <typeinfo>
 #include <unordered_set>
 
 using namespace GameEngine;

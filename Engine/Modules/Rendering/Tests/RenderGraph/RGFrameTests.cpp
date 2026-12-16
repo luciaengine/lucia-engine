@@ -16,7 +16,6 @@
 #include <string>
 #include <vector>
 
-#include <gtest/gtest.h>
 
 using namespace GameEngine::Rendering;     // TextureDesc/BufferDesc/handles/enums/IDevice
 using namespace GameEngine::Rendering::RenderGraph;

@@ -22,7 +22,6 @@
 #include "Scene/SceneSchemaRegistry.h"
 #include "Animation/AnimationController.h"
 #include "Animation/AnimationLibrary.h"
-#include "Animation/Skeleton/ClipChannelBones.h"
 #include "Assets/AssetRegistry.h"
 #include "EngineLogCapture.h"
 #include "JobSystem/WorkStealingThreadPool.h"

@@ -5,7 +5,6 @@
 #include "Assets/TextureCook.h"
 #include "Core/Application.h" // ApplicationPaths::GetExecutableDirectory
 #include "Components/Transform.h"
-#include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/ECSTemplates.h"

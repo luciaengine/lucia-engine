@@ -15,7 +15,6 @@
 #include <optional>
 #include <sstream>
 
-#include "Types/FlatSet.h"
 
 namespace GameEngine::ShaderGraph
 {

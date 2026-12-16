@@ -24,7 +24,6 @@
 #include "Logger/Logger.h"
 
 #include "UI/Interaction/DropTarget.h"
-#include "UI/UIManager.h"
 
 namespace GameEngine
 {

@@ -20,8 +20,6 @@
 #include <string_view>
 #include <vector>
 
-#include "Rendering/Core/Handle.h"
-#include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Types/Color.h"
 #include "Types/ScopedSubscription.h"
 

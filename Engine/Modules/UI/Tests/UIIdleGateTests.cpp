@@ -22,7 +22,6 @@
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/UIManager.h"
 #include "UIRgTestHarness.h"
-#include "TestTempDir.h"
 
 using namespace GameEngine;
 using namespace GameEngine::Rendering;

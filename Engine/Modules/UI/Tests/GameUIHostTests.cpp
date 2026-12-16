@@ -52,7 +52,6 @@
 #include "AssetCore/AssetEvents.h" // AssetEvent/AssetEventType for the hot-reload drive
 #include "AssetCore/GUID.h"
 
-#include "TestTempDir.h"
 
 using namespace GameEngine;
 using namespace GameEngine::Rendering;

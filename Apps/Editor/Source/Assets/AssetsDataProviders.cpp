@@ -9,7 +9,6 @@
 #include "Types/Fnv1a.h"
 #include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
-#include "Types/Fnv1a.h"
 #include "Types/StringUtils.h"
 #include "VCSIntegration/VCSFileStatus.h"
 #include <algorithm>

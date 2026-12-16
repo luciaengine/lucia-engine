@@ -15,7 +15,6 @@
 
 // A custom row hands back a UIElement, and building one here needs the
 // complete type the registry header only forward-declares.
-#include "UI/UIElement.h"
 
 #include <gtest/gtest.h>
 

@@ -95,7 +95,6 @@
 
 #include "EditorChangeNotifications.h"
 #include "UndoRedo/IEditorCommand.h"
-#include "UndoRedo/UndoRedoService.h"
 
 #include "AssetCore/Asset.h"
 #include "AssetCore/AssetEvents.h"
@@ -180,7 +179,6 @@
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Entities/EditorECSHelpers.h"
 #include "Editor/Entities/EntityDisplayName.h"
-#include "Inspectors/EntityHeader/InspectorEntityNameField.h"
 #include "Editor/Entities/EditorInspectorPseudoComponents.h"
 #include "Engine/Rendering/PostProcessEffectRegistry.h"
 #include "TerrainECS/TerrainModifierComponents.h"

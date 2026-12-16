@@ -18,7 +18,6 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <vector>
 
 using GameEngine::Engine::Renderer::DynamicResolutionConfig;

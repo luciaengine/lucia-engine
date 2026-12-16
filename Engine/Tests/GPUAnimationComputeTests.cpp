@@ -16,7 +16,6 @@
 #include "ECSModules/Rendering/ClipStore.h"
 #include "Assets/AnimationClip.h"
 #include "Animation/BoneEvaluationPlan.h"
-#include "Animation/Skeleton/ClipChannelBones.h"
 #include "Memory/AllocationCountScope.h"
 #include "Memory/Testing/EngineAllocationsCounted.h"
 #include "StagedTestPaths.h"

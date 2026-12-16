@@ -69,7 +69,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <cstddef>
 
 #include "Assets/AssetManager.h"
 #include "Assets/TextureAsset.h"

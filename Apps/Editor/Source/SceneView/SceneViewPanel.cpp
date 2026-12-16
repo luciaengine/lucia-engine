@@ -51,7 +51,6 @@
 #include "Assets/DownloadPillOverlay.h"
 #include "UI/ViewOverlay/ViewOverlayHost.h"
 #include "Assets/Polyhaven/PolyhavenDownloadManager.h"
-#include "AssetCore/AssetTypes.h"
 #include "Components/Hierarchy.h"
 #include "Components/Measure/MeasureComponent.h"
 #include "Components/Name.h"
