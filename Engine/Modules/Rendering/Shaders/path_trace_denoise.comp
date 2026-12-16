@@ -29,6 +29,7 @@ layout(set = 0, binding = 4) uniform sampler2D uSourceHdr;
 // binding = 5 declared by exposure_history.glsl (uExposure)
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D uOutputHdr;
 layout(std430, set = 0, binding = 7) readonly buffer PtMoments     { vec4 ge_dnMoments[]; };
+layout(set = 0, binding = 8, r8) uniform writeonly image2D uReactiveMask;
 
 float Luminance(vec3 c)
 {
@@ -160,8 +161,14 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
     float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
     float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
     float gradBoost = 1.0 + clamp(mom.w, 0.0, 1.0) * 0.65;
+    float specHitMeta = ge_dnGuide[pxIdx * 3u + 1u].w;
+    float specHitT = max(0.0, specHitMeta);
+    float contactTighten = (isSpecular && specHitT > 1e-4)
+        ? mix(0.35, 1.0, smoothstep(0.05, 1.5, specHitT / max(0.25, cDepth)))
+        : 1.0;
     float stdDev = sqrt(max(cVar, 0.0));
     float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper * gradBoost);
+    float specSigmaL = max(0.04, sigmaL * contactTighten);
 
     if (isSpecular && cRough < 0.22)
     {
@@ -227,11 +234,11 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
                     float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
                     vec4 qIn = ge_dnIn[qIdx * 2u + 1u];
                     float qLum = Luminance(qIn.rgb);
-                    float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.03);
+                    float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (0.03 * contactTighten));
                     float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
                     float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.5));
                     float wA = exp(-length(cAlbedo - qg2.xyz) / 0.60);
-                    float wL = exp(-abs(cLum - qLum) / max(0.04, sigmaL * specScale));
+                    float wL = exp(-abs(cLum - qLum) / max(0.04, specSigmaL * specScale));
                     float w = kW * wN * wZ * wA * wL * specScale;
                     sumColor += qIn.rgb * w;
                     sumVar += qIn.a * w * w;
@@ -276,11 +283,11 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
             vec4 qIn = ge_dnIn[qIdx * 2u + lobe];
             float qLum = Luminance(qIn.rgb);
 
-            float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.05);
+            float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05));
             float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
             float wZ = exp(-abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5));
             float wA = exp(-length(cAlbedo - qgAl.xyz) / 0.60);
-            float wL = exp(-abs(cLum - qLum) / sigmaL);
+            float wL = exp(-abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL));
 
             float w = kW * wN * wZ * wA * wL * qSpec;
             sumColor += qIn.rgb * w;
@@ -327,6 +334,7 @@ void main()
         if (cDepth <= 0.0)
         {
             imageStore(uOutputHdr, pOut, texelFetch(uSourceHdr, pOut, 0));
+            imageStore(uReactiveMask, pOut, vec4(0.0));
             return;
         }
 
@@ -363,6 +371,13 @@ void main()
             vec3 hdr = ((sumDiff + sumSpec) / sumW) * GE_PreExposure();
             imageStore(uOutputHdr, pOut, vec4(hdr, 1.0));
         }
+        vec4 cCg1 = ge_dnGuide[cIdx * 3u + 1u];
+        vec4 cCg2 = ge_dnGuide[cIdx * 3u + 2u];
+        bool isGlassC = (cCg1.w < -0.5);
+        float gradMaxC = max(ge_dnMoments[cIdx * 2u + 0u].w, ge_dnMoments[cIdx * 2u + 1u].w);
+        float specRC = (cCg2.w < 0.20 && uFlags.w != 0u) ? 0.55 : 0.0;
+        float reactiveC = clamp(max(isGlassC ? 0.90 : 0.0, max(specRC, gradMaxC * 0.75)), 0.0, 1.0);
+        imageStore(uReactiveMask, pOut, vec4(reactiveC, 0.0, 0.0, 0.0));
         return;
     }
 
@@ -423,12 +438,19 @@ void main()
     {
         if (cDepth <= 0.0)
         {
-            imageStore(uOutputHdr, p, texelFetch(uSourceHdr, p, 0));
+            vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
+            imageStore(uOutputHdr, p, textureLod(uSourceHdr, bgUv, 0.0));
+            imageStore(uReactiveMask, p, vec4(0.0));
         }
         else
         {
             vec3 hdr = (diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo) * GE_PreExposure();
             imageStore(uOutputHdr, p, vec4(hdr, 1.0));
+            bool isGlassPx = (cDiffRough < -0.5);
+            float gradMax = max(ge_dnMoments[pxIdx * 2u + 0u].w, ge_dnMoments[pxIdx * 2u + 1u].w);
+            float specR = (cSpecRough < 0.20 && uFlags.w != 0u) ? 0.55 : 0.0;
+            float reactive = clamp(max(isGlassPx ? 0.90 : 0.0, max(specR, gradMax * 0.75)), 0.0, 1.0);
+            imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
         }
     }
 }

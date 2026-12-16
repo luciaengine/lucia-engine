@@ -3,6 +3,7 @@
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/TemporalSuperResolution.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 
@@ -58,8 +59,10 @@ class TemporalSuperResolutionFeature : public IRenderFeature
         const TemporalSuperResolutionInputs& inputs,
         const TemporalSuperResolutionSettings& settings,
         Rendering::RenderGraph::RGTexture explicitUpscaledOut = {},
-        Rendering::RenderGraph::RGTexture explicitHistoryOut = {});
+        Rendering::RenderGraph::RGTexture explicitHistoryOut = {},
+        int32_t passPhase = Rendering::PassPhase::kDefault);
 
+    bool EnsureReady(Rendering::IDevice& device) { return EnsureResources(device); }
     bool IsReady() const { return m_ShadersReady; }
 
   private:

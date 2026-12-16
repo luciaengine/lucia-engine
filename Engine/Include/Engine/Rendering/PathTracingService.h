@@ -83,7 +83,9 @@ class PathTracingService
         const Rendering::CameraData& cam,
         const ResolvedPathTracingSettings& settings,
         Rendering::RenderGraph::RGTexture sceneDepth = {},
-        Rendering::RenderGraph::RGTexture motionVectors = {});
+        Rendering::RenderGraph::RGTexture motionVectors = {},
+        Rendering::RenderGraph::RGTexture normalRoughness = {},
+        Rendering::RenderGraph::RGTexture* outReactiveMask = nullptr);
 
   private:
     struct RetiredInstanceBuffer
@@ -120,6 +122,10 @@ class PathTracingService
         uint32_t LastInstanceCount = 0;
         uint32_t PrevTraceWidth = 0;
         uint32_t PrevTraceHeight = 0;
+        uint32_t TsrHistoryParity = 0;
+        bool HasTsrHistory = false;
+        uint32_t TsrOutWidth = 0;
+        uint32_t TsrOutHeight = 0;
         uint32_t AccumulatedSamples = 0;
         uint32_t FrameIndex = 0;
     };

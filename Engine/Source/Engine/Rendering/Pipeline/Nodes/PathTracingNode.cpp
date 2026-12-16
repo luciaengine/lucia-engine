@@ -1,6 +1,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/PathTracingNode.h"
 
 #include "Engine/Rendering/PathTracingService.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -76,13 +77,18 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         pt.HybridGBufferPrimary ? d.ViewDepthResolved : RenderGraph::RGTexture{};
     const RenderGraph::RGTexture motionVectors =
         pt.HybridGBufferPrimary ? m_MotionVectors.Declare(d) : RenderGraph::RGTexture{};
+    const RenderGraph::RGTexture normalRoughness =
+        pt.HybridGBufferPrimary ? d.ResolveTexture(Names::View::NormalRoughnessWritten) : RenderGraph::RGTexture{};
 
+    RenderGraph::RGTexture reactiveMask{};
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
         d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,
-        sceneDepth, motionVectors);
+        sceneDepth, motionVectors, normalRoughness, &reactiveMask);
     if (produced.Id == output.Id)
         d.MarkPreExposed(output);
     d.PublishTexture(m_OutputKey, produced);
+    if (reactiveMask.IsValid())
+        d.PublishTexture("ReactiveMask", reactiveMask);
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

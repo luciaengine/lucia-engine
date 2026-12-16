@@ -18,6 +18,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TemporalSuperResolutionFeature.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "Mathematics/MatrixOps.h"
@@ -872,9 +873,14 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const Rendering::CameraData& cam,
     const ResolvedPathTracingSettings& settings,
     Rendering::RenderGraph::RGTexture sceneDepth,
-    Rendering::RenderGraph::RGTexture motionVectors)
+    Rendering::RenderGraph::RGTexture motionVectors,
+    Rendering::RenderGraph::RGTexture normalRoughness,
+    Rendering::RenderGraph::RGTexture* outReactiveMask)
 {
     namespace RG = Rendering::RenderGraph;
+
+    if (outReactiveMask)
+        *outReactiveMask = {};
 
     if (!CanDeclarePass() || !sourceHdr.IsValid() || !outputHdr.IsValid() || !exposure.IsValid())
         return sourceHdr;
@@ -1087,7 +1093,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t ptFeatureBits = (settings.RadianceCache ? 1u : 0u) |
                                    (settings.RestirGi ? 2u : 0u) |
                                    (settings.CheckerboardTracing ? 4u : 0u) |
-                                   (settings.HybridGBufferPrimary ? 8u : 0u);
+                                   (settings.HybridGBufferPrimary ? 8u : 0u) |
+                                   (settings.TemporalUpscale ? 16u : 0u);
 
     uint64_t sceneHash = 14695981039346656037ull;
     sceneHash = FnvMix(sceneHash, &width, sizeof(width));
@@ -1115,18 +1122,24 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (hardReset)
         vb->AccumulatedSamples = 0u;
 
-    const bool useAdaptive = anyMoved && runDenoise && settings.AdaptiveResolution &&
-                             settings.InteractiveResolutionScale < 0.99f && width >= 64u && height >= 64u;
-    const float interactiveScale = std::clamp(
-        settings.InteractiveResolutionScale,
-        Components::PathTracingEffect::kInteractiveScaleMin,
-        Components::PathTracingEffect::kInteractiveScaleMax);
+    const float baseInternalScale = std::clamp(
+        settings.InternalResolutionScale,
+        Components::PathTracingEffect::kInternalScaleMin,
+        Components::PathTracingEffect::kInternalScaleMax);
+    const float adaptiveScale =
+        (anyMoved && runDenoise && settings.AdaptiveResolution)
+            ? std::clamp(settings.InteractiveResolutionScale,
+                         Components::PathTracingEffect::kInteractiveScaleMin,
+                         Components::PathTracingEffect::kInteractiveScaleMax)
+            : 1.0f;
+    const float effectiveScale = std::min(baseInternalScale, adaptiveScale);
+    const bool useSubRes = runDenoise && effectiveScale < 0.99f && width >= 64u && height >= 64u;
     const uint32_t traceW =
-        useAdaptive ? std::max(32u, static_cast<uint32_t>(std::lround(static_cast<float>(width) * interactiveScale)))
-                    : width;
+        useSubRes ? std::max(32u, static_cast<uint32_t>(std::lround(static_cast<float>(width) * effectiveScale)))
+                  : width;
     const uint32_t traceH =
-        useAdaptive ? std::max(32u, static_cast<uint32_t>(std::lround(static_cast<float>(height) * interactiveScale)))
-                    : height;
+        useSubRes ? std::max(32u, static_cast<uint32_t>(std::lround(static_cast<float>(height) * effectiveScale)))
+                  : height;
     const uint32_t prevTraceW = (!buffersResized && vb->PrevTraceWidth > 0u) ? vb->PrevTraceWidth : traceW;
     const uint32_t prevTraceH = (!buffersResized && vb->PrevTraceHeight > 0u) ? vb->PrevTraceHeight : traceH;
 
@@ -1182,7 +1195,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         m_LastEnvCdfCubeKey = cubeKey;
         m_EnvCdfValid = true;
         frame.AddComputePass(
-            "PathTracing.EnvCdf", Rendering::PassPhase::kPostProcess,
+            "PathTracing.EnvCdf", Rendering::PassPhase::kEarlySetup,
             [&](RG::RGPassBuilder& p) {
                 p.UsePipeline(m_EnvCdfPipeline);
                 p.Read(skyIrradianceRG, RG::RGTextureRead::Sampled);
@@ -1223,6 +1236,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool useCheckerboard = settings.CheckerboardTracing;
     const bool hasSceneDepth = settings.HybridGBufferPrimary && sceneDepth.IsValid();
     const bool hasMotionVectors = settings.HybridGBufferPrimary && motionVectors.IsValid();
+    const bool hasNormalRoughness = settings.HybridGBufferPrimary && normalRoughness.IsValid();
+    auto& tsrFeature = services.EnsureFeature<TemporalSuperResolutionFeature>();
+    const bool useTsrUpscale = runDenoise && useSubRes && settings.TemporalUpscale &&
+                               sceneDepth.IsValid() && tsrFeature.EnsureReady(*m_Device);
 
     const uint32_t prevSlot = vb->HistoryIndex & 1u;
     const uint32_t curSlot = prevSlot ^ 1u;
@@ -1260,7 +1277,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
-                   (hasMotionVectors ? 64u : 0u) | (m_HasTransmissiveMaterials ? 128u : 0u);
+                   (hasMotionVectors ? 64u : 0u) | (m_HasTransmissiveMaterials ? 128u : 0u) |
+                   (hasNormalRoughness ? 256u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
@@ -1288,7 +1306,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         *decayUb.Ptr = decay;
 
         frame.AddComputePass(
-            "PathTracing.CacheDecay", Rendering::PassPhase::kPostProcess,
+            "PathTracing.CacheDecay", Rendering::PassPhase::kEarlySetup,
             [&](RG::RGPassBuilder& p) {
                 p.UsePipeline(m_CacheDecayPipeline);
                 p.Write(radCacheRG, RG::RGBufferWrite::Storage);
@@ -1412,6 +1430,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 p.Read(sceneDepth, RG::RGTextureRead::Sampled);
             if (hasMotionVectors)
                 p.Read(motionVectors, RG::RGTextureRead::Sampled);
+            if (hasNormalRoughness)
+                p.Read(normalRoughness, RG::RGTextureRead::Sampled);
             if (exposure.Graph.IsValid())
                 p.Read(exposure.Graph, RG::RGBufferRead::Storage);
             if (skyIrradianceRG.IsValid())
@@ -1433,8 +1453,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         [this, traceUb, lightAlloc, lightBytes, emissiveAlloc, emissiveBytes, matFlagAlloc, matFlagBytes,
          skinnedRowMapBuf, skinnedRowMapOffset, skinnedRowMapBytes, skinnedGeomRowsBuf, skinnedGeomRowsOffset,
          skinnedGeomRowsBytes, bindlessSet, exposure, gpuInstanceBuffer, gpuInstanceBytes, meshGeomBuffer,
-         meshGeomBytes, matParams, skyCube, skySampler, fallbackBlack, hasSceneDepth, hasMotionVectors, sceneDepth,
-         motionVectors, sourceHdr, traceWriteTex,
+         meshGeomBytes, matParams, skyCube, skySampler, fallbackBlack, hasSceneDepth, hasMotionVectors,
+         hasNormalRoughness, sceneDepth, motionVectors, normalRoughness, sourceHdr, traceWriteTex,
          prevAccumBuf = vb->AccumBuf[prevSlot], prevAccumBytes = vb->AccumBytes[prevSlot],
          prevGuideBuf = vb->GuideBuf[prevSlot], prevGuideBytes = vb->GuideBytes[prevSlot],
          prevMomBuf = vb->MomentsBuf[prevSlot], prevMomBytes = vb->MomentsBytes[prevSlot],
@@ -1454,7 +1474,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const auto outTex = ctx.GetTexture(traceWriteTex);
             const auto depthTex = hasSceneDepth ? ctx.GetTexture(sceneDepth) : fallbackBlack;
             const auto mvTex = hasMotionVectors ? ctx.GetTexture(motionVectors) : fallbackBlack;
-            if (!srcTex.IsValid() || !outTex.IsValid() || !depthTex.IsValid() || !mvTex.IsValid())
+            const auto nrTex = hasNormalRoughness ? ctx.GetTexture(normalRoughness) : fallbackBlack;
+            if (!srcTex.IsValid() || !outTex.IsValid() || !depthTex.IsValid() || !mvTex.IsValid() || !nrTex.IsValid())
                 return;
 
             Rendering::DescriptorSetDesc dsDesc{};
@@ -1499,6 +1520,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             ok &= wd.TryAddStorageBuffer("PTEnvCdfBuffer", m_EnvCdfBuf, 0, m_EnvCdfBytes);
             ok &= wd.TryAddCombinedImageSampler("uSceneDepth", depthTex, m_PointSampler);
             ok &= wd.TryAddCombinedImageSampler("uMotionVectors", mvTex, m_PointSampler);
+            ok &= wd.TryAddCombinedImageSampler("uNormalRoughness", nrTex, m_PointSampler);
             if (!ok)
             {
                 if (!m_WarnedBindingMismatch)
@@ -1528,6 +1550,53 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         const float denoiseStrength =
             std::clamp(settings.DenoiseStrength, 0.0f, Components::PathTracingEffect::kDenoiseStrengthMax);
 
+        const uint32_t finalOutW = useTsrUpscale ? traceW : width;
+        const uint32_t finalOutH = useTsrUpscale ? traceH : height;
+
+        RG::RGTexture tsrColorInputRG{};
+        if (useTsrUpscale)
+        {
+            char traceHdrName[kRenderViewNameCapacity];
+            FormatViewName(traceHdrName, "PathTracing.TraceHdr.View", viewId, "");
+            Rendering::TextureDesc thd{};
+            thd.width = traceW;
+            thd.height = traceH;
+            thd.depth = 1u;
+            thd.mipLevels = 1u;
+            thd.arrayLayers = 1u;
+            thd.sampleCount = 1u;
+            thd.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
+            thd.usage = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess |
+                                              Rendering::TextureUsage::ShaderResource);
+            thd.debugName = traceHdrName;
+            tsrColorInputRG = frame.CreateTexture(traceHdrName, thd);
+            if (!tsrColorInputRG.IsValid())
+                return outputHdr;
+        }
+
+        char reactDummyName[kRenderViewNameCapacity], reactOutName[kRenderViewNameCapacity];
+        FormatViewName(reactDummyName, "PathTracing.ReactiveDummy.View", viewId, "");
+        FormatViewName(reactOutName, "PathTracing.ReactiveMask.View", viewId, "");
+        Rendering::TextureDesc rdDummy{};
+        rdDummy.width = 1u;
+        rdDummy.height = 1u;
+        rdDummy.depth = 1u;
+        rdDummy.mipLevels = 1u;
+        rdDummy.arrayLayers = 1u;
+        rdDummy.sampleCount = 1u;
+        rdDummy.format = static_cast<uint32_t>(Rendering::TextureFormat::R8_UNORM);
+        rdDummy.usage = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess |
+                                              Rendering::TextureUsage::ShaderResource);
+        rdDummy.debugName = reactDummyName;
+        const RG::RGTexture dummyReactiveRG = frame.ImportPersistentTexture(reactDummyName, rdDummy);
+        Rendering::TextureDesc rdOut = rdDummy;
+        rdOut.width = finalOutW;
+        rdOut.height = finalOutH;
+        rdOut.debugName = reactOutName;
+        const RG::RGTexture reactiveOutRG = frame.CreateTexture(reactOutName, rdOut);
+        if (!dummyReactiveRG.IsValid() || !reactiveOutRG.IsValid())
+            return outputHdr;
+
         for (uint32_t passIdx = 0; passIdx < passCount; ++passIdx)
         {
             const bool isFirst = (passIdx == 0u);
@@ -1542,9 +1611,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 isFirst ? vb->AccumBytes[curSlot] : (evenPass ? vb->DenoisePongBytes : vb->DenoisePingBytes);
             const Rendering::BufferHandle outBuf = evenPass ? vb->DenoisePingBuf : vb->DenoisePongBuf;
             const size_t outBytes = evenPass ? vb->DenoisePingBytes : vb->DenoisePongBytes;
-            const RG::RGTexture passOutTexRG = isFinal ? outputHdr : dummyOutRG;
-            const uint32_t dnGx = isFinal ? gxFull : gxTrace;
-            const uint32_t dnGy = isFinal ? gyFull : gyTrace;
+            const RG::RGTexture passOutTexRG = isFinal ? (useTsrUpscale ? tsrColorInputRG : outputHdr) : dummyOutRG;
+            const RG::RGTexture passReactRG = isFinal ? reactiveOutRG : dummyReactiveRG;
+            const uint32_t dnGx = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
+            const uint32_t dnGy = (isFinal && !useTsrUpscale) ? gyFull : gyTrace;
 
             auto dpUb = frame.AllocUpload<DenoiseParamsUBO>();
             if (!dpUb.Valid())
@@ -1558,8 +1628,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Flags[2] = passIdx;
             dp.Flags[3] = anyMoved ? 1u : 0u;
             dp.Params[0] = denoiseStrength;
-            dp.OutDims[0] = width;
-            dp.OutDims[1] = height;
+            dp.OutDims[0] = finalOutW;
+            dp.OutDims[1] = finalOutH;
             dp.OutDims[2] = traceW;
             dp.OutDims[3] = traceH;
             *dpUb.Ptr = dp;
@@ -1578,17 +1648,19 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     if (exposure.Graph.IsValid())
                         p.Read(exposure.Graph, RG::RGBufferRead::Storage);
                     p.Write(passOutTexRG, RG::RGTextureWrite::Storage);
+                    p.Write(passReactRG, RG::RGTextureWrite::Storage);
                 },
                 [this, dpUb, inBuf, inBytes, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
                  momBuf = vb->MomentsBuf[curSlot], momBytes = vb->MomentsBytes[curSlot], outBuf, outBytes,
-                 sourceHdr, exposure, passOutTexRG, dnGx, dnGy](RG::RGContext& ctx) {
+                 sourceHdr, exposure, passOutTexRG, passReactRG, dnGx, dnGy](RG::RGContext& ctx) {
                     auto* dev = ctx.GetDevice();
                     auto* cl = ctx.Cmd;
                     if (!dev || !cl || !m_DenoiseMeta)
                         return;
                     const auto srcTex = ctx.GetTexture(sourceHdr);
                     const auto outTex = ctx.GetTexture(passOutTexRG);
-                    if (!srcTex.IsValid() || !outTex.IsValid())
+                    const auto reactTex = ctx.GetTexture(passReactRG);
+                    if (!srcTex.IsValid() || !outTex.IsValid() || !reactTex.IsValid())
                         return;
 
                     Rendering::DescriptorSetDesc dsDesc{};
@@ -1600,6 +1672,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                         return;
 
                     Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *m_DenoiseMeta, "uOutputHdr", outTex);
+                    Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *m_DenoiseMeta, "uReactiveMask", reactTex);
                     Rendering::NamedDescriptorWriter wd(dev, ds, *m_DenoiseMeta, 0);
                     bool ok = true;
                     ok &= wd.TryAddUniformBuffer("PtDenoiseParams", dpUb.Buffer, dpUb.Offset, sizeof(DenoiseParamsUBO));
@@ -1628,6 +1701,75 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     cl->BindDescriptorSet(0, ds, pipe);
                     cl->Dispatch(dnGx, dnGy, 1u);
                 });
+        }
+
+        if (useTsrUpscale)
+        {
+            char tsrWName[kRenderViewNameCapacity], tsrRName[kRenderViewNameCapacity];
+            const uint32_t parity = vb->TsrHistoryParity & 1u;
+            FormatViewName(tsrWName, parity == 0u ? "PathTracing.TSRHist0.View" : "PathTracing.TSRHist1.View", viewId,
+                           "");
+            FormatViewName(tsrRName, parity == 0u ? "PathTracing.TSRHist1.View" : "PathTracing.TSRHist0.View", viewId,
+                           "");
+            Rendering::TextureDesc histDesc{};
+            histDesc.width = width;
+            histDesc.height = height;
+            histDesc.depth = 1u;
+            histDesc.mipLevels = 1u;
+            histDesc.arrayLayers = 1u;
+            histDesc.sampleCount = 1u;
+            histDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
+            histDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess |
+                                                   Rendering::TextureUsage::ShaderResource |
+                                                   Rendering::TextureUsage::TransferSrc);
+            histDesc.persistent = true;
+            histDesc.debugName = "PathTracing.TSRHistory";
+
+            const RG::RGTexture tsrHistWrite = frame.ImportPersistentTexture(tsrWName, histDesc);
+            bool tsrHistFresh = false;
+            const RG::RGTexture tsrHistRead = frame.ImportPersistentTexture(tsrRName, histDesc, &tsrHistFresh);
+            if (tsrHistWrite.IsValid() && tsrHistRead.IsValid())
+            {
+                const Mathematics::Matrix4x4 invVp = Mathematics::Inverse(curViewProjM);
+                TemporalSuperResolutionInputs tsrInputs{};
+                tsrInputs.ColorInput = tsrColorInputRG;
+                tsrInputs.DepthInput = sceneDepth;
+                tsrInputs.MotionVectors = motionVectors;
+                tsrInputs.ReactiveMask = reactiveOutRG;
+                tsrInputs.PrevHistory = tsrHistRead;
+                tsrInputs.RenderWidth = traceW;
+                tsrInputs.RenderHeight = traceH;
+                tsrInputs.OutputWidth = width;
+                tsrInputs.OutputHeight = height;
+                tsrInputs.HasCameraMatrices = true;
+                std::memcpy(&tsrInputs.InvViewProj, invVp.Data(), sizeof(float) * 16);
+                std::memcpy(&tsrInputs.PrevViewProj, prevVp.Data(), sizeof(float) * 16);
+
+                TemporalSuperResolutionSettings tsrSettings{};
+                tsrSettings.Enabled = true;
+                tsrSettings.BaseHistoryBlend = 0.88f;
+                tsrSettings.ReactiveScale = 1.0f;
+                tsrSettings.VarianceClipGamma = 1.25f;
+                tsrSettings.EnableRcas = true;
+                tsrSettings.Sharpness = 0.30f;
+                tsrSettings.ResetHistory = hardReset || tsrHistFresh || !vb->HasTsrHistory ||
+                                           vb->TsrOutWidth != width || vb->TsrOutHeight != height;
+
+                const TemporalSuperResolutionOutputs tsrOut = tsrFeature.DeclarePasses(
+                    frame, *m_Device, tsrInputs, tsrSettings, outputHdr, tsrHistWrite, Rendering::PassPhase::kPostProcess);
+                if (tsrOut.UpscaledColor.IsValid())
+                {
+                    frame.MarkPersistentTextureInitialized(tsrHistWrite);
+                    vb->TsrHistoryParity ^= 1u;
+                    vb->HasTsrHistory = true;
+                    vb->TsrOutWidth = width;
+                    vb->TsrOutHeight = height;
+                }
+            }
+        }
+        else if (outReactiveMask)
+        {
+            *outReactiveMask = reactiveOutRG;
         }
     }
 
