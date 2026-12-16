@@ -48,6 +48,7 @@ DescriptorSetLayoutDesc BuildFieldBakeSet0Layout()
         {4u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
     };
     layout.bindings[0].storageTexelFormat = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    layout.bindings[0].imageDim = 3; // 3D cloud field
     layout.bindings[1].imageDim = 3; // 3D shape noise
     layout.bindings[1].imageFilterableFloat = true;
     layout.bindings[2].imageDim = 2; // 2D weather map
@@ -66,6 +67,7 @@ DescriptorSetLayoutDesc BuildLightBakeSet0Layout()
         {3u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute},
     };
     layout.bindings[0].storageTexelFormat = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    layout.bindings[0].imageDim = 3; // 3D cloud light field
     layout.bindings[1].imageDim = 3; // 3D baked field
     layout.bindings[1].imageFilterableFloat = true;
     layout.debugName = "VolumetricCloudsLightBake.Set0";

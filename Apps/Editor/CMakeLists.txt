@@ -1405,7 +1405,10 @@ if(EMSCRIPTEN)
 	list(FILTER _ge_eztree_editor_sources EXCLUDE REGEX "EZTreeSharedOptions\\.cpp$")
 	target_sources(WebEditor PRIVATE
 		${_ge_eztree_native_sources}
-		${_ge_eztree_editor_sources})
+		${_ge_eztree_editor_sources}
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Core/ThreeJsSceneDataStore.cpp
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Core/ThreeJsSceneSchema.cpp
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Web/ThreeJsWebEditorPlugin.cpp)
 	if(NOT GE_WASM_SINGLE_THREAD)
 		set(_ge_ai_assistant_package "${CMAKE_SOURCE_DIR}/Packages/ai-assistant")
 		file(GLOB_RECURSE _ge_ai_assistant_sources CONFIGURE_DEPENDS
@@ -1422,6 +1425,7 @@ if(EMSCRIPTEN)
 		${CMAKE_CURRENT_SOURCE_DIR}/Modules
 		${_GE_EZTREE_NATIVE}
 		${_GE_EZTREE_EDITOR}
+		${CMAKE_SOURCE_DIR}/Packages/threejs-runtime
 		${CMAKE_SOURCE_DIR}/Engine/Modules/NativeScripting/Include
 		${CMAKE_SOURCE_DIR}/Engine/Modules/NativeScripting/GameSDK/Include
 	)
@@ -1767,6 +1771,7 @@ if(EMSCRIPTEN)
 		# wasm host cannot dlopen. The generator itself is compiled into
 		# WebEditor above.
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/package.json@/Packages/eztree/package.json"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/package.json@/Packages/threejs-runtime/package.json"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Packages/eztree/Assets@/Packages/eztree/Assets"
 		# Drop the authored 1024 texture folders from the Assets tree, then
 		# mount 512 albedo at the same dest names. Extra PBR maps stay out.
@@ -1852,6 +1857,7 @@ if(EMSCRIPTEN)
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/RenderPipelines/*"
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/DayCycles/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/package.json"
+		"${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/package.json"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/leaves/*"
 		"${CMAKE_SOURCE_DIR}/Packages/eztree/Assets/Textures/EZTree/bark/*"

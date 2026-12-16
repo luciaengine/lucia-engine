@@ -304,6 +304,7 @@ class WebGpuDevice : public IDevice
 
     // Internal accessors for the command list and swapchain.
     void* GetNativeDeviceHandle() const override { return m_Device; }
+    void* GetNativeTextureHandle(TextureHandle texture) const override;
     WGPUDevice GetWgpuDevice() const { return m_Device; }
     WGPUQueue GetWgpuQueue() const { return m_Queue; }
     WebGpuBuffer* GetBuffer(BufferHandle handle);

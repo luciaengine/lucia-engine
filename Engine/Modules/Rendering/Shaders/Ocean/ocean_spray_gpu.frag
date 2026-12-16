@@ -109,7 +109,8 @@ void main()
         if ((resourceFlags.w & GE_OCEAN_SPRAY_TEXTURE) != 0u)
         {
             vec2 texUV = clamp(uv * 0.5 + 0.5, vec2(0.0), vec2(1.0));
-            float mask = texture(uSprayTexture, texUV).r;
+            // Billboard mask lies inside fragment-varying flow; textureLod satisfies WGSL uniformity.
+            float mask = textureLod(uSprayTexture, texUV, 0.0).r;
             mask *= 0.29 + 4.21 * mask;
             float edge = 1.0 - smoothstep(0.76, 1.0, length(uv));
             shape = clamp(mask * 0.34 * edge * (1.0 - 0.35 * ageIn), 0.0, 0.85);

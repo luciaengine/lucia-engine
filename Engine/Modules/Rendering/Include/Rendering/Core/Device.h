@@ -2105,6 +2105,7 @@ class IDevice
     // something like "Apple M2 Max  Vulkan 1.3  driver 2.3.0".
     virtual std::string GetHardwareDescription() const { return {}; }
     virtual void* GetNativeDeviceHandle() const { return nullptr; }
+    virtual void* GetNativeTextureHandle(TextureHandle texture) const { (void)texture; return nullptr; }
 
     // Multi-range introspection
     virtual uint32_t GetPipelinePushConstantRangeCount(PipelineHandle pipeline) const = 0;

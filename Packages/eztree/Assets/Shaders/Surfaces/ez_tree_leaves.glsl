@@ -52,27 +52,18 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float tailWeight = 0.0;
     vec4 shapeSample;
     float leafAlpha;
-#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
-    vec2 uvDx = vec2(0.0);
-    vec2 uvDy = vec2(0.0);
+    // Compute derivatives in uniform control flow for WGSL / tint conformance.
+    vec2 uvDx = dFdx(uvAlbedo);
+    vec2 uvDy = dFdy(uvAlbedo);
     bool boundShape = false;
-#endif
     if (Mat.AlbedoCoverageKept != 0u)
     {
-        shapeSample = texture(albedoMap, uvAlbedo);
+        shapeSample = textureGrad(albedoMap, uvAlbedo, uvDx, uvDy);
         leafAlpha = GE_EZTreeLeafAlpha(shapeSample);
         o.opacity = leafAlpha * Mat.uBaseColor.a;
     }
     else
     {
-#if defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS)
-        vec2 uvDx = dFdx(uvAlbedo);
-        vec2 uvDy = dFdy(uvAlbedo);
-        bool boundShape = false;
-#else
-        uvDx = dFdx(uvAlbedo);
-        uvDy = dFdy(uvAlbedo);
-#endif
         float footprint = GE_MaskCoverageMajorFootprint(uvDx, uvDy, GE_MATERIAL_MIP_BIAS);
         tailWeight = GE_MaskCoverageTailWeight(footprint);
         boundShape = footprint > kFoliageShapeFootprint;

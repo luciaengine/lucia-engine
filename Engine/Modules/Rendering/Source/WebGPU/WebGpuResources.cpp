@@ -694,6 +694,13 @@ void WebGpuDevice::DestroyTexture(TextureHandle handle)
     m_Textures.Destroy(ToGeneric(handle));
 }
 
+void* WebGpuDevice::GetNativeTextureHandle(TextureHandle texture) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    const WebGpuTexture* tex = m_Textures.Get(ToGeneric(texture));
+    return tex ? static_cast<void*>(tex->texture) : nullptr;
+}
+
 TextureViewHandle WebGpuDevice::CreateTextureView(TextureHandle texture, const TextureViewDesc& desc)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
