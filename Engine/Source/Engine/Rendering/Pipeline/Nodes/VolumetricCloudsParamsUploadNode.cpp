@@ -106,9 +106,15 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
         ubo.lightningColorG = 0.88f;
         ubo.lightningColorB = 1.0f;
         ubo.lightningIntensity = std::clamp(lightning.Flash.IlluminanceLux / 8000.0f, 0.0f, 4.0f);
-        ubo.lightningAxisX = 0.0f;
-        ubo.lightningAxisY = -1.0f;
-        ubo.lightningAxisZ = 0.0f;
+        Mathematics::Vector3 boltAxis = lightning.Flash.GroundTargetWS - lightning.Flash.CloudOriginWS;
+        const float axisLenSq = boltAxis.LengthSquared();
+        if (axisLenSq > 1.0e-4f)
+            boltAxis = boltAxis / std::sqrt(axisLenSq);
+        else
+            boltAxis = Mathematics::Vector3(0.0f, -1.0f, 0.0f);
+        ubo.lightningAxisX = boltAxis.x;
+        ubo.lightningAxisY = boltAxis.y;
+        ubo.lightningAxisZ = boltAxis.z;
     }
 
     const ResolvedFogSun fallback{Mathematics::Vector3(ubo.sunDirX, ubo.sunDirY, ubo.sunDirZ),
