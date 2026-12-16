@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "Mathematics/MatrixOps.h"
+#include "Rendering/Common/MatrixUtils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUScene.h"
@@ -349,6 +350,60 @@ TEST(RetainedTransformStreamTest, GPUSceneUpdateInstanceTransformScattersViaComp
     EXPECT_EQ(actual[1].renderLayerMask, seeds[1].renderLayerMask);
 
     device->DestroyBuffer(readBuf);
+    scene.Shutdown();
+    device->Shutdown();
+}
+
+TEST(RetainedTransformStreamTest, GPUSceneUpdateInstanceTransformMatchesMatrixUtilsAndSettlesPrevTransform)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    GPUScene scene(device.get());
+    ASSERT_TRUE(scene.Initialize(16u, 8u, true));
+
+    GPUInstance seed = MakeSeedInstance(2u);
+    seed.flags &= ~kInstanceFlagMirrored;
+    const uint32 slot = scene.AddInstance(seed);
+    ASSERT_EQ(slot, 0u);
+
+    const Mathematics::Matrix4x4 rotatedScaled =
+        Mathematics::Matrix4x4::Translation({3.0f, -2.0f, 5.0f}) *
+        Mathematics::MakeRotationY(0.75f) *
+        Mathematics::MakeScale({-1.5f, 2.0f, 0.5f});
+
+    Mathematics::Vector4 expectedN0{};
+    Mathematics::Vector4 expectedN1{};
+    Mathematics::Vector4 expectedN2{};
+    bool expectedMirrored = false;
+    Rendering::MatrixUtils::ComputeNormalMatrixColumns(
+        rotatedScaled.Data(), expectedN0, expectedN1, expectedN2, &expectedMirrored);
+    ASSERT_TRUE(expectedMirrored);
+
+    const Mathematics::Vector3 center(1.0f, 2.0f, 3.0f);
+    scene.UpdateInstanceTransform(slot, rotatedScaled, center, 4.0f, 11u, 22u);
+
+    const GPUInstance& moved = scene.GetInstances()[slot];
+    const Vector3 expectedCol0(expectedN0.x, expectedN0.y, expectedN0.z);
+    expectedN1.w = seed.normalMatrixCol1.w;
+    expectedN2.w = seed.normalMatrixCol2.w;
+    EXPECT_EQ(std::memcmp(&moved.normalMatrixCol0, &expectedCol0, sizeof(Vector3)), 0);
+    EXPECT_EQ(std::memcmp(&moved.normalMatrixCol1, &expectedN1, sizeof(Vector4)), 0);
+    EXPECT_EQ(std::memcmp(&moved.normalMatrixCol2, &expectedN2, sizeof(Vector4)), 0);
+    EXPECT_NE(moved.flags & kInstanceFlagMirrored, 0u);
+    EXPECT_EQ(std::memcmp(&moved.prevTransform, &seed.transform, sizeof(Mathematics::Matrix4x4)), 0);
+    EXPECT_EQ(std::memcmp(&moved.transform, &rotatedScaled, sizeof(Mathematics::Matrix4x4)), 0);
+
+    // Same transform after a move must still settle prevTransform to current transform.
+    scene.UpdateInstanceTransform(slot, rotatedScaled, center, 4.0f, 11u, 22u);
+    const GPUInstance& settled = scene.GetInstances()[slot];
+    EXPECT_EQ(std::memcmp(&settled.prevTransform, &rotatedScaled, sizeof(Mathematics::Matrix4x4)), 0);
+    EXPECT_EQ(std::memcmp(&settled.transform, &rotatedScaled, sizeof(Mathematics::Matrix4x4)), 0);
+
+    // Repeating once already settled is a no-op.
+    EXPECT_FALSE(scene.UpdateInstanceTransform(slot, rotatedScaled, center, 4.0f, 11u, 22u));
+
     scene.Shutdown();
     device->Shutdown();
 }

@@ -404,7 +404,6 @@ void GPUScene::Shutdown()
     {
         m_PendingTransformRecords[s].clear();
         m_PendingScatterHotSlots[s].clear();
-        m_InstanceNeedsPrevSyncBits[s].clear();
     }
 
     // Clear CPU data
@@ -494,60 +493,6 @@ bool TestBit(const std::vector<uint64_t>& bits, uint32_t index)
         return false;
     return (bits[word] & (1ull << (index % 64u))) != 0ull;
 }
-
-void SetBit(std::vector<uint64_t>& bits, uint32_t index)
-{
-    const uint32_t word = index / 64u;
-    if (word >= bits.size())
-        bits.resize(word + 1u, 0ull);
-    bits[word] |= (1ull << (index % 64u));
-}
-
-void ClearBit(std::vector<uint64_t>& bits, uint32_t index)
-{
-    const uint32_t word = index / 64u;
-    if (word < bits.size())
-        bits[word] &= ~(1ull << (index % 64u));
-}
-
-float ComputeTransformDeterminant3x3(const Mathematics::Matrix4x4& m)
-{
-    const float* d = m.Data();
-    const float m00 = d[0], m10 = d[1], m20 = d[2];
-    const float m01 = d[4], m11 = d[5], m21 = d[6];
-    const float m02 = d[8], m12 = d[9], m22 = d[10];
-    return m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20) +
-           m02 * (m10 * m21 - m11 * m20);
-}
-
-void ComputeNormalColumnsFromTransform(const Mathematics::Matrix4x4& m, float det, Vector3& col0,
-                                       Vector4& col1, Vector4& col2)
-{
-    if (std::abs(det) <= 1.0e-10f)
-    {
-        col0 = Vector3(1.0f, 0.0f, 0.0f);
-        col1.x = 0.0f;
-        col1.y = 1.0f;
-        col1.z = 0.0f;
-        col2.x = 0.0f;
-        col2.y = 0.0f;
-        col2.z = 1.0f;
-        return;
-    }
-    const float* d = m.Data();
-    const float m00 = d[0], m10 = d[1], m20 = d[2];
-    const float m01 = d[4], m11 = d[5], m21 = d[6];
-    const float m02 = d[8], m12 = d[9], m22 = d[10];
-    const float invDet = 1.0f / det;
-    col0 = Vector3((m11 * m22 - m12 * m21) * invDet, (m12 * m20 - m10 * m22) * invDet,
-                   (m10 * m21 - m11 * m20) * invDet);
-    col1.x = (m02 * m21 - m01 * m22) * invDet;
-    col1.y = (m00 * m22 - m02 * m20) * invDet;
-    col1.z = (m01 * m20 - m00 * m21) * invDet;
-    col2.x = (m01 * m12 - m02 * m11) * invDet;
-    col2.y = (m02 * m10 - m00 * m12) * invDet;
-    col2.z = (m00 * m11 - m01 * m10) * invDet;
-}
 } // namespace
 
 void GPUScene::EnsureTransformStreamInitialized()
@@ -599,7 +544,6 @@ void GPUScene::MarkInstanceDirtySingleSlot(uint32_t slot, uint32_t instanceIndex
     if (SetInstanceDirtyBit(bits, instanceIndex))
         m_InstanceDirtyWords[slot].push_back(word);
     m_InstancesDirtySlots[slot] = true;
-    ClearBit(m_InstanceNeedsPrevSyncBits[slot], instanceIndex);
 }
 
 void GPUScene::MarkInstanceDirtyAllSlots(uint32_t instanceIndex)
@@ -608,7 +552,6 @@ void GPUScene::MarkInstanceDirtyAllSlots(uint32_t instanceIndex)
     for (uint32_t s = 0; s < m_FramesInFlight; ++s)
     {
         ClearPendingTransformForSlot(s, instanceIndex);
-        ClearBit(m_InstanceNeedsPrevSyncBits[s], instanceIndex);
         if (m_InstanceDirtyAllSlots[s])
             continue;
         auto& bits = m_InstanceDirtyBits[s];
@@ -761,36 +704,38 @@ bool GPUScene::UpdateInstanceTransform(const uint32_t instanceIndex, const Mathe
     }
 
     GPUInstance& dst = m_Instances[instanceIndex];
-    if (std::memcmp(&dst.transform, &transform, sizeof(Mathematics::Matrix4x4)) == 0 &&
-        dst.boundingCenter.x == boundingCenter.x && dst.boundingCenter.y == boundingCenter.y &&
-        dst.boundingCenter.z == boundingCenter.z && dst.boundingRadius == boundingRadius &&
-        dst.sectorPacked[0] == sectorPacked0 && dst.sectorPacked[1] == sectorPacked1)
-    {
-        return false;
-    }
 
-    constexpr uint32_t kMirroredFlag = 1u << 4u; // kInstanceFlagMirrored
-    const float det = ComputeTransformDeterminant3x3(transform);
-    const bool newMirrored = det < 0.0f;
+    Mathematics::Vector4 n0{};
+    Mathematics::Vector4 n1{};
+    Mathematics::Vector4 n2{};
+    bool newMirrored = false;
+    Rendering::MatrixUtils::ComputeNormalMatrixColumns(transform.Data(), n0, n1, n2, &newMirrored);
+    n1.w = dst.normalMatrixCol1.w;
+    n2.w = dst.normalMatrixCol2.w;
+
     const uint32_t oldFlags = dst.flags;
-    const uint32_t newFlags = newMirrored ? (oldFlags | kMirroredFlag) : (oldFlags & ~kMirroredFlag);
-
-    if (((oldFlags & kMirroredFlag) != 0u) != newMirrored)
-    {
-        m_BatchRegistry.OnInstanceUpdated(dst.materialIndex, dst.meshIndex, (oldFlags & kMirroredFlag) != 0u,
-                                          dst.materialIndex, dst.meshIndex, newMirrored);
-    }
+    const uint32_t newFlags = newMirrored ? (oldFlags | kInstanceFlagMirrored) : (oldFlags & ~kInstanceFlagMirrored);
 
     GPUInstance candidate = dst;
     candidate.prevTransform = dst.transform;
     candidate.transform = transform;
-    ComputeNormalColumnsFromTransform(transform, det, candidate.normalMatrixCol0, candidate.normalMatrixCol1,
-                                      candidate.normalMatrixCol2);
+    candidate.normalMatrixCol0 = Vector3(n0.x, n0.y, n0.z);
+    candidate.normalMatrixCol1 = n1;
+    candidate.normalMatrixCol2 = n2;
     candidate.flags = newFlags;
     candidate.boundingCenter = boundingCenter;
     candidate.boundingRadius = boundingRadius;
     candidate.sectorPacked[0] = sectorPacked0;
     candidate.sectorPacked[1] = sectorPacked1;
+
+    if (std::memcmp(&dst, &candidate, sizeof(GPUInstance)) == 0)
+        return false;
+
+    if (((oldFlags & kInstanceFlagMirrored) != 0u) != newMirrored)
+    {
+        m_BatchRegistry.OnInstanceUpdated(dst.materialIndex, dst.meshIndex, (oldFlags & kInstanceFlagMirrored) != 0u,
+                                          dst.materialIndex, dst.meshIndex, newMirrored);
+    }
 
     InstanceBoundsChange boundsChange;
     CollectInstanceBoundsChange(boundsChange, instanceIndex, dst, candidate);
@@ -800,13 +745,11 @@ bool GPUScene::UpdateInstanceTransform(const uint32_t instanceIndex, const Mathe
         m_ScatterHot[instanceIndex] = MakeScatterHot(dst);
     m_InstancesDirty = true;
     ApplyInstanceBoundsChange(boundsChange);
-    ++m_ContentEpoch;
 
     EnsureTransformStreamInitialized();
     const bool slotHasFullBit =
         m_InstanceDirtyAllSlots[m_FrameSlot] || TestBit(m_InstanceDirtyBits[m_FrameSlot], instanceIndex);
-    if (m_TransformStream.IsInitialized() && !slotHasFullBit &&
-        !TestBit(m_InstanceNeedsPrevSyncBits[m_FrameSlot], instanceIndex))
+    if (m_TransformStream.IsInitialized() && !slotHasFullBit)
     {
         auto& pending = m_PendingTransformRecords[m_FrameSlot];
         bool updatedExisting = false;
@@ -831,7 +774,7 @@ bool GPUScene::UpdateInstanceTransform(const uint32_t instanceIndex, const Mathe
         for (uint32_t s = 0; s < m_FramesInFlight; ++s)
         {
             if (s != m_FrameSlot && !m_InstanceDirtyAllSlots[s])
-                SetBit(m_InstanceNeedsPrevSyncBits[s], instanceIndex);
+                MarkInstanceDirtySingleSlot(s, instanceIndex);
         }
         return true;
     }
@@ -839,11 +782,10 @@ bool GPUScene::UpdateInstanceTransform(const uint32_t instanceIndex, const Mathe
     if (m_TransformStream.IsInitialized())
     {
         ClearPendingTransformForSlot(m_FrameSlot, instanceIndex);
-        MarkInstanceDirtySingleSlot(m_FrameSlot, instanceIndex);
         for (uint32_t s = 0; s < m_FramesInFlight; ++s)
         {
-            if (s != m_FrameSlot && !m_InstanceDirtyAllSlots[s])
-                SetBit(m_InstanceNeedsPrevSyncBits[s], instanceIndex);
+            if (!m_InstanceDirtyAllSlots[s])
+                MarkInstanceDirtySingleSlot(s, instanceIndex);
         }
     }
     else
@@ -1361,6 +1303,18 @@ void GPUScene::AdvanceFrameSlot()
 {
     m_FrameIndex++;
     m_FrameSlot = m_Device->GetFrameIndex() % m_FramesInFlight;
+    auto& pending = m_PendingTransformRecords[m_FrameSlot];
+    if (!pending.empty())
+    {
+        for (const RetainedTransformRecordGPU& rec : pending)
+        {
+            const uint32_t head = rec.slotAndSpan & 0x00FFFFFFu;
+            const uint32_t span = (rec.slotAndSpan >> 24u) + 1u;
+            for (uint32_t s = 0; s < span && head + s < m_Instances.size(); ++s)
+                MarkInstanceDirtySingleSlot(m_FrameSlot, head + s);
+        }
+        pending.clear();
+    }
 }
 
 void GPUScene::EndFrame()
@@ -1750,8 +1704,6 @@ void GPUScene::UpdateGPUBuffers()
             uploadRange(0u, instanceTotal);
             m_PendingTransformRecords[m_FrameSlot].clear();
             m_PendingScatterHotSlots[m_FrameSlot].clear();
-            std::fill(m_InstanceNeedsPrevSyncBits[m_FrameSlot].begin(),
-                      m_InstanceNeedsPrevSyncBits[m_FrameSlot].end(), 0ull);
         }
         else
         {
@@ -1791,11 +1743,7 @@ void GPUScene::UpdateGPUBuffers()
             m_Device->UpdateBufferRanges(GetFarSphereBuffer(), m_FarSphereUploadRanges);
         m_InstanceUploadBytesTotal.fetch_add(uploadedBytes, std::memory_order_relaxed);
         for (uint32_t word : m_InstanceDirtyWords[m_FrameSlot])
-        {
             m_InstanceDirtyBits[m_FrameSlot][word] = 0;
-            if (word < m_InstanceNeedsPrevSyncBits[m_FrameSlot].size())
-                m_InstanceNeedsPrevSyncBits[m_FrameSlot][word] = 0;
-        }
         m_InstanceDirtyWords[m_FrameSlot].clear();
         m_InstanceDirtyAllSlots[m_FrameSlot] = false;
         m_InstancesDirtySlots[m_FrameSlot] = false;
