@@ -13,6 +13,10 @@
 namespace GameEngine
 {
 class UIManager;
+namespace Components
+{
+struct ThreeJsScene;
+}
 namespace Rendering::RenderGraph
 {
 class RGFrame;
@@ -23,6 +27,7 @@ namespace GameEngine::ThreeJsRuntime
 {
 
 class ThreeJsSession;
+struct WebGLPathTracingSettings;
 
 class ThreeJsEditorPlugin final : public Editor::IEditorPlugin
 {
@@ -31,6 +36,7 @@ public:
     ~ThreeJsEditorPlugin() override;
 
     const Plugins::PluginDescriptor& GetDescriptor() const override;
+    void RegisterInspectors() override;
     void OnEditorAttach(const Editor::EditorHostServices& host) override;
     void OnEditorUpdate() override;
     void OnSceneInvalidated() override;
@@ -56,6 +62,8 @@ private:
     void ClearExternalViewportOverride();
     void AttachSceneMirrorIfNeeded();
     void SyncEditCameraToSession();
+    void ApplyPathTracingSettingsFromComponent(const Components::ThreeJsScene& comp);
+    void SyncPathTracingSettingsToRootComponent(const WebGLPathTracingSettings& settings);
     bool ShouldUseSceneViewCameraInPlayMode(const Editor::EditorViewportState& vpState, bool cameraChanged);
 
     Editor::EditorHostServices m_Host{};
@@ -79,6 +87,7 @@ private:
     std::shared_ptr<bool> m_Alive;
     ScopedSubscription m_RunDemoMenuItem;
     ScopedSubscription m_StopMenuItem;
+    ScopedSubscription m_TogglePathTracingMenuItem;
     uint64_t m_RenderGraphTick = 0;
 
     uint32_t m_LastViewportW = 0;

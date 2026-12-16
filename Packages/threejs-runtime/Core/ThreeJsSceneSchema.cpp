@@ -91,6 +91,25 @@ public:
         if (!webRoot.empty())
             outLines.push_back("ThreeJsScene.webLibraryRoot = " + Scene::FormatQuoted(webRoot));
         outLines.push_back(std::string("ThreeJsScene.autoStart = ") + (comp->AutoStart ? "true" : "false"));
+        const bool customPathTracing = comp->PathTracingEnabled || comp->PathTracingMaxBounces != 4u ||
+                                       comp->PathTracingSamplesPerPixel != 1u || !comp->PathTracingAccumulate ||
+                                       std::fabs(comp->PathTracingExposure - 1.0f) > 1e-4f ||
+                                       std::fabs(comp->PathTracingSkyIntensity - 1.0f) > 1e-4f;
+        if (customPathTracing)
+        {
+            outLines.push_back(std::string("ThreeJsScene.pathTracingEnabled = ") +
+                               (comp->PathTracingEnabled ? "true" : "false"));
+            outLines.push_back("ThreeJsScene.pathTracingMaxBounces = " +
+                               std::to_string(std::clamp(comp->PathTracingMaxBounces, 1u, 12u)));
+            outLines.push_back("ThreeJsScene.pathTracingSamplesPerPixel = " +
+                               std::to_string(std::clamp(comp->PathTracingSamplesPerPixel, 1u, 16u)));
+            outLines.push_back(std::string("ThreeJsScene.pathTracingAccumulate = ") +
+                               (comp->PathTracingAccumulate ? "true" : "false"));
+            outLines.push_back("ThreeJsScene.pathTracingExposure = " +
+                               Scene::FormatFloat(std::max(0.05f, comp->PathTracingExposure)));
+            outLines.push_back("ThreeJsScene.pathTracingSkyIntensity = " +
+                               Scene::FormatFloat(std::max(0.05f, comp->PathTracingSkyIntensity)));
+        }
 
         const std::uint32_t count =
             std::min(comp->OverrideCount, Components::ThreeJsScene::kMaxNodeOverrides);
@@ -159,6 +178,36 @@ public:
         else if (key == "autostart")
         {
             ok = ParseBoolValue(value, comp.AutoStart, outError);
+        }
+        else if (key == "pathtracingenabled")
+        {
+            ok = ParseBoolValue(value, comp.PathTracingEnabled, outError);
+        }
+        else if (key == "pathtracingmaxbounces")
+        {
+            std::uint32_t v = 4;
+            ok = Scene::ParseInteger(value, v, outError);
+            if (ok)
+                comp.PathTracingMaxBounces = std::clamp(v, 1u, 12u);
+        }
+        else if (key == "pathtracingsamplesperpixel")
+        {
+            std::uint32_t v = 1;
+            ok = Scene::ParseInteger(value, v, outError);
+            if (ok)
+                comp.PathTracingSamplesPerPixel = std::clamp(v, 1u, 16u);
+        }
+        else if (key == "pathtracingaccumulate")
+        {
+            ok = ParseBoolValue(value, comp.PathTracingAccumulate, outError);
+        }
+        else if (key == "pathtracingexposure")
+        {
+            ok = Scene::ParseClampedFloat(value, comp.PathTracingExposure, 0.05f, 16.0f, outError);
+        }
+        else if (key == "pathtracingskyintensity")
+        {
+            ok = Scene::ParseClampedFloat(value, comp.PathTracingSkyIntensity, 0.05f, 16.0f, outError);
         }
         else if (key == "overrides.count")
         {

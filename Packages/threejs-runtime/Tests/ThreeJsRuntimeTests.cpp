@@ -8,8 +8,14 @@
 #include "Core/WebAudioEngine.h"
 #ifdef GE_THREEJS_HAS_EDITOR_SDK
 #include "Core/Engine.h"
+#include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "Editor/ThreeJsEditorPlugin.h"
+#include "InspectorRegistry.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Foldout.h"
+#include "UI/Controls/Label.h"
+#include "UI/UIElement.h"
 #endif
 
 #include "Components/Hierarchy.h"
@@ -3574,6 +3580,64 @@ globalThis.__realTslState = { ok: false, err: '' };
     std::filesystem::remove_all(tempDir, ec);
 }
 
+TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
+{
+    RegisterThreeJsSceneComponentAndSchema();
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() /
+        ("lucia_threejs_pt_schema_test_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path scenePath = tempDir / "PathTraceSettings.scene";
+
+    ECS::World worldA;
+    const ECS::EntityHandle rootA = worldA.CreateEntity();
+    ASSERT_TRUE(worldA.IsValid(rootA));
+    worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
+    Components::ThreeJsScene src{};
+    CopyFixedString(src.EntryScript, Components::ThreeJsScene::kPathCapacity, "Scripts/pathtrace.mjs");
+    src.AutoStart = false;
+    src.PathTracingEnabled = true;
+    src.PathTracingMaxBounces = 6u;
+    src.PathTracingSamplesPerPixel = 3u;
+    src.PathTracingAccumulate = false;
+    src.PathTracingExposure = 1.75f;
+    src.PathTracingSkyIntensity = 0.65f;
+    worldA.AddComponentImmediate(rootA, src);
+
+    Scene::SceneWriteOptions writeOpts{};
+    writeOpts.ensureSceneEntityTags = true;
+    const Scene::SceneIOResult writeRes = Scene::WriteSceneFile(worldA, scenePath, writeOpts);
+    ASSERT_TRUE(static_cast<bool>(writeRes)) << (writeRes.Error ? writeRes.Error->message : "unknown save error");
+
+    ECS::World worldB;
+    const Scene::SceneInstantiateResult readRes = Scene::ReadSceneInto(worldB, scenePath);
+    ASSERT_TRUE(static_cast<bool>(readRes)) << (readRes.Error ? readRes.Error->message : "unknown read error");
+
+    ECS::EntityHandle rootB{};
+    worldB.Query<ECS::Read<Components::ThreeJsScene>>().Each(
+        [&rootB](ECS::EntityHandle e, const Components::ThreeJsScene&) {
+            if (!rootB.IsValid())
+                rootB = e;
+        });
+    ASSERT_TRUE(worldB.IsValid(rootB));
+
+    const auto* loaded = worldB.GetComponent<Components::ThreeJsScene>(rootB);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(ViewFixedString(loaded->EntryScript, Components::ThreeJsScene::kPathCapacity), "Scripts/pathtrace.mjs");
+    EXPECT_FALSE(loaded->AutoStart);
+    EXPECT_TRUE(loaded->PathTracingEnabled);
+    EXPECT_EQ(loaded->PathTracingMaxBounces, 6u);
+    EXPECT_EQ(loaded->PathTracingSamplesPerPixel, 3u);
+    EXPECT_FALSE(loaded->PathTracingAccumulate);
+    EXPECT_NEAR(loaded->PathTracingExposure, 1.75f, 1e-4f);
+    EXPECT_NEAR(loaded->PathTracingSkyIntensity, 0.65f, 1e-4f);
+
+    std::filesystem::remove_all(tempDir, ec);
+}
+
 #ifdef GE_THREEJS_HAS_EDITOR_SDK
 TEST(ThreeJsRuntimeTests, EditorPluginKeepsSessionRunningAcrossPlayModeAndPausesOnPause)
 {
@@ -3885,6 +3949,57 @@ requestAnimationFrame(loop);
     plugin.OnEditorUpdate();
     ASSERT_TRUE(plugin.TryInvokeCommand("threejs_status", {}, status));
     EXPECT_TRUE(status.value("usingSceneViewCamera", false));
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsSceneInspectorUiRegistersTraitsAndControls)
+{
+    ThreeJsEditorPlugin plugin;
+    plugin.RegisterInspectors();
+
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::ThreeJsScene>();
+    Editor::EditorComponentTraits traits{};
+    ASSERT_TRUE(Editor::EditorComponentTraitsRegistry::Get().TryGet(typeId, traits));
+    EXPECT_EQ(traits.DisplayName, "Three.js Scene");
+
+    InspectorFn* fn = InspectorRegistry::Get().TryGetComponentInspector<Components::ThreeJsScene>();
+    ASSERT_NE(fn, nullptr);
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(world.IsValid(entity));
+    world.AddComponentImmediate(entity, Components::Name{Components::MakeName("Three.js Scene")});
+    Components::ThreeJsScene comp{};
+    comp.PathTracingEnabled = true;
+    comp.PathTracingMaxBounces = 6u;
+    comp.PathTracingSamplesPerPixel = 2u;
+    world.AddComponentImmediate(entity, comp);
+
+    auto root = std::make_unique<UIElement>();
+    InspectorContext ctx{};
+    ctx.Parent = root.get();
+    ctx.World = &world;
+    ctx.Entity = entity;
+    ctx.GetWorld = [&world]() { return &world; };
+    (*fn)(ctx);
+
+    std::string collected;
+    std::function<void(const UIElement&)> collectText = [&](const UIElement& el) {
+        if (const auto* lbl = dynamic_cast<const Label*>(&el))
+            collected += lbl->GetText() + "\n";
+        if (const auto* fld = dynamic_cast<const Foldout*>(&el))
+            collected += fld->GetTitle() + "\n";
+        if (const auto* btn = dynamic_cast<const Button*>(&el))
+            collected += btn->GetText() + "\n";
+        for (const auto& ch : el.GetChildren())
+            collectText(*ch);
+    };
+    collectText(*root);
+
+    for (const char* expected : {"Hardware Path Tracing", "Enable Path Tracing", "Max Bounces", "Samples / Pixel",
+                                 "Accumulate", "Exposure", "Sky Intensity", "Reset Accumulation", "Run", "Stop"})
+    {
+        EXPECT_NE(collected.find(expected), std::string::npos) << "Missing expected UI text: " << expected;
+    }
 }
 #endif
 

@@ -228,6 +228,9 @@ ThreeJsSessionStatus ThreeJsSession::GetStatus() const
     status.MaterialCount = m_PageContext.MaterialCount();
     status.TextureCount = m_PageContext.TextureCount();
     status.WebGLActive = m_WebGLRenderer.IsInitialized() && m_WebGLRenderer.HasUsedWebGL();
+    status.WebGL2Active = m_WebGL2Context.IsActive();
+    status.WebGpuActive = m_WebGpuBridge.IsActive();
+    status.WebGpuShaderModules = m_WebGpuBridge.CompiledShaderModuleCount();
     status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported();
     status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled;
     status.PathTracingSamples = m_WebGLRenderer.PathTracingAccumulatedSamples();
