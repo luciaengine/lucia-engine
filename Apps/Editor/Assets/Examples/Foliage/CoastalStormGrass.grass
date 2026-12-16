@@ -1,0 +1,38 @@
+{
+  "name": "CoastalStormGrass",
+  "description": "Wind-swept coastal storm tussocks for rocky headlands and ocean overlooks.",
+  "basePreset": "Steppe",
+  "renderMode": "Dither",
+  "density": {
+    "bladesPerSquareMeter": 36.0,
+    "range": 240.0,
+    "densityFalloff": 2.0,
+    "farThinning": 0.85
+  },
+  "clump": {
+    "clumpSize": 1.4,
+    "clumpHeightVariance": 0.35,
+    "clumpAlignment": 0.45,
+    "clumpTaper": 0.35
+  },
+  "blade": {
+    "bladeHeight": 0.65,
+    "bladeWidth": 0.03,
+    "bladeTilt": 0.32,
+    "bladeBend": 0.45,
+    "bladeTwist": 0.2,
+    "bladeSegments": 5
+  },
+  "wind": {
+    "windStrength": 1.35,
+    "windRestingLean": 0.24,
+    "windFlutterAmount": 0.25
+  },
+  "color": {
+    "canopyShade": 1.0,
+    "translucency": 0.65,
+    "rootColor": "auto",
+    "tipColor": "#FF656E3E",
+    "backlightColor": "#FFAEB866"
+  }
+}

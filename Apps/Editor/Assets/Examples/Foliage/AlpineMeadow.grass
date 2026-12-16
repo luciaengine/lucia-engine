@@ -1,0 +1,39 @@
+{
+  "name": "AlpineMeadow",
+  "description": "Dense sunlit sub-alpine meadow grass with strong blade-to-blade hue variety.",
+  "basePreset": "Meadow",
+  "renderMode": "Dither",
+  "density": {
+    "bladesPerSquareMeter": 48.0,
+    "range": 280.0,
+    "densityFalloff": 2.0,
+    "farThinning": 1.0
+  },
+  "clump": {
+    "clumpSize": 1.15,
+    "clumpHeightVariance": 0.3,
+    "clumpAlignment": 0.4,
+    "clumpTaper": 0.35
+  },
+  "blade": {
+    "bladeHeight": 0.58,
+    "bladeWidth": 0.028,
+    "bladeTilt": 0.22,
+    "bladeBend": 0.32,
+    "bladeTwist": 0.25,
+    "bladeSegments": 5
+  },
+  "wind": {
+    "windStrength": 0.9,
+    "windRestingLean": 0.12,
+    "windFlutterAmount": 0.16
+  },
+  "color": {
+    "hueVariation": 0.52,
+    "canopyShade": 1.0,
+    "translucency": 0.72,
+    "rootColor": "auto",
+    "tipColor": "#FF759B49",
+    "backlightColor": "#FFC2D968"
+  }
+}

@@ -1,7 +1,9 @@
 [scene name="StormCoastWeatherDemo" version=1]
 ; Daytime stormy coastal overlook showcasing WeatherManager cloud/ocean coupling,
-; CBT terrain rain shelter puddles & ripples, OpenPBR normal-variance Specular AA,
-; SSSR with interior firefly ceiling, HZB Contact GI + DDGI, and anti-ringing CAS.
+; CloudShadowMap + cloud panorama IBL, lightning strikes with auto-exposure hold,
+; HDR RainStreaks, procedural wind-swept coastal TerrainGrass, CBT terrain rain
+; shelter puddles & ripples, OpenPBR Specular AA, SSSR firefly clamp,
+; HZB Contact GI + DDGI, and anti-ringing CAS.
 
 [entity id="sun"]
 HierarchyOrder.order = 10
@@ -137,6 +139,30 @@ Terrain.samplesPerMeter = 1
 Terrain.renderLayers = [0]
 Terrain.castShadows = true
 Terrain.receiveShadows = true
+TerrainGrass.renderMode = Dither
+TerrainGrass.preset = Custom
+TerrainGrass.bladesPerSquareMeter = 36
+TerrainGrass.range = 240
+TerrainGrass.densityFalloff = 2
+TerrainGrass.farThinning = 0.85
+TerrainGrass.clumpSize = 1.4
+TerrainGrass.clumpHeightVariance = 0.35
+TerrainGrass.clumpAlignment = 0.45
+TerrainGrass.clumpTaper = 0.35
+TerrainGrass.bladeHeight = 0.65
+TerrainGrass.bladeWidth = 0.03
+TerrainGrass.bladeTilt = 0.32
+TerrainGrass.bladeBend = 0.45
+TerrainGrass.bladeTwist = 0.2
+TerrainGrass.bladeSegments = 5
+TerrainGrass.windStrength = 1.35
+TerrainGrass.windRestingLean = 0.24
+TerrainGrass.windFlutterAmount = 0.25
+TerrainGrass.canopyShade = 1
+TerrainGrass.translucency = 0.65
+TerrainGrass.useSplatRootColor = true
+TerrainGrass.tipColor = 4284837438
+TerrainGrass.backlightColor = 4289640550
 Transform.position = (0, 1.8, 0)
 Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1, 1, 1)

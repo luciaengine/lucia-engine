@@ -17946,6 +17946,10 @@ TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
         EXPECT_EQ(stormWorld.GetComponent<Components::WeatherManager>(weather)->Condition, Components::WeatherCondition::Storm);
         EXPECT_TRUE(stormWorld.IsComponentEnabled(terrain, ECS::GetComponentTypeId<Components::Terrain>()));
         EXPECT_TRUE(stormWorld.IsComponentEnabled(ocean, ECS::GetComponentTypeId<Components::OceanRenderer>()));
+        const auto* grass = stormWorld.GetComponent<Components::TerrainGrass>(terrain);
+        ASSERT_NE(grass, nullptr);
+        EXPECT_GT(grass->BladesPerSquareMeter, 20.0f);
+        EXPECT_GT(grass->BladeHeight, 0.4f);
 
         Engine::WeatherSystem weatherSystem;
         weatherSystem.Update(stormWorld, 1.0f);

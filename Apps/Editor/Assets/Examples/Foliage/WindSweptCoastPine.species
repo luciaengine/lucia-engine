@@ -1,0 +1,42 @@
+{
+  "name": "WindSweptCoastPine",
+  "displayName": "Wind-Swept Coast Pine",
+  "basePreset": "pine_medium",
+  "clusterLod": {
+    "thinning": true,
+    "thinningAreaScale": 1.25
+  },
+  "seed": 4102,
+  "type": "evergreen",
+  "bark": {
+    "type": "pine",
+    "tint": "#C9B9A6",
+    "textured": true
+  },
+  "branch": {
+    "levels": 3,
+    "force": {
+      "direction": { "x": 0.35, "y": 0.92, "z": 0.16 },
+      "strength": 0.025
+    },
+    "length": [16.0, 7.5, 4.0, 1.8],
+    "radius": [0.95, 0.42, 0.22, 0.12],
+    "gnarliness": [0.18, 0.24, 0.28, 0.06]
+  },
+  "leaves": {
+    "type": "pine",
+    "billboard": "double",
+    "count": 12,
+    "size": 2.4,
+    "sizeVariance": 0.5,
+    "tint": "#849E66",
+    "alphaTest": 0.45,
+    "roundedNormals": true
+  },
+  "wind": {
+    "enabled": true,
+    "strength": { "x": 0.85, "y": 0.0, "z": 0.52 },
+    "frequency": 0.65,
+    "scale": 55.0
+  }
+}

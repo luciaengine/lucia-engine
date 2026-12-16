@@ -20,7 +20,16 @@ Open any of these scenes from Lucia Editor (`File -> Open Scene...` or `--projec
 
 | Scene | What it shows |
 |---|---|
-| `Examples/Scenes/StormCoastWeatherDemo.scene` | Stormy coastal CBT terrain overlook with rain shelter puddle contrast, `WeatherManager`-driven thunderhead `VolumetricClouds` morphology and `OceanRenderer` wind speed, OpenPBR Specular AA / SSSR showcase spheres, HZB Contact GI + DDGI, and anti-ringing CAS. |
+| `Examples/Scenes/StormCoastWeatherDemo.scene` | Stormy coastal CBT terrain overlook with rain shelter puddle contrast, `WeatherManager`-driven thunderhead `VolumetricClouds` morphology, `CloudShadowMap` & panorama IBL coupling, `LightningBolt` strikes + exposure hold, `HDRRainStreaks`, `OceanRenderer` wind speed, coastal `TerrainGrass`, OpenPBR Specular AA / SSSR showcase spheres, HZB Contact GI + DDGI, and anti-ringing CAS. |
 | `Examples/Scenes/NightSkyMilkyWayDemo.scene` | Moonlit observatory courtyard showcasing the procedural Milky Way band and Great Rift (`SkyEnvironment.MilkyWayIntensity`), cloud panorama IBL, warm lantern DDGI bounce + HZB Contact GI, SSSR, and anti-ringing CAS. |
+
+### Procedural Foliage Recipes (`Examples/Foliage/`)
+
+Data-driven foliage recipes loaded via `TerrainGrass::LoadTerrainGrassRecipeFile` (`.grass`) and `EZTree::LoadSpeciesRecipeFile` (`.species`):
+
+- `Examples/Foliage/CoastalStormGrass.grass` — Wind-swept coastal storm tussock grass matching `StormCoastWeatherDemo.scene`.
+- `Examples/Foliage/AlpineMeadow.grass` — Dense sub-alpine meadow grass with wide per-tuft hue variation.
+- `Examples/Foliage/WindSweptCoastPine.species` — Wind-bent coastal evergreen pine inheriting `pine_medium` with ClusterLOD thinning metadata.
+- `Examples/Foliage/AncientOak.species` — Gnarled canopy oak inheriting `oak_large` with ClusterLOD thinning metadata.
 
 [Station courtyard weather demo](../Tests/EditorHarness/planar-rain/README.md#station-courtyard-weather-demo) shows rain, snow, hail, mist and puddle reflections. Two iron gates show how overhead shelter affects wetness and long-term rust.

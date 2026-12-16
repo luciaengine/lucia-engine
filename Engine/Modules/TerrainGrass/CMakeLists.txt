@@ -10,6 +10,7 @@ add_library(TerrainGrass OBJECT
     Include/TerrainGrass/GrassPlacementModel.h
     Include/TerrainGrass/TerrainGrassClamps.h
     Include/TerrainGrass/TerrainGrassPresets.h
+    Include/TerrainGrass/TerrainGrassRecipe.h
     Include/TerrainGrass/TerrainGrassPlacementStats.h
     Include/TerrainGrass/TerrainGrassRenderFeature.h
     Include/TerrainGrass/TerrainGrassRenderNode.h
@@ -19,6 +20,7 @@ add_library(TerrainGrass OBJECT
     Source/GrassPlacementElisionInputs.cpp
     Source/TerrainGrassComponents.cpp
     Source/TerrainGrassPlacementStats.cpp
+    Source/TerrainGrassRecipe.cpp
     Source/TerrainGrassRenderFeature.cpp
     Source/TerrainGrassRenderNode.cpp
     Source/TerrainGrassRootsReadback.cpp
@@ -35,6 +37,8 @@ target_include_directories(TerrainGrass
         ${CMAKE_CURRENT_SOURCE_DIR}/Source
 )
 
+find_package(nlohmann_json CONFIG REQUIRED)
+
 target_link_libraries(TerrainGrass
     PUBLIC
         TerrainECS
@@ -42,6 +46,7 @@ target_link_libraries(TerrainGrass
         Logger
     PRIVATE
         Terrain
+        nlohmann_json::nlohmann_json
 )
 
 target_include_directories(TerrainGrass PRIVATE
