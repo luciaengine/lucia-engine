@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <mutex>
@@ -682,6 +683,36 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
     m_StartupChannel = MakeUnique<JobSystem::JobChannel>(
         *m_JobSystem, JobSystem::JobChannelDesc{.Name = "Engine startup", .MaxRunning = 2});
     m_FileReadQueue = MakeUnique<FileSystem::FileReadQueue>(*m_JobSystem);
+#if defined(__EMSCRIPTEN__)
+    if (const char* httpRangeBaseUrl = std::getenv("GE_HTTP_RANGE_BASE_URL");
+        httpRangeBaseUrl && httpRangeBaseUrl[0] != '\0')
+    {
+        auto parseEnvU64 = [](const char* name, uint64 fallback, uint64 lo, uint64 hi) -> uint64
+        {
+            const char* raw = std::getenv(name);
+            if (!raw || raw[0] == '\0')
+                return fallback;
+            char* end = nullptr;
+            const unsigned long long parsed = std::strtoull(raw, &end, 10);
+            if (end == raw || *end != '\0')
+                return fallback;
+            return std::clamp<uint64>(static_cast<uint64>(parsed), lo, hi);
+        };
+        const uint64 cacheMb = parseEnvU64("GE_HTTP_RANGE_CACHE_MB", 16ull, 1ull, 256ull);
+        const uint64 readaheadKb = parseEnvU64("GE_HTTP_RANGE_READAHEAD_KB", 64ull, 0ull, 1024ull);
+        FileSystem::HttpRangeMountDesc mount{};
+        mount.LocalRoot = resolvedAssetRoot;
+        mount.BaseUrl = httpRangeBaseUrl;
+        mount.ReaderCacheBudgetBytes = cacheMb * 1024ull * 1024ull;
+        mount.MinFetchBytes = readaheadKb * 1024ull;
+        mount.FallbackToRemoteWhenLocalMissing = true;
+        if (m_FileReadQueue->MountHttpRangeRoot(std::move(mount)))
+        {
+            Logger::Log::Info("[Startup] Mounted HTTP Range streaming root '{}' -> '{}' (cache={} MB, readahead={} KB)",
+                              PathToUtf8(resolvedAssetRoot), httpRangeBaseUrl, cacheMb, readaheadKb);
+        }
+    }
+#endif
     if (m_StartupJobsHook)
     {
         const std::function<void(JobSystem::JobChannel&)> hook = std::move(m_StartupJobsHook);

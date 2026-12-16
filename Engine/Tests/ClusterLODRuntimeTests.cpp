@@ -1571,5 +1571,37 @@ TEST_F(ClusterLODRuntimeTest, MixedConsumerWorldBuildsGpuSnapshotWithoutMutating
     m_Feature->SetGpuSoftwareRasterEnabled(false);
 }
 
+TEST_F(ClusterLODRuntimeTest, StreamsFinePageOverMountedHttpRangeTransportWhenLocalPageFileAbsent)
+{
+    TestUtils::ScopedTempDir remoteDir(TestUtils::MakeUniqueTempDirectory("clod-http-remote"));
+    const std::filesystem::path localStoreDir = m_Temporary.Path() / ".cluster";
+    const std::filesystem::path remoteStoreDir = remoteDir.Path() / ".cluster";
+    ASSERT_TRUE(std::filesystem::exists(localStoreDir));
+    std::filesystem::copy(
+        localStoreDir, remoteStoreDir,
+        std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::remove_all(localStoreDir);
+    ASSERT_FALSE(std::filesystem::exists(localStoreDir));
+
+    ASSERT_TRUE(m_ReadQueue->MountHttpRangeRoot(FileSystem::HttpRangeMountDesc{
+        .LocalRoot = m_Temporary.Path(),
+        .BaseUrl = "https://cdn.example.invalid/assets",
+        .Transport = FileSystem::CreateDirectoryBackedRangeTransport(
+            remoteDir.Path(), "https://cdn.example.invalid/assets"),
+        .ReaderCacheBudgetBytes = 4ull * 1024ull * 1024ull,
+        .MinFetchBytes = 65536ull,
+        .FallbackToRemoteWhenLocalMissing = true,
+    }));
+
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+    ExpectFine();
+
+    const FileSystem::HttpRangeStreamStats stats = m_ReadQueue->GetHttpRangeStats();
+    EXPECT_GE(stats.ActiveReaders, 1u);
+    EXPECT_GE(stats.TransportFetches, 1u);
+    EXPECT_GT(stats.CachedBytes, 0u);
+    m_ReadQueue->ClearHttpRangeMounts();
+}
+
 } // namespace
 } // namespace GameEngine::Engine::Renderer

@@ -187,4 +187,108 @@ TEST(HttpRangeReaderTests, FileBackedTransportAndReadBatchStreamExactSlices)
     }
 }
 
+TEST(HttpRangeReaderTests, ParseResponseHeadersForContentRangeHandlesCrlfCaseInsensitive)
+{
+    std::string value;
+    ASSERT_TRUE(ParseResponseHeadersForContentRange(
+        "HTTP/1.1 206 Partial Content\r\ncontent-type: application/octet-stream\r\n"
+        "cOnTeNt-RaNgE:  bytes 16-31/2048  \r\n\r\n",
+        value));
+    EXPECT_EQ(value, "bytes 16-31/2048");
+
+    ASSERT_TRUE(ParseResponseHeadersForContentRange("Content-Range: bytes */512\nX-Other: 1\n", value));
+    EXPECT_EQ(value, "bytes */512");
+
+    EXPECT_FALSE(ParseResponseHeadersForContentRange("Content-Length: 16\r\n", value));
+    EXPECT_TRUE(value.empty());
+}
+
+TEST(HttpRangeReaderTests, MinFetchBytesReadAheadCachesAdjacentSmallReads)
+{
+    auto transport = std::make_shared<MockHttpRangeTransport>();
+    transport->Backing.resize(256u);
+    for (size_t i = 0; i < transport->Backing.size(); ++i)
+        transport->Backing[i] = static_cast<uint8>((i * 5u + 11u) & 0xFFu);
+
+    ProgressiveHttpRangeReader reader(
+        "https://example.invalid/pages.gclod", transport, /*cacheBudgetBytes=*/512ull, /*minFetchBytes=*/64ull);
+
+    for (uint64 k = 0; k < 4u; ++k)
+    {
+        const auto resp = reader.ReadRange(k * 16u, 16u);
+        ASSERT_EQ(resp.Status, HttpRangeResultStatus::Complete);
+        ASSERT_EQ(resp.Bytes.Size(), 16u);
+        EXPECT_EQ(0, std::memcmp(resp.Bytes.Data(), transport->Backing.data() + k * 16u, 16u));
+    }
+
+    EXPECT_EQ(reader.TransportFetches(), 1u);
+    EXPECT_EQ(reader.CacheHits(), 3u);
+    EXPECT_EQ(transport->RecordedFetches.size(), 1u);
+    EXPECT_EQ(transport->RecordedFetches[0].Offset, 0u);
+    EXPECT_EQ(transport->RecordedFetches[0].Bytes, 64u);
+}
+
+TEST(HttpRangeReaderTests, ReadToEndStreamsFullRangeAndEnforcesMaxBytes)
+{
+    auto transport = std::make_shared<MockHttpRangeTransport>();
+    transport->Backing.resize(200u);
+    for (size_t i = 0; i < transport->Backing.size(); ++i)
+        transport->Backing[i] = static_cast<uint8>((i * 3u + 1u) & 0xFFu);
+
+    ProgressiveHttpRangeReader reader("https://example.invalid/blob.bin", transport, 1024ull);
+
+    const auto tail = reader.ReadToEnd(/*offset=*/50u, /*maxBytes=*/200u, /*chunkBytes=*/64ull);
+    ASSERT_EQ(tail.Status, HttpRangeResultStatus::Complete);
+    ASSERT_EQ(tail.Bytes.Size(), 150u);
+    EXPECT_EQ(0, std::memcmp(tail.Bytes.Data(), transport->Backing.data() + 50u, 150u));
+    EXPECT_EQ(reader.KnownTotalSize(), 200u);
+
+    const auto eofEmpty = reader.ReadToEnd(200u);
+    EXPECT_EQ(eofEmpty.Status, HttpRangeResultStatus::Complete);
+    EXPECT_EQ(eofEmpty.Bytes.Size(), 0u);
+
+    const auto tooLarge = reader.ReadToEnd(0u, /*maxBytes=*/100u, /*chunkBytes=*/64ull);
+    EXPECT_EQ(tooLarge.Status, HttpRangeResultStatus::Failed);
+    EXPECT_NE(tooLarge.Error.find("byte limit"), std::string::npos);
+
+    const auto oob = reader.ReadToEnd(201u);
+    EXPECT_EQ(oob.Status, HttpRangeResultStatus::OutOfRange);
+}
+
+TEST(HttpRangeReaderTests, DirectoryBackedRangeTransportServesSubpathsAndRejectsTraversal)
+{
+    GameEngine::TestUtils::ScopedTempDir tempDir(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("http-range-dir"));
+    const std::filesystem::path nestedDir = tempDir.Path() / "meshes";
+    std::filesystem::create_directories(nestedDir);
+
+    const std::string content = "0123456789ABCDEF_SPACE_OK";
+    {
+        std::ofstream out(nestedDir / "my mesh.bin", std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+
+    auto transport = CreateDirectoryBackedRangeTransport(tempDir.Path(), "https://cdn.example.invalid/assets/");
+
+    const auto ok = transport->FetchRange("https://cdn.example.invalid/assets/meshes/my%20mesh.bin", 10u, 6u);
+    ASSERT_EQ(ok.Status, HttpRangeResultStatus::Complete);
+    EXPECT_EQ(ok.HttpStatus, 206u);
+    EXPECT_EQ(ok.TotalSize, content.size());
+    ASSERT_EQ(ok.Bytes.Size(), 6u);
+    EXPECT_EQ(0, std::memcmp(ok.Bytes.Data(), "ABCDEF", 6u));
+
+    const auto missing = transport->FetchRange("https://cdn.example.invalid/assets/meshes/missing.bin", 0u, 8u);
+    EXPECT_EQ(missing.Status, HttpRangeResultStatus::Failed);
+    EXPECT_EQ(missing.HttpStatus, 404u);
+
+    const auto traversal = transport->FetchRange("https://cdn.example.invalid/assets/../secret.bin", 0u, 8u);
+    EXPECT_EQ(traversal.Status, HttpRangeResultStatus::Failed);
+    EXPECT_EQ(traversal.HttpStatus, 403u);
+
+    const auto wrongBase = transport->FetchRange("https://other.invalid/assets/meshes/my%20mesh.bin", 0u, 8u);
+    EXPECT_EQ(wrongBase.Status, HttpRangeResultStatus::Failed);
+    EXPECT_EQ(wrongBase.HttpStatus, 404u);
+}
+
 } // namespace

@@ -3,6 +3,7 @@
 // bounded LRU caching, local file transport, and Emscripten fetch backend.
 
 #include "FileSystem/HttpRangeReader.h"
+#include "Types/PathUtils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -61,6 +62,42 @@ uint64 AddSaturating(uint64 a, uint64 b)
     return a > kMax - b ? kMax : (a + b);
 }
 
+int HexNibble(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F')
+        return 10 + (c - 'A');
+    return -1;
+}
+
+bool PercentDecode(std::string_view input, std::string& out)
+{
+    out.clear();
+    out.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i)
+    {
+        if (input[i] == '%')
+        {
+            if (i + 2 >= input.size())
+                return false;
+            const int hi = HexNibble(input[i + 1]);
+            const int lo = HexNibble(input[i + 2]);
+            if (hi < 0 || lo < 0)
+                return false;
+            out.push_back(static_cast<char>((hi << 4) | lo));
+            i += 2;
+        }
+        else
+        {
+            out.push_back(input[i]);
+        }
+    }
+    return true;
+}
+
 HttpRangeResponse SliceFromBuffer(std::span<const uint8> chunk, uint64 chunkOffset,
                                   uint64 reqOffset, uint64 reqBytes, uint64 totalSize, uint16 httpStatus)
 {
@@ -86,6 +123,61 @@ HttpRangeResponse SliceFromBuffer(std::span<const uint8> chunk, uint64 chunkOffs
     return resp;
 }
 
+HttpRangeResponse ReadLocalFileRange(const std::filesystem::path& file, uint64 offset, uint64 bytes)
+{
+    HttpRangeResponse resp{};
+    std::error_code ec;
+    const uint64 fileSize = std::filesystem::file_size(file, ec);
+    if (ec)
+    {
+        resp.Status = HttpRangeResultStatus::Failed;
+        resp.HttpStatus = 404;
+        resp.Error = ec.message();
+        return resp;
+    }
+    resp.TotalSize = fileSize;
+    if (bytes == 0)
+    {
+        resp.Status = HttpRangeResultStatus::Complete;
+        resp.HttpStatus = 206;
+        return resp;
+    }
+    if (offset >= fileSize)
+    {
+        resp.Status = HttpRangeResultStatus::OutOfRange;
+        resp.HttpStatus = 416;
+        resp.Error = "Offset past EOF";
+        return resp;
+    }
+
+    std::ifstream in(file, std::ios::binary);
+    if (!in)
+    {
+        resp.Status = HttpRangeResultStatus::Failed;
+        resp.HttpStatus = 500;
+        resp.Error = "Failed to open backing file";
+        return resp;
+    }
+
+    const uint64 count = std::min(bytes, fileSize - offset);
+    ByteBuffer buf(static_cast<std::size_t>(count));
+    in.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+    in.read(reinterpret_cast<char*>(buf.Data()), static_cast<std::streamsize>(count));
+    const auto got = static_cast<uint64>(in.gcount());
+    if (got == 0 && count > 0)
+    {
+        resp.Status = HttpRangeResultStatus::Failed;
+        resp.HttpStatus = 500;
+        resp.Error = "Read returned 0 bytes";
+        return resp;
+    }
+    buf.Truncate(static_cast<std::size_t>(got));
+    resp.Status = HttpRangeResultStatus::Complete;
+    resp.HttpStatus = 206;
+    resp.Bytes = std::move(buf);
+    return resp;
+}
+
 class FileBackedRangeTransport final : public IHttpRangeTransport
 {
   public:
@@ -96,61 +188,66 @@ class FileBackedRangeTransport final : public IHttpRangeTransport
 
     HttpRangeResponse FetchRange(const std::string& /*url*/, uint64 offset, uint64 bytes) override
     {
-        HttpRangeResponse resp{};
-        std::error_code ec;
-        const uint64 fileSize = std::filesystem::file_size(m_File, ec);
-        if (ec)
-        {
-            resp.Status = HttpRangeResultStatus::Failed;
-            resp.HttpStatus = 404;
-            resp.Error = ec.message();
-            return resp;
-        }
-        resp.TotalSize = fileSize;
-        if (bytes == 0)
-        {
-            resp.Status = HttpRangeResultStatus::Complete;
-            resp.HttpStatus = 206;
-            return resp;
-        }
-        if (offset >= fileSize)
-        {
-            resp.Status = HttpRangeResultStatus::OutOfRange;
-            resp.HttpStatus = 416;
-            resp.Error = "Offset past EOF";
-            return resp;
-        }
-
-        std::ifstream in(m_File, std::ios::binary);
-        if (!in)
-        {
-            resp.Status = HttpRangeResultStatus::Failed;
-            resp.HttpStatus = 500;
-            resp.Error = "Failed to open backing file";
-            return resp;
-        }
-
-        const uint64 count = std::min(bytes, fileSize - offset);
-        ByteBuffer buf(static_cast<std::size_t>(count));
-        in.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
-        in.read(reinterpret_cast<char*>(buf.Data()), static_cast<std::streamsize>(count));
-        const auto got = static_cast<uint64>(in.gcount());
-        if (got == 0 && count > 0)
-        {
-            resp.Status = HttpRangeResultStatus::Failed;
-            resp.HttpStatus = 500;
-            resp.Error = "Read returned 0 bytes";
-            return resp;
-        }
-        buf.Truncate(static_cast<std::size_t>(got));
-        resp.Status = HttpRangeResultStatus::Complete;
-        resp.HttpStatus = 206;
-        resp.Bytes = std::move(buf);
-        return resp;
+        return ReadLocalFileRange(m_File, offset, bytes);
     }
 
   private:
     std::filesystem::path m_File;
+};
+
+class DirectoryBackedRangeTransport final : public IHttpRangeTransport
+{
+  public:
+    DirectoryBackedRangeTransport(std::filesystem::path localRoot, std::string baseUrl)
+        : m_LocalRoot(NormalizeDirectory(localRoot))
+        , m_BaseUrl(std::move(baseUrl))
+    {
+        while (!m_BaseUrl.empty() && m_BaseUrl.back() == '/')
+            m_BaseUrl.pop_back();
+    }
+
+    HttpRangeResponse FetchRange(const std::string& url, uint64 offset, uint64 bytes) override
+    {
+        HttpRangeResponse resp{};
+        if (m_BaseUrl.empty())
+        {
+            resp.Status = HttpRangeResultStatus::Failed;
+            resp.HttpStatus = 400;
+            resp.Error = "Empty base URL on directory-backed range transport";
+            return resp;
+        }
+        if (url != m_BaseUrl &&
+            (!url.starts_with(m_BaseUrl) || url.size() <= m_BaseUrl.size() || url[m_BaseUrl.size()] != '/'))
+        {
+            resp.Status = HttpRangeResultStatus::Failed;
+            resp.HttpStatus = 404;
+            resp.Error = "URL does not match directory transport base URL";
+            return resp;
+        }
+        const std::string_view encodedRel =
+            url.size() == m_BaseUrl.size() ? std::string_view{} : std::string_view(url).substr(m_BaseUrl.size() + 1);
+        std::string rel;
+        if (!PercentDecode(encodedRel, rel) || !IsContainedRelativePath(rel))
+        {
+            resp.Status = HttpRangeResultStatus::Failed;
+            resp.HttpStatus = 403;
+            resp.Error = "Invalid or uncontained relative asset path";
+            return resp;
+        }
+        const std::optional<std::filesystem::path> relPath = PathFromUtf8IfValid(rel);
+        if (!relPath)
+        {
+            resp.Status = HttpRangeResultStatus::Failed;
+            resp.HttpStatus = 403;
+            resp.Error = "Non-UTF8 relative asset path";
+            return resp;
+        }
+        return ReadLocalFileRange(m_LocalRoot / *relPath, offset, bytes);
+    }
+
+  private:
+    std::filesystem::path m_LocalRoot;
+    std::string m_BaseUrl;
 };
 
 #if defined(__EMSCRIPTEN__)
@@ -185,10 +282,26 @@ class EmscriptenFetchRangeTransport final : public IHttpRangeTransport
         }
 
         resp.HttpStatus = static_cast<uint16>(fetch->status);
+        std::string contentRangeHeader;
+        if (resp.HttpStatus == 206 || resp.HttpStatus == 416)
+        {
+            const std::size_t hdrLen = emscripten_fetch_get_response_headers_length(fetch);
+            if (hdrLen > 0)
+            {
+                std::string rawHeaders(hdrLen + 1u, '\0');
+                emscripten_fetch_get_response_headers(fetch, rawHeaders.data(), rawHeaders.size());
+                rawHeaders.resize(hdrLen);
+                ParseResponseHeadersForContentRange(rawHeaders, contentRangeHeader);
+            }
+        }
+
         if (fetch->status == 416)
         {
             resp.Status = HttpRangeResultStatus::OutOfRange;
             resp.Error = "HTTP 416 Range Not Satisfiable";
+            uint64 total = 0;
+            if (!contentRangeHeader.empty() && ParseContentRangeUnsatisfiable(contentRangeHeader, total))
+                resp.TotalSize = total;
         }
         else if (fetch->status >= 200 && fetch->status < 300 && fetch->data && fetch->numBytes > 0)
         {
@@ -196,7 +309,15 @@ class EmscriptenFetchRangeTransport final : public IHttpRangeTransport
             resp.Bytes = ByteBuffer::CopyOf(std::span<const uint8>(raw, static_cast<std::size_t>(fetch->numBytes)));
             resp.Status = HttpRangeResultStatus::Complete;
             if (fetch->status == 200)
+            {
                 resp.TotalSize = static_cast<uint64>(fetch->numBytes);
+            }
+            else if (fetch->status == 206 && !contentRangeHeader.empty())
+            {
+                uint64 start = 0, end = 0, total = 0;
+                if (ParseContentRangeHeader(contentRangeHeader, start, end, total) && total > 0)
+                    resp.TotalSize = total;
+            }
         }
         else
         {
@@ -270,6 +391,34 @@ bool ParseContentRangeUnsatisfiable(std::string_view header, uint64& outTotal)
     return ParseU64Strict(TrimAscii(header.substr(2)), outTotal);
 }
 
+bool ParseResponseHeadersForContentRange(std::string_view rawHeaders, std::string& outValue)
+{
+    std::size_t pos = 0;
+    while (pos < rawHeaders.size())
+    {
+        const std::size_t lineEnd = rawHeaders.find('\n', pos);
+        std::string_view line =
+            lineEnd == std::string_view::npos ? rawHeaders.substr(pos) : rawHeaders.substr(pos, lineEnd - pos);
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        const std::size_t colon = line.find(':');
+        if (colon != std::string_view::npos)
+        {
+            const std::string_view name = TrimAscii(line.substr(0, colon));
+            if (name.size() == 13 && StartsWithCaseInsensitive(name, "content-range"))
+            {
+                outValue = std::string(TrimAscii(line.substr(colon + 1)));
+                return !outValue.empty();
+            }
+        }
+        if (lineEnd == std::string_view::npos)
+            break;
+        pos = lineEnd + 1;
+    }
+    outValue.clear();
+    return false;
+}
+
 std::vector<CoalescedHttpRange> CoalesceHttpRanges(std::span<const HttpRangeRequest> requests,
                                                    uint64 maxGapBytes,
                                                    uint64 maxBatchBytes)
@@ -330,11 +479,25 @@ std::vector<CoalescedHttpRange> CoalesceHttpRanges(std::span<const HttpRangeRequ
 
 ProgressiveHttpRangeReader::ProgressiveHttpRangeReader(std::string url,
                                                        std::shared_ptr<IHttpRangeTransport> transport,
-                                                       uint64 cacheBudgetBytes)
+                                                       uint64 cacheBudgetBytes,
+                                                       uint64 minFetchBytes)
     : m_Url(std::move(url))
     , m_Transport(std::move(transport))
     , m_CacheBudgetBytes(cacheBudgetBytes)
+    , m_MinFetchBytes(minFetchBytes)
 {
+}
+
+void ProgressiveHttpRangeReader::SetMinFetchBytes(uint64 bytes)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_MinFetchBytes = bytes;
+}
+
+uint64 ProgressiveHttpRangeReader::MinFetchBytes() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_MinFetchBytes;
 }
 
 bool ProgressiveHttpRangeReader::TryReadFromCacheLocked(uint64 offset, uint64 bytes, ByteBuffer& outBytes)
@@ -380,22 +543,31 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadRange(uint64 offset, uint64 by
     if (bytes == 0)
         return HttpRangeResponse{HttpRangeResultStatus::Complete, 206, KnownTotalSize(), ByteBuffer{}, {}};
 
+    uint64 fetchBytes = bytes;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         ByteBuffer cached;
         if (TryReadFromCacheLocked(offset, bytes, cached))
             return HttpRangeResponse{HttpRangeResultStatus::Complete, 206, m_KnownTotalSize, std::move(cached), {}};
+        if (m_MinFetchBytes > bytes)
+        {
+            fetchBytes = m_MinFetchBytes;
+            if (m_CacheBudgetBytes > 0 && bytes <= m_CacheBudgetBytes)
+                fetchBytes = std::min(fetchBytes, m_CacheBudgetBytes);
+        }
     }
 
     if (!m_Transport)
         return HttpRangeResponse{HttpRangeResultStatus::Failed, 0, 0, ByteBuffer{}, "No HTTP range transport configured"};
 
-    HttpRangeResponse fetched = m_Transport->FetchRange(m_Url, offset, bytes);
+    HttpRangeResponse fetched = m_Transport->FetchRange(m_Url, offset, fetchBytes);
+    uint64 knownTotal = 0;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         ++m_TransportFetches;
         if (fetched.TotalSize > 0)
             m_KnownTotalSize = fetched.TotalSize;
+        knownTotal = m_KnownTotalSize;
     }
 
     if (fetched.Status != HttpRangeResultStatus::Complete)
@@ -413,11 +585,76 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadRange(uint64 offset, uint64 by
                                0ull, offset, bytes, total, 200);
     }
 
+    const std::span<const uint8> fetchedSpan(fetched.Bytes.Data(), fetched.Bytes.Size());
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        InsertCacheLocked(offset, std::span<const uint8>(fetched.Bytes.Data(), fetched.Bytes.Size()));
+        InsertCacheLocked(offset, fetchedSpan);
     }
+    if (fetched.Bytes.Size() > bytes)
+        return SliceFromBuffer(fetchedSpan, offset, offset, bytes, knownTotal, fetched.HttpStatus);
     return fetched;
+}
+
+HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 maxBytes, uint64 chunkBytes)
+{
+    const uint64 knownTotal = KnownTotalSize();
+    if (knownTotal > 0)
+    {
+        if (offset > knownTotal)
+            return HttpRangeResponse{HttpRangeResultStatus::OutOfRange, 416, knownTotal, ByteBuffer{}, "Offset past EOF"};
+        const uint64 remaining = knownTotal - offset;
+        if (remaining > maxBytes)
+            return HttpRangeResponse{HttpRangeResultStatus::Failed, 0, knownTotal, ByteBuffer{},
+                                     "Remote file exceeds the read byte limit"};
+        if (remaining == 0)
+            return HttpRangeResponse{HttpRangeResultStatus::Complete, 206, knownTotal, ByteBuffer{}, {}};
+        return ReadRange(offset, remaining);
+    }
+
+    const uint64 step = std::max<uint64>(1ull, chunkBytes);
+    std::vector<uint8> combined;
+    uint64 cursor = offset;
+    uint16 lastHttpStatus = 206;
+    while (true)
+    {
+        const uint64 remainingBudget = maxBytes - static_cast<uint64>(combined.size());
+        const uint64 known = KnownTotalSize();
+        const uint64 askBytes =
+            (known > 0 && known > cursor) ? std::min(step, known - cursor) : step;
+        const uint64 probeBytes =
+            maxBytes == std::numeric_limits<uint64>::max() ? askBytes : std::min(askBytes, remainingBudget + 1ull);
+
+        HttpRangeResponse part = ReadRange(cursor, std::max<uint64>(1ull, probeBytes));
+        if (part.Status == HttpRangeResultStatus::OutOfRange)
+        {
+            const uint64 totalAfter = KnownTotalSize();
+            if (cursor == offset && (totalAfter == 0 || offset > totalAfter))
+                return part;
+            break;
+        }
+        if (part.Status != HttpRangeResultStatus::Complete)
+            return part;
+
+        lastHttpStatus = part.HttpStatus;
+        if (static_cast<uint64>(part.Bytes.Size()) > remainingBudget)
+        {
+            return HttpRangeResponse{HttpRangeResultStatus::Failed, lastHttpStatus, KnownTotalSize(), ByteBuffer{},
+                                     "Remote file exceeds the read byte limit"};
+        }
+        combined.insert(combined.end(), part.Bytes.Data(), part.Bytes.Data() + part.Bytes.Size());
+        cursor += part.Bytes.Size();
+
+        const uint64 totalNow = KnownTotalSize();
+        if (part.HttpStatus == 200 || (totalNow > 0 && cursor >= totalNow) || part.Bytes.Size() < probeBytes)
+            break;
+    }
+
+    HttpRangeResponse result{};
+    result.Status = HttpRangeResultStatus::Complete;
+    result.HttpStatus = lastHttpStatus;
+    result.TotalSize = KnownTotalSize() > 0 ? KnownTotalSize() : cursor;
+    result.Bytes = ByteBuffer::CopyOf(combined);
+    return result;
 }
 
 std::vector<HttpRangeResponse> ProgressiveHttpRangeReader::ReadBatch(std::span<const HttpRangeRequest> requests,
@@ -545,6 +782,12 @@ void ProgressiveHttpRangeReader::ClearCache()
 std::shared_ptr<IHttpRangeTransport> CreateFileBackedRangeTransport(const std::filesystem::path& localFile)
 {
     return std::make_shared<FileBackedRangeTransport>(localFile);
+}
+
+std::shared_ptr<IHttpRangeTransport> CreateDirectoryBackedRangeTransport(const std::filesystem::path& localRoot,
+                                                                         std::string baseUrl)
+{
+    return std::make_shared<DirectoryBackedRangeTransport>(localRoot, std::move(baseUrl));
 }
 
 #if defined(__EMSCRIPTEN__)

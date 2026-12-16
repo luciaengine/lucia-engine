@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FileSystem/FileFacts.h"
+#include "FileSystem/HttpRangeReader.h"
 #include "Types/ByteBuffer.h"
 #include "Types/Types.h"
 
@@ -84,6 +85,29 @@ struct FileReadResult
     std::string Error;
 };
 
+/// Configures an HTTP Range fallback mount mapping local asset paths under `LocalRoot` to `BaseUrl`.
+struct HttpRangeMountDesc
+{
+    std::filesystem::path LocalRoot;
+    std::string BaseUrl;
+    /// Optional custom transport; null defaults to CreateEmscriptenFetchRangeTransport() on __EMSCRIPTEN__.
+    std::shared_ptr<IHttpRangeTransport> Transport;
+    uint64 ReaderCacheBudgetBytes = 16ull * 1024ull * 1024ull;
+    uint64 MinFetchBytes = 0ull;
+    uint64 MaxCoalesceGapBytes = 16384ull;
+    uint64 MaxCoalesceBatchBytes = 524288ull;
+    bool FallbackToRemoteWhenLocalMissing = true;
+};
+
+/// Aggregate counters across all active ProgressiveHttpRangeReaders mounted on a FileReadQueue.
+struct HttpRangeStreamStats
+{
+    uint64 ActiveReaders = 0;
+    uint64 CachedBytes = 0;
+    uint64 TransportFetches = 0;
+    uint64 CacheHits = 0;
+};
+
 /// Reads ranges of files on the job system's "File reads" channel, two batches at once, so a read that waits
 /// on the disk holds a blocking thread and never a compute worker. A read opens, reads and closes its file in
 /// one job. One per process, constructed after the job system and destroyed before it.
@@ -105,6 +129,15 @@ class FileReadQueue
     /// each read not yet started Cancelled; a set `cancel` also ends a SaveWindow read Cancelled between tries.
     void Submit(std::span<const FileRead> reads, std::span<FileReadResult> results, ::JobSystem::JobPriority priority,
                 std::shared_ptr<const std::atomic<bool>> cancel, std::function<void()> continuation);
+
+    /// Mounts an HTTP Range fallback mapping paths under `desc.LocalRoot` to `desc.BaseUrl`.
+    bool MountHttpRangeRoot(HttpRangeMountDesc desc);
+    /// Unmounts the HTTP Range root matching `localRoot`.
+    bool UnmountHttpRangeRoot(const std::filesystem::path& localRoot);
+    /// Removes all mounted HTTP Range roots and clears their reader caches.
+    void ClearHttpRangeMounts();
+    /// Returns aggregate HTTP Range cache and transport statistics across mounted readers.
+    HttpRangeStreamStats GetHttpRangeStats() const;
 
     /// Test hook: run `hook` on the read job just before each try of each read of a batch. Set it before
     /// the first Submit. Pass an empty function to clear it.
