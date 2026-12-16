@@ -4,6 +4,7 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/PostProcessEffectRegistry.h"
 #include "Engine/Rendering/PostProcessVolumeExtract.h"
+#include "Components/Rendering/PostProcessEffects/AmbientOcclusionEffect.h"
 #include "Components/Rendering/PostProcessEffects/AtmosphericCloudLayer.h"
 #include "Components/Rendering/PostProcessEffects/BloomEffect.h"
 #include "Components/Rendering/PostProcessEffects/ChromaticAberrationEffect.h"
@@ -360,9 +361,9 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // golden name list above.
     EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u); // shared + pixelation + rain + motion blur
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
-    // + 1 deband + 3 AO + 7 SSSR + 5 exposure adjustment + 35 volumetric clouds.
+    // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 35 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
-    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u); // shared + rain + outline blend-only controls
+    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u); // shared + rain + outline + RT AO/SSR blend-only controls
 }
 
 // Every gate an effect registers is readable by name, listed once, and reads
@@ -444,8 +445,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 434u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 434u);
+    EXPECT_EQ(checked, 441u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 441u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2357,9 +2358,9 @@ constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// The struct ends on eight-byte alignment for its GUID words, so four padding
-// bytes follow the final clamp weight. Pin them so an unlisted field cannot hide.
-static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// The struct ends on eight-byte alignment for its GUID words, with zero trailing
+// padding bytes after the final clamp weight. Pin it so an unlisted field cannot hide.
+static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2413,7 +2414,15 @@ constexpr std::size_t kMotionBlurFieldBytes =
     sizeof(PostProcessSettings::MotionBlurSampleCount) +
     sizeof(PostProcessSettings::MotionBlurVelocityThreshold) +
     sizeof(PostProcessSettings::MotionBlurDepthWeight);
-static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
+constexpr std::size_t kRayTracingPostProcessFieldBytes =
+    sizeof(PostProcessSettings::AOMode) +
+    sizeof(PostProcessSettings::AORtSamplesPerPixel) +
+    sizeof(PostProcessSettings::AORtRayBias) +
+    sizeof(PostProcessSettings::ReflectionMode) +
+    sizeof(PostProcessSettings::RtRoughnessCutoff) +
+    sizeof(PostProcessSettings::RtMaxRayDistance) +
+    sizeof(PostProcessSettings::RtRayBias);
+static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
 
@@ -4268,7 +4277,7 @@ TEST(PostProcessExtractHooks, SssrRegistersBlendOnlyFieldsAndSceneIoMetadata)
     EXPECT_EQ(desc->NeutralizeSettings, nullptr)
         << "SSSRIntensity defaults to the authored-off value, so no baseline is needed";
 
-    ASSERT_EQ(desc->SettingsFields.size(), 7u);
+    ASSERT_EQ(desc->SettingsFields.size(), 11u);
     for (const R::EffectSettingsField& f : desc->SettingsFields)
         EXPECT_TRUE(f.ShaderName.empty())
             << "SSSR settings must stay blend-only; '" << f.ShaderName << "' is named";
@@ -4624,4 +4633,88 @@ TEST(PostProcessMotionBlurControls, EffectExtractsBlendsAndReadsActiveState)
     float intensityVal = 0.0f;
     EXPECT_TRUE(extracted.TryReadField("motionBlurIntensity", intensityVal));
     EXPECT_FLOAT_EQ(intensityVal, 0.75f);
+}
+
+TEST(PostProcessRayTracingControls, AoAndSssrRtFieldsExtractClampAndBlend)
+{
+    using AO = GameEngine::Components::AmbientOcclusionEffect;
+    using SSSR = GameEngine::Components::ScreenSpaceReflectionsEffect;
+
+    GameEngine::ECS::World world;
+    const auto clampedEntity = world.CreateEntity();
+    AO clampedAo{};
+    clampedAo.Enabled = true;
+    clampedAo.Mode = GameEngine::Components::AOMode::RayTraced;
+    clampedAo.RtSamplesPerPixel = 0u;
+    clampedAo.RtRayBias = 0.0f;
+    world.AddComponentImmediate(clampedEntity, clampedAo);
+    SSSR clampedSssr{};
+    clampedSssr.Enabled = true;
+    clampedSssr.ReflectionMode = 9u;
+    clampedSssr.RtRoughnessCutoff = 0.0f;
+    clampedSssr.RtMaxRayDistance = 0.1f;
+    clampedSssr.RtRayBias = 0.0f;
+    world.AddComponentImmediate(clampedEntity, clampedSssr);
+
+    const auto clamped = ExtractAllEffects(world, clampedEntity).Settings;
+    EXPECT_EQ(clamped.AOMode, static_cast<int32>(GameEngine::Components::AOMode::RayTraced));
+    EXPECT_EQ(clamped.AORtSamplesPerPixel, 1);
+    EXPECT_FLOAT_EQ(clamped.AORtRayBias, 0.0001f);
+    EXPECT_EQ(clamped.ReflectionMode, 2);
+    EXPECT_FLOAT_EQ(clamped.RtRoughnessCutoff, 0.02f);
+    EXPECT_FLOAT_EQ(clamped.RtMaxRayDistance, 0.5f);
+    EXPECT_FLOAT_EQ(clamped.RtRayBias, 0.0001f);
+
+    const auto highClampEntity = world.CreateEntity();
+    AO highAo{};
+    highAo.Enabled = true;
+    highAo.RtSamplesPerPixel = 99u;
+    world.AddComponentImmediate(highClampEntity, highAo);
+    EXPECT_EQ(ExtractAllEffects(world, highClampEntity).Settings.AORtSamplesPerPixel, 16);
+
+    const auto entity = world.CreateEntity();
+    AO ao{};
+    ao.Enabled = true;
+    ao.Intensity = 1.0f;
+    ao.Mode = GameEngine::Components::AOMode::RayTraced;
+    ao.RtSamplesPerPixel = 8u;
+    ao.RtRayBias = 0.05f;
+    world.AddComponentImmediate(entity, ao);
+
+    SSSR sssr{};
+    sssr.Enabled = true;
+    sssr.Intensity = 1.0f;
+    sssr.ReflectionMode = 2u;
+    sssr.RtRoughnessCutoff = 0.65f;
+    sssr.RtMaxRayDistance = 200.0f;
+    sssr.RtRayBias = 0.05f;
+    world.AddComponentImmediate(entity, sssr);
+
+    const PostProcessSettings extracted = ExtractAllEffects(world, entity).Settings;
+    EXPECT_EQ(extracted.AOMode, static_cast<int32>(GameEngine::Components::AOMode::RayTraced));
+    EXPECT_EQ(extracted.AORtSamplesPerPixel, 8);
+    EXPECT_FLOAT_EQ(extracted.AORtRayBias, 0.05f);
+    EXPECT_EQ(extracted.ReflectionMode, 2);
+    EXPECT_FLOAT_EQ(extracted.RtRoughnessCutoff, 0.65f);
+    EXPECT_FLOAT_EQ(extracted.RtMaxRayDistance, 200.0f);
+    EXPECT_FLOAT_EQ(extracted.RtRayBias, 0.05f);
+
+    const PostProcessSettings off{};
+    const PostProcessSettings quarter = BlendPostProcessSettings(off, extracted, 0.25f, SettingsBlendGroupMask::All());
+    EXPECT_EQ(quarter.AOMode, off.AOMode);
+    EXPECT_EQ(quarter.AORtSamplesPerPixel, off.AORtSamplesPerPixel);
+    EXPECT_NEAR(quarter.AORtRayBias, 0.02f, 1e-6f);
+    EXPECT_EQ(quarter.ReflectionMode, off.ReflectionMode);
+    EXPECT_NEAR(quarter.RtRoughnessCutoff, 0.50f, 1e-6f);
+    EXPECT_NEAR(quarter.RtMaxRayDistance, 140.0f, 1e-5f);
+    EXPECT_NEAR(quarter.RtRayBias, 0.02f, 1e-6f);
+
+    const PostProcessSettings dominant = BlendPostProcessSettings(off, extracted, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_EQ(dominant.AOMode, static_cast<int32>(GameEngine::Components::AOMode::RayTraced));
+    EXPECT_EQ(dominant.AORtSamplesPerPixel, 8);
+    EXPECT_NEAR(dominant.AORtRayBias, 0.03f, 1e-6f);
+    EXPECT_EQ(dominant.ReflectionMode, 2);
+    EXPECT_NEAR(dominant.RtRoughnessCutoff, 0.55f, 1e-6f);
+    EXPECT_NEAR(dominant.RtMaxRayDistance, 160.0f, 1e-5f);
+    EXPECT_NEAR(dominant.RtRayBias, 0.03f, 1e-6f);
 }
