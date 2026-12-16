@@ -1897,6 +1897,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(weather_contact_field weather_contact_field.comp)
     _ge_add_shaderpkg_compute(rain_surface_splash rain_surface_splash.comp)
     _ge_add_shaderpkg_compute(rain_drip rain_drip.comp)
+    _ge_add_shaderpkg_compute(texture_paint_brush texture_paint_brush.comp)
+    _ge_add_shaderpkg_compute(texture_paint_seam_dilate texture_paint_seam_dilate.comp)
     _ge_add_shaderpkg_compute(depth_reduce depth_reduce.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_mark virtual_shadow_mark.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_sun_mask virtual_shadow_sun_mask.comp)

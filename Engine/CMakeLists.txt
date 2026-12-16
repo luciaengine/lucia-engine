@@ -187,6 +187,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/WorldDistanceField.cpp
 	Source/Engine/Rendering/GroundFogSimulation.cpp
 	Source/Engine/Rendering/WeatherContactField.cpp
+	Source/Engine/Rendering/TexturePaintService.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
 	Source/Engine/Rendering/RetargetFullPass.cpp
 	Source/Engine/Rendering/RetargetSubmission.cpp
@@ -3099,6 +3100,23 @@ endif()
 			    ge_set_output_tests(WeatherContactFieldTests)
 			    ge_stage_runtime_dependencies(WeatherContactFieldTests)
 			    add_test(NAME WeatherContactFieldTests COMMAND $<TARGET_FILE:WeatherContactFieldTests>)
+
+			    # Clean-room GPU 3D mesh texture painting, seam dilation, and tile undo/redo.
+			    add_executable(TexturePaintTests
+			        Tests/TexturePaintTests.cpp
+			        Tests/EngineTestShaderSetup.cpp)
+			    target_link_libraries(TexturePaintTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(TexturePaintTests PRIVATE
+			        ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+			    add_dependencies(TexturePaintTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(TexturePaintTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(TexturePaintTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(TexturePaintTests)
+			    ge_stage_runtime_dependencies(TexturePaintTests)
+			    add_test(NAME TexturePaintTests COMMAND $<TARGET_FILE:TexturePaintTests>)
 
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.

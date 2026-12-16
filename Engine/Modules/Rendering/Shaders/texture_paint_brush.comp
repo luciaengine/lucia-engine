@@ -1,0 +1,140 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer PaintWorldPosBuffer
+{
+    vec4 posMask[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer PaintWorldNormalBuffer
+{
+    vec4 normalData[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer PaintSrcCanvasBuffer
+{
+    vec4 srcTexels[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer PaintDstCanvasBuffer
+{
+    vec4 dstTexels[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer PaintBrushParamsBuffer
+{
+    vec4 canvasAndMode;         // x = width, y = height, z = projectionMode (0=World3D, 1=UV2D), w = blendMode
+    vec4 strokeStartAndRadius;  // xyz = start, w = radius
+    vec4 strokeEndAndHardness;  // xyz = end, w = hardness [0..1]
+    vec4 brushColor;            // rgba (a = opacity)
+    vec4 strokeNormalAndFalloff;// xyz = normal, w = normalFalloffExponent
+    vec4 channelWriteMask;      // rgba mask (0 or 1)
+    vec4 tileRect;              // x = minX, y = minY, z = tileW, w = tileH
+} params;
+
+float ClosestDistanceToSegment(vec3 p, vec3 a, vec3 b)
+{
+    vec3 ab = b - a;
+    float lenSq = dot(ab, ab);
+    if (lenSq <= 1e-8)
+        return length(p - a);
+    float t = clamp(dot(p - a, ab) / lenSq, 0.0, 1.0);
+    return length(p - (a + ab * t));
+}
+
+void main()
+{
+    uint width = uint(params.canvasAndMode.x);
+    uint height = uint(params.canvasAndMode.y);
+    uint tx = gl_GlobalInvocationID.x;
+    uint ty = gl_GlobalInvocationID.y;
+    if (tx >= width || ty >= height)
+        return;
+
+    uint idx = ty * width + tx;
+    vec4 src = srcTexels[idx];
+
+    uint minX = uint(params.tileRect.x);
+    uint minY = uint(params.tileRect.y);
+    uint tileW = uint(params.tileRect.z);
+    uint tileH = uint(params.tileRect.w);
+    if (tx < minX || ty < minY || tx >= minX + tileW || ty >= minY + tileH)
+    {
+        dstTexels[idx] = src;
+        return;
+    }
+
+    vec4 pm = posMask[idx];
+    uint projMode = uint(params.canvasAndMode.z);
+    if (projMode == 0u && pm.w <= 0.5)
+    {
+        dstTexels[idx] = src;
+        return;
+    }
+
+    vec3 samplePos = (projMode == 0u)
+        ? pm.xyz
+        : vec3((float(tx) + 0.5) / float(width), (float(ty) + 0.5) / float(height), 0.0);
+
+    vec3 startPos = params.strokeStartAndRadius.xyz;
+    vec3 endPos = params.strokeEndAndHardness.xyz;
+    float radius = max(params.strokeStartAndRadius.w, 1e-5);
+    float dist = ClosestDistanceToSegment(samplePos, startPos, endPos);
+    if (dist >= radius)
+    {
+        dstTexels[idx] = src;
+        return;
+    }
+
+    float hardness = clamp(params.strokeEndAndHardness.w, 0.0, 0.999);
+    float inner = radius * hardness;
+    float falloff = 1.0 - smoothstep(inner, radius, dist);
+
+    float normalExp = params.strokeNormalAndFalloff.w;
+    if (projMode == 0u && normalExp > 0.0)
+    {
+        vec3 n = normalData[idx].xyz;
+        float nLenSq = dot(n, n);
+        vec3 sNorm = params.strokeNormalAndFalloff.xyz;
+        float sLenSq = dot(sNorm, sNorm);
+        if (nLenSq > 1e-6 && sLenSq > 1e-6)
+        {
+            float facing = clamp(dot(n * inversesqrt(nLenSq), sNorm * inversesqrt(sLenSq)), 0.0, 1.0);
+            falloff *= pow(facing, normalExp);
+        }
+    }
+
+    float weight = clamp(falloff * params.brushColor.a, 0.0, 1.0);
+    if (weight <= 0.0)
+    {
+        dstTexels[idx] = src;
+        return;
+    }
+
+    uint blendMode = uint(params.canvasAndMode.w);
+    vec4 blended = src;
+    vec3 paintRgb = params.brushColor.rgb;
+    if (blendMode == 0u) // AlphaOver
+    {
+        blended.rgb = mix(src.rgb, paintRgb, weight);
+        blended.a = mix(src.a, 1.0, weight);
+    }
+    else if (blendMode == 1u) // Additive
+    {
+        blended.rgb = src.rgb + paintRgb * weight;
+        blended.a = clamp(src.a + weight, 0.0, 1.0);
+    }
+    else if (blendMode == 2u) // Multiply
+    {
+        blended.rgb = mix(src.rgb, src.rgb * paintRgb, weight);
+        blended.a = src.a;
+    }
+    else if (blendMode == 3u) // Erase
+    {
+        blended = mix(src, vec4(0.0), weight);
+    }
+
+    vec4 mask = params.channelWriteMask;
+    dstTexels[idx] = mix(src, blended, mask);
+}
