@@ -604,6 +604,8 @@ struct PreparedDepthDrawSummary
 {
     MaterialAlphaMode AlphaMode = MaterialAlphaMode::Opaque;
     bool Entity = false;
+    uint32_t MaterialIndex = 0;
+    uint32_t MeshIndex = 0;
 };
 /** Read the alpha mode and source kind of each prepared draw in emission order. */
 std::vector<PreparedDepthDrawSummary> SummarizePreparedDepthDraws(const PreparedDepthOnlyPass& data);

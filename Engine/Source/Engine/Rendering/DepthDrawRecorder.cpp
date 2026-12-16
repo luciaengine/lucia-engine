@@ -6,6 +6,7 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Rendering/Core/DrawProducerRegistry.h"
 #include "Engine/Rendering/ParallaxReliefDepth.h"
+#include "Engine/Rendering/RenderOrigin.h"
 
 #include "Engine/Rendering/CpuDrawStreamBuilder.h"
 #include "Engine/Rendering/DrawCommandProducer.h"
@@ -43,6 +44,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <memory_resource>
 #include <mutex>
 #include <span>
@@ -690,54 +692,73 @@ class DepthPassPreparation
             return material != nullptr && material->GetAlphaMode() == MaterialAlphaMode::Mask;
         };
         std::unordered_set<uint64_t> drawnEligible; // (meshIndex << 1) | doubleSidedBit
+        const auto emitEntityKey = [&](const WorldDrawBuilder::BatchKey& key)
+        {
+            if (collapseEligibleCasters && m_Data.Params.Casters != CascadeCasters::All)
+            {
+                // Consolidated ranges share the mesh stream layout, so
+                // skinned and rigid batches never claim the same range.
+                if (const auto* entry = m_Services.Meshes.Find(key.mesh))
+                {
+                    if (Rendering::IsSkinned(entry->vertexFlags) !=
+                        (m_Data.Params.Casters == CascadeCasters::Skinned))
+                        return;
+                }
+            }
+            // The prepass never remaps to sentinels (cascadeIdx None); the
+            // TransmittanceCascade walk resolves the class like the cascades.
+            const Rendering::MaterialDepthClass depthClass =
+                collapseEligibleCasters || m_CascadeIndex != Rendering::GPUDrawStreamBuilder::kCascadeIndexNone
+                    ? m_Services.Materials.GetMaterialDepthClass(key.materialIndex)
+                    : Rendering::MaterialDepthClass::MaterialDependent;
+            const DrawStreamLookupKey lookup = Lookup(key, depthClass);
+            if (!m_Services.MeshPoolGroups.empty() && lookup.meshKey == Rendering::MeshPoolGroupPlan::kAbsentGroup)
+            {
+                MarkUnderDraw(DepthUnderDrawReason::MissingGeometryGroup, m_Services.Meshes.Find(key.mesh));
+                return;
+            }
+            if (!collapseEligibleCasters || depthClass == Rendering::MaterialDepthClass::MaterialDependent)
+            {
+                if (!ClaimStreamRange(lookup))
+                    return;
+                PrepareEntityBatch(key, lookup);
+                return;
+            }
+            const uint64_t doubleSidedBit =
+                (depthClass == Rendering::MaterialDepthClass::EligibleDoubleSided) ? 1u : 0u;
+            const uint64_t dedupKey = (static_cast<uint64_t>(key.meshIndex) << 1) | doubleSidedBit;
+            if (!drawnEligible.insert(dedupKey).second)
+                return; // this (mesh, side) class group already drew its sentinel range
+            // Under consolidation the walk dedup additionally collapses
+            // (sentinel, group) across meshes.
+            if (!ClaimStreamRange(lookup))
+                return;
+            PrepareEntityBatch(key, lookup);
+        };
         const auto emitEntities = [&](bool wantMask)
         {
             if (!runEntityDraws)
                 return;
+            if (wantMask && m_Data.Params.PassType == DepthPassType::Prepass)
+            {
+                Memory::ScratchScope scratch;
+                std::pmr::vector<const WorldDrawBuilder::BatchKey*> maskKeys{&scratch.Resource()};
+                for (const auto& key : entityKeys)
+                {
+                    if (isMaskMaterial(key.material))
+                        maskKeys.push_back(&key);
+                }
+                if (maskKeys.size() >= 2 && m_Services.Scene != nullptr)
+                    SortMaskPrepassKeysFrontToBack(maskKeys, scratch);
+                for (const WorldDrawBuilder::BatchKey* key : maskKeys)
+                    emitEntityKey(*key);
+                return;
+            }
             for (const auto& key : entityKeys)
             {
                 if (isMaskMaterial(key.material) != wantMask)
                     continue;
-                if (collapseEligibleCasters && m_Data.Params.Casters != CascadeCasters::All)
-                {
-                    // Consolidated ranges share the mesh stream layout, so
-                    // skinned and rigid batches never claim the same range.
-                    if (const auto* entry = m_Services.Meshes.Find(key.mesh))
-                    {
-                        if (Rendering::IsSkinned(entry->vertexFlags) !=
-                            (m_Data.Params.Casters == CascadeCasters::Skinned))
-                            continue;
-                    }
-                }
-                // The prepass never remaps to sentinels (cascadeIdx None); the
-                // TransmittanceCascade walk resolves the class like the cascades.
-                const Rendering::MaterialDepthClass depthClass =
-                    collapseEligibleCasters || m_CascadeIndex != Rendering::GPUDrawStreamBuilder::kCascadeIndexNone
-                        ? m_Services.Materials.GetMaterialDepthClass(key.materialIndex)
-                        : Rendering::MaterialDepthClass::MaterialDependent;
-                const DrawStreamLookupKey lookup = Lookup(key, depthClass);
-                if (!m_Services.MeshPoolGroups.empty() && lookup.meshKey == Rendering::MeshPoolGroupPlan::kAbsentGroup)
-                {
-                    MarkUnderDraw(DepthUnderDrawReason::MissingGeometryGroup, m_Services.Meshes.Find(key.mesh));
-                    continue;
-                }
-                if (!collapseEligibleCasters || depthClass == Rendering::MaterialDepthClass::MaterialDependent)
-                {
-                    if (!ClaimStreamRange(lookup))
-                        continue;
-                    PrepareEntityBatch(key, lookup);
-                    continue;
-                }
-                const uint64_t doubleSidedBit =
-                    (depthClass == Rendering::MaterialDepthClass::EligibleDoubleSided) ? 1u : 0u;
-                const uint64_t dedupKey = (static_cast<uint64_t>(key.meshIndex) << 1) | doubleSidedBit;
-                if (!drawnEligible.insert(dedupKey).second)
-                    continue; // this (mesh, side) class group already drew its sentinel range
-                // Under consolidation the walk dedup additionally collapses
-                // (sentinel, group) across meshes.
-                if (!ClaimStreamRange(lookup))
-                    continue;
-                PrepareEntityBatch(key, lookup);
+                emitEntityKey(key);
             }
         };
         const auto emitContributors = [&](bool wantMask)
@@ -1323,6 +1344,86 @@ class DepthPassPreparation
         m_Data.Draws.back().AlphaMode = material.GetAlphaMode();
     }
 
+    static uint64_t StreamRangeKey(const DrawStreamLookupKey& lookup)
+    {
+        return (static_cast<uint64_t>(lookup.classKey) << 24) | lookup.meshKey;
+    }
+
+    // Order alpha-masked prepass batches by nearest visible instance distance so foreground
+    // foliage populates Hi-Z before background canopies are rasterized.
+    void SortMaskPrepassKeysFrontToBack(std::pmr::vector<const WorldDrawBuilder::BatchKey*>& maskKeys,
+                                        Memory::ScratchScope& scratch) const
+    {
+        const auto submissions = m_Services.DrawBuilder.GetSubmissions(m_Data.Params.ViewId);
+        if (submissions.empty() || !m_Services.Scene)
+            return;
+
+        const std::vector<Rendering::GPUInstance>& instances = m_Services.Scene->GetInstances();
+        if (instances.empty())
+            return;
+
+        const Rendering::CameraData cam = m_Services.Views.ResolveCameraData(m_Data.Params.ViewId);
+        const Mathematics::Vector3Int originSector = CameraRenderOriginSector(cam);
+        const Mathematics::Vector3 eyeRel = CameraEyeRelativeToOrigin(cam);
+
+        FlatMap<uint32_t, uint32_t> materialToColorClass;
+        for (const WorldDrawBuilder::BatchKey* key : maskKeys)
+            materialToColorClass.GetOrInsert(key->materialIndex) = key->colorClassId;
+
+        const auto resolveMeshKey = [&](uint32_t meshIndex) -> uint32_t {
+            if (m_Services.MeshPoolGroups.empty())
+                return meshIndex;
+            return meshIndex < m_Services.MeshPoolGroups.size()
+                       ? m_Services.MeshPoolGroups[meshIndex]
+                       : Rendering::MeshPoolGroupPlan::kAbsentGroup;
+        };
+
+        FlatMap<uint64_t, float> rangeMinDistance;
+        for (const WorldSubmissionRecord& sub : submissions)
+        {
+            if (!sub.material || sub.material->GetAlphaMode() != MaterialAlphaMode::Mask ||
+                sub.instanceIndex >= instances.size())
+                continue;
+            const Rendering::MeshGPUEntry* entry = m_Services.Meshes.Find(sub.meshHandle);
+            if (!entry || entry->gpuMeshIndex == ~0u)
+                continue;
+            const uint32_t meshKey = resolveMeshKey(entry->gpuMeshIndex);
+            if (meshKey == Rendering::MeshPoolGroupPlan::kAbsentGroup)
+                continue;
+            const uint32_t matIdx = sub.material->GetGpuSceneMaterialIndex();
+            const uint32_t* mappedClass = materialToColorClass.Find(matIdx);
+            const uint32_t classKey = mappedClass ? *mappedClass : matIdx;
+            const uint64_t rangeKey = StreamRangeKey(DrawStreamLookupKey{classKey, meshKey});
+
+            const Rendering::GPUInstance& inst = instances[sub.instanceIndex];
+            const Mathematics::Vector3 centerRel = Rendering::SectorLocalPointRelativeTo(
+                inst.boundingCenter, inst.sectorPacked[0], inst.sectorPacked[1], originSector);
+            const float dist = std::max(0.0f, (centerRel - eyeRel).Length() - std::max(inst.boundingRadius, 0.0f));
+            if (float* existing = rangeMinDistance.Find(rangeKey))
+                *existing = std::min(*existing, dist);
+            else
+                rangeMinDistance.GetOrInsert(rangeKey) = dist;
+        }
+        if (rangeMinDistance.Empty())
+            return;
+
+        const auto keyDistance = [&](const WorldDrawBuilder::BatchKey* key) -> float {
+            const uint32_t meshKey = resolveMeshKey(key->meshIndex);
+            if (meshKey == Rendering::MeshPoolGroupPlan::kAbsentGroup)
+                return std::numeric_limits<float>::infinity();
+            const float* dist = rangeMinDistance.Find(StreamRangeKey(DrawStreamLookupKey{key->colorClassId, meshKey}));
+            return dist ? *dist : std::numeric_limits<float>::infinity();
+        };
+
+        std::pmr::vector<std::pair<float, const WorldDrawBuilder::BatchKey*>> sorted{&scratch.Resource()};
+        sorted.reserve(maskKeys.size());
+        for (const WorldDrawBuilder::BatchKey* key : maskKeys)
+            sorted.emplace_back(keyDistance(key), key);
+        std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (size_t i = 0; i < sorted.size(); ++i)
+            maskKeys[i] = sorted[i].second;
+    }
+
     DrawStreamLookupKey Lookup(const WorldDrawBuilder::BatchKey& key,
                                Rendering::MaterialDepthClass depthClass) const
     {
@@ -1333,8 +1434,7 @@ class DepthPassPreparation
     {
         if (m_Services.MeshPoolGroups.empty())
             return true; // per-bucket path: keys are already unique per range
-        const uint64_t drawKey = (static_cast<uint64_t>(lookup.classKey) << 24) | lookup.meshKey;
-        return m_DrawnStreamRanges.insert(drawKey).second;
+        return m_DrawnStreamRanges.insert(StreamRangeKey(lookup)).second;
     }
 
     RenderGraph::RGPrepareContext& m_Context;
@@ -1427,7 +1527,7 @@ std::vector<PreparedDepthDrawSummary> SummarizePreparedDepthDraws(const Prepared
     std::vector<PreparedDepthDrawSummary> summary;
     summary.reserve(data.Draws.size());
     for (const auto& draw : data.Draws)
-        summary.push_back({draw.AlphaMode, draw.Entity});
+        summary.push_back({draw.AlphaMode, draw.Entity, draw.MaterialIndex, draw.MeshIndex});
     return summary;
 }
 
