@@ -25,24 +25,11 @@
 #include "Includes/water_weather.glsl"
 #include "Includes/rain_impacts.glsl"
 
-float PuddleHash(vec2 p)
-{
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-float PuddleNoise(vec2 p)
-{
-    vec2 cell = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(PuddleHash(cell), PuddleHash(cell + vec2(1, 0)), f.x),
-               mix(PuddleHash(cell + vec2(0, 1)), PuddleHash(cell + vec2(1)), f.x), f.y);
-}
 float PuddleField(vec2 p)
 {
     // Low frequency shapes with smaller bank irregularities, no frame noise.
-    return PuddleNoise(p) * 0.65 + PuddleNoise(p * 2.13 + 4.7) * 0.25 +
-           PuddleNoise(p * 5.37 - 2.3) * 0.10;
+    return GE_PuddleNoise(p) * 0.65 + GE_PuddleNoise(p * 2.13 + 4.7) * 0.25 +
+           GE_PuddleNoise(p * 5.37 - 2.3) * 0.10;
 }
 // Each cell has a separate impact clock shared with its falling rain card.
 // Neighbor cells keep rings continuous across tile boundaries.
@@ -102,13 +89,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 weather = GE_WaterWeather(sIn.positionWS, waterTime);
     vec2 world = sIn.positionRelWS.xz;
     float field = PuddleField(world / max(Props.puddleScale, 0.5));
+    vec3 maskUvH = vec3(sIn.uv0, 1.0);
+    uint maskSlot = uint(GE_TEXSLOT_puddleMask);
+    vec2 maskUv = vec2(dot(sIn.textureST[maskSlot].xyz, maskUvH), dot(sIn.textureST2[maskSlot].xyz, maskUvH));
+    vec2 maskDdx = dFdx(maskUv);
+    vec2 maskDdy = dFdy(maskUv);
     if (Props.useMaskTexture)
-    {
-        vec3 uv = vec3(sIn.uv0, 1);
-        uint slot = uint(GE_TEXSLOT_puddleMask);
-        vec2 maskUv = vec2(dot(sIn.textureST[slot].xyz, uv), dot(sIn.textureST2[slot].xyz, uv));
-        field = texture(GE_USER_TEXTURE(puddleMask), maskUv).r;
-    }
+        field = textureGrad(GE_USER_TEXTURE(puddleMask), maskUv, maskDdx, maskDdy).r;
     float coverage = clamp(Props.puddleCoverage, 0.0, 1.0) * mix(1.0, Light.uClimate.y, Light.uClimate.w);
     float threshold = 1.0 - coverage;
     float width = max(Props.edgeSoftness, 0.01);
@@ -123,7 +110,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Fine aggregate stays in the ground's albedo. Water levels the normal and
     // roughness; it is a dielectric (IOR 1.333), not a metallic mirror.
-    float grain = PuddleNoise(world * 37.0) * 0.6 + PuddleNoise(world * 81.0) * 0.4;
+    float grain = GE_PuddleNoise(world * 37.0) * 0.6 + GE_PuddleNoise(world * 81.0) * 0.4;
     vec3 dry = Props.groundColor * mix(1.0, 0.65 + 0.7 * grain, Props.grainStrength);
     o.baseColor = dry * (1.0 - clamp(Props.wetDarkening, 0.0, 0.95) * damp);
     o.metallic = 0.0;

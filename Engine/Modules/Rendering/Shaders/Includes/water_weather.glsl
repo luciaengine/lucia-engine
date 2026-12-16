@@ -1,6 +1,7 @@
 #ifndef GE_WATER_WEATHER_GLSL
 #define GE_WATER_WEATHER_GLSL
 #include "weather_wind_resolve.glsl"
+#include "integer_hash.glsl"
 
 bool GE_RainSurfaceHeight(vec2 position, out float surfaceHeight)
 {
@@ -88,6 +89,23 @@ vec2 GE_WaterRippleNormal(vec2 surface, vec2 wind, float seconds, float waveleng
     vec2 wave = sin(phase) * (1.0 - smoothstep(vec2(1.0), vec2(3.14), footprint));
     return (normalize(a) * wave.x + normalize(b) * wave.y * 0.65) *
            (1.0 + min(length(wind) * 0.12, 1.0));
+}
+
+// Integer-hashed smooth value noise for low-slope puddles and ground grain; avoids
+// float fract(sin/mul) precision banding far from the world origin.
+float GE_PuddleHash(ivec2 cell)
+{
+    return GE_HashUnit(GE_HashU32(uint(cell.x)) ^ (uint(cell.y) * 0x9E3779B9u));
+}
+
+float GE_PuddleNoise(vec2 p)
+{
+    vec2 cellF = floor(p);
+    ivec2 cell = ivec2(cellF);
+    vec2 f = p - cellF;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(GE_PuddleHash(cell), GE_PuddleHash(cell + ivec2(1, 0)), f.x),
+               mix(GE_PuddleHash(cell + ivec2(0, 1)), GE_PuddleHash(cell + ivec2(1, 1)), f.x), f.y);
 }
 #endif
 #endif

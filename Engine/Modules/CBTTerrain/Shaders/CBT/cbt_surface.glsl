@@ -586,24 +586,6 @@ vec3 CBT_MaterialNormal(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplan
 #endif
 #include "Includes/water_weather.glsl"
 
-// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
-// Smooth value noise for low-slope terrain puddle accumulation.
-float CBT_PuddleHash(vec2 p)
-{
-    vec2 q = fract(p * vec2(123.34, 456.21));
-    q += dot(q, q + 45.32);
-    return fract(q.x * q.y);
-}
-
-float CBT_PuddleNoise(vec2 p)
-{
-    vec2 cell = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(CBT_PuddleHash(cell), CBT_PuddleHash(cell + vec2(1.0, 0.0)), f.x),
-               mix(CBT_PuddleHash(cell + vec2(0.0, 1.0)), CBT_PuddleHash(cell + vec2(1.0, 1.0)), f.x), f.y);
-}
-
 // The terrain's color map at a terrain UV (TerrainColorMap.h): the ground's final color times its
 // weight (rgb, decoded from sRGB by the sampler) and the weight (a). The ground becomes
 // ground x (1 - a) + rgb; vec4(0) is identity. Read where the splat is read: the unified map on a
@@ -1083,10 +1065,12 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Surface wetness + rain-shelter attenuation + low-slope puddle accumulation & rain ripples.
     // Evaluate quad derivatives in uniform control flow (Light.uClimate uniforms) before varying branches.
     float waterTime = Light.uTimeParams.x * Light.uWeatherWindCount.z;
+    float rippleWavelength = 0.18 * GE_WaterDropScale(Light.uWeatherWindCount.y, 0.0);
     vec2 puddleRippleDelta = (Light.uClimate.y > 0.0 && Light.uClimate.x > 0.01)
-                                 ? GE_WaterRippleNormal(sIn.positionRelWS.xz, vec2(0.0), waterTime, 0.18)
+                                 ? GE_WaterRippleNormal(sIn.positionRelWS.xz, vec2(0.0), waterTime, rippleWavelength)
                                  : vec2(0.0);
     vec3 surfaceNormalWS = anyNormalMap ? normalize(blendedNormal) : normalWS;
+    float specularIor = o.specularIor;
     float wetness = Light.uClimate.y;
     if (wetness > 0.0)
     {
@@ -1101,15 +1085,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         {
             float slopeFlat = smoothstep(0.86, 0.96, max(surfaceNormalWS.y, 0.0));
             float wetThreshold = 0.72 - clamp(wetness, 0.0, 1.0) * 0.45;
-            float puddleNoise = CBT_PuddleNoise(sIn.positionWS.xz * 0.18) * 0.7 +
-                                CBT_PuddleNoise(sIn.positionWS.xz * 0.65) * 0.3;
+            float puddleNoise = GE_PuddleNoise(sIn.positionWS.xz * 0.18) * 0.7 +
+                                GE_PuddleNoise(sIn.positionWS.xz * 0.65) * 0.3;
             float puddle = smoothstep(wetThreshold - 0.14, wetThreshold + 0.08, puddleNoise) *
                            slopeFlat * smoothstep(0.25, 0.85, wetness) * (1.0 - porosity * 0.5);
             if (puddle > 0.001)
             {
                 baseColor = mix(baseColor, baseColor * 0.78, puddle * 0.5);
                 roughness = mix(roughness, 0.04, puddle);
-                vec3 rippleNormal = vec3(puddleRippleDelta.x, 0.0, puddleRippleDelta.y) *
+                specularIor = mix(specularIor, 1.333, puddle);
+                vec3 rippleNormal = vec3(-puddleRippleDelta.x, 0.0, -puddleRippleDelta.y) *
                                     (0.04 * clamp(Light.uClimate.x, 0.0, 1.0));
                 vec3 puddleUp = normalize(vec3(0.0, 1.0, 0.0) + rippleNormal);
                 surfaceNormalWS = normalize(mix(surfaceNormalWS, puddleUp, puddle));
@@ -1127,6 +1112,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.normalWS = surfaceNormalWS;
     o.metallic = metallic;
     o.roughness = roughness;
+    o.specularIor = specularIor;
     o.opacity = 1.0;
     o.ao = ao;
     o.emissive = vec3(0.0);
