@@ -456,7 +456,7 @@ void SetAsideWideThinPieces(std::span<const uint32> mergedIndices, std::span<con
 
 ThinnedPieceResult ThinClusterPieces(std::span<const uint32> mergedIndices, std::span<const Vertex> vertices,
                                      std::span<const uint32> positions, const ThinPieceSet& set,
-                                     size_t targetTriangles)
+                                     size_t targetTriangles, float areaScale)
 {
     ThinnedPieceResult out;
     if (set.Pieces.empty())
@@ -485,7 +485,8 @@ ThinnedPieceResult ThinClusterPieces(std::span<const uint32> mergedIndices, std:
     double keptArea = 0.0;
     for (const size_t idx : kept)
         keptArea += PieceArea(mergedIndices, vertices, set.Pieces[idx]);
-    const double growth = keptArea > 0.0 ? (totalArea / keptArea) : 1.0;
+    const double clampedAreaScale = std::clamp(static_cast<double>(areaScale), 0.25, 4.0);
+    const double growth = keptArea > 0.0 ? std::max(1.0, (totalArea / keptArea) * clampedAreaScale) : 1.0;
 
     out.Triangles.reserve(keptTriangles * 3);
     Vector<UniquePiecePosition> points;
