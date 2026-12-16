@@ -316,6 +316,7 @@ set(EDITOR_TEST_SOURCES
 	# The material inspector's section and line builders: MaterialInspectorLayoutTests builds
 	# its sections and lines with them.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/MaterialInspectorSections.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Render/RenderProjectSettings.cpp
 	# The Shape::Global authoring notices: what the shape takes away (edge,
 	# falloff, transform-scoped region) and which effect it silently drops.
 	# Same leaf-TU shape as the generated-entity notice above.
