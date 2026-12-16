@@ -3009,6 +3009,22 @@ endif()
 			    ge_stage_runtime_dependencies(OutlineRenderingTests)
 			    add_test(NAME OutlineRenderingTests COMMAND $<TARGET_FILE:OutlineRenderingTests>)
 
+			    # Compact retained transform stream scatter onto persistent GPUInstance rows.
+			    add_executable(RetainedTransformStreamTests Tests/RetainedTransformStreamTests.cpp)
+			    target_link_libraries(RetainedTransformStreamTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(RetainedTransformStreamTests PRIVATE
+			        RENDERING_SHADER_OUTPUT_DIR="${CMAKE_BINARY_DIR}/Shaders"
+			        GE_RENDERER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+			    add_dependencies(RetainedTransformStreamTests CompileShaders)
+			    if(GLSLC_EXECUTABLE)
+			        add_dependencies(RetainedTransformStreamTests CompileShaderPkgs)
+			    endif()
+			    set_target_properties(RetainedTransformStreamTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(RetainedTransformStreamTests)
+			    ge_stage_runtime_dependencies(RetainedTransformStreamTests)
+			    add_test(NAME RetainedTransformStreamTests COMMAND $<TARGET_FILE:RetainedTransformStreamTests>)
+
 			    # A surface fogged in its own shader takes the fog the resolved scene's passes give a pixel
 			    # showing a surface at the same distance: both shaders run as they ship.
 			    add_executable(FogForwardParityTests Tests/FogForwardParityTests.cpp)

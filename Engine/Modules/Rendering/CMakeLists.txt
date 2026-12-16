@@ -947,6 +947,7 @@ set(RENDERING_CORE_SOURCES
 	    # and compiled inline with VulkanDevice.cpp which provides the Vulkan context
 		    Source/Core/GPUScene.cpp
 		    Source/Core/GPUCulling.cpp
+		    Source/Core/RetainedTransformStream.cpp
 		    Source/Core/PrevVisibleResetTracker.cpp
 		    Source/Core/GPUDrawStreamBuilder.cpp
 		    Source/Core/GPUDrawStreamLateShadowLists.cpp
@@ -1884,6 +1885,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(draw_command_scatter_compact draw_command_scatter_compact.comp)
     _ge_add_shaderpkg_compute(draw_command_scatter_stats draw_command_scatter_stats.comp)
     _ge_add_shaderpkg_compute(draw_command_scatter_compact_stats draw_command_scatter_compact_stats.comp)
+    _ge_add_shaderpkg_compute(retained_transform_scatter retained_transform_scatter.comp)
     _ge_add_shaderpkg_compute(depth_reduce depth_reduce.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_mark virtual_shadow_mark.comp)
     _ge_add_shaderpkg_compute(virtual_shadow_sun_mask virtual_shadow_sun_mask.comp)
