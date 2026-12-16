@@ -199,7 +199,7 @@ void main() {
         if (late)
         {
             // Moving the occluder out of view changes the current pyramid from near to clear.
-            const float value[4] = {arm == Occluded ? 0.875f : 0.0f};
+            const GameEngine::ColorLinear value{arm == Occluded ? 0.875f : 0.0f, 0.0f, 0.0f, 0.0f};
             for (uint32_t mip = 0; mip < 6; ++mip)
                 cmd->ClearColorImageSubresource(pyramid, mip, 0, value);
             cmd->Barrier(ResourceBarrier::CreateTextureBarrier(pyramid, ResourceState::CopyDest,

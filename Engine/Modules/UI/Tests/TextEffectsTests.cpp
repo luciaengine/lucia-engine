@@ -478,7 +478,7 @@ TEST(TextEffects, OffThreadDrainKeepsEachClipShape)
         for (int i = 0; i < kLabelsPerKind; ++i)
             for (const auto& id : {grownId(i), cutId(i)})
             {
-                const auto* clip = fixture.Manager().PeekClipRectForTesting(fixture.Element(id)->m_ClipSlotIdx);
+                const auto* clip = fixture.Manager().PeekClipRectForTesting(UIRenderCacheAccess::Cache(*fixture.Element(id)).ClipSlotIndex);
                 ASSERT_NE(clip, nullptr);
                 clips << id;
                 for (float v : clip->Rect) clips << ',' << v;

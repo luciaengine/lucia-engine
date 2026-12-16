@@ -193,7 +193,7 @@ TEST(BoneEvaluationPlan, ReducedSkinPaletteMatchesRestClampedReferenceWithMeshRo
     shearedRest[1][1] = 2.0f;
     std::copy_n(shearedRest.Data(), 16u, skeleton.RestLocalMatrix.data() + 64u);
     const Matrix4x4 meshRoot = Matrix4x4::Translation(Vector3(10.0f, -3.0f, 2.0f));
-    std::copy_n(meshRoot.Data(), 16u, skeleton.MeshRootWorld);
+    skeleton.MeshRootWorld = meshRoot;
     skeleton.InverseBind.resize(skeleton.BoneCount * 16u);
     for (uint32 node = 0; node < skeleton.BoneCount; ++node)
     {
