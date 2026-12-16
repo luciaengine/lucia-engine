@@ -483,19 +483,9 @@ bool JS_IsBool(JSValueConst v)
     return v.tag == kTagFalse || v.tag == kTagTrue;
 }
 
-bool JS_IsBool(JSContext* /*ctx*/, JSValueConst v)
-{
-    return JS_IsBool(v);
-}
-
 bool JS_IsNumber(JSValueConst v)
 {
     return v.tag == kTagNumber;
-}
-
-bool JS_IsNumber(JSContext* /*ctx*/, JSValueConst v)
-{
-    return JS_IsNumber(v);
 }
 
 bool JS_IsObject(JSValueConst v)

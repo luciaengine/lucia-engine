@@ -125,7 +125,7 @@ uint32_t ExtractGlId(JSContext* ctx, JSValueConst val)
 {
     if (JS_IsNull(val) || JS_IsUndefined(val))
         return 0u;
-    if (JS_IsNumber(ctx, val))
+    if (JS_IsNumber(val))
     {
         uint32_t id = 0u;
         JS_ToUint32(ctx, &id, val);
@@ -135,7 +135,7 @@ uint32_t ExtractGlId(JSContext* ctx, JSValueConst val)
     {
         JSValue prop = JS_GetPropertyStr(ctx, val, "__glId");
         uint32_t id = 0u;
-        if (JS_IsNumber(ctx, prop))
+        if (JS_IsNumber(prop))
             JS_ToUint32(ctx, &id, prop);
         JS_FreeValue(ctx, prop);
         return id;
@@ -157,7 +157,7 @@ int32_t ExtractUniformLoc(JSContext* ctx, JSValueConst val)
 {
     if (JS_IsNull(val) || JS_IsUndefined(val))
         return -1;
-    if (JS_IsNumber(ctx, val))
+    if (JS_IsNumber(val))
     {
         int32_t loc = -1;
         JS_ToInt32(ctx, &loc, val);
@@ -167,7 +167,7 @@ int32_t ExtractUniformLoc(JSContext* ctx, JSValueConst val)
     {
         JSValue prop = JS_GetPropertyStr(ctx, val, "__glLoc");
         int32_t loc = -1;
-        if (JS_IsNumber(ctx, prop))
+        if (JS_IsNumber(prop))
             JS_ToInt32(ctx, &loc, prop);
         JS_FreeValue(ctx, prop);
         return loc;
@@ -598,9 +598,9 @@ void NativeWebGL2Context::SyncCanvasDimensionsFromJs()
     JSValue wv = JS_GetPropertyStr(m_Context, m_CanvasObj, "width");
     JSValue hv = JS_GetPropertyStr(m_Context, m_CanvasObj, "height");
     uint32_t w = m_Width, h = m_Height;
-    if (JS_IsNumber(m_Context, wv))
+    if (JS_IsNumber(wv))
         JS_ToUint32(m_Context, &w, wv);
-    if (JS_IsNumber(m_Context, hv))
+    if (JS_IsNumber(hv))
         JS_ToUint32(m_Context, &h, hv);
     JS_FreeValue(m_Context, wv);
     JS_FreeValue(m_Context, hv);
@@ -758,9 +758,9 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         self->m_CanvasObj = JS_DupValue(ctx, argv[0]);
         JSValue wv = JS_GetPropertyStr(ctx, argv[0], "width");
         JSValue hv = JS_GetPropertyStr(ctx, argv[0], "height");
-        if (JS_IsNumber(ctx, wv))
+        if (JS_IsNumber(wv))
             JS_ToUint32(ctx, &w, wv);
-        if (JS_IsNumber(ctx, hv))
+        if (JS_IsNumber(hv))
             JS_ToUint32(ctx, &h, hv);
         JS_FreeValue(ctx, wv);
         JS_FreeValue(ctx, hv);
@@ -1279,7 +1279,7 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         uint32_t target = 0, usage = GL_STATIC_DRAW;
         JS_ToUint32(ctx, &target, argv[0]);
         JS_ToUint32(ctx, &usage, argv[2]);
-        if (JS_IsNumber(ctx, argv[1]))
+        if (JS_IsNumber(argv[1]))
         {
             int64_t sz = 0;
             JS_ToInt64(ctx, &sz, argv[1]);

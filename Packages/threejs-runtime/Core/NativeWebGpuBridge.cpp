@@ -84,7 +84,7 @@ int64_t JsPropI64(JSContext* ctx, JSValueConst obj, const char* key, int64_t fal
         return fallback;
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
     int64_t out = fallback;
-    if (JS_IsNumber(ctx, v))
+    if (JS_IsNumber(v))
         JS_ToInt64(ctx, &out, v);
     JS_FreeValue(ctx, v);
     return out;
@@ -96,7 +96,7 @@ double JsPropF64(JSContext* ctx, JSValueConst obj, const char* key, double fallb
         return fallback;
     JSValue v = JS_GetPropertyStr(ctx, obj, key);
     double out = fallback;
-    if (JS_IsNumber(ctx, v))
+    if (JS_IsNumber(v))
         JS_ToFloat64(ctx, &out, v);
     JS_FreeValue(ctx, v);
     return out;
@@ -116,7 +116,7 @@ uint32_t ExtractGpuId(JSContext* ctx, JSValueConst val)
 {
     if (JS_IsNull(val) || JS_IsUndefined(val))
         return 0u;
-    if (JS_IsNumber(ctx, val))
+    if (JS_IsNumber(val))
     {
         uint32_t id = 0u;
         JS_ToUint32(ctx, &id, val);
@@ -126,7 +126,7 @@ uint32_t ExtractGpuId(JSContext* ctx, JSValueConst val)
     {
         JSValue prop = JS_GetPropertyStr(ctx, val, "__wgpuId");
         uint32_t id = 0u;
-        if (JS_IsNumber(ctx, prop))
+        if (JS_IsNumber(prop))
             JS_ToUint32(ctx, &id, prop);
         JS_FreeValue(ctx, prop);
         return id;
@@ -465,9 +465,9 @@ WGPUTexelCopyTextureInfo ParseTexCopyTarget(JSContext* ctx, JSValueConst obj,
         JSValue x = JS_GetPropertyUint32(ctx, origVal, 0);
         JSValue y = JS_GetPropertyUint32(ctx, origVal, 1);
         JSValue z = JS_GetPropertyUint32(ctx, origVal, 2);
-        if (JS_IsNumber(ctx, x)) JS_ToUint32(ctx, &info.origin.x, x);
-        if (JS_IsNumber(ctx, y)) JS_ToUint32(ctx, &info.origin.y, y);
-        if (JS_IsNumber(ctx, z)) JS_ToUint32(ctx, &info.origin.z, z);
+        if (JS_IsNumber(x)) JS_ToUint32(ctx, &info.origin.x, x);
+        if (JS_IsNumber(y)) JS_ToUint32(ctx, &info.origin.y, y);
+        if (JS_IsNumber(z)) JS_ToUint32(ctx, &info.origin.z, z);
         JS_FreeValue(ctx, x); JS_FreeValue(ctx, y); JS_FreeValue(ctx, z);
     }
     else if (JS_IsObject(origVal))
@@ -488,9 +488,9 @@ WGPUExtent3D ParseExtent3D(JSContext* ctx, JSValueConst obj)
         JSValue v0 = JS_GetPropertyUint32(ctx, obj, 0);
         JSValue v1 = JS_GetPropertyUint32(ctx, obj, 1);
         JSValue v2 = JS_GetPropertyUint32(ctx, obj, 2);
-        if (JS_IsNumber(ctx, v0)) JS_ToUint32(ctx, &ext.width, v0);
-        if (JS_IsNumber(ctx, v1)) JS_ToUint32(ctx, &ext.height, v1);
-        if (JS_IsNumber(ctx, v2)) JS_ToUint32(ctx, &ext.depthOrArrayLayers, v2);
+        if (JS_IsNumber(v0)) JS_ToUint32(ctx, &ext.width, v0);
+        if (JS_IsNumber(v1)) JS_ToUint32(ctx, &ext.height, v1);
+        if (JS_IsNumber(v2)) JS_ToUint32(ctx, &ext.depthOrArrayLayers, v2);
         JS_FreeValue(ctx, v0); JS_FreeValue(ctx, v1); JS_FreeValue(ctx, v2);
     }
     else if (JS_IsObject(obj))

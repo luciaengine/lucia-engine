@@ -3638,6 +3638,51 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
     std::filesystem::remove_all(tempDir, ec);
 }
 
+TEST(ThreeJsRuntimeTests, JscCompatGuardsAppleHeaderAndBuildSources)
+{
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path headerPath = sourceRoot / "Packages/threejs-runtime/Core/JscCompat.h";
+    const std::filesystem::path cmakePath = sourceRoot / "Packages/threejs-runtime/CMakeLists.txt";
+
+    auto readText = [](const std::filesystem::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        EXPECT_TRUE(file.is_open()) << "Failed to open " << path.string();
+        std::ostringstream buffer;
+        buffer << file.rdbuf();
+        return buffer.str();
+    };
+
+    const std::string header = readText(headerPath);
+    const std::string cmake = readText(cmakePath);
+    ASSERT_FALSE(header.empty());
+    ASSERT_FALSE(cmake.empty());
+
+    const size_t ifdefPos = header.find("#ifdef GE_THREEJS_USE_JSC");
+    const size_t includePos = header.find("#include <JavaScriptCore/JavaScriptCore.h>");
+    ASSERT_NE(ifdefPos, std::string::npos);
+    ASSERT_NE(includePos, std::string::npos);
+    EXPECT_LT(ifdefPos, includePos);
+    EXPECT_EQ(header.find("JS_IsNumber(JSContext*"), std::string::npos);
+    EXPECT_EQ(header.find("JS_IsBool(JSContext*"), std::string::npos);
+
+    const size_t addLibPos = cmake.find("add_library(ThreeJsRuntimeCore STATIC");
+    ASSERT_NE(addLibPos, std::string::npos);
+    const size_t addLibEnd = cmake.find(')', addLibPos);
+    ASSERT_NE(addLibEnd, std::string::npos);
+    const std::string addLibBlock = cmake.substr(addLibPos, addLibEnd - addLibPos);
+    EXPECT_EQ(addLibBlock.find("Core/JscCompat.cpp"), std::string::npos);
+    EXPECT_EQ(addLibBlock.find("Core/JscCompat.h"), std::string::npos);
+
+    const size_t jscIfPos = cmake.find("if(_ge_use_jsc)");
+    ASSERT_NE(jscIfPos, std::string::npos);
+    const size_t jscElsePos = cmake.find("else()", jscIfPos);
+    ASSERT_NE(jscElsePos, std::string::npos);
+    const std::string jscBlock = cmake.substr(jscIfPos, jscElsePos - jscIfPos);
+    EXPECT_NE(jscBlock.find("target_sources(ThreeJsRuntimeCore"), std::string::npos);
+    EXPECT_NE(jscBlock.find("Core/JscCompat.cpp"), std::string::npos);
+    EXPECT_NE(jscBlock.find("Core/JscCompat.h"), std::string::npos);
+}
+
 #ifdef GE_THREEJS_HAS_EDITOR_SDK
 TEST(ThreeJsRuntimeTests, EditorPluginKeepsSessionRunningAcrossPlayModeAndPausesOnPause)
 {
