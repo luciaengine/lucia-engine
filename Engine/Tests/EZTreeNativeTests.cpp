@@ -1338,3 +1338,16 @@ TEST(EZTreeNativeTests, CommittedExampleSpeciesRecipesDiscoverAndLoad)
     EXPECT_TRUE(foundPine);
     EXPECT_TRUE(foundOak);
 }
+
+TEST(EZTreeShaderContract, WindModifierFastPathsZeroWeatherVolumes)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string wind =
+        ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl");
+    ASSERT_FALSE(wind.empty());
+    const size_t fastPathPos = wind.find("GE_WEATHER_LIGHT.uWeatherWindCount.x < 0.5");
+    const size_t resolvePos = wind.find("GE_ResolveWeatherWind");
+    ASSERT_NE(fastPathPos, std::string::npos);
+    ASSERT_NE(resolvePos, std::string::npos);
+    EXPECT_LT(fastPathPos, resolvePos);
+}

@@ -40,24 +40,41 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     float trunkWeight = height01 * height01 * (3.0 - 2.0 * height01);
     float branchWeight = height01 * (0.48 + 0.52 * height01);
 
-    // The authored wind turns and scales with the tree; the volumes blend over it in
-    // world space, as WindVolumeResolver::ResolveAt does on the CPU.
     mat3 basis = mat3(inst.modelMatrix);
-    GE_ResolvedWind baseWind = GE_DefaultWind();
-    baseWind.velocity = basis * (Mat.uParams1.xyz / strengthScale);
-    baseWind.frequency = max(Mat.uParams2.x, 0.0);
-    baseWind.gustScale = max(Mat.uParams2.y, 0.001);
-    vec3 treeWorld = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
-    GE_ResolvedWind resolved = GE_ResolveWeatherWind(treeWorld, baseWind);
-    vec3 invBasisLen = vec3(inversesqrt(dot(basis[0], basis[0])),
-                            inversesqrt(dot(basis[1], basis[1])),
-                            inversesqrt(dot(basis[2], basis[2])));
-    vec3 wind = vec3(dot(resolved.velocity, basis[0]),
-                     dot(resolved.velocity, basis[1]),
-                     dot(resolved.velocity, basis[2])) * invBasisLen * strengthScale;
+    float frequency = max(Mat.uParams2.x, 0.0);
+    float spatialScale = max(Mat.uParams2.y, 0.001);
+    vec3 wind;
+    if (GE_WEATHER_LIGHT.uWeatherWindCount.x < 0.5)
+    {
+        // With no weather wind volumes, authored wind stays in tree space; orthogonal TRS
+        // transforms simplify dot(basis * (uParams1.xyz / s), basis[i]) / |basis[i]| * s
+        // to uParams1[i] * |basis[i]|, skipping world-space conversion and UBO resolution.
+        vec3 basisLenSq = vec3(dot(basis[0], basis[0]),
+                               dot(basis[1], basis[1]),
+                               dot(basis[2], basis[2]));
+        wind = Mat.uParams1.xyz * sqrt(basisLenSq);
+    }
+    else
+    {
+        // The authored wind turns and scales with the tree; the volumes blend over it in
+        // world space, as WindVolumeResolver::ResolveAt does on the CPU.
+        GE_ResolvedWind baseWind = GE_DefaultWind();
+        baseWind.velocity = basis * (Mat.uParams1.xyz / strengthScale);
+        baseWind.frequency = frequency;
+        baseWind.gustScale = spatialScale;
+        vec3 treeWorld = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
+        GE_ResolvedWind resolved = GE_ResolveWeatherWind(treeWorld, baseWind);
+        vec3 invBasisLen = vec3(inversesqrt(dot(basis[0], basis[0])),
+                                inversesqrt(dot(basis[1], basis[1])),
+                                inversesqrt(dot(basis[2], basis[2])));
+        wind = vec3(dot(resolved.velocity, basis[0]),
+                    dot(resolved.velocity, basis[1]),
+                    dot(resolved.velocity, basis[2])) * invBasisLen * strengthScale;
+        frequency = resolved.frequency;
+        spatialScale = resolved.gustScale;
+    }
 
-    float time = inst.deformationTimeSeconds * resolved.frequency;
-    float spatialScale = resolved.gustScale;
+    float time = inst.deformationTimeSeconds * frequency;
     float spatial = (position.x * 0.21 + position.y * 0.13 + position.z * 0.17) / spatialScale;
     // Every seed is the same at every vertex of a leaf card, so a card's corners never move with
     // unrelated phases and tear into a sliver; the card still bends smoothly with the position terms
