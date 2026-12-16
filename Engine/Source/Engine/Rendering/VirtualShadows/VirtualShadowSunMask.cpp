@@ -124,7 +124,7 @@ RenderGraph::RGTexture VirtualShadowSunMask::Declare(RenderGraph::RGFrame& frame
                                                      const VirtualShadowSunMaskRequest& request)
 {
     if (!m_Device || !request.Depth.IsValid() || !request.Camera || !request.Inputs || !request.Inputs->IsValid() ||
-        !request.ShadowData.IsValid())
+        !request.Inputs->MinMaxAtlas.IsValid() || !request.ShadowData.IsValid())
         return {};
     // A thumbnail camera before its first update has a zero projection, and its inverse is NaN.
     if (request.Camera->proj[0][0] == 0.0f || request.Camera->proj[1][1] == 0.0f)
@@ -162,6 +162,7 @@ RenderGraph::RGTexture VirtualShadowSunMask::Declare(RenderGraph::RGFrame& frame
             pass.UsePipeline(m_Pipeline);
             pass.Read(depth, RenderGraph::RGTextureRead::Sampled);
             pass.Read(inputs.Atlas, RenderGraph::RGTextureRead::Sampled);
+            pass.Read(inputs.MinMaxAtlas, RenderGraph::RGTextureRead::Sampled);
             pass.Read(inputs.PageTable, RenderGraph::RGBufferRead::Storage);
             if (shadowData.Graph.IsValid())
                 pass.Read(shadowData.Graph, RenderGraph::RGBufferRead::Uniform);
@@ -178,9 +179,10 @@ RenderGraph::RGTexture VirtualShadowSunMask::Declare(RenderGraph::RGFrame& frame
             const auto depthTexture = context.GetTexture(depth);
             const auto maskTexture = context.GetTexture(mask);
             const auto atlas = context.GetTexture(inputs.Atlas);
+            const auto minMaxAtlas = context.GetTexture(inputs.MinMaxAtlas);
             const auto pageTable = context.GetBuffer(inputs.PageTable);
             if (!pipeline.IsValid() || !depthTexture.IsValid() || !maskTexture.IsValid() || !atlas.IsValid() ||
-                !pageTable.IsValid())
+                !minMaxAtlas.IsValid() || !pageTable.IsValid())
                 return;
             Rendering::DescriptorSetDesc setDesc{};
             setDesc.layout = m_Layout;
@@ -197,6 +199,7 @@ RenderGraph::RGTexture VirtualShadowSunMask::Declare(RenderGraph::RGFrame& frame
                 writer.TryAddStorageBuffer("VirtualShadowProjections", inputs.Projections, inputs.ProjectionsOffset,
                                            inputs.ProjectionsBytes) &&
                 writer.TryAddTexture("ge_virtualShadowDepthTex", atlas) &&
+                writer.TryAddTexture("ge_virtualShadowMinMaxTex", minMaxAtlas) &&
                 writer.TryAddSampler("ge_pointClampSampler", inputs.DepthSampler);
             if (!bound)
             {
