@@ -52,7 +52,21 @@ void HairRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         return;
 
     auto& feature = ahead.Services.EnsureFeature<HairRenderFeature>();
-    if (!feature.HasViewGrooms(ahead.View.id))
+    bool hasGroom = feature.HasViewGrooms(ahead.View.id);
+    if (!hasGroom)
+    {
+        if (ECS::World* world = ECS::World::FindLiveWorld(ahead.View.worldId))
+        {
+            world->Query<ECS::Read<Components::HairStrandGroom>, ECS::Read<Components::WorldTransform>>()
+                .Each([&](ECS::EntityHandle, const Components::HairStrandGroom& groom,
+                          const Components::WorldTransform&)
+            {
+                if (groom.Enabled && groom.StrandCount > 0u && groom.VerticesPerStrand >= 2u)
+                    hasGroom = true;
+            });
+        }
+    }
+    if (!hasGroom)
         return;
     feature.RequestPipelinesAhead(*device);
 }

@@ -192,6 +192,15 @@ void ClusterLODVisPipelineFeature::RequestPipelinesAhead(IDevice& device)
             device.RequestComputePipeline(prog.Pipeline);
     }
     m_MaterialShade.RequestPipelinesAhead(device);
+    if (m_MeshPipelineReady && m_MeshPipeline.IsValid())
+    {
+        PipelineFormatKey meshKey{};
+        meshKey.ColorFormats[0] = TextureFormat::R32G32_UINT;
+        meshKey.ColorCount = 1u;
+        meshKey.DepthFormat = TextureFormat::D32_FLOAT;
+        meshKey.RasterizationSamples = 1u;
+        device.RequestGraphicsPipeline(m_MeshPipeline, meshKey);
+    }
 }
 
 ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
