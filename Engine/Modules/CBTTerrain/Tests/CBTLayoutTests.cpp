@@ -1322,6 +1322,25 @@ TEST(CBTLayout, TerrainParamsEntryMirrorSetIsComplete)
 #endif
 }
 
+TEST(CBTLayout, CbtSurfaceMarchesShearedHeightLawnWithHoistedDerivatives)
+{
+#if defined(CBT_SHADER_SOURCE_DIR)
+    const std::filesystem::path surfacePath = std::filesystem::path(CBT_SHADER_SOURCE_DIR) / "cbt_surface.glsl";
+    const std::string src = StripLineComments(SlurpFile(surfacePath));
+    ASSERT_FALSE(src.empty());
+    EXPECT_NE(src.find("terrain_lawn_impostor.glsl"), std::string::npos);
+    const std::size_t ddxSite = src.find("lawnTileDdx = dFdx");
+    const std::size_t marchCall = src.find("LawnMarchAtlas(");
+    const std::size_t handoffCall = src.find("LawnHandoffWeight(");
+    ASSERT_NE(ddxSite, std::string::npos);
+    ASSERT_NE(marchCall, std::string::npos);
+    ASSERT_NE(handoffCall, std::string::npos);
+    EXPECT_LT(ddxSite, marchCall);
+#else
+    GTEST_SKIP() << "CBT_SHADER_SOURCE_DIR not defined";
+#endif
+}
+
 // TerrainMaterialRecordData is declared in BOTH terrain surfaces, reading one shared table. A
 // drift here does not shift a neighbouring field the way TerrainParamsEntry does — it makes the
 // grass read a different material's fields than the ground under it, which looks like a lighting
